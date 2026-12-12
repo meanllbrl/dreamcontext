@@ -766,14 +766,12 @@ describe('the proof recheck never ends an App-only lease (review note 2026-12-13
     await k.setAppListener(listener());
     await k.want('handsfree', { phonePort: 41234, probeNonce: 'n' });
     await k.setAppHosts([K1]);
-    const before = asked;
     await k.drop('handsfree');
     await vi.waitFor(() => expect(k.hosts()).toEqual([host(K1)]));
     const afterDrop = asked;
     t += KEEPER_OUTSIDE_PROOF_MS;
     await vi.advanceTimersByTimeAsync(KEEPER_OUTSIDE_PROOF_MS);
     expect(asked).toBe(afterDrop);
-    expect(asked).toBeGreaterThanOrEqual(before);
     expect(calls.some((c) => c.startsWith('unlease'))).toBe(false);
     expect(k.hosts()).toEqual([host(K1)]);
     await k.shutdown();

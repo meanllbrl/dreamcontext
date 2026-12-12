@@ -82,7 +82,12 @@ export async function uploadAgentFile(vault: string | null, file: File | Blob, n
   return 'path' in r ? r.path : null;
 }
 
-export async function uploadAgentFileOutcome(vault: string | null, file: File | Blob, name: string, signal?: AbortSignal): Promise<UploadOutcome> {
+/** Where a parted upload stands on the Mac, kept by the caller across tries so a try after a
+ *  dropped connection goes on from the last part that landed (same upload id) instead of byte 0:
+ *  a restart would leave an orphan `.part` on the Mac and never finish on a flaky line (review r2). */
+export interface UploadResume { id?: string; at: number }
+
+export async function uploadAgentFileOutcome(vault: string | null, file: File | Blob, name: string, signal?: AbortSignal, resume?: UploadResume): Promise<UploadOutcome> {
   const headers = {
     'Content-Type': file.type || 'application/octet-stream',
     'X-Dreamcontext-Filename': encodeURIComponent(name),
@@ -105,10 +110,14 @@ export async function uploadAgentFileOutcome(vault: string | null, file: File | 
         return UNREACHABLE;
       } finally { ps.done(); }
     }
-    const id = randomId();
+    const id = resume?.id ?? randomId();
+    if (resume) resume.id = id;
+    const from = resume?.at ?? 0;
     const parts = dropParts(file.size);
     for (let i = 0; i < parts.length; i++) {
       let [start, end] = parts[i];
+      if (end <= from) continue; // landed on an earlier try
+      start = Math.max(start, from);
       const last = i === parts.length - 1;
       let landed = false;
       for (let attempt = 0; attempt < PART_TRIES && !landed; attempt++) {
@@ -136,10 +145,14 @@ export async function uploadAgentFileOutcome(vault: string | null, file: File | 
               return path ? { path } : REFUSED;
             }
             landed = true;
+            if (resume) resume.at = end;
           } else if (res.status === 409) {
             // The Mac already has more (a retried part that did land): carry on from where it stands.
             const { received } = await res.json() as { received?: number };
+            // A resumed upload the Mac no longer holds (its `.part` went): the next try starts it afresh.
+            if (resume?.at && typeof received === 'number' && received < start) { resume.id = undefined; resume.at = 0; return UNREACHABLE; }
             if (typeof received !== 'number' || received < start || received > end) return REFUSED;
+            if (resume) resume.at = received;
             if (received === end && !last) { landed = true; continue; }
             start = received;
           } else if (isUnreachableStatus(res.status)) {

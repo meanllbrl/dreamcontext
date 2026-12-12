@@ -4,7 +4,7 @@
  * time limit so a swallowed request frees its upload slot (review r1).
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { DROP_PART_BYTES, PART_TIMEOUT_MS, UNREACHABLE_RETRY_MS, dropParts, uploadAgentFile, uploadAgentFileOutcome, uploadUntilReached, type UploadOutcome } from '../../dashboard/src/lib/agentDrop.js';
+import { DROP_PART_BYTES, PART_TIMEOUT_MS, UNREACHABLE_RETRY_MS, dropParts, uploadAgentFile, uploadAgentFileOutcome, uploadUntilReached, type UploadOutcome, type UploadResume } from '../../dashboard/src/lib/agentDrop.js';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
@@ -91,5 +91,38 @@ describe('a large file in parts: the Mac\'s own refusal is final, its absence is
     const done = uploadAgentFileOutcome('v', new Blob([new Uint8Array(DROP_PART_BYTES + 1)]), 'x.mov');
     await vi.advanceTimersByTimeAsync(60_000);
     expect(await done).toEqual({ unreachable: true });
+  });
+});
+
+describe('a large file goes on from where it stood after a dropped connection (review r2)', () => {
+  it('the next try keeps the upload id and starts at the first part that did not land', async () => {
+    vi.useFakeTimers();
+    const seen: Array<Record<string, string>> = [];
+    let down = false;
+    vi.stubGlobal('fetch', vi.fn(async (_u: string, init: { headers: Record<string, string> }) => {
+      if (down) throw new TypeError('Load failed');
+      seen.push(init.headers);
+      const last = init.headers['X-Dreamcontext-Last'] === '1';
+      if (init.headers['X-Dreamcontext-Offset'] === String(DROP_PART_BYTES) && seen.length === 2) { down = true; throw new TypeError('Load failed'); }
+      return new Response(JSON.stringify(last ? { path: '/drops/x.mov' } : { received: 1 }), { status: 200 });
+    }));
+    const file = new Blob([new Uint8Array(DROP_PART_BYTES * 2 + 5)]);
+    const resume: UploadResume = { at: 0 };
+    const first = uploadAgentFileOutcome('v', file, 'x.mov', undefined, resume);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await first).toEqual({ unreachable: true });
+    expect(resume.at).toBe(DROP_PART_BYTES);
+    down = false;
+    seen.length = 0;
+    expect(await uploadAgentFileOutcome('v', file, 'x.mov', undefined, resume)).toEqual({ path: '/drops/x.mov' });
+    expect(seen.map((h) => h['X-Dreamcontext-Offset'])).toEqual([String(DROP_PART_BYTES), String(DROP_PART_BYTES * 2)]);
+    expect(new Set(seen.map((h) => h['X-Dreamcontext-Upload']))).toEqual(new Set([resume.id]));
+  });
+
+  it('a resumed upload the Mac no longer holds starts afresh on the next try', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'offset', received: 0 }), { status: 409 })));
+    const resume: UploadResume = { id: 'old', at: DROP_PART_BYTES };
+    expect(await uploadAgentFileOutcome('v', new Blob([new Uint8Array(DROP_PART_BYTES * 2)]), 'x.mov', undefined, resume)).toEqual({ unreachable: true });
+    expect(resume).toEqual({ id: undefined, at: 0 });
   });
 });

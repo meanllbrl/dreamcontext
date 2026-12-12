@@ -1254,7 +1254,9 @@ export function Composer({
         }
         addAttachments(convId, [{ id, kind, name, size: file.size, uploading: true, inline: true, pending: true }]);
         if (kind === 'video') drawStagedVideoFrame(convId, id, file);
-        trackUpload(convId, sendWhenReached(id, () => withPhotoUploadSlot(() => uploadAgentFileOutcome(vault, file, name)))
+        // One resume point per chip: a try after a dropped connection goes on from the last part that landed.
+        const resume = { at: 0 };
+        trackUpload(convId, sendWhenReached(id, () => withPhotoUploadSlot(() => uploadAgentFileOutcome(vault, file, name, undefined, resume)))
           .then((path) => { settleAttachment(convId, id, path); }));
         continue;
       }
