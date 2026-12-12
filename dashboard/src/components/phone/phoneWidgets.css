@@ -293,7 +293,8 @@ body[data-phone-glass] .pg-th-badge {
   font: 700 12px/18px var(--font-family-text);
   text-align: center;
 }
-body[data-phone-glass] .pg-th-badge[data-priority] { background: var(--pg-waiting); }
+/* Priority is orange (the drawing, the Threads tab's own Priority colour): the app's warning token, its text the page colour as the notch badge does. */
+body[data-phone-glass] .pg-th-badge[data-priority] { background: var(--color-warning); color: var(--color-bg); }
 body[data-phone-glass] .pg-th-chip {
   position: absolute;
   right: -4px;
@@ -320,7 +321,7 @@ body[data-phone-glass] .pg-th-post-tx { display: flex; flex-direction: column; f
 body[data-phone-glass] .pg-th-post-tx small { font-size: 12px; line-height: 16px; color: var(--pg-ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body[data-phone-glass] .pg-th-post-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
 body[data-phone-glass] .pg-th-post-title b { font: 600 14px/19px var(--font-family-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-body[data-phone-glass] .pg-th-prio { flex: none; padding: 1px 6px; border-radius: 6px; background: var(--pg-waiting); color: var(--pg-on-primary); font: 600 11px/15px var(--font-family-text); font-style: normal; }
+body[data-phone-glass] .pg-th-prio { flex: none; padding: 1px 6px; border-radius: 6px; background: var(--color-warning); color: var(--color-bg); font: 600 11px/15px var(--font-family-text); font-style: normal; }
 body[data-phone-glass] .pg-th-snip { font-size: 13px; line-height: 17px; color: var(--pg-ink-muted); display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
 body[data-phone-glass] .pg-th-file {
   flex: none;
