@@ -109,7 +109,7 @@ describe('pressedBlock: the long press picks the paragraph under the finger (ite
   const p2 = el('p', [], 'Kökü de belli: hesap yanlış.');
   const word = el('strong', [], 'Kökü');
   p2.kids.push(word); word.parent = p2;
-  const md = el('div', ['chat-md'], '', [p1, p2]);
+  const md = el('div', ['markdown-body'], '', [p1, p2]);
   const row = el('div', ['chat-row'], '', [md]);
 
   it('the paragraph pressed, not the first one', () => {
@@ -119,7 +119,7 @@ describe('pressedBlock: the long press picks the paragraph under the finger (ite
   });
   it('a one-paragraph message is the message as a whole', () => {
     const only = el('p', [], 'Tek paragraf.');
-    const r = el('div', [], '', [el('div', ['chat-md'], '', [only])]);
+    const r = el('div', [], '', [el('div', ['markdown-body'], '', [only])]);
     expect(pressedBlock(wrap(only) as Element, wrap(r) as HTMLElement)).toBeNull();
     expect(blockText(null)).toBe('');
   });

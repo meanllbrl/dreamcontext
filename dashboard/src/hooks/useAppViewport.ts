@@ -83,8 +83,10 @@ export function undoPageScroll(win: Pick<Window, 'scrollX' | 'scrollY' | 'scroll
 }
 
 /** How long the window takes to follow the keyboard down, and its curve (iOS's keyboard: a gentle
- *  start, then most of the way, then a soft landing). */
-export const KEYBOARD_CLOSE_MS = 280;
+ *  start, then most of the way, then a soft landing). Measured on the owner's iPhone (iOS 26,
+ *  2026-12-12 16:12 recording): the keys vanish in one frame and the form bar slides down in about
+ *  170-200 ms; at 280 ms the composer trailed the bar and a blank band showed under it. */
+export const KEYBOARD_CLOSE_MS = 220;
 /** A cubic-bezier(x1, y1, x2, y2) easing as a function of time (0..1), solved by bisection. */
 export function bezierEase(x1: number, y1: number, x2: number, y2: number): (t: number) => number {
   const at = (a: number, b: number, s: number) => 3 * a * s * (1 - s) ** 2 + 3 * b * s * s * (1 - s) + s ** 3;

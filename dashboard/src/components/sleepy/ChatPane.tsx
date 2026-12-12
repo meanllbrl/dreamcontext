@@ -759,6 +759,10 @@ function dayChipOnScroll(el: HTMLElement, byHim: boolean): void {
 
 /** Blur the composer's or the find bar's field when it holds the focus and the tap was elsewhere. */
 function blurTextField(target: Element): void {
+  // The iOS haptic engine's own click (lib/haptics.ts: the armed label forwards the tap to its
+  // hidden switch) is the SAME tap a second time. Counted as a tap elsewhere it put away the
+  // keyboard the first one had just raised (the long-press menu's Reply, 2026-12-12 Simulator).
+  if (target.closest('[data-haptic-engine]')) return;
   const held = document.activeElement;
   if (!(held instanceof HTMLElement) || !held.matches('.chat-cmp-input, .chat-find-input')) return;
   if (held.matches('.chat-find-input') && target.closest('.chat-find')) return;
@@ -2270,8 +2274,10 @@ export function ChatPane({
     const ro = new ResizeObserver(() => {
       if (stickRef.current) scrollToBottom();
       else holdAnchorSteady();
-      // Content growing below a resting view moves no offset and fires no scroll event.
-      if (el.clientHeight > 0) setAtBottom(isAtBottom(el));
+      // Content growing below a resting view moves no offset and fires no scroll event. A view
+      // that follows counts as at the end: on a phone the follow glides a few frames behind the
+      // newest line (`easeFollowTo`), and ↓ must not blink in and out under every line.
+      if (el.clientHeight > 0) setAtBottom(stickRef.current || isAtBottom(el));
       drawReplyLinesRef.current();
       // Content growing ABOVE an unpinned view moves the card without a scroll event of
       // its own — the rail would otherwise still be showing a card that is back in view.
@@ -3662,7 +3668,7 @@ export function ChatPane({
             atBottomRef.current = bottomNow;
             scrollMirror(() => {
               setComposerFolded((prev) => (!readerMoving && !stuckNow ? prev : nextComposerFolded(prev, stuckNow, metrics)));
-              setAtBottom(bottomNow);
+              setAtBottom(stuckNow || bottomNow);
             });
             restoreTopRef.current = nextRestoreTop(restoreTopRef.current, metrics);
             prevTopRef.current = el.scrollTop;

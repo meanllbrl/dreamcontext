@@ -351,6 +351,9 @@ function RateRow({ session, run, onPick }: { session: { agent?: string | null; s
   return <MenuRow action={{ key: 'rate', label: t('phone.msg.rate'), icon: 'star', run }} onPick={onPick} />;
 }
 
+/** A message's own words: an answer's rendered markdown, his bubble. (It was `.chat-md`, a class
+ *  no message carries, so "Select text" always fell through to the message's FIRST paragraph.) */
+const WORDS = '.markdown-body, .chat-msg-user-bubble';
 /** A message's blocks: what one long press picks out of an answer. */
 const BLOCKS = 'p, li, blockquote, pre, h1, h2, h3, h4, h5, h6, td, th';
 /**
@@ -359,9 +362,10 @@ const BLOCKS = 'p, li, blockquote, pre, h1, h2, h3, h4, h5, h6, td, th';
  * innermost block wins (a paragraph inside a list item is that paragraph).
  */
 export function pressedBlock(target: Element | null, row: HTMLElement): HTMLElement | null {
-  const body = target?.closest('.chat-md, .chat-msg-user-bubble');
+  const body = target?.closest(WORDS);
   if (!target || !body || !row.contains(body)) return null;
-  if (body.querySelectorAll(BLOCKS).length < 2) return null;
+  // Counted over the whole message: an answer in sections draws one rendered body per section.
+  if (Array.from(row.querySelectorAll(BLOCKS)).filter((b) => b.closest(WORDS)).length < 2) return null;
   const block = target.closest<HTMLElement>(BLOCKS);
   return block && body.contains(block) && block !== body ? block : null;
 }
@@ -390,7 +394,7 @@ export function selectMessageText(row: HTMLElement | null, block?: HTMLElement |
   row.setAttribute('data-pg-select', '');
   // The paragraph he pressed, never the message's first one (owner 2026-12-12: "'Kökü de belli'
   // ile başlayan paragrafı seçmeye çalışıyorum ama ... select text dediğimde de en üsttekini seçiyor").
-  const body = (block && row.contains(block) ? block : null) ?? row.querySelector('.chat-msg-user-bubble, .chat-md, p') ?? row;
+  const body = (block && row.contains(block) ? block : null) ?? row.querySelector(`${WORDS}, p`) ?? row;
   try {
     const range = document.createRange();
     range.selectNodeContents(body);
