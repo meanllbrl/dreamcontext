@@ -22,6 +22,10 @@ describe('the phone widget section of the skill', () => {
     for (const word of ['**Widgets** tab', '**Waiting on you**', '**Now**', 'Add widget', '**long press**', '**Put on\n  iPhone Home Screen**', 'fixed address', 'drag to move']) expect(section).toContain(word);
   });
 
+  it('names the Threads widget, its Parameter and where its tap lands (threads-widget TW-AC9)', () => {
+    for (const word of ['**Threads widget**', '**Parameter** `threads`', 'opens Safari at the fixed address', 'newest unread post']) expect(section).toContain(word);
+  });
+
   it('names every block type, theme and tone the code knows', () => {
     for (const t of WIDGET_BLOCK_TYPES) expect(section).toContain(`"${t}"`);
     for (const t of WIDGET_THEMES) expect(section).toContain(t);

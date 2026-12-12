@@ -39,10 +39,14 @@ export interface WidgetEntry {
   scriptV?: 1 | 2;
   /** Per widget (absent = an entry written before multi-widget: the legacy arm). */
   widgets?: Record<string, WidgetConsent>;
-  /** A dreamcontext source (widget-ekleme-2 D8): the vault root (realpath) whose Super it shows.
-   *  Its key is {@link dcSourceKey} of that root; no App path ever writes such an entry. */
-  dc?: { vault: string };
+  /** A dreamcontext source (widget-ekleme-2 D8): the vault root (realpath) whose Super it shows,
+   *  under {@link dcSourceKey} of that root; or the one Threads widget (threads-widget D1), under
+   *  {@link THREADS_SOURCE}. No App path ever writes such an entry. */
+  dc?: DcScope;
 }
+
+/** What a dreamcontext source shows: one vault's Super, or Threads across every project. */
+export type DcScope = { vault: string } | { scope: 'threads' };
 
 export type WidgetStore = Record<string, WidgetEntry>;
 
@@ -89,8 +93,7 @@ export function readWidgetStore(home: string): WidgetStore {
         ...(typeof e.keySha256 === 'string' && HEX64.test(e.keySha256) ? { keySha256: e.keySha256 } : {}),
         ...(typeof e.since === 'string' && !Number.isNaN(Date.parse(e.since)) ? { since: e.since } : {}),
         ...(e.scriptV === 1 || e.scriptV === 2 ? { scriptV: e.scriptV } : {}),
-        ...(e.dc && typeof e.dc === 'object' && typeof (e.dc as { vault?: unknown }).vault === 'string' && (e.dc as { vault: string }).vault.startsWith('/')
-          ? { dc: { vault: (e.dc as { vault: string }).vault } } : {}),
+        ...readDc(hash, e.dc),
       };
       // "No map" = the own property is absent; `widgets: {}` is a map (strict arm, nothing served).
       if (own(e, 'widgets')) {
@@ -119,6 +122,19 @@ export function readWidgetStore(home: string): WidgetStore {
   } catch {
     return {};
   }
+}
+
+/**
+ * A dc entry's scope, kept only under the key it belongs to (threads-widget T1): `{scope:'threads'}`
+ * only under {@link THREADS_SOURCE}, `{vault}` only under that vault's {@link dcSourceKey}. Anything
+ * else is dropped, so a hand-edited store cannot point one source's key at another's data.
+ */
+function readDc(hash: string, raw: unknown): { dc?: DcScope } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const d = raw as { vault?: unknown; scope?: unknown };
+  if (d.scope === 'threads' && d.vault === undefined) return hash === THREADS_SOURCE ? { dc: { scope: 'threads' } } : {};
+  if (typeof d.vault === 'string' && d.vault.startsWith('/') && d.scope === undefined && hash !== THREADS_SOURCE && dcSourceKey(d.vault) === hash) return { dc: { vault: d.vault } };
+  return {};
 }
 
 function write(home: string, store: WidgetStore): void {
@@ -310,6 +326,25 @@ export type DcWidgetId = (typeof DC_WIDGET_IDS)[number];
 export const DC_WIDGET_SIZES: Readonly<Record<DcWidgetId, readonly WidgetSize[]>> = { waiting: ['small', 'medium', 'large'], now: ['small', 'medium'] };
 export const isDcWidgetId = (v: unknown): v is DcWidgetId => typeof v === 'string' && (DC_WIDGET_IDS as readonly string[]).includes(v);
 
+/** The Threads widget (threads-widget D1): one widget over every project, its own source. */
+export const THREADS_ID = 'threads' as const;
+export const THREADS_SIZES: readonly WidgetSize[] = ['small', 'medium', 'large'];
+/** The Threads source key: 16 hex of sha256('dc:threads'), fixed (a vault root always starts with `/`). */
+export const THREADS_SOURCE = createHash('sha256').update('dc:threads', 'utf-8').digest('hex').slice(0, 16);
+
+/** Which dreamcontext source: a vault root (an absolute path), or `'threads'`. */
+export type DcOf = string;
+export type DcAnyId = DcWidgetId | typeof THREADS_ID;
+
+/** One dreamcontext source (T1): its key, its scope, its widget ids and their sizes. */
+export function dcSource(of: DcOf): { key: string; dc: DcScope; ids: readonly DcAnyId[]; sizes: (id: DcAnyId) => readonly WidgetSize[] } {
+  if (of === 'threads') return { key: THREADS_SOURCE, dc: { scope: 'threads' }, ids: [THREADS_ID], sizes: () => THREADS_SIZES };
+  return { key: dcSourceKey(of), dc: { vault: dcVaultRoot(of) }, ids: DC_WIDGET_IDS, sizes: (id) => DC_WIDGET_SIZES[id as DcWidgetId] ?? [] };
+}
+
+/** Is this dc scope the Threads source? */
+export const isThreadsDc = (dc: DcScope | undefined): dc is { scope: 'threads' } => !!dc && 'scope' in dc && dc.scope === 'threads';
+
 /** A vault root as the dc source records it: its realpath (the folder may be gone: the path as given). */
 export function dcVaultRoot(root: string): string {
   try { return realpathSync(root); } catch { return root; }
@@ -321,35 +356,37 @@ export function dcSourceKey(vaultRoot: string): string {
 }
 
 /**
- * Add one of a vault's dreamcontext widgets (D4): on top of the board, at the asked size when
- * allowed. Already on: nothing moves. No consent: the data is his own (D8).
+ * Add one of a dreamcontext source's widgets (D4; threads-widget T1): on top of the board, at the
+ * asked size when allowed. Already on: nothing moves. No consent: the data is his own (D8).
+ * `of`: a vault root, or `'threads'`; an id of the other source is refused.
  */
-export function placeDcWidget(home: string, vaultRoot: string, id: DcWidgetId, size?: WidgetSize): WidgetEntry {
-  const key = dcSourceKey(vaultRoot);
+export function placeDcWidget(home: string, of: DcOf, id: DcAnyId, size?: WidgetSize): WidgetEntry {
+  const src = dcSource(of);
+  if (!src.ids.includes(id)) throw new Error("that widget is not one of this source's");
   const store = readWidgetStore(home);
-  const prev = store[key];
+  const prev = store[src.key];
   if (prev && !prev.dc) throw new Error('that key belongs to an App');
   const map = { ...(prev?.widgets ?? {}) };
-  if (!map[id]?.on) map[id] = { on: true, order: topOrder(store), size: pickSize(size, DC_WIDGET_SIZES[id])! };
+  if (!map[id]?.on) map[id] = { on: true, order: topOrder(store), size: pickSize(size ?? (id === THREADS_ID ? 'medium' : undefined), src.sizes(id))! };
   const entry: WidgetEntry = {
     on: true,
     ...(prev?.keySha256 ? { keySha256: prev.keySha256 } : {}),
     since: prev?.since ?? new Date().toISOString(),
     ...(prev?.scriptV ? { scriptV: prev.scriptV } : {}),
     widgets: map,
-    dc: { vault: dcVaultRoot(vaultRoot) },
+    dc: src.dc,
   };
-  store[key] = entry;
+  store[src.key] = entry;
   write(home, store);
   return entry;
 }
 
 /**
- * Remove one of a vault's dreamcontext widgets; the last one removed drops the entry and its
+ * Remove one of a dreamcontext source's widgets; the last one removed drops the entry and its
  * Home Screen key (as an App's last off does). false = it was not on.
  */
-export function unplaceDcWidget(home: string, vaultRoot: string, id: DcWidgetId): boolean {
-  const key = dcSourceKey(vaultRoot);
+export function unplaceDcWidget(home: string, of: DcOf, id: DcAnyId): boolean {
+  const key = dcSource(of).key;
   const store = readWidgetStore(home);
   const prev = store[key];
   if (!prev?.dc || !prev.widgets?.[id]) return false;
@@ -362,8 +399,8 @@ export function unplaceDcWidget(home: string, vaultRoot: string, id: DcWidgetId)
 }
 
 /** Store the dc source's new Home Screen key (C2 `/dc/install`): the earlier copy stops. */
-export function setDcKey(home: string, vaultRoot: string, key: string): boolean {
-  const k = dcSourceKey(vaultRoot);
+export function setDcKey(home: string, of: DcOf, key: string): boolean {
+  const k = dcSource(of).key;
   const store = readWidgetStore(home);
   const e = store[k];
   if (!e?.dc || !e.on) return false;
@@ -441,16 +478,36 @@ function boardMarksPath(home: string): string {
   return join(widgetsDir(home), 'board.json');
 }
 
-/** The board was seeded once with dreamcontext's two widgets (D3): a later empty board stays empty. */
-export function dcSeeded(home: string): boolean {
+interface BoardMarks { dcSeeded?: true; threadsSeeded?: true }
+
+function readMarks(home: string): BoardMarks {
   try {
     assertWidgetsDir(home);
-    const raw = readJsonStrict(boardMarksPath(home)) as { dcSeeded?: unknown } | null;
-    return raw?.dcSeeded === true;
-  } catch { return false; }
+    const raw = readJsonStrict(boardMarksPath(home)) as Record<string, unknown> | null;
+    return { ...(raw?.dcSeeded === true ? { dcSeeded: true } : {}), ...(raw?.threadsSeeded === true ? { threadsSeeded: true } : {}) };
+  } catch { return {}; }
+}
+
+/** Read, merge, write: one mark never drops the other (threads-widget D8). */
+function markBoard(home: string, mark: keyof BoardMarks): void {
+  assertWidgetsDir(home);
+  writeJsonAtomic(boardMarksPath(home), { ...readMarks(home), [mark]: true });
+}
+
+/** The board was seeded once with dreamcontext's two widgets (D3): a later empty board stays empty. */
+export function dcSeeded(home: string): boolean {
+  return readMarks(home).dcSeeded === true;
 }
 
 export function markDcSeeded(home: string): void {
-  assertWidgetsDir(home);
-  writeJsonAtomic(boardMarksPath(home), { dcSeeded: true });
+  markBoard(home, 'dcSeeded');
+}
+
+/** The board was seeded once with Threads (threads-widget D8): removed stays removed. */
+export function threadsSeeded(home: string): boolean {
+  return readMarks(home).threadsSeeded === true;
+}
+
+export function markThreadsSeeded(home: string): void {
+  markBoard(home, 'threadsSeeded');
 }

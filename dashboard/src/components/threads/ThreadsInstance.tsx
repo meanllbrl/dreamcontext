@@ -18,7 +18,7 @@ import { PhoneStrip } from '../phone/glass/PhoneStrip';
 import { GlassButton } from '../phone/glass/GlassButton';
 import {
   EMPTY_FILTERS, localDay, pendingYes, phoneBack, phoneChannelChips, sayErrorKey, selectionGone,
-  type ChannelSel, type FeedFilterState, type FeedPost, type PhoneStep,
+  type ChannelSel, type FeedFilterState, type FeedPost, type PhoneStep, type ThreadsTarget,
 } from './threadsModel';
 import '../sleepy/ChatPane.css';
 import '../sleepy/chat/composer.css';
@@ -40,12 +40,14 @@ type Dialog = null | { kind: 'create' } | { kind: 'details'; edit: null | 'name'
  * needs-yes post waiting on him rides on top as a Yes / No / Open card (C's card). The server
  * answers the phone view, so a phone only ever sees exposed projects.
  */
-export function ThreadsInstance({ shown, nonce, onExit, phone = false }: {
+export function ThreadsInstance({ shown, nonce, onExit, phone = false, target = null }: {
   shown: boolean;
   nonce: number;
   /** The window's way back (the phone's back from the channel list, Esc with nothing open). */
   onExit(): void;
   phone?: boolean;
+  /** What this press opens (threads-widget T5): a widget's post, or Unreads; null = a plain press. */
+  target?: ThreadsTarget | null;
 }) {
   const clientRef = useRef<QueryClient | null>(null);
   if (clientRef.current === null) clientRef.current = createInstanceQueryClient();
@@ -58,13 +60,13 @@ export function ThreadsInstance({ shown, nonce, onExit, phone = false }: {
     <div className={`project-instance threads-instance${phone ? ' threads-instance--phone' : ''}`} data-instance="threads"
       data-shell="new" data-active={shown ? 'true' : undefined} hidden={!shown} inert={!shown} data-testid="threads-instance">
       <QueryClientProvider client={queryClient}>
-        <ThreadsWindow shown={shown} nonce={nonce} onExit={onExit} phone={phone} />
+        <ThreadsWindow shown={shown} nonce={nonce} onExit={onExit} phone={phone} target={target} />
       </QueryClientProvider>
     </div>
   );
 }
 
-function ThreadsWindow({ shown, nonce, onExit, phone }: { shown: boolean; nonce: number; onExit(): void; phone: boolean }) {
+function ThreadsWindow({ shown, nonce, onExit, phone, target }: { shown: boolean; nonce: number; onExit(): void; phone: boolean; target: ThreadsTarget | null }) {
   const { t } = useI18n();
   const [sel, setSel] = useState<ChannelSel>('all');
   const [filters, setFilters] = useState<FeedFilterState>(EMPTY_FILTERS);
@@ -81,13 +83,29 @@ function ThreadsWindow({ shown, nonce, onExit, phone }: { shown: boolean; nonce:
   const [held, setHeld] = useState<{ post: FeedPost; word: YesWord } | null>(null);
   const [yesError, setYesError] = useState<{ ref: string; text: string } | null>(null);
 
-  // Every Threads press lands on All again, nothing open (the Global team rule, Decision 8).
+  // Every Threads press lands on All again, nothing open (the Global team rule, Decision 8). A
+  // widget's press (threads-widget T5) then opens its post, or turns Unreads on; a plain press after
+  // a widget turned Unreads on turns it off again, so the tab bar opens Threads as before.
+  const widgetUnread = useRef(false);
   useEffect(() => {
     setSel('all');
-    setOpenRef(null);
     setDialog(null);
-    setStep('feed');
     setHeld(null);
+    if (target?.kind === 'post') {
+      setOpenRef(target.ref);
+      setStep(phone ? 'thread' : 'feed');
+      return;
+    }
+    setOpenRef(null);
+    setStep('feed');
+    if (target?.kind === 'unread') {
+      widgetUnread.current = true;
+      setFilters((f) => ({ ...f, unreadOnly: true }));
+    } else if (widgetUnread.current) {
+      widgetUnread.current = false;
+      setFilters((f) => ({ ...f, unreadOnly: false }));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a press is its nonce; target rides with it
   }, [nonce]);
 
   const unreadQ = useThreadsUnreadQuery();

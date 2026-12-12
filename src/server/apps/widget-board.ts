@@ -37,9 +37,15 @@ import { listVaults } from '../../lib/vaults.js';
 import { listApps, projectOfRecord, type AppRecord } from '../../lib/apps/registry.js';
 import { WIDGET_SIZES, type WidgetDoc, type WidgetSize } from '../../lib/apps/widget/doc.js';
 import {
-  boardSlots, dcEntryForKey, dcSeeded, dcSourceKey, dcVaultRoot, DC_WIDGET_SIZES, isDcWidgetId, markDcSeeded, newWidgetKey,
-  placeDcWidget, readWidgetStore, reorderNamed, setDcKey, setWidgetSize, unplaceDcWidget, type DcWidgetId, type WidgetStore,
+  boardSlots, dcEntryForKey, dcSeeded, dcSourceKey, dcVaultRoot, DC_WIDGET_SIZES, isDcWidgetId, isThreadsDc, markDcSeeded, markThreadsSeeded, newWidgetKey,
+  placeDcWidget, readWidgetStore, reorderNamed, setDcKey, setWidgetSize, threadsSeeded, THREADS_ID, THREADS_SIZES, THREADS_SOURCE, unplaceDcWidget,
+  type DcWidgetId, type WidgetEntry, type WidgetStore,
 } from '../../lib/apps/widget/store.js';
+import { buildThreadsFeed, threadsViewOpts, type FeedPost } from '../../lib/threads/feed.js';
+import { parseRef } from '../../lib/threads/ref.js';
+import { threadsWidgetModel, type Attach, type FaceLook, type ThreadsWidgetModel } from '../../lib/threads/widget-rows.js';
+import type { AgentFace } from '../../lib/agents/figure.js';
+import { mapLimit, threadsWidgetImage, type ThreadsImageSrc } from './threads-widget-images.js';
 import { phoneScript, phoneScriptName } from '../../lib/apps/widget/phone-script.js';
 import { readSuperState, superStatePath } from '../../lib/super/store.js';
 import { superDigestFor } from '../../lib/super/phone-mirror.js';
@@ -73,6 +79,12 @@ export interface BoardDeps {
   superMtime: (contextRoot: string) => number;
   appFace: typeof widgetBoardFace;
   now: () => number;
+  /** The unread posts of ONE Threads scan in a view: a phone's exposed projects, or null (the Mac: all). */
+  threadsUnread: (exposed: readonly string[] | null, home: string) => FeedPost[];
+  /** A Home Screen picture (T4b), null when it is not a real contained picture. */
+  threadImage: (src: ThreadsImageSrc) => Promise<string | null>;
+  /** A ref may be sent as data only when it parses (a registered vault, a valid author and stamp). */
+  refOk: (ref: string, home: string) => boolean;
 }
 
 const realDeps: BoardDeps = {
@@ -86,11 +98,19 @@ const realDeps: BoardDeps = {
   superMtime: (cr) => { try { return statSync(superStatePath(cr)).mtimeMs; } catch { return 0; } },
   appFace: widgetBoardFace,
   now: () => Date.now(),
+  threadsUnread: (exposed, home) => buildThreadsFeed({ ...threadsViewOpts(exposed), home, filters: { unread: true } }).posts,
+  threadImage: threadsWidgetImage,
+  refOk: (ref, home) => parseRef(ref, home) !== null,
 };
 
 let deps: BoardDeps = realDeps;
-/** `first`: the widget the owner pressed "Put on iPhone Home Screen" on; the script draws it by default. */
-const tickets = new Map<string, { root: string; exp: number; first?: DcWidgetId }>();
+/**
+ * One-time install tickets, tagged: a vault's ticket installs only that vault's source, the Threads
+ * ticket only the Threads source (neither can mint the other's key).
+ * `first`: the widget the owner pressed "Put on iPhone Home Screen" on; the script draws it by default.
+ */
+type Ticket = { kind: 'vault'; root: string; exp: number; first?: DcWidgetId } | { kind: 'threads'; exp: number };
+const tickets = new Map<string, Ticket>();
 
 /** The widgets of a dc entry that are on, in board order (Waiting on you first). */
 const dcOn = (entry: WidgetStore[string] | undefined): DcWidgetId[] =>
@@ -173,6 +193,9 @@ export interface BoardItem {
   /** A Home Screen copy holds a key for this source. */
   installed: boolean;
   every: number;
+  /** The Threads widget (threads-widget T3): its scope, and its faces and posts (null: Threads could not be read). */
+  scope?: 'threads';
+  threads?: ThreadsWidgetModel | null;
 }
 
 export interface Board { items: BoardItem[]; homeScreen: { dc: 'ok' | 'no_fixed_host' } }
@@ -237,19 +260,60 @@ async function seed(vaults: readonly VaultView[], facts: (v: VaultView) => Promi
   bumpWidgets();
 }
 
+/** threads-widget D8: the first board that sees at least one project puts Threads (medium) on top, once. */
+function seedThreads(vaults: readonly VaultView[]): void {
+  const home = deps.home();
+  if (!vaults.length || threadsSeeded(home)) return;
+  placeDcWidget(home, 'threads', THREADS_ID, 'medium');
+  markThreadsSeeded(home);
+  bumpWidgets();
+}
+
+export const THREADS_WORDS = { title: 'Threads', line: 'New posts from your agents', failed: 'Threads could not be read.' } as const;
+
+/** The project names a caller's Threads view covers: null on the Mac (every project). */
+const threadsView = (c: Caller | 'rows', vaults: readonly VaultView[]): string[] | null => (c === 'desktop' ? null : vaults.map((v) => v.name));
+
+/** The Threads model of one scan in a caller's view; null when Threads could not be read. */
+function threadsModelFor(c: Caller | 'rows', vaults: readonly VaultView[]): ThreadsWidgetModel | null {
+  try { return threadsWidgetModel(deps.threadsUnread(threadsView(c, vaults), deps.home()), deps.now()); } catch { return null; }
+}
+
+function threadsItem(slotSize: BoardItem['size'] | undefined, entry: WidgetEntry, model: ThreadsWidgetModel | null): BoardItem {
+  const sizes = [...THREADS_SIZES];
+  return {
+    source: 'dc', key: THREADS_SOURCE, vault: '', scope: 'threads', id: THREADS_ID, title: THREADS_WORDS.title,
+    size: sizeOf(slotSize, sizes), sizes, state: 'on', doc: null, image: null,
+    fetchedAt: model ? new Date(deps.now()).toISOString() : null,
+    error: model ? null : { code: 'read_failed', text: THREADS_WORDS.failed },
+    count: model?.count ?? 0, threads: model,
+    installed: !!entry.keySha256, every: DC_EVERY,
+  };
+}
+
 export async function buildBoard(c: Caller, opts: { seed?: boolean } = {}): Promise<Board> {
   const vaults = visibleVaults(c);
   const facts = superReader();
-  if (opts.seed) { try { await seed(vaults, facts); } catch { /* the board still answers */ } }
+  if (opts.seed) {
+    try { await seed(vaults, facts); } catch { /* the board still answers */ }
+    try { seedThreads(vaults); } catch { /* the board still answers */ }
+  }
   const home = deps.home();
   const store = readWidgetStore(home);
   const apps = deps.apps();
   const items: BoardItem[] = [];
   for (const slot of boardSlots(store)) {
     const entry = store[slot.source];
+    if (entry.dc && isThreadsDc(entry.dc)) {
+      // Threads spans every project the caller sees; with none, there is nothing to show.
+      if (slot.id !== THREADS_ID || slot.source !== THREADS_SOURCE || !vaults.length) continue;
+      items.push(threadsItem(slot.size, entry, threadsModelFor(c, vaults)));
+      continue;
+    }
     if (entry.dc) {
       if (!isDcWidgetId(slot.id)) continue;
-      const v = vaults.find((x) => x.root === entry.dc!.vault);
+      const root = entry.dc.vault;
+      const v = vaults.find((x) => x.root === root);
       if (!v) continue;
       const f = await facts(v);
       const sizes = [...DC_WIDGET_SIZES[slot.id]];
@@ -292,6 +356,8 @@ export interface GallerySource {
   vault: string;
   slug?: string;
   running?: boolean;
+  /** The Threads source: a static row (no count, no scan), the first of the first dreamcontext group. */
+  scope?: 'threads';
   widgets: Array<{ id: string; title: string; line: string; sizes: WidgetSize[]; every: number; added: boolean; state?: 'on' | 'changed' | 'off'; doc?: WidgetDoc | null; rows?: string[]; count?: number }>;
 }
 
@@ -301,6 +367,13 @@ export async function buildGallery(c: Caller): Promise<{ sources: GallerySource[
   const home = deps.home();
   const store = readWidgetStore(home);
   const sources: GallerySource[] = [];
+  // D9: Threads once, static (no scan when the gallery opens), while the caller sees a project.
+  if (vaults.length) {
+    sources.push({
+      source: 'dc', key: THREADS_SOURCE, scope: 'threads', name: 'dreamcontext', vault: '',
+      widgets: [{ id: THREADS_ID, title: THREADS_WORDS.title, line: THREADS_WORDS.line, sizes: [...THREADS_SIZES], every: DC_EVERY, added: !!(isThreadsDc(store[THREADS_SOURCE]?.dc) && store[THREADS_SOURCE]?.widgets?.[THREADS_ID]?.on) }],
+    });
+  }
   for (const v of vaults) {
     const f = await facts(v);
     if (!f.handed) continue;
@@ -399,6 +472,20 @@ export async function handleDcToggle(req: IncomingMessage, res: ServerResponse):
   const c = gate(req, res, true);
   if (!c) return;
   const body = (await parseJsonBody(req)) ?? {};
+  // The Threads widget (threads-widget T3): `{scope:'threads', on}`, no vault.
+  if (body.scope !== undefined) {
+    if (body.scope !== 'threads' || typeof body.on !== 'boolean') { sendError(res, 400, 'bad_body', 'Send {"scope": "threads", "on": true|false}.'); return; }
+    if (body.on) {
+      if (!visibleVaults(c).length) { sendError(res, 409, 'no_project', 'No project is open to this device.'); return; }
+      const size = typeof body.size === 'string' && (THREADS_SIZES as readonly string[]).includes(body.size) ? (body.size as WidgetSize) : 'medium';
+      placeDcWidget(deps.home(), 'threads', THREADS_ID, size);
+    } else {
+      unplaceDcWidget(deps.home(), 'threads', THREADS_ID);
+    }
+    bumpWidgets();
+    answer(res, await buildBoard(c));
+    return;
+  }
   if (!isDcWidgetId(body.id) || typeof body.on !== 'boolean') { sendError(res, 400, 'bad_body', 'Send {"vault", "id": "waiting"|"now", "on": true|false}.'); return; }
   const v = vaultOf(c, body.vault, res);
   if (!v) return;
@@ -422,6 +509,21 @@ export async function handleDcInstall(req: IncomingMessage, res: ServerResponse)
   if (!c) { sendError(res, 403, 'forbidden', 'Not here.'); return; }
   if (!ownerInstallGate(req, res)) return;
   const body = (await parseJsonBody(req)) ?? {};
+  if (body.scope !== undefined) {
+    if (body.scope !== 'threads') { sendError(res, 400, 'bad_body', 'Send {"scope": "threads"}.'); return; }
+    const entry = readWidgetStore(deps.home())[THREADS_SOURCE];
+    if (!isThreadsDc(entry?.dc) || !entry?.on || !entry.widgets?.[THREADS_ID]?.on) { sendError(res, 409, 'widget_off', 'Add the Threads widget first.'); return; }
+    if (!visibleVaults(c).length) { sendError(res, 409, 'no_project', 'No project is open to this device.'); return; }
+    const origin = deps.phoneOrigin();
+    if (!deps.fixedHost() || !origin) { sendError(res, 409, 'no_fixed_host', "Needs your Mac's fixed address. It is on a temporary one now."); return; }
+    const now = deps.now();
+    for (const [k, t] of tickets) if (t.kind === 'threads' || t.exp <= now) tickets.delete(k);
+    const ticket = randomBytes(16).toString('hex');
+    tickets.set(ticket, { kind: 'threads', exp: now + TICKET_TTL_MS });
+    res.setHeader('Cache-Control', 'no-store');
+    sendJson(res, 200, { url: `${origin}/__widget/install?t=${ticket}`, expiresAt: new Date(now + TICKET_TTL_MS).toISOString() });
+    return;
+  }
   const v = vaultOf(c, body.vault, res);
   if (!v) return;
   const entry = readWidgetStore(deps.home())[dcSourceKey(v.path)];
@@ -432,9 +534,9 @@ export async function handleDcInstall(req: IncomingMessage, res: ServerResponse)
   const origin = deps.phoneOrigin();
   if (!deps.fixedHost() || !origin) { sendError(res, 409, 'no_fixed_host', "Needs your Mac's fixed address. It is on a temporary one now."); return; }
   const now = deps.now();
-  for (const [k, t] of tickets) if (t.root === v.root || t.exp <= now) tickets.delete(k);
+  for (const [k, t] of tickets) if ((t.kind === 'vault' && t.root === v.root) || t.exp <= now) tickets.delete(k);
   const ticket = randomBytes(16).toString('hex');
-  tickets.set(ticket, { root: v.root, exp: now + TICKET_TTL_MS, first });
+  tickets.set(ticket, { kind: 'vault', root: v.root, exp: now + TICKET_TTL_MS, first });
   res.setHeader('Cache-Control', 'no-store');
   sendJson(res, 200, { url: `${origin}/__widget/install?t=${ticket}`, expiresAt: new Date(now + TICKET_TTL_MS).toISOString() });
 }
@@ -467,9 +569,118 @@ function failed(ip: string): void {
 
 /** The vault a dc entry names, while it is registered and exposed (C6), else null. */
 function liveVault(store: WidgetStore, source: string): VaultView | null {
-  const e = store[source];
-  if (!e?.dc) return null;
-  return visibleVaults('rows').find((v) => v.root === e.dc!.vault && dcSourceKey(v.path) === source) ?? null;
+  const dc = store[source]?.dc;
+  if (!dc || !('vault' in dc)) return null;
+  return visibleVaults('rows').find((v) => v.root === dc.vault && dcSourceKey(v.path) === source) ?? null;
+}
+
+// ─── The Threads widget's Home Screen answer (threads-widget T4, T4b) ───────
+
+/** A face as the Scriptable copy draws it: a picture key into `imgs`, else the figure, else initials. */
+export interface HomeLook { img?: string; figure?: AgentFace; initials: string; tone: number }
+export type HomeAttach = { kind: 'image'; img?: string } | { kind: 'file'; ext: string };
+export interface HomeThreads {
+  count: number;
+  priority: boolean;
+  more: number;
+  faces: Array<{ who: string; project: string; n: number; priority: boolean; look: HomeLook; attach?: HomeAttach; open?: string }>;
+  posts: Array<{ who: string; project: string; at: string; title: string; snippet: string; priority: boolean; look: HomeLook; attach?: HomeAttach; ref?: string }>;
+}
+
+/** The answer's ceiling (D14): pictures are dropped, newest-last, until it fits. */
+export const THREADS_PAYLOAD_MAX = 256 * 1024;
+
+function initialsTone(who: string): { initials: string; tone: number } {
+  const letters = who.trim().split(/\s+/).filter(Boolean).map((w) => Array.from(w).find((ch) => /\p{L}|\p{N}/u.test(ch)) ?? '').filter(Boolean).slice(0, 2).join('');
+  let h = 0;
+  for (const ch of who) h = (h * 31 + (ch.codePointAt(0) ?? 0)) >>> 0;
+  return { initials: (letters || '?').toLocaleUpperCase(), tone: h % 8 };
+}
+
+/**
+ * The Home Screen copy of the model: no path, no file name, no body past the snippet. Photos,
+ * logos and pictures become keys into `imgs` (made by T4b; a failed one is simply absent); refs are
+ * sent only when they parse, as data the script builds its own link from.
+ */
+async function homeThreads(model: ThreadsWidgetModel, vaults: readonly VaultView[]): Promise<{ threads: HomeThreads; imgs: Record<string, string> }> {
+  const home = deps.home();
+  const rootOf = (project: string) => vaults.find((v) => v.name === project)?.contextRoot ?? null;
+  const jobs: Array<{ key: string; src: ThreadsImageSrc }> = [];
+  const keyOf = new Map<string, string>();
+  const want = (id: string, src: ThreadsImageSrc | null): string | undefined => {
+    if (!src) return undefined;
+    let key = keyOf.get(id);
+    if (!key) { key = `i${jobs.length}`; keyOf.set(id, key); jobs.push({ key, src }); }
+    return key;
+  };
+  const look = (l: FaceLook, who: string, project: string): HomeLook => {
+    const base = initialsTone(who);
+    const cr = rootOf(project);
+    if ('photo' in l) return { ...base, ...(l.figure ? { figure: l.figure } : {}), img: cr ? want(`p:${project}:${l.photo.slug}`, { kind: 'photo', contextRoot: cr, slug: l.photo.slug }) : undefined };
+    if ('figure' in l) return { ...base, figure: l.figure };
+    if ('logo' in l) return { ...base, img: cr ? want(`l:${project}`, { kind: 'logo', contextRoot: cr }) : undefined };
+    return { initials: l.initials, tone: l.tone };
+  };
+  const attach = (a: Attach | undefined): HomeAttach | undefined => {
+    if (!a) return undefined;
+    if (a.kind === 'file') return { kind: 'file', ext: a.ext };
+    const cr = rootOf(a.vault);
+    return { kind: 'image', ...(cr ? { img: want(`a:${a.vault}:${a.path}`, { kind: 'attach', contextRoot: cr, path: a.path }) } : {}) };
+  };
+  const ref = (r: string): string | undefined => (deps.refOk(r, home) ? r : undefined);
+  const clean = <T extends object>(o: T): T => JSON.parse(JSON.stringify(o)) as T;
+  const threads: HomeThreads = clean({
+    count: model.count,
+    priority: model.priority,
+    more: model.more,
+    faces: model.faces.map((f) => ({ who: f.who, project: f.project, n: f.n, priority: f.priority, look: look(f.look, f.who, f.project), attach: attach(f.attach), open: ref(f.open) })),
+    posts: model.posts.map((p) => ({ who: p.who, project: p.project, at: p.at, title: p.title, snippet: p.snippet, priority: p.priority, look: look(p.look, p.who, p.project), attach: attach(p.attach), ref: ref(p.ref) })),
+  });
+  const made = await mapLimit(jobs, 2, async (j) => ({ key: j.key, uri: await deps.threadImage(j.src) }));
+  const imgs: Record<string, string> = {};
+  for (const m of made) if (m.uri && m.uri.startsWith('data:image/jpeg;base64,')) imgs[m.key] = m.uri;
+  return { threads, imgs };
+}
+
+async function threadsRows(res: ServerResponse, entry: WidgetEntry, asked: string): Promise<void> {
+  if ((asked !== THREADS_ID && asked !== 'summary') || !deps.fixedHost() || !entry.widgets?.[THREADS_ID]?.on) { gone(res); return; }
+  const vaults = visibleVaults('rows');
+  if (!vaults.length) { gone(res); return; }
+  const widget = { id: THREADS_ID, title: THREADS_WORDS.title, sizes: [...THREADS_SIZES], every: DC_EVERY };
+  const head = { v: 1, app: { name: 'dreamcontext' }, widget, every: DC_EVERY };
+  const model = threadsModelFor('rows', vaults);
+  // A failed read sends no threads: the script draws its last good copy, never a false "all read".
+  if (!model) { sendRows(res, 200, { ...head, fetchedAt: null, threads: null, error: { code: 'read_failed', text: 'Okunamadı' } }); return; }
+  const { threads, imgs } = await homeThreads(model, vaults);
+  const body = { ...head, fetchedAt: new Date(deps.now()).toISOString(), threads, imgs };
+  const keys = Object.keys(imgs);
+  while (keys.length && Buffer.byteLength(JSON.stringify(body)) > THREADS_PAYLOAD_MAX) delete imgs[keys.pop()!];
+  sendRows(res, 200, body);
+}
+
+async function threadsInstall(req: IncomingMessage, res: ServerResponse, ip: string): Promise<void> {
+  const lang = pageLang(req);
+  const origin = deps.phoneOrigin();
+  const entry = readWidgetStore(deps.home())[THREADS_SOURCE];
+  if (!isThreadsDc(entry?.dc) || !entry?.on || !entry.widgets?.[THREADS_ID]?.on || !visibleVaults('rows').length || !deps.fixedHost() || !origin) {
+    failed(ip); sendPage(res, 410, gonePage(lang), true); return;
+  }
+  const name = 'dreamcontext Threads';
+  const key = newWidgetKey();
+  let script: string;
+  try {
+    script = phoneScript({ origin, fixed: true, key, every: DC_EVERY, name, appKey: THREADS_SOURCE, first: THREADS_ID });
+  } catch { sendPage(res, 410, gonePage(lang), true); return; }
+  if (!setDcKey(deps.home(), 'threads', key)) { sendPage(res, 410, gonePage(lang), true); return; }
+  bumpWidgets();
+  sendPage(res, 200, installPage({
+    what: THREADS_WORDS.title,
+    scriptName: phoneScriptName(name),
+    script,
+    params: [{ id: THREADS_ID, title: THREADS_WORDS.title }],
+    first: THREADS_ID,
+    lang,
+  }), true);
 }
 
 /**
@@ -490,12 +701,15 @@ async function answerRows(req: IncomingMessage, res: ServerResponse, pathname: s
   if (method !== 'GET' || !ip) { gone(res); return; }
   if (blocked(ip)) { res.setHeader('Retry-After', String(FAIL_WINDOW_MS / 1000)); sendRows(res, 429, { error: 'slow_down' }); return; }
   if (pathname === '/__widget/install') { await installRows(req, res, ip); return; }
-  const m = /^\/__widget\/(waiting|now|summary)\.json$/.exec(pathname);
+  const m = /^\/__widget\/(waiting|now|threads|summary)\.json$/.exec(pathname);
   const key = /^Bearer ([A-Za-z0-9_-]{20,128})$/.exec(String(req.headers.authorization ?? ''))?.[1] ?? '';
   const store = readWidgetStore(deps.home());
   const hit = key ? dcEntryForKey(store, key) : null;
   if (!hit) { failed(ip); gone(res); return; }
   if (!m) { gone(res); return; }
+  // The Threads key answers `threads` and `summary` only; a vault's key never answers `threads`.
+  if (isThreadsDc(hit.entry.dc)) { await threadsRows(res, hit.entry, m[1]); return; }
+  if (m[1] === 'threads') { gone(res); return; }
   // summary.json = the first widget that is on (an App's empty Parameter does the same, `pick(null)`).
   const id: DcWidgetId | undefined = m[1] === 'summary' ? dcOn(hit.entry)[0] : (m[1] as DcWidgetId);
   const v = liveVault(store, hit.source);
@@ -519,16 +733,17 @@ async function installRows(req: IncomingMessage, res: ServerResponse, ip: string
   try { t = new URL(req.url ?? '/', 'http://x').searchParams.get('t') ?? ''; } catch { t = ''; }
   const ticket = /^[0-9a-f]{32}$/.test(t) ? tickets.get(t) : undefined;
   if (ticket) tickets.delete(t);
+  if (ticket?.kind === 'threads' && ticket.exp > deps.now()) { await threadsInstall(req, res, ip); return; }
   const origin = deps.phoneOrigin();
   const store = readWidgetStore(deps.home());
-  const v = ticket && ticket.exp > deps.now() ? visibleVaults('rows').find((x) => x.root === ticket.root) ?? null : null;
+  const v = ticket?.kind === 'vault' && ticket.exp > deps.now() ? visibleVaults('rows').find((x) => x.root === ticket.root) ?? null : null;
   const source = v ? dcSourceKey(v.path) : '';
   const entry = v ? store[source] : undefined;
   if (!v || !entry?.dc || !entry.on || !deps.fixedHost() || !origin) { failed(ip); sendPage(res, 410, gonePage(lang), true); return; }
   const many = visibleVaults('rows').filter((x) => store[dcSourceKey(x.path)]?.dc).length > 1;
   const on = dcOn(entry);
   // The pressed widget, while it is still on; else the script asks the summary (the first one on).
-  const first = ticket?.first && on.includes(ticket.first) ? ticket.first : undefined;
+  const first = ticket?.kind === 'vault' && ticket.first && on.includes(ticket.first) ? ticket.first : undefined;
   // A copy made for one widget carries its name, so saving it never turns another widget's copy into it.
   const base = many ? `dreamcontext ${v.name}` : 'dreamcontext';
   const name = first ? `${base} ${DC_WORDS[first].title}` : base;

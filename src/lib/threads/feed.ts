@@ -180,6 +180,12 @@ export interface FeedOptions {
   now?: Date;
 }
 
+/** The feed's view for a caller: a phone's exposed project names (its phone view), or null for the
+ *  Mac (every project). The Threads tab, its badge and the Threads widget all read through this. */
+export function threadsViewOpts(exposed: readonly string[] | null): Pick<FeedOptions, 'phone'> {
+  return exposed ? { phone: { exposed: [...exposed] } } : {};
+}
+
 export interface FeedResult {
   posts: FeedPost[];
   /** Vault names whose threads could not be read: "<project>'s threads couldn't load · Retry". */

@@ -11,6 +11,13 @@
  * drag and every request the phone sends are real.
  * The server side of each route is pinned by tests/unit/apps-widget-{board,dc,dc-host}.test.ts.
  *
+ * threads-widget (TW-AC6..9): the real first board also seeds Threads (medium, on top) over two
+ * real posts written into the scratch project (one with a picture): its face, badge and picture
+ * chip, a third post showing up live, a face tap opening that post and the badge dropping after
+ * it is read. Stubbed Threads boards then draw small / medium with +N / large with posts / All
+ * caught up / Mac asleep at 390 dark and light; Add widget shows Threads as its first row; and a
+ * cold phone (no cookie) opening /#threads/post/<ref> signs in and lands on that post.
+ *
  *   npm run build && node scripts/verify/phone-widgets.mjs
  * Screenshots: tmp/verify/phone-widgets/*.png (+ OUT_DIR copies when set)
  */
@@ -67,6 +74,8 @@ function setupScratch() {
     v: 1, session: '11111111-2222-4333-8444-555555555555', enabled: true, containers: [], groups: [], view: { mode: 'float' }, children: {},
     queue: [], notes: [],
   }));
+  mkdirSync(join(PROJ, '_dream_context', 'state', 'assets'), { recursive: true });
+  copyFileSync(join(REPO, 'dashboard', 'public', 'logo.png'), join(PROJ, '_dream_context', 'state', 'assets', 'shot.png'));
 }
 
 async function startServer(port) {
@@ -123,8 +132,30 @@ const SERI = appItem(EGE, 'ege', 'Ege', 'seri', 'Seri', { big: { value: '12', la
 const TOPLAM = appItem(WALLET, 'wallet', 'Wallet', 'toplam', 'Toplam', { big: { value: '412.300', sub: '+1,2% bugün', tone: undefined } }, { fetchedAt: ago(8) });
 const KALORI = appItem(EGE, 'ege', 'Ege', 'kalori', 'Kalori', { blocks: [{ type: 'ring', value: 1450, max: 2200, unit: 'kcal', tone: 'accent' }] });
 let BOARD = { items: [dc('waiting'), dc('now'), SERI, TOPLAM], homeScreen: { dc: 'ok' } };
+// The Threads widget's stub faces (threads-widget mockup-v2-1/-2/-3): initials on the author's tone.
+const TH_KEY = 'cccccccccccccccc';
+const SHOT = '_dream_context/state/assets/shot.png';
+const NAMES = ['Conor', 'Atlas', 'Doc', 'Super', 'Mira', 'Kaan', 'Lale', 'Deniz', 'Ece'];
+const thFace = (i, over = {}) => ({
+  id: `f${i}`, who: NAMES[i], project: 'proj', n: [3, 1, 2, 1, 5, 1, 2, 1, 1][i], priority: i === 0,
+  look: { initials: NAMES[i].slice(0, 2).toUpperCase(), tone: i }, open: `proj:a${i}:2026-12-12T0${i}:00:00.000Z`,
+  ...(i === 0 ? { attach: { kind: 'image', vault: 'proj', path: SHOT } } : i === 2 ? { attach: { kind: 'file', ext: 'pdf' } } : {}),
+  ...over,
+});
+const thPost = (i, title, snippet, over = {}) => ({
+  ref: `proj:a${i}:2026-12-12T0${i}:00:00.000Z`, who: NAMES[i], project: 'proj', at: ago(4 + i * 7), title, snippet, priority: i === 0,
+  look: { initials: NAMES[i].slice(0, 2).toUpperCase(), tone: i }, ...over,
+});
+const thModel = (faces, more = 0, posts = []) => ({ count: faces.reduce((a, f) => a + f.n, 0) + more, priority: faces.some((f) => f.priority), more, faces, posts });
+const threadsItem = (key, size, model, over = {}) => ({
+  source: 'dc', key, vault: '', scope: 'threads', id: 'threads', title: 'Threads', size, sizes: ['small', 'medium', 'large'],
+  state: 'on', doc: null, image: null, fetchedAt: ago(1), error: null, installed: false, every: 15, threads: model, ...over,
+});
 const GALLERY = () => ({
   sources: [
+    { source: 'dc', scope: 'threads', key: TH_KEY, name: 'dreamcontext', vault: '', widgets: [
+      { id: 'threads', title: 'Threads', line: '', sizes: ['small', 'medium', 'large'], every: 15, added: BOARD.items.some((i) => i.scope === 'threads') },
+    ] },
     { source: 'dc', key: DC_KEY, name: 'dreamcontext', vault: 'proj', widgets: [
       { id: 'waiting', title: 'Waiting on you', line: '', sizes: ['small', 'medium', 'large'], every: 15, added: BOARD.items.some((i) => i.source === 'dc' && i.id === 'waiting'), count: 3, rows: [] },
       { id: 'now', title: 'Now', line: '', sizes: ['small', 'medium'], every: 15, added: BOARD.items.some((i) => i.source === 'dc' && i.id === 'now'), count: 4, rows: [] },
@@ -146,6 +177,18 @@ const posts = [];
 try {
   const { chromium, devices } = await import('@playwright/test');
   setupScratch();
+  const CR = join(PROJ, '_dream_context');
+  const SEED = join(REPO, 'scripts', 'verify', 'phone-widgets-threads-seed.ts');
+  // THE posts writer (appendPostEntry) through a tsx helper: the built CLI is one bundle.
+  const post = (author, input, minAgo) => {
+    const r = spawnSync('npx', ['--yes', 'tsx', SEED, CR, author, JSON.stringify(input), String(minAgo)], { cwd: REPO, env: { ...process.env, HOME }, encoding: 'utf-8' });
+    if (r.status !== 0) throw new Error(`seed post: ${r.stderr || r.stdout}`);
+    return { runId: r.stdout.trim() };
+  };
+  // The face's chip is its author's NEWEST unread post's attachment: the newest carries the picture.
+  const older = post('_super', { title: 'Build yeşil', text: 'tsc temiz, testler geçti.' }, 20);
+  const newest = post('_super', { title: 'Widget çizimi hazır', text: 'Üç boyut çizildi, **onayını** bekliyor.', priority: 'priority', files: ['state/assets/shot.png'] }, 10);
+  const refOf = (author, e) => `proj:${author}:${e.runId}`;
   const port = await freePort();
   server = await startServer(port);
   report.check('Mac mode is set up', (await mac(port, 'POST', 'setup', {})).status === 200);
@@ -183,6 +226,12 @@ try {
   await page.route(/\/api\/widgets\/dc$/, (route) => {
     const body = route.request().postDataJSON();
     posts.push({ path: '/widgets/dc', body });
+    if (body.scope === 'threads') {
+      BOARD = body.on
+        ? { ...BOARD, items: [threadsItem(TH_KEY, 'medium', thModel([0, 1, 2, 3].map((i) => thFace(i)))), ...BOARD.items] }
+        : { ...BOARD, items: BOARD.items.filter((i) => i.scope !== 'threads') };
+      return json(route, BOARD);
+    }
     BOARD = body.on ? { ...BOARD, items: [dc(body.id), ...BOARD.items] } : { ...BOARD, items: BOARD.items.filter((i) => !(i.source === 'dc' && i.id === body.id)) };
     return json(route, BOARD);
   });
@@ -218,10 +267,54 @@ try {
   report.check('tab bar: Chats · Widgets · Apps · Threads', JSON.stringify(tabs.filter((x) => x !== 'pg-tab-threads')) === JSON.stringify(['pg-tab-chats', 'pg-tab-widgets', 'pg-tab-apps']), JSON.stringify(tabs));
   await page.locator('[data-testid="pg-tab-widgets"]').click();
   // First open, real server: the project's Super is on, so the board seeds Waiting on you (medium) on top and Now (small).
-  report.check('first open (real server): two widgets drawn', await until(async () => (await page.locator('[data-testid="pg-wd-board"] .pg-wd-cell').count()) === 2, 10000));
-  const first = await page.evaluate(() => [...document.querySelectorAll('[data-testid="pg-wd-board"] .pg-wd-cell')].map((c) => ({ id: c.dataset.testid, size: c.dataset.size, w: Math.round(c.getBoundingClientRect().width) })));
-  report.check('first open: Waiting on you (medium, full width) on top, then Now (small)', first[0]?.id === 'pg-wd-dc-waiting' && first[0]?.size === 'medium' && first[0]?.w > 330 && first[1]?.id === 'pg-wd-dc-now' && first[1]?.size === 'small', JSON.stringify(first));
+  report.check('first open (real server): three widgets drawn', await until(async () => (await page.locator('[data-testid="pg-wd-board"] .pg-wd-cell').count()) === 3, 10000));
+  const first = await page.evaluate(() => [...document.querySelectorAll('[data-testid="pg-wd-board"] .pg-wd-cell')].map((c) => ({ id: c.dataset.testid, scope: c.dataset.scope, size: c.dataset.size, w: Math.round(c.getBoundingClientRect().width) })));
+  report.check('first open: Threads (medium) on top, then Waiting on you (medium, full width), then Now (small)', first[0]?.scope === 'threads' && first[0]?.size === 'medium' && first[1]?.id === 'pg-wd-dc-waiting' && first[1]?.size === 'medium' && first[1]?.w > 330 && first[2]?.id === 'pg-wd-dc-now' && first[2]?.size === 'small', JSON.stringify(first));
   await shot(page, 'widgets-first-open-390-dark');
+
+  // ── TW-AC6/7/8 on the real server: the Super's two unread posts are one face with 2, its newest
+  // post's picture as the chip; a third post (another author) shows up live; a tap opens the post.
+  const TH_CELL = '[data-testid="pg-wd-board"] .pg-wd-cell[data-scope="threads"]';
+  const faceOf = (ref) => `${TH_CELL} [data-thref="${ref}"]`;
+  const badge = async (ref) => (await page.locator(`${faceOf(ref)} .pg-th-badge`).textContent().catch(() => null)) ?? null;
+  report.check('real Threads: the Super\'s face with 2 unread, Priority orange', await until(async () => (await badge(refOf('_super', newest))) === '2', 10000)
+    && (await page.locator(`${faceOf(refOf('_super', newest))} .pg-th-badge[data-priority="true"]`).count()) === 1, String(await badge(refOf('_super', newest))));
+  const chip = async () => page.evaluate((sel) => { const i = document.querySelector(`${sel} .pg-th-chip img`); return i ? { ok: i.complete && i.naturalWidth > 0, src: i.getAttribute('src') } : null; }, faceOf(refOf('_super', newest)));
+  report.check('real Threads: the picture chip loads through the guarded thumb route', await until(async () => (await chip())?.ok === true, 10000), JSON.stringify(await chip()));
+  const thNavs = [];
+  const onNav = (f) => { if (f === page.mainFrame()) thNavs.push(f.url()); };
+  page.on('framenavigated', onNav);
+  const third = post('conor', { title: 'Reel taslağı', text: 'İlk kesim hazır.' }, 1);
+  report.check('TW-AC8 live: a new post\'s face shows on the open board, no reload, no phone timer', await until(async () => (await page.locator(faceOf(refOf('conor', third))).count()) === 1, 15000) && thNavs.length === 0, JSON.stringify(thNavs));
+  page.off('framenavigated', onNav);
+  await shot(page, 'threads-real-390-dark');
+  await page.locator(faceOf(refOf('_super', newest))).click();
+  const panel = page.locator('[data-testid="threads-thread-panel"]');
+  report.check('TW-AC7: a face tap opens that author\'s newest unread post', await until(async () => (await panel.count()) === 1 && /Widget çizimi hazır/.test((await panel.textContent()) ?? ''), 15000));
+  await shot(page, 'threads-open-post-390-dark');
+  await page.locator('[data-testid="threads-thread-panel"] [data-testid="pg-nav-back"]:visible').first().click().catch(() => {});
+  await page.waitForTimeout(400);
+  await page.locator('[data-testid="threads-window"] [data-testid="pg-nav-back"]:visible').first().click().catch(() => {});
+  await until(async () => (await page.locator('[data-testid="threads-window"]:visible').count()) === 0, 6000);
+  if ((await page.locator('[data-testid="pg-tab-widgets"]').getAttribute('aria-selected').catch(() => null)) !== 'true') await page.locator('[data-testid="pg-tab-widgets"]').click().catch(() => {});
+  report.check('TW-AC7: back on the board, the Super\'s badge dropped by one', await until(async () => (await badge(refOf('_super', older))) === '1' || (await badge(refOf('_super', newest))) === '1', 15000), JSON.stringify([await badge(refOf('_super', older)), await badge(refOf('_super', newest))]));
+  await shot(page, 'threads-badge-dropped-390-dark');
+  // TW-AC7: a tap with no post (an empty circle; "+N" and the small size share threadsTapTarget's
+  // no-ref path) opens Threads with Unreads on; a later tab-bar press opens it as before (Unreads off).
+  const unreadBell = page.locator('[data-testid="threads-window"] [data-testid="threads-filter-unread"]:visible').first();
+  const closeThreads = async () => {
+    await page.locator('[data-testid="threads-window"] [data-testid="pg-nav-back"]:visible').first().click().catch(() => {});
+    await until(async () => (await page.locator('[data-testid="threads-window"]:visible').count()) === 0, 6000);
+    if ((await page.locator('[data-testid="pg-tab-widgets"]').getAttribute('aria-selected').catch(() => null)) !== 'true') await page.locator('[data-testid="pg-tab-widgets"]').click().catch(() => {});
+  };
+  await page.locator(`${TH_CELL} .pg-th-empty`).first().click();
+  report.check('TW-AC7: an empty circle opens Threads with Unreads on', await until(async () => (await unreadBell.getAttribute('aria-pressed').catch(() => null)) === 'true', 10000), String(await unreadBell.getAttribute('aria-pressed').catch(() => null)));
+  await shot(page, 'threads-widget-unread-390-dark');
+  await closeThreads();
+  await page.locator('[data-testid="pg-tab-threads"]').click();
+  report.check('TW-AC7: a later tab-bar press opens Threads as before, Unreads off', await until(async () => (await unreadBell.getAttribute('aria-pressed').catch(() => null)) === 'false', 10000), String(await unreadBell.getAttribute('aria-pressed').catch(() => null)));
+  await shot(page, 'threads-tab-plain-390-dark');
+  await closeThreads();
   // From here the board is the owner's kind of board (stubbed); wait out the read's 5 s staleTime.
   realBoard = false;
   await page.waitForTimeout(5300);
@@ -442,10 +535,73 @@ try {
   report.check('empty: No widgets · Tap + to add one', await until(async () => (await page.locator('[data-testid="pg-wd-empty"]').count()) === 1, 6000));
   await shot(page, 'widgets-empty-390-dark');
 
+  // ── TW-AC6: the Threads faces per size beside mockup-v2-1/-2/-3 and v2-5.
+  const nine = NAMES.map((_, i) => thFace(i));
+  BOARD = {
+    homeScreen: { dc: 'ok' },
+    items: [
+      threadsItem('c1c1c1c1c1c1c1c1', 'medium', thModel(nine.slice(0, 8), 1)),
+      threadsItem('c2c2c2c2c2c2c2c2', 'small', thModel(nine.slice(0, 5))),
+      threadsItem('c3c3c3c3c3c3c3c3', 'small', thModel([])),
+    ],
+  };
+  await reloadBoard();
+  await until(async () => (await page.locator('.pg-wd-cell[data-scope="threads"]').count()) === 3, 6000);
+  await page.waitForTimeout(800);
+  const thFacts = () => page.evaluate(() => {
+    const cells = [...document.querySelectorAll('.pg-wd-cell[data-scope="threads"]')];
+    return {
+      cells: cells.map((c) => ({ size: c.dataset.size, faces: c.querySelectorAll('[data-thcell="face"]').length, plus: c.querySelector('[data-thcell="plus"]')?.textContent ?? null, done: !!c.querySelector('[data-testid="pg-th-done"]'), w: Math.round(c.getBoundingClientRect().width), h: Math.round(c.querySelector('.pg-wd-card').getBoundingClientRect().height) })),
+      prio: document.querySelectorAll('.pg-th-badge[data-priority="true"]').length,
+      // Priority is orange (the drawing): the badge paints the app's warning colour.
+      prioOrange: (() => { const b = document.querySelector('.pg-th-badge[data-priority="true"]'); if (!b) return false; const probe = document.createElement('i'); probe.style.color = 'var(--color-warning)'; b.parentElement.appendChild(probe); const want = getComputedStyle(probe).color; probe.remove(); return getComputedStyle(b).backgroundColor === want; })(),
+      chipImg: [...document.querySelectorAll('.pg-th-chip[data-kind="image"] img')].map((i) => i.complete && i.naturalWidth > 0),
+      chipFile: document.querySelectorAll('.pg-th-chip[data-kind="file"]').length,
+      caption: [...document.querySelectorAll('.pg-wd-caption')].map((c) => c.textContent),
+      overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+      badgeOut: [...document.querySelectorAll('.pg-th-badge')].filter((b) => b.getBoundingClientRect().right > window.innerWidth).length,
+    };
+  });
+  for (const theme of ['dark', 'light']) {
+    await setTheme(page, theme);
+    const f = await thFacts();
+    report.check(`${theme} Threads: medium 7 faces + "+2", small 4 faces incl. "+2", small All caught up`, f.cells[0]?.faces === 7 && f.cells[0]?.plus === '+2' && f.cells[1]?.faces === 3 && f.cells[1]?.plus === '+2' && f.cells[2]?.done, JSON.stringify(f.cells));
+    report.check(`${theme} Threads: Priority badge orange, picture chips load, a file glyph, name under each card`, f.prio >= 2 && f.prioOrange && f.chipImg.length >= 2 && f.chipImg.every(Boolean) && f.chipFile >= 2 && f.caption.filter((c) => c === 'Threads').length === 3, JSON.stringify({ prio: f.prio, prioOrange: f.prioOrange, chipImg: f.chipImg, chipFile: f.chipFile, caption: f.caption }));
+    report.check(`${theme} Threads: medium is full width, small is square; nothing runs off`, f.cells[0]?.w > 330 && Math.abs((f.cells[1]?.w ?? 0) - (f.cells[1]?.h ?? 0)) <= 3 && !f.overflow && f.badgeOut === 0, JSON.stringify({ cells: f.cells, overflow: f.overflow }));
+    await shot(page, `threads-faces-390-${theme}`);
+  }
+  await setTheme(page, 'dark');
+  BOARD = {
+    homeScreen: { dc: 'ok' },
+    items: [threadsItem('c4c4c4c4c4c4c4c4', 'large', thModel(nine.slice(0, 6), 0, [
+      thPost(0, 'Widget çizimi hazır', 'Üç boyut çizildi, onayını bekliyor.', { attach: { kind: 'image', vault: 'proj', path: SHOT } }),
+      thPost(1, 'Fiyat notu', 'Yıllık plan için iki seçenek.', { attach: { kind: 'file', ext: 'pdf' } }),
+      thPost(2, 'Hafıza ölçümü', 'Recall testleri yeşil.'),
+      thPost(3, 'Dördüncü', 'görünmemeli'),
+    ]))],
+  };
+  await reloadBoard();
+  await until(async () => (await page.locator('.pg-th-post').count()) === 3, 6000);
+  await page.waitForTimeout(800);
+  for (const theme of ['dark', 'light']) {
+    await setTheme(page, theme);
+    const l = await page.evaluate(() => ({
+      faces: document.querySelectorAll('.pg-wd-cell[data-scope="threads"] [data-thcell="face"]').length,
+      plus: document.querySelector('.pg-wd-cell[data-scope="threads"] [data-thcell="plus"]')?.textContent ?? null,
+      posts: [...document.querySelectorAll('.pg-th-post')].map((p) => p.textContent),
+      box: [...document.querySelectorAll('.pg-th-file')].map((b) => b.dataset.kind),
+      boxImg: [...document.querySelectorAll('.pg-th-file[data-kind="image"] img')].every((i) => i.complete && i.naturalWidth > 0),
+      clipped: [...document.querySelectorAll('.pg-th-post')].filter((p) => p.getBoundingClientRect().right > window.innerWidth + 1).length,
+    }));
+    report.check(`${theme} Threads large: one row (3 faces + "+3") and the 3 newest posts (who, title, snippet), a picture box and a file box`, l.faces === 3 && l.plus === '+3' && l.posts.length === 3 && /Conor/.test(l.posts[0]) && /Widget çizimi hazır/.test(l.posts[0]) && /onayını bekliyor/.test(l.posts[0]) && !l.posts.join('').includes('görünmemeli') && l.box.join() === 'image,file' && l.boxImg && l.clipped === 0, JSON.stringify(l));
+    await shot(page, `threads-large-390-${theme}`);
+  }
+  await setTheme(page, 'dark');
+
   // ── R2-AC9: an open board takes a new Waiting item with no reload and no phone timer: the
   // project's Super record moves (the `supers` change kind), the hub tells the phone, the board
   // is read again.
-  BOARD = { homeScreen: { dc: 'ok' }, items: [dc('waiting'), dc('now'), TOPLAM] };
+  BOARD = { homeScreen: { dc: 'ok' }, items: [dc('waiting'), dc('now'), TOPLAM, threadsItem(TH_KEY, 'medium', thModel(nine.slice(0, 4)))] };
   await reloadBoard();
   await until(async () => (await page.locator('[data-testid="pg-wd-dc-waiting"]').count()) === 1, 6000);
   const navs = [];
@@ -464,7 +620,20 @@ try {
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   const boardText = async () => (await page.locator('[data-testid="pg-wd-board"]').textContent()) ?? '';
   report.check('asleep: the board keeps its widgets and reads "Mac asleep"', await until(async () => /Mac asleep/.test(await boardText()), 10000) && /Waiting on you/.test(await boardText()), (await boardText()).slice(0, 200));
+  report.check('asleep: the Threads card is dimmed and says Mac asleep', (await page.locator('.pg-th-card[data-dim="true"]').count()) === 1 && /Mac asleep/.test((await page.locator('.pg-th-card').textContent()) ?? ''));
+  const footFit = await page.evaluate(() => [...document.querySelectorAll('.pg-th-card')].map((c) => {
+    const f = c.querySelector('.pg-wd-foot');
+    if (!f) return 'no foot';
+    const cb = c.getBoundingClientRect(); const fb = f.getBoundingClientRect();
+    return fb.bottom <= cb.bottom - 4 && f.scrollHeight <= f.clientHeight + 1 ? 'ok' : `clipped ${Math.round(fb.bottom)} > ${Math.round(cb.bottom)}`;
+  }));
+  report.check('asleep: the Threads foot sits whole inside its card, nothing clipped', footFit.length > 0 && footFit.every((r) => r === 'ok'), footFit.join(', '));
   await shot(page, 'widgets-asleep-390-dark');
+  await page.locator('.pg-wd-cell[data-scope="threads"]').scrollIntoViewIfNeeded().catch(() => {});
+  await shot(page, 'threads-asleep-390-dark');
+  await setTheme(page, 'light');
+  await shot(page, 'threads-asleep-390-light');
+  await setTheme(page, 'dark');
   await page.unroute(PHONE_LINK);
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await until(async () => !/Mac asleep/.test(await boardText()), 10000);
@@ -495,6 +664,42 @@ try {
   // ── R2-AC13: an App widget's tap opens its App. Waiting on you / Now open the project's Super
   // chat on its Agenda: that needs a live Super, which this scratch HOME has none of; the request
   // hand-over is pinned by tests/unit/phone-widgets.test.ts and the sheet by phone-super-doors.mjs.
+  // ── TW-AC5: Add widget shows Threads as the first row of the dreamcontext group; Add posts its scope.
+  BOARD = { ...BOARD, items: BOARD.items.filter((i) => i.scope !== 'threads') };
+  await reloadBoard();
+  await page.locator('[data-testid="pg-wd-add"]').click();
+  await until(async () => (await page.locator('[data-testid="pg-wg-row-dc-threads"]').count()) === 1, 6000);
+  const rows = await page.evaluate(() => [...document.querySelectorAll('[data-testid="pg-wg-group-dc"] .pg-wg-row')].map((r) => r.dataset.testid));
+  report.check('Add widget: Threads is the first row of the dreamcontext group', rows[0] === 'pg-wg-row-dc-threads' && rows.includes('pg-wg-row-dc-waiting'), JSON.stringify(rows));
+  await shot(page, 'threads-gallery-390-dark');
+  await page.locator('[data-testid="pg-wg-row-dc-threads"] [data-testid="pg-wg-add"]').click();
+  report.check('Add Threads posts {scope: threads, on: true}', await until(async () => posts.some((p) => p.path === '/widgets/dc' && p.body.scope === 'threads' && p.body.on === true), 4000), JSON.stringify(posts.filter((p) => p.path === '/widgets/dc').slice(-1)));
+  report.check('Threads turns Added and lands on top of the board', await until(async () => (await page.locator('[data-testid="pg-wg-row-dc-threads"] [data-testid="pg-wg-added"]').count()) === 1, 4000)
+    && await until(async () => (await page.evaluate(() => document.querySelector('[data-testid="pg-wd-board"] .pg-wd-cell')?.dataset.scope)) === 'threads', 4000));
+  await page.locator('[data-testid="pg-wd-gallery-close"]').click().catch(() => {});
+  await until(async () => (await page.locator('[data-testid="pg-wd-gallery"]').count()) === 0, 4000);
+
+  // ── TW-AC9 cold context: a Home Screen tap opens Safari at /#threads/post/<ref> with no session;
+  // the sign-in keeps the target and the phone lands on that post.
+  {
+    const target = `#threads/post/${encodeURIComponent(refOf('_super', older))}`;
+    const origin = new URL(qr).origin;
+    const cold = await browser.newContext({ ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, colorScheme: 'dark' });
+    const cp = await cold.newPage();
+    cp.on('console', (m) => { if (m.type() === 'error') errors.push(`cold: ${m.text().slice(0, 200)}`); });
+    cp.on('pageerror', (e) => errors.push(`cold pageerror: ${String(e).slice(0, 200)}`));
+    await cp.goto(`${origin}/${target}`, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+    report.check('cold: no session lands on the sign-in page with the target kept', await until(async () => /\/login/.test(cp.url()) && (await cp.evaluate(() => location.hash)) === target, 10000), cp.url());
+    await cp.screenshot({ path: join(SHOTS, 'threads-cold-login-390-dark.png') });
+    const qr2 = (await mac(port, 'POST', 'qr')).json.url;
+    await cp.goto(`${qr2}${target}`, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+    const cpanel = cp.locator('[data-testid="threads-thread-panel"]');
+    report.check('cold: after sign-in the phone lands on that post', await until(async () => (await cpanel.count()) === 1 && /Build yeşil/.test((await cpanel.textContent()) ?? ''), 30000), cp.url());
+    await cp.screenshot({ path: join(SHOTS, 'threads-cold-post-390-dark.png') });
+    report.check('cold: the address no longer carries the target', !(await cp.evaluate(() => location.hash)).startsWith('#threads'), cp.url());
+    await cold.close();
+  }
+
   const real = errors.filter((e) => !/Failed to load resource/.test(e));
   // Last: an App widget's tap leaves the page for the App (its install page on the App host).
   await page.route(/\/api\/handsfree\/apps\/[^/]+\/open$/, (route) => {

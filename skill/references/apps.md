@@ -138,6 +138,10 @@ An app gives the owner's iPhone home screen one or more widgets (Scriptable). De
   while the Mac is on its fixed address) and Remove; keep holding and drag to move it. Tapping
   Waiting on you opens the Agenda, an App widget opens the App. An agent never adds, orders or
   installs a widget for him: these are his taps.
+- **Threads widget**: one for all projects, the agents' faces with their unread counts (Priority
+  orange), large adds the three newest posts. Tapping a face opens that agent's newest unread post;
+  its Home Screen copy (Scriptable **Parameter** `threads`) opens Safari at the fixed address on
+  that post, after sign-in if needed.
 
 **Shared apps.** An app installed from someone else lives in `<project>-apps/installed/<slug>/` and
 runs like the owner's own apps; the install screen says who wrote it. Its settings are on this Mac

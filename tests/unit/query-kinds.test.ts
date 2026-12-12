@@ -92,6 +92,11 @@ describe('query kinds table', () => {
     expect(queryKindOf(['no-such-key'])).toBeNull();
   });
 
+  it('threads-widget T6: the Widgets board re-reads on a new post and on an agent face change', () => {
+    expect(endpointKinds('/widgets')).toMatchObject({ global: expect.arrayContaining(['threads', 'agents', 'widgets']) });
+    expect(queryKindOf(['phone-widgets'])).toMatchObject({ endpoint: '/widgets' });
+  });
+
   it("each hub-bound entry's kinds include every kind the server table lists for its endpoint", () => {
     const short: string[] = [];
     for (const e of QUERY_KINDS) {

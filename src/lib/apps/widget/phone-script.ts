@@ -13,6 +13,10 @@
  * reinstall; the script never updates itself (D14).
  */
 import { WIDGET_ID_RE, WIDGET_LIMITS } from './doc.js';
+import { AGENT_TINT_HEX, FIGURE_DRAW, FIGURE_FRAME, FIGURE_TONE_HEX } from '../../agents/figure-draw.js';
+
+/** The agent figures and tones the Threads faces draw (static, ours: no answer data reaches it). */
+const FIG_JSON = JSON.stringify({ draw: FIGURE_DRAW, frame: FIGURE_FRAME, tones: FIGURE_TONE_HEX, tints: AGENT_TINT_HEX });
 
 export interface PhoneScriptInput {
   /** `https://<host>`: the App's permanent host (fixed) or the quick tunnel. */
@@ -58,6 +62,7 @@ export function phoneScript(i: PhoneScriptInput): string {
 // Made by dreamcontext on your Mac. It reads this App's widgets from your Mac and nothing else.
 // Each home-screen widget: Edit Widget, Parameter = the widget's name (empty = the first one).
 const CFG = ${cfg};
+const FIG = ${FIG_JSON};
 ${PHONE_BODY}`;
 }
 
@@ -100,12 +105,12 @@ async function load() {
     if (code === 200 && j && j.v === 1) {
       // Only an answer with a summary replaces the kept copy: a "not read yet" or a failed read
       // is drawn over the last good one, never instead of it.
-      if (j.doc) {
+      if (j.doc || j.threads) {
         fm.writeString(cachePath, JSON.stringify(j));
         return { snap: j, live: true, code: code };
       }
       const kept = readCache();
-      if (kept && kept.doc) return { snap: kept, live: true, code: code, error: j.error || null };
+      if (kept && (kept.doc || kept.threads)) return { snap: kept, live: true, code: code, error: j.error || null };
       return { snap: j, live: true, code: code, error: j.error || null };
     }
     return { snap: readCache(), live: false, code: code };
@@ -497,11 +502,294 @@ function drawBlocks(res, family, P, imgs) {
   return w;
 }
 
+// ─── The Threads widget (threads-widget T7): agent faces like a Telegram avatar widget ───
+
+const REF_POST = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const REF_AUTHOR = /^(_super|_owner|[a-z0-9](?:[a-z0-9]|-(?!-))*)$/;
+/** The ref's shape (src/lib/threads/ref-shape.ts splitRef): <project>:<author>:<ISO stamp>. */
+function refOk(r) {
+  if (typeof r !== 'string' || r.length > 400 || /[\n\r\0]/.test(r)) return false;
+  const a = r.indexOf(':');
+  if (a <= 0) return false;
+  const b = r.indexOf(':', a + 1);
+  if (b <= a + 1) return false;
+  const vault = r.slice(0, a), author = r.slice(a + 1, b), id = r.slice(b + 1);
+  if (vault !== vault.trim() || !REF_AUTHOR.test(author) || author.slice(-1) === '-' || !REF_POST.test(id) || isNaN(Date.parse(id))) return false;
+  return true;
+}
+const ORIGIN = (/^https:\/\/[a-z0-9.-]+(:\d+)?/.exec(CFG.base) || [''])[0];
+/** A tap's link, built here from this script's own address: never a URL taken from the answer. */
+function linkOf(ref) {
+  return refOk(ref) ? ORIGIN + '/#threads/post/' + encodeURIComponent(ref) : ORIGIN + '/#threads/unread';
+}
+
+const BG = dark ? '#1c1c1e' : '#ffffff';
+const RED = '#ff3b30', ORANGE = '#ff9500', WHITE = '#ffffff', ONYX = '#202023', ORANGE_INK_LIGHT = '#a35200';
+
+function imgOf(imgs, key) {
+  const uri = key && imgs ? imgs[key] : null;
+  if (typeof uri !== 'string' || uri.indexOf('data:image/jpeg;base64,') !== 0) return null;
+  try { return Image.fromData(Data.fromBase64String(uri.slice(23))); } catch (e) { return null; }
+}
+
+/** A circle as a polygon, clockwise (cw) or not: a hole when drawn the other way round a rect. */
+function circlePts(p, cx, cy, r, cw) {
+  const n = 48;
+  for (let i = 0; i <= n; i++) {
+    const a = (cw ? i : n - i) / n * Math.PI * 2;
+    const pt = new Point(cx + r * Math.cos(a), cy + r * Math.sin(a));
+    if (i === 0) p.move(pt); else p.addLine(pt);
+  }
+  p.closeSubpath();
+}
+
+/** Paint everything of a square but its circle in the widget's background: a round picture. */
+function roundCorners(dc, x, y, s, color) {
+  const p = new Path();
+  p.move(new Point(x - 1, y - 1)); p.addLine(new Point(x + s + 1, y - 1)); p.addLine(new Point(x + s + 1, y + s + 1)); p.addLine(new Point(x - 1, y + s + 1)); p.closeSubpath();
+  circlePts(p, x + s / 2, y + s / 2, s / 2, false);
+  dc.addPath(p); dc.setFillColor(new Color(color)); dc.fillPath();
+}
+
+function svgPath(d, map) {
+  const t = String(d).match(/[MLHVQCZ]|-?\d*\.?\d+/g) || [];
+  const p = new Path();
+  let i = 0, x = 0, y = 0, cmd = '';
+  const num = function () { return Number(t[i++]); };
+  while (i < t.length) {
+    if (/[MLHVQCZ]/.test(t[i])) cmd = t[i++];
+    if (cmd === 'M') { x = num(); y = num(); p.move(map(x, y)); cmd = 'L'; }
+    else if (cmd === 'L') { x = num(); y = num(); p.addLine(map(x, y)); }
+    else if (cmd === 'H') { x = num(); p.addLine(map(x, y)); }
+    else if (cmd === 'V') { y = num(); p.addLine(map(x, y)); }
+    else if (cmd === 'Q') { const cx = num(), cy = num(); x = num(); y = num(); p.addQuadCurve(map(x, y), map(cx, cy)); }
+    else if (cmd === 'C') { const ax = num(), ay = num(), bx = num(), by = num(); x = num(); y = num(); p.addCurve(map(x, y), map(ax, ay), map(bx, by)); }
+    else if (cmd === 'Z') { p.closeSubpath(); cmd = ''; }
+    else i++;
+  }
+  return p;
+}
+
+/** One agent figure (shape + tone) in a circle of side s at (x, y). */
+function figureIn(dc, fig, x, y, s) {
+  const tones = dark ? FIG.tones.dark : FIG.tones.light;
+  const shape = FIG.draw[Math.abs(Number(fig.shape) || 0) % FIG.draw.length];
+  const tone = tones[Math.abs(Number(fig.color) || 0) % tones.length];
+  dc.setFillColor(new Color(tone, dark ? 0.3 : 0.18)); dc.fillEllipse(new Rect(x, y, s, s));
+  const inner = s * 0.74, k = inner / FIG.frame[2], ox = x + (s - inner) / 2, oy = y + (s - inner) / 2;
+  const map = function (px, py) { return new Point(ox + (px - FIG.frame[0]) * k, oy + (py - FIG.frame[1]) * k); };
+  const b = shape.b;
+  dc.setFillColor(new Color(tone)); dc.setStrokeColor(new Color(tone));
+  if (b.d) { const p = svgPath(b.d, map); dc.addPath(p); dc.fillPath(); dc.addPath(p); dc.setLineWidth(b.w * k); dc.strokePath(); }
+  else if (b.c) {
+    const c = map(b.c[0], b.c[1]); dc.fillEllipse(new Rect(c.x - b.c[2] * k, c.y - b.c[2] * k, 2 * b.c[2] * k, 2 * b.c[2] * k));
+    const bt = map(b.bite[0], b.bite[1]); dc.setFillColor(new Color(BG)); dc.fillEllipse(new Rect(bt.x - b.bite[2] * k, bt.y - b.bite[2] * k, 2 * b.bite[2] * k, 2 * b.bite[2] * k));
+    dc.setFillColor(new Color(tone, dark ? 0.3 : 0.18)); dc.fillEllipse(new Rect(bt.x - b.bite[2] * k, bt.y - b.bite[2] * k, 2 * b.bite[2] * k, 2 * b.bite[2] * k));
+    dc.setFillColor(new Color(tone));
+  } else if (b.e) {
+    const p = new Path(), rot = b.e[4] * Math.PI / 180;
+    for (let i = 0; i <= 48; i++) {
+      const a = i / 48 * Math.PI * 2, ex = b.e[2] * Math.cos(a), ey = b.e[3] * Math.sin(a);
+      const pt = map(b.e[0] + ex * Math.cos(rot) - ey * Math.sin(rot), b.e[1] + ex * Math.sin(rot) + ey * Math.cos(rot));
+      if (i === 0) p.move(pt); else p.addLine(pt);
+    }
+    p.closeSubpath(); dc.addPath(p); dc.fillPath();
+  }
+  dc.setFillColor(new Color(WHITE)); dc.setStrokeColor(new Color(WHITE));
+  for (const e of shape.k) {
+    if (e.r) { const p = new Path(); const o = map(e.r[0], e.r[1]); p.addRoundedRect(new Rect(o.x, o.y, e.r[2] * k, e.r[3] * k), e.r[4] * k, e.r[4] * k); dc.addPath(p); dc.fillPath(); }
+    else { dc.addPath(svgPath(e.d, map)); dc.setLineWidth(e.w * k); dc.strokePath(); }
+  }
+  roundCorners(dc, x, y, s, BG);
+}
+
+/** The document glyph: a page with a folded corner and two lines. */
+function docGlyph(dc, x, y, s, color) {
+  const w = s * 0.62, h = s * 0.78, ox = x + (s - w) / 2, oy = y + (s - h) / 2, f = w * 0.34;
+  const p = new Path();
+  p.move(new Point(ox, oy)); p.addLine(new Point(ox + w - f, oy)); p.addLine(new Point(ox + w, oy + f)); p.addLine(new Point(ox + w, oy + h)); p.addLine(new Point(ox, oy + h)); p.closeSubpath();
+  dc.addPath(p); dc.setStrokeColor(new Color(color)); dc.setLineWidth(Math.max(1.2, s * 0.08)); dc.strokePath();
+  for (const t of [0.55, 0.75]) {
+    const l = new Path(); l.move(new Point(ox + w * 0.22, oy + h * t)); l.addLine(new Point(ox + w * 0.78, oy + h * t));
+    dc.addPath(l); dc.strokePath();
+  }
+}
+
+/** A face's look: its picture (photo or logo on white), else its figure, else initials on its tone. */
+function lookIn(dc, look, imgs, x, y, s) {
+  const pic = look ? imgOf(imgs, look.img) : null;
+  if (pic) {
+    dc.setFillColor(new Color(WHITE)); dc.fillEllipse(new Rect(x, y, s, s));
+    dc.drawImageInRect(pic, new Rect(x, y, s, s));
+    roundCorners(dc, x, y, s, BG);
+    return;
+  }
+  if (look && look.figure && typeof look.figure === 'object') { figureIn(dc, look.figure, x, y, s); return; }
+  // Initials on the app's agent tint (mixed for white text), the same colour as in Threads.
+  const tints = dark ? FIG.tints.dark : FIG.tints.light;
+  dc.setFillColor(new Color(tints[Math.abs(Number(look && look.tone) || 0) % tints.length])); dc.fillEllipse(new Rect(x, y, s, s));
+  dc.setTextColor(new Color(WHITE)); dc.setFont(Font.boldRoundedSystemFont(s * 0.36)); dc.setTextAlignedCenter();
+  dc.drawTextInRect(String((look && look.initials) || '?').slice(0, 2), new Rect(x, y + s * 0.29, s, s * 0.5));
+}
+
+/** One face: a square image with the round look, its badge (top right) and its attachment chip (bottom right). */
+function faceImg(face, imgs, S, dim) {
+  const dc = new DrawContext(); dc.size = new Size(S, S); dc.opaque = false; dc.respectScreenScale = true;
+  const c = S * 0.84, x0 = S * 0.04, y0 = S * 0.12;
+  lookIn(dc, face.look, imgs, x0, y0, c);
+  const ring = S * 0.035;
+  if (face.attach && (face.attach.kind === 'image' || face.attach.kind === 'file')) {
+    const ch = S * 0.36, cx = x0 + c - ch * 0.8, cy = y0 + c - ch * 0.8;
+    dc.setFillColor(new Color(BG)); dc.fillEllipse(new Rect(cx - ring, cy - ring, ch + 2 * ring, ch + 2 * ring));
+    const pic = face.attach.kind === 'image' ? imgOf(imgs, face.attach.img) : null;
+    if (pic) { dc.drawImageInRect(pic, new Rect(cx, cy, ch, ch)); roundCorners(dc, cx, cy, ch, BG); }
+    else { dc.setFillColor(new Color(WHITE)); dc.fillEllipse(new Rect(cx, cy, ch, ch)); docGlyph(dc, cx + ch * 0.2, cy + ch * 0.2, ch * 0.6, '#3a3a3c'); }
+  }
+  if (face.n > 0) {
+    const bd = S * 0.34, bx = x0 + c - bd * 0.75, by = y0 - bd * 0.3;
+    dc.setFillColor(new Color(BG)); dc.fillEllipse(new Rect(bx - ring, by - ring, bd + 2 * ring, bd + 2 * ring));
+    dc.setFillColor(new Color(face.priority ? ORANGE : RED)); dc.fillEllipse(new Rect(bx, by, bd, bd));
+    // A Priority count is dark on the orange (white on it is 2.2:1).
+    dc.setTextColor(new Color(face.priority ? ONYX : WHITE)); dc.setFont(Font.boldRoundedSystemFont(bd * (face.n > 99 ? 0.42 : 0.6))); dc.setTextAlignedCenter();
+    dc.drawTextInRect(face.n > 99 ? '99+' : String(face.n), new Rect(bx, by + bd * (face.n > 99 ? 0.24 : 0.14), bd, bd * 0.8));
+  }
+  if (dim) { dc.setFillColor(new Color(BG, 0.5)); dc.fillEllipse(new Rect(x0 - 1, y0 - 1, c + 2, c + 2)); }
+  return dc.getImage();
+}
+
+/** "+N" or an empty dim circle. */
+function slotImg(S, text) {
+  const dc = new DrawContext(); dc.size = new Size(S, S); dc.opaque = false; dc.respectScreenScale = true;
+  const c = S * 0.84, x0 = S * 0.04, y0 = S * 0.12;
+  dc.setFillColor(new Color(dark ? '#3a3a3c' : '#e5e5ea', text ? 1 : 0.6)); dc.fillEllipse(new Rect(x0, y0, c, c));
+  if (text) {
+    dc.setTextColor(new Color(dark ? WHITE : '#111111')); dc.setFont(Font.boldRoundedSystemFont(c * 0.32)); dc.setTextAlignedCenter();
+    dc.drawTextInRect(text, new Rect(x0, y0 + c * 0.3, c, c * 0.5));
+  }
+  return dc.getImage();
+}
+
+function hhmm(iso) {
+  const d = new Date(Date.parse(iso));
+  if (isNaN(d.getTime())) return '';
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+
+function shortAgo(iso) {
+  const at = Date.parse(iso);
+  if (isNaN(at)) return '';
+  const m = Math.max(0, Math.round((Date.now() - at) / 60000));
+  if (m < 1) return 'şimdi';
+  if (m < 60) return m + ' dk';
+  const h = Math.round(m / 60);
+  return h < 48 ? h + ' sa' : Math.round(h / 24) + ' gün';
+}
+
+/** The Threads widget: small 2x2 faces (one link), medium 4x2, large 4 faces and the 3 newest posts. */
+function facesLayout(res, family, P) {
+  const snap = res.snap;
+  const T = snap.threads;
+  const imgs = snap.imgs && typeof snap.imgs === 'object' ? snap.imgs : {};
+  const every = everyOf(snap);
+  // The last copy when the Mac is asleep, or when it answered but could not read Threads.
+  const cached = !res.live || !!res.error;
+  const w = new ListWidget();
+  P.paint(w);
+  w.url = linkOf(null);
+  const faces = Array.isArray(T.faces) ? T.faces : [];
+  const posts = Array.isArray(T.posts) ? T.posts : [];
+  if (!(Number(T.count) > 0) || !faces.length) {
+    w.setPadding(14, 14, 14, 14);
+    w.addSpacer();
+    const r = w.addStack(); r.layoutHorizontally(); r.addSpacer();
+    let ok = null;
+    try { ok = SFSymbol.named('checkmark.circle.fill'); } catch (e) { ok = null; }
+    if (ok && ok.image) { const im = r.addImage(ok.image); im.imageSize = new Size(30, 30); im.tintColor = P.c('ok'); }
+    r.addSpacer();
+    w.addSpacer(6);
+    centered(w, 'Hepsi okundu', Font.semiboldSystemFont(family === 'small' ? 14 : 16), P.fg);
+    centered(w, "Threads'te yeni bir şey yok", Font.systemFont(family === 'small' ? 11 : 12), P.c('muted'));
+    w.addSpacer();
+    if (cached) footer(w, res, P, every);
+    w.refreshAfterDate = new Date(Date.now() + every * 60000);
+    return w;
+  }
+  const slots = family === 'medium' ? 8 : 4;
+  const total = faces.length + (Number(T.more) || 0);
+  const shown = total > slots ? faces.slice(0, slots - 1) : faces.slice(0, slots);
+  const plus = total > slots ? total - (slots - 1) : 0;
+  const cells = shown.map(function (f) { return { f: f }; });
+  if (plus) cells.push({ plus: plus });
+  while (cells.length < slots) cells.push({ empty: true });
+  const cols = family === 'small' ? 2 : 4;
+  const S = family === 'small' ? 62 : 70;
+  w.setPadding(family === 'small' ? 8 : 10, 10, family === 'large' ? 12 : 8, 10);
+  for (let r = 0; r * cols < cells.length; r++) {
+    const row = w.addStack(); row.layoutHorizontally(); row.centerAlignContent();
+    row.addSpacer();
+    cells.slice(r * cols, r * cols + cols).forEach(function (cell, i) {
+      if (i > 0) row.addSpacer();
+      const st = row.addStack(); st.size = new Size(S, S);
+      st.backgroundImage = cell.f ? faceImg(cell.f, imgs, S, cached) : slotImg(S, cell.plus ? '+' + cell.plus : '');
+      if (family !== 'small' && cell.f) st.url = linkOf(cell.f.open);
+    });
+    row.addSpacer();
+  }
+  if (family === 'large' && posts.length) {
+    w.addSpacer(8);
+    posts.slice(0, 3).forEach(function (p, i) {
+      if (i > 0) w.addSpacer(8);
+      const row = w.addStack(); row.layoutHorizontally(); row.topAlignContent(); row.url = linkOf(p.ref);
+      const fdc = new DrawContext(); fdc.size = new Size(30, 30); fdc.opaque = false; fdc.respectScreenScale = true;
+      lookIn(fdc, p.look, imgs, 0, 0, 30);
+      const fi = row.addImage(fdc.getImage()); fi.imageSize = new Size(30, 30);
+      row.addSpacer(10);
+      const col = row.addStack(); col.layoutVertically();
+      const meta = col.addText([p.who, p.project, shortAgo(p.at)].filter(Boolean).join(' · '));
+      meta.font = Font.systemFont(11); meta.textColor = P.c('muted'); meta.lineLimit = 1;
+      const tl = col.addStack(); tl.layoutHorizontally(); tl.centerAlignContent();
+      if (p.priority) {
+        const chip = tl.addStack(); chip.setPadding(1, 5, 1, 5); chip.cornerRadius = 5; chip.backgroundColor = new Color(ORANGE, 0.2);
+        const ct = chip.addText('Öncelikli'); ct.font = Font.semiboldSystemFont(11); ct.textColor = new Color(dark ? ORANGE : ORANGE_INK_LIGHT); ct.lineLimit = 1;
+        tl.addSpacer(5);
+      }
+      const tt = tl.addText(String(p.title || '')); tt.font = Font.semiboldSystemFont(13); tt.textColor = P.fg; tt.lineLimit = 1;
+      if (p.snippet) { const sn = col.addText(String(p.snippet)); sn.font = Font.systemFont(12); sn.textColor = P.c('muted'); sn.lineLimit = 2; }
+      if (p.attach && (p.attach.kind === 'image' || p.attach.kind === 'file')) {
+        row.addSpacer(8);
+        const pic = p.attach.kind === 'image' ? imgOf(imgs, p.attach.img) : null;
+        if (pic) { const im = row.addImage(pic); im.imageSize = new Size(44, 44); im.cornerRadius = 8; im.applyFillingContentMode(); }
+        else {
+          const box = row.addStack(); box.size = new Size(44, 44); box.cornerRadius = 8; box.backgroundColor = new Color(P.hex('accent'), 0.16); box.layoutVertically();
+          const gdc = new DrawContext(); gdc.size = new Size(18, 18); gdc.opaque = false; gdc.respectScreenScale = true;
+          docGlyph(gdc, 0, 0, 18, P.hex('accent'));
+          box.addSpacer(5);
+          const gr = box.addStack(); gr.addSpacer(); const gi = gr.addImage(gdc.getImage()); gi.imageSize = new Size(18, 18); gr.addSpacer();
+          const ext = String((p.attach.ext || '')).toUpperCase().slice(0, 5);
+          if (ext) centered(box, ext, Font.semiboldSystemFont(11), P.c('accent'));
+        }
+      }
+    });
+  }
+  w.addSpacer();
+  if (cached) {
+    const at = hhmm(snap.fetchedAt);
+    const foot = w.addText(res.code === 404 ? "Mac'te kapalı" : (res.live ? 'Okunamadı' : 'Mac uykuda') + (at ? ' · son bakış ' + at : ''));
+    foot.font = Font.systemFont(10); foot.textColor = P.c('muted'); foot.lineLimit = 1; foot.centerAlignText();
+  }
+  w.refreshAfterDate = new Date(Date.now() + every * 60000);
+  return w;
+}
+
 function draw(res, family, imgs) {
   const snap = res.snap;
   const doc = snap && snap.doc ? snap.doc : null;
   const P = pal(doc);
   if (BAD_PARAM) return drawNote(P, CFG.name, 'Parametre geçersiz', 'Widget adı: a-z, rakam ve - (ör. kilo)');
+  if (snap && snap.widget && snap.widget.id === 'threads') {
+    if (snap.threads && typeof snap.threads === 'object') return facesLayout(res, family, P);
+    return drawNote(P, 'Threads', res.code === 404 ? "Bu widget Mac'te kapalı" : "Mac'e ulaşılamadı", res.code === 404 ? "Mac'te Widgets'tan yeniden ekle" : 'dreamcontext açık mı?');
+  }
   const sizes = snap && snap.widget && Array.isArray(snap.widget.sizes) ? snap.widget.sizes : null;
   if (snap && sizes && sizes.length && sizes.indexOf(family) < 0) {
     return drawNote(P, String((snap.widget && snap.widget.title) || CFG.name), 'Bu widget ' + (SIZE_TR[family] || family) + ' için değil', sizes.map(function (s) { return SIZE_TR[s] || s; }).join(', '));
