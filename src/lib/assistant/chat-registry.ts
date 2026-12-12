@@ -1013,6 +1013,10 @@ export function chatTopic(e: Pick<ChatEntry, 'title' | 'lastAssistantText'>, max
  *  from disk); it sets title and texts only — never status or updatedAt. */
 export function registerChat(init: {
   sessionId: string; conversationId: string | null; vault: string; mode: string; origin?: 'assistant'; bypass?: boolean;
+  /** The process goes on with an existing conversation (a `--resume`, a mapped bridge pane): its
+   *  brief came long ago, so its first message is a prompt like any other. A fresh chat carries a
+   *  `conversationId` too (`--session-id`), so that never tells. */
+  resumed?: boolean;
   seed?: { title?: string; lastAssistantText?: string[] };
   /** Told by the server (W4 field): the process's permission mode, and whether it is Super crew. */
   permissionMode?: string; crew?: boolean;
@@ -1054,7 +1058,7 @@ export function registerChat(init: {
    *  such a turn answers someone and is never held as a mere wait (inbox.ts `waitsOnBackground`).
    *  The chat's very first message (its brief) is no prompt. */
   let promptedTurn = false;
-  let sentOnce = !!init.conversationId; // a resumed conversation: its brief came long ago
+  let sentOnce = init.resumed === true;
   /** Open top-level tool calls by tool_use id: the tool's name and when it was asked for. */
   const openTools = new Map<string, OpenTool>();
   const outwardOpen = new Map<string, string[]>();

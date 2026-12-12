@@ -89,7 +89,7 @@ const roster = (h: ChatHandle, n: number) => h.observe({
 });
 const say = (h: ChatHandle, t: string) => h.observe({ type: 'assistant', message: { content: [{ type: 'text', text: t }] } });
 
-async function boot(transcript: string) {
+async function boot(transcript: string, opts: { resumed?: boolean } = {}) {
   writeFileSync(transcriptPath(SID), transcript);
   root = join(dir, 'acme', '_dream_context');
   mkdirSync(join(root, 'state'), { recursive: true });
@@ -100,7 +100,8 @@ async function boot(transcript: string) {
   const sup = registerChat({ sessionId: SUPER, conversationId: null, vault: 'acme', mode: 'super' });
   sup.userSent('');
   sup.observe({ type: 'result' });
-  const h: ChatHandle = registerChat({ sessionId: SID, conversationId: null, vault: 'acme', mode: 'basic' });
+  // As in the field: a fresh child carries its conversation id too (`--session-id`).
+  const h: ChatHandle = registerChat({ sessionId: SID, conversationId: SID, vault: 'acme', mode: 'basic', ...(opts.resumed ? { resumed: true } : {}) });
   h.userSent('go');
   await startSuperInbox([root]);
   const delivered: Array<{ text: string; event: SuperEventFrame }> = [];
@@ -222,6 +223,20 @@ describe('a turn that answers someone is never held, shells open or not (owner 2
       expect((await state()).children[SID].row).toBe('done');
     });
   }
+
+  it('a fresh child\'s brief is no prompt (held, even with its conversation id); a resumed one\'s first message is (delivered)', async () => {
+    const fresh = await waiting();
+    expect(doneTexts(fresh.delivered)).toHaveLength(0);
+    _resetSuperInbox();
+    _resetChatRegistry();
+    resetSuperIndex();
+    const { h, delivered } = await boot(jsonl(text('Sırada bekliyorum.', Date.now())), { resumed: true });
+    roster(h, 1);
+    say(h, 'Sırada bekliyorum.');
+    h.observe({ type: 'result' });
+    await advance(DONE_SETTLE_MS + 3_000, 1_000);
+    expect(doneTexts(delivered)).toHaveLength(1);
+  });
 
   it('a wake turn ending right after the answering turn, before it was read, holds nothing: one done goes', async () => {
     const { h, delivered } = await waiting();
