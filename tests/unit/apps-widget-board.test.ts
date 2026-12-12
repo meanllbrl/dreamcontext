@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { addVault, listVaults } from '../../src/lib/vaults.js';
 import type { AppRecord } from '../../src/lib/apps/registry.js';
-import { dcSeeded, dcSourceKey, readWidgetStore, setWidgetConsent } from '../../src/lib/apps/widget/store.js';
+import { dcSeeded, dcSourceKey, readWidgetStore, setWidgetConsent, threadsSeeded, THREADS_SOURCE } from '../../src/lib/apps/widget/store.js';
 import { DEVICE_COOKIE, HandsfreeAuth, setMacHandsfreeAuthForTests } from '../../src/server/handsfree-auth.js';
 import { markPhoneSocket, markShareSocket } from '../../src/server/phone-origin.js';
 import { appWidgets, declStates } from '../../src/server/apps/widget-service.js';
@@ -119,8 +119,15 @@ beforeEach(() => {
     readSuper: async (cr) => ({ ...emptySuperState(), ...(superOf.get(cr) ?? { session: null, enabled: false }) }) as never,
     superMtime: (cr) => (cr.includes('beta') ? 2 : 1),
     appFace: () => ({ fetchedAt: null, doc: null, error: null, image: null }),
+    threadsUnread: (view) => { threadScans.push(view); return []; },
+    threadImage: async () => null,
+    refOk: () => true,
   });
+  threadScans = [];
 });
+
+/** Each Threads scan's view: null = every project (the Mac), else the exposed project names. */
+let threadScans: Array<readonly string[] | null>;
 
 afterEach(() => {
   setBoardDepsForTests(null);
@@ -137,25 +144,97 @@ describe('the Widgets board (widget-ekleme-2)', () => {
     expect(dcSeeded(home)).toBe(false);
     const phone = await call(handleWidgetBoardGet, 'session');
     expect(phone.status).toBe(200);
-    // D3: the most recently active Super's vault (beta) gets Waiting on you (medium) on top and Now (small).
-    expect(ids(phone)).toEqual(['beta/waiting/medium', 'beta/now/small']);
+    // D3: the most recently active Super's vault (beta) gets Waiting on you (medium) and Now (small);
+    // threads-widget D8: Threads (medium) lands on top of them.
+    expect(ids(phone)).toEqual(['/threads/medium', 'beta/waiting/medium', 'beta/now/small']);
     expect(dcSeeded(home)).toBe(true);
+    expect(threadsSeeded(home)).toBe(true);
     expect((await call(handleWidgetBoardGet, 'desktop')).status).toBe(200);
   });
 
-  it('D3: removing both seeded widgets stays empty on the next open', async () => {
+  it('D3: removing every seeded widget stays empty on the next open', async () => {
     await call(handleWidgetBoardGet, 'session');
     await call(handleDcToggle, 'session', 'POST', { vault: 'beta', id: 'waiting', on: false });
-    const after = await call(handleDcToggle, 'session', 'POST', { vault: 'beta', id: 'now', on: false });
+    await call(handleDcToggle, 'session', 'POST', { vault: 'beta', id: 'now', on: false });
+    const after = await call(handleDcToggle, 'session', 'POST', { scope: 'threads', on: false });
     expect(after.body.items).toEqual([]);
     expect(readWidgetStore(home)[dcSourceKey(beta)]).toBeUndefined();
+    expect(readWidgetStore(home)[THREADS_SOURCE]).toBeUndefined();
     expect((await call(handleWidgetBoardGet, 'session')).body.items).toEqual([]);
   });
 
-  it('no seed while no exposed vault has its Super on', async () => {
+  it('no dc seed while no exposed vault has its Super on; Threads still seeds once', async () => {
     superOf.clear();
-    expect((await call(handleWidgetBoardGet, 'session')).body.items).toEqual([]);
+    expect(ids(await call(handleWidgetBoardGet, 'session'))).toEqual(['/threads/medium']);
     expect(dcSeeded(home)).toBe(false);
+  });
+
+  it('no Threads seed and no Threads item while the caller sees no project', async () => {
+    exposed = new Set();
+    expect((await call(handleWidgetBoardGet, 'session')).body.items).toEqual([]);
+    expect(threadsSeeded(home)).toBe(false);
+    expect(threadScans).toEqual([]);
+  });
+
+  it('threads-widget T3: the item carries the model of ONE scan in the caller\'s view; the phone scans exposed projects only', async () => {
+    const phone = await call(handleWidgetBoardGet, 'session');
+    const item = (phone.body.items as Array<Record<string, unknown>>)[0];
+    expect(item).toMatchObject({ source: 'dc', key: THREADS_SOURCE, scope: 'threads', id: 'threads', sizes: ['small', 'medium', 'large'], count: 0, error: null });
+    expect(item.threads).toEqual({ count: 0, priority: false, more: 0, faces: [], posts: [] });
+    expect(threadScans).toEqual([['alpha', 'beta']]);
+    exposed = new Set(['beta']);
+    threadScans = [];
+    await call(handleWidgetBoardGet, 'session');
+    expect(threadScans).toEqual([['beta']]);
+    threadScans = [];
+    await call(handleWidgetBoardGet, 'desktop');
+    expect(threadScans).toEqual([null]);
+  });
+
+  it('threads-widget T3: a failed Threads read keeps the widget with an error, never a false "all read"', async () => {
+    setBoardDepsForTests({
+      home: () => home, apps: () => apps, vaults: () => listVaults(home), exposed: (n) => exposed.has(n), fixedHost: () => fixed,
+      phoneOrigin: () => 'https://phone.example.dreamcontext.app',
+      readSuper: async () => ({ ...emptySuperState(), session: null, enabled: false }) as never, superMtime: () => 1,
+      appFace: () => ({ fetchedAt: null, doc: null, error: null, image: null }),
+      threadsUnread: () => { throw new Error('boom'); },
+    });
+    const item = (await call(handleWidgetBoardGet, 'session')).body.items as Array<Record<string, unknown>>;
+    expect(item[0]).toMatchObject({ scope: 'threads', threads: null, error: { code: 'read_failed' } });
+  });
+
+  it('threads-widget T3/D9: gallery sends Threads once, first, static; /dc {scope} adds and removes; sizes and order work on it', async () => {
+    const g = await call(handleWidgetGalleryGet, 'session');
+    const sources = g.body.sources as Array<{ source: string; scope?: string; vault: string; widgets: Array<{ id: string; added: boolean }> }>;
+    expect(sources[0]).toMatchObject({ source: 'dc', scope: 'threads', key: THREADS_SOURCE, vault: '' });
+    expect(sources.filter((s) => s.scope === 'threads')).toHaveLength(1);
+    expect(sources[0].widgets[0]).toMatchObject({ id: 'threads', added: false });
+    // The gallery never scans Threads.
+    expect(threadScans).toEqual([]);
+    const on = await call(handleDcToggle, 'session', 'POST', { scope: 'threads', on: true, size: 'large' });
+    expect(ids(on)[0]).toBe('/threads/large');
+    expect(((await call(handleWidgetGalleryGet, 'session')).body.sources as typeof sources)[0].widgets[0].added).toBe(true);
+    expect(ids(await call(handleWidgetBoardSize, 'session', 'POST', { key: THREADS_SOURCE, id: 'threads', size: 'small' }))[0]).toBe('/threads/small');
+    expect((await call(handleDcToggle, 'session', 'POST', { scope: 'nope', on: true })).status).toBe(400);
+    expect((await call(handleDcToggle, 'session', 'POST', { scope: 'threads' })).status).toBe(400);
+    const off = await call(handleDcToggle, 'session', 'POST', { scope: 'threads', on: false });
+    expect(ids(off).some((x) => x.startsWith('/threads'))).toBe(false);
+    exposed = new Set();
+    expect((await call(handleDcToggle, 'session', 'POST', { scope: 'threads', on: true })).body.error).toBe('no_project');
+  });
+
+  it('threads-widget T3: /dc/install {scope:threads} needs the widget on, a kept phone and the fixed host (409 on a temporary one)', async () => {
+    expect((await call(handleDcInstall, 'kept', 'POST', { scope: 'threads' })).body.error).toBe('widget_off');
+    await call(handleDcToggle, 'session', 'POST', { scope: 'threads', on: true });
+    expect((await call(handleDcInstall, 'session', 'POST', { scope: 'threads' })).body.error).toBe('not_kept');
+    fixed = false;
+    const temp = await call(handleDcInstall, 'kept', 'POST', { scope: 'threads' });
+    expect([temp.status, temp.body.error]).toEqual([409, 'no_fixed_host']);
+    fixed = true;
+    const ok = await call(handleDcInstall, 'kept', 'POST', { scope: 'threads' });
+    expect(ok.status).toBe(200);
+    expect(String(ok.body.url)).toMatch(/^https:\/\/phone\.example\.dreamcontext\.app\/__widget\/install\?t=[0-9a-f]{32}$/);
+    expect((await call(handleDcInstall, 'kept', 'POST', { scope: 'other' })).status).toBe(400);
   });
 
   it('C6 + G2: an unexposed project\'s widgets are absent on the phone, still on the Mac; writes and installs refused', async () => {
@@ -172,21 +251,22 @@ describe('the Widgets board (widget-ekleme-2)', () => {
     expect((await call(handleWidgetBoardOrder, 'session', 'POST', { items: [{ key: apps[0].hash, id: 'kalori' }] })).status).toBe(403);
     expect((await call(handleDcInstall, 'kept', 'POST', { vault: 'alpha' })).status).toBe(403);
     const gallery = await call(handleWidgetGalleryGet, 'session');
-    expect((gallery.body.sources as Array<{ vault: string }>).every((s) => s.vault === 'beta')).toBe(true);
+    expect((gallery.body.sources as Array<{ vault: string; scope?: string }>).every((s) => s.vault === 'beta' || s.scope === 'threads')).toBe(true);
   });
 
   it('a vault no longer registered drops its dreamcontext widgets', async () => {
     await call(handleWidgetBoardGet, 'session');
     rmSync(join(home, '.dreamcontext', 'vaults.json'));
     addVault('alpha', alpha, home);
-    expect((await call(handleWidgetBoardGet, 'session')).body.items).toEqual([]);
+    expect(ids(await call(handleWidgetBoardGet, 'session'))).toEqual(['/threads/medium']);
   });
 
   it('two vaults give two dreamcontext groups; Add puts on top; size only to an allowed one; order across sources persists', async () => {
     const g = await call(handleWidgetGalleryGet, 'session');
-    const dc = (g.body.sources as Array<{ source: string; vault: string }>).filter((s) => s.source === 'dc').map((s) => s.vault);
+    const dc = (g.body.sources as Array<{ source: string; vault: string; scope?: string }>).filter((s) => s.source === 'dc' && !s.scope).map((s) => s.vault);
     expect(dc).toEqual(['alpha', 'beta']);
     await call(handleWidgetBoardGet, 'session');
+    await call(handleDcToggle, 'session', 'POST', { scope: 'threads', on: false });
     const added = await call(handleDcToggle, 'session', 'POST', { vault: 'alpha', id: 'now', on: true });
     expect(ids(added)[0]).toBe('alpha/now/small');
     expect((await call(handleWidgetBoardSize, 'session', 'POST', { key: dcSourceKey(alpha), id: 'now', size: 'large' })).status).toBe(400);

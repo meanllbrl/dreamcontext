@@ -10,6 +10,8 @@ import { createHash } from 'node:crypto';
 import {
   declSha, installedScriptV, keyMatches, materializeWidgetMap, readWidgetStore, servable, setOneWidgetOff,
   setWidgetConsent, setWidgetKey, setWidgetOff, widgetStorePath, type DeclState,
+  boardSlots, dcEntryForKey, dcSeeded, dcSourceKey, markDcSeeded, markThreadsSeeded, placeDcWidget, setDcKey, setWidgetSize,
+  threadsSeeded, THREADS_ID, THREADS_SIZES, THREADS_SOURCE, unplaceDcWidget,
 } from '../../src/lib/apps/widget/store.js';
 
 const H = '0123456789abcdef';
@@ -191,5 +193,58 @@ describe('the store', () => {
     setWidgetConsent(home, H, kilo, [kilo]);
     symlinkSync(tmpdir(), join(home, '.dreamcontext', 'widgets', 'img'));
     expect(readWidgetStore(home)).toEqual({});
+  });
+});
+
+describe('threads-widget T1: the Threads source in the store', () => {
+  it('adds on top at medium, resizes only to its sizes, removes with its key', () => {
+    const v = join(home, 'projects', 'alpha');
+    mkdirSync(v, { recursive: true });
+    placeDcWidget(home, v, 'waiting', 'medium');
+    placeDcWidget(home, 'threads', THREADS_ID);
+    const slots = boardSlots(readWidgetStore(home));
+    expect(slots[0]).toMatchObject({ source: THREADS_SOURCE, id: 'threads', size: 'medium' });
+    expect(readWidgetStore(home)[THREADS_SOURCE].dc).toEqual({ scope: 'threads' });
+    expect(setWidgetSize(home, THREADS_SOURCE, 'threads', 'large', THREADS_SIZES)).toBe(true);
+    expect(boardSlots(readWidgetStore(home))[0].size).toBe('large');
+    expect(setDcKey(home, 'threads', 'K'.repeat(43))).toBe(true);
+    expect(dcEntryForKey(readWidgetStore(home), 'K'.repeat(43))?.source).toBe(THREADS_SOURCE);
+    expect(() => placeDcWidget(home, 'threads', 'waiting')).toThrow();
+    expect(() => placeDcWidget(home, v, 'threads')).toThrow();
+    expect(unplaceDcWidget(home, 'threads', THREADS_ID)).toBe(true);
+    expect(readWidgetStore(home)[THREADS_SOURCE]).toBeUndefined();
+    expect(dcEntryForKey(readWidgetStore(home), 'K'.repeat(43))).toBeNull();
+  });
+
+  it('seeding marks keep each other (board.json is read, merged, written)', () => {
+    markDcSeeded(home);
+    markThreadsSeeded(home);
+    expect([dcSeeded(home), threadsSeeded(home)]).toEqual([true, true]);
+    const fresh = mkdtempSync(join(tmpdir(), 'dc-wstore-'));
+    try {
+      markThreadsSeeded(fresh);
+      markDcSeeded(fresh);
+      expect([dcSeeded(fresh), threadsSeeded(fresh)]).toEqual([true, true]);
+    } finally { rmSync(fresh, { recursive: true, force: true }); }
+  });
+
+  it('the reader keeps a scope only under its own key', () => {
+    const v = join(home, 'projects', 'alpha');
+    mkdirSync(v, { recursive: true });
+    const vk = dcSourceKey(v);
+    const on = { on: true, widgets: { threads: { on: true }, waiting: { on: true } } };
+    writeRaw({
+      [THREADS_SOURCE]: { ...on, dc: { vault: v } },
+      [vk]: { ...on, dc: { scope: 'threads' } },
+      [H]: { ...on, dc: { scope: 'threads', vault: v } },
+    });
+    const s = readWidgetStore(home);
+    expect(s[THREADS_SOURCE].dc).toBeUndefined();
+    expect(s[vk].dc).toBeUndefined();
+    expect(s[H].dc).toBeUndefined();
+    writeRaw({ [THREADS_SOURCE]: { ...on, dc: { scope: 'threads' } }, [vk]: { ...on, dc: { vault: v } } });
+    const ok = readWidgetStore(home);
+    expect(ok[THREADS_SOURCE].dc).toEqual({ scope: 'threads' });
+    expect(ok[vk].dc).toEqual({ vault: v });
   });
 });

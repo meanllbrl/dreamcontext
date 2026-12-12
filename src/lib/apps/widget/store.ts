@@ -367,7 +367,7 @@ export function placeDcWidget(home: string, of: DcOf, id: DcAnyId, size?: Widget
   const prev = store[src.key];
   if (prev && !prev.dc) throw new Error('that key belongs to an App');
   const map = { ...(prev?.widgets ?? {}) };
-  if (!map[id]?.on) map[id] = { on: true, order: topOrder(store), size: pickSize(size, src.sizes(id))! };
+  if (!map[id]?.on) map[id] = { on: true, order: topOrder(store), size: pickSize(size ?? (id === THREADS_ID ? 'medium' : undefined), src.sizes(id))! };
   const entry: WidgetEntry = {
     on: true,
     ...(prev?.keySha256 ? { keySha256: prev.keySha256 } : {}),
