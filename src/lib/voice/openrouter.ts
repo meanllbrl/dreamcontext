@@ -99,7 +99,73 @@ export const AUDIO_MODELS = {
    */
   speech: ['openai/gpt-audio-mini', 'openai/gpt-audio'],
   speechFallback: ['google/gemini-3.1-flash-tts-preview'],
+  /**
+   * The DEFAULT chain since 2026-12-12 (owner: "the cheapest, fastest, okay quality; it only has
+   * to be understandable Turkish and multilingual"): real TTS models on `/audio/speech`, tried in
+   * order BEFORE the chat model above, which stays as the last resort (it shuts 2027-01-20).
+   *
+   *   fish-audio/s3-pro:free         0 $/min   ~0.8-1.0 s for a 51-char line   one voice, language auto
+   *   microsoft/mai-voice-2.1-flash  0.010 $/min  ~0.8-1.5 s                    most faithful
+   *
+   * The free model has no SLA (a 429 or a 404 the day it is withdrawn), so any failure on it
+   * hands the SAME chunk to MAI, then to the chat chain: speech never goes silent over it.
+   */
+  direct: ['fish-audio/s3-pro:free', 'microsoft/mai-voice-2.1-flash'],
 } as const;
+
+/** The one voice each direct model reads every language with. Absent = send no `voice`. */
+export const DIRECT_VOICES: Record<string, string> = {
+  'microsoft/mai-voice-2.1-flash': 'tr-TR-Grant:MAI-Voice-2.1-Flash',
+};
+
+/**
+ * ── THE SAMPLE RATE IS THE MODEL'S, NOT OURS ─────────────────────────────────────────────
+ * `pcm` from `/audio/speech` is headerless, and the rate differs by model: Fish returns
+ * 44.1 kHz, MAI and Gemini 24 kHz (measured 2026-12-12; the provider says so in
+ * `Content-Type: audio/pcm;rate=44100;channels=1`). Everything after this edge (tail trim,
+ * loudness, the WAV wrapper, a Telegram summary joining chunks from different models, the Opus
+ * encoder) assumes 24 kHz, so 44.1 kHz played as 24 kHz came out 1.8x slow and an octave low.
+ * The rate is read from that header; this table is only for a provider that omits it.
+ */
+export const DIRECT_PCM_RATES: Record<string, number> = {
+  'fish-audio/s3-pro:free': 44_100,
+  'fish-audio/s3-pro': 44_100,
+};
+
+/** `audio/pcm;rate=44100;channels=1` → 44100, or null when the header does not say. */
+export function pcmRateFromContentType(contentType: string | null | undefined): number | null {
+  const m = /(?:^|;)\s*rate=(\d{4,6})\b/i.exec(contentType ?? '');
+  const rate = m ? Number(m[1]) : NaN;
+  return rate >= 8000 && rate <= 192_000 ? rate : null;
+}
+
+/** The rate to read a direct model's pcm at: its header, else the table, else 24 kHz. */
+export function directPcmRate(model: string, contentType: string | null | undefined): number {
+  return pcmRateFromContentType(contentType) ?? DIRECT_PCM_RATES[model] ?? 24_000;
+}
+
+/** A real-TTS model id (`fish-audio/s3-pro:free`), as `voice.json` `ttsModel` may name one. */
+const MODEL_ID_RE = /^[a-z0-9][\w.-]*\/[\w.:-]+$/i;
+
+/**
+ * Which chain speaks, from `voice.json` `ttsModel`:
+ *   absent / `auto`               the direct chain, then the chat chain (default)
+ *   `legacy` / `openai/gpt-audio*` the chat chain only (today's path before 2026-12-12)
+ *   any other model id            that model first, then the rest of the direct chain, then chat
+ */
+export function directChain(ttsModel: string | undefined): string[] {
+  const pick = (ttsModel ?? '').trim();
+  if (!pick || pick === 'auto') return [...AUDIO_MODELS.direct];
+  if (pick === 'legacy' || pick.startsWith('openai/gpt-audio')) return [];
+  if (pick.length > 100 || !MODEL_ID_RE.test(pick)) return [...AUDIO_MODELS.direct];
+  return [pick, ...AUDIO_MODELS.direct.filter((m) => m !== pick)];
+}
+
+/** Whether `ttsModel` is a value `directChain` understands (the config route refuses the rest). */
+export function isTtsModelSetting(value: string): boolean {
+  const v = value.trim();
+  return v === 'auto' || v === 'legacy' || (v.length <= 100 && MODEL_ID_RE.test(v));
+}
 
 /**
  * The picked voice, translated for the FALLBACK model — which does not share the chat

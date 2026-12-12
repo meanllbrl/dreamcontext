@@ -16,7 +16,7 @@
  * server. The key is read here and never returned or logged.
  */
 import { voiceApiKey, readVoiceConfig, DEFAULT_VOICE } from '../lib/voice/config.js';
-import { resolveModel } from '../lib/voice/openrouter.js';
+import { resolveModel, directChain } from '../lib/voice/openrouter.js';
 import { ttsGate, type VoiceGate } from '../lib/voice/limits.js';
 import { speakable } from '../lib/voice/speakable.js';
 import { CLAUSE_TAIL_MS, SENTENCE_TAIL_MS, PCM16_SAMPLE_RATE, wavFromPcm16 } from '../lib/voice/wav.js';
@@ -43,6 +43,8 @@ export interface SpeakDeps {
   key?: () => string | null;
   model?: (key: string) => Promise<{ ok: true; id: string } | { ok: false; reason: string }>;
   voice?: () => string;
+  /** `voice.json` `ttsModel` (see `directChain`). */
+  ttsModel?: () => string | undefined;
   synth?: typeof synthChunk;
   encode?: typeof pcmToOggOpus;
   gate?: VoiceGate;
@@ -92,10 +94,17 @@ export async function speakSummary(text: string, opts: { signal?: AbortSignal; h
   if (!spoken.trim()) return done({ ok: false, reason: 'nothing_speakable' });
   const key = (d.key ?? (() => voiceApiKey(home)))();
   if (!key) return done({ ok: false, reason: 'no_key' });
-  const model = await (d.model ?? ((k: string) => resolveModel('speech', { key: k, home })))(key);
-  // A missing key is the setup line; a model that cannot be reached or found is "hazırlanamadı"
-  // (`/tts` reads `no_match` as setup; here the failure line suits a vanished model better).
-  if (!model.ok) return done({ ok: false, reason: model.reason === 'no_key' ? 'no_key' : 'failed' });
+  const direct = directChain((d.ttsModel ?? (() => readVoiceConfig(home).ttsModel))());
+  // The chat model is resolved up front only on the legacy path, where nothing else can speak;
+  // on the default path `synthChunk` resolves it only if every direct model failed.
+  let modelId: string | undefined;
+  if (direct.length === 0) {
+    const model = await (d.model ?? ((k: string) => resolveModel('speech', { key: k, home })))(key);
+    // A missing key is the setup line; a model that cannot be reached or found is "hazırlanamadı"
+    // (`/tts` reads `no_match` as setup; here the failure line suits a vanished model better).
+    if (!model.ok) return done({ ok: false, reason: model.reason === 'no_key' ? 'no_key' : 'failed' });
+    modelId = model.id;
+  }
   const voice = (d.voice ?? (() => readVoiceConfig(home).voice || DEFAULT_VOICE))();
   const synth = d.synth ?? synthChunk;
 
@@ -121,7 +130,7 @@ export async function speakSummary(text: string, opts: { signal?: AbortSignal; h
     try {
       const chunk = chunks[i]!;
       const r = await synth({
-        spoken: chunk, prev: i > 0 ? chunks[i - 1] : undefined, key, modelId: model.id, voice,
+        spoken: chunk, prev: i > 0 ? chunks[i - 1] : undefined, key, modelId, direct, voice,
         tailMs: lineContinues(chunk) ? CLAUSE_TAIL_MS : SENTENCE_TAIL_MS, gone: gone.signal,
       });
       results[i] = r;
