@@ -79,12 +79,14 @@ function loadWorker(script: Array<FakeRes | 'throw'>) {
   const store = new Map<string, Map<string, FakeRes>>();
   let i = 0;
   const offlineRes = res(200, true, 'offline-page');
+  const preload = { on: 0 };
   const sandbox = {
     self: {
       addEventListener: (n: string, fn: (e: unknown) => void) => { handlers[n] = fn; },
       skipWaiting: () => undefined,
       clients: { claim: async () => undefined },
       location: { origin: 'https://phone.example.com' },
+      registration: { navigationPreload: { enable: async () => { preload.on++; } } },
     },
     fetch: async (req: string | { url: string }, init: never) => {
       const url = typeof req === 'string' ? req : req.url;
@@ -116,7 +118,7 @@ function loadWorker(script: Array<FakeRes | 'throw'>) {
     URL,
   };
   runInNewContext(serviceWorkerSource('testver'), sandbox);
-  return { handlers, calls, store };
+  return { handlers, calls, store, preload };
 }
 
 async function install(w: ReturnType<typeof loadWorker>) {
@@ -125,10 +127,10 @@ async function install(w: ReturnType<typeof loadWorker>) {
   await p;
 }
 
-async function navigate(w: ReturnType<typeof loadWorker>, path = '/', mode = 'navigate', method = 'GET'): Promise<FakeRes | null> {
+async function navigate(w: ReturnType<typeof loadWorker>, path = '/', mode = 'navigate', method = 'GET', preloadResponse?: Promise<FakeRes | undefined>): Promise<FakeRes | null> {
   let out: Promise<FakeRes> | null = null;
   const request = { mode, method, url: `https://phone.example.com${path}`, headers: { get: (n: string) => (n.toLowerCase() === 'accept' ? 'text/html' : null) } };
-  w.handlers.fetch({ request, respondWith: (p: Promise<FakeRes>) => { out = p; } });
+  w.handlers.fetch({ request, preloadResponse, respondWith: (p: Promise<FakeRes>) => { out = p; } });
   return out ? await out : null;
 }
 
@@ -197,6 +199,36 @@ describe('the generated service worker', () => {
     const on = loadWorker([res(200, true, 'login-page')]);
     await install(on);
     expect((await navigate(on, '/login?t=abcdefghijklmnop'))?.tag).toBe('login-page');
+  });
+
+  it('the navigation preload is the first try: our answer is used with no fetch of its own (F1)', async () => {
+    const w = loadWorker([res(200, true, 'fetched')]);
+    await install(w);
+    const before = w.calls.length;
+    expect((await navigate(w, '/', 'navigate', 'GET', Promise.resolve(res(200, true, 'preloaded'))))?.tag).toBe('preloaded');
+    expect(w.calls.length - before).toBe(0);
+  });
+
+  it('a preload that fails or sees the edge is judged like any first try: retried, then the offline page', async () => {
+    const ok = loadWorker([res(200, true, 'app')]);
+    await install(ok);
+    let before = ok.calls.length;
+    expect((await navigate(ok, '/', 'navigate', 'GET', Promise.reject(new TypeError('network'))))?.tag).toBe('app');
+    expect(ok.calls.length - before).toBe(1);
+    const off = loadWorker([res(530, false), res(530, false)]);
+    await install(off);
+    before = off.calls.length;
+    expect((await navigate(off, '/', 'navigate', 'GET', Promise.resolve(res(530, false))))?.tag).toBe('offline-page');
+    expect(off.calls.length - before).toBe(2);
+  });
+
+  it('turns the navigation preload on at activate, where the browser has it', async () => {
+    const w = loadWorker([res(200, true)]);
+    await install(w);
+    let p: Promise<unknown> = Promise.resolve();
+    w.handlers.activate({ waitUntil: (x: Promise<unknown>) => { p = x; } });
+    await p;
+    expect(w.preload.on).toBe(1);
   });
 
   it('never touches /api or a non-navigation', async () => {

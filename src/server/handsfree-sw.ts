@@ -15,7 +15,9 @@ import { MAC_SURFACE_HEADER } from '../lib/handsfree/mac/contract.js';
  *    re-open fetched the whole app (2.3 MB) from the Mac again. A new build has new URLs, so two
  *    builds never mix; only the Mac's own 200 is kept, and the oldest entries are trimmed.
  *  - Navigations stay network-first (/login too: it is the installed app's launch URL); never
- *    /api/* or the WebSocket.
+ *    /api/* or the WebSocket. The first try is the browser's navigation preload when it has one:
+ *    the page's request leaves while the worker is still starting (iOS spent ~200 ms waking it
+ *    before the request went out, telefon-premium-cita F1), judged exactly like any other try.
  *  - A push is always shown (iOS revokes a subscription whose pushes show nothing); a tap opens
  *    the push's own chat link, same-origin paths only.
  */
@@ -120,11 +122,27 @@ async function attempt(url, accept, timeoutMs) {
   }
 }
 
-async function navigate(request) {
+// The navigation preload as the first try: its answer, or null when there is none, it failed or
+// it took longer than the first try may.
+async function preloaded(preload, timeoutMs) {
+  if (!preload) return null;
+  let timer;
+  try {
+    const res = await Promise.race([preload, new Promise((r) => { timer = setTimeout(() => r(null), timeoutMs); })]);
+    return res || null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function navigate(request, preload) {
   const accept = request.headers.get('Accept') || 'text/html';
   let last = null;
   for (let i = 1; i <= TIMEOUTS.length; i++) {
-    const res = await attempt(request.url, accept, TIMEOUTS[i - 1]);
+    // With a preload, it IS the first try (a failed or slow one counts as a network error).
+    const res = i === 1 && preload ? await preloaded(preload, TIMEOUTS[0]) : await attempt(request.url, accept, TIMEOUTS[i - 1]);
     if (res) last = res;
     const verdict = decide({
       attempt: i,
@@ -172,6 +190,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     for (const key of await caches.keys()) if (key !== CACHE && key !== ASSETS) await caches.delete(key);
+    try { if (self.registration && self.registration.navigationPreload) await self.registration.navigationPreload.enable(); } catch {}
     await self.clients.claim();
   })());
 });
@@ -180,7 +199,7 @@ self.addEventListener('fetch', (event) => {
   const r = event.request;
   if (cachesAsset(r.method || 'GET', r.url, self.location.origin)) { event.respondWith(asset(r)); return; }
   if (!intercepts(r.mode, r.url, self.location.origin)) return;
-  event.respondWith(navigate(r));
+  event.respondWith(navigate(r, event.preloadResponse));
 });
 
 // Push: ALWAYS show what arrives (iOS revokes a subscription whose pushes show nothing); the
