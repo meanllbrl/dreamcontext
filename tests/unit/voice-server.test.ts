@@ -30,7 +30,7 @@ import {
   normalizeSpeech, SPEECH_TARGET_RMS, SPEECH_PEAK_CEILING, MAX_SPEECH_GAIN,
 } from '../../src/lib/voice/wav.js';
 import {
-  handleVoiceStt, handleVoiceTts, handleVoiceStatus, handleVoiceConfigPut, isWav,
+  handleVoiceStt, handleVoiceTts, handleVoiceStatus, handleVoiceConfigPut, isWav, clearDirectCooldown,
   JARVIS_INSTRUCTIONS, JARVIS_FEWSHOT,
 } from '../../src/server/routes/agent-voice.js';
 
@@ -105,6 +105,7 @@ beforeEach(() => {
   clearModelCache();
   sttGate.reset();
   ttsGate.reset();
+  clearDirectCooldown();
 });
 
 afterEach(() => {
@@ -454,7 +455,7 @@ describe('POST /api/agent/voice/stt — dictation is LOCAL and never calls an AP
   });
 
   it('refuses a DIRECT POST once the cap is taken — 429 stt_busy (AC12)', async () => {
-    writeVoiceConfig({ openRouterKey: 'sk-or-x' }, home);
+    writeVoiceConfig({ openRouterKey: 'sk-or-x', ttsModel: 'legacy' }, home);
     expect(sttGate.acquire()).toBe('ok');
     expect(sttGate.acquire()).toBe('ok');
     const r = makeRes();
@@ -468,7 +469,7 @@ describe('POST /api/agent/voice/stt — dictation is LOCAL and never calls an AP
     // from a provider several seconds after the button was released. Caught here instead, and
     // caught on the bytes: what matters is the audio, not what somebody labelled it.
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    writeVoiceConfig({ openRouterKey: 'sk-or-x' }, home);
+    writeVoiceConfig({ openRouterKey: 'sk-or-x', ttsModel: 'legacy' }, home);
     vi.stubGlobal('fetch', (vi.fn(async () => MODELS_OK)) as unknown as typeof globalThis.fetch);
     const r = makeRes();
     await handleVoiceStt(makeReq(Buffer.from('not a wav'), { 'content-type': 'audio/wav' }), r.res, {}, home);
@@ -479,7 +480,7 @@ describe('POST /api/agent/voice/stt — dictation is LOCAL and never calls an AP
   });
 
   it('answers from the local engine without ever reaching an API — even with a key set', async () => {
-    writeVoiceConfig({ openRouterKey: 'sk-or-x' }, home);
+    writeVoiceConfig({ openRouterKey: 'sk-or-x', ttsModel: 'legacy' }, home);
     const upstream = vi.fn(async () => MODELS_OK);
     vi.stubGlobal('fetch', (vi.fn(async (u: string) => {
       const url = String(u);
@@ -548,7 +549,7 @@ describe('POST /api/agent/voice/tts', () => {
   });
 
   it('refuses an over-long chunk from a direct POST (AC12)', async () => {
-    writeVoiceConfig({ openRouterKey: 'sk-or-x' }, home);
+    writeVoiceConfig({ openRouterKey: 'sk-or-x', ttsModel: 'legacy' }, home);
     const r = makeRes();
     await handleVoiceTts(makeReq(JSON.stringify({ text: 'a'.repeat(MAX_TTS_CHARS + 1) })), r.res, {}, home);
     expect(r.status()).toBe(413);
@@ -563,7 +564,7 @@ describe('POST /api/agent/voice/tts', () => {
   });
 
   it('streams pcm16 and returns a playable WAV, carrying the verbatim persona', async () => {
-    writeVoiceConfig({ openRouterKey: 'sk-or-x' }, home);
+    writeVoiceConfig({ openRouterKey: 'sk-or-x', ttsModel: 'legacy' }, home);
     let sent: {
       model?: string; stream?: boolean; modalities?: string[];
       audio?: { voice?: string; format?: string };
@@ -616,7 +617,7 @@ describe('POST /api/agent/voice/tts', () => {
   // tests are what make it harmless, because the residue is stochastic.
 
   it('retries once when the spoken words are not the line — the failure is stochastic', async () => {
-    writeVoiceConfig({ openRouterKey: 'sk-or-x' }, home);
+    writeVoiceConfig({ openRouterKey: 'sk-or-x', ttsModel: 'legacy' }, home);
     let calls = 0;
     vi.stubGlobal('fetch', (vi.fn(async (u: string) => {
       if (String(u).endsWith('/models')) return MODELS_OK;
@@ -657,7 +658,7 @@ describe('POST /api/agent/voice/tts', () => {
     // `google/gemini-3.1-flash-tts-preview` cannot make this mistake: it has no conversation
     // to have. It is the fallback and not the default because it is 2.4x slower.
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    writeVoiceConfig({ openRouterKey: 'sk-or-x' }, home);
+    writeVoiceConfig({ openRouterKey: 'sk-or-x', ttsModel: 'legacy' }, home);
     let chatCalls = 0;
     let speechModel = '';
     vi.stubGlobal('fetch', (vi.fn(async (u: string, init?: { body?: unknown }) => {
@@ -685,7 +686,7 @@ describe('POST /api/agent/voice/tts', () => {
   });
 
   it('speaks unverified audio rather than muting the mode, when no transcript arrives', async () => {
-    writeVoiceConfig({ openRouterKey: 'sk-or-x' }, home);
+    writeVoiceConfig({ openRouterKey: 'sk-or-x', ttsModel: 'legacy' }, home);
     vi.stubGlobal('fetch', (vi.fn(async (u: string) => {
       if (String(u).endsWith('/models')) return MODELS_OK;
       // Bytes, no `transcript` field anywhere — a provider that stops sending it must not
@@ -699,7 +700,7 @@ describe('POST /api/agent/voice/tts', () => {
   });
 
   it('204s when the model answered in words only — the queue skips and walks on', async () => {
-    writeVoiceConfig({ openRouterKey: 'sk-or-x' }, home);
+    writeVoiceConfig({ openRouterKey: 'sk-or-x', ttsModel: 'legacy' }, home);
     vi.stubGlobal('fetch', (vi.fn(async (u: string) => {
       if (String(u).endsWith('/models')) return MODELS_OK;
       return sseResponse([{ choices: [{ delta: { content: 'I would rather not.' } }] }]);
@@ -712,7 +713,7 @@ describe('POST /api/agent/voice/tts', () => {
 
   it('treats an error INSIDE the stream as a failure, though the status line said 200', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    writeVoiceConfig({ openRouterKey: 'sk-or-secret-value' }, home);
+    writeVoiceConfig({ openRouterKey: 'sk-or-secret-value', ttsModel: 'legacy' }, home);
     vi.stubGlobal('fetch', (vi.fn(async (u: string) => {
       if (String(u).endsWith('/models')) return MODELS_OK;
       return sseResponse([{ error: { message: 'rate limited, key sk-or-secret-value' } }]);
@@ -726,7 +727,7 @@ describe('POST /api/agent/voice/tts', () => {
 
   it('a failed chunk answers tts_failed and releases the gate — the queue skips and walks on (AC10)', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    writeVoiceConfig({ openRouterKey: 'sk-or-x' }, home);
+    writeVoiceConfig({ openRouterKey: 'sk-or-x', ttsModel: 'legacy' }, home);
     vi.stubGlobal('fetch', (vi.fn(async (u: string) => {
       if (String(u).endsWith('/models')) return MODELS_OK;
       return { ok: false, status: 429, json: async () => ({}), text: async () => 'rate limited upstream' };
@@ -736,6 +737,135 @@ describe('POST /api/agent/voice/tts', () => {
     expect(r.body().error).toBe('tts_failed');
     expect(r.raw()!.toString()).not.toContain('rate limited upstream');
     expect(ttsGate.state.inFlight).toBe(0);
+  });
+});
+
+// ── the default chain since 2026-12-12: free Fish S3 Pro, then MAI Voice 2.1 Flash ──────────
+
+/** A `/audio/speech` answer: `samples` of pcm16 at `rate`, with the rate in its Content-Type. */
+function speechResponse(samples: number, rate: number) {
+  const buf = Buffer.alloc(samples * 2);
+  for (let i = 0; i < samples; i++) buf.writeInt16LE(Math.round(Math.sin(i / 7) * 8000), i * 2);
+  return {
+    ok: true, status: 200, text: async () => '',
+    headers: new Headers({ 'content-type': `audio/pcm;rate=${rate};channels=1` }),
+    arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length),
+  };
+}
+
+describe('POST /api/agent/voice/tts — the direct chain', () => {
+  it('speaks with the free Fish model first: no voice, versions in words, 44.1 kHz brought to 24 kHz', async () => {
+    writeVoiceConfig({ openRouterKey: 'sk-or-x' }, home);
+    const bodies: Array<Record<string, unknown>> = [];
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', (vi.fn(async (u: string, init?: { body?: unknown }) => {
+      urls.push(String(u));
+      bodies.push(JSON.parse(String(init?.body)));
+      return speechResponse(44_100, 44_100); // one second
+    })) as unknown as typeof globalThis.fetch);
+    const r = makeRes();
+    await handleVoiceTts(makeReq(JSON.stringify({ text: 'Build 0.33.0 hazır.' })), r.res, {}, home);
+    expect(r.status()).toBe(200);
+    expect(r.header('X-TTS-Model')).toBe('fish-audio/s3-pro:free');
+    // No catalogue round trip, no chat call: one request, straight to the speech endpoint.
+    expect(urls).toEqual([expect.stringMatching(/\/audio\/speech$/)]);
+    expect(bodies[0]).toMatchObject({ model: 'fish-audio/s3-pro:free', response_format: 'pcm' });
+    expect(bodies[0]!.voice).toBeUndefined();
+    expect(bodies[0]!.input).toBe('Build sıfır nokta otuz üç nokta sıfır hazır.');
+    const wav = r.raw()!;
+    expect(wav.readUInt32LE(24)).toBe(24_000);
+    // One second of 44.1 kHz audio is still about one second (tail trim aside), not 1.8 s.
+    const seconds = (wav.length - 44) / 2 / 24_000;
+    expect(seconds).toBeGreaterThan(0.2);
+    expect(seconds).toBeLessThanOrEqual(1.0);
+    const status = makeRes();
+    await handleVoiceStatus(makeReq(), status.res);
+    expect(status.body()).toMatchObject({ ttsModel: 'auto', ttsLastModel: 'fish-audio/s3-pro:free' });
+  });
+
+  it('a refused free model hands the SAME chunk to MAI, with its one voice and the line as written', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    writeVoiceConfig({ openRouterKey: 'sk-or-secret-value' }, home);
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal('fetch', (vi.fn(async (_u: string, init?: { body?: unknown }) => {
+      const b = JSON.parse(String(init?.body));
+      bodies.push(b);
+      if (b.model === 'fish-audio/s3-pro:free') return { ok: false, status: 429, text: async () => 'free tier limit sk-or-secret-value' };
+      return speechResponse(24_000, 24_000);
+    })) as unknown as typeof globalThis.fetch);
+    const r = makeRes();
+    await handleVoiceTts(makeReq(JSON.stringify({ text: 'Sürüm 0.33.0 yayında.' })), r.res, {}, home);
+    expect(r.status()).toBe(200);
+    expect(r.header('X-TTS-Model')).toBe('microsoft/mai-voice-2.1-flash');
+    expect(bodies.map((b) => b.model)).toEqual(['fish-audio/s3-pro:free', 'microsoft/mai-voice-2.1-flash']);
+    expect(bodies[1]).toMatchObject({ voice: 'tr-TR-Grant:MAI-Voice-2.1-Flash', input: 'Sürüm 0.33.0 yayında.' });
+    expect(r.raw()!.toString('latin1')).not.toContain('sk-or-secret-value');
+  });
+
+  it('a refused free model is skipped by the NEXT chunks too (no refused round trip, no voice switching)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    writeVoiceConfig({ openRouterKey: 'sk-or-x' }, home);
+    const models: string[] = [];
+    vi.stubGlobal('fetch', (vi.fn(async (_u: string, init?: { body?: unknown }) => {
+      const m = JSON.parse(String(init?.body)).model;
+      models.push(m);
+      if (m === 'fish-audio/s3-pro:free') return { ok: false, status: 429, headers: new Headers({ 'retry-after': '30' }), text: async () => 'limit' };
+      return speechResponse(24_000, 24_000);
+    })) as unknown as typeof globalThis.fetch);
+    for (const text of ['Birinci cümle.', 'İkinci cümle.', 'Üçüncü cümle.']) {
+      const r = makeRes();
+      await handleVoiceTts(makeReq(JSON.stringify({ text })), r.res, {}, home);
+      expect(r.header('X-TTS-Model')).toBe('microsoft/mai-voice-2.1-flash');
+    }
+    expect(models).toEqual(['fish-audio/s3-pro:free', 'microsoft/mai-voice-2.1-flash', 'microsoft/mai-voice-2.1-flash', 'microsoft/mai-voice-2.1-flash']);
+  });
+
+  it('a 200 that is not audio is a failure, never played as noise', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    writeVoiceConfig({ openRouterKey: 'sk-or-x' }, home);
+    vi.stubGlobal('fetch', (vi.fn(async (_u: string, init?: { body?: unknown }) => {
+      if (JSON.parse(String(init?.body)).model === 'fish-audio/s3-pro:free') {
+        return { ok: true, status: 200, text: async () => '', headers: new Headers({ 'content-type': 'application/json' }), arrayBuffer: async () => new TextEncoder().encode('{"note":"queued"}').buffer };
+      }
+      return speechResponse(24_000, 24_000);
+    })) as unknown as typeof globalThis.fetch);
+    const r = makeRes();
+    await handleVoiceTts(makeReq(JSON.stringify({ text: 'Bir cümle.' })), r.res, {}, home);
+    expect(r.header('X-TTS-Model')).toBe('microsoft/mai-voice-2.1-flash');
+  });
+
+  it('when every direct model fails, the chat chain still speaks: never silent', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    writeVoiceConfig({ openRouterKey: 'sk-or-x' }, home);
+    const seen: string[] = [];
+    vi.stubGlobal('fetch', (vi.fn(async (u: string, init?: { body?: unknown }) => {
+      const url = String(u);
+      if (url.endsWith('/models')) { seen.push('models'); return MODELS_OK; }
+      if (url.endsWith('/audio/speech')) {
+        seen.push(JSON.parse(String(init?.body)).model);
+        return { ok: false, status: 404, text: async () => 'gone' };
+      }
+      seen.push('chat');
+      return sseResponse([{ choices: [{ delta: { audio: { transcript: 'Bir şey söyle.' } } }] }, audioFrame([1, 2, 3, 4])]);
+    })) as unknown as typeof globalThis.fetch);
+    const r = makeRes();
+    await handleVoiceTts(makeReq(JSON.stringify({ text: 'Bir şey söyle.' })), r.res, {}, home);
+    expect(r.status()).toBe(200);
+    expect(seen).toEqual(['fish-audio/s3-pro:free', 'microsoft/mai-voice-2.1-flash', 'models', 'chat']);
+    expect(r.header('X-TTS-Model')).toBe('openai/gpt-audio-mini');
+  });
+
+  it('ttsModel picks a model first, `legacy` keeps the chat path only, junk is refused', async () => {
+    writeVoiceConfig({ openRouterKey: 'sk-or-x' }, home);
+    const put = async (v: unknown) => { const r = makeRes(); await handleVoiceConfigPut(makeReq(JSON.stringify({ ttsModel: v })), r.res); return r; };
+    expect((await put('microsoft/mai-voice-2.1-flash')).body().ttsModel).toBe('microsoft/mai-voice-2.1-flash');
+    expect((await put('legacy')).body().ttsModel).toBe('legacy');
+    const bad = await put('rm -rf /');
+    expect(bad.status()).toBe(400);
+    expect(bad.body().error).toBe('bad_tts_model');
+    expect((await put('auto')).body().ttsModel).toBe('auto');
+    expect(readVoiceConfig(home).ttsModel).toBeUndefined();
   });
 });
 
@@ -775,7 +905,7 @@ describe('PUT /api/agent/voice/config', () => {
   });
 
   it('a patch that names one field leaves the key alone', async () => {
-    writeVoiceConfig({ openRouterKey: 'sk-or-secret-value' }, home);
+    writeVoiceConfig({ openRouterKey: 'sk-or-secret-value', ttsModel: 'legacy' }, home);
     const r = makeRes();
     await handleVoiceConfigPut(makeReq(JSON.stringify({ speechRate: 1.15 })), r.res);
     expect(r.body().key).toBe(true);

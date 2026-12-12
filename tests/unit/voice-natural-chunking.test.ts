@@ -298,7 +298,7 @@ describe('the queue sends the previous chunk; the route uses it as context only'
     home = mkdtempSync(join(tmpdir(), 'dc-natchunk-'));
     vi.stubEnv('HOME', home);
     vi.stubEnv('DREAMCONTEXT_DESKTOP', '1');
-    writeVoiceConfig({ openRouterKey: 'sk-or-test' }, home);
+    writeVoiceConfig({ openRouterKey: 'sk-or-test', ttsModel: 'legacy' }, home); // the chat-model path these pin
     clearModelCache();
     ttsGate.reset();
     adoptVoicePrefs(null);
