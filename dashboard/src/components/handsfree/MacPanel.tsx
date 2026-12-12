@@ -165,10 +165,12 @@ export function MacPanel() {
   const showQr = async (shown: string | null = null, minted: string | null = null) => {
     setBusy('pair');
     const fail = (msg: string) => { setError(fill(t('handsfree.mac.error'), { msg })); setBusy(null); };
-    const q: MacOutcome<{ url: string }> = minted ? { ok: true, value: { url: minted } } : await macAction<MacPairAnswer>('post', 'pair', {}, { owner: true });
+    const q: MacOutcome<{ url: string; passphrase?: string | null }> = minted ? { ok: true, value: { url: minted } } : await macAction<MacPairAnswer>('post', 'pair', {}, { owner: true });
     if (shown) setPassphrase(shown);
     // A failed QR keeps the wait card (and "Vazgeç") with the error under it.
     if (!q.ok) { fail(q.message); return; }
+    // A pairing again mints a passphrase only when none exists any more: shown once, like the first.
+    if (q.value.passphrase) setPassphrase(q.value.passphrase);
     setWaitPermanent(false);
     // The baseline is fixed BEFORE the QR shows: set after it, the effect would compare the new
     // count with an earlier pairing's baseline and hide the new QR at once (a second phone).
@@ -306,10 +308,10 @@ export function MacPanel() {
           </div>
           <div className="hf-card hf-mac-state" data-testid="hf-mac-hero">
             <div className="hf-card-row">
-              <span className="hf-mac-state-title">
-                <HandsfreeMark height={14} />
+              <div className="hf-mac-state-title">
+                <HandsfreeMark height={16} />
                 <p className="hf-hero-title" data-testid="hf-mac-hf-title">{t('handsfree.mac.hfTitle')}</p>
-              </span>
+              </div>
               {badge}
             </div>
             {stateLine && <p className="hf-lead" data-testid="hf-mac-state-line">{stateLine}</p>}
