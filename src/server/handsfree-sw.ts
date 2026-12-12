@@ -108,7 +108,10 @@ export function swShellRoute(url: string, origin: string): 'landing' | 'shell' |
   if (u.origin !== origin) return null;
   if (u.pathname === '/login') return 'landing';
   if (u.pathname !== '/') return null;
-  return u.searchParams.get('vault') ? 'shell' : 'landing';
+  if (u.searchParams.get('vault')) return 'shell';
+  // `/` with another query (a test page like `?haptik=1`): the Mac keeps that query in its own
+  // redirect, the kept landing would drop it, so it goes to the network as before.
+  return u.search ? null : 'landing';
 }
 
 /** Pure: the landing kept from a shell URL: only its vault (`/?vault=<name>`), else null.
@@ -223,6 +226,10 @@ async function keepShell(res, url) {
   const body = await res.clone().text();
   const headers = new Headers(res.headers);
   headers.delete('Set-Cookie');
+  // The body is kept decoded: a tunnel's gzip headers would no longer describe it.
+  headers.delete('Content-Encoding');
+  headers.delete('Content-Length');
+  headers.delete('Transfer-Encoding');
   const cache = await caches.open(SHELL);
   // A fresh Response: a followed redirect's own response may not answer a navigation.
   await cache.put(SHELL_KEY, new Response(body, { status: 200, headers }));

@@ -225,6 +225,12 @@ async function flow12(origin) {
     const m = await ev('return window.__simMarks');
     return { t, shell: m ? m.shell : null, path: await ev('return location.pathname + location.search') };
   };
+  // Never leave the probe in a build (the default --cli is the installed one): an interrupted run
+  // restores the page before it exits.
+  const restore = () => { try { writeFileSync(idx, original); } catch {} };
+  const onSignal = () => { restore(); process.exit(130); };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
   try {
     writeFileSync(idx, original.replace(/<head[^>]*>/i, (h) => h + probe));
     const a = await reopen('/');
@@ -235,7 +241,9 @@ async function flow12(origin) {
     row(12, 'new build: the open right after it', aNew ? 'new build' : 'kept build', 'kept build (instant), checked behind', null, `shell ${ms(a.shell)}`);
     row(12, 'new build: the next open', bNew ? 'new build' : 'old build', 'new build', bNew, `shell ${ms(b.shell)}`);
   } finally {
-    writeFileSync(idx, original);
+    restore();
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
   }
   await sleep(3000);
   const l = await reopen('/login');

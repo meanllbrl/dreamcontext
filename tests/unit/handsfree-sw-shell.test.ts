@@ -115,6 +115,8 @@ describe('swShellRoute / swLandingOf', () => {
     expect(swShellRoute(`${O}/login?t=abc`, O)).toBe('landing');
     expect(swShellRoute(`${O}/?vault=a&chat=x`, O)).toBe('shell');
     expect(swShellRoute(`${O}/settings`, O)).toBeNull();
+    // `/` with another query keeps it: the Mac's own redirect carries it, the kept landing would not.
+    expect(swShellRoute(`${O}/?haptik=1`, O)).toBeNull();
     expect(swShellRoute(`${O}/handsfree-offline.html`, O)).toBeNull();
     expect(swShellRoute('https://other.example.com/', O)).toBeNull();
   });
@@ -133,6 +135,21 @@ describe('the kept app shell (W5)', () => {
     expect(await first.answer!.text()).toBe('app-v1');
     expect(await keptBody(w)).toBe('app-v1');
     expect(await w.store.get(SHELL_CACHE)!.get(LANDING_KEY)!.clone().text()).toBe('/?vault=a');
+  });
+
+  it('the kept page drops the tunnel\'s transfer headers (its body is kept decoded)', async () => {
+    const w = loadWorker([]);
+    await install(w);
+    const r = page('app-v1', '/?vault=a');
+    r.headers.set('Content-Encoding', 'gzip');
+    r.headers.set('Content-Length', '12');
+    w.setScript([r]);
+    const first = await open(w, '/?vault=a');
+    await first.settled();
+    const kept = w.store.get(SHELL_CACHE)!.get(SHELL_KEY)!;
+    expect(kept.headers.get('Content-Encoding')).toBeNull();
+    expect(kept.headers.get('Content-Length')).toBeNull();
+    expect(kept.headers.get('Content-Type')).toContain('text/html');
   });
 
   it('a re-open answers at once from the kept shell while the Mac is still being asked (a hanging tunnel does not hold it)', async () => {
