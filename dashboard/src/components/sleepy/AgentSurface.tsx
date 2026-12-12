@@ -12,6 +12,7 @@ import './MobileChat.css';
 import { agentFileUrl, api, RequestError, THUMB_LARGE } from '../../api/client';
 import { useVault, useApi, useInstanceEvent, emitInstance } from '../../context/VaultContext';
 import { uploadAgentFile } from '../../lib/agentDrop';
+import { carryPendingVoice } from '../../lib/voice/pendingVoice';
 import {
   createSession, currentZoom,
   type Capabilities, type Session, type SessionKind,
@@ -2592,6 +2593,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // as the guarantee, and the trace below is diagnostics that must not come between them.
     carryDraftInto(s as ChatSession, carried);
     carryQueueInto(s as ChatSession, held, carriedQueue);
+    carryPendingVoice(cs, s);
     traceRespawn('resumeChatSession', 'spawned', { from: cs.id, to: s.id, claudeId: cs.claudeId, detail: { accountId: acct } });
     setSessionList((prev) => {
       const next = prev.map((m) => (m.id === cs.id ? { ...m, id: s.id, kind: 'chat' as const, bypass: s.bypass, claudeId: s.claudeId, mode: cs.mode } : m));
@@ -2649,6 +2651,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       throw err;
     }
     carryDraftInto(s as ChatSession, carried);  // union → chat arm, as above (kept adjacent to the spawn)
+    carryPendingVoice(chat, s);
     traceRespawn('changeChatMode', 'spawned', { from: chat.id, to: s.id, claudeId: chat.claudeId, detail: { mode } });
     setSessionList((prev) => {
       traceRespawn('changeChatMode', 'roster', { from: chat.id, to: s.id, detail: { matched: prev.some((m) => m.id === chat.id), rosterIds: prev.map((m) => m.id) } });
@@ -2708,6 +2711,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     const s = spawn(chat.bypass, claudeId, false, 'chat', '', pickedModel, true, '', false, '', true, chat.mode, '') as ChatSession;
     carryDraftInto(s, carried);
     if (carried) clearDraft(vault, chat.claudeId);
+    if (fresh) carryPendingVoice(chat, s);
     const meta: SessionMeta = {
       id: s.id, title: titleFor(s), kind: 'chat', bypass: s.bypass, claudeId,
       ...(chat.mode !== DEFAULT_CHAT_MODE ? { mode: chat.mode } : {}),

@@ -12,7 +12,8 @@ import {
 import { splitPictureParts } from '../../dashboard/src/components/sleepy/chat/chatEntities.js';
 import { keptChips, restoreDraftBody, withHeld } from '../../dashboard/src/components/sleepy/chat/composerDrafts.js';
 import { adoptCopied, copyPayload, refToken, refTokenId } from '../../dashboard/src/components/sleepy/chat/composerRefs.js';
-import { heldState, patchHeld, nextVoiceToSend, parkHeld, withParkedHeld, clearParkedHeld, type PendingVoice } from '../../dashboard/src/lib/voice/pendingVoice.js';
+import { heldState, patchHeld, nextVoiceToSend, carryPendingVoice, publishPendingVoice, readPendingVoice, type PendingVoice } from '../../dashboard/src/lib/voice/pendingVoice.js';
+import { readFileSync } from 'node:fs';
 import { quotePath } from '../../dashboard/src/lib/agentComposer.js';
 import { voiceMarkerRefs } from '../../src/lib/voice/voiceLog.js';
 import * as server from '../../src/server/routes/agent-sessions.js';
@@ -173,15 +174,50 @@ describe('drafts and the row', () => {
     expect(composeOutgoing('a', [v({ ms: 1, state: 'done', words: 'x', ref: REF1 })], null, quotePath).message).toContain(`[Voice 1: ${REF1}]`);
   });
 
-  it('a held message outlives a respawn: parked by conversation, adopted once, never twice', () => {
-    const held: PendingVoice = { id: 'hm-1', audio: { ms: 0 }, status: 'failed', at: 1, retryable: false, held: { draft: 'söz', chips: [], quote: null } };
-    const plain: PendingVoice = { id: 'pv-1', audio: { ms: 1 }, status: 'failed', at: 1, retryable: true };
-    parkHeld('conv-a', [held, plain]);
-    expect(withParkedHeld('conv-a', []).map((p) => p.id)).toEqual(['hm-1']);
-    expect(withParkedHeld('conv-a', [held]).map((p) => p.id)).toEqual(['hm-1']);
-    expect(withParkedHeld('conv-b', []).length).toBe(0);
-    clearParkedHeld('conv-a');
-    expect(withParkedHeld('conv-a', []).length).toBe(0);
+  it('a held message outlives a respawn: carried onto the new session before its composer renders', () => {
+    const oldSession = {};
+    const newSession = {};
+    const held: PendingVoice = {
+      id: 'hm-1', audio: { ms: 0 }, status: 'transcribing', at: 1, retryable: false,
+      held: { draft: 'söz', chips: [{ id: 'v1', kind: 'voice', name: 'Ses', voice: { ms: 2000, state: 'transcribing', saved: REF1 } }], quote: null },
+    };
+    const note: PendingVoice = { id: 'pv-1', audio: { ms: 1 }, status: 'transcribing', at: 2, retryable: true };
+    const gone: PendingVoice = { id: 'pv-2', audio: { ms: 1 }, status: 'transcribing', at: 3, retryable: false };
+    publishPendingVoice(oldSession, [held, note, gone], null);
+    carryPendingVoice(oldSession, newSession);
+    const got = readPendingVoice(newSession);
+    // The take stopped with the old composer: the held message and the voice note wait for Try
+    // again with their recordings; nothing he sent is lost.
+    expect(got.map((p) => [p.id, p.status])).toEqual([['hm-1', 'failed'], ['pv-1', 'failed']]);
+    expect(got[0].held?.chips[0].voice).toEqual({ ms: 2000, state: 'failed', saved: REF1 });
+    // Nothing waiting: nothing published (the new session's bus stays untouched).
+    const empty = {};
+    carryPendingVoice({}, empty);
+    expect(readPendingVoice(empty)).toEqual([]);
+  });
+
+  it('every chat respawn carries the pending voice list where it spawns, before the new composer renders', () => {
+    // The composer remounts by key (`key={cs.id}`): handing the list across by unmount and mount
+    // effects loses it to React's commit order, so each respawn carries it synchronously, beside
+    // the draft, before the roster and panes switch to the new session.
+    const src = readFileSync('dashboard/src/components/sleepy/AgentSurface.tsx', 'utf8');
+    for (const [name, call] of [
+      ['resumeChatSession', 'carryPendingVoice(cs, s)'],
+      ['changeChatMode', 'carryPendingVoice(chat, s)'],
+      ['pickChatTool', 'carryPendingVoice(chat, s)'],
+    ] as const) {
+      const at = src.indexOf(`const ${name} = useCallback(`);
+      expect(at, name).toBeGreaterThan(-1);
+      const body = src.slice(at, src.indexOf('}, [', at));
+      const carry = body.indexOf(call);
+      expect(carry, `${name} does not carry the pending voice list`).toBeGreaterThan(-1);
+      expect(carry, `${name} carries after its panes switch`).toBeLessThan(body.indexOf('setPanes('));
+      expect(carry, `${name} carries before it spawns`).toBeGreaterThan(body.indexOf('spawn('));
+    }
+    // The composer keeps no hand-over of its own (it would race the carry).
+    const composer = readFileSync('dashboard/src/components/sleepy/chat/Composer.tsx', 'utf8');
+    expect(composer).not.toMatch(/parkHeld|withParkedHeld|clearParkedHeld/);
+    expect(composer).toContain('useState<PendingVoice[]>(() => readPendingVoice(session))');
   });
 
   it('a message held for its voice notes is kept with the box, ahead of it, page chip not twice', () => {

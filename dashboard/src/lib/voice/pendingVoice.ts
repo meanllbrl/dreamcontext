@@ -79,28 +79,34 @@ export function publishPendingVoice(key: object, items: PendingVoice[], actions:
   }
 }
 
-/** What a chat holds now (a composer mounting again picks up the bubbles it left). */
-// ── A held message outlives its session object ─────────────────────────────────────
-// A respawn (an account switch, a permission switch, Resume) swaps the session the bus is keyed
-// by, and the composer remounts against the new one. The held messages the old composer had are
-// parked here by CONVERSATION id as it unmounts, and the new one adopts them: one live owner.
-const parked = new Map<string, PendingVoice[]>();
-/** The composer unmounts: its held messages wait for the next composer of this conversation. */
-export function parkHeld(conv: string, items: readonly PendingVoice[]): void {
-  if (!conv) return;
-  const held = items.filter((p) => !!p.held);
-  if (held.length) parked.set(conv, held); else parked.delete(conv);
+/**
+ * What is left of a chat's pending voice messages once its composer stops (it unmounts, or its
+ * session is replaced): a take being written out stops with the composer, so its bubble and every
+ * voice chip still being written out become failed, kept with their recordings for Try again.
+ * Held messages always stay; a bubble whose words are written out and only wait their turn stays
+ * as it is. A bare transcribing bubble with nothing to retry from goes (its recovered row offers it).
+ */
+export function stopPendingVoice(items: readonly PendingVoice[]): PendingVoice[] {
+  const stopped = (c: Attachment): Attachment => (c.kind === 'voice' && c.voice?.state === 'transcribing' ? { ...c, voice: { ...c.voice, state: 'failed' } } : c);
+  return items
+    .filter((p) => p.status !== 'transcribing' || p.retryable || !!p.text || !!p.held)
+    .map((p) => (p.held ? { ...p, held: { ...p.held, chips: p.held.chips.map(stopped) } } : p))
+    .map((p) => (p.status === 'transcribing' && !(p.held && p.queued) ? { ...p, status: 'failed' as const } : p));
 }
-/** A composer mounts: its own list plus the held messages parked for its conversation (none twice). */
-export function withParkedHeld(conv: string, have: readonly PendingVoice[]): PendingVoice[] {
-  const p = parked.get(conv);
-  if (!p) return [...have];
-  const ids = new Set(have.map((x) => x.id));
-  return [...have, ...p.filter((x) => !ids.has(x.id))];
-}
-/** Once adopted (a mount's effect): never adopted twice. */
-export function clearParkedHeld(conv: string): void { parked.delete(conv); }
 
+/**
+ * A respawn (an account switch, a permission or mode switch, Resume, an empty tab handed to
+ * another tool) replaces the session this bus is keyed by, and the chat's composer remounts
+ * against the new one. Called where the respawn happens, BEFORE the new composer renders, so its
+ * first state already holds them: what he sent and is still waiting (held messages, voice notes)
+ * never depends on the order React unmounts the old composer and mounts the new one.
+ */
+export function carryPendingVoice(from: object, to: object): void {
+  const left = stopPendingVoice(readPendingVoice(from));
+  if (left.length) publishPendingVoice(to, left, null);
+}
+
+/** What a chat holds now (a composer mounting again picks up the bubbles it left). */
 export function readPendingVoice(key: object): PendingVoice[] {
   return bus.get(key)?.items ?? [];
 }

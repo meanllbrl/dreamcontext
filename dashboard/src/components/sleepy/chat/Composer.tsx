@@ -5,7 +5,7 @@ import { McpPicker } from './McpPicker';
 import { asMcpHost } from './useMcpLive';
 import { pickFiles, pickFolders, pickerError, isDesktop } from '../../../lib/desktop';
 import { useVoiceCapture, canRetryTake, PHONE_MAX_TAKE_MS, PHONE_LONG_TAKE_MS, LOCAL_COPY_MAX_MS, STT_RETRIES, type TakeAudio, type TakeEvent, type TakePreview } from '../../../lib/voice/useVoiceCapture';
-import { bubbleOnTakeEvent, clearParkedHeld, heldState, nextVoiceToSend, parkHeld, patchHeld, publishPendingVoice, readPendingVoice, takeNote, withParkedHeld, type PendingVoice } from '../../../lib/voice/pendingVoice';
+import { bubbleOnTakeEvent, heldState, nextVoiceToSend, patchHeld, publishPendingVoice, readPendingVoice, stopPendingVoice, takeNote, type PendingVoice } from '../../../lib/voice/pendingVoice';
 import { clockOf, takeAudioUrl } from '../../../lib/voice/liveTake';
 import { usePhoneGlass } from '../../../hooks/usePhoneLayout';
 import { usePhonePaneEvent } from '../../phone/PhoneChatInfo';
@@ -1838,8 +1838,8 @@ export function Composer({
    *  çalışılmalı"): drawn as his voice bubble at the chat's end (`pendingVoice.ts`) the moment
    *  the take is sent; the one being written out is `activeVoiceIdRef`. A failed one stays,
    *  audio and all, until he tries again or removes it. */
-  // With the held messages a composer of this conversation parked as it unmounted (a respawn).
-  const [pendingVoice, setVoiceBubbles] = useState<PendingVoice[]>(() => withParkedHeld(convId, readPendingVoice(session)));
+  // A respawn carried the old session's onto this one before this composer rendered (`carryPendingVoice`).
+  const [pendingVoice, setVoiceBubbles] = useState<PendingVoice[]>(() => readPendingVoice(session));
   // Mirror every change of the box into the kept draft; an emptied box (a send) clears it.
   // The first commit is skipped only when the box is EMPTY: that is the pre-restore box, and
   // writing it would wipe the very draft the effect above is about to put back. A box that
@@ -2156,7 +2156,9 @@ export function Composer({
     const long = audio.url ? /\/voice\/take\/(vt_[0-9a-f]{32})\/audio/.exec(audio.url)?.[1] : undefined;
     if (long) out.saved = long;
     if (!audio.blob || !convId) return out;
-    try { out.local = `vc_${Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('')}`; } catch { /* no crypto: the Mac copy alone */ }
+    // Not in the desktop app: its page origin changes every launch, so a copy there would never
+    // be found again (nor deleted); the Mac copy below is its one home.
+    if (!isDesktop()) try { out.local = `vc_${Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('')}`; } catch { /* no crypto: the Mac copy alone */ }
     if (out.local) void putTake(out.local, { blob: audio.blob, ms: audio.ms, conversationId: convId, text: '' });
     const home = session;
     const conv = convId;
@@ -2197,18 +2199,25 @@ export function Composer({
       void (async () => {
         let blob: Blob | null = null;
         let ms = kept.ms;
+        // Only the Mac saying it has no such recording (404) counts as gone; a dropped connection
+        // or a Mac error leaves the chip failed with Try again, its recording still there.
+        let unreachable = false;
         if (kept.saved) {
           try {
             const res = await fetch(takeAudioUrl(kept.saved, vault));
             if (res.ok) blob = await res.blob();
-          } catch { /* the Mac is not reachable */ }
+            else if (res.status !== 404) unreachable = true;
+          } catch { unreachable = true; }
         }
         if (!blob && kept.local) {
           const v = await getByRef(kept.local);
           if (v) { blob = v.blob; ms = v.ms; }
         }
         if (chipAudio.has(chipId)) return;
-        if (!blob) { voiceChipPatch(home, conv, chipId, { state: 'lost', detail: undefined }); return; }
+        if (!blob) {
+          voiceChipPatch(home, conv, chipId, unreachable ? { state: 'failed', detail: t('chat.chip.macUnreachable') } : { state: 'lost', detail: undefined });
+          return;
+        }
         chipAudio.set(chipId, { blob, ms });
         retryChipRef.current(chipId);
       })();
@@ -2411,16 +2420,9 @@ export function Composer({
     for (const a of readScratch(convIdRef.current).attachments) {
       if (a.kind === 'voice' && a.voice?.state === 'transcribing') patchAttachment(convIdRef.current, a.id, stopped(a));
     }
-    const left = pendingVoiceRef.current
-      .filter((p) => p.status !== 'transcribing' || p.retryable || !!p.text || !!p.held)
-      .map((p) => (p.held ? { ...p, held: { ...p.held, chips: p.held.chips.map(stopped) } } : p))
-      .map((p) => (p.status === 'transcribing' && !(p.held && p.queued) ? { ...p, status: 'failed' as const } : p));
-    publishPendingVoice(session, left, null);
-    // A respawn mounts the next composer against a NEW session: its held messages go with it.
-    parkHeld(convIdRef.current, left);
+    // A respawn already carried them onto the new session (`carryPendingVoice`, AgentSurface).
+    publishPendingVoice(session, stopPendingVoice(pendingVoiceRef.current), null);
   }, [session]);
-  // Adopted (the state above read them): never twice.
-  useEffect(() => { clearParkedHeld(convId); }, [convId]);
   /** A voice bubble in the chat already says what this take is doing: the box says it no more. */
   const bubbleSaysIt = !!voice.audio && voice.audio === bubbleAudio && (voice.state === 'transcribing' || voice.state === 'garbled' || voice.state === 'error');
   /** The recorder's one line for a streamed take. */
