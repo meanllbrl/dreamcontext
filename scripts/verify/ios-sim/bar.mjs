@@ -583,7 +583,8 @@ async function tapToChat(n, label, vault) {
     const home=document.querySelector('.pg-home-host'); const up = !!home && home.dataset.shown === 'true';
     const op=document.querySelector('[data-testid="pg-opening"]');
     const heads=[...document.querySelectorAll('[data-testid="pg-nav-header"]')].filter((h)=>{ if (!__h.vis(h) || (home && home.contains(h)) || getComputedStyle(h).visibility === 'hidden') return false; const tb=h.querySelector('.pg-nav-id-tx b'); const sm=h.querySelector('.pg-nav-id-tx small'); return !!tb && tb.textContent.trim() === ${JSON.stringify(b.title)} && !!sm && sm.textContent.includes(${JSON.stringify(vault)}); });
-    const empty=[...document.querySelectorAll('[data-testid="chat-empty"]')].some(__h.vis);
+    const onTop=(el)=>{ if (!__h.vis(el)) return false; const r=el.getBoundingClientRect(); const x=Math.min(innerWidth-1,Math.max(0,r.left+r.width/2)); const y=Math.min(innerHeight-1,Math.max(0,r.top+Math.min(r.height/2,40))); const top=document.elementFromPoint(x,y); return !!top && (el===top || el.contains(top)); };
+    const empty=[...document.querySelectorAll('[data-testid="chat-empty"]')].some(onTop);
     const s=__h.scroller(); const hist = !!s && __h.vis(s) && !!s.querySelector('.markdown-body, .chat-msg-user-bubble');
     return [ heads.length ? 1 : 0, up ? 1 : 0, empty ? 1 : 0, hist ? 1 : 0, op ? 1 : 0 ]; }, 'touchend')`, 30000);
   await sleep(300);
@@ -596,7 +597,7 @@ async function tapToChat(n, label, vault) {
   const held = r.frames.filter((x) => x[2] === 1).length;
   row(n, `${label}: list held under the finger`, held ? `${first((x) => x[2] === 0) ?? 'whole trace'} ms` : 'none', 'info', null);
   const empty = r.frames.filter((x) => x[3] === 1);
-  row(n, `${label}: "No open chats" drawn`, empty.length ? `${empty.length} frames` : 'none', 'none', empty.length === 0, empty.length ? `${empty[0][0]}-${empty[empty.length - 1][0]} ms after the tap` : '');
+  row(n, `${label}: "No open chats" on top`, empty.length ? `${empty.length} frames` : 'none', 'none', empty.length === 0, empty.length ? `${empty[0][0]}-${empty[empty.length - 1][0]} ms after the tap` : '');
   const hist = first((x) => x[4] === 1 && x[5] === 0);
   row(n, `${label}: history on screen`, ms(hist), 'info', null, 'the opening layer gone, the chat\'s messages drawn');
 }
