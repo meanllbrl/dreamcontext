@@ -30,7 +30,7 @@ import {
   normalizeSpeech, SPEECH_TARGET_RMS, SPEECH_PEAK_CEILING, MAX_SPEECH_GAIN,
 } from '../../src/lib/voice/wav.js';
 import {
-  handleVoiceStt, handleVoiceTts, handleVoiceStatus, handleVoiceConfigPut, isWav, clearDirectCooldown,
+  handleVoiceStt, handleVoiceTts, handleVoiceStatus, handleVoiceConfigPut, isWav, clearDirectCooldown, clearStickyFallback,
   JARVIS_INSTRUCTIONS, JARVIS_FEWSHOT,
 } from '../../src/server/routes/agent-voice.js';
 
@@ -106,6 +106,7 @@ beforeEach(() => {
   sttGate.reset();
   ttsGate.reset();
   clearDirectCooldown();
+  clearStickyFallback();
 });
 
 afterEach(() => {
@@ -754,6 +755,36 @@ function speechResponse(samples: number, rate: number) {
 }
 
 describe('POST /api/agent/voice/tts — the direct chain', () => {
+  it('one answer changes speaker at most once: after a fallback the next sentences start at MAI, never back to Fish', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    writeVoiceConfig({ openRouterKey: 'sk-or-x' }, home);
+    const asked: string[] = [];
+    let call = 0;
+    vi.stubGlobal('fetch', (vi.fn(async (_u: string, init?: { body?: unknown }) => {
+      const b = JSON.parse(String(init?.body));
+      asked.push(b.model);
+      // Fish refuses only the first sentence, with a 400 (which cools nothing).
+      if (b.model === 'fish-audio/s3-pro:free' && call++ === 0) return { ok: false, status: 400, text: async () => 'bad line' };
+      return speechResponse(24_000, 24_000);
+    })) as unknown as typeof globalThis.fetch);
+    for (const text of ['Birinci cümle.', 'İkinci cümle.', 'Üçüncü cümle.']) {
+      const r = makeRes();
+      await handleVoiceTts(makeReq(JSON.stringify({ text })), r.res, {}, home);
+      expect(r.header('X-TTS-Model')).toBe('microsoft/mai-voice-2.1-flash');
+    }
+    expect(asked).toEqual(['fish-audio/s3-pro:free', 'microsoft/mai-voice-2.1-flash', 'microsoft/mai-voice-2.1-flash', 'microsoft/mai-voice-2.1-flash']);
+    // After the quiet window the chain starts from the top again.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(Date.now() + 31_000);
+      const r = makeRes();
+      await handleVoiceTts(makeReq(JSON.stringify({ text: 'Yeni cevap.' })), r.res, {}, home);
+      expect(r.header('X-TTS-Model')).toBe('fish-audio/s3-pro:free');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('speaks with the free Fish model first: its pinned male voice, versions in words, 44.1 kHz brought to 24 kHz', async () => {
     writeVoiceConfig({ openRouterKey: 'sk-or-x' }, home);
     const bodies: Array<Record<string, unknown>> = [];

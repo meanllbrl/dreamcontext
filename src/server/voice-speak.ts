@@ -189,6 +189,6 @@ export async function speakSummary(text: string, opts: { signal?: AbortSignal; h
   // The Mac chat's card plays the SAME speech as a WAV (WKWebView has no Ogg/Opus): no ffmpeg.
   if (opts.format === 'wav') return done({ ok: true, ogg: Buffer.alloc(0), wav: wavFromPcm16(pcm), seconds }, { chunks: chunks.length, retried, models, respoken, format: 'wav' });
   const enc = await (d.encode ?? pcmToOggOpus)(pcm);
-  if (!enc.ok) return done({ ok: false, reason: enc.reason === 'ffmpeg_missing' ? 'no_ffmpeg' : 'failed' }, { chunks: chunks.length, retried });
+  if (!enc.ok) return done({ ok: false, reason: enc.reason === 'ffmpeg_missing' ? 'no_ffmpeg' : 'failed' }, { chunks: chunks.length, retried, models, respoken });
   return done({ ok: true, ogg: enc.ogg, seconds }, { chunks: chunks.length, retried, models, respoken });
 }

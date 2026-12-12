@@ -845,6 +845,22 @@ function coolDown(model: string, status: number | null, retryAfter: string | nul
 const cooling = (model: string): boolean => (directCooldown.get(model) ?? 0) > Date.now();
 
 /**
+ * ── A FALLBACK STICKS UNTIL THE SPEECH STOPS ─────────────────────────────────────────────
+ * Every direct model has its own pinned male voice, but two models are two different men. The
+ * Mac's read-aloud and the phone ask for one sentence at a time, and the server cannot tell
+ * which sentences belong to one answer; so without this, one sentence Fish refused (a 400 does
+ * not cool it) or a cooldown ending mid-answer read an answer as Fish, MAI, Fish. Once a chunk
+ * is spoken by a model lower in the chain, the next chunks START at that model while speech
+ * keeps coming (each one renews the window); after {@link STICKY_MS} of quiet the chain starts
+ * from the top again. One answer changes speaker at most once, and never back.
+ */
+let sticky: { model: string; until: number } | null = null;
+const STICKY_MS = 30_000;
+
+/** Forget the sticky fallback. Exported for tests. */
+export function clearStickyFallback(): void { sticky = null; }
+
+/**
  * ONE chunk of speech, made. First the DIRECT chain (`o.direct`, real TTS models on
  * `/audio/speech`: free Fish S3 Pro, then MAI Voice 2.1 Flash); when every one of them fails,
  * the chat model (streamed pcm16) with its verbatim check and one retry, then Gemini when the
@@ -872,7 +888,8 @@ export async function synthChunk(o: {
    * Its pcm is read at the rate the provider states and brought to 24 kHz here, at the edge.
    */
   const speakDirect = async (): Promise<{ pcm: Buffer; model: string } | null> => {
-    const live = direct.filter((m) => !cooling(m));
+    const from = sticky && sticky.until > Date.now() ? direct.indexOf(sticky.model) : -1;
+    const live = direct.slice(Math.max(0, from)).filter((m) => !cooling(m));
     for (const [i, model] of live.entries()) {
       if (gone.signal.aborted) return null;
       const input = model.startsWith('fish-audio/') ? spellNumbersForSpeech(spoken) : spoken;
@@ -908,6 +925,10 @@ export async function synthChunk(o: {
         const even = raw.subarray(0, raw.length - (raw.length % 2));
         if (even.length === 0) { coolDown(model, null, null); continue; }
         directCooldown.delete(model);
+        // A fallback sticks; the top of a full chain speaking again ends it (a one-model chain, the
+        // summary re-speaking with its pinned model, leaves it alone).
+        if (direct.indexOf(model) > 0) sticky = { model, until: Date.now() + STICKY_MS };
+        else if (direct.length > 1) sticky = null;
         return { pcm: resamplePcm16(even, directPcmRate(model, type)), model };
       } catch (err) {
         if (gone.signal.aborted) return null;
