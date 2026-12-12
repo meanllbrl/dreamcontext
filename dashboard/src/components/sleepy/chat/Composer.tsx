@@ -2557,8 +2557,14 @@ export function Composer({
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
     // Every take starts with no end waiting (one left by a take that never opened is dropped).
     endPendingRef.current = false;
-    // A selection (or its copy bar) left from before must not survive the press.
-    window.getSelection()?.removeAllRanges();
+    // A selection (or its copy bar) left from before must not survive the press. In his own box
+    // it collapses to its end and his caret stays: emptying the document's ranges sets a focused
+    // field's caret to 0, and the take's voice chip went in before his first word (2026-12-12).
+    const ta = taRef.current;
+    if (ta && document.activeElement === ta) {
+      const end = ta.selectionEnd ?? ta.value.length;
+      if (ta.selectionStart !== end) ta.setSelectionRange(end, end);
+    } else window.getSelection()?.removeAllRanges();
     setGlassRec({ x: e.clientX, y: e.clientY, locked: false, at: Date.now() });
     startTake();
   }, [startTake, setGlassRec]);
