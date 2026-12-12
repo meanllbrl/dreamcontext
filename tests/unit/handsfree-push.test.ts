@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { encryptAes128gcm, loadOrCreateVapid, sendPush, vapidJwt, VAPID_MAX_AGE_S, type FetchLike } from '../../src/lib/handsfree/mac/push.js';
-import { PushStore, setVerifyPushOrigin, subscriptionRefusal } from '../../src/lib/handsfree/mac/push-store.js';
+import { PushStore, endpointTag, setVerifyPushOrigin, subscriptionRefusal } from '../../src/lib/handsfree/mac/push-store.js';
 import * as auth from '../../src/server/handsfree-auth.js';
 import { armPushNotifier, handsfreePushRoutes, setPushForTests } from '../../src/server/routes/handsfree-mac.js';
 import { markPhoneSocket } from '../../src/server/phone-origin.js';
@@ -221,5 +221,33 @@ describe('the push routes (AC7): the device comes from the cookie, a signed-out 
     expect(ok).toEqual({ status: 200, body: { publicKey: vapid.publicKey } });
     const desk = await call(handsfreePushRoutes.key, { method: 'GET', socket: {}, headers: { cookie: `${auth.DEVICE_COOKIE}=${id}` } } as unknown as IncomingMessage);
     expect(desk.status).toBe(404);
+  });
+
+  // Owner 2026-12-12: a Super question found no device to push to. The phone asks this on every
+  // open; a NEW sign-in (a new device id) answers "none", so the phone hands its subscription over.
+  it('the status route says whether the Mac holds THIS phone\'s subscription, by a one-way tag, never the endpoint', async () => {
+    const mac = new auth.HandsfreeAuth({ dir: join(home, 'mac') });
+    (await import('node:fs')).mkdirSync(join(home, 'mac'), { recursive: true });
+    auth.setMacHandsfreeAuthForTests(mac);
+    const vapid = loadOrCreateVapid(join(home, 'mac'));
+    const store = new PushStore({ dir: join(home, 'mac') });
+    setPushForTests({ vapid, store });
+    const sock = {};
+    markPhoneSocket(sock);
+    const ask = (id: string, socket: object = sock) => call(handsfreePushRoutes.status, { method: 'GET', socket, headers: { cookie: `${auth.DEVICE_COOKIE}=${id}` } } as unknown as IncomingMessage);
+
+    const a = mac.store.createDevice('iPhone');
+    expect(await ask(a)).toEqual({ status: 200, body: { publicKey: vapid.publicKey, subscribed: false, endpointTag: null } });
+    store.put(auth.sha256Hex(a), GOOD);
+    const held = await ask(a);
+    expect(held.body.subscribed).toBe(true);
+    expect(held.body.endpointTag).toBe(endpointTag(GOOD.endpoint));
+    expect(JSON.stringify(held.body)).not.toContain('QGuQyavXutnMH2');
+    // A new sign-in is a new device: the Mac holds nothing for it yet.
+    const b = mac.store.createDevice('iPhone');
+    expect((await ask(b)).body.subscribed).toBe(false);
+    // Signed out, or a desktop socket: no route.
+    expect((await ask('nope')).status).toBe(404);
+    expect((await ask(a, {})).status).toBe(404);
   });
 });

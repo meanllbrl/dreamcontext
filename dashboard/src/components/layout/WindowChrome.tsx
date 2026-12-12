@@ -48,6 +48,8 @@ import { PhoneHome } from '../phone/PhoneHome';
 import { usePhoneEdgeBack } from '../phone/usePhoneEdgeBack';
 import { PhoneNotice } from '../phone/glass/PhoneNotice';
 import { PhoneInAppBanner } from '../phone/glass/PhoneInAppBanner';
+import { PhonePushAsk } from '../phone/glass/PhonePushAsk';
+import { installPushKeeper } from '../handsfree/phone/PushOptIn';
 import { installAwayBeacon, installFrontBeat, installTapLanding, noticeLink, type NoticeTap } from '../handsfree/phone/inAppNotices';
 import { wasOpenedForLink } from '../../lib/windowLaunch';
 import { useKeyboardUp } from '../../hooks/useKeyboardUp';
@@ -1593,6 +1595,8 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     // The app-in-front beat of its own, whatever the change hub is doing (owner 2026-12-12).
     installFrontBeat((q) => new ApiClient(null).get(`/changes?${q}`));
     installTapLanding((tap) => openNoticeRef.current(tap));
+    // The Mac holds this phone's push subscription again after any new sign-in, silently (owner 2026-12-12).
+    installPushKeeper();
   }, [tunnel]);
   // A Home Screen widget's tap lands here with `#threads/post/<ref>` or `#threads/unread` (it
   // survived the sign-in page): read once at load, then dropped from the address.
@@ -2265,6 +2269,8 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
           {newProjectOpen && <NewProjectFlow onClose={() => setNewProjectOpen(false)} onLand={landNewProject} />}
           {/* A notice while the app is in front: drawn here instead of an iOS notification (owner 2026-12-11). */}
           {tunnel && glass && <PhoneInAppBanner onOpen={openInAppNotice} />}
+          {/* Notifications off on this phone and never asked: the one tap that turns them on. */}
+          {tunnel && glass && !notice && <PhonePushAsk />}
           {/* The phone's pending send (C5): mounted outside the drawer, which unmounts while closed. */}
           {tunnel && <PendingSend queue={trackedIntent} exposed={launcherStatus ? (launcherStatus.vaults ?? []).filter((v) => v.exists).map((v) => v.name) : null} onScreen={activeVault ?? null} />}
           {/* [rail][drawer (W2)][instances]: each instance starts right of the drawer, so the

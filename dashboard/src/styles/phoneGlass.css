@@ -444,6 +444,23 @@ body[data-phone-glass] .pg-notice-a {
   font: 600 13px/1 var(--font-family-text);
   cursor: pointer;
 }
+body[data-phone-glass] .pg-notice-a:disabled { opacity: 0.6; cursor: default; }
+/* The notifications ask floats over the page (WindowChrome): solid, as the sheets are, so the
+   list under it never reads through the glass. */
+body[data-phone-glass] .pg-push-ask .pg-notice { background: var(--color-bg-elevated); }
+body[data-phone-glass] .pg-notice-x {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  margin-left: -4px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--pg-ink-muted);
+  cursor: pointer;
+}
 
 /* ─── PhoneInAppBanner (a notice while the app is in front, owner 2026-12-11) ───
    The Mac notch's pill on the phone ("uygulamada notch gibi gelsin"): the notch's own palette

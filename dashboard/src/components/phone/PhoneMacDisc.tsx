@@ -38,10 +38,11 @@ export function unsentWords(root: ParentNode = document): string {
 }
 
 const PUSH_KEY: Record<Exclude<PushOptInState, 'hidden' | 'off'>, string> = {
-  on: 'handsfree.push.statusOn',
-  quick: 'handsfree.push.statusOff',
-  install: 'handsfree.push.statusOff',
-  blocked: 'handsfree.push.statusBlocked',
+  // The row's label already says "Notifications on this phone": the value is one word.
+  on: 'phone.disc.pushOn',
+  quick: 'phone.disc.pushOff',
+  install: 'phone.disc.pushOff',
+  blocked: 'phone.disc.pushBlocked',
 };
 
 /** Notifications in the disc's sheet: the state, or the one button that turns them on (the
