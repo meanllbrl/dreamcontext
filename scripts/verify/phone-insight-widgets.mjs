@@ -381,7 +381,7 @@ try {
   // ── IW-AC11 (stubbed answers, mockup-7): running, updated, failed again, unreachable
   let mode = 'ok';
   await page.route(/\/api\/lab\/sync$/, async (route) => {
-    if (mode === 'slow') { await sleep(2500); STATES_BOARD.items[3].lab.headline = { ...STATES_BOARD.items[3].lab.headline, freshness: 'fresh', ageMin: 0 }; return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ results: [{ slug: `s-${k(4)}`, status: 'ok' }], failed: [] }) }); }
+    if (mode === 'slow') { await sleep(6000); STATES_BOARD.items[3].lab.headline = { ...STATES_BOARD.items[3].lab.headline, freshness: 'fresh', ageMin: 0 }; return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ results: [{ slug: `s-${k(4)}`, status: 'ok' }], failed: [] }) }); }
     if (mode === 'failed') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ results: [{ slug: `s-${k(5)}`, status: 'failed', error: 'HTTP 401 Unauthorized secret' }], failed: [{ slug: `s-${k(5)}`, status: 'failed', error: 'HTTP 401 Unauthorized secret' }] }) });
     return route.abort();
   });
@@ -392,9 +392,16 @@ try {
   report.check('running: spinner, disabled, "Refreshing…"', await until(async () => (await rf(4).getAttribute('data-state')) === 'running' && (await rf(4).isDisabled()) && /efresh|enileniyor/.test(await footOf(4)), 2000));
   await rf(4).click({ force: true }).catch(() => {});
   await elShot(page, face(page, 4), 'refresh-running-' + PHONE_W + '-dark');
-  report.check('updated: the green line', await until(async () => /pdated|güncellendi/.test(await footOf(4)) && (await rf(4).getAttribute('data-state')) === 'ok', 6000), await footOf(4));
+  await setTheme(page, 'light');
+  report.check('running: still running for the light picture', (await rf(4).getAttribute('data-state')) === 'running');
+  await elShot(page, face(page, 4), 'refresh-running-' + PHONE_W + '-light');
+  await setTheme(page, 'dark');
+  report.check('updated: the green line', await until(async () => /pdated|güncellendi/.test(await footOf(4)) && (await rf(4).getAttribute('data-state')) === 'ok', 10000), await footOf(4));
   report.check('updated: the re-read board turns the ↻ quiet', await until(async () => (await rf(4).getAttribute('data-tone')) === 'quiet', 8000), String(await rf(4).getAttribute('data-tone')));
   await elShot(page, face(page, 4), 'refresh-updated-' + PHONE_W + '-dark');
+  await setTheme(page, 'light');
+  await elShot(page, face(page, 4), 'refresh-updated-' + PHONE_W + '-light');
+  await setTheme(page, 'dark');
   mode = 'failed';
   await rf(5).click();
   report.check('failed again: the amber line with the last data date, never the error text', await until(async () => /again|Yine/.test(await footOf(5)), 4000)
