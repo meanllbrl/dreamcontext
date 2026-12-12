@@ -286,8 +286,18 @@ async function flow3and5() {
   const moves = during.filter((r) => r[6] > 0).map((r) => r[6]);
   const maxStep = moves.length ? Math.max(...moves) : 0;
   row(5, 'stream: largest follow step', grow ? `${maxStep} px/frame` : 'no answer', '<= 8 px', !!grow && moves.length > 0 && maxStep <= 8, `${moves.length} moving frames; steps over 8 px: ${moves.filter((v) => v > 8).length}`);
+  // A line can only be followed after it lands, so the frame it lands in is off by its height
+  // (26-42 px): the bar is how fast the list catches up, and that it never falls two lines behind.
   const lag = during.length ? Math.max(...during.map((r) => r[7])) : null;
-  row(5, 'stream: list stays at the bottom', lag === null ? '-' : `${lag} px off at most`, '<= 24 px (one line)', lag !== null && lag <= 24, 'while the answer grows, before the drag');
+  row(5, 'stream: never two lines behind', lag === null ? '-' : `${lag} px off at most`, '<= 60 px', lag !== null && lag <= 60, 'while the answer grows, before the drag');
+  let catchUp = 0;
+  for (let k = 1; k < during.length; k++) {
+    if (during[k][10] <= during[k - 1][10]) continue;
+    if (during[during.length - 1][0] - during[k][0] < 300) continue; // cut by the drag
+    const back = during.slice(k).find((r) => r[7] <= 4);
+    catchUp = Math.max(catchUp, back ? back[0] - during[k][0] : Infinity);
+  }
+  row(5, 'stream: back at the bottom after a line', grow ? (Number.isFinite(catchUp) ? `${catchUp} ms` : 'stays behind') : '-', '<= 300 ms', !!grow && catchUp <= 300, 'slowest catch-up after any growth');
   if (drag !== null) {
     const after = all.filter((r) => r[0] > drag + 600);
     const followedAgain = after.some((r) => r[6] > 0);
