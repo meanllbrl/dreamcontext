@@ -2272,12 +2272,11 @@ export function Composer({
       if (voice.state !== 'transcribing' || !voice.audio) return;
       if (takeModeRef.current !== 'send') return;
       const scratch = readScratch(convId);
-      // A box that holds anything, when the take began or now (the same test `onTranscript` asks),
-      // or the Super dock's page: the take is a VOICE CHIP on the row at once (owner 2026-12-12,
-      // "ses kaydı beklemeden mesaja eklenir"), never words typed into the box. The chip owns its
-      // take (`voice.detach`): the mic records again at once, the box never says it transcribes.
-      if (boxHoldsSomething(`${draftAtTakeRef.current}${liveRef.current.draft}`, scratch.attachments, liveRef.current.quote)
-        || scratch.attachments.some((a) => a.kind === 'page')) {
+      // A box that holds anything, when the take began or now (the same test `onTranscript` asks):
+      // the take is a VOICE CHIP on the row at once (owner 2026-12-12, "ses kaydı beklemeden
+      // mesaja eklenir"), never words typed into the box. The chip owns its take (`voice.detach`):
+      // the mic records again at once, the box never says it transcribes.
+      if (boxHoldsSomething(`${draftAtTakeRef.current}${liveRef.current.draft}`, scratch.attachments, liveRef.current.quote)) {
         const audio = voice.audio;
         const chipId = nextAttachmentId();
         chipAudio.set(chipId, audio);
@@ -2292,6 +2291,9 @@ export function Composer({
         setBubbleAudio(audio);
         return;
       }
+      // The Super dock's page is context, not something he put there: the box stays empty, so the
+      // take is a message and goes. It goes through the box, so its [On page] block travels along.
+      if (scratch.attachments.some((a) => a.kind === 'page')) return;
       const audio = voice.audio;
       const next = `pv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
       setVoiceBubbles((list) => [...list, { id: next, audio, status: 'transcribing', at: Date.now(), retryable: canRetryTake(audio, phoneTake) }]);
