@@ -31,7 +31,10 @@ ttfb, boot JS loaded (resource timing of `/assets/*.js` started before `dc:boot`
 for SW answers and no long tasks: those columns read 0 / absent there.
 
 `scripts/verify/phone-bundle.mjs` prints the phone boot set from the build's manifest (C3). Today's
-monolith (3cea7ab57): JS 5799 KB in 4 files (main 5570 KB), CSS 1327 KB.
+monolith (3cea7ab57): JS 5799 KB in 4 files (main 5570 KB), CSS 1327 KB. After the split (W6):
+boot JS 1760 KB in 6 files (ceiling 2048 KB), CSS 215 KB (ceiling 400 KB); the whole phone list
+(C5) is 154 files, 7581 KB, so its ceiling is 8340 KB (measured + 10%): run with
+`--list-max 8540160` bytes (or `DC_PHONE_LIST_MAX=8540160`).
 
 ## How it measures
 
