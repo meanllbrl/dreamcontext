@@ -67,7 +67,7 @@ function webKind(ref: string): ChatPanelCardKind {
   return 'html';
 }
 
-function cardOf(kind: string, ref: string, title: string | undefined): ChatPanelCard | null {
+export function phoneCardOf(kind: string, ref: string, title: string | undefined): ChatPanelCard | null {
   if (!ref) return null;
   // A `whiteboard` card's ref is a board slug, not a file: it opens on the Mac only.
   const k: ChatPanelCardKind | null = kind === 'image' ? 'image' : kind === 'pdf' ? 'pdf' : kind === 'video' ? 'video'
@@ -87,7 +87,7 @@ export function stageEntries(stage: Pick<SuperStateView, 'containers' | 'groups'
   const grouped = new Set<string>();
   const out: StageEntry[] = [];
   const fromCards = (id: string, title: string, list: typeof stage.containers): StageEntry | null => {
-    const cards = list.map((c) => cardOf(c.kind, c.ref, c.title)).filter((c): c is ChatPanelCard => c !== null);
+    const cards = list.map((c) => phoneCardOf(c.kind, c.ref, c.title)).filter((c): c is ChatPanelCard => c !== null);
     if (cards.length === 0) return null;
     const kinds = new Set(cards.map((c) => c.kind));
     const what: StageEntry['what'] = kinds.size === 1 && kinds.has('image') ? 'pictures'
@@ -252,7 +252,7 @@ export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, jobs 
  * carries the sheet's state under it, so the sheet still finds its own mark there and stays open.
  * Closed any other way (✕, a swipe), the entry is unwound.
  */
-function ViewerLayer({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+export function ViewerLayer({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {

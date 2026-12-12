@@ -159,6 +159,9 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
 
   const step = (d: -1 | 1) => { if (n >= 2) onSlide(p.cards[(at + d + n) % n].path); };
   const pick = (l: PresentLayout) => { setLayout(l); onPair(l === 'compare'); };
+  // One picture on screen out of several: the bar names THAT picture ("App alanı: sonra · 2 of 4"),
+  // never the first one's name over another; two side by side keep the presentation's name.
+  const name = n >= 2 && shown.length === 1 ? (shown[0].title || p.title) : p.title;
   const count = t('phone.present.count').replace('{n}', String(at + 1)).replace('{m}', String(n));
 
   // The gesture reads the newest values without re-binding its listeners on every page.
@@ -323,7 +326,7 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
       <div className="pg-present-bar">
         <GlassButton icon="close" label={t('phone.present.close')} onClick={onClose} testId="present-close" />
         <span className="pg-present-title">
-          <span className="pg-present-name" title={p.title}>{p.title}</span>
+          <span className="pg-present-name" title={name} data-testid="phone-present-name">{name}</span>
           {n >= 2 && <span className="pg-present-count" data-testid="phone-present-count">{count}</span>}
         </span>
         {canShare

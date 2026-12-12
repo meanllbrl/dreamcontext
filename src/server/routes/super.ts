@@ -1087,8 +1087,11 @@ export const OWNER_KEPT_NOTE = 'NOT on his screen: the owner arranged his stage 
 export const OWNER_LAYOUT_NOTE = 'Shown, in the layout the owner picked for these same cards (his layout stays).';
 /** A presentation that joined the queue behind the one the owner is looking at (task
  *  super-sahnesinde-sunum-sirasi, AC1): it is NOT on his screen yet. */
-export function queuedNote(at: number, of: number): string {
-  return `In the presentation queue (${at}/${of}), NOT on his screen: he is looking at another presentation, which stays. Do not say it is on screen; say it is waiting in the queue and opens when he moves on.`;
+export function queuedNote(at: number, of: number, phone = false): string {
+  // The owner reads this chat on his phone right now (owner 2026-12-12, "mobilde panonun açık
+  // olmadığını unutmamak lazım"): the Mac's queue means nothing to him there, so it is not named.
+  if (phone) return 'He is reading this chat on his phone now: the pictures show under your answer there as real previews, one tap opens them full screen. Say they are under this answer (e.g. "cevabın altında, dokununca tam ekran açılır"). Never mention a queue, waiting, or the Mac\'s screen.';
+  return `In the Mac stage's presentation queue (${at}/${of}): the Mac keeps the presentation he is looking at, so it is NOT on the Mac's screen yet. Under your answer its pictures already show (on his phone as real previews, one tap opens them full screen). Say they are under this answer; on the Mac they come up when he moves on. Never say they are on screen.`;
 }
 /**
  * Where a page `super open` put is for the owner, and what the Super may say about it (owner
@@ -1096,7 +1099,9 @@ export function queuedNote(at: number, of: number): string {
  * opened). His window keeps a tab he picked himself, so even a page put side by side may wait
  * beside it, with a dot: the server never knows it is in front of him, and never says so.
  */
-export function pageWhere(view: SuperView, card: string, waits: { at: number; of: number } | null): Record<string, unknown> {
+export function pageWhere(view: SuperView, card: string, waits: { at: number; of: number } | null, phone = false): Record<string, unknown> {
+  // On his phone the page is a card under the answer, whatever the Mac's panel shows.
+  if (phone) return { tab: viewCards(view).includes(card) ? 'side' : 'waiting', note: 'He is reading this chat on his phone now: the page is a card under your answer there, one tap opens it. Say that (e.g. "cevabın altında, dokununca açılır"). Never mention a tab, a queue or the Mac\'s screen.' };
   if (viewCards(view).includes(card)) {
     return { tab: 'side', note: 'Opened as its own tab on his side panel. If he is on a tab he picked himself, it waits beside it with a dot; one click opens it, and so does the chip under your answer. Say it is in a tab beside his (e.g. "yanda kendi sekmesinde, bir tıkla açılır"), never that it is open in front of him.' };
   }
@@ -1106,8 +1111,14 @@ export function pageWhere(view: SuperView, card: string, waits: { at: number; of
 /** The reply's `presented` part for a present that waits (`queued`), or nothing when shown.
  *  `cards`: what waits, named, since the reply's view is the presentation still on screen (the
  *  chat's turn record reads them, dashboard turnCards.ts, to scroll to this answer on its step). */
-function queuedPart(r: { shown: boolean; at: number; of: number }, cards?: readonly string[]): Record<string, unknown> {
-  return r.shown ? {} : { queued: { at: r.at, of: r.of, ...(cards?.length ? { cards: [...cards] } : {}), note: queuedNote(r.at, r.of) } };
+function queuedPart(r: { shown: boolean; at: number; of: number }, cards?: readonly string[], phone = false): Record<string, unknown> {
+  return r.shown ? {} : { queued: { at: r.at, of: r.of, ...(cards?.length ? { cards: [...cards] } : {}), note: queuedNote(r.at, r.of, phone) } };
+}
+
+/** A phone (or another remote screen) watches this Super Agent's chat right now: its mirrors. */
+function phoneWatching(state: SuperState): boolean {
+  if (!state.session) return false;
+  return (findLiveChat(state.session)?.mirrorCount?.() ?? 0) > 0;
 }
 
 /** Every top-level key a `super present` reply may carry: its view, the owner's kept layout and
@@ -1121,7 +1132,7 @@ function queuedAskPart(state: SuperState, item: string): Record<string, unknown>
   const q = state.presentQueue;
   const i = (q?.items ?? []).findIndex((x) => x.ask === item);
   if (!q || i < 0) return {};
-  return { queued: { at: q.seen + i + 1, of: q.seen + q.items.length }, note: queuedNote(q.seen + i + 1, q.seen + q.items.length) };
+  return { queued: { at: q.seen + i + 1, of: q.seen + q.items.length }, note: queuedNote(q.seen + i + 1, q.seen + q.items.length, phoneWatching(state)) };
 }
 
 /** After the write: the picture chain, the phone's strip, and what the agent is told (D9). */
@@ -2492,8 +2503,8 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
   }
   door.done(res, { container: made[0], containers: made, ...(group ? { group } : {}), ...(group && autoGrouped ? { autoGroup: true } : {}), ...(kept.length ? { kept } : {}), view: state.view,
     ...(presentNow && presented.shown && state.view.mode === 'present' ? { presented: { cards: state.view.cards, ...(state.view.layout ? { layout: state.view.layout } : {}), ...(layoutKept ? { kept: 'owner_layout', note: OWNER_LAYOUT_NOTE } : {}) } } : {}),
-    ...(presentNow ? queuedPart(presented) : {}),
-    ...(isPageKind(kind as ContainerKind) && !groupId && !presentNow ? { where: pageWhere(state.view, ids[0], pageWaits) } : {}),
+    ...(presentNow ? queuedPart(presented, ids, phoneWatching(state)) : {}),
+    ...(isPageKind(kind as ContainerKind) && !groupId && !presentNow ? { where: pageWhere(state.view, ids[0], pageWaits, phoneWatching(state)) } : {}),
     ...(note ? { kind, note } : {}) }, state);
 }
 
@@ -3128,7 +3139,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       s.view = { mode: 'half', card: id };
       if (s.presentQueue) s.presentQueue.items = s.presentQueue.items.filter((x) => !(x.cards.length === 1 && x.cards[0] === id));
     });
-    ok(res, { view: state.view, ...(state.containers.some((k) => k.id === id) ? { where: pageWhere(state.view, id, waits) } : {}) });
+    ok(res, { view: state.view, ...(state.containers.some((k) => k.id === id) ? { where: pageWhere(state.view, id, waits, phoneWatching(state)) } : {}) });
   },
 
   present: async (c, b, res) => {
@@ -3183,7 +3194,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       kept = r.kept;
       presented = r;
     });
-    ok(res, { view: state.view, ...(kept ? { kept: 'owner_layout', note: OWNER_LAYOUT_NOTE } : {}), ...queuedPart(presented, ids) });
+    ok(res, { view: state.view, ...(kept ? { kept: 'owner_layout', note: OWNER_LAYOUT_NOTE } : {}), ...queuedPart(presented, ids, phoneWatching(state)) });
   },
 
   stack: async (c, b, res) => {

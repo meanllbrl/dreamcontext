@@ -59,6 +59,12 @@ describe('layouts', () => {
     expect(film.match(/class="pg-present-thumb"/g)).toHaveLength(3);
     expect(film).toMatch(/aria-current="true"/);
   });
+  it('the bar names the picture on screen, not the first one; two side by side keep the presentation\'s name (owner 12 Dec)', () => {
+    const named = (over: Record<string, unknown>) => /data-testid="phone-present-name">([^<]*)</.exec(draw(over))?.[1];
+    expect(named({ slide: 'a/2.png' })).toBe('a/2.png');
+    expect(named({ slide: 'a/0.png', pair: true })).toBe('Shots');
+    expect(named({ p: pres(1), slide: 'a/0.png' })).toBe('Shots');
+  });
   it('one file: no count, no layout switch', () => {
     const one = draw({ p: pres(1), slide: 'a/0.png' });
     expect(one).not.toContain('phone-present-count');

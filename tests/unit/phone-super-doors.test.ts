@@ -155,3 +155,32 @@ describe('a Stage picture over the sheet (back closes the viewer only)', () => {
     expect(src).toContain('e.stopImmediatePropagation();');
   });
 });
+
+describe('the Super answer on the phone draws what it showed as itself (owner 12 Dec, "telefonda sunum")', () => {
+  const k = (id: string, kind: string, ref: string, title?: string) => ({ id, kind, ref, ...(title ? { title } : {}) });
+  it('every card the phone opens goes into ONE preview, in shown order; only what it cannot open stays a chip', async () => {
+    const { phoneShowsOf } = await import('../../dashboard/src/components/sleepy/super/TurnCardTiles.js');
+    const tiles = [
+      { kind: 'card' as const, key: 'a', card: k('a', 'image', 'tmp/once.png', 'App alanı: önce') },
+      { kind: 'reopen' as const, key: 'reopen:g', cards: [k('b', 'image', 'tmp/sonra.png'), k('v', 'video', 'tmp/clip.mp4')] },
+      { kind: 'card' as const, key: 't', card: k('t', 'task', 'some-task', 'A task') },
+      { kind: 'card' as const, key: 'w', card: k('w', 'web', 'https://example.com/report', 'Rapor') },
+      { kind: 'card' as const, key: 'l', card: k('l', 'web', 'http://localhost:5173/', 'Dev') },
+      { kind: 'card' as const, key: 'f', card: k('f', 'web', 'docs/page.html', 'Sayfa') },
+      { kind: 'card' as const, key: 'gone', card: k('gone', 'image', 'tmp/gone.png') },
+    ];
+    const { cards, rest } = phoneShowsOf(tiles, new Set(['gone']));
+    expect(cards.map((c) => [c.path, c.kind, c.title])).toEqual([
+      ['tmp/once.png', 'image', 'App alanı: önce'], ['tmp/sonra.png', 'image', 'sonra.png'], ['tmp/clip.mp4', 'video', 'clip.mp4'],
+      ['docs/page.html', 'html', 'Sayfa'],
+    ]);
+    // A page on the web or a local server stays a chip (its tap opens the page), never a viewer cell.
+    expect(rest.map((t) => t.key)).toEqual(['t', 'w', 'l', 'gone']);
+  });
+  it('the phone never reads the Mac stage\'s presentation row, and the viewer is the phone\'s own', () => {
+    const tsx = readFileSync(new URL('../../dashboard/src/components/sleepy/super/TurnCardTiles.tsx', import.meta.url), 'utf-8');
+    expect(tsx).toContain('const row = stage && !phone ? presentRowCards(tiles) : null;');
+    expect(tsx).toMatch(/<ViewerLayer onClose=\{\(\) => setViewer\(null\)\}>\s*<PhonePresent/);
+    expect(tsx).toContain('<PresentPreview cards={phone.cards}');
+  });
+});
