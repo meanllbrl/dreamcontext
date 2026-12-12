@@ -183,7 +183,7 @@ async function waitPage(ms = 30000) { return until(() => ev('return location.pat
 
 async function flow1(origin) {
   // a: the first open after sign-in already happened; b: Safari quit, the icon tapped again.
-  for (const [tag, fresh] of [['re-open (Safari quit)', false]]) {
+  for (const [tag, fresh] of [['re-open (Safari quit)', false], ['2nd re-open (kept shell)', false]]) {
     let tOpen = 0;
     await rec(1, async () => {
       quitSafari(UDID); await sleep(1200);
@@ -194,11 +194,11 @@ async function flow1(origin) {
       await sleep(2500);
     });
     const m = await ev('return window.__simMarks');
-    const nav = await ev(`const n=performance.getEntriesByType('navigation')[0]; const p=performance.getEntriesByType('paint').find(x=>x.name==='first-contentful-paint'); return { ttfb: n? Math.round(n.responseStart):null, dcl: n? Math.round(n.domContentLoadedEventEnd):null, fcp: p? Math.round(p.startTime):null, kb: Math.round(performance.getEntriesByType('resource').reduce((a,r)=>a+(r.transferSize||0),0)/1024), req: performance.getEntriesByType('resource').length }`);
-    row(1, `cold open ${tag}: shell`, ms(m.shell), '<= 400 ms', m.shell !== null && m.shell <= 400, `ttfb ${nav.ttfb} ms, fcp ${nav.fcp} ms, ${nav.req} req, ${nav.kb} KB`);
+    const nav = await ev(`const n=performance.getEntriesByType('navigation')[0]; const p=performance.getEntriesByType('paint').find(x=>x.name==='first-contentful-paint'); return { sw: n && n.workerStart ? Math.round(n.workerStart):null, ttfb: n? Math.round(n.responseStart):null, dcl: n? Math.round(n.domContentLoadedEventEnd):null, fcp: p? Math.round(p.startTime):null, kb: Math.round(performance.getEntriesByType('resource').reduce((a,r)=>a+(r.transferSize||0),0)/1024), req: performance.getEntriesByType('resource').length }`);
+    row(1, `cold open ${tag}: shell`, ms(m.shell), '<= 400 ms', m.shell !== null && m.shell <= 400, `sw ${nav.sw} ms, ttfb ${nav.ttfb} ms, dcl ${nav.dcl} ms, fcp ${nav.fcp} ms, ${nav.req} req, ${nav.kb} KB`);
     const hit = EV.hitsSince(tOpen).filter((h) => h.at <= tOpen + 6000);
     const assets = hit.filter((h) => h.path.startsWith('/assets/') && h.status === 200);
-    row(1, `cold open ${tag}: files fetched from the Mac`, `${assets.length} assets`, '0 (kept on the phone)', assets.length === 0, `${hit.length} requests reached the Mac, ${Math.round(hit.reduce((a, h) => a + h.bytes, 0) / 1024)} KB of them; assets ${Math.round(assets.reduce((a, h) => a + h.bytes, 0) / 1024)} KB`);
+    row(1, `cold open ${tag}: files fetched from the Mac`, `${assets.length} assets`, '0 (kept on the phone)', assets.length === 0, `${hit.length} requests reached the Mac, ${Math.round(hit.reduce((a, h) => a + h.bytes, 0) / 1024)} KB of them; assets ${Math.round(assets.reduce((a, h) => a + h.bytes, 0) / 1024)} KB${assets.length ? `: ${assets.map((h) => h.path.split('/').pop()).join(', ')}` : ''}`);
     row(1, `cold open ${tag}: chat list`, ms(m.list), '<= 1000 ms', m.list !== null && m.list <= 1000);
     const fe = m.emptyList.filter((t) => m.list === null || t < m.list);
     row(1, `cold open ${tag}: false "No chats yet"`, fe.length ? `${fe[0]}-${fe[fe.length - 1]} ms` : 'none', 'none', fe.length === 0);
