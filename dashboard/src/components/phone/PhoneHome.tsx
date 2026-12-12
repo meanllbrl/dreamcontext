@@ -70,7 +70,7 @@ export function rowIntent(r: PhoneRow): DrawerIntent {
  * chats only through `onIntent` with the existing intents; it holds the tab, the strip, the search
  * and the pen's last project.
  */
-export function PhoneHome({ chats, live, projects, layout, readVault, memberNames, shellNotice, onIntent, onReorder, onThreads, onThreadsAt, onDeepLink, shown: onScreen = true, now: nowProp }: {
+export function PhoneHome({ chats, live, projects, layout, readVault, memberNames, shellNotice, onIntent, onReorder, onThreads, onThreadsAt, onDeepLink, threads: threadsTab, shown: onScreen = true, now: nowProp }: {
   chats: DeviceChats;
   live: LiveChatsWire | undefined;
   projects: readonly string[];
@@ -90,6 +90,12 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   onThreadsAt?: (target: ThreadsTarget) => void;
   /** A Home Screen insight link arrived: the shell brings this home forward (over an open chat). */
   onDeepLink?: () => void;
+  /** Threads as a page of the home (phone only, owner 12 Dec: the bar stays in Threads, Slack's
+   *  way). `page`: the Threads window, null until its first open; `ask`: bumped by the shell
+   *  whenever something opens Threads (a notice, a widget), which brings this tab; `inside`: a
+   *  thread or the box is open, the bar steps away; `onOn`: Threads is (or stops being) the tab.
+   *  Absent: the Threads tab is the door `onThreads` (an upright tablet). */
+  threads?: { page: React.ReactNode; ask: number; inside: boolean; onOn: (on: boolean) => void };
   /** On screen. The home stays mounted under an open chat (its pages, scroll and pictures kept,
    *  as Telegram keeps its list) and only slides away; false = it is behind the chat. */
   shown?: boolean;
@@ -107,7 +113,28 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   // its scroll. Apps and Widgets are not built before their first visit, so a cold open stays as light as before.
   const [appsBuilt, setAppsBuilt] = useState(tab === 'apps');
   const [widgetsBuilt, setWidgetsBuilt] = useState(tab === 'widgets');
-  const setTab = (next: PhoneTab) => { setTabState(next); writeSession(TAB_KEY, next); if (next === 'apps') setAppsBuilt(true); if (next === 'widgets') setWidgetsBuilt(true); };
+  // Threads is never the tab kept for a reload: its window mounts at its first open, so a cold
+  // start lands where it always did (Chats, Widgets or Apps).
+  const setTab = (next: PhoneTab) => { setTabState(next); if (next !== 'threads') writeSession(TAB_KEY, next); if (next === 'apps') setAppsBuilt(true); if (next === 'widgets') setWidgetsBuilt(true); };
+  // Something opened Threads (a notice, a widget, the tab itself through the shell): its tab.
+  const threadsAsk = threadsTab?.ask ?? 0;
+  useEffect(() => { if (threadsAsk > 0) setTabState('threads'); }, [threadsAsk]);
+  const threadsOnRef = useRef(threadsTab?.onOn);
+  threadsOnRef.current = threadsTab?.onOn;
+  const threadsOn = !!threadsTab && tab === 'threads';
+  useEffect(() => { threadsOnRef.current?.(threadsOn); }, [threadsOn]);
+  // The phone layout turning into an upright tablet's (Split View): no Threads page any more, so
+  // the home leaves that tab for Chats instead of showing an empty page.
+  const hasThreadsPage = !!threadsTab;
+  useEffect(() => { if (!hasThreadsPage && tab === 'threads') setTabState('chats'); }, [hasThreadsPage, tab]);
+  // The Threads tab's tap. A phone: the tab, its page as it was left (channel, scroll); the window
+  // is asked to open only on the first visit, or on a tap of the tab already on screen (iOS's own
+  // "back to the top": All, nothing open). A tablet: the door to the Threads window, as before.
+  const openThreadsTab = () => {
+    if (!threadsTab) { onThreads?.(); return; }
+    if (!threadsTab.page || tab === 'threads') onThreads?.();
+    setTab('threads');
+  };
   // A Home Screen insight link (insight-widget D13): read at load and on every hash change, it
   // opens the Widgets tab, and the hash leaves the address so a reload or a share never repeats it.
   const [deepLink, setDeepLink] = useState<PhoneDeepLink | null>(null);
@@ -416,7 +443,14 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
         ) : null}
       </PhoneTabPage>
       </div>
-      {adding && widgets ? <PhoneWidgetGallery onClose={() => setAdding(false)} logos={chats.logos} /> : null}
+      {/* Threads, the last page (owner 12 Dec): its own glass header and box, so it covers the home's
+          header too; it slides in from the right like any tab, the bar staying put. */}
+      {threadsTab ? (
+        <PhoneTabPage tab="threads" at={tab} cover>
+          {threadsTab.page}
+        </PhoneTabPage>
+      ) : null}
+      {adding && widgets ?<PhoneWidgetGallery onClose={() => setAdding(false)} logos={chats.logos} /> : null}
       {sorting && onReorder ? (
         <PhoneReorderSheet
           projects={projects}
@@ -426,14 +460,14 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
         />
       ) : null}
       {onThreads
-        ? <PhoneTabBarWithThreads tab={tab} onTab={setTab} waiting={totalWaiting} labels={tabLabels} onThreads={onThreads} />
+        ? <PhoneTabBarWithThreads tab={tab} onTab={setTab} waiting={totalWaiting} labels={tabLabels} onThreads={openThreadsTab} away={threadsOn && threadsTab?.inside === true} />
         : <PhoneTabBar tab={tab} onTab={setTab} waiting={totalWaiting} labels={tabLabels} />}
     </div>
   );
 }
 
 /** The order of the home's tab pages: a switch slides toward the higher index from the right. */
-const TAB_ORDER: readonly PhoneTab[] = ['chats', 'widgets', 'apps'];
+const TAB_ORDER: readonly PhoneTab[] = ['chats', 'widgets', 'apps', 'threads'];
 
 /** How far a tab page sits from the screen, in page widths, pure: 0 on screen, -1 one page to
  *  the left (the tab before the selected one), 1 to the right. */
@@ -447,11 +481,11 @@ export function tabPageOffset(page: PhoneTab, at: PhoneTab): number {
  * from its side while the old one leaves the other way. Off screen it is hidden, inert and out of
  * the accessibility tree, but stays mounted with its scroll.
  */
-function PhoneTabPage({ tab, at, children }: { tab: PhoneTab; at: PhoneTab; children: React.ReactNode }) {
+function PhoneTabPage({ tab, at, cover = false, children }: { tab: PhoneTab; at: PhoneTab; cover?: boolean; children: React.ReactNode }) {
   const off = tabPageOffset(tab, at);
   return (
     <section
-      className="pg-tab-page"
+      className={cover ? 'pg-tab-page pg-tab-page--cover' : 'pg-tab-page'}
       data-page={tab}
       data-on={off === 0 || undefined}
       aria-hidden={off !== 0 || undefined}

@@ -138,7 +138,8 @@ describe('the window bridge carries the owner key (build note, criterion 11 from
     const win = src('components/threads/ThreadsInstance.tsx');
     expect(win).toMatch(/createInstanceQueryClient\(\)/);
     expect(win).toMatch(/registerInstanceClient\(queryClient\)/);
-    expect(win).toMatch(/hidden=\{!shown\} inert=\{!shown\}/);
+    // A phone tab's page is shown and hidden by the home's tab page (its slide needs it drawn).
+    expect(win).toMatch(/hidden=\{tab \? undefined : !shown\} inert=\{tab \? undefined : !shown\}/);
     expect(win).toMatch(/data-testid="threads-instance"/);
   });
 });
@@ -533,16 +534,24 @@ describe('the phone (criterion 16)', () => {
     expect(src('components/phone/PhoneHome.tsx')).not.toMatch(/pg-threads-entry/);
     expect(src('components/phone/PhoneHome.tsx')).toMatch(/<PhoneTabBar \{\.\.\.bar\} threads=\{\{ label: t\('threads\.row'\)/);
     expect(src('components/phone/glass/PhoneTabBar.tsx')).toMatch(/item\('threads', 'bell'/);
-    expect(src('components/layout/WindowChrome.tsx')).toMatch(/onThreads=\{openThreads\}\n\s+onThreadsAt=\{openThreadsAt\}\n\s+\/>/);
+    expect(src('components/layout/WindowChrome.tsx')).toMatch(/onThreads=\{openThreads\}\n\s+onThreadsAt=\{openThreadsAt\}/);
     expect(src('components/layout/WindowChrome.tsx')).toMatch(/phone=\{glass\}/);
   });
 
-  it('leaving Threads opened from the phone home shows the home again, never the chat under it', () => {
+  it('on a phone Threads is a page of the home: the bar stays (owner 12 Dec, Slack\'s way)', () => {
     const chrome = src('components/layout/WindowChrome.tsx');
-    // Only the phone's floating home: an upright tablet's home is docked beside the chat already.
+    // Only the phone's floating home: an upright tablet keeps the Threads window as its door.
     expect(chrome).toMatch(/floatingHomeRef\.current = glass && phoneLayout === 'phone';/);
-    expect(chrome).toMatch(/const openThreadsAt = useCallback\(\(target: ThreadsTarget \| null\) => \{\n\s+threadsFromHomeRef\.current = floatingHomeRef\.current;/);
-    expect(chrome).toMatch(/const leaveThreads = useCallback\(\(\) => \{\n\s+setThreadsShownState\(false\);\n\s+if \(threadsFromHomeRef\.current\) setFloatingOpen\(true\);/);
+    // Every open (the tab, a notice, a widget) brings the home forward and asks it for the tab.
+    expect(chrome).toMatch(/if \(floatingHomeRef\.current\) \{\n\s+setFloatingOpen\(true\);\n\s+setThreadsAsk\(\(n\) => n \+ 1\);\n\s+return;/);
+    // The window is the home's Threads page there, never the overlay over a chat.
+    expect(chrome).toMatch(/<ThreadsInstance tab shown=\{homeShown && threadsTabOn\}/);
+    expect(chrome).toMatch(/threadsNonce > 0 && !\(glass && phoneLayout === 'phone'\) && <ThreadsInstance shown=\{threadsShown\}/);
+    const win = src('components/threads/ThreadsInstance.tsx');
+    // No back on the tab's feed: the bar is the way out.
+    expect(win).toMatch(/back=\{tab \? null : \{ count: 0, onBack: back \}\}/);
+    // A thread comes in over the feed (kept mounted); the edge drag pulls the feed back.
+    expect(win).toMatch(/usePhoneEdgeBack\(\{ enabled: inside && shown, hostRef: feedLayerRef, onBack: back \}\)/);
   });
 });
 

@@ -16,6 +16,7 @@ import { NeedsYesCard, type YesWord } from './NeedsYesCard';
 import { PhoneNavHeader } from '../phone/glass/PhoneNavHeader';
 import { PhoneStrip } from '../phone/glass/PhoneStrip';
 import { GlassButton } from '../phone/glass/GlassButton';
+import { usePhoneEdgeBack } from '../phone/usePhoneEdgeBack';
 import {
   EMPTY_FILTERS, localDay, pendingYes, phoneBack, phoneChannelChips, sayErrorKey, selectionGone,
   type ChannelSel, type FeedFilterState, type FeedPost, type PhoneStep, type ThreadsTarget,
@@ -40,7 +41,7 @@ type Dialog = null | { kind: 'create' } | { kind: 'details'; edit: null | 'name'
  * needs-yes post waiting on him rides on top as a Yes / No / Open card (C's card). The server
  * answers the phone view, so a phone only ever sees exposed projects.
  */
-export function ThreadsInstance({ shown, nonce, onExit, phone = false, target = null }: {
+export function ThreadsInstance({ shown, nonce, onExit, phone = false, target = null, tab = false, onInside }: {
   shown: boolean;
   nonce: number;
   /** The window's way back (the phone's back from the channel list, Esc with nothing open). */
@@ -48,6 +49,11 @@ export function ThreadsInstance({ shown, nonce, onExit, phone = false, target = 
   phone?: boolean;
   /** What this press opens (threads-widget T5): a widget's post, or Unreads; null = a plain press. */
   target?: ThreadsTarget | null;
+  /** A page of the phone's home (owner 12 Dec): the bar stays, so the feed has no back; the home's
+   *  tab page shows and hides it (never `hidden` here: its slide needs it drawn). */
+  tab?: boolean;
+  /** A thread is open over the feed (a phone tab): the home's bar steps away, Slack's way. */
+  onInside?(inside: boolean): void;
 }) {
   const clientRef = useRef<QueryClient | null>(null);
   if (clientRef.current === null) clientRef.current = createInstanceQueryClient();
@@ -57,16 +63,16 @@ export function ThreadsInstance({ shown, nonce, onExit, phone = false, target = 
   useEffect(() => { setInstanceActive(queryClient, shown); }, [queryClient, shown]);
 
   return (
-    <div className={`project-instance threads-instance${phone ? ' threads-instance--phone' : ''}`} data-instance="threads"
-      data-shell="new" data-active={shown ? 'true' : undefined} hidden={!shown} inert={!shown} data-testid="threads-instance">
+    <div className={`project-instance threads-instance${phone ? (tab ? ' threads-instance--tab' : ' threads-instance--phone') : ''}`} data-instance="threads"
+      data-shell="new" data-active={shown ? 'true' : undefined} hidden={tab ? undefined : !shown} inert={tab ? undefined : !shown} data-testid="threads-instance">
       <QueryClientProvider client={queryClient}>
-        <ThreadsWindow shown={shown} nonce={nonce} onExit={onExit} phone={phone} target={target} />
+        <ThreadsWindow shown={shown} nonce={nonce} onExit={onExit} phone={phone} target={target} tab={tab} onInside={onInside} />
       </QueryClientProvider>
     </div>
   );
 }
 
-function ThreadsWindow({ shown, nonce, onExit, phone, target }: { shown: boolean; nonce: number; onExit(): void; phone: boolean; target: ThreadsTarget | null }) {
+function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onInside }: { shown: boolean; nonce: number; onExit(): void; phone: boolean; target: ThreadsTarget | null; tab?: boolean; onInside?(inside: boolean): void }) {
   const { t } = useI18n();
   const [sel, setSel] = useState<ChannelSel>('all');
   const [filters, setFilters] = useState<FeedFilterState>(EMPTY_FILTERS);
@@ -170,12 +176,23 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target }: { shown: boolean
     if (prev === 'feed') setOpenRef(null);
     setStep(prev);
   };
+  // A phone tab (owner 12 Dec, Slack's way): a thread comes in over the feed, which stays mounted
+  // under it with its scroll, and the home's bar steps away; back, or a finger from the left edge
+  // (the chat's own gesture, usePhoneEdgeBack), pulls the feed back and the bar returns.
+  const inside = tab && phone && step === 'thread';
+  const insideRef = useRef(onInside);
+  insideRef.current = onInside;
+  useEffect(() => { insideRef.current?.(inside); }, [inside]);
+  const feedLayerRef = useRef<HTMLDivElement>(null);
+  usePhoneEdgeBack({ enabled: inside && shown, hostRef: feedLayerRef, onBack: back });
 
   const column = (
     <ChannelList summary={summary} failed={unreadQ.isError && !summary} onRetry={retryUnread} sel={sel} onSelect={select}
       onAdd={() => setDialog({ kind: 'create' })} showArchived={showArchived} onToggleArchived={() => setShowArchived((s) => !s)} />
   );
-  const waiting = phone && step === 'feed' ? held?.post ?? pendingYes(posts, answered) : null;
+  // A tab's feed stays mounted under a thread: the card stays too, so the way back finds the feed
+  // exactly as it was left (no card coming back on top and shifting the list).
+  const waiting = phone && (step === 'feed' || tab) ? held?.post ?? pendingYes(posts, answered) : null;
   const answerYes = (post: FeedPost, word: YesWord) => {
     setYesError(null);
     yesSay.mutate({ ref: post.ref, text: t(word === 'yes' ? 'threads.yes.yes' : 'threads.yes.no'), intent: 'job' }, {
@@ -188,7 +205,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target }: { shown: boolean
       {phone ? (
         <>
           <PhoneNavHeader
-            back={{ count: 0, onBack: back }}
+            back={tab ? null : { count: 0, onBack: back }}
             heading={{ title: t('threads.row'), ...(channel?.archived ? { sub: `# ${channel.name}` } : {}) }}
             state="idle"
             action={(
@@ -240,8 +257,16 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target }: { shown: boolean
   ) : null;
 
   return (
-    <div className="threads-window" data-phone={phone ? 'true' : undefined} data-step={phone ? step : undefined} data-testid="threads-window">
-      {phone ? (
+    <div className="threads-window" data-phone={phone ? 'true' : undefined} data-step={phone ? step : undefined} data-tab={tab ? 'true' : undefined} data-testid="threads-window">
+      {phone && tab ? (
+        <>
+          <div className="th-layer th-layer--feed" ref={feedLayerRef} data-shown={step === 'feed' ? 'true' : 'false'}
+            inert={step !== 'feed' || undefined} aria-hidden={step !== 'feed' || undefined}>
+            {feed}
+          </div>
+          {step === 'thread' && <div className="th-layer th-layer--thread">{thread}</div>}
+        </>
+      ) : phone ? (
         <>
           {step === 'feed' && feed}
           {step === 'thread' && thread}

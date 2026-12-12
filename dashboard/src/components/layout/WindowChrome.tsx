@@ -1558,8 +1558,6 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const threadsShownRef = useRef(false);
   threadsShownRef.current = threadsShown;
   const [threadsNonce, setThreadsNonce] = useState(0);
-  /** Threads was opened from the phone's floating home (its tab bar): leaving it shows the home again. */
-  const threadsFromHomeRef = useRef(false);
   const openGlobalTeam = useCallback(() => {
     setFloatingOpen(false);
     setThreadsShownState(false);
@@ -1569,15 +1567,29 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const leaveGlobalTeam = useCallback(() => setGlobalShown(false), []);
   /** What the next Threads press opens (threads-widget T5): a widget's post or Unreads; null = plain. */
   const [threadsTarget, setThreadsTarget] = useState<ThreadsTarget | null>(null);
+  /** On a phone Threads is a page of the home (owner 12 Dec, Slack's way: "navigasyon barı durabilir
+   *  threads kısmında"): every open brings the home forward and asks it for its Threads tab, so the
+   *  bar never goes; `threadsTabOn` is that tab being the one on screen. */
+  const [threadsAsk, setThreadsAsk] = useState(0);
+  const [threadsTabOn, setThreadsTabOn] = useState(false);
+  const [threadsInside, setThreadsInside] = useState(false);
   const openThreadsAt = useCallback((target: ThreadsTarget | null) => {
-    threadsFromHomeRef.current = floatingHomeRef.current;
-    setFloatingOpen(false);
     setGlobalShown(false);
     setThreadsTarget(target);
     setThreadsNonce((n) => n + 1);
+    if (floatingHomeRef.current) {
+      setFloatingOpen(true);
+      setThreadsAsk((n) => n + 1);
+      return;
+    }
+    setFloatingOpen(false);
     setThreadsShownState(true);
   }, []);
   const openThreads = useCallback(() => openThreadsAt(null), [openThreadsAt]);
+  // An upright iPad turning into the phone layout (Split View) leaves no Threads window to close:
+  // its Threads is the home's tab now, so the window's flag must not keep every project inactive.
+  const phoneTabs = glass && phoneLayout === 'phone';
+  useEffect(() => { if (phoneTabs) setThreadsShownState(false); }, [phoneTabs]);
   /** A tapped notice, the in-app banner's or an iOS notification's (the service worker hands it
    *  here, no reload): its chat lands as a tap on its row does; a Threads notice opens Threads;
    *  one without a chat opens its project. */
@@ -1607,13 +1619,11 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     openThreadsAt(target);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, at load
   }, []);
-  // On the phone Threads is a door of the home's tab bar, so leaving it goes back to the home,
-  // on the tab it was on (PhoneHome keeps its tab), never to the chat that sat under the home
-  // (owner 2026-12-09: "olmadığım chat sayfasına geri atıyor beni").
+  // Leaving the Threads window: an upright tablet's door, where the home stays docked beside it.
+  // A phone's Threads is a tab of the home (openThreadsAt) and leaves by the bar, so it never
+  // lands on a chat that sat under the home (owner 2026-12-09: "olmadığım chat sayfasına geri atıyor beni").
   const leaveThreads = useCallback(() => {
     setThreadsShownState(false);
-    if (threadsFromHomeRef.current) setFloatingOpen(true);
-    threadsFromHomeRef.current = false;
   }, []);
   /** "Üyeleri yönet" for a project not on screen: queued per project (like a drawer intent) and
    *  taken by that project's instance once it is mounted and active, never by a timer. */
@@ -2299,6 +2309,16 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
                   onThreads={openThreads}
                   onThreadsAt={openThreadsAt}
                   onDeepLink={showHomeForLink}
+                  {...(phoneLayout === 'phone' ? {
+                    threads: {
+                      page: threadsNonce > 0
+                        ? <ThreadsInstance tab shown={homeShown && threadsTabOn} nonce={threadsNonce} onExit={leaveThreads} phone target={threadsTarget} onInside={setThreadsInside} />
+                        : null,
+                      ask: threadsAsk,
+                      inside: threadsInside,
+                      onOn: setThreadsTabOn,
+                    },
+                  } : {})}
                 />
                 </PageCoveredContext.Provider>
               </div>
@@ -2403,7 +2423,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
               {!deviceShell && globalNonce > 0 && <GlobalTeamInstance shown={globalShown} nonce={globalNonce} onExit={leaveGlobalTeam} />}
               {/* The Threads window (plan threads, W2): mounted from its first open on; on a phone
                   it covers the screen, one column at a time. */}
-              {threadsNonce > 0 && <ThreadsInstance shown={threadsShown} nonce={threadsNonce} onExit={leaveThreads} phone={glass} target={threadsTarget} />}
+              {threadsNonce > 0 && !(glass && phoneLayout === 'phone') && <ThreadsInstance shown={threadsShown} nonce={threadsNonce} onExit={leaveThreads} phone={glass} target={threadsTarget} />}
             </div>
           </div>
           {/* History across projects (D7): a pick reopens the chat in ITS OWN project. */}
