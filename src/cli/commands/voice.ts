@@ -70,4 +70,23 @@ export function registerVoiceCommand(program: Command): void {
     .action(async (ref: string | undefined, opts: { language?: string }) => {
       print(await callRetranscribe({ ...(ref ? { ref } : {}), ...(opts.language ? { language: opts.language } : {}) }));
     });
+  v.command('model')
+    .description('Print the path of the whisper.cpp model on this machine (any quantised variant counts; the best one wins). Exit 1 with the one command that fixes it when none exists')
+    .option('--id <id>', 'a specific size (tiny, base, small, medium, large-v3-turbo); omit for the best this machine can carry')
+    .action(async (opts: { id?: string }) => {
+      const { findModel, NO_MODEL_MESSAGE } = await import('../../lib/voice/whisper.js');
+      const { isWhisperModelId } = await import('../../lib/voice/whisperModels.js');
+      if (opts.id && !isWhisperModelId(opts.id)) {
+        process.stderr.write(`Unknown model "${opts.id}". Use tiny, base, small, medium or large-v3-turbo.\n`);
+        process.exitCode = 2;
+        return;
+      }
+      const path = findModel(process.env, opts.id ? { model: opts.id as never } : {});
+      if (!path) {
+        process.stderr.write(`${NO_MODEL_MESSAGE}\n`);
+        process.exitCode = 1;
+        return;
+      }
+      process.stdout.write(`${path}\n`);
+    });
 }

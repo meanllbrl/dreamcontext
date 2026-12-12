@@ -27,7 +27,7 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir, cpus } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -35,7 +35,7 @@ import { claimOwnedPort } from '../../server/owned-ports.js';
 import { normalizeLanguage } from './languageContext.js';
 import type { WhisperSegment } from './garble.js';
 import {
-  modelSpec, fitsMachine, ramForModelFile, machineInfo,
+  modelSpec, fitsMachine, MODEL_URL_BASE, ramForModelFile, machineInfo,
   type MachineInfo, type WhisperModelId,
 } from './whisperModels.js';
 import { readMachinePressure, type PressureReader, type PressureReading } from './whisperPressure.js';
@@ -144,14 +144,42 @@ function usableFile(path: string): boolean {
   try { return existsSync(path) && statSync(path).size > 1_000_000; } catch { return false; }
 }
 
-/** Where `file` sits on this machine, in any known model dir, or null. */
-export function locateModelFile(file: string, dirs: readonly string[] = MODEL_DIRS): string | null {
-  for (const dir of dirs) {
-    const path = join(dir, file);
-    if (usableFile(path)) return path;
-  }
-  return null;
+/** How good a file of this family is, best first: the full file, then q8, then the q5s, then q4. */
+function variantRank(base: string, name: string): number | null {
+  if (name === `${base}.bin`) return 0;
+  const m = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-q(\\d)_[01k]\\w*\\.bin$`).exec(name);
+  if (!m) return null;
+  return 1 + (8 - Math.min(8, Number(m[1])));   // q8 → 1, q5 → 4, q4 → 5
 }
+
+/**
+ * Where `file` sits on this machine, in any known model dir, or null. A QUANTISED copy of the
+ * same model counts (`ggml-large-v3-turbo-q5_0.bin` answers a request for
+ * `ggml-large-v3-turbo.bin`): it is the same model at a smaller size, and a Mac that holds only
+ * that one must not be told the model is missing (2026-12-12: the video-watching skill failed
+ * on exactly this). The full file wins over q8 over q5, across all dirs.
+ */
+export function locateModelFile(file: string, dirs: readonly string[] = MODEL_DIRS): string | null {
+  const base = file.replace(/\.bin$/, '');
+  let best: { path: string; rank: number } | null = null;
+  for (const dir of dirs) {
+    let names: string[];
+    try { names = readdirSync(dir); } catch { continue; }
+    for (const name of names) {
+      const rank = variantRank(base, name);
+      if (rank === null || (best && rank >= best.rank)) continue;
+      const path = join(dir, name);
+      if (usableFile(path)) best = { path, rank };
+    }
+  }
+  return best?.path ?? null;
+}
+
+/** Plain words for "no speech model", with the one command that fixes it. */
+export const NO_MODEL_MESSAGE =
+  'No whisper speech model found. Get one with:\n'
+  + `  mkdir -p ~/.cache/whisper.cpp/models && curl -L -o ~/.cache/whisper.cpp/models/ggml-large-v3-turbo.bin ${MODEL_URL_BASE}/ggml-large-v3-turbo.bin\n`
+  + '  (or set DREAMCONTEXT_WHISPER_MODEL=/abs/path/ggml-*.bin)';
 
 /**
  * The ggml model to use, or null: the override; else the CHOSEN size's file; else (no choice

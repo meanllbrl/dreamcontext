@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Video -> time-mapped transcript + significant frames (with per-frame timestamps).
-# whisper.cpp (large-v3-turbo by default) for the transcript, ffmpeg for frames.
+# whisper.cpp (best model present, large-v3-turbo preferred) for the transcript, ffmpeg for frames.
 #
 # This is the MECHANICAL step. It produces artifacts; it does NOT understand the
 # video. Claude reads the outputs (transcript + frames.json), decides which frames
@@ -107,29 +107,22 @@ fi
 
 command -v ffmpeg >/dev/null || { echo "ffmpeg not found (brew install ffmpeg)" >&2; exit 1; }
 
-# --- model: prefer turbo, then large-v3, then medium (override with WHISPER_MODEL)
-# Only needed for transcription — skip the whole resolution when --frames-only.
+# --- model: ONE shared resolver (`dreamcontext voice model`) --------------------
+# It looks in every known model folder, accepts any variant of a model (full, q8, q5) and picks
+# the best present. WHISPER_MODEL=/abs/path/ggml-*.bin still forces one. Only needed for
+# transcription, so skipped with --frames-only.
 pick_model() {
   if [ -n "${WHISPER_MODEL:-}" ]; then printf '%s' "$WHISPER_MODEL"; return; fi
-  local p
-  for p in \
-    "$HOME/.cache/whisper.cpp/models/ggml-large-v3-turbo.bin" \
-    "$HOME/.cache/openwhispr/whisper-models/ggml-large-v3-turbo.bin" \
-    "$HOME/.cache/whisper.cpp/models/ggml-large-v3.bin" \
-    "$HOME/.cache/whisper.cpp/models/ggml-medium.bin" \
-    "$HOME/.cache/openwhispr/whisper-models/ggml-medium.bin"; do
-    [ -f "$p" ] && { printf '%s' "$p"; return; }
-  done
-  printf ''
+  command -v dreamcontext >/dev/null 2>&1 || return 0
+  dreamcontext voice model 2>/dev/null || true
 }
 if [ "$FRAMES_ONLY" != "1" ]; then
   MODEL="$(pick_model)"
   [ -n "$MODEL" ] && [ -f "$MODEL" ] || {
-    echo "no whisper model found. Install one, e.g.:" >&2
-    echo "  curl -L -o ~/.cache/whisper.cpp/models/ggml-large-v3-turbo.bin \\" >&2
+    echo "no whisper speech model found. Get one with:" >&2
+    echo "  mkdir -p ~/.cache/whisper.cpp/models && curl -L -o ~/.cache/whisper.cpp/models/ggml-large-v3-turbo.bin \\" >&2
     echo "    https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin" >&2
-    echo "  or set WHISPER_MODEL=/abs/path/ggml-*.bin" >&2
-    echo "  (or pass --frames-only to skip transcription entirely)" >&2
+    echo "  or set WHISPER_MODEL=/abs/path/ggml-*.bin  (or pass --frames-only to skip transcription)" >&2
     exit 1
   }
   WHISPER_BIN="$(command -v whisper-cli || command -v whisper-cpp || command -v main || true)"
