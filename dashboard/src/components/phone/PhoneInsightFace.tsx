@@ -1,9 +1,7 @@
 import { useState } from 'react';
 import { useI18n } from '../../context/I18nContext';
-import { useLabInsight } from '../../hooks/useLab';
-import { formatValue } from '../lab/chartBody';
-import { chartEntry } from '../lab/chartRegistry';
-import { FilledInsight, InsightChart } from '../whiteboard/widgets/InsightWidget';
+import { formatValue } from '../../lib/labValueFormat';
+import { Part } from '../../lib/parts';
 import { InsightRefreshButton, useInsightRefresh, type RefreshState } from './InsightRefreshButton';
 import { LabScope } from './LabScope';
 import { superPictureUrl } from './phonePictures';
@@ -142,18 +140,9 @@ export function ProjectMark({ vault, logos, size = 20, className }: { vault: str
   return <span className={cls} style={{ width: size, height: size }} aria-hidden="true">{Array.from(vault)[0]?.toLocaleUpperCase() ?? '·'}</span>;
 }
 
-const SERIES = new Set(['number', 'line']);
-
-/** The large face's chart: the Lab's own (line chart, or the render's body) from that project's
- *  cache; until it is read, the headline's trend or parts. */
-function LargeChart({ slug, h }: { slug: string; h: InsightHeadlineView }) {
-  const { data } = useLabInsight(slug);
-  if (data && data.cache) {
-    if (SERIES.has(data.insight.render)) return <div className="pg-wd-lab-chart"><InsightChart detail={data} /></div>;
-    if (chartEntry(data.insight.render).fit === 'fill' && !data.cache.app && !data.cache.html) {
-      return <div className="pg-wd-lab-chart"><FilledInsight detail={data} full={false} /></div>;
-    }
-  }
+/** The large face's chart until the Lab's own lands (the `insight` part, PhoneInsightChart.tsx):
+ *  the headline's parts or its trend. */
+export function InsightChartFallback({ h }: { h: InsightHeadlineView }) {
   if (h.parts?.length) return <Parts parts={h.parts} unit={h.unit} />;
   return <PgSpark points={h.points} className="pg-wd-spark--large" />;
 }
@@ -239,7 +228,7 @@ export function LabFace({ item, asleep, logos, onSettled }: {
     <>
       {head}
       {figure}
-      <LabScope vault={item.vault}><LargeChart slug={lab.slug} h={h} /></LabScope>
+      <LabScope vault={item.vault}><Part of="insight" render={(m) => <m.InsightLargeChart slug={lab.slug} h={h} />} fallback={<InsightChartFallback h={h} />} /></LabScope>
     </>
   );
 }

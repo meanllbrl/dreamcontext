@@ -37,7 +37,8 @@ describe('wiring', () => {
     const shell = read('dashboard/src/components/layout/Shell.tsx');
     expect(shell.match(/<PageCoveredContext\.Provider value=\{pageCovered\}>\{children\(drawnNav\)\}<\/PageCoveredContext\.Provider>/g)?.length).toBe(2);
     const inst = read('dashboard/src/ProjectInstance.tsx');
-    expect(inst.indexOf('<AgentSurface')).toBeGreaterThan(inst.indexOf('</Shell>'));
+    expect(inst.indexOf('<m.AgentSurface')).toBeGreaterThan(inst.indexOf('</m.Shell>'));
+    expect(inst.indexOf('</m.Shell>')).toBeGreaterThan(-1);
   });
   it('the board rev loop stops while covered and polls once on the uncover', () => {
     const wb = read('dashboard/src/hooks/useWhiteboards.ts');

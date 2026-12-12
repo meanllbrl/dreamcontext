@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 const AppScope = ({ vault, children }: { vault?: string; children: ReactNode }) => (vault ? <AppApiScope vault={vault}>{children}</AppApiScope> : <>{children}</>);
 import { useI18n } from '../../context/I18nContext';
 import { useShareT, useShareN } from './Sheet';
-import { askAgent } from './askAgent';
+import { askAgentSoon as askAgent } from './handOff';
 import { appWords } from './appWords';
 
 /**

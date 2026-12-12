@@ -39,7 +39,7 @@ describe('the new shell gate', () => {
     const app = files.find((f) => f.rel === 'App.tsx')!.src;
     expect(app.match(/<ShellModeProvider>/g)).toHaveLength(2);
     const firstProvider = app.indexOf('<ShellModeProvider>');
-    for (const marker of ['<Notch />', '<ViewerWindow', '<InboxWindow />']) {
+    for (const marker of ['<m.Notch />', '<m.ViewerWindow', '<m.InboxWindow />']) {
       expect(app.indexOf(marker), marker).toBeGreaterThan(-1);
       expect(app.indexOf(marker), marker).toBeLessThan(firstProvider);
     }

@@ -42,6 +42,7 @@ import { isDesktop as isDesktopShell, openExternalUrl } from '../../lib/desktop'
 import type { McpConnectState, McpLiveServer } from '../../lib/mcpWire';
 import { clearRefused } from './chat/mcpRows';
 import { keepChatTranscript, keepSuperTranscript, readKeptChatTranscript, readKeptSuperTranscript } from './super/superKept';
+import { phoneKeepPending } from '../../lib/phoneKeep';
 
 /** The chat's own live MCP status (task mcp-management): the server's last `mcp_status`. */
 export interface McpChatStatus { servers: McpLiveServer[]; at: number }
@@ -3963,6 +3964,10 @@ export function createChatSession(
     // copy per Super (main's, or the member's this chat speaks as); any other chat its own.
     let keptShown = false;
     if (vault) {
+      // The phone reads its kept copies back beside the first render (lib/phoneKeep.ts): a chat
+      // seeded in that moment (one restored by a reload) waits for that read, bounded, first.
+      const pendingKeep = phoneKeepPending();
+      if (pendingKeep) { await pendingKeep; if (disposed) return; }
       // By the conversation's own id first: whether this chat reads as a Super mirror or a
       // member's (superMirrorIds, chatAgentBinding) can be learned only after a reload's first
       // frame, and a copy kept under one slot must still be found under the other.

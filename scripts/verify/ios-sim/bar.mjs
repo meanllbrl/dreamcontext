@@ -39,7 +39,7 @@ const installed = () => { try { return realpathSync(execFileSync('which', ['drea
 const CLI = resolve(arg('--cli', installed() ?? join(REPO, 'dist', 'index.js')));
 const LABEL = arg('--label', 'run');
 const OUT = resolve(arg('--out', join(REPO, 'tmp', 'verify', 'ios-sim', LABEL)));
-const FLOWS = arg('--flows', '1,2,3,5,6,7,8,11,12').split(',').map(Number);
+const FLOWS = arg('--flows', '1,2,3,5,6,7,8,11,12,13').split(',').map(Number);
 const SCRATCH = join(realpathSync(tmpdir()), `dreamcontext-ios-sim-${process.pid}`);
 const HOME = join(SCRATCH, 'home');
 const ORCHARD = join(SCRATCH, 'orchard');
@@ -181,28 +181,74 @@ async function rec(n, fn) {
 
 async function waitPage(ms = 30000) { return until(() => ev('return location.pathname', 2500), ms, 300); }
 
+/** The boot slices of the open on screen (C6 marks + resource timing): SW start, ttfb, the boot
+ *  JS loaded, eval (boot JS loaded -> `dc:boot`), the dispatch hop, hydrate, render, shell. */
+const SPLIT = String.raw`
+const mk=(n)=>{const e=performance.getEntriesByName(n,'mark')[0];return e?Math.round(e.startTime):null};
+const d=mk('dc:dispatch'), b=mk('dc:boot'), w=mk('dc:draw'), k=mk('dc:kept'), r=mk('dc:render');
+const n=performance.getEntriesByType('navigation')[0];
+const res=performance.getEntriesByType('resource');
+const before=(t)=>res.filter(x=>/\/assets\/[^?]*\.js(\?|$)/.test(x.name)&&t!==null&&x.startTime<t);
+const js=before(b);
+const jsEnd=js.length?Math.round(Math.max(...js.map(x=>x.responseEnd))):null;
+const css=res.filter(x=>/\/assets\/[^?]*\.css(\?|$)/.test(x.name)&&b!==null&&x.startTime<b);
+return { sw: n&&n.workerStart?Math.round(n.workerStart):null, ttfb: n?Math.round(n.responseStart):null, html: n?Math.round(n.responseEnd):null,
+  jsEnd, dispatch:d, boot:b, draw:w, kept:k, render:r, eval: (b!==null&&jsEnd!==null)?Math.max(0,b-jsEnd):null, hop:(d!==null&&b!==null)?b-d:null,
+  jsN: js.length, jsKB: Math.round(js.reduce((a,x)=>a+(x.decodedBodySize||0),0)/1024), cssKB: Math.round(css.reduce((a,x)=>a+(x.decodedBodySize||0),0)/1024),
+  longTasks: window.__simMarks.longTasks || null };`;
+
+const median = (xs) => { const v = xs.filter((x) => typeof x === 'number').sort((a, b) => a - b); return v.length ? v[Math.floor((v.length - 1) / 2)] : null; };
+
 async function flow1(origin) {
-  // a: the first open after sign-in already happened; b: Safari quit, the icon tapped again.
-  for (const [tag, fresh] of [['re-open (Safari quit)', false], ['2nd re-open (kept shell)', false]]) {
-    let tOpen = 0;
-    await rec(1, async () => {
-      quitSafari(UDID); await sleep(1200);
-      tOpen = Date.now();
-      openUrl(UDID, `${origin}/`);
-      await waitPage(40000);
-      await until(() => ev('return window.__simMarks.list !== null'), 15000, 250);
-      await sleep(2500);
-    });
-    const m = await ev('return window.__simMarks');
-    const nav = await ev(`const n=performance.getEntriesByType('navigation')[0]; const p=performance.getEntriesByType('paint').find(x=>x.name==='first-contentful-paint'); return { sw: n && n.workerStart ? Math.round(n.workerStart):null, ttfb: n? Math.round(n.responseStart):null, dcl: n? Math.round(n.domContentLoadedEventEnd):null, fcp: p? Math.round(p.startTime):null, kb: Math.round(performance.getEntriesByType('resource').reduce((a,r)=>a+(r.transferSize||0),0)/1024), req: performance.getEntriesByType('resource').length }`);
-    row(1, `cold open ${tag}: shell`, ms(m.shell), '<= 400 ms', m.shell !== null && m.shell <= 400, `sw ${nav.sw} ms, ttfb ${nav.ttfb} ms, dcl ${nav.dcl} ms, fcp ${nav.fcp} ms, ${nav.req} req, ${nav.kb} KB`);
-    const hit = EV.hitsSince(tOpen).filter((h) => h.at <= tOpen + 6000);
-    const assets = hit.filter((h) => h.path.startsWith('/assets/') && h.status === 200);
-    row(1, `cold open ${tag}: files fetched from the Mac`, `${assets.length} assets`, '0 (kept on the phone)', assets.length === 0, `${hit.length} requests reached the Mac, ${Math.round(hit.reduce((a, h) => a + h.bytes, 0) / 1024)} KB of them; assets ${Math.round(assets.reduce((a, h) => a + h.bytes, 0) / 1024)} KB${assets.length ? `: ${assets.map((h) => h.path.split('/').pop()).join(', ')}` : ''}`);
-    row(1, `cold open ${tag}: chat list`, ms(m.list), '<= 1000 ms', m.list !== null && m.list <= 1000);
-    const fe = m.emptyList.filter((t) => m.list === null || t < m.list);
-    row(1, `cold open ${tag}: false "No chats yet"`, fe.length ? `${fe[0]}-${fe[fe.length - 1]} ms` : 'none', 'none', fe.length === 0);
-    void fresh;
+  // Each rep: Safari quit, the icon tapped again, twice (both open from the kept shell). C6: the
+  // two re-opens run REPS times and the bar reports medians, with the boot split per open.
+  const reps = Math.max(1, Number(arg('--reps', '3')));
+  const splits = { 're-open (Safari quit)': [], '2nd re-open (kept shell)': [] };
+  RAW.flow1 = [];
+  for (let rep = 1; rep <= reps; rep++) {
+    for (const tag of Object.keys(splits)) {
+      let tOpen = 0;
+      await rec(1, async () => {
+        quitSafari(UDID); await sleep(1200);
+        tOpen = Date.now();
+        openUrl(UDID, `${origin}/`);
+        await waitPage(40000);
+        await until(() => ev('return window.__simMarks.list !== null'), 15000, 250);
+        await sleep(2500);
+      });
+      const m = await ev('return window.__simMarks');
+      const sp = await ev(SPLIT);
+      const nav = await ev(`const n=performance.getEntriesByType('navigation')[0]; const p=performance.getEntriesByType('paint').find(x=>x.name==='first-contentful-paint'); return { dcl: n? Math.round(n.domContentLoadedEventEnd):null, fcp: p? Math.round(p.startTime):null, kb: Math.round(performance.getEntriesByType('resource').reduce((a,r)=>a+(r.transferSize||0),0)/1024), req: performance.getEntriesByType('resource').length }`);
+      const hit = EV.hitsSince(tOpen).filter((h) => h.at <= tOpen + 6000);
+      const assets = hit.filter((h) => h.path.startsWith('/assets/') && h.status === 200);
+      const one = { rep, tag, shell: m.shell, list: m.list, ...sp, macAssets: assets.length };
+      splits[tag].push(one);
+      RAW.flow1.push(one);
+      const r = (name, v, target, ok, note) => row(1, `${tag} #${rep}: ${name}`, v, target, ok, note);
+      r('shell', ms(m.shell), '<= 400 ms (median)', null, `sw ${sp.sw}, ttfb ${sp.ttfb}, js loaded ${sp.jsEnd} (${sp.jsN} files, ${sp.jsKB} KB), dispatch ${sp.dispatch}, boot ${sp.boot} (eval ${sp.eval}, hop ${sp.hop}), draw ${sp.draw}, kept ${sp.kept}, render ${sp.render}; dcl ${nav.dcl}, fcp ${nav.fcp}, ${nav.req} req`);
+      r('files fetched from the Mac', `${assets.length} assets`, '0 (kept on the phone)', assets.length === 0, `${hit.length} requests reached the Mac, ${Math.round(hit.reduce((a, h) => a + h.bytes, 0) / 1024)} KB of them; assets ${Math.round(assets.reduce((a, h) => a + h.bytes, 0) / 1024)} KB${assets.length ? `: ${assets.map((h) => h.path.split('/').pop()).join(', ')}` : ''}`);
+      r('chat list', ms(m.list), '<= 1000 ms', m.list !== null && m.list <= 1000);
+      const fe = m.emptyList.filter((t) => m.list === null || t < m.list);
+      r('false "No chats yet"', fe.length ? `${fe[0]}-${fe[fe.length - 1]} ms` : 'none', 'none', fe.length === 0);
+      if (sp.longTasks) r('long tasks in the first 2 s after render', `${sp.longTasks.filter((t) => sp.render !== null && t[0] >= sp.render && t[0] <= sp.render + 2000).length}`, 'info', null, JSON.stringify(sp.longTasks.slice(0, 8)));
+    }
+  }
+  // Medians per re-open kind, and the premise projection (plan: a boot closure of 2.0 MB from 5.9).
+  const RATIO = Number(arg('--ratio', String(2.0 / 5.9)));
+  for (const [tag, xs] of Object.entries(splits)) {
+    const med = (k) => median(xs.map((x) => x[k]));
+    const shell = med('shell');
+    row(1, `cold open ${tag}: shell (median of ${xs.length})`, ms(shell), '<= 400 ms', shell !== null && shell <= 400, `list median ${ms(med('list'))}`);
+    row(1, `cold open ${tag}: chat list (median)`, ms(med('list')), '<= 1000 ms', med('list') !== null && med('list') <= 1000);
+    // hydrate = what the first render waited for after the entry ran (`dc:draw`; a build before
+    // the mark: `dc:kept`, when the render waited on the kept store); render = draw -> commit.
+    const drawAt = (x) => (x.draw !== null && x.draw !== undefined ? x.draw : x.kept);
+    const slices = xs.map((x) => ({ pre: x.boot !== null && x.eval !== null ? x.boot - x.eval : null, eval: x.eval, hydrate: drawAt(x) !== null && x.boot !== null ? drawAt(x) - x.boot : null, render: x.render !== null && drawAt(x) !== null ? x.render - drawAt(x) : null, paint: x.shell !== null && x.render !== null ? x.shell - x.render : null }));
+    const sm = (k) => median(slices.map((s) => s[k]));
+    const proj = [sm('pre'), sm('eval'), sm('hydrate'), sm('render'), sm('paint')].every((v) => v !== null)
+      ? Math.round(sm('pre') + sm('eval') * RATIO + sm('hydrate') + sm('render') + sm('paint')) : null;
+    row(1, `${tag}: split (medians)`, `pre ${sm('pre')} / eval ${sm('eval')} / hydrate ${sm('hydrate')} / render ${sm('render')} / to shell ${sm('paint')} ms`, 'info', null, `sw ${med('sw')}, ttfb ${med('ttfb')}, js loaded ${med('jsEnd')}, hop ${med('hop')}, boot JS ${med('jsKB')} KB, CSS ${med('cssKB')} KB`);
+    row(1, `${tag}: projection at ${(RATIO * 100).toFixed(0)}% eval`, ms(proj), '<= 400 ms (premise)', null, 'pre + eval x ratio + hydrate + render + to shell');
   }
 }
 
@@ -520,6 +566,48 @@ async function flow8() {
   else row(8, 'Threads: back returns to the same spot', 'not measured', '0 px', false, 'no post to open');
 }
 
+/** Flow 13: a row tap to its chat (owner 2026-12-13: "Hala tıkladığında böyle takılıyor bir
+ *  süre", "Hala bu ara ekran geliyor loadinglerde"), in the project on screen and in the other
+ *  one. Per frame from the touchend: the tapped chat's header on screen (its opening layer or the
+ *  chat itself), the list still up, "No open chats" drawn, the history drawn. */
+async function tapToChat(n, label, vault) {
+  const match = `/${vault}/`;
+  const sel = '[data-testid="pg-list"] .pg-chat-row';
+  // From the list: back from a chat first.
+  await ev(`const h=document.querySelector('.pg-home-host'); if (h && h.dataset.shown !== 'true') { const b=[...document.querySelectorAll('[data-testid="pg-nav-back"]')].find(__h.vis); if (b) b.click(); } return 1;`);
+  await until(() => ev(`const h=document.querySelector('.pg-home-host'); return !!h && h.dataset.shown === 'true' && !!__h.q(${JSON.stringify(sel)})`), 15000, 300);
+  await sleep(1200);
+  const b = await ev(`const r=[...document.querySelectorAll(${JSON.stringify(sel)})].filter(__h.vis); const hit=r.find(x=>${match}.test(x.textContent)); if (!hit) return null; const n=hit.querySelector('.pg-chat-row-n'); const p=n && n.querySelector('.pg-chat-row-p'); const title=n ? n.textContent.slice(0, n.textContent.length - (p ? p.textContent.length : 0)).trim() : ''; return { ...__h.box(hit), title }`);
+  if (!b) { row(n, `${label}: row`, 'not listed', '-', false); return; }
+  const tr = ev(String.raw`return __h.trace(8000, () => {
+    const home=document.querySelector('.pg-home-host'); const up = !!home && home.dataset.shown === 'true';
+    const op=document.querySelector('[data-testid="pg-opening"]');
+    const heads=[...document.querySelectorAll('[data-testid="pg-nav-header"]')].filter((h)=>{ if (!__h.vis(h) || (home && home.contains(h)) || getComputedStyle(h).visibility === 'hidden') return false; const tb=h.querySelector('.pg-nav-id-tx b'); const sm=h.querySelector('.pg-nav-id-tx small'); return !!tb && tb.textContent.trim() === ${JSON.stringify(b.title)} && !!sm && sm.textContent.includes(${JSON.stringify(vault)}); });
+    const onTop=(el)=>{ if (!__h.vis(el)) return false; const r=el.getBoundingClientRect(); const x=Math.min(innerWidth-1,Math.max(0,r.left+r.width/2)); const y=Math.min(innerHeight-1,Math.max(0,r.top+Math.min(r.height/2,40))); const top=document.elementFromPoint(x,y); return !!top && (el===top || el.contains(top)); };
+    const empty=[...document.querySelectorAll('[data-testid="chat-empty"]')].some(onTop);
+    const s=__h.scroller(); const hist = !!s && __h.vis(s) && !!s.querySelector('.markdown-body, .chat-msg-user-bubble');
+    return [ heads.length ? 1 : 0, up ? 1 : 0, empty ? 1 : 0, hist ? 1 : 0, op ? 1 : 0 ]; }, 'touchend')`, 30000);
+  await sleep(300);
+  tap(UDID, b.x, b.y + OFF);
+  const r = await tr;
+  RAW[`f${n}-${label}`] = r;
+  const first = (f) => { const x = r.frames.find(f); return x ? x[0] : null; };
+  const head = first((x) => x[1] === 1 && x[2] === 0);
+  row(n, `${label}: tap to its header, list gone`, ms(head), '<= 100 ms', head !== null && head <= 100, 'the tapped chat\'s own header (opening layer or chat), from the touchend');
+  const held = r.frames.filter((x) => x[2] === 1).length;
+  row(n, `${label}: list held under the finger`, held ? `${first((x) => x[2] === 0) ?? 'whole trace'} ms` : 'none', 'info', null);
+  const empty = r.frames.filter((x) => x[3] === 1);
+  row(n, `${label}: "No open chats" on top`, empty.length ? `${empty.length} frames` : 'none', 'none', empty.length === 0, empty.length ? `${empty[0][0]}-${empty[empty.length - 1][0]} ms after the tap` : '');
+  const hist = first((x) => x[4] === 1 && x[5] === 0);
+  row(n, `${label}: history on screen`, ms(hist), 'info', null, 'the opening layer gone, the chat\'s messages drawn');
+}
+async function flow13() {
+  await rec(13, async () => {
+    await tapToChat(13, 'same project', 'orchard');
+    await tapToChat(13, 'other project', 'lighthouse');
+  });
+}
+
 // ── run ──────────────────────────────────────────────────────────────────────────────────────
 let server = null; let proxy = null; let tunnel = null; let code = 1;
 try {
@@ -532,6 +620,9 @@ try {
   // a sweep (60 s; W4 saw 13 s) and the phone's first reads landed in that window.
   const LONG = randomUUID();
   longTranscript(ORCHARD, LONG);
+  // Flow 13's chat in the other project: a running chat its row opens across projects.
+  const OTHER = randomUUID();
+  longTranscript(LIGHTHOUSE, OTHER);
   const port = await freePort();
   server = await startServer({ cli: CLI, cwd: ORCHARD, home: HOME, port, logFile: join(SCRATCH, 'server.log') });
   const setup = await mac(port, 'POST', 'setup', {});
@@ -539,6 +630,8 @@ try {
   const { WebSocket: NodeWs } = await import('ws');
   const ws = new NodeWs(`ws://127.0.0.1:${port}/api/agent/chat?vault=orchard&bypass=0&sessionId=${LONG}`);
   await new Promise((r) => { ws.on('open', r); ws.on('error', r); });
+  const ws2 = new NodeWs(`ws://127.0.0.1:${port}/api/agent/chat?vault=lighthouse&bypass=0&sessionId=${OTHER}`);
+  await new Promise((r) => { ws2.on('open', r); ws2.on('error', r); });
   // The long chat must be a running chat the phone lists before anything is measured.
   const listed = await until(async () => { const r = await fetch(`http://127.0.0.1:${port}/api/agent/live-chats?vault=orchard`); return r.ok && (await r.text()).includes(LONG); }, 30000, 500);
   if (!listed) throw new Error('the long chat never showed in /api/agent/live-chats (setup)');
@@ -598,6 +691,7 @@ try {
   await run(7, flow7);
   await run(11, flow11);
   await run(8, flow8);
+  await run(13, flow13);
   await run(12, () => flow12(origin));
   row(4, 'voice: tick when recording starts', 'owner device', '-', null, 'iOS 26.5 web: no tick (L1)');
   row(9, 'notification: web push when closed', 'owner device', '-', null);

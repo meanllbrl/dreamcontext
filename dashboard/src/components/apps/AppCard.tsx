@@ -5,7 +5,7 @@ import { useI18n } from '../../context/I18nContext';
 import { ConfigSheet, ConfirmSheet, Sheet, UpdateSheet, useShareT } from './ShareSheets';
 import { AppIcon } from './AppIcon';
 import { About, CanList, FactStrip, ProductTop, Shots, WhatsNew, shortDate, type CanLine, type StoreEntry } from './StorePage';
-import { askAgent, handOff } from './askAgent';
+import { askAgentSoon as askAgent, handOff } from './handOff';
 import { routePublish } from './publishHandoff';
 import { openSuperFromPage, readSuperPresence, sendFromPage } from '../../lib/superPageBridge';
 import { settingsPrompt } from './settingsPrompt';

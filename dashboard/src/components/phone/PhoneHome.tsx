@@ -7,7 +7,7 @@ import type { LiveChatsWire } from '../handsfree/macContract';
 import type { DeviceChats } from '../layout/newshell/drawerModel';
 import { fanOutHistory, historyPath, HISTORY_DEBOUNCE_MS, HISTORY_PER_VAULT } from '../layout/newshell/historyFanout';
 import { queryTokens } from '../sleepy/phoneList';
-import { activityRows, projectWaiting, rowsOf, searchRows, type PhoneMemberInput, type PhoneRow } from '../sleepy/phoneHome';
+import { activityRows, phoneRowTitle, projectWaiting, rowsOf, searchRows, type PhoneMemberInput, type PhoneRow } from '../sleepy/phoneHome';
 import { GlassButton } from './glass/GlassButton';
 import { PgIcon } from './glass/icons';
 import { PhoneAppHeader } from './glass/PhoneAppHeader';
@@ -19,8 +19,13 @@ import { PhoneApps } from './PhoneApps';
 import { PhoneWidgets } from './PhoneWidgets';
 import { PhoneWidgetGallery } from './PhoneWidgetGallery';
 import { parseDeepLink, type PhoneDeepLink } from '../../lib/phoneDeepLink';
-import { requestPhoneAgenda } from './PhoneSuperDoors';
-import { PhoneChatList, type EarlierHit, type EarlierState } from './PhoneChatList';
+// The phone's shared glass rules (menus, info lists, their motion): components on the first
+// screen and in every part use them, so they land with the first screen, where PhoneSuperDoors
+// used to bring them in before the split.
+import './phoneChat.css';
+import { requestPhoneAgenda } from './phoneAgendaRequest';
+import { PhoneChatList, rowAvatar, type EarlierHit, type EarlierState } from './PhoneChatList';
+import type { PhoneOpeningFace } from './glass/PhoneChatOpening';
 import { PhoneMacDisc, useMacDisc } from './PhoneMacDisc';
 import { threadsRowState } from '../layout/newshell/ThreadsRow';
 import { useThreadsUnread } from '../../hooks/useThreads';
@@ -81,7 +86,8 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   memberNames?: Readonly<Record<string, string>>;
   /** The window's own notice (a cap, an eviction, an open error). */
   shellNotice?: string | null;
-  onIntent: (vault: string, intent: DrawerIntent) => void;
+  /** `face`: a tapped row's header, drawn at once while its chat lands (PhoneChatOpening). */
+  onIntent: (vault: string, intent: DrawerIntent, face?: PhoneOpeningFace) => void;
   /** The chip strip's new project order (a drag or the Reorder sheet), saved on the Mac. */
   onReorder?: (order: string[]) => void;
   /** Threads (plan threads, W2): the phone's way into the Threads window. Absent: no entry. */
@@ -219,7 +225,12 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
     const timer = window.setTimeout(() => setOpening(null), PHONE_PREPARE_COLD_MS + 500);
     return () => window.clearTimeout(timer);
   }, [opening, onScreen]);
-  const open = (r: PhoneRow) => { setOpening(r.key); noteOpened(r.vault); onIntent(r.vault, rowIntent(r)); };
+  const open = (r: PhoneRow) => {
+    setOpening(r.key);
+    noteOpened(r.vault);
+    const title = phoneRowTitle(r, t('phone.row.super'), t('phone.row.untitled'));
+    onIntent(r.vault, rowIntent(r), { title, sub: r.vault, avatar: rowAvatar(r, title, chats.logos, 32) });
+  };
   const close = (r: PhoneRow) => { if (r.kind === 'open' && r.row.kind === 'tab') onIntent(r.vault, { kind: 'close-chat', id: r.row.id }); };
   const openSession = (vault: string, id: string) => { noteOpened(vault); onIntent(vault, { kind: 'open-session', sessionId: id }); };
   const pen = penProject(selected, lastOpened, projects);

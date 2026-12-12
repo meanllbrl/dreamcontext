@@ -49,6 +49,8 @@ describe('phone splash', () => {
     expect(INDEX).not.toContain("sessionStorage.getItem('dc-splash')");
     expect(INDEX).toContain('dreamcontext-surface');
     expect(INDEX).toContain('display-mode: standalone');
+    expect(readFileSync(join(ROOT, 'dashboard', 'src', 'boot.tsx'), 'utf8')).toContain('__dcSplashDone');
+    // A failed entry never leaves the splash up (telefon-kucuk-paket C1).
     expect(readFileSync(join(ROOT, 'dashboard', 'src', 'main.tsx'), 'utf8')).toContain('__dcSplashDone');
   });
 

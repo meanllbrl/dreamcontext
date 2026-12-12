@@ -260,7 +260,7 @@ describe('the row time', () => {
 describe('the window at phone and tablet-portrait (D2, criterion 15)', () => {
   const src = readFileSync(join(__dirname, '../../dashboard/src/components/layout/WindowChrome.tsx'), 'utf8');
   it('draws no title bar, no rail slot (the bottom bar) and no drawer under the glass face', () => {
-    expect(src).toContain('{!glass && <TitleBar');
+    expect(src).toContain('{!glass && <Part of="deskChrome" render={({ TitleBar }) => <TitleBar');
     expect(src).toContain('{deviceShell && !glass && <div className="ns-rail-slot"');
     expect(src).toContain('{!glass && (drawerVisible || drawerGhost) && (');
     // Kept mounted under the chat; on screen only while `homeShown` (owner 2026-12-06).

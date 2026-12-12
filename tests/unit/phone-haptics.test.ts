@@ -220,7 +220,7 @@ describe('iOS 26.5+: only the user\'s own tap ticks (owner 2026-12-11 "bu da yok
 describe('the wiring: one module, every shared control', () => {
   const src = (p: string) => readFileSync(join(__dirname, '../../dashboard/src', p), 'utf8');
   it('the app installs the delegate once at boot', () => {
-    expect(src('main.tsx')).toMatch(/installHapticDelegate\(\);/);
+    expect(src('boot.tsx')).toMatch(/installHapticDelegate\(\);/);
   });
   it('the gestures and copy go through it', () => {
     expect(src('components/sleepy/chat/PhoneMessageActions.tsx')).toMatch(/haptic\('medium'\)/);

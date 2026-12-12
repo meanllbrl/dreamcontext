@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import { highlight, queryTokens } from '../sleepy/phoneList';
 import { phoneRowMark, phoneRowTitle, type PhoneRow } from '../sleepy/phoneHome';
@@ -39,6 +40,20 @@ export function rowTimeLabel(ts: number | null, now: number, yesterday: string, 
 function Marked({ text, words }: { text: string; words: readonly string[] }) {
   if (!words.length) return <>{text}</>;
   return <>{highlight(text, words).map((p, i) => (p.hit ? <mark key={i} className="pg-hit">{p.text}</mark> : <span key={i}>{p.text}</span>))}</>;
+}
+
+/** A row's picture: the list draws it, and the tapped chat's header draws the same one while it
+ *  lands (PhoneChatOpening), so the face never changes between the two. */
+export function rowAvatar(r: PhoneRow, title: string, logos?: Record<string, number>, size?: number): ReactNode {
+  return (
+    <PhoneAvatar
+      kind={r.kind === 'super' ? 'super' : r.kind === 'member' ? 'member' : 'chat'}
+      initial={title}
+      src={r.kind === 'super' ? superPictureUrl({ logos }, r.vault) : r.kind === 'member' ? memberPictureUrl(r.vault, r.slug, r.photo) : null}
+      keep={r.kind === 'super' ? superPictureKey(r.vault) : r.kind === 'member' ? memberPictureKey(r.vault, r.slug) : null}
+      {...(size ? { size } : {})}
+    />
+  );
 }
 
 /**
@@ -98,12 +113,7 @@ export function PhoneChatList({
           <PhoneChatRow
             key={r.key}
             testId={`pg-row-${r.key}`}
-            avatar={<PhoneAvatar
-              kind={r.kind === 'super' ? 'super' : r.kind === 'member' ? 'member' : 'chat'}
-              initial={title}
-              src={r.kind === 'super' ? superPictureUrl({ logos }, r.vault) : r.kind === 'member' ? memberPictureUrl(r.vault, r.slug, r.photo) : null}
-              keep={r.kind === 'super' ? superPictureKey(r.vault) : r.kind === 'member' ? memberPictureKey(r.vault, r.slug) : null}
-            />}
+            avatar={rowAvatar(r, title, logos)}
             name={<Marked text={title} words={words} />}
             {...(showProject ? { project: r.vault } : {})}
             time={rowTimeLabel(r.updatedAt, now, t('phone.row.yesterday'), locale)}

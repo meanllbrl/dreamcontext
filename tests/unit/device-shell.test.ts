@@ -270,7 +270,7 @@ describe('the tunnel\'s projects and refusals', () => {
   });
 
   it('the launcher and the window list projects through useShellProjects', () => {
-    expect(read('dashboard/src/pages/LauncherRoot.tsx')).toMatch(/useShellProjects\(newShell\)/);
+    expect(read('dashboard/src/components/layout/LauncherRoot.tsx')).toMatch(/useShellProjects\(newShell\)/);
     expect(read('dashboard/src/components/layout/WindowChrome.tsx')).toMatch(/useShellProjects\(newShell\)/);
   });
 
@@ -350,8 +350,11 @@ describe('the phone layout in the new shell (part 2)', () => {
   });
 
   it('a phone\'s Chat page with no chat is one line and one button, never the setup screen', () => {
-    expect(surface).toMatch(/\} else if \(isMobile\) \{\s*body = <div className="agent-term">\{phoneEmpty\}<\/div>;/);
-    expect(surface).toContain('{shownPanes.length === 0 && isMobile && phoneEmpty}');
+    // Only when nothing is on its way: a tapped chat still landing shows the plain wait, never
+    // "No open chats" (owner 2026-12-13, "Hala bu ara ekran geliyor loadinglerde").
+    expect(surface).toMatch(/\} else if \(isMobile\) \{\s*body = <div className="agent-term">\{phoneOnItsWay \? phoneHold : phoneEmpty\}<\/div>;/);
+    expect(surface).toContain('{shownPanes.length === 0 && isMobile && (phoneOnItsWay ? phoneHold : phoneEmpty)}');
+    expect(surface).toMatch(/const phoneOnItsWay = isMobile && \(!!arriving \|\| !!drawerIntent \|\| landPending\);/);
     // A handed-over project: New chat too, and its Super row, never disabled: a Super the Mac runs
     // no process for is started from the phone (owner 2026-12-05).
     expect(surface).not.toMatch(/disabled=\{!phoneSuperRow/);

@@ -20,26 +20,33 @@ export function lazyWithReload<T extends ComponentType<any>>(
   key: string,
   factory: () => Promise<{ default: T }>,
 ): React.LazyExoticComponent<T> {
+  return lazy(() => importWithReload(key, factory));
+}
+
+/**
+ * The same recovery for any dynamic import (the parts registry, lib/parts.ts): the first failure
+ * reloads the page once (per key, per session) and never settles; a failure after that reload
+ * clears the flag and rejects.
+ */
+export async function importWithReload<M>(key: string, factory: () => Promise<M>): Promise<M> {
   const flag = `chunk-reloaded:${key}`;
-  return lazy(async () => {
-    try {
-      const mod = await factory();
-      // Success — drop any stale reload flag from a prior recovery.
-      window.sessionStorage.removeItem(flag);
-      return mod;
-    } catch (err) {
-      const alreadyReloaded = window.sessionStorage.getItem(flag) === '1';
-      if (!alreadyReloaded) {
-        window.sessionStorage.setItem(flag, '1');
-        window.location.reload();
-        // Reload is async; return a never-resolving promise so React shows the
-        // Suspense fallback during the ~instant navigation instead of flashing
-        // the error boundary.
-        return new Promise<{ default: T }>(() => {});
-      }
-      // Second failure after a fresh reload → this isn't a stale hash. Surface it.
-      window.sessionStorage.removeItem(flag);
-      throw err;
+  try {
+    const mod = await factory();
+    // Success — drop any stale reload flag from a prior recovery.
+    window.sessionStorage.removeItem(flag);
+    return mod;
+  } catch (err) {
+    const alreadyReloaded = window.sessionStorage.getItem(flag) === '1';
+    if (!alreadyReloaded) {
+      window.sessionStorage.setItem(flag, '1');
+      window.location.reload();
+      // Reload is async; return a never-resolving promise so React shows the
+      // Suspense fallback during the ~instant navigation instead of flashing
+      // the error boundary.
+      return new Promise<M>(() => {});
     }
-  });
+    // Second failure after a fresh reload → this isn't a stale hash. Surface it.
+    window.sessionStorage.removeItem(flag);
+    throw err;
+  }
 }

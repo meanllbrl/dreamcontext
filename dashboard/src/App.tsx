@@ -2,7 +2,8 @@ import { embedGrant } from './lib/frameGuard';
 import { lazyWithReload } from './lib/lazyWithReload';
 import { ShellModeProvider } from './lib/uxMode';
 import { markOpenedForLink } from './lib/windowLaunch';
-import { LauncherRoot } from './pages/LauncherRoot';
+import { LauncherRoot } from './components/layout/LauncherRoot';
+import { Part } from './lib/parts';
 import { Component, Suspense, lazy, type ReactNode } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createInstanceQueryClient, registerInstanceClient } from './lib/instanceQueryClient';
@@ -14,15 +15,10 @@ import { initMotionClock } from './lib/motionClock';
 import { ThemeProvider } from './context/ThemeContext';
 import { I18nProvider } from './context/I18nContext';
 import { WindowChrome } from './components/layout/WindowChrome';
-import { ChecklistWindow } from './components/checklist/ChecklistWindow';
-import { Notch, ASSISTANT_VAULT } from './components/assistant/Notch';
+import { ASSISTANT_VAULT } from './components/assistant/assistantVault';
 import { VaultProvider } from './context/VaultContext';
-import { ViewerWindow } from './components/appLink/ViewerWindow';
-import { InboxWindow } from './components/appLink/InboxWindow';
 import { isStartIntent, type StartIntent } from './lib/desktop';
 import { isMacPhoneSurface } from './lib/phoneSurface';
-import './styles/global.css';
-import './styles/tags.css';
 
 /*
  * Boot, before the first QueryClient polls: the window's focus/visibility (every poll and every
@@ -175,7 +171,7 @@ export function App() {
     return (
       <ErrorBoundary>
         <ThemeProvider>
-          <ChecklistWindow id={checklistId} vault={params.get('vault')} />
+          <Part of="windows" render={(m) => <m.ChecklistWindow id={checklistId} vault={params.get('vault')} />} />
         </ThemeProvider>
       </ErrorBoundary>
     );
@@ -197,7 +193,7 @@ export function App() {
           <QueryClientProvider client={windowQueryClient}>
             <I18nProvider>
               <VaultProvider vault={ASSISTANT_VAULT} instanceId="assistant" isActive bus={assistantBus}>
-                <Notch />
+                <Part of="windows" render={(m) => <m.Notch />} />
               </VaultProvider>
             </I18nProvider>
           </QueryClientProvider>
@@ -236,7 +232,7 @@ export function App() {
           <QueryClientProvider client={windowQueryClient}>
             <I18nProvider>
               <VaultProvider vault={vault} instanceId="viewer" isActive bus={viewerBus}>
-                <ViewerWindow path={viewerPath} />
+                <Part of="windows" render={(m) => <m.ViewerWindow path={viewerPath} />} />
               </VaultProvider>
             </I18nProvider>
           </QueryClientProvider>
@@ -270,7 +266,7 @@ export function App() {
         <ThemeProvider>
           <QueryClientProvider client={windowQueryClient}>
             <I18nProvider>
-              <InboxWindow />
+              <Part of="windows" render={(m) => <m.InboxWindow />} />
             </I18nProvider>
           </QueryClientProvider>
         </ThemeProvider>

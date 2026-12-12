@@ -105,6 +105,31 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
   return null;
 }
 
+/**
+ * The page's own open (`/?vault=`) is asked to be kept, once per boot (telefon-kucuk-paket D5):
+ * the first open after sign-in came from the network, so the service worker keeps it here and the
+ * next open is the kept shell. The page's entry rides along: a shell of this build and landing that
+ * is already kept is skipped without asking the Mac.
+ */
+export function keepShellMessage(href: string, doc: Pick<Document, 'querySelector'>): { type: 'dc-keep'; url: string; entry?: string } | null {
+  let u: URL;
+  try { u = new URL(href); } catch { return null; }
+  if (u.pathname !== '/' || !u.searchParams.get('vault')) return null;
+  const src = doc.querySelector('script[type="module"][src^="/assets/"]')?.getAttribute('src') ?? null;
+  return { type: 'dc-keep', url: u.href, ...(src ? { entry: src } : {}) };
+}
+let keepAsked = false;
+async function askToKeepShell(): Promise<void> {
+  if (keepAsked || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+  keepAsked = true;
+  const msg = keepShellMessage(window.location.href, document);
+  if (!msg) return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    reg.active?.postMessage(msg);
+  } catch { /* the next boot asks again */ }
+}
+
 /** One poll at a time; a caller that arrives while one runs waits for that one's answer. */
 function poll(): Promise<void> {
   if (!inFlight) inFlight = pollOnce().finally(() => { inFlight = null; });
@@ -205,6 +230,7 @@ function start(): void {
   // here, so a later reload into the off page (hands-free ended) never wakes the Mac by it.
   try { sessionStorage.removeItem(PHONE_WAKE_ON_LOAD_KEY); } catch { /* private mode */ }
   void registerServiceWorker();
+  void askToKeepShell();
   document.addEventListener('visibilitychange', onVisible);
   // The network coming back, or a page restored from the back-forward cache, is a return too.
   window.addEventListener('online', onVisible);

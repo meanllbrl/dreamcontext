@@ -128,10 +128,10 @@ describe('a project is a job, the first project is the only job', () => {
     expect(launcher).toContain("setOnboarding(data && vaults.length === 0 ? 'first-run' : adding ? 'new-project' : 'setup')");
   });
   it('the Mac step never traps a first run: it has no Mac step', () => {
-    expect(src('dashboard/src/pages/onboarding/handoffPlan.ts')).toContain("if (purpose === 'first-run') return ['welcome', 'project'];");
+    expect(src('dashboard/src/lib/handoffPlan.ts')).toContain("if (purpose === 'first-run') return ['welcome', 'project'];");
   });
   it('a project another window holds comes forward there, by the window that holds it', () => {
-    expect(src('dashboard/src/pages/LauncherRoot.tsx')).toMatch(/const holder = findWindowForVault\(name\);\s*if \(holder && await focusWindow\(holder\)\) \{\s*if \(start\) await emitStartIntent\(name, start\);\s*return;/);
+    expect(src('dashboard/src/components/layout/LauncherRoot.tsx')).toMatch(/const holder = findWindowForVault\(name\);\s*if \(holder && await focusWindow\(holder\)\) \{\s*if \(start\) await emitStartIntent\(name, start\);\s*return;/);
   });
   it('an unread roster is no answer', () => {
     expect(src('dashboard/src/components/sleepy/AgentSurface.tsx')).toContain('if (!rosterUnread) setRosterKnown(true)');
@@ -143,14 +143,14 @@ describe('a project is a job, the first project is the only job', () => {
     expect(flow).toContain("landHere(name, start ?? 'existing');");
     // The first-run launcher lands a Super landing with no open-window intent beside it: the two
     // raced and the panes could win over the stage.
-    expect(src('dashboard/src/pages/LauncherRoot.tsx')).toContain("initialIntent={landed.how === 'super-landing' ? undefined : landed.how ? { kind: 'open-window' } : { kind: 'new-window' }}");
+    expect(src('dashboard/src/components/layout/LauncherRoot.tsx')).toContain("initialIntent={landed.how === 'super-landing' ? undefined : landed.how ? { kind: 'open-window' } : { kind: 'new-window' }}");
     // …and the drawer's New project neither: it only brings the project forward.
     expect(src('dashboard/src/components/layout/WindowChrome.tsx')).toContain("const landing: DrawerIntent | null = how === 'super-landing' ? null : how ? { kind: 'open-window' } : { kind: 'new-window' };");
     expect(src('dashboard/src/components/layout/WindowChrome.tsx')).toContain('if (intent) setPendingDrawerIntents(');
   });
   it('from the drawer: a task, no steps, and Cancel', () => {
     expect(src('dashboard/src/components/layout/newshell/NewProjectFlow.tsx')).toContain('purpose="new-project"');
-    expect(src('dashboard/src/pages/onboarding/handoffPlan.ts')).toContain("if (purpose === 'new-project') return ['project'];");
+    expect(src('dashboard/src/lib/handoffPlan.ts')).toContain("if (purpose === 'new-project') return ['project'];");
     expect(flow).toContain("{task ? t('onboarding.cancel') : t('onboarding.skip')}");
   });
 });

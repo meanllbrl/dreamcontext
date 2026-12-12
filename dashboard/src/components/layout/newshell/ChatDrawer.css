@@ -566,13 +566,6 @@
 
 /* ── Narrow windows ──────────────────────────────────────────────────────────────── */
 
-.ns-drawer-scrim {
-  position: absolute;
-  inset: 0;
-  z-index: 24;
-  background: rgba(0, 0, 0, 0.32);
-}
-
 /* ≤900: the drawer floats over the page; a pick closes it. */
 .ns-drawer[data-floating="true"] {
   position: absolute;

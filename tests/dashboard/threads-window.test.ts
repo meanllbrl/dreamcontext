@@ -546,7 +546,7 @@ describe('the phone (criterion 16)', () => {
     expect(chrome).toMatch(/if \(floatingHomeRef\.current\) \{\n\s+setFloatingOpen\(true\);\n\s+setThreadsAsk\(\(n\) => n \+ 1\);\n\s+return;/);
     // The window is the home's Threads page there, never the overlay over a chat.
     expect(chrome).toMatch(/<ThreadsInstance tab shown=\{homeShown && threadsTabOn\}/);
-    expect(chrome).toMatch(/threadsNonce > 0 && !\(glass && phoneLayout === 'phone'\) && <ThreadsInstance shown=\{threadsShown\}/);
+    expect(chrome).toMatch(/threadsNonce > 0 && !\(glass && phoneLayout === 'phone'\) && <Part of="threads" render=\{\(\{ ThreadsInstance \}\) => <ThreadsInstance shown=\{threadsShown\}/);
     const win = src('components/threads/ThreadsInstance.tsx');
     // No back on the tab's feed: the bar is the way out.
     expect(win).toMatch(/back=\{tab \? null : \{ count: 0, onBack: back \}\}/);
