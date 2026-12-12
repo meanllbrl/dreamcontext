@@ -591,22 +591,34 @@ export const QUICK_PROBE_BUDGET_MS = 85_000;
  * waits {@link QUICK_DNS_GRACE_MS} so it never caches the name's absence). Proves the tunnel reaches THIS listener; the value is
  * public and never authenticates anything.
  */
-export async function probeReachable(url: string, nonce: string, o: { header: string; budgetMs?: number; get?: typeof getWithFreshDns; stepMs?: number; firstAskAfterMs?: number; path?: string; signal?: AbortSignal }): Promise<boolean> {
+export async function probeReachable(url: string, nonce: string, o: { header: string; budgetMs?: number; get?: typeof getWithFreshDns; stepMs?: number; firstAskAfterMs?: number; path?: string; signal?: AbortSignal; onMiss?: (last: ProbeMiss) => void }): Promise<boolean> {
   const get = o.get ?? getWithFreshDns;
   const until = Date.now() + (o.budgetMs ?? 30_000);
   const path = o.path ?? '/api/health';
+  let asks = 0;
+  let last = 'never asked';
   // Asking before the record is published caches the NXDOMAIN for the zone's negative TTL, even
   // at Cloudflare's authoritative edge (see resolveFreshName): wait first, ask once it exists.
   if (o.firstAskAfterMs) await abortableSleep(o.firstAskAfterMs, o.signal);
   while (Date.now() < until && !o.signal?.aborted) {
+    asks += 1;
     try {
       const r = await get(`${url.replace(/\/+$/, '')}${path}`, o.header);
       if (r.value === nonce) return !o.signal?.aborted;
-    } catch { /* not resolvable yet */ }
+      last = `HTTP ${r.status}, ${r.value === null ? 'no probe header' : 'a different probe value'}`;
+    } catch (e) {
+      /* not resolvable yet */
+      const x = e as NodeJS.ErrnoException;
+      last = `error ${x?.code ?? x?.message ?? String(e)}`;
+    }
     await abortableSleep(o.stepMs ?? 1000, o.signal);
   }
+  o.onMiss?.({ asks, last });
   return false;
 }
+
+/** Why a probe gave up: how often it asked and its last answer (a log line, never shown raw). */
+export interface ProbeMiss { asks: number; last: string }
 
 /** The App host listener's probe path (C2, C4): answers the keeper's nonce on any live App host. */
 export const APP_PROBE_PATH = '/__share/probe';

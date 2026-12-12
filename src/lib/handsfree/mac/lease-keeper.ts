@@ -653,7 +653,12 @@ export class LeaseKeeper {
     const phone = this.hf && this.hf.probeNonce ? { nonce: this.hf.probeNonce, header: MAC_PROBE_HEADER } : null;
     const apps = this.listener && this.appNonce ? { nonce: this.appNonce, header: this.listener.probeHeader ?? MAC_PROBE_HEADER } : null;
     const target = tunnel.leaseProbeTarget({ hosts: rec.hosts, baseHostname: rec.hostname, phone, apps });
-    const probe = this.d.probe ?? ((t: tunnel.ProbeTarget) => tunnel.probeReachable(t.url, t.nonce, { header: t.header, path: t.path, budgetMs: KEEPER_PROBE_BUDGET_MS }));
+    // The last answer is logged on a miss: a run that "did not reach its hosts" while the host
+    // answered from outside (owner report 2026-12-13) could not be told apart from a dead route.
+    const probe = this.d.probe ?? ((t: tunnel.ProbeTarget) => tunnel.probeReachable(t.url, t.nonce, {
+      header: t.header, path: t.path, budgetMs: KEEPER_PROBE_BUDGET_MS,
+      onMiss: (m) => console.warn(`[lease-keeper] probe ${new URL(t.url).hostname}${t.path} missed after ${m.asks} asks; last: ${m.last}`),
+    }));
     const ok = target ? await probe(target) : true;
     const baseHere = !!this.hf && rec.hosts.includes(rec.hostname);
     this.baseLive = ok && baseHere;
