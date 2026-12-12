@@ -30,15 +30,11 @@ describe('parts registry', () => {
     }
   });
 
-  it('the desk entry registers every part before it boots', () => {
+  it('the desk entry loads every part before its first render, never statically (one chunk each)', () => {
     const desk = read('entries/desk.tsx');
-    const bootAt = desk.indexOf('return boot()');
-    for (const n of PART_NAMES) {
-      const at = desk.indexOf(`registerPart('${n}', ${n})`);
-      expect(at, n).toBeGreaterThan(-1);
-      expect(at).toBeLessThan(bootAt);
-      expect(desk).toContain(`import * as ${n} from '../parts/${n}'`);
-    }
+    // A static import would fold the parts into the desk chunk (the 13 Dec build did exactly that).
+    expect(desk).not.toMatch(/from '\.\.\/parts\//);
+    expect(desk).toContain('return boot(() => Promise.all(PART_NAMES.map((n) => loadPart(n))));');
   });
 
   it('the phone entry imports no part statically', () => {

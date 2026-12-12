@@ -1,29 +1,19 @@
 /**
  * The desk entry (telefon-kucuk-paket C1, D2): the laptop app, the desktop windows and a touch
- * device on the laptop listener. It imports every part statically and registers it before the
- * first render, so the desk draws exactly as it did before the split: no part ever waits here.
+ * device on the laptop listener. It loads every part and registers it before the first render, so
+ * the desk draws exactly as it did before the split: no part ever waits there.
+ *
+ * The parts are loaded with the registry's own dynamic imports, never imported statically here: a
+ * static import would let the bundler fold every part into this entry's chunk, and the phone's
+ * first tap on a part would then fetch the whole desk.
  */
 import { markBoot } from '../lib/bootMarks';
-import { registerPart } from '../lib/parts';
+import { PART_NAMES, loadPart } from '../lib/parts';
 import { installAppLinkListener } from '../lib/appLink';
-import * as chat from '../parts/chat';
-import * as shell from '../parts/shell';
-import * as windows from '../parts/windows';
-import * as deskChrome from '../parts/deskChrome';
-import * as threads from '../parts/threads';
-import * as insight from '../parts/insight';
-import * as appAsk from '../parts/appAsk';
 import { boot } from '../boot';
 
 export function start(): Promise<void> {
   markBoot('dc:boot');
-  registerPart('chat', chat);
-  registerPart('shell', shell);
-  registerPart('windows', windows);
-  registerPart('deskChrome', deskChrome);
-  registerPart('threads', threads);
-  registerPart('insight', insight);
-  registerPart('appAsk', appAsk);
 
   // `dreamcontext://` links (a clicked banner). Only the launcher and project windows act on
   // them — the installer checks the label — and it takes whatever the shell parked on a cold
@@ -42,5 +32,6 @@ export function start(): Promise<void> {
     document.documentElement.classList.add('tauri-native-frame');
   }
 
-  return boot();
+  // Every part is here (and registered by loadPart) before the first render.
+  return boot(() => Promise.all(PART_NAMES.map((n) => loadPart(n))));
 }
