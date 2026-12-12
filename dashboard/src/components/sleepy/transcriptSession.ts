@@ -1,4 +1,5 @@
 import { DEFAULT_CHAT_MODE } from '../../lib/chatModes';
+import { softFocus } from '../../lib/softFocus';
 import { historyChatItem, type ChatItem, type ChatSession, type ConversationModel, type HistoryEntry } from './chatSession';
 
 /**
@@ -93,7 +94,7 @@ export function createTranscriptSession(
     dismissHandoff: noop,
     dismissAccountSwitch: noop,
     noteAccountSwitch: noop,
-    focus: () => { focusTarget?.focus(); },
+    focus: () => { softFocus(focusTarget); },
     dispose: () => { subscribers.clear(); },
     subscribe: (cb) => { subscribers.add(cb); return () => { subscribers.delete(cb); }; },
     getModel: () => conv,

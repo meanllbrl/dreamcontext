@@ -28,7 +28,7 @@ import { ChatBlockSegment, ChatViewNotices } from './ChatViews';
 import { Caret, IconButton } from './atoms';
 import { Notice, NoticeRow, TokenDrop, ContextShrink, Glyph } from './Notice';
 import { HoverActions, ConfirmPrompt, ThinkingPill } from './molecules';
-import { PhoneMessageMenu, SwipeReplyMark, messageExcerpt, phoneActionRow, selectMessageText, usePhoneMessageGestures } from './PhoneMessageActions';
+import { PhoneMessageMenu, SwipeReplyMark, blockText, messageExcerpt, phoneActionRow, selectMessageText, usePhoneMessageGestures } from './PhoneMessageActions';
 import { ToolCard } from './ToolCard';
 import { useSpokenHighlight } from './useSpokenHighlight';
 import { splitAbout, splitAboutParts, type MessagePart } from '../super/superHandover';
@@ -139,7 +139,7 @@ function UserMessage({
 }: {
   item: ChatUserItem;
   session?: ChatSession;
-  onQuote?: (item: ChatUserItem | ChatTextItem) => void;
+  onQuote?: (item: ChatUserItem | ChatTextItem, part?: string) => void;
   /** His reply's strip was clicked: scroll to the message it names (a Super view only). */
   onReplyJump?: (ref: string, from: 'super' | 'owner', beforeId: string) => void;
   /** Open an attached image full-size (the same lightbox an answer's image uses). */
@@ -242,14 +242,14 @@ function UserMessage({
       )}
       {gestures.open && (
         <PhoneMessageMenu
-          anchor={gestures.row.current}
+          anchor={gestures.block.current ?? gestures.row.current}
           side="end"
-          excerpt={messageExcerpt(text || item.text)}
+          excerpt={messageExcerpt(blockText(gestures.block.current) || text || item.text)}
           onClose={() => gestures.setOpen(false)}
           actions={[
-            ...(onQuote ? [phoneActionRow('reply', t, () => onQuote(item))] : []),
+            ...(onQuote ? [phoneActionRow('reply', t, () => onQuote(item, blockText(gestures.block.current) || undefined))] : []),
             phoneActionRow('copy', t, () => copyText(item.text)),
-            phoneActionRow('select', t, () => selectMessageText(gestures.row.current)),
+            phoneActionRow('select', t, () => selectMessageText(gestures.row.current, gestures.block.current)),
             ...(session && !session.savedOnly ? [phoneActionRow('edit', t, () => setConfirming(true))] : []),
           ]}
         />
@@ -563,7 +563,7 @@ function AssistantMessage({
   replyHeads?: ReplyHead[];
   onReplyTarget?: (targetId: string, part?: number) => void;
   session?: ChatSession;
-  onQuote?: (item: ChatUserItem | ChatTextItem) => void;
+  onQuote?: (item: ChatUserItem | ChatTextItem, part?: string) => void;
   /** The Super answer group this row belongs to (ChatPane's replyGroups): the thin line beside it. */
   replyGroup?: string;
   /** Click-through for an inline image the answer rendered — same lightbox a tool
@@ -735,14 +735,14 @@ function AssistantMessage({
       )}
       {gestures.open && (
         <PhoneMessageMenu
-          anchor={gestures.row.current}
+          anchor={gestures.block.current ?? gestures.row.current}
           side="start"
-          excerpt={messageExcerpt(item.text)}
+          excerpt={messageExcerpt(blockText(gestures.block.current) || item.text)}
           onClose={() => gestures.setOpen(false)}
           actions={[
-            ...(onQuote ? [phoneActionRow('reply', tr, () => onQuote(item))] : []),
+            ...(onQuote ? [phoneActionRow('reply', tr, () => onQuote(item, blockText(gestures.block.current) || undefined))] : []),
             phoneActionRow('copy', tr, () => copyText(item.text)),
-            phoneActionRow('select', tr, () => selectMessageText(gestures.row.current)),
+            phoneActionRow('select', tr, () => selectMessageText(gestures.row.current, gestures.block.current)),
             ...(session && !session.savedOnly ? [phoneActionRow('retry', tr, () => setConfirming(true))] : []),
           ]}
           rate={member && item.done && session ? { session, run: () => setRating(true) } : undefined}
@@ -874,7 +874,7 @@ function ItemViewInner({
   conversationId?: string;
   /** A routine run's row in an agent's history: where its cards' hand-back goes (its thread). */
   report?: (text: string) => void;
-  onQuote?: (item: ChatUserItem | ChatTextItem) => void;
+  onQuote?: (item: ChatUserItem | ChatTextItem, part?: string) => void;
   /** A Super view: the answer group this row belongs to (a thin line beside it). */
   replyGroup?: string;
   /** A Super view: his reply's strip scrolls to the message it names. */
