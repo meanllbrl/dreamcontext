@@ -49,9 +49,7 @@ describe('stageEntries', () => {
 
   it('counts only what opens on the phone', () => {
     expect(D.stageCount(D.stageEntries(stage))).toBe(4);
-    // Work the Super gave out counts while it runs (working, waiting on him, between turns).
-    const job = (state: 'working' | 'asking' | 'idle' | 'stopped' | 'done') => ({ conversationId: state, title: state, state, startedAt: 1 });
-    expect(D.stageCount(D.stageEntries(stage), ['working', 'asking', 'idle', 'stopped', 'done'].map((x) => job(x as never)))).toBe(7);
+    // Jobs are the Agenda's Working lines, never Stage rows.
     // Only a running job opens on the phone: an ended one would start again on the Mac.
     expect(['working', 'asking', 'idle', 'stopped', 'done'].filter((x) => D.jobRuns({ state: x as never }))).toEqual(['working', 'asking', 'idle']);
     expect(D.stageEntries(null)).toEqual([]);
