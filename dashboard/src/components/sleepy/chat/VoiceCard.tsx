@@ -8,7 +8,10 @@ import './VoiceCard.css';
 const FOLD_CHARS = 280;
 
 /** Why a voice could not be made, as the server says it (`routes/voice-summary.ts`). */
-export type VoiceFail = 'no_key' | 'too_long' | 'nothing_speakable' | 'failed';
+export type VoiceFail = 'no_key' | 'too_long' | 'nothing_speakable' | 'failed' | 'offline';
+
+/** While the Mac cannot be reached, a card asks again this often (the link coming back makes it). */
+const OFFLINE_RETRY_MS = 15_000;
 
 type State =
   | { kind: 'looking' }
@@ -34,9 +37,12 @@ async function voiceFor(text: string, make: boolean): Promise<State | null> {
       return { kind: 'ready', take: { ref: body.id, ms: typeof body.ms === 'number' ? body.ms : 0, url: `${SUMMARY}/${body.id}/audio` } };
     }
     if (!make && res.ok) return null;
+    // No code of ours: the answer came from the tunnel, not the Mac (owner report 2026-12-13: a
+    // dropped phone link read as "network or credit" while the Mac had made the voice).
+    if (body.code === undefined && body.error === undefined) return { kind: 'failed', why: 'offline' };
     return { kind: 'failed', why: reasonOf(body.code ?? body.error) };
   } catch {
-    return { kind: 'failed', why: 'failed' };
+    return { kind: 'failed', why: 'offline' };
   }
 }
 
@@ -84,6 +90,17 @@ export function VoiceCard({ title, text }: { title: string; text: string }) {
   }, [text]);
 
   useEffect(() => (canSpeak && seen ? run() : undefined), [canSpeak, seen, run]);
+
+  // The Mac out of reach: asked again on its own, so the voice arrives once the link is back.
+  const offline = state.kind === 'failed' && state.why === 'offline';
+  useEffect(() => {
+    if (!offline) return undefined;
+    // Its answer is left to land: `run` moves the card to "making", which ends this effect.
+    const again = (): void => { run(); };
+    const timer = window.setInterval(again, OFFLINE_RETRY_MS);
+    window.addEventListener('online', again);
+    return () => { window.clearInterval(timer); window.removeEventListener('online', again); };
+  }, [offline, run]);
 
   const long = text.length > FOLD_CHARS;
   const shown = open || !long ? text : `${text.slice(0, FOLD_CHARS).replace(/\s+\S*$/, '')}…`;

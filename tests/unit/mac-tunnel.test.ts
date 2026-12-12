@@ -1,6 +1,8 @@
 // Mac mode's tunnel manager (AC3 binary + URL, AC12 watchdog, AC16 fixed address + env isolation).
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import http from 'node:http';
+import https from 'node:https';
+import { EventEmitter } from 'node:events';
 import net from 'node:net';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -11,7 +13,7 @@ import { gzipSync } from 'node:zlib';
 import {
   ArchiveRefused, HostnameInUseError, QUICK_DNS_GRACE_MS, TunnelSupervisor, probeReachable, resolveFreshName, zoneServers, cloudflaredEnv, ensureCloudflared, fixedConfigYaml, readCloudflaredFromTgz, setupFixedTunnel,
   startTunnel, startWatchdog, watchdogScript, writeFixedConfig, loadCloudflaredPins, type CloudflaredPins, type CommandRunner, type RunningTunnel,
-  APP_PROBE_PATH, leaseProbeTarget,
+  APP_PROBE_PATH, leaseProbeTarget, getWithFreshDns,
 } from '../../src/lib/handsfree/mac/tunnel.js';
 import { DownloadError } from '../../src/lib/onboarding/download.js';
 
@@ -545,5 +547,25 @@ describe('a lease\'s ingress and probe target (C2, C4)', () => {
     expect(leaseProbeTarget({ hosts: [app], baseHostname: base, phone, apps })).toEqual({ url: `https://${app}`, path: APP_PROBE_PATH, header: 'X-App-Probe', nonce: 'a' });
     expect(leaseProbeTarget({ hosts: [base, app], baseHostname: base, phone: null, apps })).toMatchObject({ url: `https://${app}`, path: '/__share/probe' });
     expect(leaseProbeTarget({ hosts: [base], baseHostname: base, phone: null, apps })).toBeNull();
+  });
+});
+
+describe('getWithFreshDns opens its own connection per ask (owner report 2026-12-13)', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('never rides the shared keep-alive agent: a socket opened before the tunnel connected is never reused', async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    vi.spyOn(https, 'request').mockImplementation(((opts: Record<string, unknown>) => {
+      seen.push(opts);
+      const req = new EventEmitter() as EventEmitter & { end: () => void; destroy: () => void };
+      req.end = () => { queueMicrotask(() => req.emit('error', Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }))); };
+      req.destroy = () => {};
+      return req;
+    }) as never);
+    const st = { zone: async () => null, at: async () => 'ETIMEOUT', system: async () => '203.0.113.7', stageMs: 5 };
+    await expect(getWithFreshDns('https://abcdefghij.dreamcontext.app/api/health', 'x-probe', 1000, st)).rejects.toThrow('refused');
+    expect(seen).toHaveLength(1);
+    expect(seen[0].agent).toBe(false);
+    expect(seen[0].servername).toBe('abcdefghij.dreamcontext.app');
   });
 });
