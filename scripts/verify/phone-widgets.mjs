@@ -4,9 +4,11 @@
  * dark and light, beside the approved drawing (state/assets/<task>/widget-ekleme-r2.html).
  *
  * The Mac is the real dashboard server on a scratch HOME (`DREAMCONTEXT_MAC_VERIFY_FAKE_TUNNEL=1`);
- * the phone signs in through the tunnel listener's QR. The board, the gallery and the App routes are
- * stubbed in the browser with the owner's own kind of data (a scratch HOME has no Super and no
- * Apps); the tab, the faces, the menu, the drag and every request the phone sends are real.
+ * the phone signs in through the tunnel listener's QR. The first board read is the real server's
+ * (the scratch project has a Super record that is on, so it seeds Waiting on you and Now); after
+ * it the board, the gallery and the App routes are stubbed in the browser with the owner's own
+ * kind of data (a scratch HOME has no live Super and no Apps); the tab, the faces, the menu, the
+ * drag and every request the phone sends are real.
  * The server side of each route is pinned by tests/unit/apps-widget-{board,dc,dc-host}.test.ts.
  *
  *   npm run build && node scripts/verify/phone-widgets.mjs
@@ -58,6 +60,13 @@ function setupScratch() {
   cli(['init', '-y', '--name', 'proj', '--description', 'A scratch project for the phone Widgets check'], PROJ);
   const r = cli(['vaults', 'add', 'proj', PROJ], PROJ);
   if (r.status !== 0) throw new Error(`vaults add: ${r.stderr || r.stdout}`);
+  // The project's Super, handed over and on (the record's shape as on the owner's Mac): the real
+  // server seeds the first board from it (R2-AC1).
+  mkdirSync(join(PROJ, '_dream_context', 'state'), { recursive: true });
+  writeFileSync(join(PROJ, '_dream_context', 'state', '.super-agent.json'), JSON.stringify({
+    v: 1, session: '11111111-2222-4333-8444-555555555555', enabled: true, containers: [], groups: [], view: { mode: 'float' }, children: {},
+    queue: [], notes: [],
+  }));
 }
 
 async function startServer(port) {
@@ -151,8 +160,11 @@ try {
   page.on('pageerror', (e) => errors.push(`pageerror: ${String(e).slice(0, 200)}`));
 
   const json = (route, body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+  // R2-AC1: the first open reads the real server (its seed); every later step reads the stub.
+  let realBoard = true;
   await page.route(/\/api\/widgets\/board(\?|$)/, async (route) => {
     const req = route.request();
+    if (realBoard && req.method() === 'GET') return route.continue();
     if (req.method() === 'POST') {
       const body = req.postDataJSON();
       posts.push({ path: '/widgets/board', body });
@@ -204,6 +216,16 @@ try {
   // ── R2-AC1: the tab bar and the board
   const tabs = await page.evaluate(() => [...document.querySelectorAll('.pg-tab-bar [role="tab"]')].map((b) => b.dataset.testid));
   report.check('tab bar: Chats · Widgets · Apps · Threads', JSON.stringify(tabs.filter((x) => x !== 'pg-tab-threads')) === JSON.stringify(['pg-tab-chats', 'pg-tab-widgets', 'pg-tab-apps']), JSON.stringify(tabs));
+  await page.locator('[data-testid="pg-tab-widgets"]').click();
+  // First open, real server: the project's Super is on, so the board seeds Waiting on you (medium) on top and Now (small).
+  report.check('first open (real server): two widgets drawn', await until(async () => (await page.locator('[data-testid="pg-wd-board"] .pg-wd-cell').count()) === 2, 10000));
+  const first = await page.evaluate(() => [...document.querySelectorAll('[data-testid="pg-wd-board"] .pg-wd-cell')].map((c) => ({ id: c.dataset.testid, size: c.dataset.size, w: Math.round(c.getBoundingClientRect().width) })));
+  report.check('first open: Waiting on you (medium, full width) on top, then Now (small)', first[0]?.id === 'pg-wd-dc-waiting' && first[0]?.size === 'medium' && first[0]?.w > 330 && first[1]?.id === 'pg-wd-dc-now' && first[1]?.size === 'small', JSON.stringify(first));
+  await shot(page, 'widgets-first-open-390-dark');
+  // From here the board is the owner's kind of board (stubbed); wait out the read's 5 s staleTime.
+  realBoard = false;
+  await page.waitForTimeout(5300);
+  await page.locator('[data-testid="pg-tab-chats"]').click();
   await page.locator('[data-testid="pg-tab-widgets"]').click();
   report.check('the Widgets board draws', await until(async () => (await page.locator('[data-testid="pg-wd-board"] .pg-wd-cell').count()) === 4, 10000));
   const facts = () => page.evaluate(() => {
@@ -449,7 +471,8 @@ try {
 
   // ── R2-AC8: a cold open draws the kept board at once, before the Mac answers; with none kept, the skeleton.
   const BOARD_READ = /\/api\/widgets\/board(\?|$)/;
-  const slowBoard = async (route) => { await sleep(4000); return json(route, BOARD); };
+  let slowAnswered = 0;
+  const slowBoard = async (route) => { await sleep(4000); slowAnswered++; return json(route, BOARD); };
   await page.route(BOARD_READ, slowBoard);
   const toWidgets = async () => {
     await page.waitForSelector('[data-testid="pg-tab-widgets"]', { timeout: 20000 });
@@ -457,7 +480,10 @@ try {
   };
   await page.reload({ waitUntil: 'domcontentloaded' });
   await toWidgets();
-  report.check('cold open: the kept board shows before the Mac answers', await until(async () => (await page.locator('[data-testid="pg-wd-dc-waiting"]').count()) === 1, 2500));
+  report.check('cold open: the kept board shows before the Mac answers', await until(async () => (await page.locator('[data-testid="pg-wd-dc-waiting"]').count()) === 1, 2500) && slowAnswered === 0);
+  // The shot is taken while the slow board read (4 s) is still out: what shows is the kept board.
+  await shot(page, 'widgets-kept-390-dark');
+  report.check('cold open: the shot was taken before the Mac answered', slowAnswered === 0);
   await page.evaluate(() => localStorage.removeItem('dc-phone-last:widgets:board'));
   await page.reload({ waitUntil: 'domcontentloaded' });
   await toWidgets();
