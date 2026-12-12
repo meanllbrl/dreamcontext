@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
   heldBack, keepChatTranscript, keepSuperRecord, keepSuperTranscript, prefetchMemberTails, prefetchSupers, readKeptChatTranscript, readKeptSuperRecord, readKeptSuperTranscript,
-  readUntilAnswered, resetSuperPrefetchForTests, transcriptTail,
+  readUntilAnswered, resetSuperPrefetchForTests, TAIL_RETRY_MS, transcriptTail,
 } from '../../dashboard/src/components/sleepy/super/superKept';
 import { readSuperStateView, SUPER_STATE_VERSION } from '../../dashboard/src/lib/superTypes';
 import { keepRoot, readKeptRoot } from '../../dashboard/src/context/ProjectContext';
@@ -246,5 +246,36 @@ describe('prefetchMemberTails (phone: a first tap on a member draws its kept lin
     await prefetchMemberTails([{ vault: 'A', members: [{ session: 'm1' }, { session: 'm2' }] }], s, api as never);
     expect(calls).toEqual(['A']);
     expect(readKeptChatTranscript('A', 'm2', s)).toBeNull();
+  });
+
+  it('an empty read (a chat the Mac just started) is asked again until it answers, then kept (W4 F2)', async () => {
+    vi.useFakeTimers();
+    try {
+      const s = memStore();
+      let n = 0;
+      const api = () => ({ get: async <T,>(): Promise<T> => { n++; return { items: n < 3 ? [] : [entry(1)] } as T; } });
+      await prefetchMemberTails([{ vault: 'A', members: [{ session: 'c1' }] }], s, api);
+      expect(n).toBe(1);
+      expect(readKeptChatTranscript('A', 'c1', s)).toBeNull();
+      await vi.advanceTimersByTimeAsync(TAIL_RETRY_MS[0]);
+      expect(n).toBe(2);
+      await vi.advanceTimersByTimeAsync(TAIL_RETRY_MS[1]);
+      expect(n).toBe(3);
+      expect(readKeptChatTranscript('A', 'c1', s)?.items).toEqual([entry(1)]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(n).toBe(3);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('a chat that never answers is asked a bounded number of times', async () => {
+    vi.useFakeTimers();
+    try {
+      const s = memStore();
+      let n = 0;
+      const api = () => ({ get: async <T,>(): Promise<T> => { n++; return { items: [] } as T; } });
+      await prefetchMemberTails([{ vault: 'A', members: [{ session: 'c2' }] }], s, api);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(n).toBe(1 + TAIL_RETRY_MS.length);
+    } finally { vi.useRealTimers(); }
   });
 });
