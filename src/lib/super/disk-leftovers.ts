@@ -45,6 +45,7 @@ export function isOurTestTmp(name: string): boolean {
  * runs), so the `dc-` rule below never claims them.
  */
 export const PRODUCT_TMP_PREFIXES: readonly string[] = [
+  'dc-access-judge-',
   'dc-agy-models-',
   'dc-agy-probe-',
   'dc-app-',
@@ -53,12 +54,16 @@ export const PRODUCT_TMP_PREFIXES: readonly string[] = [
   'dc-assetdrift-',
   'dc-board-',
   'dc-board-shot-',
+  'dc-browser-sites-',
   'dc-claude-models-',
   'dc-codex-',
   'dc-codex-models-',
   'dc-condition-',
   'dc-copy-idx-',
   'dc-default-icon-',
+  'dc-design-',
+  'dc-design-page-',
+  'dc-device-',
   'dc-heavy-',
   'dc-icon-',
   'dc-media-',
@@ -70,6 +75,7 @@ export const PRODUCT_TMP_PREFIXES: readonly string[] = [
   'dc-quick-',
   'dc-room-voice-',
   'dc-sign-',
+  'dc-studio-',
   'dc-tg-photo-',
   'dc-union-',
   'dc-wb-spec-',

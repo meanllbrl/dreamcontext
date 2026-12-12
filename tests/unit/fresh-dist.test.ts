@@ -96,7 +96,7 @@ describe('the wiring', () => {
   const repo = (rel: string) => readFileSync(join(__dirname, '..', '..', rel), 'utf-8');
 
   it('vitest runs the check before any test, and the build writes the stamp it reads', () => {
-    expect(repo('vitest.config.ts')).toContain("globalSetup: ['tests/setup/fresh-dist.ts']");
+    expect(repo('vitest.config.ts')).toContain("globalSetup: ['tests/setup/run-tmp.ts', 'tests/setup/fresh-dist.ts']");
     expect(repo('tsup.config.ts')).toContain("writeDistInputsStamp('dist', distInputs)");
   });
 

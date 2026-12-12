@@ -64,7 +64,7 @@ describe('the test temp prefixes', () => {
     ['dreamcontext-verify-onboarding', true], ['dreamcontext-verify-super-agent-18582', true],
     ['dc-verify-studio-14717-after', true], ['dreamcontext-ios-sim-20565', true],
     ['ac-asset-drift-cache-1795286965667-d8nrqj63ma6', true],
-    ['pantry-03wZum', false], ['slk-home-0PhnkS', false], ['someone-1795286965667-d8nrqj', false],
+    ['pantry-03wZum', false], ['zzq-home-0PhnkS', false], ['someone-1795286965667-d8nrqj', false],
     ['another-app-lanes-10255', false], ['playwright-artifacts-0GPydi', false],
     ['com.google.Chrome.0HiKxg', false], ['dreamcontext-chat-surface', false],
     ['dc-design-calendar-design', false], ['shots-1795286965667', false], ['trav-1795286965667-d8nrqj', false], ['dc-claude-models-Ab12Cd', false], ['dc-codex-Ab12Cd', false], ['dc-quick-Ab12Cd', false], ['dc-heavy-1a2b3c.lock', false],
@@ -100,10 +100,10 @@ describe('the test temp prefixes', () => {
       const ours = [
         make('pantry-Ab12Cd', null),
         make('olr-Ab12Cd', '.dreamcontext'),
-        make('slk-home-Ab12Cd', '_dream_context'),
+        make('zzq-home-Ab12Cd', '_dream_context'),
       ];
       make('pp-Ab12Cd', 'notes.txt');
-      make('slk-home-Zz98Yy', 'notes.txt');
+      make('zzq-home-Zz98Yy', 'notes.txt');
       make('backup-Ab12Cd', null);
       expect((await oldTestTmp(tmp)).sort()).toEqual(ours.sort());
     } finally {

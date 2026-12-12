@@ -7,7 +7,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** Everything `build:cli` compiles or copies (tsup.config.ts). `dashboard/` is left out: no test reads dist/dashboard. */
-export const DIST_INPUT_DIRS = ['src', 'agents', 'skill-draw', 'hooks'];
+export const DIST_INPUT_DIRS = ['src', 'agents', 'skill-draw', 'hooks', 'skill', 'skill-initializer', 'skill-agent-core'];
 export const DIST_INPUT_FILES = [
   'package.json',
   // The bundled dependencies come from what the lockfile pins.
@@ -18,6 +18,7 @@ export const DIST_INPUT_FILES = [
   'tsconfig.json',
   'tsup.config.ts',
   'scripts/build-edge-copy.mjs',
+  'scripts/build-first-read-plugin.mjs',
   'scripts/build-stamp.mjs',
   'scripts/corpus-source.mjs',
   'scripts/dist-inputs.mjs',
