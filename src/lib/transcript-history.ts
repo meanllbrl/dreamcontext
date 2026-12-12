@@ -86,6 +86,18 @@ function rowTime(v: unknown): number | undefined {
 /** Ceiling on replayed items — a months-old conversation can hold thousands of entries;
  *  the tail is what a returning user needs (and rewind targets live there too). */
 export const HISTORY_MAX_ITEMS = 500;
+
+/**
+ * The openings of the server's continue turn after a context handoff (context-watch.ts
+ * `handoffContinuePrompt`: a Super's, a Super child's, a task's). Written on the user role by the
+ * server, so the transcript holds it as if typed; a drift test pins it to the builder.
+ */
+const HANDOFF_CONTINUE_RE = /^Handoff: (?:you are the Super Agent's fresh session|you are this Super child's fresh session|continue task )/;
+
+/** Is this user text the server's handoff continue turn (never the owner's words)? */
+export function isHandoffContinueText(text: string): boolean {
+  return HANDOFF_CONTINUE_RE.test(text.trimStart());
+}
 /** Per-value ceiling for tool inputs/results (a single Read result can be hundreds of KB —
  *  pointless over the seed payload; the collapsible card shows the head + a truncation mark). */
 export const HISTORY_MAX_VALUE_CHARS = 4000;
@@ -352,6 +364,9 @@ export function stepHistory(f: HistoryFold, row: unknown): void {
       }
     }
     const text = userPromptOf(obj);
+    // The server's continue turn after a context handoff is the pane's internal note to the fresh
+    // session, never a message of the owner's: the chat never draws it (owner 2026-12-11).
+    if (text && isHandoffContinueText(text)) return;
     const tgRef = Array.isArray(content) ? telegramRefOfBlocks(content) : null;
     const vt = Array.isArray(content) ? voiceTakeRefOfBlocks(content) : null;
     if (text) push(f, { kind: 'user', uuid, text, ...when, ...(tgRef ? { source: 'telegram' as const, ref: tgRef } : {}), ...(vt ? { voiceTake: vt } : {}) });
