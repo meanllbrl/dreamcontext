@@ -1144,6 +1144,10 @@ export function ChatPane({
     // The follow begins afresh (his arrival at the bottom): what is on screen now is read, so the
     // new answer is the row after today's newest.
     if (next && !stickRef.current) takeAnchor(null);
+    // A view he takes (a find, a reply jump, the divider, his own scroll up) ends the follow's
+    // glide here, the ONE release point, so it is never pulled back. The follow's own stop at the
+    // answer's start does not come through here: its last glide reaches the cap.
+    if (!next) stopGlide(scrollRef.current);
     stickRef.current = next;
     const mirrorIt = () => {
       setPinned((prev) => (prev === next ? prev : next));
@@ -1201,8 +1205,9 @@ export function ChatPane({
    *  input of his ends it on the spot (the next frame finds `shouldWrite` false). */
   const easeFollowTo = useCallback((el: HTMLElement, target: number) => {
     glideScrollTo(el, target,
-      // A view he took (a find, a reply jump, the divider: stick released) is never pulled back.
-      (from, to) => stickRef.current && !glideRef.current && shouldWrite(from, to, lastActivityAtRef.current, performance.now()),
+      // A view he took is never pulled back: setStick(false) stops this glide (the one release
+      // point). The follow's own stop does not, so its last glide lands on the cap.
+      (from, to) => !glideRef.current && shouldWrite(from, to, lastActivityAtRef.current, performance.now()),
       (top) => { prevTopRef.current = top; restoreTopRef.current = top; });
   }, []);
   /** One follow step of the Super chat: to the bottom, capped at the new answer's start; at the cap

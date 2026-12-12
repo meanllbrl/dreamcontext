@@ -17,6 +17,19 @@ const PHONE_CSS = [
   'styles/phoneGlass.css',
 ];
 
+/** Every stylesheet of the dashboard, so a phone rule outside the phone folders is seen too
+ *  (r2: Threads' phone tab in components/threads/threads.css held its own raw curve). */
+function allCss(dir: string, rel = ''): string[] {
+  const out: string[] = [];
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (e.isDirectory()) out.push(...allCss(join(dir, e.name), `${rel}${e.name}/`));
+    else if (e.name.endsWith('.css')) out.push(`${rel}${e.name}`);
+  }
+  return out;
+}
+/** A rule that only the phone draws: the phone glass, the phone tab of a window, a `pg-` class. */
+const PHONE_SCOPE = /data-phone-glass|\[data-tab\]|\[data-phone\b|\.pg-|\bphone-/;
+
 describe('phone motion uses the tokens', () => {
   it('no phone stylesheet writes a raw cubic-bezier', () => {
     expect(PHONE_CSS.length).toBeGreaterThan(3);
@@ -24,6 +37,18 @@ describe('phone motion uses the tokens', () => {
       const raw = read(f).split('\n').map((l, i) => ({ l, n: i + 1 })).filter(({ l }) => /cubic-bezier\(/.test(l));
       expect(raw.map(({ l, n }) => `${f}:${n}: ${l.trim()}`)).toEqual([]);
     }
+  });
+  it('no phone-scoped rule anywhere in the dashboard writes a raw cubic-bezier', () => {
+    const files = allCss(DASH).filter((f) => f !== 'styles/tokens.css');
+    expect(files.length).toBeGreaterThan(20);
+    const hits: string[] = [];
+    for (const f of files) {
+      const css = read(f).replace(/\/\*[\s\S]*?\*\//g, '');
+      for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        if (PHONE_SCOPE.test(m[1]) && /cubic-bezier\(/.test(m[2])) hits.push(`${f}: ${m[1].trim().slice(0, 80)}`);
+      }
+    }
+    expect(hits).toEqual([]);
   });
   it('the tokens exist once, in tokens.css', () => {
     const tokens = read('styles/tokens.css');

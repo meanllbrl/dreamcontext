@@ -189,6 +189,15 @@ describe('after his send a phone stays at the bottom until the answer\'s start (
     expect(answerAfterOwn(4, 3)).toBe(-1);
     expect(answerAfterOwn(4, -1)).toBe(-1);
   });
+  it('the follow\'s own stop lands on the cap; only a view he takes ends the glide (r2)', () => {
+    const pane = read('dashboard/src/components/sleepy/ChatPane.tsx');
+    // The one release point stops the glide...
+    expect(pane).toMatch(/if \(next && !stickRef\.current\) takeAnchor\(null\);[\s\S]{0,400}?if \(!next\) stopGlide\(scrollRef\.current\);\s*stickRef\.current = next;/);
+    // ...so the glide's own gate never reads the stick (the stop step clears it in the same call).
+    const ease = pane.slice(pane.indexOf('const easeFollowTo = useCallback'), pane.indexOf('const superStep = useCallback'));
+    expect(ease).toContain('glideScrollTo(el, target,');
+    expect(ease).not.toMatch(/=>\s*stickRef\.current/);
+  });
   it('only the phone takes it; a computer keeps rule C (his own message)', () => {
     const pane = read('dashboard/src/components/sleepy/ChatPane.tsx');
     expect(pane).toMatch(/if \(scrollMirrorsWait\(\) && own >= 0\) \{\s*i = answerAfterOwn\(rows\.length, own\);\s*if \(i < 0\) return null;\s*\} else i = ownAnchorIndex\(spans, own, el\.clientHeight, RAIL_CLEARANCE\);/);

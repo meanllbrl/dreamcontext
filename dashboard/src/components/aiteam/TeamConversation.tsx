@@ -179,7 +179,8 @@ export function TeamConversation({
     drawnRef.current = drawnRef.current || hasItemsRef.current;
     lastBox.current = { height: el.scrollHeight, client: el.clientHeight };
   }, []);
-  useEffect(() => { stick.current = true; drawnRef.current = false; }, [slug]);
+  // Layout phase, before the fill effect below, so a new slug's first fill lands at once.
+  useLayoutEffect(() => { stick.current = true; drawnRef.current = false; }, [slug]);
   useLayoutEffect(() => {
     if (stick.current) toEnd();
   }, [items, slug, toEnd]);
