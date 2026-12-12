@@ -18,6 +18,7 @@ import { PhoneTabBar, type PhoneTab } from './glass/PhoneTabBar';
 import { PhoneApps } from './PhoneApps';
 import { PhoneWidgets } from './PhoneWidgets';
 import { PhoneWidgetGallery } from './PhoneWidgetGallery';
+import { parseDeepLink, type InsightDeepLink } from '../../lib/phoneDeepLink';
 import { requestPhoneAgenda } from './PhoneSuperDoors';
 import { PhoneChatList, type EarlierHit, type EarlierState } from './PhoneChatList';
 import { PhoneMacDisc, useMacDisc } from './PhoneMacDisc';
@@ -69,7 +70,7 @@ export function rowIntent(r: PhoneRow): DrawerIntent {
  * chats only through `onIntent` with the existing intents; it holds the tab, the strip, the search
  * and the pen's last project.
  */
-export function PhoneHome({ chats, live, projects, layout, readVault, memberNames, shellNotice, onIntent, onReorder, onThreads, onThreadsAt, shown: onScreen = true, now: nowProp }: {
+export function PhoneHome({ chats, live, projects, layout, readVault, memberNames, shellNotice, onIntent, onReorder, onThreads, onThreadsAt, onDeepLink, shown: onScreen = true, now: nowProp }: {
   chats: DeviceChats;
   live: LiveChatsWire | undefined;
   projects: readonly string[];
@@ -87,6 +88,8 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   onThreads?: () => void;
   /** A Threads widget's tap (threads-widget T5): open that post, or Threads with Unreads on. */
   onThreadsAt?: (target: ThreadsTarget) => void;
+  /** A Home Screen insight link arrived: the shell brings this home forward (over an open chat). */
+  onDeepLink?: () => void;
   /** On screen. The home stays mounted under an open chat (its pages, scroll and pictures kept,
    *  as Telegram keeps its list) and only slides away; false = it is behind the chat. */
   shown?: boolean;
@@ -105,6 +108,27 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   const [appsBuilt, setAppsBuilt] = useState(tab === 'apps');
   const [widgetsBuilt, setWidgetsBuilt] = useState(tab === 'widgets');
   const setTab = (next: PhoneTab) => { setTabState(next); writeSession(TAB_KEY, next); if (next === 'apps') setAppsBuilt(true); if (next === 'widgets') setWidgetsBuilt(true); };
+  // A Home Screen insight link (insight-widget D13): read at load and on every hash change, it
+  // opens the Widgets tab, and the hash leaves the address so a reload or a share never repeats it.
+  const [deepLink, setDeepLink] = useState<InsightDeepLink | null>(null);
+  const deepRef = useRef(onDeepLink);
+  deepRef.current = onDeepLink;
+  useEffect(() => {
+    const read = () => {
+      const link = parseDeepLink(window.location.hash);
+      if (!link) return;
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+      setAdding(false);
+      setTabState('widgets');
+      writeSession(TAB_KEY, 'widgets');
+      setWidgetsBuilt(true);
+      setDeepLink(link);
+      deepRef.current?.();
+    };
+    read();
+    window.addEventListener('hashchange', read);
+    return () => window.removeEventListener('hashchange', read);
+  }, []);
   const [stored, setStored] = useState<string>(() => readSession(STRIP_KEY) ?? STRIP_ALL);
   const selected = stored === STRIP_ALL || projects.includes(stored) ? stored : STRIP_ALL;
   const select = (key: string) => { setStored(key); writeSession(STRIP_KEY, key); };
@@ -366,6 +390,9 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
                 onOpenAgenda={openAgenda}
                 onOpenChats={openChats}
                 onOpenThreads={onThreadsAt}
+                deepLink={deepLink}
+                onDeepLinkDone={() => setDeepLink(null)}
+                logos={chats.logos}
                 now={now}
               />
             </div>
@@ -389,7 +416,7 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
         ) : null}
       </PhoneTabPage>
       </div>
-      {adding && widgets ? <PhoneWidgetGallery onClose={() => setAdding(false)} /> : null}
+      {adding && widgets ? <PhoneWidgetGallery onClose={() => setAdding(false)} logos={chats.logos} /> : null}
       {sorting && onReorder ? (
         <PhoneReorderSheet
           projects={projects}

@@ -602,3 +602,101 @@ describe('threads-widget T7: Threads faces in the Scriptable copy', () => {
     }
   });
 });
+
+// ─── Insight widgets (insight-widget D11, D12; IW-AC9, IW-AC11 script half) ───
+
+describe('phone script: an insight answer (labLayout)', () => {
+  const REF = 'fedcba9876543210';
+  const labInput = { origin: 'https://phone.example.dreamcontext.app', fixed: true, key: 'k'.repeat(43), every: 15, name: 'MRR (Paddle) · Tilki', appKey: REF, first: 'insight' };
+  const head = (o: Record<string, unknown> = {}) => ({
+    render: 'line', title: 'MRR (Paddle)', unit: '$', value: 1953, prev: 1840, granularity: 'weekly',
+    points: [1500, 1600, 1650, 1700, 1750, 1800, 1840, 1953], freshness: 'fresh', failing: false, ageMin: 12, manual: false,
+    lastOkAt: '2026-11-28T09:00:00Z', ...o,
+  });
+  const answer = (h: Record<string, unknown>, ref: unknown = REF) => ({
+    v: 1, app: { name: 'Tilki' }, widget: { id: 'insight', title: 'MRR (Paddle)', sizes: ['small', 'medium', 'large'], every: 15 }, every: 15,
+    fetchedAt: new Date(T0 - 60_000).toISOString(), headline: h, ref, doc: { v: 1, title: 'MRR (Paddle)', big: { value: '1.953' } },
+  });
+  const urls = (n: Node) => flat(n).map((k) => k.obj?.url).filter(Boolean) as string[];
+  const refreshes = (n: Node) => flat(n).filter((k) => k.kind === 'stack' && k.obj?.cornerRadius === 13);
+  const SHEET = `https://phone.example.dreamcontext.app/#widgets/insight/${REF}`;
+
+  async function draw(h: Record<string, unknown>, family: string, ref: unknown = REF, a: Answer | null = null) {
+    const s = shim({ answer: a ?? { code: 200, json: answer(h, ref) }, family, now: T0 });
+    // Scriptable has no URL global: the script must not need one.
+    expect((s.ctx as Record<string, unknown>).URL).toBeUndefined();
+    await run(phoneScript(labInput), s);
+    return s;
+  }
+
+  it('asks insight.json and draws title, number, unit, change with the granularity word and the foot', async () => {
+    const s = await draw(head(), 'medium');
+    expect(s.requests[0].url).toBe('https://phone.example.dreamcontext.app/__widget/insight.json');
+    const t = texts(s.tree[0]);
+    expect(t[0]).toBe('MRR (Paddle)');
+    expect(t).toContain('$');
+    expect(t).toContain('▲ 113');
+    expect(t).toContain('geçen hafta');
+    expect(t[t.length - 1]).toBe('Tilki · 12 dk önce');
+  });
+
+  it('↻ per family: medium/large its own element with the /yenile link, the face the sheet link', async () => {
+    for (const family of ['medium', 'large']) {
+      const s = await draw(head(), family);
+      expect((s.tree[0].obj as { url: string }).url).toBe(SHEET);
+      expect(refreshes(s.tree[0])).toHaveLength(1);
+      expect(urls(s.tree[0])).toContain(`${SHEET}/yenile`);
+    }
+  });
+
+  it('small: no ↻ when fresh (sheet link); amber ↻ and the /yenile link when stale, failing or never', async () => {
+    const fresh = await draw(head(), 'small');
+    expect(refreshes(fresh.tree[0])).toHaveLength(0);
+    expect((fresh.tree[0].obj as { url: string }).url).toBe(SHEET);
+    for (const o of [{ freshness: 'stale', ageMin: 4320 }, { failing: true }, { freshness: 'never', value: null, ageMin: null, lastOkAt: null }]) {
+      const s = await draw(head(o), 'small');
+      expect(refreshes(s.tree[0])).toHaveLength(1);
+      expect((s.tree[0].obj as { url: string }).url).toBe(`${SHEET}/yenile`);
+    }
+    // Manual and stale: a quiet ↻ on a small face is not drawn as amber, and the tap opens the sheet.
+    const manual = await draw(head({ freshness: 'stale', manual: true, ageMin: 4320 }), 'small');
+    expect((manual.tree[0].obj as { url: string }).url).toBe(SHEET);
+  });
+
+  it('the state feet: stale, manual, failing (never the error text), never', async () => {
+    const foot = async (o: Record<string, unknown>) => { const t = texts((await draw(head(o), 'medium')).tree[0]); return t[t.length - 1]; };
+    expect(await foot({ freshness: 'stale', ageMin: 3 * 24 * 60 })).toBe('3 gün önce güncellendi');
+    expect(await foot({ freshness: 'stale', manual: true, ageMin: 3 * 24 * 60 })).toBe('Elle güncellenir · 28 Kas');
+    expect(await foot({ failing: true })).toBe('⚠ Güncellenemedi · son veri 28 Kas');
+    const never = texts((await draw(head({ freshness: 'never', value: null, prev: null, ageMin: null, lastOkAt: null, points: [] }), 'medium')).tree[0]);
+    expect(never).toContain('Henüz veri yok');
+  });
+
+  it('a spark only with ≥7 points; large draws parts when the headline has them', async () => {
+    const few = await draw(head({ points: [1, 2, 3] }), 'medium');
+    expect(few.draws).toHaveLength(0);
+    const many = await draw(head(), 'medium');
+    expect(many.draws.length).toBeGreaterThan(0);
+    const parts = await draw(head({ render: 'pie', parts: [{ label: 'iOS', value: 60, share: 0.6 }, { label: 'Web', value: 40, share: 0.4 }] }), 'large');
+    const t = texts(parts.tree[0]);
+    expect(t).toContain('iOS');
+    expect(t).toContain('60 · %60');
+  });
+
+  it('a bad ref or no origin = no link at all', async () => {
+    for (const ref of ['../x', 'FEDCBA9876543210', 42, null]) {
+      const s = await draw(head({ freshness: 'stale', ageMin: 4320 }), 'medium', ref);
+      expect(urls(s.tree[0])).toEqual([]);
+    }
+  });
+
+  it('the Mac asleep: the kept copy with "Mac\'e ulaşılamıyor"', async () => {
+    const first = await draw(head(), 'medium');
+    const kept = [...first.files.entries()][0];
+    const s = shim({ answer: 'throw', family: 'medium', now: T0 + 3 * 60 * 60_000, cache: { [kept[0].replace('/docs/', '')]: kept[1] } });
+    await run(phoneScript(labInput), s);
+    const t = texts(s.tree[0]);
+    expect(t[0]).toBe('MRR (Paddle)');
+    expect(t[t.length - 1]).toMatch(/^Mac'e ulaşılamıyor · son /);
+  });
+});

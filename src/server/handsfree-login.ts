@@ -252,13 +252,16 @@ const MAC_LOGIN_STRINGS = {
 } as const;
 
 /**
- * The deep links the sign-in page keeps (threads-widget D10, same rule as insight-widget D13): a
- * Home Screen widget opens the fixed address at one of these, and a phone with no session lands
- * here first. Only a hash that matches one in full survives the sign-in, restored as `'/' + hash`
- * after it; never a full URL, never a `next=` parameter, anything else lands on `/` as before.
- * The app re-checks the ref's shape (threadsTargetFromHash) before opening anything.
+ * The deep links the sign-in page keeps (threads-widget D10, insight-widget D13, I7): a Home
+ * Screen widget opens the fixed address at one of these, and a phone with no session lands here
+ * first. Only a hash that matches one in full survives the sign-in, restored as `'/' + hash` after
+ * it (re-checked); never a full URL, never a `next=` parameter, anything else lands on `/` as
+ * before. The app re-checks a Threads ref's shape (threadsTargetFromHash) before opening anything.
  */
-export const DEEP_LINK_WHITELIST: readonly RegExp[] = [/^#threads\/(unread|post\/[A-Za-z0-9%._~!*'()-]{1,1200})$/];
+export const DEEP_LINK_WHITELIST: readonly RegExp[] = [
+  /^#threads\/(unread|post\/[A-Za-z0-9%._~!*'()-]{1,1200})$/,
+  /^#widgets\/insight\/[0-9a-f]{16}(\/yenile)?$/,
+];
 
 /** Where a signed-in phone goes (pure, the page script's own rule): `/` + a whitelisted hash, else `/`. */
 export function landingPath(hash: string): string {

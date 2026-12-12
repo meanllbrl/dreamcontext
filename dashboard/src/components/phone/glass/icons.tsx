@@ -29,6 +29,8 @@ export const PG_ICON = {
   phone: 'M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18h2',
   minus: 'M5 12h14',
   retry: 'M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.5 6.2L3 16M3 21v-5h5',
+  refresh: 'M20 12a8 8 0 1 1-2.35-5.65L20 8.7M20 3.5v5.2h-5.2',
+  forward: 'M9 6l6 6-6 6',
 } as const;
 
 export type PgIconName = keyof typeof PG_ICON;

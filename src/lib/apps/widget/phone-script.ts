@@ -54,8 +54,9 @@ export function phoneScript(i: PhoneScriptInput): string {
   if (i.first !== undefined && !WIDGET_ID_RE.test(i.first)) throw new Error('bad widget id');
   const base = i.fixed ? `${i.origin}/__widget/` : `${i.origin}/w/${i.appKey}/`;
   const url0 = i.first ? `${base}${i.first}.json` : i.fixed ? `${i.origin}/__widget/summary.json` : `${i.origin}/w/${i.appKey}.json`;
-  const lim = { rows: WIDGET_LIMITS.rowsPerSize, rowsText: WIDGET_LIMITS.rowsPerSizeText };
-  const cfg = JSON.stringify({ base, url0, key: i.key, every: i.every, name: i.name, appKey: i.appKey, first: i.first ?? '', lim })
+  const lim = { rows: WIDGET_LIMITS.rowsPerSize, rowsText: WIDGET_LIMITS.rowsPerSizeText, sparkMin: WIDGET_LIMITS.spark.min };
+  // `origin` is a plain string: Scriptable has no URL global, and the insight widget's links are built from it (D12).
+  const cfg = JSON.stringify({ origin: i.origin, base, url0, key: i.key, every: i.every, name: i.name, appKey: i.appKey, first: i.first ?? '', lim })
     .replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   // The comment line takes letters, digits, spaces and . _ - only (a line separator would end it).
   return `// dreamcontext widget: ${phoneScriptName(i.name).replace(/[^\p{L}\p{N} ._-]/gu, '')}
@@ -781,10 +782,139 @@ function facesLayout(res, family, P) {
   return w;
 }
 
+// ─── Insight widgets (insight-widget D6, D11, D12) ───
+
+const MONTHS_TR = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
+const SINCE_TR = { daily: 'dünden', weekly: 'geçen hafta', monthly: 'geçen ay' };
+const REF_RE = /^[0-9a-f]{16}$/;
+
+function fmtNum(v) {
+  const n = Number(v);
+  if (!isFinite(n)) return '—';
+  try { return n.toLocaleString(undefined, { maximumFractionDigits: Math.abs(n) < 100 ? 1 : 0 }); } catch (e) { return String(Math.round(n * 10) / 10); }
+}
+
+function dayTr(iso) {
+  const d = new Date(Date.parse(iso));
+  return isNaN(d.getTime()) ? '' : d.getDate() + ' ' + MONTHS_TR[d.getMonth()];
+}
+
+/** The sheet link and the refresh link, only from the install origin and a 16-hex ref; else none. */
+function labLinks(ref) {
+  if (typeof CFG.origin !== 'string' || CFG.origin.indexOf('https://') !== 0 || typeof ref !== 'string' || !REF_RE.test(ref)) return null;
+  const sheet = CFG.origin + '/#widgets/insight/' + ref;
+  return { sheet: sheet, refresh: sheet + '/yenile' };
+}
+
+/** D12: amber when failing, or stale/never and not manual. */
+function labTone(h) {
+  if (h.failing) return 'warn';
+  return h.freshness !== 'fresh' && !h.manual ? 'warn' : 'quiet';
+}
+
+/** The foot: why the copy is old, or the data's state (D6). */
+function labFoot(res, h, project, family) {
+  const snap = res.snap;
+  const at = snap.fetchedAt ? Date.parse(snap.fetchedAt) : NaN;
+  const when = isNaN(at) ? '' : ago(Math.max(0, Date.now() - at));
+  if (res.code === 404) return { text: "Mac'te kapalı" + (when ? ' · son ' + when : ''), tone: 'warn' };
+  if (!res.live) return { text: "Mac'e ulaşılamıyor" + (when ? ' · son ' + when : ''), tone: 'warn' };
+  const dataAgo = typeof h.ageMin === 'number' ? ago(h.ageMin * 60000) : '';
+  if (h.failing) return { text: '⚠ Güncellenemedi' + (h.lastOkAt ? ' · son veri ' + dayTr(h.lastOkAt) : ''), tone: 'warn' };
+  if (h.freshness === 'never') return { text: project, tone: 'muted' };
+  if (h.manual) return { text: 'Elle güncellenir' + (h.lastOkAt ? ' · ' + dayTr(h.lastOkAt) : ''), tone: 'muted' };
+  if (h.freshness === 'stale') return { text: dataAgo + ' güncellendi', tone: 'warn' };
+  return { text: family === 'small' ? dataAgo : [project, dataAgo].filter(Boolean).join(' · '), tone: 'muted' };
+}
+
+function refreshEl(parent, tone, P, url) {
+  const b = parent.addStack(); b.size = new Size(26, 26); b.cornerRadius = 13; b.centerAlignContent();
+  b.backgroundColor = new Color(P.hex(tone === 'warn' ? 'warn' : 'muted'), 0.22);
+  let sym = null;
+  try { sym = SFSymbol.named('arrow.clockwise'); } catch (e) { sym = null; }
+  if (sym && sym.image) { const im = b.addImage(sym.image); im.imageSize = new Size(13, 13); im.tintColor = P.c(tone === 'warn' ? 'warn' : 'muted'); }
+  else { const t = b.addText('↻'); t.font = Font.boldSystemFont(13); t.textColor = P.c(tone === 'warn' ? 'warn' : 'muted'); }
+  if (url) b.url = url;
+  return b;
+}
+
+function partsEl(parent, parts, width, P, render) {
+  for (const p of parts) {
+    const row = parent.addStack(); row.layoutHorizontally(); row.size = new Size(width, 0); row.centerAlignContent();
+    const l = row.addText(String(p.label)); l.font = Font.systemFont(12); l.textColor = P.c('muted'); l.lineLimit = 1;
+    row.addSpacer();
+    const share = typeof p.share === 'number' && isFinite(p.share) ? Math.max(0, Math.min(1, p.share)) : null;
+    const v = row.addText(fmtNum(p.value) + (render === 'pie' && share !== null ? ' · %' + Math.round(share * 100) : ''));
+    v.font = Font.semiboldSystemFont(12); v.textColor = P.fg; v.lineLimit = 1;
+    if (share !== null) {
+      parent.addSpacer(2);
+      const track = parent.addStack(); track.layoutHorizontally(); track.size = new Size(width, 4); track.cornerRadius = 2; track.backgroundColor = new Color(P.hex('accent'), P.track);
+      const fill = track.addStack(); fill.size = new Size(Math.max(4, Math.round(width * share)), 4); fill.cornerRadius = 2; fill.backgroundColor = new Color(P.hex('accent'));
+      track.addSpacer();
+    }
+    parent.addSpacer(4);
+  }
+}
+
+/** An insight answer drawn from its raw headline, per size (D11), with its refresh link (D12). */
+function labLayout(res, family, P) {
+  const snap = res.snap;
+  const h = snap.headline;
+  const project = String((snap.app && snap.app.name) || '');
+  const every = everyOf(snap);
+  const small = family === 'small';
+  const tone = labTone(h);
+  const links = labLinks(snap.ref);
+  // A fresh small face has no room for it, and a small widget is one tap target anyway.
+  const showRefresh = !(small && h.freshness === 'fresh' && !h.failing);
+  const w = new ListWidget();
+  P.paint(w);
+  w.setPadding(12, 14, 12, 14);
+  if (links) w.url = small && showRefresh && tone === 'warn' ? links.refresh : links.sheet;
+  const head = w.addStack(); head.layoutHorizontally(); head.topAlignContent();
+  const t = head.addText(String(h.title || CFG.name)); t.font = Font.semiboldSystemFont(13); t.textColor = P.c('muted'); t.lineLimit = small ? 1 : 2;
+  head.addSpacer();
+  if (showRefresh && !small) refreshEl(head, tone, P, links ? links.refresh : null);
+  else if (showRefresh && small && tone === 'warn') refreshEl(head, tone, P, null);
+  w.addSpacer(4);
+  if (h.freshness === 'never' || h.value === null || h.value === undefined) {
+    const n = w.addText('Henüz veri yok'); n.font = Font.semiboldSystemFont(small ? 15 : 17); n.textColor = P.fg; n.lineLimit = 1;
+    if (!small) { const s2 = w.addText("Lab bu insight'ı ilk kez çekince burada görünür."); s2.font = Font.systemFont(12); s2.textColor = P.c('muted'); s2.lineLimit = 2; }
+  } else {
+    const pts = (h.points || []).map(Number).filter(function (x) { return isFinite(x); });
+    const spark = pts.length >= CFG.lim.sparkMin ? { points: pts, tone: 'accent' } : null;
+    const row = w.addStack(); row.layoutHorizontally(); row.centerAlignContent();
+    const col = row.addStack(); col.layoutVertically();
+    const fig = col.addStack(); fig.layoutHorizontally();
+    const big = fig.addText(fmtNum(h.value)); big.font = Font.boldRoundedSystemFont(small ? 30 : family === 'large' ? 40 : 34); big.textColor = P.fg; big.minimumScaleFactor = 0.5; big.lineLimit = 1;
+    if (h.unit) { fig.addSpacer(4); const u = fig.addText(String(h.unit)); u.font = Font.mediumSystemFont(small ? 12 : 14); u.textColor = P.c('muted'); u.lineLimit = 1; }
+    if (h.prev !== null && h.prev !== undefined && isFinite(Number(h.prev))) {
+      const d = Number(h.value) - Number(h.prev);
+      const ch = col.addStack(); ch.layoutHorizontally();
+      const arrow = ch.addText((d > 0 ? '▲ ' : d < 0 ? '▼ ' : '= ') + fmtNum(Math.abs(d)));
+      arrow.font = Font.semiboldSystemFont(12); arrow.textColor = P.c(d > 0 ? 'ok' : d < 0 ? 'bad' : 'muted'); arrow.lineLimit = 1;
+      const word = SINCE_TR[h.granularity];
+      if (word) { ch.addSpacer(4); const wd = ch.addText(word); wd.font = Font.systemFont(12); wd.textColor = P.c('muted'); wd.lineLimit = 1; }
+    }
+    if (family === 'medium' && spark) { row.addSpacer(10); sparkEl(row, spark, 130, 56, P); }
+    if (family === 'large') {
+      w.addSpacer(8);
+      const parts = Array.isArray(h.parts) ? h.parts : [];
+      if (parts.length) partsEl(w, parts.slice(0, h.render === 'funnel' ? 9 : 5), 310, P, h.render);
+      else if (spark) sparkEl(w, spark, 310, 110, P);
+    }
+  }
+  w.addSpacer();
+  const f = labFoot(res, h, project, family);
+  if (f.text) { const ft = w.addText(f.text); ft.font = Font.systemFont(10); ft.textColor = P.c(f.tone); ft.lineLimit = 1; }
+  w.refreshAfterDate = new Date(Date.now() + every * 60000);
+  return w;
+}
+
 function draw(res, family, imgs) {
   const snap = res.snap;
   const doc = snap && snap.doc ? snap.doc : null;
-  const P = pal(doc);
+  const P = pal(snap && snap.headline ? null : doc);
   if (BAD_PARAM) return drawNote(P, CFG.name, 'Parametre geçersiz', 'Widget adı: a-z, rakam ve - (ör. kilo)');
   if (snap && snap.widget && snap.widget.id === 'threads') {
     if (snap.threads && typeof snap.threads === 'object') return facesLayout(res, family, P);
@@ -794,6 +924,7 @@ function draw(res, family, imgs) {
   if (snap && sizes && sizes.length && sizes.indexOf(family) < 0) {
     return drawNote(P, String((snap.widget && snap.widget.title) || CFG.name), 'Bu widget ' + (SIZE_TR[family] || family) + ' için değil', sizes.map(function (s) { return SIZE_TR[s] || s; }).join(', '));
   }
+  if (snap && snap.headline && typeof snap.headline === 'object') return labLayout(res, family, P);
   if (doc && Array.isArray(doc.blocks) && doc.blocks.length) return drawBlocks(res, family, P, imgs);
   return drawText(res, family, P);
 }

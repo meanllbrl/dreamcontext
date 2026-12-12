@@ -15,6 +15,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { join } from 'node:path';
 import { assertAppHash, readJsonStrict, writeJsonAtomic } from '../data-consent.js';
 import { WIDGET_ID_RE, WIDGET_SIZES, type WidgetDecl, type WidgetSize } from './doc.js';
+import { isSafeInsightSlug } from '../../lab/store.js';
 
 export interface WidgetConsent {
   on: boolean;
@@ -40,13 +41,22 @@ export interface WidgetEntry {
   /** Per widget (absent = an entry written before multi-widget: the legacy arm). */
   widgets?: Record<string, WidgetConsent>;
   /** A dreamcontext source (widget-ekleme-2 D8): the vault root (realpath) whose Super it shows,
-   *  under {@link dcSourceKey} of that root; or the one Threads widget (threads-widget D1), under
-   *  {@link THREADS_SOURCE}. No App path ever writes such an entry. */
+   *  under {@link dcSourceKey} of that root; the one Threads widget (threads-widget D1), under
+   *  {@link THREADS_SOURCE}; or one Lab insight of a vault (insight-widget D1), under
+   *  {@link labSourceKey}. No App path ever writes such an entry. */
   dc?: DcScope;
 }
 
-/** What a dreamcontext source shows: one vault's Super, or Threads across every project. */
-export type DcScope = { vault: string } | { scope: 'threads' };
+/**
+ * What a dreamcontext source shows (one model for every kind): one vault's Super, Threads across
+ * every project, or one Lab insight of a vault.
+ */
+export type DcScope = { vault: string } | { scope: 'threads' } | { lab: { vault: string; slug: string } };
+
+/** The vault of a Super source (null for a Threads or an insight source). */
+export const dcVaultOf = (e: WidgetEntry | undefined): string | null => (e?.dc && 'vault' in e.dc ? e.dc.vault : null);
+/** The insight of an insight source (null otherwise). */
+export const dcLabOf = (e: WidgetEntry | undefined): { vault: string; slug: string } | null => (e?.dc && 'lab' in e.dc ? e.dc.lab : null);
 
 export type WidgetStore = Record<string, WidgetEntry>;
 
@@ -125,15 +135,24 @@ export function readWidgetStore(home: string): WidgetStore {
 }
 
 /**
- * A dc entry's scope, kept only under the key it belongs to (threads-widget T1): `{scope:'threads'}`
- * only under {@link THREADS_SOURCE}, `{vault}` only under that vault's {@link dcSourceKey}. Anything
- * else is dropped, so a hand-edited store cannot point one source's key at another's data.
+ * A dc entry's scope, kept only under the key it belongs to (threads-widget T1, insight-widget D1):
+ * `{scope:'threads'}` only under {@link THREADS_SOURCE}, `{vault}` only under that vault's
+ * {@link dcSourceKey}, `{lab}` (an absolute vault, a safe slug) only under its {@link labKeyOf}.
+ * Anything else is dropped, so a hand-edited store cannot point one source's key at another's data.
  */
 function readDc(hash: string, raw: unknown): { dc?: DcScope } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-  const d = raw as { vault?: unknown; scope?: unknown };
-  if (d.scope === 'threads' && d.vault === undefined) return hash === THREADS_SOURCE ? { dc: { scope: 'threads' } } : {};
-  if (typeof d.vault === 'string' && d.vault.startsWith('/') && d.scope === undefined && hash !== THREADS_SOURCE && dcSourceKey(d.vault) === hash) return { dc: { vault: d.vault } };
+  const d = raw as { vault?: unknown; scope?: unknown; lab?: unknown };
+  const kinds = [d.vault, d.scope, d.lab].filter((x) => x !== undefined).length;
+  if (kinds !== 1) return {};
+  if (d.scope === 'threads') return hash === THREADS_SOURCE ? { dc: { scope: 'threads' } } : {};
+  if (typeof d.vault === 'string' && d.vault.startsWith('/') && hash !== THREADS_SOURCE && dcSourceKey(d.vault) === hash) return { dc: { vault: d.vault } };
+  if (d.lab && typeof d.lab === 'object' && !Array.isArray(d.lab)) {
+    const l = d.lab as { vault?: unknown; slug?: unknown };
+    if (typeof l.vault === 'string' && l.vault.startsWith('/') && typeof l.slug === 'string' && isSafeInsightSlug(l.slug) && labKeyOf(l.vault, l.slug) === hash) {
+      return { dc: { lab: { vault: l.vault, slug: l.slug } } };
+    }
+  }
   return {};
 }
 
@@ -332,12 +351,26 @@ export const THREADS_SIZES: readonly WidgetSize[] = ['small', 'medium', 'large']
 /** The Threads source key: 16 hex of sha256('dc:threads'), fixed (a vault root always starts with `/`). */
 export const THREADS_SOURCE = createHash('sha256').update('dc:threads', 'utf-8').digest('hex').slice(0, 16);
 
-/** Which dreamcontext source: a vault root (an absolute path), or `'threads'`. */
-export type DcOf = string;
-export type DcAnyId = DcWidgetId | typeof THREADS_ID;
+/** The one widget id of an insight source. */
+export const LAB_WIDGET_ID = 'insight' as const;
 
-/** One dreamcontext source (T1): its key, its scope, its widget ids and their sizes. */
+/** One Lab insight of a vault (insight-widget D1): the vault root and the insight's slug. */
+export type LabRef = { vault: string; slug: string };
+
+/** Which dreamcontext source: a vault root (an absolute path), `'threads'`, or one insight. */
+export type DcOf = string | { lab: LabRef };
+export type DcAnyId = DcWidgetId | typeof THREADS_ID | typeof LAB_WIDGET_ID;
+
+/**
+ * One dreamcontext source (T1, insight-widget D1): its key, its scope, its widget ids and their
+ * sizes. An insight's sizes depend on its render: the board narrows them (`labWidgetSizes`).
+ */
 export function dcSource(of: DcOf): { key: string; dc: DcScope; ids: readonly DcAnyId[]; sizes: (id: DcAnyId) => readonly WidgetSize[] } {
+  if (typeof of === 'object') {
+    if (!isSafeInsightSlug(of.lab.slug)) throw new Error('bad insight slug');
+    const vault = dcVaultRoot(of.lab.vault);
+    return { key: labKeyOf(vault, of.lab.slug), dc: { lab: { vault, slug: of.lab.slug } }, ids: [LAB_WIDGET_ID], sizes: () => WIDGET_SIZES };
+  }
   if (of === 'threads') return { key: THREADS_SOURCE, dc: { scope: 'threads' }, ids: [THREADS_ID], sizes: () => THREADS_SIZES };
   return { key: dcSourceKey(of), dc: { vault: dcVaultRoot(of) }, ids: DC_WIDGET_IDS, sizes: (id) => DC_WIDGET_SIZES[id as DcWidgetId] ?? [] };
 }
@@ -355,10 +388,20 @@ export function dcSourceKey(vaultRoot: string): string {
   return createHash('sha256').update(`dc:${dcVaultRoot(vaultRoot)}`, 'utf-8').digest('hex').slice(0, 16);
 }
 
+/** 16 hex of sha256('lab:' + vault realpath + ':' + slug), the vault already resolved. */
+export function labKeyOf(vaultReal: string, slug: string): string {
+  return createHash('sha256').update(`lab:${vaultReal}:${slug}`, 'utf-8').digest('hex').slice(0, 16);
+}
+
+/** One insight's source key (insight-widget D1): one per (project, insight). */
+export function labSourceKey(vaultRoot: string, slug: string): string {
+  return labKeyOf(dcVaultRoot(vaultRoot), slug);
+}
+
 /**
- * Add one of a dreamcontext source's widgets (D4; threads-widget T1): on top of the board, at the
- * asked size when allowed. Already on: nothing moves. No consent: the data is his own (D8).
- * `of`: a vault root, or `'threads'`; an id of the other source is refused.
+ * Add one of a dreamcontext source's widgets (D4; threads-widget T1; insight-widget D4): on top of
+ * the board, at the asked size when allowed. Already on: nothing moves. No consent: the data is
+ * his own (D8). An id of another source is refused.
  */
 export function placeDcWidget(home: string, of: DcOf, id: DcAnyId, size?: WidgetSize): WidgetEntry {
   const src = dcSource(of);
@@ -382,11 +425,11 @@ export function placeDcWidget(home: string, of: DcOf, id: DcAnyId, size?: Widget
 }
 
 /**
- * Remove one of a dreamcontext source's widgets; the last one removed drops the entry and its
- * Home Screen key (as an App's last off does). false = it was not on.
+ * Remove one widget of a dreamcontext source by its key (an insight's card may be gone or its
+ * project hidden, so it is never looked up by vault). The last one removed drops the entry and its
+ * Home Screen key (as an App's last off does). false = not on, or the key is an App's.
  */
-export function unplaceDcWidget(home: string, of: DcOf, id: DcAnyId): boolean {
-  const key = dcSource(of).key;
+export function unplaceByKey(home: string, key: string, id: string): boolean {
   const store = readWidgetStore(home);
   const prev = store[key];
   if (!prev?.dc || !prev.widgets?.[id]) return false;
@@ -396,6 +439,11 @@ export function unplaceDcWidget(home: string, of: DcOf, id: DcAnyId): boolean {
   else store[key] = { ...prev, widgets: map };
   write(home, store);
   return true;
+}
+
+/** Remove one of a dreamcontext source's widgets (see {@link unplaceByKey}). */
+export function unplaceDcWidget(home: string, of: DcOf, id: DcAnyId): boolean {
+  return unplaceByKey(home, dcSource(of).key, id);
 }
 
 /** Store the dc source's new Home Screen key (C2 `/dc/install`): the earlier copy stops. */

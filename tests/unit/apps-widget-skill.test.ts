@@ -26,6 +26,10 @@ describe('the phone widget section of the skill', () => {
     for (const word of ['**Threads widget**', '**Parameter** `threads`', 'opens Safari at the fixed address', 'newest unread post']) expect(section).toContain(word);
   });
 
+  it('names insight widgets: the picker, the Lab cache, the ↻ and its Home Screen link (insight-widget IW-AC11)', () => {
+    for (const word of ['**Insight widgets**', '**Lab insights**', '**↻**', '`POST\n  /api/lab/sync`', '`/yenile`', '`refresh.auto: false`', 'no Parameter']) expect(section).toContain(word);
+  });
+
   it('names every block type, theme and tone the code knows', () => {
     for (const t of WIDGET_BLOCK_TYPES) expect(section).toContain(`"${t}"`);
     for (const t of WIDGET_THEMES) expect(section).toContain(t);
