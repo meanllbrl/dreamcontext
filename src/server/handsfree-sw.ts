@@ -14,7 +14,11 @@ import { MAC_SURFACE_HEADER } from '../lib/handsfree/mac/contract.js';
  *    own cache: iOS drops a Home Screen app's HTTP cache between launches, so without this every
  *    re-open fetched the whole app (2.3 MB) from the Mac again. A new build has new URLs, so two
  *    builds never mix; only the Mac's own 200 is kept, and the oldest entries are trimmed.
- *  - Navigations stay network-first (/login too: it is the installed app's launch URL); never
+ *  - `/`, `/?vault=…` and `/login` open from the kept app shell when there is one (W5, owner rule:
+ *    loading is near instant); the Mac is asked behind it (stale-while-revalidate: a new build
+ *    on the next open, an unaccepted session back to sign-in, an unreachable Mac to the offline
+ *    page). Without a kept shell, and for every other path, navigations stay network-first
+ *    (/login too: it is the installed app's launch URL); never
  *    /api/* or the WebSocket. The first try is the browser's navigation preload when it has one:
  *    the page's request leaves while the worker is still starting (iOS spent ~200 ms waking it
  *    before the request went out, telefon-premium-cita F1), judged exactly like any other try.
@@ -83,6 +87,40 @@ export function swCachesAsset(method: string, url: string, origin: string): bool
   return /^\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.(?:js|css|woff2?|svg|png|webp|jpe?g|avif)$/.test(u.pathname);
 }
 
+/** The kept app shell's cache (telefon-premium-cita W5): the SPA's index.html as the Mac last
+ *  served it, plus the last landing (`/?vault=<name>`). Unversioned: each open refreshes it. */
+export const SHELL_CACHE = 'dc-hf-shell';
+export const SHELL_KEY = '/__dc-kept-shell';
+export const LANDING_KEY = '/__dc-kept-landing';
+/** After a background check finds the Mac unreachable, the next navigation within this long is
+ *  answered with the offline page straight away (the checks already ran their retries). */
+export const MAC_DOWN_FRESH_MS = 15000;
+
+/**
+ * Pure: may a navigation open from the kept shell, and how? `landing` = `/` without a vault or
+ * the installed app's `/login` launch (answered with a redirect to the last landing); `shell` =
+ * `/?vault=…` (the kept index.html itself); null = the network as before (any other path, the
+ * offline page's own files). Self-contained: embedded verbatim into the SW.
+ */
+export function swShellRoute(url: string, origin: string): 'landing' | 'shell' | null {
+  let u: URL;
+  try { u = new URL(url); } catch { return null; }
+  if (u.origin !== origin) return null;
+  if (u.pathname === '/login') return 'landing';
+  if (u.pathname !== '/') return null;
+  return u.searchParams.get('vault') ? 'shell' : 'landing';
+}
+
+/** Pure: the landing kept from a shell URL: only its vault (`/?vault=<name>`), else null.
+ *  Self-contained: embedded verbatim into the SW. */
+export function swLandingOf(url: string, origin: string): string | null {
+  let u: URL;
+  try { u = new URL(url); } catch { return null; }
+  if (u.origin !== origin || u.pathname !== '/') return null;
+  const v = u.searchParams.get('vault');
+  return v ? '/?vault=' + encodeURIComponent(v) : null;
+}
+
 /** Pure: where a notification tap may land. Only a same-origin path (the push's own D10 link);
  *  anything else, or nothing, lands on `/`. Self-contained: embedded verbatim into the SW. */
 export function swLandingUrl(url: unknown, origin: string): string {
@@ -106,6 +144,16 @@ const landingUrl = (${swLandingUrl.toString()});
 const cachesAsset = (${swCachesAsset.toString()});
 const ASSETS = ${JSON.stringify(ASSET_CACHE)};
 const ASSET_MAX = ${JSON.stringify(ASSET_CACHE_MAX)};
+const shellRoute = (${swShellRoute.toString()});
+const landingOf = (${swLandingOf.toString()});
+const SHELL = ${JSON.stringify(SHELL_CACHE)};
+const SHELL_KEY = ${JSON.stringify(SHELL_KEY)};
+const LANDING_KEY = ${JSON.stringify(LANDING_KEY)};
+const DOWN_MS = ${JSON.stringify(MAC_DOWN_FRESH_MS)};
+// The last background check found the Mac unreachable (ms); the next app navigation shows the
+// offline page at once and clears it. A check started this recently covers a follow-up navigation.
+let macDownAt = 0;
+let checkedAt = 0;
 
 async function attempt(url, accept, timeoutMs) {
   const ctl = new AbortController();
@@ -137,7 +185,7 @@ async function preloaded(preload, timeoutMs) {
   }
 }
 
-async function navigate(request, preload) {
+async function networkFirst(request, preload) {
   const accept = request.headers.get('Accept') || 'text/html';
   let last = null;
   for (let i = 1; i <= TIMEOUTS.length; i++) {
@@ -158,6 +206,110 @@ async function navigate(request, preload) {
   }
   const cached = await caches.match(OFFLINE, { cacheName: CACHE });
   return cached || last || Response.error();
+}
+
+// ── The kept app shell (telefon-premium-cita W5): an open never waits on the tunnel ──────────
+// The SPA's index.html is the same for every open of a build (only the surface marker the phone
+// listener adds), so the last one the Mac served opens the app at once and the Mac is asked
+// behind it: a new build is kept for the next open (stale-while-revalidate), a session the Mac
+// no longer accepts sends the page back through the network (sign-in), and an unreachable Mac
+// sends it to the offline page.
+function isShellAnswer(res) {
+  return !!res && res.status === 200 && res.headers.get(SURFACE) === 'mac' && (res.headers.get('Content-Type') || '').toLowerCase().indexOf('text/html') >= 0;
+}
+async function keepShell(res, url) {
+  const landing = landingOf(url, self.location.origin);
+  if (!landing || !isShellAnswer(res)) return;
+  const body = await res.clone().text();
+  const headers = new Headers(res.headers);
+  headers.delete('Set-Cookie');
+  const cache = await caches.open(SHELL);
+  // A fresh Response: a followed redirect's own response may not answer a navigation.
+  await cache.put(SHELL_KEY, new Response(body, { status: 200, headers }));
+  await cache.put(LANDING_KEY, new Response(landing));
+}
+async function keptShell() {
+  try {
+    const cache = await caches.open(SHELL);
+    const html = await cache.match(SHELL_KEY);
+    const landing = await cache.match(LANDING_KEY);
+    if (!html || !landing) return null;
+    return { html, landing: await landing.text() };
+  } catch { return null; }
+}
+async function windowFor(id) {
+  for (let i = 0; i < 30; i++) {
+    const c = id ? await self.clients.get(id) : null;
+    if (c) return c;
+    if (i >= 10 || !id) {
+      const all = await self.clients.matchAll({ type: 'window' });
+      const w = all.find((x) => new URL(x.url).origin === self.location.origin);
+      if (w) return w;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return null;
+}
+async function attemptFollow(url, timeoutMs) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { headers: { Accept: 'text/html' }, credentials: 'include', cache: 'no-store', redirect: 'follow', signal: ctl.signal });
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function revalidate(url, clientId) {
+  checkedAt = Date.now();
+  let res = null;
+  let verdict = 'offline';
+  for (let i = 1; i <= TIMEOUTS.length; i++) {
+    res = await attemptFollow(url, TIMEOUTS[i - 1]);
+    verdict = decide({ attempt: i, maxAttempts: TIMEOUTS.length, status: res ? res.status : null, hasSurfaceHeader: !!(res && res.headers.get(SURFACE) === 'mac') });
+    if (verdict !== 'retry') break;
+    await new Promise((r) => setTimeout(r, 400 * i));
+  }
+  if (verdict === 'offline') {
+    macDownAt = Date.now();
+    const w = await windowFor(clientId);
+    if (w) { try { await w.navigate(w.url); } catch {} }
+    return;
+  }
+  if (res && isShellAnswer(res) && landingOf(res.url, self.location.origin)) { await keepShell(res, res.url); return; }
+  if (res && res.headers.get(SURFACE) === 'mac') {
+    // The Mac answered something else (its sign-in page): the kept shell is no longer the app.
+    await caches.delete(SHELL);
+    const w = await windowFor(clientId);
+    if (w) { try { await w.navigate(url); } catch {} }
+  }
+}
+
+async function navigate(event) {
+  const request = event.request;
+  const route = (request.method || 'GET') === 'GET' ? shellRoute(request.url, self.location.origin) : null;
+  if (route && macDownAt && Date.now() - macDownAt < DOWN_MS) {
+    macDownAt = 0;
+    const off = await caches.match(OFFLINE, { cacheName: CACHE });
+    if (off) return off;
+  }
+  if (route) {
+    const kept = await keptShell();
+    if (kept) {
+      if (event.preloadResponse) event.waitUntil(event.preloadResponse.catch(() => {}));
+      // A landing's redirect is followed by a shell navigation: one check covers both.
+      if (route === 'landing' || Date.now() - checkedAt > 5000) {
+        event.waitUntil(revalidate(request.url, event.resultingClientId || event.clientId).catch(() => {}));
+      }
+      if (route === 'landing') return Response.redirect(new URL(kept.landing, self.location.origin).href, 302);
+      return kept.html;
+    }
+  }
+  const res = await networkFirst(request, event.preloadResponse);
+  // Copied before the page reads the body; kept only when it is the Mac's own app page.
+  if (route === 'shell' && isShellAnswer(res)) event.waitUntil(keepShell(res.clone(), request.url).catch(() => {}));
+  return res;
 }
 
 // A hashed build file: the kept copy, else the network (kept only when the Mac itself answered
@@ -191,7 +343,7 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
-    for (const key of await caches.keys()) if (key !== CACHE && key !== ASSETS) await caches.delete(key);
+    for (const key of await caches.keys()) if (key !== CACHE && key !== ASSETS && key !== SHELL) await caches.delete(key);
     try { if (self.registration && self.registration.navigationPreload) await self.registration.navigationPreload.enable(); } catch {}
     await self.clients.claim();
   })());
@@ -205,7 +357,7 @@ self.addEventListener('fetch', (event) => {
     if (r.mode === 'navigate' && event.preloadResponse) event.waitUntil(event.preloadResponse.catch(() => {}));
     return;
   }
-  event.respondWith(navigate(r, event.preloadResponse));
+  event.respondWith(navigate(event));
 });
 
 // Push: ALWAYS show what arrives (iOS revokes a subscription whose pushes show nothing); the
