@@ -889,7 +889,9 @@ export async function synthChunk(o: {
    */
   const speakDirect = async (): Promise<{ pcm: Buffer; model: string } | null> => {
     const from = sticky && sticky.until > Date.now() ? direct.indexOf(sticky.model) : -1;
-    const live = direct.slice(Math.max(0, from)).filter((m) => !cooling(m));
+    // The sticky model cooling too: any healthy model still beats the slower chat chain.
+    const stuck = direct.slice(Math.max(0, from)).filter((m) => !cooling(m));
+    const live = stuck.length ? stuck : direct.filter((m) => !cooling(m));
     for (const [i, model] of live.entries()) {
       if (gone.signal.aborted) return null;
       const input = model.startsWith('fish-audio/') ? spellNumbersForSpeech(spoken) : spoken;
