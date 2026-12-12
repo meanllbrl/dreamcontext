@@ -18,7 +18,10 @@ type T = (k: string) => string;
 export function pickerSections(list: readonly InsightSummary[], query: string, added: ReadonlySet<string>): {
   groups: Array<{ category: string | null; rows: InsightSummary[] }>;
   added: InsightSummary[];
+  /** Rows still to add (the "N results" header); added ones are counted out. */
   count: number;
+  /** Every row the search matched, added ones included ("no match" only at 0). */
+  hits: number;
 } {
   const q = fold(query.trim());
   const hits = q ? list.filter((i) => [i.title, i.category ?? '', i.slug].some((s) => fold(s).includes(q))) : [...list];
@@ -32,7 +35,7 @@ export function pickerSections(list: readonly InsightSummary[], query: string, a
     groups.set(c, g);
   }
   const ordered = [...groups.entries()].sort(([a], [b]) => (a === null ? 1 : b === null ? -1 : 0));
-  return { groups: ordered.map(([category, rows]) => ({ category, rows })), added: done, count: hits.length };
+  return { groups: ordered.map(([category, rows]) => ({ category, rows })), added: done, count: hits.length - done.length, hits: hits.length };
 }
 
 const RENDER_WORDS = new Set(['number', 'line', 'bar', 'bar_compare', 'stacked', 'pie', 'heatmap', 'breakdown', 'funnel', 'table', 'raw', 'app']);
@@ -107,7 +110,7 @@ function InsightStep({ added, busy, onAdd }: { added: ReadonlySet<string>; busy:
               {s.added.map((i) => <Row key={i.slug} i={i} added busy onAdd={() => undefined} />)}
             </section>
           ) : null}
-          {s.count === 0 ? <p className="pg-wg-quiet">{t('phone.widgets.insight.noMatch')}</p> : null}
+          {s.hits === 0 ? <p className="pg-wg-quiet">{t('phone.widgets.insight.noMatch')}</p> : null}
         </>
       )}
     </div>

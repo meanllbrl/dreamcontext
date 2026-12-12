@@ -123,7 +123,8 @@ describe('the insight face (IW-AC6)', () => {
     S.data = board([lab('ccccccccccccccc1', 'medium', head())]);
     const html = renderBoard({ asleep: true });
     expect(html).toMatch(/data-dim="true"/);
-    expect(html).toContain('phone.widgets.asleep');
+    expect(html).toMatch(/class="pg-wd-foot" data-tone="warn"[^>]*>phone\.widgets\.insight\.asleep/);
+    expect(html).not.toContain('phone.widgets.asleep');
     expect(html).toContain('pg-wd-rf');
   });
 
@@ -282,6 +283,20 @@ describe('the picker (IW-AC7)', () => {
     expect(s.groups.map((g) => g.category)).toEqual(['Growth', 'Revenue', 'Ads', null]);
     expect(s.added.map((i) => i.slug)).toEqual(['mrr']);
     expect(s.groups.flatMap((g) => g.rows).some((i) => i.slug === 'mrr')).toBe(false);
+  });
+  it('the results header counts only rows still to add; "no match" only when nothing matched', () => {
+    const s = P.pickerSections(list, 'aktif', new Set(['subs']));
+    expect(s.count).toBe(3);
+    expect(s.hits).toBe(4);
+    const all = P.pickerSections(list, 'cac', new Set(['cac']));
+    expect(all.count).toBe(0);
+    expect(all.hits).toBe(1);
+  });
+  it('an insight face asleep names the last time the phone heard the Mac', () => {
+    const now = new Date(2026, 11, 12, 23, 50).getTime();
+    expect(F.lastSeenAt(new Date(2026, 11, 12, 23, 40).toISOString(), now, 'tr')).toBe('23:40');
+    expect(F.lastSeenAt(new Date(2026, 10, 28, 9, 5).toISOString(), now, 'tr')).toMatch(/28/);
+    expect(F.lastSeenAt(null, now, 'tr')).toBe('');
   });
   it('the project step names each project with its count', () => {
     const html = renderToStaticMarkup(createElement(P.PhoneInsightPicker, {

@@ -69,6 +69,17 @@ export function shortDate(iso: string | null, locale: string): string {
   return new Date(at).toLocaleDateString(locale, { day: 'numeric', month: 'short' }).replace('.', '');
 }
 
+/** When the phone last heard the Mac, for an insight face's asleep foot (pure, mockup-3):
+ *  "23:40" the same day, else the short date. Empty without a time. */
+export function lastSeenAt(iso: string | null, now: number, locale: string): string {
+  const at = iso ? Date.parse(iso) : NaN;
+  if (Number.isNaN(at)) return '';
+  const d = new Date(at);
+  return d.toDateString() === new Date(now).toDateString()
+    ? d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
+    : shortDate(iso, locale);
+}
+
 /** The change line (pure, D3): "▼ 16 geçen hafta", or null without a previous point. */
 export function changeOf(h: InsightHeadlineView, t: T): { dir: 'up' | 'down' | 'flat'; amount: string; words: string } | null {
   if (h.value === null || h.prev === null) return null;

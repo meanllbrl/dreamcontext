@@ -167,6 +167,20 @@ const shot = async (page, name, opts = {}) => {
   if (OUT_DIR) { mkdirSync(OUT_DIR, { recursive: true }); copyFileSync(p, join(OUT_DIR, `${name}.png`)); }
   return p;
 };
+/** One face as its own picture: the board scrolls in its own box, so a page shot misses faces below its fold. */
+const elShot = async (page, locator, name) => {
+  await locator.scrollIntoViewIfNeeded();
+  await page.evaluate(() => Promise.race([
+    Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))),
+    new Promise((r) => setTimeout(r, 1500)),
+  ]));
+  const p = join(SHOTS, `${name}.png`);
+  await locator.screenshot({ path: p });
+  if (OUT_DIR) { mkdirSync(OUT_DIR, { recursive: true }); copyFileSync(p, join(OUT_DIR, `${name}.png`)); }
+  return p;
+};
+const STATE_NAMES = ['', 'fresh-large', 'fresh-small', 'fresh-small-daily', 'stale', 'failing', 'never', 'manual-small', 'gone', 'hidden'];
+const face = (page, n) => page.locator(`[data-testid="pg-wd-lab-${k(n)}"]`);
 async function setTheme(page, theme) {
   await page.evaluate((t) => { document.documentElement.setAttribute('data-theme', t); }, theme);
   await page.waitForTimeout(300);
@@ -264,6 +278,7 @@ try {
   report.check('CLI sync rewrote the cache', cs.status === 0 && runs() === before + 1, cs.stderr || cs.stdout);
   const value = async () => (await page.locator(`[data-testid="pg-wd-lab-${KEY}"] [data-testid="pg-wd-lab-value"]`).textContent().catch(() => '')) ?? '';
   report.check('live: the open board shows 131 after the CLI sync, no reload', await until(async () => (await value()) === '131', 20000) && navs.length === 0, JSON.stringify({ v: await value(), navs }));
+  await elShot(page, page.locator(`[data-testid="pg-wd-lab-${KEY}"]`), 'live-131-' + PHONE_W + '-dark');
 
   // ── IW-AC11 (real): ↻ runs the source once, the line says so, the number comes from the re-read
   writeFileSync(VALUES, JSON.stringify([180, 184, 150, 146, 138, 130, 130, 112, 116, 170, 178, 131, 140]));
@@ -355,16 +370,16 @@ try {
   report.check('never synced: amber ↻; manual small: quiet ↻', f(6)?.rf === 'warn' && f(7)?.rf === 'quiet', JSON.stringify([f(6), f(7)]));
   report.check('gone and hidden: no ↻', f(8)?.rf === null && f(9)?.rf === null, JSON.stringify([f(8), f(9)]));
   report.check('hidden: no project name on the card', !/\bproj\b/.test((await page.locator(`[data-testid="pg-wd-lab-${k(9)}"]`).textContent()) ?? ''));
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await shot(page, 'states-' + PHONE_W + '-dark', { fullPage: true });
-  await setTheme(page, 'light');
-  await shot(page, 'states-' + PHONE_W + '-light', { fullPage: true });
+  for (const theme of ['dark', 'light']) {
+    await setTheme(page, theme);
+    for (let n = 1; n <= 9; n++) await elShot(page, face(page, n), `states-${n}-${STATE_NAMES[n]}-${PHONE_W}-${theme}`);
+  }
   await setTheme(page, 'dark');
 
   // ── IW-AC11 (stubbed answers, mockup-7): running, updated, failed again, unreachable
   let mode = 'ok';
   await page.route(/\/api\/lab\/sync$/, async (route) => {
-    if (mode === 'slow') { await sleep(2500); return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ results: [{ slug: `s-${k(4)}`, status: 'ok' }], failed: [] }) }); }
+    if (mode === 'slow') { await sleep(2500); STATES_BOARD.items[3].lab.headline = { ...STATES_BOARD.items[3].lab.headline, freshness: 'fresh', ageMin: 0 }; return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ results: [{ slug: `s-${k(4)}`, status: 'ok' }], failed: [] }) }); }
     if (mode === 'failed') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ results: [{ slug: `s-${k(5)}`, status: 'failed', error: 'HTTP 401 Unauthorized secret' }], failed: [{ slug: `s-${k(5)}`, status: 'failed', error: 'HTTP 401 Unauthorized secret' }] }) });
     return route.abort();
   });
@@ -374,9 +389,10 @@ try {
   await rf(4).click();
   report.check('running: spinner, disabled, "Refreshing…"', await until(async () => (await rf(4).getAttribute('data-state')) === 'running' && (await rf(4).isDisabled()) && /efresh|enileniyor/.test(await footOf(4)), 2000));
   await rf(4).click({ force: true }).catch(() => {});
-  await page.locator(`[data-testid="pg-wd-lab-${k(4)}"]`).scrollIntoViewIfNeeded();
-  await shot(page, 'refresh-running-' + PHONE_W + '-dark');
+  await elShot(page, face(page, 4), 'refresh-running-' + PHONE_W + '-dark');
   report.check('updated: the green line', await until(async () => /pdated|güncellendi/.test(await footOf(4)) && (await rf(4).getAttribute('data-state')) === 'ok', 6000), await footOf(4));
+  report.check('updated: the re-read board turns the ↻ quiet', await until(async () => (await rf(4).getAttribute('data-tone')) === 'quiet', 8000), String(await rf(4).getAttribute('data-tone')));
+  await elShot(page, face(page, 4), 'refresh-updated-' + PHONE_W + '-dark');
   mode = 'failed';
   await rf(5).click();
   report.check('failed again: the amber line with the last data date, never the error text', await until(async () => /again|Yine/.test(await footOf(5)), 4000)
@@ -384,10 +400,11 @@ try {
   mode = 'abort';
   await rf(1).click();
   report.check('unreachable: "Can\'t reach the Mac"', await until(async () => /reach|ulaşılamıyor/.test(await footOf(1)), 4000), await footOf(1));
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await shot(page, 'refresh-results-' + PHONE_W + '-dark', { fullPage: true });
-  await setTheme(page, 'light');
-  await shot(page, 'refresh-results-' + PHONE_W + '-light', { fullPage: true });
+  for (const theme of ['dark', 'light']) {
+    await setTheme(page, theme);
+    await elShot(page, face(page, 5), `refresh-failed-${PHONE_W}-${theme}`);
+    await elShot(page, face(page, 1), `refresh-unreachable-${PHONE_W}-${theme}`);
+  }
   await setTheme(page, 'dark');
 
   // ── IW-AC6: Mac asleep (mockup-3): the phone's link check gets no answer; every insight face
@@ -396,11 +413,14 @@ try {
   await page.route(PHONE_LINK, (route) => route.abort());
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   const wau = page.locator(`[data-testid="pg-wd-lab-${k(1)}"]`);
-  report.check('asleep: an insight face keeps its value, dims, and reads "Mac asleep"', await until(async () => /Mac asleep/.test((await wau.locator('.pg-wd-foot').textContent()) ?? '')
+  report.check('asleep: an insight face keeps its value, dims, and reads amber "Can\'t reach the Mac · last HH:MM"', await until(async () => /reach the Mac · last \d{2}:\d{2}/.test((await wau.locator('.pg-wd-foot').textContent()) ?? '')
+    && (await wau.locator('.pg-wd-foot').getAttribute('data-tone')) === 'warn'
     && (await wau.getAttribute('data-dim')) === 'true' && /126/.test((await wau.locator('[data-testid="pg-wd-lab-value"]').textContent()) ?? ''), 10000),
   (await wau.textContent())?.slice(0, 160));
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await shot(page, 'asleep-' + PHONE_W + '-dark');
+  await elShot(page, wau, 'asleep-' + PHONE_W + '-dark');
+  await setTheme(page, 'light');
+  await elShot(page, wau, 'asleep-' + PHONE_W + '-light');
+  await setTheme(page, 'dark');
   await page.unroute(PHONE_LINK);
 
   const real = errors.filter((e) => !/Failed to load resource|ERR_FAILED|net::/.test(e));

@@ -12,7 +12,7 @@ import { menuTop } from '../sleepy/chat/PhoneMessageActions';
 import { deepLinkStep, takeRefreshLink, type InsightDeepLink } from '../../lib/phoneDeepLink';
 import { PgIcon } from './glass/icons';
 import type { RefreshState } from './InsightRefreshButton';
-import { LabFace, LabFoot, type LabFaceItem, type LabItemView } from './PhoneInsightFace';
+import { LabFace, LabFoot, lastSeenAt, type LabFaceItem, type LabItemView } from './PhoneInsightFace';
 import { PhoneInsightSheet } from './PhoneInsightSheet';
 import './phoneWidgets.css';
 
@@ -129,13 +129,13 @@ export function insightOf(it: Pick<BoardItemView, 'lab'>): { slug: string; title
 }
 
 function WidgetCard({ item, asleep, now, logos, onSettled }: { item: BoardItemView; asleep: boolean; now: number; logos?: Record<string, number>; onSettled?: (s: Exclude<RefreshState, 'idle' | 'running'>) => void }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   if (item.lab) {
     const li: LabFaceItem = { key: item.key, vault: item.vault, size: item.size, lab: item.lab };
     return (
       <div className="pg-wd-card pg-wd-lab" data-size={item.size} data-source="dc" data-dim={asleep || undefined} data-testid={`pg-wd-lab-${item.key}`}>
         <LabFace item={li} asleep={asleep} logos={logos} onSettled={onSettled} />
-        {asleep ? <div className="pg-wd-foot">{t('phone.widgets.asleep').replace('{ago}', agoText(item.fetchedAt, now, t) || t('phone.widgets.ago.now'))}</div> : <LabFoot item={li} />}
+        {asleep ? <div className="pg-wd-foot" data-tone="warn" data-testid="pg-wd-lab-foot">{lastSeenAt(item.fetchedAt, now, locale) ? t('phone.widgets.insight.asleep').replace('{at}', lastSeenAt(item.fetchedAt, now, locale)) : t('phone.widgets.insight.unreachable')}</div> : <LabFoot item={li} />}
       </div>
     );
   }
