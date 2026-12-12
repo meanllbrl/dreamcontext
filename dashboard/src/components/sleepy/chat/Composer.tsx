@@ -36,7 +36,7 @@ import { DEFAULT_PUSH_TO_TALK } from '../../../lib/voice/hotkeyDefaults';
 import { useVaultId, useInstanceEvent, emitInstance } from '../../../context/VaultContext';
 import { readDeviceShell } from '../../../lib/uxMode';
 import { useI18n } from '../../../context/I18nContext';
-import { copyPickedPicture, uploadAgentFile } from '../../../lib/agentDrop';
+import { copyPickedPicture, uploadAgentFile, uploadAgentFileOutcome, uploadUntilReached } from '../../../lib/agentDrop';
 import { isMacPhoneSurface } from '../../../lib/phoneSurface';
 import { enterSends } from '../../../lib/enterKey';
 import { PHONE_PHOTOS_PER_MESSAGE, jpegName, photoUploadSignal, preparePhonePhotoQueued, withPhotoUploadSlot } from '../../../lib/phonePhoto';
@@ -68,7 +68,7 @@ import {
 import {
   addAttachments, armTypedSend, boxHoldsSomething, composeOutgoing, unattachedInText, countsAsContent, disarmTypedSend, expandCardChips, dropRefs, dropSentAttachments, markInserted, nextAttachmentId, ownWords, pendingUploads,
   readScratch, removeAttachment, repend, setQuote, stagePicked, restoreRefs, setAttachmentPreview, settleAttachment, stageRefs, stageUpload, subscribeScratch, trackUpload, wasSent, type Attachment,
-  attachedKindOf, freePreview, isAttachedKind, patchAttachment, releaseChips, setVideoFrameHook, takeForHold, voicePending, type VoiceChip,
+  attachedKindOf, attachmentStaged, freePreview, isAttachedKind, patchAttachment, releaseChips, setUploadWaiting, setVideoFrameHook, takeForHold, voicePending, type VoiceChip,
 } from './composerScratch';
 import { drawVideoFrame } from '../../../lib/videoFrame';
 import { noteThreadSend, threadFilterOf, withAbout, withThreadAbout } from '../super/superThreadFilter';
@@ -1225,6 +1225,13 @@ export function Composer({
   // same channel a pasted image does, so the message quotes its path exactly as the desktop's.
   const phonePhotos = isMacPhoneSurface();
   const [photoCapNote, setPhotoCapNote] = useState(false);
+  // A photo or file cut off by a dropped connection waits in the box and goes once the Mac is
+  // back (owner 2026-12-13: never "couldn't attach, add it again"); only a real refusal fails it.
+  // Each try takes its own upload slot (none is held while waiting) and its own time limit.
+  const sendWhenReached = (id: string, attempt: () => ReturnType<typeof uploadAgentFileOutcome>) => uploadUntilReached(attempt, {
+    wanted: () => attachmentStaged(convId, id),
+    onWaiting: (w) => { setUploadWaiting(convId, id, w ? t('chat.photo.waitingMac') : null); },
+  });
   const onPhonePhotos = (picked: File[]) => {
     // A refused chip holds no room: only what can still be sent counts toward the six.
     const staged = readScratch(convId).attachments.filter((a) => (a.kind === 'image' || a.kind === 'video' || a.kind === 'file') && !a.failed).length;
@@ -1247,7 +1254,7 @@ export function Composer({
         }
         addAttachments(convId, [{ id, kind, name, size: file.size, uploading: true, inline: true, pending: true }]);
         if (kind === 'video') drawStagedVideoFrame(convId, id, file);
-        trackUpload(convId, withPhotoUploadSlot(() => uploadAgentFile(vault, file, name))
+        trackUpload(convId, sendWhenReached(id, () => withPhotoUploadSlot(() => uploadAgentFileOutcome(vault, file, name)))
           .then((path) => { settleAttachment(convId, id, path); }));
         continue;
       }
@@ -1257,7 +1264,8 @@ export function Composer({
       const job = preparePhonePhotoQueued(file).then((jpeg) => {
         if (!jpeg) { settleAttachment(convId, id, null, t('chat.photo.unreadable')); return; }
         setAttachmentPreview(convId, id, URL.createObjectURL(jpeg));
-        return withPhotoUploadSlot(() => uploadAgentFile(vault, jpeg, name, photoUploadSignal())).then((path) => { settleAttachment(convId, id, path); });
+        return sendWhenReached(id, () => withPhotoUploadSlot(() => uploadAgentFileOutcome(vault, jpeg, name, photoUploadSignal())))
+          .then((path) => { settleAttachment(convId, id, path); });
       });
       trackUpload(convId, job);
     }

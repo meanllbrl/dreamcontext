@@ -706,6 +706,9 @@ export class LeaseKeeper {
       this.proofTimer = null;
       void this.enqueue(async () => {
         if (this.closed || this.paused || this.lease?.leaseId !== rec.leaseId || !this.sup || this.phase !== 'up') return;
+        // Only the phone run kept on proof is rechecked: once hands-free went (Return) or the base
+        // record left the lease, an App-only lease is not ended over this timer.
+        if (!this.hf || !this.lease.hosts.includes(this.lease.hostname)) return;
         if (await this.probeRun(this.lease)) return;
         if (this.closed || this.lease?.leaseId !== rec.leaseId) return;
         this.lastError = new Error('lease_unreachable');

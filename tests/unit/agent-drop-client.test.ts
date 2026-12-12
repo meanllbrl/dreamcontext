@@ -4,7 +4,7 @@
  * time limit so a swallowed request frees its upload slot (review r1).
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { DROP_PART_BYTES, PART_TIMEOUT_MS, dropParts, uploadAgentFile } from '../../dashboard/src/lib/agentDrop.js';
+import { DROP_PART_BYTES, PART_TIMEOUT_MS, UNREACHABLE_RETRY_MS, dropParts, uploadAgentFile, uploadAgentFileOutcome, uploadUntilReached, type UploadOutcome } from '../../dashboard/src/lib/agentDrop.js';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
@@ -36,5 +36,60 @@ describe('uploadAgentFile', () => {
     const done = uploadAgentFile('v', new Blob(['hi']), 'a.txt');
     await vi.advanceTimersByTimeAsync(PART_TIMEOUT_MS + 10);
     expect(await done).toBe(null);
+  });
+});
+
+describe('an upload cut off from the Mac waits and goes (owner 2026-12-13)', () => {
+  it('tells a refusal from the Mac being out of reach', async () => {
+    const answer = (status: number) => vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status })));
+    answer(413);
+    expect(await uploadAgentFileOutcome('v', new Blob(['hi']), 'a.txt')).toEqual({ refused: true });
+    answer(530);
+    expect(await uploadAgentFileOutcome('v', new Blob(['hi']), 'a.txt')).toEqual({ unreachable: true });
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Load failed'); }));
+    expect(await uploadAgentFileOutcome('v', new Blob(['hi']), 'a.txt')).toEqual({ unreachable: true });
+    expect(await uploadAgentFile('v', new Blob(['hi']), 'a.txt')).toBe(null);
+  });
+
+  it('out of reach: waits, says so, tries again and resolves the path once the Mac answers', async () => {
+    vi.useFakeTimers();
+    const answers: UploadOutcome[] = [{ unreachable: true }, { unreachable: true }, { path: '/drops/p.jpg' }];
+    const waiting: boolean[] = [];
+    let tries = 0;
+    const done = uploadUntilReached(async () => { tries += 1; return answers.shift()!; }, { wanted: () => true, onWaiting: (w) => waiting.push(w) });
+    await vi.advanceTimersByTimeAsync(UNREACHABLE_RETRY_MS * 2 + 10);
+    expect(await done).toBe('/drops/p.jpg');
+    expect(tries).toBe(3);
+    expect(waiting).toEqual([true, false, true, false]);
+  });
+
+  it('a refusal ends at once; a chip removed while waiting stops the retries', async () => {
+    vi.useFakeTimers();
+    expect(await uploadUntilReached(async () => ({ refused: true }), { wanted: () => true })).toBe(null);
+    let staged = true;
+    let tries = 0;
+    const done = uploadUntilReached(async () => { tries += 1; return { unreachable: true }; }, { wanted: () => staged });
+    await vi.advanceTimersByTimeAsync(10);
+    staged = false;
+    await vi.advanceTimersByTimeAsync(UNREACHABLE_RETRY_MS * 3);
+    expect(await done).toBe(null);
+    expect(tries).toBe(1);
+  });
+});
+
+describe('a large file in parts: the Mac\'s own refusal is final, its absence is not (review r1)', () => {
+  it('507 from the Mac on a part: refused at once, no part tried again', async () => {
+    const f = vi.fn(async () => new Response('{"error":"disk_full"}', { status: 507 }));
+    vi.stubGlobal('fetch', f);
+    expect(await uploadAgentFileOutcome('v', new Blob([new Uint8Array(DROP_PART_BYTES + 1)]), 'x.mov')).toEqual({ refused: true });
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it('502 from the tunnel on every try of a part: unreachable', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 502 })));
+    const done = uploadAgentFileOutcome('v', new Blob([new Uint8Array(DROP_PART_BYTES + 1)]), 'x.mov');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await done).toEqual({ unreachable: true });
   });
 });

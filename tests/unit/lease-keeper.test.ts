@@ -748,3 +748,34 @@ describe('a probe miss never closes a tunnel the phone is using (owner report 20
     expect(w.asked).toBe(1);
   });
 });
+
+describe('the proof recheck never ends an App-only lease (review note 2026-12-13)', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('Return inside the 5 min: the recheck neither probes nor unleases the App hosts left', async () => {
+    vi.useFakeTimers();
+    let t = 1_000_000;
+    let asked = 0;
+    const arrivals = new Map<string, number>();
+    const d = deps({
+      now: () => t,
+      lastOutsideRequestAt: (h) => arrivals.get(h) ?? null,
+      probe: async () => { asked += 1; arrivals.set(BASE, t + 1_000); t += 90_000; return false; },
+    });
+    const k = new LeaseKeeper(d);
+    await k.setAppListener(listener());
+    await k.want('handsfree', { phonePort: 41234, probeNonce: 'n' });
+    await k.setAppHosts([K1]);
+    const before = asked;
+    await k.drop('handsfree');
+    await vi.waitFor(() => expect(k.hosts()).toEqual([host(K1)]));
+    const afterDrop = asked;
+    t += KEEPER_OUTSIDE_PROOF_MS;
+    await vi.advanceTimersByTimeAsync(KEEPER_OUTSIDE_PROOF_MS);
+    expect(asked).toBe(afterDrop);
+    expect(asked).toBeGreaterThanOrEqual(before);
+    expect(calls.some((c) => c.startsWith('unlease'))).toBe(false);
+    expect(k.hosts()).toEqual([host(K1)]);
+    await k.shutdown();
+  });
+});

@@ -261,6 +261,25 @@ export function settleAttachment(convId: string, id: string, path: string | null
   else if (cur.recent?.some((a) => a.id === id)) commit(convId, { ...cur, recent: cur.recent.map(settle) });
 }
 
+/** The chip is still staged (in the box, or cut and waiting in `recent` for a paste back). */
+export function attachmentStaged(convId: string, id: string): boolean {
+  const cur = readScratch(convId);
+  return cur.attachments.some((a) => a.id === id) || !!cur.recent?.some((a) => a.id === id);
+}
+
+/** An uploading chip waits for the Mac (`note` says so) or tries again (`note` null): it stays
+ *  `uploading` either way, so a send waits for it instead of going without it. */
+export function setUploadWaiting(convId: string, id: string, note: string | null): void {
+  const cur = readScratch(convId);
+  const set = (a: Attachment) => {
+    if (a.id !== id) return a;
+    const { note: _old, ...rest } = a;
+    return note ? { ...rest, note } : rest;
+  };
+  if (cur.attachments.some((a) => a.id === id)) commit(convId, { ...cur, attachments: cur.attachments.map(set) });
+  else if (cur.recent?.some((a) => a.id === id)) commit(convId, { ...cur, recent: cur.recent.map(set) });
+}
+
 /**
  * Give an image chip its preview once there is one worth showing (the hands-free phone shows
  * the small re-encoded JPEG, never the 24 MP original — decoding six of those for 44 px chips is
