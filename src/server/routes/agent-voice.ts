@@ -40,7 +40,7 @@ import { normalizeHotkey } from '../../lib/voice/hotkey.js';
 import {
   OPENROUTER_BASE, OPENROUTER_HEADERS, logUpstream, resolveModel, clearModelCache, AUDIO_MODELS,
   fallbackVoice, FALLBACK_VOICE_DEFAULT, transcribeCloud,
-  directChain, directPcmRate, isTtsModelSetting, DIRECT_VOICES,
+  directChain, directPcmRate, isTtsModelSetting, directVoice,
 } from '../../lib/voice/openrouter.js';
 import {
   sttGate, ttsGate, focusGate, MAX_STT_BYTES, MAX_TTS_CHARS,
@@ -746,7 +746,7 @@ export async function handleVoiceTts(
       }
       modelId = model.id;
     }
-    const r = await synthChunk({ spoken, prev, key, modelId, direct, voice: cfg.voice || DEFAULT_VOICE, tailMs, gone: gone.signal });
+    const r = await synthChunk({ spoken, prev, key, modelId, direct, voice: cfg.voice || DEFAULT_VOICE, voices: cfg.ttsVoices, tailMs, gone: gone.signal });
     if (r.outcome === 'abandoned') { chunkLog('abandoned', { retried: r.retried }); return; }
     if (r.outcome === 'failed') {
       chunkLog('failed', { retried: r.retried });
@@ -857,6 +857,8 @@ const cooling = (model: string): boolean => (directCooldown.get(model) ?? 0) > D
 export async function synthChunk(o: {
   spoken: string; prev?: string; key: string; modelId?: string; direct?: readonly string[];
   voice: string; tailMs: number; gone: AbortSignal;
+  /** `voice.json` `ttsVoices`: the voice per direct model, over the pinned male defaults. */
+  voices?: Readonly<Record<string, string>>;
 }): Promise<SynthResult> {
   const { spoken, prev, key, tailMs } = o;
   const gone = { signal: o.gone };
@@ -875,7 +877,7 @@ export async function synthChunk(o: {
       if (gone.signal.aborted) return null;
       const input = model.startsWith('fish-audio/') ? spellNumbersForSpeech(spoken) : spoken;
       const body: Record<string, unknown> = { model, input, response_format: 'pcm' };
-      const voice = DIRECT_VOICES[model];
+      const voice = directVoice(model, o.voices);
       if (voice) body.voice = voice;
       try {
         const r = await fetch(`${OPENROUTER_BASE}/audio/speech`, {
@@ -885,8 +887,13 @@ export async function synthChunk(o: {
           body: JSON.stringify(body),
         });
         if (!r.ok) {
-          logUpstream('tts-direct', r.status, await r.text().catch(() => ''), key);
-          if (r.status !== 400) coolDown(model, r.status, r.headers?.get('retry-after'));
+          const text = await r.text().catch(() => '');
+          logUpstream('tts-direct', r.status, text, key);
+          // A 400 is about this line, except a voice the provider no longer has ("Reference not
+          // found", measured on Fish): that fails every line alike, so the model cools long and the
+          // next model's pinned voice reads the rest, rather than every chunk asking again.
+          if (r.status === 400 && /reference not found|voice[^.]{0,40}(not found|invalid|unknown)/i.test(text)) coolDown(model, 404, null);
+          else if (r.status !== 400) coolDown(model, r.status, r.headers?.get('retry-after'));
           continue;
         }
         // A 200 that is not audio (a JSON note, an error page) would play as a burst of noise,

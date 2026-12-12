@@ -113,10 +113,31 @@ export const AUDIO_MODELS = {
   direct: ['fish-audio/s3-pro:free', 'microsoft/mai-voice-2.1-flash'],
 } as const;
 
-/** The one voice each direct model reads every language with. Absent = send no `voice`. */
+/**
+ * ── EVERY DIRECT MODEL SPEAKS WITH A PINNED MALE VOICE ───────────────────────────────────
+ * The one voice each direct model reads every language with. A model missing here is sent no
+ * `voice`, and for Fish that is NOT "its default voice": Fish picks a random speaker per call.
+ * Measured 2026-12-12, the same Turkish line four times without a voice: median pitch 176, 218,
+ * 151 and 189 Hz, male and female by turn, which is how a 7-paragraph Telegram summary (five
+ * chunks, five calls) came out half male, half female.
+ *
+ * Fish's `voice` is a Fish voice-model id (its `reference_id`; a name is refused "Reference not
+ * found"). `67890dc7…` is the public Turkish male "TURKCE5": 109-112 Hz on three runs of the
+ * same line, read verbatim by whisper, and it reads English in the same voice (92 Hz). MAI's
+ * Grant is male (129 Hz). The owner changes either in `voice.json` `ttsVoices`
+ * (`{ "<model id>": "<voice id>" }`), see {@link directVoice}.
+ */
+export const FISH_MALE_VOICE = '67890dc7af8b4d3a98e628bd5bd8a0e3';
 export const DIRECT_VOICES: Record<string, string> = {
+  'fish-audio/s3-pro:free': FISH_MALE_VOICE,
+  'fish-audio/s3-pro': FISH_MALE_VOICE,
   'microsoft/mai-voice-2.1-flash': 'tr-TR-Grant:MAI-Voice-2.1-Flash',
 };
+
+/** The voice a direct model is sent: the owner's `ttsVoices` pick, else the pinned default. */
+export function directVoice(model: string, overrides?: Readonly<Record<string, string>>): string | undefined {
+  return overrides?.[model] || DIRECT_VOICES[model];
+}
 
 /**
  * ── THE SAMPLE RATE IS THE MODEL'S, NOT OURS ─────────────────────────────────────────────

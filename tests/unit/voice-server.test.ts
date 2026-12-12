@@ -21,7 +21,7 @@ import {
   readVoiceConfig, writeVoiceConfig, voiceConfigPath, voiceApiKey, voiceStatus, DEFAULT_VOICE,
 } from '../../src/lib/voice/config.js';
 import {
-  resolveModel, clearModelCache, redactKey, MODEL_PREFERENCES,
+  resolveModel, clearModelCache, redactKey, MODEL_PREFERENCES, FISH_MALE_VOICE,
 } from '../../src/lib/voice/openrouter.js';
 import {
   VoiceGate, sttGate, ttsGate, MAX_STT_BYTES, MAX_TTS_CHARS,
@@ -754,7 +754,7 @@ function speechResponse(samples: number, rate: number) {
 }
 
 describe('POST /api/agent/voice/tts — the direct chain', () => {
-  it('speaks with the free Fish model first: no voice, versions in words, 44.1 kHz brought to 24 kHz', async () => {
+  it('speaks with the free Fish model first: its pinned male voice, versions in words, 44.1 kHz brought to 24 kHz', async () => {
     writeVoiceConfig({ openRouterKey: 'sk-or-x' }, home);
     const bodies: Array<Record<string, unknown>> = [];
     const urls: string[] = [];
@@ -770,7 +770,7 @@ describe('POST /api/agent/voice/tts — the direct chain', () => {
     // No catalogue round trip, no chat call: one request, straight to the speech endpoint.
     expect(urls).toEqual([expect.stringMatching(/\/audio\/speech$/)]);
     expect(bodies[0]).toMatchObject({ model: 'fish-audio/s3-pro:free', response_format: 'pcm' });
-    expect(bodies[0]!.voice).toBeUndefined();
+    expect(bodies[0]!.voice).toBe(FISH_MALE_VOICE);
     expect(bodies[0]!.input).toBe('Build sıfır nokta otuz üç nokta sıfır hazır.');
     const wav = r.raw()!;
     expect(wav.readUInt32LE(24)).toBe(24_000);

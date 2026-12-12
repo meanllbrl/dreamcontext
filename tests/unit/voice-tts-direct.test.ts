@@ -4,7 +4,11 @@
  * needs (measured: it misread "0.33.0" and "12.12.2026" in 3 runs of 4).
  */
 import { describe, expect, it } from 'vitest';
-import { directChain, directPcmRate, pcmRateFromContentType, isTtsModelSetting, AUDIO_MODELS } from '../../src/lib/voice/openrouter.js';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { directChain, directPcmRate, pcmRateFromContentType, isTtsModelSetting, AUDIO_MODELS, directVoice, FISH_MALE_VOICE } from '../../src/lib/voice/openrouter.js';
+import { readVoiceConfig } from '../../src/lib/voice/config.js';
 import { resamplePcm16, pcmSeconds } from '../../src/lib/voice/wav.js';
 import { spellNumbersForSpeech, numberWords, spokenLang } from '../../src/lib/voice/spokenNumbers.js';
 
@@ -19,6 +23,29 @@ describe('directChain', () => {
     expect(directChain('not a model')).toEqual([...AUDIO_MODELS.direct]);
     expect(isTtsModelSetting('auto') && isTtsModelSetting('legacy') && isTtsModelSetting('fish-audio/s3-pro:free')).toBe(true);
     expect(isTtsModelSetting('../etc')).toBe(false);
+  });
+});
+
+describe('the pinned voices', () => {
+  it('every default direct model has a male voice pinned, and voice.json ttsVoices overrides it', () => {
+    for (const m of AUDIO_MODELS.direct) expect(directVoice(m)).toBeTruthy();
+    expect(directVoice('fish-audio/s3-pro:free')).toBe(FISH_MALE_VOICE);
+    expect(directVoice('microsoft/mai-voice-2.1-flash')).toBe('tr-TR-Grant:MAI-Voice-2.1-Flash');
+    expect(directVoice('fish-audio/s3-pro:free', { 'fish-audio/s3-pro:free': 'abc' })).toBe('abc');
+    expect(directVoice('x/y')).toBeUndefined();
+  });
+
+  it('voice.json ttsVoices is read as a model → voice map; junk is dropped', () => {
+    const home = mkdtempSync(join(tmpdir(), 'voice-cfg-'));
+    try {
+      mkdirSync(join(home, '.dreamcontext'));
+      writeFileSync(join(home, '.dreamcontext', 'voice.json'), JSON.stringify({ ttsVoices: { 'fish-audio/s3-pro:free': ' v1 ', bad: 3, empty: '' } }));
+      expect(readVoiceConfig(home).ttsVoices).toEqual({ 'fish-audio/s3-pro:free': 'v1' });
+      writeFileSync(join(home, '.dreamcontext', 'voice.json'), JSON.stringify({ ttsVoices: ['x'] }));
+      expect(readVoiceConfig(home).ttsVoices).toBeUndefined();
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });
 

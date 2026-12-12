@@ -21,6 +21,7 @@ function fakeDeps(over: Partial<SpeakDeps> = {}, outcome: (a: SynthArgs, i: numb
     model: async () => ({ ok: true, id: 'test/model' }),
     voice: () => 'onyx',
     ttsModel: () => undefined,
+    voices: () => undefined,
     gate: new VoiceGate({ concurrency: 3, perWindow: 240, windowMs: 60_000 }),
     sleep: async () => {},
     log: (e) => logs.push(e),
@@ -88,6 +89,39 @@ describe('speakSummary', () => {
     expect((await speakSummary(LONG, { deps })).ok).toBe(true);
     expect(peak).toBe(2);
     expect(gate.state.inFlight).toBe(0);
+  });
+
+  it('one message, one model: chunks spoken by a model the chain later fell from are spoken again by the fallback', async () => {
+    const FISH = 'fish-audio/s3-pro:free';
+    const MAI = 'microsoft/mai-voice-2.1-flash';
+    const calls: SynthArgs[] = [];
+    const { deps, logs } = fakeDeps({
+      voices: () => ({ [MAI]: 'tr-TR-Grant:MAI-Voice-2.1-Flash' }),
+      // First pass: chunk 1 falls back to MAI, the rest are Fish. Asked with MAI alone: MAI.
+      synth: async (a) => {
+        const i = calls.push(a) - 1;
+        const model = a.direct?.length === 1 ? a.direct[0]! : (i === 1 ? MAI : FISH);
+        return { outcome: 'spoken', retried: false, model, pcm: Buffer.from([i, 0, 0, 0]) };
+      },
+    });
+    const n = summaryChunks(LONG).length;
+    const r = await speakSummary(LONG, { deps });
+    expect(r.ok).toBe(true);
+    expect(calls.slice(n).every((c) => c.direct?.length === 1 && c.direct[0] === MAI)).toBe(true);
+    expect(calls).toHaveLength(n + (n - 1));
+    expect(calls.every((c) => c.voices?.[MAI] === 'tr-TR-Grant:MAI-Voice-2.1-Flash')).toBe(true);
+    const last = logs.at(-1)!;
+    expect(last).toMatchObject({ outcome: 'summary-ok', respoken: n - 1 });
+    expect(new Set(last.models as string[])).toEqual(new Set([MAI]));
+  });
+
+  it('chunks from one model are not spoken again', async () => {
+    const { deps, calls, logs } = fakeDeps({
+      synth: async (a) => ({ outcome: 'spoken', retried: false, model: 'fish-audio/s3-pro:free', pcm: Buffer.from([calls.push(a), 0, 0, 0]) }),
+    });
+    expect((await speakSummary(LONG, { deps })).ok).toBe(true);
+    expect(calls).toHaveLength(summaryChunks(LONG).length);
+    expect(logs.at(-1)).toMatchObject({ respoken: 0 });
   });
 
   it('any chunk not spoken fails the whole voice: nothing is encoded', async () => {
