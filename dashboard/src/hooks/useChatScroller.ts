@@ -118,6 +118,13 @@ export function glideScrollTo(
   run.frame = requestAnimationFrame(tick);
 }
 
+/** Does this stick change RELEASE the follow (following -> not)? Only then does a list's follow
+ *  glide end. "Not following" said again (the scroll echo of the follow's own last glide, after
+ *  its stop at the answer's start) is no release, so that glide still reaches its target. */
+export function followReleased(wasFollowing: boolean, next: boolean): boolean {
+  return wasFollowing && !next;
+}
+
 /** Ends a list's glide (unmount, a jump of his). */
 export function stopGlide(el: HTMLElement | null | undefined): void {
   if (!el) return;

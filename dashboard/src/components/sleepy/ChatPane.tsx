@@ -117,7 +117,7 @@ import { lineHostOf, useSuperUnread } from './super/useSuperUnread';
 import { useUnreadJump } from './super/useUnreadJump';
 import { haptic } from '../../lib/haptics';
 import { answerAfterOwn, answerRowAfter, followStep, ownAnchorIndex, shouldWrite } from './super/superScroll';
-import { glideScrollTo, scrollByPx, scrollRowIntoView, scrollSmooth, setScrollTop, stopGlide, useChatScroller } from '../../hooks/useChatScroller';
+import { followReleased, glideScrollTo, scrollByPx, scrollRowIntoView, scrollSmooth, setScrollTop, stopGlide, useChatScroller } from '../../hooks/useChatScroller';
 import { SuperQuestionLine } from './super/SuperQuestionLine';
 import { afterDraw, clearThreadFilter, lastClearOf, setThreadAnchor, setThreadHider, useThreadFilter, type ThreadAnchor } from './super/superThreadFilter';
 import { requestRowDetail } from './super/agendaRowDetail';
@@ -1145,9 +1145,11 @@ export function ChatPane({
     // new answer is the row after today's newest.
     if (next && !stickRef.current) takeAnchor(null);
     // A view he takes (a find, a reply jump, the divider, his own scroll up) ends the follow's
-    // glide here, the ONE release point, so it is never pulled back. The follow's own stop at the
-    // answer's start does not come through here: its last glide reaches the cap.
-    if (!next) stopGlide(scrollRef.current);
+    // glide here, the ONE release point, so it is never pulled back. Only the RELEASE (following
+    // -> not) ends it: the follow's own stop clears stickRef itself, and the scroll events of its
+    // last glide then re-confirm "not following" here every frame; those must let it reach the
+    // cap. His own input stops the glide on its own (shouldWrite reads lastActivityAtRef).
+    if (followReleased(stickRef.current, next)) stopGlide(scrollRef.current);
     stickRef.current = next;
     const mirrorIt = () => {
       setPinned((prev) => (prev === next ? prev : next));

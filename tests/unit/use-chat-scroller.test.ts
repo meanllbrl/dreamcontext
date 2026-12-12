@@ -8,6 +8,8 @@ import {
   FOLLOW_MAX_STEP,
   KEYBOARD_DRAG_DISMISS_PX,
   dragDismisses,
+  followReleased,
+  stopGlide,
   followBottom,
   glideScrollTo,
   glideStep,
@@ -189,10 +191,53 @@ describe('after his send a phone stays at the bottom until the answer\'s start (
     expect(answerAfterOwn(4, 3)).toBe(-1);
     expect(answerAfterOwn(4, -1)).toBe(-1);
   });
+  afterEach(() => { vi.unstubAllGlobals(); });
+  /** Frames whose cancel really cancels, and ChatPane's setStick as far as the glide sees it. */
+  function stopScene(height: number, client: number) {
+    const q = new Map<number, FrameRequestCallback>();
+    let id = 0;
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { q.set(++id, cb); return id; });
+    vi.stubGlobal('cancelAnimationFrame', (n: number) => { q.delete(n); });
+    const el = { scrollTop: 0, scrollHeight: height, clientHeight: client, isConnected: true, addEventListener: vi.fn() } as unknown as HTMLElement;
+    const stick = { current: true };
+    const setStick = (next: boolean) => { if (followReleased(stick.current, next)) stopGlide(el); stick.current = next; };
+    /** One frame: the glide's step, then the list's scroll event, which re-says "not following". */
+    const frame = () => {
+      const [k, cb] = q.entries().next().value ?? [];
+      if (!cb) return false;
+      q.delete(k!); cb(0);
+      setStick(stick.current);
+      return true;
+    };
+    return { el, stick, setStick, frame };
+  }
+  it('the follow\'s own stop lands on the cap even though every scroll echo re-says "not following" (r3)', () => {
+    // A 300 px card landed at once in a 700 px view; the stop step glides to the cap and clears
+    // stickRef itself (not through setStick).
+    const s = stopScene(2000, 700);
+    glideScrollTo(s.el, 300);
+    s.stick.current = false;
+    let n = 0;
+    while (s.frame() && n < 120) n++;
+    expect(s.el.scrollTop).toBe(300);
+  });
+  it('a release of his (following -> not) ends the glide where it stands', () => {
+    const s = stopScene(2000, 700);
+    glideScrollTo(s.el, 300);
+    s.frame(); s.frame();
+    const at = s.el.scrollTop;
+    expect(at).toBeGreaterThan(0);
+    s.setStick(false);
+    expect(s.frame()).toBe(false);
+    expect(s.el.scrollTop).toBe(at);
+    expect(followReleased(true, false)).toBe(true);
+    expect(followReleased(false, false)).toBe(false);
+    expect(followReleased(true, true)).toBe(false);
+  });
   it('the follow\'s own stop lands on the cap; only a view he takes ends the glide (r2)', () => {
     const pane = read('dashboard/src/components/sleepy/ChatPane.tsx');
-    // The one release point stops the glide...
-    expect(pane).toMatch(/if \(next && !stickRef\.current\) takeAnchor\(null\);[\s\S]{0,400}?if \(!next\) stopGlide\(scrollRef\.current\);\s*stickRef\.current = next;/);
+    // The one release point stops the glide, on the release only...
+    expect(pane).toMatch(/if \(next && !stickRef\.current\) takeAnchor\(null\);[\s\S]{0,700}?if \(followReleased\(stickRef\.current, next\)\) stopGlide\(scrollRef\.current\);\s*stickRef\.current = next;/);
     // ...so the glide's own gate never reads the stick (the stop step clears it in the same call).
     const ease = pane.slice(pane.indexOf('const easeFollowTo = useCallback'), pane.indexOf('const superStep = useCallback'));
     expect(ease).toContain('glideScrollTo(el, target,');
