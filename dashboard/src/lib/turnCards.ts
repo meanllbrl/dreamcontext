@@ -14,6 +14,8 @@
  * Super wrote in it, which is its answer. Cards of a turn that wrote no answer go under the next one.
  */
 
+import { sha1Hex } from './sha1';
+
 /** What a turn's own record says about one card it showed. */
 export interface KnownCard { id: string; kind: string; ref: string; title?: string }
 
@@ -144,9 +146,158 @@ function addResult(turn: TurnCards, r: Record<string, unknown>): void {
     if (queued) { if (Array.isArray(queued.cards)) for (const id of queued.cards) if (isId(id)) add(id); }
     else if (view.mode === 'present' && Array.isArray(view.cards)) for (const id of view.cards) if (isId(id)) add(id);
   }
+  // `open --present`: the cards it presented (the view), or the ones that wait in the queue.
+  const presented = r.presented && typeof r.presented === 'object' ? r.presented as Record<string, unknown> : null;
+  if (presented && Array.isArray(presented.cards)) for (const id of presented.cards) if (isId(id)) add(id);
+  if (queued && !view && Array.isArray(queued.cards)) for (const id of queued.cards) if (isId(id)) add(id);
   // `ask --show`: the cards its question put up.
   const show = r.show && typeof r.show === 'object' ? r.show as Record<string, unknown> : null;
   if (show && Array.isArray(show.cards)) for (const id of show.cards) if (isId(id)) add(id);
+}
+
+// ─── The command itself: what `super open` was asked to show ────────────────────────────────
+
+/** The kinds whose card id is `<kind>-<sha1(ref)>` of the ref exactly as written (a project file). */
+const FILE_KINDS: ReadonlySet<string> = new Set(['image', 'pdf', 'video', 'board']);
+/** `super open` flags that take a value (src/cli/commands/super.ts). */
+const OPEN_VALUE_FLAGS: ReadonlySet<string> = new Set(['--group', '--shape', '--size', '--title', '--titles', '--for']);
+
+
+/**
+ * A shell command line as words and operators (`&&`, `||`, `;`, `|`, a newline), quotes removed,
+ * `$NAME` / `${NAME}` filled from `NAME=value` set earlier on the same line (the Super writes
+ * `D=dir && super open image $D/a.png`). A word naming a variable it never set is `null`: unknown.
+ */
+export function shellParts(line: string): Array<{ word: string | null } | { op: string }> {
+  const vars = new Map<string, string>();
+  const out: Array<{ word: string | null } | { op: string }> = [];
+  let i = 0;
+  let atStart = true; // the next word starts a simple command (an assignment may stand there)
+  const expand = (name: string, known: { ok: boolean }): string => {
+    const v = vars.get(name);
+    if (v === undefined) { known.ok = false; return ''; }
+    return v;
+  };
+  while (i < line.length) {
+    const ch = line[i];
+    if (ch === '\n' || ch === ';') { out.push({ op: ';' }); atStart = true; i += 1; continue; }
+    // Any other blank (a space, a tab, \r, NBSP, a Unicode space) only separates words.
+    if (/\s/.test(ch)) { i += 1; continue; }
+    if (ch === '&' && line[i + 1] === '&') { out.push({ op: '&&' }); atStart = true; i += 2; continue; }
+    if (ch === '|') { const two = line[i + 1] === '|'; out.push({ op: two ? '||' : '|' }); atStart = true; i += two ? 2 : 1; continue; }
+    if (ch === '&' || ch === '<' || ch === '>' || ch === '(' || ch === ')') {
+      // A redirect's target or a subshell parenthesis: not a word of the command.
+      i += 1;
+      if (ch === '>' || ch === '<') { while (line[i] === '>' || line[i] === '&') i += 1; while (line[i] === ' ') i += 1; while (i < line.length && !/[\s;&|]/.test(line[i])) i += 1; }
+      continue;
+    }
+    let word = '';
+    const known = { ok: true };
+    const from = i;
+    while (i < line.length && !/[\s;&|<>()]/.test(line[i])) {
+      const c = line[i];
+      if (c === "'") { const end = line.indexOf("'", i + 1); if (end < 0) { word += line.slice(i + 1); i = line.length; break; } word += line.slice(i + 1, end); i = end + 1; continue; }
+      if (c === '\\') { word += line[i + 1] ?? ''; i += 2; continue; }
+      if (c === '"') {
+        i += 1;
+        while (i < line.length && line[i] !== '"') {
+          if (line[i] === '\\' && /["\\$`]/.test(line[i + 1] ?? '')) { word += line[i + 1]; i += 2; continue; }
+          if (line[i] === '$') { const m = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/.exec(line.slice(i)); if (m) { word += expand(m[1] ?? m[2], known); i += m[0].length; continue; } }
+          word += line[i]; i += 1;
+        }
+        i += 1;
+        continue;
+      }
+      if (c === '$') {
+        const m = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/.exec(line.slice(i));
+        if (m) { word += expand(m[1] ?? m[2], known); i += m[0].length; continue; }
+        if (line[i + 1] === '(') { known.ok = false; let depth = 0; for (; i < line.length; i += 1) { if (line[i] === '(') depth += 1; else if (line[i] === ')') { depth -= 1; if (!depth) { i += 1; break; } } } continue; }
+      }
+      word += c; i += 1;
+    }
+    // Never stand still: a character no branch above reads is skipped.
+    if (i === from) { i += 1; continue; }
+    // `2>&1`, `1>/dev/null`: a file descriptor's number, not a word (the redirect is skipped next).
+    if (/^\d+$/.test(word) && (line[i] === '>' || line[i] === '<')) continue;
+    const assign = atStart ? /^([A-Za-z_]\w*)=([\s\S]*)$/.exec(word) : null;
+    if (assign && known.ok) { vars.set(assign[1], assign[2]); continue; }
+    atStart = false;
+    out.push({ word: known.ok ? word : null });
+  }
+  return out;
+}
+
+/**
+ * The file cards a `super open <kind> <ref…>` command asked for, named the way the server names
+ * them (`<kind>-<sha1(ref)[0..12]>`, containerIdFor), each with its `--title` / `--titles` label.
+ * The command is the record that survives whatever the Super did to the answer (`| jq`, `| head`,
+ * `> /dev/null`): the phone draws the pictures from it even when the result names none of them.
+ */
+export function openedByCommand(command: string): KnownCard[] {
+  const parts = shellParts(command);
+  const cards: KnownCard[] = [];
+  for (let at = 0; at < parts.length; at += 1) {
+    const p = parts[at];
+    if (!('word' in p) || p.word !== 'super') continue;
+    const verb = parts[at + 1];
+    if (!verb || !('word' in verb) || verb.word !== 'open') continue;
+    const kindPart = parts[at + 2];
+    const kind = kindPart && 'word' in kindPart ? kindPart.word : null;
+    if (!kind || !FILE_KINDS.has(kind)) continue;
+    const refs: Array<string | null> = [];
+    let title: string | undefined;
+    let titles: string[] = [];
+    let j = at + 3;
+    for (; j < parts.length; j += 1) {
+      const q = parts[j];
+      if (!('word' in q)) break;
+      const w = q.word;
+      if (w !== null && w.startsWith('--')) {
+        const [flag, inline] = w.includes('=') ? [w.slice(0, w.indexOf('=')), w.slice(w.indexOf('=') + 1)] : [w, undefined];
+        if (OPEN_VALUE_FLAGS.has(flag)) {
+          const value = inline ?? (() => { const n = parts[j + 1]; j += 1; return n && 'word' in n ? n.word : null; })();
+          if (flag === '--title' && value) title = value;
+          if (flag === '--titles' && value) titles = value.split('|').map((t) => t.trim());
+        }
+        continue;
+      }
+      refs.push(w);
+    }
+    at = j;
+    refs.forEach((ref, n) => {
+      // A ref the line cannot spell out ($(…), a variable set elsewhere) is not guessed.
+      if (ref === null || !serverTakesRef(kind, ref)) return;
+      const clean = ref;
+      const label = refs.length === 1 ? (title ?? titles[0]) : titles[n];
+      const id = `${kind}-${sha1Hex(clean).slice(0, 12)}`;
+      if (cards.some((c) => c.id === id)) return;
+      cards.push({ id, kind, ref: clean, ...(label ? { title: label } : {}) });
+    });
+  }
+  return cards;
+}
+
+/** A ref the server's `refFor` takes as written (src/server/routes/super.ts): project-relative,
+ *  no `.`, `..` or empty step, no backslash, the kind's extension. Any other it refuses, so it
+ *  never becomes a card here either. MIRRORS refFor and owner-file.ts / board-ref.ts's patterns. */
+export function serverTakesRef(kind: string, ref: string): boolean {
+  if (!ref || ref.length > 1024 || ref.startsWith('/') || ref.startsWith('-') || ref.includes('\\')) return false;
+  if (ref.split('/').some((s) => s === '' || s === '.' || s === '..')) return false;
+  if (kind === 'image') return /\.(png|jpe?g|gif|webp|svg)$/i.test(ref);
+  if (kind === 'pdf') return /\.pdf$/i.test(ref);
+  if (kind === 'video') return /\.(mp4|m4v|mov|webm)$/i.test(ref);
+  if (kind === 'board') return /\.excalidraw(\.md)?$/i.test(ref);
+  return false;
+}
+
+/** A refused or failed verb: its answer carries an error (the CLI prints the server's refusal), or
+ *  it printed JSON of which nothing says it opened (`jq '{presented,queued,view}'` of a refusal is
+ *  all nulls; a successful `open` always answers its `view`). No JSON at all (`> /dev/null && echo ok`)
+ *  counts as opened unless an error word shows. */
+function refused(text: string, objects: readonly Record<string, unknown>[]): boolean {
+  if (objects.some((r) => typeof r.error === 'string' || r.ok === false)) return true;
+  if (objects.length && !objects.some((r) => ['view', 'container', 'containers', 'presented', 'queued'].some((k) => r[k] !== null && r[k] !== undefined))) return true;
+  return /"error"\s*:|\b(?:invalid_ref|invalid_args|unknown_file|unknown_board|not_found)\b|^error\b/im.test(text);
 }
 
 /** What one finished tool call showed, or null when it is not a stage verb that showed anything. */
@@ -155,7 +306,8 @@ export function cardsOfCall(item: { name: string; input: unknown; status: string
   const command = commandOf(item.input);
   if (!command || !SHOW_VERB.test(command)) return null;
   const turn: TurnCards = { ids: [], known: {}, groupOf: {} };
-  const { whole, nested } = scanObjects(resultText(item.result));
+  const text = resultText(item.result);
+  const { whole, nested } = scanObjects(text);
   for (const r of whole) addResult(turn, r);
   // A result cut short on replay: its complete cards (and a group naming them) still count.
   if (nested.length && /\bsuper\s+open\b/.test(command)) {
@@ -168,6 +320,18 @@ export function cardsOfCall(item: { name: string; input: unknown; status: string
       if (isId(r.id) && /^grp-/.test(r.id) && Array.isArray(r.cards)) {
         for (const id of r.cards) if (isId(id) && turn.known[id]) turn.groupOf[id] = r.id;
       }
+    }
+  }
+  // The command names the files `open` was given: their cards are known even when the answer was
+  // filtered down to a few keys (`| jq '{presented,queued}'`) or thrown away. Only when the verb
+  // was not refused, and never a file the result did not name when it did name cards.
+  if (/\bsuper\s+open\b/.test(command) && !refused(text, whole)) {
+    const named = turn.ids.length > 0 && !nested.length; // a cut answer named only its first cards
+    for (const k of openedByCommand(command)) {
+      if (named && !turn.ids.includes(k.id) && !turn.known[k.id]) continue;
+      if (!turn.known[k.id]) turn.known[k.id] = k;
+      else if (!turn.known[k.id].title && k.title) turn.known[k.id] = { ...turn.known[k.id], title: k.title };
+      if (!turn.ids.includes(k.id)) turn.ids.push(k.id);
     }
   }
   return turn.ids.length ? turn : null;

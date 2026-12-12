@@ -32,6 +32,10 @@ const SHOTS = args.shots ?? join(REPO, 'tmp', 'verify-super-phone-sunum');
 const CLI = args.cli ?? join(REPO, 'dist', 'index.js');
 const PIC_NAMES = ['1-app-alani-once.png', '2-app-alani-sonra.png', '3-excalidraw-kutusu-once.png', '4-excalidraw-kutusu-sonra.png'];
 const TITLES = 'App alanı: önce|App alanı: sonra|Tahta yazısı: önce|Tahta yazısı: sonra';
+// The Tilki case (owner 12 Dec 03:06, "bu açtım dediği zaman göstermesi lazım bir şekilde mobilde de"):
+// three pictures opened with `--present`, the answer filtered through jq as that Super did.
+const TILKI_NAMES = ['canli-detay.png', 'yeni-telefon.png', 'yeni-masaustu.png'];
+const TILKI_TITLES = 'Bugün canlıda|Yeni çizim: telefon|Yeni çizim: masaüstü';
 
 /** Stand-in `claude -p --input-format stream-json`. RESIMLER opens four pictures with the real
  *  CLI and answers; anything else is one line. */
@@ -75,6 +79,15 @@ process.stdin.on('data', (c) => {
       const r = cli('super', 'open', 'image', ...pics, '--titles', ${JSON.stringify(TITLES)});
       tool('toolu_open' + (++n), cmd, (r.stdout || '') + (r.stderr || ''));
       said = 'Telefon alanı artık kendi boyunda kalıyor, tahtada yazı yazarken de zoom olmuyor. Önce/sonra resimleri aşağıda.';
+    }
+    if (text.startsWith('TILKI')) {
+      // Exactly the Tilki Super's line: a variable for the folder, --present, and jq keeping three keys.
+      const names = ${JSON.stringify(TILKI_NAMES)};
+      const cmd = 'D=tmp/detay && dreamcontext super open image ' + names.map((x) => '$D/' + x).join(' ') + ' --titles "${TILKI_TITLES}" --present 2>&1 | jq -c \\'{presented,queued,view}\\'';
+      const r = cli('super', 'open', 'image', ...names.map((x) => 'tmp/detay/' + x), '--titles', ${JSON.stringify(TILKI_TITLES)}, '--present');
+      let o = {}; try { o = JSON.parse(r.stdout); } catch { /* left empty */ }
+      tool('toolu_open' + (++n), cmd, JSON.stringify({ presented: o.presented ?? null, queued: o.queued ?? null, view: o.view ?? null }));
+      said = 'Üç görsel açık. Önce bugün canlıdaki öğrenci detayı, sonra yeni telefon çizimi, en son yeni masaüstü çizimi.';
     }
     say(said); end(said);
   }
@@ -124,6 +137,18 @@ async function drawPictures(b) {
       <div style="margin:16px 12px;height:160px;border-radius:14px;background:${after ? '#e8f8ee' : '#fdecec'};display:grid;place-items:center;font-size:42px;font-weight:700;color:${after ? '#1f9d55' : '#d33'}">${after ? 'SONRA' : 'ÖNCE'}</div>
     </body>`);
     await page.screenshot({ path: join(PROJ, 'tmp', name) });
+  }
+  mkdirSync(join(PROJ, 'tmp', 'detay'), { recursive: true });
+  const colors = ['#fdf1e6', '#e6f0fd', '#eef9ee'];
+  for (const [i, name] of TILKI_NAMES.entries()) {
+    const title = TILKI_TITLES.split('|')[i];
+    await page.setContent(`<body style="margin:0;font-family:-apple-system,Helvetica;background:${colors[i]};color:#222">
+      <h1 style="font-size:24px;margin:60px 16px 12px">${title}</h1>
+      <div style="margin:12px 16px;padding:14px;border-radius:12px;background:#fff;font-size:15px">Ayşe Yılmaz · 9. sınıf</div>
+      <div style="margin:12px 16px;padding:14px;border-radius:12px;background:#fff;font-size:15px">Telefon · 0532 000 00 00</div>
+      <div style="margin:12px 16px;height:200px;border-radius:14px;background:#fff;display:grid;place-items:center;font-size:56px;font-weight:700;color:#e8743b">${i + 1}</div>
+    </body>`);
+    await page.screenshot({ path: join(PROJ, 'tmp', 'detay', name) });
   }
   await page.close();
 }
@@ -242,6 +267,26 @@ try {
     await shot('after-2-viewer');
     await phone.getByTestId('present-close').tap();
     report.check('✕ closes the viewer and the chat stays', await until(async () => (await phone.locator('[data-testid="phone-present"]').count()) === 0, 3000) && !(await drawerShown(phone)));
+  }
+  // The Tilki case: three pictures, the answer jq cut to {presented,queued,view}.
+  await sendText('TILKI: göster');
+  await until(async () => /Üç görsel açık/.test(await phone.locator('.chat-scroll:visible').first().innerText()), 20000);
+  await sleep(1500);
+  const lastCards = () => phone.evaluate(() => {
+    const all = [...document.querySelectorAll('[data-testid="super-turn-cards"]')].filter((e) => e.getBoundingClientRect().height > 0);
+    const g = all.length > 1 ? all[all.length - 1] : null;
+    if (!g) return null;
+    g.scrollIntoView({ block: 'center' });
+    const p = g.querySelector('[data-testid="chat-present-preview"]');
+    const imgs = p ? [...p.querySelectorAll('img')] : [];
+    return { count: p?.getAttribute('data-count') ?? null, loaded: imgs.filter((i) => i.complete && i.naturalWidth > 0).length };
+  });
+  await until(async () => (await lastCards())?.loaded === 3, args.before ? 4000 : 15000);
+  await sleep(600);
+  await shot(args.before ? 'before-3-tilki' : 'after-3-tilki');
+  if (!args.before) {
+    const t = await lastCards();
+    report.check('Tilki case: three pictures opened with a jq-filtered answer show as a 3-picture preview under it', !!t && t.count === '3' && t.loaded === 3, JSON.stringify(t));
     report.check('no console error', errors.length === 0, errors.join(' | '));
   }
   await ctx.close();
