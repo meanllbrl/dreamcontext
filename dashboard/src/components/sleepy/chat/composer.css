@@ -2227,3 +2227,116 @@
 /* The usage panel's way to the Stats page. */
 .chat-cmp-usagedetails { display: block; width: 100%; padding: 6px 0 2px; font-size: calc(12px * var(--zoom)); font-weight: 600; color: var(--color-accent-ink); text-align: left; }
 .chat-cmp-usagedetails:hover { text-decoration: underline; }
+
+/* ── The attachments row (owner 2026-12-12, "Çipler üstte, yazı altta") ─────────────────
+   Every photo, video, voice note, file and folder he attached: a pill on its own row above his
+   words, in the box, on a held message and in the sent bubble alike (`ComposerChipRow`). */
+.chat-chip-row {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2, 8px);
+  padding-top: var(--space-2, 8px);
+}
+.chat-chip-row.is-sent { padding-top: 0; margin-bottom: 6px; justify-content: flex-end; }
+.chat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  max-width: 100%;
+  padding: 0 4px 0 4px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+  color: var(--color-text);
+  font-size: var(--font-size-xs, 12px);
+  transition: border-color var(--transition-fast), opacity var(--transition-fast);
+}
+.chat-chip:hover { border-color: var(--color-border-hover); }
+.chat-chip.is-voice { background: var(--color-accent-soft); border-color: color-mix(in srgb, var(--color-accent) 35%, transparent); }
+.chat-chip[data-state='uploading'] { opacity: 0.6; }
+.chat-chip[data-state='failed'] { border-color: var(--color-error); }
+.chat-chip-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.chat-chip-thumb {
+  position: relative;
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-full);
+  overflow: hidden;
+  background: var(--color-bg-tertiary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.chat-chip-thumb[data-icon]::before { content: attr(data-icon); font-size: 13px; line-height: 1; }
+.chat-chip-thumb-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+/* ▶ over a video's frame; a voice note's accent disc. */
+.chat-chip-play {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.32);
+}
+.chat-chip-play::before {
+  content: '';
+  margin-left: 2px;
+  border-left: 7px solid #fff;
+  border-top: 4.5px solid transparent;
+  border-bottom: 4.5px solid transparent;
+}
+.chat-chip.is-voice .chat-chip-thumb { background: var(--color-accent); }
+.chat-chip.is-voice .chat-chip-play { background: none; }
+.chat-chip.is-voice .chat-chip-thumb[data-icon]::before { content: none; }
+.chat-chip-wave { display: inline-flex; align-items: center; gap: 2px; height: 16px; }
+.chat-chip-wave i { display: block; width: 2px; border-radius: 1px; background: var(--color-accent); }
+.chat-chip[data-state='uploading'].is-voice .chat-chip-wave i { animation: chat-chip-wave 1.1s ease-in-out infinite alternate; }
+.chat-chip-wave i:nth-child(2n) { animation-delay: 0.2s; }
+.chat-chip-wave i:nth-child(3n) { animation-delay: 0.4s; }
+@keyframes chat-chip-wave { from { transform: scaleY(0.4); } to { transform: scaleY(1); } }
+@media (prefers-reduced-motion: reduce) { .chat-chip-wave i { animation: none !important; } }
+.chat-chip-label { min-width: 0; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.chat-chip-x {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-full);
+  border: 0;
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-secondary);
+  font-size: 14px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.chat-chip-x:hover { color: var(--color-text); }
+/* A finger's 44 px on a touch screen, the pill keeps its 32 px look. */
+@media (pointer: coarse) {
+  .chat-chip-x { position: relative; }
+  .chat-chip-x::after { content: ''; position: absolute; inset: -11px; }
+}
+.chat-chip.is-sent { background: color-mix(in srgb, var(--color-bg-secondary) 70%, transparent); }
+.chat-chip.is-sent .chat-chip-main { padding-right: 8px; }
+
+/* A message held for its voice notes' words: his bubble with the row and a quiet line. */
+.chat-held-bubble { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.chat-held-words { margin: 0; white-space: pre-wrap; }
+.chat-held-note { font-size: var(--font-size-xs, 12px); color: var(--color-text-secondary); }

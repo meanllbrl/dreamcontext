@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { TakeAudio, TakeEvent, TakeProgress } from './useVoiceCapture';
+import type { Attachment, VoiceChip } from '../../components/sleepy/chat/composerScratch';
 
 /**
  * A voice message the owner has sent whose words are not written out yet (owner 2026-12-07:
@@ -35,11 +36,24 @@ export interface PendingVoice {
   /** Its words are written out and wait their turn: they go once every earlier bubble has settled
    *  (`nextVoiceToSend`), so voice notes reach the chat in the order they were spoken. */
   queued?: boolean;
+  /** A whole message he sent while one of its voice chips was still being written out (owner
+   *  2026-12-12: send never waits): his words, its chips and its quote, as the box held them. Its
+   *  bubble shows them at once; the message goes once every voice chip has its words
+   *  (`heldState`), never half. `audio` is unused (ms 0). */
+  held?: HeldMessage;
+}
+
+export interface HeldMessage {
+  draft: string;
+  chips: Attachment[];
+  quote: string | null;
 }
 
 export interface PendingVoiceActions {
   retry: (id: string) => void;
   remove: (id: string) => void;
+  /** A held message: send it without its voice chips that could not be written out. */
+  dropVoice?: (id: string) => void;
 }
 
 interface Entry { items: PendingVoice[]; actions: PendingVoiceActions | null; subs: Set<() => void> }
@@ -133,4 +147,29 @@ export function nextVoiceToSend(list: readonly PendingVoice[]): PendingVoice | n
     return p.queued && typeof p.text === 'string' ? p : null;
   }
   return null;
+}
+
+/**
+ * Where a held message stands: `ready` once no voice chip waits for words (each is done or has no
+ * audio left), `waiting` while one is still written out, else `garbled` / `failed` (the first such
+ * chip's word, kept with its audio for Try again). Pure.
+ */
+export function heldState(chips: readonly Pick<Attachment, 'kind' | 'voice'>[]): { state: 'ready' | 'waiting' | 'garbled' | 'failed'; detail?: string } {
+  const voices = chips.filter((c) => c.kind === 'voice' && c.voice);
+  if (voices.some((c) => c.voice?.state === 'transcribing')) return { state: 'waiting' };
+  const bad = voices.find((c) => c.voice?.state === 'garbled' || c.voice?.state === 'failed');
+  if (bad?.voice) return { state: bad.voice.state as 'garbled' | 'failed', ...(bad.voice.detail ? { detail: bad.voice.detail } : {}) };
+  return { state: 'ready' };
+}
+
+/** One voice chip of a held message changed (its words came, it failed, it was silent: `null`
+ *  removes it). Every other entry is returned as it was. Pure. */
+export function patchHeld(list: readonly PendingVoice[], chipId: string, patch: Partial<VoiceChip> | null): PendingVoice[] {
+  return list.map((p) => {
+    if (!p.held || !p.held.chips.some((c) => c.id === chipId)) return p;
+    const chips = patch === null
+      ? p.held.chips.filter((c) => c.id !== chipId)
+      : p.held.chips.map((c) => (c.id === chipId && c.voice ? { ...c, voice: { ...c.voice, ...patch } } : c));
+    return { ...p, held: { ...p.held, chips } };
+  });
 }

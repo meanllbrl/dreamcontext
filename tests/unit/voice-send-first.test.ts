@@ -117,8 +117,9 @@ describe('the composer sends the voice message first', () => {
     const effect = body.slice(body.indexOf('SENT FIRST (owner 2026-12-07). A take'));
     expect(effect).toContain("voice.state !== 'transcribing' || !voice.audio");
     expect(effect).toContain("if (takeModeRef.current !== 'send') return;");
-    // An empty box only: the one test `onTranscript` asks too (owner 2026-12-08: a box holding anything is dictation).
-    expect(effect).toContain('if (boxHoldsSomething(`${draftAtTakeRef.current}${liveRef.current.draft}`, scratch.attachments, liveRef.current.quote)) return;');
+    // An empty box only: a box holding anything takes the take as a voice CHIP on its row (owner 2026-12-12).
+    expect(effect).toContain('if (boxHoldsSomething(`${draftAtTakeRef.current}${liveRef.current.draft}`, scratch.attachments, liveRef.current.quote)');
+    expect(effect).toContain("kind: 'voice'");
     expect(effect).toContain("status: 'transcribing'");
   });
   it('its words go as that message, before any box logic, and never touch the box', () => {
@@ -166,7 +167,7 @@ describe('the composer sends the voice message first', () => {
     expect(retry).toContain("status: 'transcribing' as const, queued: true");
     const flush = composer.slice(composer.indexOf('IN SPOKEN ORDER'), composer.indexOf('const removePendingVoice'));
     expect(flush).toContain('takeAudioRef.current = take ? { ...p.audio, ref: take } : null;');
-    expect(flush).toContain('sendVoiceWords(id, text, take);');
+    expect(flush).toContain('sendVoiceWords(id, text, take, !!p.held);');
   });
 });
 
