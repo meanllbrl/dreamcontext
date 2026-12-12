@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { PgIcon } from './icons';
 
-export type PhoneTab = 'chats' | 'apps';
+export type PhoneTab = 'chats' | 'widgets' | 'apps';
 
 /** The Threads tab: not a page of the home but the door to the Threads window (owner 8 Dec:
  *  "Navigasyon barına threads kısmı ekle"), with the unread count on its icon. */
@@ -11,9 +11,10 @@ export interface PhoneTabThreads { label: string; count: number | null; aria: st
 interface PillPlace { x: number; w: number }
 
 /**
- * The floating glass tab bar (pwa-01 `tab-bar`): Chats, Apps and, when the phone has Threads, the
- * Threads door (owner, 3 Dec and 8 Dec). Selected = a neutral glass capsule and primary ink.
- * Chats counts chats waiting on the owner; Threads its unread posts. One item drawing for all.
+ * The floating glass tab bar (pwa-01 `tab-bar`): Chats, Widgets (widget-ekleme-2 D1, the iOS
+ * Today view's one place for widgets), Apps and, when the phone has Threads, the Threads door
+ * (owner, 3 Dec and 8 Dec). Selected = a neutral glass capsule and primary ink. Chats counts chats
+ * waiting on the owner; Threads its unread posts. One item drawing for all.
  *
  * The capsule is one element that glides to the tapped tab (owner 2026-12-11, his reference
  * recording), moved by a transform only. Until it is measured (and with no script at all) the
@@ -23,7 +24,7 @@ export function PhoneTabBar({ tab, onTab, waiting, labels, threads }: {
   tab: PhoneTab;
   onTab: (tab: PhoneTab) => void;
   waiting: number;
-  labels: { chats: string; apps: string; bar: string };
+  labels: { chats: string; widgets: string; apps: string; bar: string };
   threads?: PhoneTabThreads;
 }) {
   const capRef = useRef<HTMLDivElement>(null);
@@ -42,9 +43,9 @@ export function PhoneTabBar({ tab, onTab, waiting, labels, threads }: {
     const ro = new ResizeObserver(place);
     ro.observe(cap);
     return () => ro.disconnect();
-  }, [tab, !!threads, labels.chats, labels.apps]);
+  }, [tab, !!threads, labels.chats, labels.widgets, labels.apps]);
 
-  const item = (key: string, icon: 'chats' | 'apps' | 'bell', label: string, on: boolean, onClick: () => void, count = 0, aria?: string) => (
+  const item = (key: string, icon: 'chats' | 'widgets' | 'apps' | 'bell', label: string, on: boolean, onClick: () => void, count = 0, aria?: string) => (
     <button
       key={key}
       type="button"
@@ -73,6 +74,7 @@ export function PhoneTabBar({ tab, onTab, waiting, labels, threads }: {
           />
         ) : null}
         {item('chats', 'chats', labels.chats, tab === 'chats', () => onTab('chats'), waiting)}
+        {item('widgets', 'widgets', labels.widgets, tab === 'widgets', () => onTab('widgets'))}
         {item('apps', 'apps', labels.apps, tab === 'apps', () => onTab('apps'))}
         {threads ? item('threads', 'bell', threads.label, false, threads.onOpen, threads.count ?? 0, threads.aria) : null}
       </div>

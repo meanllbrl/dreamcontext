@@ -844,13 +844,23 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/apps/:slug/call': deny(WINDOW),
   'POST /api/apps/:slug/mcp-request': deny(SECRET),
   'POST /api/apps/:slug/schedules/:id': deny(WINDOW),
-  // Phone widgets: turned on and installed at the Mac (a key goes to a phone), read through their own listener.
+  // Phone widgets (widget-ekleme-2 G0, G1): the phone adds, previews and removes an App widget of the
+  // request project; consent and the install link (a key goes to a phone) need a KEPT phone (403 not_kept).
+  // The Mac sheet's status and refresh stay at the Mac.
   'GET /api/apps/:slug/widget': deny(LIVE_LINK),
-  'POST /api/apps/:slug/widget': deny(SECRET),
-  'POST /api/apps/:slug/widget/install': deny(SECRET),
+  'POST /api/apps/:slug/widget': allow('turns one App widget of this project off (the safe direction); the old {on:true} for a legacy App is a KEPT phone or the owner page only; the handler refuses a share socket'),
+  'POST /api/apps/:slug/widget/install': allow('a one-time Home Screen page for one App widget of this project; only a KEPT phone (403 not_kept), the key only in that page'),
   'POST /api/apps/:slug/widget/refresh': deny(LIVE_LINK),
-  'POST /api/apps/:slug/widget/preview': deny(LIVE_LINK),
-  'POST /api/apps/:slug/widget/consent': deny(SECRET),
+  'POST /api/apps/:slug/widget/preview': allow('one read of one App widget of this project for the Add sheet; nothing is kept for the phone'),
+  'POST /api/apps/:slug/widget/consent': allow("adds one App widget of this project to the board with the owner's consent to its declaration; only a KEPT phone (403 not_kept)"),
+  // The phone's Widgets board (widget-ekleme-2 C2, C6): every exposed project's widgets; the handler
+  // narrows every read and write to the projects exposed to the phone (isMacExposed).
+  'GET /api/widgets/board': filtered('the Widgets board: dreamcontext and App widgets of the exposed projects only, no key or key-bearing URL; side-effect free but for the one-time first-open seed of dreamcontext\'s two widgets'),
+  'POST /api/widgets/board': filtered('reorders widgets on the board; every named widget must be on the phone\'s own board (403 otherwise)'),
+  'POST /api/widgets/size': filtered('resizes one widget on the phone\'s own board to one of its allowed sizes'),
+  'GET /api/widgets/gallery': filtered('the Add widget list: dreamcontext and App widgets of the exposed projects only; side-effect free, runs no App tool'),
+  'POST /api/widgets/dc': filtered('adds or removes dreamcontext\'s own widget of a project the handler checks with isMacExposed'),
+  'POST /api/widgets/dc/install': filtered('a one-time Home Screen page for dreamcontext\'s widgets of an exposed project, on the fixed host only; KEPT phone only (403 not_kept)'),
   'DELETE /api/apps/:slug': deny(WINDOW),
   'GET /api/apps/shared': deny(WINDOW),
   'POST /api/apps/shared/accept': deny(WINDOW),

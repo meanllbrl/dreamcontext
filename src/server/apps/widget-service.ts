@@ -39,6 +39,8 @@ import {
 } from '../../lib/apps/widget/store.js';
 import { phoneScript, phoneScriptName, PHONE_SCRIPT_VERSION } from '../../lib/apps/widget/phone-script.js';
 import { pruneWidgetImages, storedImagePath, storeWidgetImage, type ImageResult } from './widget-image.js';
+import { gonePage, installPage, pageLang, sendPage } from './widget-install-page.js';
+import { bumpWidgets } from './widget-stamp.js';
 import {
   ensureCloudflared, probeReachable, startQuickTunnel, startWatchdog, QUICK_DNS_GRACE_MS, QUICK_PROBE_BUDGET_MS,
   type QuickTunnelOptions, type RunningTunnel,
@@ -134,7 +136,7 @@ export interface WidgetStatus {
 }
 
 /** `via`: the address the install page was minted on (its page is served only there). */
-interface Ticket { hash: string; exp: number; via: 'fixed' | 'quick' }
+interface Ticket { hash: string; exp: number; via: 'fixed' | 'quick'; first?: string }
 
 /**
  * The App's permanent host as the widget needs it (W-ADDR); index.ts wires the App host root.
@@ -373,6 +375,7 @@ async function tick(s: State, force?: string): Promise<void> {
   // A forced read waits for every pass in flight; one that already read it after the ask is enough.
   while (s.ticking) await s.ticking;
   if (force && [...s.lastRun.keys()].some(forced) && [...s.lastRun].filter(([k]) => forced(k)).every(([k, t]) => t >= asked && s.summaries.has(k))) return;
+  let read = false;
   const run = (async () => {
     const on = onApps(s);
     for (const [hash, a] of on) {
@@ -384,12 +387,14 @@ async function tick(s: State, force?: string): Promise<void> {
         if (!forced(k) && last && s.deps.now() - last < w.decl.every * 60_000) continue;
         s.lastRun.set(k, s.deps.now());
         await refreshOne(s, hash, a, w);
+        read = true;
       }
     }
     if (s.running) pruneIfSettled(s, on);
   })();
   s.ticking = run;
-  try { await run; } finally { if (s.ticking === run) s.ticking = null; }
+  // A board left open re-reads after each pass (widget-ekleme-2 C4): the counter moves.
+  try { await run; } finally { if (s.ticking === run) s.ticking = null; if (read) bumpWidgets(); }
 }
 
 /** D13: images no summary names go, but only once every on widget was read since this start. */
@@ -656,16 +661,41 @@ export async function handleWidgetRequest(s: State, req: IncomingMessage, res: S
     const t = s.tickets.get(install[1]);
     if (t?.via === 'quick') s.tickets.delete(install[1]);
     const a = t && t.via === 'quick' && t.exp > s.deps.now() ? onApps(s).get(t.hash) : undefined;
-    if (!t || !a) { failed(s, ip); sendPage(res, 404, gonePage()); return; }
+    if (!t || !a) { failed(s, ip); sendPage(res, 404, gonePage(pageLang(req))); return; }
     const key = newWidgetKey();
-    if (!setWidgetKey(s.deps.home(), t.hash, key, PHONE_SCRIPT_VERSION)) { sendPage(res, 404, gonePage()); return; }
+    if (!setWidgetKey(s.deps.home(), t.hash, key, PHONE_SCRIPT_VERSION)) { sendPage(res, 404, gonePage(pageLang(req))); return; }
     s.quickUsed = true;
-    const script = phoneScript({ origin: s.tunnel.url, fixed: false, key, every: firstEvery(a), name: a.name, appKey: t.hash });
-    sendPage(res, 200, installPage(a, script));
+    const first = firstOn(a, t.first);
+    const script = phoneScript({ origin: s.tunnel.url, fixed: false, key, every: firstEvery(a), name: copyName(a, first), appKey: t.hash, first });
+    sendPage(res, 200, appInstallPage(a, script, req, first));
     return;
   }
   failed(s, ip);
   notFound(res);
+}
+
+/** An App's one-time page (widget-ekleme-2 D6): its on widgets by Parameter, en or tr by the phone. */
+function appInstallPage(a: AppWidgets, script: string, req: IncomingMessage, first?: string): { html: string; nonce: string } {
+  const on = a.widgets.filter((w) => w.state === 'on');
+  return installPage({
+    what: on.length === 1 ? on[0].decl.title : a.name,
+    scriptName: phoneScriptName(copyName(a, first)),
+    script,
+    params: on.map((w) => ({ id: w.decl.id, title: w.decl.title })),
+    first,
+    lang: pageLang(req),
+  });
+}
+
+/** The widget the owner pressed, while it is on (the page names only on widgets); its copy draws it by default. */
+function firstOn(a: AppWidgets, id: string | undefined): string | undefined {
+  return id && a.widgets.some((w) => w.decl.id === id && w.state === 'on') ? id : undefined;
+}
+
+/** A copy made for one widget carries its title, so saving it never turns another widget's copy into it. */
+function copyName(a: AppWidgets, first: string | undefined): string {
+  const w = first ? a.widgets.find((x) => x.decl.id === first) : undefined;
+  return w && w.decl.title !== a.name ? `${a.name} ${w.decl.title}` : a.name;
 }
 
 /** The refresh time a summary without one falls back to: the first on widget's. */
@@ -756,98 +786,26 @@ export async function widgetInstallPage(hash: string, ticket: string, req: Incom
   req.resume();
   const s = st;
   const ip = ipOf(req);
-  if (!s?.running || !ip) { sendPage(res, 410, gonePage(), true); return; }
+  if (!s?.running || !ip) { sendPage(res, 410, gonePage(pageLang(req)), true); return; }
   if (blocked(s, ip)) { slowDown(res); return; }
   const t = s.tickets.get(ticket);
   const mine = !!t && t.hash === hash && t.via === 'fixed';
   if (mine) s.tickets.delete(ticket);
   const a = mine && t!.exp > s.deps.now() ? onApps(s).get(hash) : undefined;
   const host = address?.liveHost(hash) ?? null;
-  if (!a || !host) { failed(s, ip); sendPage(res, 410, gonePage(), true); return; }
+  if (!a || !host) { failed(s, ip); sendPage(res, 410, gonePage(pageLang(req)), true); return; }
   const key = newWidgetKey();
+  const first = firstOn(a, t!.first);
   let script: string;
   try {
-    script = phoneScript({ origin: `https://${host}`, fixed: true, key, every: firstEvery(a), name: a.name, appKey: hash });
+    script = phoneScript({ origin: `https://${host}`, fixed: true, key, every: firstEvery(a), name: copyName(a, first), appKey: hash, first });
   } catch (e) {
     s.deps.log(`[widgets] the install page of ${hash} could not be built: ${(e as Error).message}`);
-    sendPage(res, 410, gonePage(), true);
+    sendPage(res, 410, gonePage(pageLang(req)), true);
     return;
   }
-  if (!setWidgetKey(s.deps.home(), hash, key, PHONE_SCRIPT_VERSION)) { sendPage(res, 410, gonePage(), true); return; }
-  sendPage(res, 200, installPage(a, script), true);
-}
-
-// ─── Install page ───────────────────────────────────────────────────────────
-
-function esc(v: string): string {
-  return v.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
-}
-
-/** `fixedHost`: a door document of the App host (D19 Z2: `Referrer-Policy: strict-origin`). */
-function sendPage(res: ServerResponse, status: number, page: { html: string; nonce: string }, fixedHost = false): void {
-  res.writeHead(status, {
-    ...SEC_HEADERS,
-    ...(fixedHost ? { 'Referrer-Policy': 'strict-origin' } : {}),
-    'Content-Type': 'text/html; charset=utf-8',
-    'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${page.nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
-    'Content-Length': String(Buffer.byteLength(page.html)),
-  });
-  res.end(page.html);
-}
-
-const PAGE_STYLE = `body{font:16px -apple-system,system-ui,sans-serif;margin:0;padding:24px 20px 40px;background:#f5f5f7;color:#111}
-@media(prefers-color-scheme:dark){body{background:#000;color:#f2f2f7}.card{background:#1c1c1e!important}textarea{background:#2c2c2e!important;color:#f2f2f7!important}}
-h1{font-size:22px;margin:0 0 4px}p{margin:6px 0;color:#6e6e73}.card{background:#fff;border-radius:14px;padding:16px;margin-top:16px}
-ol{margin:8px 0 0;padding-left:20px}li{margin:8px 0}button{width:100%;font:600 17px -apple-system,system-ui;padding:14px;border:0;border-radius:12px;background:#6d4aff;color:#fff;margin-top:12px}
-textarea{width:100%;box-sizing:border-box;height:120px;font:12px ui-monospace,Menlo,monospace;border:1px solid #d2d2d7;border-radius:10px;padding:8px;margin-top:12px;background:#fafafa}
-h2{font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:#6e6e73;margin:0 0 8px;font-weight:600}
-.ws{list-style:none;margin:0;padding:0}.w{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid rgba(128,128,128,.2)}.w:first-child{border-top:0}
-.ic{width:32px;height:32px;border-radius:8px;background:rgba(109,74,255,.12);color:#6d4aff;display:flex;align-items:center;justify-content:center;font-weight:700;flex:none}
-.t{flex:1;min-width:0;display:flex;flex-direction:column}.t small{color:#6e6e73;font-size:13px}
-code{font:600 14px ui-monospace,Menlo,monospace;background:rgba(128,128,128,.14);padding:4px 8px;border-radius:6px}
-.cp{width:auto;margin:0;padding:6px 0 6px 4px;background:none;color:#6d4aff;font-size:16px}`;
-
-const SIZE_TR: Record<WidgetSize, string> = { small: 'küçük', medium: 'orta', large: 'büyük' };
-
-/**
- * The one-time page (drawing install-page.png): the script once, then one row per servable widget
- * with its id (the Parameter) and a copy button, then the home-screen steps. Every id and title is
- * HTML-escaped; the page's only script is the nonce one (G7).
- */
-function installPage(a: AppWidgets, script: string): { html: string; nonce: string } {
-  const nonce = randomBytes(16).toString('base64');
-  const name = a.name;
-  const scriptName = phoneScriptName(name);
-  const list = a.widgets.filter((w) => w.state === 'on');
-  const many = list.length > 1;
-  const rows = list.map((w) => `<li class="w"><span class="ic">${esc(Array.from(w.decl.title)[0] ?? '·')}</span><span class="t"><b>${esc(w.decl.title)}</b><small>${esc(w.decl.sizes.map((z) => SIZE_TR[z]).join(', '))}</small></span><code>${esc(w.decl.id)}</code><button class="cp" type="button" data-id="${esc(w.decl.id)}">Kopyala</button></li>`).join('');
-  const html = `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
-<title>${esc(scriptName)}</title><style>${PAGE_STYLE}</style></head><body>
-<h1>${esc(name)} ${many ? "widget'ları" : "widget'ı"}</h1><p>Bu sayfa bir kez açılır. Betik bu telefona özel anahtarı taşır; kimseyle paylaşma.</p>
-<div class="card"><h2>1 · Betik (bir kez)</h2><button id="copy" type="button">Betiği kopyala</button>
-<textarea id="code" readonly aria-label="Betik">${esc(script)}</textarea>
-<p>Scriptable'da <b>+</b>, yapıştır, adı <b>${esc(scriptName)}</b>, <b>Bitti</b>.</p></div>
-<div class="card"><h2>2 · Widget'lar (her biri için Parameter)</h2><ul class="ws">${rows}</ul></div>
-<div class="card"><h2>3 · Ana ekrana ekle</h2><ol>
-<li>Ana ekranda boş yere uzun bas, <b>+</b>, <b>Scriptable</b>, boyutu seç, <b>Widget Ekle</b>.</li>
-<li>Widget'a uzun bas, <b>Widget'ı Düzenle</b>.</li>
-<li>Script: <b>${esc(scriptName)}</b>, Parameter: yukarıdaki addan biri${list[0] ? `, ör. <b>${esc(list[0].decl.id)}</b>` : ''}.${many ? '' : ' Boş bırakabilirsin.'}</li>
-${many ? "<li>Başka widget için aynı betikle yeni bir Scriptable widget'ı ekle, Parameter'ı değiştir.</li>" : ''}
-</ol></div>
-<script nonce="${nonce}">async function cp(v,b){try{await navigator.clipboard.writeText(v)}catch(e){var t=document.getElementById('code');if(v===t.value){t.focus();t.select();document.execCommand('copy')}}b.textContent='Kopyalandı';}
-document.getElementById('copy').addEventListener('click',function(){cp(document.getElementById('code').value,this)});
-document.querySelectorAll('.cp').forEach(function(b){b.addEventListener('click',function(){cp(b.getAttribute('data-id'),b)})});</script>
-</body></html>`;
-  return { html, nonce };
-}
-
-function gonePage(): { html: string; nonce: string } {
-  const nonce = randomBytes(16).toString('base64');
-  return {
-    nonce,
-    html: `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bağlantı kullanıldı</title><style>${PAGE_STYLE}</style></head><body>
-<h1>Bu bağlantı artık açılmaz</h1><p>Her QR bir kez ve 10 dakika içinde açılır. Mac'te App kartında <b>Telefon widget'ı</b>, sonra <b>Yeni QR</b>.</p></body></html>`,
-  };
+  if (!setWidgetKey(s.deps.home(), hash, key, PHONE_SCRIPT_VERSION)) { sendPage(res, 410, gonePage(pageLang(req)), true); return; }
+  sendPage(res, 200, appInstallPage(a, script, req, first), true);
 }
 
 // ─── The owner's side (routes) ──────────────────────────────────────────────
@@ -856,17 +814,18 @@ function gonePage(): { html: string; nonce: string } {
  * Mint a one-time install link for an App whose widget is on: on its permanent host when that is
  * live (W-ADDR), else on the quick address once it is up.
  */
-export function mintInstallLink(hash: string): { url: string; expiresAt: string } | { error: string } {
+export function mintInstallLink(hash: string, first?: string): { url: string; expiresAt: string } | { error: string } {
   const s = st;
   if (!s?.running) return { error: 'not_running' };
-  if (!onApps(s).has(hash)) return { error: 'widget_off' };
+  const a = onApps(s).get(hash);
+  if (!a || (first !== undefined && !pick(a, first))) return { error: 'widget_off' };
   const host = address?.liveHost(hash) ?? null;
   const tunnel = s.tunnel;
   if (!host && (!tunnel || s.addressState !== 'on')) return { error: 'address_not_ready' };
   for (const [k, t] of s.tickets) if (t.hash === hash || t.exp <= s.deps.now()) s.tickets.delete(k);
   const ticket = randomBytes(16).toString('hex');
   const exp = s.deps.now() + TICKET_TTL_MS;
-  s.tickets.set(ticket, { hash, exp, via: host ? 'fixed' : 'quick' });
+  s.tickets.set(ticket, { hash, exp, via: host ? 'fixed' : 'quick', first });
   const url = host ? `https://${host}/__widget/install?t=${ticket}` : `${tunnel!.url}/w/install/${ticket}`;
   return { url, expiresAt: new Date(exp).toISOString() };
 }
@@ -878,7 +837,7 @@ const QUICK_FALLBACK_MS = 8_000;
  * The owner's "Yeni QR": the App's permanent host is brought up first (≤ 5 s, like "Telefonda aç");
  * when it does not answer, this QR falls back to the quick address.
  */
-export async function mintInstallLinkReady(hash: string): Promise<{ url: string; expiresAt: string } | { error: string }> {
+export async function mintInstallLinkReady(hash: string, first?: string): Promise<{ url: string; expiresAt: string } | { error: string }> {
   const s = st;
   if (s?.running && address && !address.liveHost(hash) && onApps(s).has(hash)) {
     let host: string | null = null;
@@ -888,7 +847,7 @@ export async function mintInstallLinkReady(hash: string): Promise<{ url: string;
       await Promise.race([up, new Promise((r) => { const t = setTimeout(r, QUICK_FALLBACK_MS); t.unref?.(); })]);
     }
   }
-  return mintInstallLink(hash);
+  return mintInstallLink(hash, first);
 }
 
 /**
@@ -964,6 +923,21 @@ function addressOf(hash: string, on: boolean): WidgetStatus['address'] {
     temporary: true,
     ...(on && st?.addressError ? { error: st.addressError } : {}),
   };
+}
+
+/**
+ * One App widget as the phone's board draws it (widget-ekleme-2 C2): the last summary the
+ * service read (never a new tool run) and its image as a data URI. Nothing when never read.
+ */
+export function widgetBoardFace(hash: string, id: string): { fetchedAt: string | null; doc: WidgetDoc | null; error: { code: string; text: string } | null; image: string | null } {
+  const s = st;
+  const sum = s?.summaries.get(keyOf(hash, id));
+  if (!s || !sum) return { fetchedAt: null, doc: null, error: s ? null : { code: 'not_running', text: 'Okunamadı' }, image: null };
+  let image: string | null = null;
+  const src = sum.doc?.blocks?.find((b) => b.type === 'image' && b.src);
+  const p = src && src.type === 'image' && src.src ? storedImagePath(s.deps.home(), src.src) : null;
+  if (p) { try { image = `data:image/jpeg;base64,${readFileSync(p).toString('base64')}`; } catch { image = null; } }
+  return { fetchedAt: sum.fetchedAt, doc: sum.doc, error: sum.error ?? null, image };
 }
 
 /** Tests: the live state (null when stopped). */

@@ -59,6 +59,14 @@ export function isLoopbackHostHeader(req: Pick<IncomingMessage, 'headers'>): boo
  * only in the desktop app, only from this machine, and only
  * under a loopback `Host`. Sends the 403 itself; the caller just returns on `false`.
  */
+/**
+ * The local desktop, as a predicate (widget-ekleme-2 G0): the desktop app, this machine, a
+ * loopback `Host`. `write`: also not a cross-site request (another site's page or port).
+ */
+export function localDesktop(req: IncomingMessage, write = false): boolean {
+  return isDesktop() && isLoopback(req) && isLoopbackHostHeader(req) && !(write && isCrossSiteRequest(req));
+}
+
 export function requireLocalDesktop(req: IncomingMessage, res: ServerResponse): boolean {
   if (isDesktop() && isLoopback(req) && isLoopbackHostHeader(req)) return true;
   sendError(res, 403, 'forbidden', 'This is only available in the desktop app on this computer.');

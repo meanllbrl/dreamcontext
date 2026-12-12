@@ -12,7 +12,7 @@
  * Block types a later Mac sends that this script does not know are skipped, so new blocks need no
  * reinstall; the script never updates itself (D14).
  */
-import { WIDGET_LIMITS } from './doc.js';
+import { WIDGET_ID_RE, WIDGET_LIMITS } from './doc.js';
 
 export interface PhoneScriptInput {
   /** `https://<host>`: the App's permanent host (fixed) or the quick tunnel. */
@@ -27,6 +27,11 @@ export interface PhoneScriptInput {
   name: string;
   /** The App key, for the addresses and the cache files' names ([0-9a-f]). */
   appKey: string;
+  /**
+   * The widget an empty Parameter draws: the one the owner pressed "Put on iPhone Home Screen" on.
+   * Absent: the summary address, which answers the first widget that is on.
+   */
+  first?: string;
 }
 
 /** The script's version: the install page records it (D14). */
@@ -42,10 +47,11 @@ export function phoneScript(i: PhoneScriptInput): string {
   if (!/^https:\/\/[a-z0-9.-]+(:\d+)?$/.test(i.origin)) throw new Error('bad widget url');
   if (!/^[A-Za-z0-9_-]{20,128}$/.test(i.key)) throw new Error('bad widget key');
   if (!/^[0-9a-f]{16}$/.test(i.appKey)) throw new Error('bad app key');
+  if (i.first !== undefined && !WIDGET_ID_RE.test(i.first)) throw new Error('bad widget id');
   const base = i.fixed ? `${i.origin}/__widget/` : `${i.origin}/w/${i.appKey}/`;
-  const url0 = i.fixed ? `${i.origin}/__widget/summary.json` : `${i.origin}/w/${i.appKey}.json`;
+  const url0 = i.first ? `${base}${i.first}.json` : i.fixed ? `${i.origin}/__widget/summary.json` : `${i.origin}/w/${i.appKey}.json`;
   const lim = { rows: WIDGET_LIMITS.rowsPerSize, rowsText: WIDGET_LIMITS.rowsPerSizeText };
-  const cfg = JSON.stringify({ base, url0, key: i.key, every: i.every, name: i.name, appKey: i.appKey, lim })
+  const cfg = JSON.stringify({ base, url0, key: i.key, every: i.every, name: i.name, appKey: i.appKey, first: i.first ?? '', lim })
     .replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   // The comment line takes letters, digits, spaces and . _ - only (a line separator would end it).
   return `// dreamcontext widget: ${phoneScriptName(i.name).replace(/[^\p{L}\p{N} ._-]/gu, '')}
@@ -70,7 +76,9 @@ const PARAM = String((typeof args !== 'undefined' && args && args.widgetParamete
 // G1: the Parameter only picks a widget id; anything else makes no request and names no file.
 const BAD_PARAM = PARAM !== '' && !ID_RE.test(PARAM);
 const URL0 = PARAM && !BAD_PARAM ? CFG.base + PARAM + '.json' : CFG.url0;
-const cachePath = fm.joinPath(fm.documentsDirectory(), PARAM && !BAD_PARAM ? 'dc-widget-' + CFG.appKey + '-' + PARAM + '.json' : 'dc-widget-' + CFG.appKey + '.json');
+// The kept copy is per widget: an empty Parameter draws CFG.first when the page named one.
+const WID = PARAM && !BAD_PARAM ? PARAM : (CFG.first || '');
+const cachePath = fm.joinPath(fm.documentsDirectory(), WID ? 'dc-widget-' + CFG.appKey + '-' + WID + '.json' : 'dc-widget-' + CFG.appKey + '.json');
 
 function ago(ms) {
   const m = Math.max(0, Math.round(ms / 60000));

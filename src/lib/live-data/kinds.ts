@@ -5,7 +5,7 @@
  */
 export const VAULT_KINDS = ['tasks', 'knowledge', 'whiteboards', 'studio', 'automations', 'apps', 'super', 'vault', 'live'] as const;
 export type VaultKind = (typeof VAULT_KINDS)[number];
-export const GLOBAL_KINDS = ['vaults', 'agents', 'automations', 'threads', 'supers', 'connections', 'live'] as const;
+export const GLOBAL_KINDS = ['vaults', 'agents', 'automations', 'threads', 'supers', 'connections', 'live', 'widgets'] as const;
 export type GlobalKind = (typeof GLOBAL_KINDS)[number];
 
 /** The kinds one read depends on: the asking vault's, the machine's, or both. */

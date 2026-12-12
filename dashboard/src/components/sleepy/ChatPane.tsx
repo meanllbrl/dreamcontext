@@ -131,7 +131,7 @@ import type {
 } from './chatSession';
 import { CLICK_KEEPS_FOCUS, paintReplyLines } from './replyLines';
 import './ChatPane.css';
-import { PhoneSuperSheet, agendaWaiting, jobRuns, postPhonePadStatus, type SuperSheetTab } from '../phone/PhoneSuperDoors';
+import { PhoneSuperSheet, agendaWaiting, jobRuns, postPhonePadStatus, usePhoneAgendaRequest, type AgendaFocus, type SuperSheetTab } from '../phone/PhoneSuperDoors';
 import { fetchRemoteStage } from './super/remoteStage';
 import { agendaAboutBlock, agendaRefName, type AgendaRow } from './super/superHandover';
 import type { ThreadPress } from './super/SuperAgenda';
@@ -2344,6 +2344,9 @@ export function ChatPane({
   useEffect(() => { publishSuperDoor(session.id, phoneSuper ? phoneWaiting : null); }, [session.id, phoneSuper, phoneWaiting]);
   useEffect(() => () => publishSuperDoor(session.id, null), [session.id]);
   usePhonePaneEvent('super', session.id, () => { if (phoneSuper) setPhonePage('agenda'); });
+  // A Widgets-tab tap (widget-ekleme-2 C7): the `main` Super's Agenda, at Now when asked.
+  const [phoneFocus, setPhoneFocus] = useState<AgendaFocus | null>(null);
+  usePhoneAgendaRequest(vault, !!phoneSuper && phoneSuperId === 'main', (focus) => { setPhoneFocus(focus); setPhonePage('agenda'); });
   const phoneWriteAbout = useCallback((row: AgendaRow) => {
     const text = agendaAboutBlock(row);
     const into = session.scratchId || session.claudeId;
@@ -4038,7 +4041,8 @@ export function ChatPane({
           jobs={phoneJobs}
           onJob={openPhoneJob}
           vault={vault}
-          onClose={() => setPhonePage(null)}
+          onClose={() => { setPhonePage(null); setPhoneFocus(null); }}
+          focusSection={phoneFocus}
           onPadStatus={(id, status) => postPhonePadStatus(api, id, status, phoneSuperId)}
           onWriteAbout={phoneWriteAbout}
           onThread={phoneThread}

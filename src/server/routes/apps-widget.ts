@@ -1,26 +1,30 @@
 /**
  * An App's phone widgets, the owner's side (telefon-widget r2, D5, D7; widget-coklu-gorsel C4,
- * D15, G6). Every route is the local desktop's only. Consenting to a widget ("Telefona gönder"),
- * turning a legacy widget on and minting a phone install link are the owner's own tap on the Apps
- * page (the shell's key on a same-origin click): an agent, a script or `curl` gets 403
- * `owner_page_only`. Turning off is the safe direction: any local caller (the CLI too).
+ * D15, G6; widget-ekleme-2 G0, G1). Status and refresh are the local desktop's only; preview and
+ * off also serve the owner's phone session (G0). Consenting to a widget, turning a legacy widget
+ * on and minting a phone install link are the owner's own tap (G1): the Apps page (the shell's
+ * key on a same-origin click) or a KEPT phone; an agent, a script or `curl` gets 403
+ * `owner_page_only`, a phone browser session 403 `not_kept`. Turning off is the safe direction:
+ * any local caller (the CLI too).
  *
  *   GET  /api/apps/:slug/widget                 → WidgetStatus (with `widgets[]`)
  *   POST /api/apps/:slug/widget/preview {id}    → {doc, warnings, declSha, image}   (one read; nothing for the phone)
  *   POST /api/apps/:slug/widget/consent {id, declSha} → WidgetStatus   (owner page only; 409 when the declaration changed)
  *   POST /api/apps/:slug/widget {id, on:false}  → WidgetStatus   (one widget off)
  *   POST /api/apps/:slug/widget {on}            → WidgetStatus   (old call: off = all; on only for a legacy App's `main`, owner page only)
- *   POST /api/apps/:slug/widget/install         → {url, expiresAt}   (one-time, 10 min)
+ *   POST /api/apps/:slug/widget/install {id?}   → {url, expiresAt}   (one-time, 10 min; id = the widget its copy draws)
  *   POST /api/apps/:slug/widget/refresh {id?}   → WidgetStatus
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { parseJsonBody, sendError, sendJson } from '../middleware.js';
 import { requireLocalDesktop } from './agent-spawn-shared.js';
-import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
 import { appsHomeDir, projectRootOf } from './apps.js';
 import { getApp, type AppRecord } from '../../lib/apps/registry.js';
 import { materializeWidgetMap, readWidgetStore, setOneWidgetOff, setWidgetConsent, setWidgetOff } from '../../lib/apps/widget/store.js';
 import { WIDGET_ID_RE } from '../../lib/apps/widget/doc.js';
+import { ownerInstallGate, widgetGate } from '../apps/widget-board.js';
+import { bumpWidgets } from '../apps/widget-stamp.js';
+import { WIDGET_SIZES, type WidgetSize } from '../../lib/apps/widget/doc.js';
 import { appWidgets, declStates, mintInstallLinkReady, prepareWidgetAddress, previewWidget, refreshWidgetNow, syncWidgets, widgetStatus } from '../apps/widget-service.js';
 
 type Params = Record<string, string>;
@@ -31,11 +35,8 @@ function appOf(contextRoot: string, slug: string, res: ServerResponse): AppRecor
   return rec;
 }
 
-function ownerOnly(req: IncomingMessage, res: ServerResponse): boolean {
-  if (fromOwnerPage(req)) return true;
-  sendError(res, 403, 'owner_page_only', ownerRefusalMessage(req, "Only the owner sends a widget to the phone, with a click on the App's card in the dreamcontext app. Turning it off works from anywhere (dreamcontext apps widget <slug> off)."));
-  return false;
-}
+/** G1: the owner's page or a kept phone (widget-board.ts). */
+const ownerOnly = ownerInstallGate;
 
 function idOf(body: Record<string, unknown>, res: ServerResponse): string | null {
   const id = body.id;
@@ -68,7 +69,7 @@ async function afterOn(rec: AppRecord, id: string): Promise<void> {
 }
 
 export async function handleWidgetToggle(req: IncomingMessage, res: ServerResponse, params: Params, contextRoot: string): Promise<void> {
-  if (!requireLocalDesktop(req, res)) return;
+  if (!widgetGate(req, res, true)) return;
   const rec = appOf(contextRoot, params.slug, res);
   if (!rec) return;
   const body = (await parseJsonBody(req)) ?? {};
@@ -83,12 +84,14 @@ export async function handleWidgetToggle(req: IncomingMessage, res: ServerRespon
       sendError(res, 404, 'unknown_widget', `${rec.name} has no widget "${id}" (dreamcontext apps widget ${rec.slug}).`);
       return;
     }
+    bumpWidgets();
     await syncWidgets();
     status(res, rec);
     return;
   }
   if (!body.on) {
     setWidgetOff(home, rec.hash);
+    bumpWidgets();
     await syncWidgets();
     status(res, rec);
     return;
@@ -99,13 +102,14 @@ export async function handleWidgetToggle(req: IncomingMessage, res: ServerRespon
   const main = a.widgets.find((w) => w.ds.legacy && w.decl.id === 'main');
   if (!main) { sendError(res, 400, 'use_consent', 'This App declares several widgets: turn each on with its preview and "Telefona gönder".'); return; }
   if (rec.stoppedByOwner) { sendError(res, 409, 'app_stopped', `${rec.name} is stopped. Start it first, then turn its widget on.`); return; }
-  setWidgetConsent(home, rec.hash, main.ds, declStates(a));
+  setWidgetConsent(home, rec.hash, main.ds, declStates(a), new Date(), { sizes: main.decl.sizes });
+  bumpWidgets();
   await afterOn(rec, main.decl.id);
   status(res, rec);
 }
 
 export async function handleWidgetPreview(req: IncomingMessage, res: ServerResponse, params: Params, contextRoot: string): Promise<void> {
-  if (!requireLocalDesktop(req, res)) return;
+  if (!widgetGate(req, res, true)) return;
   const rec = appOf(contextRoot, params.slug, res);
   if (!rec) return;
   const body = (await parseJsonBody(req)) ?? {};
@@ -125,10 +129,11 @@ export async function handleWidgetPreview(req: IncomingMessage, res: ServerRespo
 }
 
 export async function handleWidgetConsent(req: IncomingMessage, res: ServerResponse, params: Params, contextRoot: string): Promise<void> {
-  if (!requireLocalDesktop(req, res)) return;
+  if (!widgetGate(req, res, true)) return;
+  // G1 before anything is looked up: a refused caller learns nothing about the App.
+  if (!ownerOnly(req, res)) return;
   const rec = appOf(contextRoot, params.slug, res);
   if (!rec) return;
-  if (!ownerOnly(req, res)) return;
   const body = (await parseJsonBody(req)) ?? {};
   const id = idOf(body, res);
   if (!id) return;
@@ -139,20 +144,26 @@ export async function handleWidgetConsent(req: IncomingMessage, res: ServerRespo
   if (!a || !w) { sendError(res, 404, 'unknown_widget', `${rec.name} declares no widget "${id}".`); return; }
   // The owner consents to what the preview showed: a declaration changed since is shown again first.
   if (body.declSha !== w.ds.declSha) { sendError(res, 409, 'decl_changed', "This widget's definition changed since the preview; look at the preview again."); return; }
-  setWidgetConsent(home, rec.hash, w.ds, declStates(a));
+  // The phone's Add (widget-ekleme-2 D4): on top of the board, at the size asked when allowed.
+  const size = typeof body.size === 'string' && (WIDGET_SIZES as readonly string[]).includes(body.size) ? (body.size as WidgetSize) : undefined;
+  setWidgetConsent(home, rec.hash, w.ds, declStates(a), new Date(), { size, sizes: w.decl.sizes });
+  bumpWidgets();
   await afterOn(rec, id);
   status(res, rec);
 }
 
 export async function handleWidgetInstall(req: IncomingMessage, res: ServerResponse, params: Params, contextRoot: string): Promise<void> {
-  if (!requireLocalDesktop(req, res)) return;
+  if (!widgetGate(req, res, true)) return;
+  // G1 before anything is looked up: a refused caller learns nothing about the App.
+  if (!ownerOnly(req, res)) return;
   const rec = appOf(contextRoot, params.slug, res);
   if (!rec) return;
-  if (!ownerOnly(req, res)) return;
-  const out = await mintInstallLinkReady(rec.hash);
+  const body = (await parseJsonBody(req)) ?? {};
+  if (body.id !== undefined && (typeof body.id !== 'string' || !WIDGET_ID_RE.test(body.id))) { sendError(res, 400, 'bad_body', 'Send {"id"} of one of its widgets, or nothing.'); return; }
+  const out = await mintInstallLinkReady(rec.hash, body.id as string | undefined);
   res.setHeader('Cache-Control', 'no-store');
   if ('error' in out) {
-    const msg = out.error === 'widget_off' ? 'Turn a widget on first.' : out.error === 'address_not_ready' ? 'The phone address is still starting; try again in a few seconds.' : 'The widget service is not running.';
+    const msg = out.error === 'widget_off' ? (body.id ? 'Turn this widget on first.' : 'Turn a widget on first.') : out.error === 'address_not_ready' ? 'The phone address is still starting; try again in a few seconds.' : 'The widget service is not running.';
     sendError(res, 409, out.error, msg);
     return;
   }

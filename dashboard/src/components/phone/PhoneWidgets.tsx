@@ -1,0 +1,579 @@
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { createPortal } from 'react-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ApiClient, RequestError } from '../../api/client';
+import { useI18n } from '../../context/I18nContext';
+import { haptic } from '../../lib/haptics';
+import { readLastKnown, writeLastKnown, clearLastKnown } from '../../lib/phoneLastKnown';
+import { BrandMark } from '../brand/BrandMark';
+import { openAppOnPhone } from '../apps/AppCard';
+import { WidgetFace, type WidgetDocView, type WidgetSize } from '../apps/widget/WidgetFace';
+import { menuTop } from '../sleepy/chat/PhoneMessageActions';
+import { PgIcon } from './glass/icons';
+import './phoneWidgets.css';
+
+// ─── The board's wire (src/server/apps/widget-board.ts `Board`) ───────────────────────────
+
+export interface BoardItemView {
+  source: 'dc' | 'app';
+  key: string;
+  vault: string;
+  app?: { hash: string; slug: string; name: string; vault: string; installed: boolean; scriptV: 1 | 2 | null };
+  id: string;
+  title: string;
+  size: WidgetSize;
+  sizes: WidgetSize[];
+  state: 'on' | 'changed' | 'stopped' | 'super_off';
+  doc: WidgetDocView | null;
+  image: string | null;
+  fetchedAt: string | null;
+  error: { code: string; text: string } | null;
+  rows?: string[];
+  count?: number;
+  installed: boolean;
+  every: number;
+}
+export interface BoardView { items: BoardItemView[]; homeScreen: { dc: 'ok' | 'no_fixed_host' } }
+
+export const BOARD_KEY = ['phone-widgets', 'board'] as const;
+const LAST_KNOWN = 'widgets:board';
+/** A press held this long, still, lifts a widget (the phone's message long press). */
+export const WIDGET_HOLD_MS = 450;
+/** A finger that moves this far before the hold is a scroll. */
+const HOLD_SLOP_PX = 8;
+/** A lifted widget dragged this far closes its menu and moves. */
+const DRAG_START_PX = 10;
+/** How long after a lifted finger its click is still the lift, not a tap. */
+const CLICK_SWALLOW_MS = 400;
+
+const itemKey = (i: Pick<BoardItemView, 'key' | 'id'>) => `${i.key}:${i.id}`;
+
+/** The board as it is kept for the next open (pure): pictures dropped, a 50 KB JPEG would push the
+ *  whole board past the last-known cap; the asleep face draws without them. */
+export function boardForKeeping(b: BoardView): BoardView {
+  return { ...b, items: b.items.map((i) => (i.image ? { ...i, image: null } : i)) };
+}
+
+/** `GET /api/widgets/board`, kept without pictures; the last known board draws at once (D10). */
+async function fetchBoard(): Promise<BoardView> {
+  try {
+    const b = await new ApiClient(null).get<BoardView>('/widgets/board');
+    writeLastKnown(LAST_KNOWN, boardForKeeping(b));
+    return b;
+  } catch (e) {
+    const status = (e as { status?: unknown } | null)?.status;
+    if (status === 401 || status === 403) clearLastKnown();
+    throw e;
+  }
+}
+
+/** One widget moved to the slot of another (pure): `from` takes `to`'s place, the rest shift. */
+export function moveItem<T>(list: readonly T[], from: number, to: number): T[] {
+  if (from === to || from < 0 || to < 0 || from >= list.length || to >= list.length) return [...list];
+  const next = [...list];
+  const [it] = next.splice(from, 1);
+  next.splice(to, 0, it);
+  return next;
+}
+
+/** "just now", "3 min ago", "2 h ago" (pure). */
+export function agoText(iso: string | null, now: number, t: (k: string) => string): string {
+  const at = iso ? Date.parse(iso) : NaN;
+  if (Number.isNaN(at)) return '';
+  const min = Math.max(0, Math.floor((now - at) / 60_000));
+  if (min < 1) return t('phone.widgets.ago.now');
+  if (min < 60) return t('phone.widgets.ago.min').replace('{n}', String(min));
+  return t('phone.widgets.ago.hour').replace('{n}', String(Math.floor(min / 60)));
+}
+
+/** What a dreamcontext widget shows at a size (pure): how many rows fit. */
+export function dcRowsAt(id: string, size: WidgetSize): number {
+  if (id === 'now') return size === 'small' ? 1 : 4;
+  return size === 'small' ? 1 : size === 'medium' ? 3 : 6;
+}
+
+// ─── One widget's face ──────────────────────────────────────────────────────────────────
+
+/** The long-press menu's own width: three size buttons fit, whatever the widget's width. */
+export const WIDGET_MENU_W = 260;
+const EDGE = 12;
+
+/**
+ * Where the lifted widget and its menu sit (px from the layer's left edge). The lifted copy keeps
+ * the widget's width; the menu keeps its own and stays inside the screen, under the widget's left
+ * edge, or under its right edge for a widget in the right half.
+ */
+export function menuBox(rect: { left: number; width: number }, vw: number): { cardLeft: number; cardWidth: number; menuLeft: number; menuWidth: number } {
+  const room = Math.max(0, vw - 2 * EDGE);
+  const clamp = (x: number, w: number) => Math.max(EDGE, Math.min(x, vw - EDGE - w));
+  const cardWidth = Math.min(rect.width, room);
+  const cardLeft = clamp(rect.left, cardWidth);
+  const menuWidth = Math.min(WIDGET_MENU_W, room);
+  const right = cardLeft + cardWidth / 2 > vw / 2;
+  const menuLeft = clamp(right ? cardLeft + cardWidth - menuWidth : cardLeft, menuWidth);
+  return { cardLeft, cardWidth, menuLeft, menuWidth };
+}
+
+function WidgetCard({ item, asleep, now }: { item: BoardItemView; asleep: boolean; now: number }) {
+  const { t } = useI18n();
+  const ago = agoText(item.fetchedAt, now, t);
+  const dim = asleep || item.state === 'super_off';
+  const foot = asleep
+    ? t('phone.widgets.asleep').replace('{ago}', ago || t('phone.widgets.ago.now'))
+    : item.state === 'super_off' ? t('phone.widgets.superOff')
+      : item.error ? t('phone.widgets.error')
+        : item.source === 'dc' ? [t('phone.widgets.super'), ago].filter(Boolean).join(' · ')
+          : [item.app?.name, ago].filter(Boolean).join(' · ');
+  return (
+    <div className="pg-wd-card" data-size={item.size} data-source={item.source} data-dim={dim || undefined} data-state={item.state}>
+      {item.source === 'dc' ? <DcFace item={item} /> : <AppFace item={item} />}
+      {item.state === 'stopped' || item.state === 'changed' ? null : <div className="pg-wd-foot">{foot}</div>}
+    </div>
+  );
+}
+
+function DcFace({ item }: { item: BoardItemView }) {
+  const { t } = useI18n();
+  const waiting = item.id === 'waiting';
+  const title = t(waiting ? 'phone.widgets.waiting.title' : 'phone.widgets.now.title');
+  const count = item.count ?? 0;
+  const rows = (item.rows ?? []).slice(0, dcRowsAt(item.id, item.size));
+  const small = item.size === 'small';
+  const head = (
+    <div className="pg-wd-head">
+      <BrandMark size={18} className="pg-wd-glyph" />
+      <span className="pg-wd-title">{title}</span>
+      {!small && waiting ? <b className="pg-wd-count" data-tone="waiting">{count}</b> : null}
+    </div>
+  );
+  return (
+    <>
+      {head}
+      {small || !waiting ? (
+        <div className="pg-wd-bigbox">
+          <b className="pg-wd-big" data-tone={waiting && count > 0 ? 'waiting' : undefined}>{count}</b>
+          {!waiting ? <span className="pg-wd-sub">{t('phone.widgets.now.unit')}</span> : null}
+        </div>
+      ) : null}
+      {rows.length ? (
+        <ul className="pg-wd-rows">
+          {rows.map((r, i) => <li key={i} data-tone={waiting ? 'waiting' : 'now'}>{r}</li>)}
+        </ul>
+      ) : count === 0 ? <p className="pg-wd-quiet">{t(waiting ? 'phone.widgets.waiting.empty' : 'phone.widgets.now.empty')}</p> : null}
+    </>
+  );
+}
+
+function AppFace({ item }: { item: BoardItemView }) {
+  const { t } = useI18n();
+  const name = item.app?.name ?? '';
+  const head = (
+    <div className="pg-wd-head">
+      <span className="pg-wd-appmark" aria-hidden="true">{Array.from(name || item.title)[0]?.toLocaleUpperCase() ?? '·'}</span>
+      <span className="pg-wd-title">{item.doc?.title || item.title}</span>
+    </div>
+  );
+  if (item.state === 'stopped') {
+    return <>{head}<p className="pg-wd-note"><span>{t('phone.widgets.stopped')}</span><span>{t('phone.widgets.stoppedBody')}</span></p></>;
+  }
+  if (item.state === 'changed') {
+    return (
+      <>
+        {head}
+        <p className="pg-wd-note">{t('phone.widgets.changed').replace('{app}', () => name)}</p>
+        <span className="pg-wd-pill">{t('phone.widgets.needsOk')}</span>
+      </>
+    );
+  }
+  return (
+    <>
+      {head}
+      <div className="pg-wd-body">
+        {item.doc ? <WidgetFace doc={item.doc} image={item.image} size={item.size} ringPx={item.size === 'small' ? 56 : 48} /> : <span className="pg-wd-skel-line" />}
+      </div>
+    </>
+  );
+}
+
+// ─── The long-press menu ────────────────────────────────────────────────────────────────
+
+interface MenuState { item: BoardItemView; rect: DOMRect }
+
+function WidgetMenu({ m, homeScreen, asleep, now, busy, err, confirm, onSize, onHome, onRemove, onConfirm, onCancelConfirm, onClose }: {
+  m: MenuState;
+  homeScreen: BoardView['homeScreen'];
+  asleep: boolean;
+  now: number;
+  busy: string | null;
+  err: string | null;
+  confirm: boolean;
+  onSize: (s: WidgetSize) => void;
+  onHome: () => void;
+  onRemove: () => void;
+  onConfirm: () => void;
+  onCancelConfirm: () => void;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const stackRef = useRef<HTMLDivElement | null>(null);
+  const [top, setTop] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const stack = stackRef.current;
+    if (!stack) return;
+    const vh = window.visualViewport?.height ?? window.innerHeight;
+    setTop(menuTop(m.rect.top, stack.offsetHeight, 56, vh - 56));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- measured once, on open
+  }, []);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    // Capture on window and stop it: Escape closes this menu only, never the home under it (the
+    // shell's own Escape listener closes the whole floating home), as PhoneSuperDoors' viewer does.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeRef.current();
+    };
+    window.addEventListener('keydown', onKey, true);
+    stackRef.current?.querySelector<HTMLElement>('.pg-wd-menu button')?.focus({ preventScroll: true });
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+  const it = m.item;
+  const noFixed = it.source === 'dc' && homeScreen.dc === 'no_fixed_host';
+  const withParam = it.source === 'dc' ? it.installed : !!(it.app?.installed && it.app.scriptV === 2);
+  const title = it.source === 'dc' ? t(it.id === 'waiting' ? 'phone.widgets.waiting.title' : 'phone.widgets.now.title') : it.title;
+  const box = menuBox(m.rect, window.innerWidth);
+  return createPortal(
+    <div className="pg-msg-menu-layer pg-wd-layer" data-testid="pg-wd-menu" role="dialog" aria-modal="true" aria-label={t('phone.widgets.menu.title').replace('{title}', () => title)}>
+      <div className="phone-agenda-backdrop pg-msg-menu-scrim" data-testid="pg-wd-scrim" onClick={onClose} />
+      <div ref={stackRef} className="pg-wd-menu-stack" style={{ top: top ?? m.rect.top, visibility: top === null ? 'hidden' : undefined }}>
+        <div className="pg-wd-lifted" style={{ height: m.rect.height, marginLeft: box.cardLeft, width: box.cardWidth }} aria-hidden="true"><WidgetCard item={it} asleep={asleep} now={now} /></div>
+        <div className="pg-info-list pg-msg-menu pg-wd-menu" role="menu" style={{ marginLeft: box.menuLeft, width: box.menuWidth }}>
+          {confirm ? (
+            <>
+              <p className="pg-wd-menu-note">{t('phone.widgets.menu.removeConfirm')}</p>
+              <button type="button" role="menuitem" className="pg-info-row pg-msg-row pg-wd-danger" disabled={busy !== null} onClick={onConfirm} data-testid="pg-wd-remove-yes">
+                <PgIcon name="minus" size={20} /><span className="pg-info-row-l">{t('phone.widgets.menu.removeYes')}</span>
+              </button>
+              <button type="button" role="menuitem" className="pg-info-row pg-msg-row" onClick={onCancelConfirm}>
+                <span className="pg-info-row-l">{t('phone.widgets.menu.cancel')}</span>
+              </button>
+            </>
+          ) : (
+            <>
+              {it.sizes.length > 1 ? (
+                <div className="pg-wd-menu-size">
+                  <span>{t('phone.widgets.size.label')}</span>
+                  <span className="pg-seg pg-wd-seg" role="radiogroup" aria-label={t('phone.widgets.size.label')}>
+                    {it.sizes.map((s) => (
+                      <button key={s} type="button" role="radio" aria-checked={it.size === s} className={`pg-seg-b${it.size === s ? ' pg-seg-b--on' : ''}`}
+                        disabled={busy !== null} onClick={() => onSize(s)} data-testid={`pg-wd-size-${s}`}>
+                        {t(`phone.widgets.size.${s}`)}
+                      </button>
+                    ))}
+                  </span>
+                </div>
+              ) : null}
+              {withParam && !noFixed ? <p className="pg-wd-menu-note">{t('phone.widgets.menu.param').replace('{id}', () => it.id)}</p> : null}
+              <button type="button" role="menuitem" className="pg-info-row pg-msg-row pg-wd-home" disabled={noFixed || busy !== null || it.state === 'stopped'} onClick={onHome} data-testid="pg-wd-home">
+                <span className="pg-wd-row-tx">
+                  <span className="pg-info-row-l">{busy === 'home' ? t('phone.widgets.menu.preparing') : withParam ? t('phone.widgets.menu.reinstall') : t('phone.widgets.menu.home')}</span>
+                  {noFixed ? <small>{t('phone.widgets.menu.noFixed')}</small> : null}
+                </span>
+                <PgIcon name="phone" size={20} />
+              </button>
+              <button type="button" role="menuitem" className="pg-info-row pg-msg-row pg-wd-danger" disabled={busy !== null} onClick={onRemove} data-testid="pg-wd-remove">
+                <span className="pg-info-row-l">{t('phone.widgets.menu.remove')}</span>
+                <PgIcon name="minus" size={20} />
+              </button>
+            </>
+          )}
+          {err ? <p className="pg-wd-menu-note pg-wd-menu-err" role="alert">{err}</p> : null}
+        </div>
+      </div>
+      <p className="pg-wd-menu-hint">{t('phone.widgets.menu.hint')}</p>
+    </div>,
+    document.body,
+  );
+}
+
+// ─── The board ──────────────────────────────────────────────────────────────────────────
+
+const errWords = (e: unknown, t: (k: string) => string): string => {
+  if (e instanceof RequestError) return e.message;
+  return e instanceof Error && e.message ? e.message : t('phone.widgets.failed');
+};
+
+/**
+ * The phone's Widgets tab (widget-ekleme-2 D1-D10): one board from the Mac, dreamcontext's own
+ * widgets and the App widgets the owner added, in his order, each at its size. A tap opens what the
+ * widget is about (C7); a long press lifts it with its menu (size, iPhone Home Screen, remove) and
+ * keeps holding and dragging moves it. No timer: the change hub re-reads the board on `widgets`.
+ */
+export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, now: nowProp }: {
+  asleep: boolean;
+  onWake: () => void;
+  /** dreamcontext's own widget: the `main` Super's Agenda of that project (at Now for `now`). */
+  onOpenAgenda: (vault: string, focus: 'waiting' | 'now') => void;
+  /** Its Super is not handed over: that project's chats. */
+  onOpenChats: (vault: string) => void;
+  now?: number;
+}) {
+  const { t } = useI18n();
+  const qc = useQueryClient();
+  const now = nowProp ?? Date.now();
+  const q = useQuery({
+    queryKey: BOARD_KEY,
+    queryFn: fetchBoard,
+    initialData: () => readLastKnown<BoardView>(LAST_KNOWN),
+    initialDataUpdatedAt: 0,
+    retry: false,
+  });
+  const board = q.data;
+  const setBoard = (b: BoardView) => { qc.setQueryData(BOARD_KEY, b); writeLastKnown(LAST_KNOWN, boardForKeeping(b)); };
+
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  const closeMenu = () => { held.current = false; setMenu(null); setErr(null); setConfirm(false); };
+
+  // ── hold, lift, drag
+  const press = useRef<{ key: string; x: number; y: number; id: number; el: HTMLElement; timer: number } | null>(null);
+  const held = useRef(false);
+  // The click a lifted finger leaves behind (after the menu opened or a drag) is not a tap.
+  const swallowUntil = useRef(0);
+  const [drag, setDrag] = useState<{ key: string; order: string[]; gx: number; gy: number; x: number; y: number } | null>(null);
+  const dragRef = useRef(drag);
+  dragRef.current = drag;
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const items = board?.items ?? [];
+  const byKey = new Map(items.map((i) => [itemKey(i), i]));
+  const shown = drag ? drag.order.map((k) => byKey.get(k)).filter((i): i is BoardItemView => !!i) : items;
+
+  // A lifted widget keeps the page still: a non-passive touchmove that cancels the scroll.
+  const lifted = !!menu || !!drag;
+  useEffect(() => {
+    if (!lifted) return undefined;
+    const stop = (e: TouchEvent) => { if (press.current || dragRef.current) e.preventDefault(); };
+    document.addEventListener('touchmove', stop, { passive: false });
+    return () => document.removeEventListener('touchmove', stop);
+  }, [lifted]);
+
+  const cellEl = (key: string) => gridRef.current?.querySelector<HTMLElement>(`[data-wkey="${CSS.escape(key)}"]`) ?? null;
+  // The dragged widget follows the finger: placed after every re-slot, measured without its transform.
+  useLayoutEffect(() => {
+    if (!drag) return;
+    const el = cellEl(drag.key);
+    if (!el) return;
+    el.style.transform = '';
+    const r = el.getBoundingClientRect();
+    el.style.transform = `translate(${drag.x - drag.gx - r.left}px, ${drag.y - drag.gy - r.top}px) scale(1.03)`;
+  });
+
+  const endPress = () => { if (press.current) window.clearTimeout(press.current.timer); press.current = null; };
+
+  const onDown = (e: ReactPointerEvent<HTMLElement>, it: BoardItemView) => {
+    if (menu || drag || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const el = e.currentTarget;
+    const key = itemKey(it);
+    const id = e.pointerId;
+    const x = e.clientX;
+    const y = e.clientY;
+    endPress();
+    press.current = {
+      key, x, y, id, el,
+      timer: window.setTimeout(() => {
+        if (!press.current || press.current.key !== key) return;
+        held.current = true;
+        try { el.setPointerCapture(id); } catch { /* the pointer is gone */ }
+        haptic('medium');
+        setErr(null); setConfirm(false);
+        setMenu({ item: it, rect: el.getBoundingClientRect() });
+      }, WIDGET_HOLD_MS),
+    };
+  };
+  const onMove = (e: ReactPointerEvent<HTMLElement>) => {
+    const p = press.current;
+    if (!p || p.id !== e.pointerId) return;
+    const dx = e.clientX - p.x;
+    const dy = e.clientY - p.y;
+    const d = dragRef.current;
+    if (d) {
+      const x = e.clientX;
+      const y = e.clientY;
+      // The widget under the finger gives up its slot.
+      let order = d.order;
+      for (const k of d.order) {
+        if (k === d.key) continue;
+        const c = cellEl(k);
+        if (!c) continue;
+        const r = c.getBoundingClientRect();
+        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+          order = moveItem(d.order, d.order.indexOf(d.key), d.order.indexOf(k));
+          haptic('selection');
+          break;
+        }
+      }
+      setDrag({ ...d, order, x, y });
+      return;
+    }
+    if (!held.current) {
+      if (Math.hypot(dx, dy) > HOLD_SLOP_PX) endPress();
+      return;
+    }
+    if (menu && Math.hypot(dx, dy) > DRAG_START_PX) {
+      const r = p.el.getBoundingClientRect();
+      setMenu(null); setConfirm(false); setErr(null);
+      setDrag({ key: p.key, order: items.map(itemKey), gx: p.x - r.left, gy: p.y - r.top, x: e.clientX, y: e.clientY });
+    }
+  };
+  const onUp = (e: ReactPointerEvent<HTMLElement>) => {
+    const p = press.current;
+    if (!p || p.id !== e.pointerId) return;
+    endPress();
+    if (held.current) { held.current = false; swallowUntil.current = Date.now() + CLICK_SWALLOW_MS; }
+    const d = dragRef.current;
+    if (!d) return;
+    const el = cellEl(d.key);
+    if (el) el.style.transform = '';
+    setDrag(null);
+    const before = items.map(itemKey);
+    if (d.order.join('\n') === before.join('\n') || !board) return;
+    const next = d.order.map((k) => byKey.get(k)).filter((i): i is BoardItemView => !!i);
+    setBoard({ ...board, items: next });
+    void new ApiClient(null).post<BoardView>('/widgets/board', { items: next.map((i) => ({ key: i.key, id: i.id })) })
+      .then((b) => { setNote(null); setBoard(b); })
+      .catch((x) => { setNote(errWords(x, t)); void q.refetch(); });
+  };
+
+  // ── taps and menu actions
+  const tap = (it: BoardItemView) => {
+    if (held.current || Date.now() < swallowUntil.current) { held.current = false; return; }
+    if (asleep) { onWake(); return; }
+    setNote(null);
+    if (it.source === 'dc') {
+      if (it.state === 'super_off') onOpenChats(it.vault);
+      else onOpenAgenda(it.vault, it.id === 'now' ? 'now' : 'waiting');
+      return;
+    }
+    const app = it.app;
+    if (!app) return;
+    if (it.state === 'changed') { void consent(it); return; }
+    if (it.state === 'stopped') return;
+    const api = new ApiClient(app.vault);
+    void openAppOnPhone(app.hash, (path) => api.post(path, {}), (url) => window.location.assign(url))
+      .then((r) => { if (!r.ok && r.message) setNote(r.message); });
+  };
+  const consent = async (it: BoardItemView) => {
+    const app = it.app;
+    if (!app || busy) return;
+    setBusy('consent'); setNote(null);
+    const api = new ApiClient(app.vault);
+    const path = `/apps/${encodeURIComponent(app.slug)}/widget`;
+    try {
+      const prev = await api.post<{ declSha: string }>(`${path}/preview`, { id: it.id });
+      await api.ownerPost(`${path}/consent`, { id: it.id, declSha: prev.declSha });
+      await q.refetch();
+    } catch (x) { setNote(errWords(x, t)); } finally { setBusy(null); }
+  };
+  const run = async (kind: string, fn: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(kind); setErr(null);
+    try { await fn(); } catch (x) { setErr(errWords(x, t)); } finally { setBusy(null); }
+  };
+  const onSize = (s: WidgetSize) => menu && run('size', async () => {
+    const it = menu.item;
+    const b = await new ApiClient(null).post<BoardView>('/widgets/size', { key: it.key, id: it.id, size: s });
+    setBoard(b);
+    haptic('selection');
+    const fresh = b.items.find((i) => itemKey(i) === itemKey(it));
+    setMenu((m) => (m && fresh ? { ...m, item: fresh } : m));
+  });
+  const onHome = () => menu && run('home', async () => {
+    const it = menu.item;
+    const r = it.source === 'dc'
+      ? await new ApiClient(null).ownerPost<{ url: string }>('/widgets/dc/install', { vault: it.vault, id: it.id })
+      : await new ApiClient(it.app!.vault).ownerPost<{ url: string }>(`/apps/${encodeURIComponent(it.app!.slug)}/widget/install`, { id: it.id });
+    // A plain navigation after the answer: iOS blocks a window opened after an await.
+    window.location.assign(r.url);
+  });
+  const remove = () => menu && run('remove', async () => {
+    const it = menu.item;
+    if (it.source === 'dc') {
+      setBoard(await new ApiClient(null).post<BoardView>('/widgets/dc', { vault: it.vault, id: it.id, on: false }));
+    } else {
+      await new ApiClient(it.app!.vault).post(`/apps/${encodeURIComponent(it.app!.slug)}/widget`, { id: it.id, on: false });
+      await q.refetch();
+    }
+    haptic('success');
+    closeMenu();
+  });
+  const onRemove = () => { if (menu?.item.installed) setConfirm(true); else void remove(); };
+
+  if (!board) {
+    if (q.error) return <p className="pg-list-note" role="alert" data-testid="pg-wd-failed">{t('phone.widgets.failed')}</p>;
+    return (
+      <div className="pg-wd-grid" data-testid="pg-wd-loading" aria-busy="true">
+        <div className="pg-wd-skel" data-size="medium" aria-hidden="true" />
+        <div className="pg-wd-skel" data-size="small" aria-hidden="true" />
+        <div className="pg-wd-skel" data-size="small" aria-hidden="true" />
+      </div>
+    );
+  }
+  return (
+    <>
+      {note ? <p className="pg-list-note" role="alert" data-testid="pg-wd-note">{note}</p> : null}
+      {items.length === 0 ? (
+        <div className="pg-wd-empty" data-testid="pg-wd-empty">
+          <b>{t('phone.widgets.empty')}</b>
+          <p>{t('phone.widgets.emptyBody')}</p>
+        </div>
+      ) : (
+        <div className="pg-wd-grid" ref={gridRef} data-testid="pg-wd-board" data-dragging={drag ? 'true' : undefined}>
+          {shown.map((it) => {
+            const key = itemKey(it);
+            return (
+              <button
+                key={key}
+                type="button"
+                className="pg-wd-cell"
+                data-size={it.size}
+                data-wkey={key}
+                data-lifted={drag?.key === key || (menu && itemKey(menu.item) === key) ? 'true' : undefined}
+                data-testid={`pg-wd-${it.source}-${it.id}`}
+                onPointerDown={(e) => onDown(e, it)}
+                onPointerMove={onMove}
+                onPointerUp={onUp}
+                onPointerCancel={onUp}
+                onContextMenu={(e) => e.preventDefault()}
+                onClick={() => tap(it)}
+              >
+                <WidgetCard item={it} asleep={asleep} now={now} />
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {menu ? (
+        <WidgetMenu
+          m={menu}
+          homeScreen={board.homeScreen}
+          asleep={asleep}
+          now={now}
+          busy={busy}
+          err={err}
+          confirm={confirm}
+          onSize={(s) => void onSize(s)}
+          onHome={() => void onHome()}
+          onRemove={onRemove}
+          onConfirm={() => void remove()}
+          onCancelConfirm={() => setConfirm(false)}
+          onClose={() => { held.current = false; closeMenu(); }}
+        />
+      ) : null}
+    </>
+  );
+}

@@ -861,6 +861,16 @@ export function hasValidDeviceSession(req: IncomingMessage): boolean {
   return isPhoneSocket(req) && macHandsfreeAuth().store.isValidDevice(deviceCookieValue(req));
 }
 
+/** The owner's phone (widget-ekleme-2 G0): a Mac-mode phone socket with a live device session. */
+export function fromOwnerPhone(req: IncomingMessage): boolean {
+  return hasValidDeviceSession(req);
+}
+
+/** The owner's KEPT phone (widget-ekleme-2 G1): the installed, paired app, not a browser session. */
+export function fromKeptPhone(req: IncomingMessage): boolean {
+  return fromOwnerPhone(req) && macHandsfreeAuth().store.isKeptDeviceHash(deviceIdHash(req));
+}
+
 // ─── Route handlers ─────────────────────────────────────────────────────────
 
 /**

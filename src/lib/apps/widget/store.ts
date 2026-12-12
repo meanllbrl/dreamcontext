@@ -10,11 +10,11 @@
  * written before multi-widget has no `widgets` map: its legacy `main` is served as before until
  * the owner's first tap in the new sheet writes the map (the legacy arm of {@link servable}).
  */
-import { lstatSync } from 'node:fs';
+import { lstatSync, realpathSync } from 'node:fs';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { join } from 'node:path';
 import { assertAppHash, readJsonStrict, writeJsonAtomic } from '../data-consent.js';
-import { WIDGET_ID_RE, type WidgetDecl } from './doc.js';
+import { WIDGET_ID_RE, WIDGET_SIZES, type WidgetDecl, type WidgetSize } from './doc.js';
 
 export interface WidgetConsent {
   on: boolean;
@@ -22,6 +22,10 @@ export interface WidgetConsent {
   consentAt?: string;
   /** sha256 of the declaration consented to ({@link declSha}). */
   declSha?: string;
+  /** Its place on the phone's Widgets board: lower is higher up, one order over every source (widget-ekleme-2 C1). */
+  order?: number;
+  /** The size it is drawn at on the board (one of its declared sizes). */
+  size?: WidgetSize;
 }
 
 export interface WidgetEntry {
@@ -35,6 +39,9 @@ export interface WidgetEntry {
   scriptV?: 1 | 2;
   /** Per widget (absent = an entry written before multi-widget: the legacy arm). */
   widgets?: Record<string, WidgetConsent>;
+  /** A dreamcontext source (widget-ekleme-2 D8): the vault root (realpath) whose Super it shows.
+   *  Its key is {@link dcSourceKey} of that root; no App path ever writes such an entry. */
+  dc?: { vault: string };
 }
 
 export type WidgetStore = Record<string, WidgetEntry>;
@@ -64,6 +71,7 @@ export function assertWidgetsDir(home: string): void {
 }
 
 const HEX64 = /^[0-9a-f]{64}$/;
+const isSize = (v: unknown): v is WidgetSize => typeof v === 'string' && (WIDGET_SIZES as readonly string[]).includes(v);
 const own = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
 
 /** The store; missing or unreadable = empty (nothing on). Keeps `widgets`, `scriptV`, `consentAt`, `declSha`. */
@@ -81,6 +89,8 @@ export function readWidgetStore(home: string): WidgetStore {
         ...(typeof e.keySha256 === 'string' && HEX64.test(e.keySha256) ? { keySha256: e.keySha256 } : {}),
         ...(typeof e.since === 'string' && !Number.isNaN(Date.parse(e.since)) ? { since: e.since } : {}),
         ...(e.scriptV === 1 || e.scriptV === 2 ? { scriptV: e.scriptV } : {}),
+        ...(e.dc && typeof e.dc === 'object' && typeof (e.dc as { vault?: unknown }).vault === 'string' && (e.dc as { vault: string }).vault.startsWith('/')
+          ? { dc: { vault: (e.dc as { vault: string }).vault } } : {}),
       };
       // "No map" = the own property is absent; `widgets: {}` is a map (strict arm, nothing served).
       if (own(e, 'widgets')) {
@@ -96,6 +106,8 @@ export function readWidgetStore(home: string): WidgetStore {
               on: c.on === true,
               ...(typeof c.consentAt === 'string' ? { consentAt: c.consentAt } : {}),
               ...(typeof c.declSha === 'string' && HEX64.test(c.declSha) ? { declSha: c.declSha } : {}),
+              ...(typeof c.order === 'number' && Number.isFinite(c.order) ? { order: c.order } : {}),
+              ...(isSize(c.size) ? { size: c.size } : {}),
             };
           }
         }
@@ -193,13 +205,18 @@ export function materializeWidgetMap(home: string, hash: string, decls: readonly
 }
 
 /** The owner's "Telefona gönder" (D15): the widget on, consent recorded for this declaration, in one step. */
-export function setWidgetConsent(home: string, hash: string, decl: DeclState, decls: readonly DeclState[], now: Date = new Date()): WidgetEntry {
+export function setWidgetConsent(home: string, hash: string, decl: DeclState, decls: readonly DeclState[], now: Date = new Date(), place?: { size?: WidgetSize; sizes?: readonly WidgetSize[] }): WidgetEntry {
   assertAppHash(hash);
+  assertNotDc(readWidgetStore(home)[hash]);
   const store = readWidgetStore(home);
   const prev = store[hash];
   // A legacy entry no map can be written from starts an empty one: the key stays, the new widget is the only one on.
   const map = mapOf(prev, decls) ?? {};
-  map[decl.id] = { on: true, consentAt: now.toISOString(), declSha: decl.declSha };
+  const was = map[decl.id];
+  // A re-consent ("Needs your OK") keeps its place and size; a new one goes on top (C1).
+  const order = typeof was?.order === 'number' ? was.order : topOrder(store);
+  const size = was?.size && (!place?.sizes || place.sizes.includes(was.size)) ? was.size : pickSize(place?.size, place?.sizes);
+  map[decl.id] = { on: true, consentAt: now.toISOString(), declSha: decl.declSha, order, ...(size ? { size } : {}) };
   const entry = put(store, hash, prev, map, now)!;
   write(home, store);
   return entry;
@@ -265,4 +282,175 @@ export function keyMatches(entry: WidgetEntry | undefined, key: string): boolean
 export function installedScriptV(entry: WidgetEntry | undefined): 1 | 2 | null {
   if (!entry?.keySha256) return null;
   return entry.scriptV ?? 1;
+}
+
+// ─── The phone's Widgets board (widget-ekleme-2 C1, D8) ──────────────────────────────────
+
+/** An App path never writes a dreamcontext source's entry (C1: a dc key and an App hash never share a record). */
+function assertNotDc(entry: WidgetEntry | undefined): void {
+  if (entry?.dc) throw new Error('that key is a dreamcontext widget source, not an App');
+}
+
+/** The order that puts a widget on top: below every order the store holds, over every source. */
+function topOrder(store: WidgetStore): number {
+  let min = 0;
+  for (const e of Object.values(store)) for (const w of Object.values(e.widgets ?? {})) if (typeof w.order === 'number' && w.order < min) min = w.order;
+  return min - 1;
+}
+
+/** The size asked for when the widget allows it, else its first allowed size. */
+function pickSize(asked: WidgetSize | undefined, sizes: readonly WidgetSize[] | undefined): WidgetSize | undefined {
+  if (!sizes?.length) return asked;
+  return asked && sizes.includes(asked) ? asked : sizes[0];
+}
+
+/** dreamcontext's own widgets (D2). */
+export const DC_WIDGET_IDS = ['waiting', 'now'] as const;
+export type DcWidgetId = (typeof DC_WIDGET_IDS)[number];
+export const DC_WIDGET_SIZES: Readonly<Record<DcWidgetId, readonly WidgetSize[]>> = { waiting: ['small', 'medium', 'large'], now: ['small', 'medium'] };
+export const isDcWidgetId = (v: unknown): v is DcWidgetId => typeof v === 'string' && (DC_WIDGET_IDS as readonly string[]).includes(v);
+
+/** A vault root as the dc source records it: its realpath (the folder may be gone: the path as given). */
+export function dcVaultRoot(root: string): string {
+  try { return realpathSync(root); } catch { return root; }
+}
+
+/** One vault's dreamcontext source key (D8): 16 hex of sha256('dc:' + realpath(root)). */
+export function dcSourceKey(vaultRoot: string): string {
+  return createHash('sha256').update(`dc:${dcVaultRoot(vaultRoot)}`, 'utf-8').digest('hex').slice(0, 16);
+}
+
+/**
+ * Add one of a vault's dreamcontext widgets (D4): on top of the board, at the asked size when
+ * allowed. Already on: nothing moves. No consent: the data is his own (D8).
+ */
+export function placeDcWidget(home: string, vaultRoot: string, id: DcWidgetId, size?: WidgetSize): WidgetEntry {
+  const key = dcSourceKey(vaultRoot);
+  const store = readWidgetStore(home);
+  const prev = store[key];
+  if (prev && !prev.dc) throw new Error('that key belongs to an App');
+  const map = { ...(prev?.widgets ?? {}) };
+  if (!map[id]?.on) map[id] = { on: true, order: topOrder(store), size: pickSize(size, DC_WIDGET_SIZES[id])! };
+  const entry: WidgetEntry = {
+    on: true,
+    ...(prev?.keySha256 ? { keySha256: prev.keySha256 } : {}),
+    since: prev?.since ?? new Date().toISOString(),
+    ...(prev?.scriptV ? { scriptV: prev.scriptV } : {}),
+    widgets: map,
+    dc: { vault: dcVaultRoot(vaultRoot) },
+  };
+  store[key] = entry;
+  write(home, store);
+  return entry;
+}
+
+/**
+ * Remove one of a vault's dreamcontext widgets; the last one removed drops the entry and its
+ * Home Screen key (as an App's last off does). false = it was not on.
+ */
+export function unplaceDcWidget(home: string, vaultRoot: string, id: DcWidgetId): boolean {
+  const key = dcSourceKey(vaultRoot);
+  const store = readWidgetStore(home);
+  const prev = store[key];
+  if (!prev?.dc || !prev.widgets?.[id]) return false;
+  const map = { ...prev.widgets };
+  delete map[id];
+  if (!Object.values(map).some((w) => w.on)) delete store[key];
+  else store[key] = { ...prev, widgets: map };
+  write(home, store);
+  return true;
+}
+
+/** Store the dc source's new Home Screen key (C2 `/dc/install`): the earlier copy stops. */
+export function setDcKey(home: string, vaultRoot: string, key: string): boolean {
+  const k = dcSourceKey(vaultRoot);
+  const store = readWidgetStore(home);
+  const e = store[k];
+  if (!e?.dc || !e.on) return false;
+  store[k] = { ...e, keySha256: keyHash(key), scriptV: 2 };
+  write(home, store);
+  return true;
+}
+
+/** The dc entry whose Home Screen key this is (constant-time against each dc entry; G6). */
+export function dcEntryForKey(store: WidgetStore, key: string): { source: string; entry: WidgetEntry } | null {
+  let hit: { source: string; entry: WidgetEntry } | null = null;
+  for (const [source, entry] of Object.entries(store)) {
+    if (!entry.dc) continue;
+    // Every dc entry is compared (no early exit), so the time says nothing about which matched.
+    if (keyMatches(entry, key) && !hit) hit = { source, entry };
+  }
+  return hit;
+}
+
+/** One board slot: a source key (an App hash or a dc source key), a widget id, its order and size. */
+export interface BoardSlot { source: string; id: string; order: number; size?: WidgetSize; consentAt?: string }
+
+/** Every widget on, by board order (C1 `boardOrder`): a widget with no order yet (written before the board) goes on top, newest first. */
+export function boardSlots(store: WidgetStore): BoardSlot[] {
+  const out: Array<BoardSlot & { has: boolean }> = [];
+  for (const [source, e] of Object.entries(store)) {
+    if (!e.on || !e.widgets) continue;
+    for (const [id, w] of Object.entries(e.widgets)) {
+      if (!w.on) continue;
+      out.push({ source, id, order: typeof w.order === 'number' ? w.order : Number.NEGATIVE_INFINITY, has: typeof w.order === 'number', ...(w.size ? { size: w.size } : {}), ...(w.consentAt ? { consentAt: w.consentAt } : {}) });
+    }
+  }
+  return out
+    .sort((a, b) => (a.has !== b.has ? (a.has ? 1 : -1) : a.has ? a.order - b.order : (b.consentAt ?? '').localeCompare(a.consentAt ?? '')))
+    .map(({ has: _h, ...slot }) => slot);
+}
+
+/**
+ * Reorder (C1 `reorderNamed`): the named widgets take the order slots they already hold, in the
+ * posted sequence; every other widget keeps its slot. A named widget that is not on = false,
+ * nothing written. A widget with no order yet first gets one above the rest.
+ */
+export function reorderNamed(home: string, named: ReadonlyArray<{ source: string; id: string }>): boolean {
+  const store = readWidgetStore(home);
+  const seen = new Set<string>();
+  for (const n of named) {
+    const k = `${n.source}:${n.id}`;
+    if (seen.has(k) || !store[n.source]?.widgets?.[n.id]?.on) return false;
+    seen.add(k);
+  }
+  // Orders written out first (the legacy ones on top, newest first), so every slot is a number.
+  const slots = boardSlots(store);
+  const missing = slots.filter((s) => !Number.isFinite(s.order));
+  let top = topOrder(store);
+  for (const s of [...missing].reverse()) { store[s.source].widgets![s.id] = { ...store[s.source].widgets![s.id], order: top }; top--; }
+  const held = named.map((n) => store[n.source].widgets![n.id].order as number).sort((a, b) => a - b);
+  named.forEach((n, i) => { store[n.source].widgets![n.id] = { ...store[n.source].widgets![n.id], order: held[i] }; });
+  write(home, store);
+  return true;
+}
+
+/** Resize one widget (C1 `setWidgetSize`): only to one of its allowed sizes. false = not on, or not allowed. */
+export function setWidgetSize(home: string, source: string, id: string, size: WidgetSize, allowed: readonly WidgetSize[]): boolean {
+  if (!allowed.includes(size)) return false;
+  const store = readWidgetStore(home);
+  const w = store[source]?.widgets?.[id];
+  if (!w?.on) return false;
+  store[source].widgets![id] = { ...w, size };
+  write(home, store);
+  return true;
+}
+
+/** `~/.dreamcontext/widgets/board.json`: the board's own marks (the dc seed, D3). Never touched by a remove. */
+function boardMarksPath(home: string): string {
+  return join(widgetsDir(home), 'board.json');
+}
+
+/** The board was seeded once with dreamcontext's two widgets (D3): a later empty board stays empty. */
+export function dcSeeded(home: string): boolean {
+  try {
+    assertWidgetsDir(home);
+    const raw = readJsonStrict(boardMarksPath(home)) as { dcSeeded?: unknown } | null;
+    return raw?.dcSeeded === true;
+  } catch { return false; }
+}
+
+export function markDcSeeded(home: string): void {
+  assertWidgetsDir(home);
+  writeJsonAtomic(boardMarksPath(home), { dcSeeded: true });
 }

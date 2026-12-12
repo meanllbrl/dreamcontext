@@ -130,6 +130,14 @@ An app gives the owner's iPhone home screen one or more widgets (Scriptable). De
   picks its widget with Parameter = the id (empty = the first one). New widgets need no reinstall;
   a phone that has the pre-multi-widget script reinstalls once (the sheet says when).
 - Turning off is open to anyone: `dreamcontext apps widget <slug> off [--id <widget>]`.
+- **On the phone app** the owner has a **Widgets** tab (Chats · Widgets · Apps · Threads): one
+  board with dreamcontext's own widgets (**Waiting on you** and **Now**, the Agenda's rows of a
+  project's Super) and the App widgets he added, in his order. **+** opens Add widget (an App
+  widget's Add is the same consent as Telefona gönder); a **long press** gives Size, **Put on
+  iPhone Home Screen** (the same one-time Scriptable page, no QR; dreamcontext's own widgets only
+  while the Mac is on its fixed address) and Remove; keep holding and drag to move it. Tapping
+  Waiting on you opens the Agenda, an App widget opens the App. An agent never adds, orders or
+  installs a widget for him: these are his taps.
 
 **Shared apps.** An app installed from someone else lives in `<project>-apps/installed/<slug>/` and
 runs like the owner's own apps; the install screen says who wrote it. Its settings are on this Mac
