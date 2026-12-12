@@ -105,6 +105,8 @@ const BRIDGE = String.raw`(function(){
   var start = function(){ new MutationObserver(scan).observe(document.documentElement, { subtree: true, childList: true, characterData: true }); scan(); };
   if (document.documentElement) start(); else document.addEventListener('DOMContentLoaded', start);
   addEventListener('error', function(e){ (marks.errors = marks.errors || []).push(String(e.message).slice(0, 200)); });
+  // Long tasks (C6, INFO): [start, duration] where the engine reports them (WebKit may not).
+  try { new PerformanceObserver(function(l){ l.getEntries().forEach(function(e){ (marks.longTasks = marks.longTasks || []).push([Math.round(e.startTime), Math.round(e.duration)]); }); }).observe({ type: 'longtask', buffered: true }); } catch (e) {}
   async function tick(){
     try {
       var r = await fetch('/__sim/cmd', { cache: 'no-store' }); var cmds = await r.json();

@@ -19,6 +19,20 @@ phone width is not evidence: earlier phone fixes passed there and failed on the 
 Output: `tmp/verify/ios-sim/<label>/bar.json` (rows plus raw per-frame traces), `f<N>.mp4` (one
 recording per flow) and `f<N>.png`.
 
+- `--reps <n>` (default 3): how many times flow 1 runs its two re-opens; the bar reports medians.
+
+## Boot split (flow 1, telefon-kucuk-paket C6)
+
+The dashboard sets four marks (`lib/bootMarks.ts`): `dc:dispatch` (dispatcher ran), `dc:boot` (entry
+starts), `dc:kept` (kept chats hydrated), `dc:render` (first commit). Per open the bar prints SW start,
+ttfb, boot JS loaded (resource timing of `/assets/*.js` started before `dc:boot`), eval (loaded ->
+`dc:boot`), the dispatch hop, hydrate, render, shell; then the medians and a projection
+(`--ratio`, default 2.0/5.9: eval scaled to a 2.0 MB boot set). WebKit reports no `decodedBodySize`
+for SW answers and no long tasks: those columns read 0 / absent there.
+
+`scripts/verify/phone-bundle.mjs` prints the phone boot set from the build's manifest (C3). Today's
+monolith (3cea7ab57): JS 5799 KB in 4 files (main 5570 KB), CSS 1327 KB.
+
 ## How it measures
 
 - Scratch HOME, projects `orchard` (300 turns over three days, Threads posts) and `lighthouse`;

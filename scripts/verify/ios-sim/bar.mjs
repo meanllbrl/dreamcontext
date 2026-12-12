@@ -181,28 +181,71 @@ async function rec(n, fn) {
 
 async function waitPage(ms = 30000) { return until(() => ev('return location.pathname', 2500), ms, 300); }
 
+/** The boot slices of the open on screen (C6 marks + resource timing): SW start, ttfb, the boot
+ *  JS loaded, eval (boot JS loaded -> `dc:boot`), the dispatch hop, hydrate, render, shell. */
+const SPLIT = String.raw`
+const mk=(n)=>{const e=performance.getEntriesByName(n,'mark')[0];return e?Math.round(e.startTime):null};
+const d=mk('dc:dispatch'), b=mk('dc:boot'), k=mk('dc:kept'), r=mk('dc:render');
+const n=performance.getEntriesByType('navigation')[0];
+const res=performance.getEntriesByType('resource');
+const before=(t)=>res.filter(x=>/\/assets\/[^?]*\.js(\?|$)/.test(x.name)&&t!==null&&x.startTime<t);
+const js=before(b);
+const jsEnd=js.length?Math.round(Math.max(...js.map(x=>x.responseEnd))):null;
+const css=res.filter(x=>/\/assets\/[^?]*\.css(\?|$)/.test(x.name)&&b!==null&&x.startTime<b);
+return { sw: n&&n.workerStart?Math.round(n.workerStart):null, ttfb: n?Math.round(n.responseStart):null, html: n?Math.round(n.responseEnd):null,
+  jsEnd, dispatch:d, boot:b, kept:k, render:r, eval: (b!==null&&jsEnd!==null)?Math.max(0,b-jsEnd):null, hop:(d!==null&&b!==null)?b-d:null,
+  jsN: js.length, jsKB: Math.round(js.reduce((a,x)=>a+(x.decodedBodySize||0),0)/1024), cssKB: Math.round(css.reduce((a,x)=>a+(x.decodedBodySize||0),0)/1024),
+  longTasks: window.__simMarks.longTasks || null };`;
+
+const median = (xs) => { const v = xs.filter((x) => typeof x === 'number').sort((a, b) => a - b); return v.length ? v[Math.floor((v.length - 1) / 2)] : null; };
+
 async function flow1(origin) {
-  // a: the first open after sign-in already happened; b: Safari quit, the icon tapped again.
-  for (const [tag, fresh] of [['re-open (Safari quit)', false], ['2nd re-open (kept shell)', false]]) {
-    let tOpen = 0;
-    await rec(1, async () => {
-      quitSafari(UDID); await sleep(1200);
-      tOpen = Date.now();
-      openUrl(UDID, `${origin}/`);
-      await waitPage(40000);
-      await until(() => ev('return window.__simMarks.list !== null'), 15000, 250);
-      await sleep(2500);
-    });
-    const m = await ev('return window.__simMarks');
-    const nav = await ev(`const n=performance.getEntriesByType('navigation')[0]; const p=performance.getEntriesByType('paint').find(x=>x.name==='first-contentful-paint'); return { sw: n && n.workerStart ? Math.round(n.workerStart):null, ttfb: n? Math.round(n.responseStart):null, dcl: n? Math.round(n.domContentLoadedEventEnd):null, fcp: p? Math.round(p.startTime):null, kb: Math.round(performance.getEntriesByType('resource').reduce((a,r)=>a+(r.transferSize||0),0)/1024), req: performance.getEntriesByType('resource').length }`);
-    row(1, `cold open ${tag}: shell`, ms(m.shell), '<= 400 ms', m.shell !== null && m.shell <= 400, `sw ${nav.sw} ms, ttfb ${nav.ttfb} ms, dcl ${nav.dcl} ms, fcp ${nav.fcp} ms, ${nav.req} req, ${nav.kb} KB`);
-    const hit = EV.hitsSince(tOpen).filter((h) => h.at <= tOpen + 6000);
-    const assets = hit.filter((h) => h.path.startsWith('/assets/') && h.status === 200);
-    row(1, `cold open ${tag}: files fetched from the Mac`, `${assets.length} assets`, '0 (kept on the phone)', assets.length === 0, `${hit.length} requests reached the Mac, ${Math.round(hit.reduce((a, h) => a + h.bytes, 0) / 1024)} KB of them; assets ${Math.round(assets.reduce((a, h) => a + h.bytes, 0) / 1024)} KB${assets.length ? `: ${assets.map((h) => h.path.split('/').pop()).join(', ')}` : ''}`);
-    row(1, `cold open ${tag}: chat list`, ms(m.list), '<= 1000 ms', m.list !== null && m.list <= 1000);
-    const fe = m.emptyList.filter((t) => m.list === null || t < m.list);
-    row(1, `cold open ${tag}: false "No chats yet"`, fe.length ? `${fe[0]}-${fe[fe.length - 1]} ms` : 'none', 'none', fe.length === 0);
-    void fresh;
+  // Each rep: Safari quit, the icon tapped again, twice (both open from the kept shell). C6: the
+  // two re-opens run REPS times and the bar reports medians, with the boot split per open.
+  const reps = Math.max(1, Number(arg('--reps', '3')));
+  const splits = { 're-open (Safari quit)': [], '2nd re-open (kept shell)': [] };
+  RAW.flow1 = [];
+  for (let rep = 1; rep <= reps; rep++) {
+    for (const tag of Object.keys(splits)) {
+      let tOpen = 0;
+      await rec(1, async () => {
+        quitSafari(UDID); await sleep(1200);
+        tOpen = Date.now();
+        openUrl(UDID, `${origin}/`);
+        await waitPage(40000);
+        await until(() => ev('return window.__simMarks.list !== null'), 15000, 250);
+        await sleep(2500);
+      });
+      const m = await ev('return window.__simMarks');
+      const sp = await ev(SPLIT);
+      const nav = await ev(`const n=performance.getEntriesByType('navigation')[0]; const p=performance.getEntriesByType('paint').find(x=>x.name==='first-contentful-paint'); return { dcl: n? Math.round(n.domContentLoadedEventEnd):null, fcp: p? Math.round(p.startTime):null, kb: Math.round(performance.getEntriesByType('resource').reduce((a,r)=>a+(r.transferSize||0),0)/1024), req: performance.getEntriesByType('resource').length }`);
+      const hit = EV.hitsSince(tOpen).filter((h) => h.at <= tOpen + 6000);
+      const assets = hit.filter((h) => h.path.startsWith('/assets/') && h.status === 200);
+      const one = { rep, tag, shell: m.shell, list: m.list, ...sp, macAssets: assets.length };
+      splits[tag].push(one);
+      RAW.flow1.push(one);
+      const r = (name, v, target, ok, note) => row(1, `${tag} #${rep}: ${name}`, v, target, ok, note);
+      r('shell', ms(m.shell), '<= 400 ms (median)', null, `sw ${sp.sw}, ttfb ${sp.ttfb}, js loaded ${sp.jsEnd} (${sp.jsN} files, ${sp.jsKB} KB), dispatch ${sp.dispatch}, boot ${sp.boot} (eval ${sp.eval}, hop ${sp.hop}), kept ${sp.kept}, render ${sp.render}; dcl ${nav.dcl}, fcp ${nav.fcp}, ${nav.req} req`);
+      r('files fetched from the Mac', `${assets.length} assets`, '0 (kept on the phone)', assets.length === 0, `${hit.length} requests reached the Mac, ${Math.round(hit.reduce((a, h) => a + h.bytes, 0) / 1024)} KB of them; assets ${Math.round(assets.reduce((a, h) => a + h.bytes, 0) / 1024)} KB${assets.length ? `: ${assets.map((h) => h.path.split('/').pop()).join(', ')}` : ''}`);
+      r('chat list', ms(m.list), '<= 1000 ms', m.list !== null && m.list <= 1000);
+      const fe = m.emptyList.filter((t) => m.list === null || t < m.list);
+      r('false "No chats yet"', fe.length ? `${fe[0]}-${fe[fe.length - 1]} ms` : 'none', 'none', fe.length === 0);
+      if (sp.longTasks) r('long tasks in the first 2 s after render', `${sp.longTasks.filter((t) => sp.render !== null && t[0] >= sp.render && t[0] <= sp.render + 2000).length}`, 'info', null, JSON.stringify(sp.longTasks.slice(0, 8)));
+    }
+  }
+  // Medians per re-open kind, and the premise projection (plan: a boot closure of 2.0 MB from 5.9).
+  const RATIO = Number(arg('--ratio', String(2.0 / 5.9)));
+  for (const [tag, xs] of Object.entries(splits)) {
+    const med = (k) => median(xs.map((x) => x[k]));
+    const shell = med('shell');
+    row(1, `cold open ${tag}: shell (median of ${xs.length})`, ms(shell), '<= 400 ms', shell !== null && shell <= 400, `list median ${ms(med('list'))}`);
+    row(1, `cold open ${tag}: chat list (median)`, ms(med('list')), '<= 1000 ms', med('list') !== null && med('list') <= 1000);
+    const slices = xs.map((x) => ({ pre: x.boot !== null && x.eval !== null ? x.boot - x.eval : null, eval: x.eval, hydrate: x.kept !== null && x.boot !== null ? x.kept - x.boot : null, render: x.render !== null && x.kept !== null ? x.render - x.kept : null, paint: x.shell !== null && x.render !== null ? x.shell - x.render : null }));
+    const sm = (k) => median(slices.map((s) => s[k]));
+    const proj = [sm('pre'), sm('eval'), sm('hydrate'), sm('render'), sm('paint')].every((v) => v !== null)
+      ? Math.round(sm('pre') + sm('eval') * RATIO + sm('hydrate') + sm('render') + sm('paint')) : null;
+    row(1, `${tag}: split (medians)`, `pre ${sm('pre')} / eval ${sm('eval')} / hydrate ${sm('hydrate')} / render ${sm('render')} / to shell ${sm('paint')} ms`, 'info', null, `sw ${med('sw')}, ttfb ${med('ttfb')}, js loaded ${med('jsEnd')}, hop ${med('hop')}, boot JS ${med('jsKB')} KB, CSS ${med('cssKB')} KB`);
+    row(1, `${tag}: projection at ${(RATIO * 100).toFixed(0)}% eval`, ms(proj), '<= 400 ms (premise)', null, 'pre + eval x ratio + hydrate + render + to shell');
   }
 }
 

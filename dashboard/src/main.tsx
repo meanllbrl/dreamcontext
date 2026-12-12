@@ -1,4 +1,4 @@
-import { StrictMode } from 'react';
+import { StrictMode, useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 // Fonts ship IN the bundle (variable woff2 via @fontsource). They used to be a
 // render-blocking <link> to fonts.googleapis.com: first paint waited on a network
@@ -17,6 +17,16 @@ import { checkEmbedFrame, isFramedByForeignParent } from './lib/frameGuard';
 import { hydratePhoneKeep } from './lib/phoneKeep';
 import { installHapticDelegate } from './lib/haptics';
 import { installNoFocusZoom } from './lib/noFocusZoom';
+import { markBoot } from './lib/bootMarks';
+
+markBoot('dc:dispatch');
+markBoot('dc:boot');
+
+/** Marks the first commit (C6): its layout effect runs once the whole first tree is committed. */
+function RenderMark(): null {
+  useLayoutEffect(() => { markBoot('dc:render'); }, []);
+  return null;
+}
 
 // A link is the one thing on the page that can destroy the app: the desktop shell has
 // no back button, so following a URL in-place leaves nothing to return with. Install
@@ -72,6 +82,7 @@ const draw = () => {
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <App />
+      <RenderMark />
     </StrictMode>,
   );
   // The phone's opening animation (index.html `#dc-splash`) ends once the first screen has been
@@ -82,6 +93,9 @@ const draw = () => {
 };
 // The phone reads back the chats it kept (lib/phoneKeep.ts) first: its first frame then draws
 // what it saw before a reload. Never longer than a moment; a no-op on the desktop.
-if (!isFramedByForeignParent(window)) void hydratePhoneKeep().then(draw, draw);
+if (!isFramedByForeignParent(window)) void hydratePhoneKeep().then(
+  () => { markBoot('dc:kept'); draw(); },
+  () => { markBoot('dc:kept'); draw(); },
+);
 // The one framed page that draws: an app's own window, once the server vouches for its token.
 else void checkEmbedFrame(window).then((ok) => { if (ok) draw(); });
