@@ -3,6 +3,7 @@ import { useI18n } from '../../../context/I18nContext';
 import { AgentAvatar } from '../../agents/AgentAvatar';
 import { TeamIcon } from '../../aiteam/TeamIcons';
 import { ekipFaces, ekipLine, ownerFacing, rosterTime, type EkipMember } from '../../aiteam/teamModel';
+import { UnreadBadge } from './StatusMark';
 import './TeamList.css';
 
 /**
@@ -34,7 +35,7 @@ export function TeamFaces({ members, size = 16, vault }: { members: readonly Eki
   );
 }
 
-/** The row itself: faces, the label, one count in the question colour when one waits. */
+/** The row itself: faces, the label, one count: the question colour when one waits, else unread. */
 export function TeamRowButton({ members, count, asking, label, selected = false, className = '', testid, vault, expanded, onClick }: {
   members: readonly EkipMember[];
   count: number;
@@ -55,7 +56,9 @@ export function TeamRowButton({ members, count, asking, label, selected = false,
       aria-label={named} onClick={onClick}>
       <TeamFaces members={members} vault={vault} />
       <span className="ns-team-label">{label}</span>
-      {count > 0 && <span className="ns-team-count" data-asking={asking ? 'true' : undefined}>{count}</span>}
+      {count > 0 && (asking
+        ? <span className="ns-team-count">{count}</span>
+        : <UnreadBadge count={count} />)}
     </button>
   );
 }
@@ -185,7 +188,9 @@ export function TeamList(p: TeamListProps) {
                   {enabled && m.superOnly && !m.approval && <span className="ns-team-tag">{t('drawer.team.superOnly')}</span>}
                   {m.approval && <span className="ns-team-chip" data-kind="approval">{t('drawer.team.approval')}</span>}
                   {enabled && !m.superOnly && m.asking && <span className="ns-team-chip" data-kind="question" aria-hidden="true">?</span>}
-                  {enabled && !m.superOnly && !m.asking && m.unread > 0 && <span className="ns-team-chip" data-kind="unread">{m.unread}</span>}
+                  {enabled && !m.superOnly && !m.asking && m.unread > 0 && <UnreadBadge count={m.unread} />}
+                  {/* The badge is drawn only: the count is said here. */}
+                  {enabled && !m.superOnly && !m.asking && m.unread > 0 && <span className="ns-team-sr">{t('super.unread.count').replace('{n}', String(m.unread))}</span>}
                 </button>
                 {/* A member of all projects is turned on/off on the Mac (its global manifest); a
                     phone's switch would be refused, so the sheet offers none for it. */}

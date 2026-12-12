@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type
 import { useI18n } from '../../../context/I18nContext';
 import { VaultLogo } from '../VaultLogo';
 import { ProjectLogoPanel } from './ProjectLogoPanel';
-import { StatusMark, askRow, markWords, type MarkState } from './StatusMark';
+import { StatusMark, UnreadBadge, askRow, markWords, type MarkState } from './StatusMark';
 import { AgentAvatar } from '../../agents/AgentAvatar';
 import type { EkipMember } from '../../aiteam/teamModel';
 import { TeamList, TeamRowButton } from './TeamList';
@@ -667,7 +667,11 @@ export function ChatDrawer(p: ChatDrawerProps) {
             onClick={() => pick(row.name, { kind: 'open-chat', row: c.row })}>
             <span className="ns-dr-cdot" data-state={c.state} aria-hidden="true" />
             <span className="ns-dr-t">{title}</span>
-            <span className="ns-dr-cstate">{t(c.state === 'asking' ? 'handsfree.mac.state.asking' : c.state === 'working' ? 'handsfree.mac.state.working' : 'handsfree.mac.state.idle')}</span>
+            <span className="ns-dr-cstate">
+              {t(c.state === 'asking' ? 'handsfree.mac.state.asking' : c.state === 'working' ? 'handsfree.mac.state.working' : 'handsfree.mac.state.idle')}
+              {c.flagged && c.state !== 'asking' ? `, ${t('super.unread.count').replace('{n}', '1')}` : ''}
+            </span>
+            {c.flagged && c.state !== 'asking' && <UnreadBadge />}
           </button>
           {c.closable && (
             // Closing ends the chat's process: the surface asks first for one mid-turn or asking.
