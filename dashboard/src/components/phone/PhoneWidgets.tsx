@@ -40,7 +40,18 @@ export interface BoardItemView {
    *  project is not open to this phone (no name, slug, title or number). */
   lab?: LabItemView;
 }
-export interface BoardView { items: BoardItemView[]; homeScreen: { dc: 'ok' | 'no_fixed_host' } }
+export interface BoardView {
+  items: BoardItemView[];
+  homeScreen: { dc: 'ok' | 'no_fixed_host' };
+  /** Phone-side stamp: when this board last came from the Mac (kept with the last-known copy).
+   *  An insight face's asleep foot reads it; a lab item's `fetchedAt` is its data time instead. */
+  readAt?: string;
+}
+
+/** A board the Mac just answered, stamped with the phone's read time (pure but for the clock). */
+export function stampRead(b: BoardView, at: number = Date.now()): BoardView {
+  return { ...b, readAt: new Date(at).toISOString() };
+}
 
 export const BOARD_KEY = ['phone-widgets', 'board'] as const;
 const LAST_KNOWN = 'widgets:board';
@@ -64,7 +75,7 @@ export function boardForKeeping(b: BoardView): BoardView {
 /** `GET /api/widgets/board`, kept without pictures; the last known board draws at once (D10). */
 async function fetchBoard(): Promise<BoardView> {
   try {
-    const b = await new ApiClient(null).get<BoardView>('/widgets/board');
+    const b = stampRead(await new ApiClient(null).get<BoardView>('/widgets/board'));
     writeLastKnown(LAST_KNOWN, boardForKeeping(b));
     return b;
   } catch (e) {
@@ -121,6 +132,13 @@ export function menuBox(rect: { left: number; width: number }, vw: number): { ca
   return { cardLeft, cardWidth, menuLeft, menuWidth };
 }
 
+/** An insight face's foot while the Mac is unreachable (pure, mockup-3): the last time the
+ *  phone read the board from the Mac, never the insight's own data time. */
+export function asleepFoot(readAt: string | null, now: number, locale: string, t: (k: string) => string): string {
+  const at = lastSeenAt(readAt, now, locale);
+  return at ? t('phone.widgets.insight.asleep').replace('{at}', at) : t('phone.widgets.insight.unreachable');
+}
+
 /** An insight widget's tap: its sheet, unless the card is gone or hidden (pure). */
 export function insightOf(it: Pick<BoardItemView, 'lab'>): { slug: string; title: string } | null {
   const lab = it.lab;
@@ -128,14 +146,14 @@ export function insightOf(it: Pick<BoardItemView, 'lab'>): { slug: string; title
   return { slug: lab.slug, title: lab.title };
 }
 
-function WidgetCard({ item, asleep, now, logos, onSettled }: { item: BoardItemView; asleep: boolean; now: number; logos?: Record<string, number>; onSettled?: (s: Exclude<RefreshState, 'idle' | 'running'>) => void }) {
+function WidgetCard({ item, asleep, now, readAt, logos, onSettled }: { item: BoardItemView; asleep: boolean; now: number; readAt?: string; logos?: Record<string, number>; onSettled?: (s: Exclude<RefreshState, 'idle' | 'running'>) => void }) {
   const { t, locale } = useI18n();
   if (item.lab) {
     const li: LabFaceItem = { key: item.key, vault: item.vault, size: item.size, lab: item.lab };
     return (
       <div className="pg-wd-card pg-wd-lab" data-size={item.size} data-source="dc" data-dim={asleep || undefined} data-testid={`pg-wd-lab-${item.key}`}>
         <LabFace item={li} asleep={asleep} logos={logos} onSettled={onSettled} />
-        {asleep ? <div className="pg-wd-foot" data-tone="warn" data-testid="pg-wd-lab-foot">{lastSeenAt(item.fetchedAt, now, locale) ? t('phone.widgets.insight.asleep').replace('{at}', lastSeenAt(item.fetchedAt, now, locale)) : t('phone.widgets.insight.unreachable')}</div> : <LabFoot item={li} />}
+        {asleep ? <div className="pg-wd-foot" data-tone="warn" data-testid="pg-wd-lab-foot">{asleepFoot(readAt ?? null, now, locale, t)}</div> : <LabFoot item={li} />}
       </div>
     );
   }
@@ -222,12 +240,13 @@ function AppFace({ item }: { item: BoardItemView }) {
 
 interface MenuState { item: BoardItemView; rect: DOMRect }
 
-function WidgetMenu({ m, homeScreen, asleep, now, logos, busy, err, confirm, onSize, onHome, onRemove, onConfirm, onCancelConfirm, onClose }: {
+function WidgetMenu({ m, homeScreen, asleep, now, readAt, logos, busy, err, confirm, onSize, onHome, onRemove, onConfirm, onCancelConfirm, onClose }: {
   m: MenuState;
   logos?: Record<string, number>;
   homeScreen: BoardView['homeScreen'];
   asleep: boolean;
   now: number;
+  readAt?: string;
   busy: string | null;
   err: string | null;
   confirm: boolean;
@@ -274,7 +293,7 @@ function WidgetMenu({ m, homeScreen, asleep, now, logos, busy, err, confirm, onS
     <div className="pg-msg-menu-layer pg-wd-layer" data-testid="pg-wd-menu" role="dialog" aria-modal="true" aria-label={t('phone.widgets.menu.title').replace('{title}', () => title)}>
       <div className="phone-agenda-backdrop pg-msg-menu-scrim" data-testid="pg-wd-scrim" onClick={onClose} />
       <div ref={stackRef} className="pg-wd-menu-stack" style={{ top: top ?? m.rect.top, visibility: top === null ? 'hidden' : undefined }}>
-        <div className="pg-wd-lifted" style={{ height: m.rect.height, marginLeft: box.cardLeft, width: box.cardWidth }} aria-hidden="true" inert><WidgetCard item={it} asleep={asleep} now={now} logos={logos} /></div>
+        <div className="pg-wd-lifted" style={{ height: m.rect.height, marginLeft: box.cardLeft, width: box.cardWidth }} aria-hidden="true" inert><WidgetCard item={it} asleep={asleep} now={now} readAt={readAt} logos={logos} /></div>
         <div className="pg-info-list pg-msg-menu pg-wd-menu" role="menu" style={{ marginLeft: box.menuLeft, width: box.menuWidth }}>
           {confirm ? (
             <>
@@ -363,7 +382,7 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, deepLi
     retry: false,
   });
   const board = q.data;
-  const setBoard = (b: BoardView) => { qc.setQueryData(BOARD_KEY, b); writeLastKnown(LAST_KNOWN, boardForKeeping(b)); };
+  const setBoard = (answer: BoardView) => { const b = stampRead(answer); qc.setQueryData(BOARD_KEY, b); writeLastKnown(LAST_KNOWN, boardForKeeping(b)); };
 
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -630,7 +649,7 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, deepLi
                   tap(it);
                 }}
               >
-                <WidgetCard item={it} asleep={asleep} now={now} logos={logos} onSettled={onSettled} />
+                <WidgetCard item={it} asleep={asleep} now={now} readAt={board.readAt} logos={logos} onSettled={onSettled} />
               </div>
             );
           })}
@@ -655,6 +674,7 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, deepLi
           homeScreen={board.homeScreen}
           asleep={asleep}
           now={now}
+          readAt={board.readAt}
           busy={busy}
           err={err}
           confirm={confirm}

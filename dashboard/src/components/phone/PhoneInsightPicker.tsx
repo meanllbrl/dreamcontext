@@ -97,7 +97,7 @@ function InsightStep({ added, busy, onAdd }: { added: ReadonlySet<string>; busy:
         q.error ? <p className="pg-list-note" role="alert">{t('phone.widgets.failed')}</p> : <p className="pg-wg-quiet">{t('phone.widgets.gallery.loading')}</p>
       ) : (
         <>
-          {query.trim() ? <h4 className="pg-wi-h" data-testid="pg-wi-count">{t('phone.widgets.insight.results').replace('{n}', String(s.count))}</h4> : null}
+          {query.trim() && s.count > 0 ? <h4 className="pg-wi-h" data-testid="pg-wi-count">{t('phone.widgets.insight.results').replace('{n}', String(s.count))}</h4> : null}
           {s.groups.map((g) => (
             <section key={g.category ?? '\u0000'} className="pg-wi-group">
               {!query.trim() ? <h4 className="pg-wi-h">{g.category ?? t('phone.widgets.insight.other')}</h4> : null}

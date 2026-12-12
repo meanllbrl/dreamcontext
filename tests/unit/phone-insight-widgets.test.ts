@@ -123,7 +123,8 @@ describe('the insight face (IW-AC6)', () => {
     S.data = board([lab('ccccccccccccccc1', 'medium', head())]);
     const html = renderBoard({ asleep: true });
     expect(html).toMatch(/data-dim="true"/);
-    expect(html).toMatch(/class="pg-wd-foot" data-tone="warn"[^>]*>phone\.widgets\.insight\.asleep/);
+    // No read stamp (a board never read from the Mac): "can't reach, not refreshed".
+    expect(html).toMatch(/class="pg-wd-foot" data-tone="warn"[^>]*>phone\.widgets\.insight\.unreachable/);
     expect(html).not.toContain('phone.widgets.asleep');
     expect(html).toContain('pg-wd-rf');
   });
@@ -228,7 +229,7 @@ describe('the tap sheet (IW-AC9)', () => {
     expect(SH.meaningParagraph(null)).toBe('');
   });
   it('the freshness line names every state; the green dot only on fresh, working data', () => {
-    const t = (k: string) => k;
+    const t = (k: string) => (k === 'phone.widgets.insight.asleep' ? 'son {at}' : k);
     const muted = { text: 'Tilki', tone: 'muted' as const };
     const never = SH.sheetFresh(head({ freshness: 'never', value: null, prev: null }), 'idle', muted, t);
     expect(never).toEqual({ text: 'phone.widgets.insight.never', tone: 'muted', dot: false, never: true });
@@ -291,6 +292,17 @@ describe('the picker (IW-AC7)', () => {
     const all = P.pickerSections(list, 'cac', new Set(['cac']));
     expect(all.count).toBe(0);
     expect(all.hits).toBe(1);
+  });
+  it('the asleep foot reads the board read time, never the insight data time', () => {
+    const t = (k: string) => (k === 'phone.widgets.insight.asleep' ? 'son {at}' : k);
+    const now = new Date(2026, 11, 12, 23, 50).getTime();
+    const html = (() => { S.data = { ...board([lab('ccccccccccccccc2', 'medium', head({ lastOkAt: '2026-11-28T09:00:00Z', failing: true }))]), readAt: new Date(2026, 11, 12, 23, 40).toISOString() }; return renderBoard({ asleep: true, now }); })();
+    expect(html).toContain('phone.widgets.insight.asleep');
+    expect(W.asleepFoot(new Date(2026, 11, 12, 23, 40).toISOString(), now, 'en', t)).toBe('son 23:40');
+    expect(W.asleepFoot(null, now, 'tr', t)).toBe('phone.widgets.insight.unreachable');
+    expect(F.lastSeenAt(new Date(2026, 11, 12, 23, 40).toISOString(), now, 'en')).toBe('23:40');
+    const stamped = W.stampRead({ items: [], homeScreen: { dc: 'ok' } }, Date.parse('2026-12-12T10:00:00Z'));
+    expect(stamped.readAt).toBe('2026-12-12T10:00:00.000Z');
   });
   it('an insight face asleep names the last time the phone heard the Mac', () => {
     const now = new Date(2026, 11, 12, 23, 50).getTime();

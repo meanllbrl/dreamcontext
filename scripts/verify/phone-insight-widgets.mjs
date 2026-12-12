@@ -419,6 +419,9 @@ try {
     && (await wau.locator('.pg-wd-foot').getAttribute('data-tone')) === 'warn'
     && (await wau.getAttribute('data-dim')) === 'true' && /126/.test((await wau.locator('[data-testid="pg-wd-lab-value"]').textContent()) ?? ''), 10000),
   (await wau.textContent())?.slice(0, 160));
+  const oldFoot = (await face(page, 5).locator('.pg-wd-foot').textContent()) ?? '';
+  report.check('asleep: a face with days-old data still names the last read from the Mac, not its data date', /last \d{2}:\d{2}/.test(oldFoot) && !/28/.test(oldFoot), oldFoot);
+  await elShot(page, face(page, 5), 'asleep-old-data-' + PHONE_W + '-dark');
   await elShot(page, wau, 'asleep-' + PHONE_W + '-dark');
   await setTheme(page, 'light');
   await elShot(page, wau, 'asleep-' + PHONE_W + '-light');

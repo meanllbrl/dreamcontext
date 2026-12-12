@@ -69,14 +69,14 @@ export function shortDate(iso: string | null, locale: string): string {
   return new Date(at).toLocaleDateString(locale, { day: 'numeric', month: 'short' }).replace('.', '');
 }
 
-/** When the phone last heard the Mac, for an insight face's asleep foot (pure, mockup-3):
- *  "23:40" the same day, else the short date. Empty without a time. */
+/** A time for an insight face's asleep foot (pure, mockup-3): "23:40" (24-hour, every locale)
+ *  the same day, else the short date. Empty without a time. */
 export function lastSeenAt(iso: string | null, now: number, locale: string): string {
   const at = iso ? Date.parse(iso) : NaN;
   if (Number.isNaN(at)) return '';
   const d = new Date(at);
   return d.toDateString() === new Date(now).toDateString()
-    ? d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
+    ? d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
     : shortDate(iso, locale);
 }
 
