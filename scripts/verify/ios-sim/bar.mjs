@@ -29,7 +29,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { cleanEnv, freePort, startServer } from '../lib/super-scratch.mjs';
-import { ensureCompanion, openUrl, pickDevice, press, quitSafari, record, screenshot, serverTunnel, sleep, startBridgeProxy, startQuickTunnel, swipe, tap, typeText, until } from './sim.mjs';
+import { ensureCompanion, openUrl, pickDevice, press, quitSafari, record, screenshot, serverTunnel, sleep, startBridgeProxy, startQuickTunnel, swipe, tap, until } from './sim.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..', '..', '..');
@@ -165,6 +165,15 @@ const row = (flow, name, value, target, ok, note = '') => {
 };
 const ms = (v) => (v === null || v === undefined ? 'never' : `${v} ms`);
 
+/** Type into the focused composer the way a keystroke does (React's value setter + an input
+ *  event), so the on-screen keyboard stays up. */
+async function typeInPage(text) {
+  await ev(`const ta=document.activeElement && document.activeElement.tagName==='TEXTAREA' ? document.activeElement : __h.q('.chat-cmp-input'); const set=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set; set.call(ta, ta.value + ${JSON.stringify(text)}); ta.dispatchEvent(new Event('input',{bubbles:true})); return ta.value`);
+}
+
+/** The on-screen keys are up (a keyboard that shows only iOS's form bar does not count). */
+async function keysUp() { return ev('return visualViewport.height < innerHeight - 120'); }
+
 async function rec(n, fn) {
   const r = await record(UDID, join(OUT, `f${n}.mp4`));
   try { await fn(); } finally { await sleep(400); screenshot(UDID, join(OUT, `f${n}.png`)); await r.stop(); }
@@ -237,9 +246,12 @@ async function flow3and5() {
   let send;
   await rec(3, async () => {
     await tapEl('.chat-cmp-input');
-    await until(() => ev('return __h.kbOpen()'), 4000);
+    if (!(await until(keysUp, 4000))) row(3, 'keyboard: keys on screen before send', 'no keys', 'shown', false, 'the keyboard rows of this flow measure nothing');
     await sleep(500);
-    typeText(UDID, 'Hello from the bar');
+    // Typed from inside the page, never with `idb ui text`: idb types through a hardware keyboard,
+    // and iOS then hides its on-screen keys for the rest of the boot (W4 found every earlier bar
+    // run measured the keyboard rows with no keys on screen: visual viewport 712 of 712).
+    await typeInPage('Hello from the bar');
     await sleep(500);
     const sb = await ev(`return __h.box(__h.q('.chat-cmp-send'))`);
     // One trace from the send's touchend: the send itself (flow 3), then the streamed answer
@@ -336,7 +348,7 @@ async function flow6() {
     // The date chip at rest: 1.5 s after a stop, does it sit over text?
     swipe(UDID, b.x, b.bottom - 80 + OFF, b.x, b.top + 200 + OFF, 0.3);
     await sleep(2000);
-    chip = await ev(String.raw`const c=document.querySelector('.pg-day-chip--current'); if(!c) return { chip:false }; const r=c.getBoundingClientRect(); const op=+getComputedStyle(c).opacity; const over=[...document.querySelectorAll('.markdown-body p, .chat-msg-user-bubble')].some(p=>{const q=p.getBoundingClientRect(); return q.bottom>r.top && q.top<r.bottom && q.right>r.left && q.left<r.right;}); return { chip:true, op, over };`);
+    chip = await ev(String.raw`const c=document.querySelector('.pg-day-chip--current'); if(!c) return { chip:false }; const r=c.getBoundingClientRect(); const lab=c.querySelector('span')||c; const op=Math.min(+getComputedStyle(c).opacity, +getComputedStyle(lab).opacity); const over=[...document.querySelectorAll('.markdown-body p, .chat-msg-user-bubble')].some(p=>{const q=p.getBoundingClientRect(); return q.bottom>r.top && q.top<r.bottom && q.right>r.left && q.left<r.right;}); return { chip:true, op, over };`);
   });
   const worst = gaps.length ? Math.max(...gaps) : 0;
   row(6, 'fling: longest main-thread gap', `${worst} ms`, '<= 50 ms', worst <= 50, `${gaps.length} gaps > 30 ms`);
@@ -391,7 +403,7 @@ async function flow11() {
   let gap; let drag;
   await rec(11, async () => {
     await tapEl('.chat-cmp-input');
-    await until(() => ev('return __h.kbOpen()'), 4000);
+    if (!(await until(keysUp, 4000))) row(11, 'keyboard: keys on screen', 'no keys', 'shown', false, 'the gap below is the closed composer');
     await sleep(900);
     gap = await ev(String.raw`const c=__h.q('.chat-cmp-card'); const r=c.getBoundingClientRect(); return { gap: Math.round(visualViewport.offsetTop+visualViewport.height-r.bottom), vv: Math.round(visualViewport.height), inner: innerHeight }`);
     const b = await ev(`return __h.box(__h.scroller())`);
@@ -446,12 +458,15 @@ try {
   ensureCompanion(UDID);
   console.log(`· Simulator ${UDID}\n· build ${CLI}\n· scratch ${SCRATCH}`);
   setupScratch();
+  // The long chat's transcript exists before the server starts, as the owner's chats do: one
+  // written after it, into a folder its transcript index has not swept yet, reads empty for up to
+  // a sweep (60 s; W4 saw 13 s) and the phone's first reads landed in that window.
+  const LONG = randomUUID();
+  longTranscript(ORCHARD, LONG);
   const port = await freePort();
   server = await startServer({ cli: CLI, cwd: ORCHARD, home: HOME, port, logFile: join(SCRATCH, 'server.log') });
   const setup = await mac(port, 'POST', 'setup', {});
   if (setup.status !== 200) throw new Error(`Mac mode setup: ${JSON.stringify(setup.json).slice(0, 200)}`);
-  const LONG = randomUUID();
-  longTranscript(ORCHARD, LONG);
   const { WebSocket: NodeWs } = await import('ws');
   const ws = new NodeWs(`ws://127.0.0.1:${port}/api/agent/chat?vault=orchard&bypass=0&sessionId=${LONG}`);
   await new Promise((r) => { ws.on('open', r); ws.on('error', r); });
