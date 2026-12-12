@@ -15,6 +15,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { join } from 'node:path';
 import { assertAppHash, readJsonStrict, writeJsonAtomic } from '../data-consent.js';
 import { WIDGET_ID_RE, WIDGET_SIZES, type WidgetDecl, type WidgetSize } from './doc.js';
+import { isSafeInsightSlug } from '../../lab/store.js';
 
 export interface WidgetConsent {
   on: boolean;
@@ -39,10 +40,19 @@ export interface WidgetEntry {
   scriptV?: 1 | 2;
   /** Per widget (absent = an entry written before multi-widget: the legacy arm). */
   widgets?: Record<string, WidgetConsent>;
-  /** A dreamcontext source (widget-ekleme-2 D8): the vault root (realpath) whose Super it shows.
-   *  Its key is {@link dcSourceKey} of that root; no App path ever writes such an entry. */
-  dc?: { vault: string };
+  /** A dreamcontext source (widget-ekleme-2 D8): the vault root (realpath) whose Super it shows,
+   *  keyed {@link dcSourceKey} of that root; or one Lab insight of a vault (insight-widget D1),
+   *  keyed {@link labSourceKey}. No App path ever writes such an entry. */
+  dc?: DcScope;
 }
+
+/** What a dreamcontext source shows: a vault's Super widgets, or one Lab insight of a vault. */
+export type DcScope = { vault: string } | { lab: { vault: string; slug: string } };
+
+/** The vault of a Super source (null for an insight source). */
+export const dcVaultOf = (e: WidgetEntry | undefined): string | null => (e?.dc && 'vault' in e.dc ? e.dc.vault : null);
+/** The insight of an insight source (null otherwise). */
+export const dcLabOf = (e: WidgetEntry | undefined): { vault: string; slug: string } | null => (e?.dc && 'lab' in e.dc ? e.dc.lab : null);
 
 export type WidgetStore = Record<string, WidgetEntry>;
 
@@ -92,6 +102,14 @@ export function readWidgetStore(home: string): WidgetStore {
         ...(e.dc && typeof e.dc === 'object' && typeof (e.dc as { vault?: unknown }).vault === 'string' && (e.dc as { vault: string }).vault.startsWith('/')
           ? { dc: { vault: (e.dc as { vault: string }).vault } } : {}),
       };
+      // An insight source is kept only under its own key, for an absolute vault and a safe slug:
+      // a copied or edited entry never shows another insight than the one its key names.
+      if (e.dc && typeof e.dc === 'object' && 'lab' in (e.dc as object)) {
+        const lab = (e.dc as { lab?: unknown }).lab as { vault?: unknown; slug?: unknown } | null;
+        if (!lab || typeof lab.vault !== 'string' || !lab.vault.startsWith('/') || typeof lab.slug !== 'string'
+          || !isSafeInsightSlug(lab.slug) || labKeyOf(lab.vault, lab.slug) !== hash) continue;
+        entry.dc = { lab: { vault: lab.vault, slug: lab.slug } };
+      }
       // "No map" = the own property is absent; `widgets: {}` is a map (strict arm, nothing served).
       if (own(e, 'widgets')) {
         const map: Record<string, WidgetConsent> = {};
@@ -320,6 +338,72 @@ export function dcSourceKey(vaultRoot: string): string {
   return createHash('sha256').update(`dc:${dcVaultRoot(vaultRoot)}`, 'utf-8').digest('hex').slice(0, 16);
 }
 
+/** The one widget id of an insight source. */
+export const LAB_WIDGET_ID = 'insight';
+
+/** 16 hex of sha256('lab:' + vault realpath + ':' + slug), the vault already resolved. */
+export function labKeyOf(vaultReal: string, slug: string): string {
+  return createHash('sha256').update(`lab:${vaultReal}:${slug}`, 'utf-8').digest('hex').slice(0, 16);
+}
+
+/** One insight's source key (insight-widget D1): one per (project, insight). */
+export function labSourceKey(vaultRoot: string, slug: string): string {
+  return labKeyOf(dcVaultRoot(vaultRoot), slug);
+}
+
+/**
+ * Add one insight of a vault as a widget (insight-widget D4): on top, at the asked size when the
+ * render allows it. Already on: nothing moves.
+ */
+export function placeLabWidget(home: string, vaultRoot: string, slug: string, sizes: readonly WidgetSize[], size?: WidgetSize): { key: string; entry: WidgetEntry } {
+  if (!isSafeInsightSlug(slug)) throw new Error('bad insight slug');
+  const vault = dcVaultRoot(vaultRoot);
+  const key = labKeyOf(vault, slug);
+  const store = readWidgetStore(home);
+  const prev = store[key];
+  if (prev && !dcLabOf(prev)) throw new Error('that key belongs to another source');
+  const map = { ...(prev?.widgets ?? {}) };
+  if (!map[LAB_WIDGET_ID]?.on) map[LAB_WIDGET_ID] = { on: true, order: topOrder(store), size: pickSize(size, sizes)! };
+  const entry: WidgetEntry = {
+    on: true,
+    ...(prev?.keySha256 ? { keySha256: prev.keySha256 } : {}),
+    since: prev?.since ?? new Date().toISOString(),
+    ...(prev?.scriptV ? { scriptV: prev.scriptV } : {}),
+    widgets: map,
+    dc: { lab: { vault, slug } },
+  };
+  store[key] = entry;
+  write(home, store);
+  return { key, entry };
+}
+
+/**
+ * Remove one widget of a dreamcontext source by its key (an insight source's card may be gone or
+ * hidden, so it is never looked up by vault). The last one removed drops the entry and its Home
+ * Screen key. false = not on, or the key is an App's.
+ */
+export function unplaceByKey(home: string, key: string, id: string): boolean {
+  const store = readWidgetStore(home);
+  const prev = store[key];
+  if (!prev?.dc || !prev.widgets?.[id]) return false;
+  const map = { ...prev.widgets };
+  delete map[id];
+  if (!Object.values(map).some((w) => w.on)) delete store[key];
+  else store[key] = { ...prev, widgets: map };
+  write(home, store);
+  return true;
+}
+
+/** Store an insight source's new Home Screen key (the earlier copy stops). */
+export function setLabKey(home: string, key: string, phoneKey: string): boolean {
+  const store = readWidgetStore(home);
+  const e = store[key];
+  if (!dcLabOf(e) || !e.on) return false;
+  store[key] = { ...e, keySha256: keyHash(phoneKey), scriptV: 2 };
+  write(home, store);
+  return true;
+}
+
 /**
  * Add one of a vault's dreamcontext widgets (D4): on top of the board, at the asked size when
  * allowed. Already on: nothing moves. No consent: the data is his own (D8).
@@ -328,7 +412,7 @@ export function placeDcWidget(home: string, vaultRoot: string, id: DcWidgetId, s
   const key = dcSourceKey(vaultRoot);
   const store = readWidgetStore(home);
   const prev = store[key];
-  if (prev && !prev.dc) throw new Error('that key belongs to an App');
+  if (prev && !dcVaultOf(prev)) throw new Error('that key belongs to an App');
   const map = { ...(prev?.widgets ?? {}) };
   if (!map[id]?.on) map[id] = { on: true, order: topOrder(store), size: pickSize(size, DC_WIDGET_SIZES[id])! };
   const entry: WidgetEntry = {
@@ -352,11 +436,11 @@ export function unplaceDcWidget(home: string, vaultRoot: string, id: DcWidgetId)
   const key = dcSourceKey(vaultRoot);
   const store = readWidgetStore(home);
   const prev = store[key];
-  if (!prev?.dc || !prev.widgets?.[id]) return false;
-  const map = { ...prev.widgets };
+  if (!dcVaultOf(prev) || !prev!.widgets?.[id]) return false;
+  const map = { ...prev!.widgets };
   delete map[id];
   if (!Object.values(map).some((w) => w.on)) delete store[key];
-  else store[key] = { ...prev, widgets: map };
+  else store[key] = { ...prev!, widgets: map };
   write(home, store);
   return true;
 }
@@ -366,7 +450,7 @@ export function setDcKey(home: string, vaultRoot: string, key: string): boolean 
   const k = dcSourceKey(vaultRoot);
   const store = readWidgetStore(home);
   const e = store[k];
-  if (!e?.dc || !e.on) return false;
+  if (!dcVaultOf(e) || !e.on) return false;
   store[k] = { ...e, keySha256: keyHash(key), scriptV: 2 };
   write(home, store);
   return true;

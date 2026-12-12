@@ -377,7 +377,7 @@ import {
   handleAppDataShare, handleAppSyncPause, handleAppSyncResume, recoverAppPullsAtStart, runAppReadTool, runAppReadBinary, appRuntimeOf,
 } from './routes/apps.js';
 import { handleWidgetConsent, handleWidgetInstall, handleWidgetPreview, handleWidgetRefresh, handleWidgetStatus, handleWidgetToggle } from './routes/apps-widget.js';
-import { handleWidgetBoardGet, handleWidgetBoardOrder, handleWidgetBoardSize, handleDcInstall, handleDcToggle, handleWidgetGalleryGet, phoneWidgetRows } from './apps/widget-board.js';
+import { handleWidgetBoardGet, handleWidgetBoardOrder, handleWidgetBoardSize, handleDcInstall, handleDcToggle, handleWidgetGalleryGet, phoneWidgetRows, startLabWidgetTicker, stopLabWidgetTicker } from './apps/widget-board.js';
 import { setWidgetAddress, startWidgetService, stopWidgetService, syncWidgets, widgetImage, widgetInstallPage, widgetOnHashes, widgetSummary } from './apps/widget-service.js';
 import { APP_HOSTS_PER_SLUG as APP_HOSTS_CAP, AppHostStore } from './shares/app-hosts.js';
 import { createAppHostListener, type AppHostListener } from './shares/app-host-listener.js';
@@ -1928,7 +1928,12 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
           // Phone widgets: Apps whose widget is on stay awake while this server runs (owner, 2 Dec).
           // Only the desktop app's own server: a terminal `dreamcontext dashboard` beside it would open a
           // second tunnel and a second backend of the same App on the same data.
-          const startWidgets = (): void => startWidgetService({
+          const startWidgets = (): void => {
+            // Insight widgets keep their insights synced at their TTL while this server runs (D7).
+            startLabWidgetTicker();
+            startWidgetServiceNow();
+          };
+          const startWidgetServiceNow = (): void => startWidgetService({
             runTool: async (rec, tool, params) => {
               const r = await runAppReadTool(rec, tool, params);
               return r.ok ? { ok: true, status: r.status, text: r.text } : { ok: false, code: r.code, message: r.message };
@@ -1974,6 +1979,7 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
         // cloudflared is killed (SIGKILL after 3 s), awaited below inside the 5 s exit.
         const sharesDone = closeAllShares('shutdown').catch(() => undefined);
         void stopWidgetService().catch(() => undefined);
+        stopLabWidgetTicker();
         unpublishDesktopServer();
         stopAppsSweeper();
         stopAllRuntimes();

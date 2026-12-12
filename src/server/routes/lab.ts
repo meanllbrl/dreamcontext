@@ -11,6 +11,8 @@ import { resolveTweaks } from '../../lib/lab/tweaks.js';
 import { computeFunnelPrev } from '../../lib/lab/funnel.js';
 import { bindInsight, lastCheckedAt, lastConfirmedMs, normalizeSyncForce, syncInsight, syncAll } from '../../lib/lab/sync.js';
 import { labSyncJobSlots, startLabSyncJob } from '../lab-sync-job.js';
+import { autoSyncSlugs } from '../../lib/lab/auto-sync.js';
+import { holdOpen } from '../hold-open.js';
 import { readCredentials, redactSecrets, writeCredential } from '../../lib/lab/credentials.js';
 import { requiredCredentialKeys } from '../../lib/lab/required-credentials.js';
 import { LabError, type Binding, type InsightCache, type InsightManifest } from '../../lib/lab/types.js';
@@ -228,7 +230,7 @@ export async function handleLabSyncJobStart(
     // An automatic job (no force) never touches a manual-only insight (`refresh.auto: false`),
     // whatever the client asked: the client filters too, this holds an older or other client.
     if (!force && slugs) {
-      slugs = slugs.filter((s) => getInsight(contextRoot, s)?.refresh.auto !== false);
+      slugs = autoSyncSlugs(contextRoot, slugs);
       if (slugs.length === 0) {
         // Nothing to start: report the slots as they are, so the client's progress chip is unchanged.
         const { running, queued } = labSyncJobSlots(contextRoot);
@@ -278,6 +280,9 @@ export async function handleLabSync(
     return;
   }
   const force = normalizeSyncForce(body.force);
+  // One insight may run for minutes (a slow source, a script): the server's 30 s idle cut must not
+  // end this socket first, or the phone's refresh reads "could not reach the Mac" for a run that worked.
+  holdOpen(req);
   try {
     if (body.all === true) {
       const { results, failed } = await syncAll(contextRoot, { force });

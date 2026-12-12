@@ -17,6 +17,15 @@
  * come from the widget service's last read. No key or key-bearing URL in any JSON but an
  * install answer's one-time URL.
  *
+ * Insight widgets (insight-widget D1-D13): one source per (project, Lab insight), keyed
+ * `labSourceKey`; the board item carries the insight's headline (`insightHeadline`, the Lab
+ * cache's own numbers), a project no longer visible becomes a nameless card, a deleted insight a
+ * "gone" card; both are removed by key. `labWidgetTick` keeps the insights on the board synced at
+ * their TTL (automatic, never forced, never a manual-only insight).
+ *
+ *   POST /api/widgets/dc      { lab:{vault,slug}, on:true } | { key, id:'insight', on:false } → board
+ *   POST /api/widgets/dc/install { lab:{vault,slug} } → { url, expiresAt }
+ *
  * G6, the Home Screen copy of dreamcontext's widgets: `GET /__widget/<waiting|now|summary>.json`
  * on the Mac's phone host with `Authorization: Bearer <key>` and the one-time
  * `GET /__widget/install?t=`, answered by {@link phoneWidgetRows} before the phone gate's session
@@ -37,9 +46,15 @@ import { listVaults } from '../../lib/vaults.js';
 import { listApps, projectOfRecord, type AppRecord } from '../../lib/apps/registry.js';
 import { WIDGET_SIZES, type WidgetDoc, type WidgetSize } from '../../lib/apps/widget/doc.js';
 import {
-  boardSlots, dcEntryForKey, dcSeeded, dcSourceKey, dcVaultRoot, DC_WIDGET_SIZES, isDcWidgetId, markDcSeeded, newWidgetKey,
-  placeDcWidget, readWidgetStore, reorderNamed, setDcKey, setWidgetSize, unplaceDcWidget, type DcWidgetId, type WidgetStore,
+  boardSlots, dcEntryForKey, dcLabOf, dcSeeded, dcSourceKey, dcVaultOf, dcVaultRoot, DC_WIDGET_SIZES, isDcWidgetId, LAB_WIDGET_ID, labSourceKey, markDcSeeded, newWidgetKey,
+  placeDcWidget, placeLabWidget, readWidgetStore, reorderNamed, setDcKey, setLabKey, setWidgetSize, unplaceByKey, unplaceDcWidget, type DcWidgetId, type WidgetStore,
 } from '../../lib/apps/widget/store.js';
+import { getInsight, isSafeInsightSlug, listInsights, readCache } from '../../lib/lab/store.js';
+import { insightTtlMinutes, lastConfirmedMs } from '../../lib/lab/sync.js';
+import { insightFallbackDoc, insightHeadline, labWidgetSizes, type InsightHeadline } from '../../lib/lab/widget-headline.js';
+import { autoSyncSlugs } from '../../lib/lab/auto-sync.js';
+import type { InsightManifest } from '../../lib/lab/types.js';
+import { startLabSyncJob } from '../lab-sync-job.js';
 import { phoneScript, phoneScriptName } from '../../lib/apps/widget/phone-script.js';
 import { readSuperState, superStatePath } from '../../lib/super/store.js';
 import { superDigestFor } from '../../lib/super/phone-mirror.js';
@@ -55,6 +70,8 @@ const DC_EVERY = 15;
 const TICKET_TTL_MS = 10 * 60_000;
 const FAIL_WINDOW_MS = 10 * 60_000;
 const FAIL_LIMIT = 30;
+/** An insight widget's vault is synced at most this often by the tick (D7). */
+const LAB_TICK_MS = 5 * 60_000;
 const DC_WORDS: Readonly<Record<DcWidgetId, { title: string; unit: string; empty: string; line: string }>> = {
   waiting: { title: 'Waiting on you', unit: 'waiting', empty: 'Nothing waits on you', line: 'What the Agenda says waits on you' },
   now: { title: 'Now', unit: 'in progress', empty: 'Nothing in progress', line: "What the Super is on now" },
@@ -73,6 +90,20 @@ export interface BoardDeps {
   superMtime: (contextRoot: string) => number;
   appFace: typeof widgetBoardFace;
   now: () => number;
+  /** One insight's manifest and headline (contained reads), or null when it is gone. */
+  lab: (contextRoot: string, slug: string, now: number) => { manifest: InsightManifest; headline: InsightHeadline } | null;
+  /** How many insights a vault has (the picker's project list). */
+  labCount: (contextRoot: string) => number;
+  /** Start an automatic sync of these insights (never forced). */
+  labSync: (contextRoot: string, slugs: string[]) => void;
+}
+
+/** One insight's headline from the Lab store (D9): the same cache, `latest` and age as its Lab card. */
+export function readLabHeadline(contextRoot: string, slug: string, now: number): { manifest: InsightManifest; headline: InsightHeadline } | null {
+  const manifest = getInsight(contextRoot, slug);
+  if (!manifest) return null;
+  const cache = readCache(contextRoot, slug);
+  return { manifest, headline: insightHeadline(manifest, cache, lastConfirmedMs(contextRoot, slug, cache), insightTtlMinutes(manifest), now) };
 }
 
 const realDeps: BoardDeps = {
@@ -86,11 +117,17 @@ const realDeps: BoardDeps = {
   superMtime: (cr) => { try { return statSync(superStatePath(cr)).mtimeMs; } catch { return 0; } },
   appFace: widgetBoardFace,
   now: () => Date.now(),
+  lab: readLabHeadline,
+  labCount: (cr) => listInsights(cr).length,
+  labSync: (cr, slugs) => { startLabSyncJob(cr, { slugs }); },
 };
 
 let deps: BoardDeps = realDeps;
 /** `first`: the widget the owner pressed "Put on iPhone Home Screen" on; the script draws it by default. */
-const tickets = new Map<string, { root: string; exp: number; first?: DcWidgetId }>();
+type Ticket = { kind: 'vault'; root: string; exp: number; first?: DcWidgetId } | { kind: 'lab'; root: string; slug: string; exp: number };
+const tickets = new Map<string, Ticket>();
+/** When the tick last started a sync per vault root (D7). */
+const labTicked = new Map<string, number>();
 
 /** The widgets of a dc entry that are on, in board order (Waiting on you first). */
 const dcOn = (entry: WidgetStore[string] | undefined): DcWidgetId[] =>
@@ -102,6 +139,7 @@ export function setBoardDepsForTests(next: Partial<BoardDeps> | null): void {
   deps = next ? { ...realDeps, ...next } : realDeps;
   tickets.clear();
   fails.clear();
+  labTicked.clear();
 }
 
 // ─── Who asks, which vaults it sees ─────────────────────────────────────────
@@ -173,6 +211,9 @@ export interface BoardItem {
   /** A Home Screen copy holds a key for this source. */
   installed: boolean;
   every: number;
+  /** An insight widget: its headline; `gone` = the insight was deleted; `hidden` = its project is
+   *  not open to this device (no name, slug, title or number). */
+  lab?: { slug: string; title: string; headline: InsightHeadline | null; gone?: true } | { hidden: true };
 }
 
 export interface Board { items: BoardItem[]; homeScreen: { dc: 'ok' | 'no_fixed_host' } }
@@ -247,9 +288,29 @@ export async function buildBoard(c: Caller, opts: { seed?: boolean } = {}): Prom
   const items: BoardItem[] = [];
   for (const slot of boardSlots(store)) {
     const entry = store[slot.source];
+    const lab = dcLabOf(entry);
+    if (lab) {
+      if (slot.id !== LAB_WIDGET_ID) continue;
+      const base = { source: 'dc' as const, key: slot.source, id: LAB_WIDGET_ID, state: 'on' as const, doc: null, image: null, error: null, installed: !!entry.keySha256, every: DC_EVERY };
+      const v = vaults.find((x) => x.root === lab.vault);
+      if (!v) {
+        const size = slot.size ?? 'medium';
+        items.push({ ...base, vault: '', title: '', size, sizes: [size], fetchedAt: null, lab: { hidden: true } });
+        continue;
+      }
+      const r = deps.lab(v.contextRoot, lab.slug, deps.now());
+      if (!r) {
+        const sizes: WidgetSize[] = ['small', 'medium'];
+        items.push({ ...base, vault: v.name, title: lab.slug, size: sizeOf(slot.size, sizes), sizes, fetchedAt: null, lab: { slug: lab.slug, title: lab.slug, headline: null, gone: true } });
+        continue;
+      }
+      const sizes = labWidgetSizes(r.manifest.render);
+      items.push({ ...base, vault: v.name, title: r.headline.title, size: sizeOf(slot.size, sizes), sizes, fetchedAt: r.headline.lastOkAt, lab: { slug: lab.slug, title: r.headline.title, headline: r.headline } });
+      continue;
+    }
     if (entry.dc) {
       if (!isDcWidgetId(slot.id)) continue;
-      const v = vaults.find((x) => x.root === entry.dc!.vault);
+      const v = vaults.find((x) => x.root === dcVaultOf(entry));
       if (!v) continue;
       const f = await facts(v);
       const sizes = [...DC_WIDGET_SIZES[slot.id]];
@@ -295,7 +356,10 @@ export interface GallerySource {
   widgets: Array<{ id: string; title: string; line: string; sizes: WidgetSize[]; every: number; added: boolean; state?: 'on' | 'changed' | 'off'; doc?: WidgetDoc | null; rows?: string[]; count?: number }>;
 }
 
-export async function buildGallery(c: Caller): Promise<{ sources: GallerySource[] }> {
+/** A project the Insight picker offers (D4): visible, with at least one insight. */
+export interface InsightProject { vault: string; count: number }
+
+export async function buildGallery(c: Caller): Promise<{ sources: GallerySource[]; insightProjects: InsightProject[] }> {
   const vaults = visibleVaults(c);
   const facts = superReader();
   const home = deps.home();
@@ -305,7 +369,7 @@ export async function buildGallery(c: Caller): Promise<{ sources: GallerySource[
     const f = await facts(v);
     if (!f.handed) continue;
     const key = dcSourceKey(v.path);
-    const entry = store[key]?.dc ? store[key] : undefined;
+    const entry = dcVaultOf(store[key]) ? store[key] : undefined;
     sources.push({
       source: 'dc', key, name: 'dreamcontext', vault: v.name,
       widgets: (['waiting', 'now'] as const).map((id) => {
@@ -324,7 +388,13 @@ export async function buildGallery(c: Caller): Promise<{ sources: GallerySource[
       widgets: a.widgets.map((w) => ({ id: w.decl.id, title: w.decl.title, line: '', sizes: [...w.decl.sizes], every: w.decl.every, added: w.state !== 'off', state: w.state })),
     });
   }
-  return { sources };
+  const insightProjects: InsightProject[] = [];
+  for (const v of vaults) {
+    let count = 0;
+    try { count = deps.labCount(v.contextRoot); } catch { count = 0; }
+    if (count > 0) insightProjects.push({ vault: v.name, count });
+  }
+  return { sources, insightProjects };
 }
 
 // ─── Routes ─────────────────────────────────────────────────────────────────
@@ -399,6 +469,32 @@ export async function handleDcToggle(req: IncomingMessage, res: ServerResponse):
   const c = gate(req, res, true);
   if (!c) return;
   const body = (await parseJsonBody(req)) ?? {};
+  // An insight widget is added by project and slug, and removed by its source key (its card may be
+  // gone or its project hidden, so it is never looked up by name).
+  if (body.lab !== undefined) {
+    const lab = body.lab as { vault?: unknown; slug?: unknown } | null;
+    if (body.on !== true || !lab || typeof lab !== 'object' || typeof lab.slug !== 'string' || !isSafeInsightSlug(lab.slug)) {
+      sendError(res, 400, 'bad_body', 'Send {"lab": {"vault", "slug"}, "on": true}.');
+      return;
+    }
+    const v = vaultOf(c, lab.vault, res);
+    if (!v) return;
+    const r = deps.lab(v.contextRoot, lab.slug, deps.now());
+    if (!r) { sendError(res, 404, 'insight_not_found', 'That insight is not in this project.'); return; }
+    placeLabWidget(deps.home(), v.path, lab.slug, labWidgetSizes(r.manifest.render), 'medium');
+    bumpWidgets();
+    answer(res, await buildBoard(c));
+    return;
+  }
+  if (typeof body.key === 'string') {
+    if (!KEY_RE.test(body.key) || body.id !== LAB_WIDGET_ID || body.on !== false) { sendError(res, 400, 'bad_body', 'Send {"key", "id": "insight", "on": false}.'); return; }
+    const board = await buildBoard(c);
+    if (!board.items.some((i) => i.key === body.key && i.id === LAB_WIDGET_ID && i.lab)) { sendError(res, 403, 'not_on_board', 'That widget is not on your board.'); return; }
+    unplaceByKey(deps.home(), body.key, LAB_WIDGET_ID);
+    bumpWidgets();
+    answer(res, await buildBoard(c));
+    return;
+  }
   if (!isDcWidgetId(body.id) || typeof body.on !== 'boolean') { sendError(res, 400, 'bad_body', 'Send {"vault", "id": "waiting"|"now", "on": true|false}.'); return; }
   const v = vaultOf(c, body.vault, res);
   if (!v) return;
@@ -422,21 +518,86 @@ export async function handleDcInstall(req: IncomingMessage, res: ServerResponse)
   if (!c) { sendError(res, 403, 'forbidden', 'Not here.'); return; }
   if (!ownerInstallGate(req, res)) return;
   const body = (await parseJsonBody(req)) ?? {};
+  if (body.lab !== undefined) { await labInstall(c, body.lab, res); return; }
   const v = vaultOf(c, body.vault, res);
   if (!v) return;
   const entry = readWidgetStore(deps.home())[dcSourceKey(v.path)];
-  if (!entry?.dc || !entry.on) { sendError(res, 409, 'widget_off', 'Add one of its widgets first.'); return; }
+  if (!dcVaultOf(entry) || !entry!.on) { sendError(res, 409, 'widget_off', 'Add one of its widgets first.'); return; }
   if (body.id !== undefined && !isDcWidgetId(body.id)) { sendError(res, 400, 'bad_body', 'Send {"vault", "id": "waiting"|"now"}.'); return; }
   const first = body.id as DcWidgetId | undefined;
   if (first && !dcOn(entry).includes(first)) { sendError(res, 409, 'widget_off', 'Add this widget first.'); return; }
   const origin = deps.phoneOrigin();
   if (!deps.fixedHost() || !origin) { sendError(res, 409, 'no_fixed_host', "Needs your Mac's fixed address. It is on a temporary one now."); return; }
   const now = deps.now();
-  for (const [k, t] of tickets) if (t.root === v.root || t.exp <= now) tickets.delete(k);
+  for (const [k, t] of tickets) if ((t.kind === 'vault' && t.root === v.root) || t.exp <= now) tickets.delete(k);
   const ticket = randomBytes(16).toString('hex');
-  tickets.set(ticket, { root: v.root, exp: now + TICKET_TTL_MS, first });
+  tickets.set(ticket, { kind: 'vault', root: v.root, exp: now + TICKET_TTL_MS, first });
   res.setHeader('Cache-Control', 'no-store');
   sendJson(res, 200, { url: `${origin}/__widget/install?t=${ticket}`, expiresAt: new Date(now + TICKET_TTL_MS).toISOString() });
+}
+
+/** `POST /api/widgets/dc/install {lab:{vault, slug}}`: one insight's Home Screen copy (I4). */
+async function labInstall(c: Caller, raw: unknown, res: ServerResponse): Promise<void> {
+  const lab = raw as { vault?: unknown; slug?: unknown } | null;
+  if (!lab || typeof lab !== 'object' || typeof lab.slug !== 'string' || !isSafeInsightSlug(lab.slug)) { sendError(res, 400, 'bad_body', 'Send {"lab": {"vault", "slug"}}.'); return; }
+  const v = vaultOf(c, lab.vault, res);
+  if (!v) return;
+  const entry = readWidgetStore(deps.home())[labSourceKey(v.path, lab.slug)];
+  if (dcLabOf(entry)?.slug !== lab.slug || !entry!.on || !entry!.widgets?.[LAB_WIDGET_ID]?.on) { sendError(res, 409, 'widget_off', 'Add this widget first.'); return; }
+  if (!deps.lab(v.contextRoot, lab.slug, deps.now())) { sendError(res, 404, 'insight_not_found', 'That insight is not in this project.'); return; }
+  const origin = deps.phoneOrigin();
+  if (!deps.fixedHost() || !origin) { sendError(res, 409, 'no_fixed_host', "Needs your Mac's fixed address. It is on a temporary one now."); return; }
+  const now = deps.now();
+  for (const [k, t] of tickets) if ((t.kind === 'lab' && t.root === v.root && t.slug === lab.slug) || t.exp <= now) tickets.delete(k);
+  const ticket = randomBytes(16).toString('hex');
+  tickets.set(ticket, { kind: 'lab', root: v.root, slug: lab.slug, exp: now + TICKET_TTL_MS });
+  res.setHeader('Cache-Control', 'no-store');
+  sendJson(res, 200, { url: `${origin}/__widget/install?t=${ticket}`, expiresAt: new Date(now + TICKET_TTL_MS).toISOString() });
+}
+
+// ─── The sync driver (D7, I5) ────────────────────────────────────────────────
+
+/**
+ * One pass: for each visible vault with insight widgets on, at most once per 5 minutes, start an
+ * AUTOMATIC sync of those insights (TTL and error backoff stay the sync's own gate; a manual-only
+ * insight is never named). Nothing runs while dreamcontext is closed.
+ */
+export function labWidgetTick(): void {
+  const store = readWidgetStore(deps.home());
+  const byRoot = new Map<string, Set<string>>();
+  for (const e of Object.values(store)) {
+    const lab = dcLabOf(e);
+    if (!lab || !e.on || !e.widgets?.[LAB_WIDGET_ID]?.on || !isSafeInsightSlug(lab.slug)) continue;
+    const set = byRoot.get(lab.vault) ?? new Set<string>();
+    set.add(lab.slug);
+    byRoot.set(lab.vault, set);
+  }
+  const now = deps.now();
+  for (const v of visibleVaults('rows')) {
+    const slugs = byRoot.get(v.root);
+    if (!slugs?.size) continue;
+    if (now - (labTicked.get(v.root) ?? Number.NEGATIVE_INFINITY) < LAB_TICK_MS) continue;
+    labTicked.set(v.root, now);
+    const auto = autoSyncSlugs(v.contextRoot, [...slugs]);
+    // An empty list would start a sync of the WHOLE board: never.
+    if (!auto.length) continue;
+    try { deps.labSync(v.contextRoot, auto); } catch { /* the next pass tries again */ }
+  }
+}
+
+let labTimer: NodeJS.Timeout | null = null;
+
+/** With the desktop server: the insight widgets' sync driver, once a minute (each vault ≤ once / 5 min). */
+export function startLabWidgetTicker(): void {
+  if (labTimer) return;
+  labTimer = setInterval(() => { try { labWidgetTick(); } catch { /* next minute */ } }, 60_000);
+  labTimer.unref?.();
+  try { labWidgetTick(); } catch { /* next minute */ }
+}
+
+export function stopLabWidgetTicker(): void {
+  if (labTimer) clearInterval(labTimer);
+  labTimer = null;
 }
 
 // ─── G6: the Home Screen copy on the Mac's phone host ───────────────────────
@@ -467,9 +628,9 @@ function failed(ip: string): void {
 
 /** The vault a dc entry names, while it is registered and exposed (C6), else null. */
 function liveVault(store: WidgetStore, source: string): VaultView | null {
-  const e = store[source];
-  if (!e?.dc) return null;
-  return visibleVaults('rows').find((v) => v.root === e.dc!.vault && dcSourceKey(v.path) === source) ?? null;
+  const vault = dcVaultOf(store[source]);
+  if (!vault) return null;
+  return visibleVaults('rows').find((v) => v.root === vault && dcSourceKey(v.path) === source) ?? null;
 }
 
 /**
@@ -490,12 +651,16 @@ async function answerRows(req: IncomingMessage, res: ServerResponse, pathname: s
   if (method !== 'GET' || !ip) { gone(res); return; }
   if (blocked(ip)) { res.setHeader('Retry-After', String(FAIL_WINDOW_MS / 1000)); sendRows(res, 429, { error: 'slow_down' }); return; }
   if (pathname === '/__widget/install') { await installRows(req, res, ip); return; }
-  const m = /^\/__widget\/(waiting|now|summary)\.json$/.exec(pathname);
+  const m = /^\/__widget\/(waiting|now|summary|insight)\.json$/.exec(pathname);
   const key = /^Bearer ([A-Za-z0-9_-]{20,128})$/.exec(String(req.headers.authorization ?? ''))?.[1] ?? '';
   const store = readWidgetStore(deps.home());
   const hit = key ? dcEntryForKey(store, key) : null;
   if (!hit) { failed(ip); gone(res); return; }
   if (!m) { gone(res); return; }
+  const lab = dcLabOf(hit.entry);
+  if (lab) { labRows(res, hit.source, hit.entry, lab, m[1]); return; }
+  // A vault key never answers an insight.
+  if (m[1] === 'insight') { gone(res); return; }
   // summary.json = the first widget that is on (an App's empty Parameter does the same, `pick(null)`).
   const id: DcWidgetId | undefined = m[1] === 'summary' ? dcOn(hit.entry)[0] : (m[1] as DcWidgetId);
   const v = liveVault(store, hit.source);
@@ -513,6 +678,28 @@ async function answerRows(req: IncomingMessage, res: ServerResponse, pathname: s
   });
 }
 
+/**
+ * An insight source's Home Screen answer (I4, D11): only `insight` or `summary`, only while the
+ * entry is on, the host is fixed, the vault visible and the insight there; anything else is the
+ * same 404, decided before any Lab file is read. The body is the headline, the source key as `ref`
+ * (never the bearer key) and a fallback doc for an older script.
+ */
+function labRows(res: ServerResponse, source: string, entry: WidgetStore[string], lab: { vault: string; slug: string }, id: string): void {
+  if (id !== 'insight' && id !== 'summary') { gone(res); return; }
+  if (!entry.on || !entry.widgets?.[LAB_WIDGET_ID]?.on || !deps.fixedHost() || !isSafeInsightSlug(lab.slug)) { gone(res); return; }
+  const v = visibleVaults('rows').find((x) => x.root === lab.vault && labSourceKey(x.path, lab.slug) === source);
+  if (!v) { gone(res); return; }
+  const r = deps.lab(v.contextRoot, lab.slug, deps.now());
+  if (!r) { gone(res); return; }
+  const h = r.headline;
+  sendRows(res, 200, {
+    v: 1, app: { name: v.name },
+    widget: { id: LAB_WIDGET_ID, title: h.title, sizes: labWidgetSizes(h.render), every: DC_EVERY },
+    every: DC_EVERY, fetchedAt: new Date(deps.now()).toISOString(),
+    headline: h, ref: source, doc: insightFallbackDoc(h),
+  });
+}
+
 async function installRows(req: IncomingMessage, res: ServerResponse, ip: string): Promise<void> {
   const lang = pageLang(req);
   let t = '';
@@ -521,14 +708,16 @@ async function installRows(req: IncomingMessage, res: ServerResponse, ip: string
   if (ticket) tickets.delete(t);
   const origin = deps.phoneOrigin();
   const store = readWidgetStore(deps.home());
+  if (ticket?.kind === 'lab') { labInstallRows(res, ip, lang, ticket, store, origin); return; }
   const v = ticket && ticket.exp > deps.now() ? visibleVaults('rows').find((x) => x.root === ticket.root) ?? null : null;
   const source = v ? dcSourceKey(v.path) : '';
   const entry = v ? store[source] : undefined;
-  if (!v || !entry?.dc || !entry.on || !deps.fixedHost() || !origin) { failed(ip); sendPage(res, 410, gonePage(lang), true); return; }
-  const many = visibleVaults('rows').filter((x) => store[dcSourceKey(x.path)]?.dc).length > 1;
+  if (!v || !dcVaultOf(entry) || !entry!.on || !deps.fixedHost() || !origin) { failed(ip); sendPage(res, 410, gonePage(lang), true); return; }
+  const vt = ticket as Extract<Ticket, { kind: 'vault' }>;
+  const many = visibleVaults('rows').filter((x) => dcVaultOf(store[dcSourceKey(x.path)])).length > 1;
   const on = dcOn(entry);
   // The pressed widget, while it is still on; else the script asks the summary (the first one on).
-  const first = ticket?.first && on.includes(ticket.first) ? ticket.first : undefined;
+  const first = vt.first && on.includes(vt.first) ? vt.first : undefined;
   // A copy made for one widget carries its name, so saving it never turns another widget's copy into it.
   const base = many ? `dreamcontext ${v.name}` : 'dreamcontext';
   const name = first ? `${base} ${DC_WORDS[first].title}` : base;
@@ -547,4 +736,22 @@ async function installRows(req: IncomingMessage, res: ServerResponse, ip: string
     first,
     lang,
   }), true);
+}
+
+/** An insight ticket's one-time page (I4): re-validated now, then the key is minted and rotated. */
+function labInstallRows(res: ServerResponse, ip: string, lang: ReturnType<typeof pageLang>, ticket: Extract<Ticket, { kind: 'lab' }>, store: WidgetStore, origin: string | null): void {
+  const v = ticket.exp > deps.now() ? visibleVaults('rows').find((x) => x.root === ticket.root) ?? null : null;
+  const source = v ? labSourceKey(v.path, ticket.slug) : '';
+  const entry = v ? store[source] : undefined;
+  const r = v && dcLabOf(entry)?.slug === ticket.slug && entry!.on && entry!.widgets?.[LAB_WIDGET_ID]?.on ? deps.lab(v.contextRoot, ticket.slug, deps.now()) : null;
+  if (!v || !r || !deps.fixedHost() || !origin) { failed(ip); sendPage(res, 410, gonePage(lang), true); return; }
+  const name = `${r.headline.title} · ${v.name}`;
+  const key = newWidgetKey();
+  let script: string;
+  try {
+    script = phoneScript({ origin, fixed: true, key, every: DC_EVERY, name, appKey: source, first: LAB_WIDGET_ID });
+  } catch { sendPage(res, 410, gonePage(lang), true); return; }
+  if (!setLabKey(deps.home(), source, key)) { sendPage(res, 410, gonePage(lang), true); return; }
+  bumpWidgets();
+  sendPage(res, 200, installPage({ what: r.headline.title, scriptName: phoneScriptName(name), script, params: [], lang }), true);
 }

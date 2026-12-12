@@ -306,6 +306,11 @@ export const FRESHNESS_MARKER_MAX = 256;
 const FRESHNESS_AS_OF_MAX = 64;
 const FRESHNESS_NOTE_MAX = 280;
 
+/** The insight's TTL in minutes (the sync gate's own rule; the phone widget's freshness reads it). */
+export function insightTtlMinutes(manifest: InsightManifest): number {
+  return ttlOf(manifest);
+}
+
 function ttlOf(manifest: InsightManifest): number {
   const ttl = manifest.refresh?.ttl_minutes;
   return typeof ttl === 'number' && Number.isFinite(ttl) && ttl > 0 ? ttl : DEFAULT_TTL_MINUTES;

@@ -98,6 +98,9 @@ export const GLOBAL_PER_VAULT: Readonly<Partial<Record<GlobalKind, readonly Stam
   vaults: [file('context', 'state/.config.json'), tree('context', 'assets')],
   threads: [tree('context', 'automations/posts'), tree('context', 'automations/threads')],
   supers: [file('context', 'state/.super-agent.json'), tree('context', 'state/.super/members')],
+  // Insight widgets (insight-widget D8): a sync from anywhere (CLI, Lab page, job, the phone's refresh)
+  // writes the cache, or only the freshness sidecar when upstream is unchanged; an open board re-reads.
+  widgets: [tree('context', 'lab/cache'), file('context', 'state/.lab-freshness.json')],
 };
 
 /** Global members' per-project posts and runs, under `~/.dreamcontext/agents/<slug>/projects/<key>/`. */
