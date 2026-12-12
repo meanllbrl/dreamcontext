@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { KEEPER_FILE, LeaseKeeper, readKeeperRecord, type AppListenerLink, type LeaseKeeperDeps } from '../../src/lib/handsfree/mac/lease-keeper.js';
+import { KEEPER_FILE, KEEPER_OUTSIDE_PROOF_MS, LeaseKeeper, readKeeperRecord, type AppListenerLink, type LeaseKeeperDeps } from '../../src/lib/handsfree/mac/lease-keeper.js';
 import { EdgeError, type EdgeClient, type LeaseGrant, type LeaseHostsWant } from '../../src/lib/handsfree/mac/edge-client.js';
 import { ensureIdentity, macStoreDir, writeEdgeRecord, writeStoreJson } from '../../src/lib/handsfree/mac/identity.js';
 import { LEASE_CONFIG_FILE, LEASE_FILE, readLeaseRecord, writeLeaseFiles } from '../../src/lib/handsfree/mac/lease.js';
@@ -70,6 +70,7 @@ function deps(over: Partial<LeaseKeeperDeps> = {}): LeaseKeeperDeps {
       };
     },
     probe: async (t) => { probes.push(t); return true; },
+    lastOutsideRequestAt: () => null,
     isAlive: () => false,
     commandOf: () => '',
     kill: vi.fn(),
@@ -664,5 +665,86 @@ describe('an edge built before App hosts (its grant has no `hosts`, it has no PU
     await wait(60);
     expect(asks()).toEqual(['lease {"base":true,"apps":[]}', `put lease00000000002 {"base":true,"apps":["${K1}"]}`]);
     expect(k.hosts()).toEqual([BASE, host(K1)]);
+  });
+});
+
+describe('a probe miss never closes a tunnel the phone is using (owner report 2026-12-13)', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** A probe that misses after its 90 s budget; the phone may come in for `phoneHost` meanwhile. */
+  function world(o: { phoneHost?: string | null; phoneBeforeRun?: boolean } = {}) {
+    const w = { t: 1_000_000, arrivals: new Map<string, number>(), asked: 0, probeOk: false };
+    if (o.phoneBeforeRun) w.arrivals.set(BASE, w.t - 30_000);
+    const d = deps({
+      now: () => w.t,
+      lastOutsideRequestAt: (h) => w.arrivals.get(h) ?? null,
+      probe: async () => {
+        w.asked += 1;
+        if (o.phoneHost) w.arrivals.set(o.phoneHost, w.t + 20_000);
+        w.t += 90_000;
+        return w.probeOk;
+      },
+    });
+    return { w, d };
+  }
+
+  it('the phone came in through this run while the probe missed: the run stays up, nothing is unleased or stopped', async () => {
+    const { d } = world({ phoneHost: BASE });
+    const k = new LeaseKeeper(d);
+    await expect(k.want('handsfree', { phonePort: 41234, probeNonce: 'n' })).resolves.toBe(`https://${BASE}`);
+    expect(k.state().phase).toBe('up');
+    expect(k.hosts()).toEqual([BASE]);
+    expect(calls.some((c) => c.startsWith('unlease') || c === 'tunnel:stop')).toBe(false);
+  });
+
+  it('no phone request: the miss ends the run as before', async () => {
+    const { d } = world();
+    const k = new LeaseKeeper(d);
+    await expect(k.want('handsfree', { phonePort: 41234, probeNonce: 'n' })).rejects.toThrow('lease_unreachable');
+    expect(calls).toContain('unlease lease00000000001');
+  });
+
+  it('a request through the quick fallback (another host) proves nothing about the lease', async () => {
+    const { d } = world({ phoneHost: 'random-words.trycloudflare.com' });
+    const k = new LeaseKeeper(d);
+    await expect(k.want('handsfree', { phonePort: 41234, probeNonce: 'n' })).rejects.toThrow('lease_unreachable');
+  });
+
+  it('a request through an earlier run of the same host proves nothing about this run', async () => {
+    const { d } = world({ phoneBeforeRun: true });
+    const k = new LeaseKeeper(d);
+    await expect(k.want('handsfree', { phonePort: 41234, probeNonce: 'n' })).rejects.toThrow('lease_unreachable');
+  });
+
+  it('the run kept on proof is probed again later: it stays while the phone keeps coming, ends once probe and phone both go quiet', async () => {
+    vi.useFakeTimers();
+    const { w, d } = world({ phoneHost: BASE });
+    const k = new LeaseKeeper(d);
+    await k.want('handsfree', { phonePort: 41234, probeNonce: 'n' });
+    expect(w.asked).toBe(1);
+    // The recheck misses, but the phone came in during it: kept up again.
+    w.t += KEEPER_OUTSIDE_PROOF_MS;
+    await vi.advanceTimersByTimeAsync(KEEPER_OUTSIDE_PROOF_MS);
+    expect(w.asked).toBe(2);
+    expect(k.state().phase).toBe('up');
+    expect(calls.some((c) => c.startsWith('unlease'))).toBe(false);
+    // The phone goes quiet and the next recheck misses: the run ends.
+    d.probe = async () => { w.asked += 1; w.t += 90_000; return false; };
+    w.t += KEEPER_OUTSIDE_PROOF_MS;
+    await vi.advanceTimersByTimeAsync(KEEPER_OUTSIDE_PROOF_MS);
+    expect(w.asked).toBe(3);
+    expect(calls).toContain('unlease lease00000000001');
+    expect(k.state().lastError).toBe('lease_unreachable');
+    await k.shutdown();
+  });
+
+  it('the proof recheck dies with the lease: a shutdown before it fires never probes again', async () => {
+    vi.useFakeTimers();
+    const { w, d } = world({ phoneHost: BASE });
+    const k = new LeaseKeeper(d);
+    await k.want('handsfree', { phonePort: 41234, probeNonce: 'n' });
+    await k.shutdown();
+    await vi.advanceTimersByTimeAsync(KEEPER_OUTSIDE_PROOF_MS * 2);
+    expect(w.asked).toBe(1);
   });
 });

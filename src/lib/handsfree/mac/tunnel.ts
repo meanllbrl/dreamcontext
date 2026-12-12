@@ -556,10 +556,16 @@ export async function resolveFreshName(hostname: string, st: FreshDnsStages = re
  * One GET over https to a fresh name: resolved FIRST ({@link resolveFreshName}, its own timers),
  * so `timeoutMs` covers only the connection and the answer. TLS is still verified against the
  * hostname; only the address comes from the lookup.
+ *
+ * Every ask opens its OWN connection (`agent: false`). Node's shared https agent keeps sockets
+ * alive, and asks 1 s apart never let one idle out: the long-running server reused the socket of
+ * its first ask, opened while cloudflared was still connecting, for the whole 90 s budget and saw
+ * the tunnel as dead while the same probe from a fresh process passed in 2.5 s (owner report
+ * 2026-12-13; measured: one local port for every ask without it, a new one per ask with it).
  */
-export async function getWithFreshDns(url: string, header: string, timeoutMs = 5000): Promise<{ status: number; value: string | null }> {
+export async function getWithFreshDns(url: string, header: string, timeoutMs = 5000, st: FreshDnsStages = realStages): Promise<{ status: number; value: string | null }> {
   const u = new URL(url);
-  const address = await resolveFreshName(u.hostname);
+  const address = await resolveFreshName(u.hostname, st);
   return new Promise((resolveGet, reject) => {
     const lookup = (_h: string, opts: { all?: boolean } | ((...a: unknown[]) => void), cb?: (...a: unknown[]) => void): void => {
       const done = (typeof opts === 'function' ? opts : cb)!;
@@ -567,7 +573,7 @@ export async function getWithFreshDns(url: string, header: string, timeoutMs = 5
     };
     const req = https.request({
       host: u.hostname, servername: u.hostname, port: 443, path: u.pathname + u.search, method: 'GET',
-      lookup: lookup as never, timeout: timeoutMs, headers: { 'Cache-Control': 'no-store' },
+      agent: false, lookup: lookup as never, timeout: timeoutMs, headers: { 'Cache-Control': 'no-store' },
     }, (res) => {
       res.resume();
       const raw = res.headers[header.toLowerCase()];

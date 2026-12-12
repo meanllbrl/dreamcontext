@@ -35,6 +35,7 @@ import {
   type LeaseIngress, type LeaseRecord, type LeaseTunnel,
 } from './lease.js';
 import * as tunnel from './tunnel.js';
+import { lastPhoneRequestAt } from '../../phone-request-log.js';
 
 /** The keeper's crash record in the Mac store. */
 export const KEEPER_FILE = 'keeper.json';
@@ -42,6 +43,11 @@ export const KEEPER_FILE = 'keeper.json';
  *  can take over a minute to route at Cloudflare (go-live saw 90 s); at 30 s the start fell back
  *  to a random quick address while the permanent one was still coming up (7 Dec). */
 export const KEEPER_PROBE_BUDGET_MS = 90_000;
+/** A phone request this recent proves the tunnel reaches this Mac from outside: a probe miss then
+ *  keeps the run up (owner 2026-12-13: a tunnel the phone used minutes ago is never closed over
+ *  the Mac's own failed probe). The run is probed again after this long, and ends only when that
+ *  probe misses too and no phone request came in meanwhile. */
+export const KEEPER_OUTSIDE_PROOF_MS = 5 * 60_000;
 /** D13: a wanted lease that could not come up is tried again after this, doubling up to the max. */
 export const KEEPER_RETRY_MS = 60_000;
 export const KEEPER_RETRY_MAX_MS = 15 * 60_000;
@@ -106,6 +112,10 @@ export interface LeaseKeeperDeps {
   makeSupervisor?: (o: tunnel.SupervisorOptions, e: tunnel.SupervisorEvents) => SupervisorLike;
   /** The reachability probe (C2): true once `target` answers its nonce. */
   probe?: (target: tunnel.ProbeTarget) => Promise<boolean>;
+  /** When the phone last reached this Mac through the tunnel for `host` (ms, null = never); defaults
+   *  to the phone listener's own record ({@link lastPhoneRequestAt}). */
+  lastOutsideRequestAt?: (host: string) => number | null;
+  now?: () => number;
   isAlive?: (pid: number) => boolean;
   commandOf?: (pid: number) => string;
   kill?: (pid: number, sig: NodeJS.Signals) => void;
@@ -157,6 +167,8 @@ export class LeaseKeeper {
   private sup: SupervisorLike | null = null;
   private bin: string | null = null;
   private runUrl: string | null = null;
+  /** When this run's cloudflared was started: only a phone request after it proves THIS run. */
+  private runStartedAt = 0;
   private baseLive = false;
   private phase: KeeperPhase = 'off';
   private lastError: unknown = null;
@@ -175,6 +187,8 @@ export class LeaseKeeper {
   /** The live lease came from such an edge: it has no `PUT /v1/lease/hosts` either. */
   private leaseFromLegacyEdge = false;
   private recheckTimer: NodeJS.Timeout | null = null;
+  /** A run kept up on the phone's proof after a probe miss is probed again on this timer. */
+  private proofTimer: NodeJS.Timeout | null = null;
   private lastRecheck = 0;
   private recovery: Promise<KeeperRecovery> | null = null;
   private readonly subs: { [K in keyof KeeperEvents]: Set<(e: KeeperEvents[K]) => void> } = {
@@ -659,14 +673,52 @@ export class LeaseKeeper {
       header: t.header, path: t.path, budgetMs: KEEPER_PROBE_BUDGET_MS,
       onMiss: (m) => console.warn(`[lease-keeper] probe ${new URL(t.url).hostname}${t.path} missed after ${m.asks} asks; last: ${m.last}`),
     }));
-    const ok = target ? await probe(target) : true;
+    let ok = target ? await probe(target) : true;
     const baseHere = !!this.hf && rec.hosts.includes(rec.hostname);
+    if (!ok && baseHere) {
+      // The probe is the Mac asking itself; the phone reaching the listener is the real thing.
+      const ago = this.phoneProofAgoMs(rec.hostname);
+      if (ago !== null) {
+        console.warn(`[lease-keeper] probe missed, but the phone reached this Mac ${Math.round(ago / 1000)} s ago: the tunnel stays up and is probed again in ${KEEPER_OUTSIDE_PROOF_MS / 60_000} min`);
+        this.scheduleProofRecheck(rec);
+        ok = true;
+      }
+    }
     this.baseLive = ok && baseHere;
     return ok;
   }
 
+  /** How long ago the phone last came in for `host` through THIS run, when within
+   *  {@link KEEPER_OUTSIDE_PROOF_MS}; else null. A request through the quick fallback (another host)
+   *  or through an earlier run proves nothing about this one. */
+  private phoneProofAgoMs(host: string): number | null {
+    const at = (this.d.lastOutsideRequestAt ?? lastPhoneRequestAt)(host);
+    if (at === null || at < this.runStartedAt) return null;
+    const ago = (this.d.now ?? Date.now)() - at;
+    return ago >= 0 && ago <= KEEPER_OUTSIDE_PROOF_MS ? ago : null;
+  }
+
+  /** A run kept up on the phone's proof is probed again later; it ends only when that probe misses
+   *  AND the phone has not come in since (probeRun keeps it up again otherwise). */
+  private scheduleProofRecheck(rec: LeaseRecord): void {
+    if (this.proofTimer) clearTimeout(this.proofTimer);
+    this.proofTimer = setTimeout(() => {
+      this.proofTimer = null;
+      void this.enqueue(async () => {
+        if (this.closed || this.paused || this.lease?.leaseId !== rec.leaseId || !this.sup || this.phase !== 'up') return;
+        if (await this.probeRun(this.lease)) return;
+        if (this.closed || this.lease?.leaseId !== rec.leaseId) return;
+        this.lastError = new Error('lease_unreachable');
+        await this.endLease('lease_unreachable');
+        this.afterReconcile(this.desired());
+      });
+    }, KEEPER_OUTSIDE_PROOF_MS);
+    this.proofTimer.unref?.();
+  }
+
   private async startSupervisor(lt: LeaseTunnel, ingress: LeaseIngress): Promise<string> {
     const make = this.d.makeSupervisor ?? ((so, e) => new tunnel.TunnelSupervisor(so, e));
+    this.runStartedAt = (this.d.now ?? Date.now)();
     let sup: SupervisorLike | null = null;
     const events: tunnel.SupervisorEvents = {
       onUrl: (url, restarted) => {
@@ -724,6 +776,8 @@ export class LeaseKeeper {
   /** The tunnel stops, the edge deletes every record (bounded), the files and keeper.json go. */
   private async endLease(reason: string, o: { quiet?: boolean; noUnlease?: boolean } = {}): Promise<void> {
     const wasUp = this.phase === 'up';
+    if (this.proofTimer) clearTimeout(this.proofTimer);
+    this.proofTimer = null;
     const sup = this.sup;
     this.sup = null;
     try { await sup?.stop(); } catch { /* gone */ }
