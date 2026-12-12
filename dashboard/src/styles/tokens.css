@@ -621,3 +621,24 @@
   --pg-bubble-own: #31304c;
   --pg-primary-ink: #9d8cff;
 }
+
+/* THE NOTCH'S PALETTE, on top of `surface-night`: the canvas becomes the camera housing's black
+   and every lifted surface is that black with a few percent of the text colour mixed in (lifted
+   black, never the app's navy). Shared by the Mac notch (Notch.tsx puts `surface-night` on its
+   root and on <body> as `dc-notch-doc`, for the composer's portaled menus) and the phone's
+   in-app notice (`surface-notch`, owner 2026-12-11: "uygulamada notch gibi gelsin"). Two classes
+   each, so it outranks `.surface-night` whatever order the stylesheets load in. */
+.dc-notch.surface-night,
+.dc-notch-doc.surface-night,
+.surface-notch.surface-night {
+  /* The camera housing's colour (hardware, theme-independent). */
+  --notch-surface: #000;
+  --color-bg: var(--notch-surface);
+  --color-bg-secondary: color-mix(in srgb, var(--color-text) 7%, var(--notch-surface));
+  --color-bg-tertiary: color-mix(in srgb, var(--color-text) 12%, var(--notch-surface));
+  --color-bg-elevated: color-mix(in srgb, var(--color-text) 9%, var(--notch-surface));
+  --color-border: color-mix(in srgb, var(--color-text) 14%, var(--notch-surface));
+  --color-border-hover: color-mix(in srgb, var(--color-text) 24%, var(--notch-surface));
+  /* The island's hairline: sides and bottom only, so the top fuses with the housing. */
+  --notch-edge: color-mix(in srgb, var(--color-text) 10%, transparent);
+}

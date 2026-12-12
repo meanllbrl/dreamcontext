@@ -199,7 +199,7 @@ describe('the generated service worker', () => {
 
 // ─── Push and the tap (AC9) ─────────────────────────────────────────────────
 
-function loadPushWorker(windows: Array<{ url: string; focused: boolean; navigatedTo: string | null }>) {
+function loadPushWorker(windows: Array<{ url: string; focused: boolean; navigatedTo: string | null; land?: (msg: unknown, port: MessagePort) => void }>) {
   const handlers: Record<string, (e: unknown) => void> = {};
   const shown: Array<{ title: string; opts: { body: string; tag: string; data: { url: string } } }> = [];
   const opened: string[] = [];
@@ -207,6 +207,7 @@ function loadPushWorker(windows: Array<{ url: string; focused: boolean; navigate
     url: w.url,
     focus: async () => { w.focused = true; },
     navigate: async (u: string) => { w.navigatedTo = u; },
+    ...(w.land ? { postMessage: (msg: unknown, ports: MessagePort[]) => w.land!(msg, ports[0]) } : {}),
   }));
   const sandbox = {
     self: {
@@ -218,7 +219,7 @@ function loadPushWorker(windows: Array<{ url: string; focused: boolean; navigate
     },
     fetch: async () => { throw new Error('no network here'); },
     caches: { open: async () => ({ put: async () => {} }), match: async () => null, keys: async () => [], delete: async () => true },
-    Response: { error: () => null }, AbortController, setTimeout, clearTimeout, URL,
+    Response: { error: () => null }, AbortController, setTimeout, clearTimeout, URL, MessageChannel,
   };
   runInNewContext(serviceWorkerSource('testver'), sandbox);
   return { handlers, shown, opened };
@@ -259,6 +260,28 @@ describe('push and notificationclick (AC9)', () => {
     const cold = loadPushWorker([]);
     await fire(cold.handlers.notificationclick, { notification: { data: { url: LINK }, close: () => {} } });
     expect(cold.opened).toEqual([LINK]);
+  });
+
+  // Owner 2026-12-11: "bu bildirimlere tıkladığında ... duplicate session açıyor". The open app
+  // lands the tap in place (no reload), as a tap on its row: the worker only asks it.
+  it('an open app that takes the tap lands it in place: no reload, no new window', async () => {
+    let got: unknown = null;
+    const win = { url: 'https://phone.example.com/?vault=proj', focused: false, navigatedTo: null as string | null,
+      land: (msg: unknown, port: MessagePort) => { got = msg; port.postMessage({ landed: true }); } };
+    const w = loadPushWorker([win]);
+    await fire(w.handlers.push, { data: { json: () => ({ kind: 'question', title: 'Super', body: 'Which?', conversationId: 'c1', url: LINK }) } });
+    await fire(w.handlers.notificationclick, { notification: { data: w.shown[0].opts.data, close: () => {} } });
+    expect(got).toEqual({ type: 'dc-land', url: LINK, kind: 'question' });
+    expect(win.focused).toBe(true);
+    expect(win.navigatedTo).toBeNull();
+    expect(w.opened).toEqual([]);
+  });
+
+  it('an open app that never answers is sent there by navigation after the wait', async () => {
+    const win = { url: 'https://phone.example.com/?vault=proj', focused: false, navigatedTo: null as string | null, land: () => { /* an old page: no listener */ } };
+    const w = loadPushWorker([win]);
+    await fire(w.handlers.notificationclick, { notification: { data: { url: LINK }, close: () => {} } });
+    expect(win.navigatedTo).toBe(LINK);
   });
 
   it('a tap only ever lands on this origin', () => {

@@ -306,3 +306,17 @@ describe('the Threads Priority push (threads C8)', () => {
     expect(sent).toHaveLength(0);
   });
 });
+
+describe('notice words follow the owner\'s language (as the notch does)', () => {
+  const entry = (over: Record<string, unknown>) => ({ sessionId: 'x', conversationId: 'c', vault: 'proj', mode: 'basic', title: 'Plan', status: 'idle', lastAssistantText: [], pendingQuestion: null, updatedAt: '', lastFrameAt: '', toolsInFlight: 0, lastTurn: { endedAt: '', interrupted: false, resultSeq: 1 }, ...over }) as never;
+  it('a finished turn reads Turkish for a Turkish owner, English when unknown', () => {
+    expect(pushFor({ entry: entry({}), from: 'working' }, null, 'Turkish')!.payload.body).toBe('İşini bitirdi');
+    expect(pushFor({ entry: entry({}), from: 'working' })!.payload.body).toBe('Turn finished');
+  });
+  it('a question and a permission read Turkish too', () => {
+    const q = pushFor({ entry: entry({ status: 'asking', pendingQuestion: { requestId: 'r', text: '', isPermission: false } }), from: 'working' }, null, 'Turkish')!;
+    expect(q.payload).toMatchObject({ title: 'Claude soruyor · proj', body: 'Claude sana bir şey soruyor.' });
+    const p = pushFor({ entry: entry({ status: 'asking', pendingQuestion: { requestId: 'r', toolName: 'Bash', isPermission: true } }), from: 'working' }, null, 'Turkish')!;
+    expect(p.payload).toMatchObject({ title: 'İzin gerekiyor · proj', body: 'Claude Bash kullanmak istiyor' });
+  });
+});

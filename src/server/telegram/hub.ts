@@ -61,7 +61,7 @@ import {
   redactToken, removeBindingDir, scopeOfContextRoot, withKeptGroups, writeBinding, writePollState, writeSade, writeTurns,
 } from '../../lib/telegram/config.js';
 import { writeAwayState } from '../../lib/telegram/away-state.js';
-import { onOwnerAtMac } from '../../lib/telegram/back-at-mac.js';
+import { onOwnerAtMac, type OwnerWordsAt } from '../../lib/telegram/back-at-mac.js';
 import { actorOf, admit, cleanLabel, commandOf, isAuthorized, mintPairingSecret, PairingBook, senderOf, StrangerCounter, type TgUpdateLike } from '../../lib/telegram/auth.js';
 import { isGroupKind, oneLine, ownerName, ROOM_LINES, type GroupKind } from '../../lib/telegram/rooms.js';
 import type { RoomRunner } from './room-agent.js';
@@ -86,6 +86,7 @@ import { displayNameFor, syncBotIdentity, type IdentityIssue, type JpegConverter
 import { TextLedger, turnOf } from './sent-once.js';
 import { PhoneLedger } from '../../lib/telegram/phone-ledger.js';
 import { agentKey, answersPhoneOnly, anyAgentOn, ownerChannelOf, forgetOwnerChannelKey, noteOwnerChannelKey, ownerChannelOfKey, pushPhoneResult, type ChannelMark } from '../../lib/owner-channel.js';
+import { phoneInFront } from '../../lib/handsfree/mac/phone-front.js';
 
 /** What a `room-voice` or `room-file` send carries (`sendRoom`). */
 export type RoomPayload = { kind: 'voice'; file: UploadFile; seconds: number } | { kind: 'file'; file: UploadFile; photo: boolean };
@@ -250,6 +251,9 @@ export interface HubDeps {
   /** Lane C: OGG file → transcript; throws `ffmpeg_missing` when ffmpeg is absent. */
   transcribeVoice?: (oggPath: string) => Promise<string>;
   handsfree?: HubHandsfree;
+  /** Is he using the phone app right now (`phoneInFront`, the default)? Then the phone app is his
+   *  channel: no bot sends or streams anything (owner 2026-12-11). Tests inject. */
+  phoneInFront?: (vault?: string | null) => boolean;
   /** A member's own Super, born on its first message (tests inject; default `ensureMemberSuper`). */
   memberSuper?: (contextRoot: string, slug: string, home: string) => Promise<MemberBirth>;
   /** Mac banner (tamper, conflict, unkeyed unbind). */
@@ -460,7 +464,7 @@ export class TelegramHub implements TelegramHubApi {
       onChatChange((c) => this.onChatChange(c.entry, c.from)),
       onChatUserSent((sid, _text, source) => this.noteUserSent(sid, source)),
       onChatTurnHint((sid, hint) => this.onTurnHint(sid, hint)),
-      onOwnerAtMac((at) => this.backAtMac(at)),
+      onOwnerAtMac((at, where) => this.backAtMac(at, where)),
       telegramRefs.onTelegramRefDropped((id, ref, written) => this.onRefDropped(id, ref, written)),
       telegramRefs.onTelegramRefWritten((id, ref) => this.onRefWritten(id, ref)),
     );
@@ -2033,10 +2037,14 @@ export class TelegramHub implements TelegramHubApi {
    *  Telegram part ends machine-wide, silently (owner 2026-11-09: no unprompted mode note; the
    *  answers simply stop coming to Telegram). A hands-free run started by hand is never touched
    *  (`onBackAtMac` ends only an `auto` run). */
-  private backAtMac(at: number): void {
+  private backAtMac(at: number, where: OwnerWordsAt = 'mac'): void {
     // Every agent's channel is already `mac` (`noteOwnerAtMac` marks them before its listeners).
     try { this.deps.handsfree?.onBackAtMac?.(this); } catch { /* best-effort */ }
     // A runner reads it: a plain automation's question goes to Telegram only while he is away.
+    // Not for words from the phone app (end review): read while the app is in front it would say
+    // "at the Mac", and nothing rewrites it when the app's lease lapses with no beacon (a tunnel
+    // gone dark), so automation questions would stop reaching Telegram for a day.
+    if (where === 'phone') return;
     writeAwayState(this.ownerAway(), this.home, at);
   }
 
@@ -2044,8 +2052,17 @@ export class TelegramHub implements TelegramHubApi {
    *  this bot, under 24 h ago (N7's cap). Derived from the hub's own injections and the chats'
    *  owner turns only: no CLI, route or agent text can set it. */
   onTelegram(ab: ActiveBinding): boolean {
+    if (this.phoneHasHim(ab)) return false;
     const p = this.channelOf(ab);
     return !!p && p.via === 'telegram' && this.now() - p.at < TURN_ROUTABLE_MS;
+  }
+
+  /** He is using the phone app right now (owner 2026-12-11: "mobil uygulamayı kullanıyorum ama
+   *  bildirimler hala telegramdan geliyor"): the phone app is his channel and wins over every
+   *  automatic Telegram path (answers, questions, status, streaming). A reply to a message he
+   *  wrote ON Telegram still answers there (`routable`); put the app down and today's rule is back. */
+  private phoneHasHim(ab: ActiveBinding): boolean {
+    try { return (this.deps.phoneInFront ?? phoneInFront)(ab.projectName ?? null); } catch { return false; }
   }
 
   /** The binding's agent's last channel (`lib/owner-channel.ts`), or null (no record). */
@@ -2070,7 +2087,7 @@ export class TelegramHub implements TelegramHubApi {
 
   /** THE per-agent gate on a question, a permission or a prompt of THIS binding's own agent. */
   awayFor(ab: ActiveBinding): boolean {
-    return !ab.disabled && this.agentAway(this.channelOf(ab));
+    return !ab.disabled && this.agentAway(ab, this.channelOf(ab));
   }
 
   /** The same gate for an item the bot `ab` CARRIES that belongs to another agent of its project
@@ -2078,15 +2095,15 @@ export class TelegramHub implements TelegramHubApi {
    *  carrying bot's, so main's bot and the member's own bot answer alike. */
   awayForAgentOn(ab: ActiveBinding, superId: string): boolean {
     const root = this.rootOf(ab);
-    return !ab.disabled && this.agentAway(root ? ownerChannelOf(root, superId) : null);
+    return !ab.disabled && this.agentAway(ab, root ? ownerChannelOf(root, superId) : null);
   }
 
   /** ONE rule for every agent (owner 8 Dec 2026): written from the phone → the phone app only,
    *  even while a hands-free run is on (that run is what lets the phone be pushed; end review r2);
    *  written on Telegram → Telegram; no record of its own, or the Mac → today's machine-wide rule
    *  (`ownerAway`: on Telegram with any bot, or a hands-free run; end review r6). */
-  private agentAway(m: ChannelMark | null): boolean {
-    if (m?.via === 'phone') return false;
+  private agentAway(ab: ActiveBinding, m: ChannelMark | null): boolean {
+    if (m?.via === 'phone' || this.phoneHasHim(ab)) return false;
     try { if (this.deps.handsfree?.isOn?.()) return true; } catch { /* unknown: the channel decides */ }
     if (m?.via === 'telegram' && this.now() - m.at < TURN_ROUTABLE_MS) return true;
     return this.ownerAway();
@@ -2097,7 +2114,7 @@ export class TelegramHub implements TelegramHubApi {
   awayForProject(ab: ActiveBinding): boolean {
     if (this.awayFor(ab)) return true;
     const root = this.rootOf(ab);
-    return !ab.disabled && ab.target === 'super' && !!root && anyAgentOn(root, 'telegram', TURN_ROUTABLE_MS, this.now());
+    return !ab.disabled && ab.target === 'super' && !!root && !this.phoneHasHim(ab) && anyAgentOn(root, 'telegram', TURN_ROUTABLE_MS, this.now());
   }
 
   /** His last message to this binding's agent came from the phone app. */
@@ -2108,7 +2125,7 @@ export class TelegramHub implements TelegramHubApi {
   /** Hands-free streams this binding's answers to its bot, unless he last wrote its agent from the
    *  phone: then the phone app carries them (owner 8 Dec 2026). Every streaming check reads this. */
   streams(ab: ActiveBinding): boolean {
-    if (this.onPhone(ab)) return false;
+    if (this.onPhone(ab) || this.phoneHasHim(ab)) return false;
     try { return this.deps.handsfree?.streamsTo(ab.scope, ab.target) === true; } catch { return false; }
   }
 
@@ -2120,8 +2137,17 @@ export class TelegramHub implements TelegramHubApi {
    *  send nothing and mark nothing sent, so `flushAway` can send it later. Machine-wide, like
    *  back-at-Mac. AI Team member bots never read it (their rule: questions and failures always). */
   ownerAway(): boolean {
-    try { if (this.deps.handsfree?.isOn?.()) return true; } catch { /* unknown: the presence fact decides */ }
-    for (const ab of this.active.values()) if (!ab.disabled && this.onTelegram(ab)) return true;
+    let on = false;
+    try { on = this.deps.handsfree?.isOn?.() === true; } catch { /* unknown: the presence fact decides */ }
+    let phone = false;
+    try { phone = (this.deps.phoneInFront ?? phoneInFront)(); } catch { /* unknown: not on the phone */ }
+    if (!phone && on) return true;
+    // The phone app in front carries ITS projects (owner 2026-12-11); every other bot keeps
+    // today's rule, so a project the phone does not carry still reaches him on Telegram.
+    for (const ab of this.active.values()) {
+      if (ab.disabled || (phone && this.phoneHasHim(ab))) continue;
+      if (on || this.onTelegram(ab)) return true;
+    }
     return false;
   }
 

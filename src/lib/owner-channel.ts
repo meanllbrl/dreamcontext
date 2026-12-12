@@ -81,8 +81,12 @@ export function anyAgentOn(root: string, via: OwnerChannel, withinMs: number, no
 }
 
 /** He typed on the Mac (any chat, any project): every agent with a record is at the Mac now. */
-export function markAllMac(at: number = Date.now()): void {
-  for (const [k, m] of marks) if (m.via !== 'mac') marks.set(k, { via: 'mac', at });
+export function markAllMac(at: number = Date.now(), keep: OwnerChannel | null = null, only: ((key: string) => boolean) | null = null): void {
+  for (const [k, m] of marks) {
+    if (m.via === 'mac' || m.via === keep) continue;
+    try { if (only && !only(k)) continue; } catch { continue; }
+    marks.set(k, { via: 'mac', at });
+  }
 }
 
 /** One owner message's ref (and its parts' refs) came from `via`. */

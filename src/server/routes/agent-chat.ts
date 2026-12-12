@@ -167,6 +167,7 @@ import { memberPhotoStamp, projectLogoStamp } from '../../lib/super/phone-pictur
 import type { SuperMemberSummary } from '../../lib/super/types.js';
 import { consumeCrewTicket, consumeFirstReadTicket, firstReadLockHeld, membersDelegating } from '../../lib/super/delegating.js';
 import { noteOwnerChannel, noteRefChannel } from '../../lib/owner-channel.js';
+import { isOwnerWords, noteOwnerOnPhone } from '../../lib/telegram/back-at-mac.js';
 import { isFirstReadChild, isSleepChild, isSuperChild, superFirstReadRunning } from '../../lib/super/store.js';
 import { crewBridgeMode, crewToolRefusal, narrowestMode } from '../../lib/super/member-crew.js';
 import { ordinaryWorkAllows, ordinaryWorkMode } from '../../lib/super/ordinary-work.js';
@@ -7327,6 +7328,9 @@ export function startChatSession(
       const source = !classified.writes && classified.silent === 'unmarked'
         ? takeHeldOwnerMark(chatRegistryId, text) ?? classified
         : classified;
+      // His words from the phone app, in ANY chat: the automatic Telegram part ends, as when he
+      // types on the Mac (owner 2026-12-11). Proven by the classifier only (his phone's mark).
+      if (source.writes && source.via === 'phone' && isOwnerWords(text)) noteOwnerOnPhone();
       admitOwnerFrame(raw, text, source, { fromMirror });
       return;
     }

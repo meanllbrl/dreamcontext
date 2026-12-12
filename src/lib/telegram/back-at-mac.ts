@@ -17,10 +17,13 @@
 
 import { markAllMac } from '../owner-channel.js';
 
-type Listener = (at: number) => void;
+/** Where his words were written: the Mac, or the phone app (owner 2026-12-11: a message he writes
+ *  from the phone app ends the automatic Telegram part like one typed on the Mac). */
+export type OwnerWordsAt = 'mac' | 'phone';
+type Listener = (at: number, where: OwnerWordsAt) => void;
 const listeners = new Set<Listener>();
 
-/** Be told each time the owner writes on the Mac. Returns the unsubscribe. */
+/** Be told each time the owner writes on the Mac or in the phone app. Returns the unsubscribe. */
 export function onOwnerAtMac(fn: Listener): () => void {
   listeners.add(fn);
   return () => { listeners.delete(fn); };
@@ -30,8 +33,34 @@ export function onOwnerAtMac(fn: Listener): () => void {
 export function noteOwnerAtMac(at = Date.now()): void {
   // Every agent's channel first (`owner-channel.ts`): the listeners below read it.
   markAllMac(at);
+  tell(at, 'mac');
+}
+
+/**
+ * The owner wrote a message in the phone app just now (the chat route's classifier proved it: his
+ * phone's marked frame). The automatic Telegram part ends as on the Mac: every agent he was on
+ * Telegram with is back to the Mac's rule, while an agent he wrote from the phone keeps the phone
+ * (its result and notifications come to the app). A hands-free run started by hand is untouched.
+ * Only the agents of the projects the phone carries are moved; the away file is left as it was
+ * (the hub writes it only for the Mac's words: a phone lease can lapse with no beacon).
+ * Server-only.
+ */
+export function noteOwnerOnPhone(at = Date.now()): void {
+  // Only the agents of the projects the phone app carries (end review): an agent of another
+  // project he is on Telegram with stays there, its results and questions still reach him.
+  markAllMac(at, 'phone', phoneCarriesAgent);
+  tell(at, 'phone');
+}
+
+let phoneCarriesAgent: (agentKey: string) => boolean = () => false;
+
+/** Which agents (by `agentKey`) belong to a project the phone app carries: the Mac mode route
+ *  wires it at arm time. Unwired = none (Mac mode off, there is no phone app to write from). */
+export function setPhoneCarriesAgent(fn: (agentKey: string) => boolean): void { phoneCarriesAgent = fn; }
+
+function tell(at: number, where: OwnerWordsAt): void {
   for (const fn of [...listeners]) {
-    try { fn(at); } catch { /* a listener's failure is its own */ }
+    try { fn(at, where); } catch { /* a listener's failure is its own */ }
   }
 }
 

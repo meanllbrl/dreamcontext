@@ -28,10 +28,12 @@ import { TURN_ROUTABLE_MS } from '../../lib/telegram/contract.js';
 import { loadOrCreateVapid, sendPush, type VapidKeys } from '../../lib/handsfree/mac/push.js';
 import { PushStore, setVerifyPushOrigin, subscriptionRefusal } from '../../lib/handsfree/mac/push-store.js';
 import { PushNotifier, type PushNotifierDeps } from '../../lib/handsfree/mac/push-notifier.js';
+import { phoneFront, phoneInFront, setPhoneCarries } from '../../lib/handsfree/mac/phone-front.js';
+import { setPhoneCarriesAgent } from '../../lib/telegram/back-at-mac.js';
 import { setOwnerQuestionSinks } from '../../lib/super/owner-question.js';
 import { setThreadPrioritySink } from '../../lib/threads/notify.js';
-import { isMainWork, memberTurnOrigin } from '../../lib/super/inbox.js';
-import { memberNameOf } from '../../lib/assistant/notch-inbox.js';
+import { isMainWork, memberTurnOrigin, superKnownLanguage } from '../../lib/super/inbox.js';
+import { finishIsOwnerNews, memberNameOf } from '../../lib/assistant/notch-inbox.js';
 import { MacModeError, MacSession, type MacSessionDeps } from '../../lib/handsfree/mac/session.js';
 import { isValidHostname } from '../../lib/handsfree/mac/tunnel.js';
 import { MAC_THERMAL_STATES, type MacErrorCode, type MacThermalState } from '../../lib/handsfree/mac/contract.js';
@@ -249,7 +251,7 @@ export function macSession(): MacSession {
     // D7: the wake keys reach the edge on every change; the standby follows them.
     onWakeKeysChanged(() => { if (session === s) s.wakeKeysChanged(); });
     // A revoked device loses its push subscription at once (not only at the next prune).
-    onDeviceRevoked((h) => { try { macPushStore().remove(h); } catch { /* the prune catches it */ } });
+    onDeviceRevoked((h) => { phoneFront.forget(h); try { macPushStore().remove(h); } catch { /* the prune catches it */ } });
     s.syncStandby();
   }
   return session;
@@ -443,6 +445,8 @@ let notifier: PushNotifier | null = null;
  *  it came through its bot, under the 24 h routing cap (`lib/owner-channel.ts`)? Then its turn and
  *  its own prompt go to that bot and the phone is not pushed for them. */
 export function superTelegramCarries(sessionId: string): boolean {
+  // The phone app in front wins (owner 2026-12-11): it carries everything while he uses it.
+  if (phoneInFront()) return false;
   const s = superOfSession(sessionId);
   return !!s && channelIs(s.root, s.superId, 'telegram', TURN_ROUTABLE_MS);
 }
@@ -454,6 +458,7 @@ export function superTelegramCarries(sessionId: string): boolean {
  *  his own talk, and is the fallback when a member's own bot is gone. Anything less: the phone is
  *  pushed (a double send at worst, never none). */
 export function childTelegramCarries(childSessionId: string): boolean {
+  if (phoneInFront()) return false;
   const owner = handedOverChildRoot(childSessionId);
   if (!owner || !channelIs(owner.root, owner.superId, 'telegram', TURN_ROUTABLE_MS)) return false;
   const root = resolve(owner.root);
@@ -465,6 +470,17 @@ export function childTelegramCarries(childSessionId: string): boolean {
 export function armPushNotifier(): PushNotifier {
   if (notifier) return notifier;
   verifyPushSeam();
+  // The phone app in front carries only the projects Mac mode exposes to it (the hub's per-bot gate).
+  setPhoneCarries((vault) => !!session?.isOn() && macExposedVaults().includes(vault));
+  // The same projects, by agent key: his words from the phone app move only their agents off
+  // Telegram (back-at-mac.ts `noteOwnerOnPhone`).
+  setPhoneCarriesAgent((key) => {
+    if (!session?.isOn()) return false;
+    const root = key.split('\u0000')[0];
+    // A record's root is the project's `_dream_context` (super store); the project path is accepted too.
+    const v = listVaults().find((x) => resolve(join(x.path, '_dream_context')) === root || resolve(x.path) === root);
+    return !!v && macExposedVaults().includes(v.name);
+  });
   notifier = new PushNotifier({
     exposed: () => (session?.isOn() ? macExposedVaults() : []),
     store: () => macPushStore(),
@@ -476,13 +492,26 @@ export function armPushNotifier(): PushNotifier {
       const idx = superEntry(join(v.path, '_dream_context'));
       return idx.enabled && idx.session ? idx.session : null;
     },
+    ownerLanguage: (vault) => {
+      const v = listVaults().find((x) => x.name === vault);
+      const sid = v ? superEntry(join(v.path, '_dream_context')).session : null;
+      return sid ? superKnownLanguage(sid) : null;
+    },
     superChild: (id) => isHandedOverChild(id),
+    childSuper: (id) => {
+      const ref = handedOverChildRoot(id);
+      // Its permission lands where the phone draws Allow and Deny: the project's main Super chat
+      // (`super-questions`, main's record), as before; a member's own chat only when main has none.
+      return ref ? { session: superEntry(ref.root, 'main').session ?? superEntry(ref.root, ref.superId).session } : null;
+    },
+    turnIsNews: (e) => finishIsOwnerNews(e),
     memberOf: (sid) => {
       const name = memberNameOf(sid);
       return name ? { name, mainWork: isMainWork(memberTurnOrigin(sid)) } : null;
     },
     telegramCarries: (sid) => superTelegramCarries(sid),
     childTelegramCarries: (sid) => childTelegramCarries(sid),
+    front: phoneFront,
     send: (sub, payload) => (pushSendOverride ?? ((x, p) => sendPush(x, p, { vapid: macVapid(), contact: macPublicOrigin() ?? 'mailto:handsfree@dreamcontext.ai' })))(sub, payload),
   });
   const n = notifier;
@@ -573,6 +602,15 @@ export const handsfreePushRoutes = {
     sendJson(res, 200, { ok: true });
   }),
   unsubscribe: phoneOnly(async (_req, res, device) => { sendJson(res, 200, { ok: true, removed: macPushStore().remove(device) }); }),
+  /** `POST /api/handsfree/phone/away`: the app was hidden (owner 2026-12-11). It is no longer in
+   *  front, and what waited for it in-app goes out as iOS notifications now (`phone-front.ts`). */
+  away: phoneOnly(async (_req, res, device) => {
+    const flushed = phoneFront.away(device);
+    // He put the phone app down: what waited on him while it carried everything goes to Telegram
+    // now, as it would have without the app (each sender's own guard: nothing goes twice).
+    if (!phoneInFront()) { try { telegramHub()?.flushAway(); } catch { /* best-effort */ } }
+    sendJson(res, 200, { ok: true, flushed });
+  }),
 };
 
 /**
@@ -671,6 +709,7 @@ export function registerHandsfreeMacRoutes(router: Router): void {
   router.get('/api/handsfree/push/key', handsfreePushRoutes.key);
   router.put('/api/handsfree/push/subscription', handsfreePushRoutes.subscribe);
   router.delete('/api/handsfree/push/subscription', handsfreePushRoutes.unsubscribe);
+  router.post('/api/handsfree/phone/away', handsfreePushRoutes.away);
   router.post('/api/handsfree/phone-log', handsfreePhoneLogRoute);
   router.post('/api/handsfree/device-key', handsfreeDeviceKeyRoute);
   router.post('/api/handsfree/apps/:hash/open', handsfreeAppOpenRoute);

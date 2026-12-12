@@ -80,6 +80,31 @@ export function homeRows(i: HomeInput): HomeRow[] {
   return rows.sort((a, b) => HOME_SECTIONS.indexOf(a.section) - HOME_SECTIONS.indexOf(b.section));
 }
 
+/**
+ * The home row a notification about `conversationId` lands on (owner 2026-12-11: a tap opened a
+ * duplicate session instead of the chat it was about). A tap lands EXACTLY like a tap on that
+ * row of the list, never a path of its own:
+ *   • the Super's own conversation, or any of its children (a child's permission is allowed or
+ *     denied in the Super's chat) → that project's Super row (its mirror, never a resumed fork);
+ *   • a tab here holding it (live or roster id) → that tab;
+ *   • a chat the Mac runs → its row (adopted, as the list does).
+ * Null when no row holds it (an ended chat the Mac no longer runs). Matched case-blind. Pure.
+ */
+export function linkedHomeRow(rows: readonly HomeRow[], vault: string, conversationId: string): HomeRow | null {
+  const want = conversationId.toLowerCase();
+  const same = (id: string | null | undefined) => !!id && id.toLowerCase() === want;
+  for (const r of rows) {
+    if (r.vault !== vault) continue;
+    if (r.kind === 'super') {
+      const s = r.row;
+      if (same(s.conversationId) || (s.runningIds ?? []).some(same) || (s.childIds ?? []).some(same)) return r;
+    } else if (r.row.kind === 'tab') {
+      if ((r.row.cids ?? []).some(same)) return r;
+    } else if (same(r.row.chat.conversationId)) return r;
+  }
+  return null;
+}
+
 /** The OPEN rows a swipe moves through, in the list's order across projects. */
 export function swipeRows(rows: readonly HomeRow[]): HomeRow[] {
   return rows.filter((r) => !(r.kind === 'super' && !r.row.live));
