@@ -276,7 +276,7 @@ function WidgetCard({ item, asleep, now }: { item: BoardItemView; asleep: boolea
     const foot = asleep ? t('phone.widgets.asleep').replace('{ago}', ago || t('phone.widgets.ago.now')) : item.error ? t('phone.widgets.error') : null;
     return (
       <>
-        <div className="pg-wd-card pg-th-card" data-size={item.size} data-source="threads" data-dim={dim || undefined}>
+        <div className="pg-wd-card pg-th-card" data-size={item.size} data-source="threads" data-dim={dim || undefined} data-foot={foot ? true : undefined}>
           <ThreadsFace item={item} now={now} />
           {foot ? <div className="pg-wd-foot">{foot}</div> : null}
         </div>

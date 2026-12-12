@@ -241,6 +241,10 @@ body[data-phone-glass] .pg-wd-cell[data-scope='threads'][data-size='small'] .pg-
 body[data-phone-glass] .pg-wd-cell[data-scope='threads'][data-size='medium'] .pg-th-card { aspect-ratio: 2.12 / 1; }
 body[data-phone-glass] .pg-wd-cell[data-scope='threads'][data-size='large'] .pg-th-card { aspect-ratio: 1 / 1.02; }
 body[data-phone-glass] .pg-th-card { padding: 12px; gap: 8px; height: auto; }
+/* A foot (Mac asleep, a failed read) takes a line: the faces give it room so the card keeps its size,
+   and the card may never clip what it holds at any width. */
+body[data-phone-glass] .pg-th-card { min-height: min-content; }
+body[data-phone-glass] .pg-th-card[data-foot] .pg-th-grid .pg-th-face { width: 48px; height: 48px; font-size: 16px; }
 body[data-phone-glass] .pg-wd-caption { padding-left: 12px; font-size: 13px; line-height: 18px; color: var(--pg-ink-muted); }
 body[data-phone-glass] .pg-th-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-content: space-evenly; justify-items: center; flex: 1; row-gap: 8px; }
 body[data-phone-glass] .pg-th-grid[data-size='small'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }

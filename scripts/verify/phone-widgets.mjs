@@ -604,6 +604,13 @@ try {
   const boardText = async () => (await page.locator('[data-testid="pg-wd-board"]').textContent()) ?? '';
   report.check('asleep: the board keeps its widgets and reads "Mac asleep"', await until(async () => /Mac asleep/.test(await boardText()), 10000) && /Waiting on you/.test(await boardText()), (await boardText()).slice(0, 200));
   report.check('asleep: the Threads card is dimmed and says Mac asleep', (await page.locator('.pg-th-card[data-dim="true"]').count()) === 1 && /Mac asleep/.test((await page.locator('.pg-th-card').textContent()) ?? ''));
+  const footFit = await page.evaluate(() => [...document.querySelectorAll('.pg-th-card')].map((c) => {
+    const f = c.querySelector('.pg-wd-foot');
+    if (!f) return 'no foot';
+    const cb = c.getBoundingClientRect(); const fb = f.getBoundingClientRect();
+    return fb.bottom <= cb.bottom - 4 && f.scrollHeight <= f.clientHeight + 1 ? 'ok' : `clipped ${Math.round(fb.bottom)} > ${Math.round(cb.bottom)}`;
+  }));
+  report.check('asleep: the Threads foot sits whole inside its card, nothing clipped', footFit.length > 0 && footFit.every((r) => r === 'ok'), footFit.join(', '));
   await shot(page, 'widgets-asleep-390-dark');
   await page.locator('.pg-wd-cell[data-scope="threads"]').scrollIntoViewIfNeeded().catch(() => {});
   await shot(page, 'threads-asleep-390-dark');
