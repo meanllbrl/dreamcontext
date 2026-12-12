@@ -4,8 +4,7 @@ import { usePendingVoice, type PendingVoice, type PendingVoiceActions } from '..
 import { clockOf } from '../../../lib/voice/liveTake';
 import { usePhoneGlass } from '../../../hooks/usePhoneLayout';
 import { PhoneVoiceBubble } from '../../phone/PhoneVoiceBubble';
-import { ChipNotes, ComposerChipRow, stagedChipNotes, stagedRowChips } from './ComposerChipRow';
-import { isRowChip } from './composerScratch';
+import { RefRuns, refMirrorSegments } from './ComposerRefLayer';
 import { stripTokens } from './composerRefs';
 
 /**
@@ -82,7 +81,7 @@ function AudioOf({ blob }: { blob: Blob }) {
 
 /**
  * A message he sent while one of its voice chips was still being written out (owner 2026-12-12:
- * send never waits): his words and the same chip row as the box, at once. It reaches the agent
+ * send never waits): his words with every chip where he put it, drawn as the box drew them, at once. It reaches the agent
  * whole once every voice chip has its words; one not understood or not written out keeps
  * everything, with Try again and "send without the voice".
  */
@@ -90,7 +89,7 @@ function HeldBubble({ p, actions }: { p: PendingVoice; actions: PendingVoiceActi
   const { t } = useI18n();
   const held = p.held;
   if (!held) return null;
-  const words = stripTokens(held.draft).trim();
+  const hasWords = !!stripTokens(held.draft).trim() || held.chips.some((c) => c.kind !== 'page' && c.kind !== 'about');
   const busy = p.status === 'transcribing';
   const note = busy ? (p.queued || typeof p.text === 'string' ? '' : t('voice.note.transcribing'))
     : p.status === 'garbled' ? t('voice.note.garbled')
@@ -98,9 +97,7 @@ function HeldBubble({ p, actions }: { p: PendingVoice; actions: PendingVoiceActi
   return (
     <div className="chat-msg-user-row" data-testid="pending-voice" data-held="" data-status={p.status} aria-live="polite">
       <div className="chat-msg-user-bubble chat-held-bubble">
-        <ComposerChipRow sent chips={stagedRowChips(held.chips.filter(isRowChip), t)} testId="held-chip-row" />
-        {words ? <p className="chat-held-words">{words}</p> : null}
-        <ChipNotes notes={stagedChipNotes(held.chips, t)} />
+        {hasWords ? <p className="chat-held-words" data-testid="held-words"><RefRuns segments={refMirrorSegments(held.draft.trim(), [], held.chips)} sent /></p> : null}
         {note ? <span className="chat-held-note" data-testid="pending-voice-note" title={!busy && p.detail ? p.detail : undefined}>{note}</span> : null}
         {!busy && actions ? (
           <span className="chat-queue-actions" role="group">

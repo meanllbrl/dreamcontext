@@ -8,7 +8,7 @@ import { useDismissOnOutside } from '../../../lib/useDismissOnOutside';
 import { formatFileSize } from '../../../lib/phoneAttach';
 import { cardGlyph } from '../../../lib/cardMention';
 import { boardGroupItems, boardRefOf, isChatReply, isMediaRef, isTokenRef, parseRefTokens, refTokenId } from './composerRefs';
-import { MAX_CHIP_NOTE, isRowChip, type Attachment } from './composerScratch';
+import type { Attachment } from './composerScratch';
 import { clockOf } from '../../../lib/voice/liveTake';
 import { rectOf, usePicturePeek } from './PicturePeek';
 
@@ -35,6 +35,8 @@ export interface MirrorSegment {
   muted?: string;
   /** `gone`: a sent card chip whose card is no longer on the stage. */
   state?: 'uploading' | 'failed' | 'ready' | 'gone';
+  /** A video (its first frame with a play mark) or a voice note (a play disc). */
+  media?: 'video' | 'voice';
 }
 
 /** The mirror's runs: tokens first, mentions inside the rest. An About chip's slot is its order
@@ -56,9 +58,12 @@ export function refMirrorSegments(draft: string, peers: PeerMention[], staged: r
     const core = draft.slice(t.start + t.lead, t.end - t.tail);
     const att = byId.get(t.id);
     if (att && isMediaRef(att)) {
+      // A voice chip's `url` is its audio, never a picture: its room is the play disc.
+      const img = att.kind === 'voice' ? undefined : att.url;
       out.push({
-        text: core, kind: 'ref', refId: att.id, img: att.url, icon: att.url ? undefined : chipIcon(att), lead: core.indexOf('\u00A0') >= 0 ? core.indexOf('\u00A0') : t.glyph.length,
-        state: att.uploading ? 'uploading' : att.failed ? 'failed' : 'ready',
+        text: core, kind: 'ref', refId: att.id, img, icon: img || att.kind === 'voice' ? undefined : chipIcon(att), lead: core.indexOf('\u00A0') >= 0 ? core.indexOf('\u00A0') : t.glyph.length,
+        state: chipState(att),
+        ...(att.kind === 'video' || att.kind === 'voice' ? { media: att.kind } : {}),
       });
     } else {
       about += 1;
@@ -72,10 +77,19 @@ export function refMirrorSegments(draft: string, peers: PeerMention[], staged: r
   return out;
 }
 
+/** A staged chip's state: on its way (an upload, a voice note's words), refused, or ready. */
+export function chipState(a: Pick<Attachment, 'kind' | 'uploading' | 'failed' | 'voice'>): 'uploading' | 'failed' | 'ready' {
+  if (a.kind === 'voice') {
+    const s = a.voice?.state;
+    return s === 'transcribing' ? 'uploading' : s === 'done' ? 'ready' : 'failed';
+  }
+  return a.uploading ? 'uploading' : a.failed ? 'failed' : 'ready';
+}
+
 /** What an inline chip with no thumbnail shows in its room: what kind of thing it is. */
 export function chipIcon(att: Pick<Attachment, 'kind' | 'cardKind'>): string {
   if (att.kind === 'card') return cardGlyph(att.cardKind);
-  return att.kind === 'folder' ? '📁' : att.kind === 'ref' ? '📌' : att.kind === 'element' ? '◎' : att.kind === 'image' ? '🖼' : '📄';
+  return att.kind === 'folder' ? '📁' : att.kind === 'ref' ? '📌' : att.kind === 'element' ? '◎' : att.kind === 'image' ? '🖼' : att.kind === 'video' ? '🎞' : '📄';
 }
 
 /**
@@ -85,20 +99,9 @@ export function chipIcon(att: Pick<Attachment, 'kind' | 'cardKind'>): string {
  * textarea paints them); a sent bubble draws it with `sent` (the words visible, a click opens
  * the picture). `lead` is the glyph's text (the thumbnail's room), `rest` everything after it.
  */
-/** What a chip on the attachments row is (owner 2026-12-12, "Çipler üstte"): the same atom, drawn
- *  as a pill above his words instead of a token inside them. */
-export interface RowChipLook {
-  kind: 'image' | 'video' | 'voice' | 'file' | 'folder';
-  /** "Fotoğraf", a length ("0:12"), a note's first words, a file's short name. */
-  label: string;
-  /** Its ✕ (the composer only): takes the chip off the row. */
-  onRemove?: () => void;
-  removeLabel?: string;
-}
-
-export function PictureChip({ img, icon, lead, rest, muted, state, flash, refId, sent, title, onOpen, testId, peek, row }: {
-  /** Drawn on the attachments row (a pill with its thumbnail, label and ✕), not in the text. */
-  row?: RowChipLook;
+export function PictureChip({ img, icon, lead, rest, muted, state, flash, refId, sent, title, onOpen, testId, peek, media }: {
+  /** A video (its first frame with a play mark, owner 2026-12-12) or a voice note (a play disc). */
+  media?: 'video' | 'voice';
   img?: string;
   /** No thumbnail (a file, a folder, an element with no picture): its kind's icon in the room. */
   icon?: string;
@@ -124,52 +127,12 @@ export function PictureChip({ img, icon, lead, rest, muted, state, flash, refId,
   const card = usePicturePeek();
   const canPeek = !!(sent && peek && shownImg);
   const peekNow = (e: { currentTarget: Element }) => { if (canPeek) card.show(shownImg!, shownImg!, rectOf(e.currentTarget)); };
-  if (row) {
-    // The row's pill (plan composer-ek-ses, decision 7): a 24 px round thumbnail (a video's first
-    // frame with ▶, a voice note's play disc), a short label, the ✕. One look in the box and in
-    // the sent bubble (`is-sent`, no ✕).
-    const media = row.kind === 'video' || row.kind === 'voice';
-    return (
-      <span
-        className={`chat-chip is-${row.kind}${sent ? ' is-sent' : ''}${flash ? ' is-flash' : ''}`}
-        data-ref-id={refId}
-        data-state={state}
-        data-kind={row.kind}
-        data-testid={testId ?? (sent ? 'chat-msg-chip' : 'chat-row-chip')}
-      >
-        <button
-          type="button"
-          className="chat-chip-main"
-          title={canPeek ? undefined : title}
-          aria-label={title ?? row.label}
-          onClick={() => { card.hide(); onOpen?.(); }}
-          {...(canPeek ? { onMouseEnter: peekNow, onFocus: peekNow, onMouseLeave: card.hide, onBlur: card.hide } : {})}
-        >
-          <span className="chat-chip-thumb" data-icon={row.kind === 'voice' ? undefined : shownIcon ?? (row.kind === 'video' ? '🎞' : undefined)}>
-            {shownImg && row.kind !== 'voice' && <img className="chat-chip-thumb-img" src={shownImg} alt="" draggable={false} onError={() => setBroken(shownImg)} />}
-            {media && <span className="chat-chip-play" aria-hidden />}
-          </span>
-          {row.kind === 'voice' && (
-            <span className="chat-chip-wave" aria-hidden>
-              {[5, 9, 13, 7, 11, 15, 8, 12, 6].map((h, i) => <i key={i} style={{ height: h }} />)}
-            </span>
-          )}
-          <span className="chat-chip-label">{row.label}</span>
-        </button>
-        {row.onRemove && (
-          <button type="button" className="chat-chip-x" aria-label={row.removeLabel ?? row.label} data-testid="chat-row-chip-remove" onClick={row.onRemove}>
-            <span aria-hidden>×</span>
-          </button>
-        )}
-        {card.node}
-      </span>
-    );
-  }
   return (
     <mark
-      className={`chat-cmp-hl-ref chat-cmp-hl-img${flash ? ' is-flash' : ''}${sent ? ' is-sent' : ''}`}
+      className={`chat-cmp-hl-ref chat-cmp-hl-img${media ? ` is-${media}` : ''}${flash ? ' is-flash' : ''}${sent ? ' is-sent' : ''}`}
       data-ref-id={refId}
       data-state={state}
+      data-kind={media}
       data-testid={testId ?? (sent ? 'chat-msg-picture' : 'chat-cmp-hl-img')}
       // The card shows the picture; a native tooltip on top of it would only cover it.
       title={canPeek ? undefined : title}
@@ -187,12 +150,60 @@ export function PictureChip({ img, icon, lead, rest, muted, state, flash, refId,
           read as an empty grey box there (measured 2026-11-07; Chromium painted it). */}
       <span className="chat-cmp-hl-thumb" data-icon={shownIcon}>
         {shownImg && <img className="chat-cmp-hl-thumb-img" src={shownImg} alt="" draggable={false} onError={() => setBroken(shownImg)} />}
+        {media && <span className="chat-cmp-hl-play" aria-hidden />}
         {lead}
       </span>
       {rest}
       {muted && <span className="chat-chip-muted">{muted}</span>}
       {card.node}
     </mark>
+  );
+}
+
+/**
+ * A draft's runs drawn as the composer draws them (its mirror) or, `sent`, as a bubble draws them
+ * (a message held for its voice notes' words): words, @mentions and every chip where it stands.
+ * The ONE renderer of a draft with chips, so the box and the held bubble never differ.
+ */
+export function RefRuns({ segments, flashing, sent }: { segments: readonly MirrorSegment[]; flashing?: string | null; sent?: boolean }) {
+  return (
+    <>
+      {segments.map((s, i) => {
+        // eslint-disable-next-line react/no-array-index-key -- positional split of one string
+        if (s.kind === 'mention') return <mark className="chat-cmp-hl-mention" key={i}>{s.text}</mark>;
+        if (s.kind === 'ref' && s.lead) {
+          // A picture, a video, a voice note: its thumbnail fills the blank room its glyph keeps.
+          return (
+            <PictureChip
+              // eslint-disable-next-line react/no-array-index-key -- positional split of one string
+              key={i}
+              img={s.img}
+              icon={s.icon}
+              media={s.media}
+              lead={s.text.slice(0, s.lead)}
+              rest={s.text.slice(s.lead)}
+              state={s.state}
+              flash={!!s.refId && s.refId === flashing}
+              refId={s.refId}
+              sent={sent}
+            />
+          );
+        }
+        if (s.kind === 'ref') {
+          return (
+            <mark
+              // eslint-disable-next-line react/no-array-index-key -- positional split of one string
+              key={i}
+              className={`chat-cmp-hl-ref${s.refId && s.refId === flashing ? ' is-flash' : ''}`}
+              data-slot={String(s.slot ?? 1)}
+              data-ref-id={s.refId}
+            >{s.muted ? <>{s.text.slice(0, -s.muted.length)}<span className="chat-chip-muted">{s.muted}</span></> : s.text}</mark>
+          );
+        }
+        // eslint-disable-next-line react/no-array-index-key -- positional split of one string
+        return <span key={i}>{s.text}</span>;
+      })}
+    </>
   );
 }
 
@@ -228,10 +239,8 @@ const MEDIA_SOURCE_KEY: Partial<Record<Attachment['kind'], string>> = {
  * Esc closes it from here and from the textarea (the composer's own keydown, which stops the
  * surface's Esc from collapsing the overlay in the same keystroke).
  */
-export function RefPopover({ att, slot, left, bottom, onRemove, onGoTo, onOpenBoard, onClose, toolName, onNote, onRetry, media }: {
+export function RefPopover({ att, slot, left, bottom, onRemove, onGoTo, onOpenBoard, onClose, toolName, onRetry, media }: {
   att: Attachment;
-  /** A picture, video or voice chip on the row: its own one-line note (owner 2026-12-12, "Not ekle"). */
-  onNote?: (note: string) => void;
   /** A voice chip whose words did not come: write the take out again. */
   onRetry?: () => void;
   /** What a video or voice chip plays (an object URL of its bytes, or the Mac's file). */
@@ -251,8 +260,7 @@ export function RefPopover({ att, slot, left, bottom, onRemove, onGoTo, onOpenBo
   const ref = useRef<HTMLDivElement | null>(null);
   useDismissOnOutside(true, onClose, [ref]);
   const d = refDetail(att);
-  const picture = isMediaRef(att) || isRowChip(att);
-  const [note, setNote] = useState(att.comment ?? '');
+  const picture = isMediaRef(att);
   const boardRef = boardRefOf(att);
   const source = boardRef ? `${t('chat.chip.board')} · ${boardRef.board}` : picture ? t(MEDIA_SOURCE_KEY[att.kind] ?? 'chat.photo.chip')
     : d.from === 'agent' ? (toolName ? t('chat.ref.fromTool').replace('{tool}', toolName) : t('chat.ref.fromClaude')) : d.from === 'card' ? t('super.ref.fromCard') : d.from === 'agenda' ? t('super.ref.fromAgenda') : d.from === 'super' ? t('super.ref.fromSuper') : t('super.ref.fromOwn');
@@ -287,21 +295,6 @@ export function RefPopover({ att, slot, left, bottom, onRemove, onGoTo, onOpenBo
         {picture && att.uploading && <span className="chat-cmp-attachment-note">{t('chat.photo.attaching')}</span>}
         {picture && att.failed && <span className="chat-cmp-attachment-note">{att.note ?? t(att.kind === 'element' ? 'chat.chip.elementNoPicture' : 'chat.photo.notAttached')}</span>}
       </div>
-      {onNote && (att.kind === 'image' || att.kind === 'video' || att.kind === 'voice') && (
-        <label className="chat-cmp-ref-pop-note-wrap">
-          <span className="chat-cmp-ref-pop-note-label">{t('chat.chip.noteLabel')}</span>
-          <input
-            className="chat-cmp-ref-pop-note"
-            type="text"
-            value={note}
-            maxLength={MAX_CHIP_NOTE}
-            placeholder={t('chat.chip.addNote')}
-            data-testid="chat-cmp-ref-note"
-            onChange={(e) => { setNote(e.target.value); onNote(e.target.value); }}
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onClose(); } }}
-          />
-        </label>
-      )}
       <div className="chat-cmp-ref-pop-actions">
         {onRetry && (
           <button type="button" className="chat-cmp-ref-pop-btn" data-testid="chat-cmp-ref-retry" onClick={() => { onRetry(); onClose(); }}>

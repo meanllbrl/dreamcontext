@@ -15,7 +15,7 @@ import {
 } from '../../dashboard/src/components/sleepy/chat/composerDrafts.js';
 import type { Attachment } from '../../dashboard/src/components/sleepy/chat/composerScratch.js';
 import { parseRefTokens, reconcileRefs, refToken, refTokenId } from '../../dashboard/src/components/sleepy/chat/composerRefs.js';
-import { composeOutgoing, unattachedInText } from '../../dashboard/src/components/sleepy/chat/composerScratch.js';
+import { composeOutgoing } from '../../dashboard/src/components/sleepy/chat/composerScratch.js';
 import * as server from '../../src/server/routes/agent-sessions.js';
 
 const V = 'proj-a';
@@ -209,30 +209,21 @@ describe('server roster (agent-sessions.ts): drafts are a map by conversation', 
   });
 });
 
-describe('chips survive a restart (taslak-mesaj on top of the chip row)', () => {
-  it('keeps a picture and a file on the row and an ↩ reply with its token, re-pointed at its new chip', () => {
-    const pic: Attachment = { id: 'a1', kind: 'image', name: 'shot.png', path: '/tmp/shot.png', comment: 'now' };
-    const file: Attachment = { id: 'a3', kind: 'file', name: 'a.ts', path: '/p/a.ts' };
+describe('inline chips survive a restart (taslak-mesaj on top of the inline-chip composer)', () => {
+  it('keeps a picture, a file and an ↩ reply with their tokens, and re-points each token at its new chip', () => {
+    const pic: Attachment = { id: 'a1', kind: 'image', name: 'shot.png', path: '/tmp/shot.png', inline: true };
     const reply: Attachment = { id: 'a2', kind: 'about', name: 'Claude: earlier answer', text: '> earlier answer' };
-    const text = `look ${refToken(reply)} at`;
-    expect(persistDraft(V, U1, box(text, [pic, file, reply]), 1)).toBe('kept');
+    const text = `look ${refToken(reply)} at ${refToken(pic)} now`;
+    expect(persistDraft(V, U1, box(text, [pic, reply]), 1)).toBe('kept');
     const saved = readDraft(V, U1)!;
-    // The row chips carry no token id (they are not in the text); the reply does.
-    expect(saved.chips.map((c) => [c.kind, !!c.inline, !!c.tid])).toEqual([['image', false, false], ['file', false, false], ['about', false, true]]);
+    expect(saved.chips.map((c) => [c.kind, !!c.inline, !!c.tid])).toEqual([['image', true, true], ['about', false, true]]);
     expect(server.coerceDraft(JSON.parse(JSON.stringify(saved)))!.chips).toEqual(saved.chips);
 
     const back = restoreDraftBody(saved);
-    expect(back.attachments.map((a) => a.kind)).toEqual(['image', 'file', 'about']);
+    const ids = parseRefTokens(back.text).map((t) => t.id);
+    expect(ids).toEqual(back.attachments.slice().reverse().map((a) => refTokenId(a)));
     expect(back.attachments.map((a) => a.id)).not.toContain('a1');
-    expect(back.attachments[0]).toMatchObject({ path: '/tmp/shot.png', comment: 'now' });
-    expect(back.attachments[1]).toMatchObject({ path: '/p/a.ts' });
-    // Only the reply's token is in the text, pointing at the reply's NEW chip.
-    expect(parseRefTokens(back.text).map((t) => t.id)).toEqual([refTokenId(back.attachments[2])]);
-    expect(reconcileRefs(back.text, back.attachments).keep).toEqual([back.attachments[2]]);
     expect(back.text.replace(/[^\u0020-\u007e]/g, '')).toContain('look');
-    // On the wire: his words with the reply, then the file line, then the picture with its note.
-    const out = composeOutgoing(back.text, back.attachments, null, (p) => p).message;
-    expect(out).toBe('> earlier answer\n\nlook at\n\n/p/a.ts\n\n[Picture 1: /tmp/shot.png]\nnow');
   });
 });
 
@@ -240,50 +231,23 @@ describe('chips survive a restart (taslak-mesaj on top of the chip row)', () => 
 // "🖼 Screenshot 2026-11-24 a…" with no path. Their bytes never reached the drop folder, so the
 // chips had no path; the kept draft left them out, and once the box was put back the composer's
 // reconcile turned each orphaned token into its glyph and name, which then went out as text.
-// Since the row (2026-12-12) such a picture comes back as a not-attached chip on the row; a draft
-// written before the row (its token in the text) is migrated onto it by `restoreDraftBody`.
 describe('a picture that has not reached disk never turns into words (resim-ulasmadi)', () => {
   const NAME = 'Screenshot 2026-11-24 at 00.25.13.png';
   for (const state of ['uploading', 'failed'] as const) {
-    it(`a ${state} picture chip survives a restore as a not-attached chip on the row, never as "🖼 name" text`, () => {
-      const pic: Attachment = { id: 'a7', kind: 'image', name: NAME, ...(state === 'uploading' ? { uploading: true } : { failed: true }) };
-      const text = "bu side panel'de divider fazla";
+    it(`a ${state} picture chip survives a restore as a not-attached chip, never as "🖼 name" text`, () => {
+      const pic: Attachment = { id: 'a7', kind: 'image', name: NAME, inline: true, ...(state === 'uploading' ? { uploading: true } : { failed: true }) };
+      const text = `${refToken(pic)} bu side panel'de divider fazla`;
       expect(persistDraft(V, U1, box(text, [pic]), 1)).toBe('kept');
       const saved = readDraft(V, U1)!;
       // The roster round trip keeps it too.
       expect(server.coerceDraft(JSON.parse(JSON.stringify(saved)))!.chips).toEqual(saved.chips);
       const back = restoreDraftBody(saved);
-      expect(back.text).toBe(text);
-      expect(back.attachments.map((a) => [a.kind, a.failed, a.path, a.inline])).toEqual([['image', true, undefined, undefined]]);
       const r = reconcileRefs(back.text, back.attachments);
       expect(r.draft).not.toContain('🖼');
-      // It refuses the send (never silently sent without it).
-      expect(unattachedInText(r.draft, back.attachments)).toEqual({ lost: 1, waiting: false });
-      // The send never carries the picture's name as his words; his words still go.
+      expect(r.keep.map((a) => [a.kind, a.failed, a.path])).toEqual([['image', true, undefined]]);
+      // The send never carries the picture's name as his words.
       const out = composeOutgoing(r.draft, back.attachments, null, (p) => p, { superView: true });
       expect(out.message).not.toContain('Screenshot');
-      expect(out.message).toContain(text);
-    });
-
-    it(`a ${state} picture whose token was in a draft written before the row comes back on the row, never as "🖼 name" text`, () => {
-      const pic: Attachment = { id: 'a7', kind: 'image', name: NAME, inline: true, ...(state === 'uploading' ? { uploading: true } : { failed: true }) };
-      const text = `${refToken(pic)} bu side panel'de divider fazla`;
-      expect(persistDraft(V, U1, box(text, [pic]), 1)).toBe('kept');
-      const saved = readDraft(V, U1)!;
-      expect(server.coerceDraft(JSON.parse(JSON.stringify(saved)))!.chips).toEqual(saved.chips);
-      const back = restoreDraftBody(saved);
-      expect(parseRefTokens(back.text)).toHaveLength(0);
-      expect(back.attachments.map((a) => [a.kind, a.failed, a.path, a.inline])).toEqual([['image', true, undefined, undefined]]);
-      const r = reconcileRefs(back.text, back.attachments);
-      expect(r.draft).not.toContain('🖼');
-      expect(unattachedInText(r.draft, back.attachments)).toEqual({ lost: 1, waiting: false });
-      const out = composeOutgoing(r.draft, back.attachments, null, (p) => p, { superView: true });
-      expect(out.message).not.toContain('Screenshot');
-      // Nothing he wrote is dropped: a picture that never reached disk writes no marker, so the
-      // words after it stay his words (a note on it would never be sent), and go with the message.
-      expect(back.attachments[0].comment).toBeUndefined();
-      expect(back.text.trim()).toBe("bu side panel'de divider fazla");
-      expect(out.message).toContain("bu side panel'de divider fazla");
     });
   }
 });

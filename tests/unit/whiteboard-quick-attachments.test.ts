@@ -103,8 +103,7 @@ describe('the board composer: what each mode sends', () => {
 
   it('Ask Super: the Chat message lines, between the words and the page line the Super reads last', () => {
     const words = superMessageWith('bunun mockup\'ını yap', [att({}), att({ kind: 'file', name: 'my notes.txt', path: '/v/my notes.txt' })]);
-    // The row's wire (owner 2026-12-12): his words, the files' paths, then each picture line.
-    expect(words).toBe("bunun mockup'ını yap\n\n'/v/my notes.txt'\n\n[Picture 1: /v/_dream_context/tmp/agent-drops/1-shot.png]");
+    expect(words).toBe("bunun mockup'ını yap\n\n[Picture 1: /v/_dream_context/tmp/agent-drops/1-shot.png]\n\n'/v/my notes.txt'");
     const msg = composeFieldMessage(words, 'pano', null, [0, 0, 100, 100])!;
     expect(msg).toMatch(PAGE_CONTEXT_RE);
     expect(msg.indexOf('[Picture 1:')).toBeLessThan(msg.indexOf('[On page'));

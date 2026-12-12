@@ -2667,7 +2667,7 @@ export interface PicturePart {
   /** `video` / `voice` (owner 2026-12-12, the row); absent for a picture. */
   kind?: 'video' | 'voice';
 }
-/** Every attached thing's line (composerScratch `rowBlock`): a picture, a video, a voice note. */
+/** Every attached thing's line (composerScratch `markerOf`): a picture, a video, a voice note. */
 const ATTACHED_LINE_RE = /^\[(Picture|Video|Voice) (\d+): ('(?:[^']|'\\'')*'|[^\n\]]+)\]$/gm;
 const VOICE_LINE_REF_RE = /^(?:vt_[0-9a-f]{32}|words)$/;
 
@@ -2687,7 +2687,8 @@ export function splitPictureParts(text: string): { preamble: string; parts: Pict
 }
 
 /** One run of a sent bubble with pictures: his words, or a picture chip (its path and its name). */
-export type PictureRun = { kind: 'text'; text: string } | { kind: 'picture'; path: string; label: string };
+/** `media`: a video (path: its file) or a voice note (path: its take ref, or `words`). */
+export type PictureRun = { kind: 'text'; text: string } | { kind: 'picture'; path: string; label: string; media?: 'video' | 'voice' };
 
 /** The name a sent picture's chip wears: the file's name without the drop folder's
  *  `<ms>-` / `<ms>-<hex>-` prefix, clipped the way the composer clips a chip's name. */
@@ -2709,7 +2710,7 @@ export function pictureRuns(text: string): PictureRun[] | null {
   const runs: PictureRun[] = [];
   if (split.preamble) runs.push({ kind: 'text', text: `${split.preamble} ` });
   split.parts.forEach((p, i) => {
-    runs.push({ kind: 'picture', path: p.path, label: sentPictureLabel(p.path) });
+    runs.push(p.kind ? { kind: 'picture', path: p.path, label: p.kind === 'voice' ? '' : sentPictureLabel(p.path), media: p.kind } : { kind: 'picture', path: p.path, label: sentPictureLabel(p.path) });
     const tail = i + 1 < split.parts.length ? ' ' : '';
     runs.push({ kind: 'text', text: p.words ? ` ${p.words}${tail}` : tail });
   });

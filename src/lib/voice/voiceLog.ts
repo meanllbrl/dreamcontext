@@ -257,7 +257,7 @@ export function findTake(ref: unknown, home?: string, now: number = Date.now()):
   };
 }
 
-/** A voice chip's line in a message (composerScratch `rowBlock`): `[Voice N: <ref>]` on its own line. */
+/** A voice chip's line in a message (composerScratch `markerOf`): `[Voice N: <ref>]` on its own line. */
 const VOICE_MARKER_RE = /^\[Voice \d+: (vt_[0-9a-f]{32})\]$/gm;
 
 /** Every take ref a message names by a voice chip's marker line, in order, each once. */

@@ -68,9 +68,8 @@ import {
 import {
   addAttachments, armTypedSend, boxHoldsSomething, composeOutgoing, unattachedInText, countsAsContent, disarmTypedSend, expandCardChips, dropRefs, dropSentAttachments, markInserted, nextAttachmentId, ownWords, pendingUploads,
   readScratch, removeAttachment, repend, setQuote, stagePicked, restoreRefs, setAttachmentPreview, settleAttachment, stageRefs, stageUpload, subscribeScratch, trackUpload, wasSent, type Attachment,
-  attachedKindOf, clampNote, isRowChip, patchAttachment, releaseChips, setVideoFrameHook, takeForHold, voicePending, type VoiceChip,
+  attachedKindOf, freePreview, isAttachedKind, patchAttachment, releaseChips, setVideoFrameHook, takeForHold, voicePending, type VoiceChip,
 } from './composerScratch';
-import { ComposerChipRow, stagedRowChips } from './ComposerChipRow';
 import { drawVideoFrame } from '../../../lib/videoFrame';
 import { noteThreadSend, threadFilterOf, withAbout, withThreadAbout } from '../super/superThreadFilter';
 import {
@@ -79,7 +78,7 @@ import {
 } from './composerRefs';
 import { MIRROR_TAIL, syncMirror } from './composerMirror';
 import { useOpenBoardRef } from './useOpenBoardRef';
-import { PictureChip, RefPopover, RefSrList, refMirrorSegments, refsInOrder } from './ComposerRefLayer';
+import { RefPopover, RefRuns, RefSrList, refMirrorSegments, refsInOrder } from './ComposerRefLayer';
 import { usePicturePeek } from './PicturePeek';
 import { persistDraft, readDraft, restoreDraftBody, subscribeDraft, withHeld, type SavedDraft } from './composerDrafts';
 import { Popover } from '../SkillPickerPopover';
@@ -106,11 +105,26 @@ import { rememberLastChat } from '../../handsfree/phone/phoneRecord';
 /** A staged video's first frame and length onto its chip (owner 2026-12-12); a frame drawn for a
  *  chip that has gone is freed. Set once for every composer: `stageUpload`/`stagePicked` call it. */
 function drawStagedVideoFrame(convId: string, id: string, src: Blob | string): void {
+  framingVideos.add(id);
   void drawVideoFrame(src).then((r) => {
-    const patch: Partial<Attachment> = { ...(r.poster ? { url: r.poster } : {}), ...(r.ms ? { ms: r.ms } : {}) };
-    if (!Object.keys(patch).length) return;
-    if (!patchAttachment(convId, id, patch) && r.poster) { try { URL.revokeObjectURL(r.poster); } catch { /* gone */ } }
-  });
+    framingVideos.delete(id);
+    // Always a patch, so a chip waiting for its frame goes into the text either way (`ms: 0`: its
+    // length could not be read, the chip reads "Video").
+    const patch: Partial<Attachment> = { ...(r.poster ? { url: r.poster } : {}), ms: r.ms ?? 0 };
+    if (!patchAttachment(convId, id, patch) && r.poster) freePreview(r.poster);
+  }, () => { framingVideos.delete(id); patchAttachment(convId, id, { ms: 0 }); });
+}
+
+/** Videos whose first frame is being drawn: their chip goes into the text once it is. */
+const framingVideos = new Set<string>();
+
+/** The words a picture's, video's or voice note's chip reads in the text (owner 2026-12-12: never
+ *  a file name): "Fotoğraf", a length ("0:12"); a file or folder its own name. */
+function attachedLabel(a: Attachment, t: (k: string) => string): string {
+  if (a.kind === 'image') return a.failed ? a.name : t('chat.photo.chip');
+  if (a.kind === 'video') return typeof a.ms === 'number' && a.ms > 0 ? clockOf(a.ms) : t('chat.chip.video');
+  if (a.kind === 'voice') return a.voice && a.voice.ms > 0 ? clockOf(a.voice.ms) : t('chat.chip.voice');
+  return a.name;
 }
 setVideoFrameHook(drawStagedVideoFrame);
 
@@ -964,18 +978,29 @@ export function Composer({
     }
     // Read live, not from this render: on a mount that also adopts a rewind, that effect has just
     // re-staged the refs and rewritten the draft.
-    const pending = readScratch(convId).attachments.filter((a) => isTokenRef(a) && a.pending);
+    // A video waits (well under a second) for its first frame and length, so its chip goes in
+    // reading "0:12", never relabelled under his caret.
+    const pending = readScratch(convId).attachments.filter((a) => isTokenRef(a) && a.pending && !(a.kind === 'video' && framingVideos.has(a.id)));
     if (!pending.length) return;
     let next = session.getModel().draft;
     let caret = lastCaretRef.current ?? next.length;
     caret = snapSelection(next, caret, caret, caret).start;
     const fits = chipFits();
     const chips: Record<string, string> = {};
+    const noted: string[] = [];
     for (const a of pending) {
-      chips[a.id] = refLabel(a, fits);
+      chips[a.id] = refLabel({ name: attachedLabel(a, t), chip: a.chip }, fits);
       ({ draft: next, caret } = insertTokenAt(next, caret, refToken({ ...a, chip: chips[a.id] })));
+      // A note a draft kept on it while attachments sat on a row (12 Dec): his words after it.
+      const note = isAttachedKind(a.kind) ? (a.comment ?? '').trim() : '';
+      if (note) {
+        next = `${next.slice(0, caret)} ${note} ${next.slice(caret)}`;
+        caret += note.length + 2;
+        noted.push(a.id);
+      }
     }
     markInserted(convId, pending.map((a) => a.id), chips);
+    for (const id of noted) patchAttachment(convId, id, { comment: undefined });
     setDraft(next);
     session.syncDraft(next);
     setNavBoth(NO_HISTORY_NAV);
@@ -1023,6 +1048,10 @@ export function Composer({
     const cur = liveRef.current.draft;
     const span = att && parseRefTokens(cur).find((x) => x.id === refTokenId(att));
     if (att) dropRefs(convId, [attId]);
+    // A voice chip taken out on purpose: its recording here goes with it (a Backspace keeps it,
+    // so a cut chip pasted back still plays).
+    if (att?.kind === 'voice') forgetChip(att);
+    setRefPop((cur2) => (cur2?.id === attId ? null : cur2));
     if (!span) return;
     const r = deleteTokenAt(cur, span.end, 'backward');
     if (!r) return;
@@ -1035,18 +1064,6 @@ export function Composer({
   /** The chip whose popover is open, and where it is anchored in the field. */
   const [refPop, setRefPop] = useState<{ id: string; slot: number; left: number; bottom: number } | null>(null);
   const closeRefPop = useCallback(() => setRefPop(null), []);
-  /** A chip on the row opens its popover (its note, its player, Remove) above it. */
-  const openRowChip = (a: Attachment, el: HTMLElement | null) => {
-    const r = el?.getBoundingClientRect();
-    if (!r) return;
-    setRefPop({ id: a.id, slot: 1, left: Math.max(8, Math.min(r.left, window.innerWidth - 328)), bottom: window.innerHeight - r.top + 6 });
-  };
-  /** A row chip's x: it leaves the box (its preview freed; a voice chip's recording too). */
-  const removeRowChip = (a: Attachment) => {
-    removeAttachment(convId, a.id);
-    forgetChip(a);
-    setRefPop((cur) => (cur?.id === a.id ? null : cur));
-  };
   /** What a video or voice chip's popover plays: its own bytes here, else the Mac's copy. */
   const chipMedia = (a: Attachment): string | undefined => {
     if (a.kind === 'video') return a.path ? agentFileUrl(vault, a.path, { raw: true }) : undefined;
@@ -1129,9 +1146,7 @@ export function Composer({
     const b = ta.selectionEnd ?? a;
     if (a === b) return;
     const sc = readScratch(convId);
-    // The whole message selected: the chips on the row go with it (they are not in its text).
-    const whole = !ta.value.slice(0, a).trim() && !ta.value.slice(b).trim();
-    const out = copyPayload(ta.value, a, b, [...sc.attachments, ...(sc.recent ?? [])], whole ? sc.attachments.filter(isRowChip) : []);
+    const out = copyPayload(ta.value, a, b, [...sc.attachments, ...(sc.recent ?? [])]);
     if (!out) return;
     stashCopy(out.stash);
     e.preventDefault();
@@ -1160,16 +1175,9 @@ export function Composer({
         carried = got.adopted.map((a) => (a.kind === 'image' && a.path ? { ...a, url: agentFileUrl(vault, a.path, { raw: true }) } : a));
       }
     }
-    // Chips that sit on the row (a photo, a video, a voice note, a file): staged there at once; a
-    // video draws its first frame again. The words then paste through the same path, never the
-    // clipboard's readable copy (which names those chips too).
-    const rowCarried = carried.filter(isRowChip);
-    if (rowCarried.length) {
-      carried = carried.filter((a) => !isRowChip(a));
-      addAttachments(convId, rowCarried);
-      for (const v of rowCarried) if (v.kind === 'video' && v.path) drawStagedVideoFrame(convId, v.id, agentFileUrl(vault, v.path, { raw: true }));
-    }
-    const tokenish = rowCarried.length > 0 || (superView ? /[\u2068\u2069\u2061-\u2064]/.test(pasted) : parseRefTokens(pasted).length > 0);
+    // A copied video draws its first frame again (its preview died with the page it came from).
+    for (const v of carried) if (v.kind === 'video' && v.path && !v.url) drawStagedVideoFrame(convId, v.id, agentFileUrl(vault, v.path, { raw: true }));
+    const tokenish = (superView ? /[\u2068\u2069\u2061-\u2064]/.test(pasted) : parseRefTokens(pasted).length > 0);
     if (pasted && tokenish && !Array.from(items).some((it) => it.kind === 'file')) {
       e.preventDefault();
       const ta = e.currentTarget;
@@ -1225,10 +1233,10 @@ export function Composer({
         // grey page icon.
         const kind = attachedKindOf(name, file.type) === 'video' ? 'video' as const : 'file' as const;
         if (route !== 'file') {
-          addAttachments(convId, [{ id, kind, name, size: file.size, failed: true, note: t('chat.file.empty') }]);
+          addAttachments(convId, [{ id, kind, name, size: file.size, failed: true, note: t('chat.file.empty'), inline: true, pending: true }]);
           continue;
         }
-        addAttachments(convId, [{ id, kind, name, size: file.size, uploading: true }]);
+        addAttachments(convId, [{ id, kind, name, size: file.size, uploading: true, inline: true, pending: true }]);
         if (kind === 'video') drawStagedVideoFrame(convId, id, file);
         trackUpload(convId, withPhotoUploadSlot(() => uploadAgentFile(vault, file, name))
           .then((path) => { settleAttachment(convId, id, path); }));
@@ -1720,7 +1728,7 @@ export function Composer({
   const uploadingCount = attachments.filter((a) => a.uploading).length;
   // The phone's line under its chips says only the cap (owner 2026-12-12, approved chip-2: no
   // '1 fotoğraf · 2 dosya' count line; each chip shows its own upload on itself).
-  const photoMeta = phonePhotos && photoCapNote && attachments.some(isRowChip) ? t('chat.photo.max') : null;
+  const photoMeta = phonePhotos && photoCapNote && attachments.some((a) => isAttachedKind(a.kind)) ? t('chat.photo.max') : null;
   const hasSendableContent = !!plainDraft.trim() || sendableAttachments.length > 0
     || uploadingCount > 0;
 
@@ -3278,48 +3286,11 @@ export function Composer({
           paint) — composer.css's own two-line fallback holds the box until then, rather
           than a JS constant that would drift from the tokens the moment one moved. */}
       <div className="chat-cmp-body" ref={bodyRef} data-instant={instantH ? '1' : undefined} style={bodyHeight == null ? undefined : { ['--chat-cmp-h' as string]: `${bodyHeight}px` }}>
-        {/* What he ATTACHED (a photo, a video, a voice note, a file, a folder) is a chip on its
-            own row above his words (owner 2026-12-12, "Çipler üstte, yazı altta"); what his
-            sentence points at (a reply, an About line, a card) stays a chip IN the text below. */}
-        <ComposerChipRow chips={stagedRowChips(attachments.filter(isRowChip), t, { open: openRowChip, remove: removeRowChip })} />
-
         <div className="chat-cmp-row" ref={rowRef}>
           <div className="chat-cmp-field">
           {hlActive && (
             <div className="chat-cmp-hl" ref={hlRef} aria-hidden>
-              {hlSegments.map((s, i) => {
-                // eslint-disable-next-line react/no-array-index-key -- positional split of one string
-                if (s.kind === 'mention') return <mark className="chat-cmp-hl-mention" key={i}>{s.text}</mark>;
-                if (s.kind === 'ref' && s.lead) {
-                  // A picture: its thumbnail fills the blank room its glyph keeps in the text.
-                  return (
-                    <PictureChip
-                      // eslint-disable-next-line react/no-array-index-key -- positional split of one string
-                      key={i}
-                      img={s.img}
-                      icon={s.icon}
-                      lead={s.text.slice(0, s.lead)}
-                      rest={s.text.slice(s.lead)}
-                      state={s.state}
-                      flash={!!s.refId && s.refId === flashing}
-                      refId={s.refId}
-                    />
-                  );
-                }
-                if (s.kind === 'ref') {
-                  return (
-                    <mark
-                      // eslint-disable-next-line react/no-array-index-key -- positional split of one string
-                      key={i}
-                      className={`chat-cmp-hl-ref${s.refId && s.refId === flashing ? ' is-flash' : ''}`}
-                      data-slot={String(s.slot ?? 1)}
-                      data-ref-id={s.refId}
-                    >{s.muted ? <>{s.text.slice(0, -s.muted.length)}<span className="chat-chip-muted">{s.muted}</span></> : s.text}</mark>
-                  );
-                }
-                // eslint-disable-next-line react/no-array-index-key -- positional split of one string
-                return <span key={i}>{s.text}</span>;
-              })}
+              <RefRuns segments={hlSegments} flashing={flashing} />
               {refHint && <span className="chat-cmp-hl-hint">{draft.endsWith(' ') ? '' : ' '}{refHint}</span>}
               {MIRROR_TAIL}
             </div>
@@ -3333,13 +3304,10 @@ export function Composer({
                 slot={refPop.slot}
                 left={refPop.left}
                 bottom={refPop.bottom}
-                onRemove={() => (isRowChip(att) ? removeRowChip(att) : removeRef(att.id))}
+                onRemove={() => removeRef(att.id)}
                 onGoTo={onRefJump}
                 onOpenBoard={openBoard}
                 onClose={closeRefPop}
-                {...(att.kind === 'image' || att.kind === 'video' || att.kind === 'voice'
-                  ? { onNote: (note: string) => { patchAttachment(convId, att.id, { comment: clampNote(note).trim() ? clampNote(note) : undefined }); } }
-                  : {})}
                 {...(att.kind === 'voice' && (att.voice?.state === 'failed' || att.voice?.state === 'garbled') && (chipAudio.has(att.id) || !!att.voice?.local || !!att.voice?.saved)
                   ? { onRetry: () => { retryChip(att.id); closeRefPop(); } }
                   : {})}
