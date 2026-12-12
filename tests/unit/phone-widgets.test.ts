@@ -219,7 +219,7 @@ describe('the Threads widget face (TW-AC6)', () => {
     expect((html.match(/data-thcell="empty"/g) ?? []).length).toBe(5);
     expect(html).toMatch(/class="pg-th-badge" data-priority="true">1</);
     expect(html).toMatch(/class="pg-th-badge">2</);
-    expect(html).toMatch(/class="pg-th-badge">99</);
+    expect(html).toMatch(/class="pg-th-badge">99\+</);
     expect(html).toMatch(/class="pg-th-chip" data-kind="image"[^>]*><img src="[^"]*\/agent\/file\?[^"]*thumb=256/);
     expect(html).toContain('data-kind="file"');
     expect(html).toContain(`data-thref="${face(0).open}"`);

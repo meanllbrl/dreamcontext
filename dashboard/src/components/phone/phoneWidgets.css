@@ -269,15 +269,15 @@ body[data-phone-glass] .pg-th-av {
 }
 body[data-phone-glass] .pg-th-av > * { border-radius: var(--radius-full); }
 body[data-phone-glass] .pg-th-av--logo img { width: 100%; height: 100%; object-fit: cover; display: block; }
-body[data-phone-glass] .pg-th-av--initials { color: var(--pg-on-primary); font: 600 17px/1 var(--font-family-text); }
-body[data-phone-glass] .pg-th-av--initials[data-tone='0'] { background: var(--agent-face-violet); }
-body[data-phone-glass] .pg-th-av--initials[data-tone='1'] { background: var(--agent-face-plum); }
-body[data-phone-glass] .pg-th-av--initials[data-tone='2'] { background: var(--agent-face-indigo); }
-body[data-phone-glass] .pg-th-av--initials[data-tone='3'] { background: var(--agent-face-sky); }
-body[data-phone-glass] .pg-th-av--initials[data-tone='4'] { background: var(--agent-face-teal); }
-body[data-phone-glass] .pg-th-av--initials[data-tone='5'] { background: var(--agent-face-coral); }
-body[data-phone-glass] .pg-th-av--initials[data-tone='6'] { background: var(--agent-face-amber); }
-body[data-phone-glass] .pg-th-av--initials[data-tone='7'] { background: var(--agent-face-rose); }
+body[data-phone-glass] .pg-th-av--initials { color: var(--color-text-on-brand); font: 600 17px/1 var(--font-family-text); }
+body[data-phone-glass] .pg-th-av--initials[data-tone='0'] { background: var(--agent-tint-0); }
+body[data-phone-glass] .pg-th-av--initials[data-tone='1'] { background: var(--agent-tint-1); }
+body[data-phone-glass] .pg-th-av--initials[data-tone='2'] { background: var(--agent-tint-2); }
+body[data-phone-glass] .pg-th-av--initials[data-tone='3'] { background: var(--agent-tint-3); }
+body[data-phone-glass] .pg-th-av--initials[data-tone='4'] { background: var(--agent-tint-4); }
+body[data-phone-glass] .pg-th-av--initials[data-tone='5'] { background: var(--agent-tint-5); }
+body[data-phone-glass] .pg-th-av--initials[data-tone='6'] { background: var(--agent-tint-6); }
+body[data-phone-glass] .pg-th-av--initials[data-tone='7'] { background: var(--agent-tint-7); }
 body[data-phone-glass] .pg-th-badge {
   position: absolute;
   top: -4px;
@@ -293,8 +293,8 @@ body[data-phone-glass] .pg-th-badge {
   font: 700 12px/18px var(--font-family-text);
   text-align: center;
 }
-/* Priority is orange (the drawing, the Threads tab's own Priority colour): the app's warning token, its text the page colour as the notch badge does. */
-body[data-phone-glass] .pg-th-badge[data-priority] { background: var(--color-warning); color: var(--color-bg); }
+/* Priority is orange (the drawing): the app's warning fill with its dark text token in both themes. */
+body[data-phone-glass] .pg-th-badge[data-priority] { background: var(--color-warning); color: var(--color-on-warning); }
 body[data-phone-glass] .pg-th-chip {
   position: absolute;
   right: -4px;
@@ -321,7 +321,7 @@ body[data-phone-glass] .pg-th-post-tx { display: flex; flex-direction: column; f
 body[data-phone-glass] .pg-th-post-tx small { font-size: 12px; line-height: 16px; color: var(--pg-ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body[data-phone-glass] .pg-th-post-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
 body[data-phone-glass] .pg-th-post-title b { font: 600 14px/19px var(--font-family-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-body[data-phone-glass] .pg-th-prio { flex: none; padding: 1px 6px; border-radius: 6px; background: var(--color-warning); color: var(--color-bg); font: 600 11px/15px var(--font-family-text); font-style: normal; }
+body[data-phone-glass] .pg-th-prio { flex: none; padding: 1px 6px; border-radius: 6px; background: var(--color-warning); color: var(--color-on-warning); font: 600 11px/15px var(--font-family-text); font-style: normal; }
 body[data-phone-glass] .pg-th-snip { font-size: 13px; line-height: 17px; color: var(--pg-ink-muted); display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
 body[data-phone-glass] .pg-th-file {
   flex: none;
@@ -341,7 +341,7 @@ body[data-phone-glass] .pg-th-file {
 }
 body[data-phone-glass] .pg-th-file[data-kind='image'] { padding: 0; }
 body[data-phone-glass] .pg-th-file .pg-th-glyph { width: 18px; height: 18px; }
-body[data-phone-glass] .pg-th-file b { font: 600 9px/1 var(--font-family-text); }
+body[data-phone-glass] .pg-th-file b { font: 600 11px/1 var(--font-family-text); }
 body[data-phone-glass] .pg-th-done { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center; }
 body[data-phone-glass] .pg-th-done b { font: 600 16px/21px var(--font-family-text); }
 body[data-phone-glass] .pg-th-done span:not(.pg-th-check) { font-size: 13px; color: var(--pg-ink-muted); }

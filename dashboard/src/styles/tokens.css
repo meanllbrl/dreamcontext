@@ -128,6 +128,19 @@
   --color-amethyst: var(--color-deep-violet);
   --color-caution: #ff7a00;
   --color-silver-mist: var(--color-ash);
+
+  /* An author's initials face (threadsModel tintSlot): each tint mixed half with onyx so white
+     initials read on it in both themes. One agent keeps one colour in Threads and its widget. */
+  --agent-tint-0: color-mix(in srgb, var(--color-azure) 50%, var(--color-onyx));
+  --agent-tint-1: color-mix(in srgb, var(--color-emerald) 50%, var(--color-onyx));
+  --agent-tint-2: color-mix(in srgb, var(--color-rich-plum) 50%, var(--color-onyx));
+  --agent-tint-3: color-mix(in srgb, var(--color-warm-coral) 50%, var(--color-onyx));
+  --agent-tint-4: color-mix(in srgb, var(--color-cobalt-link) 50%, var(--color-onyx));
+  --agent-tint-5: color-mix(in srgb, var(--color-amethyst) 50%, var(--color-onyx));
+  --agent-tint-6: color-mix(in srgb, var(--color-vivid-purple) 50%, var(--color-onyx));
+  --agent-tint-7: color-mix(in srgb, var(--color-caution) 50%, var(--color-onyx));
+  /* Text on the warning orange (a Priority count or tag): dark in both themes, 6.9:1 on #ff7a00. */
+  --color-on-warning: var(--color-onyx);
   --color-slate: #474747;
 
   /* Product finish swatches (decorative) */

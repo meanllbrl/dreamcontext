@@ -534,6 +534,48 @@ describe('threads-widget T7: Threads faces in the Scriptable copy', () => {
     await run(phoneScript(tin), s);
     expect(faceStacks(s.tree[0])).toHaveLength(8);
     expect(JSON.parse(s.files.get(`/docs/${cacheName}`)!)).toMatchObject({ threads: { count: 4 } });
+    // Never drawn as if fresh: dimmed, and the foot says it could not refresh.
+    expect(texts(s.tree[0]).some((x) => x.startsWith('Okunamadı'))).toBe(true);
+    expect(s.draws.flat().filter((op) => op[0] === 'fill' && op[2] === 0.5).length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('initials sit on the app\'s agent tints (white reads on them); a Priority count is dark on the orange', async () => {
+    const { AGENT_TINT_HEX } = await import('../../src/lib/agents/figure-draw.js');
+    const s = shim({ answer: { code: 200, json: three }, now: T0 });
+    await run(phoneScript(tin), s);
+    const ops = s.draws.flat();
+    const fills = ops.filter((op) => op[0] === 'fill').map((op) => String(op[1]).toLowerCase());
+    expect(fills.some((h) => (AGENT_TINT_HEX.light as readonly string[]).includes(h) || (AGENT_TINT_HEX.dark as readonly string[]).includes(h))).toBe(true);
+    const orangeDraws = s.draws.filter((d) => d.some((op) => op[0] === 'fill' && String(op[1]).toLowerCase() === '#ff9500'));
+    expect(orangeDraws.length).toBeGreaterThan(0);
+    for (const d of orangeDraws) expect(d.filter((op) => op[0] === 'textColor').map((op) => String(op[1]).toLowerCase())).toContain('#202023');
+  });
+
+  it('the Home Screen tints equal the app\'s --agent-tint tokens (each base mixed half with onyx)', async () => {
+    const { AGENT_TINT_HEX } = await import('../../src/lib/agents/figure-draw.js');
+    const css = readFileSync(join(__dirname, '..', '..', 'dashboard', 'src', 'styles', 'tokens.css'), 'utf-8');
+    const bases = [...css.matchAll(/--agent-tint-(\d): color-mix\(in srgb, var\(--color-([a-z-]+)\) 50%, var\(--color-onyx\)\);/g)].map((m) => m[2]);
+    expect(bases).toEqual(['azure', 'emerald', 'rich-plum', 'warm-coral', 'cobalt-link', 'amethyst', 'vivid-purple', 'caution']);
+    const val = (name: string, dark: boolean): string => {
+      const block = dark ? css.slice(css.indexOf("[data-theme='dark']")) : css;
+      const m = new RegExp(`--color-${name}:\\s*([^;]+);`).exec(block) ?? new RegExp(`--color-${name}:\\s*([^;]+);`).exec(css);
+      const v = m![1].trim();
+      const ref = /^var\(--color-([a-z-]+)\)$/.exec(v);
+      return ref ? val(ref[1], dark) : v;
+    };
+    const rgb = (v: string): number[] => {
+      if (v.startsWith('#')) return [1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16));
+      const [h, sat, l] = /hsl\((\d+) (\d+)% (\d+)%\)/.exec(v)!.slice(1).map(Number);
+      const c = (1 - Math.abs(2 * l / 100 - 1)) * sat / 100; const x = c * (1 - Math.abs(((h / 60) % 2) - 1)); const m = l / 100 - c / 2;
+      const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+      return [r, g, b].map((n) => Math.round((n + m) * 255));
+    };
+    const onyx = rgb(val('onyx', false));
+    for (const dark of [false, true]) {
+      const want = bases.map((b) => rgb(val(b, dark)).map((n, i) => (n + onyx[i]) / 2));
+      const got = (dark ? AGENT_TINT_HEX.dark : AGENT_TINT_HEX.light).map((h) => rgb(h));
+      got.forEach((g, i) => g.forEach((n, j) => expect(Math.abs(n - want[i][j]), `${dark ? 'dark' : 'light'} tint ${i}`).toBeLessThanOrEqual(1)));
+    }
   });
 
   it('the figure table follows the drawings (shape-N-24.svg): every body path, eye path and eye rect', async () => {

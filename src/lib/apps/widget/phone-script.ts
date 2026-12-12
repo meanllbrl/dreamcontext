@@ -13,10 +13,10 @@
  * reinstall; the script never updates itself (D14).
  */
 import { WIDGET_ID_RE, WIDGET_LIMITS } from './doc.js';
-import { FIGURE_DRAW, FIGURE_FRAME, FIGURE_TONE_HEX } from '../../agents/figure-draw.js';
+import { AGENT_TINT_HEX, FIGURE_DRAW, FIGURE_FRAME, FIGURE_TONE_HEX } from '../../agents/figure-draw.js';
 
 /** The agent figures and tones the Threads faces draw (static, ours: no answer data reaches it). */
-const FIG_JSON = JSON.stringify({ draw: FIGURE_DRAW, frame: FIGURE_FRAME, tones: FIGURE_TONE_HEX });
+const FIG_JSON = JSON.stringify({ draw: FIGURE_DRAW, frame: FIGURE_FRAME, tones: FIGURE_TONE_HEX, tints: AGENT_TINT_HEX });
 
 export interface PhoneScriptInput {
   /** `https://<host>`: the App's permanent host (fixed) or the quick tunnel. */
@@ -524,7 +524,7 @@ function linkOf(ref) {
 }
 
 const BG = dark ? '#1c1c1e' : '#ffffff';
-const RED = '#ff3b30', ORANGE = '#ff9500', WHITE = '#ffffff';
+const RED = '#ff3b30', ORANGE = '#ff9500', WHITE = '#ffffff', ONYX = '#202023', ORANGE_INK_LIGHT = '#a35200';
 
 function imgOf(imgs, key) {
   const uri = key && imgs ? imgs[key] : null;
@@ -625,8 +625,9 @@ function lookIn(dc, look, imgs, x, y, s) {
     return;
   }
   if (look && look.figure && typeof look.figure === 'object') { figureIn(dc, look.figure, x, y, s); return; }
-  const tones = dark ? FIG.tones.dark : FIG.tones.light;
-  dc.setFillColor(new Color(tones[Math.abs(Number(look && look.tone) || 0) % tones.length])); dc.fillEllipse(new Rect(x, y, s, s));
+  // Initials on the app's agent tint (mixed for white text), the same colour as in Threads.
+  const tints = dark ? FIG.tints.dark : FIG.tints.light;
+  dc.setFillColor(new Color(tints[Math.abs(Number(look && look.tone) || 0) % tints.length])); dc.fillEllipse(new Rect(x, y, s, s));
   dc.setTextColor(new Color(WHITE)); dc.setFont(Font.boldRoundedSystemFont(s * 0.36)); dc.setTextAlignedCenter();
   dc.drawTextInRect(String((look && look.initials) || '?').slice(0, 2), new Rect(x, y + s * 0.29, s, s * 0.5));
 }
@@ -648,8 +649,9 @@ function faceImg(face, imgs, S, dim) {
     const bd = S * 0.34, bx = x0 + c - bd * 0.75, by = y0 - bd * 0.3;
     dc.setFillColor(new Color(BG)); dc.fillEllipse(new Rect(bx - ring, by - ring, bd + 2 * ring, bd + 2 * ring));
     dc.setFillColor(new Color(face.priority ? ORANGE : RED)); dc.fillEllipse(new Rect(bx, by, bd, bd));
-    dc.setTextColor(new Color(WHITE)); dc.setFont(Font.boldRoundedSystemFont(bd * 0.6)); dc.setTextAlignedCenter();
-    dc.drawTextInRect(face.n > 99 ? '99' : String(face.n), new Rect(bx, by + bd * 0.14, bd, bd * 0.8));
+    // A Priority count is dark on the orange (white on it is 2.2:1).
+    dc.setTextColor(new Color(face.priority ? ONYX : WHITE)); dc.setFont(Font.boldRoundedSystemFont(bd * (face.n > 99 ? 0.42 : 0.6))); dc.setTextAlignedCenter();
+    dc.drawTextInRect(face.n > 99 ? '99+' : String(face.n), new Rect(bx, by + bd * (face.n > 99 ? 0.24 : 0.14), bd, bd * 0.8));
   }
   if (dim) { dc.setFillColor(new Color(BG, 0.5)); dc.fillEllipse(new Rect(x0 - 1, y0 - 1, c + 2, c + 2)); }
   return dc.getImage();
@@ -689,7 +691,8 @@ function facesLayout(res, family, P) {
   const T = snap.threads;
   const imgs = snap.imgs && typeof snap.imgs === 'object' ? snap.imgs : {};
   const every = everyOf(snap);
-  const cached = !res.live;
+  // The last copy when the Mac is asleep, or when it answered but could not read Threads.
+  const cached = !res.live || !!res.error;
   const w = new ListWidget();
   P.paint(w);
   w.url = linkOf(null);
@@ -747,7 +750,7 @@ function facesLayout(res, family, P) {
       const tl = col.addStack(); tl.layoutHorizontally(); tl.centerAlignContent();
       if (p.priority) {
         const chip = tl.addStack(); chip.setPadding(1, 5, 1, 5); chip.cornerRadius = 5; chip.backgroundColor = new Color(ORANGE, 0.2);
-        const ct = chip.addText('Öncelikli'); ct.font = Font.semiboldSystemFont(11); ct.textColor = new Color(ORANGE); ct.lineLimit = 1;
+        const ct = chip.addText('Öncelikli'); ct.font = Font.semiboldSystemFont(11); ct.textColor = new Color(dark ? ORANGE : ORANGE_INK_LIGHT); ct.lineLimit = 1;
         tl.addSpacer(5);
       }
       const tt = tl.addText(String(p.title || '')); tt.font = Font.semiboldSystemFont(13); tt.textColor = P.fg; tt.lineLimit = 1;
@@ -763,7 +766,7 @@ function facesLayout(res, family, P) {
           box.addSpacer(5);
           const gr = box.addStack(); gr.addSpacer(); const gi = gr.addImage(gdc.getImage()); gi.imageSize = new Size(18, 18); gr.addSpacer();
           const ext = String((p.attach.ext || '')).toUpperCase().slice(0, 5);
-          if (ext) centered(box, ext, Font.semiboldSystemFont(9), P.c('accent'));
+          if (ext) centered(box, ext, Font.semiboldSystemFont(11), P.c('accent'));
         }
       }
     });
@@ -771,7 +774,7 @@ function facesLayout(res, family, P) {
   w.addSpacer();
   if (cached) {
     const at = hhmm(snap.fetchedAt);
-    const foot = w.addText(res.code === 404 ? "Mac'te kapalı" : 'Mac uykuda' + (at ? ' · son bakış ' + at : ''));
+    const foot = w.addText(res.code === 404 ? "Mac'te kapalı" : (res.live ? 'Okunamadı' : 'Mac uykuda') + (at ? ' · son bakış ' + at : ''));
     foot.font = Font.systemFont(10); foot.textColor = P.c('muted'); foot.lineLimit = 1; foot.centerAlignText();
   }
   w.refreshAfterDate = new Date(Date.now() + every * 60000);

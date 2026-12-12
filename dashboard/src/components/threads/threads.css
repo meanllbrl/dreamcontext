@@ -156,14 +156,14 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
   background: var(--color-accent-soft); color: var(--color-accent-ink); box-shadow: 0 0 0 2px var(--color-bg);
 }
 .threads-window .th-av--owner { background: var(--color-graphite); color: var(--color-snow); }
-.threads-window .th-tint-0, .threads-window .th-mface.th-tint-0 { background: color-mix(in srgb, var(--color-azure) 50%, var(--color-onyx)); }
-.threads-window .th-tint-1 { background: color-mix(in srgb, var(--color-emerald) 50%, var(--color-onyx)); }
-.threads-window .th-tint-2 { background: color-mix(in srgb, var(--color-rich-plum) 50%, var(--color-onyx)); }
-.threads-window .th-tint-3 { background: color-mix(in srgb, var(--color-warm-coral) 50%, var(--color-onyx)); }
-.threads-window .th-tint-4 { background: color-mix(in srgb, var(--color-cobalt-link) 50%, var(--color-onyx)); }
-.threads-window .th-tint-5 { background: color-mix(in srgb, var(--color-amethyst) 50%, var(--color-onyx)); }
-.threads-window .th-tint-6 { background: color-mix(in srgb, var(--color-vivid-purple) 50%, var(--color-onyx)); }
-.threads-window .th-tint-7 { background: color-mix(in srgb, var(--color-caution) 50%, var(--color-onyx)); }
+.threads-window .th-tint-0, .threads-window .th-mface.th-tint-0 { background: var(--agent-tint-0); }
+.threads-window .th-tint-1 { background: var(--agent-tint-1); }
+.threads-window .th-tint-2 { background: var(--agent-tint-2); }
+.threads-window .th-tint-3 { background: var(--agent-tint-3); }
+.threads-window .th-tint-4 { background: var(--agent-tint-4); }
+.threads-window .th-tint-5 { background: var(--agent-tint-5); }
+.threads-window .th-tint-6 { background: var(--agent-tint-6); }
+.threads-window .th-tint-7 { background: var(--agent-tint-7); }
 .threads-window .th-mb { flex: 1; min-width: 0; }
 .threads-window .th-who { display: flex; align-items: baseline; gap: 8px; font-size: var(--font-size-base); flex-wrap: wrap; }
 .threads-window .th-who b { font-weight: 800; }
@@ -257,14 +257,14 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
 }
 .th-mface--gem { background: var(--color-accent-soft); color: var(--color-accent-ink); }
 .th-mface[data-unavailable] { opacity: .5; }
-.th-mface.th-tint-0 { background: color-mix(in srgb, var(--color-azure) 50%, var(--color-onyx)); }
-.th-mface.th-tint-1 { background: color-mix(in srgb, var(--color-emerald) 50%, var(--color-onyx)); }
-.th-mface.th-tint-2 { background: color-mix(in srgb, var(--color-rich-plum) 50%, var(--color-onyx)); }
-.th-mface.th-tint-3 { background: color-mix(in srgb, var(--color-warm-coral) 50%, var(--color-onyx)); }
-.th-mface.th-tint-4 { background: color-mix(in srgb, var(--color-cobalt-link) 50%, var(--color-onyx)); }
-.th-mface.th-tint-5 { background: color-mix(in srgb, var(--color-amethyst) 50%, var(--color-onyx)); }
-.th-mface.th-tint-6 { background: color-mix(in srgb, var(--color-vivid-purple) 50%, var(--color-onyx)); }
-.th-mface.th-tint-7 { background: color-mix(in srgb, var(--color-caution) 50%, var(--color-onyx)); }
+.th-mface.th-tint-0 { background: var(--agent-tint-0); }
+.th-mface.th-tint-1 { background: var(--agent-tint-1); }
+.th-mface.th-tint-2 { background: var(--agent-tint-2); }
+.th-mface.th-tint-3 { background: var(--agent-tint-3); }
+.th-mface.th-tint-4 { background: var(--agent-tint-4); }
+.th-mface.th-tint-5 { background: var(--agent-tint-5); }
+.th-mface.th-tint-6 { background: var(--agent-tint-6); }
+.th-mface.th-tint-7 { background: var(--agent-tint-7); }
 
 /* ── Dialogs (Create a channel, channel details) ─────────────────────────────────────────── */
 .threads-window .th-scrim {

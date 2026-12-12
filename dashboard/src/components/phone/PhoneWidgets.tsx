@@ -214,9 +214,9 @@ function ThreadsFaceCell({ cell }: { cell: ThreadsCell }) {
   const f = cell.face;
   return (
     <span className="pg-th-face" data-thref={f.open} data-thcell="face" role="img"
-      aria-label={`${t('phone.widgets.threads.open').replace('{who}', () => f.who)} · ${t('phone.widgets.threads.unread').replace('{n}', String(f.n))}`}>
+      aria-label={`${f.who} · ${t('phone.widgets.threads.unread').replace('{n}', String(f.n))}`}>
       <ThreadsAvatar look={f.look} who={f.who} project={f.project} size={58} />
-      <b className="pg-th-badge" data-priority={f.priority || undefined}>{f.n > 99 ? '99' : f.n}</b>
+      <b className="pg-th-badge" data-priority={f.priority || undefined}>{f.n > 99 ? '99+' : f.n}</b>
       {f.attach ? <AttachChip attach={f.attach} /> : null}
     </span>
   );
@@ -227,7 +227,8 @@ function ThreadsFaceCell({ cell }: { cell: ThreadsCell }) {
 function ThreadsFace({ item, now }: { item: BoardItemView; now: number }) {
   const { t } = useI18n();
   const m = item.threads;
-  if (!m) return <p className="pg-wd-quiet">{t('phone.widgets.error')}</p>;
+  // A failed read with nothing kept: the foot says so once (WidgetCard), the face stays empty.
+  if (!m) return <p className="pg-wd-quiet">{item.error ? null : t('phone.widgets.error')}</p>;
   if (m.count === 0 || m.faces.length === 0) {
     return (
       <div className="pg-th-done" data-testid="pg-th-done">
