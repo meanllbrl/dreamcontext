@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs';
 import { softFocus, isTouchOnly } from '../../dashboard/src/lib/softFocus.js';
 import { easeStep, FOLLOW_EASE } from '../../dashboard/src/components/sleepy/super/superScroll.js';
 import { pressedBlock, blockText, MENU_CLOSE_MS } from '../../dashboard/src/components/sleepy/chat/PhoneMessageActions.js';
+import { KEYBOARD_CLOSE_MS } from '../../dashboard/src/hooks/useAppViewport.js';
 
 const g = globalThis as unknown as { window?: unknown; document?: unknown };
 afterEach(() => { delete g.window; delete g.document; });
@@ -166,5 +167,23 @@ describe('the day chip and the haptics (items 6 and 9)', () => {
   it('the answer\'s first words after his send tick once', () => {
     expect(pane).toMatch(/if \(was === undefined \|\| !answerAfterSend \|\| answerAfterSend === was\) return;/);
     expect(pane).toMatch(/haptic\('light'\);\s*\}, \[answerAfterSend/);
+  });
+});
+
+describe('the Simulator round (wave 3)', () => {
+  const pane = readFileSync('dashboard/src/components/sleepy/ChatPane.tsx', 'utf8');
+  it('the haptic engine\'s own second click never blurs the field the first tap focused (Reply)', () => {
+    expect(pane).toMatch(/function blurTextField\(target: Element\): void \{[\s\S]{0,400}if \(target\.closest\('\[data-haptic-engine\]'\)\) return;/);
+  });
+  it('a view that follows the answer counts as at the end, so the down arrow does not blink mid-glide', () => {
+    expect(pane).toMatch(/setAtBottom\(stickRef\.current \|\| isAtBottom\(el\)\)/);
+    expect(pane).toMatch(/setAtBottom\(stuckNow \|\| bottomNow\)/);
+  });
+  it('the keyboard glide matches the device form bar (220 ms)', () => {
+    expect(KEYBOARD_CLOSE_MS).toBe(220);
+  });
+  it('message words are the answer body and the user bubble, not a class that does not exist', () => {
+    const actions = readFileSync('dashboard/src/components/sleepy/chat/PhoneMessageActions.tsx', 'utf8');
+    expect(actions).toMatch(/const WORDS = '\.markdown-body, \.chat-msg-user-bubble';/);
   });
 });
