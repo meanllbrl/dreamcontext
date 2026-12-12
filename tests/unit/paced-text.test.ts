@@ -42,7 +42,8 @@ describe('createPacer (the W4 freeze: a caught-up frame and the next chunk in on
     let text = 'Haklısın, dinliyorum.';
     let shown = 0;
     const frames: Array<() => void> = [];
-    const pacer = createPacer(() => text, () => shown, (n) => { shown = n; }, (cb) => { frames.push(cb); return frames.length; }, () => {});
+    const ids = new Map<number, () => void>(); let next = 0;
+    const pacer = createPacer(() => text, () => shown, (n) => { shown = n; }, (cb) => { next += 1; ids.set(next, cb); frames.push(cb); return next; }, (id) => { const cb = ids.get(id); const i = cb ? frames.indexOf(cb) : -1; if (i >= 0) frames.splice(i, 1); });
     const run = () => { let n = 0; while (frames.length && n < 500) { frames.shift()!(); n++; } return n; };
     return { pacer, run, grow: (t: string) => { text += t; }, get shown() { return shown; }, get text() { return text; } };
   };
@@ -71,7 +72,8 @@ describe('createPacer (the W4 freeze: a caught-up frame and the next chunk in on
     const r = rig();
     r.pacer.poke();
     r.pacer.stop();
-    r.run(); // the cancelled frame may still be in the fake queue; stop only cancels the real one
+    expect(r.run()).toBe(0); // the cancelled frame never runs
+    expect(r.shown).toBe(0);
     r.pacer.poke();
     r.run();
     expect(r.shown).toBe(r.text.length);
