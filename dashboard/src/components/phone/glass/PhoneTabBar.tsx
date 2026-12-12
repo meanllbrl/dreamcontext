@@ -1,10 +1,12 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { PgIcon } from './icons';
 
-export type PhoneTab = 'chats' | 'widgets' | 'apps';
+export type PhoneTab = 'chats' | 'widgets' | 'apps' | 'threads';
 
-/** The Threads tab: not a page of the home but the door to the Threads window (owner 8 Dec:
- *  "Navigasyon barına threads kısmı ekle"), with the unread count on its icon. */
+/** The Threads tab (owner 8 Dec: "Navigasyon barına threads kısmı ekle"), with the unread count
+ *  on its icon. On a phone it is a page of the home like the others, the bar staying on screen
+ *  (owner 12 Dec, Slack's way: "navigasyon barı durabilir threads kısmında"); on an upright tablet
+ *  it is still the door to the Threads window. `onOpen` is what its tap does. */
 export interface PhoneTabThreads { label: string; count: number | null; aria: string; onOpen: () => void }
 
 /** Where the selected capsule sits inside the bar, measured from the selected item. */
@@ -20,12 +22,14 @@ interface PillPlace { x: number; w: number }
  * recording), moved by a transform only. Until it is measured (and with no script at all) the
  * selected item draws its own capsule, so the bar never shows a tab without one.
  */
-export function PhoneTabBar({ tab, onTab, waiting, labels, threads }: {
+export function PhoneTabBar({ tab, onTab, waiting, labels, threads, away = false }: {
   tab: PhoneTab;
   onTab: (tab: PhoneTab) => void;
   waiting: number;
   labels: { chats: string; widgets: string; apps: string; bar: string };
   threads?: PhoneTabThreads;
+  /** Out of the way (a thread open, Slack's way, or typing in Threads' box): it slides down. */
+  away?: boolean;
 }) {
   const capRef = useRef<HTMLDivElement>(null);
   const [pill, setPill] = useState<PillPlace | null>(null);
@@ -64,7 +68,7 @@ export function PhoneTabBar({ tab, onTab, waiting, labels, threads }: {
     </button>
   );
   return (
-    <nav className="pg-tab-bar" aria-label={labels.bar}>
+    <nav className="pg-tab-bar" aria-label={labels.bar} data-away={away || undefined} inert={away || undefined}>
       <div className="pg-tab-bar-cap" role="tablist" ref={capRef} data-pill={pill ? '' : undefined}>
         {pill ? (
           <span
@@ -76,7 +80,7 @@ export function PhoneTabBar({ tab, onTab, waiting, labels, threads }: {
         {item('chats', 'chats', labels.chats, tab === 'chats', () => onTab('chats'), waiting)}
         {item('widgets', 'widgets', labels.widgets, tab === 'widgets', () => onTab('widgets'))}
         {item('apps', 'apps', labels.apps, tab === 'apps', () => onTab('apps'))}
-        {threads ? item('threads', 'bell', threads.label, false, threads.onOpen, threads.count ?? 0, threads.aria) : null}
+        {threads ? item('threads', 'bell', threads.label, tab === 'threads', threads.onOpen, threads.count ?? 0, threads.aria) : null}
       </div>
     </nav>
   );

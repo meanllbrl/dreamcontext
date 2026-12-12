@@ -87,6 +87,32 @@ body[data-phone-glass] .pg-tab-page[data-on] {
   visibility: visible;
   transition: transform var(--pg-tab-dur) var(--pg-tab-ease), visibility 0s;
 }
+/* Threads, the last tab (owner 12 Dec: the bar stays in Threads, Slack's way): it has its own glass
+   header, so its page covers the home's header too and slides in over the whole screen, under the
+   bar. The home's header leaves with the page it heads, the same distance, the same curve. */
+body[data-phone-glass] .pg-tab-page--cover {
+  --pg-tab-dur: 300ms;
+  --pg-tab-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  z-index: 3;
+  background: var(--color-bg);
+}
+body[data-phone-glass] .pg-home > .pg-app-header {
+  transition: transform 300ms cubic-bezier(0.32, 0.72, 0, 1), visibility 0s linear 0s;
+}
+body[data-phone-glass] .pg-home[data-tab='threads'] > .pg-app-header {
+  transform: translate3d(-100%, 0, 0);
+  visibility: hidden;
+  transition: transform 300ms cubic-bezier(0.32, 0.72, 0, 1), visibility 0s linear 300ms;
+}
+/* The bar steps away (slides down) inside a thread, and while the keyboard is up in Threads. */
+body[data-phone-glass] .pg-tab-bar { transition: transform 260ms cubic-bezier(0.32, 0.72, 0, 1), opacity 200ms ease-out; }
+body[data-phone-glass] .pg-tab-bar[data-away],
+body[data-phone-glass] .window-chrome[data-keyboard='true'] .pg-home[data-tab='threads'] .pg-tab-bar {
+  transform: translate3d(0, calc(100% + 8px), 0);
+  opacity: 0;
+}
+body[data-phone-glass] .pg-tab-bar[data-away] .pg-tab-bar-cap,
+body[data-phone-glass] .window-chrome[data-keyboard='true'] .pg-home[data-tab='threads'] .pg-tab-bar-cap { pointer-events: none; }
 body[data-phone-glass] .pg-home-scroll {
   flex: 1 1 auto;
   min-height: 0;
@@ -333,6 +359,9 @@ body[data-phone-glass] .pg-shell-notice {
     transition: opacity 140ms linear, visibility 0s linear 140ms;
   }
   body[data-phone-glass] .pg-tab-page[data-on] { opacity: 1; transition: opacity 140ms linear, visibility 0s; }
+  body[data-phone-glass] .pg-home > .pg-app-header,
+  body[data-phone-glass] .pg-home[data-tab='threads'] > .pg-app-header,
+  body[data-phone-glass] .pg-tab-bar { transition: none; }
   body[data-phone-glass] .pg-home-pane,
   body[data-phone-glass] .pg-skel-c,
   body[data-phone-glass] .pg-skel-b i,
