@@ -360,4 +360,23 @@ describe('a Home Screen widget\'s tap lands on its widget (owner 2026-12-12)', (
     expect(L.widgetLinkStep({ ...link, id: 'seri' }, items, 'live')).toEqual({ open: null, done: true });
     expect(L.widgetLinkStep(link, items, 'failed')).toEqual({ open: null, done: true });
   });
+  it('no saved board and a failed read: the link ends now, never fires later', () => {
+    expect(L.widgetLinkStep({ kind: 'widget' as const, key: '0123456789abcdef', id: 'kilo' }, null, 'failed')).toEqual({ open: null, done: true });
+  });
+  it('never opens a widget whose declaration changed: its consent stays a tap on the page', () => {
+    const items = [{ key: '0123456789abcdef', id: 'kilo', state: 'changed' }];
+    expect(L.widgetLinkStep({ kind: 'widget' as const, key: '0123456789abcdef', id: 'kilo' }, items, 'live')).toEqual({ open: null, done: true });
+  });
+});
+
+describe('the widget menu closes without a jump (review r1: close-motion-ends-in-pop)', () => {
+  it('the cell under the fading copy cross-fades back to full over the same 200 ms', async () => {
+    const { readFileSync } = await import('node:fs');
+    const css = readFileSync(new URL('../../dashboard/src/components/phone/phoneWidgets.css', import.meta.url), 'utf-8');
+    expect(css).toMatch(/\.pg-wd-cell\[data-lifted='out'\] \{[^}]*opacity: 1;[^}]*opacity 200ms/);
+    expect(css).toMatch(/\.pg-wd-layer\[data-out\] \.pg-wd-lifted \{ animation: pg-wd-settle 200ms/);
+    const src = readFileSync(new URL('../../dashboard/src/components/phone/PhoneWidgets.tsx', import.meta.url), 'utf-8');
+    expect(src).toContain("(menuOut ? 'out' : 'true')");
+    expect(src).toContain('export const WIDGET_MENU_OUT_MS = 200;');
+  });
 });

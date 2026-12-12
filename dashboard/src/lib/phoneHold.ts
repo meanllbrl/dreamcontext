@@ -12,3 +12,23 @@ export const PHONE_HOLD_CLASS = 'pg-hold';
 
 /** The browser's own long-press menu (a desktop right click, Android's context menu) stays shut. */
 export const noContextMenu = (e: MouseEvent): void => { e.preventDefault(); };
+
+/**
+ * A layer that closes on pointerup (one tap closes it, the iOS feel) is gone or click-through
+ * before iOS WebKit fires that tap's synthetic click, which then lands on whatever sat under the dim
+ * (a tab, the header +). The one click that tap leaves behind is eaten at the document, in capture,
+ * within `ms` (review r1: close-on-lift-click-fallthrough). Returns the undo.
+ */
+export function swallowNextClick(ms = 400, doc: Pick<Document, 'addEventListener' | 'removeEventListener'> = document): () => void {
+  const until = Date.now() + ms;
+  const off = (): void => { doc.removeEventListener('click', eat, true); };
+  function eat(e: Event): void {
+    off();
+    if (Date.now() > until) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  doc.addEventListener('click', eat, true);
+  const timer = setTimeout(off, ms);
+  return () => { clearTimeout(timer); off(); };
+}

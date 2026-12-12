@@ -31,6 +31,10 @@ body[data-phone-glass] .pg-wd-cell[data-size='small'] { aspect-ratio: 1 / 1; }
 body[data-phone-glass] .pg-wd-cell[data-size='medium'] { grid-column: span 2; aspect-ratio: 2.12 / 1; }
 body[data-phone-glass] .pg-wd-cell[data-size='large'] { grid-column: span 2; aspect-ratio: 1 / 1.02; }
 body[data-phone-glass] .pg-wd-cell[data-lifted='true'] { position: relative; z-index: 2; opacity: 0.35; }
+/* The way out cross-fades: while the lifted copy fades (pg-wd-settle), the cell under it comes back
+   to full in the same WIDGET_MENU_OUT_MS, so no frame jumps when the layer goes, also after a size
+   pick or a menu that moved the copy (review r1). */
+body[data-phone-glass] .pg-wd-cell[data-lifted='out'] { position: relative; z-index: 2; opacity: 1; transition: transform var(--pg-dur-fast) var(--pg-ease), opacity 200ms var(--pg-ease); }
 body[data-phone-glass] .pg-wd-grid[data-dragging='true'] .pg-wd-cell[data-lifted='true'] { opacity: 1; transition: none; box-shadow: var(--pg-edge-shadow); }
 
 body[data-phone-glass] .pg-wd-card {

@@ -4,7 +4,7 @@ import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-quer
 import { ApiClient, RequestError, agentFileUrl, projectLogoUrl } from '../../api/client';
 import { useI18n } from '../../context/I18nContext';
 import { haptic } from '../../lib/haptics';
-import { PHONE_HOLD_CLASS, noContextMenu } from '../../lib/phoneHold';
+import { PHONE_HOLD_CLASS, noContextMenu, swallowNextClick } from '../../lib/phoneHold';
 import { readLastKnown, writeLastKnown, clearLastKnown } from '../../lib/phoneLastKnown';
 import { BrandMark } from '../brand/BrandMark';
 import { openAppOnPhone } from '../apps/AppCard';
@@ -26,7 +26,7 @@ export interface BoardItemView {
   source: 'dc' | 'app';
   key: string;
   vault: string;
-  app?: { hash: string; slug: string; name: string; vault: string; installed: boolean; scriptV: 1 | 2 | null };
+  app?: { hash: string; slug: string; name: string; vault: string; installed: boolean; scriptV: 1 | 2 | 3 | null };
   id: string;
   title: string;
   size: WidgetSize;
@@ -39,6 +39,8 @@ export interface BoardItemView {
   rows?: string[];
   count?: number;
   installed: boolean;
+  /** Its Home Screen copy predates the tap link (a tap opens Scriptable): add it again. */
+  oldCopy?: boolean;
   every: number;
   /** The Threads widget (threads-widget T3): one over every project, its faces and posts. */
   scope?: 'threads';
@@ -486,7 +488,7 @@ function WidgetMenu({ m, out, homeScreen, asleep, now, readAt, logos, busy, err,
   const noFixed = it.source === 'dc' && homeScreen.dc === 'no_fixed_host';
   const hidden = !!it.lab && 'hidden' in it.lab;
   // An insight's Home Screen copy needs no Parameter: its key alone names it (D1).
-  const withParam = it.lab ? false : it.source === 'dc' ? it.installed : !!(it.app?.installed && it.app.scriptV === 2);
+  const withParam = it.lab ? false : it.source === 'dc' ? it.installed : !!(it.app?.installed && (it.app.scriptV ?? 1) >= 2);
   const title = it.scope === 'threads' ? t('phone.widgets.threads.title')
     : it.lab ? (hidden ? t('phone.widgets.insight.title') : it.title)
       : it.source === 'dc' ? t(it.id === 'waiting' ? 'phone.widgets.waiting.title' : 'phone.widgets.now.title') : it.title;
@@ -497,7 +499,7 @@ function WidgetMenu({ m, out, homeScreen, asleep, now, readAt, logos, busy, err,
         className="phone-agenda-backdrop pg-msg-menu-scrim"
         data-testid="pg-wd-scrim"
         onPointerDown={(e) => { scrimDown.current = e.pointerId; }}
-        onPointerUp={(e) => { if (scrimDown.current === e.pointerId) { scrimDown.current = null; onClose(); } }}
+        onPointerUp={(e) => { if (scrimDown.current === e.pointerId) { scrimDown.current = null; swallowNextClick(); onClose(); } }}
         onPointerCancel={() => { scrimDown.current = null; }}
         onClick={onClose}
       />
@@ -533,7 +535,7 @@ function WidgetMenu({ m, out, homeScreen, asleep, now, readAt, logos, busy, err,
               <button type="button" role="menuitem" className="pg-info-row pg-msg-row pg-wd-home" disabled={noFixed || hidden || busy !== null || it.state === 'stopped'} onClick={onHome} data-testid="pg-wd-home">
                 <span className="pg-wd-row-tx">
                   <span className="pg-info-row-l">{busy === 'home' ? t('phone.widgets.menu.preparing') : withParam || (it.lab && it.installed) ? t('phone.widgets.menu.reinstall') : t('phone.widgets.menu.home')}</span>
-                  {noFixed ? <small>{t('phone.widgets.menu.noFixed')}</small> : null}
+                  {noFixed ? <small>{t('phone.widgets.menu.noFixed')}</small> : it.oldCopy && homeScreen.dc === 'ok' ? <small data-testid="pg-wd-old-copy">{t('phone.widgets.menu.oldCopy')}</small> : null}
                 </span>
                 <PgIcon name="phone" size={20} />
               </button>
@@ -877,7 +879,7 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, onOpen
                 data-size={it.size}
                 data-wkey={key}
                 data-scope={it.scope}
-                data-lifted={drag?.key === key || (menu && itemKey(menu.item) === key) ? 'true' : undefined}
+                data-lifted={drag?.key === key ? 'true' : menu && itemKey(menu.item) === key ? (menuOut ? 'out' : 'true') : undefined}
                 data-testid={`pg-wd-${it.source}-${it.id}`}
                 onPointerDown={(e) => onDown(e, it)}
                 onPointerMove={onMove}

@@ -44,8 +44,9 @@ export interface PhoneScriptInput {
   tap?: string | null;
 }
 
-/** The script's version: the install page records it (D14). */
-export const PHONE_SCRIPT_VERSION = 2 as const;
+/** The script's version: the install page records it (D14). 3 = the copy sets its own tap link
+ *  (`tap`, owner 2026-12-12); an older copy opens Scriptable on a tap and must be added again. */
+export const PHONE_SCRIPT_VERSION = 3 as const;
 
 /** The script's name in Scriptable, as the install page tells the owner to save it. */
 export function phoneScriptName(name: string): string {

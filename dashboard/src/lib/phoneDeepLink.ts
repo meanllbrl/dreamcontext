@@ -44,16 +44,19 @@ export function parseDeepLink(hash: string): PhoneDeepLink | null {
 /**
  * Which board item a widget link opens (pure): the item of that source and id (the source's first
  * item for an empty id). The saved board may be older than the widget: a miss waits for the live
- * read, a hit on the saved board waits too, so a tap acts on what the Mac says now.
+ * read, a hit on the saved board waits too, so a tap acts on what the Mac says now. A widget whose
+ * declaration changed is never opened by a link: on the board its tap sends the consent, and that
+ * stays the owner's own tap on the page, after its preview (review r1).
  */
-export function widgetLinkStep<T extends { key: string; id: string }>(
+export function widgetLinkStep<T extends { key: string; id: string; state?: string }>(
   link: WidgetDeepLink,
   items: readonly T[] | null,
   read: 'saved' | 'live' | 'failed',
 ): { open: T | null; done: boolean } {
-  if (read === 'saved' || !items) return { open: null, done: false };
+  if (read === 'saved') return { open: null, done: false };
+  if (!items) return { open: null, done: true };
   const hit = items.find((i) => i.key === link.key && (!link.id || i.id === link.id)) ?? null;
-  return { open: read === 'live' ? hit : null, done: true };
+  return { open: read === 'live' && hit?.state !== 'changed' ? hit : null, done: true };
 }
 
 /** How long a `/yenile` link refreshes the same insight only once (D12). */
