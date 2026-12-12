@@ -41,9 +41,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function open(resume: boolean) {
+async function open(resume: boolean, claudeId = '6f1c2e9a-a001-4a5b-8c9d-0123456789ab') {
   const { createChatSession } = await import('../../dashboard/src/components/sleepy/chatSession');
-  return createChatSession('demo', false, () => {}, '6f1c2e9a-a001-4a5b-8c9d-0123456789ab', resume, '', '', '', '', false, 'basic', '', '', null, '');
+  return createChatSession('demo', false, () => {}, claudeId, resume, '', '', '', '', false, 'basic', '', '', null, '');
 }
 
 describe('the resume seed says when it has landed', () => {
@@ -59,12 +59,36 @@ describe('the resume seed says when it has landed', () => {
     s.dispose();
   });
 
-  it('an empty transcript is a seed too (Mutation: cleared only when items came)', async () => {
-    const s = await open(true);
+  it('an empty transcript is a seed too, once it stayed empty past the retries (Mutation: cleared only when items came)', async () => {
+    const { RESUME_EMPTY_RETRY_MS } = await import('../../dashboard/src/components/sleepy/chatSession');
+    // Its own conversation: nothing kept from an earlier test is drawn (a kept copy settles at once).
+    const s = await open(true, '6f1c2e9a-a001-4a5b-8c9d-0123456789b1');
     await vi.advanceTimersByTimeAsync(0);
     release([]);
     await vi.advanceTimersByTimeAsync(0);
+    for (const ms of RESUME_EMPTY_RETRY_MS) {
+      // C1: never "Say something to start" while the resumed chat's past may still be on its way.
+      expect(s.getModel().historyPending).toBe(true);
+      await vi.advanceTimersByTimeAsync(ms);
+      release([]);
+      await vi.advanceTimersByTimeAsync(0);
+    }
     expect(s.getModel().historyPending).toBeUndefined();
+    s.dispose();
+  });
+
+  it('a resumed chat read empty right after its resume shows its past once the Mac has written it (C1/D3)', async () => {
+    const { RESUME_EMPTY_RETRY_MS } = await import('../../dashboard/src/components/sleepy/chatSession');
+    const s = await open(true, '6f1c2e9a-a001-4a5b-8c9d-0123456789b2');
+    await vi.advanceTimersByTimeAsync(0);
+    release([]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.getModel().historyPending).toBe(true);
+    await vi.advanceTimersByTimeAsync(RESUME_EMPTY_RETRY_MS[0]);
+    release([{ kind: 'text', text: 'Durum A: bugünkü durum', ts: 1 }]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.getModel().historyPending).toBeUndefined();
+    expect(s.getModel().history.length).toBe(1);
     s.dispose();
   });
 

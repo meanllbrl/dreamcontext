@@ -1051,6 +1051,9 @@ export function historyChatItem(h: HistoryEntry, idStr: string): ChatItem | null
 
 /** Waits between reconnect attempts after a dropped socket; the last value repeats. */
 export const RECONNECT_BACKOFF_MS = [1000, 2000, 5000, 10000, 30000] as const;
+/** A resumed chat whose transcript read came back empty asks again after each of these (about
+ *  9 s in all) before it settles as empty (C1: no false "Say something to start"). */
+export const RESUME_EMPTY_RETRY_MS = [600, 1200, 2500, 5000] as const;
 /** One attempt (a WS upgrade, a chat-history fetch) that has not answered in this long is
  *  abandoned and retried on the backoff — the cloud's port forwarder can hang a request. */
 export const CONNECT_TIMEOUT_MS = 15000;
@@ -3983,6 +3986,16 @@ export function createChatSession(
         continue;
       }
       const got = page?.items ?? [];
+      // A resumed chat HAS a past: an empty or failed first read is the Mac still writing it (the
+      // phone opened the chat right after its resume, telefon-premium-cita C1/D3: it drew "Say
+      // something to start" for good). Ask again a few times before calling it empty; live words
+      // arriving meanwhile end the wait.
+      if (resume && got.length === 0 && !keptShown && attempt < RESUME_EMPTY_RETRY_MS.length
+        && conv.items.length === 0 && conv.pending.length === 0) {
+        await new Promise((r) => setTimeout(r, RESUME_EMPTY_RETRY_MS[attempt]));
+        if (disposed) return;
+        continue;
+      }
       const items = got.map(toChatItem).filter((x): x is ChatItem => !!x);
       // A conversation that took over another by a handoff: the earlier one comes along before the
       // first paint whenever this one alone is too short to read (super-gecmis-kayip).

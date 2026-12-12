@@ -9,9 +9,13 @@ import { MAC_SURFACE_HEADER } from '../lib/handsfree/mac/contract.js';
  *    its status: the Mac answered.
  *  - Only a 404/502/503/504/530 or a network error WITHOUT our header means "the Mac is not
  *    reachable" (the tunnel's edge answers those when the Mac is off), and only after retries.
- *  - Only the offline page is cached (install time, versioned, old caches deleted).
- *  - Never /api/*, the WebSocket or assets: only top-level navigations (/login too: it is the
- *    installed app's launch URL).
+ *  - The offline page is cached at install (versioned, old caches deleted).
+ *  - Content-hashed build files (`/assets/<name>-<hash>.<ext>`) are served cache-first from their
+ *    own cache: iOS drops a Home Screen app's HTTP cache between launches, so without this every
+ *    re-open fetched the whole app (2.3 MB) from the Mac again. A new build has new URLs, so two
+ *    builds never mix; only the Mac's own 200 is kept, and the oldest entries are trimmed.
+ *  - Navigations stay network-first (/login too: it is the installed app's launch URL); never
+ *    /api/* or the WebSocket.
  *  - A push is always shown (iOS revokes a subscription whose pushes show nothing); a tap opens
  *    the push's own chat link, same-origin paths only.
  */
@@ -62,6 +66,21 @@ export function swIntercepts(mode: string, url: string, origin: string): boolean
   return true;
 }
 
+/** The build-file cache: unversioned on purpose (hashed URLs never go stale), trimmed past this. */
+export const ASSET_CACHE = 'dc-hf-assets';
+export const ASSET_CACHE_MAX = 400;
+
+/** Pure: is this request a content-hashed build file the SW may serve cache-first? Same-origin
+ *  GET of `/assets/<name>-<8+ char hash>.<js|css|font|image>` only; media (Range requests) and
+ *  anything unhashed go to the network. Self-contained: embedded verbatim into the SW. */
+export function swCachesAsset(method: string, url: string, origin: string): boolean {
+  if (method !== 'GET') return false;
+  let u: URL;
+  try { u = new URL(url); } catch { return false; }
+  if (u.origin !== origin || u.search) return false;
+  return /^\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.(?:js|css|woff2?|svg|png|webp|jpe?g|avif)$/.test(u.pathname);
+}
+
 /** Pure: where a notification tap may land. Only a same-origin path (the push's own D10 link);
  *  anything else, or nothing, lands on `/`. Self-contained: embedded verbatim into the SW. */
 export function swLandingUrl(url: unknown, origin: string): string {
@@ -82,6 +101,9 @@ const TIMEOUTS = ${JSON.stringify(ATTEMPT_TIMEOUTS_MS)};
 const decide = (${swDecide.toString()});
 const intercepts = (${swIntercepts.toString()});
 const landingUrl = (${swLandingUrl.toString()});
+const cachesAsset = (${swCachesAsset.toString()});
+const ASSETS = ${JSON.stringify(ASSET_CACHE)};
+const ASSET_MAX = ${JSON.stringify(ASSET_CACHE_MAX)};
 
 async function attempt(url, accept, timeoutMs) {
   const ctl = new AbortController();
@@ -118,6 +140,22 @@ async function navigate(request) {
   return cached || last || Response.error();
 }
 
+// A hashed build file: the kept copy, else the network (kept only when the Mac itself answered
+// 200, never a tunnel edge's page). A miss behaves exactly as without the SW.
+async function asset(request) {
+  const cache = await caches.open(ASSETS);
+  const hit = await cache.match(request.url);
+  if (hit) return hit;
+  const res = await fetch(request);
+  if (res && res.ok && res.status === 200 && res.headers.get(SURFACE) === 'mac') {
+    cache.put(request.url, res.clone()).then(async () => {
+      const keys = await cache.keys();
+      for (let i = 0; i < keys.length - ASSET_MAX; i++) await cache.delete(keys[i]);
+    }).catch(() => {});
+  }
+  return res;
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
@@ -133,13 +171,14 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
-    for (const key of await caches.keys()) if (key !== CACHE) await caches.delete(key);
+    for (const key of await caches.keys()) if (key !== CACHE && key !== ASSETS) await caches.delete(key);
     await self.clients.claim();
   })());
 });
 
 self.addEventListener('fetch', (event) => {
   const r = event.request;
+  if (cachesAsset(r.method || 'GET', r.url, self.location.origin)) { event.respondWith(asset(r)); return; }
   if (!intercepts(r.mode, r.url, self.location.origin)) return;
   event.respondWith(navigate(r));
 });
