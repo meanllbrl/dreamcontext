@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * widget-ekleme-2 (R2-AC1, AC3, AC4, AC5, AC6, AC8, AC10, AC13): the phone's Widgets tab at 390 px,
+ * widget-ekleme-2 (R2-AC1, AC3, AC4, AC5, AC6, AC8, AC9, AC10, AC13): the phone's Widgets tab at 390 px,
  * dark and light, beside the approved drawing (state/assets/<task>/widget-ekleme-r2.html).
  *
  * The Mac is the real dashboard server on a scratch HOME (`DREAMCONTEXT_MAC_VERIFY_FAKE_TUNNEL=1`);
@@ -407,7 +407,65 @@ try {
   report.check('empty: No widgets · Tap + to add one', await until(async () => (await page.locator('[data-testid="pg-wd-empty"]').count()) === 1, 6000));
   await shot(page, 'widgets-empty-390-dark');
 
+  // ── R2-AC9: an open board takes a new Waiting item with no reload and no phone timer: the
+  // project's Super record moves (the `supers` change kind), the hub tells the phone, the board
+  // is read again.
+  BOARD = { homeScreen: { dc: 'ok' }, items: [dc('waiting'), dc('now'), TOPLAM] };
+  await reloadBoard();
+  await until(async () => (await page.locator('[data-testid="pg-wd-dc-waiting"]').count()) === 1, 6000);
+  const navs = [];
+  page.on('framenavigated', (f) => { if (f === page.mainFrame()) navs.push(f.url()); });
+  BOARD = { ...BOARD, items: BOARD.items.map((i) => (i.source === 'dc' && i.id === 'waiting' ? { ...i, rows: ['TestFlight onayı', ...i.rows], count: 4 } : i)) };
+  mkdirSync(join(PROJ, '_dream_context', 'state'), { recursive: true });
+  writeFileSync(join(PROJ, '_dream_context', 'state', '.super-agent.json'), `${JSON.stringify({ verifyTouch: Date.now() })}\n`);
+  const waitingText = async () => (await page.locator('[data-testid="pg-wd-dc-waiting"]').textContent()) ?? '';
+  report.check('live: a new Waiting item shows on the open board after the Super record moves, no reload', await until(async () => /TestFlight onayı/.test(await waitingText()), 15000) && navs.length === 0, JSON.stringify({ text: (await waitingText()).slice(0, 120), navs }));
+  await shot(page, 'widgets-live-390-dark');
+
+  // ── R2-AC8: Mac asleep: the phone's link check gets no answer; the board keeps its widgets and
+  // says the Mac is asleep and since when.
+  const PHONE_LINK = /\/api\/handsfree\/phone(\?|$)/;
+  await page.route(PHONE_LINK, (route) => route.abort());
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  const boardText = async () => (await page.locator('[data-testid="pg-wd-board"]').textContent()) ?? '';
+  report.check('asleep: the board keeps its widgets and reads "Mac asleep"', await until(async () => /Mac asleep/.test(await boardText()), 10000) && /Waiting on you/.test(await boardText()), (await boardText()).slice(0, 200));
+  await shot(page, 'widgets-asleep-390-dark');
+  await page.unroute(PHONE_LINK);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await until(async () => !/Mac asleep/.test(await boardText()), 10000);
+
+  // ── R2-AC8: a cold open draws the kept board at once, before the Mac answers; with none kept, the skeleton.
+  const BOARD_READ = /\/api\/widgets\/board(\?|$)/;
+  const slowBoard = async (route) => { await sleep(4000); return json(route, BOARD); };
+  await page.route(BOARD_READ, slowBoard);
+  const toWidgets = async () => {
+    await page.waitForSelector('[data-testid="pg-tab-widgets"]', { timeout: 20000 });
+    if ((await page.locator('[data-testid="pg-tab-widgets"]').getAttribute('aria-selected')) !== 'true') await page.locator('[data-testid="pg-tab-widgets"]').click();
+  };
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await toWidgets();
+  report.check('cold open: the kept board shows before the Mac answers', await until(async () => (await page.locator('[data-testid="pg-wd-dc-waiting"]').count()) === 1, 2500));
+  await page.evaluate(() => localStorage.removeItem('dc-phone-last:widgets:board'));
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await toWidgets();
+  report.check('cold open with nothing kept: the skeleton, never the empty board', await until(async () => (await page.locator('.pg-wd-skel').count()) === 3, 2500) && (await page.locator('[data-testid="pg-wd-empty"]').count()) === 0);
+  await shot(page, 'widgets-skeleton-390-dark');
+  await page.unroute(BOARD_READ, slowBoard);
+  await until(async () => (await page.locator('[data-testid="pg-wd-dc-waiting"]').count()) === 1, 8000);
+
+  // ── R2-AC13: an App widget's tap opens its App. Waiting on you / Now open the project's Super
+  // chat on its Agenda: that needs a live Super, which this scratch HOME has none of; the request
+  // hand-over is pinned by tests/unit/phone-widgets.test.ts and the sheet by phone-super-doors.mjs.
   const real = errors.filter((e) => !/Failed to load resource/.test(e));
+  // Last: an App widget's tap leaves the page for the App (its install page on the App host).
+  await page.route(/\/api\/handsfree\/apps\/[^/]+\/open$/, (route) => {
+    posts.push({ path: new URL(route.request().url()).pathname, body: null });
+    return json(route, { url: `http://127.0.0.1:${port}/__share/install?verify=1` });
+  });
+  await page.route(/\/__share\/install\?verify=1$/, (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>Wallet</title><p>the App</p>' }));
+  await page.locator('[data-testid="pg-wd-app-toplam"]').click();
+  report.check('tap an App widget: its App opens', await until(async () => page.url().includes('/__share/install'), 15000) && posts.some((p) => p.path === `/api/handsfree/apps/${WALLET}/open`), JSON.stringify({ url: page.url(), opens: posts.filter((p) => /\/open$/.test(p.path)) }));
+
   report.check('no console errors', real.length === 0, real.join(' | '));
 } catch (e) {
   report.fails.push(`crashed: ${e?.stack ?? e}`);
