@@ -139,6 +139,18 @@ describe('1. the phone app in front wins over Telegram', () => {
     expect(hub.ownerAway()).toBe(false);
   });
 
+  it('hands-free off: an answer that comes later (a routine) still goes to Telegram, no push would follow him', () => {
+    const hub = new TelegramHub({ home, phoneInFront: () => true, handsfree: { streamsTo: () => false, isOn: () => false } });
+    const ab = {
+      key: 'cccccccccccccccc/super', scope: 'cccccccccccccccc', target: 'super',
+      binding: { v: 1, token: 't', botId: 1, botUsername: 'b', chatId: 7, userId: 7, boundAt: '' },
+      transport: {}, poller: null, done: Promise.resolve(), chain: Promise.resolve(), contextRoot: null, projectName: 'X',
+    } as unknown as ActiveBinding;
+    hub.active.set(ab.key, ab);
+    noteOwnerChannelKey(hub.agentKeyOf(ab), 'telegram');
+    expect([hub.ownerAway(), hub.ownerAway({ resultLater: true })]).toEqual([false, true]);
+  });
+
   it('his words from the phone app never write "at the Mac" into the away file (a lapsed lease would leave it there)', () => {
     const hub = new TelegramHub({ home, phoneInFront: () => true, handsfree: { streamsTo: () => true, isOn: () => true } });
     writeAwayState(true, home, Date.now());

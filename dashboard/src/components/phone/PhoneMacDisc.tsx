@@ -52,7 +52,8 @@ function PushRow({ handsfreeOff }: { handsfreeOff: boolean }) {
   const push = usePushOptIn();
   const { state } = push;
   if (state === 'hidden') return null;
-  // Notifications come only while hands-free is on (D4): said where they are turned on.
+  // The open app always shows its notices; the locked phone's are hands-free's (D4): said where
+  // they are turned on.
   return (
     <div className="pg-disc-row" data-testid="push-optin" data-state={state}>
       <span className="pg-disc-row-l">{t('phone.disc.notifications')}</span>

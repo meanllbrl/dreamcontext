@@ -210,3 +210,63 @@ describe('the shared beat rule (Mac notch and phone)', () => {
     expect(beatBelieved(Number.NaN, 0, NOTCH_STATE_TTL_MS)).toBe(false);
   });
 });
+
+// Owner 2026-12-13: "Ben uygulama içindeyken neden bildirim almiyorum" (hands-free was off).
+describe('hands-free off: the app in front still gets the notice, nothing is pushed', () => {
+  let off: () => void;
+  let notifier: PushNotifier;
+  let missed: number;
+  beforeEach(() => {
+    stop();
+    missed = 0;
+    notifier = new PushNotifier({
+      exposed: () => [],
+      inAppVaults: () => ['proj'],
+      inAppMissed: () => { missed++; },
+      store: () => store,
+      deviceValid: (h) => h === PHONE || h === IPAD,
+      showingDevice: () => showing,
+      front,
+      now: () => now,
+      send: async (sub, payload) => { sent.push({ endpoint: sub.endpoint, payload }); return { ok: true, status: 201, gone: false }; },
+    });
+    off = onChatChange((c) => { pending.push(notifier.onChange(c)); });
+  });
+  afterEach(() => off());
+
+  it('queues in-app for the front app, with no push to any device, even when never acked', async () => {
+    front.beat(PHONE);
+    finishedTurn();
+    await settle();
+    expect(front.beat(PHONE)).toHaveLength(1);
+    front.away(PHONE);
+    await settle();
+    await advance(PHONE_FRONT_TTL_MS + 1);
+    expect(sent).toEqual([]);
+    // Never taken: said once, so what Telegram held back can go there.
+    expect(missed).toBe(1);
+  });
+
+  it('nothing for the chat on screen, for an app in the background, or for a project the phone does not carry', async () => {
+    finishedTurn();
+    await settle();
+    expect(front.beat(PHONE)).toEqual([]);
+    showing = PHONE;
+    finishedTurn();
+    await settle();
+    expect(front.beat(PHONE)).toEqual([]);
+    showing = null;
+    expect(notifier.pushThreadPriority({ vault: 'other', author: 'A' }).targeted).toBe(0);
+    expect(sent).toEqual([]);
+  });
+
+  it('the Super question reaches the front app; with no app in front it targets nobody', async () => {
+    const q = { vault: 'proj', sessionId: 's-super', title: 'Super Agent asks', body: 'Which?' };
+    expect(notifier.pushOwnerQuestion({ ...q, key: 'super-ask:1' }).targeted).toBe(0);
+    front.beat(PHONE);
+    expect(notifier.pushOwnerQuestion({ ...q, key: 'super-ask:2' }).targeted).toBe(1);
+    expect(front.beat(PHONE)).toHaveLength(1);
+    await settle();
+    expect(sent).toEqual([]);
+  });
+});

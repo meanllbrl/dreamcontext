@@ -294,6 +294,9 @@ body[data-phone-glass] .pg-mac-disc--waking::after {
 
 /* The disc's sheet. */
 body[data-phone-glass] .pg-disc-body { display: flex; flex-direction: column; gap: 4px; padding: 0 16px 16px; }
+/* A row keeps its own height in a short sheet (the sheet scrolls): shrunk, a two-line note ran
+   over the next row's line. */
+body[data-phone-glass] .pg-disc-body > * { flex-shrink: 0; }
 body[data-phone-glass] .pg-disc-state {
   display: flex;
   align-items: center;

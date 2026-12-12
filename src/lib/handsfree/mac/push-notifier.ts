@@ -21,7 +21,13 @@ import type { PhoneFront } from './phone-front.js';
  *
  * Plus one Mac push: the first very-hot reading of a hands-free run (`pushMacHeat`).
  *
- * Nothing else pushes. Only while Mac mode is on, only the chosen projects' chats, never
+ * THE IN-APP NOTICE IS NOT HANDS-FREE'S (owner 2026-12-13, "Ben uygulama içindeyken neden
+ * bildirim almiyorum"): the phone link carries every project with hands-free off too, so a phone
+ * with the app in front gets the same notices as the app's own banner (`inAppVaults`), whether
+ * or not a run is on. Only the iOS notification is hands-free's (`exposed`): off, nothing is
+ * pushed, and an in-app notice the app never took is not pushed either.
+ *
+ * Nothing else pushes. Only while hands-free is on, only the chosen projects' chats, never
  * twice for one requestId or one turn, at most {@link PER_DEVICE_PER_MIN} a minute per device,
  * and never to a device whose phone shows that chat on screen right now (D2: the suppression is
  * HERE, because iOS revokes a subscription whose pushes show no notification).
@@ -46,8 +52,11 @@ export interface PushPayload {
 }
 
 export interface PushNotifierDeps {
-  /** The projects Mac mode exposes (empty = off: nothing pushes). */
+  /** The projects a hands-free run pushes for (empty = off: no iOS notification). */
   exposed: () => readonly string[];
+  /** The projects the phone app carries (the phone link's, hands-free on or off): a device with
+   *  the app in front gets their notices in-app. Absent = only `exposed`. */
+  inAppVaults?: () => readonly string[];
   store: () => PushStore;
   /** Is this device (id hash) still signed in? A signed-out device is never pushed. */
   deviceValid: (deviceHash: string) => boolean;
@@ -79,6 +88,9 @@ export interface PushNotifierDeps {
   /** The same for a CHILD: is the Super that owns it (main, or a member) answering him on Telegram
    *  now? Absent = never. */
   childTelegramCarries?: (childSessionId: string) => boolean;
+  /** An in-app notice with no push to fall back to (hands-free off) was never taken by the app:
+   *  what Telegram held back while the app was in front may go there now. */
+  inAppMissed?: () => void;
   /** Which phones have the app in front, and their in-app queue (`phone-front.ts`). A device in
    *  front gets the notice inside the app instead of an iOS notification (owner 2026-12-11).
    *  Absent = no phone is ever in front: every notice is a push, as before. */
@@ -172,8 +184,7 @@ export class PushNotifier {
 
   /** Feed one registry change. Resolves once every push it caused was attempted. */
   async onChange(change: ChatChange): Promise<number> {
-    const exposed = this.d.exposed();
-    if (!exposed.length) return 0;
+    if (!this.reaches(change.entry.vault)) return 0;
     // Read before anything else: the member's next turn may overwrite the origin (plan r4 D6).
     const member = this.d.memberOf?.(change.entry.sessionId) ?? null;
     let lang: NoticeLanguage | null = null;
@@ -181,7 +192,7 @@ export class PushNotifier {
     const p = pushFor(change, member, lang);
     // A member's turn of main Super's work is not his news, on the phone either.
     if (p && member?.mainWork && p.payload.kind === 'turn') return 0;
-    if (!p || !p.payload.vault || !exposed.includes(p.payload.vault)) return 0;
+    if (!p || !p.payload.vault) return 0;
     const sup = this.d.superSession?.(p.payload.vault) ?? null;
     const onTg = (sid: string | null): boolean => { try { return !!sid && this.d.telegramCarries?.(sid) === true; } catch { return false; } };
     const onTgChild = (sid: string | null): boolean => { try { return !!sid && this.d.childTelegramCarries?.(sid) === true; } catch { return false; } };
@@ -217,7 +228,7 @@ export class PushNotifier {
    * the bot and calls this; one `turn` push into that chat, once per (chat, ref).
    */
   pushPhoneResult(r: { vault: string; sessionId: string; conversationId: string | null; ref: string; title: string }): { targeted: number; done: Promise<number> } {
-    if (!r.vault || !this.d.exposed().includes(r.vault)) return { targeted: 0, done: Promise.resolve(0) };
+    if (!this.reaches(r.vault)) return { targeted: 0, done: Promise.resolve(0) };
     return this.deliver(`origin:${r.sessionId}:${r.ref}`, r.sessionId, { kind: 'turn', vault: r.vault, conversationId: r.conversationId, title: clip(r.title || 'Claude', 80), body: 'Cevap verdi' });
   }
 
@@ -227,7 +238,7 @@ export class PushNotifier {
    * per key. `targeted` = the devices it goes to, known before any send.
    */
   pushOwnerQuestion(q: { vault: string; sessionId: string; key: string; title: string; body: string }): { targeted: number; done: Promise<number> } {
-    if (!q.vault || !this.d.exposed().includes(q.vault)) return { targeted: 0, done: Promise.resolve(0) };
+    if (!this.reaches(q.vault)) return { targeted: 0, done: Promise.resolve(0) };
     return this.deliver(q.key, q.sessionId, { kind: 'question', vault: q.vault, conversationId: q.sessionId, title: clip(q.title, 80), body: clip(q.body) });
   }
 
@@ -241,7 +252,7 @@ export class PushNotifier {
     const vault = this.d.exposed()[0];
     if (!vault || this.sent.has(h.key)) return { targeted: 0, done: Promise.resolve(0) };
     const payload: PushPayload = { kind: 'mac', vault, conversationId: null, title: clip(h.title, 80), body: clip(h.body), url: pushUrl(vault, null) };
-    const targets = this.targetsFor(MAC_HEAT_SESSION);
+    const targets = this.targetsFor(MAC_HEAT_SESSION, vault);
     const targeted = targets.push.length + targets.inApp.length;
     if (targeted === 0) return { targeted: 0, done: Promise.resolve(0) };
     this.remember(h.key);
@@ -254,16 +265,24 @@ export class PushNotifier {
    * post pushes; the same device filter as every push. `key` is the post's own ref when known.
    */
   pushThreadPriority(p: { vault: string; author: string; key?: string }): { targeted: number; done: Promise<number> } {
-    if (!p.vault || !this.d.exposed().includes(p.vault)) return { targeted: 0, done: Promise.resolve(0) };
+    if (!this.reaches(p.vault)) return { targeted: 0, done: Promise.resolve(0) };
     const key = `thread:${p.key ?? `${p.vault}:${p.author}:${this.now()}`}`;
     return this.deliver(key, THREAD_PRIORITY_SESSION, { kind: 'thread', vault: p.vault, conversationId: null, title: clip(p.author || 'Threads', 80), body: 'Priority' });
+  }
+
+  /** Can a notice of this project reach a phone at all: an iOS notification (a hands-free run's
+   *  project) or the banner of an app in front (a project the phone carries). */
+  private reaches(vault: string): boolean {
+    if (!vault) return false;
+    if (this.d.exposed().includes(vault)) return true;
+    return !!this.d.front?.frontDevices().length && !!this.d.inAppVaults?.().includes(vault);
   }
 
   private deliver(key: string, sessionId: string, base: Omit<PushPayload, 'url'>): { targeted: number; done: Promise<number> } {
     if (this.sent.has(key)) return { targeted: 0, done: Promise.resolve(0) };
     this.remember(key);
     const payload: PushPayload = { ...base, url: pushUrl(base.vault, base.conversationId) };
-    const targets = this.targetsFor(sessionId);
+    const targets = this.targetsFor(sessionId, base.vault);
     return { targeted: targets.push.length + targets.inApp.length, done: this.dispatch(targets, payload) };
   }
 
@@ -271,9 +290,11 @@ export class PushNotifier {
    * The devices a notice for this chat goes to: signed in (others pruned), not showing it. A
    * device whose app is in front gets it in-app (no iOS notification on top of the app he is
    * in, owner 2026-12-11), subscribed or not; any other subscribed device gets the push, under
-   * the rate limit.
+   * the rate limit. A project no hands-free run pushes for reaches the apps in front only, with
+   * no push to fall back to.
    */
-  private targetsFor(sessionId: string): Targets {
+  private targetsFor(sessionId: string, vault: string): Targets {
+    const pushes = this.d.exposed().includes(vault);
     const store = this.d.store();
     const showing = this.d.showingDevice(sessionId);
     const subs = new Map(store.entries());
@@ -282,10 +303,10 @@ export class PushNotifier {
       if (!this.d.deviceValid(device) || device === showing) continue;
       front.add(device);
     }
-    const out: Targets = { push: [], inApp: [...front].map((d) => [d, subs.get(d) ?? null]) };
+    const out: Targets = { push: [], inApp: [...front].map((d) => [d, (pushes ? subs.get(d) : null) ?? null]) };
     for (const [device, sub] of subs) {
       if (!this.d.deviceValid(device)) { store.remove(device); continue; }
-      if (showing === device || front.has(device)) continue;
+      if (!pushes || showing === device || front.has(device)) continue;
       if (this.allow(device)) out.push.push([device, sub]);
     }
     return out;
@@ -296,7 +317,8 @@ export class PushNotifier {
   private dispatch(t: Targets, payload: PushPayload): Promise<number> {
     for (const [device, sub] of t.inApp) {
       this.d.front!.queue(device, payload, () => {
-        if (!sub || !this.allow(device)) return;
+        if (!sub) { this.d.inAppMissed?.(); return; }
+        if (!this.allow(device)) return;
         void this.sendTo([[device, sub]], payload).catch((err) => { console.warn('[handsfree-push] in-app fallback push failed:', (err as Error)?.message ?? err); });
       });
     }
