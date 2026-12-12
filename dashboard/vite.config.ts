@@ -5,6 +5,7 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { excalidrawWidgetLinkIcon } from './excalidraw-widget-link-icon';
 import { rewrittenOrigin } from './devProxyOrigin';
+import { phoneAssets } from './vite.phoneAssets';
 
 // The CLI package version this bundle ships with. The app compares it against
 // /api/health's `version` to detect a stale (upgraded-under) server process.
@@ -31,7 +32,7 @@ const VERIFY_FS_ALLOW = () => [REPO_ROOT, realpathSync(join(REPO_ROOT, 'node_mod
 const API_TARGET = process.env.DC_API_TARGET || 'http://localhost:4173';
 
 export default defineConfig({
-  plugins: [react(), excalidrawFonts(), excalidrawWidgetLinkIcon()],
+  plugins: [react(), excalidrawFonts(), excalidrawWidgetLinkIcon(), phoneAssets()],
   define: {
     __DC_VERSION__: JSON.stringify(pkg.version),
   },

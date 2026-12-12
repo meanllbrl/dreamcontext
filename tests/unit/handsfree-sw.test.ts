@@ -290,8 +290,13 @@ describe('the generated service worker: build files', () => {
   });
 
   it('a network failure on a miss is the page\'s own failure (no offline page for a script)', async () => {
+    // A network error for that one file (Response.error(), telefon-kucuk-paket C5: never a hang),
+    // never the offline page.
     const w = loadWorker(['throw']);
-    await expect(navigate(w, A, 'no-cors')).rejects.toThrow('network');
+    // (this harness's Response.error() is a status-0 answer)
+    const r = (await navigate(w, A, 'no-cors')) as { ok: boolean; status: number };
+    expect(r.status).toBe(0);
+    expect(r.ok).toBe(false);
   });
 
   it('survives activate (only older offline caches go) and trims its oldest entries', async () => {

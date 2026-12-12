@@ -124,6 +124,40 @@ export function swLandingOf(url: string, origin: string): string | null {
   return v ? '/?vault=' + encodeURIComponent(v) : null;
 }
 
+/** The phone's kept-build lists (telefon-kucuk-paket C5), in the shell cache: the list of the
+ *  kept shell's build is read from its own HTML; the previous build's list sits under this key. */
+export const PREV_LIST_KEY = '/__dc/phone-assets-prev';
+
+/**
+ * Pure: the whole-build list a built index.html carries (`dc-phone-assets`, written by
+ * dashboard/vite.phoneAssets.ts): `{entry, files}` with every boot file, then every part's files in
+ * order (`chat` first), each once. `undefined` = the HTML has no list (a build before the split:
+ * kept as before); null = a list that does not match the HTML's own script (a half-written rebuild)
+ * or cannot be read: keep nothing. Self-contained: embedded verbatim into the SW.
+ */
+export function swPhoneList(html: string): { entry: string; files: string[] } | null | undefined {
+  const m = /<script type="application\/json" id="dc-phone-assets">([\s\S]*?)<\/script>/.exec(html);
+  if (!m) return undefined;
+  let raw: { entry?: unknown; boot?: unknown; parts?: unknown };
+  try { raw = JSON.parse(m[1]); } catch { return null; }
+  const entry = raw && typeof raw.entry === 'string' ? raw.entry : '';
+  if (!/^\/assets\/[^/"]+\.js$/.test(entry) || html.indexOf('src="' + entry + '"') < 0) return null;
+  const files: string[] = [];
+  const add = (list: unknown) => {
+    if (!Array.isArray(list)) return;
+    for (const f of list) if (typeof f === 'string' && f.indexOf('/assets/') === 0 && files.indexOf(f) < 0) files.push(f);
+  };
+  add(raw.boot);
+  if (raw.parts && typeof raw.parts === 'object') for (const k of Object.keys(raw.parts)) add((raw.parts as Record<string, unknown>)[k]);
+  return { entry, files };
+}
+
+/** Pure: at a switch, the names of the build that falls out (`out`) that neither the new current
+ *  nor the new previous list holds. Self-contained: embedded verbatim into the SW. */
+export function swPurgeNames(out: readonly string[], cur: readonly string[], prev: readonly string[]): string[] {
+  return out.filter((f) => cur.indexOf(f) < 0 && prev.indexOf(f) < 0);
+}
+
 /** Pure: where a notification tap may land. Only a same-origin path (the push's own D10 link);
  *  anything else, or nothing, lands on `/`. Self-contained: embedded verbatim into the SW. */
 export function swLandingUrl(url: unknown, origin: string): string {
@@ -153,6 +187,9 @@ const SHELL = ${JSON.stringify(SHELL_CACHE)};
 const SHELL_KEY = ${JSON.stringify(SHELL_KEY)};
 const LANDING_KEY = ${JSON.stringify(LANDING_KEY)};
 const DOWN_MS = ${JSON.stringify(MAC_DOWN_FRESH_MS)};
+const phoneList = (${swPhoneList.toString()});
+const purgeNames = (${swPurgeNames.toString()});
+const PREV_KEY = ${JSON.stringify(PREV_LIST_KEY)};
 // The last background check found the Mac unreachable (ms); the next app navigation shows the
 // offline page at once and clears it. A check started this recently covers a follow-up navigation.
 let macDownAt = 0;
@@ -230,10 +267,92 @@ async function keepShell(res, url) {
   headers.delete('Content-Encoding');
   headers.delete('Content-Length');
   headers.delete('Transfer-Encoding');
-  const cache = await caches.open(SHELL);
   // A fresh Response: a followed redirect's own response may not answer a navigation.
-  await cache.put(SHELL_KEY, new Response(body, { status: 200, headers }));
-  await cache.put(LANDING_KEY, new Response(landing));
+  const write = async (cache) => {
+    await cache.put(SHELL_KEY, new Response(body, { status: 200, headers }));
+    await cache.put(LANDING_KEY, new Response(landing));
+  };
+  const list = phoneList(body);
+  if (list === null) return;
+  const cache = await caches.open(SHELL);
+  // A build before the split (no list): kept as before.
+  if (list === undefined) { await write(cache); return; }
+  const kept = await keptList(cache);
+  // The same build: refresh its HTML and landing only (no fetch, no purge).
+  if (kept && kept.entry === list.entry) { await write(cache); return; }
+  await switchTo(list, write);
+}
+
+// ── A whole build, and only a whole build (telefon-kucuk-paket C5) ───────────────────────────
+// A new build is kept only once every file of its list (the phone's first screen, then each part,
+// the chat first) is in the asset cache: until then the previous complete shell stays, so opening
+// it and any part never needs the Mac. One run per build; only the newest-started build switches.
+const switching = new Map();
+let switchGen = 0;
+async function keptList(cache) {
+  try {
+    const html = await cache.match(SHELL_KEY);
+    return html ? phoneList(await html.text()) || null : null;
+  } catch { return null; }
+}
+async function readPrev(cache) {
+  try {
+    const r = await cache.match(PREV_KEY);
+    const v = r ? await r.json() : null;
+    return v && typeof v.entry === 'string' && Array.isArray(v.files) ? v : null;
+  } catch { return null; }
+}
+// A file's answer within the first try's time to its headers; the body is never cut.
+async function headersWithin(url, timeoutMs) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { credentials: 'include', signal: ctl.signal });
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function switchTo(list, write) {
+  const running = switching.get(list.entry);
+  if (running) return running;
+  const gen = ++switchGen;
+  const run = (async () => {
+    const assets = await caches.open(ASSETS);
+    for (const f of list.files) {
+      const url = new URL(f, self.location.origin).href;
+      if (!cachesAsset('GET', url, self.location.origin)) continue;
+      if (await assets.match(url)) continue;
+      const res = await headersWithin(url, TIMEOUTS[0]);
+      // Incomplete: never switch to it (the next keep tries again, skipping what is here).
+      if (!res || res.status !== 200 || res.headers.get(SURFACE) !== 'mac') return false;
+      await assets.put(url, res);
+    }
+    if (gen !== switchGen) return false;
+    const shell = await caches.open(SHELL);
+    const cur = await keptList(shell);
+    const oldPrev = await readPrev(shell);
+    // The outgoing list becomes the previous one, then the new shell (its HTML holds its list).
+    if (cur) await shell.put(PREV_KEY, new Response(JSON.stringify(cur)));
+    await write(shell);
+    // The build that falls out of the two kept lists, and only it.
+    if (oldPrev && cur && oldPrev.entry !== list.entry && oldPrev.entry !== cur.entry) {
+      for (const f of purgeNames(oldPrev.files, list.files, cur.files)) await assets.delete(new URL(f, self.location.origin).href);
+    }
+    return true;
+  })().catch(() => false).finally(() => { switching.delete(list.entry); });
+  switching.set(list.entry, run);
+  return run;
+}
+// Names in the two kept lists: today's trim never drops them.
+async function keptNames() {
+  const out = new Set();
+  try {
+    const shell = await caches.open(SHELL);
+    for (const l of [await keptList(shell), await readPrev(shell)]) if (l) for (const f of l.files) out.add(new URL(f, self.location.origin).href);
+  } catch {}
+  return out;
 }
 async function keptShell() {
   try {
@@ -325,15 +444,66 @@ async function asset(request) {
   const cache = await caches.open(ASSETS);
   const hit = await cache.match(request.url);
   if (hit) return hit;
-  const res = await fetch(request);
+  // Never hangs: a Mac that does not answer within the first try's time fails this one import
+  // (the page's reload-once path takes it, main.tsx / lib/parts.ts).
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), TIMEOUTS[0]);
+  let res;
+  try {
+    res = await fetch(request, { signal: ctl.signal });
+  } catch {
+    return Response.error();
+  } finally {
+    clearTimeout(timer);
+  }
   if (res && res.ok && res.status === 200 && res.headers.get(SURFACE) === 'mac') {
     cache.put(request.url, res.clone()).then(async () => {
       const keys = await cache.keys();
-      for (let i = 0; i < keys.length - ASSET_MAX; i++) await cache.delete(keys[i]);
+      let over = keys.length - ASSET_MAX;
+      if (over <= 0) return;
+      const keep = await keptNames();
+      for (let i = 0; i < keys.length && over > 0; i++) {
+        if (keep.has(keys[i].url || keys[i])) continue;
+        await cache.delete(keys[i]);
+        over--;
+      }
     }).catch(() => {});
   }
   return res;
 }
+
+// The page (a window of this origin only) asks: keep the shell of the open it is on (the first
+// open after sign-in goes to the network, the SW keeps it here), or forget it (its entry failed to
+// load twice: the next navigation goes to the network as on a fresh install).
+self.addEventListener('message', (event) => {
+  const src = event.source;
+  const d = event.data;
+  if (!src || src.type !== 'window' || !d || typeof d !== 'object') return;
+  try { if (new URL(src.url).origin !== self.location.origin) return; } catch { return; }
+  if (d.type === 'dc-keep' && typeof d.url === 'string') {
+    if (shellRoute(d.url, self.location.origin) !== 'shell') return;
+    event.waitUntil((async () => {
+      const cache = await caches.open(SHELL);
+      const landing = await cache.match(LANDING_KEY);
+      const kept = await keptList(cache);
+      if (landing && kept && typeof d.entry === 'string' && kept.entry === d.entry && (await landing.text()) === landingOf(d.url, self.location.origin)) return;
+      const res = await attemptFollow(d.url, TIMEOUTS[0]);
+      if (res && isShellAnswer(res) && landingOf(res.url, self.location.origin)) await keepShell(res, res.url);
+    })().catch(() => {}));
+    return;
+  }
+  if (d.type === 'dc-drop-shell') {
+    const port = event.ports && event.ports[0];
+    event.waitUntil((async () => {
+      try {
+        const cache = await caches.open(SHELL);
+        await cache.delete(SHELL_KEY);
+        await cache.delete(LANDING_KEY);
+      } catch {}
+      if (port) port.postMessage('dropped');
+    })());
+  }
+});
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
