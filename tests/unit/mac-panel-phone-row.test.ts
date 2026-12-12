@@ -183,7 +183,7 @@ describe("the phone's Mac sheet with hands-free off (criterion 11)", () => {
     expect(DISC).toMatch(/\{handsfreeOff \? <p className="pg-disc-note" data-testid="pg-disc-push-note">\{t\('phone\.disc\.pushNote'\)\}<\/p> : null\}/);
     expect(I18N).toContain("'phone.disc.hfOff': 'Mac açık · Eller serbest kapalı',");
     expect(I18N).toContain("'phone.disc.hfOffNote': 'Kapak kapanınca Mac uyur.',");
-    expect(I18N).toContain("'phone.disc.pushNote': 'Bildirimler Eller serbest açıkken gelir.',");
+    expect(I18N).toContain("'phone.disc.pushNote': 'Uygulama açıkken bildirimler hep burada gelir. Kilitli telefona yalnız Eller serbest açıkken gider.',");
     for (const key of ['phone.disc.hfOff', 'phone.disc.hfOffNote', 'phone.disc.pushNote']) expect(I18N.split(`'${key}':`).length - 1, key).toBe(2);
   });
 });

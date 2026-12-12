@@ -180,7 +180,7 @@ async function deliver(contextRoot: string, scope: string, item: ScheduleItem, r
   const hub = (deps.hub ?? telegramHub)();
   const ab = hub?.superBindingOfVault(superVaultName(contextRoot)) ?? null;
   const bound = !!(hub && ab && !ab.disabled);
-  const wantsTelegram = reply === 'telegram' || (reply === 'auto' && bound && hub!.ownerAway());
+  const wantsTelegram = reply === 'telegram' || (reply === 'auto' && bound && hub!.ownerAway({ resultLater: true }));
   if (reply === 'telegram' && !bound) await tellScheduleOwner(contextRoot, item, 'no-bot', SCHEDULE_LINES.noBot(fireClock(item.fireIso)), deps);
   // A rotating Super (between /clear and its first turn) takes nothing on the owner path: the
   // inbox holds it until the fresh session has read its handoff.

@@ -492,12 +492,14 @@ export function childTelegramCarries(childSessionId: string): boolean {
   return !!hub && [...hub.active.values()].some((ab) => ab.target === 'super' && !ab.disabled && !!ab.contextRoot && resolve(ab.contextRoot) === root);
 }
 
-/** The three pushes, fed by the chat registry. Armed once per process; inert while Mac mode is off. */
+/** The three pushes, fed by the chat registry. Armed once per process. With hands-free off nothing
+ *  is pushed; a phone with the app in front still gets the in-app notices. */
 export function armPushNotifier(): PushNotifier {
   if (notifier) return notifier;
   verifyPushSeam();
-  // The phone app in front carries only the projects Mac mode exposes to it (the hub's per-bot gate).
-  setPhoneCarries((vault) => !!session?.isOn() && macExposedVaults().includes(vault));
+  // The phone app in front carries only the projects the phone link exposes to it (the hub's
+  // per-bot gate), hands-free on or off: what its banner shows does not also go to Telegram.
+  setPhoneCarries((vault) => macExposedVaults().includes(vault));
   // The same projects, by agent key: his words from the phone app move only their agents off
   // Telegram (back-at-mac.ts `noteOwnerOnPhone`).
   setPhoneCarriesAgent((key) => {
@@ -510,6 +512,8 @@ export function armPushNotifier(): PushNotifier {
   notifier = new PushNotifier({
     // Pushes are hands-free's (D4): the run's own projects (a `--project` narrowing, D9), none while off.
     exposed: () => session?.runVaults() ?? [],
+    // The in-app banner is the app's own, never hands-free's (owner 2026-12-13).
+    inAppVaults: () => macExposedVaults(),
     store: () => macPushStore(),
     deviceValid: (h) => macHandsfreeAuth().store.isValidDeviceHash(h),
     showingDevice: (sid) => phoneDeviceShowing(sid),
@@ -539,6 +543,9 @@ export function armPushNotifier(): PushNotifier {
     telegramCarries: (sid) => superTelegramCarries(sid),
     childTelegramCarries: (sid) => childTelegramCarries(sid),
     front: phoneFront,
+    // Hands-free off has no push behind the banner: the app went without taking a notice, so what
+    // still waits on him goes to Telegram as the `away` route sends it.
+    inAppMissed: () => { if (!phoneInFront()) { try { telegramHub()?.flushAway(); } catch { /* best-effort */ } } },
     send: (sub, payload) => (pushSendOverride ?? ((x, p) => sendPush(x, p, { vapid: macVapid(), contact: macPublicOrigin() ?? 'mailto:handsfree@dreamcontext.ai' })))(sub, payload),
   });
   const n = notifier;

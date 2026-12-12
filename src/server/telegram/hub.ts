@@ -2051,8 +2051,8 @@ export class TelegramHub implements TelegramHubApi {
   /** The owner is ON TELEGRAM for this Super binding: his latest message to it came through
    *  this bot, under 24 h ago (N7's cap). Derived from the hub's own injections and the chats'
    *  owner turns only: no CLI, route or agent text can set it. */
-  onTelegram(ab: ActiveBinding): boolean {
-    if (this.phoneHasHim(ab)) return false;
+  onTelegram(ab: ActiveBinding, o: { resultLater?: boolean } = {}): boolean {
+    if (!o.resultLater && this.phoneHasHim(ab)) return false;
     const p = this.channelOf(ab);
     return !!p && p.via === 'telegram' && this.now() - p.at < TURN_ROUTABLE_MS;
   }
@@ -2136,17 +2136,21 @@ export class TelegramHub implements TelegramHubApi {
    *  Mac card is the only one: the senders (the `asks.ts` sink and child permissions, `sendPrompt`)
    *  send nothing and mark nothing sent, so `flushAway` can send it later. Machine-wide, like
    *  back-at-Mac. AI Team member bots never read it (their rule: questions and failures always). */
-  ownerAway(): boolean {
+  ownerAway(o: { resultLater?: boolean } = {}): boolean {
     let on = false;
     try { on = this.deps.handsfree?.isOn?.() === true; } catch { /* unknown: the presence fact decides */ }
     let phone = false;
-    try { phone = (this.deps.phoneInFront ?? phoneInFront)(); } catch { /* unknown: not on the phone */ }
+    // `resultLater`: the channel is picked now for an answer that comes after the app may be closed
+    // (a routine). With hands-free off no push follows him then, so the app in front does not count.
+    if (on || !o.resultLater) {
+      try { phone = (this.deps.phoneInFront ?? phoneInFront)(); } catch { /* unknown: not on the phone */ }
+    }
     if (!phone && on) return true;
     // The phone app in front carries ITS projects (owner 2026-12-11); every other bot keeps
     // today's rule, so a project the phone does not carry still reaches him on Telegram.
     for (const ab of this.active.values()) {
       if (ab.disabled || (phone && this.phoneHasHim(ab))) continue;
-      if (on || this.onTelegram(ab)) return true;
+      if (on || this.onTelegram(ab, { resultLater: !on && o.resultLater })) return true;
     }
     return false;
   }
