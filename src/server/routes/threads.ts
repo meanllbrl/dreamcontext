@@ -3,7 +3,7 @@ import { parseJsonBody, sendJson } from '../middleware.js';
 import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
 import { isMacExposed, isMacOriginAllowed, isPhoneSocket, macExposedVaults } from '../phone-origin.js';
 import { hasValidDeviceSession } from '../handsfree-auth.js';
-import { buildThreadsFeed, readThreadDetail, unreadSummary, type FeedFilters } from '../../lib/threads/feed.js';
+import { buildThreadsFeed, readThreadDetail, threadsViewOpts, unreadSummary, type FeedFilters } from '../../lib/threads/feed.js';
 import { parseRef } from '../../lib/threads/ref.js';
 import { markPostRead } from '../../lib/threads/read.js';
 import { writeChannel, type ChannelArgs, type ChannelOp } from '../../lib/threads/channels.js';
@@ -40,8 +40,8 @@ export function threadsOwnerProof(req: IncomingMessage): boolean {
 }
 
 /** The phone view's options, or none on the laptop. */
-export function phoneOpts(req: IncomingMessage): { phone?: { exposed: string[] } } {
-  return isPhoneSocket(req) ? { phone: { exposed: [...macExposedVaults()] } } : {};
+export function phoneOpts(req: IncomingMessage): { phone?: { exposed: readonly string[] } } {
+  return threadsViewOpts(isPhoneSocket(req) ? [...macExposedVaults()] : null);
 }
 
 function refuseOwner(req: IncomingMessage, res: ServerResponse): void {

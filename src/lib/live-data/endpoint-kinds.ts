@@ -73,7 +73,7 @@ export const ENDPOINT_KINDS: Readonly<Record<string, KindSet>> = {
   '/super': { vault: ['super'], global: ['supers'] },
 
   // The phone's Widgets board: the store, the App registry, every vault's Super and the refresh counter.
-  '/widgets': { global: ['widgets', 'supers', 'vaults'] },
+  '/widgets': { global: ['widgets', 'supers', 'vaults', 'threads', 'agents'] },
 
   // The machine's registry of projects.
   '/vaults': { global: ['vaults'] },

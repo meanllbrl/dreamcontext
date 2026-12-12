@@ -117,8 +117,9 @@ export async function sipsDims(input: string): Promise<{ w: number; h: number } 
   return w && h ? { w: Number(w), h: Number(h) } : null;
 }
 
-export async function sipsConvert(input: string, output: string, quality: number): Promise<boolean> {
-  const r = await run(['-s', 'format', 'jpeg', '-s', 'formatOptions', String(quality), '-Z', String(WIDGET_LIMITS.image.px), input, '--out', output]);
+/** `px`: the longest side (default the App widget image's); the Threads widget's faces ask 120. */
+export async function sipsConvert(input: string, output: string, quality: number, px: number = WIDGET_LIMITS.image.px): Promise<boolean> {
+  const r = await run(['-s', 'format', 'jpeg', '-s', 'formatOptions', String(quality), '-Z', String(Math.max(16, Math.min(WIDGET_LIMITS.image.px, Math.round(px)))), input, '--out', output]);
   return r.ok && existsSync(output);
 }
 
