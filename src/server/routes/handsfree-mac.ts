@@ -17,7 +17,7 @@ import { handedOverChildRoot, isHandedOverChild, superEntry, superOfSession } fr
 import { deviceIdHash, ensureMacHandsfreeDir, generatePassphrase, hashPassphrase, macHandsfreeAuth, onDeviceRevoked, onDeviceSessionsChanged, onKeptDevicesChanged, onMacSignIn, onWakeKeysChanged, setMacRunHeld } from '../handsfree-auth.js';
 import { processAwakeHold } from '../shares/awake.js';
 import { setPhoneActivitySink } from '../phone-activity.js';
-import { isPhoneSocket, macPublicOrigin, setMacExposedVaults, setMacHostMode, setMacProbeNonce, setMacPublicOrigin } from '../phone-origin.js';
+import { isPhoneSocket, macExposedVaults, macPublicOrigin, setMacExposedVaults, setMacHostMode, setMacProbeNonce, setMacPublicOrigin } from '../phone-origin.js';
 import { fromOwnerPage } from './assistant.js';
 import { EdgeClient, edgeOrigin } from '../../lib/handsfree/mac/edge-client.js';
 import { setMacPhoneSource } from '../handsfree-login.js';
