@@ -9,7 +9,7 @@ import { readLastKnown, writeLastKnown, clearLastKnown } from '../../lib/phoneLa
 import { BrandMark } from '../brand/BrandMark';
 import { openAppOnPhone } from '../apps/AppCard';
 import { WidgetFace, type WidgetDocView, type WidgetSize } from '../apps/widget/WidgetFace';
-import { menuTop } from '../sleepy/chat/PhoneMessageActions';
+import { menuTop } from '../../lib/menuTop';
 import { deepLinkStep, takeRefreshLink, widgetLinkStep, type PhoneDeepLink } from '../../lib/phoneDeepLink';
 import { PgIcon } from './glass/icons';
 import { AgentAvatar } from '../agents/AgentAvatar';
@@ -17,7 +17,7 @@ import { initials, type ThreadsTarget } from '../threads/threadsModel';
 import type { AgentFace } from '../../../../src/lib/agents/figure.js';
 import type { RefreshState } from './InsightRefreshButton';
 import { LabFace, LabFoot, lastSeenAt, type LabFaceItem, type LabItemView } from './PhoneInsightFace';
-import { PhoneInsightSheet } from './PhoneInsightSheet';
+import { Part } from '../../lib/parts';
 import './phoneWidgets.css';
 
 // ─── The board's wire (src/server/apps/widget-board.ts `Board`) ───────────────────────────
@@ -900,16 +900,18 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, onOpen
         </div>
       )}
       {sheetItem && sheetLab?.headline ? (
-        <PhoneInsightSheet
-          key={`${sheetItem.key}:${sheet?.n ?? 0}`}
-          vault={sheetItem.vault}
-          slug={sheetLab.slug}
-          headline={sheetLab.headline}
-          asleep={asleep}
-          autoRefresh={sheet?.auto}
-          onSettled={onSettled}
-          onClose={() => setSheet(null)}
-        />
+        <Part of="insight" render={(m) => (
+          <m.PhoneInsightSheet
+            key={`${sheetItem.key}:${sheet?.n ?? 0}`}
+            vault={sheetItem.vault}
+            slug={sheetLab.slug}
+            headline={sheetLab.headline!}
+            asleep={asleep}
+            autoRefresh={sheet?.auto}
+            onSettled={onSettled}
+            onClose={() => setSheet(null)}
+          />
+        )} />
       ) : null}
       {menu ? (
         <WidgetMenu

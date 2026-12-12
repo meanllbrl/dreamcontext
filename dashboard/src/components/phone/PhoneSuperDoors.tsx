@@ -47,26 +47,10 @@ export async function postPhoneLater(api: ApiClient, key: string, until: number 
 
 // ─── A widget's tap (widget-ekleme-2 C7) ────────────────────────────────────────────────
 
-/** Where a dreamcontext widget's tap lands in the Agenda: its top, or the Super's own lines. */
-export type AgendaFocus = 'waiting' | 'now';
-const AGENDA_EVENT = 'dc-phone-agenda';
-/** A tap waits this long for its project's Super chat to come up (a cold project is prepared first). */
-const AGENDA_WAIT_MS = 20_000;
-let pendingAgenda: { vault: string; focus: AgendaFocus; at: number } | null = null;
-
-/** The Widgets tab asks the `main` Super chat of `vault` to open its Agenda (at `focus`) once it is on screen. */
-export function requestPhoneAgenda(vault: string, focus: AgendaFocus): void {
-  pendingAgenda = { vault, focus, at: Date.now() };
-  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(AGENDA_EVENT));
-}
-
-/** The request for `vault`, taken once (null: none, another project's, or too old). */
-export function takePhoneAgenda(vault: string, now = Date.now()): AgendaFocus | null {
-  const p = pendingAgenda;
-  if (!p || p.vault !== vault) return null;
-  pendingAgenda = null;
-  return now - p.at <= AGENDA_WAIT_MS ? p.focus : null;
-}
+// Moved to ./phoneAgendaRequest (telefon-kucuk-paket C2: the home's widgets ask for the Agenda
+// without reaching it); this old home re-exports the names.
+import { AGENDA_EVENT, takePhoneAgenda, type AgendaFocus } from './phoneAgendaRequest';
+export { requestPhoneAgenda, takePhoneAgenda, type AgendaFocus } from './phoneAgendaRequest';
 
 /** A phone Super chat takes a widget's request: at mount, and when one arrives while it is up. */
 export function usePhoneAgendaRequest(vault: string | null, enabled: boolean, open: (focus: AgendaFocus) => void): void {

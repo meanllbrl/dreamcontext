@@ -8,7 +8,8 @@ import { WidgetFace, type WidgetDocView, type WidgetSize } from '../apps/widget/
 import { PhoneSheet, PhoneSheetClose } from '../sleepy/super/PhoneSheet';
 import { PgIcon } from './glass/icons';
 import { PgSpark } from './PhoneInsightFace';
-import { PhoneInsightPicker, type InsightProjectView } from './PhoneInsightPicker';
+import type { InsightProjectView } from './PhoneInsightPicker';
+import { Part } from '../../lib/parts';
 import { BOARD_KEY, boardFromMac, type BoardView } from './PhoneWidgets';
 
 /** `GET /api/widgets/gallery` (src/server/apps/widget-board.ts `GallerySource`). */
@@ -296,7 +297,7 @@ export function PhoneWidgetGallery({ onClose, logos }: { onClose: () => void; lo
             })}
           </div>
         ) : pick ? (
-          <PhoneInsightPicker logos={logos} projects={projects} project={pick.project} onProject={(v) => setPick({ project: v })} added={added} busy={busy} onAdd={(v, s) => void addLab(v, s)} />
+          <Part of="insight" render={(m) => <m.PhoneInsightPicker logos={logos} projects={projects} project={pick.project} onProject={(v) => setPick({ project: v })} added={added} busy={busy} onAdd={(v, s) => void addLab(v, s)} />} />
         ) : !shown ? (
           q.error ? <p className="pg-list-note" role="alert">{t('phone.widgets.failed')}</p> : <p className="pg-wg-quiet">{t('phone.widgets.gallery.loading')}</p>
         ) : shown.length === 0 ? (

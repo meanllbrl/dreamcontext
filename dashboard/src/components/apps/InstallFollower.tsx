@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi, useVault } from '../../context/VaultContext';
 import { useShareT } from './Sheet';
-import { handOff } from './askAgent';
+import { handOff } from './handOff';
 import { settingsPrompt } from './settingsPrompt';
 import { APPS_LIST_KEY, APPS_WAITING_QUERY } from '../../hooks/useAppsWaiting';
 import { followsOf, installFollowVersion, settleInstall, stepFollow, subscribeInstallFollow, type InstallRow } from './installFollow';

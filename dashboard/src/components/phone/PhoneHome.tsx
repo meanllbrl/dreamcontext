@@ -19,7 +19,7 @@ import { PhoneApps } from './PhoneApps';
 import { PhoneWidgets } from './PhoneWidgets';
 import { PhoneWidgetGallery } from './PhoneWidgetGallery';
 import { parseDeepLink, type PhoneDeepLink } from '../../lib/phoneDeepLink';
-import { requestPhoneAgenda } from './PhoneSuperDoors';
+import { requestPhoneAgenda } from './phoneAgendaRequest';
 import { PhoneChatList, type EarlierHit, type EarlierState } from './PhoneChatList';
 import { PhoneMacDisc, useMacDisc } from './PhoneMacDisc';
 import { threadsRowState } from '../layout/newshell/ThreadsRow';

@@ -54,9 +54,9 @@ export function swipeIntent(dx: number, dy: number): 'swipe' | 'scroll' | null {
 
 /** Where the menu stack (the message's copy, then the menu) starts, in px from the top (pure):
  *  at the message itself, moved up just enough to end above `floor`, never above `ceil`. */
-export function menuTop(anchorTop: number, stackH: number, ceil: number, floor: number): number {
-  return Math.max(ceil, Math.min(anchorTop, floor - stackH));
-}
+// Moved to lib/menuTop.ts (telefon-kucuk-paket C2); this old home re-exports it.
+import { menuTop } from '../../../lib/menuTop';
+export { menuTop };
 
 export interface MessageAction {
   key: string;
