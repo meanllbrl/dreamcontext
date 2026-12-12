@@ -6438,6 +6438,14 @@
       "group": true
     },
     {
+      "path": "voice model",
+      "desc": "Print the path of the whisper.cpp model on this machine (any quantised variant counts; the best one wins). Exit 1 with the one command that fixes it when none exists",
+      "args": [],
+      "valueFlags": [
+        "--id"
+      ]
+    },
+    {
       "path": "voice retry",
       "desc": "Transcribe a dictated message again, once, from the same audio (its <voice-take ref>); omit ref for this chat's latest take",
       "args": [
