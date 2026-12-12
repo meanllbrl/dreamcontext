@@ -16,6 +16,9 @@ import { PhoneReorderSheet } from './glass/PhoneReorderSheet';
 import { PhoneStrip } from './glass/PhoneStrip';
 import { PhoneTabBar, type PhoneTab } from './glass/PhoneTabBar';
 import { PhoneApps } from './PhoneApps';
+import { PhoneWidgets } from './PhoneWidgets';
+import { PhoneWidgetGallery } from './PhoneWidgetGallery';
+import { requestPhoneAgenda } from './PhoneSuperDoors';
 import { PhoneChatList, type EarlierHit, type EarlierState } from './PhoneChatList';
 import { PhoneMacDisc, useMacDisc } from './PhoneMacDisc';
 import { threadsRowState } from '../layout/newshell/ThreadsRow';
@@ -89,7 +92,11 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
 }) {
   const { t } = useI18n();
   const disc = useMacDisc();
-  const [tab, setTabState] = useState<PhoneTab>(() => (readSession(TAB_KEY) === 'apps' ? 'apps' : 'chats'));
+  const [tab, setTabState] = useState<PhoneTab>(() => {
+    const kept = readSession(TAB_KEY);
+    return kept === 'apps' || kept === 'widgets' ? kept : 'chats';
+  });
+  const [adding, setAdding] = useState(false);
   const setTab = (next: PhoneTab) => { setTabState(next); writeSession(TAB_KEY, next); };
   const [stored, setStored] = useState<string>(() => readSession(STRIP_KEY) ?? STRIP_ALL);
   const selected = stored === STRIP_ALL || projects.includes(stored) ? stored : STRIP_ALL;
@@ -221,7 +228,7 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   const onDown = (e: React.PointerEvent) => { swipe.current = { x: e.clientX, y: e.clientY, done: false }; };
   const onMove = (e: React.PointerEvent) => {
     const s = swipe.current;
-    if (!s || s.done || paging) return;
+    if (!s || s.done || paging || tab === 'widgets') return;
     const dx = e.clientX - s.x;
     const dy = e.clientY - s.y;
     if (Math.abs(dx) > SWIPE_STRIP_PX && Math.abs(dx) > Math.abs(dy) * 1.5) {
@@ -265,16 +272,31 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
     </label>
   );
 
-  const tabLabels = { chats: t('phone.tabs.chats'), apps: t('phone.tabs.apps'), bar: t('phone.tabs.bar') };
+  const tabLabels = { chats: t('phone.tabs.chats'), widgets: t('phone.tabs.widgets'), apps: t('phone.tabs.apps'), bar: t('phone.tabs.bar') };
+  const widgets = tab === 'widgets';
+  // A widget's tap (widget-ekleme-2 C7): dreamcontext's own opens that project's Super with its
+  // Agenda up (at Now for `now`); a Super not handed over shows that project's chats instead.
+  const openAgenda = (vault: string, focus: 'waiting' | 'now') => {
+    noteOpened(vault);
+    requestPhoneAgenda(vault, focus);
+    onIntent(vault, { kind: 'super' });
+  };
+  const openChats = (vault: string) => {
+    setTab('chats');
+    if (projects.includes(vault)) select(vault);
+  };
+  const penSlot = widgets
+    ? <GlassButton icon="plus" label={t('phone.widgets.add')} variant="glass-accent" onClick={() => setAdding(true)} testId="pg-wd-add" />
+    : tab === 'chats' && pen ? <GlassButton icon="compose" label={t('phone.pen')} variant="glass-accent" onClick={newChat} testId="pg-pen" /> : <span className="pg-pen-gap" aria-hidden="true" />;
 
   return (
     <div className="pg-home" data-layout={layout} data-tab={tab} data-testid="pg-home" data-opening={opening ?? undefined}>
       <PhoneAppHeader
         mac={<PhoneMacDisc disc={disc} />}
-        search={searchField}
-        pen={tab === 'chats' && pen ? <GlassButton icon="compose" label={t('phone.pen')} variant="glass-accent" onClick={newChat} testId="pg-pen" /> : <span className="pg-pen-gap" aria-hidden="true" />}
+        search={widgets ? <h1 className="pg-wd-h1">{t('phone.widgets.title')}</h1> : searchField}
+        pen={penSlot}
         notice={notice}
-        strip={strip}
+        strip={widgets ? undefined : strip}
         searching={searching && tab === 'chats'}
       />
       {paging ? (
@@ -316,6 +338,14 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
                 onClose={close}
                 onOpenSession={openSession}
               />
+            ) : widgets ? (
+              <PhoneWidgets
+                asleep={disc.state === 'asleep'}
+                onWake={disc.wakeTap}
+                onOpenAgenda={openAgenda}
+                onOpenChats={openChats}
+                now={now}
+              />
             ) : (
               <PhoneApps
                 readVault={readVault}
@@ -329,6 +359,7 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
           </div>
         </div>
       )}
+      {adding && widgets ? <PhoneWidgetGallery onClose={() => setAdding(false)} /> : null}
       {sorting && onReorder ? (
         <PhoneReorderSheet
           projects={projects}

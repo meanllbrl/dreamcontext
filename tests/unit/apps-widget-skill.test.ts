@@ -18,6 +18,10 @@ describe('the phone widget section of the skill', () => {
     for (const word of ['"widgets"', '`params`', '`sizes`', '`every`', '**Parameter**', 'Telefona gönder', 'WidgetDoc']) expect(section).toContain(word);
   });
 
+  it('names the phone app\'s Widgets tab, Add, long press, Home Screen and dreamcontext\'s own widgets (widget-ekleme-2 AC11)', () => {
+    for (const word of ['**Widgets** tab', '**Waiting on you**', '**Now**', 'Add widget', '**long press**', '**Put on\n  iPhone Home Screen**', 'fixed address', 'drag to move']) expect(section).toContain(word);
+  });
+
   it('names every block type, theme and tone the code knows', () => {
     for (const t of WIDGET_BLOCK_TYPES) expect(section).toContain(`"${t}"`);
     for (const t of WIDGET_THEMES) expect(section).toContain(t);

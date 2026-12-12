@@ -35,6 +35,42 @@ export async function postPhonePadStatus(api: ApiClient, id: string, status: Pad
   await api.post(superRoute('/agent/super-stage/pad', superId), { id, status });
 }
 
+// ─── A widget's tap (widget-ekleme-2 C7) ────────────────────────────────────────────────
+
+/** Where a dreamcontext widget's tap lands in the Agenda: its top, or the Super's own lines. */
+export type AgendaFocus = 'waiting' | 'now';
+const AGENDA_EVENT = 'dc-phone-agenda';
+/** A tap waits this long for its project's Super chat to come up (a cold project is prepared first). */
+const AGENDA_WAIT_MS = 20_000;
+let pendingAgenda: { vault: string; focus: AgendaFocus; at: number } | null = null;
+
+/** The Widgets tab asks the `main` Super chat of `vault` to open its Agenda (at `focus`) once it is on screen. */
+export function requestPhoneAgenda(vault: string, focus: AgendaFocus): void {
+  pendingAgenda = { vault, focus, at: Date.now() };
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(AGENDA_EVENT));
+}
+
+/** The request for `vault`, taken once (null: none, another project's, or too old). */
+export function takePhoneAgenda(vault: string, now = Date.now()): AgendaFocus | null {
+  const p = pendingAgenda;
+  if (!p || p.vault !== vault) return null;
+  pendingAgenda = null;
+  return now - p.at <= AGENDA_WAIT_MS ? p.focus : null;
+}
+
+/** A phone Super chat takes a widget's request: at mount, and when one arrives while it is up. */
+export function usePhoneAgendaRequest(vault: string | null, enabled: boolean, open: (focus: AgendaFocus) => void): void {
+  const openRef = useRef(open);
+  openRef.current = open;
+  useEffect(() => {
+    if (!enabled || !vault) return undefined;
+    const check = () => { const f = takePhoneAgenda(vault); if (f) openRef.current(f); };
+    check();
+    window.addEventListener(AGENDA_EVENT, check);
+    return () => window.removeEventListener(AGENDA_EVENT, check);
+  }, [vault, enabled]);
+}
+
 // ─── Stage ──────────────────────────────────────────────────────────────────────────────
 
 /** One row of the phone's Stage tab: a card or a named group of cards. */
@@ -151,8 +187,10 @@ export type SuperSheetTab = 'agenda' | 'stage';
  * a page, a PDF or a set of pictures opens in the full-screen viewer (`PhonePresent`), what only
  * the Mac can open says so and does not open.
  */
-export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, vault, onClose, onPadStatus, onWriteAbout, onThread, threadRowKey }: {
+export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, vault, onClose, onPadStatus, onWriteAbout, onThread, threadRowKey, focusSection }: {
   tab: SuperSheetTab;
+  /** A widget's tap (C7): `now` scrolls the Agenda to the Super's own lines once it is drawn. */
+  focusSection?: AgendaFocus | null;
   onTab: (tab: SuperSheetTab) => void;
   digest: SuperDigestWire | null;
   stage: SuperStateView | null;
@@ -178,6 +216,16 @@ export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, vault
   // follow a swipe through the pictures, and inside the pane it would sit under the sheet's scrim.
   // Closing it leaves the sheet where he was.
   const [open, setOpen] = useState<{ p: ChatPanelPresentation; slide: string; pair: boolean } | null>(null);
+  // `Now` opens the Agenda at the Super's own lines ("Super is on it"), once they are drawn.
+  const hasInput = !!input;
+  useEffect(() => {
+    if (focusSection !== 'now' || tab !== 'agenda' || !hasInput) return undefined;
+    const timer = window.setTimeout(() => {
+      const sec = document.querySelector<HTMLElement>('[data-testid="phone-agenda"] [data-section="super"]');
+      if (sec && typeof sec.scrollIntoView === 'function') sec.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [focusSection, tab, hasInput]);
   const openEntry = (e: StageEntry) => {
     if (e.url) { window.open(e.url, '_blank', 'noopener,noreferrer'); return; }
     if (e.cards.length === 0) return;

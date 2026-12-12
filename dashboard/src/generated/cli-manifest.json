@@ -731,7 +731,7 @@
     },
     {
       "path": "apps widget",
-      "desc": "The app's phone widgets: status (default; each widget's state and warnings) or off (all, or one with --id). Sending one to the phone is the owner's click on the app's card",
+      "desc": "The app's phone widgets: status (default; each widget's state and warnings) or off (all, or one with --id). Adding one is the owner's tap: the app's card on the Mac, or + on the phone app's Widgets tab (a long press there sizes, moves, puts it on the iPhone Home Screen or removes it)",
       "args": [
         "<slug>",
         "[what]"

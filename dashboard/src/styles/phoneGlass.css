@@ -265,9 +265,9 @@ body[data-phone-glass] .pg-tab-item {
   align-items: center;
   justify-content: center;
   gap: 2px;
-  min-width: 88px;
+  min-width: 80px;
   height: 54px;
-  padding: 0 14px;
+  padding: 0 10px;
   border: 0;
   border-radius: var(--radius-full);
   background: transparent;
