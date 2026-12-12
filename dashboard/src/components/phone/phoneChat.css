@@ -103,6 +103,18 @@ body[data-phone-glass] .pg-voice-row { flex: 1 1 100%; display: flex; align-item
 body[data-phone-glass] .pg-voice-text { flex: 1 1 100%; margin: 2px 0 0; color: var(--pg-ink); font-size: 15px; line-height: 21px; white-space: pre-wrap; overflow-wrap: anywhere; }
 body[data-phone-glass] .pg-voice-pending { color: var(--pg-ink-muted); font-size: 14px; }
 body[data-phone-glass] .pg-voice-bubble .pg-rec-recovered { flex: 1 1 100%; justify-content: flex-end; padding: 0; }
+/* An agent's spoken answer (a dream-voice block, owner 2026-12-12): the same voice bubble on the
+   answer's side, the answer's surface, its tail bottom left. */
+body[data-phone-glass] .pg-voice-bubble--agent {
+  max-width: 300px;
+  padding: 10px 14px;
+  border-radius: 20px 20px 20px 6px;
+  background: var(--pg-surface);
+  box-shadow: inset 0 0 0 0.5px var(--pg-glass-line);
+}
+body[data-phone-glass] .pg-voice-bubble--agent .chat-voice-title { color: var(--pg-ink); font-size: 14px; }
+body[data-phone-glass] .pg-voice-bubble--agent .chat-voice-text { color: var(--pg-ink); font-size: 15px; line-height: 21px; }
+body[data-phone-glass] .pg-voice-bubble--agent .chat-voice-more { color: var(--pg-primary); font-size: 14px; }
 
 /* ─── The composer: the wide card (owner 2026-12-05) ───
    The text spans the card; the buttons sit on their own row under it (clip left; Stop, mic or

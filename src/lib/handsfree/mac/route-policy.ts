@@ -551,7 +551,11 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/agent/voice/take/:ref/audio': allow(`${CHAT}: play back a voice message the owner sent from this project (audio/wav, byte ranges); side-effect free`, 'media'),
   'DELETE /api/agent/voice/take/:ref': allow(`${CHAT}: throw away a voice message still being recorded (a sent one is kept)`),
   'POST /api/agent/voice/tts': deny(VOICE),
-  'POST /api/agent/voice/summary': deny(VOICE),
+  // An agent's `dream-voice` answer as a voice message on the phone too (owner 2026-12-12, "Dinleyemiyorum"):
+  // the audio goes back to the requester, never to this Mac's speaker; made once per text and
+  // stored, spent through this Mac's own `ttsGate`.
+  'POST /api/agent/voice/summary': agnostic(`${CHAT}: an agent's spoken answer (a dream-voice block), made once by this Mac's read-aloud model and stored; \`make: false\` only reads what is stored`),
+  'GET /api/agent/voice/summary/:id/audio': agnostic(`${CHAT}: play back a stored spoken answer (audio/wav, byte ranges, a 32-hex id); side-effect free`, 'media'),
   'POST /api/agent/voice/warm': deny(VOICE),
   // A chat's agent retranscribes its own take (`dreamcontext voice retry`): a CLI on this Mac,
   // never the phone. The handler refuses the phone socket too.
