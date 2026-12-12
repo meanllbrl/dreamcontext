@@ -39,7 +39,7 @@ const installed = () => { try { return realpathSync(execFileSync('which', ['drea
 const CLI = resolve(arg('--cli', installed() ?? join(REPO, 'dist', 'index.js')));
 const LABEL = arg('--label', 'run');
 const OUT = resolve(arg('--out', join(REPO, 'tmp', 'verify', 'ios-sim', LABEL)));
-const FLOWS = arg('--flows', '1,2,3,5,6,7,8,11').split(',').map(Number);
+const FLOWS = arg('--flows', '1,2,3,5,6,7,8,11,12').split(',').map(Number);
 const SCRATCH = join(realpathSync(tmpdir()), `dreamcontext-ios-sim-${process.pid}`);
 const HOME = join(SCRATCH, 'home');
 const ORCHARD = join(SCRATCH, 'orchard');
@@ -204,6 +204,63 @@ async function flow1(origin) {
     row(1, `cold open ${tag}: false "No chats yet"`, fe.length ? `${fe[0]}-${fe[fe.length - 1]} ms` : 'none', 'none', fe.length === 0);
     void fresh;
   }
+}
+
+/**
+ * Flow 12 (W5, the kept app shell; Super's conditions 12 Dec): a new build reaches the phone on
+ * the next open, the installed app's /login launch opens the app, and an unreachable Mac still
+ * shows the offline page fast. Runs last: it edits the served index.html (restored after).
+ */
+async function flow12(origin) {
+  const idx = join(dirname(CLI), 'dashboard', 'index.html');
+  const original = readFileSync(idx, 'utf8');
+  const probe = '<meta name="dc-build-probe" content="w5" />';
+  const hasProbe = () => ev('return !!document.querySelector(\'meta[name="dc-build-probe"]\')', 5000);
+  const reopen = async (path) => {
+    quitSafari(UDID); await sleep(1200);
+    const t = Date.now();
+    openUrl(UDID, `${origin}${path}`);
+    await waitPage(30000);
+    await until(() => ev('return window.__simMarks && window.__simMarks.shell !== null'), 15000, 200);
+    const m = await ev('return window.__simMarks');
+    return { t, shell: m ? m.shell : null, path: await ev('return location.pathname + location.search') };
+  };
+  try {
+    writeFileSync(idx, original.replace(/<head[^>]*>/i, (h) => h + probe));
+    const a = await reopen('/');
+    const aNew = await hasProbe();
+    await sleep(3000); // the check behind the open keeps the new page
+    const b = await reopen('/');
+    const bNew = await hasProbe();
+    row(12, 'new build: the open right after it', aNew ? 'new build' : 'kept build', 'kept build (instant), checked behind', null, `shell ${ms(a.shell)}`);
+    row(12, 'new build: the next open', bNew ? 'new build' : 'old build', 'new build', bNew, `shell ${ms(b.shell)}`);
+  } finally {
+    writeFileSync(idx, original);
+  }
+  await sleep(3000);
+  const l = await reopen('/login');
+  const inApp = await ev('return !!document.querySelector(\'[data-testid="pg-home"], [data-testid="pg-list"]\')', 5000).catch(() => false);
+  row(12, 'launch URL /login (signed in): opens the app', inApp ? `app at ${l.path}` : `not the app (${l.path})`, 'the app, signed in', inApp && l.path.startsWith('/?vault='), `shell ${ms(l.shell)}`);
+  // The Mac unreachable: the app opens from the kept shell, then the offline page takes over.
+  EV.setDown(true);
+  try {
+    await rec(12, async () => {
+      quitSafari(UDID); await sleep(1200);
+      openUrl(UDID, `${origin}/`);
+      const t0 = Date.now();
+      for (const at of [500, 1000, 1500, 2000, 3000, 4000, 6000]) {
+        await sleep(Math.max(0, t0 + at - Date.now()));
+        screenshot(UDID, join(OUT, `f12-down-${at}.png`));
+      }
+    });
+    const live = await ev('return location.pathname', 2500).then(() => true, () => false);
+    row(12, 'Mac unreachable: offline page shown', live ? 'app still (bridge answers)' : 'offline page (no app bridge)', 'offline page', !live, 'f12-down-<ms>.png show when; read them');
+  } finally {
+    EV.setDown(false);
+  }
+  // Back up: the offline page reloads itself into the app.
+  const back = await until(() => ev('return !!document.querySelector(\'[data-testid="pg-home"], [data-testid="pg-list"]\')', 2500).catch(() => false), 40000, 1000);
+  row(12, 'Mac back: the offline page returns to the app', back ? 'app' : 'still offline', 'app', !!back);
 }
 
 async function openLongChat() {
@@ -533,6 +590,7 @@ try {
   await run(7, flow7);
   await run(11, flow11);
   await run(8, flow8);
+  await run(12, () => flow12(origin));
   row(4, 'voice: tick when recording starts', 'owner device', '-', null, 'iOS 26.5 web: no tick (L1)');
   row(9, 'notification: web push when closed', 'owner device', '-', null);
   row(10, 'Home Screen widget tap', 'owner device', '-', null, 'opens Safari (L3)');

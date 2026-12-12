@@ -134,7 +134,7 @@ function decode(buf, enc) {
  * Returns { port, eval(code, ms), close() }.
  */
 export function startBridgeProxy({ upstream, upstreamHost = null }) {
-  let queue = []; let seq = 0;
+  let queue = []; let seq = 0; let down = false;
   const hits = [];
   const waiters = new Map();
   const fixHeaders = (h) => {
@@ -162,6 +162,14 @@ export function startBridgeProxy({ upstream, upstreamHost = null }) {
       });
       return;
     }
+    // `setDown(true)`: the Mac is unreachable, as the tunnel's edge answers then (530, none of
+    // our headers). The bridge's own paths above keep working.
+    if (down) {
+      hits.push({ at: Date.now(), path: String(req.url).split('?')[0], status: 530, bytes: 0, down: true });
+      res.writeHead(530, { 'content-type': 'text/plain', 'cache-control': 'no-store' });
+      res.end('origin unreachable');
+      return;
+    }
     const headers = fixHeaders(req.headers);
     const wantsHtml = /text\/html/.test(String(req.headers.accept || ''));
     const up = http.request({ host: '127.0.0.1', port: upstream, method: req.method, path: req.url, headers }, (ur) => {
@@ -185,6 +193,7 @@ export function startBridgeProxy({ upstream, upstreamHost = null }) {
   });
   // WebSockets: replay the upgrade head to the listener with the same Host/Origin fix, then pipe.
   srv.on('upgrade', (req, client, head) => {
+    if (down) { client.destroy(); return; }
     const h = fixHeaders(req.headers);
     const up = net.connect(upstream, '127.0.0.1', () => {
       const lines = [`${req.method} ${req.url} HTTP/1.1`, ...Object.entries(h).map(([k, v]) => `${k}: ${v}`), '', ''];
@@ -211,6 +220,8 @@ export function startBridgeProxy({ upstream, upstreamHost = null }) {
         });
       });
     },
+    /** Make the Mac unreachable (true) or reachable again (false). */
+    setDown(v) { down = !!v; },
     close() { srv.close(); },
   })));
 }
