@@ -16,6 +16,7 @@ import { JOB_RISKS, type JobContext, type JobRisk, type OwnerWakeOutcome } from 
 import { askedWords, asksForEffort, childPolicy, quoteWithin, FABLE_WORD_RE, type PolicyAllowedBy, type PolicyVerdict } from '../../lib/model-facts.js';
 import { ownerPictureOk } from '../../lib/t3-bridge/pictures.js';
 import { ownerCardLiveEdge, setBootChildReopener, setCutChildResumer } from '../../lib/super/inbox.js';
+import { ownerBrief } from '../../lib/super/owner-brief.js';
 import { batchHasFirstReadDone, closeMemberRequestDraft, isCardItem, moveCardReceipts, ownerCardItemsLeft } from '../../lib/super/inbox.js';
 import { firstReadLockHeld, mintCrewTicket, mintFirstReadTicket, noteDelegating, releaseFirstReadLock, takeFirstReadLock, vaultDelegating } from '../../lib/super/delegating.js';
 import { crewToolRefusal, narrowestMode } from '../../lib/super/member-crew.js';
@@ -3322,7 +3323,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
   brief: async (c, b, res) => {
     const child = childArg(c, b, res);
     if (!child) return;
-    const line = oneLine(typeof b.line === 'string' ? b.line : '').slice(0, MAX_BRIEF);
+    const line = ownerBrief(oneLine(typeof b.line === 'string' ? b.line : '')).slice(0, MAX_BRIEF);
     if (!line) { refuse(res, 400, 'invalid_args', 'the reminder line is empty'); return; }
     // `--task <slug>` links the row to a task (it never replaces the task).
     const task = str(b.task);

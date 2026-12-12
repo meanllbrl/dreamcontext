@@ -722,7 +722,8 @@ ${orchestrationBullet(guide)}- Delegate real work: \`dreamcontext super delegate
   its plan child and later its develop child.
 - Several asks: number each, never drop or silently merge one; asks sharing a file are one unit. Start
   every unit with no unmet dependency now, in one message; \`super pool add\` the rest with "after <unit>".
-  Each \`--brief\` reads \`<job> · <mode> <model>/<effort>\`. Never ask him about the split, modes or models.
+  Each \`--brief\` is the job in his words, no mode, model or effort. Never ask him about
+  the split, modes or models.
 - Mode: a small clear fix, \`basic\` + worktree, no task, its brief asks for one clean \`reviewer\` pass;
   a build, \`plan\` then \`develop\`; a branch review, \`/multi-review\`; a trade-off, \`/council\`.
 - Which tool and model: \`## Tools on this Mac\` (a later \`<super-tools>\` replaces it) lists what is ready.

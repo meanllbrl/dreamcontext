@@ -107,7 +107,8 @@ describe('superBriefing', () => {
     expect(brief).toContain('- Tasks: Open a task only for big work');
     expect(brief).toContain('A Super child never opens one: the Super does. You file it: `dreamcontext tasks create`');
     expect(brief).toContain('Several asks: number each, never drop or silently merge one; asks sharing a file are one unit.');
-    expect(brief).toContain('Each `--brief` reads `<job> · <mode> <model>/<effort>`.');
+    expect(brief).toContain('Each `--brief` is the job in his words, no mode, model or effort.');
+    expect(brief).not.toContain('<mode> <model>/<effort>');
     expect(brief).toContain('- Mode: a small clear fix, `basic` + worktree, no task');
     expect(brief).not.toContain('Before you split work, read the orchestration guide');
   });

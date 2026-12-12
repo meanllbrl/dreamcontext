@@ -156,6 +156,7 @@ import { dropParked } from './chat/parkedQueueStore';
 import { homeRows, linkedHomeRow, type HomeRow } from './phoneHome';
 import { arrivalCovers, DRAWER_INTENT_EVENT, DRAWER_SURFACE_EVENT, type DrawerChatFact, type DrawerIntent, type DrawerSurfaceState, type PendingDrawerIntent } from '../../lib/drawerIntents';
 import { planSuperRow, runSuperRow, SUPER_ROW_SPAWN } from './super/superRow';
+import { ownerBrief } from '../../../../src/lib/super/owner-brief.js';
 /** The first-read refusals the offer line words (C17); any other reads 'other'. */
 const FIRST_READ_REASONS = new Set(['limited', 'claude_not_ready', 'cap_full', 'super_off', 'in_flight', 'not_isolated']);
 /** How often a "Reading started" with no child seen yet asks whether the start really opened. */
@@ -4418,11 +4419,13 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   const superTitleFor = useCallback((claudeId: string): string => {
     const st = superStateRef.current;
     const brief = st && hasOwnKey(st.children, claudeId) ? st.children[claudeId].brief : '';
-    if (brief) return brief;
+    // His words only: a brief written as "<job> · <mode> <model>/<effort>" before that rule left
+    // the briefing never shows its machine fields (telefon-ajanda-duzen C4).
+    if (brief) return ownerBrief(brief);
     // A remote stage carries no brief: its chat card's title names the job.
     const card = st?.containers.find((c) => c.kind === 'chat' && c.ref === claudeId)?.title;
     const own = sessionListRef.current.find((m) => m.claudeId === claudeId)?.title ?? card;
-    if (own) return own;
+    if (own) return ownerBrief(own);
     // A child whose only title was its brief (withheld from a remote screen) is named by its place
     // among the children, never by a bare id.
     const kids = st ? Object.entries(st.children).sort(([, a], [, b]) => a.startedAt - b.startedAt).map(([sid]) => sid) : [];

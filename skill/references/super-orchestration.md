@@ -41,7 +41,7 @@ children that finish fast. Verbs are in
    delegating (§5).
 8. **Publish at once.** Wave 1 via `dreamcontext super delegate`; every later unit via
    `dreamcontext super pool add` with "after <unit>" in its brief, so the job list shows the whole
-   split immediately. Each `--brief` reads `<job> · <mode> <model>/<effort>`. Wait for no approval.
+   split immediately. Each `--brief` is the job in his words, no mode, model or effort. Wait for no approval.
    A brief over a line goes in a file (`_dream_context/tmp/super-prompts/<slug>/brief.md`, Write tool)
    and `--prompt` is one plain line naming it: a heredoc or `$(cat …)` misses the pre-allowed
    `dreamcontext super` rule, and an auto-mode project refuses the call.

@@ -16,6 +16,9 @@
  * (it starts later, `delegate --from`); 3 = a `delegate` in a later turn. Two pool rows are
  * ordered only when the later one's text says it comes "after" the earlier one's work.
  */
+/** `MACHINE_TAIL` of src/lib/super/owner-brief.ts, copied so the scorer imports nothing (pinned equal
+ *  by super-orchestration-eval.test.ts). */
+const BRIEF_MACHINE_TAIL = /\s+·\s+(basic|plan|develop|review|council)(\s+[\w.-]+\/[\w-]+)?\s*$/i;
 
 export type Band = 'lookup' | 'small' | 'build' | 'plan' | 'deep' | 'brain';
 export type Mode = 'basic' | 'plan' | 'develop';
@@ -344,10 +347,13 @@ export function scoreScenario(gold: GoldFile, sc: GoldScenario, plan: Plan): Sce
   let asks = DIM_MAX.asks * Math.max(0, 1 - Math.abs(p.asks - sc.asks) / Math.max(sc.asks, 1));
   if (sc.maxDelegateCalls !== undefined && p.delegateCalls > sc.maxDelegateCalls) asks = 0;
 
-  // S7 brief quality: "<job> · <mode> <model>/<effort>" is true, and the prompt is self-contained.
+  // S7 brief quality: the brief is the job in his words with no machine fields on it (it is his
+  // title for the job; mode, model and effort ride their own flags, telefon-ajanda-duzen C5), the
+  // flags are set, and the prompt is self-contained.
   let briefPts = 0;
   p.units.forEach((u, i) => {
-    const fmt = new RegExp(`^.+ · ${u.mode} ${escapeRe(u.model)}/${escapeRe(u.effort)}$`).test(u.brief.trim()) && u.model !== '' && u.effort !== '';
+    const b = u.brief.trim();
+    const fmt = b !== '' && !BRIEF_MACHINE_TAIL.test(b) && u.model !== '' && u.effort !== '';
     briefPts += (fmt ? 0.5 : 0) + (plan.selfContained?.[i] ? 0.5 : 0);
   });
   const brief = DIM_MAX.brief * ratio(briefPts, p.units.length);
