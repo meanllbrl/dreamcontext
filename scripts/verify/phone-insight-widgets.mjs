@@ -169,7 +169,9 @@ const shot = async (page, name, opts = {}) => {
 };
 /** One face as its own picture: the board scrolls in its own box, so a page shot misses faces below its fold. */
 const elShot = async (page, locator, name) => {
-  await locator.scrollIntoViewIfNeeded();
+  // Centred: the floating tab bar covers the board's bottom edge.
+  await locator.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await page.waitForTimeout(250);
   await page.evaluate(() => Promise.race([
     Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))),
     new Promise((r) => setTimeout(r, 1500)),
