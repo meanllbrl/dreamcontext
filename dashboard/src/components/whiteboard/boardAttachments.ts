@@ -9,7 +9,6 @@
  *   a quoted path for a file), composed by the Chat's own `composeOutgoing`.
  */
 import { composeOutgoing, removeAttachment, type Attachment } from '../sleepy/chat/composerScratch';
-import { refToken } from '../sleepy/chat/composerRefs';
 import { quotePath } from '../../lib/agentComposer';
 
 /** At most this many ride one request (the server's QUICK_ATTACH_MAX). */
@@ -20,7 +19,7 @@ export const boardAttachConv = (board: string): string => `board-field:${board}`
 
 /** The attachments the field shows and sends: pictures and files, in the order staged. */
 export const fieldAttachments = (staged: readonly Attachment[]): Attachment[] =>
-  staged.filter((a) => a.kind === 'image' || a.kind === 'file');
+  staged.filter((a) => a.kind === 'image' || a.kind === 'video' || a.kind === 'file');
 
 /** Sendable: uploaded, not refused. */
 const sendable = (a: Attachment): boolean => !a.failed && !a.uploading && !!a.path;
@@ -39,13 +38,12 @@ export function quickAttachmentPaths(atts: readonly Attachment[]): string[] {
 }
 
 /**
- * The Super message: the field's text, then each attachment as the Chat writes it. Each one is
- * put in as its chip token at the end, so the Chat's composer places `[Picture N: <path>]` lines
- * after the words, the way a Chat message with its pictures after the text reads.
+ * The Super message: the field's text, then each attachment as the Chat writes its row (owner
+ * 2026-12-12): his words first, then each file's quoted path, then each `[Picture N: <path>]` /
+ * `[Video N: <path>]` line, composed by the Chat's own `composeOutgoing`.
  */
 export function superMessageWith(text: string, atts: readonly Attachment[]): string {
-  const going = atts.filter(sendable).map((a) => ({ ...a, inline: true, pending: false }));
+  const going = atts.filter(sendable).map(({ inline: _i, pending: _p, ...a }) => a);
   if (!going.length) return text;
-  const draft = `${text}\n${going.map((a) => refToken(a)).join(' ')}`;
-  return composeOutgoing(draft, going, null, quotePath).message;
+  return composeOutgoing(text, going, null, quotePath).message;
 }

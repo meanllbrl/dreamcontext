@@ -150,6 +150,17 @@ export async function getByChat(conversationId: string, text: string, ts?: numbe
   } catch { return null; }
 }
 
+/** Drop one take (a voice chip's copy once its chip went). Quiet on any failure. */
+export async function deleteTake(ref: string): Promise<void> {
+  if (!ref) return;
+  try {
+    const db = await openDb();
+    if (!db) return;
+    const tx = db.transaction(VOICE_STORE, 'readwrite');
+    await req(tx.objectStore(VOICE_STORE).delete(ref));
+  } catch { /* quiet */ }
+}
+
 /** Drop the oldest takes over the caps (only from this store). */
 export async function evict(keep?: string): Promise<void> {
   try {

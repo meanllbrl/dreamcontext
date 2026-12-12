@@ -20,11 +20,11 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { createReadStream } from 'node:fs';
+import { createReadStream, statSync } from 'node:fs';
 import { sendJson, sendError, parseJsonBody } from '../middleware.js';
 import { isDesktop } from '../desktop.js';
 import { isPhoneSocket } from '../phone-origin.js';
-import { VoiceGate } from '../../lib/voice/limits.js';
+import { VoiceGate, MAX_STT_BYTES, PHONE_MAX_STT_BYTES } from '../../lib/voice/limits.js';
 import {
   openLongTake, appendChunk, readLongRecord, deleteLongTake, finishLongTake, longTakeStatus,
   longJobRunning, longTakeAudioSize, LONG_CHUNK_MAX_BYTES, type PartTranscriber,
@@ -35,7 +35,12 @@ import { resolveDictation } from '../../lib/voice/dictationInstall.js';
 import { readVoiceConfig } from '../../lib/voice/config.js';
 import { checkPressure } from '../../lib/voice/whisper.js';
 import { buildVoiceLexicon } from '../../lib/voice/lexicon.js';
-import { logVoiceEvent } from '../../lib/voice/voiceLog.js';
+import { findTake, keepTake, logVoiceEvent } from '../../lib/voice/voiceLog.js';
+
+/** A file's size, or null when it is not there. */
+function fileSize(path: string): number | null {
+  try { return statSync(path).size; } catch { return null; }
+}
 import { cueAudio } from '../../lib/voice/cue.js';
 import type { LongRecord } from '../../lib/voice/longTake.js';
 
@@ -148,6 +153,28 @@ function ownTake(res: ServerResponse, ref: string | undefined, contextRoot: stri
   return rec;
 }
 
+/**
+ * POST /api/agent/voice/chip-take: a VOICE CHIP's recording (owner 2026-12-12), kept on this Mac
+ * the moment the chip is made, before its words: the app's page origin changes every launch, so a
+ * copy in the page's own storage does not outlive a restart, and a recording is never lost (rule
+ * isme3ydlzb). A WAV, at most the dictation cap (the phone's own, from the phone); stored in the
+ * take store with no words (it binds to no message by itself) and played back by its ref.
+ */
+export async function handleChipTakeKeep(req: IncomingMessage, res: ServerResponse, _p: Record<string, string>, contextRoot: string): Promise<void> {
+  if (!gated(res)) return;
+  await withGate(req, res, async () => {
+    const data = await readCapped(req, res, isPhoneSocket(req) ? PHONE_MAX_STT_BYTES : MAX_STT_BYTES);
+    if (!data) return;
+    if (data.length < 44 || data.toString('ascii', 0, 4) !== 'RIFF' || data.toString('ascii', 8, 12) !== 'WAVE') {
+      sendError(res, 400, 'not_wav', 'A voice recording is sent as a WAV.');
+      return;
+    }
+    const ref = keepTake(data, { kind: 'chip', contextRoot, quality: 'clean', language: 'auto', chars: 0, bytes: data.length });
+    if (!ref) { sendError(res, 500, 'write_failed', 'The recording could not be stored on this Mac.'); return; }
+    sendJson(res, 200, { ref });
+  });
+}
+
 export async function handleTakeOpen(req: IncomingMessage, res: ServerResponse, _p: Record<string, string>, contextRoot: string): Promise<void> {
   if (!gated(res)) return;
   await withGate(req, res, async () => {
@@ -229,9 +256,12 @@ export async function handleTakeDelete(req: IncomingMessage, res: ServerResponse
  */
 export async function handleTakeAudio(req: IncomingMessage, res: ServerResponse, params: Record<string, string>, contextRoot: string): Promise<void> {
   if (!gated(res)) return;
-  const rec = ownTake(res, params.ref, contextRoot);
+  // A voice chip's short take (owner 2026-12-12) lives in the take store, not under voice-notes:
+  // its sent bubble plays it by ref the same way, from this vault only.
+  const short = readLongRecord(params.ref) ? null : findTake(params.ref);
+  const rec = short && short.contextRoot === contextRoot ? { ref: short.ref, wavPath: short.wavPath } : ownTake(res, params.ref, contextRoot);
   if (!rec) return;
-  const size = longTakeAudioSize(rec.ref);
+  const size = short ? fileSize(rec.wavPath) : longTakeAudioSize(rec.ref);
   if (size === null) { sendError(res, 404, 'unknown_take', 'No such voice recording.'); return; }
   const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ''));
   let start = 0;

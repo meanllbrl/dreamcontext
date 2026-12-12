@@ -111,6 +111,20 @@ export interface TakeRecord {
   kept?: boolean;
   /** Its length, for a kept take. */
   ms?: number;
+  /** A voice chip's take, bound to the message that carried it (owner 2026-12-12): never pruned,
+   *  so the sent bubble plays it and the agent can write it out again for good (rule isme3ydlzb). */
+  pinned?: boolean;
+  /** A voice chip's recording kept before its words (POST /api/agent/voice/chip-take): it waits in
+   *  a draft, so it lives {@link CHIP_TAKE_TTL_MS}, and binds with no words of its own (its words
+   *  are under its marker). */
+  chip?: boolean;
+}
+
+/** How long a voice chip's recording waits in a draft before it is pruned (unsent). */
+export const CHIP_TAKE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** A take's lifetime in the store: a chip's waits in a draft longer. */
+function ttlOf(rec: Pick<TakeRecord, 'chip'> | null | undefined): number {
+  return rec?.chip ? CHIP_TAKE_TTL_MS : TAKE_TTL_MS;
 }
 
 export function takesDir(home?: string): string {
@@ -144,6 +158,8 @@ function readRecord(dir: string, ref: string): TakeRecord | null {
       ...(typeof raw.conv === 'string' && CONV_RE.test(raw.conv) ? { conv: raw.conv } : {}),
       chars: typeof raw.chars === 'number' && raw.chars >= 0 ? raw.chars : 0,
       ...(typeof raw.session === 'string' && raw.session ? { session: raw.session } : {}),
+      ...(raw.pinned === true ? { pinned: true } : {}),
+      ...(raw.kind === 'chip' ? { chip: true } : {}),
     };
   } catch {
     return null;
@@ -168,12 +184,21 @@ export function pruneTakes(home?: string, now: number = Date.now(), maxBytes: nu
       g.size += st.size;
       groups.set(base, g);
     }
+    // A pinned take (a voice chip's, once sent) is never pruned and holds no room in the cap; a
+    // chip's recording still in a draft lives longer than a dictation take.
+    const life = new Map<string, number>();
+    for (const base of [...groups.keys()]) {
+      if (!TAKE_REF_RE.test(base)) continue;
+      const r = readRecord(dir, base);
+      if (r?.pinned) groups.delete(base);
+      else if (r?.chip) life.set(base, CHIP_TAKE_TTL_MS);
+    }
     const drop = (base: string) => {
       rmSync(join(dir, `${base}.wav`), { force: true });
       rmSync(join(dir, `${base}.json`), { force: true });
       groups.delete(base);
     };
-    for (const [base, g] of [...groups]) if (now - g.mtime > TAKE_TTL_MS) drop(base);
+    for (const [base, g] of [...groups]) if (now - g.mtime > (life.get(base) ?? TAKE_TTL_MS)) drop(base);
     const oldestFirst = [...groups].sort((a, b) => a[1].mtime - b[1].mtime);
     let total = oldestFirst.reduce((n, [, g]) => n + g.size, 0);
     for (const [base, g] of oldestFirst) {
@@ -222,7 +247,7 @@ export function findTake(ref: unknown, home?: string, now: number = Date.now()):
   if (typeof ref !== 'string' || !TAKE_REF_RE.test(ref)) return null;
   const dir = takesDir(home);
   const rec = readRecord(dir, ref);
-  if (rec && now - rec.createdAt <= TAKE_TTL_MS) return { ...rec, wavPath: join(dir, `${ref}.wav`) };
+  if (rec && (rec.pinned || now - rec.createdAt <= ttlOf(rec))) return { ...rec, wavPath: join(dir, `${ref}.wav`) };
   const long = readLongRecord(ref, home);
   if (!long || long.state !== 'done') return null;
   return {
@@ -230,6 +255,16 @@ export function findTake(ref: unknown, home?: string, now: number = Date.now()):
     quality: long.quality, passes: 1, chars: long.chars, ...(long.conv ? { conv: long.conv } : {}),
     ...(long.session ? { session: long.session } : {}), kept: true, ms: msOfBytes(long.bytes), wavPath: long.wavPath,
   };
+}
+
+/** A voice chip's line in a message (composerScratch `rowBlock`): `[Voice N: <ref>]` on its own line. */
+const VOICE_MARKER_RE = /^\[Voice \d+: (vt_[0-9a-f]{32})\]$/gm;
+
+/** Every take ref a message names by a voice chip's marker line, in order, each once. */
+export function voiceMarkerRefs(text: string): string[] {
+  const out: string[] = [];
+  for (const m of (text ?? '').matchAll(VOICE_MARKER_RE)) if (!out.includes(m[1])) out.push(m[1]);
+  return out;
 }
 
 /** How long after a take a message may still claim it. */
@@ -247,13 +282,19 @@ export function bindTake(
   home?: string,
   now: number = Date.now(),
   sentText?: string,
+  windowMs: number = BIND_WINDOW_MS,
+  /** A voice chip's take: pinned once bound, never pruned (`TakeRecord.pinned`). */
+  pin = false,
 ): (TakeRecord & { file?: string }) | null {
   const take = findTake(ref, home, now);
   if (!take || !session || take.session || take.contextRoot !== contextRoot) return null;
   // A kept long take has no window: the phone may be locked for an hour after the Mac wrote it
   // out, or a take recovered after a reload sent the next day, and the message must still carry
-  // its file (review r1). It binds once, from its vault, with its words in the message.
-  if ((!take.kept && now - take.createdAt > BIND_WINDOW_MS) || take.quality === 'garbled') return null;
+  // its file (review r1). It binds once, from its vault, with its words in the message. A voice
+  // chip's take (`[Voice N: <ref>]`, owner 2026-12-12) waits in a draft as long as he likes: its
+  // caller passes the store's own lifetime as the window.
+  // A chip's recording waits in a draft as long as the store keeps it.
+  if ((!take.kept && now - take.createdAt > (take.chip ? Math.max(windowMs, CHIP_TAKE_TTL_MS) : windowMs)) || take.quality === 'garbled') return null;
   try {
     if (take.kept) {
       const long = readLongRecord(take.ref, home);
@@ -265,8 +306,9 @@ export function bindTake(
       const raw = JSON.parse(readFileSync(file, 'utf-8')) as Record<string, unknown>;
       // "Sent unchanged" is checked here too, not only by the page: the message must still hold
       // the words that were heard (a quote or an attachment block may surround them).
-      if (sentText !== undefined && !(typeof raw.text === 'string' && raw.text.trim() && sentText.includes(raw.text.trim()))) return null;
-      writeFileSync(file, JSON.stringify({ ...raw, session }, null, 2), { mode: 0o600 });
+      // A chip's recording has no words of its own: the marker naming it is what binds it.
+      if (!take.chip && sentText !== undefined && !(typeof raw.text === 'string' && raw.text.trim() && sentText.includes(raw.text.trim()))) return null;
+      writeFileSync(file, JSON.stringify({ ...raw, session, ...(pin ? { pinned: true } : {}) }, null, 2), { mode: 0o600 });
     }
   } catch {
     return null;

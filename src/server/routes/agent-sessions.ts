@@ -158,7 +158,15 @@ export interface SavedMeta {
  *  client's caps, never trusted. */
 export interface SavedDraft {
   text: string;
-  chips: Array<{ kind: 'image' | 'file' | 'folder' | 'ref' | 'element' | 'about' | 'card'; name: string; path?: string; text?: string; inline?: true; chip?: string; tid?: string; cardKind?: string; url?: string; failed?: true }>;
+  chips: Array<{
+    kind: 'image' | 'video' | 'voice' | 'file' | 'folder' | 'ref' | 'element' | 'about' | 'card'; name: string; path?: string; text?: string; inline?: true; chip?: string; tid?: string; cardKind?: string; url?: string; failed?: true;
+    /** A picture, video or voice chip's own note (owner 2026-12-12). */
+    comment?: string;
+    /** A video's length. */
+    ms?: number;
+    /** A voice chip's take: its length, its ref on the Mac and its words, once written out. */
+    voice?: { ms: number; ref?: string; words?: string };
+  }>;
   quote: string | null;
   savedAt: number;
 }
@@ -172,10 +180,29 @@ const MAX_CHIP_NAME = 300;
 const MAX_CHIP_PATH = 4096;
 const MAX_CHIP_TEXT = 8000;
 const MAX_CHIP_TOKEN = 600;
-export const DRAFT_CHIP_KINDS: readonly string[] = ['image', 'file', 'folder', 'ref', 'element', 'about', 'card'];
+export const DRAFT_CHIP_KINDS: readonly string[] = ['image', 'video', 'voice', 'file', 'folder', 'ref', 'element', 'about', 'card'];
+/** A chip's note, at most this long (composerScratch MAX_CHIP_NOTE). */
+export const MAX_DRAFT_CHIP_NOTE = 2000;
+/** A voice chip's words, at most this long (a long take's words fit in the text cap). */
+const MAX_DRAFT_VOICE_WORDS = MAX_DRAFT_TEXT;
+const DRAFT_TAKE_REF_RE = /^vt_[0-9a-f]{32}$/;
 /** A card chip's picture (owner 2026-10-31): only the app's own file route, nothing that can break
  *  out of the `url("…")` it is painted in. Mirrored from composerDrafts.ts. */
 export const CARD_PICTURE_URL_RE = /^\/api\/agent\/file\?[^"'()\\\s]{1,2000}$/;
+
+/** A voice chip's kept take: its length always, its ref and words only when well-formed. */
+function coerceDraftVoice(raw: unknown): { ms: number; ref?: string; words?: string; local?: string; saved?: string } {
+  const v = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+  return {
+    ms: typeof v.ms === 'number' && Number.isFinite(v.ms) && v.ms >= 0 ? v.ms : 0,
+    ...(typeof v.ref === 'string' && DRAFT_TAKE_REF_RE.test(v.ref) ? { ref: v.ref } : {}),
+    ...(typeof v.words === 'string' && v.words.trim() && v.words.length <= MAX_DRAFT_VOICE_WORDS ? { words: v.words } : {}),
+    // Its recording's key in the device's own voice store (composerScratch VOICE_LOCAL_RE).
+    ...(typeof v.local === 'string' && /^vc_[0-9a-f]{16,32}$/.test(v.local) ? { local: v.local } : {}),
+    // Its recording kept on this Mac (POST /api/agent/voice/chip-take): a take ref.
+    ...(typeof v.saved === 'string' && DRAFT_TAKE_REF_RE.test(v.saved) ? { saved: v.saved } : {}),
+  };
+}
 
 /** One stored draft, or null. Over-long text is DROPPED, never cut: a truncated draft restored
  *  into the box would read as what the user wrote. */
@@ -200,7 +227,10 @@ export function coerceDraft(raw: unknown): SavedDraft | null {
         ...(r.kind === 'card' && typeof r.cardKind === 'string' && /^[a-z]{1,16}$/.test(r.cardKind) ? { cardKind: r.cardKind } : {}),
         ...(r.kind === 'card' && typeof r.url === 'string' && CARD_PICTURE_URL_RE.test(r.url) ? { url: r.url } : {}),
         // A picture or file that never reached disk comes back as a not-attached chip.
-        ...(r.failed === true && (r.kind === 'image' || r.kind === 'file') ? { failed: true as const } : {}),
+        ...(r.failed === true && (r.kind === 'image' || r.kind === 'video' || r.kind === 'file') ? { failed: true as const } : {}),
+        ...((r.kind === 'image' || r.kind === 'video' || r.kind === 'voice') && typeof r.comment === 'string' && r.comment && r.comment.length <= MAX_DRAFT_CHIP_NOTE ? { comment: r.comment } : {}),
+        ...(r.kind === 'video' && typeof r.ms === 'number' && Number.isFinite(r.ms) && r.ms >= 0 ? { ms: r.ms } : {}),
+        ...(r.kind === 'voice' ? { voice: coerceDraftVoice(r.voice) } : {}),
       });
     }
   }

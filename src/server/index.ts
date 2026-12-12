@@ -327,7 +327,7 @@ import {
 } from './routes/agent-voice.js';
 import { handleVoiceSummary } from './routes/voice-summary.js';
 import { pruneTakes } from '../lib/voice/voiceLog.js';
-import { handleTakeOpen, handleTakeChunk, handleTakeStatus, handleTakeFinish, handleTakeAudio, handleTakeDelete } from './routes/agent-voice-take.js';
+import { handleTakeOpen, handleTakeChunk, handleTakeStatus, handleTakeFinish, handleTakeAudio, handleTakeDelete, handleChipTakeKeep } from './routes/agent-voice-take.js';
 import { handleAgentDownload } from './routes/agent-download.js';
 import { handleAgentSessionsGet, handleAgentSessionsPut, handleAgentWindowOrderPut } from './routes/agent-sessions.js';
 import { handleContextHandoffDefaultGet } from './routes/agent-handoff-default.js';
@@ -1045,6 +1045,7 @@ export function buildRouter(): Router {
   // The phone's live take (owner 2026-12-05: a voice message is never lost, whatever its
   // length): appended while it is recorded, kept as a file, transcribed in parts. Vault-scoped.
   router.post('/api/agent/voice/take', handleTakeOpen);
+  router.post('/api/agent/voice/chip-take', handleChipTakeKeep);
   router.put('/api/agent/voice/take/:ref/chunk', handleTakeChunk);
   router.get('/api/agent/voice/take/:ref', handleTakeStatus);
   router.post('/api/agent/voice/take/:ref/finish', handleTakeFinish);

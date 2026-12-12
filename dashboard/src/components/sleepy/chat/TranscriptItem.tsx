@@ -8,13 +8,15 @@ import { agentFileUrl, THUMB_LARGE, type ApiClient } from '../../../api/client';
 import { useApi, useVaultId } from '../../../context/VaultContext';
 import {
   useCopyableCodeBlocks, useInlineMedia, useClickablePaths, estimateTokens,
-  inlineMediaKind, inlineRuns, splitCommentsTag, splitUserBoardRefs, splitUserMediaAndPictures, revealPath,
+  inlineMediaKind, inlineRuns, splitCommentsTag, splitPictureParts, splitUserBoardRefs, splitUserMediaAndPictures, revealPath,
 } from './chatEntities';
 import { parseChatActions, type ChatAction, type ChatSegment } from './chatActions';
 import type { ReplyHead } from './replyLinks';
 import { ActionRow } from './ActionRow';
 import { PictureChip } from './ComposerRefLayer';
 import { chipThumbFor } from './picturePeekBox';
+import { ChipNotes, ComposerChipRow, noteKind, rowChipLabel, toggleSentVoice, type ChipNote, type RowChip } from './ComposerChipRow';
+import { takeAudioUrl } from '../../../lib/voice/liveTake';
 import { GLYPH_IMAGE, refLabel, type BoardTag } from './composerRefs';
 import { useOpenBoardRef } from './useOpenBoardRef';
 import { cardGlyph } from '../../../lib/cardMention';
@@ -275,6 +277,43 @@ function UserMessage({
  */
 function PictureWords({ text, onOpenFile }: { text: string; onOpenFile?: (path: string) => void }) {
   const { vault } = useVaultId();
+  const { t } = useI18n();
+  // The row (owner 2026-12-12, "Çipler üstte, yazı altta"): what he attached is the composer's
+  // chip row again, above his words; the markers and their notes never reach the DOM.
+  const split = splitPictureParts(text);
+  if (split) {
+    const words = { photo: t('chat.photo.chip'), video: t('chat.chip.video'), voice: t('chat.chip.voice') };
+    const notes: ChipNote[] = [];
+    const chips: RowChip[] = split.parts.map((p, i) => {
+      const kind = p.kind ?? 'image';
+      // A voice note's words are what he SAID: its chip reads its length, as in the box.
+      const label = rowChipLabel({ kind, name: p.path, comment: kind === 'voice' ? undefined : p.words }, words);
+      const thumb = kind === 'image' ? chipThumbFor(p.path) : null;
+      const voiceUrl = kind === 'voice' && p.path !== 'words' ? takeAudioUrl(p.path, vault) : null;
+      const id = `${kind}-${p.n}-${i}`;
+      // Readable under the row on a touch screen too (a title shows on hover only).
+      if (p.words.trim() && (kind === 'image' || kind === 'video' || kind === 'voice')) notes.push({ id, label: `${noteKind(kind, t)} ${p.n}`, text: p.words.trim() });
+      return {
+        id,
+        kind,
+        label,
+        ...(thumb?.picture ? { img: agentFileUrl(vault, p.path, { raw: true, thumb: THUMB_LARGE }) } : {}),
+        ...(kind === 'video' ? { icon: '🎞', mediaSrc: agentFileUrl(vault, p.path, { raw: true }), lengthLabel: !p.words.trim() } : thumb && !thumb.picture ? { icon: thumb.icon } : {}),
+        ...(kind === 'voice' && voiceUrl ? { mediaSrc: voiceUrl, lengthLabel: true } : {}),
+        title: p.words || (kind === 'voice' ? words.voice : p.path.split('/').pop()),
+        ...(kind === 'voice'
+          ? (voiceUrl ? { onOpen: () => { toggleSentVoice(voiceUrl); } } : {})
+          : onOpenFile ? { onOpen: () => onOpenFile(p.path) } : {}),
+      };
+    });
+    return (
+      <>
+        <ComposerChipRow sent chips={chips} />
+        {split.preamble ? <PictureWords text={split.preamble} onOpenFile={onOpenFile} /> : null}
+        <ChipNotes notes={notes} />
+      </>
+    );
+  }
   const runs = inlineRuns(text);
   if (!runs) return <>{text}</>;
   return (

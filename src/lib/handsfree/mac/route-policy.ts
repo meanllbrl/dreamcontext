@@ -542,6 +542,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   // The phone's live take (owner 2026-12-05, a voice message is never lost): appended while it
   // is recorded, kept on this Mac as a file, transcribed in parts. Every route checks the take
   // belongs to the request project; a ref is 128 random bits, never a path; a per-socket gate.
+  'POST /api/agent/voice/chip-take': allow(`${CHAT}: keep a voice note attached to a message on this Mac before its words come, so a restart never loses it (a WAV, the phone's dictation cap)`),
   'POST /api/agent/voice/take': allow(`${CHAT}: open a live voice message on this Mac (kept as a file under ~/.dreamcontext/voice-notes)`),
   'PUT /api/agent/voice/take/:ref/chunk': allow(`${CHAT}: the next few seconds of a live voice message, appended at a byte offset (2 MB a piece, 3 hours a take)`),
   'GET /api/agent/voice/take/:ref': allow(`${CHAT}: what this Mac holds of a voice message and its transcript; side-effect free (a transcription a restart cut short is resumed by finish)`),

@@ -20,9 +20,9 @@ import {
   openLongTake, appendChunk, readLongRecord, finishLongTake, planParts, joinParts, failedSpans, levelPart,
   voiceNotesDir, deleteLongTake, longTakeStatus, LONG_TAKE_RATE, GARBLE_RESAY_MS, type PartTranscriber,
 } from '../../src/lib/voice/longTake.js';
-import { findTake, bindTake, voiceTakeBlock, pruneTakes } from '../../src/lib/voice/voiceLog.js';
+import { findTake, bindTake, voiceTakeBlock, pruneTakes, takesDir } from '../../src/lib/voice/voiceLog.js';
 import {
-  handleTakeOpen, handleTakeChunk, handleTakeStatus, handleTakeFinish, handleTakeAudio, handleTakeDelete,
+  handleTakeOpen, handleTakeChunk, handleTakeStatus, handleTakeFinish, handleTakeAudio, handleTakeDelete, handleChipTakeKeep,
   setPartTranscriberForTests, TAKE_ROUTE_LIMITS,
 } from '../../src/server/routes/agent-voice-take.js';
 import { markPhoneSocket } from '../../src/server/phone-origin.js';
@@ -525,5 +525,41 @@ describe('a request the tunnel swallows (owner 2026-12-06: "ses kayıtları gön
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('a voice chip\'s recording kept on the Mac before its words (owner 2026-12-12, rule isme3ydlzb)', () => {
+  const wav = (): Buffer => {
+    const b = Buffer.alloc(44 + 3200);
+    b.write('RIFF', 0, 'ascii'); b.writeUInt32LE(36 + 3200, 4); b.write('WAVE', 8, 'ascii');
+    return b;
+  };
+  it('keeps a WAV by ref, refuses anything else, plays it back, binds with no words of its own and outlives a day', async () => {
+    const bad = makeRes();
+    await handleChipTakeKeep(makeReq('POST', '/api/agent/voice/chip-take', Buffer.from('not a wav at all, just some bytes here ok')), bad.res, {}, ROOT);
+    expect(bad.status()).toBe(400);
+    const o = makeRes();
+    await handleChipTakeKeep(makeReq('POST', '/api/agent/voice/chip-take', wav()), o.res, {}, ROOT);
+    expect(o.status()).toBe(200);
+    const ref = o.body().ref as string;
+    expect(ref).toMatch(/^vt_[0-9a-f]{32}$/);
+    // Two days later (a draft): still found, and played back from this vault only.
+    const later = Date.now() + 2 * 24 * 3600_000;
+    pruneTakes(undefined, later);
+    expect(findTake(ref, undefined, later)?.ref).toBe(ref);
+    const a = makeRes();
+    await handleTakeAudio(makeReq('GET', `/api/agent/voice/take/${ref}/audio`), a.res, { ref }, ROOT);
+    await a.done;
+    expect(a.status()).toBe(200);
+    expect(a.raw().length).toBe(wav().length);
+    // The message naming it binds it once (its words are under the marker, none of its own), pinned.
+    const msg = `söz\n\n[Voice 1: ${ref}]\nmerhaba`;
+    expect(bindTake(ref, 's1', ROOT, undefined, later, msg, 24 * 3600_000, true)?.session).toBe('s1');
+    expect(bindTake(ref, 's2', ROOT, undefined, later, msg, 24 * 3600_000, true)).toBeNull();
+    expect(JSON.parse(readFileSync(join(takesDir(), `${ref}.json`), 'utf-8')).pinned).toBe(true);
+  });
+
+  it('the phone reaches it through the route policy', () => {
+    expect(ROUTE_POLICY['POST /api/agent/voice/chip-take']).toBeDefined();
   });
 });

@@ -83,6 +83,22 @@ describe('retention', () => {
   });
 });
 
+describe('pinned takes', () => {
+  it('a voice chip take bound with pin is never pruned and stays findable past 24 h', () => {
+    const now = Date.now();
+    const ref = keepTake(Buffer.from('x'), rec(), home, now)!;
+    expect(bindTake(ref, 's1', '/vault/a', home, now, undefined, 24 * 3600_000, true)?.session).toBe('s1');
+    const later = now + 30 * 3600_000;
+    const dir = takesDir(home);
+    const past = (now - 25 * 3600_000) / 1000;
+    utimesSync(join(dir, `${ref}.wav`), past, past);
+    utimesSync(join(dir, `${ref}.json`), past, past);
+    pruneTakes(home, later);
+    expect(readdirSync(dir).sort()).toEqual([`${ref}.json`, `${ref}.wav`]);
+    expect(findTake(ref, home, later)?.ref).toBe(ref);
+  });
+});
+
 describe('bind', () => {
   it('binds once, same vault, within 10 minutes; garbled takes never bind', () => {
     const now = Date.now();

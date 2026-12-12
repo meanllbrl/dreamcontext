@@ -9,7 +9,7 @@ import {
 import type { AgentAutonomy } from '../../lib/automations/types.js';
 import { ownerPicturePaths } from '../../lib/t3-bridge/pictures.js';
 import { appRuntimePath } from '../../lib/app-cli-path.js';
-import { bindTake, voiceTakeBlock, type TakeRecord } from '../../lib/voice/voiceLog.js';
+import { bindTake, voiceMarkerRefs, voiceTakeBlock, TAKE_TTL_MS, type TakeRecord } from '../../lib/voice/voiceLog.js';
 import type { Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { ChildProcess, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
@@ -4031,6 +4031,8 @@ export function startChatSession(
    *  not yet written to the CLI: text → the stored take. Dies with this handler, so a message
    *  resent after a performed account switch carries no take (a stated scope cut). */
   const voiceTakes = new Map<string, TakeRecord>();
+  /** A message's voice chips, bound (`[Voice N: <ref>]`): one `<voice-take>` block each. */
+  const voiceChipTakes = new Map<string, TakeRecord[]>();
   /** A spoken owner message was written and its turn's `result` has not come yet. */
   let voiceArmed = false;
   /** This process already handed its tab a name from the owner's words (once is enough). */
@@ -5122,6 +5124,14 @@ export function startChatSession(
       voiceTakes.delete(text);
       const block = text.startsWith('/') ? null : voiceTakeBlock(take);
       if (block) content.push({ type: 'text', text: block });
+    }
+    const chipTakes = voiceChipTakes.get(text);
+    if (chipTakes) {
+      voiceChipTakes.delete(text);
+      for (const t of chipTakes) {
+        const block = text.startsWith('/') ? null : voiceTakeBlock(t);
+        if (block) content.push({ type: 'text', text: block });
+      }
     }
     // The Super Agent's own question is open and this message answers it: everything held
     // back while it was open rides in the SAME message (inbox.ts `superAnswerDigest`), a block
@@ -7299,6 +7309,15 @@ export function startChatSession(
       if (msg.voiceTake !== undefined && contextRoot) {
         const take = bindTake(msg.voiceTake, chatRegistryId, contextRoot, undefined, undefined, msg.text);
         if (take) voiceTakes.set(msg.text, take);
+      }
+      // Each voice chip of the message (owner 2026-12-12: `[Voice N: <ref>]`, its words under it):
+      // bound the same way, once, from this vault, while the take is in the store (a chip may wait
+      // in a draft); one block per take, so the agent can play or retry each.
+      if (contextRoot && !voiceTakes.has(msg.text)) {
+        const chips = voiceMarkerRefs(msg.text)
+          .map((ref) => bindTake(ref, chatRegistryId, contextRoot, undefined, undefined, msg.text, TAKE_TTL_MS, true))
+          .filter((t): t is NonNullable<typeof t> => !!t);
+        if (chips.length) voiceChipTakes.set(msg.text, chips);
       }
       // Auto-switch evaluates BEFORE the turn goes to the CLI — the whole point is that the
       // message does not have to fail first. `maybeSwitchAccount` either sends the turn on
