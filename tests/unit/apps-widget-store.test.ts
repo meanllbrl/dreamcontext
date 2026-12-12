@@ -161,17 +161,17 @@ describe('the store', () => {
     expect(readWidgetStore(home)[H]).toBeUndefined();
   });
 
-  it('the map survives an install, which records scriptV 2', () => {
+  it('the map survives an install, which records scriptV 3 (the tap link)', () => {
     setWidgetConsent(home, H, kilo, [kilo]);
     setWidgetKey(home, H, 'k'.repeat(43));
     const e = readWidgetStore(home)[H];
-    expect(e.scriptV).toBe(2);
-    expect(installedScriptV(e)).toBe(2);
+    expect(e.scriptV).toBe(3);
+    expect(installedScriptV(e)).toBe(3);
     expect(e.widgets?.kilo.on).toBe(true);
     // and a consent after the install keeps both
     setWidgetConsent(home, H, mutfak, [kilo, mutfak]);
     const e2 = readWidgetStore(home)[H];
-    expect(e2.scriptV).toBe(2);
+    expect(e2.scriptV).toBe(3);
     expect(e2.keySha256).toBe(e.keySha256);
     expect(Object.keys(e2.widgets ?? {})).toEqual(['kilo', 'mutfak']);
   });

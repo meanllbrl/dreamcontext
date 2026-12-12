@@ -7,6 +7,10 @@
  */
 
 export interface InsightDeepLink { kind: 'insight'; key: string; refresh: boolean }
+/** A Home Screen widget's own tap (owner 2026-12-12, never Scriptable): `#widgets/w/<source>/<id>`
+ *  opens what the same widget opens on the Widgets tab; an empty id = that source's first widget. */
+export interface WidgetDeepLink { kind: 'widget'; key: string; id: string }
+export type PhoneDeepLink = InsightDeepLink | WidgetDeepLink;
 
 /**
  * What a link does against the board the phone has now (pure, D13). The first board may be the
@@ -27,11 +31,32 @@ export function deepLinkStep(
 }
 
 const INSIGHT_LINK = /^#widgets\/insight\/([0-9a-f]{16})(\/yenile)?$/;
+const WIDGET_LINK = /^#widgets\/w\/([0-9a-f]{16})\/([a-z][a-z0-9-]{0,23})?$/;
 
 /** A hash as a deep link (pure), or null. */
-export function parseDeepLink(hash: string): InsightDeepLink | null {
+export function parseDeepLink(hash: string): PhoneDeepLink | null {
   const m = INSIGHT_LINK.exec(hash);
-  return m ? { kind: 'insight', key: m[1], refresh: !!m[2] } : null;
+  if (m) return { kind: 'insight', key: m[1], refresh: !!m[2] };
+  const w = WIDGET_LINK.exec(hash);
+  return w ? { kind: 'widget', key: w[1], id: w[2] ?? '' } : null;
+}
+
+/**
+ * Which board item a widget link opens (pure): the item of that source and id (the source's first
+ * item for an empty id). The saved board may be older than the widget: a miss waits for the live
+ * read, a hit on the saved board waits too, so a tap acts on what the Mac says now. A widget whose
+ * declaration changed is never opened by a link: on the board its tap sends the consent, and that
+ * stays the owner's own tap on the page, after its preview (review r1).
+ */
+export function widgetLinkStep<T extends { key: string; id: string; state?: string }>(
+  link: WidgetDeepLink,
+  items: readonly T[] | null,
+  read: 'saved' | 'live' | 'failed',
+): { open: T | null; done: boolean } {
+  if (read === 'saved') return { open: null, done: false };
+  if (!items) return { open: null, done: true };
+  const hit = items.find((i) => i.key === link.key && (!link.id || i.id === link.id)) ?? null;
+  return { open: read === 'live' && hit?.state !== 'changed' ? hit : null, done: true };
 }
 
 /** How long a `/yenile` link refreshes the same insight only once (D12). */

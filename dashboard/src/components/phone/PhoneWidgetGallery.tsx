@@ -27,26 +27,37 @@ type GalleryWidget = GallerySourceView['widgets'][number];
 
 export const GALLERY_KEY = ['phone-widgets', 'gallery'] as const;
 
-/** One gallery row: the widget and the source it is added from (the Threads row sits in a
- *  project's dreamcontext group but is added through its own source). */
-export interface GalleryRow { src: GallerySourceView; w: GalleryWidget }
+/** One gallery row: the widget and the source it is added from (the Threads row sits in the
+ *  dreamcontext group but is added through its own source). `choices`: the same widget offered by
+ *  several projects (Waiting on you, Now): one row, and its Choose step lists each project. */
+export interface GalleryRow { src: GallerySourceView; w: GalleryWidget; choices?: GalleryRow[] }
 export type GalleryGroup = GallerySourceView & { sub: string | null; rows: GalleryRow[] };
 
-/** The sheet's groups in order (pure): dreamcontext's own first, then each App, the project's
- *  name beside an App and beside dreamcontext only when more than one project offers it. The
- *  Threads row is the first row of the first dreamcontext group, or its own dreamcontext group
- *  when no project offers Waiting on you / Now. */
+const DC_IDS = ['waiting', 'now'] as const;
+
+/**
+ * The sheet's groups in order (pure, owner 2026-12-12 "App'ler üstte"): each App first, with its
+ * project beside it; then ONE dreamcontext group, never one per project (before, every handed
+ * Super added its own Waiting on you and Now, six projects gave twelve look-alike rows): Threads,
+ * then Waiting on you and Now once each. With one project they add straight away; with several the
+ * row's `choices` name each project's own copy.
+ */
 export function galleryGroups(sources: readonly GallerySourceView[]): GalleryGroup[] {
   const threads = sources.filter((s) => s.source === 'dc' && s.scope === 'threads');
   const dc = sources.filter((s) => s.source === 'dc' && s.scope !== 'threads');
   const apps = sources.filter((s) => s.source === 'app');
   const rowsOf = (s: GallerySourceView): GalleryRow[] => s.widgets.map((w) => ({ src: s, w }));
-  const threadRows = threads.flatMap(rowsOf);
-  const dcGroups: GalleryGroup[] = dc.map((s, i) => ({
-    ...s, sub: dc.length > 1 ? s.vault : null, rows: i === 0 ? [...threadRows, ...rowsOf(s)] : rowsOf(s),
-  }));
-  if (!dc.length && threads.length) dcGroups.push({ ...threads[0], sub: null, rows: threadRows });
-  return [...dcGroups, ...apps.map((s) => ({ ...s, sub: s.vault, rows: rowsOf(s) }))];
+  const rows: GalleryRow[] = threads.flatMap(rowsOf);
+  if (dc.length === 1) rows.push(...rowsOf(dc[0]));
+  else if (dc.length > 1) {
+    for (const id of DC_IDS) {
+      const choices = dc.flatMap((s) => s.widgets.filter((w) => w.id === id).map((w) => ({ src: s, w })));
+      if (choices.length) rows.push({ src: choices[0].src, w: { ...choices[0].w, added: choices.every((c) => c.w.added), count: choices.reduce((n, c) => n + (c.w.count ?? 0), 0) }, choices });
+    }
+  }
+  const base = dc[0] ?? threads[0];
+  const dcGroup: GalleryGroup[] = base && rows.length ? [{ ...base, key: 'dc', name: 'dreamcontext', vault: '', sub: null, rows }] : [];
+  return [...apps.map((s) => ({ ...s, sub: s.vault, rows: rowsOf(s) })), ...dcGroup];
 }
 
 // Previews wake a sleeping App: two at a time, and only for rows on screen.
@@ -170,6 +181,8 @@ export function PhoneWidgetGallery({ onClose, logos }: { onClose: () => void; lo
   const previews = useRef(new Map<string, Preview>());
   // The Insight picker (D4): null = the gallery; { project: null } = the project step.
   const [pick, setPick] = useState<{ project: string | null } | null>(null);
+  // Waiting on you / Now offered by several projects: the row whose project step is open.
+  const [dcPick, setDcPick] = useState<GalleryRow | null>(null);
   const projects = q.data?.insightProjects ?? [];
   const added = addedInsights(qc.getQueryData<BoardView>(BOARD_KEY));
   const choose = () => setPick({ project: projects.length === 1 ? projects[0].vault : null });
@@ -219,21 +232,34 @@ export function PhoneWidgetGallery({ onClose, logos }: { onClose: () => void; lo
   };
 
   const groups = q.data ? galleryGroups(q.data.sources) : null;
-  // The Insight row sits in the first dreamcontext group; with none, it is that group alone.
+  // The Insight row sits in the dreamcontext group (after the Apps); with none, it is that group alone.
   const firstDc = groups?.findIndex((g) => g.source === 'dc') ?? -1;
   const shown: GalleryGroup[] | null = groups && projects.length && firstDc < 0
-    ? [{ source: 'dc', key: 'insight', name: 'dreamcontext', vault: '', widgets: [], sub: null, rows: [] }, ...groups]
+    ? [...groups, { source: 'dc', key: 'insight', name: 'dreamcontext', vault: '', widgets: [], sub: null, rows: [] }]
     : groups;
   const insightAt = shown?.findIndex((g) => g.source === 'dc') ?? -1;
   const pickTitle = pick ? (pick.project ?? t('phone.widgets.insight.project')) : '';
+  // The project step's rows follow the live gallery (an Add there re-reads it).
+  const dcWord = (id: string) => (id === 'waiting' ? 'waiting' : 'now');
+  const dcChoices = dcPick && groups
+    ? groups.flatMap((g) => g.rows).find((r) => r.choices && r.w.id === dcPick.w.id)?.choices ?? dcPick.choices ?? []
+    : [];
   return (
     <PhoneSheet
       testId="pg-wd-gallery"
       className="pg-wg-sheet"
       label={t('phone.widgets.gallery.title')}
       onClose={onClose}
-      focusKey={pick ? `${pick.project ?? ''}` : undefined}
-      handle={pick ? (
+      focusKey={pick ? `${pick.project ?? ''}` : dcPick ? `dc:${dcPick.w.id}` : undefined}
+      handle={dcPick ? (
+        <div className="phone-agenda-head pg-wi-head">
+          <button type="button" className="pg-wi-back" onClick={() => setDcPick(null)} data-testid="pg-wg-dc-back">
+            <PgIcon name="back" size={18} />{t('phone.widgets.gallery.title')}
+          </button>
+          <h2 className="phone-agenda-title pg-wi-title">{t(`phone.widgets.${dcWord(dcPick.w.id)}.title`)}</h2>
+          <PhoneSheetClose testId="pg-wd-gallery-close" label={t('phone.widgets.gallery.close')} onClick={onClose} />
+        </div>
+      ) : pick ? (
         <div className="phone-agenda-head pg-wi-head">
           <button type="button" className="pg-wi-back" onClick={back} data-testid="pg-wi-back">
             <PgIcon name="back" size={18} />{pick.project && projects.length > 1 ? t('phone.widgets.insight.project') : t('phone.widgets.gallery.title')}
@@ -250,7 +276,26 @@ export function PhoneWidgetGallery({ onClose, logos }: { onClose: () => void; lo
     >
       <div className="pg-wg-body">
         {err ? <p className="pg-list-note" role="alert">{err}</p> : null}
-        {pick ? (
+        {dcPick ? (
+          <div className="pg-wi-step" data-testid="pg-wg-dc-projects">
+            {dcChoices.map(({ src, w }) => {
+              const k = `${src.key}:${w.id}`;
+              return (
+                <div key={k} className="pg-wg-row" data-testid={`pg-wg-dc-${src.vault}`}>
+                  <DcThumb w={w} />
+                  <span className="pg-wg-tx"><b>{src.vault}</b><small>{t(`phone.widgets.${dcWord(w.id)}.line`)}</small></span>
+                  {w.added ? (
+                    <span className="pg-wg-added" data-testid="pg-wg-added"><PgIcon name="check" size={18} />{t('phone.widgets.gallery.added')}</span>
+                  ) : (
+                    <button type="button" className="pg-wg-add" disabled={busy !== null} onClick={() => void add(src, w)} data-testid="pg-wg-add">
+                      <PgIcon name="plus" size={18} />{busy === k ? '…' : t('phone.widgets.gallery.add')}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : pick ? (
           <PhoneInsightPicker logos={logos} projects={projects} project={pick.project} onProject={(v) => setPick({ project: v })} added={added} busy={busy} onAdd={(v, s) => void addLab(v, s)} />
         ) : !shown ? (
           q.error ? <p className="pg-list-note" role="alert">{t('phone.widgets.failed')}</p> : <p className="pg-wg-quiet">{t('phone.widgets.gallery.loading')}</p>
@@ -265,7 +310,7 @@ export function PhoneWidgetGallery({ onClose, logos }: { onClose: () => void; lo
               <b>{g.name}</b>
               {g.sub ? <small>{g.sub}</small> : null}
             </h3>
-            {g.rows.map(({ src, w }) => {
+            {g.rows.map(({ src, w, choices }) => {
               const k = `${src.key}:${w.id}`;
               const threads = src.scope === 'threads';
               const dcWord = threads ? 'threads' : w.id === 'waiting' ? 'waiting' : 'now';
@@ -277,7 +322,11 @@ export function PhoneWidgetGallery({ onClose, logos }: { onClose: () => void; lo
                 <div key={k} className="pg-wg-row" data-testid={`pg-wg-row-${src.source}-${w.id}`}>
                   {threads ? <ThreadsThumb /> : src.source === 'dc' ? <DcThumb w={w} /> : <AppThumb src={src} w={w} onPreview={(p) => previews.current.set(k, p)} />}
                   <span className="pg-wg-tx"><b>{title}</b><small>{line}</small></span>
-                  {w.added && w.state !== 'changed' ? (
+                  {choices ? (
+                    <button type="button" className="pg-wg-add" onClick={() => setDcPick({ src, w, choices })} data-testid={`pg-wg-choose-${w.id}`}>
+                      {w.added ? <PgIcon name="check" size={16} /> : null}{t('phone.widgets.insight.choose')}<PgIcon name="forward" size={16} />
+                    </button>
+                  ) : w.added && w.state !== 'changed' ? (
                     <span className="pg-wg-added" data-testid="pg-wg-added"><PgIcon name="check" size={18} />{t('phone.widgets.gallery.added')}</span>
                   ) : (
                     <button type="button" className="pg-wg-add" disabled={busy !== null || (src.source === 'app' && src.running === false)} onClick={() => void add(src, w)} data-testid="pg-wg-add">

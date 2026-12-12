@@ -31,6 +31,10 @@ body[data-phone-glass] .pg-wd-cell[data-size='small'] { aspect-ratio: 1 / 1; }
 body[data-phone-glass] .pg-wd-cell[data-size='medium'] { grid-column: span 2; aspect-ratio: 2.12 / 1; }
 body[data-phone-glass] .pg-wd-cell[data-size='large'] { grid-column: span 2; aspect-ratio: 1 / 1.02; }
 body[data-phone-glass] .pg-wd-cell[data-lifted='true'] { position: relative; z-index: 2; opacity: 0.35; }
+/* The way out cross-fades: while the lifted copy fades (pg-wd-settle), the cell under it comes back
+   to full in the same WIDGET_MENU_OUT_MS, so no frame jumps when the layer goes, also after a size
+   pick or a menu that moved the copy (review r1). */
+body[data-phone-glass] .pg-wd-cell[data-lifted='out'] { position: relative; z-index: 2; opacity: 1; transition: transform var(--pg-dur-fast) var(--pg-ease), opacity 200ms var(--pg-ease); }
 body[data-phone-glass] .pg-wd-grid[data-dragging='true'] .pg-wd-cell[data-lifted='true'] { opacity: 1; transition: none; box-shadow: var(--pg-edge-shadow); }
 
 body[data-phone-glass] .pg-wd-card {
@@ -143,6 +147,36 @@ body[data-phone-glass] .pg-wd-menu-stack {
   animation: pg-msg-menu-in var(--pg-dur-fast) var(--pg-ease);
 }
 body[data-phone-glass] .pg-wd-lifted { box-shadow: var(--pg-edge-shadow); border-radius: 22px; }
+/* The lift and the way out (owner 2026-12-12 "açılırken bir şey yok, kapanırken bir animasyon
+   yok"): the widget rises out of its place on the iOS sheet curve while the menu grows from under
+   it; a close settles the widget back and fades the menu and the dim, then the layer goes
+   (WIDGET_MENU_OUT_MS = 200 in PhoneWidgets.tsx). Only transform and opacity move. */
+body[data-phone-glass] .pg-wd-layer .pg-wd-menu-stack { animation: none; }
+body[data-phone-glass] .pg-wd-layer .pg-wd-lifted { transform-origin: center; animation: pg-wd-lift 320ms cubic-bezier(0.32, 0.72, 0, 1) both; }
+body[data-phone-glass] .pg-wd-layer .pg-wd-menu { transform-origin: top left; animation: pg-wd-menu-grow 280ms cubic-bezier(0.32, 0.72, 0, 1) 40ms both; }
+body[data-phone-glass] .pg-wd-layer .pg-msg-menu-scrim { animation: pg-wd-fade-in 240ms var(--pg-ease) both; }
+body[data-phone-glass] .pg-wd-layer[data-out] { pointer-events: none; }
+body[data-phone-glass] .pg-wd-layer[data-out] .pg-wd-lifted { animation: pg-wd-settle 200ms cubic-bezier(0.32, 0.72, 0, 1) both; }
+body[data-phone-glass] .pg-wd-layer[data-out] .pg-wd-menu { animation: pg-wd-menu-shrink 160ms var(--pg-ease) both; }
+body[data-phone-glass] .pg-wd-layer[data-out] .pg-msg-menu-scrim,
+body[data-phone-glass] .pg-wd-layer[data-out] .pg-wd-menu-hint { animation: pg-wd-fade-out 200ms var(--pg-ease) both; }
+@keyframes pg-wd-lift { from { transform: scale(1); } 60% { transform: scale(1.055); } to { transform: scale(1.04); } }
+@keyframes pg-wd-settle { from { transform: scale(1.04); opacity: 1; } to { transform: scale(1); opacity: 0; } }
+@keyframes pg-wd-menu-grow { from { opacity: 0; transform: translateY(-8px) scale(0.86); } to { opacity: 1; transform: none; } }
+@keyframes pg-wd-menu-shrink { to { opacity: 0; transform: translateY(-6px) scale(0.9); } }
+@keyframes pg-wd-fade-in { from { opacity: 0; } }
+@keyframes pg-wd-fade-out { to { opacity: 0; } }
+/* A press shows at once (owner: "basınca anında görsel tepki"): the row darkens, the segment dips. */
+body[data-phone-glass] .pg-wd-menu .pg-msg-row { transition: background-color 80ms linear, transform 120ms var(--pg-ease); }
+body[data-phone-glass] .pg-wd-menu .pg-msg-row:not(:disabled):active { background: var(--pg-fill); }
+body[data-phone-glass] .pg-wd-seg .pg-seg-b { transition: transform 120ms var(--pg-ease), background-color 120ms linear; }
+body[data-phone-glass] .pg-wd-seg .pg-seg-b:not(:disabled):active { transform: scale(0.95); }
+body[data-phone-glass] .pg-wg-add { transition: transform 120ms var(--pg-ease), opacity 120ms linear; }
+body[data-phone-glass] .pg-wg-add:not(:disabled):active { transform: scale(0.94); opacity: 0.8; }
+@media (prefers-reduced-motion: reduce) {
+  body[data-phone-glass] .pg-wd-layer .pg-wd-lifted, body[data-phone-glass] .pg-wd-layer .pg-wd-menu,
+  body[data-phone-glass] .pg-wd-layer .pg-msg-menu-scrim, body[data-phone-glass] .pg-wd-layer .pg-wd-menu-hint { animation: none; }
+}
 body[data-phone-glass] .pg-wd-menu-stack > .pg-wd-menu { flex: none; }
 body[data-phone-glass] .pg-wd-menu-size { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; }
 body[data-phone-glass] .pg-wd-menu-size > span:first-child { font-size: 13px; color: var(--pg-ink-muted); }
@@ -159,14 +193,14 @@ body[data-phone-glass] .pg-wd-menu .pg-wd-danger .pg-icon { color: var(--pg-dang
 body[data-phone-glass] .pg-wd-menu-note { margin: 0; padding: 12px 14px 4px; font-size: 13px; line-height: 18px; color: var(--pg-ink-muted); }
 body[data-phone-glass] .pg-wd-menu-err { color: var(--color-error-ink); padding-bottom: 12px; }
 body[data-phone-glass] .pg-wd-menu-hint {
-  position: absolute;
-  left: 0;
-  right: 0;
-  /* Above the tab bar (54 px items + 16 px of padding) so the line never sits on its labels. */
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 88px);
+  /* In the stack, under the menu (owner 2026-12-12 screenshot: a line pinned to the screen's foot
+     sat over the menu's rows when the menu reached it). */
+  flex: none;
   margin: 0;
+  padding: 0 4px;
   text-align: center;
-  font-size: 15px;
+  font-size: 13px;
+  line-height: 18px;
   color: var(--pg-ink-muted);
   pointer-events: none;
 }

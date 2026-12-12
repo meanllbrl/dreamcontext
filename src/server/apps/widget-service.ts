@@ -25,7 +25,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
-import { markShareSocket } from '../phone-origin.js';
+import { macOnFixedHost, macPublicOrigin, markShareSocket } from '../phone-origin.js';
 import { claimOwnedPort } from '../owned-ports.js';
 import { listApps, type AppRecord } from '../../lib/apps/registry.js';
 import { readManifest } from '../../lib/apps/manifest.js';
@@ -37,7 +37,7 @@ import {
   declSha, installedScriptV, keyMatches, newWidgetKey, readWidgetStore, servable, setWidgetKey, setWidgetOff, widgetsDir,
   type DeclState, type Servable, type WidgetEntry,
 } from '../../lib/apps/widget/store.js';
-import { phoneScript, phoneScriptName, PHONE_SCRIPT_VERSION } from '../../lib/apps/widget/phone-script.js';
+import { phoneScript, phoneScriptName, scriptVersionFor } from '../../lib/apps/widget/phone-script.js';
 import { pruneWidgetImages, storedImagePath, storeWidgetImage, type ImageResult } from './widget-image.js';
 import { gonePage, installPage, pageLang, sendPage } from './widget-install-page.js';
 import { bumpWidgets } from './widget-stamp.js';
@@ -45,6 +45,9 @@ import {
   ensureCloudflared, probeReachable, startQuickTunnel, startWatchdog, QUICK_DNS_GRACE_MS, QUICK_PROBE_BUDGET_MS,
   type QuickTunnelOptions, type RunningTunnel,
 } from '../../lib/handsfree/mac/tunnel.js';
+
+/** The phone app's fixed address, the one a Home Screen widget's tap opens; null on a quick tunnel (its address changes). */
+const phoneTapOrigin = (): string | null => (macOnFixedHost() ? macPublicOrigin() : null);
 
 export const WIDGET_PROBE_PATH = '/w/probe';
 export const WIDGET_PROBE_HEADER = 'x-dc-widget-probe';
@@ -120,7 +123,7 @@ export interface WidgetStatus {
   on: boolean;
   widgets: WidgetRowStatus[];
   /** The script version the phone holds: null = no phone installed. */
-  scriptV: 1 | 2 | null;
+  scriptV: 1 | 2 | 3 | null;
   /** D14: the phone holds a v1 script and this App has more than one widget or sends blocks. */
   needsReinstall: boolean;
   /** A phone received a key (an install page was opened). */
@@ -663,10 +666,11 @@ export async function handleWidgetRequest(s: State, req: IncomingMessage, res: S
     const a = t && t.via === 'quick' && t.exp > s.deps.now() ? onApps(s).get(t.hash) : undefined;
     if (!t || !a) { failed(s, ip); sendPage(res, 404, gonePage(pageLang(req))); return; }
     const key = newWidgetKey();
-    if (!setWidgetKey(s.deps.home(), t.hash, key, PHONE_SCRIPT_VERSION)) { sendPage(res, 404, gonePage(pageLang(req))); return; }
+    const tap = phoneTapOrigin();
+    if (!setWidgetKey(s.deps.home(), t.hash, key, scriptVersionFor(tap))) { sendPage(res, 404, gonePage(pageLang(req))); return; }
     s.quickUsed = true;
     const first = firstOn(a, t.first);
-    const script = phoneScript({ origin: s.tunnel.url, fixed: false, key, every: firstEvery(a), name: copyName(a, first), appKey: t.hash, first });
+    const script = phoneScript({ origin: s.tunnel.url, fixed: false, key, every: firstEvery(a), name: copyName(a, first), appKey: t.hash, first, tap });
     sendPage(res, 200, appInstallPage(a, script, req, first));
     return;
   }
@@ -797,14 +801,15 @@ export async function widgetInstallPage(hash: string, ticket: string, req: Incom
   const key = newWidgetKey();
   const first = firstOn(a, t!.first);
   let script: string;
+  const tap = phoneTapOrigin();
   try {
-    script = phoneScript({ origin: `https://${host}`, fixed: true, key, every: firstEvery(a), name: copyName(a, first), appKey: hash, first });
+    script = phoneScript({ origin: `https://${host}`, fixed: true, key, every: firstEvery(a), name: copyName(a, first), appKey: hash, first, tap });
   } catch (e) {
     s.deps.log(`[widgets] the install page of ${hash} could not be built: ${(e as Error).message}`);
     sendPage(res, 410, gonePage(pageLang(req)), true);
     return;
   }
-  if (!setWidgetKey(s.deps.home(), hash, key, PHONE_SCRIPT_VERSION)) { sendPage(res, 410, gonePage(pageLang(req)), true); return; }
+  if (!setWidgetKey(s.deps.home(), hash, key, scriptVersionFor(tap))) { sendPage(res, 410, gonePage(pageLang(req)), true); return; }
   sendPage(res, 200, appInstallPage(a, script, req, first), true);
 }
 

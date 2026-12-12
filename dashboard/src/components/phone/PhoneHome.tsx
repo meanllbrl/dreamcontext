@@ -18,7 +18,7 @@ import { PhoneTabBar, type PhoneTab } from './glass/PhoneTabBar';
 import { PhoneApps } from './PhoneApps';
 import { PhoneWidgets } from './PhoneWidgets';
 import { PhoneWidgetGallery } from './PhoneWidgetGallery';
-import { parseDeepLink, type InsightDeepLink } from '../../lib/phoneDeepLink';
+import { parseDeepLink, type PhoneDeepLink } from '../../lib/phoneDeepLink';
 import { requestPhoneAgenda } from './PhoneSuperDoors';
 import { PhoneChatList, type EarlierHit, type EarlierState } from './PhoneChatList';
 import { PhoneMacDisc, useMacDisc } from './PhoneMacDisc';
@@ -110,7 +110,7 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   const setTab = (next: PhoneTab) => { setTabState(next); writeSession(TAB_KEY, next); if (next === 'apps') setAppsBuilt(true); if (next === 'widgets') setWidgetsBuilt(true); };
   // A Home Screen insight link (insight-widget D13): read at load and on every hash change, it
   // opens the Widgets tab, and the hash leaves the address so a reload or a share never repeats it.
-  const [deepLink, setDeepLink] = useState<InsightDeepLink | null>(null);
+  const [deepLink, setDeepLink] = useState<PhoneDeepLink | null>(null);
   const deepRef = useRef(onDeepLink);
   deepRef.current = onDeepLink;
   useEffect(() => {

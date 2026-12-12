@@ -36,10 +36,27 @@ export interface PhoneScriptInput {
    * Absent: the summary address, which answers the first widget that is on.
    */
   first?: string;
+  /**
+   * The phone app's fixed address (`https://<host>`): a tap on the widget opens dreamcontext there,
+   * at this widget (`#widgets/w/<appKey>/<id>`), never Scriptable (owner 2026-12-12). Absent (no
+   * fixed address): the widget sets no link of its own.
+   */
+  tap?: string | null;
 }
 
-/** The script's version: the install page records it (D14). */
-export const PHONE_SCRIPT_VERSION = 2 as const;
+/** The script's version: the install page records it (D14). 3 = the copy sets its own tap link
+ *  (`tap`, owner 2026-12-12); an older copy opens Scriptable on a tap and must be added again. */
+export const PHONE_SCRIPT_VERSION = 3 as const;
+
+/** A tap origin the script takes (else the copy sets no link of its own). */
+const tapTaken = (tap: string | null | undefined): tap is string => typeof tap === 'string' && /^https:\/\/[a-z0-9.-]+(:\d+)?$/.test(tap);
+
+/**
+ * The version an install records for the script it handed out: 3 only when that script really got
+ * the tap link. A copy made on a temporary address has none, so it records 2 and the board tells
+ * the owner to add it again once the fixed address is back (review r2).
+ */
+export const scriptVersionFor = (tap: string | null | undefined): 2 | 3 => (tapTaken(tap) ? PHONE_SCRIPT_VERSION : 2);
 
 /** The script's name in Scriptable, as the install page tells the owner to save it. */
 export function phoneScriptName(name: string): string {
@@ -52,11 +69,12 @@ export function phoneScript(i: PhoneScriptInput): string {
   if (!/^[A-Za-z0-9_-]{20,128}$/.test(i.key)) throw new Error('bad widget key');
   if (!/^[0-9a-f]{16}$/.test(i.appKey)) throw new Error('bad app key');
   if (i.first !== undefined && !WIDGET_ID_RE.test(i.first)) throw new Error('bad widget id');
+  const tap = tapTaken(i.tap) ?`${i.tap}/#widgets/w/${i.appKey}/` : '';
   const base = i.fixed ? `${i.origin}/__widget/` : `${i.origin}/w/${i.appKey}/`;
   const url0 = i.first ? `${base}${i.first}.json` : i.fixed ? `${i.origin}/__widget/summary.json` : `${i.origin}/w/${i.appKey}.json`;
   const lim = { rows: WIDGET_LIMITS.rowsPerSize, rowsText: WIDGET_LIMITS.rowsPerSizeText, sparkMin: WIDGET_LIMITS.spark.min };
   // `origin` is a plain string: Scriptable has no URL global, and the insight widget's links are built from it (D12).
-  const cfg = JSON.stringify({ origin: i.origin, base, url0, key: i.key, every: i.every, name: i.name, appKey: i.appKey, first: i.first ?? '', lim })
+  const cfg = JSON.stringify({ origin: i.origin, base, url0, key: i.key, every: i.every, name: i.name, appKey: i.appKey, first: i.first ?? '', tap, lim })
     .replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   // The comment line takes letters, digits, spaces and . _ - only (a line separator would end it).
   return `// dreamcontext widget: ${phoneScriptName(i.name).replace(/[^\p{L}\p{N} ._-]/gu, '')}
@@ -938,6 +956,11 @@ if (family !== 'small' && res.snap && res.snap.doc && Array.isArray(res.snap.doc
   }
 }
 const widget = draw(res, family, imgs);
+// A tap opens dreamcontext on the phone at this widget, never Scriptable: a link set here wins over
+// the widget's own "When Interacting" choice, so the owner is never asked (owner 2026-12-12).
+// A face that links somewhere of its own (Threads, an insight) keeps its link.
+const TAP_ID = res.snap && res.snap.widget && ID_RE.test(String(res.snap.widget.id || '')) ? String(res.snap.widget.id) : WID;
+if (!widget.url && typeof CFG.tap === 'string' && CFG.tap.indexOf('https://') === 0) widget.url = CFG.tap + (TAP_ID ? encodeURIComponent(TAP_ID) : '');
 if (config.runsInWidget) Script.setWidget(widget);
 else await widget.presentMedium();
 Script.complete();

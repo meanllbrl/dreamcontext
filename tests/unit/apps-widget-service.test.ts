@@ -486,7 +486,7 @@ describe('several widgets per App (widget-coklu-gorsel)', () => {
     expect(page.body).toContain('<code>kilo</code>');
     expect(page.body).not.toContain('<code>mutfak</code>');
     expect(page.body.match(/class="cp"/g)).toHaveLength(2);
-    expect(readWidgetStore(home)[rec.hash]).toMatchObject({ scriptV: 2 });
+    expect(readWidgetStore(home)[rec.hash]).toMatchObject({ scriptV: 2 }); // a temporary address: no tap link, so the copy counts as old (review r2)
     expect(widgetStatus(rec)).toMatchObject({ scriptV: 2, needsReinstall: false });
 
     setOneWidgetOff(home, rec.hash, 'bugun', declStates(appWidgets(rec, readWidgetStore(home)[rec.hash])));

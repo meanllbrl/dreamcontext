@@ -172,12 +172,13 @@ describe('moving and sizing (R2-AC4)', () => {
 });
 
 describe('Add widget (R2-AC3)', () => {
-  const src = (source: 'dc' | 'app', vault: string, key: string) => ({ source, key, name: source === 'dc' ? 'dreamcontext' : key, vault, widgets: [] });
-  it('dreamcontext first, a project name beside it only when two projects offer it; each App with its project', () => {
+  const src = (source: 'dc' | 'app', vault: string, key: string) => ({ source, key, name: source === 'dc' ? 'dreamcontext' : key, vault,
+    widgets: [{ id: source === 'dc' ? 'waiting' : 'kalori', title: 't', line: '', sizes: ['small' as const], every: 15, added: false }] });
+  it('the Apps first, each with its project; then ONE dreamcontext group, however many projects offer it (owner 2026-12-12)', () => {
     const one = G.galleryGroups([src('app', 'ege', 'kalori'), src('dc', 'acme', 'd1')]);
-    expect(one.map((g) => [g.source, g.sub])).toEqual([['dc', null], ['app', 'ege']]);
+    expect(one.map((g) => [g.source, g.sub])).toEqual([['app', 'ege'], ['dc', null]]);
     const two = G.galleryGroups([src('dc', 'acme', 'd1'), src('app', 'ege', 'k'), src('dc', 'beta', 'd2')]);
-    expect(two.map((g) => [g.source, g.sub])).toEqual([['dc', 'acme'], ['dc', 'beta'], ['app', 'ege']]);
+    expect(two.map((g) => [g.source, g.sub])).toEqual([['app', 'ege'], ['dc', null]]);
   });
 });
 
@@ -280,17 +281,27 @@ describe('the Threads widget tap (TW-AC7)', () => {
 describe('the Threads widget in Add widget (TW-AC5)', () => {
   const thr = { source: 'dc' as const, scope: 'threads' as const, key: 'cccccccccccccccc', name: 'dreamcontext', vault: '', widgets: [{ id: 'threads', title: 'Threads', line: '', sizes: ['small', 'medium', 'large'] as const, every: 15, added: false }] };
   const vaultDc = (vault: string) => ({ source: 'dc' as const, key: `k-${vault}`, name: 'dreamcontext', vault, widgets: [{ id: 'waiting', title: 'w', line: '', sizes: ['medium'] as const, every: 15, added: false }, { id: 'now', title: 'n', line: '', sizes: ['small'] as const, every: 15, added: true }] });
-  it('is the first row of the first dreamcontext group, added through its own source', () => {
-    const gs = G.galleryGroups([thr as never, vaultDc('acme') as never, vaultDc('beta') as never]);
+  it('is the first row of the one dreamcontext group, added through its own source', () => {
+    const gs = G.galleryGroups([thr as never, vaultDc('acme') as never]);
     expect(gs.map((g) => [g.source, g.sub, g.rows.map((r) => `${r.src.key}:${r.w.id}`)])).toEqual([
-      ['dc', 'acme', ['cccccccccccccccc:threads', 'k-acme:waiting', 'k-acme:now']],
-      ['dc', 'beta', ['k-beta:waiting', 'k-beta:now']],
+      ['dc', null, ['cccccccccccccccc:threads', 'k-acme:waiting', 'k-acme:now']],
     ]);
   });
 
-  it('with no project offering Waiting on you, Threads is its own dreamcontext group, before the Apps', () => {
+  it('several projects: Waiting on you and Now once each, every project\'s copy a choice; added only when all are', () => {
+    const gs = G.galleryGroups([thr as never, vaultDc('acme') as never, vaultDc('beta') as never, vaultDc('gamma') as never]);
+    expect(gs).toHaveLength(1);
+    const rows = gs[0].rows;
+    expect(rows.map((r) => r.w.id)).toEqual(['threads', 'waiting', 'now']);
+    expect(rows[1].choices!.map((c) => `${c.src.key}:${c.w.id}`)).toEqual(['k-acme:waiting', 'k-beta:waiting', 'k-gamma:waiting']);
+    expect(rows[1].w.added).toBe(false);
+    expect(rows[2].w.added).toBe(true);
+    expect(rows[0].choices).toBeUndefined();
+  });
+
+  it('with no project offering Waiting on you, Threads is its own dreamcontext group, after the Apps', () => {
     const gs = G.galleryGroups([{ source: 'app', key: 'ege', name: 'Ege', vault: 'ege', widgets: [] }, thr as never]);
-    expect(gs.map((g) => [g.source, g.rows.map((r) => r.w.id)])).toEqual([['dc', ['threads']], ['app', []]]);
+    expect(gs.map((g) => [g.source, g.rows.map((r) => r.w.id)])).toEqual([['app', []], ['dc', ['threads']]]);
   });
 });
 
@@ -300,6 +311,14 @@ describe('a Home Screen tap survives the sign-in (TW-AC9)', () => {
     const enc = `#threads/post/${encodeURIComponent(REF)}`;
     expect(landingPath(enc)).toBe(`/${enc}`);
     for (const h of ['', '#', '#threads', '#threads/post/', '#threads/post/a b', '#threads/post/x"><script>', '#//evil.example', '#threads/unread/x', `#threads/post/${'a'.repeat(1201)}`]) {
+      expect(landingPath(h), h).toBe('/');
+    }
+  });
+
+  it('a Home Screen widget\'s own tap link survives the sign-in too', () => {
+    expect(landingPath('#widgets/w/0123456789abcdef/kilo')).toBe('/#widgets/w/0123456789abcdef/kilo');
+    expect(landingPath('#widgets/w/0123456789abcdef/')).toBe('/#widgets/w/0123456789abcdef/');
+    for (const h of ['#widgets/w/0123456789abcdef', '#widgets/w/0123456789ABCDEF/kilo', '#widgets/w/0123456789abcdef/Kilo', '#widgets/w/0123456789abcdef/kilo/x']) {
       expect(landingPath(h), h).toBe('/');
     }
   });
@@ -320,5 +339,44 @@ describe('a widget\'s tap (R2-AC13)', () => {
     expect(D.takePhoneAgenda('acme')).toBeNull();
     D.requestPhoneAgenda('acme', 'waiting');
     expect(D.takePhoneAgenda('acme', Date.now() + 60_000)).toBeNull();
+  });
+});
+
+const L = await import('../../dashboard/src/lib/phoneDeepLink.js');
+describe('a Home Screen widget\'s tap lands on its widget (owner 2026-12-12)', () => {
+  it('parses only the full pattern', () => {
+    expect(L.parseDeepLink('#widgets/w/0123456789abcdef/kilo')).toEqual({ kind: 'widget', key: '0123456789abcdef', id: 'kilo' });
+    expect(L.parseDeepLink('#widgets/w/0123456789abcdef/')).toEqual({ kind: 'widget', key: '0123456789abcdef', id: '' });
+    for (const h of ['#widgets/w/0123456789abcdef', '#widgets/w/0123456789abcde/kilo', '#widgets/w/0123456789abcdef/kilo/x', '#widgets/w/0123456789abcdef/1x']) {
+      expect(L.parseDeepLink(h), h).toBeNull();
+    }
+  });
+  it('opens that widget once the Mac answered; a saved board waits; a failed read or a miss opens nothing', () => {
+    const items = [{ key: 'aaaaaaaaaaaaaaaa', id: 'now' }, { key: '0123456789abcdef', id: 'bugun' }, { key: '0123456789abcdef', id: 'kilo' }];
+    const link = { kind: 'widget' as const, key: '0123456789abcdef', id: 'kilo' };
+    expect(L.widgetLinkStep(link, items, 'saved')).toEqual({ open: null, done: false });
+    expect(L.widgetLinkStep(link, items, 'live')).toEqual({ open: items[2], done: true });
+    expect(L.widgetLinkStep({ ...link, id: '' }, items, 'live')).toEqual({ open: items[1], done: true });
+    expect(L.widgetLinkStep({ ...link, id: 'seri' }, items, 'live')).toEqual({ open: null, done: true });
+    expect(L.widgetLinkStep(link, items, 'failed')).toEqual({ open: null, done: true });
+  });
+  it('no saved board and a failed read: the link ends now, never fires later', () => {
+    expect(L.widgetLinkStep({ kind: 'widget' as const, key: '0123456789abcdef', id: 'kilo' }, null, 'failed')).toEqual({ open: null, done: true });
+  });
+  it('never opens a widget whose declaration changed: its consent stays a tap on the page', () => {
+    const items = [{ key: '0123456789abcdef', id: 'kilo', state: 'changed' }];
+    expect(L.widgetLinkStep({ kind: 'widget' as const, key: '0123456789abcdef', id: 'kilo' }, items, 'live')).toEqual({ open: null, done: true });
+  });
+});
+
+describe('the widget menu closes without a jump (review r1: close-motion-ends-in-pop)', () => {
+  it('the cell under the fading copy cross-fades back to full over the same 200 ms', async () => {
+    const { readFileSync } = await import('node:fs');
+    const css = readFileSync(new URL('../../dashboard/src/components/phone/phoneWidgets.css', import.meta.url), 'utf-8');
+    expect(css).toMatch(/\.pg-wd-cell\[data-lifted='out'\] \{[^}]*opacity: 1;[^}]*opacity 200ms/);
+    expect(css).toMatch(/\.pg-wd-layer\[data-out\] \.pg-wd-lifted \{ animation: pg-wd-settle 200ms/);
+    const src = readFileSync(new URL('../../dashboard/src/components/phone/PhoneWidgets.tsx', import.meta.url), 'utf-8');
+    expect(src).toContain("(menuOut ? 'out' : 'true')");
+    expect(src).toContain('export const WIDGET_MENU_OUT_MS = 200;');
   });
 });
