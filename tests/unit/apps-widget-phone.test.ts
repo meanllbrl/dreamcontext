@@ -700,3 +700,30 @@ describe('phone script: an insight answer (labLayout)', () => {
     expect(t[t.length - 1]).toMatch(/^Mac'e ulaşılamıyor · son /);
   });
 });
+
+describe('a Home Screen widget tap opens dreamcontext, never Scriptable (owner 2026-12-12)', () => {
+  const TAP = 'https://mac-9q2w.dreamcontext.app';
+  const kiloSum = { ...summary, widget: { id: 'kilo', title: 'Kilo', sizes: ['small', 'medium', 'large'] }, doc: { v: 1, big: { value: '78,4 kg' } } };
+  it('the script sets the widget link itself, to the phone app at this widget', async () => {
+    const s = shim({ answer: { [`${B}kilo.json`]: { code: 200, json: kiloSum } }, param: 'kilo', now: T0 });
+    await run(phoneScript({ ...FIXED, tap: TAP }), s);
+    expect((s.widget() as unknown as { url: string }).url).toBe(`${TAP}/#widgets/w/0123456789abcdef/kilo`);
+  });
+  it('an empty Parameter links the widget the Mac answered with', async () => {
+    const s = shim({ answer: { [`${B}summary.json`]: { code: 200, json: kiloSum } }, now: T0 });
+    await run(phoneScript({ ...FIXED, tap: TAP }), s);
+    expect((s.widget() as unknown as { url: string }).url).toBe(`${TAP}/#widgets/w/0123456789abcdef/kilo`);
+  });
+  it('the Mac unreachable: still the link, from the Parameter', async () => {
+    const s = shim({ answer: 'throw', param: 'kilo', now: T0 });
+    await run(phoneScript({ ...FIXED, tap: TAP }), s);
+    expect((s.widget() as unknown as { url: string }).url).toBe(`${TAP}/#widgets/w/0123456789abcdef/kilo`);
+  });
+  it('no fixed phone address, or one that is not an https origin: no link of its own', async () => {
+    for (const tap of [null, undefined, 'http://x.example', 'https://x.example/path', 'javascript:alert(1)']) {
+      const s = shim({ answer: { [`${B}kilo.json`]: { code: 200, json: kiloSum } }, param: 'kilo', now: T0 });
+      await run(phoneScript({ ...FIXED, tap }), s);
+      expect((s.widget() as unknown as { url?: string }).url, String(tap)).toBeUndefined();
+    }
+  });
+});

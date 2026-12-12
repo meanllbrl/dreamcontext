@@ -25,7 +25,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
-import { markShareSocket } from '../phone-origin.js';
+import { macOnFixedHost, macPublicOrigin, markShareSocket } from '../phone-origin.js';
 import { claimOwnedPort } from '../owned-ports.js';
 import { listApps, type AppRecord } from '../../lib/apps/registry.js';
 import { readManifest } from '../../lib/apps/manifest.js';
@@ -45,6 +45,9 @@ import {
   ensureCloudflared, probeReachable, startQuickTunnel, startWatchdog, QUICK_DNS_GRACE_MS, QUICK_PROBE_BUDGET_MS,
   type QuickTunnelOptions, type RunningTunnel,
 } from '../../lib/handsfree/mac/tunnel.js';
+
+/** The phone app's fixed address, the one a Home Screen widget's tap opens; null on a quick tunnel (its address changes). */
+const phoneTapOrigin = (): string | null => (macOnFixedHost() ? macPublicOrigin() : null);
 
 export const WIDGET_PROBE_PATH = '/w/probe';
 export const WIDGET_PROBE_HEADER = 'x-dc-widget-probe';
@@ -666,7 +669,7 @@ export async function handleWidgetRequest(s: State, req: IncomingMessage, res: S
     if (!setWidgetKey(s.deps.home(), t.hash, key, PHONE_SCRIPT_VERSION)) { sendPage(res, 404, gonePage(pageLang(req))); return; }
     s.quickUsed = true;
     const first = firstOn(a, t.first);
-    const script = phoneScript({ origin: s.tunnel.url, fixed: false, key, every: firstEvery(a), name: copyName(a, first), appKey: t.hash, first });
+    const script = phoneScript({ origin: s.tunnel.url, fixed: false, key, every: firstEvery(a), name: copyName(a, first), appKey: t.hash, first, tap: phoneTapOrigin() });
     sendPage(res, 200, appInstallPage(a, script, req, first));
     return;
   }
@@ -798,7 +801,7 @@ export async function widgetInstallPage(hash: string, ticket: string, req: Incom
   const first = firstOn(a, t!.first);
   let script: string;
   try {
-    script = phoneScript({ origin: `https://${host}`, fixed: true, key, every: firstEvery(a), name: copyName(a, first), appKey: hash, first });
+    script = phoneScript({ origin: `https://${host}`, fixed: true, key, every: firstEvery(a), name: copyName(a, first), appKey: hash, first, tap: phoneTapOrigin() });
   } catch (e) {
     s.deps.log(`[widgets] the install page of ${hash} could not be built: ${(e as Error).message}`);
     sendPage(res, 410, gonePage(pageLang(req)), true);

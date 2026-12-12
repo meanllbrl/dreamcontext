@@ -342,3 +342,13 @@ body[data-phone-glass] .pg-shell-notice {
 body[data-phone-glass] .pg-haptic-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 12px 0; }
 body[data-phone-glass] .pg-haptik-page { min-height: 100dvh; padding: calc(env(safe-area-inset-top) + 16px) 0 24px; background: var(--color-bg); color: var(--pg-ink); }
 body[data-phone-glass] .pg-haptik-page > h1 { padding: 0 16px 8px; }
+
+/* The phone's one long-press rule (lib/phoneHold.ts PHONE_HOLD_CLASS): no text selection, loupe or
+   iOS callout on a held surface or anything inside it, so only our own menu opens. */
+body[data-phone-glass] .pg-hold,
+body[data-phone-glass] .pg-hold * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}

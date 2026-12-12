@@ -4,12 +4,13 @@ import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-quer
 import { ApiClient, RequestError, agentFileUrl, projectLogoUrl } from '../../api/client';
 import { useI18n } from '../../context/I18nContext';
 import { haptic } from '../../lib/haptics';
+import { PHONE_HOLD_CLASS, noContextMenu } from '../../lib/phoneHold';
 import { readLastKnown, writeLastKnown, clearLastKnown } from '../../lib/phoneLastKnown';
 import { BrandMark } from '../brand/BrandMark';
 import { openAppOnPhone } from '../apps/AppCard';
 import { WidgetFace, type WidgetDocView, type WidgetSize } from '../apps/widget/WidgetFace';
 import { menuTop } from '../sleepy/chat/PhoneMessageActions';
-import { deepLinkStep, takeRefreshLink, type InsightDeepLink } from '../../lib/phoneDeepLink';
+import { deepLinkStep, takeRefreshLink, widgetLinkStep, type PhoneDeepLink } from '../../lib/phoneDeepLink';
 import { PgIcon } from './glass/icons';
 import { AgentAvatar } from '../agents/AgentAvatar';
 import { initials, type ThreadsTarget } from '../threads/threadsModel';
@@ -132,6 +133,9 @@ const HOLD_SLOP_PX = 8;
 const DRAG_START_PX = 10;
 /** How long after a lifted finger its click is still the lift, not a tap. */
 const CLICK_SWALLOW_MS = 400;
+/** The menu's way out (phoneWidgets.css `pg-wd-out`): the lifted widget settles back, the menu fades. */
+export const WIDGET_MENU_OUT_MS = 200;
+const reducedMotion = (): boolean => { try { return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false; } catch { return false; } };
 
 const itemKey = (i: Pick<BoardItemView, 'key' | 'id'>) => `${i.key}:${i.id}`;
 
@@ -431,8 +435,10 @@ function AppFace({ item }: { item: BoardItemView }) {
 
 interface MenuState { item: BoardItemView; rect: DOMRect }
 
-function WidgetMenu({ m, homeScreen, asleep, now, readAt, logos, busy, err, confirm, onSize, onHome, onRemove, onConfirm, onCancelConfirm, onClose }: {
+function WidgetMenu({ m, out, homeScreen, asleep, now, readAt, logos, busy, err, confirm, onSize, onHome, onRemove, onConfirm, onCancelConfirm, onClose }: {
   m: MenuState;
+  /** Closing: the way-out animation runs, nothing in it takes a tap. */
+  out: boolean;
   logos?: Record<string, number>;
   homeScreen: BoardView['homeScreen'];
   asleep: boolean;
@@ -473,6 +479,9 @@ function WidgetMenu({ m, homeScreen, asleep, now, readAt, logos, busy, err, conf
     stackRef.current?.querySelector<HTMLElement>('.pg-wd-menu button')?.focus({ preventScroll: true });
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
+  // One tap on the dim closes it: on the finger's lift, not on a click the browser may hold back
+  // (iOS Safari can drop the first click after a long press), and only for a press that began on the dim.
+  const scrimDown = useRef<number | null>(null);
   const it = m.item;
   const noFixed = it.source === 'dc' && homeScreen.dc === 'no_fixed_host';
   const hidden = !!it.lab && 'hidden' in it.lab;
@@ -483,8 +492,15 @@ function WidgetMenu({ m, homeScreen, asleep, now, readAt, logos, busy, err, conf
       : it.source === 'dc' ? t(it.id === 'waiting' ? 'phone.widgets.waiting.title' : 'phone.widgets.now.title') : it.title;
   const box = menuBox(m.rect, window.innerWidth);
   return createPortal(
-    <div className="pg-msg-menu-layer pg-wd-layer" data-testid="pg-wd-menu" role="dialog" aria-modal="true" aria-label={t('phone.widgets.menu.title').replace('{title}', () => title)}>
-      <div className="phone-agenda-backdrop pg-msg-menu-scrim" data-testid="pg-wd-scrim" onClick={onClose} />
+    <div className={`pg-msg-menu-layer pg-wd-layer ${PHONE_HOLD_CLASS}`} data-testid="pg-wd-menu" data-out={out || undefined} role="dialog" aria-modal="true" aria-label={t('phone.widgets.menu.title').replace('{title}', () => title)}>
+      <div
+        className="phone-agenda-backdrop pg-msg-menu-scrim"
+        data-testid="pg-wd-scrim"
+        onPointerDown={(e) => { scrimDown.current = e.pointerId; }}
+        onPointerUp={(e) => { if (scrimDown.current === e.pointerId) { scrimDown.current = null; onClose(); } }}
+        onPointerCancel={() => { scrimDown.current = null; }}
+        onClick={onClose}
+      />
       <div ref={stackRef} className="pg-wd-menu-stack" style={{ top: top ?? m.rect.top, visibility: top === null ? 'hidden' : undefined }}>
         <div className="pg-wd-lifted" style={{ height: m.rect.height, marginLeft: box.cardLeft, width: box.cardWidth }} aria-hidden="true" inert><WidgetCard item={it} asleep={asleep} now={now} readAt={readAt} logos={logos} /></div>
         <div className="pg-info-list pg-msg-menu pg-wd-menu" role="menu" style={{ marginLeft: box.menuLeft, width: box.menuWidth }}>
@@ -529,8 +545,8 @@ function WidgetMenu({ m, homeScreen, asleep, now, readAt, logos, busy, err, conf
           )}
           {err ? <p className="pg-wd-menu-note pg-wd-menu-err" role="alert">{err}</p> : null}
         </div>
+        <p className="pg-wd-menu-hint" style={{ marginLeft: box.menuLeft, width: box.menuWidth }}>{t('phone.widgets.menu.hint')}</p>
       </div>
-      <p className="pg-wd-menu-hint">{t('phone.widgets.menu.hint')}</p>
     </div>,
     document.body,
   );
@@ -558,8 +574,9 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, onOpen
   onOpenChats: (vault: string) => void;
   /** The Threads widget's tap (threads-widget T5): a post, or Threads with Unreads on. Absent: no Threads door. */
   onOpenThreads?: (target: ThreadsTarget) => void;
-  /** A Home Screen insight link to open (D13): its sheet, refreshing once with `/yenile`. */
-  deepLink?: InsightDeepLink | null;
+  /** A Home Screen link to open: an insight's sheet (D13, refreshing once with `/yenile`), or a
+   *  widget's own tap (`#widgets/w/...`: what the same widget opens here). */
+  deepLink?: PhoneDeepLink | null;
   /** The link was read (opened or not): the caller forgets it. */
   onDeepLinkDone?: () => void;
   /** Project logo stamps (the chat list's): an insight face draws its project's logo. */
@@ -584,7 +601,20 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, onOpen
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
-  const closeMenu = () => { held.current = false; setMenu(null); setErr(null); setConfirm(false); };
+  // A close plays the way out first (WIDGET_MENU_OUT_MS), then unmounts; a second close meanwhile is
+  // the same close. A drag that starts from the menu drops it at once (the finger already moves it).
+  const [menuOut, setMenuOut] = useState(false);
+  const outTimer = useRef<number | null>(null);
+  useEffect(() => () => { if (outTimer.current !== null) window.clearTimeout(outTimer.current); }, []);
+  const closeMenu = () => {
+    held.current = false; setErr(null); setConfirm(false);
+    // The click the closing tap leaves behind never reaches the widget under it.
+    swallowUntil.current = Date.now() + CLICK_SWALLOW_MS;
+    if (outTimer.current !== null) return;
+    if (reducedMotion()) { setMenu(null); return; }
+    setMenuOut(true);
+    outTimer.current = window.setTimeout(() => { outTimer.current = null; setMenuOut(false); setMenu(null); }, WIDGET_MENU_OUT_MS);
+  };
   // The open insight sheet (D5): by board key, so its headline follows the board's re-read; `n`
   // remounts it, so a `/yenile` link on an already open sheet still starts its refresh.
   const [sheet, setSheet] = useState<{ key: string; auto: boolean; n: number } | null>(null);
@@ -600,6 +630,12 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, onOpen
   const linkOpened = useRef<string | null>(null);
   useEffect(() => {
     if (!deepLink) return;
+    if (deepLink.kind === 'widget') {
+      const step = widgetLinkStep(deepLink, board?.items ?? null, read);
+      if (step.open) tapRef.current(step.open, null);
+      if (step.done) onDeepLinkDone?.();
+      return;
+    }
     const keys = board ? new Set(board.items.filter((i) => i.id === 'insight' && insightOf(i)).map((i) => i.key)) : null;
     const step = deepLinkStep(deepLink, keys, read);
     if (step.open) {
@@ -649,7 +685,7 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, onOpen
   const endPress = () => { if (press.current) window.clearTimeout(press.current.timer); press.current = null; };
 
   const onDown = (e: ReactPointerEvent<HTMLElement>, it: BoardItemView) => {
-    if (menu || drag || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (menu || drag || outTimer.current !== null || (e.pointerType === 'mouse' && e.button !== 0)) return;
     const el = e.currentTarget;
     const key = itemKey(it);
     const id = e.pointerId;
@@ -749,6 +785,8 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, onOpen
     void openAppOnPhone(app.hash, (path) => api.post(path, {}), (url) => window.location.assign(url))
       .then((r) => { if (!r.ok && r.message) setNote(r.message); });
   };
+  const tapRef = useRef(tap);
+  tapRef.current = tap;
   const consent = async (it: BoardItemView) => {
     const app = it.app;
     if (!app || busy) return;
@@ -771,8 +809,9 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, onOpen
     const b = await new ApiClient(null).post<BoardView>('/widgets/size', { key: it.key, id: it.id, size: s });
     setBoard(b);
     haptic('selection');
-    const fresh = b.items.find((i) => itemKey(i) === itemKey(it));
-    setMenu((m) => (m && fresh ? { ...m, item: fresh } : m));
+    // As on the iPhone's own Home Screen: picking a size applies it and closes the menu, so the
+    // widget is seen at its new size in its place (one tap, never a second one to get out).
+    closeMenu();
   });
   const onHome = () => menu && run('home', async () => {
     const it = menu.item;
@@ -834,7 +873,7 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, onOpen
                 key={key}
                 role="button"
                 tabIndex={0}
-                className="pg-wd-cell"
+                className={`pg-wd-cell ${PHONE_HOLD_CLASS}`}
                 data-size={it.size}
                 data-wkey={key}
                 data-scope={it.scope}
@@ -844,7 +883,7 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, onOpen
                 onPointerMove={onMove}
                 onPointerUp={onUp}
                 onPointerCancel={onUp}
-                onContextMenu={(e) => e.preventDefault()}
+                onContextMenu={noContextMenu}
                 onClick={(e) => tap(it, e.target)}
                 onKeyDown={(e) => {
                   if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
@@ -873,6 +912,7 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, onOpen
       {menu ? (
         <WidgetMenu
           m={menu}
+          out={menuOut}
           logos={logos}
           homeScreen={board.homeScreen}
           asleep={asleep}

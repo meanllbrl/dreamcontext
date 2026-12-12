@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { PHONE_HOLD_CLASS, noContextMenu } from '../../../lib/phoneHold';
 import { haptic } from '../../../lib/haptics';
 import { dropSlot, placeAt, sameOrder } from '../stripOrder';
 import { PgIcon, type PgIconName } from './icons';
@@ -224,10 +225,10 @@ export function PhoneStrip({ items, selected, onSelect, label, onReorder, onOpen
             aria-selected={on}
             data-key={it.key}
             data-testid={`pg-chip-${it.key}`}
-            className={`pg-filter-chip${on ? ' pg-filter-chip--on' : ''}${lifted ? ' pg-filter-chip--lift' : ''}`}
+            className={`pg-filter-chip${on ? ' pg-filter-chip--on' : ''}${lifted ? ' pg-filter-chip--lift' : ''}${it.movable && onReorder ? ` ${PHONE_HOLD_CLASS}` : ''}`}
             onClick={() => { if (!swallowClick.current) onSelect(it.key); }}
             onPointerDown={(e) => startPress(e, it.key)}
-            onContextMenu={it.movable && onReorder ? (e) => e.preventDefault() : undefined}
+            onContextMenu={it.movable && onReorder ? noContextMenu : undefined}
           >
             <span className="pg-filter-chip-l">{it.label}</span>
             {it.count ? <span className="pg-filter-chip-n">{it.count}</span> : null}
