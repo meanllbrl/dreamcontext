@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { carriesOwnOrigin } from '../owner-page.js';
 import { hasOwnerKey } from '../owner-key.js';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import type { PowerRunner } from '../../lib/handsfree/mac/power.js';
 import { parseJsonBody, sendError, sendJson } from '../middleware.js';
@@ -708,7 +708,7 @@ export function handsfreeAppOpenRoute(req: IncomingMessage, res: ServerResponse,
  * it always answers. Null on the owner's real machine.
  */
 export function verifyAppHostProbeSeam(): ((host: string) => Promise<boolean>) | null {
-  if (process.env.DREAMCONTEXT_MAC_VERIFY_FAKE_TUNNEL !== '1' || !process.env.DREAMCONTEXT_MAC_VERIFY_POWER_LOG || !homeInTmp()) return null;
+  if (process.env.DREAMCONTEXT_MAC_VERIFY_FAKE_TUNNEL !== '1' || !process.env.DREAMCONTEXT_MAC_VERIFY_POWER_LOG || !isScratchHome()) return null;
   return async () => true;
 }
 
