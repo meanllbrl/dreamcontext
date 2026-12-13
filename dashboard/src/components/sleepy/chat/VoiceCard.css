@@ -104,6 +104,8 @@ body:not([data-phone-glass]) .chat-voice-msg .pg-voice-wave { flex: 1; min-width
 body:not([data-phone-glass]) .chat-voice-msg .pg-voice-wave i { flex: 1; min-height: 3px; border-radius: 2px; background: var(--color-text-tertiary); opacity: 0.6; }
 body:not([data-phone-glass]) .chat-voice-msg .pg-voice-wave i[data-on] { background: var(--color-accent-strong); opacity: 1; }
 body:not([data-phone-glass]) .chat-voice-msg .pg-voice-len { flex: none; color: var(--color-text-tertiary); font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; }
+body:not([data-phone-glass]) .chat-voice-msg .pg-voice-speed { flex: none; min-width: 36px; height: 22px; padding: 0 8px; border: 0; border-radius: 11px; background: var(--color-bg-tertiary, rgba(255,255,255,0.08)); color: var(--color-text-secondary); font: inherit; font-size: var(--font-size-xs); font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
+body:not([data-phone-glass]) .chat-voice-msg .pg-voice-speed:hover { color: var(--color-text-primary); }
 .chat-voice-msg audio { display: none; }
 
 /* While the voice is made: the button turns, the wave waits. Both surfaces. */

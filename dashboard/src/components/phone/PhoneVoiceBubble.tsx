@@ -4,6 +4,7 @@ import { getByRef, getByChat } from './phoneVoiceStore';
 import { bubbleTime } from './phoneDays';
 import { useVaultId } from '../../context/VaultContext';
 import { takeAudioUrl } from '../../lib/voice/liveTake';
+import { applySpeed, nextSpeed, readSpeed, saveSpeed, speedLabel, type Speed } from '../../lib/voice/playbackSpeed';
 
 /**
  * The phone's own message bubble parts (plan pwa-liquid-glass C5, D16): the time and the sent
@@ -114,6 +115,7 @@ export function PhoneVoiceBubble({ take, ts, text, children, from = 'own', busy 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [speed, setSpeed] = useState<Speed>(readSpeed);
   // Made and revoked by the same effect: StrictMode's second mount gets a fresh URL instead of a
   // revoked one.
   const [url, setUrl] = useState('');
@@ -130,6 +132,12 @@ export function PhoneVoiceBubble({ take, ts, text, children, from = 'own', busy 
     if (!a) return;
     if (a.paused) { void a.play().then(() => setPlaying(true)).catch(() => setPlaying(false)); } else { a.pause(); setPlaying(false); }
   };
+  const cycle = () => {
+    const n = nextSpeed(speed);
+    setSpeed(n);
+    saveSpeed(n);
+    if (audioRef.current) applySpeed(audioRef.current, n);
+  };
   return (
     <div className={from === 'agent' ? 'pg-voice-bubble pg-voice-bubble--agent' : 'chat-msg-user-bubble pg-voice-bubble'} data-testid="pg-voice-bubble" data-from={from} data-busy={busy || undefined}>
       <div className="pg-voice-row">
@@ -143,6 +151,7 @@ export function PhoneVoiceBubble({ take, ts, text, children, from = 'own', busy 
         {wave.map((v, i) => <i key={i} style={{ height: `${Math.round(v * 100)}%` }} data-on={i / wave.length < progress ? '' : undefined} />)}
       </span>
       <span className="pg-voice-len">{busy ? '…' : clock(take.ms)}</span>
+      <button type="button" className="pg-voice-speed" data-haptic="selection" data-testid="pg-voice-speed" aria-label={`${t('phone.chat.speed')} ${speedLabel(speed)}`} onClick={cycle}>{speedLabel(speed)}</button>
       </div>
       {text ? <p className="pg-voice-text" data-testid="pg-voice-text">{text}</p> : null}
       {children}
@@ -152,6 +161,7 @@ export function PhoneVoiceBubble({ take, ts, text, children, from = 'own', busy 
           ref={audioRef}
           src={url}
           preload="metadata"
+          onLoadedMetadata={(e) => applySpeed(e.currentTarget, speed)}
           onTimeUpdate={(e) => { const a = e.currentTarget; setProgress(a.duration > 0 ? a.currentTime / a.duration : 0); }}
           onEnded={() => { setPlaying(false); setProgress(0); }}
         />

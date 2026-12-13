@@ -99,6 +99,7 @@ body[data-phone-glass] .pg-voice-wave { flex: 1; min-width: 0; height: 26px; dis
 body[data-phone-glass] .pg-voice-wave i { flex: 1; min-height: 3px; border-radius: 2px; background: var(--pg-ink-faint); }
 body[data-phone-glass] .pg-voice-wave i[data-on] { background: var(--pg-primary); }
 body[data-phone-glass] .pg-voice-len { flex: none; color: var(--pg-ink-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+body[data-phone-glass] .pg-voice-speed { flex: none; min-width: 36px; height: 24px; padding: 0 8px; border: 0; border-radius: 12px; background: color-mix(in srgb, var(--pg-ink-faint) 30%, transparent); color: var(--pg-ink-muted); font: inherit; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
 body[data-phone-glass] .pg-voice-bubble .pg-bubble-meta { margin: 0 0 0 auto; }
 body[data-phone-glass] .pg-voice-bubble audio { display: none; }
 body[data-phone-glass] .pg-voice-row { flex: 1 1 100%; display: flex; align-items: center; gap: 10px; min-width: 0; }
