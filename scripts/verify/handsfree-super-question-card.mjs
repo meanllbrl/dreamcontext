@@ -19,7 +19,9 @@
  *      gets one answer with all four, the Super gets none; the card leaves on both surfaces.
  *
  *   HF_NO_WINDOW=1 closes the desktop window after step 3 (owner 2026-12-13: Super and children
- *   headless, every phone answer came back 409): the server itself must deliver the answer.
+ *   headless, every phone answer came back 409): the server itself must deliver the answer. The
+ *   asking child is one the Super delegated, or (HF_CHILD=adopted) the hand-over's adopted chat;
+ *   step 5 answers the Super's OWN question (`super ask`) on the phone, window still closed.
  *
  * Collect, don't fail fast: every check prints ✓/✗. Exit 0 iff all pass.
  */
@@ -40,7 +42,10 @@ const PROJ = join(SCRATCH, 'acme-app');
 const CLI = join(REPO, 'dist', 'index.js');
 /** `HF_NO_WINDOW=1`: the desktop window closes after the card reaches the phone (step 3b). */
 const NO_WINDOW = process.env.HF_NO_WINDOW === '1';
-const OUT = join(REPO, 'tmp', `verify-handsfree-super-question-card${NO_WINDOW ? '-no-window' : ''}`);
+/** With no window: the asking child is one the Super delegated (a crew process, the field case),
+ *  or with `HF_CHILD=adopted` the chat the hand-over adopted (spawned before it was crew). */
+const DELEGATED = NO_WINDOW && process.env.HF_CHILD !== 'adopted';
+const OUT = join(REPO, 'tmp', `verify-handsfree-super-question-card${NO_WINDOW ? (DELEGATED ? '-no-window' : '-no-window-adopted') : ''}`);
 const FRAMES = join(SCRATCH, 'frames.ndjson');
 const REPORTS = join(SCRATCH, 'reports.ndjson');
 const POWER_LOG = join(SCRATCH, 'power.log');
@@ -254,9 +259,9 @@ async function main() {
     await page.locator('[data-super-slot="centre"] .chat-cmp-input').first().click();
     // NO_WINDOW: a child the Super STARTS (`super delegate`, a crew process, as in the field) asks;
     // the hand-over's adopted chat is not one the server can answer once the window is gone.
-    await page.locator('[data-super-slot="centre"] .chat-cmp-input').first().fill(NO_WINDOW ? 'GO-DELEGATE' : `GO-CHILDASK ${child}`);
+    await page.locator('[data-super-slot="centre"] .chat-cmp-input').first().fill(DELEGATED ? 'GO-DELEGATE' : `GO-CHILDASK ${child}`);
     await submit(page);
-    ok('the child asked (AskUserQuestion, 4 questions)', await until(page, async () => frames().some((f) => f.role === 'child' && (NO_WINDOW ? f.blocks.join('').includes('ASK-Q') : f.blocks[0] === 'ASK-Q')), 60000), JSON.stringify(reports().slice(-3)));
+    ok('the child asked (AskUserQuestion, 4 questions)', await until(page, async () => frames().some((f) => f.role === 'child' && (DELEGATED ? f.blocks.join('').includes('ASK-Q') : f.blocks[0] === 'ASK-Q')), 60000), JSON.stringify(reports().slice(-3)));
     ok('the super agent escalated it (queue ask, exit 0)', await until(page, async () => reports().some((r) => r.kind === 'escalated' && r.esc?.status === 0), 60000), JSON.stringify(reports().slice(-3)));
     const esc = reports().find((r) => r.kind === 'escalated')?.esc;
     console.log(`      reply: ${JSON.stringify(result(esc))}`);
@@ -321,7 +326,9 @@ async function main() {
       && answers['Ship it today?'] === 'Yes' && /Ayşe from design/.test(answers['Who reviews it?'] ?? ''), JSON.stringify(answered));
     ok('…once (one answered report)', reports().filter((r) => r.role === 'child' && r.kind === 'answered').length === 1);
     ok('…never the Super (no [super answer] message)', !reports().some((r) => r.role === 'super' && r.kind === 'answer'));
-    ok(`the phone's answer call came back 200 (${answerCalls.join(',') || 'none seen'})`, answerCalls.length >= 1 && answerCalls.every((s) => s === 200));
+    // The card answers over HTTP (super-answer) or, when the phone holds the child's own chat open,
+    // through that chat: either way no call may be refused.
+    ok(`no refused answer call (super-answer: ${answerCalls.join(',') || 'not used, the child\'s own chat answered'})`, answerCalls.every((s) => s === 200));
     ok('the card leaves the phone', await until(phone, async () => (await card.count()) === 0, 15000));
     if (!NO_WINDOW) ok('…and the desktop\'s card and job bar head too', await until(page, async () => (await page.locator('[data-super-slot="centre"] [data-testid="super-question-card"][data-kind="question"]').count()) === 0
       && (await page.getByTestId('super-queue-head').count()) === 0, 15000));
@@ -329,6 +336,28 @@ async function main() {
     ok('the record closed the question', left.length === 0, JSON.stringify(left));
     await phone.screenshot({ path: join(OUT, '03-phone-after-390.png') });
     if (!NO_WINDOW) await page.screenshot({ path: join(OUT, '04-desktop-after-1440.png') });
+
+    if (NO_WINDOW) {
+      console.log('\n── 5. NO WINDOW: the Super\'s OWN question (super ask) answered on the phone');
+      const typed = phone.locator('.chat-cmp-input:visible').first();
+      await typed.click();
+      await typed.fill('GO-ASKOWNER');
+      await submit(phone);
+      ok('the Super asked its own question (super ask, exit 0)', await until(phone, async () => reports().some((r) => r.kind === 'asked' && r.r?.status === 0), 60000), JSON.stringify(reports().slice(-3)));
+      const own = phone.locator('[data-testid="super-question-card"][data-kind="ask"]:visible');
+      ok('…its card is on the phone', await until(phone, async () => (await own.count()) === 1, 20000));
+      await own.scrollIntoViewIfNeeded();
+      await own.locator('.chat-surveycard-opt').filter({ hasText: 'Ship it' }).first().click();
+      await phone.waitForTimeout(300);
+      await phone.screenshot({ path: join(OUT, '05-phone-own-ask-390.png') });
+      const sentAt = Date.now();
+      const submitOwn = own.locator('.chat-btn.primary');
+      if (await submitOwn.count()) await submitOwn.first().click();
+      ok('the Super got his pick "Ship it"', await until(phone, async () => frames().some((f) => f.role === 'super' && f.t >= sentAt && f.blocks.join('').includes('Ship it')), 20000), JSON.stringify(frames().slice(-2)));
+      ok('…its card leaves the phone', await until(phone, async () => (await own.count()) === 0, 15000));
+      ok('…no "not sent" line anywhere', (await phone.locator('.chat-surveycard-waiting').count()) === 0);
+      await phone.screenshot({ path: join(OUT, '06-phone-own-after-390.png') });
+    }
     ok('no 403 on any request the phone made', forbidden.length === 0, forbidden.join(' | '));
     const real = errors.filter((e) => !/favicon|ERR_CONNECTION|WebSocket|Failed to load resource/i.test(e));
     ok('no console errors', real.length === 0, real.join('\n'));
