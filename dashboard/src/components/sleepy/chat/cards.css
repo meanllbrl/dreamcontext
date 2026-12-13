@@ -260,6 +260,88 @@ button.chat-msg-about--reply:focus-visible { outline: 2px solid var(--color-acce
   cursor: pointer;
 }
 .chat-reply-head-quote { color: var(--color-text-tertiary); }
+/* The quote box (owner 2026-12-13, pick "alıntı kutusu"): what ONE message a reply answers, the
+   way Telegram / Slack / WhatsApp quote it. An accent rule, the first attachment as a small square,
+   "To your message" over his first words. Never a path or a ref (replyQuote.ts). Two lines, clipped. */
+.chat-reply-quote {
+  position: relative;
+  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0 0 var(--space-2);
+  padding: 5px 10px 5px 8px;
+  border: none;
+  border-left: 3px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--color-accent) 9%, var(--color-bg-secondary));
+  color: var(--color-text-secondary);
+  font: inherit;
+  text-align: left;
+}
+button.chat-reply-quote { cursor: pointer; }
+button.chat-reply-quote:hover { background: color-mix(in srgb, var(--color-accent) 15%, var(--color-bg-secondary)); }
+button.chat-reply-quote:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+.chat-reply-strip .chat-reply-quote { margin-bottom: var(--space-4); }
+.chat-reply-quote-text { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.chat-reply-quote-label {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.3;
+  color: var(--color-accent-ink, var(--color-accent));
+}
+.chat-reply-quote-words {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-sm);
+  line-height: 1.35;
+}
+.chat-reply-quote-words--kind { color: var(--color-text-tertiary); }
+.chat-reply-quote-thumb {
+  position: relative;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-tertiary);
+  font-size: 16px;
+}
+.chat-reply-quote-thumb img,
+.chat-reply-quote-thumb video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.chat-reply-quote-play {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-full);
+  background: rgb(0 0 0 / 0.55);
+}
+.chat-reply-quote-play::after {
+  content: '';
+  position: absolute;
+  left: 7px;
+  top: 5px;
+  border-left: 6px solid #fff;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+}
+.chat-reply-quote-thumb--voice {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--color-accent) 22%, var(--color-bg-tertiary));
+}
+.chat-reply-quote-thumb--voice i { display: block; width: 2px; border-radius: 1px; background: var(--color-accent); }
+@media (hover: none) {
+  .chat-reply-quote::after { content: ''; position: absolute; inset: calc(-1 * var(--space-1)) 0; }
+}
 .chat-msg-about.chat-reply-head:hover .chat-msg-about-text,
 .chat-msg-about.chat-reply-head:focus-visible .chat-msg-about-text { color: var(--color-text); text-decoration: underline; }
 .chat-msg-about.chat-reply-head:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; border-radius: var(--radius-sm); }

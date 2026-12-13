@@ -38,11 +38,27 @@ describe('a sectioned reply', () => {
     expect(count(html, 'chat-reply-part--divider')).toBe(2);
     // Three parts in order (markdown fills its bodies after mount): ↩ head, About head, no head.
     expect(count(html, 'class="chat-reply-part')).toBe(3);
-    expect(html).toMatch(/<div class="chat-reply-part"><button[^>]*data-kind="reply">.*↩.*To your message.*Is the Orbit checkout form green\?<\/span><\/button><div class="md-preview">/s);
+    // A head naming ONE message is the quote box (owner 2026-12-13): "To your message" over his words.
+    expect(html).toMatch(/<div class="chat-reply-part"><button[^>]*class="chat-reply-quote chat-reply-head"[^>]*data-kind="reply"[^>]*>.*To your message.*Is the Orbit checkout form green\?<\/span><\/span><\/button><div class="md-preview">/s);
     expect(html).toMatch(/chat-reply-part--divider"><button[^>]*data-kind="about"><span class="chat-msg-about-dot".*About.*Rename the pricing card.*is it done\?/s);
     expect(html).toMatch(/chat-reply-part--divider"><div class="md-preview">/);
     expect(html).not.toContain('&lt;!--');
     expect(html).not.toContain('To 3 messages');
+  });
+
+  it('a head over a message with an attachment shows its preview and never a path (owner 2026-12-13)', () => {
+    const withMedia = (media: unknown, quote: string) => draw({ item, replyHeads: [{ ...heads[0], quotes: [quote], media }, heads[1]] });
+    const pic = withMedia({ kind: 'picture', path: '/Users/x/projects/tilki/shot.png' }, 'Bu ekranda başlık');
+    expect(pic).toMatch(/data-media="picture"[^>]*>.*<img[^>]*src="[^"]*shot\.png[^"]*thumb=512/s);
+    expect(pic).toContain('Bu ekranda başlık');
+    expect(pic).not.toContain('[Picture');
+    const voice = withMedia({ kind: 'voice' }, '');
+    expect(voice).toMatch(/data-media="voice".*chat-reply-quote-thumb--voice.*Voice message/s);
+    const video = withMedia({ kind: 'video', path: '/tmp/rec.mov' }, '');
+    expect(video).toMatch(/data-media="video".*<video[^>]*rec\.mov.*chat-reply-quote-play.*>Video</s);
+    const plain = withMedia(null, 'just words');
+    expect(plain).not.toContain('chat-reply-quote-thumb');
+    expect(plain).toContain('just words');
   });
 
   it('the same text with no heads (not sectioned) draws exactly as before: no head, no part', () => {

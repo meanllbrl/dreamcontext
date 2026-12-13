@@ -1,4 +1,9 @@
+import { useState } from 'react';
 import { useI18n } from '../../../context/I18nContext';
+import { useVaultId } from '../../../context/VaultContext';
+import { agentFileUrl, THUMB_SMALL } from '../../../api/client';
+import { chipThumbFor } from './picturePeekBox';
+import type { QuoteMedia } from './replyQuote';
 import { agendaAboutStrip, type AgendaAbout, type MessageAbout } from '../super/superHandover';
 import type { ReplyHead } from './replyLinks';
 import { useSuperEventContext, useSuperQuestions } from '../super/superJobsStore';
@@ -44,7 +49,17 @@ export function PageStrip({ label, text }: { label: string; text: string }) {
  * message: <quote>" above a Super answer group. The same strip, a ↩ where the dot is; a click
  * scrolls to the message it names. One line, the quote clipped.
  */
-export function ReplyStrip({ label, quotes, onJump }: { label: string; quotes: readonly string[]; onJump?: () => void }) {
+export function ReplyStrip({ label, quotes, media, onJump }: {
+  label: string;
+  quotes: readonly string[];
+  /** Above a Super answer to ONE message: what that message carried (null: nothing). Given, the
+   *  strip is the quote box (owner 2026-12-13); left out, the one-line strip as before. */
+  media?: QuoteMedia | null;
+  onJump?: () => void;
+}) {
+  if (media !== undefined && quotes.length === 1) {
+    return <ReplyQuoteBox label={label} words={quotes[0]} media={media} onClick={onJump} testId="chat-msg-reply" />;
+  }
   const text = quotes.join(' · ');
   const body = (
     <>
@@ -98,6 +113,18 @@ export function ReplySectionHead({ head, superSid, onReplyTarget }: {
       superQuestion: t('super.agenda.aboutSuperQuestion'), aQuestion: t('super.agenda.aboutAQuestion'), unanswered: t('super.agenda.aboutUnanswered'),
     })
     : null;
+  if (!strip && head.count === 1) {
+    return (
+      <ReplyQuoteBox
+        label={t('super.reply.yourMessage')}
+        words={quotes}
+        media={head.media ?? null}
+        onClick={() => onReplyTarget?.(head.targetId)}
+        testId="chat-reply-head"
+        head
+      />
+    );
+  }
   const label = strip?.label ?? (head.count > 1 ? t('super.reply.nMessages').replace('{n}', String(head.count)) : t('super.reply.yourMessage'));
   const title = strip ? `${strip.text}${quotes ? ` · “${quotes}”` : ''}` : quotes;
   return (
@@ -210,4 +237,77 @@ export function PartStrip({ abouts, parts, words, superSid, onJump }: {
   return onJump
     ? <button type="button" className="chat-msg-about chat-msg-about--parts" data-testid="chat-msg-reply" onClick={onJump}>{body}</button>
     : <div className="chat-msg-about chat-msg-about--parts" data-testid="chat-msg-reply">{body}</div>;
+}
+
+/**
+ * What a reply answers, drawn the way Telegram, Slack and WhatsApp quote a message (owner
+ * 2026-12-13, the quote box he picked): an accent rule, the first thing that message carried as a
+ * small square (the picture itself, a clip's first frame under a play mark, a voice note's wave),
+ * then "To your message" over his first words. No words: the kind's name ("Photo", "Video",
+ * "Voice message"). A path, a ref or a bracket never shows. A click lands on that message. One
+ * component for the Mac and the phone, for a section's head and a group's strip.
+ */
+export function ReplyQuoteBox({ label, words, media, onClick, testId, head }: {
+  label: string;
+  words: string;
+  media: QuoteMedia | null;
+  onClick?: () => void;
+  testId: string;
+  /** A section head inside the answer: kept out of the spoken highlight. */
+  head?: boolean;
+}) {
+  const { t } = useI18n();
+  const kindLabel = media ? t(`super.reply.kind.${media.kind}`) : '';
+  const shown = words || kindLabel;
+  const inner = (
+    <>
+      {media && <QuoteThumb media={media} />}
+      <span className="chat-reply-quote-text">
+        <span className="chat-reply-quote-label">{label}</span>
+        <span className={`chat-reply-quote-words${words ? '' : ' chat-reply-quote-words--kind'}`} title={shown}>{shown}</span>
+      </span>
+    </>
+  );
+  const props = {
+    className: `chat-reply-quote${head ? ' chat-reply-head' : ''}`,
+    'data-testid': testId,
+    'data-kind': 'reply',
+    'data-media': media?.kind,
+    ...(head ? { 'data-reply-head': '' } : {}),
+  };
+  return onClick
+    ? <button type="button" {...props} onClick={onClick}>{inner}</button>
+    : <div {...props}>{inner}</div>;
+}
+
+/** The quote's square: the picture, a clip's first frame, a voice wave, or a file's icon. A
+ *  preview that fails to load leaves the kind's own square, never a broken image. */
+function QuoteThumb({ media }: { media: QuoteMedia }) {
+  const { vault } = useVaultId();
+  const [failed, setFailed] = useState(false);
+  if (media.kind === 'voice') {
+    return (
+      <span className="chat-reply-quote-thumb chat-reply-quote-thumb--voice" aria-hidden>
+        {[5, 10, 14, 8, 12, 6, 9].map((h, i) => <i key={i} style={{ height: h }} />)}
+      </span>
+    );
+  }
+  const path = media.path ?? '';
+  const url = path && !failed ? agentFileUrl(vault, path, { raw: true, ...(media.kind === 'picture' ? { thumb: THUMB_SMALL } : {}) }) : '';
+  if (media.kind === 'picture' && url && chipThumbFor(path).picture) {
+    return (
+      <span className="chat-reply-quote-thumb" aria-hidden>
+        <img src={url} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />
+      </span>
+    );
+  }
+  if (media.kind === 'video') {
+    return (
+      <span className="chat-reply-quote-thumb chat-reply-quote-thumb--video" aria-hidden>
+        {url && <video src={`${url}#t=0.1`} muted playsInline preload="metadata" onError={() => setFailed(true)} />}
+        <span className="chat-reply-quote-play" />
+      </span>
+    );
+  }
+  return <span className="chat-reply-quote-thumb chat-reply-quote-thumb--file" aria-hidden>📄</span>;
 }
