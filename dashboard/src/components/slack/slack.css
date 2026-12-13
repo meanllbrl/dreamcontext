@@ -2,7 +2,6 @@
    Builds on access.css (acc-btn, acc-input, acc-chip, acc-check, acc-hint). Tokens only. */
 
 .slk-page { max-width: 600px; }
-.slk-lead { margin: 0; font-size: var(--font-size-sm); color: var(--color-text); }
 .slk-h { margin: var(--space-2) 0 0; font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); color: var(--color-text); }
 .slk-mono { font-family: var(--font-mono); font-size: var(--font-size-sm); }
 

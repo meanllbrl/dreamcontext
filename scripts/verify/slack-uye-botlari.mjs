@@ -82,7 +82,9 @@ try {
     const win = await openSlackSettings(page);
     const view = page.getByTestId('slack-setup');
     await view.waitFor({ state: 'visible', timeout: 10_000 }).catch(() => app.findings.push(`${where}: no setup view`));
-    await need(where, win, ['Connect']);
+    await need(where, view, ['Connect', 'Get a configuration key from Slack']);
+    const old = await win.getByText('One Slack app for this project', { exact: false }).count();
+    if (old > 0) app.findings.push(`${where}: the old one-app description is still on the page`);
     await page.getByTestId('slack-access-token').fill('xoxe.xoxp-1-short').catch(() => {});
     console.log(`  ${where}: ${await text(view)}`);
   }, { name: 'settings-slack-setup', init: () => SHELL });
@@ -103,6 +105,12 @@ try {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(1500);
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('dreamcontext-open-agents', { detail: { slug: 'atlas' } })));
+    // At 390 px the member's panel sits behind its own tab, beside Chat.
+    if (w.width < 600) {
+      await page.waitForTimeout(1000);
+      await page.getByText('Atlas', { exact: true }).nth(0).click({ timeout: 5_000 }).catch(() => {});
+      await page.getByTestId('member-tab-profile').first().click({ timeout: 5_000 }).catch(() => {});
+    }
     const row = page.getByTestId('mp-row-slack').first();
     await row.waitFor({ state: 'visible', timeout: 20_000 }).catch(async () => {
       await page.getByTestId('member-tab-profile').first().click({ timeout: 5_000 }).catch(() => {});
@@ -118,6 +126,15 @@ try {
     const where = `request-card@${w.name}`;
     await page.route(/\/api\/(?:[^/]+\/)?access\/cards(\?|$)/, (r) => (r.request().method() === 'GET' ? r.fulfill(json({ cards: [CARD] })) : r.continue()));
     await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(1500);
+    // The cards sit on the Super's own stage; at 390 px the project list is behind the sidebar button.
+    if (w.width < 600) {
+      const menu = page.getByRole('button', { name: /sidebar|menu|projects/i }).first();
+      if (await menu.isVisible().catch(() => false)) await menu.click().catch(() => {});
+      else await page.mouse.click(98, 20);
+      await page.waitForTimeout(600);
+    }
+    await page.locator('aside, nav').getByText('Super Agent', { exact: true }).first().click({ timeout: 5_000 }).catch(() => {});
     const card = page.getByTestId('acc-card-cReq1').first();
     await card.waitFor({ state: 'visible', timeout: 20_000 }).catch(() => app.findings.push(`${where}: no request card`));
     await card.scrollIntoViewIfNeeded().catch(() => {});

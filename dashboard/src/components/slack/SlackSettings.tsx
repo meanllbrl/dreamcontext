@@ -43,7 +43,6 @@ export function SlackSettings() {
   const s = status.data;
   return (
     <div className="acc-page slk-page" data-testid={s.connected ? 'slack-connected' : 'slack-setup'}>
-      <p className="slk-lead">{t('slack.lead')}</p>
       {s.tamper && <p className="acc-warn" role="alert">{t('slack.tamper')}</p>}
       {s.oldApp && <p className="acc-warn" data-testid="slack-old-app">{t('slack.oldApp')}</p>}
       {!s.connected || renew
