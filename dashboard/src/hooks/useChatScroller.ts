@@ -8,9 +8,9 @@
  * moves, so a phone gets the same glide everywhere and a computer keeps landing at once:
  *
  *  - `setScrollTop` / `scrollByPx`: an exact landing (a hold, a restore, a wheel forwarded).
- *  - `glideScrollTo`: the follow's glide on a phone (FOLLOW_EASE of `superScroll.ts`, at most
- *    FOLLOW_MAX_STEP a frame), one loop per list, re-aimed by every call, ended on the spot by
- *    any input of his (`canWrite`).
+ *  - `glideScrollTo`: the follow's glide on a phone (time based, `glideStep`: there within
+ *    FOLLOW_SETTLE_MS whatever the distance), one loop per list, re-aimed by every call, ended on
+ *    the spot by any input of his (`canWrite`).
  *  - `followBottom`: "stay at the newest end" for the feeds: a phone glides once the list has
  *    been drawn, a computer (and the first fill) lands at once.
  *  - `scrollSmooth`: a jump he asked for (a reply link, a run's row); instant under reduced motion.
@@ -23,10 +23,14 @@
  * text selection never do. The scroll itself is never prevented (passive listeners).
  */
 import { useEffect, type RefObject } from 'react';
-import { FOLLOW_EASE } from '../components/sleepy/super/superScroll';
 
-/** The phone follow's largest step: a line arriving glides instead of jumping. */
-export const FOLLOW_MAX_STEP = 8;
+/** The phone follow's time constant (owner 2026-12-13: "kayma hızı çok yavaş", after the 8 px a
+ *  frame cap of 12 Dec): each frame closes the share of the distance that this much time is worth,
+ *  whatever the distance and the frame rate, so a line and a whole card both arrive in the same
+ *  short time (FOLLOW_SETTLE_MS at most, within a screen). */
+export const FOLLOW_TAU_MS = 60;
+/** The longest a follow within one screen takes to land. */
+export const FOLLOW_SETTLE_MS = 300;
 /** A downward drag this long on the list puts the keyboard away (C7). */
 export const KEYBOARD_DRAG_DISMISS_PX = 24;
 /** The slop before a touch's way (vertical or sideways) is decided. */
@@ -41,15 +45,31 @@ function reducedMotion(): boolean {
   try { return typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches; } catch { return false; }
 }
 
+/**
+ * WHERE THE VIEW'S BOTTOM EDGE IS, in the content (offset + height), with the height it was read
+ * at. The engine notes it at every write of its own, and a list notes it on a scroll of his
+ * (`noteViewEdge`), so it is never a frame behind: when the list's box then changes height (a
+ * keyboard, a growing composer), the edge to keep is known exactly (`superScroll.keepBottomEdge`).
+ */
+const edges = new WeakMap<HTMLElement, { h: number; bottom: number }>();
+export function noteViewEdge(el: HTMLElement): void {
+  edges.set(el, { h: el.clientHeight, bottom: el.scrollTop + el.clientHeight });
+}
+export function viewEdgeOf(el: HTMLElement): { h: number; bottom: number } | null {
+  return edges.get(el) ?? null;
+}
+
 /** An exact landing. Returns where the list really is (the browser clamps). */
 export function setScrollTop(el: HTMLElement, top: number): number {
   el.scrollTop = top;
+  noteViewEdge(el);
   return el.scrollTop;
 }
 
 /** An exact move by `delta` (a hold's correction, a forwarded wheel). */
 export function scrollByPx(el: HTMLElement, delta: number): number {
   el.scrollTop += delta;
+  noteViewEdge(el);
   return el.scrollTop;
 }
 
@@ -64,35 +84,29 @@ export function scrollRowIntoView(row: Element, block: ScrollLogicalPosition = '
   row.scrollIntoView({ block });
 }
 
-/** The glide's smallest step: its tail ends in a few frames instead of creeping a pixel a frame.
- *  4, not 2 (Simulator 12 Dec, W2): the last ~20 px took 8 frames at 2 px and the follow caught
- *  up in 333 ms (bar: <= 300); 4 px stays far under the 8 px/frame a line may move. */
+/** The glide's smallest step: its tail ends in a few frames instead of creeping a pixel a frame. */
 const GLIDE_MIN_STEP = 4;
 /** This close, the glide lands on the target. */
-const GLIDE_LAND_PX = 4;
-/** Up to this far (a paragraph, three or four lines: the stream lands a few lines at once) the step
- *  is capped at FOLLOW_MAX_STEP; past it the cap grows smoothly with the extra distance (no seam at
- *  the threshold; a tall card glides in a few frames, never crawls). Simulator 12 Dec: an 87 px
- *  chunk stepped 13 px/frame under the old two-line (80 px) threshold. */
-const GLIDE_LINE_PX = 120;
-const FOLLOW_FAR_SHARE = 0.25;
+const GLIDE_LAND_PX = 8;
+/** A frame's length when none was measured, and the longest one a step is computed for (a frame
+ *  that was held back never turns into one long jump's worth of "catching up"). */
+const FRAME_MS = 1000 / 60;
+const FRAME_MAX_MS = 50;
 
-/** Pure: one frame of the phone glide. Farther than one screen (`view`: an opening, a history
- *  landing, a re-home, a card taller than the view) it lands at once: only growth he can see
- *  glides. Else FOLLOW_EASE of the distance, at least GLIDE_MIN_STEP, at most FOLLOW_MAX_STEP for a
- *  paragraph (a growing share past that), landing exactly within GLIDE_LAND_PX + GLIDE_MIN_STEP (a step never
- *  leaves it under 1 px short, so the loop always lands). */
-export function glideStep(from: number, to: number, view = 0): number {
+/** Pure: one frame of the phone glide, `dt` ms after the last. Farther than one screen (`view`: an
+ *  opening, a history landing, a re-home, a card taller than the view) it lands at once: only
+ *  growth he can see glides. Else it closes 1 - e^(-dt / FOLLOW_TAU_MS) of the distance (at least
+ *  GLIDE_MIN_STEP), and lands exactly within GLIDE_LAND_PX: a line is there in under 100 ms, a
+ *  screenful in under FOLLOW_SETTLE_MS, and no step is ever the whole of a line. */
+export function glideStep(from: number, to: number, view = 0, dt = FRAME_MS): number {
   const d = to - from;
   const a = Math.abs(d);
-  // Within one smallest step of landing, land (<= 8 px: never a sub-pixel remainder the follow's
-  // own at-the-bottom check could stop short on).
-  if (a <= GLIDE_LAND_PX + GLIDE_MIN_STEP || (view > 0 && a > view)) return to;
-  const cap = FOLLOW_MAX_STEP + Math.max(0, a - GLIDE_LINE_PX) * FOLLOW_FAR_SHARE;
-  return from + Math.sign(d) * Math.min(cap, Math.max(GLIDE_MIN_STEP, a * FOLLOW_EASE));
+  if (a <= GLIDE_LAND_PX || (view > 0 && a > view)) return to;
+  const share = 1 - Math.exp(-Math.min(FRAME_MAX_MS, Math.max(1, dt)) / FOLLOW_TAU_MS);
+  return from + Math.sign(d) * Math.min(a, Math.max(GLIDE_MIN_STEP, a * share));
 }
 
-interface Glide { frame: number; target: number; canWrite: (from: number, to: number) => boolean; onStep?: (top: number) => void }
+interface Glide { frame: number; at: number; target: number; canWrite: (from: number, to: number) => boolean; onStep?: (top: number) => void }
 const glides = new WeakMap<HTMLElement, Glide>();
 
 /**
@@ -106,21 +120,26 @@ export function glideScrollTo(
   onStep?: (top: number) => void,
 ): void {
   let g = glides.get(el);
-  if (!g) { g = { frame: 0, target, canWrite, onStep }; glides.set(el, g); }
+  if (!g) { g = { frame: 0, at: 0, target, canWrite, onStep }; glides.set(el, g); }
   g.target = target;
   g.canWrite = canWrite;
   g.onStep = onStep;
   if (g.frame) return;
   const run = g;
-  const tick = () => {
+  const tick = (now: number) => {
     run.frame = 0;
+    const dt = run.at > 0 && now > run.at ? now - run.at : FRAME_MS;
+    run.at = now;
     const to = Math.min(run.target, el.scrollHeight - el.clientHeight);
-    if (!el.isConnected || !run.canWrite(el.scrollTop, to)) return;
+    if (!el.isConnected || !run.canWrite(el.scrollTop, to)) { run.at = 0; return; }
     // Reduced motion: no glide, the list lands (C5).
-    el.scrollTop = reducedMotion() ? to : glideStep(el.scrollTop, to, el.clientHeight);
+    el.scrollTop = reducedMotion() ? to : glideStep(el.scrollTop, to, el.clientHeight, dt);
+    noteViewEdge(el);
     run.onStep?.(el.scrollTop);
     if (Math.abs(to - el.scrollTop) >= 1) run.frame = requestAnimationFrame(tick);
+    else run.at = 0;
   };
+  run.at = 0;
   run.frame = requestAnimationFrame(tick);
 }
 
@@ -135,7 +154,7 @@ export function followReleased(wasFollowing: boolean, next: boolean): boolean {
 export function stopGlide(el: HTMLElement | null | undefined): void {
   if (!el) return;
   const g = glides.get(el);
-  if (g?.frame) { cancelAnimationFrame(g.frame); g.frame = 0; }
+  if (g?.frame) { cancelAnimationFrame(g.frame); g.frame = 0; g.at = 0; }
 }
 
 /** Is a glide of this list running (a feed's own scroll events then are not him leaving the end)? */
@@ -164,6 +183,7 @@ export function followBottom(el: HTMLElement, opts: { drawn: boolean }): void {
   }
   stopGlide(el);
   el.scrollTop = el.scrollHeight;
+  noteViewEdge(el);
 }
 
 export interface DragDismissState { fromX: number; fromY: number; way: 'v' | 'h' | null; done: boolean }

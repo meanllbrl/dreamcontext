@@ -22,6 +22,7 @@ import { modelLabelFor, type ModelConfig } from '../../lib/agentComposer';
 import { usePhoneGlass } from '../../hooks/usePhoneLayout';
 import { PhoneChatInfo, openComposerModel, publishSuperDoor, usePhonePaneEvent, type PhoneChatIdentity } from '../phone/PhoneChatInfo';
 import { PendingVoiceBubbles } from './chat/PendingVoiceBubbles';
+import { usePendingVoice } from '../../lib/voice/pendingVoice';
 import { PhoneAvatar } from '../phone/glass/PhoneChatRow';
 import { dayKeyOf, phoneDayLabel } from '../phone/phoneDays';
 import { useRunMembers } from './chat/runMembers';
@@ -117,8 +118,8 @@ import { isOwnSend } from './chat/ownSend';
 import { lineHostOf, useSuperUnread } from './super/useSuperUnread';
 import { useUnreadJump } from './super/useUnreadJump';
 import { haptic } from '../../lib/haptics';
-import { answerAfterOwn, answerRowAfter, followStep, ownAnchorIndex, shouldWrite } from './super/superScroll';
-import { followReleased, glideScrollTo, scrollByPx, scrollRowIntoView, scrollSmooth, setScrollTop, stopGlide, useChatScroller } from '../../hooks/useChatScroller';
+import { INPUT_QUIET_MS, answerAfterOwn, answerRowAfter, followGlides, followStep, keepBottomEdge, ownAnchorIndex, ownSendLanding, shouldWrite } from './super/superScroll';
+import { followReleased, glideScrollTo, gliding, noteViewEdge, scrollByPx, scrollRowIntoView, scrollSmooth, setScrollTop, stopGlide, useChatScroller, viewEdgeOf } from '../../hooks/useChatScroller';
 import { SuperQuestionLine } from './super/SuperQuestionLine';
 import { afterDraw, clearThreadFilter, lastClearOf, setThreadAnchor, setThreadHider, useThreadFilter, type ThreadAnchor } from './super/superThreadFilter';
 import { requestRowDetail } from './super/agendaRowDetail';
@@ -1202,6 +1203,10 @@ export function ChatPane({
     const host = rows[i].previousElementSibling;
     return host instanceof HTMLElement && host.hasAttribute('data-reply-strip') && host.parentElement === contentRef.current ? contentTopOf(host, el) : spans[i].top;
   }, [itemRows]);
+  /** Is a turn running, and when he last sent: what the follow glides for (`followGlides`). */
+  const busyRef = useRef(false);
+  busyRef.current = !!session.busy;
+  const sentAtRef = useRef(-Infinity);
   /** `captureAnchor` is defined further down; the follow's stop re-takes the hold through this. */
   const captureAnchorRef = useRef<() => void>(() => {});
   /** The follow's glide on a phone (`easeStep`): one loop, its target re-aimed by every step. Any
@@ -1224,9 +1229,14 @@ export function ChatPane({
       clearance: RAIL_CLEARANCE,
     });
     if (shouldWrite(el.scrollTop, top, lastActivityAtRef.current, performance.now())) {
-      // A phone glides there (`easeStep`); a computer's view lands at once, as before.
-      if (scrollMirrorsWait() && top > el.scrollTop) easeFollowTo(el, top);
+      // A phone glides to growth he is watching arrive (`followGlides`); everything else, and a
+      // computer's view, lands at once, in this frame.
+      if (scrollMirrorsWait() && followGlides({
+        distance: top - el.scrollTop, view: el.clientHeight, busy: !!busyRef.current,
+        sinceSendMs: performance.now() - sentAtRef.current, gliding: gliding(el),
+      })) easeFollowTo(el, top);
       else {
+        stopGlide(el);
         setScrollTop(el, top);
         prevTopRef.current = el.scrollTop;
         restoreTopRef.current = el.scrollTop;
@@ -1262,21 +1272,40 @@ export function ChatPane({
   }, [superStep]);
 
   /** His own choice of the end (his send, Latest): straight to the bottom, the follow begins there.
-   *  `own`: the item id of the message he just sent, the new answer's anchor. */
-  const placeAtBottom = useCallback((own: string | null) => {
+   *  `own`: the item id of the message he just sent, the new answer's anchor. `ownRow`: his
+   *  message's row when it has no item yet (a voice message still being written out). When what
+   *  trails the list is taller than the view (a question card that waits), the view lands with his
+   *  message on screen instead and rests there (`ownSendLanding`). */
+  const placeAtBottom = useCallback((own: string | null, ownRow: HTMLElement | null = null) => {
     const el = scrollRef.current;
     stickRef.current = true;
     setPinned(true);
     setComposerFolded(false);
     takeAnchor(own);
+    if (own || ownRow) sentAtRef.current = performance.now();
     if (!el || el.clientHeight === 0) return;
+    const row = ownRow ?? (own ? itemRows().find((r) => r.dataset.itemId === own) ?? null : null);
+    const { top, short } = ownSendLanding({
+      maxTop: el.scrollHeight - el.clientHeight,
+      ownTop: row ? contentTopOf(row, el) : null,
+      clearance: RAIL_CLEARANCE,
+    });
     // Already there (a send at the bottom): no write, a zero-distance write is a frame's work for nothing.
-    if (el.scrollHeight - el.clientHeight - el.scrollTop < 1) return;
-    stopGlide(el);
-    setScrollTop(el, el.scrollHeight);
-    prevTopRef.current = el.scrollTop;
-    restoreTopRef.current = el.scrollTop;
-  }, [takeAnchor]);
+    if (Math.abs(top - el.scrollTop) >= 1) {
+      stopGlide(el);
+      setScrollTop(el, top);
+      prevTopRef.current = el.scrollTop;
+      restoreTopRef.current = el.scrollTop;
+    }
+    if (short) {
+      // His message is on screen and the end is not: the view rests here, the answer grows under it.
+      stopGlide(el);
+      stickRef.current = false;
+      setPinned(false);
+      setAtBottom(false);
+      captureAnchorRef.current();
+    }
+  }, [takeAnchor, itemRows]);
   // A turn ended while the view follows: the next answer (an event turn, a report) starts fresh
   // from here, so the follow stops at ITS start, not at the start of the one just read.
   const busyNow = session.busy;
@@ -2272,9 +2301,27 @@ export function ChatPane({
     const el = scrollRef.current;
     const content = contentRef.current;
     if (!el || !content || typeof ResizeObserver === 'undefined') return;
+    noteViewEdge(el);
     const ro = new ResizeObserver(() => {
+      // The scroller's OWN box changed (the keyboard, the composer growing): on a phone the view
+      // keeps its bottom edge in this same frame, following or not, never a glide after it
+      // (`keepBottomEdge`). A computer keeps the reader's row, as before. Never under his finger:
+      // a drag that puts the keyboard away keeps the rows he is dragging.
+      const was = viewEdgeOf(el);
+      const boxH = el.clientHeight;
+      if (scrollMirrorsWait() && was && was.h > 0 && boxH > 0 && was.h !== boxH && !glideRef.current
+        && performance.now() - lastActivityAtRef.current >= INPUT_QUIET_MS) {
+        const to = keepBottomEdge(was.bottom, boxH);
+        if (Math.abs(to - el.scrollTop) >= 1) {
+          setScrollTop(el, to);
+          prevTopRef.current = el.scrollTop;
+          restoreTopRef.current = el.scrollTop;
+          if (!stickRef.current) captureAnchor();
+        }
+      }
       if (stickRef.current) scrollToBottom();
       else holdAnchorSteady();
+      noteViewEdge(el);
       // Content growing below a resting view moves no offset and fires no scroll event. A view
       // that follows counts as at the end: on a phone the follow glides a few frames behind the
       // newest line (`easeFollowTo`), and ↓ must not blink in and out under every line.
@@ -2287,7 +2334,7 @@ export function ChatPane({
     ro.observe(el);
     ro.observe(content);
     return () => ro.disconnect();
-  }, [scrollToBottom, holdAnchorSteady]);
+  }, [scrollToBottom, holdAnchorSteady, captureAnchor]);
 
   // The one height change the observer above CANNOT see: a re-home. `appendChild`-ing the
   // session's container into another slot zeroes `scrollTop` on every scroller inside it
@@ -3518,10 +3565,10 @@ export function ChatPane({
     placeAtBottom(null);
     refocusComposer();
   };
-  /** A message he queued (⌥⏎, or ⏎ while a turn cannot take it) moves the Super view at his press;
+  /** A message he queued (⌥⏎, or ⏎ while a turn cannot take it) moves the view at his press, in
+   *  every chat (owner 2026-12-13: a send mid-turn moved nothing outside the Super's own pane);
    *  its later arrival from the queue moves nothing (`queued` items, rule 1, r1). */
   const onQueued = () => {
-    if (!superView) return;
     jumpHeldRef.current = false;
     stopGlideRef.current();
     placeAtBottom(null);
@@ -3558,6 +3605,8 @@ export function ChatPane({
   const lastUserItemId = lastOwnItem?.id;
   /** The newest own message at mount: the re-arm runs on mount too, and that is no send (r1 C5). */
   const sentIdRef = useRef(lastUserItemId);
+  /** A pending voice bubble just turned into its item (see the voice effect below). */
+  const voiceLandedRef = useRef(false);
   useLayoutEffect(() => {
     if (!lastUserItemId) return;
     // A resumed history arriving changes the id too, but it is no send: in an ordinary chat a
@@ -3565,6 +3614,13 @@ export function ChatPane({
     const sent = sentIdRef.current !== lastUserItemId
       && (superView || Date.now() - (lastOwnItem?.ts ?? 0) < FRESH_SEND_MS);
     sentIdRef.current = lastUserItemId;
+    // A voice message whose words just arrived: the view went to it when it was sent.
+    const voiceArrived = voiceLandedRef.current;
+    voiceLandedRef.current = false;
+    if (sent && voiceArrived) {
+      if (stickRef.current) takeAnchor(lastUserItemId);
+      return;
+    }
     // The Super chat moves for his send only (rule 1): the mount is no send, and an echo of a
     // message typed elsewhere never counts as one (lastOwnItem skips it).
     // An ordinary chat opening lands at its end (the follow, uncapped: nothing new is taken yet).
@@ -3578,7 +3634,25 @@ export function ChatPane({
     // follow stops with the new answer's start in view; the rest waits behind ↓.
     placeAtBottom(lastUserItemId);
     riseFromComposer(scrollRef.current, lastUserItemId);
-  }, [lastUserItemId, superView, setStick, scrollToBottom, placeAtBottom]);
+  }, [lastUserItemId, superView, setStick, scrollToBottom, placeAtBottom, takeAnchor]);
+
+  // HIS VOICE MESSAGE IS A SEND TOO (owner 2026-12-13: "ses kaydı attığım zaman normal mesaj
+  // atmışım gibi benim mesajıma kaydırmıyor"). It goes out before its words (a bubble at the end of
+  // the list with no item yet), so the re-arm above never saw it: the view now lands on that
+  // bubble the moment it is drawn. When its words arrive it becomes an ordinary item, and that
+  // arrival is the same message, not a second send: it moves nothing (`voiceLandedRef`).
+  const pendingVoiceCount = usePendingVoice(readOnly ? null : session).items.length;
+  const pendingVoiceWasRef = useRef(pendingVoiceCount);
+  useLayoutEffect(() => {
+    const was = pendingVoiceWasRef.current;
+    pendingVoiceWasRef.current = pendingVoiceCount;
+    if (pendingVoiceCount < was) { voiceLandedRef.current = true; return; }
+    if (pendingVoiceCount === was) return;
+    const rows = contentRef.current?.querySelectorAll<HTMLElement>(':scope > [data-testid="pending-voice"]');
+    jumpHeldRef.current = false;
+    stopGlideRef.current();
+    placeAtBottom(null, rows?.length ? rows[rows.length - 1] : null);
+  }, [pendingVoiceCount, placeAtBottom]);
 
   // The filter's motion (owner 2026-11-17, "küt diye değil"): the shown entries fade up into place
   // (ChatPane.css). Placements measure rows by their rects: this commit's layout effects run while
@@ -3651,6 +3725,9 @@ export function ChatPane({
           ref={scrollRef}
           onScroll={(e) => {
             const el = e.currentTarget;
+            // A scroll with the box as last measured is a real move of the view: its bottom edge
+            // is noted. One that comes with a box change (the browser's clamp) is the observer's.
+            if (el.clientHeight === viewEdgeOf(el)?.h) noteViewEdge(el);
             dayChipOnScroll(el, draggingRef.current || performance.now() - lastActivityAtRef.current < 1500);
             const metrics = {
               scrollTop: el.scrollTop,

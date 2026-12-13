@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
-  INPUT_QUIET_MS, answerRowAfter, followStep, ownAnchorIndex, shouldWrite,
+  FOLLOW_AFTER_SEND_MS, INPUT_QUIET_MS, answerRowAfter, followGlides, followStep, keepBottomEdge, ownAnchorIndex, ownSendLanding, shouldWrite,
 } from '../../dashboard/src/components/sleepy/super/superScroll';
 import { landingFor } from '../../dashboard/src/components/sleepy/super/superUnread';
 import { isOwnSend } from '../../dashboard/src/components/sleepy/chat/ownSend';
@@ -95,6 +95,102 @@ describe('the Super chat scrolls like Telegram (owner 2026-11-13, rule C)', () =
     expect(landingFor('question', 470, 500)).toBe(30);
     expect(500 - landingFor('question', 470, 500)).toBeGreaterThanOrEqual(470);
     expect(landingFor('question', 584, 459)).toBe(12);
+  });
+});
+
+describe('his own send lands on HIS message (owner 2026-12-13)', () => {
+  it('at the end of the list his message is the last thing: the view goes to the end', () => {
+    // 5000 px of content, a 600 px view, his 48 px message at the very end.
+    expect(ownSendLanding({ maxTop: 4400, ownTop: 4952, clearance: CLEAR })).toEqual({ top: 4400, short: false });
+  });
+  it('a question card taller than the view trails the list: his message is on screen, not the bare end', () => {
+    // His message at 4400, then a 486 px card and its margins: the end would put him 100 px above the view.
+    const r = ownSendLanding({ maxTop: 4500, ownTop: 4400, clearance: CLEAR });
+    expect(r).toEqual({ top: 4336, short: true });
+    // On screen: under the top by the clearance.
+    expect(4400 - r.top).toBe(CLEAR);
+  });
+  it('a short card under his message still fits: the end', () => {
+    expect(ownSendLanding({ maxTop: 4400, ownTop: 4700, clearance: CLEAR }).short).toBe(false);
+  });
+  it('no row to measure (a queued message, Latest): the end; never a negative offset', () => {
+    expect(ownSendLanding({ maxTop: 4400, ownTop: null, clearance: CLEAR })).toEqual({ top: 4400, short: false });
+    expect(ownSendLanding({ maxTop: -20, ownTop: null, clearance: CLEAR }).top).toBe(0);
+    expect(ownSendLanding({ maxTop: 300, ownTop: 10, clearance: CLEAR })).toEqual({ top: 0, short: true });
+  });
+  it('the pane lands text, photo, voice and a queued message through it, and rests when short', () => {
+    const pane = readFileSync('dashboard/src/components/sleepy/ChatPane.tsx', 'utf8');
+    const body = pane.slice(pane.indexOf('const placeAtBottom = useCallback'), pane.indexOf('}, [takeAnchor, itemRows]);'));
+    expect(body).toContain('ownSendLanding({');
+    expect(body).toMatch(/if \(short\) \{[\s\S]*?stickRef\.current = false;[\s\S]*?captureAnchorRef\.current\(\);/);
+    // A voice message is a send the moment its bubble is drawn; its words arriving later move nothing.
+    expect(pane).toMatch(/placeAtBottom\(null, rows\?\.length \? rows\[rows\.length - 1\] : null\);/);
+    expect(pane).toMatch(/if \(sent && voiceArrived\) \{\n\s+if \(stickRef\.current\) takeAnchor\(lastUserItemId\);\n\s+return;/);
+    // A message queued mid-turn moves the view in every chat, the phone's mirror included.
+    const queued = pane.slice(pane.indexOf('const onQueued = () => {'), pane.indexOf('// A stage strip is not something the owner sent'));
+    expect(queued).not.toContain('superView');
+    expect(queued).toContain('placeAtBottom(null);');
+  });
+});
+
+describe('the keyboard keeps the bottom edge (owner 2026-12-13, "klavye açılıyor, fırlıyor, zıplıyor")', () => {
+  it('the keyboard up: the offset grows by what the box lost, so the last line stays on the composer', () => {
+    // 844 -> 508 screen: the list's box goes 554 -> 218. At the end (max 4294) and further up alike.
+    expect(keepBottomEdge(4294 + 554, 218)).toBe(4294 + 336);
+    expect(keepBottomEdge(3000 + 554, 218)).toBe(3336);
+  });
+  it('the keyboard down puts the view back exactly, over as many frames as its slide takes', () => {
+    const edge = 3000 + 554;
+    let top = keepBottomEdge(edge, 218);
+    for (const h of [236, 341, 461, 510, 534, 551, 554]) top = keepBottomEdge(edge, h);
+    expect(top).toBe(3000);
+    expect(keepBottomEdge(100 + 218, 554)).toBe(0);
+  });
+  it('the box growing at the end is not corrected twice: the browser has clamped the offset already', () => {
+    // At the end with the keyboard up (offset 4630 of a 4848 list, box 218); the box grows to 554
+    // and the browser clamps the offset to 4294 before anyone is told. The edge was 4848: 4294.
+    expect(keepBottomEdge(4630 + 218, 554)).toBe(4294);
+  });
+  it('the pane applies it in the ResizeObserver, before the paint, on a phone, pinned or not, with no glide', () => {
+    const pane = readFileSync('dashboard/src/components/sleepy/ChatPane.tsx', 'utf8');
+    const ro = pane.slice(pane.indexOf('noteViewEdge(el);\n    const ro = new ResizeObserver'), pane.indexOf('ro.observe(el);'));
+    expect(ro).toMatch(/const was = viewEdgeOf\(el\);\n\s+const boxH = el\.clientHeight;\n\s+if \(scrollMirrorsWait\(\) && was && was\.h > 0 && boxH > 0 && was\.h !== boxH && !glideRef\.current\n\s+&& performance\.now\(\) - lastActivityAtRef\.current >= INPUT_QUIET_MS\) \{\n\s+const to = keepBottomEdge\(was\.bottom, boxH\);/);
+    // The edge is re-read on a real scroll only, never on the clamp that comes with a box change.
+    expect(pane).toContain('if (el.clientHeight === viewEdgeOf(el)?.h) noteViewEdge(el);');
+    // The unread jump writes through the engine too, so its landing is the edge the keyboard keeps.
+    expect(readFileSync('dashboard/src/components/sleepy/super/useUnreadJump.ts', 'utf8')).toContain('setScrollTop(scroller, top);');
+    expect(ro).toContain('setScrollTop(el, to);');
+    expect(ro).not.toContain('glideScrollTo');
+    // Before the follow's own step, so a pinned view has nothing left to glide.
+    expect(ro.indexOf('keepBottomEdge(')).toBeLessThan(ro.indexOf('if (stickRef.current) scrollToBottom();'));
+  });
+});
+
+describe('the follow glides only for growth he is watching arrive (owner 2026-12-13)', () => {
+  const idle = { distance: 243, view: 554, busy: false, sinceSendMs: 60_000, gliding: false };
+  it('an opening, a history landing and a picture loading in a chat at rest land in the same frame', () => {
+    expect(followGlides(idle)).toBe(false);
+    expect(followGlides({ ...idle, distance: 1468 })).toBe(false);
+  });
+  it('an answer being written and the reply to his send glide', () => {
+    expect(followGlides({ ...idle, busy: true })).toBe(true);
+    expect(followGlides({ ...idle, sinceSendMs: 300 })).toBe(true);
+    expect(followGlides({ ...idle, sinceSendMs: FOLLOW_AFTER_SEND_MS })).toBe(false);
+  });
+  it('farther than the view lands even mid-turn; a glide already running is re-aimed, not cut', () => {
+    expect(followGlides({ ...idle, busy: true, distance: 555 })).toBe(false);
+    expect(followGlides({ ...idle, gliding: true })).toBe(true);
+    expect(followGlides({ ...idle, gliding: true, distance: 900 })).toBe(false);
+  });
+  it('nothing to move, or an unmeasured view: no glide', () => {
+    expect(followGlides({ ...idle, busy: true, distance: 0 })).toBe(false);
+    expect(followGlides({ ...idle, busy: true, view: 0 })).toBe(false);
+  });
+  it('the pane asks it in the one follow step', () => {
+    const pane = readFileSync('dashboard/src/components/sleepy/ChatPane.tsx', 'utf8');
+    const step = pane.slice(pane.indexOf('const superStep = useCallback'), pane.indexOf('}, [superAnchorTop, easeFollowTo]);'));
+    expect(step).toMatch(/if \(scrollMirrorsWait\(\) && followGlides\(\{/);
+    expect(step).toContain('})) easeFollowTo(el, top);');
   });
 });
 

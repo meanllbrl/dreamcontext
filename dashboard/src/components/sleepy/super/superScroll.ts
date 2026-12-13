@@ -73,6 +73,48 @@ export function answerAfterOwn(rowCount: number, own: number): number {
   return own >= 0 && own + 1 < rowCount ? own + 1 : -1;
 }
 
+/**
+ * WHERE HIS OWN SEND LANDS (owner 2026-12-13: "ses kaydı attığım zaman normal mesaj atmışım gibi
+ * benim mesajıma kaydırmıyor"). Text, photo, voice alike: the end of the list, where his message
+ * is the last thing. When something taller than the view trails the list (a question card that
+ * waits), the bare end would leave his message off screen above it: then the view lands with his
+ * message at the top instead (`short`), and does not follow on to the end.
+ */
+export function ownSendLanding(input: { maxTop: number; ownTop: number | null; clearance: number }): { top: number; short: boolean } {
+  const end = Math.max(0, input.maxTop);
+  if (input.ownTop === null) return { top: end, short: false };
+  const cap = Math.max(0, input.ownTop - input.clearance);
+  return cap < end - 1 ? { top: cap, short: true } : { top: end, short: false };
+}
+
+/**
+ * THE LIST'S BOX CHANGED HEIGHT (owner 2026-12-13: "klavye açılıyor, fırlıyor, zıplıyor"; "Telegram'da
+ * kaymıyor"). A keyboard coming up or going away and a composer growing a line change the
+ * SCROLLER, never the content. On a phone the view keeps its BOTTOM edge then, whether it follows
+ * or rests further up: what he read last stays right above the composer, in the same frame, with
+ * no glide. `bottomBefore` is where the edge was in the content (offset + height) with the old
+ * box, as the scroll engine noted it at its last write or his last scroll (`viewEdgeOf`): an
+ * absolute place, so nothing adds up over the frames of a keyboard's slide, and the offset as it
+ * is now is never trusted (when the box grows at the end the browser has already clamped it).
+ */
+export function keepBottomEdge(bottomBefore: number, heightNow: number): number {
+  return Math.max(0, bottomBefore - heightNow);
+}
+
+/**
+ * DOES THE FOLLOW GLIDE, OR LAND? (owner 2026-12-13: "önce yukarıdan kayıyor sonra tekrar yukarı
+ * dönüp tekrar kayıyor"). A glide is for growth he is watching arrive: an answer being written, a
+ * step, the reply to what he just sent. Everything else lands in the same frame, before it is
+ * painted: an opening, a history landing, a picture that finishes loading in a chat at rest, a
+ * distance longer than the view. A glide already running is re-aimed, never cut.
+ */
+export function followGlides(input: { distance: number; view: number; busy: boolean; sinceSendMs: number; gliding: boolean }): boolean {
+  if (input.distance <= 0 || input.view <= 0 || input.distance > input.view) return false;
+  return input.gliding || input.busy || input.sinceSendMs < FOLLOW_AFTER_SEND_MS;
+}
+/** After his send the answer's first rows may land before the turn reads as busy. */
+export const FOLLOW_AFTER_SEND_MS = 2000;
+
 /** His own message as the anchor, unless it is taller than the view can hold with the answer's
  *  first line under it: then the row after it (the reply's start) is what must stay in view, and
  *  until that row exists there is nothing to stop at yet (-1). */

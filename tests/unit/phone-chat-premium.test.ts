@@ -79,7 +79,8 @@ describe('easeStep: the follow glides on a phone (item 3)', () => {
   });
   it('only a phone glides; the computer lands at once', () => {
     const pane = readFileSync('dashboard/src/components/sleepy/ChatPane.tsx', 'utf8');
-    expect(pane).toMatch(/if \(scrollMirrorsWait\(\) && top > el\.scrollTop\) easeFollowTo\(el, top\);/);
+    // And a phone only for growth he is watching arrive (`followGlides`, 2026-12-13).
+    expect(pane).toMatch(/if \(scrollMirrorsWait\(\) && followGlides\(\{[\s\S]{0,260}?\}\)\) easeFollowTo\(el, top\);/);
   });
 });
 

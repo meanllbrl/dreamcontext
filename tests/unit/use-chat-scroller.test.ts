@@ -5,7 +5,8 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  FOLLOW_MAX_STEP,
+  FOLLOW_SETTLE_MS,
+  FOLLOW_TAU_MS,
   KEYBOARD_DRAG_DISMISS_PX,
   dragDismisses,
   followReleased,
@@ -14,6 +15,10 @@ import {
   glideScrollTo,
   glideStep,
   gliding,
+  noteViewEdge,
+  scrollByPx,
+  setScrollTop,
+  viewEdgeOf,
   type DragDismissState,
 } from '../../dashboard/src/hooks/useChatScroller';
 import { answerAfterOwn } from '../../dashboard/src/components/sleepy/super/superScroll';
@@ -29,6 +34,7 @@ const ALLOWLIST = [
   'dashboard/src/components/agents/AgentsFeed.tsx',
   'dashboard/src/components/aiteam/TeamConversation.tsx',
   'dashboard/src/components/sleepy/super/PhoneSheet.tsx',
+  'dashboard/src/components/sleepy/super/useUnreadJump.ts',
 ];
 const RAW_WRITE = /\bscrollTop\s*(?:[-+]?=)(?!=)|\.scrollTo\(|\.scrollBy\(|\.scrollIntoView\(/;
 
@@ -51,44 +57,53 @@ describe('one scroll engine (C4)', () => {
   });
 });
 
-describe('the phone glide (C4, flow 5)', () => {
-  it('a line arriving glides: never more than FOLLOW_MAX_STEP a frame, and it lands exactly', () => {
-    for (const d of [26, 42, 80, 87, 120]) {
-      let at = 0;
-      const frames: number[] = [];
-      while (at < d && frames.length < 200) { const next = glideStep(at, d); frames.push(next - at); at = next; }
+describe('the phone glide: short and time based (owner 2026-12-13, "kayma hızı çok yavaş")', () => {
+  /** Frames (at 60 a second) until the glide lands. */
+  const framesTo = (d: number, view = 700, dt = 1000 / 60) => {
+    let at = 0; let n = 0; const steps: number[] = [];
+    while (at !== d && n < 400) { const next = glideStep(at, d, view, dt); steps.push(next - at); at = next; n++; }
+    return { n, steps, at };
+  };
+  it('a line, a paragraph and a whole screenful all land within FOLLOW_SETTLE_MS', () => {
+    for (const d of [26, 42, 87, 120, 300, 486, 600, 700]) {
+      const { n, at } = framesTo(d);
       expect(at).toBe(d);
-      expect(Math.max(...frames)).toBeLessThanOrEqual(FOLLOW_MAX_STEP);
+      expect(n * (1000 / 60)).toBeLessThanOrEqual(FOLLOW_SETTLE_MS);
     }
   });
-  it('a 42 px paragraph is caught up within about a sixth of a second (10 frames)', () => {
-    let at = 0; let n = 0;
-    while (at < 42) { at = glideStep(at, 42); n++; }
-    expect(n).toBeLessThanOrEqual(10);
+  it('a line is there in under 100 ms, and never in one step (no "küt", 12 Dec)', () => {
+    const { n, steps } = framesTo(26);
+    expect(n * (1000 / 60)).toBeLessThan(100);
+    expect(n).toBeGreaterThanOrEqual(3);
+    expect(Math.max(...steps)).toBeLessThanOrEqual(26 / 2);
+  });
+  it('the same time on a 120 Hz screen as on a 60 Hz one (time based, not per frame)', () => {
+    const slow = framesTo(486, 700, 1000 / 60).n * (1000 / 60);
+    const fast = framesTo(486, 700, 1000 / 120).n * (1000 / 120);
+    expect(Math.abs(slow - fast)).toBeLessThan(60);
+    expect(fast).toBeLessThanOrEqual(FOLLOW_SETTLE_MS);
+  });
+  it('a frame that was held back is not one long jump: its step is computed for 50 ms at most', () => {
+    expect(glideStep(0, 600, 700, 400)).toBe(glideStep(0, 600, 700, 50));
+    expect(glideStep(0, 600, 700, 400)).toBeLessThan(600);
+  });
+  it('each step closes the same share of what is left: it decelerates, it never crawls', () => {
+    const { steps } = framesTo(600);
+    for (let i = 1; i < steps.length - 1; i++) expect(steps[i]).toBeLessThanOrEqual(steps[i - 1] + 0.001);
+    expect(Math.min(...steps.slice(0, -1))).toBeGreaterThanOrEqual(4);
   });
   it('farther than one screen lands at once: an opening, a history landing, a re-home (r1)', () => {
     expect(glideStep(0, 6000, 700)).toBe(6000);
     expect(glideStep(5200, 6000, 700)).toBe(6000);
-    // Within a screen but past two lines: a few frames, never a crawl.
-    let at = 0; let n = 0;
-    while (at < 600) { at = glideStep(at, 600, 700); n++; }
-    expect(n).toBeLessThanOrEqual(30);
   });
-  it('a line or two still glides at <= FOLLOW_MAX_STEP with the view given', () => {
-    for (const d of [26, 42, 80, 87, 120]) {
-      let at = 0;
-      while (at < d) { const next = glideStep(at, d, 700); expect(next - at).toBeLessThanOrEqual(FOLLOW_MAX_STEP); at = next; }
-    }
-  });
-  it('no seam: the cap grows smoothly past a paragraph (Simulator 12 Dec: 87 px stepped 13 px)', () => {
-    const first = (d: number) => glideStep(0, d, 700);
-    expect(first(121) - first(120)).toBeLessThan(1);
-    expect(first(87)).toBeLessThanOrEqual(FOLLOW_MAX_STEP);
-  });
-  it('never moves the wrong way and never overshoots upward either', () => {
-    expect(glideStep(100, 40)).toBeGreaterThanOrEqual(100 - FOLLOW_MAX_STEP);
+  it('never moves the wrong way and never overshoots, upward either', () => {
     expect(glideStep(100, 40)).toBeLessThan(100);
+    expect(glideStep(100, 40)).toBeGreaterThanOrEqual(40);
     expect(glideStep(40.6, 40)).toBe(40);
+    expect(glideStep(0, 9)).toBeLessThanOrEqual(9);
+  });
+  it('the time constant is well under a tenth of a second', () => {
+    expect(FOLLOW_TAU_MS).toBeLessThanOrEqual(80);
   });
 });
 
@@ -111,7 +126,8 @@ describe('glideScrollTo and followBottom', () => {
     glideScrollTo(el, 60, () => allow);
     expect(gliding(el)).toBe(true);
     f.run(3);
-    expect(el.scrollTop).toBe(3 * FOLLOW_MAX_STEP);
+    expect(el.scrollTop).toBeGreaterThan(0);
+    expect(el.scrollTop).toBeLessThan(60);
     allow = false;
     f.run(1);
     expect(f.pending()).toBe(0);
@@ -157,6 +173,31 @@ describe('glideScrollTo and followBottom', () => {
     const el = fakeList(1000, 400);
     followBottom(el, { drawn: false });
     expect(el.scrollTop).toBe(1000);
+  });
+});
+
+describe('the engine knows where the view\'s bottom edge is, at every write (owner 2026-12-13)', () => {
+  const list = (top: number, client: number) => ({ scrollTop: top, scrollHeight: 5000, clientHeight: client, isConnected: true } as unknown as HTMLElement);
+  it('a landing, a move by a delta and a note of his own scroll all record offset + height', () => {
+    const el = list(0, 554);
+    expect(viewEdgeOf(el)).toBeNull();
+    setScrollTop(el, 2886);
+    expect(viewEdgeOf(el)).toEqual({ h: 554, bottom: 2886 + 554 });
+    scrollByPx(el, -135);
+    expect(viewEdgeOf(el)).toEqual({ h: 554, bottom: 2751 + 554 });
+    el.scrollTop = 1000;
+    noteViewEdge(el);
+    expect(viewEdgeOf(el)).toEqual({ h: 554, bottom: 1554 });
+  });
+  it('the glide notes it each frame, so a keyboard coming up mid-glide keeps the right edge', () => {
+    const q: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { q.push(cb); return q.length; });
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const el = list(1000, 554);
+    glideScrollTo(el, 1200);
+    q.shift()!(0);
+    expect(viewEdgeOf(el)).toEqual({ h: 554, bottom: el.scrollTop + 554 });
+    vi.unstubAllGlobals();
   });
 });
 
