@@ -23,6 +23,18 @@ export function noteTakeStored(): void {
  *  Mac (`url`, kept there for good: owner 2026-12-05). */
 export interface BubbleTake { ref: string; ms: number; blob?: Blob; url?: string }
 
+/** The takes sent from this page, by ref: what the bubble that waited for its words already
+ *  played. The message they became draws as a voice bubble in its FIRST frame from here; looked
+ *  up only in the phone's store (asynchronous) it drew as a text bubble first and grew 71 px a
+ *  frame later. A few are enough: after a reload the store and the Mac answer as before. */
+const sentTakes = new Map<string, BubbleTake>();
+export function noteTakeSent(take: BubbleTake): void {
+  if (!take.ref || (!take.blob && !take.url)) return;
+  sentTakes.delete(take.ref);
+  sentTakes.set(take.ref, take);
+  while (sentTakes.size > 8) sentTakes.delete(sentTakes.keys().next().value as string);
+}
+
 /** A voice note kept on the Mac, by its ref (null for a short take, which the Mac does not keep).
  *  Asked once per ref and vault: a bubble redrawn never asks again. */
 const macTakes = new Map<string, Promise<BubbleTake | null>>();
@@ -51,7 +63,7 @@ function macTake(ref: string, vault: string | null): Promise<BubbleTake | null> 
  *  looking and when there is none. */
 export function useTakeAudio(item: { text: string; ts: number; voiceTake?: { ref: string } }, conversationId: string, on: boolean): BubbleTake | null {
   const { vault } = useVaultId();
-  const [take, setTake] = useState<BubbleTake | null>(null);
+  const [take, setTake] = useState<BubbleTake | null>(() => (on ? sentTakes.get(item.voiceTake?.ref ?? '') ?? null : null));
   const [tick, setTick] = useState(storedTick);
   useEffect(() => {
     if (!on) return undefined;
@@ -67,7 +79,8 @@ export function useTakeAudio(item: { text: string; ts: number; voiceTake?: { ref
     void (async () => {
       const found: BubbleTake | null = (ref ? await getByRef(ref) : null) ?? (conversationId && text ? await getByChat(conversationId, text, item.ts) : null)
         ?? (ref ? await macTake(ref, vault) : null);
-      if (live) setTake(found);
+      // Not found yet (its write to the store is still on its way): what was sent stays drawn.
+      if (live) setTake(found ?? sentTakes.get(ref) ?? null);
     })();
     return () => { live = false; };
   }, [on, ref, conversationId, text, item.ts, tick, vault]);

@@ -31,7 +31,7 @@ import type { ToolPick } from './chat/ComposerMenus';
 import { isJudgeRole } from '../../lib/agentRoles';
 import type { QuestLineage, QuestView } from '../../lib/quest';
 import {
-  classifyReference, subAgentToolUseIds, isGuardedCommand, turnHasVisibleProgress, workingPillShown,
+  classifyReference, subAgentToolUseIds, isGuardedCommand, turnHasVisibleProgress, workingPillShown, answerStandsInForRun,
   nextStickToBottom, nextComposerFolded, nextRestoreTop, isAtBottom, screenScaleOf, wheelIntent, keyIntent, touchIntent, isStreamGrowth,
   nextFirstShown, splitWindow, anchorHoldCorrection, revealZonePx, shouldAutoReveal, revealPath, chainedRevealStep,
   remainingSettleMs, SCROLL_SETTLE_MS, segmentToolRuns, toolRunKeyItem,
@@ -3166,8 +3166,10 @@ export function ChatPane({
       let j = i + 1;
       while (j < segs.length && segs[j].kind === 'single' && rendersNothing((segs[j] as { item: ChatItem }).item)) j += 1;
       const next = segs[j];
-      // An answer that draws nothing (whitespace only) cannot stand in for the run: the chip stays.
-      if (!next || next.kind !== 'single' || next.item.kind !== 'text' || !next.item.text?.trim() || doneRepeats.has(next.item.id)) return;
+      // An answer that draws nothing (finished, whitespace only) cannot stand in for the run: the
+      // chip stays. An open one stands in from its first commit, so the line and the answer row
+      // swap in ONE commit and the tail never dips (`answerStandsInForRun`).
+      if (!next || next.kind !== 'single' || next.item.kind !== 'text' || !answerStandsInForRun(next.item) || doneRepeats.has(next.item.id)) return;
       hostedRuns.add(runKeyOf(seg.items));
     });
   }

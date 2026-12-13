@@ -20,7 +20,7 @@ vi.mock('../../dashboard/src/context/I18nContext.js', () => ({
 let glass = true;
 vi.mock('../../dashboard/src/hooks/usePhoneLayout.js', () => ({ usePhoneGlass: () => glass }));
 
-const { publishPendingVoice, readPendingVoice } = await import('../../dashboard/src/lib/voice/pendingVoice.js');
+const { dropPendingVoice, publishPendingVoice, readPendingVoice } = await import('../../dashboard/src/lib/voice/pendingVoice.js');
 const { canRetryTake, PHONE_MAX_TAKE_MS } = await import('../../dashboard/src/lib/voice/useVoiceCapture.js');
 const { PendingVoiceBubbles } = await import('../../dashboard/src/components/sleepy/chat/PendingVoiceBubbles.js');
 
@@ -158,6 +158,28 @@ describe('the composer sends the voice message first', () => {
     expect(takeBack).toContain('if (!ok) { done(false); return; }');
     expect(takeBack).toContain('if (refused) { done(false); return; }');
     expect(takeBack).toMatch(/sent\(\);\s*done\(true\);/);
+  });
+  it('the bubble leaves in the same tick its message lands, and that message is a voice bubble at once', () => {
+    // One bubble off the bus, its listeners told now (never a frame with two copies), the rest
+    // and the buttons kept; an id that is not there tells nobody.
+    const key = {};
+    const mk = (id: string) => ({ id, audio: { blob, ms: 1 }, status: 'transcribing' as const, at: 1, retryable: true });
+    publishPendingVoice(key, [mk('pv-1'), mk('pv-2')], actions);
+    dropPendingVoice(key, 'pv-1');
+    expect(readPendingVoice(key).map((p) => p.id)).toEqual(['pv-2']);
+    expect(renderToStaticMarkup(createElement(PendingVoiceBubbles, { session: key }))).not.toBe('');
+    const same = readPendingVoice(key);
+    dropPendingVoice(key, 'pv-9');
+    expect(readPendingVoice(key)).toBe(same);
+    dropPendingVoice({}, 'pv-1');
+    expect(composer).toContain('if (ok) dropPendingVoice(session, id);');
+    // The take just sent is known before its item is drawn (this phone's copy or the Mac's file).
+    const bubble = readFileSync('dashboard/src/components/phone/PhoneVoiceBubble.tsx', 'utf8');
+    expect(bubble).toContain("useState<BubbleTake | null>(() => (on ? sentTakes.get(item.voiceTake?.ref ?? '') ?? null : null));");
+    expect(bubble).toContain('if (live) setTake(found ?? sentTakes.get(ref) ?? null);');
+    const sent = composer.indexOf('noteTakeSent({ ref: take.ref');
+    expect(sent).toBeGreaterThan(composer.indexOf('session.armVoiceTake?.(message, take.ref);'));
+    expect(sent).toBeLessThan(composer.indexOf('void putTake(take.ref'));
   });
   it('words the chat refused keep their take ref, and Try again sends them linked to the recording', () => {
     const send = composer.slice(composer.indexOf('const sendVoiceWords = useCallback'), composer.indexOf('const onTranscript'));

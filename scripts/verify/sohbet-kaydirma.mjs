@@ -40,7 +40,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { crc32, deflateSync } from 'node:zlib';
-import { chatShown, drawerShown, openSuper, submit } from './lib/phone-shell.mjs';
+import { back, chatShown, drawerShown, newChat, openSuper, submit } from './lib/phone-shell.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const require = createRequire(join(REPO, 'package.json'));
@@ -778,6 +778,97 @@ async function runOne(engine) {
     }
     await phone.evaluate(() => document.activeElement?.blur?.());
 
+    // ── he sent a message and rests at the end; he leaves the chat and comes back (owner 13 Dec:
+    //    "Ben mesaj atmıştım zaten en aşağıdayım. Sonra çıkıyorum gidiyorum beni en üste atıyor") ──
+    console.log(`leave-return ${engine}`);
+    {
+      const reopen = async () => {
+        // Always through the Super's row: another chat may be the one on screen.
+        if (!(await drawerShown(phone))) await back(phone);
+        await openSuper(phone, 'acme-app');
+        await until(phone, async () => (await chatShown(phone)) && (await field().count()) > 0, 20000);
+        await quiet(3000);
+      };
+      const ways = [
+        ['to the home and back', async () => { await back(phone); await quiet(1500); }],
+        ['to the home, a reply came meanwhile', async () => {
+          await back(phone); await quiet(500);
+          const k = count('turn-end'); await deskSay('KISA lr1'); await until(desk, async () => count('turn-end') > k, 30000); await quiet(1500);
+        }],
+        ['another chat opened, then back', async () => {
+          await newChat(phone, 'acme-app'); await quiet(2500);
+          await back(phone); await quiet(1200);
+        }],
+        ['the app closed and opened again', async () => { await quiet(300); await phone.reload({ waitUntil: 'domcontentloaded' }); await quiet(1500); }],
+        ['the app closed right after his message', async () => {
+          const k = count('turn-end'); await say('KISA lr2'); await phone.waitForTimeout(150);
+          await phone.reload({ waitUntil: 'domcontentloaded' }); await until(desk, async () => count('turn-end') > k, 30000); await quiet(1500);
+        }],
+      ];
+      let i = 0;
+      for (const [tag, away] of ways) {
+        i += 1;
+        await toBottom();
+        await quiet(400);
+        const l0 = await view();
+        await away();
+        await reopen();
+        const l1 = await view();
+        if (i === 1) await shot('5c-left-and-back');
+        result.cases[`leave-return-${i}`] = { frames: [], writes: [], before: l0, end: l1 };
+        console.log(`  · leave-return ${tag} ${JSON.stringify({ before: l0 && { st: l0.st, gap: l0.gap }, after: l1 && { st: l1.st, gap: l1.gap, sh: l1.sh, pill: l1.pill } })}`);
+        ok(`left at the end, ${tag}: he was at the end`, !!l0 && l0.gap <= PX, JSON.stringify(l0));
+        ok(`left at the end, ${tag}: back at the end, never at the top or an old unread line`, !!l1 && l1.gap <= PX, JSON.stringify(l1));
+      }
+      // Scrolled up, he leaves and comes back: where he left.
+      await drain();
+      await scen('drag');
+      await drag(700);
+      await quiet(900);
+      const m0 = await view();
+      await back(phone); await quiet(1500);
+      await reopen();
+      const m1 = await view();
+      console.log(`  · leave-return scrolled up ${JSON.stringify({ before: m0 && { st: m0.st, gap: m0.gap }, after: m1 && { st: m1.st, gap: m1.gap } })}`);
+      ok('left scrolled up, to the home and back: he was up', !!m0 && m0.gap > 200, JSON.stringify(m0));
+      ok('left scrolled up, to the home and back: where he left', !!m1 && Math.abs(m1.st - m0.st) <= PX, `${m0?.st} -> ${m1?.st}`);
+      // The owner's case: a long report came while he was up (unread), he goes down to the end
+      // once and leaves within a second. Reaching the end read it all: back at the end.
+      {
+        const k = count('turn-end');
+        await deskSay('UZUN lr3');
+        // The Mac's window is open beside him but not in front (as on his desk): it reads nothing
+        // for him. In front, its own bottom would move the chat's one read line and hide the case.
+        await desk.evaluate(() => { document.hasFocus = () => false; window.dispatchEvent(new Event('blur')); });
+        await until(desk, async () => count('turn-end') > k, 60000);
+        await quiet(1200);
+        const q0 = await view();
+        // Down in one go (the button, else a fling), and gone well inside the one-second dwell.
+        const down = phone.locator('[data-testid="super-new"]:visible, .chat-jump:visible').first();
+        const t0 = Date.now();
+        if (await down.count()) await down.click().catch(() => {});
+        else await drag(-4000);
+        await until(phone, async () => ((await view())?.gap ?? 99) <= PX, 600);
+        await phone.waitForTimeout(250);
+        const q1 = await view();
+        ok('he went to the end once and left within a second: it took under 900 ms', Date.now() - t0 < 900, `${Date.now() - t0} ms`);
+        await phone.reload({ waitUntil: 'domcontentloaded' });
+        await quiet(1500);
+        await reopen();
+        const q2 = await view();
+        await shot('5d-read-at-the-end-then-left');
+        console.log(`  · leave-return went to the end once ${JSON.stringify({ up: q0 && { st: q0.st, gap: q0.gap, pill: q0.pill }, end: q1 && { st: q1.st, gap: q1.gap }, back: q2 && { st: q2.st, gap: q2.gap, sh: q2.sh, pill: q2.pill } })}`);
+        ok('a report came while he was up: it was below him', !!q0 && q0.gap > 400, JSON.stringify(q0));
+        ok('he went to the end once and left within a second: he was at the end', !!q1 && q1.gap <= PX, JSON.stringify(q1));
+        ok('he went to the end once and left within a second: back at the end, not on the old unread line', !!q2 && q2.gap <= PX, JSON.stringify(q2));
+        ok('he went to the end once and left within a second: no Unread line is drawn', (await phone.locator('[data-unread-first]').count()) === 0);
+        await desk.evaluate(() => { delete document.hasFocus; window.dispatchEvent(new Event('focus')); });
+      }
+      await toBottom();
+      await quiet(600);
+      await drain();
+    }
+
     // ── scrolled up: a message from elsewhere moves nothing ──
     console.log(`incoming-up ${engine}`);
     await scen('drag');
@@ -827,7 +918,14 @@ async function runOne(engine) {
     await quiet(800);
     await drain();
     await scen('send-photo');
-    const photoInput = phone.locator('[data-testid="phone-photo-input"]');
+    // The photo input of the composer ON SCREEN (another chat opened earlier keeps its own mounted).
+    await phone.evaluate(() => {
+      document.querySelectorAll('[data-sk-photo]').forEach((e) => e.removeAttribute('data-sk-photo'));
+      let at = [...document.querySelectorAll('.chat-cmp-input')].find((e) => e.getBoundingClientRect().height > 0) ?? null;
+      while (at && !at.querySelector?.('[data-testid="phone-photo-input"]')) at = at.parentElement;
+      at?.querySelector('[data-testid="phone-photo-input"]')?.setAttribute('data-sk-photo', '');
+    });
+    const photoInput = phone.locator('[data-testid="phone-photo-input"][data-sk-photo]');
     if (ok('the phone has a photo button', (await photoInput.count()) > 0)) {
       const rowsBefore = await phone.evaluate(() => window.__skSc().querySelectorAll('.chat-scroll-inner > [data-item-id]').length);
       n = count('turn-end');

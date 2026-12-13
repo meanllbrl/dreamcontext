@@ -232,6 +232,30 @@ export function readFloor(marks: Pick<ReadMarks, 'since' | 'seenAt'>, ownerAt = 
   return Math.max(marks.since, marks.seenAt ?? 0, ownerAt);
 }
 
+/**
+ * How long the chat's bottom must stay on screen before everything up to it is read (owner
+ * 2026-12-13: "Ben mesaj attıysam ve en aşağıya bir kere kaydıysam öncekilerin hepsini
+ * okumuşumdur"; he had sent a message, was at the bottom, left, and came back to an old Unread
+ * line far above). `arrived`: the view reached the bottom by a scroll (his finger, the jump
+ * button, his own send landing): read at once. Waiting the dwell there lost the read whenever he
+ * left within a second of getting to the bottom, and the next opening landed on the first of
+ * everything he had just scrolled past. `resting`: the bottom is simply still on screen when
+ * something else changed (a message arrived, the window came back): the dwell, as for a message.
+ */
+export function bottomReadDelay(how: 'arrived' | 'resting'): number {
+  return how === 'arrived' ? 0 : DWELL_MS;
+}
+
+/**
+ * His own message just sent in this pane moves the chat's ONE read line on the server too, not
+ * only this pane's: writing is reading what came before, on every device and after a reload.
+ * Never for the message found when the pane opened (`before` 0 = nothing known yet): moving the
+ * line to now for an old message would read the replies that came after it.
+ */
+export function ownSendMovesLine(before: number, now: number): boolean {
+  return before > 0 && now > before;
+}
+
 /** The openings of every user turn the server or the app writes by itself (a limit-reset
  *  continue, a restart note, an interrupt, a run report, a card receipt). MIRRORED from the
  *  server's `isServerContinuationText` (src/lib/usage-readers.ts), pinned by

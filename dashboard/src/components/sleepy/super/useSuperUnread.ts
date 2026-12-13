@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type { ApiClient } from '../../../api/client';
 import { getWindowActivity, onWindowActivity } from '../../../lib/windowActivity';
 import {
-  DWELL_MS, advanceDwell, chooseLine, firstMountedRow, leadIndex, mergeMarks, ownerCanRead, ownerWroteAt, readMarksOf, readsAfterFilter, sideOf, readSide, startSeen, unreadOf, unreadSinceRead, unreadUnits, withRead,
+  advanceDwell, bottomReadDelay, chooseLine, firstMountedRow, leadIndex, mergeMarks, ownSendMovesLine, ownerCanRead, ownerWroteAt, readMarksOf, readsAfterFilter, sideOf, readSide, startSeen, unreadOf, unreadSinceRead, unreadUnits, withRead,
   type ReadMark, type ReadMarks, type Span, type UnreadItem, type UnreadUnit,
 } from './superUnread';
 import { dropSuperUnread, noteMemberSeen, publishSuperUnread } from './superUnreadStore';
@@ -233,19 +233,33 @@ export function useSuperUnread({ enabled, vault, superId = 'main', api, items, f
       return ownerCanRead({ docVisible: activity.visible, focused: activity.focused, paneShown: !!onTop && scroller.contains(onTop) });
     };
     let dwell: ReturnType<typeof setTimeout> | null = null;
-    const look = () => {
+    const lookAs = (how: 'arrived' | 'resting') => {
       if (newestIsRead && newestUnit && !atBottom()) { sendSeenRef.current(`u:${newestUnit}`); return; }
       if (!atBottom()) { if (dwell) { clearTimeout(dwell); dwell = null; } return; }
-      if (!dwell) dwell = setTimeout(() => { dwell = null; if (atBottom()) sendSeenRef.current(lastItem); }, DWELL_MS);
+      // Reached by a scroll: read now (`bottomReadDelay`); he may leave before a dwell ends.
+      const wait = bottomReadDelay(how);
+      if (wait <= 0) { if (dwell) { clearTimeout(dwell); dwell = null; } sendSeenRef.current(lastItem); return; }
+      if (!dwell) dwell = setTimeout(() => { dwell = null; if (atBottom()) sendSeenRef.current(lastItem); }, wait);
     };
+    const look = () => lookAs('resting');
+    const arrived = () => lookAs('arrived');
     look();
     const scroller = scrollRef.current;
-    scroller?.addEventListener('scroll', look, { passive: true });
+    scroller?.addEventListener('scroll', arrived, { passive: true });
     const off = onWindowActivity(look);
-    return () => { off(); scroller?.removeEventListener('scroll', look); if (dwell) clearTimeout(dwell); };
+    return () => { off(); scroller?.removeEventListener('scroll', arrived); if (dwell) clearTimeout(dwell); };
     // isPinned / isGliding / landed are read live (refs in the pane): not dependencies.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [superId, enabled, marks, newestIsRead, newestUnit, lastItem, vault, scrollRef]);
+
+  // His own message sent here moves the server's line as well (`ownSendMovesLine`).
+  const ownerAtWas = useRef(0);
+  useEffect(() => {
+    if (!enabled || !marks) return;
+    const before = ownerAtWas.current;
+    ownerAtWas.current = ownerAt;
+    if (ownSendMovesLine(before, ownerAt)) sendSeenRef.current(`own:${ownerAt}`);
+  }, [enabled, marks, ownerAt]);
 
   // The filter's deferred reads (C4.3). A reload drops them: they stay unread, the safe side.
   const hiddenRef = useRef(hidden);
