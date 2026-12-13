@@ -17,6 +17,8 @@ export interface AccessPerson {
   status: PersonStatus;
   lines: AccessLine[];
   seen: string[];
+  /** The agents the person wrote to, newest first; `name: null` is the Super. */
+  asked?: { target: string; name: string | null }[];
   since: number;
   otherTeam?: true;
 }

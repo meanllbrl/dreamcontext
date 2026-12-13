@@ -559,7 +559,7 @@ export class RoomRunner {
     const thread = last.thread;
     const scope = c.agent.scope;
     // The person as seen (a new `asked` record, a fresher label): never a line or a status.
-    try { writeAccess(scope, { op: 'seen', person: personId, label: last.author, carrier: c.kind, where: c.title() ?? '' }, { owner: false, via: 'observed' }, this.hub.home); } catch { /* the gate reads them `asked` */ }
+    try { writeAccess(scope, { op: 'seen', person: personId, label: last.author, carrier: c.kind, where: c.title() ?? '', agent: c.agent.target }, { owner: false, via: 'observed' }, this.hub.home); } catch { /* the gate reads them `asked` */ }
     const p = await this.personNow(c, personId);
     if (p.status === 'silent') { await this.silentOnce(c, personId, thread); return; }
     const words = asShown(batchWords(batch));

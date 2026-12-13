@@ -19,7 +19,7 @@ import { SUPER_STATE_REL, readSuperState, resetSuperIndex } from '../../src/lib/
 import { emptySuperState } from '../../src/lib/super/types.js';
 import { readRoom, scopeOfContextRoot } from '../../src/lib/telegram/config.js';
 import { resetWindowControl } from '../../src/lib/window-control.js';
-import { _resetAccessMemory, writeAccess } from '../../src/lib/access/profiles.js';
+import { _resetAccessMemory, personOf, writeAccess } from '../../src/lib/access/profiles.js';
 import { openCards } from '../../src/server/access/cards.js';
 import { readCursor, readSlackApps, readSlackConfig, forgetHeldSlackHashes } from '../../src/lib/slack/store.js';
 import { configAccess, saveConfigToken } from '../../src/lib/slack/config-token.js';
@@ -302,6 +302,8 @@ describe('two agents in one channel (criterion 4)', () => {
     await slack.say(CH, msg('U0CAN', '<@U0BOTA> <@U0BOTB> ikiniz de?', ts(3)));
     await vi.waitFor(() => { expect(postsBy(sup)).toHaveLength(1); expect(postsBy(atlas).length).toBe(3); }, { timeout: 5000 });
     expect(postsBy(sup)[0].thread).toBe(ts(3));
+    // The People page can tell which agents she asked in the one channel they share (C7).
+    expect(personOf(scope, 'slack:T0ACME:U0CAN', home).person?.asked?.slice().sort()).toEqual(['atlas', 'super']);
   });
 
   it('a muted channel keeps the agent quiet', async () => {

@@ -64,6 +64,15 @@ function day(at: number, locale: string): string {
   try { return new Date(at).toLocaleDateString(locale === 'tr' ? 'tr-TR' : 'en-GB', { day: 'numeric', month: 'short' }); } catch { return ''; }
 }
 
+/** "asked Atlas and the Super": the agents the person wrote to, as one list in the owner's language. */
+function askedText(p: AccessPerson, t: (k: string) => string, locale: string): string {
+  const names = (p.asked ?? []).map((a) => a.name ?? t('access.askedSuper'));
+  if (!names.length) return '';
+  let list: string;
+  try { list = new Intl.ListFormat(locale === 'tr' ? 'tr' : 'en-GB', { type: 'conjunction' }).format(names); } catch { list = names.join(', '); }
+  return t('access.asked').replace('{agents}', list);
+}
+
 function initials(label: string): string {
   const parts = label.replace(/^@/, '').trim().split(/\s+/).filter(Boolean);
   const s = parts.length > 1 ? parts[0][0] + parts[parts.length - 1][0] : (parts[0] ?? '?').slice(0, 2);
@@ -112,7 +121,7 @@ function PersonCard({ person: p, scope, data }: { person: AccessPerson; scope: A
     return () => clearTimeout(timer);
   }, [armed]);
   const chip = STATUS_CHIP[p.status] ?? STATUS_CHIP.asked;
-  const where = [p.seen[0], p.otherTeam ? t('access.otherTeam') : '', t('access.since').replace('{day}', day(p.since, locale))].filter(Boolean).join(' · ');
+  const where = [p.seen[0], askedText(p, t, locale), p.otherTeam ? t('access.otherTeam') : '', t('access.since').replace('{day}', day(p.since, locale))].filter(Boolean).join(' · ');
   const forget = () => {
     if (!armed) { setArmed(true); return; }
     setArmed(false);

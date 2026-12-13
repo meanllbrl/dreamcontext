@@ -35,6 +35,9 @@ export const TOOL_NAME_RE = /^mcp__[a-z0-9_-]{1,40}__[A-Za-z0-9_.-]{1,80}$/;
 /** A line in the owner's words: one sentence, never a page. */
 export const LINE_MAX = 300;
 export const LABEL_MAX = 64;
+/** An agent a person asked: `super` or a member slug, the room carrier's own target name. */
+export const AGENT_TARGET_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const ASKED_MAX = 6;
 
 export type PersonStatus = 'asked' | 'allowed' | 'silent';
 export type LineSource = 'card' | 'typed' | 'page';
@@ -55,6 +58,8 @@ export interface Person {
   lines: AccessLine[];
   /** Where the person was seen (`<room title>` as the carrier shows it), newest first. */
   seen: string[];
+  /** The agents the person wrote to (`super` or a member's slug), newest first. Older files lack it. */
+  asked?: string[];
   since: number;
   /** A Slack user of another workspace (Slack Connect). */
   otherTeam?: true;
@@ -103,6 +108,7 @@ function isPerson(id: string, v: unknown): v is Person {
     && (p.carrier === 'telegram' || p.carrier === 'slack') && (p.status === 'asked' || p.status === 'allowed' || p.status === 'silent')
     && Array.isArray(p.lines) && (p.lines as unknown[]).every(isLine)
     && Array.isArray(p.seen) && (p.seen as unknown[]).every((s) => typeof s === 'string' && s.length <= 80)
+    && (p.asked === undefined || (Array.isArray(p.asked) && (p.asked as unknown[]).every((a) => typeof a === 'string' && AGENT_TARGET_RE.test(a))))
     && typeof p.since === 'number' && (p.otherTeam === undefined || p.otherTeam === true);
 }
 
@@ -158,7 +164,7 @@ export type AccessProof =
   | { owner: false; via: 'observed' };
 
 export type AccessChange =
-  | { op: 'seen'; person: string; label: string; carrier: 'telegram' | 'slack'; where: string; otherTeam?: boolean }
+  | { op: 'seen'; person: string; label: string; carrier: 'telegram' | 'slack'; where: string; agent?: string; otherTeam?: boolean }
   | { op: 'add-line'; person: string; kind: 'grant' | 'refusal'; text: string }
   | { op: 'remove-line'; person: string; line: string }
   | { op: 'status'; person: string; status: PersonStatus }
@@ -205,17 +211,20 @@ export function writeAccess(scope: string, change: AccessChange, proof: AccessPr
       if (!PERSON_ID_RE.test(change.person)) return { ok: false, error: 'invalid' };
       const label = cleanLabel(change.label) || change.person;
       const where = cleanLabel(change.where).slice(0, 80);
+      const agent = change.agent && AGENT_TARGET_RE.test(change.agent) ? change.agent : '';
       const p = store.people[change.person];
       if (!p) {
         store.people[change.person] = {
-          id: change.person, label, carrier: change.carrier, status: 'asked', lines: [], seen: where ? [where] : [], since: now,
+          id: change.person, label, carrier: change.carrier, status: 'asked', lines: [], seen: where ? [where] : [],
+          ...(agent ? { asked: [agent] } : {}), since: now,
           ...(change.otherTeam ? { otherTeam: true as const } : {}),
         };
       } else {
-        const same = p.label === label && (!where || p.seen[0] === where);
+        const same = p.label === label && (!where || p.seen[0] === where) && (!agent || p.asked?.[0] === agent);
         if (same) return { ok: true, store };
         p.label = label;
         if (where) p.seen = [where, ...p.seen.filter((s) => s !== where)].slice(0, 6);
+        if (agent) p.asked = [agent, ...(p.asked ?? []).filter((a) => a !== agent)].slice(0, ASKED_MAX);
       }
       break;
     }
