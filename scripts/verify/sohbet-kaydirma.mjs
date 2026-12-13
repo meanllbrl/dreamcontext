@@ -878,6 +878,30 @@ async function runOne(engine) {
         // only the landing itself is timed: one move, at once.
         ok(`mid-turn, scrolled up, his voice message: the landing is one move of at most ${RUN_MS} ms`, v.runs.length > 0 && v.runs[0].ms <= RUN_MS && Math.abs(v.runs[0].dist) > 200, JSON.stringify(v.runs.slice(0, 2)));
         ok('mid-turn, scrolled up, his voice message: the view went to his message', !!g0.lastOwn && g0.lastOwn.top >= -PX && g0.lastOwn.bottom <= g0.ch + PX && /0:0\d/.test(g0.lastOwnText), JSON.stringify(g0));
+        // Its words arriving are the same message, not a second send: one landing in the whole case.
+        ok('mid-turn, scrolled up, his voice message: its words arriving are no second landing', v.runs.filter((r) => Math.abs(r.dist) > 200).length === 1, JSON.stringify(v.runs.filter((r) => Math.abs(r.dist) > 200)));
+        // His next send after a voice message, scrolled up again: a send like any other (end review
+        // r1: a voice bubble that leaves must never swallow the send after it).
+        console.log(`send-after-voice ${engine}`);
+        await scen('drag');
+        await drag(600);
+        await phone.waitForTimeout(400);
+        await drain();
+        await scen('send-after-voice');
+        n = count('turn-end');
+        await phone.evaluate((t) => { const i = [...document.querySelectorAll('.chat-cmp-input')].find((e) => e.getBoundingClientRect().height > 0); i.focus(); document.execCommand('insertText', false, t); }, 'KISA sv2');
+        await phone.waitForTimeout(200);
+        await submit(phone);
+        await phone.waitForTimeout(700);
+        const a0 = await view();
+        await turnDone(n);
+        await quiet(1500);
+        {
+          const v2 = await finish('send-after-voice', { sent: a0 });
+          ok('after a voice message, scrolled up, his text: never upward, no flick', v2.up === 0 && v2.flicks === 0 && v2.blinks === 0, JSON.stringify({ runs: v2.runs, flicks: v2.flicks, blinks: v2.blinks }));
+          ok('after a voice message, scrolled up, his text: the view went to his message', a0.gap <= 80 && !!a0.lastOwn && a0.lastOwn.bottom > 0 && a0.lastOwn.top < a0.ch && /sv2/.test(a0.lastOwnText), JSON.stringify(a0));
+        }
+        await phone.evaluate(() => document.activeElement?.blur?.());
       }
     } else console.log(`  · [${engine}] voice send skipped (no fake microphone here)`);
 

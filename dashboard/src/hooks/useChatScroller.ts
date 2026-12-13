@@ -195,6 +195,9 @@ export function followBottom(el: HTMLElement, opts: { drawn: boolean }): void {
   const end = el.scrollHeight - el.clientHeight;
   if (opts.drawn && touchScreen() && !reducedMotion() && end - el.scrollTop > 1) {
     watchInput(el);
+    // A feed's list notes no scroll of his: a glide that starts now starts where the list IS
+    // (`glideFrom` trusts the note only for a list that keeps it current, the chat pane's).
+    if (!gliding(el)) noteViewEdge(el);
     glideScrollTo(el, Number.POSITIVE_INFINITY, () => performance.now() - (lastInput.get(el) ?? -Infinity) >= INPUT_YIELD_MS);
     return;
   }

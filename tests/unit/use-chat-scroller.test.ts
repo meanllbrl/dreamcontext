@@ -242,9 +242,12 @@ describe('a pull-back nobody asked for is never drawn (WebKit, 13 Dec: rows drop
 
 describe('the pane puts a pull-back back before anything notes it (13 Dec)', () => {
   const pane = read('dashboard/src/components/sleepy/ChatPane.tsx');
-  it('asked where the list was redrawn (every commit, the size observer), never from a scroll event', () => {
-    const effect = pane.slice(pane.indexOf('// After EVERY commit of the pane'), pane.indexOf('/** One follow step of the Super chat'));
-    expect(effect).toMatch(/useLayoutEffect\(\(\) => \{\s+const el = scrollRef\.current;\s+if \(el && el\.clientHeight > 0\) undoPullBack\(el\);\s+\}\);/);
+  it('asked where the list was redrawn (the pin effect, the size observer), never from a scroll event', () => {
+    const pin = pane.slice(pane.indexOf('const pinnedConvRef = useRef(conv);'), pane.indexOf('}, [conv, scrollToBottom, undoPullBack]);'));
+    // After the guards that read no layout (a view that does not follow, a commit that only grew a streamed text).
+    expect(pin.indexOf('if (!stickRef.current || isStreamGrowth(prev, conv)) return;')).toBeGreaterThan(-1);
+    expect(pin.indexOf('if (el) undoPullBack(el);')).toBeGreaterThan(pin.indexOf('isStreamGrowth(prev, conv)'));
+    expect(pin.indexOf('if (el) undoPullBack(el);')).toBeLessThan(pin.indexOf('scrollToBottom();'));
     const ro = pane.slice(pane.indexOf('const ro = new ResizeObserver(() => {'));
     const at = ro.indexOf('undoPullBack(el);');
     expect(at).toBeGreaterThan(-1);
@@ -252,6 +255,13 @@ describe('the pane puts a pull-back back before anything notes it (13 Dec)', () 
     // A scroll nobody here wrote and no redraw made (a focused field brought into view) is a real move.
     const onScroll = pane.slice(pane.indexOf('onScroll={(e) => {'), pane.indexOf('onScroll={(e) => {') + 4000);
     expect(onScroll).not.toContain('undoPullBack');
+  });
+  it('no layout is read on every commit for it (CPU RCA K3): no effect without dependencies calls it', () => {
+    expect(pane).not.toMatch(/useLayoutEffect\(\(\) => \{\s+const el = scrollRef\.current;\s+if \(el[^)]*\) undoPullBack\(el\);\s+\}\);/);
+    const fn = pane.slice(pane.indexOf('const undoPullBack = useCallback('), pane.indexOf('/** One follow step of the Super chat'));
+    // The ref and media guards come before the first layout read.
+    expect(fn.indexOf('!scrollMirrorsWait()')).toBeLessThan(fn.indexOf('el.scrollTop'));
+    expect(fn.indexOf('lastActivityAtRef.current < INPUT_QUIET_MS')).toBeLessThan(fn.indexOf('el.scrollTop'));
   });
   it('only for a phone that follows, never under a move of his or a jump', () => {
     const fn = pane.slice(pane.indexOf('const undoPullBack = useCallback('), pane.indexOf('/** One follow step of the Super chat'));

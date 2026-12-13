@@ -118,7 +118,7 @@ import { isOwnSend } from './chat/ownSend';
 import { lineHostOf, useSuperUnread } from './super/useSuperUnread';
 import { useUnreadJump } from './super/useUnreadJump';
 import { haptic } from '../../lib/haptics';
-import { INPUT_QUIET_MS, answerAfterOwn, answerRowAfter, followGlides, followStep, keepBottomEdge, ownAnchorIndex, ownSendLanding, shouldWrite } from './super/superScroll';
+import { INPUT_QUIET_MS, answerAfterOwn, answerRowAfter, followGlides, followStep, keepBottomEdge, newVoiceLandings, ownAnchorIndex, ownSendLanding, shouldWrite, voiceBubblesChanged, voiceItemLanded } from './super/superScroll';
 import { followReleased, glideFrom, glideScrollTo, gliding, noteViewEdge, scrollByPx, scrollRowIntoView, scrollSmooth, setScrollTop, stopGlide, useChatScroller, viewEdgeOf } from '../../hooks/useChatScroller';
 import { SuperQuestionLine } from './super/SuperQuestionLine';
 import { afterDraw, clearThreadFilter, lastClearOf, setThreadAnchor, setThreadHider, useThreadFilter, type ThreadAnchor } from './super/superThreadFilter';
@@ -1221,9 +1221,11 @@ export function ChatPane({
   /** A phone that follows: the browser's own pull-back of the offset (a row at the end giving way
    *  to its stand-in, `glideFrom`) is put back before it is drawn, and before anything notes the
    *  pulled-back place as where the view is. Never during a move of his, a jump, or a box change.
-   *  Asked only where the LIST was just redrawn (the layout effect below, the size observer),
+   *  Asked only where the LIST was just redrawn (the pin's layout effect, the size observer),
    *  never from a scroll event: a scroll the pane did not write and no redraw made (the browser
-   *  bringing a focused field into view, an assistive scroll) is a real move and stays. */
+   *  bringing a focused field into view, an assistive scroll) is a real move and stays.
+   *  Every guard that reads no layout comes first: a computer and a view that does not follow
+   *  pay nothing for it (CPU RCA K3). */
   const undoPullBack = useCallback((el: HTMLElement) => {
     if (!stickRef.current || glideRef.current || jumpHeldRef.current || !scrollMirrorsWait()) return;
     if (userDriving() || performance.now() - lastActivityAtRef.current < INPUT_QUIET_MS) return;
@@ -1234,12 +1236,6 @@ export function ChatPane({
     restoreTopRef.current = el.scrollTop;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- reads refs only
   }, []);
-  // After EVERY commit of the pane, before the follow's own effects and before the frame's scroll
-  // event can note the pulled-back place: this commit is the only thing that moved the offset.
-  useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (el && el.clientHeight > 0) undoPullBack(el);
-  });
   /** One follow step of the Super chat: to the bottom, capped at the new answer's start; at the cap
    *  the follow ends and the view rests where it is. Writes nothing during his own gesture. */
   const superStep = useCallback((el: HTMLElement) => {
@@ -1310,6 +1306,8 @@ export function ChatPane({
     const { top, short } = ownSendLanding({
       maxTop: el.scrollHeight - el.clientHeight,
       ownTop: row ? contentTopOf(row, el) : null,
+      ownBottom: row ? contentTopOf(row, el) + row.offsetHeight : null,
+      view: el.clientHeight,
       clearance: RAIL_CLEARANCE,
     });
     // Already there (a send at the bottom): no write, a zero-distance write is a frame's work for nothing.
@@ -2222,8 +2220,12 @@ export function ChatPane({
     const prev = pinnedConvRef.current;
     pinnedConvRef.current = conv;
     if (!stickRef.current || isStreamGrowth(prev, conv)) return;
+    // The browser's own pull-back in this commit first (a row at the end gave way to its
+    // stand-in), before the frame's scroll event can note the pulled-back place as the view's.
+    const el = scrollRef.current;
+    if (el) undoPullBack(el);
     scrollToBottom();
-  }, [conv, scrollToBottom]);
+  }, [conv, scrollToBottom, undoPullBack]);
 
   // ── Sub-agent rail: the group card, pinned once you have scrolled past it ────────────
   //
@@ -3628,8 +3630,8 @@ export function ChatPane({
   const lastUserItemId = lastOwnItem?.id;
   /** The newest own message at mount: the re-arm runs on mount too, and that is no send (r1 C5). */
   const sentIdRef = useRef(lastUserItemId);
-  /** A pending voice bubble just turned into its item (see the voice effect below). */
-  const voiceLandedRef = useRef(false);
+  /** Pending voice bubbles the view landed on, and their items (`VoiceLandings`, the voice effect below). */
+  const voiceLandingsRef = useRef(newVoiceLandings());
   useLayoutEffect(() => {
     if (!lastUserItemId) return;
     // A resumed history arriving changes the id too, but it is no send: in an ordinary chat a
@@ -3637,9 +3639,9 @@ export function ChatPane({
     const sent = sentIdRef.current !== lastUserItemId
       && (superView || Date.now() - (lastOwnItem?.ts ?? 0) < FRESH_SEND_MS);
     sentIdRef.current = lastUserItemId;
-    // A voice message whose words just arrived: the view went to it when it was sent.
-    const voiceArrived = voiceLandedRef.current;
-    voiceLandedRef.current = false;
+    // A voice message whose words just arrived: the view went to it when it was sent. Only an
+    // item that carries a voice take can be one; a bubble that left by itself changes nothing here.
+    const voiceArrived = sent && voiceItemLanded(voiceLandingsRef.current, !!lastOwnItem?.voiceTake, performance.now());
     if (sent && voiceArrived) {
       if (stickRef.current) takeAnchor(lastUserItemId);
       return;
@@ -3663,14 +3665,14 @@ export function ChatPane({
   // atmışım gibi benim mesajıma kaydırmıyor"). It goes out before its words (a bubble at the end of
   // the list with no item yet), so the re-arm above never saw it: the view now lands on that
   // bubble the moment it is drawn. When its words arrive it becomes an ordinary item, and that
-  // arrival is the same message, not a second send: it moves nothing (`voiceLandedRef`).
+  // arrival is the same message, not a second send: it moves nothing (`voiceLandingsRef`).
   const pendingVoiceCount = usePendingVoice(readOnly ? null : session).items.length;
   const pendingVoiceWasRef = useRef(pendingVoiceCount);
   useLayoutEffect(() => {
     const was = pendingVoiceWasRef.current;
     pendingVoiceWasRef.current = pendingVoiceCount;
-    if (pendingVoiceCount < was) { voiceLandedRef.current = true; return; }
     if (pendingVoiceCount === was) return;
+    if (!voiceBubblesChanged(voiceLandingsRef.current, pendingVoiceCount - was, performance.now())) return;
     const rows = contentRef.current?.querySelectorAll<HTMLElement>(':scope > [data-testid="pending-voice"]');
     jumpHeldRef.current = false;
     stopGlideRef.current();

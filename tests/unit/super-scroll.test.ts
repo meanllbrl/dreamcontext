@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
-  FOLLOW_AFTER_SEND_MS, INPUT_QUIET_MS, answerRowAfter, followGlides, followStep, keepBottomEdge, ownAnchorIndex, ownSendLanding, shouldWrite,
+  FOLLOW_AFTER_SEND_MS, INPUT_QUIET_MS, answerRowAfter, followGlides, followStep, keepBottomEdge, newVoiceLandings, ownAnchorIndex, ownSendLanding, shouldWrite, voiceBubblesChanged, voiceItemLanded, VOICE_ITEM_AFTER_BUBBLE_MS,
 } from '../../dashboard/src/components/sleepy/super/superScroll';
 import { landingFor } from '../../dashboard/src/components/sleepy/super/superUnread';
 import { isOwnSend } from '../../dashboard/src/components/sleepy/chat/ownSend';
@@ -98,6 +98,58 @@ describe('the Super chat scrolls like Telegram (owner 2026-11-13, rule C)', () =
   });
 });
 
+describe('a voice message and its item are one send, by count, never by the order of two signals (end review r1)', () => {
+  it('the usual order: bubble drawn (land), item arrives while the bubble is still there (nothing moves), bubble leaves', () => {
+    const s = newVoiceLandings();
+    expect(voiceBubblesChanged(s, 1, 0)).toBe(true);
+    expect(voiceItemLanded(s, true, 900)).toBe(true);
+    expect(voiceBubblesChanged(s, -1, 916)).toBe(false);
+    expect(s).toEqual({ landed: 0, ahead: 0, leftAt: [] });
+    // His next sends are ordinary sends, typed or spoken into the box.
+    expect(voiceItemLanded(s, false, 2000)).toBe(false);
+    expect(voiceItemLanded(s, true, 2000)).toBe(false);
+  });
+  it('the other order: the bubble leaves first, its item a commit later is still the same send', () => {
+    const s = newVoiceLandings();
+    voiceBubblesChanged(s, 1, 0);
+    voiceBubblesChanged(s, -1, 900);
+    expect(voiceItemLanded(s, true, 916)).toBe(true);
+    expect(voiceItemLanded(s, true, 950)).toBe(false);
+  });
+  it('a bubble that goes away with no item (silent take, removed, failed) never swallows his next send', () => {
+    const s = newVoiceLandings();
+    voiceBubblesChanged(s, 1, 0);
+    voiceBubblesChanged(s, -1, 500);
+    // A typed or photo send right after: a send.
+    expect(voiceItemLanded(s, false, 600)).toBe(false);
+    // And a spoken one once the short window is over.
+    expect(voiceItemLanded(s, true, 500 + VOICE_ITEM_AFTER_BUBBLE_MS)).toBe(false);
+    expect(s.leftAt).toEqual([]);
+  });
+  it('a typed send while a voice bubble is still being written out is a send, and the bubble keeps its place in the count', () => {
+    const s = newVoiceLandings();
+    voiceBubblesChanged(s, 1, 0);
+    expect(voiceItemLanded(s, false, 300)).toBe(false);
+    expect(voiceItemLanded(s, true, 900)).toBe(true);
+  });
+  it('two voice messages in a row are each counted once', () => {
+    const s = newVoiceLandings();
+    voiceBubblesChanged(s, 1, 0);
+    voiceBubblesChanged(s, 1, 100);
+    expect(voiceItemLanded(s, true, 900)).toBe(true);
+    voiceBubblesChanged(s, -1, 916);
+    expect(voiceItemLanded(s, true, 1500)).toBe(true);
+    voiceBubblesChanged(s, -1, 1516);
+    expect(voiceItemLanded(s, true, 1600)).toBe(false);
+  });
+  it('the pane decides at the item, from the ledger and the item\'s voice take; a count drop sets no flag', () => {
+    const pane = readFileSync('dashboard/src/components/sleepy/ChatPane.tsx', 'utf8');
+    expect(pane).toContain('const voiceArrived = sent && voiceItemLanded(voiceLandingsRef.current, !!lastOwnItem?.voiceTake, performance.now());');
+    expect(pane).toContain('if (!voiceBubblesChanged(voiceLandingsRef.current, pendingVoiceCount - was, performance.now())) return;');
+    expect(pane).not.toContain('voiceLandedRef');
+  });
+});
+
 describe('his own send lands on HIS message (owner 2026-12-13)', () => {
   it('at the end of the list his message is the last thing: the view goes to the end', () => {
     // 5000 px of content, a 600 px view, his 48 px message at the very end.
@@ -118,6 +170,19 @@ describe('his own send lands on HIS message (owner 2026-12-13)', () => {
     expect(ownSendLanding({ maxTop: -20, ownTop: null, clearance: CLEAR }).top).toBe(0);
     expect(ownSendLanding({ maxTop: 300, ownTop: 10, clearance: CLEAR })).toEqual({ top: 0, short: true });
   });
+  it('his own LONG message with nothing tall after it: the end, and the follow stays on (end review r1)', () => {
+    // A 400 px view, his 500 px message last (only the 40 px Working line and the padding after it).
+    const sh = 3000; const view = 400; const ownTop = sh - 52 - 500;
+    expect(ownSendLanding({ maxTop: sh - view, ownTop, ownBottom: ownTop + 500, view, clearance: CLEAR })).toEqual({ top: sh - view, short: false });
+    // The same long message with a card taller than the view after it: his message's top.
+    const sh2 = 3600;
+    expect(ownSendLanding({ maxTop: sh2 - view, ownTop, ownBottom: ownTop + 500, view, clearance: CLEAR })).toEqual({ top: ownTop - CLEAR, short: true });
+  });
+  it('a message that fits, pushed off by the card under it: his message (what trails decides)', () => {
+    // 554 px view; his 48 px message, then a 486 px card and its margins.
+    const view = 554; const sh = 5054; const ownTop = 4400;
+    expect(ownSendLanding({ maxTop: sh - view, ownTop, ownBottom: ownTop + 48, view, clearance: CLEAR })).toEqual({ top: 4336, short: true });
+  });
   it('the pane lands text, photo, voice and a queued message through it, and rests when short', () => {
     const pane = readFileSync('dashboard/src/components/sleepy/ChatPane.tsx', 'utf8');
     const body = pane.slice(pane.indexOf('const placeAtBottom = useCallback'), pane.indexOf('}, [takeAnchor, itemRows]);'));
@@ -126,6 +191,8 @@ describe('his own send lands on HIS message (owner 2026-12-13)', () => {
     // A voice message is a send the moment its bubble is drawn; its words arriving later move nothing.
     expect(pane).toMatch(/placeAtBottom\(null, rows\?\.length \? rows\[rows\.length - 1\] : null\);/);
     expect(pane).toMatch(/if \(sent && voiceArrived\) \{\n\s+if \(stickRef\.current\) takeAnchor\(lastUserItemId\);\n\s+return;/);
+    expect(body).toContain('ownBottom: row ? contentTopOf(row, el) + row.offsetHeight : null,');
+    expect(body).toContain('view: el.clientHeight,');
     // A message queued mid-turn moves the view in every chat, the phone's mirror included.
     const queued = pane.slice(pane.indexOf('const onQueued = () => {'), pane.indexOf('// A stage strip is not something the owner sent'));
     expect(queued).not.toContain('superView');
