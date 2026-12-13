@@ -3356,6 +3356,8 @@ export function ChatPane({
   // flashed before every reopened chat's history (owner 2026-12-06, the Super row on the phone).
   const isEmpty = !working && !conv.historyPending
     && conv.history.length === 0 && conv.items.length === 0 && conv.pending.length === 0
+    // His message waiting on the wire is drawn as his bubble (OutboxBubbles): never the empty hero over it.
+    && !conv.queued.some((q) => q.outbox)
     // A line's filter showing what was said before a handoff is not an empty chat (ajanda-baglar).
     && viewHistory.length === 0
     && (!feed || (feedLen === 0 && inlineFeed.length === 0 && !feed.loading && !feed.failed));

@@ -117,6 +117,30 @@ describe('the chat client coming back to the screen', () => {
     s.dispose();
   });
 
+  // r1 outbox-no-takeback: his bubble waiting on the wire is his bubble only while the wire may
+  // come back soon; past the connect timeout it is an ordinary strip row he can edit or drop.
+  it('a send whose wire never comes back becomes a strip row at the connect timeout, still queued', async () => {
+    const { CONNECT_TIMEOUT_MS } = await import('../../dashboard/src/components/sleepy/chatSession');
+    const { visibleQueued, outboxBubbles } = await import('../../dashboard/src/components/sleepy/chat/chatQueue');
+    const s = await openChat();
+    FakeWebSocket.all[0].open();
+    goHidden();
+    await vi.advanceTimersByTimeAsync(60_000);
+    goVisible();
+    expect(s.send('geri alabileyim')).toBe(true);
+    expect(s.getModel().queued[0]).toMatchObject({ text: 'geri alabileyim', outbox: true });
+    await vi.advanceTimersByTimeAsync(CONNECT_TIMEOUT_MS - 1000);
+    expect(s.getModel().queued[0].outbox).toBe(true);
+    await vi.advanceTimersByTimeAsync(1500);
+    const q = s.getModel().queued;
+    expect(q).toHaveLength(1);
+    expect(q[0].text).toBe('geri alabileyim');
+    expect(q[0].outbox).toBeUndefined();
+    expect(outboxBubbles(q, { autoDrainable: true })).toEqual([]);
+    expect(visibleQueued(q, { autoDrainable: true }).map((r) => r.text)).toEqual(['geri alabileyim']);
+    s.dispose();
+  });
+
   it('a silent socket is replaced at once and the held message goes out on the new one', async () => {
     const s = await openChat();
     const dead = FakeWebSocket.all[0];

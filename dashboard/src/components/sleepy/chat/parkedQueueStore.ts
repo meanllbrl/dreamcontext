@@ -26,7 +26,7 @@ const PREFIX = 'dc.parkedQueue.v1:';
 const MAX_ROWS = 50;
 const MAX_TEXT = 100_000;
 
-export interface ParkedRow { text: string; ts: number; steerWhenPossible?: true }
+export interface ParkedRow { text: string; ts: number; steerWhenPossible?: true; outbox?: true }
 export interface ParkedQueue { rows: ParkedRow[]; paused?: true }
 
 /** The live session that owns each chat's stored queue (by entry key). */
@@ -45,7 +45,7 @@ export function parkedRowsOf(queued: readonly QueuedMessage[]): ParkedRow[] {
   return queued
     .filter((q) => !q.resubmit && typeof q.text === 'string' && q.text.trim())
     .slice(-MAX_ROWS)
-    .map((q) => ({ text: q.text.slice(0, MAX_TEXT), ts: q.ts, ...(q.steerWhenPossible ? { steerWhenPossible: true as const } : {}) }));
+    .map((q) => ({ text: q.text.slice(0, MAX_TEXT), ts: q.ts, ...(q.steerWhenPossible ? { steerWhenPossible: true as const } : {}), ...(q.outbox ? { outbox: true as const } : {}) }));
 }
 
 /** Mirror a chat's live queue (rows and paused state); an empty queue removes the entry. */
@@ -73,10 +73,10 @@ export function readParked(vault: string, claudeId: string, now: number): Parked
   const rows: ParkedRow[] = [];
   for (const r of (list ?? []).slice(-MAX_ROWS)) {
     if (!r || typeof r !== 'object') continue;
-    const { text, ts, steerWhenPossible } = r as Record<string, unknown>;
+    const { text, ts, steerWhenPossible, outbox } = r as Record<string, unknown>;
     if (typeof text !== 'string' || !text.trim() || typeof ts !== 'number' || !Number.isFinite(ts)) continue;
     if (now - ts > PARKED_MAX_AGE_MS) continue;
-    rows.push({ text: text.slice(0, MAX_TEXT), ts, ...(steerWhenPossible === true ? { steerWhenPossible: true as const } : {}) });
+    rows.push({ text: text.slice(0, MAX_TEXT), ts, ...(steerWhenPossible === true ? { steerWhenPossible: true as const } : {}), ...(outbox === true ? { outbox: true as const } : {}) });
   }
   if (rows.length === 0) {
     try { s.removeItem(key); } catch { /* nothing to clean */ }

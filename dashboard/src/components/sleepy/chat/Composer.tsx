@@ -1527,7 +1527,10 @@ export function Composer({
     }
     const chips = parseRefTokens(draft).length > 0;
     prevMeasuredRef.current = { draft, quote, attachments };
-    easeRef.current = draft !== prev.draft || quote !== prev.quote || attachments !== prev.attachments;
+    // His own edit is made in the field: a draft adopted while it is not focused (a stored draft
+    // read after the chat opened, an external fill) lands at once.
+    const edited = draft !== prev.draft || quote !== prev.quote || attachments !== prev.attachments;
+    easeRef.current = edited && typeof document !== 'undefined' && document.activeElement === taRef.current;
     try { resize(); } finally { easeRef.current = false; }
     // The board's box opens up for a new chip and rests at the bottom, so the last line and the
     // caret show (the chip stands above, the words below).

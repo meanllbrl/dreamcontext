@@ -546,10 +546,11 @@ function carryDraftInto(next: ChatSession, draft: string): void {
  * turns are the owner's SENT messages, so they ride as `resubmit` rows: out of sight while the
  * new session can send them by itself (`chatQueue.visibleQueued`).
  */
-function carryQueueInto(next: ChatSession, held: string[], queued: { texts: string[]; paused: boolean }): void {
+function carryQueueInto(next: ChatSession, held: string[], queued: { rows: Array<{ text: string; steerWhenPossible?: true; outbox?: true }>; paused: boolean }): void {
   for (const text of held) next.enqueue(text, { resubmit: true });
-  for (const text of queued.texts) next.enqueue(text);
-  if (queued.paused && queued.texts.length > 0) next.pauseQueue();
+  // A row keeps what it was: his bubble waiting on the wire stays his bubble (sohbet-anlik-acilis r1).
+  for (const r of queued.rows) next.enqueue(r.text, r.steerWhenPossible || r.outbox ? { steerWhenPossible: !!r.steerWhenPossible, outbox: !!r.outbox } : undefined);
+  if (queued.paused && queued.rows.length > 0) next.pauseQueue();
 }
 
 /** How long a chat link waits for the surface's capabilities, settings and saved roster
@@ -2568,7 +2569,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // queues behind the very message the server is holding.
     // A row still held from an EARLIER switch stays held: it rides ahead with this switch's.
     const oldQueued = cs.getModel().queued;
-    const carriedQueue = { texts: oldQueued.filter((q) => !q.resubmit).map((q) => q.text), paused: !!cs.getModel().queuePaused };
+    const carriedQueue = { rows: oldQueued.filter((q) => !q.resubmit).map((q) => ({ text: q.text, ...(q.steerWhenPossible ? { steerWhenPossible: true as const } : {}), ...(q.outbox ? { outbox: true as const } : {}) })), paused: !!cs.getModel().queuePaused };
     const held = [...oldQueued.filter((q) => q.resubmit).map((q) => q.text), ...heldTexts];
     recordPhoneEvent('respawn', cs.claudeId, { reason: targetAccountId ? 'account' : targetBypass !== undefined ? 'mode' : 'resume' });
     traceRespawn('resumeChatSession', 'begin', {
@@ -6376,6 +6377,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   const [landPending, setLandPending] = useState(false);
   /** The last drawer intent ran on kept facts: its chat is drawn, the roster is not awaited. */
   const [keptLanding, setKeptLanding] = useState(false);
+  // Only until the roster and settings it skipped are read: a later re-read is marked loading again.
+  useEffect(() => { if (keptLanding && rosterKnown && settingsReady) setKeptLanding(false); }, [keptLanding, rosterKnown, settingsReady]);
   useEffect(() => {
     if (!landPending) return undefined;
     const timer = window.setTimeout(() => setLandPending(false), LINKED_SESSION_WAIT_MS + ARRIVAL_SLACK_MS);

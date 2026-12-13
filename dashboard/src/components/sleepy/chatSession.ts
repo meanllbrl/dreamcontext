@@ -1547,7 +1547,7 @@ export function createChatSession(
     else if (back.rows.length > 0) {
       conv = {
         ...conv,
-        queued: back.rows.map((r) => ({ id: `q-${id}-${++queuedSeq}`, text: r.text, ts: r.ts, ...(r.steerWhenPossible ? { steerWhenPossible: true as const } : {}) })),
+        queued: back.rows.map((r) => ({ id: `q-${id}-${++queuedSeq}`, text: r.text, ts: r.ts, ...(r.steerWhenPossible ? { steerWhenPossible: true as const } : {}), ...(r.outbox ? { outbox: true as const } : {}) })),
         ...(back.paused ? { queuePaused: true } : {}),
       };
     }
@@ -2556,6 +2556,10 @@ export function createChatSession(
   /** Bounds how long an account switch's held, already-sent rows stay out of sight
    *  (see `enqueue`). */
   let resubmitTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Bounds how long his sends waiting on the wire stay his bubbles (`outbox`, see `enqueue`). */
+  let outboxTimer: ReturnType<typeof setTimeout> | null = null;
+  // Rows restored from the parked store come back as his bubbles: the same bound from now.
+  if (conv.queued.some((q) => q.outbox)) armOutboxBound();
   /** Arms the backoff reset once an open has lasted {@link STABLE_OPEN_MS}. */
   let stableTimer: ReturnType<typeof setTimeout> | null = null;
   /** How the current attempt attaches: a replacement for a hung one must ask the same way,
@@ -3220,9 +3224,16 @@ export function createChatSession(
     if (ownerWordsTaken(text, !opts?.resubmit && !!typedOwnFor(text))) return;
     // A row the Composer queued keeps its mark until it is sent (C3); a resubmit never has one.
     const own = opts?.resubmit ? null : typedOwnFor(text);
+    // THE rule for "only the wire is in the way" (sohbet-anlik-acilis r1, outbox-mark-lost): a
+    // row that wanted to go into the running turn now and is held back by nothing but a socket
+    // that is verifying or not open is his sent bubble, whoever queued it (the composer's steer
+    // fallback, a respawn's carry). A paused queue, an open card or an ended chat is not the wire.
+    const wireOnly = !!opts?.steerWhenPossible && !opts?.resubmit && !conv.queuePaused && !socketReady()
+      && queue.canSteer({ busy: session.busy, asking: session.asking, ended: !!conv.exited || !!conv.authRequired, socketOpen: true });
+    const outbox = !!opts?.outbox || wireOnly;
     applyAndNotify(() => {
       const qid = `q-${id}-${++queuedSeq}`;
-      const next = queue.appendQueued(conv.queued, text, qid, Date.now(), opts);
+      const next = queue.appendQueued(conv.queued, text, qid, Date.now(), { ...opts, outbox });
       if (next !== conv.queued) {
         conv = { ...conv, queued: next };
         if (own) queuedOwn.set(qid, own);
@@ -3237,6 +3248,21 @@ export function createChatSession(
         if (!disposed && conv.queued.some((q) => q.resubmit)) applyAndNotify(() => clearResubmit());
       }, CONNECT_TIMEOUT_MS);
     }
+    if (outbox) armOutboxBound();
+  }
+
+  /** His bubble waiting on the wire is his bubble only while the wire may come back soon: past
+   *  the connect timeout (the Mac asleep, a reconnect backing off) it becomes an ordinary strip
+   *  row he can edit, send now or drop (sohbet-anlik-acilis r1, outbox-no-takeback). The same
+   *  bound as a held `resubmit` row; the timer notifies, so the pane redraws. */
+  function armOutboxBound(): void {
+    if (outboxTimer || disposed) return;
+    outboxTimer = setTimeout(() => {
+      outboxTimer = null;
+      if (disposed || !conv.queued.some((q) => q.outbox)) return;
+      applyAndNotify(() => { conv = { ...conv, queued: queue.withoutOutbox(conv.queued) }; });
+      persistParked();
+    }, CONNECT_TIMEOUT_MS);
   }
 
   function ownOfQueued(qid: string): string | null {
@@ -3379,6 +3405,7 @@ export function createChatSession(
     else conv = { ...conv, queued: [next, ...conv.queued] };
     persistParked();
     if (resubmitTimer && !conv.queued.some((q) => q.resubmit)) { clearTimeout(resubmitTimer); resubmitTimer = null; }
+    if (outboxTimer && !conv.queued.some((q) => q.outbox)) { clearTimeout(outboxTimer); outboxTimer = null; }
   }
 
   function answer(requestId: string, opts: { behavior: 'allow' | 'deny'; updatedInput?: unknown; message?: string }): boolean {
@@ -4155,6 +4182,7 @@ export function createChatSession(
     clearConnectTimer();
     clearStableTimer();
     if (resubmitTimer) { clearTimeout(resubmitTimer); resubmitTimer = null; }
+    if (outboxTimer) { clearTimeout(outboxTimer); outboxTimer = null; }
     window.removeEventListener('online', onWake);
     window.removeEventListener('pageshow', onWake);
     document.removeEventListener('visibilitychange', onWake);

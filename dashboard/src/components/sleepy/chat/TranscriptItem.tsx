@@ -135,8 +135,8 @@ function UserMediaItem({ path, onOpenFile }: { path: string; onOpenFile?: (path:
   );
 }
 
-function UserMessage({
-  item, session, onQuote, onOpenFile, readOnly, onReplyJump,
+export function UserMessage({
+  item, session, onQuote, onOpenFile, readOnly, onReplyJump, sending = false, rowAttrs,
 }: {
   item: ChatUserItem;
   session?: ChatSession;
@@ -146,6 +146,11 @@ function UserMessage({
   /** Open an attached image full-size (the same lightbox an answer's image uses). */
   onOpenFile?: (path: string) => void;
   readOnly: boolean;
+  /** Still waiting on the wire (OutboxBubbles): the SAME bubble his sent message gets, so the
+   *  swap to the real item changes only the mark; a clock on the phone, "Sending" elsewhere. */
+  sending?: boolean;
+  /** Extra attributes on the row (the outbox row's test and Mac-disc hooks). */
+  rowAttrs?: Record<string, string>;
 }) {
   const [confirming, setConfirming] = useState(false);
   const { t } = useI18n();
@@ -178,7 +183,7 @@ function UserMessage({
     return { ...splitUserMediaAndPictures(board.text), refs: board.refs, about: split.about, parts: null, page: paged.page, boardComments: tagged };
   }, [item.text, superView]);
   return (
-    <div className="chat-msg-user-row" data-item-id={item.id} tabIndex={-1} {...gestures.rowProps}>
+    <div className="chat-msg-user-row" data-item-id={sending ? undefined : item.id} tabIndex={-1} {...rowAttrs} {...gestures.rowProps}>
       {glass && !readOnly && <SwipeReplyMark />}
       {about?.kind === 'reply'
         ? (
@@ -217,8 +222,8 @@ function UserMessage({
         ? <PartsBubble preamble={text} parts={parts} itemId={item.id} superSid={superView && session ? session.claudeId : null} onReplyJump={onReplyJump} onOpenFile={onOpenFile} />
         : glass && takeAudio && text ? <PhoneVoiceBubble take={takeAudio} ts={item.ts} text={text} />
         : text && (inlineRuns(text)
-          ? <div className="chat-msg-user-bubble"><PictureWords text={text} onOpenFile={onOpenFile} />{glass && <PhoneBubbleMeta ts={item.ts} />}</div>
-          : <div className="chat-msg-user-bubble">{text}{glass && <PhoneBubbleMeta ts={item.ts} />}</div>)}
+          ? <div className="chat-msg-user-bubble"><PictureWords text={text} onOpenFile={onOpenFile} />{glass && <PhoneBubbleMeta ts={item.ts} sending={sending} />}</div>
+          : <div className="chat-msg-user-bubble">{text}{glass && <PhoneBubbleMeta ts={item.ts} sending={sending} />}</div>)}
       </>);
       // A message from Telegram is his normal bubble under a Telegram chip; its answer links under it by ref.
       return item.source === 'telegram' ? <TelegramTurnCard>{content}</TelegramTurnCard> : content; })()}
@@ -227,6 +232,9 @@ function UserMessage({
           its next tool boundary — so the tool calls rendered just below it were decided
           before it was read. Said once, quietly, rather than letting the gap read as the
           agent having ignored it. */}
+      {sending && !glass && (
+        <div className="chat-msg-steered" data-testid="chat-outbox-sending" role="status">{t('phone.chat.sending')}</div>
+      )}
       {item.steered && (
         <div className="chat-msg-steered" title="Sent into a turn that was already running — Claude picks it up at its next step">
           <span aria-hidden>⤵</span> sent mid-turn

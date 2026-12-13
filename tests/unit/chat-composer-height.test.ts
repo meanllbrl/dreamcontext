@@ -377,7 +377,9 @@ describe('Composer.tsx keystroke path (source scan)', () => {
 describe('Composer.tsx eases only the owner\'s own edits (source scan)', () => {
   const src = readFileSync(new URL('../../dashboard/src/components/sleepy/chat/Composer.tsx', import.meta.url), 'utf8');
   it('only a draft or chip-row change marks the measure as easing', () => {
-    expect(src).toMatch(/easeRef\.current = draft !== prev\.draft \|\| quote !== prev\.quote \|\| attachments !== prev\.attachments;/);
+    expect(src).toMatch(/const edited = draft !== prev\.draft \|\| quote !== prev\.quote \|\| attachments !== prev\.attachments;/);
+    // A draft adopted while the field is not focused (a stored draft read after the open) lands at once.
+    expect(src).toMatch(/easeRef\.current = edited && typeof document !== 'undefined' && document\.activeElement === taRef\.current;/);
     expect(src).toMatch(/setInstantH\(!ease \|\| instantRef\.current \|\| dragRef\.current != null \|\| firstApplyRef\.current\);/);
   });
   it('a pass folded into the next frame keeps whether it eases', () => {
