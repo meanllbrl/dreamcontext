@@ -34,6 +34,18 @@ export function codexSurfaceVerbs(policy: Pick<SurfacePolicy, 'surface' | 'denie
   return [];
 }
 
+/**
+ * The one note every Codex policy start with named verbs carries (the Super, a task step's work,
+ * rework and review): those verbs must leave the sandbox. A sandboxed one is relayed to the host
+ * by the CLI itself (host-relay.ts); this line covers a read-only start, which has no relay folder,
+ * and any model that runs the verb some other way. Empty when the surface has no verbs.
+ */
+export function codexEscalationNote(policy: Pick<SurfacePolicy, 'surface' | 'denied'>): string {
+  const verbs = codexSurfaceVerbs(policy);
+  if (!verbs.length) return '';
+  return `Run ${verbs.map((v) => `\`${v} …\``).join(', ')} with escalated permissions when the sandbox refuses them: they write to the dreamcontext brain or talk to the local dreamcontext app, which the sandbox cannot reach.`;
+}
+
 /** D3's refusal: a credential read deny is held by the hook alone on Codex, so such a start stays on Claude. */
 export const CODEX_READ_DENY_REFUSAL = 'Bu iş kimlik bilgisi okuma yasağı taşıyor; Codex\'te bu yasağı yalnız kanca tutabilir, o yüzden Claude\'da çalışır.';
 export const CODEX_SUBAGENT_REFUSAL = 'Bu iş alt ajan yasağı taşıyor; Codex bu yasağı tutamaz, o yüzden Claude\'da çalışır.';

@@ -1,5 +1,6 @@
 import { Command } from 'commander';
 import { SUPER_CONDITION_HELP } from '../../lib/automations/condition.js';
+import { sandboxRefusalHint } from '../../lib/sandbox-hint.js';
 import { closeSync, lstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isLayoutRender, layoutRenderWarning } from '../../lib/whiteboards/render-mark.js';
@@ -81,7 +82,7 @@ export function droppedOrUnreachable(err: Error & { code?: string }): Record<str
   if (err.code === 'ECONNRESET' || /socket hang up/i.test(err.message)) {
     return { error: 'no_answer', message: `the app closed the connection before answering (${err.message}); it may have acted. Check \`dreamcontext super state\` (and \`super worktree list\`) before trying again` };
   }
-  return { error: 'unreachable', message: `the app is not reachable: ${err.message}` };
+  return { error: 'unreachable', message: `the app is not reachable: ${err.message}${sandboxRefusalHint(err)}` };
 }
 
 export function callSuper(verb: string, body: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): Promise<CallResult> {

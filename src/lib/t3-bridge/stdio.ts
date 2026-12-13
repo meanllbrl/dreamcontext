@@ -13,7 +13,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { codexChildEnv, codexCommand } from '../codex-bin.js';
@@ -24,7 +24,10 @@ import { findPackageDir } from '../catalog.js';
 import { codexRoleArgs, prepareCodexKit, type CodexKit, type CodexKitOptions } from '../codex-skills.js';
 import { toolNote, toolText } from '../tool-text.js';
 import { GATE_BEAT_ENV, syncAntigravityGate } from '../agent-runtime/adapters/gemini/gate.js';
-import { CODEX_SUPER_ESCALATION_LINE } from '../agent-runtime/adapters/codex/text.js';
+import { codexEscalationNote, codexSurfaceVerbs } from '../agent-runtime/adapters/codex/verbs.js';
+import { HOST_RELAY_ENV, spawnCliRunner, startHostRelay } from '../agent-runtime/adapters/codex/host-relay.js';
+import { codexPolicyRoots } from './policy.js';
+import { agentPlaces, isGeminiRead } from '../agent-runtime/core/surface-policy.js';
 import { checkAcpServers } from '../antigravity-mcp.js';
 import { INSTANCE_PRIMARY_ID, isInstanceAccountId, isInstanceTool } from '../instance-accounts.js';
 import { carriedText, recordThreadTurn } from './instance-threads.js';
@@ -363,6 +366,28 @@ export function failureNotice(frame: WireFrame, label: string, shownText: string
   };
 }
 
+/**
+ * The host relay of a start (host-relay.ts), or null: a Codex policy start whose surface has named
+ * verbs, in a sandbox that writes its private temp, runs those verbs on the host whatever the model
+ * asks. Bypass has no sandbox to leave; Plan and a read-only start (a review step) have no folder
+ * both sides can write, so they keep the escalation note alone.
+ */
+export function hostRelayPlan(o: { policyStart: boolean; mode: string; policy: SurfacePolicy; cwd: string; privateTmp: string; env: NodeJS.ProcessEnv }): { dir: string; verbs: string[]; roots: string[] } | null {
+  if (!o.policyStart || o.mode === 'bypassPermissions' || o.mode === 'plan') return null;
+  // The relay admits nothing an escalation ask of the same verb would not (codexBridgeVerdict):
+  // commands allowed on the run, and R2, every PATH folder outside where the agent writes, since
+  // the host run looks up `git` and the rest on the session's PATH.
+  if (o.policy.denied.includes('shell')) return null;
+  const places = agentPlaces({ projectRoot: o.cwd, policy: o.policy, env: o.env, tmp: [o.privateTmp, tmpdir(), '/tmp', '/private/tmp', '/var/tmp'] });
+  if (!isGeminiRead('true', o.env, places)) return null;
+  const verbs = codexSurfaceVerbs(o.policy);
+  if (!verbs.length) return null;
+  const roots = codexPolicyRoots(o.policy, { cwd: o.cwd, privateTmp: o.privateTmp });
+  let tmp = o.privateTmp;
+  try { tmp = realpathSync.native(o.privateTmp); } catch { /* as given */ }
+  return roots.includes(tmp) ? { dir: join(o.privateTmp, 'dc-relay'), verbs, roots } : null;
+}
+
 export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<number> {
   const home = deps.home ?? homedir();
   // Codex by absolute path, with a PATH its launcher's `env node` resolves on: what the readiness
@@ -567,11 +592,13 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       ...(storePlan?.left ?? []).filter((l) => !names.includes(l.name)).map((l) => ({ name: l.name, scope: 'dynamic', status: 'failed' })),
     ];
   };
+  const relayPlan = hostRelayPlan({ policyStart: codexPolicyStart, mode: startMode, policy, cwd: args.cwd, privateTmp, env: childEnv });
+  const relayDir = relayPlan?.dir ?? '';
   const launchArgs = isInstanceTool(args.tool) ? '' : args.tool === 'claude'
     ? claudeLaunchArgs({ briefingFile: args.briefingFile })
     : [
       account?.launchArgs ?? '',
-      codexLaunchArgs({ ...(args.briefingFile ? { briefingFile: args.briefingFile } : {}), note: [toolNote('codex', { roles: codexKit?.roles.map((r) => r.name) ?? [], ...(toolSkills?.ok ? { skills: toolSkills.names } : {}) }), codexPolicyStart && policy.surface === 'super' ? CODEX_SUPER_ESCALATION_LINE : ''].filter(Boolean).join('\n\n') }),
+      codexLaunchArgs({ ...(args.briefingFile ? { briefingFile: args.briefingFile } : {}), note: [toolNote('codex', { roles: codexKit?.roles.map((r) => r.name) ?? [], ...(toolSkills?.ok ? { skills: toolSkills.names } : {}) }), codexPolicyStart ? codexEscalationNote(policy) : ''].filter(Boolean).join('\n\n') }),
       codexKit ? codexRoleArgs(codexKit.roles) : '',
       strictArgs,
       // S-C4: a Codex policy start with no web has no web search either (strict already says so).
@@ -666,9 +693,18 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
     if (!opened) { opening.abort(); return; }
     // A Codex that ignores the close must not hold the exit: the app-server ends at stdin's EOF.
     setTimeout(() => { process.exit(0); }, CLOSE_LIMIT_MS).unref();
-    void session.close().finally(() => { rmSync(privateTmp, { recursive: true, force: true }); process.exit(0); });
+    void session.close().finally(() => { relay?.stop(); rmSync(privateTmp, { recursive: true, force: true }); process.exit(0); });
   };
   if (deps.handleSignals) { process.once('SIGTERM', onSignal); process.once('SIGINT', onSignal); }
+  const agentEnv = withPolicyMarker({ ...scrubbedCodexEnv(childEnv), TMPDIR: privateTmp, ...(args.tool !== 'claude' ? { DREAMCONTEXT_AGENT_TOOL: args.tool } : {}), ...(deps.brain ? { DREAMCONTEXT_CONTEXT_BY: 'bridge' } : {}), [SURFACE_ENV]: surfaceJson, ...(relayDir ? { [HOST_RELAY_ENV]: relayDir } : {}) }, codexPolicyStart);
+  /** The host relay, once started: it stops wherever the private temp goes. */
+  let relay: { stop: () => void } | null = null;
+  const relayCli = deps.env.DREAMCONTEXT_CLI || process.argv[1] || '';
+  if (relayPlan && relayCli) {
+    try {
+      relay = startHostRelay({ dir: relayPlan.dir, verbs: relayPlan.verbs, roots: relayPlan.roots, env: agentEnv, run: spawnCliRunner(process.execPath, relayCli), log: (line) => trace('relay', { type: line.slice(0, 120) }) });
+    } catch (err) { trace('err', { type: `host relay: ${String(err).slice(0, 160)}` }); }
+  }
   try {
     session = await BridgeSession.open({
       abortOpen: opening.signal,
@@ -700,7 +736,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       // (agent-chat.ts `mintWindowToken`); they pass on to the agent and so to its shell, where
       // `dreamcontext super <verb>` sends the token as a header. Never argv. A headless run
       // (`t3-run`) strips both before it starts (gemini adapter `runGeminiHeadless`).
-      env: withPolicyMarker({ ...scrubbedCodexEnv(childEnv), TMPDIR: privateTmp, ...(args.tool !== 'claude' ? { DREAMCONTEXT_AGENT_TOOL: args.tool } : {}), ...(deps.brain ? { DREAMCONTEXT_CONTEXT_BY: 'bridge' } : {}), [SURFACE_ENV]: surfaceJson }, codexPolicyStart),
+      env: agentEnv,
       stateRoot: join(home, '.dreamcontext', 't3'),
       extraRoots: args.extraRoots ?? [],
       privateTmp,
@@ -729,7 +765,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       num_turns: 0, total_cost_usd: 0, usage: {}, dc_tool: args.tool, ...(signedOut ? { dc_signed_out: true } : {}),
     });
     if (deps.handleSignals) { process.off('SIGTERM', onSignal); process.off('SIGINT', onSignal); }
-    rmSync(privateTmp, { recursive: true, force: true });
+    relay?.stop(); rmSync(privateTmp, { recursive: true, force: true });
     return 1;
   }
   opened = true;
@@ -990,6 +1026,6 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
   if (deps.handleSignals) { process.off('SIGTERM', onSignal); process.off('SIGINT', onSignal); }
   await deps.brain?.drain().catch(() => undefined);
   await session.close();
-  rmSync(privateTmp, { recursive: true, force: true });
+  relay?.stop(); rmSync(privateTmp, { recursive: true, force: true });
   return fatal ? 1 : 0;
 }
