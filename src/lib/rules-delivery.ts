@@ -208,11 +208,36 @@ function isOwnMemberRule(v: RuleView, member: DeliveryMember | null | undefined)
 
 // ─── Session start ──────────────────────────────────────────────────────────
 
+/** A rule's line without its text: the headline, id and "said again" mark. */
+function headForm(v: RuleView): string {
+  return shortForm({ ...v, text: v.headline });
+}
+
+/**
+ * The session-start lines: every rule's headline first, so no rule is folded away to make room for
+ * another's text; the room left then opens the hot rules' text, heaviest first. A hot rule's text
+ * also rides each turn it acts on ({@link deliverForTurn}), so the headline alone loses nothing there.
+ * Folds (never cuts) only when the headlines alone cross `max`.
+ */
+export function headlinesFirst(views: readonly RuleView[], max: number, more: (n: number) => string): string[] {
+  const heads = views.map(headForm);
+  const folded = foldLines(heads, max, more);
+  if (folded.length < heads.length || heads.length === 0) return folded;
+  let used = heads.reduce((n, l) => n + l.length + 1, 0);
+  const out = [...heads];
+  views.forEach((v, i) => {
+    const full = shortForm(v);
+    const extra = full.length - heads[i]!.length;
+    if (extra > 0 && used + extra <= max) { out[i] = full; used += extra; }
+  });
+  return out;
+}
+
 /** Room the session-start block may take: well inside one session-start part (9,800 chars). */
 export const PREFERENCES_BLOCK_MAX_CHARS = 6_000;
 
 /**
- * The snapshot's "His preferences" block: every active rule in short form with its id, heaviest
+ * The snapshot's "His preferences" block: every active rule by its headline and id ({@link headlinesFirst}), heaviest
  * first, then the ids still waiting for his word. Null when there is nothing to say.
  */
 export function preferencesBlock(contextRoot: string, opts: DeliveryOpts & { max?: number } = {}): string | null {
@@ -224,7 +249,7 @@ export function preferencesBlock(contextRoot: string, opts: DeliveryOpts & { max
     if (opts.member && r.active.some((v) => isOwnMemberRule(v, opts.member))) {
       L.push(`The lines marked "yours" are how YOU (${opts.member.slug}) work, in every project: his corrections of your own work.`);
     }
-    L.push(...foldLines(r.active.map(shortForm), opts.max ?? PREFERENCES_BLOCK_MAX_CHARS, moreLine(opts.member)));
+    L.push(...headlinesFirst(r.active, opts.max ?? PREFERENCES_BLOCK_MAX_CHARS, moreLine(opts.member)));
   }
   if (r.proposed.length > 0) {
     const ids = r.proposed.map((v) => v.id).join(', ');

@@ -81,6 +81,31 @@ describe('rules-delivery: session start (criterion 7 as replaced)', () => {
   });
 });
 
+describe('rules-delivery: session start fits every headline before any text', () => {
+  it('hot rules with long texts never fold a plain rule out; texts open only in the room left', () => {
+    const long = 'keep the chat calm and short, '.repeat(6);
+    const hot = Array.from({ length: 20 }, (_, i) => {
+      const r = rule('project', `Hot rule ${i} about the chat`, { hot: true, text: `Hot rule ${i} in full: ${long}` });
+      r.events[1]!.quotes = [{ text: `again ${i}`, turn: `t-again-${i}`, via: 'telegram', occasion: `o-again-${i}` }];
+      return r;
+    });
+    const plain = Array.from({ length: 20 }, (_, i) => rule('project', `Plain rule ${i} about releases`));
+    seed([], [...hot, ...plain]);
+    const block = preferencesBlock(ctx, { home, now: NOW, max: 3_000 })!;
+    for (const r of [...hot, ...plain]) expect(block).toContain(`[${r.id}`);
+    expect(block).not.toMatch(/more: `dreamcontext learn list`/);
+    const opened = hot.filter((_, i) => block.includes(`Hot rule ${i} in full`)).length;
+    expect(opened).toBeGreaterThan(0);
+    expect(opened).toBeLessThan(hot.length);
+    const lines = block.split('\n').filter((l) => l.startsWith('- '));
+    expect(lines.reduce((n, l) => n + l.length + 1, 0)).toBeLessThanOrEqual(3_000);
+    // The texts left out here still ride each owner turn.
+    const turn = deliverForTurn(ctx, { surface: 'owner' }, { home, now: NOW });
+    const said = [...turn.always, ...turn.moment].join('\n');
+    hot.forEach((_, i) => expect(said).toContain(`Hot rule ${i} in full`));
+  });
+});
+
 describe('rules-delivery: by position (P1, sub-agent, dispatch)', () => {
   it('an owner turn gets always, hot and report/ask rules; a plain rule rides only at session start', () => {
     const a = rule('me', 'Plain Turkish, no jargon', { at: 'always' });
