@@ -248,6 +248,45 @@ const INSTRUMENT = `(() => {
     return r;
   }; };
   for (const n of ['scrollTo', 'scrollBy', 'scrollIntoView']) wrap(n);
+  // Which rows of the list came and went, and when (no layout is read here): a row that leaves a
+  // commit before its stand-in arrives is what makes the list dip and the browser pull the offset back.
+  const nameOf = (n) => (n.nodeType !== 1 ? '#text' : (n.getAttribute('data-testid') || String(n.className).split(' ')[0] || n.tagName.toLowerCase()) + (n.hidden ? '[hidden]' : ''));
+  new MutationObserver((recs) => {
+    const parts = [];
+    for (const r of recs) {
+      const t = r.target;
+      if (!t.classList || !t.closest || !t.closest('.chat-scroll-inner')) continue;
+      const depth = t.classList.contains('chat-scroll-inner') ? '' : nameOf(t) + '>';
+      for (const n of r.addedNodes) parts.push('+' + depth + nameOf(n));
+      for (const n of r.removedNodes) parts.push('-' + depth + nameOf(n));
+    }
+    if (parts.length && S.log.length < 4000) S.log.push({ k: 'mut', t: now(), scen: S.scen, from: 0, to: 0, what: parts.slice(0, 12).join(' ') });
+  }).observe(document, { childList: true, subtree: true });
+  // SK_PROBE=1 (diagnosis only: it reads the layout at every change, which a judged run must not):
+  // the offset and both heights at each DOM or attribute change, so a pull-back nobody wrote can
+  // be laid beside the change that made it.
+  if (${process.env.SK_PROBE ? 'true' : 'false'}) {
+    S.probe = [];
+    let was = '';
+    new MutationObserver((recs) => {
+      const sc = window.__skSc && window.__skSc();
+      if (!sc) return;
+      const cur = Math.round(d.get.call(sc)) + '/' + sc.scrollHeight + '/' + sc.clientHeight;
+      if (cur === was) return;
+      const parts = [];
+      for (const r of recs) {
+        if (parts.length >= 10) break;
+        const t = r.target.nodeType === 1 ? r.target : r.target.parentElement;
+        if (!t) continue;
+        const name = nameOf(t) + (t.closest && t.closest('.chat-scroll') ? '(in)' : '');
+        if (r.type === 'attributes') parts.push(name + '@' + r.attributeName + '=' + String(t.getAttribute(r.attributeName)).slice(0, 40));
+        else if (r.type === 'childList') parts.push(name + ':' + [...r.addedNodes].map((n) => '+' + nameOf(n)).join('') + [...r.removedNodes].map((n) => '-' + nameOf(n)).join(''));
+        else parts.push(name + ':text');
+      }
+      if (S.probe.length < 6000) S.probe.push({ t: now(), scen: S.scen, was, cur, what: parts.join(' | ') });
+      was = cur;
+    }).observe(document, { childList: true, subtree: true, attributes: true, characterData: true });
+  }
   // A touch event the page can read (touches[0].clientY). Desktop WebKit cannot construct a Touch:
   // there a plain event carries the same lists.
   window.__skTouch = (el, type, x, y) => {
@@ -488,11 +527,12 @@ async function runOne(engine) {
   const finish = async (name, extra = {}) => {
     const { log: wr, frames } = await drain();
     const mine = (x) => x.scen === name;
-    const writes = wr.filter(mine).map((e) => ({ k: e.k, t: e.t, from: e.from, to: e.to, by: writerOf(e.stack) }));
+    const writes = wr.filter(mine).map((e) => ({ k: e.k, t: e.t, from: e.from, to: e.to, by: e.k === 'mut' ? e.what : writerOf(e.stack) }));
     const v = judge(frames.filter(mine));
     const writers = {};
     for (const w of writes) if (Math.abs(w.to - w.from) >= 1) writers[w.by || w.k] = (writers[w.by || w.k] || 0) + 1;
-    result.cases[name] = { ...extra, frames: frames.filter(mine), writes };
+    const probe = await phone.evaluate(() => { const S = window.__sk; const o = S.probe || []; if (S.probe) S.probe = []; return o; });
+    result.cases[name] = { ...extra, frames: frames.filter(mine), writes, ...(probe.length ? { probe: probe.filter(mine) } : {}) };
     result.verdicts[name] = { ...v, writers, ...extra };
     console.log(`  · ${name} ${JSON.stringify({ runs: v.runs.map((r) => `${r.dir} ${r.dist}px ${r.ms}ms ${r.n}f`), flicks: v.flicks, blinks: v.blinks, gap: [v.gapMin, v.gapMax] })}`);
     return v;

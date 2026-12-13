@@ -59,6 +59,22 @@ export function viewEdgeOf(el: HTMLElement): { h: number; bottom: number } | nul
   return edges.get(el) ?? null;
 }
 
+/**
+ * WHERE A GLIDE STARTS. Not always where the browser has the offset: when a row at the end leaves
+ * in the commit its stand-in arrives in (the Working line giving way to the answer, a question
+ * card to its receipt), WebKit lays the list out once in between, finds it shorter and pulls the
+ * offset back by that row. Nobody asked for that move: drawn, the rows drop a row's height and
+ * glide up again (measured 13 Dec, 40 and 44 px). The engine knows where the view was at its last
+ * write or his last scroll, so a glide starts from THERE (never past the end, and only while the
+ * box kept its height: a box that changed is `keepBottomEdge`'s). His own scroll notes the edge as
+ * it goes, so a view he moved is never "put back".
+ */
+export function glideFrom(top: number, maxTop: number, view: number, noted: { h: number; bottom: number } | null): number {
+  if (!noted || noted.h !== view) return top;
+  const was = noted.bottom - noted.h;
+  return was > top ? Math.max(top, Math.min(was, maxTop)) : top;
+}
+
 /** An exact landing. Returns where the list really is (the browser clamps). */
 export function setScrollTop(el: HTMLElement, top: number): number {
   el.scrollTop = top;
@@ -133,7 +149,8 @@ export function glideScrollTo(
     const to = Math.min(run.target, el.scrollHeight - el.clientHeight);
     if (!el.isConnected || !run.canWrite(el.scrollTop, to)) { run.at = 0; return; }
     // Reduced motion: no glide, the list lands (C5).
-    el.scrollTop = reducedMotion() ? to : glideStep(el.scrollTop, to, el.clientHeight, dt);
+    const from = glideFrom(el.scrollTop, el.scrollHeight - el.clientHeight, el.clientHeight, viewEdgeOf(el));
+    el.scrollTop = reducedMotion() ? to : glideStep(from, to, el.clientHeight, dt);
     noteViewEdge(el);
     run.onStep?.(el.scrollTop);
     if (Math.abs(to - el.scrollTop) >= 1) run.frame = requestAnimationFrame(tick);

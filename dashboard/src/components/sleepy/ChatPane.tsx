@@ -119,7 +119,7 @@ import { lineHostOf, useSuperUnread } from './super/useSuperUnread';
 import { useUnreadJump } from './super/useUnreadJump';
 import { haptic } from '../../lib/haptics';
 import { INPUT_QUIET_MS, answerAfterOwn, answerRowAfter, followGlides, followStep, keepBottomEdge, ownAnchorIndex, ownSendLanding, shouldWrite } from './super/superScroll';
-import { followReleased, glideScrollTo, gliding, noteViewEdge, scrollByPx, scrollRowIntoView, scrollSmooth, setScrollTop, stopGlide, useChatScroller, viewEdgeOf } from '../../hooks/useChatScroller';
+import { followReleased, glideFrom, glideScrollTo, gliding, noteViewEdge, scrollByPx, scrollRowIntoView, scrollSmooth, setScrollTop, stopGlide, useChatScroller, viewEdgeOf } from '../../hooks/useChatScroller';
 import { SuperQuestionLine } from './super/SuperQuestionLine';
 import { afterDraw, clearThreadFilter, lastClearOf, setThreadAnchor, setThreadHider, useThreadFilter, type ThreadAnchor } from './super/superThreadFilter';
 import { requestRowDetail } from './super/agendaRowDetail';
@@ -1218,6 +1218,28 @@ export function ChatPane({
       (from, to) => !glideRef.current && shouldWrite(from, to, lastActivityAtRef.current, performance.now()),
       (top) => { prevTopRef.current = top; restoreTopRef.current = top; });
   }, []);
+  /** A phone that follows: the browser's own pull-back of the offset (a row at the end giving way
+   *  to its stand-in, `glideFrom`) is put back before it is drawn, and before anything notes the
+   *  pulled-back place as where the view is. Never during a move of his, a jump, or a box change.
+   *  Asked only where the LIST was just redrawn (the layout effect below, the size observer),
+   *  never from a scroll event: a scroll the pane did not write and no redraw made (the browser
+   *  bringing a focused field into view, an assistive scroll) is a real move and stays. */
+  const undoPullBack = useCallback((el: HTMLElement) => {
+    if (!stickRef.current || glideRef.current || jumpHeldRef.current || !scrollMirrorsWait()) return;
+    if (userDriving() || performance.now() - lastActivityAtRef.current < INPUT_QUIET_MS) return;
+    const back = glideFrom(el.scrollTop, el.scrollHeight - el.clientHeight, el.clientHeight, viewEdgeOf(el));
+    if (back - el.scrollTop < 1) return;
+    setScrollTop(el, back);
+    prevTopRef.current = el.scrollTop;
+    restoreTopRef.current = el.scrollTop;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- reads refs only
+  }, []);
+  // After EVERY commit of the pane, before the follow's own effects and before the frame's scroll
+  // event can note the pulled-back place: this commit is the only thing that moved the offset.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el && el.clientHeight > 0) undoPullBack(el);
+  });
   /** One follow step of the Super chat: to the bottom, capped at the new answer's start; at the cap
    *  the follow ends and the view rests where it is. Writes nothing during his own gesture. */
   const superStep = useCallback((el: HTMLElement) => {
@@ -2319,6 +2341,7 @@ export function ChatPane({
           if (!stickRef.current) captureAnchor();
         }
       }
+      undoPullBack(el);
       if (stickRef.current) scrollToBottom();
       else holdAnchorSteady();
       noteViewEdge(el);

@@ -12,6 +12,7 @@ import {
   followReleased,
   stopGlide,
   followBottom,
+  glideFrom,
   glideScrollTo,
   glideStep,
   gliding,
@@ -198,6 +199,65 @@ describe('the engine knows where the view\'s bottom edge is, at every write (own
     q.shift()!(0);
     expect(viewEdgeOf(el)).toEqual({ h: 554, bottom: el.scrollTop + 554 });
     vi.unstubAllGlobals();
+  });
+});
+
+describe('a pull-back nobody asked for is never drawn (WebKit, 13 Dec: rows dropped 40 px and glided back)', () => {
+  it('a glide starts where the view was noted, not where the browser pulled the offset back to', () => {
+    // At the end (4609 of 4609); the Working line left as the answer arrived: offset 4569, end 4635.
+    expect(glideFrom(4569, 4635, 547, { h: 547, bottom: 4609 + 547 })).toBe(4609);
+  });
+  it('never past the end: a list that really got shorter stays where the browser put it', () => {
+    expect(glideFrom(4569, 4569, 547, { h: 547, bottom: 4609 + 547 })).toBe(4569);
+    expect(glideFrom(4569, 4590, 547, { h: 547, bottom: 4609 + 547 })).toBe(4590);
+  });
+  it('a box that changed height, no note, or a view already further down: the offset as it is', () => {
+    expect(glideFrom(4569, 4635, 300, { h: 547, bottom: 4609 + 547 })).toBe(4569);
+    expect(glideFrom(4569, 4635, 547, null)).toBe(4569);
+    expect(glideFrom(4620, 4635, 547, { h: 547, bottom: 4609 + 547 })).toBe(4620);
+  });
+  it('the glide loop uses it: the first frame after a pull-back is at or below the noted place', () => {
+    const q: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { q.push(cb); return q.length; });
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const el = { scrollTop: 0, scrollHeight: 5156, clientHeight: 547, isConnected: true } as unknown as HTMLElement;
+    setScrollTop(el, 4609);
+    // The browser's own move: the offset drops, the list is taller.
+    el.scrollTop = 4569;
+    (el as unknown as { scrollHeight: number }).scrollHeight = 5182;
+    glideScrollTo(el, 4635);
+    q.shift()!(0);
+    expect(el.scrollTop).toBeGreaterThanOrEqual(4609);
+    expect(el.scrollTop).toBeLessThanOrEqual(4635);
+    // A pull-back with nothing new under it lands back in that one frame.
+    stopGlide(el);
+    setScrollTop(el, 4635);
+    el.scrollTop = 4591;
+    glideScrollTo(el, 4635);
+    q.shift()!(16);
+    expect(el.scrollTop).toBe(4635);
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('the pane puts a pull-back back before anything notes it (13 Dec)', () => {
+  const pane = read('dashboard/src/components/sleepy/ChatPane.tsx');
+  it('asked where the list was redrawn (every commit, the size observer), never from a scroll event', () => {
+    const effect = pane.slice(pane.indexOf('// After EVERY commit of the pane'), pane.indexOf('/** One follow step of the Super chat'));
+    expect(effect).toMatch(/useLayoutEffect\(\(\) => \{\s+const el = scrollRef\.current;\s+if \(el && el\.clientHeight > 0\) undoPullBack\(el\);\s+\}\);/);
+    const ro = pane.slice(pane.indexOf('const ro = new ResizeObserver(() => {'));
+    const at = ro.indexOf('undoPullBack(el);');
+    expect(at).toBeGreaterThan(-1);
+    expect(at).toBeLessThan(ro.indexOf('if (stickRef.current) scrollToBottom();'));
+    // A scroll nobody here wrote and no redraw made (a focused field brought into view) is a real move.
+    const onScroll = pane.slice(pane.indexOf('onScroll={(e) => {'), pane.indexOf('onScroll={(e) => {') + 4000);
+    expect(onScroll).not.toContain('undoPullBack');
+  });
+  it('only for a phone that follows, never under a move of his or a jump', () => {
+    const fn = pane.slice(pane.indexOf('const undoPullBack = useCallback('), pane.indexOf('/** One follow step of the Super chat'));
+    expect(fn).toContain('!stickRef.current || glideRef.current || jumpHeldRef.current || !scrollMirrorsWait()');
+    expect(fn).toContain('userDriving() || performance.now() - lastActivityAtRef.current < INPUT_QUIET_MS');
+    expect(fn).toContain('glideFrom(el.scrollTop, el.scrollHeight - el.clientHeight, el.clientHeight, viewEdgeOf(el))');
   });
 });
 
