@@ -21,7 +21,7 @@ import { isWholeRefusal } from '../../core/outcome.js';
 import { encodeSurfaceSpec } from '../../core/policy-for-spec.js';
 import capabilitiesJson from './capabilities.json' with { type: 'json' };
 import { codexHistory } from './history.js';
-import { codexText } from './text.js';
+import { CODEX_SUPER_ESCALATION_LINE, codexText } from './text.js';
 import { codexModeFor, codexTakesPolicy } from './verbs.js';
 
 const HEADLESS_SURFACES: readonly HeadlessSurface[] = [
@@ -45,6 +45,7 @@ export function classifyCodex(input: { text: string; exitCode?: number | null; s
 }
 
 /** D3 (plan codex-her-yerde): the Codex mode of a policy start, or its refusal (`verbs.ts`). */
+export { CODEX_SUPER_ESCALATION_LINE };
 export { codexModeFor, codexTakesPolicy };
 
 interface CodexRunDoc {

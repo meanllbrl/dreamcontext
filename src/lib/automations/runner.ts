@@ -34,7 +34,7 @@ import { pickToolRunAccount, toolRunAccountArg, type CodexPick } from './codex-a
 import type { HeadlessTool } from '../t3-bridge/headless-envelope.js';
 import { linkedWritableRoots } from '../t3-bridge/roots.js';
 import {
-  capability, capRuns, defaultToolId, getAdapter, outcomeOk,
+  capability, capRuns, defaultToolId, getAdapter, outcomeOk, policyForSpec,
   STOP_GRACE_MS,
   type AgentAdapter, type FallbackFrame, type HeadlessChild, type HeadlessRequest, type HeadlessRun, type NeutralResult, type Outcome, type SurfaceSpec,
 } from '../agent-runtime/index.js';
@@ -3270,7 +3270,29 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
     const runSurface = opts.override?.light ? 'light' : opts.target === 'agent' ? 'agent' : 'automation';
     const adapterSurface = scope ? 'board-agent' : taskStep ? 'task-step' : runSurface;
     if (runAdapter) codexPick ??= pickRunAccount(runTool, { pinned: manifest.account, home: accountsHome });
-    const codexRefusal = runAdapter ? surfaceRefusal(runAdapter.id, adapterSurface) : '';
+    // On another tool: one request through its adapter, with the run's full surface spec (D10, D18).
+    // The adapter receives its policy from core and computes none; a Claude name never reaches it.
+    const runCwd = taskStep ? taskStep.cwd : projectRoot;
+    const adapterSpec: SurfaceSpec = {
+      surface: adapterSurface,
+      cwd: runCwd,
+      projectRoot,
+      addDirs: linkedWritableRoots(projectRoot),
+      ...(taskStep ? taskStepSpecOf(taskStep.permissionArgs, taskStep.resume) : {}),
+      ...(scope && scopePaths ? { boardForm: 'unattended' as const } : {}),
+      extra: {
+        ...(scope && scopePaths ? { board: scope.board, self: scope.self, outputSelf: scopePaths.outputSelf, scratch: scopePaths.scratch, home: scopePaths.userHome } : {}),
+        ...(homeView && !scope ? { homeBoard: true } : {}),
+        ...(taskStep?.resume ? { resume: true } : {}),
+      },
+    };
+    // A task step whose policy its tool cannot hold (plan codex-her-yerde D3: a home board's read
+    // denies on Codex) is refused here like a cell that cannot run, so it ends `blocked` too.
+    const policyMapped = runAdapter && taskStep && !scope && runAdapter.takesPolicy?.({ surface: adapterSurface }) === true
+      ? runAdapter.permissions.map(policyForSpec(adapterSpec)) : null;
+    const codexRefusal = runAdapter
+      ? surfaceRefusal(runAdapter.id, adapterSurface) || (policyMapped && 'refused' in policyMapped ? policyMapped.refused : '')
+      : '';
     const noCodexAccount = onCodex && !(codexPick && 'account' in codexPick);
     if (codexRefusal || noCodexAccount) {
       const n = nowFn();
@@ -3350,22 +3372,6 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
     const permissionArgs = scopeArgs ?? (taskStep
       ? (!scope && homeView ? withOpenBoardDenies(taskStep.permissionArgs) : [...taskStep.permissionArgs])
       : homeArgs);
-    // On another tool: one request through its adapter, with the run's full surface spec (D10, D18).
-    // The adapter receives its policy from core and computes none; a Claude name never reaches it.
-    const runCwd = taskStep ? taskStep.cwd : projectRoot;
-    const adapterSpec: SurfaceSpec = {
-      surface: adapterSurface,
-      cwd: runCwd,
-      projectRoot,
-      addDirs: linkedWritableRoots(projectRoot),
-      ...(taskStep ? taskStepSpecOf(taskStep.permissionArgs, taskStep.resume) : {}),
-      ...(scope && scopePaths ? { boardForm: 'unattended' as const } : {}),
-      extra: {
-        ...(scope && scopePaths ? { board: scope.board, self: scope.self, outputSelf: scopePaths.outputSelf, scratch: scopePaths.scratch, home: scopePaths.userHome } : {}),
-        ...(homeView && !scope ? { homeBoard: true } : {}),
-        ...(taskStep?.resume ? { resume: true } : {}),
-      },
-    };
     const adapterRequest = (accountId: string, resume: string | null, text: string): HeadlessRequest => {
       const { model, effort } = spawnModel(manifest, opts.override, { tool: runTool });
       const account = runAccountArg(runTool, accountId);

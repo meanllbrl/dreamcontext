@@ -24,6 +24,7 @@ import { findPackageDir } from '../catalog.js';
 import { codexRoleArgs, prepareCodexKit, type CodexKit, type CodexKitOptions } from '../codex-skills.js';
 import { toolNote, toolText } from '../tool-text.js';
 import { GATE_BEAT_ENV, syncAntigravityGate } from '../agent-runtime/adapters/gemini/gate.js';
+import { CODEX_SUPER_ESCALATION_LINE } from '../agent-runtime/adapters/codex/text.js';
 import { checkAcpServers } from '../antigravity-mcp.js';
 import { INSTANCE_PRIMARY_ID, isInstanceAccountId, isInstanceTool } from '../instance-accounts.js';
 import { carriedText, recordThreadTurn } from './instance-threads.js';
@@ -570,7 +571,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
     ? claudeLaunchArgs({ briefingFile: args.briefingFile })
     : [
       account?.launchArgs ?? '',
-      codexLaunchArgs({ ...(args.briefingFile ? { briefingFile: args.briefingFile } : {}), note: toolNote('codex', { roles: codexKit?.roles.map((r) => r.name) ?? [], ...(toolSkills?.ok ? { skills: toolSkills.names } : {}) }) }),
+      codexLaunchArgs({ ...(args.briefingFile ? { briefingFile: args.briefingFile } : {}), note: [toolNote('codex', { roles: codexKit?.roles.map((r) => r.name) ?? [], ...(toolSkills?.ok ? { skills: toolSkills.names } : {}) }), codexPolicyStart && policy.surface === 'super' ? CODEX_SUPER_ESCALATION_LINE : ''].filter(Boolean).join('\n\n') }),
       codexKit ? codexRoleArgs(codexKit.roles) : '',
       strictArgs,
       // S-C4: a Codex policy start with no web has no web search either (strict already says so).

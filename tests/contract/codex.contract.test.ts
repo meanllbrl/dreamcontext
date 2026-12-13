@@ -66,7 +66,7 @@ describe('Codex adapter: relocated, not upgraded (D7)', () => {
   it('refuses before spawning: a Claude-only surface, a fork, no Node', async () => {
     const spec = (surface: string) => ({ surface, cwd: '/p', projectRoot: '/p' });
     const board = await runCodexHeadless({ spec: spec('board-agent'), prompt: 'x', cwd: '/p' }, { node: null }).result;
-    expect(board.outcome).toEqual({ kind: 'error', text: 'Codex proved no read-denies (S3).' });
+    expect(board.outcome).toEqual({ kind: 'error', text: 'Pano ajanı kimlik bilgisi okuma yasağı taşır; Codex\'te bu yasağı yalnız kanca tutabilir, o yüzden Claude\'da çalışır.' });
     const fork = await runCodexHeadless({ spec: spec('automation'), prompt: 'x', cwd: '/p', fork: true }, { node: null }).result;
     expect(fork.outcome.kind).toBe('error');
     const noNode = await runCodexHeadless({ spec: spec('automation'), prompt: 'x', cwd: '/p' }, { node: null, cli: '/x/cli.js' }).result;
