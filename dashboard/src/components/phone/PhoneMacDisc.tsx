@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useI18n } from '../../context/I18nContext';
-import { useTheme } from '../../context/ThemeContext';
+import { getSystemTheme, keysDifferFromTheme, useTheme } from '../../context/ThemeContext';
 import { hasUnsentText } from '../../lib/unsentText';
 import { fill } from '../handsfree/HandsfreeParts';
 import { InstallApp } from '../handsfree/phone/InstallApp';
@@ -181,6 +181,8 @@ export function PhoneMacDisc({ disc }: { disc: MacDisc }) {
                   </button>
                 ))}
               </span>
+              {/* iOS colours the keyboard from the iPhone's Light/Dark, never the page (owner 2026-12-13). */}
+              {keysDifferFromTheme(theme, getSystemTheme()) ? <p className="pg-disc-note" data-testid="pg-theme-keys-note">{t('phone.disc.keysNote')}</p> : null}
             </div>
             <PushRow handsfreeOff={hfOff} />
             <div className="pg-disc-row">

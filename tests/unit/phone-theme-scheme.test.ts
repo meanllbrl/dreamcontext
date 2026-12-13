@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { applyTheme } from '../../dashboard/src/context/ThemeContext.js';
+import { applyTheme, initialTheme, keysDifferFromTheme, PHONE_THEME_KEY, THEME_KEY } from '../../dashboard/src/context/ThemeContext.js';
 
 const INDEX = readFileSync(join(__dirname, '..', '..', 'dashboard', 'index.html'), 'utf8');
 
@@ -47,5 +47,33 @@ describe('the phone is told its scheme (owner 2026-12-12)', () => {
     applyTheme('light', f.doc);
     expect(f.metas['color-scheme'][0].content).toBe('light');
     expect(f.metas['theme-color'].map((m) => m.content)).toEqual(['#ffffff', '#ffffff']);
+  });
+});
+
+// Owner 2026-12-13: "Burada uygulamanın teması neyse klavyenin teması da o olmalı". iOS colours the
+// keys from the iPhone's Light/Dark only, so the phone follows the iPhone by default; the old
+// `dreamcontext-theme` on the phone was a copy of the Mac's pick (hydrated before 4 Dec), never his.
+describe('the phone follows the iPhone so the keys match the app (owner 2026-12-13)', () => {
+  const store = (m: Record<string, string>) => ({ getItem: (k: string) => m[k] ?? null });
+
+  it("a phone holding only the Mac's old copy opens on System", () => {
+    expect(initialTheme(store({ [THEME_KEY]: 'dark' }), true)).toBe('system');
+  });
+
+  it("the phone's own pick is kept", () => {
+    expect(initialTheme(store({ [THEME_KEY]: 'light', [PHONE_THEME_KEY]: 'dark' }), true)).toBe('dark');
+  });
+
+  it('the Mac still reads its own key, unchanged', () => {
+    expect(initialTheme(store({ [THEME_KEY]: 'dark', [PHONE_THEME_KEY]: 'light' }), false)).toBe('dark');
+    expect(initialTheme(store({}), false)).toBe('system');
+    expect(initialTheme(store({ [THEME_KEY]: 'junk' }), false)).toBe('system');
+  });
+
+  it('the keyboard note shows only when a hand pick differs from the iPhone', () => {
+    expect(keysDifferFromTheme('system', 'light')).toBe(false);
+    expect(keysDifferFromTheme('dark', 'dark')).toBe(false);
+    expect(keysDifferFromTheme('dark', 'light')).toBe(true);
+    expect(keysDifferFromTheme('light', 'dark')).toBe(true);
   });
 });
