@@ -3293,7 +3293,7 @@ export function ChatPane({
     lastDay = d.day;
     chipN += 1;
     const current = seg === lastChipSeg;
-    return [<div key={`day-${d.day}-${chipN}`} className={current ? 'pg-day-chip pg-day-chip--current' : 'pg-day-chip'} data-testid="pg-day-chip"><span>{phoneDayLabel(d.ts, Date.now(), { today: t('phone.chat.today'), yesterday: t('phone.row.yesterday') })}</span></div>];
+    return [<div key={`day-${d.day}-${chipN}`} className={current ? 'pg-day-chip pg-day-chip--current' : 'pg-day-chip'} data-testid="pg-day-chip" data-settle-ignore=""><span>{phoneDayLabel(d.ts, Date.now(), { today: t('phone.chat.today'), yesterday: t('phone.row.yesterday') })}</span></div>];
   };
   const historyNodes = historySegments.flatMap((seg) => [...dayNodes(seg), ...inlineNodesOf(inlineAt.get(seg)), ...stripNodes(seg), renderSegment(seg, false, stretches), ...questionNodes(seg)]);
   const noticeNodes = (i: number) => (noticesAt.get(i) ?? []).map((n) => n.node);

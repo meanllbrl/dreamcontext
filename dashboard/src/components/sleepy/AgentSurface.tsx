@@ -6374,6 +6374,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   const [drawerWait, setDrawerWait] = useState(0);
   /** A phone click's chat ran its intent and has not shown yet: never the empty Chat page meanwhile. */
   const [landPending, setLandPending] = useState(false);
+  /** The last drawer intent ran on kept facts: its chat is drawn, the roster is not awaited. */
+  const [keptLanding, setKeptLanding] = useState(false);
   useEffect(() => {
     if (!landPending) return undefined;
     const timer = window.setTimeout(() => setLandPending(false), LINKED_SESSION_WAIT_MS + ARRIVAL_SLACK_MS);
@@ -6398,6 +6400,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       return () => window.clearTimeout(timer);
     }
     setDrawerIntent(null);
+    setKeptLanding(kept);
     runDrawerIntentRef.current(drawerIntent.intent);
     // A chat-landing click on a phone: it is on its way until a chat shows (`phoneLandedNow`).
     if (isMobile && landsOnChat(drawerIntent.intent)) setLandPending(true);
@@ -8427,8 +8430,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
         data-dock-floating={caps?.desktop && expanded && minimizedRows.length > 0 ? 'true' : undefined}
         data-arrived={arrived ? 'true' : undefined}
         /* Tek-kenar C1 delta 2: landing on Chat, the surface is not drawn yet until its roster,
-           settings and Super record are read and the click's wait is over. Never collapsed. */
-        data-loading={expanded && (caps === null || !settingsReady || !rosterKnown || !superKnown || arriving !== null) ? '' : undefined}
+           settings and Super record are read and the click's wait is over. Never collapsed.
+           A phone chat row that ran on kept facts (runsOnKeptFacts) is drawn already: the
+           roster and settings still on their way change nothing it shows (sohbet-anlik-acilis). */
+        data-loading={expanded && (caps === null || !superKnown || arriving !== null || (!keptLanding && (!settingsReady || !rosterKnown))) ? '' : undefined}
         /* The phone layer's switch — every rule in `MobileChat.css` hangs off this one
            attribute, so the desktop layout is untouched at any width. */
         data-mobile={isMobile ? 'true' : undefined}

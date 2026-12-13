@@ -102,6 +102,21 @@ export function arrivalCovers(intent: DrawerIntent, shownReady: boolean): boolea
   return intent.kind !== 'open-session' && !shownReady;
 }
 
+/**
+ * Is the tapped phone row the chat already on screen under the home (sohbet-anlik-acilis)? Then
+ * the tap only takes the home away: no opening layer stands in for a chat that is drawn.
+ * `facts` is what the project last reported (its chat area open, the Super stage or a member's
+ * conversation not over it, the tab on screen).
+ */
+export function tappedChatOnScreen(
+  intent: DrawerIntent,
+  facts: { chatOpen: boolean; superSelected: boolean; member?: string; activeChatId?: string } | undefined,
+): boolean {
+  if (intent.kind !== 'open-chat' || intent.row.kind !== 'open' || intent.row.row.kind !== 'tab') return false;
+  if (!facts || !facts.chatOpen || facts.superSelected || facts.member) return false;
+  return !!facts.activeChatId && facts.activeChatId === intent.row.row.id;
+}
+
 /** A click that opens something on the chat area: the project lands on it from its first frame
  *  (`AgentSurface`'s arrival), never on the page it would otherwise start on. */
 export function landsOnChat(intent: DrawerIntent): boolean {

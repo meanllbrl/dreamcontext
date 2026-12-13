@@ -243,6 +243,20 @@ describe('reveal gate: the region', () => {
     expect(regionSettled(root(node(), node({ anims: [anim(false)] })), pageT)).toBe(true);
   });
 
+  // sohbet-anlik-acilis: the chat's floating day chip fading in as the chat lands on its last line
+  // held a tapped chat behind its skeleton ~350 ms (Simulator trace); a marked decoration never holds it.
+  it('a decoration marked data-settle-ignore never holds it; the same motion unmarked does', () => {
+    const onChip = (marked: boolean): Anim => ({
+      playState: 'running',
+      effect: { getComputedTiming: () => ({ iterations: 1 }), target: { closest: (q: string) => (marked && q === '[data-settle-ignore]' ? {} : null) } } as never,
+    });
+    const chat = { kind: 'chat' as const };
+    expect(regionSettled(root(node(), node({ classes: ['expanded'], anims: [onChip(true)] })), chat)).toBe(true);
+    expect(regionSettled(root(node(), node({ classes: ['expanded'], anims: [onChip(false)] })), chat)).toBe(false);
+    const pane = readFileSync(join(process.cwd(), 'dashboard/src/components/sleepy/ChatPane.tsx'), 'utf8');
+    expect(pane).toMatch(/data-testid="pg-day-chip" data-settle-ignore=""/);
+  });
+
   it('the surface at the target state: expanded for Chat, collapsed and not closing for a page', () => {
     expect(regionSettled(root(node(), node({ classes: ['closing'] })), pageT)).toBe(false);
     expect(regionSettled(root(node(), node({ classes: ['expanded'] })), pageT)).toBe(false);

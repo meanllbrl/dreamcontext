@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildDrawerRows, teamRowsOf, type DrawerProjectInput } from '../../dashboard/src/components/layout/newshell/drawerModel';
 import { buildRoster, type TeamAgent } from '../../dashboard/src/components/aiteam/teamModel';
-import { arrivalCovers, landsOnChat, runsOnKeptFacts } from '../../dashboard/src/lib/drawerIntents';
+import { arrivalCovers, landsOnChat, runsOnKeptFacts, tappedChatOnScreen } from '../../dashboard/src/lib/drawerIntents';
 
 const src = (p: string) => readFileSync(join(__dirname, '..', '..', p), 'utf-8');
 const project = (name: string, o: Partial<DrawerProjectInput> = {}): DrawerProjectInput => ({
@@ -171,5 +171,37 @@ describe('runsOnKeptFacts', () => {
     const surface = src('dashboard/src/components/sleepy/AgentSurface.tsx');
     expect(surface).toMatch(/const kept = runsOnKeptFacts\(drawerIntent\.intent, isMacPhoneSurface\(\)\) && caps !== null && superKnownRef\.current;/);
     expect(surface).toMatch(/const ready = kept \|\| \(/);
+  });
+  it('a landing on kept facts is not marked loading while the roster is on its way', () => {
+    const surface = src('dashboard/src/components/sleepy/AgentSurface.tsx');
+    expect(surface).toMatch(/setKeptLanding\(kept\);/);
+    expect(surface).toMatch(/\(!keptLanding && \(!settingsReady \|\| !rosterKnown\)\)/);
+  });
+});
+
+// sohbet-anlik-acilis flow 14: the chat already under the home opens with no skeleton over it.
+describe('tappedChatOnScreen', () => {
+  const tab = (id: string) => ({ kind: 'open-chat', row: { kind: 'open', row: { kind: 'tab', id } } }) as never;
+  const facts = { chatOpen: true, superSelected: false, activeChatId: 'c1' };
+  it('the tab on screen, the chat area open: no opening layer', () => {
+    expect(tappedChatOnScreen(tab('c1'), facts)).toBe(true);
+  });
+  it('another tab, a closed chat area, the Super stage or a member over it, nothing reported: the layer stands in', () => {
+    expect(tappedChatOnScreen(tab('c2'), facts)).toBe(false);
+    expect(tappedChatOnScreen(tab('c1'), { ...facts, chatOpen: false })).toBe(false);
+    expect(tappedChatOnScreen(tab('c1'), { ...facts, superSelected: true })).toBe(false);
+    expect(tappedChatOnScreen(tab('c1'), { ...facts, member: 'scout' })).toBe(false);
+    expect(tappedChatOnScreen(tab('c1'), { ...facts, activeChatId: undefined })).toBe(false);
+    expect(tappedChatOnScreen(tab('c1'), undefined)).toBe(false);
+  });
+  it('a Mac chat or a Super row is never taken for the tab on screen', () => {
+    expect(tappedChatOnScreen({ kind: 'open-chat', row: { kind: 'open', row: { kind: 'mac', id: 'c1' } } } as never, facts)).toBe(false);
+    expect(tappedChatOnScreen({ kind: 'open-chat', row: { kind: 'super', row: {} } } as never, facts)).toBe(false);
+    expect(tappedChatOnScreen({ kind: 'super' }, facts)).toBe(false);
+  });
+  it('the window asks it only for the project on screen', () => {
+    const chrome = src('dashboard/src/components/layout/WindowChrome.tsx');
+    expect(chrome).toMatch(/const onScreen = !elsewhere && tappedChatOnScreen\(intent, drawerFactsRef\.current\[vault\]\);/);
+    expect(chrome).toMatch(/const opens = !!face && !homeDocked && !onScreen;/);
   });
 });

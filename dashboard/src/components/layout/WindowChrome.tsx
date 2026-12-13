@@ -79,7 +79,7 @@ import { useDrawerChats } from '../../hooks/useDrawerChats';
 import { recentlyClosed } from '../sleepy/phoneClosed';
 import { chatTailOf, type HomeRow } from '../sleepy/phoneHome';
 import { useIsNarrowWindow } from '../../hooks/useIsNarrowWindow';
-import { landsOnChat, type DrawerIntent, type PendingDrawerIntent } from '../../lib/drawerIntents';
+import { landsOnChat, tappedChatOnScreen, type DrawerIntent, type PendingDrawerIntent } from '../../lib/drawerIntents';
 import { createPlaceHistory, localPlaceStorage, type Place, type PlaceHistory } from '../../lib/placeHistory';
 import { createNavRecorder, targetOf, type MoveTarget, type NavRecorder } from './navRecorder';
 import { readShownSurface } from '../../lib/projectSwitchPage';
@@ -1193,6 +1193,8 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
 
   // What each mounted project publishes; dropped when its instance unmounts.
   const [drawerFacts, setDrawerFacts] = useState<Record<string, DrawerFacts>>({});
+  const drawerFactsRef = useRef(drawerFacts);
+  drawerFactsRef.current = drawerFacts;
   const handleDrawerFacts = useCallback((vault: string, facts: DrawerFacts) => {
     setDrawerFacts((prev) => ({ ...prev, [vault]: facts }));
   }, []);
@@ -2033,7 +2035,10 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     // skeleton stand in for it (PhoneChatOpening) until that chat is on screen, in this project or
     // another; a refused move brings the list back with its notice.
     const elsewhere = vault !== activeRef.current;
-    const opens = !!face && !homeDocked;
+    // The chat already drawn under the home (a re-open): the home steps away and that chat is
+    // simply there, never a skeleton over it (sohbet-anlik-acilis, flow 14).
+    const onScreen = !elsewhere && tappedChatOnScreen(intent, drawerFactsRef.current[vault]);
+    const opens = !!face && !homeDocked && !onScreen;
     if (opens) {
       const next = { vault, face, at: Date.now() };
       // Read by a refusal that may answer before the next render.
