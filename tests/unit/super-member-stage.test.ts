@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { RequestError } from '../../dashboard/src/api/client';
+import { rememberRuntimeTools, type RuntimeTool } from '../../dashboard/src/lib/runtimeTools';
 import { memberIntent } from '../../dashboard/src/lib/drawerIntents';
 import {
   coldMembers, memberOf, memberOpenRefusal, memberSuperId, memberSuperSpawn, openMemberSuper, readMemberHeld, readMemberSummaries, superIdOfIntent, unionSuperView,
@@ -103,9 +104,16 @@ describe('the member\'s Super model', () => {
   it('its manifest model and effort', () => {
     expect(memberSuperSpawn({ model: 'sonnet', effort: 'high', tool: 'claude' })).toEqual({ tool: '', model: 'sonnet', effort: 'high', cannotLead: false });
   });
-  it('a member whose tool cannot lead a Super (none listed yet) runs it on the project default, Opus at medium, with the grey line', () => {
-    expect(memberSuperSpawn({ model: 'gpt-5', effort: 'high', tool: 'codex' })).toEqual({ tool: '', model: 'opus', effort: 'medium', cannotLead: true });
-    expect(memberSuperSpawn({ model: null, effort: null, tool: 'antigravity' })).toEqual({ tool: '', model: 'opus', effort: 'medium', cannotLead: true });
+  it('a member whose listed tool cannot lead a Super runs it on the project default, Opus at medium, with the grey line', () => {
+    const tool = (id: string, superLeader?: 'no' | 'partial') => ({ id, label: id, ready: true, capabilities: superLeader ? { superLeader: { state: superLeader } } : {}, accounts: [], models: [] }) as RuntimeTool;
+    rememberRuntimeTools([tool('claude', 'partial'), tool('codex', 'no'), tool('antigravity')]);
+    try {
+      expect(memberSuperSpawn({ model: 'gpt-5', effort: 'high', tool: 'codex' })).toEqual({ tool: '', model: 'opus', effort: 'medium', cannotLead: true });
+      expect(memberSuperSpawn({ model: null, effort: null, tool: 'antigravity' })).toEqual({ tool: '', model: 'opus', effort: 'medium', cannotLead: true });
+    } finally { rememberRuntimeTools([]); }
+  });
+  it('before the tool list arrives the own tool of a member is never read as "cannot lead" (end review r1)', () => {
+    expect(memberSuperSpawn({ model: 'gpt-5', effort: 'high', tool: 'codex' })).toEqual({ tool: 'codex', model: 'gpt-5', effort: 'high', cannotLead: false });
   });
   it('a Claude member with none of its own takes the same default (never an inherited xhigh)', () => {
     expect(memberSuperSpawn({ model: null, effort: null })).toEqual({ tool: '', model: 'opus', effort: 'medium', cannotLead: false });

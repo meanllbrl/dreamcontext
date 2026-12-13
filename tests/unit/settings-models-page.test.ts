@@ -21,7 +21,8 @@ describe('one chip per job', () => {
     // (agentSettings.ts `chatDefaultPatch`, pinned in dashboard-tools-as-data.test.ts).
     expect(jobs).toMatch(/onPick=\{\(tool, model\) => write\(chatDefaultPatch\(tool, model\)\)\}/);
     expect(jobs).toMatch(/onEffort=\{\(effort\) => write\(chatDefaultEffortPatch\(cfg, effort\)\)\}/);
-    expect(jobs).toMatch(/write\(\{ superModel: model \}\)/);
+    // Super: its tool WITH its model, one pair (agentSettings.ts `superDefaultPatch`, end review r1).
+    expect(jobs).toMatch(/write\(superDefaultPatch\(isDefaultTool\(tool, runtime\) \? '' : tool, model\)\)/);
     expect(jobs).toMatch(/write\(\{ superEffort: effort \}\)/);
     expect(jobs).toMatch(/saveProfile\(patch\)/);
     // Sleep: the line, through /api/config.
@@ -29,8 +30,9 @@ describe('one chip per job', () => {
   });
 
   it('Super, Assistant and Sleep show every other tool passive with the reason, from data (D14)', () => {
-    // The Super chip writes no tool: every other tool is passive there (`others`, by capability).
-    expect(jobs).toMatch(/lockedTools: others, efforts: \[\.\.\.SUPER_EFFORT_CHOICES\]/);
+    // The Super chip writes a tool the setting stores with its model; every other tool is passive (`others`, by capability).
+    expect(jobs).toMatch(/!isDefaultTool\(id, runtime\) && !savesDefault\(id\)/);
+    expect(jobs).toMatch(/lockedTools: others, \.\.\.\(saved\.tool \? \{\} : \{ efforts: \[\.\.\.SUPER_EFFORT_CHOICES\] \}\)/);
     expect(jobs).toMatch(/lockedTools: othersLocked\(runtime, t\('shell\.sw\.locked\.assistant'\)\)/);
     expect(jobs.match(/lockedTools: othersLocked\(runtime, t\('shell\.sw\.locked\.sleep'\)\)/g)?.length).toBe(2);
     expect(jobs).not.toMatch(/\bcodex:/);

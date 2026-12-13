@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { superConversationTool, superStartRule, _resetSuperStartToolForTests } from '../../src/lib/super/start-tool.js';
 import { superStartRule as windowRule, memberSuperSpawn } from '../../dashboard/src/components/sleepy/super/memberStageModel';
 import { rememberRuntimeTools, type RuntimeTool } from '../../dashboard/src/lib/runtimeTools';
+import { coerceAgentSettings, savedSuperDefault, superDefaultPatch, DEFAULT_AGENT_SETTINGS } from '../../dashboard/src/lib/agentSettings';
 import { capabilitiesWire } from '../../src/server/routes/agent-runtime.js';
 import { listAdapters } from '../../src/lib/agent-runtime/index.js';
 
@@ -54,6 +55,31 @@ describe('superStartRule: server and window agree', () => {
     // A Claude member with no model of its own: the project's Super default.
     expect(memberSuperSpawn({ tool: '', model: null, effort: null })).toEqual({ tool: '', model: 'opus', effort: 'medium', cannotLead: false });
     rememberRuntimeTools([]);
+  });
+
+  it('a window opening cold (no tool list yet) never moves a Codex Super onto the default tool (end review r1)', () => {
+    rememberRuntimeTools([]);
+    const saved = { tool: 'codex', model: 'gpt-5.5', effort: 'high' };
+    // Its conversation lives on Codex, and the saved default is Codex: both start on Codex, no grey line.
+    expect(windowRule({ livesOn: 'codex', saved: { tool: '', model: 'opus', effort: 'high' }, fallback: FALLBACK })).toEqual({ tool: 'codex', model: '', effort: '', cannotLead: false });
+    expect(windowRule({ livesOn: null, saved, fallback: FALLBACK })).toEqual({ tool: 'codex', model: 'gpt-5.5', effort: 'high', cannotLead: false });
+    expect(memberSuperSpawn({ tool: 'codex', model: 'gpt-5.5', effort: 'high' }, null).cannotLead).toBe(false);
+  });
+});
+
+describe('the Super default is one pair (end review r1)', () => {
+  it('superDefaultPatch writes the tool with the model, a tool it cannot store as the default tool', () => {
+    expect(superDefaultPatch('codex', 'gpt-5.5', 'xhigh')).toEqual({ superTool: 'codex', superModel: 'gpt-5.5', superEffort: 'xhigh' });
+    // A Claude-only control (Settings' model row, the chip's default tool) clears a saved Codex tool.
+    expect(superDefaultPatch('', 'opus')).toEqual({ superTool: '', superModel: 'opus' });
+    expect(superDefaultPatch('gemini', 'g-1')).toEqual({ superTool: '', superModel: 'g-1' });
+  });
+
+  it('a saved Codex Super keeps its own effort through the window coercer, as on the server', () => {
+    const s = coerceAgentSettings({ ...DEFAULT_AGENT_SETTINGS, superTool: 'codex', superModel: 'gpt-5.5', superEffort: 'minimal' });
+    expect(savedSuperDefault(s)).toEqual({ tool: 'codex', model: 'gpt-5.5', effort: 'minimal' });
+    // On the default tool the Claude levels still gate it.
+    expect(coerceAgentSettings({ ...DEFAULT_AGENT_SETTINGS, superTool: '', superEffort: 'minimal' }).superEffort).toBe('high');
   });
 });
 

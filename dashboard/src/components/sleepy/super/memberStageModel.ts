@@ -17,7 +17,7 @@ import type { DrawerIntent } from '../../../lib/drawerIntents';
 import { MEMBER_SUPER_PREFIX, SUPER_STATE_VERSION, missingMemberCards, parseSuperId, readSuperStateView, type SuperId, type SuperMemberSummary, type SuperStateView } from '../../../lib/superTypes';
 import type { AgentJob, Task, TaskAgentAction } from '../../../hooks/useTasks';
 import { jobWaitKey, type JobWaitKey } from '../../../lib/taskAgentJob';
-import { findRuntimeTool, isDefaultTool, sameTool } from '../../../lib/runtimeTools';
+import { findRuntimeTool, isDefaultTool, knownRuntimeTools, sameTool } from '../../../lib/runtimeTools';
 import { fetchRemoteStage } from './remoteStage';
 
 /** `m:<slug>` for a member slug (unchecked here: `parseSuperId` checks). */
@@ -125,8 +125,13 @@ export const MEMBER_SUPER_FALLBACK = { model: 'opus', effort: 'medium' } as cons
 /** What a Super starts on (plan codex-her-yerde D12): `tool` '' = the default tool. */
 export interface SuperStart { tool: string; model: string; effort: string; cannotLead: boolean }
 
-/** Whether `tool` can lead a Super, by its declared `superLeader`: unknown or undeclared is no. */
+/**
+ * Whether `tool` can lead a Super, by its declared `superLeader`: a listed tool that leaves it
+ * undeclared is no. Before the tool list has arrived nothing is known, and unknown is never "no":
+ * a window opening cold must not move a Codex Super onto Claude (end review r1).
+ */
 export function leadsSuper(tool: string): boolean {
+  if (knownRuntimeTools().length === 0) return true;
   const c = findRuntimeTool(tool)?.capabilities.superLeader;
   return !!c && c.state !== 'no';
 }

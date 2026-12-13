@@ -910,7 +910,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     if (bound) return bound;
     if (fresh) return null;
     const rec = vaultSupersRef.current.find((r) => r.superId === superId)?.record;
-    return rec && rec.session === session && rec.tool !== undefined ? rec.tool : '';
+    // Absent = no conversation known yet (superTypes.ts): the saved default decides, as on the server.
+    return rec && rec.session === session && typeof rec.tool === 'string' ? rec.tool : null;
   }, []);
   /** Main's record, for what stays main's whichever stage shows. */
   const mainSuperState = useMemo(() => vaultSupers.find((r) => r.superId === MAIN_SUPER)?.record ?? null, [vaultSupers]);

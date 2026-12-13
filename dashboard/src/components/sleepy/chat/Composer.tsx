@@ -42,7 +42,7 @@ import {
 import { agentFileUrl, peerLogoUrl } from '../../../api/client';
 import { usePeerMentions } from '../../../hooks/usePeerMentions';
 import { DEFAULT_CHAT_MODE, type ChatMode } from '../../../lib/chatModes';
-import { chatDefaultPatch, onAgentSettings, patchAgentSettings, readAgentSettings, savedChatDefault, savesDefault } from '../../../lib/agentSettings';
+import { chatDefaultPatch, onAgentSettings, patchAgentSettings, readAgentSettings, savedChatDefault, savesDefault, superDefaultPatch } from '../../../lib/agentSettings';
 import { accountChipName, accountChipOrg } from '../../../lib/optionalTools';
 import { useIsNewShell } from '../../../lib/uxMode';
 import { savedDefaultReceipt } from './defaultReceipt';
@@ -2330,7 +2330,7 @@ export function Composer({
     // The Super Agent keeps its own default (plan r4 D12): "Set as default" there writes it, not the
     // chat's, with the pane's tool when the setting can keep it (plan codex-her-yerde D12).
     const write = mode === 'super'
-      ? patchAgentSettings({ superModel: at.model, superEffort: at.effort, superTool: savesDefault(session.tool) ? session.tool : '' })
+      ? patchAgentSettings(superDefaultPatch(session.tool, at.model, at.effort))
       // A saved tool's pair is its own: the default tool's stays what it was for its chats.
       : patchAgentSettings(chatDefaultPatch(session.tool, at.model, at.effort));
     void savedDefaultReceipt(write, at, () => pickRef.current).then((show) => { if (show) setSavedDefault(true); });

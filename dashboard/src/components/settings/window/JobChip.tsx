@@ -6,7 +6,7 @@ import {
   SLEEP_EFFORT_OPTIONS, useConfig, useSleepSpecialistDefaults, useUpdateConfig, type SleepSpecialist,
 } from '../../../hooks/useConfig';
 import { FALLBACK_MODEL_CONFIG } from '../../../lib/agentComposer';
-import { SUPER_EFFORT_CHOICES, chatDefaultEffortPatch, chatDefaultPatch, savedChatDefault, savesDefault, type AgentSettings } from '../../../lib/agentSettings';
+import { SUPER_EFFORT_CHOICES, chatDefaultEffortPatch, chatDefaultPatch, savedChatDefault, savedSuperDefault, savesDefault, superDefaultPatch, type AgentSettings } from '../../../lib/agentSettings';
 import { getAssistantStatus, saveProfile } from '../../../lib/assistantProfile';
 import { SaveMark, useInstantSave } from '../useInstantSave';
 import { ModelChip } from './ModelChip';
@@ -79,12 +79,13 @@ function ChatChip({ onOpenTab }: { onOpenTab?: (t: SettingsTarget) => void }) {
 function SuperChip() {
   const { t } = useI18n();
   const { cfg, write, state } = useCfgWrite();
-  // This chip writes the Super's model and effort only, never its tool: every other tool is
-  // passive here (the Super's own composer picks one).
+  // This chip writes the Super's tool WITH its model (one pair, plan codex-her-yerde D12): a tool
+  // the setting stores is pickable; any other is passive and says why.
   const runtime = useRuntimeTools().data ?? [];
-  const others = Object.fromEntries(runtime.map(wireIdOf).filter((id) => !isDefaultTool(id, runtime))
+  const others = Object.fromEntries(runtime.map(wireIdOf).filter((id) => !isDefaultTool(id, runtime) && !savesDefault(id))
     .map((id) => [id, capRuns(capOf(id, 'super', runtime)) ? t('shell.sw.locked.chatTool') : t('shell.sw.locked.super')]));
   if (!cfg) return null;
+  const saved = savedSuperDefault(cfg);
   return (
     <>
       <SaveMark state={state} />
@@ -92,9 +93,9 @@ function SuperChip() {
         label={t('shell.sw.models.super')}
         surface="super"
         testId="sw-chip-super"
-        value={{ tool: defaultToolId(runtime), model: cfg.superModel, effort: cfg.superEffort }}
-        target={{ lockedTools: others, efforts: [...SUPER_EFFORT_CHOICES] }}
-        onPick={(_tool, model) => write({ superModel: model })}
+        value={{ tool: saved.tool || defaultToolId(runtime), model: saved.model, effort: saved.effort }}
+        target={{ lockedTools: others, ...(saved.tool ? {} : { efforts: [...SUPER_EFFORT_CHOICES] }) }}
+        onPick={(tool, model) => write(superDefaultPatch(isDefaultTool(tool, runtime) ? '' : tool, model))}
         onEffort={(effort) => write({ superEffort: effort })}
       />
     </>
