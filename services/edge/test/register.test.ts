@@ -10,7 +10,7 @@ describe('health and apex', () => {
   it('answers health unsigned', async () => {
     const r = await SELF.fetch('https://edge.dreamcontext.app/v1/health');
     expect(r.status).toBe(200);
-    expect(await r.json()).toEqual({ ok: true, v: 1, hosts: true });
+    expect(await r.json()).toEqual({ ok: true, v: 1, hosts: true, routes: true });
   });
 
   it('serves the static apex page with the abuse address and no script', async () => {
