@@ -75,7 +75,7 @@ describe('a device shell\'s drawer is chats only', () => {
     const cs = chats(globex.children);
     expect(cs.map((c) => c.id)).toEqual(['super:globex', 'c-mine']);
     expect(cs[0].row.kind).toBe('super');
-    expect(cs[0].title).toBe('Super Agent');
+    expect(cs[0].title).toBe('globex');
     expect(globex.children.some((c) => c.kind === 'new-chat')).toBe(false);
   });
 

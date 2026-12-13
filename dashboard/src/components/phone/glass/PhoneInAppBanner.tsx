@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { PhoneAvatar } from './PhoneChatRow';
 import { haptic } from '../../../lib/haptics';
 import { onInApp, type InAppEvent } from '../../handsfree/phone/inAppNotices';
+import { superPictureUrl } from '../phonePictures';
+import { superPictureKey } from '../keptPictures';
 
 /** How long the banner stays after its latest notice (iOS's own banner time). */
 export const BANNER_SHOW_MS = 5_000;
@@ -23,9 +25,12 @@ export function mergeNotices(shown: readonly InAppEvent[], incoming: readonly In
   return out;
 }
 
-/** The Super Agent's notices (its turn, its questions) draw its gem; others the speaker's initial. */
-function avatarKind(e: InAppEvent): 'super' | 'member' {
-  return e.kind === 'question' || e.kind === 'permission' || /super/i.test(e.title) ? 'super' : 'member';
+/** Who the notice draws (the server's `who`, `agent-identity.ts`): the project's main agent with
+ *  the project's logo, a member with its initial; a question or permission with no speaker is the
+ *  project's main agent's to put to him. Never read from the title (it is the project's name). */
+export function avatarKind(e: Pick<InAppEvent, 'kind' | 'who'>): 'super' | 'member' {
+  if (e.who) return e.who;
+  return e.kind === 'question' || e.kind === 'permission' ? 'super' : 'member';
 }
 
 /**
@@ -37,9 +42,12 @@ function avatarKind(e: InAppEvent): 'super' | 'member' {
  * hides it; it arrives with a light haptic tick. Several notices merge into one banner with a
  * count; the chat already on screen never gets one (the server holds it back there).
  */
-export function PhoneInAppBanner({ onOpen, initial = [], still = false }: {
+export function PhoneInAppBanner({ onOpen, initial = [], still = false, logos }: {
   /** Open the notice's chat (its `open` link) or, without one, its project. */
   onOpen: (e: InAppEvent) => void;
+  /** Each project's logo stamp: the project's main agent is drawn with its project's logo, as in
+   *  the chat list. */
+  logos?: Record<string, number>;
   /** Tests and screenshots: start showing these. */
   initial?: readonly InAppEvent[];
   /** Tests and screenshots: never auto-hide. */
@@ -101,7 +109,12 @@ export function PhoneInAppBanner({ onOpen, initial = [], still = false }: {
         onTouchMove={(e) => { if (startY.current !== null) setDragY(Math.min(0, (e.touches[0]?.clientY ?? startY.current) - startY.current)); }}
         onTouchEnd={() => { startY.current = null; if (dragY <= -SWIPE_UP_PX) hide(); else { setDragY(0); arm(); } }}
       >
-        <PhoneAvatar kind={avatarKind(latest)} initial={latest.title} size={28} />
+        {(() => {
+          const kind = avatarKind(latest);
+          return kind === 'super'
+            ? <PhoneAvatar kind="super" initial={latest.title} size={28} src={superPictureUrl({ logos }, latest.vault)} keep={superPictureKey(latest.vault)} />
+            : <PhoneAvatar kind="member" initial={latest.title} size={28} />;
+        })()}
         <span className="pg-inapp-t">
           <b>{latest.title}</b>
           <small>{latest.body}</small>

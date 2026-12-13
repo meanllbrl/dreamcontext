@@ -1,6 +1,7 @@
 import type { LiveChatWire, LiveChatsWire, SuperChatWire } from '../handsfree/macContract';
 import { foldCase, openRows, queryTokens, superRowFor, type OpenRow } from './phoneList';
 import type { StackTab } from './phoneStack';
+import { superAgentName } from '../../lib/agentName';
 
 /**
  * Every chat row over the chosen projects, for a device shell's drawer and the phone's chat
@@ -267,19 +268,19 @@ export function phoneRowMark(r: PhoneRow): { state: 'asking' | 'working' | 'idle
   return { state, unread };
 }
 
-/** The title a phone row shows. */
-export function phoneRowTitle(r: PhoneRow, superTitle = 'Super Agent', untitled = 'New chat'): string {
+/** The title a phone row shows: a project's main agent is the project (`lib/agentName.ts`). */
+export function phoneRowTitle(r: PhoneRow, untitled = 'New chat'): string {
   if (r.kind === 'member') return r.name;
-  if (r.kind === 'super') return superTitle;
+  if (r.kind === 'super') return superAgentName(r.vault);
   return r.title.trim() || untitled;
 }
 
 /** The rows whose title, last line or project hold every word of `q` (D11), in their order. */
-export function searchRows(rows: readonly PhoneRow[], q: string, superTitle = 'Super Agent'): PhoneRow[] {
+export function searchRows(rows: readonly PhoneRow[], q: string): PhoneRow[] {
   const words = queryTokens(q);
   if (!words.length) return [...rows];
   return rows.filter((r) => {
-    const hay = foldCase(`${phoneRowTitle(r, superTitle)} ${r.line} ${r.vault}`);
+    const hay = foldCase(`${phoneRowTitle(r)} ${r.line} ${r.vault}`);
     return words.every((w) => hay.includes(w));
   });
 }

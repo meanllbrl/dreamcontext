@@ -35,7 +35,8 @@ import { setPhoneCarriesAgent } from '../../lib/telegram/back-at-mac.js';
 import { setOwnerQuestionSinks } from '../../lib/super/owner-question.js';
 import { setThreadPrioritySink } from '../../lib/threads/notify.js';
 import { isMainWork, memberTurnOrigin, superKnownLanguage } from '../../lib/super/inbox.js';
-import { finishIsOwnerNews, memberNameOf } from '../../lib/assistant/notch-inbox.js';
+import { finishIsOwnerNews } from '../../lib/assistant/notch-inbox.js';
+import { sessionSpeaker } from '../../lib/agent-identity.js';
 import { MacModeError, MacSession, type MacSessionDeps } from '../../lib/handsfree/mac/session.js';
 import { isValidHostname } from '../../lib/handsfree/mac/tunnel.js';
 import { MAC_THERMAL_STATES, type MacErrorCode, type MacThermalState } from '../../lib/handsfree/mac/contract.js';
@@ -532,9 +533,12 @@ export function armPushNotifier(): PushNotifier {
       return ref ? { session: superEntry(ref.root, 'main').session ?? superEntry(ref.root, ref.superId).session } : null;
     },
     turnIsNews: (e) => finishIsOwnerNews(e),
+    // Who a Super session speaks as (agent-identity.ts): a member by its name, the project's
+    // main agent by the project's name (owner 2026-12-13: never "Super" on the phone).
     memberOf: (sid) => {
-      const name = memberNameOf(sid);
-      return name ? { name, mainWork: isMainWork(memberTurnOrigin(sid)) } : null;
+      const who = sessionSpeaker(sid);
+      if (!who) return null;
+      return who.who === 'member' ? { name: who.name, mainWork: isMainWork(memberTurnOrigin(sid)), who: 'member' } : { name: who.name, mainWork: false, who: 'super' };
     },
     telegramCarries: (sid) => superTelegramCarries(sid),
     childTelegramCarries: (sid) => childTelegramCarries(sid),
@@ -558,8 +562,8 @@ export function armPushNotifier(): PushNotifier {
   setPhoneResultSink(({ sessionId, ref }) => {
     const e = getChat(sessionId);
     if (!e) return 0;
-    const member = memberNameOf(sessionId);
-    const r = n.pushPhoneResult({ vault: e.vault, sessionId, conversationId: e.conversationId, ref, title: member ?? e.title ?? 'Claude' });
+    const who = sessionSpeaker(sessionId);
+    const r = n.pushPhoneResult({ vault: e.vault, sessionId, conversationId: e.conversationId, ref, title: who?.name ?? e.title ?? 'Claude', ...(who ? { who: who.who } : {}) });
     void r.done.catch((err) => { console.warn('[handsfree-push] phone result failed:', (err as Error)?.message ?? err); });
     return r.targeted;
   });

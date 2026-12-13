@@ -80,9 +80,9 @@ describe('a member\'s own reply to the owner', () => {
     expect(banners).toEqual([['Rota Planner · acme', 'Route is ready.', `dreamcontext://project/acme/session/${ROTA}`, 'Glass']]);
     const row = listNotchEvents().find((e) => e.kind === 'finished') as { sessionId: string; member?: string };
     expect(row).toMatchObject({ sessionId: ROTA, member: 'Rota Planner' });
-    // Main's own banner is unchanged: its name, no sound.
+    // Main's own banner: the project's name (agent-identity.ts), no sound.
     answer(reg(MAIN));
-    expect(banners[1].slice(0, 1)).toEqual(['Super Agent · acme']);
+    expect(banners[1].slice(0, 1)).toEqual(['acme']);
     expect(banners[1][3]).toBeUndefined();
   });
 

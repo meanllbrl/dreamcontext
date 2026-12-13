@@ -30,6 +30,7 @@ import { defaultNotify } from '../lib/automations/runner.js';
 import { scopeOfContextRoot } from '../lib/telegram/config.js';
 import { readSuperState } from '../lib/super/store.js';
 import { countEvent, newQueueId, pumpSuper, superVaultName, writeSuper } from '../lib/super/inbox.js';
+import { agentDisplayName } from '../lib/agent-identity.js';
 import { isRotating } from '../lib/super/fresh-session.js';
 import {
   claimScheduleFire, listScheduleItems, markTold, releaseScheduleFire, removeScheduleItem, toldKey, type ScheduleItem, type ToldWhat,
@@ -87,7 +88,8 @@ export async function sayToOwner(contextRoot: string, line: string, deps: Schedu
     await hub.notice(ab, 'info', line, true);
     return;
   }
-  (deps.banner ?? ((t, b) => defaultNotify(t, b, deps.home)))('Super', line);
+  // Titled with the project's main agent's name (agent-identity.ts), never "Super".
+  (deps.banner ?? ((t, b) => defaultNotify(t, b, deps.home)))(agentDisplayName({ target: 'super', projectName: superVaultName(contextRoot) }), line);
   try { await addPadNote(contextRoot, 'waiting', line); } catch { /* the banner went */ }
 }
 

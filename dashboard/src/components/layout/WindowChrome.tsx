@@ -2338,7 +2338,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
           )}
           {newProjectOpen && <Part of="deskChrome" render={({ NewProjectFlow }) => <NewProjectFlow onClose={() => setNewProjectOpen(false)} onLand={landNewProject} />} />}
           {/* A notice while the app is in front: drawn here instead of an iOS notification (owner 2026-12-11). */}
-          {tunnel && glass && <PhoneInAppBanner onOpen={openInAppNotice} />}
+          {tunnel && glass && <PhoneInAppBanner onOpen={openInAppNotice} logos={deviceChats.logos} />}
           {/* Notifications off on this phone and never asked: the one tap that turns them on. */}
           {tunnel && glass && !notice && <PhonePushAsk />}
           {/* The phone's pending send (C5): mounted outside the drawer, which unmounts while closed. */}

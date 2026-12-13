@@ -102,7 +102,7 @@ describe('super queue ask reaches the owner off the Super stage', () => {
   it('away from the project: a routable banner to the super stage, and the reply says it reached him', async () => {
     const r = await verb('queue-ask', { item: 'q-ask1', text: 'Postgres or sqlite?' });
     expect(r.status).toBe(200);
-    expect(banners).toEqual([{ title: 'Super Agent asks · acme', body: 'Postgres or sqlite?', link: `dreamcontext://project/acme/session/${SUPER}` }]);
+    expect(banners).toEqual([{ title: 'acme', body: 'Postgres or sqlite?', link: `dreamcontext://project/acme/session/${SUPER}` }]);
     expect(result(r)).toMatchObject({ escalated: true, waiting: false, shown: true, reached: true, via: ['banner'] });
     // He has it: the escalating turn's end is no second ping.
     expect(takeSuperEscalation(SUPER)).toBe(true);
@@ -163,7 +163,7 @@ describe('super queue ask reaches the owner off the Super stage', () => {
   it('hands-free on: a question push into the super chat', async () => {
     phones = 1;
     const r = await verb('queue-ask', { item: 'q-ask1', text: 'Postgres or sqlite?' });
-    expect(pushes).toEqual([{ vault: 'acme', sessionId: SUPER, key: 'super-ask:q-ask1', title: 'Super Agent asks · acme', body: 'Postgres or sqlite?' }]);
+    expect(pushes).toEqual([{ vault: 'acme', sessionId: SUPER, key: 'super-ask:q-ask1', title: 'acme', body: 'Postgres or sqlite?', who: 'super' }]);
     expect(result(r).via).toEqual(['banner', 'phone']);
   });
 
@@ -188,7 +188,7 @@ describe('super ask (the agent\'s own question)', () => {
   it('announces, answers honestly, and its answer is the owner\'s next message', async () => {
     const r = await verb('ask', { text: 'Ship the video today?', options: ['Yes', 'Tomorrow'] });
     expect(r.status).toBe(200);
-    expect(banners.map((b) => [b.title, b.body])).toEqual([['Super Agent asks · acme', 'Ship the video today?']]);
+    expect(banners.map((b) => [b.title, b.body])).toEqual([['acme', 'Ship the video today?']]);
     expect(result(r)).toMatchObject({ asked: true, shown: true, reached: true, via: ['banner'] });
     expect(String(result(r).note)).toMatch(/next message to you/);
     // Not a start question: no warning.
@@ -252,7 +252,7 @@ describe('the phone push (hands-free)', () => {
 
   it('pushes one question into the super chat, once per key', async () => {
     const { n, sent } = notifier(['acme']);
-    const one = n.pushOwnerQuestion({ vault: 'acme', sessionId: SUPER, key: 'super-ask:q1', title: 'Super Agent asks · acme', body: 'Ship it?' });
+    const one = n.pushOwnerQuestion({ vault: 'acme', sessionId: SUPER, key: 'super-ask:q1', title: 'acme', body: 'Ship it?' });
     expect(one.targeted).toBe(1);
     expect(await one.done).toBe(1);
     expect(n.pushOwnerQuestion({ vault: 'acme', sessionId: SUPER, key: 'super-ask:q1', title: 't', body: 'b' }).targeted).toBe(0);

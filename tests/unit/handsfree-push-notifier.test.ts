@@ -320,3 +320,21 @@ describe('notice words follow the owner\'s language (as the notch does)', () => 
     expect(p.payload).toMatchObject({ title: 'İzin gerekiyor · proj', body: 'Claude Bash kullanmak istiyor' });
   });
 });
+
+describe('a Super session is titled with the agent it speaks as (owner 2026-12-13, agent-identity.ts)', () => {
+  const entry = (over: Record<string, unknown>) => ({ sessionId: 'x', conversationId: 'c', vault: 'proj', mode: 'super', title: 'Super Agent', status: 'idle', lastAssistantText: [], pendingQuestion: null, updatedAt: '', lastFrameAt: '', toolsInFlight: 0, lastTurn: { endedAt: '', interrupted: false, resultSeq: 1 }, ...over }) as never;
+  it('the project\'s main agent: its turn and its question carry the project\'s name and who, never "Super"', () => {
+    const t = pushFor({ entry: entry({}), from: 'working' }, { name: 'proj', who: 'super' })!;
+    expect(t.payload).toMatchObject({ kind: 'turn', title: 'proj', body: 'Turn finished', who: 'super' });
+    const q = pushFor({ entry: entry({ status: 'asking', pendingQuestion: { requestId: 'r', text: 'Ship it?', isPermission: false } }), from: 'working' }, { name: 'proj', who: 'super' })!;
+    expect(q.payload).toMatchObject({ kind: 'question', title: 'proj', body: 'Ship it?', who: 'super' });
+    expect(JSON.stringify([t, q])).not.toMatch(/super agent/i);
+  });
+  it('a member: its own name (no `who` given reads as a member, as before); an ordinary chat carries no `who`', () => {
+    const m = pushFor({ entry: entry({ status: 'asking', pendingQuestion: { requestId: 'r', text: 'Which one?', isPermission: false } }), from: 'working' }, { name: 'Rota' })!;
+    expect(m.payload).toMatchObject({ title: 'Rota', who: 'member' });
+    const plain = pushFor({ entry: entry({ mode: 'basic', title: 'Plan' }), from: 'working' })!;
+    expect(plain.payload.title).toBe('Plan');
+    expect('who' in plain.payload).toBe(false);
+  });
+});

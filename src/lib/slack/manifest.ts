@@ -5,6 +5,7 @@
  * host (C3 H3). Mentions in channels only: no DMs (messages tab off), no interactivity, no Socket
  * Mode, no token rotation.
  */
+import { agentDisplayName } from '../agent-identity.js';
 import { SLACK_BOT_EVENTS, SLACK_BOT_SCOPES } from './contract.js';
 
 /** Slack's limit for an app's name. */
@@ -19,7 +20,8 @@ const NAME_MAX = 35;
 export function slackAgentName(o: { target: string; memberName?: string | null; projectName: string; clash?: boolean }): string {
   const clean = (s: string) => String(s ?? '').replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim();
   const project = clean(o.projectName) || 'dreamcontext';
-  let name = o.target === 'super' ? project : (clean(o.memberName ?? '') || clean(o.target) || 'Agent');
+  // The name every surface gives this agent (`agent-identity.ts`), cleaned for Slack.
+  let name = o.target === 'super' ? project : (clean(agentDisplayName({ target: o.target, memberName: o.memberName, projectName: project })) || 'Agent');
   if (o.clash) name = o.target === 'super' ? `${project} agent` : `${name} (${project})`;
   return name.length > NAME_MAX ? name.slice(0, NAME_MAX).trimEnd() : name;
 }

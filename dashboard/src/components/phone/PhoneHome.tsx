@@ -177,11 +177,10 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   const all = useMemo(() => activityRows(chats.rows, live, members), [chats.rows, live, members]);
   const waiting = useMemo(() => projectWaiting(all), [all]);
   const totalWaiting = useMemo(() => Object.values(waiting).reduce((a, b) => a + b, 0), [waiting]);
-  const superTitle = t('phone.row.super');
   const shown = useMemo(() => {
     const scoped = searching && query.trim() ? all : rowsOf(all, selected === STRIP_ALL ? null : selected);
-    return searchRows(scoped, query, superTitle);
-  }, [all, selected, query, searching, superTitle]);
+    return searchRows(scoped, query);
+  }, [all, selected, query, searching]);
 
   // "Earlier chats" (D11): the past chats of every chosen project, debounced, a stale answer dropped.
   const [earlier, setEarlier] = useState<EarlierState | null>(null);
@@ -228,7 +227,7 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   const open = (r: PhoneRow) => {
     setOpening(r.key);
     noteOpened(r.vault);
-    const title = phoneRowTitle(r, t('phone.row.super'), t('phone.row.untitled'));
+    const title = phoneRowTitle(r, t('phone.row.untitled'));
     onIntent(r.vault, rowIntent(r), { title, sub: r.vault, avatar: rowAvatar(r, title, chats.logos, 32) });
   };
   const close = (r: PhoneRow) => { if (r.kind === 'open' && r.row.kind === 'tab') onIntent(r.vault, { kind: 'close-chat', id: r.row.id }); };
