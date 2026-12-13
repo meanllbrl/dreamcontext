@@ -34,7 +34,7 @@ import { useSpokenHighlight } from './useSpokenHighlight';
 import { splitAbout, splitAboutParts, type MessagePart } from '../super/superHandover';
 import { AgendaAboutStrip, PageStrip, RefChip, ReplySectionHead, ReplyStrip } from './AgendaAboutStrip';
 import { TurnCardTiles } from '../super/TurnCardTiles';
-import { ChatReplyRate, RateReplyButton, replySubject } from '../super/ChatReplyRate';
+import { ChatReplyRate, RateReplyButton, ReplyStars, replySubject } from '../super/ChatReplyRate';
 import type { TurnCards } from '../../../lib/turnCards';
 import { splitPageContext } from '../../../lib/superTypes';
 import { pageChipName } from '../../../lib/pageContext';
@@ -593,6 +593,9 @@ function AssistantMessage({
 }) {
   const [confirming, setConfirming] = useState(false);
   const [rating, setRating] = useState(false);
+  // The key the Rate window stored this reply's rating under: a reply still live carries the
+  // client's clock, so its row is found by this until the transcript's time replaces it.
+  const [ratedKey, setRatedKey] = useState<string | null>(null);
   // Whose reply this is, as a scorecard subject (plan serbest-puan, super-yildiz D3): a member's own
   // chat or its own Super (its slug), or the project's Super, which speaks as no agent (`super`).
   // The roster check (an agent off this project's AI Team has no Scorecard) is RateReplyButton's
@@ -747,8 +750,10 @@ function AssistantMessage({
           rate={member && item.done && session ? { session, run: () => setRating(true) } : undefined}
         />
       )}
+      {/* Under a rated reply: its stars, his note and what was learned (drawing oy-super-yanit). */}
+      {member && item.done && session && !readOnly && <ReplyStars session={session} ts={item.ts} known={ratedKey} />}
       {rating && member && session && (
-        <ChatReplyRate member={member} sessionId={session.claudeId} text={item.text} onClose={() => setRating(false)} />
+        <ChatReplyRate member={member} sessionId={session.claudeId} text={item.text} onClose={() => setRating(false)} onRated={setRatedKey} />
       )}
       {confirming && session && (
         <ConfirmPrompt

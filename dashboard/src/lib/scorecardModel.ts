@@ -158,6 +158,22 @@ export function ratingKeyOf(sessionKey: string, prefix: string | undefined): str
   return `${prefix ?? ''}${sessionKey}`;
 }
 
+/**
+ * The session key (`chat:<session>#<ms>`, prefix off) of the rating of the chat reply written at
+ * `ts`, or null. The server keys a reply by its transcript time, which a replayed reply's `ts`
+ * is; the session part is left out because the Super's pane spans several conversations keyed by
+ * its pin, which the chat does not hold. `known` (the key the Rate window's answer named) wins:
+ * a reply still live carries the client's clock, not the transcript's.
+ */
+export function chatRatingKeyAt(ratings: Record<string, unknown>, prefix: string | undefined, ts: number, known?: string | null): string | null {
+  const head = `${prefix ?? ''}chat:`;
+  if (known && known.startsWith(head) && ratings[known]) return known.slice((prefix ?? '').length);
+  if (!(ts > 0)) return null;
+  const tail = `#${ts}`;
+  for (const k of Object.keys(ratings)) if (k.startsWith(head) && k.endsWith(tail)) return k.slice((prefix ?? '').length);
+  return null;
+}
+
 /** Bars: 2 stars or less low (danger), 3 mid (muted), 4 or more high (accent). */
 export function barTone(stars: number): 'low' | 'mid' | 'high' {
   return stars <= 2 ? 'low' : stars === 3 ? 'mid' : 'high';

@@ -140,6 +140,53 @@ describe('its replies (C2)', () => {
     expect(findChatReply(projectRoot, 'super', { sessionId: PIN, ms: Date.parse(ANSWER_AT) }, home)?.key).toBe(chatKey);
   });
 
+  it('after a handoff, a reply on the pane\'s older conversation is still the Super\'s, keyed by the pin', () => {
+    superChat();
+    // The pane took PIN over from OLD by a context handoff (state/.handoff-log.jsonl).
+    const dir = join(home, '.claude', 'projects', '-acme');
+    const oldAt = '2026-12-13T08:01:00.000Z';
+    writeFileSync(join(dir, `${OTHER}.jsonl`), [
+      JSON.stringify({ type: 'user', uuid: 'o1', timestamp: '2026-12-13T08:00:00.000Z', sessionId: OTHER, message: { role: 'user', content: 'Size the Acme market' } }),
+      JSON.stringify({ type: 'assistant', uuid: 'o2', timestamp: oldAt, sessionId: OTHER, message: { role: 'assistant', content: [{ type: 'text', text: 'The market is two million tutors.' }] } }),
+    ].join('\n') + '\n');
+    writeFileSync(join(contextRoot, 'state', '.handoff-log.jsonl'), JSON.stringify({ fromSession: OTHER, toSession: PIN, at: '2026-12-13T08:30:00.000Z' }) + '\n');
+    const oldKey = `chat:${PIN}#${Date.parse(oldAt)}`;
+    expect(findChatReply(projectRoot, 'super', { sessionId: PIN, ms: Date.parse(oldAt) }, home)?.key).toBe(oldKey);
+    expect(findChatReply(projectRoot, 'super', { sessionId: PIN, text: 'The market is two million tutors.' }, home)?.key).toBe(oldKey);
+    // The Mac holds the older page's conversation id: it names the same pane.
+    expect(findChatReply(projectRoot, 'super', { sessionId: OTHER, ms: Date.parse(oldAt) }, home)?.key).toBe(oldKey);
+    expect(recentChatReplies(projectRoot, 'super', { now: NOW, home }).map((r) => r.key).slice(-2)).toEqual([chatKey, oldKey]);
+    const r = rateRun(projectRoot, 'super', { chat: { sessionId: PIN, text: 'The market is two million tutors.' }, stars: 4, by: 'owner', home, now: NOW });
+    expect(r.runKey).toBe(oldKey);
+    expect(r.rating).toMatchObject({ title: 'Size the Acme market' });
+  });
+
+  it('"this" is the answer to his own turn: never a reply to an injected event turn or a line of a turn his message was folded into', () => {
+    writeFileSync(join(contextRoot, 'state', '.super-agent.json'), JSON.stringify({ v: 1, session: PIN, enabled: true }));
+    const dir = join(home, '.claude', 'projects', '-acme');
+    mkdirSync(dir, { recursive: true });
+    const line = (type: string, uuid: string, at: string, content: unknown) => JSON.stringify({ type, uuid, timestamp: at, sessionId: PIN, message: { role: type, content } });
+    const folded = (uuid: string, at: string, text: string) => JSON.stringify({ type: 'attachment', uuid, timestamp: at, sessionId: PIN, attachment: { type: 'queued_command', prompt: [{ type: 'text', text }] } });
+    writeFileSync(join(dir, `${PIN}.jsonl`), [
+      line('user', 'u1', '2026-12-13T09:01:00.000Z', 'Plan the Acme launch'),
+      line('assistant', 'a1', ANSWER_AT, [{ type: 'text', text: 'The launch plan is on the board.' }]),
+      // The server's batch while he was away: its reply never reached his phone.
+      line('user', 'e1', '2026-12-13T09:04:00.000Z', '[super events]\n- child acme-site finished'),
+      line('assistant', 'a2', '2026-12-13T09:04:10.000Z', [{ type: 'text', text: 'Acme site child finished; merged nothing yet.' }]),
+      // A new turn of his, and his rating folded into it while it still ran.
+      line('user', 'u2', '2026-12-13T09:06:00.000Z', 'Write the Acme FAQ'),
+      line('assistant', 'a3', '2026-12-13T09:06:05.000Z', [{ type: 'text', text: 'Starting the FAQ.' }]),
+      folded('q1', '2026-12-13T09:06:30.000Z', 'buna 3 yıldız'),
+      line('assistant', 'a4', '2026-12-13T09:07:00.000Z', [{ type: 'text', text: 'The FAQ is written.' }]),
+    ].join('\n') + '\n');
+    // Rated at his folded message: the event reply and the FAQ turn's filler are not his answer.
+    expect(findChatReply(projectRoot, 'super', { sessionId: PIN, before: Date.parse('2026-12-13T09:06:30.000Z') }, home)?.key).toBe(chatKey);
+    // Rated by a turn of his after it all: the answer to his folded message, the turn's real end.
+    expect(findChatReply(projectRoot, 'super', { sessionId: PIN, before: Date.parse('2026-12-13T09:10:00.000Z') }, home)?.text).toBe('The FAQ is written.');
+    // Which job? lists his turns' answers only.
+    expect(recentChatReplies(projectRoot, 'super', { now: NOW, home }).map((r) => r.text)).toEqual(['The FAQ is written.', 'The launch plan is on the board.']);
+  });
+
   it('the Mac\'s Rate on a reply stores subject chat on the Super', () => {
     superChat();
     const r = rateRun(projectRoot, 'super', { chat: { sessionId: PIN, text: 'The launch plan is on the board.' }, stars: 5, note: 'Clear plan', by: 'owner', home, now: NOW });

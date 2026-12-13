@@ -94,6 +94,37 @@ describe('the Super\'s Scorecard card', () => {
   });
 });
 
+describe('under a rated reply (drawing oy-super-yanit)', () => {
+  it('a rated Super reply draws its stars, "You rated" and his note; an unrated one draws nothing', async () => {
+    const { ReplyStars } = await import('../../dashboard/src/components/sleepy/super/ChatReplyRate.js');
+    const at = Number(KEY.slice(KEY.indexOf('#') + 1));
+    const rated = render('super', createElement(ReplyStars, { session: { mode: 'super' }, ts: at }));
+    expect(rated).toContain('data-testid="run-stars"');
+    expect(rated).toContain(`data-run="${KEY}"`);
+    expect(rated).toContain('data-testid="run-stars-rated"');
+    expect(rated).toContain('Soruyu sormadan önce bulguyu göstermedin.');
+    expect(rated).toContain('Kararı sormadan ver, soru kartı hiç açma.');
+    expect(render('super', createElement(ReplyStars, { session: { mode: 'super' }, ts: at + 1 }))).toBe('');
+    // A chat that speaks as nobody of the team draws nothing.
+    expect(render('super', createElement(ReplyStars, { session: { mode: 'chat' }, ts: at }))).toBe('');
+  });
+
+  it('finds the key by the reply\'s transcript time, or by the key the Rate window was answered with', async () => {
+    const { chatRatingKeyAt } = await import('../../dashboard/src/lib/scorecardModel.js');
+    const ratings = { 'acme/chat:p#5': {}, 'acme/general:x': {} };
+    expect(chatRatingKeyAt(ratings, 'acme/', 5)).toBe('chat:p#5');
+    expect(chatRatingKeyAt(ratings, 'acme/', 6)).toBeNull();
+    // A live reply carries the client's clock: the window's answer names it.
+    expect(chatRatingKeyAt(ratings, 'acme/', 999, 'acme/chat:p#5')).toBe('chat:p#5');
+    expect(chatRatingKeyAt(ratings, 'acme/', 999, 'acme/general:x')).toBeNull();
+  });
+
+  it('the head chip that opens a panel does not announce a dialog', () => {
+    const html = render('super', createElement(ScorecardCard, { slug: 'super', variant: 'headline', onOpen: () => {} }));
+    expect(html).not.toContain('aria-haspopup');
+  });
+});
+
 describe('main\'s stage keeps the Super\'s Scorecard alone (D8, mirror of the store)', () => {
   it('the window and the server add the same one card, in Others, and never twice', () => {
     const empty = { containers: [], groups: [] };

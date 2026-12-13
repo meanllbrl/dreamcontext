@@ -190,7 +190,7 @@ describe('the full scorecard', () => {
     const src = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/sleepy/super/ScorecardCard.tsx', import.meta.url)), 'utf-8');
     // One write helper: no bare mutate anywhere else in the card.
     expect(src.match(/write\.mutate\(/g)).toHaveLength(1);
-    expect(src).toMatch(/onSuccess: \(\) => onOk\?\.\(\)/);
+    expect(src).toMatch(/onSuccess: \(out\) => onOk\?\.\(out\)/);
     // The goal form closes, the criterion field empties and the note form closes only on success.
     expect(src).toMatch(/w\.send\(\{ kind: 'goal'[^\n]*\}, onDone\);/);
     expect(src).toMatch(/w\.send\(\{ kind: 'criteria', op: 'add', text: v \}, \(\) => setText\(''\)\);/);

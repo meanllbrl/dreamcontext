@@ -303,7 +303,7 @@ export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, jobs 
             <div className="pg-super-score" data-testid="phone-stage-scorecard">
               <button type="button" className="pg-super-score-back" data-testid="phone-stage-scorecard-back" onClick={() => setScoreOpen(false)}>
                 <svg className="pg-icon" width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
-                {t('phone.stage.scorecard')}
+                {t('phone.stage.title')}
               </button>
               <ScorecardCard slug="super" variant="full" phone name={title} />
             </div>

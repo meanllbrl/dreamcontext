@@ -1,5 +1,7 @@
+import { useEffect, useState } from 'react';
 import { useScorecard } from '../../../hooks/useScorecard';
-import { RateDialog } from './ScorecardCard';
+import { chatRatingKeyAt } from '../../../lib/scorecardModel';
+import { RateDialog, RunStars } from './ScorecardCard';
 import { useAgents } from '../../../hooks/useAgents';
 import { IconButton } from '../chat/atoms';
 
@@ -41,6 +43,24 @@ export function RateReplyButton({ session, onRate }: { session: RateSession; onR
   return <IconButton label="Rate this reply" onClick={onRate}>☆</IconButton>;
 }
 
+/**
+ * Under a rated reply (drawing oy-super-yanit): its stars, "You rated N", his note and what was
+ * learned, the same row a rated run draws (`RunStars`), keyed by the reply's transcript time. An
+ * unrated reply draws nothing (its ☆ is in the hover bar or the long-press menu). Once found, the
+ * key is kept, so a Clear keeps its Undo in place.
+ */
+export function ReplyStars({ session, ts, known }: { session: RateSession; ts: number; known?: string | null }) {
+  const roster = useAgents();
+  const subject = ratableSubject(session, roster.data);
+  const q = useScorecard(subject);
+  const [kept, setKept] = useState<string | null>(null);
+  const found = q.data ? chatRatingKeyAt(q.data.card.ratings, q.data.prefix, ts, known) : null;
+  useEffect(() => { if (found && found !== kept) setKept(found); }, [found, kept]);
+  const sessionKey = found ?? kept;
+  if (!subject || !sessionKey) return null;
+  return <RunStars member={subject} sessionKey={sessionKey} />;
+}
+
 /** One readable line of a reply: markdown marks out, at most 80 characters. */
 export function replyLine(text: string): string {
   const line = text.split('\n').map((l) => l.replace(/^[#>*\-\s]+/, '').replace(/[*_`]+/g, '').trim()).find(Boolean) ?? '';
@@ -52,11 +72,15 @@ export function replyLine(text: string): string {
  * window, as a sheet, with this reply chosen. The server finds the reply in the chat's transcript
  * by its text, so a key never names a reply that is not there.
  */
-export function ChatReplyRate({ member, sessionId, text, onClose }: { member: string; sessionId: string; text: string; onClose: () => void }) {
+export function ChatReplyRate({ member, sessionId, text, onClose, onRated }: {
+  member: string; sessionId: string; text: string; onClose: () => void;
+  /** The stored key of this reply's rating (the server's answer): its row draws under it at once. */
+  onRated?: (runKey: string) => void;
+}) {
   const q = useScorecard(member);
   if (!q.data || !sessionId) return null;
   return (
-    <RateDialog slug={member} name={nameOf(member)} data={q.data} placement="sheet" onClose={onClose}
+    <RateDialog slug={member} name={nameOf(member)} data={q.data} placement="sheet" onClose={onClose} onRated={onRated}
       reply={{ sessionId, text: text.slice(0, 2_000), title: replyLine(text) }} />
   );
 }

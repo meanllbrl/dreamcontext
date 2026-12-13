@@ -71,10 +71,10 @@ export function useSend(slug: string) {
   const { t } = useI18n();
   const write = useScorecardWrite(slug);
   const [error, setError] = useState<string | null>(null);
-  const send = (w: ScorecardWrite, onOk?: () => void) => {
+  const send = (w: ScorecardWrite, onOk?: (out: unknown) => void) => {
     setError(null);
     write.mutate(w, {
-      onSuccess: () => onOk?.(),
+      onSuccess: (out) => onOk?.(out),
       onError: (e) => setError((e as Error)?.message || t('scorecard.writeFailed')),
     });
   };
@@ -992,12 +992,14 @@ function TargetSelect({ value, onChange, places, testId, withGeneral = true, thi
  * that becomes a lesson, one Submit. The Scorecard's Rate button opens it as a popover; a chat
  * reply's Rate opens it as a sheet with that reply chosen.
  */
-export function RateDialog({ slug, name, data, placement, onClose, reply, anchor }: {
+export function RateDialog({ slug, name, data, placement, onClose, reply, anchor, onRated }: {
   slug: string; name: string; data: ScorecardData; placement: 'popover' | 'sheet'; onClose: () => void;
   /** The button a popover hangs under (read once, when it opens). */
   anchor?: HTMLElement | null;
   /** Opened from a chat reply: that reply, found by its text in its session's transcript. */
   reply?: { sessionId: string; text: string; title: string };
+  /** A rating of `reply` was stored under this key (the server's `runKey`). */
+  onRated?: (runKey: string) => void;
 }) {
   const { t } = useI18n();
   const w = useSend(slug);
@@ -1015,7 +1017,13 @@ export function RateDialog({ slug, name, data, placement, onClose, reply, anchor
     if (!stars) return;
     const text = note.trim();
     if (about === 'general') w.send({ kind: 'rateNew', about: { general: true }, stars, ...(text ? { note: text } : {}) }, onClose);
-    else if (about === 'this' && reply) w.send({ kind: 'rateNew', about: { chat: { sessionId: reply.sessionId, text: reply.text } }, stars, ...(text ? { note: text } : {}) }, onClose);
+    else if (about === 'this' && reply) {
+      w.send({ kind: 'rateNew', about: { chat: { sessionId: reply.sessionId, text: reply.text } }, stars, ...(text ? { note: text } : {}) }, (out) => {
+        const k = out && typeof out === 'object' ? (out as { runKey?: unknown }).runKey : undefined;
+        if (typeof k === 'string') onRated?.(k);
+        onClose();
+      });
+    }
     else w.send({ kind: 'rate', run: about.slice(4), stars, ...(text ? { note: text } : {}) }, onClose);
   };
   const title = t('scorecard.rate.title').replace('{name}', name);
@@ -1201,7 +1209,7 @@ function ScoreHeadline({ data, onOpen }: { data: ScorecardData; onOpen?: () => v
   return (
     <>
       <button type="button" ref={btn} className="member-chip member-head-rating sc-head-btn" data-testid="sc-headline" data-trend={word ?? undefined} title={trend}
-        aria-haspopup="dialog" aria-expanded={onOpen ? undefined : open} onClick={() => (onOpen ? onOpen() : setOpen((v) => !v))}>
+        aria-haspopup={onOpen ? undefined : 'dialog'} aria-expanded={onOpen ? undefined : open} onClick={() => (onOpen ? onOpen() : setOpen((v) => !v))}>
         <span className="member-head-star" aria-hidden="true">★</span>
         <span className="member-head-avg" data-testid="sc-headline-avg">{average.toFixed(1)}</span>
         <span>· {t('superStage.member.panel.ratedN').replace('{n}', String(count))}</span>
