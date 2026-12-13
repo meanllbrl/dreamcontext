@@ -165,7 +165,10 @@ describe('the Super\'s Scorecard from Today, no new tab (owner 13 Dec)', () => {
     expect(surface).not.toContain('openMemberCard(MAIN_MEMBER_CARD_REF)');
     expect(surface).toContain("only: <SuperScoreInPlace name={t('super.centre.name')} onBack={() => setTodayScore(false)} />");
     expect(surface).toContain('beforeWork: <SuperScoreEntry onOpen={openTodayScore} />');
-    expect(surface).toMatch(/const openTodayScore = \(\) => \{\n    setTodayScore\(true\);\n    termLeave\(\);\n    leaveBrowser\(\);\n    ptabs\.pick\('today'\);/);
+    const open = surface.slice(surface.indexOf('const openTodayScore = '), surface.indexOf('const scoreHere = '));
+    for (const call of ['setTodayScore(true)', 'termLeave()', 'leaveBrowser()', "ptabs.pick('today')", "setPageSide('panel')"]) expect(open).toContain(call);
+    // Off the page (the phone's screen of the Mac) the chip still opens the card, on the stage.
+    expect(open).toMatch(/if \(!props\.page\) \{[\s\S]*onLayout\(\{ cards: \[\{ id, place: 'float' \}\], view: \{ mode: 'half', card: id \} \}\)/);
   });
 
   it('the phone: main\'s Agenda tab has the same row and opens the card in place', () => {

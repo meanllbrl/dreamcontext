@@ -61,7 +61,7 @@ import { MemberAgendaTasks, MemberApprovalBand, MemberOpeningLine, MemberRefusal
 import { memberPanelSlots } from './MemberPanel';
 import { memberKey, useHoldsPanel } from './memberDrafts';
 import { setMemberPanelOpen, setMemberTab, useMemberPanelChoice, useMemberTab } from './memberTabs';
-import { MAIN_MEMBER_CARD_REF, type MemberCardRef } from '../../../lib/superTypes';
+import { MAIN_MEMBER_CARD_REF, MEMBER_CARD_IDS, type MemberCardRef } from '../../../lib/superTypes';
 import type { MemberCardVariant } from './MemberStage';
 import { TaskStrip } from './TaskStrip';
 import { planPage, type PagePanel } from './superPage';
@@ -1575,8 +1575,17 @@ export function SuperSurface(props: SuperSurfaceProps) {
     ? memberPanelSlots({ ...member, card: (ref, v) => member.card?.(ref, v, { onOpen: openMemberCard }) }, !!superSession && !member.refusal, memberTabNow, memberWaiting)
     : null;
   const memberName = member ? (memberAgent?.title || member.slug) : '';
-  /** The head chip and Today's row: the Scorecard in Today's place, Today selected (no tab). */
+  /** The head chip and Today's row: the Scorecard in Today's place, Today selected (no tab).
+   *  Off the page (the phone's screen of the Mac, a stage with no Today panel) the chip opens the
+   *  card on the stage, as it did before Today had it. */
   const openTodayScore = () => {
+    if (!props.page) {
+      const id = MEMBER_CARD_IDS[MAIN_MEMBER_CARD_REF];
+      const c = state.containers.find((k) => k.kind === 'member' && k.ref === MAIN_MEMBER_CARD_REF);
+      if (c) actions.onSideBySide(c.id);
+      else onLayout({ cards: [{ id, place: 'float' }], view: { mode: 'half', card: id } });
+      return;
+    }
     setTodayScore(true);
     termLeave();
     leaveBrowser();

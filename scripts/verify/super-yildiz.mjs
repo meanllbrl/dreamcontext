@@ -130,19 +130,36 @@ async function desk(browser, base) {
   await calm(page);
   await shot(page, 'result-2-mac-reply-dark');
 
-  // (3) The head's rating chip opens the Super's Scorecard on the stage.
-  const chip = st.getByTestId('sc-headline').first();
-  ok('(3) the head carries the rating chip', await until(page, async () => (await chip.count()) === 1, 15000));
-  await chip.click();
-  const full = page.locator('[data-testid="sc-full"]:visible').first();
-  ok('(3) the Scorecard opens on the stage', await until(page, async () => (await full.count()) === 1, 10000));
+  // (3) Today's Scorecard row opens the card in Today's place, never a new tab (owner 13 Dec).
+  const tabCount = async () => page.locator('[role="tab"]:visible').count();
+  const entry = page.locator('[data-testid="today-scorecard-entry"]:visible');
+  ok('(3) Today has the Scorecard row', await until(page, async () => (await entry.count()) === 1, 15000));
+  ok('(3) …with his average', /★ \d\.\d · \d+ rated/.test(await entry.innerText().catch(() => '')), await entry.innerText().catch(() => ''));
+  await calm(page);
+  await shot(page, 'result-6-mac-today-row-dark');
+  const tabsBefore = await tabCount();
+  await entry.locator('button').click();
+  const inToday = page.locator('[data-testid="today-scorecard"]:visible');
+  const full = inToday.locator('[data-testid="sc-full"]');
+  ok('(3) the row opens the Scorecard in Today', await until(page, async () => (await full.count()) === 1, 10000));
+  ok('(3) …no new tab', (await tabCount()) === tabsBefore, `${tabsBefore} -> ${await tabCount()}`);
   ok('(3) …with no criteria and no goal', (await full.getByTestId('sc-criteria').count()) === 0 && (await full.getByTestId('sc-goal-add').count()) === 0);
   await calm(page);
   await shot(page, 'result-3-mac-karne-dark');
+  await page.getByTestId('today-scorecard-back').click();
+  ok('(3) ‹ Today returns to the lists', await until(page, async () => (await entry.count()) === 1 && (await inToday.count()) === 0, 8000));
+  // The head's rating chip opens the same place.
+  const chip = st.getByTestId('sc-headline').first();
+  ok('(3) the head carries the rating chip', await until(page, async () => (await chip.count()) === 1, 15000));
+  await chip.click();
+  ok('(3) the chip opens it in Today, no new tab', await until(page, async () => (await full.count()) === 1, 10000) && (await tabCount()) === tabsBefore);
 
   await applyTheme(page, 'light');
   await calm(page);
   await shot(page, 'result-3-mac-karne-light');
+  await page.getByTestId('today-scorecard-back').click();
+  await calm(page);
+  await shot(page, 'result-6-mac-today-row-light');
   await row.scrollIntoViewIfNeeded().catch(() => {});
   await calm(page);
   await shot(page, 'result-2-mac-reply-light');
@@ -201,9 +218,23 @@ async function phone(browser, base, pw) {
       await p.keyboard.press('Escape');
       await p.waitForTimeout(400);
     }
-    // (5) The Stage tab's Scorecard.
+    // (6) The Agenda tab's Scorecard row opens the card in place.
     await p.locator('[data-testid="phone-super-door"]').first().click();
     await until(p, async () => (await p.locator('[data-testid="phone-super-sheet"]').count()) === 1, 8000);
+    await p.locator('[data-testid="phone-super-tab-agenda"]').click();
+    const pentry = p.locator('[data-testid="today-scorecard-entry"]:visible');
+    ok(`(6) ${theme}: the Agenda tab has the Scorecard row`, await until(p, async () => (await pentry.count()) === 1, 10000));
+    await p.waitForTimeout(600);
+    await shot(p, `result-6-phone-today-row-${theme}`);
+    await pentry.locator('button').click();
+    const pfull = p.locator('[data-testid="today-scorecard"] [data-testid="sc-full"]');
+    ok(`(6) ${theme}: the row opens the Scorecard in place`, await until(p, async () => (await pfull.count()) === 1, 10000));
+    ok(`(6) ${theme}: …no sideways overflow`, await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    await p.waitForTimeout(600);
+    await shot(p, `result-6-phone-karne-${theme}`);
+    await p.getByTestId('today-scorecard-back').click();
+    ok(`(6) ${theme}: ‹ Today returns to the Agenda`, await until(p, async () => (await pentry.count()) === 1, 8000));
+    // (5) The Stage tab's Scorecard.
     await p.locator('[data-testid="phone-super-tab-stage"]').click();
     const srow = p.locator('[data-testid="phone-stage-scorecard-row"]');
     ok(`(5) ${theme}: the Stage tab lists the Scorecard first`, await until(p, async () => (await srow.count()) === 1, 10000));
