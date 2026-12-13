@@ -397,7 +397,7 @@ function AgendaTab({ input, jobs, onJob, onPadStatus, onLater, onWriteAbout, onT
         ctl={ctl}
         {...(scorecard !== undefined ? (scoreOpen
           ? { only: <SuperScoreInPlace name={scorecard} phone onBack={() => setScoreOpen(false)} /> }
-          : { beforeWork: <SuperScoreEntry onOpen={() => setScoreOpen(true)} /> }) : {})}
+          : { scoreTab: <SuperScoreEntry onOpen={() => setScoreOpen(true)} /> }) : {})}
         onLater={onLater}
         onShowChild={() => { /* the phone never shows a child */ }}
         onShowQuestion={() => dismiss()}

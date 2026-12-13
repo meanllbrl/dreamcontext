@@ -147,9 +147,8 @@ describe('the Super\'s Scorecard from Today, no new tab (owner 13 Dec)', () => {
     expect(scoreEntryLine(null, 0, rated, 'No ratings yet')).toBe('No ratings yet');
     const html = render('super', createElement(SuperScoreEntry, { onOpen: () => {} }));
     expect(html).toContain('data-testid="today-scorecard-entry"');
-    expect(html).toContain('class="today-job-btn"');
-    expect(html).toContain('>Scorecard<');
-    expect(html).toContain('★ 3.6 · 4 rated');
+    expect(html).toContain('class="today-seg-btn today-score-tab"');
+    expect(html).toContain('Scorecard');
   });
 
   it('opens the card in Today\'s place with a back row to Today', () => {
@@ -164,7 +163,7 @@ describe('the Super\'s Scorecard from Today, no new tab (owner 13 Dec)', () => {
     expect(surface).toContain("props.mainScorecard?.('headline', { onOpen: openTodayScore })");
     expect(surface).not.toContain('openMemberCard(MAIN_MEMBER_CARD_REF)');
     expect(surface).toContain("only: <SuperScoreInPlace name={t('super.centre.name')} onBack={() => setTodayScore(false)} />");
-    expect(surface).toContain('beforeWork: <SuperScoreEntry onOpen={openTodayScore} />');
+    expect(surface).toContain('scoreTab: <SuperScoreEntry onOpen={openTodayScore} />');
     const open = surface.slice(surface.indexOf('const openTodayScore = '), surface.indexOf('const scoreHere = '));
     for (const call of ['setTodayScore(true)', 'termLeave()', 'leaveBrowser()', "ptabs.pick('today')", "setPageSide('panel')"]) expect(open).toContain(call);
     // Off the page (the phone's screen of the Mac) the chip still opens the card, on the stage.
@@ -175,6 +174,6 @@ describe('the Super\'s Scorecard from Today, no new tab (owner 13 Dec)', () => {
     const src = readFileSync(new URL('../../dashboard/src/components/phone/PhoneSuperDoors.tsx', import.meta.url), 'utf8');
     expect(src).toContain('scorecard={scorecard ? title : undefined} />');
     expect(src).toContain('only: <SuperScoreInPlace name={scorecard} phone onBack={() => setScoreOpen(false)} />');
-    expect(src).toContain('beforeWork: <SuperScoreEntry onOpen={() => setScoreOpen(true)} />');
+    expect(src).toContain('scoreTab: <SuperScoreEntry onOpen={() => setScoreOpen(true)} />');
   });
 });

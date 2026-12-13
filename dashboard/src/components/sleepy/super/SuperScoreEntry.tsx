@@ -1,12 +1,11 @@
 import { useI18n } from '../../../context/I18nContext';
-import { useScorecard } from '../../../hooks/useScorecard';
 import { tr } from '../../../lib/assignToAgent';
 import { ScorecardCard } from './ScorecardCard';
 
 /**
  * The Super's Scorecard from its Today (owner 13 Dec: "Today kısmında basit bir yönlendirme,
- * bastığım zaman yeni sekme açılmasın"): one row at the top of Today, built from Today's own row
- * (`today-job`), and the Scorecard drawn IN PLACE of Today's lists with a "‹ Today" back row.
+ * bastığım zaman yeni sekme açılmasın"): one tab in Today's strip, right after Working, built from the strip's own tab
+ * (`today-seg-btn`), and the Scorecard drawn IN PLACE of Today's lists with a "‹ Today" back row.
  * Mac and phone draw the same two parts; no panel tab is opened.
  */
 
@@ -23,19 +22,11 @@ const Chevron = ({ back = false }: { back?: boolean }) => (
 
 export function SuperScoreEntry({ onOpen }: { onOpen: () => void }) {
   const { t } = useI18n();
-  const data = useScorecard('super').data;
-  const line = data
-    ? scoreEntryLine(data.trend.average, data.trend.count, (n) => t('superStage.member.panel.ratedN').replace('{n}', n), t('scorecard.noRatings'))
-    : t('phone.stage.scorecardSub');
   return (
-    <div className="today-job today-score-entry" data-testid="today-scorecard-entry">
-      <button type="button" className="today-job-btn" onClick={onOpen} aria-label={t('phone.stage.scorecard')}>
-        <span className="today-mark today-score-star" aria-hidden="true">★</span>
-        <span className="today-name">{t('phone.stage.scorecard')}</span>
-        <span className="today-time today-score-chev"><Chevron /></span>
-        <span className="today-line" data-testid="today-scorecard-entry-line">{line}</span>
-      </button>
-    </div>
+    <button type="button" className="today-seg-btn today-score-tab" data-testid="today-scorecard-entry" onClick={onOpen} aria-label={t('phone.stage.scorecard')}>
+      <span className="today-score-star" aria-hidden="true">★</span>
+      {t('phone.stage.scorecard')}
+    </button>
   );
 }
 

@@ -134,11 +134,11 @@ async function desk(browser, base) {
   const tabCount = async () => page.locator('[role="tab"]:visible').count();
   const entry = page.locator('[data-testid="today-scorecard-entry"]:visible');
   ok('(3) Today has the Scorecard row', await until(page, async () => (await entry.count()) === 1, 15000));
-  ok('(3) …with his average', /★ \d\.\d · \d+ rated/.test(await entry.innerText().catch(() => '')), await entry.innerText().catch(() => ''));
+  ok('(3) …star and name', /Scorecard/.test(await entry.innerText().catch(() => '')));
   await calm(page);
   await shot(page, 'result-6-mac-today-row-dark');
   const tabsBefore = await tabCount();
-  await entry.locator('button').click();
+  await entry.click();
   const inToday = page.locator('[data-testid="today-scorecard"]:visible');
   const full = inToday.locator('[data-testid="sc-full"]');
   ok('(3) the row opens the Scorecard in Today', await until(page, async () => (await full.count()) === 1, 10000));
@@ -226,7 +226,7 @@ async function phone(browser, base, pw) {
     ok(`(6) ${theme}: the Agenda tab has the Scorecard row`, await until(p, async () => (await pentry.count()) === 1, 10000));
     await p.waitForTimeout(600);
     await shot(p, `result-6-phone-today-row-${theme}`);
-    await pentry.locator('button').click();
+    await pentry.click();
     const pfull = p.locator('[data-testid="today-scorecard"] [data-testid="sc-full"]');
     ok(`(6) ${theme}: the row opens the Scorecard in place`, await until(p, async () => (await pfull.count()) === 1, 10000));
     ok(`(6) ${theme}: …no sideways overflow`, await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));

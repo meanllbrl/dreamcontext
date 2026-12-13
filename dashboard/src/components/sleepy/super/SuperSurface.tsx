@@ -1632,7 +1632,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
         emptyHint: null, only: memberSlots.only,
       } : scoreHere && size === 'column' ? (todayScore
         ? { filter: false, only: <SuperScoreInPlace name={t('super.centre.name')} onBack={() => setTodayScore(false)} /> }
-        : { beforeWork: <SuperScoreEntry onOpen={openTodayScore} /> }) : {})}
+        : { scoreTab: <SuperScoreEntry onOpen={openTodayScore} /> }) : {})}
     />
   );
   const pillItem = (id: string): OthersItem => {

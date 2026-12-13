@@ -108,7 +108,7 @@ const toMidnight = (now: number) => { const d = new Date(now); d.setHours(24, 0,
  * Nothing polls: the record is pushed; a day's archived Done lines come from `loadDay` (today's
  * merge on open, on a day change and after a pad change).
  */
-export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wide = false, canShowChild, canOpenMember = true, remote = false, readOnly = false, onShowChild, onShowQuestion, onWriteAbout, onWriteAboutCard, onThread, threadRowKey = null, onPadStatus, onPadAdd, onPadRemove, loadDay, onDropOwed, loadDays, taskRows = [], onOpenTask, recallRows = [], syncRows = [], onUpdateIndex, indexUpdate = 'idle', approvals = [], onShowApproval, extra, working, onLater, teamMember, onOpenTeam, ctl, head, filter: filterOnProp = true, done: doneOn = true, beforeWork, afterWork, memberLook = false, emptyHint, only, touch = false }: {
+export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wide = false, canShowChild, canOpenMember = true, remote = false, readOnly = false, onShowChild, onShowQuestion, onWriteAbout, onWriteAboutCard, onThread, threadRowKey = null, onPadStatus, onPadAdd, onPadRemove, loadDay, onDropOwed, loadDays, taskRows = [], onOpenTask, recallRows = [], syncRows = [], onUpdateIndex, indexUpdate = 'idle', approvals = [], onShowApproval, extra, working, onLater, teamMember, onOpenTeam, ctl, head, filter: filterOnProp = true, done: doneOn = true, scoreTab, beforeWork, afterWork, memberLook = false, emptyHint, only, touch = false }: {
   /** The phone's sheet (telefon-ajanda-duzen C1, size `column` only): rows carry no buttons (no
    *  gutter, no hover strip, no filter); a swipe left writes about a row and a long press opens its
    *  own menu (phoneRowMenu). Absent: the Mac's column, unchanged. */
@@ -178,6 +178,8 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
   /** Today column, a member's page (plan uye-ekrani-jakob C5): drawn instead of the "Today" head
    *  (no title, no day nav, no find). Absent = the Super's head, unchanged. */
   head?: ReactNode;
+  /** Today column: one more tab in the filter strip, after Working (the Super's Scorecard). */
+  scoreTab?: ReactNode;
   /** Today column: the All / Waiting / Working filter (default on). */
   filter?: boolean;
   /** Today column: the "Done today" section (default on). */
@@ -1105,14 +1107,15 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
             <p className="today-addline-hint">{tr(t, 'super.today.addHint', 'Enter adds · Esc closes')}</p>
           </div>
         )}
-        {filterOn && !browsing && (
+        {(filterOn || !!scoreTab) && !browsing && (
           <div className="today-seg" role="group" aria-label={tr(t, 'super.agenda.view.label', 'View')}>
-            {(['all', 'waiting', 'working'] as const).map((f) => (
+            {filterOn && (['all', 'waiting', 'working'] as const).map((f) => (
               <button key={f} type="button" className="today-seg-btn" data-testid={`today-filter-${f}`} aria-pressed={colFilter === f} data-on={colFilter === f ? 'true' : undefined} onClick={() => setColFilter(f)}>
                 {tr(t, `super.today.filter.${f}`, f)}
                 {f !== 'all' && counts[f] > 0 && <em>{counts[f]}</em>}
               </button>
             ))}
+            {scoreTab}
           </div>
         )}
         <div className="today-scroll agenda-scroll" {...listHandlers}>
