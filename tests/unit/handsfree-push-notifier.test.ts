@@ -330,11 +330,13 @@ describe('a Super session is titled with the agent it speaks as (owner 2026-12-1
     expect(q.payload).toMatchObject({ kind: 'question', title: 'proj', body: 'Ship it?', who: 'super' });
     expect(JSON.stringify([t, q])).not.toMatch(/super agent/i);
   });
-  it('a member: its own name (no `who` given reads as a member, as before); an ordinary chat carries no `who`', () => {
+  it('a member: its own name (no `who` given reads as a member, as before); an ordinary chat is drawn with the project icon (who super), titled by a clean line', () => {
     const m = pushFor({ entry: entry({ status: 'asking', pendingQuestion: { requestId: 'r', text: 'Which one?', isPermission: false } }), from: 'working' }, { name: 'Rota' })!;
     expect(m.payload).toMatchObject({ title: 'Rota', who: 'member' });
     const plain = pushFor({ entry: entry({ mode: 'basic', title: 'Plan' }), from: 'working' })!;
     expect(plain.payload.title).toBe('Plan');
-    expect('who' in plain.payload).toBe(false);
+    expect(plain.payload.who).toBe('super');
+    const pic = pushFor({ entry: entry({ mode: 'basic', title: '[Picture 1: /Users/me/projects/x/shot.png]' }), from: 'working' })!;
+    expect(pic.payload.title).toBe('📷 Photo');
   });
 });

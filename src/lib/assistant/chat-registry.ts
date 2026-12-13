@@ -48,6 +48,7 @@ import {
   parseTelegramPrefix, telegramSideSource, TG_PENDING_REF_TTL_MS,
   type ChatInjector, type InjectedSource, type PendingTelegramRef, type PendingTelegramRefStore, type TelegramRefDropped,
 } from '../telegram/contract.js';
+import { messageLine } from '../message-preview.js';
 
 export const CHAT_STATUSES = ['starting', 'working', 'asking', 'idle', 'gone'] as const;
 export type ChatStatus = typeof CHAT_STATUSES[number];
@@ -1003,7 +1004,7 @@ export function superDecidesPermission(entry: Pick<ChatEntry, 'bypass'> | null |
  *  text, else ''. Whitespace collapsed, clipped to `max` with a trailing `…`. */
 export function chatTopic(e: Pick<ChatEntry, 'title' | 'lastAssistantText'>, max = 100): string {
   const newest = e.lastAssistantText[e.lastAssistantText.length - 1] ?? '';
-  const raw = e.title.trim() || newest.split('\n').find((l) => l.trim()) || '';
+  const raw = messageLine(e.title, 400) || newest.split('\n').find((l) => l.trim()) || '';
   const flat = raw.replace(/\s+/g, ' ').trim();
   return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
 }
@@ -1028,7 +1029,7 @@ export function registerChat(init: {
     conversationId: init.conversationId,
     vault: init.vault,
     mode: init.mode,
-    title: init.seed?.title?.trim() ? cap(init.seed.title.trim().replace(/\s+/g, ' '), 80) : '',
+    title: messageLine(init.seed?.title, 80),
     status: 'starting',
     lastAssistantText: (init.seed?.lastAssistantText ?? []).filter((t) => typeof t === 'string' && t).map((t) => cap(t)).slice(-TEXT_RING),
     pendingQuestion: null,
@@ -1368,7 +1369,7 @@ export function registerChat(init: {
       // A new turn: an interrupt asked for while nothing ran belongs to no turn.
       if (e.status !== 'working' && e.status !== 'asking') { interruptAsked = false; limitAsked = false; }
       if (text.trim() && !text.trimStart().startsWith('/')) { if (sentOnce || e.lastTurn) promptedTurn = true; sentOnce = true; }
-      if (!e.title && text.trim()) e.title = cap(text.trim().replace(/\s+/g, ' '), 80);
+      if (!e.title && text.trim()) e.title = messageLine(text, 80);
       if (text.trim() && !text.trimStart().startsWith('/')) messagesOwed += 1;
       // A send the server noted for an agent (`super send`, an agent's `window send` into the
       // Super) is never his words: it answers no wait and ends no Telegram presence.

@@ -33,6 +33,10 @@ const PROJ = join(SCRATCH, 'lantern');
 const SPAWNS = join(HOME, 'spawns.log');
 const SHOTS = process.env.DC_SHOTS || '/tmp/hf-inapp-shots';
 const CLI = process.env.DC_CLI || join(REPO, 'dist', 'index.js');
+// The phone's width (the owner's iPhone by default; DC_PHONE_W=390 for the narrow proof).
+const W = Number(process.env.DC_PHONE_W) || 402;
+// A chat whose first message is a picture (owner 2026-12-14: its notice read `[Picture 1: /Users/…`).
+const PICTURE_MSG = '[Picture 1: /Users/tester/projects/lantern/_dream_context/tmp/agent-drops/phone-1796476651104-6c904ca9.png]';
 
 const STANDIN = `#!${process.execPath}
 const fs = require('node:fs'); const path = require('node:path'); const crypto = require('node:crypto');
@@ -164,7 +168,7 @@ try {
   for (const theme of ['light', 'dark']) {
     n += 1;
     console.log(`\n· the phone (${theme})`);
-    const ctx = await browser.newContext({ ...devices['iPhone 13'], viewport: { width: 402, height: 874 }, deviceScaleFactor: 3, colorScheme: theme });
+    const ctx = await browser.newContext({ ...devices['iPhone 13'], viewport: { width: W, height: 874 }, deviceScaleFactor: 3, colorScheme: theme });
     await setTheme(ctx, theme);
     const page = await ctx.newPage();
     page.on('console', (m) => { if (m.type() === 'error') errors.push(`${theme}: ${m.text().slice(0, 200)}`); });
@@ -176,7 +180,7 @@ try {
     await until(async () => (await page.evaluate(() => performance.getEntriesByType('resource').some((e) => e.name.includes('/api/changes')))), 15000);
     await page.waitForTimeout(1500);
 
-    const titles = theme === 'light' ? ['Release notes for the lantern app', 'Tidy the onboarding copy'] : ['Why does the sync badge flicker?', 'Draft the pricing page'];
+    const titles = theme === 'light' ? ['Release notes for the lantern app', 'Tidy the onboarding copy'] : ['Why does the sync badge flicker?', PICTURE_MSG];
     for (const t of titles) sockets.push(await laptopTurn(port, t));
     const banner = page.locator('[data-testid="pg-inapp"]');
     const shown = await until(async () => (await banner.count()) === 1 && /\+1/.test(await banner.innerText()), 20000, 50);
@@ -188,11 +192,12 @@ try {
       // The Mac notch's pill (owner 2026-12-11: "uygulamada notch gibi gelsin"): compact, centred
       // under the Dynamic Island, the housing black in BOTH themes.
       report.check(`${theme}: the banner is a compact pill centred at the top (${JSON.stringify(box)})`,
-        !!box && box.y < 60 && box.width < 382 && Math.abs(box.x + box.width / 2 - 201) <= 2);
+        !!box && box.y < 60 && box.width < 382 && Math.abs(box.x + box.width / 2 - W / 2) <= 2);
       const bg = await banner.locator('button').evaluate((el) => getComputedStyle(el).backgroundColor);
       report.check(`${theme}: it is the notch's black (${bg})`, bg === 'rgb(0, 0, 0)');
       const text = await banner.innerText();
       report.check(`${theme}: it names who and one line ("${text.replace(/\n/g, ' | ')}")`, text.length > 4);
+      if (theme === 'dark') report.check(`dark: a picture-first chat reads as a photo, never its marker or path ("${text.replace(/\n/g, ' | ')}")`, text.includes('📷 Photo') && !text.includes('[Picture') && !text.includes('/Users/'));
       const latestTitle = titles[titles.length - 1];
       await banner.locator('button').click();
       report.check(`${theme}: a tap opens that chat on the phone`, await until(async () => (await page.locator('[data-testid="pg-nav-header"]').isVisible().catch(() => false)), 10000));
@@ -212,7 +217,7 @@ try {
       }, latestId);
       report.check(`${theme}: the app takes a notification tap itself (${JSON.stringify(landed).slice(0, 160)})`, landed.ok && landed.ack?.landed === true);
       // That conversation's own reply is on screen (the stand-in answers "Done: <its text>").
-      report.check(`${theme}: the tap lands on that chat`, await until(async () => (await page.locator(`:text("Done: ${latestTitle}"):visible`).count()) > 0, 10000));
+      report.check(`${theme}: the tap lands on that chat`, await until(async () => (await page.locator(`:text("${latestTitle === PICTURE_MSG ? "Done:" : `Done: ${latestTitle}`}"):visible`).count()) > 0, 10000));
       await page.waitForTimeout(1500);
       if (n === 2) await page.screenshot({ path: join(SHOTS, 'result-5.png') });
       const nav1 = await page.evaluate(() => performance.getEntriesByType('navigation').length + ':' + performance.timeOrigin);

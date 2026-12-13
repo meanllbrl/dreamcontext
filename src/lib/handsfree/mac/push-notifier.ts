@@ -3,6 +3,7 @@ import { buildAppLink } from '../../app-link.js';
 import type { PushStore } from './push-store.js';
 import type { SendOutcome, PushSubscriptionLike } from './push.js';
 import type { PhoneFront } from './phone-front.js';
+import { messageLine } from '../../message-preview.js';
 
 /**
  * Hands-free Mac mode — the three pushes. Server-side, because a phone in a pocket runs no
@@ -160,7 +161,10 @@ export function pushFor(change: ChatChange, member: { name: string; who?: 'super
   if (e.status === 'idle' && (change.from === 'working' || change.from === 'asking') && e.lastTurn && !e.lastTurn.interrupted) {
     if (member && who === 'super') return { key: `turn:${e.sessionId}:${e.lastTurn.resultSeq}`, payload: { ...base, kind: 'turn', title: clip(member.name, 80), body: w.finished } };
     if (member) return { key: `turn:${e.sessionId}:${e.lastTurn.resultSeq}`, payload: { ...base, kind: 'turn', title: clip(member.name, 80), body: lang === 'English' ? w.answered : WORDS.Turkish.answered } };
-    return { key: `turn:${e.sessionId}:${e.lastTurn.resultSeq}`, payload: { ...base, kind: 'turn', title: clip(e.title || 'Claude', 80), body: w.finished } };
+    // A chat of his own: drawn with its project's icon (never a letter cut from its text), titled
+    // by what the chat is about as a person reads it (`📷 Photo`, never `[Picture 1: /Users/…`),
+    // else by the project (owner 2026-12-14).
+    return { key: `turn:${e.sessionId}:${e.lastTurn.resultSeq}`, payload: { ...base, who: 'super', kind: 'turn', title: clip(messageLine(e.title, 80) || e.vault || 'Claude', 80), body: w.finished } };
   }
   return null;
 }

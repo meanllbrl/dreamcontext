@@ -5,6 +5,7 @@ import { phoneRowMark, phoneRowTitle, type PhoneRow } from '../sleepy/phoneHome'
 import { PhoneAvatar, PhoneChatRow } from './glass/PhoneChatRow';
 import { memberPictureUrl, superPictureUrl } from './phonePictures';
 import { memberPictureKey, superPictureKey } from './keptPictures';
+import { messageLine } from '../../../../src/lib/message-preview.js';
 
 /** One past chat the header search found ("Earlier chats", D11). */
 export interface EarlierHit { id: string; vault: string; title: string; preview: string; updatedAt: number }
@@ -117,7 +118,7 @@ export function PhoneChatList({
             name={<Marked text={title} words={words} />}
             {...(showProject && r.kind !== 'super' ? { project: r.vault } : {})}
             time={rowTimeLabel(r.updatedAt, now, t('phone.row.yesterday'), locale)}
-            line={<Marked text={r.line} words={words} />}
+            line={<Marked text={messageLine(r.line, 300)} words={words} />}
             state={state}
             stateWord={state === 'asking' ? t('phone.row.asking') : state === 'working' ? t('phone.row.working') : undefined}
             unread={unread}

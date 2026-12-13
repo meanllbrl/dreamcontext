@@ -2,6 +2,7 @@ import type { LiveChatWire, LiveChatsWire, SuperChatWire } from '../handsfree/ma
 import { foldCase, openRows, queryTokens, superRowFor, type OpenRow } from './phoneList';
 import type { StackTab } from './phoneStack';
 import { superAgentName } from '../../lib/agentName';
+import { messageLine } from '../../../../src/lib/message-preview.js';
 
 /**
  * Every chat row over the chosen projects, for a device shell's drawer and the phone's chat
@@ -272,7 +273,7 @@ export function phoneRowMark(r: PhoneRow): { state: 'asking' | 'working' | 'idle
 export function phoneRowTitle(r: PhoneRow, untitled = 'New chat'): string {
   if (r.kind === 'member') return r.name;
   if (r.kind === 'super') return superAgentName(r.vault);
-  return r.title.trim() || untitled;
+  return messageLine(r.title, 200) || untitled;
 }
 
 /** The rows whose title, last line or project hold every word of `q` (D11), in their order. */

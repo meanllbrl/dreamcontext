@@ -177,11 +177,11 @@ describe('summarizeTranscript', () => {
     expect(summarizeTranscript(path, S1, statOf(path))).toBeNull();
   });
 
-  it('titles from the message, not from the screenshot path it was dropped with', () => {
+  it('titles from the message, the screenshot it was dropped with read as a photo, never its path', () => {
     const drop = '/Users/tester/projects/demo/_dream_context/tmp/agent-drops/1785585157340-Screenshot.png';
     const path = writeSession(S1, transcript([`${drop}\n\nBuraya geçmiş chatler diye bir sekme ekleyelim`]));
     expect(summarizeTranscript(path, S1, statOf(path))?.title)
-      .toBe('Buraya geçmiş chatler diye bir sekme ekleyelim');
+      .toBe('📷 Buraya geçmiş chatler diye bir sekme ekleyelim');
   });
 
   it('falls back to the CLI\'s own `last-prompt` record when the tail is all tool output', () => {

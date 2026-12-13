@@ -4,6 +4,7 @@ import { haptic } from '../../../lib/haptics';
 import { onInApp, type InAppEvent } from '../../handsfree/phone/inAppNotices';
 import { superPictureUrl } from '../phonePictures';
 import { superPictureKey } from '../keptPictures';
+import { messageLine } from '../../../../../src/lib/message-preview.js';
 
 /** How long the banner stays after its latest notice (iOS's own banner time). */
 export const BANNER_SHOW_MS = 5_000;
@@ -92,6 +93,8 @@ export function PhoneInAppBanner({ onOpen, initial = [], still = false, logos }:
   const latest = shown[shown.length - 1];
   if (!latest) return null;
   const more = shown.length - 1;
+  // What the notice is about as a person reads it (`📷 Photo`), never a raw marker or path.
+  const title = messageLine(latest.title, 120) || latest.vault;
 
   return (
     <div
@@ -112,11 +115,11 @@ export function PhoneInAppBanner({ onOpen, initial = [], still = false, logos }:
         {(() => {
           const kind = avatarKind(latest);
           return kind === 'super'
-            ? <PhoneAvatar kind="super" initial={latest.title} size={28} src={superPictureUrl({ logos }, latest.vault)} keep={superPictureKey(latest.vault)} />
-            : <PhoneAvatar kind="member" initial={latest.title} size={28} />;
+            ? <PhoneAvatar kind="super" initial={title} size={28} src={superPictureUrl({ logos }, latest.vault)} keep={superPictureKey(latest.vault)} />
+            : <PhoneAvatar kind="member" initial={title} size={28} />;
         })()}
         <span className="pg-inapp-t">
-          <b>{latest.title}</b>
+          <b>{title}</b>
           <small>{latest.body}</small>
         </span>
         {more > 0 ? <span className="pg-inapp-n" aria-label={`+${more}`}>+{more}</span> : null}
