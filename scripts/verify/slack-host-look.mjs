@@ -12,6 +12,7 @@ const now = Date.now();
 const agent = (name) => ({ name, state: 'created', channels: null });
 const status = (host) => ({
   connected: true, tamper: false, workspace: null, ownerLabel: null, oldApp: false, host,
+  project: { name: 'proj', logo: false, logoStamp: null },
   agents: [],
 });
 const STATES = {

@@ -7,6 +7,8 @@ import { failureText } from '../../lib/failureText';
 import { useAgents } from '../../hooks/useAgents';
 import { AgentAvatar } from '../agents/AgentAvatar';
 import { BrandMark } from '../brand/BrandMark';
+import { VaultLogo } from '../layout/VaultLogo';
+import { RequestError } from '../../api/client';
 import {
   SLACK_APPS_PAGE, SUPER_TARGET, agentOf, slackRoutes, useInvalidateSlack, useSlackStatus,
   type SlackAgentStatus, type SlackHostView, type SlackStatusView,
@@ -273,14 +275,16 @@ function SlackConnected({ status: s, onRenew }: { status: SlackStatusView; onRen
     setBusy(true);
     slackRoutes(api).disconnect().then(invalidate).catch((e) => setError(failureText(e, t, t('slack.error.generic')))).finally(() => setBusy(false));
   };
-  const workspace = s.workspace ?? t('slack.workspace.unknown');
+  // No workspace name until the first Allow: the hints then say "your Slack workspace", never the
+  // empty-state line inside a sentence.
+  const workspace = s.workspace ?? t('slack.workspace.yours');
   const members = (agents.data ?? []).map((a) => ({ target: a.slug, name: a.title || a.slug, hasPhoto: a.hasPhoto }));
   return (
     <>
       <div className="slk-facts">
         <p className="slk-fact">
           <span className="slk-fact-label">{t('slack.workspace')}</span>
-          <strong>{workspace}</strong>
+          {s.workspace ? <strong>{s.workspace}</strong> : <span className="slk-muted" data-testid="slack-workspace-unknown">{t('slack.workspace.unknown')}</span>}
           {s.ownerLabel && <span className="slk-muted">{t('slack.youAre').replace('{name}', s.ownerLabel.split(/\s+/)[0])}</span>}
           <span className="slk-fact-end"><span className="acc-chip slk-chip--good" data-testid="slack-connected-chip">{t('slack.connected')}</span></span>
         </p>
@@ -293,7 +297,7 @@ function SlackConnected({ status: s, onRenew }: { status: SlackStatusView; onRen
       </div>
       <h3 className="slk-h">{t('slack.agents')}</h3>
       <ul className="slk-agents" aria-label={t('slack.agents')}>
-        <AgentRow status={s} target={SUPER_TARGET} name={t('slack.super.short')} face={<BrandMark size={28} />} />
+        <AgentRow status={s} target={SUPER_TARGET} name={s.project.name} face={<ProjectFace project={s.project} />} />
         {members.map((m) => (
           <AgentRow key={m.target} status={s} target={m.target} name={m.name}
             face={<AgentAvatar of="agent" slug={m.target} title={m.name} hasPhoto={m.hasPhoto} size={32} />} />
@@ -313,6 +317,13 @@ function SlackConnected({ status: s, onRenew }: { status: SlackStatusView; onRen
   );
 }
 
+/** The project's main agent's face: the project's logo (as Slack shows it), else the gem. */
+function ProjectFace({ project }: { project: SlackStatusView['project'] }) {
+  return project.logo
+    ? <VaultLogo name={project.name} hasLogo stamp={project.logoStamp} size={32} />
+    : <BrandMark size={28} />;
+}
+
 /** One agent's row: its face, its Slack name and channels, and its state or its Add button. */
 function AgentRow({ status: s, target, name, face }: { status: SlackStatusView; target: string; name: string; face: ReactNode }) {
   const { t } = useI18n();
@@ -321,7 +332,7 @@ function AgentRow({ status: s, target, name, face }: { status: SlackStatusView; 
     <li className="slk-row" data-testid={`slack-agent-${target}`}>
       <span className="slk-row-face" aria-hidden="true">{face}</span>
       <div className="slk-row-body">
-        <p className="slk-row-title"><strong>{name}</strong>{a && <span className="slk-muted"> @{a.name}</span>}</p>
+        <p className="slk-row-title"><strong>{name}</strong>{a && a.state !== 'created' && <span className="slk-muted"> @{a.name}</span>}</p>
         <AgentLine a={a} />
       </div>
       <div className="slk-row-end"><AgentAction status={s} target={target} a={a} /></div>
@@ -392,7 +403,7 @@ function useAdd(target: string): { busy: boolean; error: string | null; run: () 
       await openExternalUrl(r.url);
       await invalidate();
     } catch (e) {
-      setError(failureText(e, t, t('slack.error.generic')));
+      setError(addFailureText(e, t));
     } finally {
       setBusy(false);
     }
@@ -400,3 +411,14 @@ function useAdd(target: string): { busy: boolean; error: string | null; run: () 
   return { busy, error, run };
 }
 
+
+/**
+ * Why Add to Slack stopped: a known code in the owner's words, else Slack's own code with what to
+ * do next. Never the bare "That did not work" (owner 2026-12-14: "çalışmıyor neden").
+ */
+export function addFailureText(e: unknown, t: (k: string) => string): string {
+  const generic = t('slack.error.generic');
+  const text = failureText(e, t, generic);
+  if (text !== generic || !(e instanceof RequestError) || !e.code) return text;
+  return t('slack.error.refused').replace('{code}', () => e.code!.replace(/_/g, ' ').replace(':', ': '));
+}

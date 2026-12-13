@@ -101,6 +101,15 @@ function updateError(error: string): string {
   return /request_url|url_verification|challenge/i.test(error) ? 'url_not_verified' : error;
 }
 
+/** Slack refused a name (taken by another app or bot in the workspace). */
+const isNameError = (error: string): boolean => /name|taken|exists|duplicate/i.test(error) && !/request_url/i.test(error);
+
+/**
+ * Slack no longer has the app the record names (deleted in Slack, or made under another
+ * configuration key): the record is stale and only a new create can go on.
+ */
+const isAppGone = (error: string): boolean => /^(invalid_app_id|invalid_app|app_not_found|unknown_app|app_deleted)$/i.test(error.split(':')[0]);
+
 /** The record forgotten (after the app was deleted in Slack, or a refused first install). */
 export function dropAgentApp(scope: string, target: string, home: string = homedir()): void {
   const agents = appsOf(scope, home);
@@ -125,6 +134,8 @@ export async function setUpAgentApp(o: {
   home?: string; verifyWaitMs?: number; sleep?: (ms: number) => Promise<void>;
   /** The agent's picture as Slack takes it (a 512-2000 px PNG), or null for none. */
   icon?: () => Promise<Uint8Array | null>;
+  /** Internal: this press already dropped a stale record and made the app anew. */
+  remade?: boolean;
 }): Promise<CreateResult> {
   const home = o.home ?? homedir();
   const urls = slackHostUrls(o.host);
@@ -147,9 +158,19 @@ export async function setUpAgentApp(o: {
     if (!app) return { ok: false, error: 'not_kept', stage: 'create' };
   }
   // An app made under an older name takes the agent's name now (never a clash name it was given).
-  const name = app.name === o.name || app.name === o.clashName ? app.name : o.name;
+  let name = app.name === o.name || app.name === o.clashName ? app.name : o.name;
   if (app.state === 'created') {
-    const up = await o.web.manifestUpdate(o.cfgToken, app.appId, slackAgentManifest(name, urls, urls.events(app.appId)));
+    let up = await o.web.manifestUpdate(o.cfgToken, app.appId, slackAgentManifest(name, urls, urls.events(app.appId)));
+    // The rename is refused as taken: the clash name, as a create does.
+    if (!up.ok && isNameError(up.error) && name !== o.clashName) {
+      name = o.clashName;
+      up = await o.web.manifestUpdate(o.cfgToken, app.appId, slackAgentManifest(name, urls, urls.events(app.appId)));
+    }
+    // A half-made app Slack no longer has (deleted there): forget it and make it anew, once.
+    if (!up.ok && isAppGone(up.error) && !o.remade) {
+      dropAgentApp(o.scope, o.target, home);
+      return setUpAgentApp({ ...o, remade: true });
+    }
     if (!up.ok) return { ok: false, error: updateError(up.error), stage: 'update' };
     renameAgentApp(o.scope, o.target, name, home);
     // Slack verifies the URL during the update; the ingress marks it. Wait a little for the mark.

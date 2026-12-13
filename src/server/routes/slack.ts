@@ -25,6 +25,9 @@ import { setMuted, setUpAgentApp } from '../../lib/slack/apps.js';
 import { slackAgentName } from '../../lib/slack/manifest.js';
 import { slackIconPng, slackIconSource } from '../../lib/slack/icon.js';
 import { vaultNameForContextRoot } from '../../lib/app-link.js';
+import { agentDisplayName } from '../../lib/agent-identity.js';
+import { findContainedVaultLogo } from '../../lib/vault-logo.js';
+import { statSync } from 'node:fs';
 import { SlackWeb } from '../../lib/slack/web.js';
 import { getAgent } from '../../lib/agents/store.js';
 import type { Router } from '../router.js';
@@ -44,6 +47,14 @@ function refuseOwner(req: IncomingMessage, res: ServerResponse, why: string): vo
 
 /** The project as the app shows it (its registered name, e.g. "dreamcontext"), else its folder's. */
 const projectNameOf = (contextRoot: string): string => vaultNameForContextRoot(contextRoot) ?? basename(dirname(contextRoot));
+
+/** The project's main agent as the page draws it: the same name Slack gets, and its logo. */
+function projectViewOf(contextRoot: string): SlackStatusView['project'] {
+  const logo = findContainedVaultLogo(contextRoot);
+  let logoStamp: number | null = null;
+  if (logo) { try { logoStamp = Math.round(statSync(logo.path).mtimeMs); } catch { logoStamp = null; } }
+  return { name: agentDisplayName({ target: 'super', projectName: projectNameOf(contextRoot) }), logo: !!logo, logoStamp };
+}
 
 /** The Slack host's state, from the hooks the server wires (lease keeper). */
 export interface SlackHostHooks {
@@ -89,6 +100,7 @@ const status: Handler = async (req, res, _p, contextRoot) => {
     host: hostView(),
     oldApp: hasOldSlackApp(),
     agents: await agentsOf(scope, hubOrNull()),
+    project: projectViewOf(contextRoot),
   };
   sendJson(res, 200, body);
 };
@@ -140,7 +152,12 @@ const add: Handler = async (req, res, _p, contextRoot) => {
       icon: () => slackIconPng(slackIconSource(contextRoot, target)),
     });
   });
-  if (!r.ok) { sendError(res, 409, r.error, `Slack refused (${r.error}).`); return; }
+  if (!r.ok) {
+    // Slack's own code (tokens scrubbed by SlackWeb), so a refusal is never a silent "did not work".
+    console.error(`[slack] Add to Slack for ${target} stopped at ${r.stage}: ${r.error}`);
+    sendError(res, 409, r.error, `Slack refused at ${r.stage} (${r.error}).`);
+    return;
+  }
   const url = hub.authorizeUrl(scope, target);
   if (!url) { sendError(res, 409, 'not_ready', 'The app is not ready for Allow yet. Try again.'); return; }
   sendJson(res, 200, { ok: true, url });

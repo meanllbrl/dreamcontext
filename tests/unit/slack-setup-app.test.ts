@@ -74,6 +74,40 @@ describe('Add to Slack after a half-made app', () => {
     expect(slack.apps.size).toBe(1);
   });
 
+  it('the project\'s name taken by another app at the rename: the clash name, the press goes on', async () => {
+    slack.hostDown = true;
+    await press({ name: 'dreamcontext-brain Super' });
+    const appId = agentApp(SCOPE, 'super', home)!.appId;
+    // Another app in the workspace already carries the project's name.
+    await web.manifestCreate(CFG_ACCESS(1), { display_information: { name: 'dreamcontext' } });
+    slack.hostDown = false;
+    expect(await press()).toMatchObject({ ok: true, appId });
+    expect(nameOf(appId)).toBe('dreamcontext agent');
+    expect(agentApp(SCOPE, 'super', home)!.name).toBe('dreamcontext agent');
+  });
+
+  it('a half-made app deleted in Slack: the stale record is dropped and the app is made anew in the same press', async () => {
+    slack.hostDown = true;
+    await press({ name: 'dreamcontext-brain Super' });
+    const gone = agentApp(SCOPE, 'super', home)!.appId;
+    slack.apps.delete(gone);
+    slack.hostDown = false;
+    const r = await press();
+    expect(r).toMatchObject({ ok: true });
+    const now = agentApp(SCOPE, 'super', home)!;
+    expect(now.appId).not.toBe(gone);
+    expect(now.state).toBe('url-set');
+    expect(nameOf(now.appId)).toBe('dreamcontext');
+    expect(creates()).toBe(2);
+  });
+
+  it('an app gone twice in one press stops with Slack\'s code, never a loop', async () => {
+    slack.refuse.set('apps.manifest.update', 'app_not_found');
+    const r = await press();
+    expect(r).toEqual({ ok: false, error: 'app_not_found', stage: 'update' });
+    expect(creates()).toBeLessThanOrEqual(3); // one remake (a clash retry in the fake counts as a call), never a loop
+  });
+
   it('an installed-ready app renamed later is renamed in Slack; no picture = Slack\'s default, never a failed press', async () => {
     expect(await press({ name: 'Old name', icon: null })).toMatchObject({ ok: true });
     const appId = agentApp(SCOPE, 'super', home)!.appId;
