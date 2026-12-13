@@ -28,7 +28,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { _resetChatRegistry, registerChat, registerCrewHandle, type ChatHandle } from '../../src/lib/assistant/chat-registry.js';
+import { _resetChatRegistry, registerChat, registerCrewHandle, registerRequestAnswerer, type ChatHandle } from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex, superKey } from '../../src/lib/super/store.js';
 import { emptySuperState, type SuperQueueItem } from '../../src/lib/super/types.js';
 import {
@@ -46,6 +46,7 @@ import { createAgent } from '../../src/lib/agents/store.js';
 import { _resetDelegating } from '../../src/lib/super/delegating.js';
 import { _resetOwnerQuestions } from '../../src/lib/super/owner-question.js';
 import type { Resolver } from '../../src/lib/grants/eligible.js';
+import type { OpenRequest, RequestResponse } from '../../src/lib/super/request-answer.js';
 
 let dir: string;
 let root: string;
@@ -269,6 +270,65 @@ describe('a member\'s own question and permission', () => {
     expect(await answerShown(root, { record: 'rota', item: own.id, via: 'phone', answer: { kind: 'permission', behavior: 'allow', size: 'member' } }))
       .toMatchObject({ ok: false, error: 'not_offered' });
     expect(listGrants()).toEqual([]);
+  });
+
+  // Owner 2026-12-13: the Super ran headless with the app closed; its OWN question and permission
+  // answered from the phone came back `no_window`. Its live process answers them, as a child's does.
+  function liveProcess(session: string) {
+    const written: Array<{ requestId: string } & RequestResponse> = [];
+    const asks = new Map<string, OpenRequest>();
+    const h = crew(session, 'default');
+    const off = registerRequestAnswerer(session, (requestId, respond) => {
+      const req = asks.get(requestId);
+      const r = req ? respond(req) : null;
+      if (!r) return false;
+      written.push({ requestId, ...r });
+      h.answered(requestId);
+      return true;
+    });
+    const ask = (requestId: string, toolName: string, input: Record<string, unknown>): void => {
+      asks.set(requestId, { toolName, input });
+      h.observe({ type: 'control_request', request_id: requestId, request: { subtype: 'can_use_tool', tool_name: toolName, input, tool_use_id: `toolu_${requestId}` } });
+    };
+    return { written, off, ask };
+  }
+
+  it('NO window: its own permission, Allow and Deny from the phone, goes in through the server', async () => {
+    const session = await rotaSession();
+    const p = liveProcess(session);
+    p.ask('req-own-a', 'Bash', { command: 'node scripts/report.mjs' });
+    await _superInboxDrained();
+    const own = (await rota()).queue.find((q) => q.own && q.kind === 'permission' && q.requestId === 'req-own-a') as SuperQueueItem;
+    expect(await answerShown(root, { record: 'rota', item: own.id, via: 'phone', answer: { kind: 'permission', behavior: 'allow' } }))
+      .toEqual({ ok: true, outcome: 'answered' });
+    expect(p.written).toEqual([{ requestId: 'req-own-a', behavior: 'allow', updatedInput: { command: 'node scripts/report.mjs' } }]);
+    p.ask('req-own-d', 'Bash', { command: 'node scripts/other.mjs' });
+    await _superInboxDrained();
+    const second = (await rota()).queue.find((q) => q.own && q.kind === 'permission' && q.requestId === 'req-own-d') as SuperQueueItem;
+    expect(await answerShown(root, { record: 'rota', item: second.id, via: 'phone', answer: { kind: 'permission', behavior: 'deny' } }))
+      .toEqual({ ok: true, outcome: 'answered' });
+    expect(p.written[1]).toEqual({ requestId: 'req-own-d', behavior: 'deny', message: 'Denied by user.' });
+    expect(listGrants()).toEqual([]);
+    p.off();
+  });
+
+  it('NO window: its own question, a pick and his own words, goes in through the server', async () => {
+    const session = await rotaSession();
+    const p = liveProcess(session);
+    const Q = { question: 'Which report first?', header: 'Report', multiSelect: false, options: [{ label: 'Funnel' }, { label: 'Revenue' }] };
+    const Q2 = { question: 'Anything else?', header: 'Else', multiSelect: false, options: [{ label: 'No' }] };
+    p.ask('req-own-q', 'AskUserQuestion', { questions: [Q, Q2] });
+    await _superInboxDrained();
+    const own = (await rota()).queue.find((q) => q.own && q.kind === 'question' && q.requestId === 'req-own-q') as SuperQueueItem;
+    expect(own).toBeTruthy();
+    const r = await answerShown(root, { record: 'rota', item: own.id, via: 'phone', answer: { kind: 'question', answers: { [Q.question]: 'Funnel', [Q2.question]: 'Also the churn table', 'Not a question': 'x' } } });
+    expect(r).toEqual({ ok: true, outcome: 'answered' });
+    expect(p.written).toHaveLength(1);
+    expect(p.written[0]).toMatchObject({ requestId: 'req-own-q', behavior: 'allow' });
+    const answers = (p.written[0] as { updatedInput: { answers: Record<string, string> } }).updatedInput.answers;
+    expect(answers).toEqual({ [Q.question]: 'Funnel', [Q2.question]: 'Also the churn table' });
+    expect((await rota()).queue.find((q) => q.id === own.id)?.state).toBe('done');
+    p.off();
   });
 });
 

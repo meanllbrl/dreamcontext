@@ -153,14 +153,25 @@ function OpenAsk({ item, superSession, child, remote, reads }: {
     ? askPendingOf(item)
     : { kind: 'question', requestId: item.id, toolName: 'AskUserQuestion', questions: [{ question: item.ownerText ?? '', options: [], kind: 'text' }] };
   const send = (text: string) => {
-    if (!sendToSuper(superSession, text)) setAttempt((a) => a + 1);
+    // A refused send re-mounts the card with its picks (the draft) and says it did not go, the
+    // same fallback as a child's card above: never a silent redraw.
+    setNotSent(false);
+    if (!sendToSuper(superSession, text)) { setNotSent(true); setAttempt((a) => a + 1); }
   };
-  // Handed off either way: a refused send re-mounts the card (`attempt`), its own failure path.
   const host: SurveyHost = {
     answerQuestion: (_requestId, questions, picked, notes) => { send(superAnswerText(item, questions, picked, notes)); return true; },
     answer: (_requestId, opts) => { send(opts.message === ALREADY_ANSWERED_MESSAGE ? superAlreadyText(item) : superUnclearText(item, opts.message ?? '')); return true; },
   };
-  return wrap(<SurveyCard key={`${item.id}:${attempt}`} item={pending} session={host} reads={reads} />);
+  return wrap(
+    <SurveyCard
+      key={`${item.id}:${attempt}`}
+      item={pending}
+      session={host}
+      reads={reads}
+      draftKey={surveyDraftKey(item.sessionId, item.id)}
+      notSent={notSent}
+    />,
+  );
 }
 
 const NONE_PLACED: ReadonlySet<string> = new Set();

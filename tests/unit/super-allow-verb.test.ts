@@ -13,7 +13,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { WINDOW_TIMEOUT_MS, deliverSuperResult, deliverWindowResult, mintWindowToken, resetWindowControl } from '../../src/lib/window-control.js';
 import { readSuperState, resetSuperIndex, SUPER_STATE_REL } from '../../src/lib/super/store.js';
 import { emptySuperState, type SuperQueueItem } from '../../src/lib/super/types.js';
-import { _resetChatRegistry, registerChat, registerCrewHandle } from '../../src/lib/assistant/chat-registry.js';
+import { _resetChatRegistry, registerChat, registerCrewHandle, registerRequestAnswerer } from '../../src/lib/assistant/chat-registry.js';
 import { openRequest, permissionResponse, questionResponse, type OpenRequest, type RequestResponse } from '../../src/lib/super/request-answer.js';
 import { pastDeadline } from '../../dashboard/src/components/sleepy/windowVerbs.js';
 import { superAllow } from '../../dashboard/src/components/sleepy/super/superAllow.js';
@@ -234,17 +234,15 @@ describe('no window answers: ONE server fallback for allow, answer and send (fie
   function fakeProcess(open: Record<string, OpenRequest>) {
     const written: Array<{ requestId: string } & RequestResponse> = [];
     const turns: string[] = [];
-    const off = registerCrewHandle(CHILD, {
-      sendServerTurn: (text) => { turns.push(text); return true; },
-      answerRequest: (requestId, respond) => {
-        const req = open[requestId];
-        const r = req ? respond(req) : null;
-        if (!r) return false;
-        written.push({ requestId, ...r });
-        return true;
-      },
+    const offCrew = registerCrewHandle(CHILD, { sendServerTurn: (text) => { turns.push(text); return true; } });
+    const offAnswer = registerRequestAnswerer(CHILD, (requestId, respond) => {
+      const req = open[requestId];
+      const r = req ? respond(req) : null;
+      if (!r) return false;
+      written.push({ requestId, ...r });
+      return true;
     });
-    return { written, turns, off };
+    return { written, turns, off: () => { offCrew(); offAnswer(); } };
   }
   const askQuestion = () => {
     const h = registerChat({ sessionId: CHILD, conversationId: CHILD, vault: 'acme', mode: 'basic' });
@@ -336,14 +334,13 @@ describe('no window answers: ONE server fallback for allow, answer and send (fie
   it('super send behind an open question, then super answer: queued, and the question still answers (field 2026-11-22)', async () => {
     const h = askQuestion();
     // The real crew handle writes the turn through the chat, which the registry hears as userSent.
-    const off = registerCrewHandle(CHILD, {
-      sendServerTurn: (text) => { h.userSent(text, { server: true }); return true; },
-      answerRequest: (requestId, respond) => {
-        const r = requestId === 'q-1' ? respond({ toolName: 'AskUserQuestion', input: { questions: [QUESTION] } }) : null;
-        if (r) h.answered(requestId);
-        return !!r;
-      },
+    const offCrew = registerCrewHandle(CHILD, { sendServerTurn: (text) => { h.userSent(text, { server: true }); return true; } });
+    const offAnswer = registerRequestAnswerer(CHILD, (requestId, respond) => {
+      const r = requestId === 'q-1' ? respond({ toolName: 'AskUserQuestion', input: { questions: [QUESTION] } }) : null;
+      if (r) h.answered(requestId);
+      return !!r;
     });
+    const off = () => { offCrew(); offAnswer(); };
     answerWith = { ok: false, error: 'no_window' };
     const s = res();
     await handleSuperVerb(req({ headers: H(token(vaultA, 'sess-a', 'super')), body: { child: CHILD, text: 'Finish the plan' } }), s, { verb: 'send' });
@@ -414,14 +411,12 @@ describe('the phone answers with NO Mac window (owner 2026-12-13: the Super ran 
   const questionItem = (): SuperQueueItem => ({ id: 'q-ask1', sessionId: CHILD, kind: 'question', requestId: 'q-1', state: 'escalated', createdAt: 1 });
   function fakeProcess(open: Record<string, OpenRequest>) {
     const written: Array<{ requestId: string } & RequestResponse> = [];
-    const off = registerCrewHandle(CHILD, {
-      sendServerTurn: () => true,
-      answerRequest: (requestId, respond) => {
-        const r = open[requestId] ? respond(open[requestId]) : null;
-        if (!r) return false;
-        written.push({ requestId, ...r });
-        return true;
-      },
+    // NOT a crew process (no crew handle): a chat the Super adopted by a hand-over answers too.
+    const off = registerRequestAnswerer(CHILD, (requestId, respond) => {
+      const r = open[requestId] ? respond(open[requestId]) : null;
+      if (!r) return false;
+      written.push({ requestId, ...r });
+      return true;
     });
     return { written, off };
   }

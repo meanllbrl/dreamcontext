@@ -12,7 +12,7 @@
  *    item on that request is closed.
  */
 import { createHash } from 'node:crypto';
-import { crewHandle, dropOwnerWait, getChat, markOwnerAllowed, pendingRequest, type PendingQuestion, type RegistryQuestion } from '../assistant/chat-registry.js';
+import { answerOpenRequest, crewHandle, dropOwnerWait, getChat, markOwnerAllowed, pendingRequest, type PendingQuestion, type RegistryQuestion } from '../assistant/chat-registry.js';
 import { sendHubCommand, sendSuperCommand, superTokenOfSession, tokenOfSession, windowDeadline, type WindowResult } from '../window-control.js';
 import { ownerQuestionResponse, permissionResponse, type OpenRequest, type RequestResponse } from './request-answer.js';
 import { isReservedId, okMember, readSuperState, superIdOfMember, superKey } from './store.js';
@@ -205,7 +205,7 @@ export function serverDelivers(r: WindowResult, deliver: () => boolean): boolean
  *  the answer from it as the window's card would, request-answer.ts, or refuses it). */
 export function answerByServer(child: string, requestId: string, respond: (req: OpenRequest) => RequestResponse | null): boolean {
   if (!pendingRequest(getChat(child), requestId)) return false;
-  return crewHandle(child)?.answerRequest?.(requestId, respond) === true;
+  return answerOpenRequest(child, requestId, respond);
 }
 
 /** The window's answer when one holds the Super, else `no_window`: the caller then delivers itself. */
@@ -434,14 +434,37 @@ async function closeItem(root: string, superId: SuperId, itemId: string): Promis
   }
 }
 
+/** A Super's own pending request, answered by the server the way the window's `answer_pending`
+ *  builds it (dashboard hubCommands.ts `planHubAnswer`): a permission's Allow echoes the call, its
+ *  Deny says "Denied by user."; a plan approval or a question is never a permission; a question
+ *  takes his picks and notes on its own question texts only. Null refuses. */
+export function ownPendingResponse(req: OpenRequest, args: OwnPendingArgs): RequestResponse | null {
+  if (args.kind === 'permission') {
+    if (req.toolName === 'ExitPlanMode') return null;
+    return permissionResponse(req, args.choice === 'allow_once' ? 'allow' : 'deny', 'Denied by user.');
+  }
+  const qs = Array.isArray(req.input.questions) ? req.input.questions as Array<{ question?: unknown }> : [];
+  const known = new Set(qs.map((q) => (typeof q.question === 'string' ? q.question : '')).filter(Boolean));
+  const only = (r: Record<string, string> | undefined): Record<string, string> => Object.fromEntries(
+    Object.entries(r ?? {}).filter(([k, v]) => known.has(k) && typeof v === 'string' && v.trim() && v.length <= MAX_ANSWER));
+  return ownerQuestionResponse(req, only(args.picked), only(args.notes));
+}
+
+type OwnPendingArgs =
+  | { kind: 'question'; requestId: string; picked: Record<string, string>; notes?: Record<string, string> }
+  | { kind: 'permission'; requestId: string; choice: 'allow_once' | 'deny' };
+
 /** A Super's OWN pending request (K1), answered through its own window, the path a Telegram tap on
- *  main's prompt takes (hub.ts `answer_pending`), never through a parent's child verbs. */
-async function answerOwnPending(sessionId: string, args: Record<string, unknown>): Promise<'ok' | 'no_window' | 'stale'> {
+ *  main's prompt takes (hub.ts `answer_pending`), never through a parent's child verbs. No window
+ *  took it (none open, or it could not write it: the Super runs headless with the app closed,
+ *  owner 2026-12-13): the server answers the Super's own process, as for a child. */
+async function answerOwnPending(sessionId: string, args: OwnPendingArgs): Promise<'ok' | 'no_window' | 'stale'> {
   const token = superTokenOfSession(sessionId) ?? tokenOfSession(sessionId);
-  if (!token) return 'no_window';
-  const r = await sendHubCommand(token, 'answer_pending', args);
+  const r = token ? await sendHubCommand(token, 'answer_pending', args) : { ok: false as const, error: 'no_window' };
   if (r.ok) return 'ok';
-  return r.error === 'no_window' ? 'no_window' : 'stale';
+  const undelivered = r.error === 'no_window' || r.error === 'expired' || r.error === 'offline';
+  if (undelivered && answerByServer(sessionId, args.requestId, (req) => ownPendingResponse(req, args))) return 'ok';
+  return undelivered ? 'no_window' : 'stale';
 }
 
 /** The grant for one stored call (G2: built from the record, never from request text). */
