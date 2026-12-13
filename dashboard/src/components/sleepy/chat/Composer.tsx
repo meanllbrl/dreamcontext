@@ -3330,6 +3330,15 @@ export function Composer({
         </div>
       )}
 
+      {/* The Safari microphone hint, shown on the mic press: OUTSIDE the card, above it. The card
+          clips its overflow and the recorder covers all of it while the take runs. */}
+      {voiceEnabled && glass && micHint && (
+        <div className="pg-mic-hint" data-testid="pg-mic-hint" role="status">
+          <span>{t('phone.mic.hint')}</span>
+          <button type="button" data-haptic="light" onClick={() => setMicHint(false)} data-testid="pg-mic-hint-ok">{t('phone.mic.hintOk')}</button>
+        </div>
+      )}
+
       {/* `data-voice` is the WHOLE state machine as far as the card is concerned: the left
           rail is an inset shadow keyed off it, so changing state costs no element, no
           layout and no re-flow of anything below the composer. */}
@@ -3746,12 +3755,6 @@ export function Composer({
             <span>{t('phone.rec.recovered').replace('{t}', clockOf(voice.recovered.ms))}</span>
             <button type="button" className="is-drop" onClick={voice.dropRecovered} data-testid="pg-rec-recovered-drop">{t('phone.rec.delete')}</button>
             <button type="button" className="is-send" onClick={voice.sendRecovered} disabled={voice.busy} data-testid="pg-rec-recovered-send">{t('phone.chat.send')}</button>
-          </div>
-        )}
-        {voiceEnabled && glass && micHint && (
-          <div className="pg-mic-hint" data-testid="pg-mic-hint" role="status">
-            <span>{t('phone.mic.hint')}</span>
-            <button type="button" data-haptic="light" onClick={() => setMicHint(false)} data-testid="pg-mic-hint-ok">{t('phone.mic.hintOk')}</button>
           </div>
         )}
         {voiceEnabled && glass && voice.state === 'recording' && (

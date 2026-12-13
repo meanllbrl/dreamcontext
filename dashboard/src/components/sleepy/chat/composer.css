@@ -658,6 +658,10 @@
 .chat-cmp-ref-pop-source { color: var(--color-text-secondary); display: flex; gap: var(--space-1); align-items: baseline; }
 .chat-cmp-ref-pop-glyph { color: var(--ref-slot); }
 .chat-cmp-ref-pop-text { color: var(--color-text); overflow-wrap: anywhere; white-space: pre-line; max-height: 40vh; overflow-y: auto; }
+/* The size ("33 MB → 3.8 MB") and the state ("Making it smaller…") each on a line of their own
+   under the name: inline they ran into it ("clip.mov33 MBMaking it smaller…"). */
+.chat-cmp-ref-pop-text > .chat-cmp-attachment-size,
+.chat-cmp-ref-pop-text > .chat-cmp-attachment-note { display: block; margin-top: 2px; }
 .chat-cmp-ref-pop-actions { display: flex; gap: var(--space-2); justify-content: flex-end; }
 .chat-cmp-ref-pop-btn {
   padding: var(--space-1) var(--space-2);
