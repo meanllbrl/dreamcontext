@@ -61,7 +61,8 @@ import { getRunTarget } from '../../lib/automations/store.js';
 import { isGlobalAgentHere, listGlobalAgentSlugs } from '../../lib/agents/scope.js';
 import { agentChatLevelArgs, agentLevelToFollow, parseCardRef, parseChatAgent, prepareAgentChat, prepareCardChat, type CardRef } from '../../lib/whiteboards/card-chat.js';
 import { onAgentLevel } from '../../lib/agents/level-follow.js';
-import { briefingOwnerFp, ownerBlockTurn, ownerCard, ownerEverSet, ownerHolding, renderOwnerBlock, type OwnerHeld, type OwnerRef } from '../../lib/agents/owner-block.js';
+import { briefingOwnerFp, buildOwnerBlock, ownerBlockTurn, ownerBriefingSection, ownerCard, ownerEverSet, ownerHolding, renderOwnerBlock, type OwnerHeld, type OwnerRef } from '../../lib/agents/owner-block.js';
+import { SUPER_SUBJECT } from '../../lib/agents/scorecard.js';
 import { briefingWatchFp, buildWatchBlock, watchBlockTurn, watchCard, watchEverSet, watchHolding, type WatchHeld } from '../../lib/agents/watch-block.js';
 import { agentPath } from '../../lib/agents/store.js';
 import { globalAgentPath } from '../../lib/agents/scope.js';
@@ -3029,7 +3030,11 @@ export function startChatSession(
   // Whose owner block this chat carries (plan uye-karnesi D9): a member speaking as itself, in
   // its stage chat, a card, or as its own Super. What the session holds: its briefing's header at
   // a fresh spawn, its transcript on a resume (below); `inPrompt` is what a compaction keeps.
-  const ownerRef: OwnerRef | null = card && opts.card ? { projectRoot, member: opts.card.agent } : agentChat && opts.agent ? { projectRoot, member: opts.agent } : null;
+  // The project's own Super (plan super-yildiz D6) carries the lessons his ratings of IT became,
+  // as its own card `super`, through the same machinery. Its children never do (they are not it).
+  const ownerRef: OwnerRef | null = card && opts.card ? { projectRoot, member: opts.card.agent }
+    : agentChat && opts.agent ? { projectRoot, member: opts.agent }
+    : isSuper && !opts.agent && !app ? { projectRoot, member: SUPER_SUBJECT } : null;
   const ownerHold: { inPrompt: OwnerHeld; held: OwnerHeld } = { inPrompt: 'none', held: 'none' };
   /** The owner block's fingerprint this spawn's briefing file really carried ('none' without). */
   let spawnOwnerFp: OwnerHeld = 'none';
@@ -3356,7 +3361,10 @@ export function startChatSession(
     // when their file could not be written), so the model is never told about agents it lacks.
     // A global member talking without a project (plan ekip-penceresi-v2 Decision 10).
     const globalHomeBrief = isGlobalHomeRoot(projectRoot) ? GLOBAL_HOME_BRIEFING : '';
-    const modeBrief = [ownBrief, globalHomeBrief, subagents?.roster ?? '', superTeamBlock, superToolsSpawn, superModelsSpawn].filter(Boolean).join('\n\n');
+    // The main Super's lessons from his ratings (D6, D7): last, after every rule above, which win.
+    // A member's own Super carries its member's block in `agentChat.briefing` already.
+    const superOwned = ownerRef?.member === SUPER_SUBJECT ? ownerBriefingSection(buildOwnerBlock(ownerRef, null)) : '';
+    const modeBrief = [ownBrief, globalHomeBrief, subagents?.roster ?? '', superTeamBlock, superToolsSpawn, superModelsSpawn, superOwned].filter(Boolean).join('\n\n');
     // A Super Agent's delegated child (lean, above) is also told how to reach its Super Agent, and
     // gets the lean surface: each card's rule and example, the full text as a file it reads when it
     // needs more (measured ~8k tokens less on every call). No reference file: the full text.
@@ -5089,7 +5097,7 @@ export function startChatSession(
     if (ownerRef) {
       try {
         const oc = ownerCard(ownerRef);
-        ownerTurn = ownerBlockTurn({ text, block: renderOwnerBlock(oc, null), held: ownerHold.held, everSet: ownerEverSet(oc) });
+        ownerTurn = ownerBlockTurn({ text, block: renderOwnerBlock(oc, null, ownerRef.member === SUPER_SUBJECT), held: ownerHold.held, everSet: ownerEverSet(oc) });
       } catch { ownerTurn = null; }
     }
     if (ownerTurn) content.push(...ownerTurn.blocks);

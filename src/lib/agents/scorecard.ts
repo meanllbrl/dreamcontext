@@ -248,8 +248,20 @@ function contextRootOf(projectRoot: string): string {
   return join(projectRoot, '_dream_context');
 }
 
-/** The member and where its card lives, or `unknown_member`. */
-export function resolveScorecard(projectRoot: string, member: string, home?: string): { manifest: AgentManifest; scope: ScorecardScope } {
+/**
+ * The project's Super Agent as a scorecard subject (plan super-yildiz D1): ONE more card of the
+ * project's own file, keyed `super`, with no manifest. No AI Team member can take the name
+ * (`createAgent` and rename refuse it), so the key never names two things.
+ */
+export const SUPER_SUBJECT = 'super';
+
+export function isSuperSubject(member: string): boolean {
+  return member === SUPER_SUBJECT;
+}
+
+/** The member and where its card lives, or `unknown_member`. The Super has no manifest (null). */
+export function resolveScorecard(projectRoot: string, member: string, home?: string): { manifest: AgentManifest | null; scope: ScorecardScope } {
+  if (isSuperSubject(member)) return { manifest: null, scope: scopeFor(projectRoot, SUPER_SUBJECT, 'project', home) };
   if (!isSafeAutomationSlug(member)) throw new ScorecardRefused('unknown_member', 404, `No member "${member}".`);
   let manifest: AgentManifest | null = null;
   try { manifest = getAgent(contextRootOf(projectRoot), member, home); } catch { manifest = null; }
@@ -594,7 +606,8 @@ export function withScorecard<T>(
   opts: WithScorecardOpts = {},
 ): T | undefined {
   const { manifest, scope } = resolveScorecard(projectRoot, member, opts.home);
-  assertOwned(manifest, manifest.title || member);
+  // The Super is this Mac's own (its card is machine-local): no manifest names another owner.
+  if (manifest) assertOwned(manifest, manifest.title || member);
   return withScorecardAt(scope, mutate);
 }
 
@@ -622,7 +635,7 @@ export function withScorecardAt<T>(scope: ScorecardScope, mutate: (card: MemberC
 /** Move a damaged (or any) file aside so the card starts fresh. The owner's tap only. */
 export function startFresh(projectRoot: string, member: string, home?: string, now: Date = new Date()): { movedTo: string | null } {
   const { manifest, scope } = resolveScorecard(projectRoot, member, home);
-  assertOwned(manifest, manifest.title || member);
+  if (manifest) assertOwned(manifest, manifest.title || member);
   if (!exists(scope.file)) return { movedTo: null };
   const release = lockFile(scope);
   try {

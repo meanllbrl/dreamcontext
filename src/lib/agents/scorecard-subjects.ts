@@ -1,6 +1,9 @@
-import { statSync } from 'node:fs';
+import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { resolveAgentSession } from '../agent-session-map.js';
 import { listAgentSessions } from '../local-store.js';
+import { superRecordPath } from '../super/store.js';
+import { isSuperSubject } from './scorecard.js';
 import { newTalkLookup, readTalkRows, type TalkLookup } from './talks.js';
 
 /**
@@ -34,17 +37,42 @@ export function lineOf(text: string): string {
 const fold = (t: string): string => t.normalize('NFKC').toLocaleLowerCase('tr').replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim();
 
 /** What one read of the member's talks shares: its sessions here and one transcript lookup. */
-interface TalkIndex { ids: Set<string>; lookup: TalkLookup }
+interface TalkIndex {
+  ids: Set<string>;
+  lookup: TalkLookup;
+  /** The id a talk is keyed by (the Super's pin, whichever of its ids a caller holds). */
+  canon?: (sessionId: string) => string;
+}
+
+/**
+ * The project's Super session (plan super-yildiz C2): its pin id from the main Super record, read
+ * from disk, never from what a client says. Null when the project has no Super yet.
+ */
+export function superPin(projectRoot: string): string | null {
+  const file = superRecordPath(join(projectRoot, '_dream_context'), 'main');
+  try {
+    if (!lstatSync(file).isFile()) return null;
+    const raw = JSON.parse(readFileSync(file, 'utf-8')) as { session?: unknown };
+    return typeof raw.session === 'string' && /^[0-9A-Za-z-]{8,64}$/.test(raw.session) ? raw.session : null;
+  } catch { return null; }
+}
 
 function talkIndex(projectRoot: string, member: string, home?: string): TalkIndex {
-  return {
-    ids: new Set(listAgentSessions(projectRoot, member, home).map((s) => s.id)),
-    lookup: newTalkLookup(join(projectRoot, '_dream_context'), home),
-  };
+  const contextRoot = join(projectRoot, '_dream_context');
+  const lookup = newTalkLookup(contextRoot, home);
+  if (isSuperSubject(member)) {
+    // The Super's chat is one pane: its pin id, whose transcript rotates on "New session" (the
+    // session map). Inside it, a CLI holds the CURRENT Claude id: it names the same talk.
+    const pin = superPin(projectRoot);
+    const canon = (sid: string): string => (pin && sid !== pin && resolveAgentSession(contextRoot, pin) === sid ? pin : sid);
+    return { ids: new Set(pin ? [pin] : []), lookup, canon };
+  }
+  return { ids: new Set(listAgentSessions(projectRoot, member, home).map((s) => s.id)), lookup };
 }
 
 /** Every reply of one talk, oldest first; [] when the talk is not the member's here. */
-function repliesOf(ix: TalkIndex, sessionId: string, path?: string | null): ChatReply[] {
+function repliesOf(ix: TalkIndex, sessionIdIn: string, path?: string | null): ChatReply[] {
+  const sessionId = ix.canon ? ix.canon(sessionIdIn) : sessionIdIn;
   if (!/^[0-9A-Za-z-]{8,64}$/.test(sessionId) || !ix.ids.has(sessionId)) return [];
   const file = path ?? ix.lookup.find(sessionId);
   if (!file) return [];

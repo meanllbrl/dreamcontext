@@ -29,11 +29,11 @@ import { runChildAlive } from '../../lib/automations/store.js';
 import { agentActivity, runIsActive, type AgentActivity } from '../automation-job.js';
 import { findLiveChat } from './agent-chat-live.js';
 import {
-  SCORECARD_LIMITS, ScorecardRefused, askState, effectiveState, projectKeyOfRun, readScorecard, runInProject, runKeyFor, sessionKeyOf, startFresh,
+  SCORECARD_LIMITS, ScorecardRefused, askState, effectiveState, isSuperSubject, projectKeyOfRun, readScorecard, runInProject, runKeyFor, sessionKeyOf, startFresh,
   withScorecard, type MemberCard, type Rating, type ScorecardScope,
 } from '../../lib/agents/scorecard.js';
 import {
-  addCriterion, assertNotRunning, clearGoal, goalCandidates, goalSeries, moveRating, openRequestCount, ownerBlockChars, rateRun, rateableRuns, removeCriterion,
+  addCriterion, assertNotRunning, clearGoal, goalCandidates, goalSeries, moveRating, openRequestCount, ownerBlockChars, rateRun, rateableRuns, refuseSuperExtra, removeCriterion,
   setGoal, setVerdict, trendOf, undoLesson, unwatchInsight, useLesson, watchInsight, watchView,
 } from '../../lib/agents/scorecard-ops.js';
 import { spawnScorecardJob, type SpawnScorecardFn } from '../../lib/agents/scorecard-judge.js';
@@ -191,7 +191,7 @@ export async function handleScorecardGet(req: IncomingMessage, res: ServerRespon
       goal,
       goalRow: watched.goal,
       watch: watched.watch,
-      candidates: phone ? [] : goalCandidates(projectRoot),
+      candidates: phone || isSuperSubject(params.slug) ? [] : goalCandidates(projectRoot),
       phone,
       ...(read.damaged ? { damaged: read.damaged } : {}),
     });
@@ -306,6 +306,7 @@ export const handleScorecardWatch = post('changes what a member watches', (body,
 /** Try again: the route refuses a live `running` itself, before any spawn (C5). */
 function retry(kind: 'check' | 'draft'): Handler {
   return post(kind === 'check' ? 'checks a run again' : 'writes a lesson again', (body, { params, projectRoot }) => {
+    if (kind === 'check') refuseSuperExtra(params.slug, 'checks');
     const run = str(body.run);
     if (!run) throw new ScorecardRefused('invalid_args', 400, 'Name the run.');
     const { card, scope } = readScorecard(projectRoot, params.slug);

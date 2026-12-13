@@ -7,7 +7,7 @@ import { haptic } from '../../../lib/haptics';
 import '../super/PhoneSheet.css';
 import { PgIcon, type PgIconName } from '../../phone/glass/icons';
 import { useAgents } from '../../../hooks/useAgents';
-import { ratableMember } from '../super/ChatReplyRate';
+import { ratableSubject } from '../super/ChatReplyRate';
 import { useI18n } from '../../../context/I18nContext';
 
 /**
@@ -228,7 +228,7 @@ export function PhoneMessageMenu({ anchor, side, excerpt, lift, actions, rate, o
   lift?: ReactNode;
   actions: MessageAction[];
   /** An AI Team member's reply: a Rate row, shown when the member is on this project's roster. */
-  rate?: { session: { agent?: string | null; superMirror?: boolean }; run: () => void };
+  rate?: { session: { agent?: string | null; superMirror?: boolean; mode?: string }; run: () => void };
   onClose: () => void;
   testId?: string;
 }) {
@@ -345,10 +345,10 @@ function MenuRow({ action, onPick }: { action: MessageAction; onPick: (a: Messag
   );
 }
 
-function RateRow({ session, run, onPick }: { session: { agent?: string | null; superMirror?: boolean }; run: () => void; onPick: (a: MessageAction) => void }) {
+function RateRow({ session, run, onPick }: { session: { agent?: string | null; superMirror?: boolean; mode?: string }; run: () => void; onPick: (a: MessageAction) => void }) {
   const { t } = useI18n();
   const roster = useAgents();
-  if (!ratableMember(session, roster.data)) return null;
+  if (!ratableSubject(session, roster.data)) return null;
   return <MenuRow action={{ key: 'rate', label: t('phone.msg.rate'), icon: 'star', run }} onPick={onPick} />;
 }
 
