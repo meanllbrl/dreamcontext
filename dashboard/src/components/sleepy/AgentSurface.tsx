@@ -34,7 +34,7 @@ import {
   onAgentSettings, type AgentSettings, agentSurfaceSettings,
   readChatPermissionMode, writeChatPermissionMode,
   CHAT_PERMISSION_MODE_EVENT, type ChatPermissionMode, OPEN_AGENT_SURFACE_EVENT, AGENT_SURFACE_EXPANDED_EVENT,
-  savesDefault,
+  savesDefault, DEFAULT_AGENT_SETTINGS,
 } from '../../lib/agentSettings';
 import { deriveSessionStatus, rollupProject, type ProjectRollup, type SessionRow, type SessionStatusInfo } from './agentStatus';
 import { PaneFragment, type PaneActions } from './PaneFragment';
@@ -70,7 +70,7 @@ import { PaneComposer } from './PaneComposer';
 import { quotePath, FALLBACK_MODEL_CONFIG } from '../../lib/agentComposer';
 import { CHAT_MODE_ROWS, DEFAULT_CHAT_MODE, type ChatMode } from '../../lib/chatModes';
 import { bindChatAgent, chatAgentFor } from '../../lib/chatAgentBinding';
-import { bindChatTool, chatToolFor, OPEN_TOOL_CHAT_EVENT, type ChatTool, type OpenToolChatDetail } from '../../lib/chatToolBinding';
+import { bindChatTool, chatToolFor, noteSuperCannotLead, OPEN_TOOL_CHAT_EVENT, type ChatTool, type OpenToolChatDetail } from '../../lib/chatToolBinding';
 import { defaultToolId, findRuntimeTool, isDefaultTool, sameTool as sameRuntimeTool, toolLabel } from '../../lib/runtimeTools';
 import { useAgents, findAgent } from '../../hooks/useAgents';
 import { useWhiteboardList } from '../../hooks/useWhiteboards';
@@ -112,7 +112,7 @@ import { isLightMode } from '../../lib/lightMode';
 import { onWindowActivity, useWindowActivity } from '../../lib/windowActivity';
 import { MAX_FILMSTRIP, groupPresentCards, readSuperStateView, type MemberCardRef, type PadStatus, type SuperId, type SuperQueueItem, type SuperStateView } from '../../lib/superTypes';
 import { MAIN_SUPER, dropSuperRecords, readSuperRecord, subscribeSuperRecords, superIdOf, useVaultSuperRecords, writeSuperRecord, type SuperRecordUpdate } from './super/superRecordStore';
-import { coldMembers, coldWaiting, memberMirrorVerdict, type ColdTry, phoneMemberOpen, memberOf, memberOpenRefusal, memberPlaceholderState, withMissingMemberCards, newRoutineCardId, memberSuperId, memberSuperSpawn, openMemberSuper, readMemberHeld, superIdOfIntent, unionSuperView, type MemberRefusal } from './super/memberStageModel';
+import { coldMembers, coldWaiting, memberMirrorVerdict, type ColdTry, phoneMemberOpen, memberOf, memberOpenRefusal, memberPlaceholderState, withMissingMemberCards, newRoutineCardId, memberSuperId, memberSuperSpawn, superStartRule, type SuperStart, openMemberSuper, readMemberHeld, superIdOfIntent, unionSuperView, type MemberRefusal } from './super/memberStageModel';
 import { heldUntilPolled, NO_HELD_IDS, useMemberHeldSessions, useMemberSummaries } from './super/useMemberSummaries';
 import { MemberApprovalBand, MemberRefusalLine } from './super/MemberStage';
 import { PhoneMemberStage } from './super/PhoneMemberStage';
@@ -921,6 +921,17 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   const vaultSupers = useVaultSuperRecords(vault);
   const vaultSupersRef = useRef(vaultSupers);
   vaultSupersRef.current = vaultSupers;
+  /** D12: the tool a Super's conversation lives in, for the start rule: a pick in this window
+   *  first, then its record's (the server reads its tab map), null when it has no conversation
+   *  yet (its saved default decides). */
+  const superLivesOn = useCallback((session: string, superId: SuperId, fresh: boolean): string | null => {
+    const bound = chatToolFor(session);
+    if (bound) return bound;
+    if (fresh) return null;
+    const rec = vaultSupersRef.current.find((r) => r.superId === superId)?.record;
+    // Absent = no conversation known yet (superTypes.ts): the saved default decides, as on the server.
+    return rec && rec.session === session && typeof rec.tool === 'string' ? rec.tool : null;
+  }, []);
   /** Main's record, for what stays main's whichever stage shows. */
   const mainSuperState = useMemo(() => vaultSupers.find((r) => r.superId === MAIN_SUPER)?.record ?? null, [vaultSupers]);
   /** Every super's children as ONE record view (which chats are some super's, D16): the marks,
@@ -4557,9 +4568,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // and effort (a Codex or Antigravity member on the project's Super default, explicit). The server
   // fresh-pins a never-opened id and reattaches to a live one; it delivers main's waiting work on
   // attach, so two windows never deliver twice.
-  const memberSpawnRef = useRef<(slug: string) => { model: string; effort: string }>(() => memberSuperSpawn(null));
+  const memberSpawnRef = useRef<(slug: string, livesOn: string | null) => SuperStart>((_slug, livesOn) => memberSuperSpawn(null, livesOn));
   const memberRoster = useAgents();
-  memberSpawnRef.current = (slug) => memberSuperSpawn(findAgent(memberRoster.data, slug));
+  memberSpawnRef.current = (slug, livesOn) => memberSuperSpawn(findAgent(memberRoster.data, slug), livesOn);
   // The instance's member edit gate (plan ekip-penceresi-v2, Decision 4): every change of the
   // stage's member passes it, so a switch that would replace a form with unsaved text asks first.
   const memberEdit = useMemberEdit();
@@ -4629,10 +4640,14 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     const member = memberOf(superId);
     if (member) {
       bindChatAgent(session, member);
-      const { model, effort } = memberSpawnRef.current(member);
       // Its record's session is new until its first turn: started under that id, never resumed.
       const fresh = superFreshRef.current === session || memberFreshRef.current.has(session);
       memberFreshRef.current.delete(session);
+      // D12: the tool its conversation lives in (a pick in this window, else its record's), else
+      // the member's own tool when it can lead a Super; one rule with the server's headless wake.
+      const { model, effort, tool: startTool, cannotLead } = memberSpawnRef.current(member, superLivesOn(session, superId, fresh));
+      bindChatTool(session, startTool);
+      noteSuperCannotLead(session, cannotLead);
       const s = spawn(false, session, !fresh, 'chat', '', model, true, '', false, effort, false, 'super', '', '', superPaneReattach(fresh, isMacPhoneSurface())) as ChatSession;
       const meta: SessionMeta = { id: s.id, title: member, kind: 'chat', bypass: s.bypass, claudeId: session, mode: 'super', agent: member };
       sessionListRef.current = [...sessionListRef.current, meta];
@@ -4642,17 +4657,21 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     }
     const fresh = superFreshRef.current === session;
     superFreshRef.current = null;
-    // Its own default model and effort (Settings -> Chat -> Super Agent; Opus at high unless the
-    // owner saved another pair), never the chat default. A hand-over's successor opens here too.
-    const { superModel, superEffort } = agentSettingsRef.current;
-    const s = spawn(false, session, !fresh, 'chat', '', superModel, true, '', false, superEffort, false, 'super', '', '', superPaneReattach(fresh, isMacPhoneSurface())) as ChatSession;
+    // Its own default (Settings -> Chat -> Super Agent; Opus at high unless the owner saved
+    // another pair, or "Set as default" in its composer saved a tool), never the chat default. A
+    // hand-over's successor opens here too. D12: the tool its conversation lives in first.
+    const { superModel, superEffort, superTool } = agentSettingsRef.current;
+    const start = superStartRule({ livesOn: superLivesOn(session, superId, fresh), saved: { tool: superTool, model: superModel, effort: superEffort }, fallback: { model: DEFAULT_AGENT_SETTINGS.superModel, effort: DEFAULT_AGENT_SETTINGS.superEffort } });
+    bindChatTool(session, start.tool);
+    noteSuperCannotLead(session, start.cannotLead);
+    const s = spawn(false, session, !fresh, 'chat', '', start.model, true, '', false, start.effort, false, 'super', '', '', superPaneReattach(fresh, isMacPhoneSurface())) as ChatSession;
     // Registered in the roster (so it is portaled and homed) but NEVER in a pane.
     const meta: SessionMeta = { id: s.id, title: 'Claude', kind: 'chat', bypass: s.bypass, claudeId: session, mode: 'super' };
     sessionListRef.current = [...sessionListRef.current, meta];
     // admitTab: exempt (the Super Agent's own session; `handOver` checked the cap first).
     setSessionList((prev) => (prev.some((m) => m.claudeId === session) ? prev : [...prev, meta]));
     return s;
-  }, [canSpawn, spawn, dropStrayTabOfSuper]);
+  }, [canSpawn, spawn, dropStrayTabOfSuper, superLivesOn]);
   useEffect(() => {
     // A remote computer joins the Super's chat as a mirror, only while the Mac runs it.
     if (isMacPhoneSurface() && !(remoteDesktop && remoteSuperRow?.live)) return;
@@ -8054,7 +8073,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     global: !!stageSummary?.global,
     refusal: memberRefusal?.slug === stageMember ? memberRefusal.refusal : null,
     onRetry: () => void openMemberStageRef.current(stageMember, memberTaskRef.current ?? undefined),
-    spawn: memberSpawnRef.current(stageMember),
+    spawn: memberSpawnRef.current(stageMember, vaultSupers.find((r) => r.superId === memberSuperId(stageMember))?.record.tool ?? null),
     // Its routines' open questions, answered on its stage (the card is chat UI: mounted from here).
     routineQuestions: <MemberRoutineQuestions slug={stageMember} />,
     // Its own stage cards' bodies (plan r4 K2): chat UI too, so handed in from here.

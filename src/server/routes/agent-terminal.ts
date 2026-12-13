@@ -1,3 +1,4 @@
+import { POLICY_GATE_ENV } from '../../lib/agent-runtime/contract.js';
 import { appChatRefusal } from '../../lib/apps/chat-store.js';
 import { appRuntimePath } from '../../lib/app-cli-path.js';
 import { bridgeResumeTarget } from '../../lib/t3-bridge/spawn.js';
@@ -1260,6 +1261,13 @@ export function agentExecLine(flags: string, promptArg: string, mcpRefs: readonl
   return agentExecCommand(flags, promptArg, mcpRefs, home).line;
 }
 
+/** A pane's env with no Codex policy marker (plan codex-her-yerde D7): only a policy start sets it. */
+export function withoutPolicyMarker<T extends Record<string, string | undefined>>(env: T): T {
+  const out = { ...env };
+  delete out[POLICY_GATE_ENV];
+  return out;
+}
+
 /**
  * {@link agentExecLine} and the env its line needs. Kind flag (plan D12): the launcher's
  * `--settings` goes first, before the flags, the prompt reference and the variadic
@@ -1509,7 +1517,8 @@ export function startPtySession(
       // `export PATH` echo never reached the user's rc. Appended, never prepended —
       // a `claude` the rc already resolves keeps winning.
       // On the app's own Node the launcher folder rides too (hooks, and `dreamcontext` typed here).
-      env: { ...process.env, PATH: appRuntimePath(opts.codex ? codexAwarePath(claudeAwarePath()) : claudeAwarePath()), TERM: 'xterm-256color', COLORFGBG: colorfgbg, ...tabEnv, ...deferredEnv, ...statusEnv, ...storeMcp.env, ...launchEnv, ...(codexEnv?.env ?? {}) } as Record<string, string>,
+      // A Terminal-mode pane never carries the Codex policy marker (plan codex-her-yerde D7).
+      env: withoutPolicyMarker({ ...process.env, PATH: appRuntimePath(opts.codex ? codexAwarePath(claudeAwarePath()) : claudeAwarePath()), TERM: 'xterm-256color', COLORFGBG: colorfgbg, ...tabEnv, ...deferredEnv, ...statusEnv, ...storeMcp.env, ...launchEnv, ...(codexEnv?.env ?? {}) }) as Record<string, string>,
     }) as unknown as PtyLike;
   } catch (err) {
     // pty.spawn can throw synchronously (documented posix_spawnp failure when the

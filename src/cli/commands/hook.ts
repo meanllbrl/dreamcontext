@@ -131,7 +131,7 @@ import {
 import { beginHookFormat, readStdin, runPreToolUse } from '../hooks/pre-tool-use.js';
 export {
   OWNER_RUN_CARD_LINE, _setGrantGateDeps, grantGateAllow, rewritesInput, dispatchModelPin, CODEX_HOOK_EVENTS, codexHookAnswer,
-  codexToolCallsAsClaude, superSessionOnDisk, ciWatchGated, ciGateRefusal, type GrantGateDeps,
+  codexToolCallsAsClaude, superSessionOnDisk, ciWatchGated, ciGateRefusal, CODEX_GATE_WARNING, withCodexNotice, type GrantGateDeps,
 } from '../hooks/pre-tool-use.js';
 
 // ─── Constants ──────────────────────────────────────────────────────────────

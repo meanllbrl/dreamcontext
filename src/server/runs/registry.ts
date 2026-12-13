@@ -367,7 +367,8 @@ export function runCardEnv(base: NodeJS.ProcessEnv, extra: Record<string, string
   for (const k of AGENT_SESSION_VARS) delete out[k];
   return out;
 }
-const AGENT_SESSION_VARS = ['CLAUDE_CODE_SESSION_ID', 'DREAMCONTEXT_AGENT_TOOL', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID'] as const;
+// The Codex policy marker too (plan codex-her-yerde D7): the owner's shell never enforces a session's policy.
+const AGENT_SESSION_VARS = ['CLAUDE_CODE_SESSION_ID', 'DREAMCONTEXT_AGENT_TOOL', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'DREAMCONTEXT_POLICY_GATE'] as const;
 
 /** The server's spawner: the same login-shell argv the Mac card's PTY used (`execShellArgs`). */
 export function nodePtySpawner(load: () => typeof import('node-pty') | null, argv: (shell: string, command: string) => string[], path: () => string): RunSpawner {

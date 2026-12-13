@@ -206,6 +206,21 @@ export function chatDefaultPatch(tool: string | null | undefined, model?: string
   return { chatDefaultTool: '', ...(model !== undefined ? { chatDefaultModel: model } : {}), ...(effort !== undefined ? { chatDefaultEffort: effort } : {}) };
 }
 
+/** The Super's saved default: its tool ('' = the default tool), model and effort, always one pair. */
+export function savedSuperDefault(s: AgentSettings): { tool: string; model: string; effort: string } {
+  return { tool: s.superTool, model: s.superModel, effort: s.superEffort };
+}
+
+/**
+ * The settings patch that makes `tool` with `model` (and `effort`, when given) the Super's default
+ * (plan codex-her-yerde D12). The tool is ALWAYS written with the model, so a model never lands
+ * next to another tool's id (end review r1): a tool the server does not store writes ''.
+ */
+export function superDefaultPatch(tool: string | null | undefined, model: string, effort?: string): Partial<AgentSettings> {
+  const t = tool ?? '';
+  return { superTool: savesDefault(t) ? t : '', superModel: model, ...(effort !== undefined ? { superEffort: effort } : {}) };
+}
+
 /** The effort-only patch for the saved default's own tool. */
 export function chatDefaultEffortPatch(s: AgentSettings, effort: string): Partial<AgentSettings> {
   return s.chatDefaultTool ? { codexDefaultEffort: effort } : { chatDefaultEffort: effort };
@@ -254,7 +269,7 @@ export function coerceAgentSettings(raw: Partial<AgentSettings> | null | undefin
     // Default-TRUE: only an explicit `false` stops parking idle chats under load.
     parkIdleChats: r.parkIdleChats !== false,
     superModel: typeof r.superModel === 'string' && CHAT_DEFAULT_MODEL_RE.test(r.superModel) ? r.superModel : DEFAULT_AGENT_SETTINGS.superModel,
-    superEffort: typeof r.superEffort === 'string' && CHAT_DEFAULT_EFFORT_LEVELS.includes(r.superEffort) ? r.superEffort : DEFAULT_AGENT_SETTINGS.superEffort,
+    superEffort: typeof r.superEffort === 'string' && (savesDefault(r.superTool) ? /^[a-z]{1,16}$/.test(r.superEffort) : CHAT_DEFAULT_EFFORT_LEVELS.includes(r.superEffort)) ? r.superEffort : DEFAULT_AGENT_SETTINGS.superEffort,
     // Default-FALSE: speech only when the owner turned it on.
     readAloud: r.readAloud === true,
     // Default-TRUE: only an explicit `false` turns Eco mode off for new chats.

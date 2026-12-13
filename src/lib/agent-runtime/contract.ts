@@ -94,6 +94,13 @@ export interface SurfacePolicy {
 /** The env var that carries one surface's policy JSON to the agent's gate (C5). Set only by the bridge and `t3-run`, always overwritten. */
 export const SURFACE_ENV = 'DREAMCONTEXT_SURFACE';
 
+/**
+ * The bridge's mark of a policy start on a sandboxed tool (plan codex-her-yerde D7): only with it does
+ * that tool's Mac-wide gate read {@link SURFACE_ENV}. Set by the bridge next to it, never inherited
+ * by a pane the server spawns (`AGENT_SESSION_VARS`).
+ */
+export const POLICY_GATE_ENV = 'DREAMCONTEXT_POLICY_GATE';
+
 /** The four short read-only surfaces: never derived from Claude's argv, always {@link SHORT_READ_POLICY} (owner's pick). */
 export const SHORT_SURFACES = ['ask', 'board-quick', 'approval-question', 'light'] as const;
 export type ShortSurface = (typeof SHORT_SURFACES)[number];
@@ -297,6 +304,8 @@ export interface AgentAdapter {
   history: HistoryApi;
   /** D10: the policy is handed in, computed by core; the adapter maps it to an equal-or-narrower native mode or refuses. */
   permissions: { map(policy: SurfacePolicy): { mode: string } | { refused: string } };
+  /** Plan codex-her-yerde D1: a sandboxed tool that takes the surface policy only on some opens says which (absent: never). */
+  takesPolicy?(open: { surface: string; memberTab?: boolean; agentCard?: boolean }): boolean;
   /** C1 row 15: tool words in our text, and the D6 notice wording. */
   text(s: string): string;
   /** C1 row 18, the Claude adapter only: the argv its launch site's builder produces for this spec. */

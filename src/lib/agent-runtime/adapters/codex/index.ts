@@ -18,9 +18,11 @@ import type {
 } from '../../contract.js';
 import { STOP_GRACE_MS, stoppedText } from '../../contract.js';
 import { isWholeRefusal } from '../../core/outcome.js';
+import { encodeSurfaceSpec } from '../../core/policy-for-spec.js';
 import capabilitiesJson from './capabilities.json' with { type: 'json' };
 import { codexHistory } from './history.js';
-import { codexText } from './text.js';
+import { CODEX_SUPER_ESCALATION_LINE, codexText } from './text.js';
+import { codexModeFor, codexTakesPolicy } from './verbs.js';
 
 const HEADLESS_SURFACES: readonly HeadlessSurface[] = [
   'automation', 'agent', 'light', 'verdict', 'sleep', 'super-child', 'board-agent', 'task-step',
@@ -42,17 +44,9 @@ export function classifyCodex(input: { text: string; exitCode?: number | null; s
   return { kind: 'success' };
 }
 
-/**
- * The narrowest Codex mode the given policy fits, or a refusal (D10, `crewToolRefusal`'s
- * pattern). Codex can deny no read by path, so a policy with read denies is refused; a policy
- * that writes nothing is Codex `default` (read-only); every other one is `auto` (workspace-write,
- * network off, approvals declined), never full access.
- */
-export function codexModeFor(policy: SurfacePolicy): { mode: string } | { refused: string } {
-  if (policy.readDeny) return { refused: 'Codex proved no read-denies (S3).' };
-  if (policy.write.scope === 'none' && policy.write.allow.length === 0) return { mode: 'default' };
-  return { mode: 'auto' };
-}
+/** D3 (plan codex-her-yerde): the Codex mode of a policy start, or its refusal (`verbs.ts`). */
+export { CODEX_SUPER_ESCALATION_LINE };
+export { codexModeFor, codexTakesPolicy };
 
 interface CodexRunDoc {
   result: string; isError: boolean; sessionId: string | null; dcLimit: { resetsAtMs?: number | null } | null;
@@ -107,6 +101,23 @@ export interface CodexRunDeps {
   kill?: (pid: number, signal: NodeJS.Signals) => void;
 }
 
+/**
+ * The `t3-run` argv of a Codex run. A surface that takes the policy (D1: a task step, a builder)
+ * names its whole spec (`--surface-spec`), so `t3-run` runs THIS launch's policy (a review step's,
+ * a member's level); every other surface's argv is exactly as before. `--extra-root` stays last.
+ */
+export function codexHeadlessArgs(req: HeadlessRequest, surface: HeadlessSurface): string[] {
+  const roots = req.spec.addDirs ?? [];
+  const args = codexRunArgs({
+    surface, prompt: req.prompt, model: codexModelOf(req.model), effort: req.effort ?? null,
+    account: req.account ?? null, resume: req.resume ?? null, extraRoots: codexTakesPolicy({ surface }) ? [] : roots,
+  });
+  if (!codexTakesPolicy({ surface })) return args;
+  args.push('--surface-spec', encodeSurfaceSpec(req.spec));
+  if (roots.length) args.push('--extra-root', ...roots);
+  return args;
+}
+
 /** `dreamcontext t3-run` for one Codex turn: the runners' own spawn, through the adapter. */
 export function runCodexHeadless(req: HeadlessRequest, o: CodexRunDeps = {}): HeadlessRun {
   let resolveReceipt!: (r: { sessionId: string }) => void;
@@ -143,10 +154,7 @@ export function runCodexHeadless(req: HeadlessRequest, o: CodexRunDeps = {}): He
   const node = o.node === undefined ? bridgeNode() : o.node;
   const cli = o.cli ?? (process.env.DREAMCONTEXT_CLI || process.argv[1] || '');
   if (!node || !cli) return refuse('Codex needs Node 22.16 or newer on this Mac.');
-  const args = [cli, ...codexRunArgs({
-    surface, prompt: req.prompt, model: codexModelOf(req.model), effort: req.effort ?? null,
-    account: req.account ?? null, resume: req.resume ?? null, extraRoots: req.spec.addDirs ?? [],
-  })];
+  const args = [cli, ...codexHeadlessArgs(req, surface)];
   // S2: a headless run never carries the window's key.
   const env: NodeJS.ProcessEnv = { ...(req.env ?? process.env) };
   delete env.DREAMCONTEXT_WINDOW_TOKEN;
@@ -204,5 +212,6 @@ export const codexAdapter: AgentAdapter = {
   classify: (input) => classifyCodex(input),
   history: codexHistory,
   permissions: { map: (policy) => codexModeFor(policy) },
+  takesPolicy: (open) => codexTakesPolicy(open),
   text: (s) => codexText(s),
 };

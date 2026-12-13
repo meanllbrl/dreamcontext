@@ -16,8 +16,9 @@ import { suiteRedOpen } from '../../lib/suite-record.js';
 import { hookTool, setHookTool } from '../../lib/hook-tool.js';
 import { GATE_BEAT_ENV, antigravityCallAsClaude, antigravitySkillsCwd, geminiPolicyVerdict, isAntigravityGateFile, movesGuardedPlace, shellTouchesGuarded } from '../../lib/agent-runtime/adapters/gemini/gate.js';
 // The light core only (never `agent-runtime/index.js`, which loads every builder on each hook call).
-import { SURFACE_ENV } from '../../lib/agent-runtime/contract.js';
-import { parseSurfacePolicy } from '../../lib/agent-runtime/core/surface-policy.js';
+import { POLICY_GATE_ENV, SURFACE_ENV } from '../../lib/agent-runtime/contract.js';
+import { codexPolicyRefusal, codexToolCallsAsClaude, isCodexGateFile, shellTouchesCodexGate } from '../../lib/agent-runtime/adapters/codex/gate.js';
+import { parseSurfacePolicy, surfacePolicyReadable } from '../../lib/agent-runtime/core/surface-policy.js';
 import { resolveContextRoot } from '../../lib/context-path.js';
 import { excalidrawHandWriteRefusal } from '../../lib/draw-intent.js';
 import { firstActInSession, hookContextRoot, readStdinSync, writeStdoutSync } from '../../lib/hook-delivery.js';
@@ -214,9 +215,26 @@ export function beginCodexHookFormat(name: string): void {
   const lines: string[] = [];
   console.log = (...args: unknown[]) => { lines.push(formatArgs(...args)); };
   process.once('exit', () => {
-    const out = codexHookAnswer(event, lines.join('\n'));
+    const out = withCodexNotice(codexHookAnswer(event, lines.join('\n')), codexHookNotice);
     if (out) writeStdoutSync(out);
   });
+}
+
+/** The S-C6 warning the owner's own `codex` shows instead of a refusal. */
+export const CODEX_GATE_WARNING = 'Warning: this changes Codex\'s own settings or hooks file, which holds dreamcontext\'s gate. It runs here, in your own Codex; a session dreamcontext opens is refused.';
+
+/** A warning a Codex hook shows the owner (`systemMessage`), merged into its one answer at exit. */
+let codexHookNotice = '';
+function noteCodexHook(text: string): void { codexHookNotice = text; }
+
+/** `out` (a Codex hook answer, or '') with `notice` as its `systemMessage`; one JSON line, so a deny beside it is never lost. */
+export function withCodexNotice(out: string, notice: string): string {
+  if (!notice) return out;
+  let answer: Record<string, unknown> = {};
+  if (out.trim()) {
+    try { answer = JSON.parse(out) as Record<string, unknown>; } catch { return out; }
+  }
+  return `${JSON.stringify({ ...answer, systemMessage: notice })}\n`;
 }
 
 /**
@@ -249,24 +267,8 @@ export function beginAntigravityHookFormat(name: string): void {
   });
 }
 
-/**
- * A Codex tool call in the Claude shape the gates read: a patch becomes one Write/Edit per file,
- * a shell call becomes Bash. Anything else is returned as it came.
- */
-export function codexToolCallsAsClaude(toolName: string, toolInput: Record<string, unknown>): Array<{ toolName: string; toolInput: Record<string, unknown> }> {
-  const raw = [toolInput.command, toolInput.patch, toolInput.input, toolInput.cmd]
-    .map((v) => (Array.isArray(v) ? v.join(' ') : typeof v === 'string' ? v : ''))
-    .find((v) => v) ?? '';
-  if (toolName === 'apply_patch' || /\*\*\* Begin Patch/.test(raw)) {
-    const out: Array<{ toolName: string; toolInput: Record<string, unknown> }> = [];
-    const re = /^\*\*\* (Add|Update|Delete) File: (.+)$/gm;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(raw)) !== null) out.push({ toolName: m[1] === 'Add' ? 'Write' : 'Edit', toolInput: { file_path: m[2]!.trim() } });
-    return out.length ? out : [{ toolName, toolInput }];
-  }
-  if (toolName === 'shell' || toolName === 'exec_command' || toolName === 'local_shell') return [{ toolName: 'Bash', toolInput: { command: raw } }];
-  return [{ toolName, toolInput }];
-}
+// A Codex tool call in the Claude shape the gates read lives with the Codex gate (codex-her-yerde D6).
+export { codexToolCallsAsClaude };
 
 /**
  * Is `sessionId` a Super (main's or a member's) of the brain at `contextRoot`? Read off the records
@@ -367,6 +369,31 @@ export function runPreToolUse(): void {
   if (hookTool() === 'codex') {
     const calls = codexToolCallsAsClaude(toolName, toolInput);
     const at = typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd();
+    // S-C6: Codex's own gate and trust files (`~/.codex`, every account home), with or without
+    // the policy marker: a session dreamcontext opened (every one goes through the bridge, which
+    // sets DREAMCONTEXT_AGENT_TOOL) must not rewrite its gate. The owner's own `codex` in a
+    // terminal gets a warning line instead: security never breaks his own tool.
+    const codexGate = calls.find((c) => {
+      const file = typeof c.toolInput.file_path === 'string' ? c.toolInput.file_path : '';
+      const command = c.toolName === 'Bash' && typeof c.toolInput.command === 'string' ? c.toolInput.command : '';
+      return (!!file && isCodexGateFile(resolve(at, file)))
+        || (!!command && (shellTouchesCodexGate(command) || !!shellWriteTarget(command, at, (abs) => isCodexGateFile(abs))));
+    });
+    if (codexGate) {
+      if (process.env.DREAMCONTEXT_AGENT_TOOL || process.env[POLICY_GATE_ENV]) {
+        deny('Blocked: this changes Codex\'s own settings or hooks file, which holds dreamcontext\'s gate. Agents never change it; leave it and say so.');
+        return;
+      }
+      noteCodexHook(CODEX_GATE_WARNING);
+    }
+    // D7: a policy start (the bridge's marker) is judged under its surface policy; a missing or
+    // malformed policy there is the short read policy. No marker: today's gates alone.
+    if (process.env[POLICY_GATE_ENV]) {
+      const raw = process.env[SURFACE_ENV];
+      const policy = parseSurfacePolicy(raw);
+      const refusal = codexPolicyRefusal(toolName, toolInput, at, { policy, env: process.env, unreadable: !surfacePolicyReadable(raw) });
+      if (refusal) { deny(refusal); return; }
+    }
     const pick = calls.find((c) => shareEdgeTarget(c.toolName, c.toolInput))
       ?? calls.find((c) => isMarketingEnvPath(typeof c.toolInput.file_path === 'string' ? c.toolInput.file_path : ''))
       ?? calls.find((c) => memberFileWriteTarget(c.toolName, c.toolInput, at))

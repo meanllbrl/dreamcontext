@@ -6,7 +6,8 @@ import { promises as fsp } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import { parseJsonBody, sendError, sendJson } from '../middleware.js';
 import { openAgentTab, panelBrowserOp } from '../panel-browser.js';
-import { isCrossSiteRequest, isLoopback, isSameOriginStrict, requireLocalDesktop } from './agent-spawn-shared.js';
+import { claudeConversationExists, isCrossSiteRequest, isLoopback, isSameOriginStrict, requireLocalDesktop } from './agent-spawn-shared.js';
+import { superConversationTool } from '../../lib/super/start-tool.js';
 import {
   WINDOW_TOKEN_HEADER, channelFor, identityOf, pushFrame, sendSuperCommand, sendWindowCommand, superTokenOfSession, windowDeadline, windowGone, type WindowIdentity, type WindowResult,
 } from '../../lib/window-control.js';
@@ -15,7 +16,7 @@ import { registerOwnerCardWaker, type OwnerReceiptTarget } from '../owner-receip
 import { JOB_RISKS, type JobContext, type JobRisk, type OwnerWakeOutcome } from '../../lib/super/types.js';
 import { askedWords, asksForEffort, childPolicy, quoteWithin, FABLE_WORD_RE, type PolicyAllowedBy, type PolicyVerdict } from '../../lib/model-facts.js';
 import { ownerPictureOk } from '../../lib/t3-bridge/pictures.js';
-import { ownerCardLiveEdge, setBootChildReopener, setCutChildResumer } from '../../lib/super/inbox.js';
+import { ownerCardLiveEdge, setBootChildReopener, setCutChildResumer, setSuperToolResolver } from '../../lib/super/inbox.js';
 import { ownerBrief } from '../../lib/super/owner-brief.js';
 import { batchHasFirstReadDone, closeMemberRequestDraft, isCardItem, moveCardReceipts, ownerCardItemsLeft } from '../../lib/super/inbox.js';
 import { firstReadLockHeld, mintCrewTicket, mintFirstReadTicket, noteDelegating, releaseFirstReadLock, takeFirstReadLock, vaultDelegating } from '../../lib/super/delegating.js';
@@ -290,6 +291,10 @@ export function vaultNameOf(contextRoot: string): string {
   return superVaultName(contextRoot);
 }
 
+// D12 (plan codex-her-yerde): the tool a Super's conversation lives in, on every view (REST and push).
+setSuperToolResolver((root, session) => superConversationTool(root, session, claudeConversationExists, homedir()));
+
+/** The view the window gets: `superView`, which carries the conversation's tool (D12). */
 export function superStateView(contextRoot: string, state: SuperState): SuperStateView {
   return superView(contextRoot, state);
 }

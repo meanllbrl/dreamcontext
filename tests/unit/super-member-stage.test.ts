@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { RequestError } from '../../dashboard/src/api/client';
+import { rememberRuntimeTools, type RuntimeTool } from '../../dashboard/src/lib/runtimeTools';
 import { memberIntent } from '../../dashboard/src/lib/drawerIntents';
 import {
   coldMembers, memberOf, memberOpenRefusal, memberSuperId, memberSuperSpawn, openMemberSuper, readMemberHeld, readMemberSummaries, superIdOfIntent, unionSuperView,
@@ -87,8 +88,9 @@ describe('ensureSuperSession(session, superId)', () => {
     expect(drop).toMatch(/setSessionList\(\(prev\) => prev\.filter\(\(m\) => m\.id !== sid\)\);/);
     expect(drop).not.toMatch(/clearPins|closeSessionById/);
   });
-  it('main\'s spawn is byte-for-byte as before', () => {
-    expect(ensure).toMatch(/spawn\(false, session, !fresh, 'chat', '', superModel, true, '', false, superEffort, false, 'super', '', '', superPaneReattach\(fresh, isMacPhoneSurface\(\)\)\)/);
+  it('main\'s spawn keeps its argv, on the start rule\'s model and effort (plan codex-her-yerde D12)', () => {
+    expect(ensure).toMatch(/const start = superStartRule\(\{ livesOn: superLivesOn\(session, superId, fresh\), saved: \{ tool: superTool, model: superModel, effort: superEffort \}/);
+    expect(ensure).toMatch(/spawn\(false, session, !fresh, 'chat', '', start\.model, true, '', false, start\.effort, false, 'super', '', '', superPaneReattach\(fresh, isMacPhoneSurface\(\)\)\)/);
     expect(ensure).toMatch(/const ensureSuperSession = useCallback\(\(session: string, superId: SuperId = MAIN_SUPER\)/);
   });
   it('a member Super chat\'s pushes write its own record', () => {
@@ -100,15 +102,22 @@ describe('ensureSuperSession(session, superId)', () => {
 
 describe('the member\'s Super model', () => {
   it('its manifest model and effort', () => {
-    expect(memberSuperSpawn({ model: 'sonnet', effort: 'high', tool: 'claude' })).toEqual({ model: 'sonnet', effort: 'high' });
+    expect(memberSuperSpawn({ model: 'sonnet', effort: 'high', tool: 'claude' })).toEqual({ tool: '', model: 'sonnet', effort: 'high', cannotLead: false });
   });
-  it('a Codex or Antigravity member runs its Super on the project default, Opus at medium, explicit', () => {
-    expect(memberSuperSpawn({ model: 'gpt-5', effort: 'high', tool: 'codex' })).toEqual({ model: 'opus', effort: 'medium' });
-    expect(memberSuperSpawn({ model: null, effort: null, tool: 'antigravity' })).toEqual({ model: 'opus', effort: 'medium' });
+  it('a member whose listed tool cannot lead a Super runs it on the project default, Opus at medium, with the grey line', () => {
+    const tool = (id: string, superLeader?: 'no' | 'partial') => ({ id, label: id, ready: true, capabilities: superLeader ? { superLeader: { state: superLeader } } : {}, accounts: [], models: [] }) as RuntimeTool;
+    rememberRuntimeTools([tool('claude', 'partial'), tool('codex', 'no'), tool('antigravity')]);
+    try {
+      expect(memberSuperSpawn({ model: 'gpt-5', effort: 'high', tool: 'codex' })).toEqual({ tool: '', model: 'opus', effort: 'medium', cannotLead: true });
+      expect(memberSuperSpawn({ model: null, effort: null, tool: 'antigravity' })).toEqual({ tool: '', model: 'opus', effort: 'medium', cannotLead: true });
+    } finally { rememberRuntimeTools([]); }
+  });
+  it('before the tool list arrives the own tool of a member is never read as "cannot lead" (end review r1)', () => {
+    expect(memberSuperSpawn({ model: 'gpt-5', effort: 'high', tool: 'codex' })).toEqual({ tool: 'codex', model: 'gpt-5', effort: 'high', cannotLead: false });
   });
   it('a Claude member with none of its own takes the same default (never an inherited xhigh)', () => {
-    expect(memberSuperSpawn({ model: null, effort: null })).toEqual({ model: 'opus', effort: 'medium' });
-    expect(memberSuperSpawn(null)).toEqual({ model: 'opus', effort: 'medium' });
+    expect(memberSuperSpawn({ model: null, effort: null })).toEqual({ tool: '', model: 'opus', effort: 'medium', cannotLead: false });
+    expect(memberSuperSpawn(null)).toEqual({ tool: '', model: 'opus', effort: 'medium', cannotLead: false });
   });
 });
 

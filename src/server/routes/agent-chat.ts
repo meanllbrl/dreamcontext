@@ -162,7 +162,7 @@ import { deliverResult, failAllCommands } from '../../lib/assistant/relay.js';
 import { attachAssistantInbox } from '../../lib/assistant/delegations.js';
 import { DEFAULT_AGENT_AUTONOMY, FIRST_READ_ENV, MEMBER_CREW_ENV, MEMBER_SUPER_ENV, SUPER_CREW_ENV } from '../../lib/automations/types.js';
 import { brainHasLink, firstReadEnvelope, firstReadPluginDir, type FirstReadEnvelope } from '../../lib/first-read.js';
-import { levelChatMode, levelPermissionArgs, narrowerMode } from '../../lib/agents/permission.js';
+import { SUPER_VERB_ALLOWED, levelChatMode, levelPermissionArgs, narrowerMode } from '../../lib/agents/permission.js';
 import { memberSummaries, memberSuperSessions, phoneMemberRow } from '../../lib/super/member-summary.js';
 import { memberPhotoStamp, projectLogoStamp } from '../../lib/super/phone-pictures.js';
 import type { SuperMemberSummary } from '../../lib/super/types.js';
@@ -564,7 +564,7 @@ export function memberCrewCandidates(conversation: string, contextRoot?: string,
  * Bypass needs nothing. Never on any other spawn.
  */
 export function superAllowedTools(isSuper: boolean, bypass: boolean): string[] {
-  return isSuper && !bypass ? ['--allowedTools', 'Bash(dreamcontext super:*)'] : [];
+  return isSuper && !bypass ? ['--allowedTools', SUPER_VERB_ALLOWED] : [];
 }
 
 /**
@@ -3582,11 +3582,17 @@ export function startChatSession(
   // policy core computes from `chatSpec` (D10, D18); the adapter maps it to an equal-or-narrower
   // native mode or refuses (row 19 for a Super child: the chat row of the mode it is given). The
   // bridge child computes the same policy itself from the spec (`t3-chat --surface-spec`).
-  const takesPolicy = !!bridgeTool && isInstanceTool(bridgeTool);
+  // A sandboxed tool (Codex) takes it only on the surfaces its adapter opens (plan codex-her-yerde
+  // D1: a Super, a member tab, an agent card) and runs in the mode its policy maps to (D3); every
+  // other start on it is exactly as before. Never the T3 Claude engine.
+  const instancePolicy = !!bridgeTool && isInstanceTool(bridgeTool);
+  const adapterPolicy = !!bridgeTool && bridgeTool !== 'claude' && !instancePolicy
+    && getAdapter(bridgeTool)?.takesPolicy?.({ surface: chatSpec.surface, memberTab: !!agentChat, agentCard: !!card }) === true;
+  const takesPolicy = instancePolicy || adapterPolicy;
   const chatPolicy = takesPolicy ? policyForSpec(chatSpec) : null;
   const mapped = chatPolicy ? getAdapter(bridgeTool)?.permissions.map(chatPolicy) ?? { refused: `${bridgeTool} is not a registered tool.` } : null;
   const crewBridge = takesPolicy
-    ? (mapped && 'mode' in mapped ? policyBridgeMode(mapped.mode, argv) : null)
+    ? (mapped && 'mode' in mapped ? (adapterPolicy ? (chatSpec.mode === 'plan' ? 'plan' : mapped.mode) : policyBridgeMode(mapped.mode, argv)) : null)
     : opts.memberCrew && bridgeTool ? crewBridgeMode(bridgeTool, memberCrewPermissionMode(contextRoot, [opts.memberCrew, ...(opts.memberCrewCap ?? [])], bypass)) : undefined;
   if (crewBridge === null) {
     const why = (mapped && 'refused' in mapped ? mapped.refused : null) ?? crewToolRefusal(bridgeTool ?? undefined, 'default') ?? 'This child cannot run on that tool within its member\'s level.';

@@ -46,14 +46,14 @@ describe('the Super Agent is never a tab (D9, AC1)', () => {
 
   it('it joins the roster with mode super and is placed in NO pane', () => {
     const ensure = surface.slice(surface.indexOf('const ensureSuperSession'), surface.indexOf('// ── What the server pushes'));
-    expect(ensure).toMatch(/spawn\(false, session, !fresh, 'chat', '', superModel, true, '', false, superEffort, false, 'super', '', '', superPaneReattach\(fresh, isMacPhoneSurface\(\)\)\)/);
+    expect(ensure).toMatch(/spawn\(false, session, !fresh, 'chat', '', start\.model, true, '', false, start\.effort, false, 'super', '', '', superPaneReattach\(fresh, isMacPhoneSurface\(\)\)\)/);
     expect(ensure).toMatch(/mode: 'super'/);
     expect(ensure).not.toMatch(/setPanes/);
   });
 
   it('it follows the vault\'s permission switch like any chat (decision 14): no explicit bypass on its spawn or its children\'s', () => {
     // Param 11 (explicitBypass) is false, so `spawn`'s chat arm takes the vault's remembered mode.
-    expect(surface).toMatch(/spawn\(false, session, !fresh, 'chat', '', superModel, true, '', false, superEffort, false, 'super', '', '', superPaneReattach\(fresh, isMacPhoneSurface\(\)\)\)/);
+    expect(surface).toMatch(/spawn\(false, session, !fresh, 'chat', '', start\.model, true, '', false, start\.effort, false, 'super', '', '', superPaneReattach\(fresh, isMacPhoneSurface\(\)\)\)/);
     // The child's id is minted first so its lean MCP set (orchestration plan r5 D14) is known at the spawn.
     // Its children too, except the project's first read (C15a): explicitBypass = firstRead with
     // bp = false, so that one tab never claims bypass whatever the vault's switch says.

@@ -24,11 +24,12 @@ import { findPackageDir } from '../catalog.js';
 import { codexRoleArgs, prepareCodexKit, type CodexKit, type CodexKitOptions } from '../codex-skills.js';
 import { toolNote, toolText } from '../tool-text.js';
 import { GATE_BEAT_ENV, syncAntigravityGate } from '../agent-runtime/adapters/gemini/gate.js';
+import { CODEX_SUPER_ESCALATION_LINE } from '../agent-runtime/adapters/codex/text.js';
 import { checkAcpServers } from '../antigravity-mcp.js';
 import { INSTANCE_PRIMARY_ID, isInstanceAccountId, isInstanceTool } from '../instance-accounts.js';
 import { carriedText, recordThreadTurn } from './instance-threads.js';
 import { antigravityFailureKind } from './to-wire.js';
-import { MAX_DEVELOPER_INSTRUCTIONS, acpBrainMcpServer, acpLeanMcpServers, acpStoreServers, claudeLaunchArgs, codexBrainMcpArgs, codexLaunchArgs, codexLeanMcpArgs, codexStrictArgs, leanMcpNames, parseCodexMcpList, scrubbedCodexEnv, type CodexListedServer } from './launch.js';
+import { MAX_DEVELOPER_INSTRUCTIONS, acpBrainMcpServer, codexConfigArg, acpLeanMcpServers, acpStoreServers, claudeLaunchArgs, codexBrainMcpArgs, codexLaunchArgs, codexLeanMcpArgs, codexStrictArgs, leanMcpNames, parseCodexMcpList, scrubbedCodexEnv, type CodexListedServer } from './launch.js';
 import { codexInstanceSettings, isCodexAccountId } from './accounts.js';
 import { HIDDEN_TITLE_PROMPT, TabTitler, titleBlock, titleIn } from './tab-title.js';
 import type { WireFrame } from './to-wire.js';
@@ -38,7 +39,7 @@ import { isInjectedUserText } from './codex-history.js';
 import { isCardFeedbackText } from '../chat-view-spec.js';
 import { expandSlash, slashCommandNames } from './slash.js';
 import { codexStorePlan, planLaunchArgs } from '../codex-mcp.js';
-import { SURFACE_ENV, capacityStep, capacityUntil, defaultSentId, getAdapter, markCapacity, shortPolicy, type FallbackFrame, type ModelInfo, type SurfacePolicy } from '../agent-runtime/index.js';
+import { POLICY_GATE_ENV, SURFACE_ENV, capacityStep, capacityUntil, defaultSentId, getAdapter, markCapacity, shortPolicy, type FallbackFrame, type ModelInfo, type SurfacePolicy } from '../agent-runtime/index.js';
 
 export type AppContext = { key: string; text: string };
 
@@ -183,6 +184,26 @@ export function bridgePolicy(args: Pick<StdioArgs, 'surface' | 'mode' | 'cwd'>):
 }
 
 /**
+ * A Codex policy start (plan codex-her-yerde D1): a Codex start whose spec `t3-chat` or `t3-run`
+ * read into a policy. Only the five opened surfaces name a spec on Codex; every other Codex start
+ * runs exactly as before.
+ */
+export function isCodexPolicyStart(args: Pick<StdioArgs, 'tool' | 'surface' | 'policyStart'>): boolean {
+  return args.tool === 'codex' && !!args.surface && args.policyStart === true;
+}
+
+/**
+ * D7: the run marker, set only on a Codex policy start; an inherited one is always dropped, so a
+ * start that is not one never asks the Mac-wide Codex gate to enforce a policy it does not run.
+ */
+export function withPolicyMarker(env: NodeJS.ProcessEnv, policyStart: boolean): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = { ...env };
+  if (policyStart) out[POLICY_GATE_ENV] = '1';
+  else delete out[POLICY_GATE_ENV];
+  return out;
+}
+
+/**
  * Whether a Gemini start offers MCP servers (the brain, the owner's stores, a child's lean set):
  * only when its policy has `mcp: true` (D18).
  */
@@ -216,6 +237,12 @@ export interface StdioArgs {
    * `DREAMCONTEXT_SURFACE`, always overwriting an inherited value. Absent = {@link bridgePolicy}.
    */
   readonly surface?: SurfacePolicy;
+  /**
+   * Codex only (plan codex-her-yerde D1): `surface` came from the start's own spec, so this start
+   * runs under it (mode, sandbox roots, marker, asks). A Codex start without it runs as before,
+   * whatever `surface` says (`t3-run` names every run's policy for its env only).
+   */
+  readonly policyStart?: boolean;
 }
 
 export interface StdioDeps {
@@ -431,7 +458,8 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
     const r = spawnSync(binaryPath ?? (process.platform === 'win32' ? 'codex.cmd' : 'codex'), ['mcp', 'list', '--json'], { cwd: args.cwd, env: scrubbedCodexEnv(childEnv), encoding: 'utf-8', timeout: MCP_LIST_LIMIT_MS, shell: process.platform === 'win32' });
     return r.status === 0 ? parseCodexMcpList(r.stdout) : null;
   });
-  const strictArgs = args.strictMcp && args.tool === 'codex'
+  // S-C4: a Codex policy start whose policy has no tool servers starts with none but its own.
+  const strictArgs = (args.strictMcp || (isCodexPolicyStart(args) && !args.surface!.mcp)) && args.tool === 'codex'
     ? codexStrictArgs(
       listMcp(),
       [...(deps.brain ? ['dreamcontext'] : []), ...leanMcpNames(args.mcpConfig)],
@@ -458,7 +486,15 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
   const gate = isInstanceTool(args.tool) ? syncAntigravityGate(instanceAccount ?? INSTANCE_PRIMARY_ID, { node: process.execPath, cli: deps.env.DREAMCONTEXT_CLI || process.argv[1] || '', home }) : null;
   // The surface policy (D18): what the caller computed, else the chat row of this mode.
   const policy = bridgePolicy(args);
-  const mapped = isInstanceTool(args.tool) ? getAdapter(args.tool)?.permissions.map(policy) : undefined;
+  // A Codex policy start (plan codex-her-yerde D1, D3): only a start whose spec `t3-chat` read.
+  // Every other Codex start keeps today's mode, roots, env and asks.
+  const codexPolicyStart = isCodexPolicyStart(args);
+  const mapped = isInstanceTool(args.tool) || codexPolicyStart ? getAdapter(args.tool)?.permissions.map(policy) : undefined;
+  if (codexPolicyStart && (!mapped || 'refused' in mapped)) {
+    emit({ type: 'result', subtype: 'error_during_execution', is_error: true, result: mapped && 'refused' in mapped ? mapped.refused : 'Codex is not a registered tool.', num_turns: 0, total_cost_usd: 0, usage: {}, dc_tool: args.tool });
+    rmSync(privateTmp, { recursive: true, force: true });
+    return 1;
+  }
   const rule = gateStartRule({ gate, policy, fullBypass: !!mapped && 'mode' in mapped && mapped.mode === 'bypassPermissions', unattended: args.unattended, label: toolLabel(args.tool) });
   if ('refuse' in rule) {
     emit({ type: 'result', subtype: 'error_during_execution', is_error: true, result: rule.refuse, num_turns: 0, total_cost_usd: 0, usage: {}, dc_tool: args.tool });
@@ -467,8 +503,14 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
   }
   // No gate, no Bypass: the owner's card stands in, and the owner hears why (S1's one exception).
   const gateLoss = rule.degrade ? rule.notice : null;
-  const startMode = gateLoss ? 'default' : args.mode;
+  // D3: a Codex policy start runs in the mode its policy maps to; Plan stays Plan (narrowest).
+  const startMode = gateLoss ? 'default'
+    : codexPolicyStart && mapped && 'mode' in mapped && args.mode !== 'plan' ? mapped.mode
+      : args.mode;
   let gateNotice = gateLoss;
+  // D7: the run marker tells the Mac-wide Codex gate this session's policy is its to enforce.
+  if (codexPolicyStart) deps.env[POLICY_GATE_ENV] = '1';
+  else delete deps.env[POLICY_GATE_ENV];
   const gateBeat = args.unattended ? join(privateTmp, 'gate-beat') : '';
   if (gateBeat) deps.env[GATE_BEAT_ENV] = gateBeat;
   // The agent and its gate hook inherit the policy; an inherited value is always overwritten, so
@@ -529,9 +571,11 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
     ? claudeLaunchArgs({ briefingFile: args.briefingFile })
     : [
       account?.launchArgs ?? '',
-      codexLaunchArgs({ ...(args.briefingFile ? { briefingFile: args.briefingFile } : {}), note: toolNote('codex', { roles: codexKit?.roles.map((r) => r.name) ?? [], ...(toolSkills?.ok ? { skills: toolSkills.names } : {}) }) }),
+      codexLaunchArgs({ ...(args.briefingFile ? { briefingFile: args.briefingFile } : {}), note: [toolNote('codex', { roles: codexKit?.roles.map((r) => r.name) ?? [], ...(toolSkills?.ok ? { skills: toolSkills.names } : {}) }), codexPolicyStart && policy.surface === 'super' ? CODEX_SUPER_ESCALATION_LINE : ''].filter(Boolean).join('\n\n') }),
       codexKit ? codexRoleArgs(codexKit.roles) : '',
       strictArgs,
+      // S-C4: a Codex policy start with no web has no web search either (strict already says so).
+      codexPolicyStart && !policy.network && !strictArgs ? codexConfigArg('web_search', '"disabled"') : '',
       // The brain's write path (§4a): only with a brain, i.e. when the chat gets its context.
       deps.brain ? codexBrainMcpArgs({ node: process.execPath, cli: deps.env.DREAMCONTEXT_CLI || process.argv[1] || '', root: args.cwd, tabSession: deps.env.DREAMCONTEXT_TAB_SESSION, marks: deps.env }) : '',
       args.mcpConfig ? codexLeanMcpArgs(args.mcpConfig, { node: process.execPath, cli: deps.env.DREAMCONTEXT_CLI || process.argv[1] || '' }) : '',
@@ -644,7 +688,8 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       ...(gateBeat ? { gateBeat } : {}),
       // D10: the agent asks the bridge for every edit and command, answered under the policy. A
       // degraded start (S1) has none: every ask is the owner's card, as the notice says.
-      ...(isInstanceTool(args.tool) && !gateLoss && args.surface ? { surface: policy } : {}),
+      // A Codex policy start's asks are answered under its policy too (plan codex-her-yerde D4).
+      ...((isInstanceTool(args.tool) && !gateLoss && args.surface) || codexPolicyStart ? { surface: policy } : {}),
       // The account's live windows, for the server's switch and the Settings bars (never a secret).
       onUsageLimits: (u) => emit({ type: 'system', subtype: 'dc_usage', dc_tool: args.tool, windows: u.windows, checked_at: u.checkedAt }),
       // DREAMCONTEXT_CONTEXT_BY: the bridge injects the brain, so a project's opt-in `.codex/hooks.json`
@@ -655,7 +700,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       // (agent-chat.ts `mintWindowToken`); they pass on to the agent and so to its shell, where
       // `dreamcontext super <verb>` sends the token as a header. Never argv. A headless run
       // (`t3-run`) strips both before it starts (gemini adapter `runGeminiHeadless`).
-      env: { ...scrubbedCodexEnv(childEnv), TMPDIR: privateTmp, ...(args.tool !== 'claude' ? { DREAMCONTEXT_AGENT_TOOL: args.tool } : {}), ...(deps.brain ? { DREAMCONTEXT_CONTEXT_BY: 'bridge' } : {}), [SURFACE_ENV]: surfaceJson },
+      env: withPolicyMarker({ ...scrubbedCodexEnv(childEnv), TMPDIR: privateTmp, ...(args.tool !== 'claude' ? { DREAMCONTEXT_AGENT_TOOL: args.tool } : {}), ...(deps.brain ? { DREAMCONTEXT_CONTEXT_BY: 'bridge' } : {}), [SURFACE_ENV]: surfaceJson }, codexPolicyStart),
       stateRoot: join(home, '.dreamcontext', 't3'),
       extraRoots: args.extraRoots ?? [],
       privateTmp,
@@ -889,7 +934,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
           // D10: the policy lives in this process's env (the agent's gate reads it), so a switch on
           // a tool that takes it is refused here: the pane's fallback reopens the same conversation
           // (`session/load`) on a fresh process that carries the new policy.
-          if (isInstanceTool(args.tool) && args.surface) {
+          if ((isInstanceTool(args.tool) && args.surface) || codexPolicyStart) {
             ack(frame.request_id, MODE_SWITCH_REOPENS);
             return;
           }

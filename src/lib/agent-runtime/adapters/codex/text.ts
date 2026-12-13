@@ -25,6 +25,13 @@ export const CODEX_TEXT_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bPrefer the EnterWorktree tool\./g, 'There is no worktree tool here: make one with `git worktree add`, work in it, and declare it with the `checkout` block.'],
 ];
 
+/**
+ * D5 branch 1 (measured W1 P4a): a Codex Super at Auto reaches the app only when it asks Codex to
+ * run its `dreamcontext super` commands outside the sandbox; the bridge admits that ask with no
+ * card (`codexSurfaceVerbs`). Without this line Codex never asks, and the command fails inside.
+ */
+export const CODEX_SUPER_ESCALATION_LINE = 'Run `dreamcontext super …` commands with escalated permissions (they talk to the local dreamcontext app, which the sandbox cannot reach).';
+
 /** `s` with Claude's tool and model names replaced by Codex's. Pure. */
 export function codexText(s: string): string {
   let out = s;
