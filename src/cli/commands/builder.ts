@@ -31,6 +31,7 @@ import {
   CEILING_STREAK_LIMIT, branchOf, buildCommand, buildInputsChanged, configOf, distCheck, distGateApplies, distProof, distProofHeld, judgeSuiteRun, parseVitestLog, pinTree,
   readSuiteRecord, recordToplevel, suiteLogPath, suiteRecordId, suiteRecordPath, writeSuiteRecord, type DistProof, type SuiteRecord,
 } from '../../lib/suite-record.js';
+import { declaredCeiling } from '../../lib/heavy-ceiling.js';
 import { countRelatedTests, jobKey, queueOf, safeLabel } from '../../lib/heavy-queue.js';
 import { RouterPlanError, parseRouterPlan, pickEndReview } from '../../lib/review-route.js';
 import {
@@ -658,13 +659,19 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
     deps.printErr(`builder heavy: --tail must be a whole number of lines, got "${opts.tail}"`);
     return 2;
   }
-  const maxRunMin = opts.maxRun == null ? HEAVY_MAX_RUN_MIN : Number(opts.maxRun);
+  let maxRunMin = opts.maxRun == null ? HEAVY_MAX_RUN_MIN : Number(opts.maxRun);
   if (!Number.isFinite(maxRunMin) || maxRunMin <= 0 || maxRunMin > 24 * 60) {
     deps.printErr(`builder heavy: --max-run must be minutes, at most ${24 * 60}, got "${opts.maxRun}"`);
     return 2;
   }
-  const maxRunMs = Math.round(maxRunMin * 60_000);
   const command = argv.join(' ');
+  // A script that declares a longer ceiling in its head gets it; --max-run still wins.
+  const declared = opts.maxRun == null ? declaredCeiling(command, /\b(cd|pushd)\s/.test(command) ? suiteRunDir(command, deps.cwd()) ?? deps.cwd() : deps.cwd()) : null;
+  if (declared && declared.minutes > maxRunMin) {
+    maxRunMin = Math.min(declared.minutes, 24 * 60);
+    deps.printErr(`builder heavy: ceiling ${maxRunMin} min, declared by ${declared.script}`);
+  }
+  const maxRunMs = Math.round(maxRunMin * 60_000);
   // The scripts of the folder the command runs in (its own cds followed), never the caller's.
   const scripts = runScripts(command, deps.cwd());
   const step = heavyStep(command, scripts, deps.cwd());
@@ -940,7 +947,7 @@ export function registerBuilderCommand(program: Command, deps: BuilderDeps = DEF
     .option('--tail <lines>', 'Show only the last N lines of its output (instead of piping to tail, which hides the exit code)')
     .option('--detach', 'Start the check as its own process (it outlives this session) and print its id at once; follow it with --wait <id>. A full test suite starts this way')
     .option('--wait <id>', `Block on a detached check (at most ${HEAVY_WAIT_SLICE_S / 60} min a call; call again) and exit with its exit (${HEAVY_DIED_EXIT} = it died with no result, ${HEAVY_NOT_RUN_EXIT} = it ended without running: its wait in line ran out)`)
-    .option('--max-run <minutes>', `Kill the check and its whole process group after this many minutes of running (default ${HEAVY_MAX_RUN_MIN})`)
+    .option('--max-run <minutes>', `Kill the check and its whole process group after this many minutes of running (default ${HEAVY_MAX_RUN_MIN}, or the longer one the run script declares in its head)`)
     .addOption(new Option('--run-id <id>').hideHelp())
     .description(`Run a type-check, build, test run or browser verify script in its line: a short check through a fast slot, anything else holding this checkout's heavy lock (each worktree has its own) and one of the machine's heavy slots (every repo together: as many as its cores and free memory allow, at most 2 while the load is past the cores, 1 past twice the cores; short checks have their own 2 fast slots; serious or critical heat or critical memory pressure: one step for the whole machine, short checks included), smaller first; a check that already passed on the same code prints its receipt instead of running (exit: the command's, ${HEAVY_LOCK_BUSY_EXIT} = the wait ran out, nothing ran, the place is kept, ${HEAVY_HANDED_OVER_EXIT} = the line was still full after the wait, so the check goes on in the background: NOT passed yet, run the --wait <id> line it printed, or ${HEAVY_OVER_BUDGET_EXIT} = past the repeat limit or a RED full-suite record (rerun its files: builder test --failed), nothing ran, ${HEAVY_BUILD_FIRST_EXIT} = a full suite, or a browser check of the built app, needs a fresh build first; a verify script's ${VERIFY_HARNESS_EXIT} = HARNESS, it stopped in its own setup, and the run is not counted). A whole-suite run keeps a record of its red files`)
     .action(async (command: string[], opts: HeavyOptions) => {

@@ -2,6 +2,13 @@
 // runs, on the train-only gate slice, twice each, interleaved; writes the private receipt (per-case
 // rows, under the store) and the public one (aggregate numbers only, eval/memory-gate/RECEIPT.json).
 //
+// A paid run is about an hour: 52 cases x 2 runs took 3829 s (13 Dec 2026). Its ceiling under
+// `builder heavy` is declared here, with room for a grown slice or a slowed machine; re-measure after
+// a re-freeze. A run cut off anyway resumes from its journal when the same command is run again.
+// builder-heavy-max-run: 150
+//
+//   dreamcontext builder heavy --detach -- npx vite-node --script scripts/memory-eval/bench/gate.ts --candidate . --confirm
+//
 //   vite-node --script scripts/memory-eval/bench/gate.ts --candidate <tree> [--reference <tree>] [--runs 2]
 //       [--parallel 4] [--cap 6] [--confirm] [--public <path>]
 //   vite-node --script scripts/memory-eval/bench/gate.ts --freeze-slice [--per-case-ms 8000] [--parallel 4] [--budget-min 15]
@@ -24,7 +31,7 @@
 // without one), and its answers are pinned per input and run index (shim step 7), so a verdict moves only
 // when the code changes what memory delivers (eval/memory-gate/README.md, "What the gate holds still").
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Args, REPO, SpendGuard, isMain, sha256, sha256File, write0600 } from '../lib.js';
 import { compareRuns, meanRows, readBaseline, type Comparison, type Spread } from './compare.js';
@@ -43,6 +50,8 @@ export const GATE_BUDGET_MS = 15 * 60_000;
 export const DEFAULT_PER_CASE_MS = 8_000;
 export const PUBLIC_RECEIPT = join(REPO, 'eval', 'memory-gate', 'RECEIPT.json');
 export const slicePath = (store: string): string => join(store, 'gate-slice.json');
+/** The rows of an unfinished gate, keyed by all that decides them: another build, set or slice starts afresh. */
+export const journalPath = (store: string, key: readonly unknown[]): string => join(store, 'gate-journal', `${sha256(JSON.stringify(key)).slice(0, 32)}.jsonl`);
 export const receiptPath = (store: string, memoryHash: string): string => join(store, 'receipts', `${memoryHash}.json`);
 
 export class HeldCaseRefused extends Error {}
@@ -211,7 +220,8 @@ export async function runGate(o: GateOptions): Promise<GateResult | null> {
   log(`gate: candidate ${candidate.id} (${candidate.memoryHash.slice(0, 12)}) against ${reference.id}`);
 
   const options = { pinned, whenLinesFrozen: whenDir, ...(o.replayOptions ?? {}) };
-  const rows = await replayRuns({ builds: [reference, candidate], cases: slice, runs, guard, store, parallel: o.parallel ?? 4, ...(o.cloneOf ? { cloneOf: o.cloneOf } : {}), options, log });
+  const journal = journalPath(store, [setSha, whenSha, candidate.id, buildIdentity(candidate), reference.id, buildIdentity(reference), runs, slice.map((c) => c.id)]);
+  const rows = await replayRuns({ journal, builds: [reference, candidate], cases: slice, runs, guard, store, parallel: o.parallel ?? 4, ...(o.cloneOf ? { cloneOf: o.cloneOf } : {}), options, log });
   const pinnedCalls = rows.reduce((s, r) => s + (r.reusedCalls ?? 0), 0);
   if (pinnedCalls) log(`gate: ${pinnedCalls} judge call(s) met an input already answered in the same run index and got that answer (pinned)`);
   // Paired: a case a hook failed on in any run of either build leaves every metric of both (problems still gate).
@@ -259,6 +269,9 @@ export async function runGate(o: GateOptions): Promise<GateResult | null> {
   });
   const pp = o.publicPath ?? PUBLIC_RECEIPT;
   write0600(pp, JSON.stringify(pub, null, 2) + '\n');
+
+  // A verdict was written: the next gate of the same inputs measures again.
+  rmSync(journal, { force: true });
 
   log(`gate ${verdict}: ${slice.length} cases x ${runs} runs, booked $${spendUsd.toFixed(2)}`);
   for (const f of comparison.failures) log(`  worse: ${f}`);

@@ -58,7 +58,7 @@ export const PATTERNS = Object.freeze({
 
 export const RECEIPT_REL = join('eval', 'memory-gate', 'RECEIPT.json');
 export const STORE_EPOCH = 'bench-202611';
-export const GATE_COMMAND = 'vite-node --script scripts/memory-eval/bench/gate.ts --candidate .';
+export const GATE_COMMAND = 'dreamcontext builder heavy --detach -- npx vite-node --script scripts/memory-eval/bench/gate.ts --candidate . --confirm';
 export const WAIVER_ENV = 'DREAMCONTEXT_MEMORY_GATE_WAIVER';
 
 const isObj = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -197,7 +197,7 @@ export async function checkMemoryGate(o = {}) {
 
   say('memory gate: FAIL');
   for (const p of problems) say(`  - ${p}`);
-  say(`  Run the gate on the Mac that holds the exam: ${GATE_COMMAND}`);
+  say(`  Run the gate on the Mac that holds the exam (paid, about an hour; follow it with builder heavy --wait <id>): ${GATE_COMMAND}`);
   say(`  It writes a new ${RECEIPT_REL} for this tree's memory code; commit that file with the change.`);
 
   const waiver = sanitizeWaiver(env[WAIVER_ENV]);
