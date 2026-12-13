@@ -12,7 +12,7 @@ import { credentialsFor, readOpsCard, safeUrl, type OpsCard } from '../../lib/op
 
 export { credentialsFor };
 import {
-  FAST_REFUSED_NEXT, HEAVY_OVER_BUDGET_EXIT, becauseSpent, browserBudgetScope, budgetPath, currentScope, readBudget,
+  FAST_REFUSED_NEXT, HEAVY_OVER_BUDGET_EXIT, PROOF_DEFERRED_NEXT, SIMPLE_PROOF_WAIT_S, simpleProofNoWait, becauseSpent, browserBudgetScope, budgetPath, currentScope, readBudget,
   recordRed, recordStart, refusal, validReason, type BudgetScope,
 } from '../../lib/run-budget.js';
 
@@ -161,11 +161,19 @@ export async function runShots(deps: ShotsDeps, rawUrl: string, opts: ShotsOptio
     return HEAVY_OVER_BUDGET_EXIT;
   }
 
-  const waitMs = (opts.maxWait !== undefined && /^\d+$/.test(opts.maxWait) ? Number(opts.maxWait) : 300) * 1000;
+  // A simple (or fast) job's screenshot never stands in the heavy line (owner 2026-12-13): one
+  // short try, then PROOF DEFERRED, the same rule as `builder heavy` (run-budget.ts simpleProofNoWait).
+  const noWait = simpleProofNoWait('browser', pick, null, opts.because);
+  const waitMs = noWait ? SIMPLE_PROOF_WAIT_S * 1000 : (opts.maxWait !== undefined && /^\d+$/.test(opts.maxWait) ? Number(opts.maxWait) : 300) * 1000;
+  const deferred = (what: string): number => {
+    deps.printErr(`shots: PROOF DEFERRED, this is a simple job and ${what}. NOTHING ran, and it does not wait in line.`);
+    deps.printErr(`  ${PROOF_DEFERRED_NEXT}`);
+    return HEAVY_OVER_BUDGET_EXIT;
+  };
   const heavy = await acquireHeavy(cwd, { waitMs, slotDir: deps.slotDir(), noRepoLock: true });
-  if (!heavy) { deps.printErr('shots: every heavy slot of this machine stayed busy; NOTHING ran. Run the same command again.'); return HEAVY_LOCK_BUSY_EXIT; }
+  if (!heavy) { if (noWait) return deferred('every heavy slot of this machine is busy'); deps.printErr('shots: every heavy slot of this machine stayed busy; NOTHING ran. Run the same command again.'); return HEAVY_LOCK_BUSY_EXIT; }
   const browserFree = await acquireBrowserSlot({ slotDir: deps.slotDir(), waitMs });
-  if (!browserFree) { heavy.release(); deps.printErr('shots: both browser slots of this machine stayed busy; NOTHING ran. Run the same command again.'); return HEAVY_LOCK_BUSY_EXIT; }
+  if (!browserFree) { heavy.release(); if (noWait) return deferred('both browser slots of this machine are busy'); deps.printErr('shots: both browser slots of this machine stayed busy; NOTHING ran. Run the same command again.'); return HEAVY_LOCK_BUSY_EXIT; }
   try {
     if (scope) recordStart(budget, scope, 'browser', target, Date.now(), over ? { command: `shots ${rawUrl}`, reason: opts.because! } : undefined);
     const outDir = resolve(cwd, opts.out ?? join(top ?? cwd, 'tmp', 'shots'));

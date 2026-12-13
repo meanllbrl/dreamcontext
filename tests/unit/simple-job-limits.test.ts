@@ -4,10 +4,12 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { builderHeavy, builderLane, runBase, type BuilderDeps } from '../../src/cli/commands/builder.js';
+import { runShots } from '../../src/cli/commands/shots.js';
+import { heavySlotPaths } from '../../src/lib/builder-tools.js';
 import { reviewOpen, reviewPacket, reviewRecord, reviewStatus, SIMPLE_REVIEW_ROUNDS, type ReviewDeps } from '../../src/cli/commands/review-loop.js';
 import { reviewLoopDir } from '../../src/lib/plan-store.js';
 import {
-  FAST_BROWSER_TARGET, HEAVY_OVER_BUDGET_EXIT, SIMPLE_BROWSER_LIMIT, browserBudgetScope, budgetPath, currentScope, isCutOrIntegration, markPhase, readBudget, recordRed, recordStart, refusal, type BudgetScope,
+  FAST_BROWSER_TARGET, HEAVY_OVER_BUDGET_EXIT, PROOF_DEFERRED_NEXT, SIMPLE_BROWSER_LIMIT, simpleProofNoWait, browserBudgetScope, budgetPath, currentScope, isCutOrIntegration, markPhase, readBudget, recordRed, recordStart, refusal, type BudgetScope,
 } from '../../src/lib/run-budget.js';
 import { SIMPLE_MAX_FILES, SIMPLE_MAX_LINES, pickLane, type LanePick } from '../../src/lib/run-lane.js';
 
@@ -156,6 +158,43 @@ describe('builder heavy counts a simple job in a real repo', () => {
     expect(await builderHeavy(deps, ['npm', 'test'], {})).toBe(HEAVY_OVER_BUDGET_EXIT);
     expect(err.join('\n')).toMatch(/runs no full suite/);
     expect(Object.keys(readBudget(budgetPath(repo)).buckets)).toEqual([`work job simple ${FAST_BROWSER_TARGET}`]);
+  });
+
+  it('a simple job\'s browser run never waits in line: no free slot = PROOF DEFERRED at once, nothing ran (owner 2026-12-13)', async () => {
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf-8' }).trim();
+    markPhase(repo, 'w1', 'job', Date.now(), head);
+    put('dashboard/src/A.tsx', 'export const A = 2;\n');
+    mkdirSync(join(repo, '.slots'), { recursive: true });
+    writeFileSync(join(repo, '.slots', 'slot-0.lock'), JSON.stringify({ pid: process.pid }));
+    const one: BuilderDeps = { ...deps, heavyLimit: async () => 1 };
+    const t0 = Date.now();
+    expect(await builderHeavy(one, ['node', 'scripts/verify/look.mjs'], {})).toBe(HEAVY_OVER_BUDGET_EXIT);
+    expect(Date.now() - t0).toBeLessThan(15_000);
+    expect(err.join('\n')).toMatch(/PROOF DEFERRED, this is a simple job/);
+    expect(err.join('\n')).toContain(PROOF_DEFERRED_NEXT);
+  }, 30_000);
+
+  it('a simple job\'s `shots` never waits in line either: every slot busy = PROOF DEFERRED at once', async () => {
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf-8' }).trim();
+    markPhase(repo, 'w1', 'job', Date.now(), head);
+    put('dashboard/src/A.tsx', 'export const A = 2;\n');
+    mkdirSync(join(repo, '.slots'), { recursive: true });
+    for (const f of heavySlotPaths(join(repo, '.slots'))) writeFileSync(f, JSON.stringify({ pid: process.pid }));
+    const t0 = Date.now();
+    const code = await runShots({ cwd: () => repo, env: {}, print: () => {}, printErr: (l) => err.push(l), slotDir: () => join(repo, '.slots'), findPlaywright: () => '/x/playwright/index.js' }, 'http://localhost:5173/', {});
+    expect(code).toBe(HEAVY_OVER_BUDGET_EXIT);
+    expect(Date.now() - t0).toBeLessThan(15_000);
+    expect(err.join('\n')).toMatch(/shots: PROOF DEFERRED, this is a simple job/);
+  }, 30_000);
+
+  it('only a simple job\'s build or browser run skips the line; the owner\'s card, a --because and a bigger job keep it', () => {
+    expect(simpleProofNoWait('browser', { simple: true }, null, undefined)).toBe(true);
+    expect(simpleProofNoWait('build', { simple: true }, null, undefined)).toBe(true);
+    expect(simpleProofNoWait('suite', { simple: true }, null, undefined)).toBe(false);
+    expect(simpleProofNoWait('browser', { simple: false }, null, undefined)).toBe(false);
+    expect(simpleProofNoWait('browser', undefined, null, undefined)).toBe(false);
+    expect(simpleProofNoWait('browser', { simple: true }, { why: 'owner' }, undefined)).toBe(false);
+    expect(simpleProofNoWait('browser', { simple: true }, null, 'criterion 2 is what he sees on the phone')).toBe(false);
   });
 
   it('a cut or integration branch is read by its name or a merge HEAD', () => {

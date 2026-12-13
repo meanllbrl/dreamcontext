@@ -66,6 +66,10 @@ children that finish fast. Verbs are in
    merges and resumes from its branch alone: its clean worktree removes itself, the branch stays. A
    conflicting merge becomes a new worktree child off the topic branch. A new topic starts fresh from
    remote dev (`super merge --base <remote>/dev`), never from main; a merged topic is never rebased.
+   **Ship each as it finishes** (owner, 13 Dec: "bir iki test yapıyorum sonra 1 saat bekliyorum"): a
+   finished, checked branch goes to his Mac at once, as its own cut on the last one; never hold it for
+   a running job (held work waited ~50 min, up to 2.5 h). One that finishes during a cut rides the next.
+   The integrator typechecks, then `npm run install:cut`, which builds itself: no build before it.
    ONE integrator child does it: its prompt names every commit to include, and it checks the result
    with git diff --stat; its test is `builder test <run> --wave 1 --merge <base>..HEAD` (only what
    the merges and the cut's own commits changed; each branch was checked on its own). A fix goes on its own branch, merged into the cut; only a cut-fit commit

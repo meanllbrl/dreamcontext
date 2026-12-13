@@ -748,7 +748,8 @@ ${orchestrationBullet(guide)}- Delegate real work: \`dreamcontext super delegate
   child RUNS unseen. Never delegate it again: \`super close\` a card he no longer needs, then
   \`super open chat <child>\`, in that turn.
 - Code work in a linked repo gets its own worktree: \`--worktree <repo> --slug <a-z0-9->\`.
-  Combine finished branches with \`dreamcontext super merge <child…> --into <topic>\`. Never
+  Combine finished branches with \`dreamcontext super merge <child…> --into <topic>\`. Ship each to his
+  Mac as it finishes (its own cut), never held for a running job. Never
   \`git push\` and never merge into the default branch yourself. A push, PR or deploy HIS own message
   named is the child's: \`delegate --outward "<that step>"\` (outside his turn \`--origin <ref>\`) on the code's own delegate, never a second child; never a
   force-push; a PR merge only as \`--outward "gh pr merge <n> --squash"\` when his message names it; a staging push

@@ -72,7 +72,7 @@ const LANE_STEP = `Then read the lane off the diff:
 It prints \`fast: <why>\`, \`light: <why>\` or \`full: <why>\`; log the line, you never override it. FAST
 (only in a worktree the Super opened with \`--fast\`, and only when the diff is look or copy with no money in it):
 ONE \`reviewer\`, model sonnet, effort low, the diff only, one round (a second only after a Critical, then
-light takes over); \`builder test --related\` and the type-checks; a before and an after screenshot (one \`shots\` run each, the heavy lock still in turn) of the changed screen on the
+light takes over); \`builder test --related\` and the type-checks; a before and an after screenshot (one \`shots\` run each, taken only when a slot is free now: else PROOF DEFERRED, below) of the changed screen on the
 LOCAL dev server or a preview (staging shows the old build) with \`dreamcontext shots <url>\`, or
 \`shots <url> --script <path>\` when the ops card names a shots_script; a flow neither can do gets ONE
 \`scripts/shots.mjs\` in the repo, committed and recorded with \`dreamcontext ops set shots_script
@@ -82,7 +82,9 @@ with the line \`builder lane\` prints. Light: ONE
 changed or a criterion is about what the owner sees (\`--because\` names that criterion), and no
 verify script of your own. A SIMPLE job (\`builder lane\` adds a line: light with at most 3 files,
 tests aside, and 150 lines; fast keeps its before and after): ONE browser run this run, one
-screenshot set after the code PASS (a red browser run earns one more); the tests of its diff and the
+screenshot set after the code PASS (a red browser run earns one more), and its build and browser run
+never wait in line: no free slot now = exit 77 PROOF DEFERRED, so it ends on its green tests, says
+done and that the screen is seen in the next install, never a retry; the tests of its diff and the
 type-checks, never the full suite (\`builder heavy\` refuses both past that, whatever code changed);
 its end loop (\`builder review open\`) takes only \`--lenses reviewer\`; a FAIL after the review and
 ONE fix round means it was not simple: no card, the normal loop goes on, never capped. Money,

@@ -144,3 +144,4 @@
 100 develop/dalga-sisme # a gate, e2e, screenshot set or reviewer asked for every wave runs once, at the end (2026-12-06, measured 5,296)
 150 super/dalga-sisme # a brief adds no per-wave review, gate, e2e or screenshots, no more waves than a dependency forces (2026-12-06, measured 37,479)
 200 super/super-yildiz # he rates the Super itself through `agents rate super --chat this` (2026-12-13)
+200 super/yavaslik-kok # a finished branch ships as its own cut, never held for a running job (2026-12-13, measured 37,896; cut l was already ~113 over)

@@ -719,6 +719,19 @@ export function isCutOrIntegration(branch: string | null, headParents: number): 
   return (branch !== null && /^super\/yerel-/.test(branch)) || headParents > 1;
 }
 
+/** How long a simple job's build or browser run waits for a slot: one try, never the line. */
+export const SIMPLE_PROOF_WAIT_S = 2;
+/** What a simple job does when its screenshot proof found no free slot (owner 2026-12-13). */
+export const PROOF_DEFERRED_NEXT = 'Your green type-checks and the tests of your diff are the proof: say done now, and say the screen is seen in the next install (the owner sees it in the real app). Never retry it in a loop or wait for a slot; a screenshot only from a server that is already running (dreamcontext shots <its url>).';
+
+/**
+ * Does this step skip the heavy line? Only a simple job's build or browser run, never one the
+ * owner's run card started or one with a --because (a criterion he named keeps its proof).
+ */
+export function simpleProofNoWait(kind: BudgetKind | null, pick: { simple?: boolean } | undefined, owner: unknown, because: string | undefined): boolean {
+  return (kind === 'build' || kind === 'browser') && pick?.simple === true && !owner && because === undefined;
+}
+
 /** What a simple job runs instead of a full suite: the tests of its own diff. */
 export const SIMPLE_SUITE_NEXT = 'A simple job proves itself with the tests of its diff and the type-checks: dreamcontext builder test <run> --wave final --related <every path you changed>. The full suite runs once per release cut, never in a simple job.';
 
