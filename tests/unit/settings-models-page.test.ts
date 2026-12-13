@@ -22,7 +22,7 @@ describe('one chip per job', () => {
     expect(jobs).toMatch(/onPick=\{\(tool, model\) => write\(chatDefaultPatch\(tool, model\)\)\}/);
     expect(jobs).toMatch(/onEffort=\{\(effort\) => write\(chatDefaultEffortPatch\(cfg, effort\)\)\}/);
     // Super: its tool WITH its model, one pair (agentSettings.ts `superDefaultPatch`, end review r1).
-    expect(jobs).toMatch(/write\(superDefaultPatch\(isDefaultTool\(tool, runtime\) \? '' : tool, model\)\)/);
+    expect(jobs).toMatch(/write\(superDefaultPatch\(to, model, to === saved\.tool \? undefined : ''\)\)/);
     expect(jobs).toMatch(/write\(\{ superEffort: effort \}\)/);
     expect(jobs).toMatch(/saveProfile\(patch\)/);
     // Sleep: the line, through /api/config.

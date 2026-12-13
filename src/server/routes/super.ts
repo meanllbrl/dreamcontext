@@ -16,7 +16,7 @@ import { registerOwnerCardWaker, type OwnerReceiptTarget } from '../owner-receip
 import { JOB_RISKS, type JobContext, type JobRisk, type OwnerWakeOutcome } from '../../lib/super/types.js';
 import { askedWords, asksForEffort, childPolicy, quoteWithin, FABLE_WORD_RE, type PolicyAllowedBy, type PolicyVerdict } from '../../lib/model-facts.js';
 import { ownerPictureOk } from '../../lib/t3-bridge/pictures.js';
-import { setCutChildResumer } from '../../lib/super/inbox.js';
+import { setCutChildResumer, setSuperToolResolver } from '../../lib/super/inbox.js';
 import { batchHasFirstReadDone, closeMemberRequestDraft, isCardItem, moveCardReceipts, ownerCardItemsLeft } from '../../lib/super/inbox.js';
 import { firstReadLockHeld, mintCrewTicket, mintFirstReadTicket, noteDelegating, releaseFirstReadLock, takeFirstReadLock, vaultDelegating } from '../../lib/super/delegating.js';
 import { crewToolRefusal, narrowestMode } from '../../lib/super/member-crew.js';
@@ -286,12 +286,12 @@ export function vaultNameOf(contextRoot: string): string {
   return superVaultName(contextRoot);
 }
 
+// D12 (plan codex-her-yerde): the tool a Super's conversation lives in, on every view (REST and push).
+setSuperToolResolver((root, session) => superConversationTool(root, session, claudeConversationExists, homedir()));
+
+/** The view the window gets: `superView`, which carries the conversation's tool (D12). */
 export function superStateView(contextRoot: string, state: SuperState): SuperStateView {
-  const view = superView(contextRoot, state);
-  // D12 (plan codex-her-yerde): the tool its conversation lives in, so the window reopens it there.
-  let livesOn: string | null = null;
-  try { livesOn = state.session ? superConversationTool(contextRoot, state.session, claudeConversationExists, homedir()) : null; } catch { livesOn = null; }
-  return livesOn !== null ? { ...view, tool: livesOn } : view;
+  return superView(contextRoot, state);
 }
 
 /** Why a store read failed, as the route's answer. */

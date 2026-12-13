@@ -14,6 +14,9 @@ import { superConversationTool, superStartRule, _resetSuperStartToolForTests } f
 import { superStartRule as windowRule, memberSuperSpawn } from '../../dashboard/src/components/sleepy/super/memberStageModel';
 import { rememberRuntimeTools, type RuntimeTool } from '../../dashboard/src/lib/runtimeTools';
 import { coerceAgentSettings, savedSuperDefault, superDefaultPatch, DEFAULT_AGENT_SETTINGS } from '../../dashboard/src/lib/agentSettings';
+import { readSuperStateView } from '../../dashboard/src/lib/superTypes';
+import { setSuperToolResolver, superView } from '../../src/lib/super/inbox.js';
+import { emptySuperState } from '../../src/lib/super/types.js';
 import { capabilitiesWire } from '../../src/server/routes/agent-runtime.js';
 import { listAdapters } from '../../src/lib/agent-runtime/index.js';
 
@@ -67,6 +70,22 @@ describe('superStartRule: server and window agree', () => {
   });
 });
 
+describe('the window sees where the conversation lives (end review r2)', () => {
+  it('every view carries the resolver answer, and the window reader keeps it (\'\' included); none stays absent', () => {
+    const root = mkdtempSync(join(tmpdir(), 'dc-super-tool-'));
+    try {
+      const state = { ...emptySuperState(), vault: 'v', session: 'sess-1', enabled: true };
+      for (const [answer, want] of [['codex', 'codex'], ['', ''], [null, undefined]] as const) {
+        setSuperToolResolver(() => answer);
+        const view = superView(root, state);
+        expect(view.tool).toBe(want);
+        // What the window keeps from that view (REST answer and socket push go through the same reader).
+        expect(readSuperStateView(JSON.parse(JSON.stringify(view)))?.tool).toBe(want);
+      }
+    } finally { setSuperToolResolver(null); rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
 describe('the Super default is one pair (end review r1)', () => {
   it('superDefaultPatch writes the tool with the model, a tool it cannot store as the default tool', () => {
     expect(superDefaultPatch('codex', 'gpt-5.5', 'xhigh')).toEqual({ superTool: 'codex', superModel: 'gpt-5.5', superEffort: 'xhigh' });
@@ -115,6 +134,9 @@ describe('superConversationTool', () => {
     const day = join(home, '.codex', 'sessions', '2026', '12', '13');
     mkdirSync(day, { recursive: true });
     writeFileSync(join(day, `rollout-2026-12-13T10-00-00-${THREAD}.jsonl`), '{}\n');
+    // A miss is looked up again only after a short while (every view asks; end review r2).
+    expect(superConversationTool(ctx, TAB, () => false, home)).toBeNull();
+    _resetSuperStartToolForTests();
     expect(superConversationTool(ctx, TAB, () => false, home)).toBe('codex');
   });
 });

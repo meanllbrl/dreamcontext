@@ -164,7 +164,17 @@ export function chatVaultName(windowVault: string | undefined, contextRoot: stri
   return windowVault || superVaultName(contextRoot);
 }
 
+/**
+ * D12 (plan codex-her-yerde): where a Super's own conversation lives ('' = the default tool, a tool
+ * id, null = none yet). Set by the server (routes/super.ts), which can look a Claude transcript up;
+ * every view the window gets, REST answer or socket push, carries it from `superView`.
+ */
+let superToolResolver: ((contextRoot: string, session: string) => string | null) | null = null;
+export function setSuperToolResolver(fn: ((contextRoot: string, session: string) => string | null) | null): void { superToolResolver = fn; }
+
 export function superView(contextRoot: string, state: SuperState): SuperStateView {
+  let tool: string | null = null;
+  if (state.session && superToolResolver) { try { tool = superToolResolver(contextRoot, state.session); } catch { tool = null; } }
   const teamLive = teamLiveRows(rootOf(contextRoot), state);
   const bannered = serverBannered(state.queue);
   const rotating = isRotating(state.session);
@@ -180,6 +190,7 @@ export function superView(contextRoot: string, state: SuperState): SuperStateVie
     ...(teamToday.length ? { teamToday } : {}),
     ...(rotating ? { rotating: true } : {}),
     ...(blocked ? { blocked } : {}),
+    ...(tool !== null ? { tool } : {}),
   };
 }
 

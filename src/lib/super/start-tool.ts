@@ -93,6 +93,22 @@ function nonDefaultToolOfThread(thread: string, home: string): string | null {
  */
 export function superConversationTool(contextRoot: string, sessionId: string, defaultExists: (id: string) => boolean, home: string): string | null {
   if (!sessionId) return null;
+  const key = `${contextRoot}\0${sessionId}`;
+  const missed = noConversationAt.get(key);
+  if (missed !== undefined && Date.now() - missed < NO_CONVERSATION_MS) return null;
+  const found = conversationToolOf(contextRoot, sessionId, defaultExists, home);
+  if (found === null) {
+    if (noConversationAt.size > 500) noConversationAt.clear();
+    noConversationAt.set(key, Date.now());
+  } else noConversationAt.delete(key);
+  return found;
+}
+
+/** A Super with no conversation yet is looked up again only after this long (every view asks). */
+const NO_CONVERSATION_MS = 10_000;
+const noConversationAt = new Map<string, number>();
+
+function conversationToolOf(contextRoot: string, sessionId: string, defaultExists: (id: string) => boolean, home: string): string | null {
   if (defaultExists(sessionId)) return '';
   let current = '';
   try { current = resolveAgentSession(contextRoot, sessionId); } catch { current = ''; }
@@ -105,4 +121,4 @@ export function superConversationTool(contextRoot: string, sessionId: string, de
 }
 
 /** Tests only. */
-export function _resetSuperStartToolForTests(): void { threadTool.clear(); }
+export function _resetSuperStartToolForTests(): void { threadTool.clear(); noConversationAt.clear(); }

@@ -1428,6 +1428,8 @@ export function readSuperStateView(v: unknown): SuperStateView | null {
     // Events waiting undelivered for minutes: why and since when. Any other shape = absent.
     ...(isRecord(v.blocked) && typeof v.blocked.reason === 'string' && typeof v.blocked.since === 'number'
       ? { blocked: { reason: v.blocked.reason, since: v.blocked.since } } : {}),
+    // D12: the tool its own conversation lives in ('' = the default tool); absent = none yet.
+    ...(typeof v.tool === 'string' ? { tool: v.tool } : {}),
   };
 }
 

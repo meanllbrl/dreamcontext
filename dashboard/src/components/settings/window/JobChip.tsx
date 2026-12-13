@@ -95,7 +95,7 @@ function SuperChip() {
         testId="sw-chip-super"
         value={{ tool: saved.tool || defaultToolId(runtime), model: saved.model, effort: saved.effort }}
         target={{ lockedTools: others, ...(saved.tool ? {} : { efforts: [...SUPER_EFFORT_CHOICES] }) }}
-        onPick={(tool, model) => write(superDefaultPatch(isDefaultTool(tool, runtime) ? '' : tool, model))}
+        onPick={(tool, model) => { const to = isDefaultTool(tool, runtime) ? '' : tool; write(superDefaultPatch(to, model, to === saved.tool ? undefined : '')); }}
         onEffort={(effort) => write({ superEffort: effort })}
       />
     </>
