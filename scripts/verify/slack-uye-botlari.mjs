@@ -135,6 +135,7 @@ try {
     const win = page.getByTestId('settings-window');
     await win.waitFor({ state: 'visible', timeout: 15_000 });
     await win.getByRole('button', { name: 'People & permissions', exact: true }).first().click({ timeout: 10_000 }).catch(() => app.findings.push(`${where}: no People & permissions entry`));
+    await win.getByText('No one yet.', { exact: false }).first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
     await need(where, win, ['No one yet. People show up here once they write to your agents.']);
   }, { name: 'people-empty', init: () => SHELL });
 
