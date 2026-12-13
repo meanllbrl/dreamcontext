@@ -183,6 +183,28 @@ describe('his own send lands on HIS message (owner 2026-12-13)', () => {
     const view = 554; const sh = 5054; const ownTop = 4400;
     expect(ownSendLanding({ maxTop: sh - view, ownTop, ownBottom: ownTop + 48, view, clearance: CLEAR })).toEqual({ top: 4336, short: true });
   });
+  it('the keyboard is up (a 105 px list): his message and the Working line under it are the end, followed (iPhone Simulator 13 Dec)', () => {
+    // 6655 px of content; his 40 px message, then 68 px (the Working line and the padding).
+    const sh = 6655; const view = 105; const ownTop = sh - 68 - 40;
+    // Judged against the shrunk box alone it rested 67 px short of the end, unpinned.
+    expect(ownSendLanding({ maxTop: sh - view, ownTop, ownBottom: ownTop + 40, view, clearance: CLEAR })).toEqual({ top: ownTop - CLEAR, short: true });
+    // Against the list at rest (the keyboard gives 470 px back): the end, and the follow stays on.
+    expect(ownSendLanding({ maxTop: sh - view, ownTop, ownBottom: ownTop + 40, view, restView: view + 470, clearance: CLEAR })).toEqual({ top: sh - view, short: false });
+    // The handoff's numbers: a 150 px list, 68 px trailing.
+    expect(ownSendLanding({ maxTop: sh - 150, ownTop, ownBottom: ownTop + 40, view: 150, restView: 620, clearance: CLEAR }).short).toBe(false);
+  });
+  it('the keyboard is up and a question card taller than the resting view trails: still his message, inside the box as it is', () => {
+    // Resting view 554; his 48 px message, then a 606 px card. Keys up: a 150 px list.
+    const view = 150; const rest = 554; const sh = 5054; const ownTop = 4400;
+    const r = ownSendLanding({ maxTop: sh - view, ownTop, ownBottom: ownTop + 48, view, restView: rest, clearance: CLEAR });
+    expect(r).toEqual({ top: 4336, short: true });
+    expect(r.top).toBeLessThanOrEqual(sh - view);
+  });
+  it('no keyboard: restView equal to the view changes nothing', () => {
+    const view = 554; const sh = 5054; const ownTop = 4400;
+    expect(ownSendLanding({ maxTop: sh - view, ownTop, ownBottom: ownTop + 48, view, restView: view, clearance: CLEAR })).toEqual({ top: 4336, short: true });
+    expect(ownSendLanding({ maxTop: 2600, ownTop: 2448, ownBottom: 2948, view: 400, restView: 400, clearance: CLEAR })).toEqual({ top: 2600, short: false });
+  });
   it('the pane lands text, photo, voice and a queued message through it, and rests when short', () => {
     const pane = readFileSync('dashboard/src/components/sleepy/ChatPane.tsx', 'utf8');
     const body = pane.slice(pane.indexOf('const placeAtBottom = useCallback'), pane.indexOf('}, [takeAnchor, itemRows]);'));
@@ -193,6 +215,8 @@ describe('his own send lands on HIS message (owner 2026-12-13)', () => {
     expect(pane).toMatch(/if \(sent && voiceArrived\) \{\n\s+if \(stickRef\.current\) takeAnchor\(lastUserItemId\);\n\s+return;/);
     expect(body).toContain('ownBottom: row ? contentTopOf(row, el) + row.offsetHeight : null,');
     expect(body).toContain('view: el.clientHeight,');
+    // Short is judged against the list at rest, never a keyboard-shrunk box.
+    expect(body).toContain('restView: el.clientHeight + keyboardShrink(),');
     // A message queued mid-turn moves the view in every chat, the phone's mirror included.
     const queued = pane.slice(pane.indexOf('const onQueued = () => {'), pane.indexOf('// A stage strip is not something the owner sent'));
     expect(queued).not.toContain('superView');

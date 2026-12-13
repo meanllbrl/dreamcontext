@@ -27,6 +27,8 @@
  *   own send        text, photo and voice alike: the view goes to the end, his message on screen
  *   stream          thinking, steps, text, a tool row, the end: never upward, never back and forth,
  *                   never trailing the end by more than LAG_PX
+ *   plain chat      an ordinary chat (not the Super), the keyboard up on a list barely taller than
+ *                   his message: his send rests at the end and the streamed answer is followed
  *   every case      no run longer than RUN_MS, no flick (there and back within two frames)
  *
  * HONEST LIMIT: the keyboard is a shorter viewport, not iOS's own animation, and the voice send
@@ -171,12 +173,23 @@ async function superTurn(text, all) {
   if (what === 'TUR') report({ kind: 'asked', r: askOwner(tag) });
   return '';
 }
+/** An ordinary chat: UZUN streams the long report, anything else is a one-word answer. */
+async function childTurn(all) {
+  const m = /(?:^|\\n)\\s*UZUN ?(\\S*)/.exec(all);
+  if (!m) return 'ok';
+  report({ kind: 'turn-start', what: 'UZUN', tag: m[1] });
+  // Long enough for the keyboard to be gone before the first line (the check reads the rest between).
+  await sleep(2500);
+  report({ kind: 'streaming', tag: m[1] });
+  await stream(RAPOR(m[1]));
+  return '';
+}
 let running = false;
 let chain = Promise.resolve();
 async function turn(blocks) {
   out({ type: 'system', subtype: 'init', session_id: sid, model: 'claude-opus-5', cwd: process.cwd(), permissionMode: 'auto', slash_commands: [] });
   let said = 'ok';
-  try { said = role === 'super' ? await superTurn(blocks[0] ?? '', blocks.join('\\n')) : 'ok'; } catch (e) { said = 'error ' + e; }
+  try { said = role === 'super' ? await superTurn(blocks[0] ?? '', blocks.join('\\n')) : await childTurn(blocks.join('\\n')); } catch (e) { said = 'error ' + e; }
   if (said) say(said);
   out({ type: 'result', subtype: 'success', is_error: false, result: said, num_turns: 1, total_cost_usd: 0, usage: { input_tokens: 1, output_tokens: 1 }, session_id: sid });
   report({ kind: 'turn-end', said });
@@ -286,6 +299,56 @@ const INSTRUMENT = `(() => {
       if (S.probe.length < 6000) S.probe.push({ t: now(), scen: S.scen, was, cur, what: parts.join(' | ') });
       was = cur;
     }).observe(document, { childList: true, subtree: true, attributes: true, characterData: true });
+    // WHO FORCED THE LAYOUT that moved the offset: every layout read is wrapped, and the first one
+    // that finds the list's offset lower than at the read before it is kept with its caller and the
+    // list's height as that layout saw it (a list shorter for a moment clamps the offset).
+    S.reads = [];
+    let scEl = null; let lastTop = null; let inRead = false;
+    const shGet = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight').get;
+    setInterval(() => { inRead = true; try { scEl = window.__skSc(); } finally { inRead = false; } }, 200);
+    const seen = (api) => {
+      if (inRead || !scEl || !scEl.isConnected) return;
+      inRead = true;
+      try {
+        const t = d.get.call(scEl);
+        if (lastTop !== null && t < lastTop - 60 && performance.now() - S.lastInput > 400 && S.reads.length < 30) S.reads.push({ t: now(), scen: S.scen, api, from: Math.round(lastTop), to: Math.round(t), sh: shGet.call(scEl), stack: stack() });
+        lastTop = t;
+      } finally { inRead = false; }
+    };
+    const wrapGet = (proto, name) => { const g = Object.getOwnPropertyDescriptor(proto, name); if (!g || !g.get) return; Object.defineProperty(proto, name, { ...g, get() { seen(name); return g.get.call(this); } }); };
+    for (const n of ['scrollHeight', 'clientHeight', 'clientWidth', 'scrollWidth']) wrapGet(Element.prototype, n);
+    for (const n of ['offsetHeight', 'offsetTop', 'offsetWidth', 'offsetLeft', 'offsetParent']) wrapGet(HTMLElement.prototype, n);
+    const st0 = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+    Object.defineProperty(Element.prototype, 'scrollTop', { ...st0, get() { seen('scrollTop'); return st0.get.call(this); } });
+    for (const n of ['getBoundingClientRect', 'getClientRects']) { const o = Element.prototype[n]; Element.prototype[n] = function (...a) { seen(n); return o.apply(this, a); }; }
+    const gcs = window.getComputedStyle; window.getComputedStyle = function (...a) { seen('getComputedStyle'); return gcs.apply(this, a); };
+    // WHAT IS AT THE PLACE THE BROWSER WENT TO: on a scroll nobody wrote that moved the list up,
+    // the focus and every node of the list whose top, clearance line or middle sits at the new view.
+    S.pulls = [];
+    const desc = (e) => !e ? null : (e.tagName + '.' + String(e.className).split(' ').slice(0, 2).join('.') + (e.getAttribute('data-testid') ? '#' + e.getAttribute('data-testid') : '') + (e.id ? '@' + e.id : ''));
+    for (const k of ['focusin', 'focusout']) document.addEventListener(k, (e) => { if (S.pulls.length < 60) S.pulls.push({ t: now(), scen: S.scen, k, el: desc(e.target), inList: !!(e.target.closest && e.target.closest('.chat-scroll')) }); }, true);
+    let prevTop = null;
+    document.addEventListener('scroll', (e) => {
+      const sc = e.target;
+      if (!isSc(sc)) return;
+      inRead = true;
+      try {
+        const t = d.get.call(sc);
+        if (prevTop !== null && t < prevTop - 60 && performance.now() - S.lastInput > 400 && S.pulls.length < 60) {
+          const v = sc.getBoundingClientRect(); const hits = [];
+          for (const n of sc.querySelectorAll('*')) {
+            const r = n.getBoundingClientRect(); if (!r.height) continue;
+            const top = r.top - v.top; const mid = top + r.height / 2;
+            const how = Math.abs(top) <= 3 ? 'top' : Math.abs(top - 64) <= 3 ? 'top-64' : Math.abs(mid - v.height / 2) <= 3 ? 'middle' : Math.abs(r.bottom - v.bottom) <= 3 ? 'bottom' : '';
+            if (how && hits.length < 14) hits.push(how + ' ' + desc(n) + ' h' + Math.round(r.height) + ' pos:' + gcs.call(window, n).position);
+          }
+          const a = document.activeElement; const ar = a && a.getBoundingClientRect ? a.getBoundingClientRect() : null;
+          const sel = window.getSelection(); const sn = sel && sel.anchorNode ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement) : null;
+          S.pulls.push({ t: now(), scen: S.scen, k: 'pull', from: Math.round(prevTop), to: Math.round(t), active: desc(a), activeBox: ar ? [Math.round(ar.left), Math.round(ar.top), Math.round(ar.width), Math.round(ar.height)] : null, activeInList: !!(a && a.closest && a.closest('.chat-scroll')), selection: desc(sn), selInList: !!(sn && sn.closest && sn.closest('.chat-scroll')), hits });
+        }
+        prevTop = t;
+      } finally { inRead = false; }
+    }, true);
   }
   // A touch event the page can read (touches[0].clientY). Desktop WebKit cannot construct a Touch:
   // there a plain event carries the same lists.
@@ -535,7 +598,11 @@ async function runOne(engine) {
     const writers = {};
     for (const w of writes) if (Math.abs(w.to - w.from) >= 1) writers[w.by || w.k] = (writers[w.by || w.k] || 0) + 1;
     const probe = await phone.evaluate(() => { const S = window.__sk; const o = S.probe || []; if (S.probe) S.probe = []; return o; });
-    result.cases[name] = { ...extra, frames: frames.filter(mine), writes, ...(probe.length ? { probe: probe.filter(mine) } : {}) };
+    const reads = (await phone.evaluate(() => { const S = window.__sk; const o = S.reads || []; if (S.reads) S.reads = []; return o; })).filter(mine).map((r) => ({ ...r, by: writerOf(r.stack), stack: r.stack.slice(0, 14) }));
+    const pulls = (await phone.evaluate(() => { const S = window.__sk; const o = S.pulls || []; if (S.pulls) S.pulls = []; return o; })).filter(mine);
+    for (const r of pulls) console.log(`  · [probe] ${name}: ${JSON.stringify(r)}`);
+    for (const r of reads) console.log(`  · [probe] ${name}: a layout read (${r.api}) found the offset ${r.from} -> ${r.to}, list height ${r.sh}: ${r.by}`);
+    result.cases[name] = { ...extra, frames: frames.filter(mine), writes, ...(probe.length ? { probe: probe.filter(mine) } : {}), ...(reads.length ? { reads } : {}) };
     result.verdicts[name] = { ...v, writers, ...extra };
     console.log(`  · ${name} ${JSON.stringify({ runs: v.runs.map((r) => `${r.dir} ${r.dist}px ${r.ms}ms ${r.n}f`), flicks: v.flicks, blinks: v.blinks, gap: [v.gapMin, v.gapMax] })}`);
     return v;
@@ -1031,6 +1098,58 @@ async function runOne(engine) {
       ok('a streamed turn: no flick, no rows gone for a frame', v.flicks === 0 && v.blinks === 0, JSON.stringify({ flicks: v.flicks, blinks: v.blinks }));
       // A stream is one long follow: what counts is that the view never trails the end by more than a few lines.
       ok(`a streamed turn: the view never trails the end by more than ${LAG_PX} px while it follows`, v.lag <= LAG_PX, JSON.stringify({ lag: v.lag, step: v.step }));
+    }
+
+    // ── a PLAIN chat (not the Super), the keyboard up and the list barely taller than his message
+    //    (iPhone Simulator 13 Dec: a 105 px list; his send rested 68 px short of the end, unpinned,
+    //    and the streamed answer was never followed) ──
+    console.log(`plain-keys ${engine}`);
+    await phone.evaluate(() => document.activeElement?.blur?.());
+    await newChat(phone, 'acme-app');
+    if (ok('a plain chat opens on the phone', await until(phone, async () => (await chatShown(phone)) && (await field().count()) > 0, 20000))) {
+      await quiet(1500);
+      // A first turn, so the list is longer than the screen.
+      n = count('turn-end');
+      await say('UZUN p0');
+      await phone.evaluate(() => document.activeElement?.blur?.());
+      await turnDone(n, 60000);
+      await quiet(1500);
+      await toBottom();
+      const full = await view();
+      await field().tap();
+      await phone.waitForTimeout(400);
+      // The keys up on a short screen: the list is left about as tall as the Simulator's.
+      await phone.setViewportSize({ width: VIEW.width, height: VIEW.height - Math.max(0, (full?.ch ?? 0) - 110) });
+      await phone.waitForTimeout(700);
+      const keysUp = await view();
+      await drain();
+      await scen('plain-keys');
+      n = count('turn-end');
+      await say('UZUN p1');
+      await phone.waitForTimeout(250);
+      const k0 = await view();
+      await shot('11-plain-keys-sent');
+      // The keyboard closes, as after a touch Send.
+      await phone.evaluate(() => document.activeElement?.blur?.());
+      await keyboard(false);
+      const k1 = await view();
+      await until(phone, async () => reports().some((r) => r.kind === 'streaming' && r.tag === 'p1'), 30000);
+      await phone.waitForTimeout(1500);
+      await shot('12-plain-stream-mid');
+      await turnDone(n, 60000);
+      await quiet(2000);
+      const k2 = await view();
+      {
+        const v = await finish('plain-keys', { keysUp, sent: k0, closed: k1, end: k2 });
+        console.log(`  · plain-keys ${JSON.stringify({ list: keysUp?.ch, sent: k0 && { gap: k0.gap, pill: k0.pill, own: k0.lastOwn }, closed: k1 && { gap: k1.gap, st: k1.st }, end: k2 && { gap: k2.gap, st: k2.st }, lag: v.lag })}`);
+        ok('plain chat, keys up: the list is barely taller than a message', !!keysUp && keysUp.ch > 60 && keysUp.ch <= 160, JSON.stringify(keysUp));
+        ok('plain chat, keys up, his text: the view rests at the end', !!k0 && k0.gap <= PX, JSON.stringify(k0));
+        ok('plain chat, keys up, his text: no jump button over his own send', !!k0 && k0.pill.length === 0, JSON.stringify(k0?.pill));
+        ok('plain chat, keys up, his text: still at the end once the keyboard is gone', !!k1 && k1.gap <= PX, JSON.stringify(k1));
+        ok('plain chat, keys up, his text: the streamed answer is followed', !!k1 && !!k2 && k2.st - k1.st > 100, `${k1?.st} -> ${k2?.st}`);
+        ok('plain chat, keys up, his text: never upward, no flick', v.up === 0 && v.flicks === 0 && v.blinks === 0, JSON.stringify({ runs: v.runs, flicks: v.flicks, blinks: v.blinks }));
+        ok(`plain chat, keys up, his text: the view never trails the end by more than ${LAG_PX} px while it follows`, v.lag <= LAG_PX, JSON.stringify({ lag: v.lag, step: v.step }));
+      }
     }
     result.errors = errors.filter((x) => !/favicon|ERR_CONNECTION|WebSocket|Failed to load resource|status of 403/i.test(x));
     ok('no console errors', result.errors.length === 0, result.errors.join('\n'));

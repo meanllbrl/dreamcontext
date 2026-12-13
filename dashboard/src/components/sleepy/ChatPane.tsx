@@ -20,6 +20,7 @@ import { ClaudeUpdateChatNotice } from '../settings/SystemDependencies';
 import { anchorsBySession, launchedSessionIds, withTeammates } from './chat/teammates';
 import { modelLabelFor, type ModelConfig } from '../../lib/agentComposer';
 import { usePhoneGlass } from '../../hooks/usePhoneLayout';
+import { keyboardShrink } from '../../hooks/useAppViewport';
 import { PhoneChatInfo, openComposerModel, publishSuperDoor, usePhonePaneEvent, type PhoneChatIdentity } from '../phone/PhoneChatInfo';
 import { PendingVoiceBubbles } from './chat/PendingVoiceBubbles';
 import { usePendingVoice } from '../../lib/voice/pendingVoice';
@@ -1308,6 +1309,8 @@ export function ChatPane({
       ownTop: row ? contentTopOf(row, el) : null,
       ownBottom: row ? contentTopOf(row, el) + row.offsetHeight : null,
       view: el.clientHeight,
+      // Judged against the list at rest: a keyboard-shrunk box makes any message "more than fits".
+      restView: el.clientHeight + keyboardShrink(),
       clearance: RAIL_CLEARANCE,
     });
     // Already there (a send at the bottom): no write, a zero-distance write is a frame's work for nothing.

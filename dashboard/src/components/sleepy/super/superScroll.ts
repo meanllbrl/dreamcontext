@@ -84,20 +84,29 @@ export function answerAfterOwn(rowCount: number, own: number): number {
  * message of his with nothing tall after it is off the top at the end too, but there the view
  * goes to the end and keeps following as it always did (`ownAnchorIndex` keeps the answer's start
  * in view). `ownBottom` and `view` say how much trails: without them (no row) it is the end.
+ *
+ * `short` is judged against the view AT REST, never one a keyboard has shrunk (iPhone Simulator,
+ * 2026-12-13: with the keys up the list is about 105 px tall, so his one-line message and the
+ * Working line under it already counted as "more than fits": the view rested 68 px short of the
+ * end, unpinned, and the answer was never followed). `restView` is the list's height once the
+ * keyboard is gone (`view` when there is none); the offset returned is for the box as it is now.
  */
-export function ownSendLanding(input: { maxTop: number; ownTop: number | null; ownBottom?: number | null; view?: number; clearance: number }): { top: number; short: boolean } {
+export function ownSendLanding(input: { maxTop: number; ownTop: number | null; ownBottom?: number | null; view?: number; restView?: number; clearance: number }): { top: number; short: boolean } {
   const end = Math.max(0, input.maxTop);
   if (input.ownTop === null) return { top: end, short: false };
-  const cap = Math.max(0, input.ownTop - input.clearance);
-  if (cap >= end - 1) return { top: end, short: false };
   const view = input.view ?? 0;
-  if (view > 0 && typeof input.ownBottom === 'number') {
+  const rest = Math.max(view, input.restView ?? 0);
+  // Where the end is once the box is back to its resting height.
+  const restEnd = Math.max(0, input.maxTop - (rest - view));
+  const cap = Math.max(0, input.ownTop - input.clearance);
+  if (cap >= restEnd - 1) return { top: end, short: false };
+  if (rest > 0 && typeof input.ownBottom === 'number') {
     // What comes after his message, and where the end would be without it.
     const trailing = Math.max(0, input.maxTop + view - input.ownBottom);
-    const offByItself = cap < end - trailing - 1;
-    if (offByItself && trailing <= view - input.clearance) return { top: end, short: false };
+    const offByItself = cap < restEnd - trailing - 1;
+    if (offByItself && trailing <= rest - input.clearance) return { top: end, short: false };
   }
-  return { top: cap, short: true };
+  return { top: Math.min(cap, end), short: true };
 }
 
 /**
