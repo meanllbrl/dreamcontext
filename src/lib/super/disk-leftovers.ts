@@ -33,12 +33,12 @@ export interface Leftover {
 export const TEST_TMP_MIN_AGE_MS = 24 * 60 * 60_000;
 
 /**
- * The suite's own temp root: tests/setup/run-tmp.ts makes ONE `<tmp>/dc-testrun-XXXXXX`
+ * The suite's own temp root: tests/setup/run-tmp.ts makes ONE `<tmp>/dc-tr-XXXXXX`
  * per run, writes {@link TEST_RUN_MARKER} in it and points TMPDIR there, so every folder a test (or
  * the code it drives) makes lands inside it. The product never writes the marker: a folder with the
  * name AND the marker is a test's, whatever prefixes live inside it.
  */
-export const TEST_RUN_PREFIX = 'dc-testrun-';
+export const TEST_RUN_PREFIX = 'dc-tr-';
 export const TEST_RUN_MARKER = '.dreamcontext-test-run';
 
 /** mkdtemp appends exactly 6 characters. */

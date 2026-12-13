@@ -4,7 +4,7 @@
  *    (branch kept) and this repo's own test temp folders older than a day (the full sweep:
  *    super-worktree-sweep.test.ts);
  *  - `super state` machine shows the 5 largest leftovers, Chrome copies measured, never removed;
- *  - test temp is told from the product's by the suite's MARKED run root (`dc-testrun-*` holding
+ *  - test temp is told from the product's by the suite's MARKED run root (`dc-tr-*` holding
  *    TEST_RUN_MARKER); an older folder counts as a test's only when no product code makes that name
  *    (product list kept whole by a drift scan of src/ and the desktop's Rust).
  */

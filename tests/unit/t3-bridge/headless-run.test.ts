@@ -32,7 +32,7 @@ describe('headless Codex run', () => {
     const code = await runT3Headless({ cwd: '/tmp', prompt: 'x', surface: 'board-agent' }, { write: (l) => lines.push(l), env: {}, brain: null });
     expect(code).toBe(1);
     expect(parseClaudeJson(lines[0]!)).toMatchObject({ isError: true, parsed: true });
-    expect(lines[0]).toContain('read-denies');
+    expect(lines[0]).toContain('okuma yasağı');
   });
 
   it('refuses a run with no .env gate, before Codex starts', async () => {

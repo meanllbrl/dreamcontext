@@ -5,7 +5,7 @@
  * Every worker, and every process a test spawns, inherits TMPDIR (TEMP / TMP on Windows), so
  * `tmpdir()` inside the run is this folder: a test that forgets its own cleanup, a helper that
  * makes a HOME per file and the temp files of the code under test all go with it. A run killed
- * before teardown leaves ONE `dc-testrun-XXXXXX` folder holding TEST_RUN_MARKER, which `super clean`
+ * before teardown leaves ONE `dc-tr-XXXXXX` folder holding TEST_RUN_MARKER, which `super clean`
  * removes a day later: by that name AND marker, so a test's leftovers are never mistaken for the
  * product's own temp folders. The name stays short on purpose: unix socket paths have room for about 104 characters.
  */
