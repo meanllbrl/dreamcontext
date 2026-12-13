@@ -57,7 +57,7 @@ describe('SlackWeb.send', () => {
     expect(await web.send('broadcast' as never, BOT, 'C0URUN', 'x')).toBe(false);
     expect(await web.send('room-say', BOT, 'D0DM', 'x')).toBe(false);
     expect(await web.send('routine-post', BOT, 'U0CAN', 'x')).toBe(false);
-    expect(await web.send('dm-line', BOT, 'C0URUN', 'x')).toBe(false);
+    expect(await web.send('dm-line' as never, BOT, 'C0URUN', 'x')).toBe(false); // DMs are gone (slack-uye-botlari)
     expect(await web.send('room-say', BOT, 'C0URUN', 'x', { thread: 'not-a-ts' })).toBe(false);
     expect(f.calls).toHaveLength(0);
   });
@@ -65,7 +65,7 @@ describe('SlackWeb.send', () => {
   it('escapes <!channel> and <@U…>, redacts an xapp- and a xoxb- token, scrubs the home path; the token only in the header', async () => {
     const f = fakeFetch();
     const web = new SlackWeb({ fetch: f.fetch, home: '/Users/deniz' });
-    const ok = await web.send('room-say', BOT, 'C0URUN', `<!channel> <@U0CAN> bak: ${APPTOK} ${BOT} /Users/deniz/notes.md`, { thread: '1733222333.000100', as: { username: 'Funnel' } });
+    const ok = await web.send('room-say', BOT, 'C0URUN', `<!channel> <@U0CAN> bak: ${APPTOK} ${BOT} /Users/deniz/notes.md`, { thread: '1733222333.000100' });
     expect(ok).toBe(true);
     const c = f.calls[0];
     expect(c.url).toBe('https://slack.com/api/chat.postMessage');
@@ -78,7 +78,7 @@ describe('SlackWeb.send', () => {
     expect(text).not.toContain('/Users/deniz');
     expect(text).toContain('~/notes.md');
     expect(c.body.get('thread_ts')).toBe('1733222333.000100');
-    expect(c.body.get('username')).toBe('Funnel');
+    expect(c.body.get('username')).toBeNull(); // each agent speaks as its own app
     expect(c.body.get('unfurl_links')).toBe('false');
     expect(c.url + c.body.toString()).not.toContain(BOT.slice(5));
   });
@@ -94,6 +94,13 @@ describe('SlackWeb.send', () => {
 describe('format', () => {
   it('redactSecrets knows xapp-', () => {
     expect(redactSecrets(`token ${APPTOK}`)).not.toContain(APPTOK);
+  });
+  it('redactSecrets knows the configuration tokens (xoxe.xoxp- and xoxe-)', () => {
+    const access = `xoxe.xoxp-1-${'A'.repeat(30)}`;
+    const refresh = `xoxe-1-${'B'.repeat(30)}`;
+    const out = redactSecrets(`a ${access} r ${refresh}`);
+    expect(out).not.toContain('A'.repeat(30));
+    expect(out).not.toContain('B'.repeat(30));
   });
   it('only **bold** and an http(s) link come back as markup', () => {
     expect(slackText('**DAU** [rapor](https://x.example/r) [kötü](javascript:alert(1))', { home: '/nohome' }))

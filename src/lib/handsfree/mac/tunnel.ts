@@ -311,14 +311,18 @@ export const APP_HOSTS_WILDCARD = `*.${EDGE_ZONE}`;
  * App host listener (`appPort`, a lease only), then 404 for anything else. At least one rule is
  * required.
  */
-export function fixedConfigYaml(rec: FixedTunnelRecord, credentialsFile: string, phonePort: number | null, o: { appPort?: number | null; baseOff?: boolean } = {}): string {
+export function fixedConfigYaml(rec: FixedTunnelRecord, credentialsFile: string, phonePort: number | null, o: { appPort?: number | null; baseOff?: boolean; slack?: { host: string; port: number | null } | null } = {}): string {
   if (!isValidHostname(rec.hostname)) throw new Error('invalid hostname');
   if (!/^[0-9a-f-]{36}$/.test(rec.tunnelId)) throw new Error('invalid tunnel id');
   const appPort = o.appPort ?? null;
   if (phonePort !== null && !isPort(phonePort)) throw new Error('invalid port');
   if (appPort !== null && !isPort(appPort)) throw new Error('invalid port');
   const baseOff = phonePort === null && o.baseOff === true;
-  if (phonePort === null && appPort === null && !baseOff) throw new Error('no ingress rule');
+  // The Slack host (slack-uye-botlari C3 H1): an exact rule BEFORE the App wildcard, to the Slack
+  // ingress only, or 503 while it has no listener (never falls through to the App listener).
+  const slack = o.slack ?? null;
+  if (slack && (!isValidHostname(slack.host) || (slack.port !== null && !isPort(slack.port)))) throw new Error('invalid slack rule');
+  if (phonePort === null && appPort === null && !baseOff && !slack) throw new Error('no ingress rule');
   return [
     `tunnel: ${rec.tunnelId}`,
     `credentials-file: ${JSON.stringify(credentialsFile)}`,
@@ -326,6 +330,7 @@ export function fixedConfigYaml(rec: FixedTunnelRecord, credentialsFile: string,
     'ingress:',
     ...(phonePort !== null ? [`  - hostname: ${rec.hostname}`, `    service: http://127.0.0.1:${phonePort}`] : []),
     ...(baseOff ? [`  - hostname: ${rec.hostname}`, '    service: http_status:503'] : []),
+    ...(slack ? [`  - hostname: ${slack.host}`, slack.port !== null ? `    service: http://127.0.0.1:${slack.port}` : '    service: http_status:503'] : []),
     ...(appPort !== null ? [`  - hostname: ${JSON.stringify(APP_HOSTS_WILDCARD)}`, `    service: http://127.0.0.1:${appPort}`] : []),
     '  - service: http_status:404',
     '',
@@ -628,6 +633,8 @@ export interface ProbeMiss { asks: number; last: string }
 
 /** The App host listener's probe path (C2, C4): answers the keeper's nonce on any live App host. */
 export const APP_PROBE_PATH = '/__share/probe';
+/** The Slack ingress's probe path (slack-uye-botlari C3 H2). */
+export const SLACK_HOST_PROBE_PATH = '/slack/probe';
 
 /** What a lease run's reachability probe asks: `url` + `path`, expecting `nonce` in `header`. */
 export interface ProbeTarget { url: string; path: string; header: string; nonce: string }
@@ -642,10 +649,13 @@ export function leaseProbeTarget(o: {
   baseHostname: string;
   phone: { nonce: string; header: string } | null;
   apps: { nonce: string; header: string } | null;
+  /** The Slack host (never probed as an App host): asked at {@link SLACK_HOST_PROBE_PATH} when nothing else can be. */
+  slack?: { host: string; nonce: string; header: string } | null;
 }): ProbeTarget | null {
   if (o.phone && o.hosts.includes(o.baseHostname)) return { url: `https://${o.baseHostname}`, path: '/api/health', header: o.phone.header, nonce: o.phone.nonce };
-  const app = o.hosts.find((h) => h !== o.baseHostname);
+  const app = o.hosts.find((h) => h !== o.baseHostname && h !== o.slack?.host);
   if (o.apps && app) return { url: `https://${app}`, path: APP_PROBE_PATH, header: o.apps.header, nonce: o.apps.nonce };
+  if (o.slack && o.hosts.includes(o.slack.host)) return { url: `https://${o.slack.host}`, path: SLACK_HOST_PROBE_PATH, header: o.slack.header, nonce: o.slack.nonce };
   return null;
 }
 

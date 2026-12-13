@@ -251,9 +251,10 @@ export interface RoomRequest {
   /** The person who asked (`tg:<id>` | `slack:<team>:<user>`), slack-izin-profili D7. */
   personId?: string;
   /** G0: the owner pressed Onayla on the card that showed these words. Written ONLY by the
-   *  Telegram card handler after the presser check; honoured only when `at` is after this
+   *  Telegram card handler after the presser check, or the Mac request card's answer with the owner
+   *  key (slack-uye-botlari C2); honoured only when `at` is after this
    *  process started and the record's hash is the one this process wrote. */
-  pressed?: { via: 'telegram'; at: number };
+  pressed?: { via: 'telegram' | 'mac'; at: number };
   /** A Slack request's thread (`thread_ts ?? ts`): its answer lands there. */
   thread?: string;
 }
@@ -318,7 +319,7 @@ function isRoomFile(v: unknown, chatId: RoomKey): v is RoomFile & { roomHash?: s
         && (x.own === undefined || x.own === true)
         && (x.personId === undefined || (typeof x.personId === 'string' && PERSON_ID_SHAPE.test(x.personId)))
         && (x.thread === undefined || (typeof x.thread === 'string' && /^\d{1,12}\.\d{1,8}$/.test(x.thread)))
-        && (pressed === undefined || (!!pressed && typeof pressed === 'object' && pressed.via === 'telegram' && typeof pressed.at === 'number' && Object.keys(pressed).length === 2));
+        && (pressed === undefined || (!!pressed && typeof pressed === 'object' && (pressed.via === 'telegram' || pressed.via === 'mac') && typeof pressed.at === 'number' && Object.keys(pressed).length === 2));
     });
 }
 

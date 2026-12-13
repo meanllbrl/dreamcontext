@@ -39,6 +39,7 @@ const SECRET_RULES: SecretRule[] = [
   { name: 'google', re: /\bAIza[0-9A-Za-z_-]{35}/g },
   { name: 'slack', re: /\bxox[baprs]-[A-Za-z0-9-]{10,}/g },
   { name: 'slack-app', re: /\bxapp-[A-Za-z0-9-]{10,}/g },
+  { name: 'slack-config', re: /\bxoxe[.-][A-Za-z0-9.-]{10,}/g },
   { name: 'jwt', re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g },
   { name: 'bearer', re: /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}/gi, replace: (_m, kind) => `${kind} ${REDACTED}` },
   { name: 'url-userinfo', re: /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@:"'<>]+:[^\s/@"'<>]+@/gi, replace: (_m, scheme) => `${scheme}${REDACTED}@` },

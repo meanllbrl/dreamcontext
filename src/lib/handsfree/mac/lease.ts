@@ -44,7 +44,7 @@ export class EdgeLacksAppHosts extends Error {
  *  App host listener (wildcard rule, null = none). */
 /** `baseOff`: the base record is held with no phone listener (the standby keeps it so a wake
  *  needs no fresh DNS record): its hostname answers 503, "the Mac is off". */
-export interface LeaseIngress { phonePort: number | null; appPort: number | null; baseOff?: boolean }
+export interface LeaseIngress { phonePort: number | null; appPort: number | null; baseOff?: boolean; slack?: { host: string; port: number | null } | null }
 
 export function leasePaths(home: string): { credentialsFile: string; configFile: string } {
   const dir = macStoreDir(home);
@@ -65,7 +65,8 @@ export function readLeaseRecord(home: string): LeaseRecord | null {
 function ingressYaml(rec: { hostname: string; tunnelId: string; leaseId: string; hosts: readonly string[] }, credentialsFile: string, ingress: LeaseIngress): string {
   const baseHere = rec.hosts.includes(rec.hostname);
   const phonePort = baseHere ? ingress.phonePort : null;
-  return fixedConfigYaml({ hostname: rec.hostname, tunnelId: rec.tunnelId, name: `lease-${rec.leaseId}` }, credentialsFile, phonePort, { appPort: ingress.appPort, baseOff: baseHere && ingress.baseOff === true });
+  const slack = ingress.slack && rec.hosts.includes(ingress.slack.host) ? ingress.slack : null;
+  return fixedConfigYaml({ hostname: rec.hostname, tunnelId: rec.tunnelId, name: `lease-${rec.leaseId}` }, credentialsFile, phonePort, { appPort: ingress.appPort, baseOff: baseHere && ingress.baseOff === true, slack });
 }
 
 /** Write the lease's three files. `ingress` a bare number = the phone port only (as before C4). */

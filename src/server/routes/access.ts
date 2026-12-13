@@ -21,7 +21,7 @@ import {
 import { listMcpTools } from '../../lib/access/mcp-list.js';
 import { knownMcpServers } from '../../lib/super/lean-mcp.js';
 import { CARD_ID_RE, openCards, type AccessCard, type CardChoice } from '../access/cards.js';
-import { CHOICE_LABELS, accessCardButtons, denyLabel, draftCardButtons } from '../../lib/access/card-text.js';
+import { CHOICE_LABELS, accessCardButtons, denyLabel, draftCardButtons, requestCardButtons } from '../../lib/access/card-text.js';
 import type { Router } from '../router.js';
 
 type Handler = (req: IncomingMessage, res: ServerResponse, params: Record<string, string>, contextRoot: string) => Promise<void>;
@@ -98,13 +98,14 @@ const change: Handler = async (req, res, _p, contextRoot) => {
 
 /** A card as the Mac shows it: the words, the topic or the draft, and its choices with their labels. */
 export function cardView(c: AccessCard): Record<string, unknown> {
-  const b = c.card === 'access' ? accessCardButtons({ topic: c.topic, isNew: c.isNew }) : draftCardButtons(true);
+  const b = c.card === 'access' ? accessCardButtons({ topic: c.topic, isNew: c.isNew }) : c.card === 'request' ? requestCardButtons() : draftCardButtons(true);
   return {
     id: c.id, card: c.card, target: c.target, roomTitle: c.roomTitle, carrier: c.carrier, person: c.person, personLabel: c.personLabel,
     isNew: c.isNew, firstInRoom: c.firstInRoom, words: c.words, topic: c.topic, kind: c.kind, at: c.at,
     ...(c.draft !== undefined ? { draft: c.draft, why: c.why ?? '' } : {}),
     ...(c.files?.length ? { files: c.files } : {}),
     ...(c.voice?.text ? { voice: c.voice.text } : {}),
+    ...(c.card === 'request' && c.summary !== undefined ? { summary: c.summary } : {}),
     choices: b.choices.map((choice) => ({ choice, label: choice === 'deny' ? denyLabel(c.isNew) : CHOICE_LABELS[choice] })),
   };
 }
@@ -117,7 +118,7 @@ const cards: Handler = async (req, res, _p, contextRoot) => {
   sendJson(res, 200, { cards: out });
 };
 
-const CHOICES = new Set<CardChoice>(['always', 'once', 'typed', 'deny', 'send', 'drop']);
+const CHOICES = new Set<CardChoice>(['always', 'once', 'typed', 'deny', 'send', 'drop', 'approve', 'reject']);
 
 const answer: Handler = async (req, res, params, contextRoot) => {
   if (fromRun(req) || !isDesktop() || !isLoopback(req) || !fromOwnerPage(req)) {

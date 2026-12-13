@@ -1,35 +1,55 @@
 /**
- * The prefilled app link (slack-izin-profili D1, build notes; criterion 9): the link carries the
- * whole manifest, Socket Mode on, mentions and DMs only, interactivity and token rotation off.
+ * One agent's Slack app manifest (slack-uye-botlari C4): created with no event block, then updated
+ * with the event URL on the Slack host; mentions in channels only (no DMs, no interactivity, no
+ * Socket Mode, no token rotation); the OAuth return on the same host.
  */
 import { describe, expect, it } from 'vitest';
-import { slackAppName, slackManifestLink, slackManifestYaml } from '../../src/lib/slack/manifest.js';
+import { slackAgentManifest, slackAgentName, slackHostUrls, slackOAuthReturn } from '../../src/lib/slack/manifest.js';
+import { SLACK_BOT_EVENTS, SLACK_BOT_SCOPES } from '../../src/lib/slack/contract.js';
 
-describe('slack manifest', () => {
-  it('the create link carries the manifest YAML whole', () => {
-    const link = new URL(slackManifestLink('Acme Funnel'));
-    expect(link.origin + link.pathname).toBe('https://api.slack.com/apps');
-    expect(link.searchParams.get('new_app')).toBe('1');
-    expect(link.searchParams.get('manifest_yaml')).toBe(slackManifestYaml('Acme Funnel'));
+const HOST = 'abcdefgh.dreamcontext.app';
+type M = {
+  display_information: { name: string };
+  features: { app_home: Record<string, boolean>; bot_user: { display_name: string } };
+  oauth_config: { redirect_urls: string[]; scopes: { bot: string[] } };
+  settings: Record<string, unknown> & { event_subscriptions?: { request_url: string; bot_events: string[] } };
+};
+
+describe('slack agent manifest', () => {
+  it('the create form has no event block; DMs, interactivity, Socket Mode and rotation are off', () => {
+    const m = slackAgentManifest('Acme Super', slackHostUrls(HOST)) as M;
+    expect(m.settings.event_subscriptions).toBeUndefined();
+    expect(m.settings).toMatchObject({ interactivity: { is_enabled: false }, socket_mode_enabled: false, token_rotation_enabled: false, org_deploy_enabled: false });
+    expect(m.features.app_home).toEqual({ home_tab_enabled: false, messages_tab_enabled: false, messages_tab_read_only_enabled: false });
+    expect(m.display_information.name).toBe('Acme Super');
+    expect(m.features.bot_user.display_name).toBe('Acme Super');
   });
 
-  it('asks only for the scopes and events the plan names', () => {
-    const y = slackManifestYaml('Acme');
-    for (const s of ['app_mentions:read', 'channels:history', 'groups:history', 'im:history', 'chat:write', 'chat:write.customize', 'users:read', 'channels:read', 'groups:read']) expect(y).toContain(`      - ${s}\n`);
-    const scopes = y.split('    bot:\n')[1].split('settings:')[0].trim().split('\n');
-    expect(scopes).toHaveLength(9);
-    expect(y).toContain('      - app_mention\n      - message.im\n');
-    expect(y).toContain('  socket_mode_enabled: true');
-    expect(y).toContain('  token_rotation_enabled: false');
-    expect(y).toContain('  interactivity:\n    is_enabled: false');
-    expect(y).toContain('    messages_tab_enabled: true\n    messages_tab_read_only_enabled: false');
+  it('asks only for the scopes the plan names (no DM, no customize)', () => {
+    const m = slackAgentManifest('Acme Super', slackHostUrls(HOST)) as M;
+    expect(m.oauth_config.scopes.bot).toEqual([...SLACK_BOT_SCOPES]);
+    expect(m.oauth_config.scopes.bot.some((s) => s.startsWith('im:') || s === 'chat:write.customize')).toBe(false);
+    expect(m.oauth_config.redirect_urls).toEqual([`https://${HOST}/slack/oauth`]);
   });
 
-  it('the name is clean and at most 35 characters; quotes cannot break the YAML', () => {
-    expect(slackAppName('Acme')).toBe('dreamcontext · Acme');
-    expect(slackAppName('x'.repeat(80)).length).toBeLessThanOrEqual(35);
-    expect(slackAppName('a"b\nc: d')).toBe('dreamcontext · abc d');
-    expect(slackAppName('')).toBe('dreamcontext · proje');
-    expect(slackManifestYaml('Çay Ödev')).toContain('name: "dreamcontext · Çay Ödev"');
+  it('the update carries the request URL on the Slack host and the channel events only', () => {
+    const urls = slackHostUrls(HOST);
+    const m = slackAgentManifest('Acme Super', urls, urls.events('A0APP')) as M;
+    expect(m.settings.event_subscriptions).toEqual({ request_url: `https://${HOST}/slack/events/A0APP`, bot_events: [...SLACK_BOT_EVENTS] });
+    expect(m.settings.event_subscriptions!.bot_events).not.toContain('message.im');
+    expect(slackOAuthReturn(HOST, 'A0APP')).toBe(`https://${HOST}/slack/oauth/A0APP`);
+    expect(slackOAuthReturn(HOST, 'A0APP').startsWith(urls.oauth + '/')).toBe(true);
+  });
+
+  it('names: the member\'s name, or "<project> Super"; a clash adds the project; clean and at most 35', () => {
+    expect(slackAgentName({ target: 'super', projectName: 'Acme' })).toBe('Acme Super');
+    expect(slackAgentName({ target: 'funnel', memberName: 'Funnel Can', projectName: 'Acme' })).toBe('Funnel Can');
+    expect(slackAgentName({ target: 'funnel', memberName: 'Funnel Can', projectName: 'Acme', clash: true })).toBe('Funnel Can (Acme)');
+    expect(slackAgentName({ target: 'super', projectName: 'Acme', clash: true })).toBe('Acme Super');
+    expect(slackAgentName({ target: 'funnel', memberName: 'x'.repeat(80), projectName: 'Acme' }).length).toBeLessThanOrEqual(35);
+    expect(slackAgentName({ target: 'funnel', memberName: 'a"b\nc: d<>', projectName: 'Acme' })).toBe('abc d');
+    expect(slackAgentName({ target: 'funnel', memberName: '', projectName: 'Acme' })).toBe('funnel');
+    expect(slackAgentName({ target: 'super', projectName: '' })).toBe('dreamcontext Super');
+    expect(slackAgentName({ target: 'super', projectName: 'Çay Ödev' })).toBe('Çay Ödev Super');
   });
 });

@@ -1,10 +1,12 @@
 /**
- * Every Slack Web API call of dreamcontext (slack-izin-profili S3). The server's Slack hub and the
- * CLI's routine sender both come here; a drift test fails on any `slack.com/api` outside this file.
+ * Every Slack Web API call of dreamcontext (slack-uye-botlari C4 O1). The server's Slack hub, the
+ * app lifecycle (create, update, delete by manifest), the OAuth exchange and the CLI's routine
+ * sender all come here; a drift test fails on any `slack.com/api` outside this file.
  *
- * A token is only ever an `Authorization` header: never in a URL, a log or an error message.
+ * A token is only ever an `Authorization` header (or, for the OAuth exchange and the configuration
+ * token's rotation, a form field Slack requires): never in a URL, a log or an error message.
  * Everything sent passes `slackText` (escaped, secrets and the home path removed) and goes only as
- * one of `SLACK_KINDS`.
+ * one of `SLACK_KINDS`, with the sending agent's OWN bot token.
  */
 import {
   SLACK_CHANNEL_RE, SLACK_KINDS, SLACK_TS_RE, type SlackChannel, type SlackKind,
@@ -32,7 +34,22 @@ export type SlackResult<T = Record<string, unknown>> = ({ ok: true } & T) | { ok
 
 /** A token never shows in what we keep or show. */
 function scrubTokens(text: string): string {
-  return String(text).replace(/\bx(?:ox[baprs]|app)-[A-Za-z0-9-]{6,}/g, '<token>');
+  return String(text).replace(/\bx(?:ox[baprse]|app)[.-][A-Za-z0-9.-]{6,}/g, '<token>');
+}
+
+/** What `apps.manifest.create` returns that dreamcontext keeps. */
+export interface CreatedApp {
+  app_id: string;
+  credentials: { client_id: string; client_secret: string; signing_secret: string };
+}
+
+/** What the OAuth exchange returns that dreamcontext keeps. */
+export interface OAuthExchange {
+  access_token: string;
+  bot_user_id: string;
+  app_id: string;
+  team: { id: string; name?: string };
+  authed_user: { id: string };
 }
 
 export class SlackWeb {
@@ -48,16 +65,19 @@ export class SlackWeb {
 
   /** One API method, form-encoded, the token in the header. One retry after a 429's wait (≤ 10 s). */
   async call<T = Record<string, unknown>>(method: string, token: string, params: Record<string, string | number | boolean | undefined> = {}): Promise<SlackResult<T>> {
-    if (!/^[a-z]+(?:\.[a-zA-Z]+)+$/.test(method)) return { ok: false, error: 'bad_method' };
+    if (!/^[a-z]+(?:\.[a-zA-Z0-9]+)+$/.test(method)) return { ok: false, error: 'bad_method' };
     const body = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v !== undefined) body.set(k, String(v));
+    const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded; charset=utf-8' };
+    // No token: a method that carries its own credentials in the form (oauth.v2.access, tooling.tokens.rotate).
+    if (token) headers.Authorization = `Bearer ${token}`;
     for (let attempt = 0; attempt < 2; attempt++) {
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), this.timeoutMs);
       try {
         const res = await this.fetchImpl(API + method, {
           method: 'POST',
-          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/x-www-form-urlencoded; charset=utf-8' },
+          headers,
           body: body.toString(),
           signal: ctl.signal,
         });
@@ -79,19 +99,36 @@ export class SlackWeb {
     return { ok: false, error: 'ratelimited' };
   }
 
-  /** The bot token's own ids (S1): team, bot user, bot. */
-  async authTest(botToken: string): Promise<SlackResult<{ team_id: string; team: string; user_id: string; bot_id: string }>> {
-    return this.call('auth.test', botToken);
+  /** A token's own ids: team, user. */
+  async authTest(token: string): Promise<SlackResult<{ team_id: string; team: string; user_id: string; user?: string }>> {
+    return this.call('auth.test', token);
   }
 
-  /** The app a bot belongs to (its `app_id`). */
-  async botInfo(botToken: string, botId: string): Promise<SlackResult<{ bot: { app_id?: string; name?: string } }>> {
-    return this.call('bots.info', botToken, { bot: botId });
+  // ── The app lifecycle (the owner's configuration token) ──
+
+  /** One agent's app made from its manifest (C3 H3: no event block yet). */
+  async manifestCreate(cfgToken: string, manifest: object): Promise<SlackResult<CreatedApp>> {
+    return this.call<CreatedApp>('apps.manifest.create', cfgToken, { manifest: JSON.stringify(manifest) });
   }
 
-  /** A Socket Mode URL (the app token, `connections:write`). */
-  async connectionsOpen(appToken: string): Promise<SlackResult<{ url: string }>> {
-    return this.call('apps.connections.open', appToken);
+  /** The app's manifest replaced (adds the event URL; re-enables events after Slack disabled them). */
+  async manifestUpdate(cfgToken: string, appId: string, manifest: object): Promise<SlackResult> {
+    return this.call('apps.manifest.update', cfgToken, { app_id: appId, manifest: JSON.stringify(manifest) });
+  }
+
+  /** The app removed from the workspace (Remove from Slack, Disconnect, a deleted member). */
+  async manifestDelete(cfgToken: string, appId: string): Promise<SlackResult> {
+    return this.call('apps.manifest.delete', cfgToken, { app_id: appId });
+  }
+
+  /** A new configuration token pair for the refresh token (single flight in `config-token.ts`). */
+  async rotateConfigToken(refresh: string): Promise<SlackResult<{ token: string; refresh_token: string; exp: number; team_id?: string; user_id?: string }>> {
+    return this.call('tooling.tokens.rotate', '', { refresh_token: refresh });
+  }
+
+  /** The Allow's code exchanged for the agent's bot token (C3 I3). */
+  async oauthAccess(clientId: string, clientSecret: string, code: string, redirectUri: string): Promise<SlackResult<OAuthExchange>> {
+    return this.call<OAuthExchange>('oauth.v2.access', '', { client_id: clientId, client_secret: clientSecret, code, redirect_uri: redirectUri });
   }
 
   /** A user's name, workspace and whether they are a bot. */
@@ -147,22 +184,19 @@ export class SlackWeb {
   }
 
   /**
-   * THE one way a message goes into Slack. `kind` must be one of SLACK_KINDS; a room kind and a
-   * routine post go only to a channel (C…/G…), a DM line only to a DM (D…). The text is escaped and
-   * scrubbed here, whatever the caller did. `as` is the agent's name (chat:write.customize).
+   * THE one way a message goes into Slack. `kind` must be one of SLACK_KINDS and goes only to a
+   * channel (C…/G…), never a DM. The text is escaped and scrubbed here, whatever the caller did.
+   * `botToken` is the sending agent's own: it posts under that agent's own app name and photo.
    */
-  async send(kind: SlackKind, botToken: string, channel: string, text: string, o: { thread?: string; as?: { username?: string; icon_emoji?: string } } = {}): Promise<boolean> {
+  async send(kind: SlackKind, botToken: string, channel: string, text: string, o: { thread?: string } = {}): Promise<boolean> {
     if (!(SLACK_KINDS as readonly string[]).includes(kind)) return false;
-    const dm = kind === 'dm-line';
-    if (dm ? !/^D[A-Z0-9]{2,30}$/.test(channel) : !SLACK_CHANNEL_RE.test(channel)) return false;
+    if (!SLACK_CHANNEL_RE.test(channel)) return false;
     if (o.thread !== undefined && !SLACK_TS_RE.test(o.thread)) return false;
     const pieces = splitSlack(slackText(text, { ...(this.home ? { home: this.home } : {}) }));
     if (!pieces.length) return false;
     for (const piece of pieces) {
       const r = await this.call('chat.postMessage', botToken, {
         channel, text: piece, thread_ts: o.thread, unfurl_links: false, unfurl_media: false,
-        username: o.as?.username ? o.as.username.slice(0, 80) : undefined,
-        icon_emoji: o.as?.icon_emoji && /^:[a-z0-9_+-]{1,40}:$/.test(o.as.icon_emoji) ? o.as.icon_emoji : undefined,
       });
       if (!r.ok) return false;
     }

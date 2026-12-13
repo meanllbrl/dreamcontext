@@ -57,7 +57,7 @@ export const KEEPER_EDGE_RECHECK_MS = 15 * 60_000;
 /** An on-demand recheck (a phone tap) asks the edge at most this often. */
 export const KEEPER_EDGE_RECHECK_MIN_MS = 10_000;
 
-export type KeeperReason = 'handsfree';
+export type KeeperReason = 'handsfree' | 'slack';
 export type KeeperPhase = 'off' | 'starting' | 'up' | 'retrying';
 
 export interface KeeperRecord { serverPid: number; pid: number | null; leaseId: string }
@@ -90,6 +90,16 @@ export interface AppListenerLink {
   /** The header `/__share/probe` answers the nonce in; defaults to {@link MAC_PROBE_HEADER}. */
   probeHeader?: string;
   /** The keeper's probe nonce for `/__share/probe` (null = answer none). */
+  setProbeNonce(nonce: string | null): void;
+}
+
+/** The Slack ingress as the keeper needs it (slack-uye-botlari C3 H1). */
+export interface SlackHostLink {
+  /** The Slack host's own key (`config.json` hostKey, App key shape). */
+  key: string;
+  /** The ingress port; null = not listening (the rule answers 503). */
+  port: number | null;
+  /** The keeper's probe nonce for `/slack/probe` (null = answer none). */
   setProbeNonce(nonce: string | null): void;
 }
 
@@ -152,6 +162,9 @@ export class LeaseKeeper {
   private readonly home: string;
   private readonly serverPid: number;
   private hf: { phonePort: number; probeNonce: string | null } | null = null;
+  /** The Slack host (slack-uye-botlari C3 H1): its App-shaped key and its ingress (port null = 503). */
+  private slack: SlackHostLink | null = null;
+  private slackNonce: string | null = null;
   /** The wake standby runs: the base record is held with hands-free off (see setStandby). */
   private standby = false;
   private apps: string[] = [];
@@ -303,6 +316,39 @@ export class LeaseKeeper {
     await this.enqueue(async () => { await this.reconcileEdge(); await this.applyIngress(); });
   }
 
+  /**
+   * The Slack host wanted (from the moment the configuration token is saved until Disconnect) or
+   * let go (null). It needs no phone port and no App listener, is never shed, and its rule goes
+   * only to the Slack ingress (503 while `port` is null).
+   */
+  async setSlack(s: SlackHostLink | null): Promise<void> {
+    if (s && !APP_KEY_RE.test(s.key)) throw new TypeError('setSlack: bad key');
+    if (s && s.port !== null && (!Number.isInteger(s.port) || s.port <= 0 || s.port > 65535)) throw new RangeError('setSlack: bad port');
+    const same = (!s && !this.slack) || (!!s && !!this.slack && s.key === this.slack.key && s.port === this.slack.port);
+    if (same) return;
+    this.slack?.setProbeNonce(null);
+    if (this.slack && (!s || s.key !== this.slack.key)) this.refused.delete(this.slack.key);
+    this.slack = s;
+    this.slackNonce = s ? randomBytes(16).toString('hex') : null;
+    s?.setProbeNonce(this.slackNonce);
+    if (this.closed) return;
+    await this.enqueue(async () => { await this.reconcileEdge(); await this.applyIngress(); });
+  }
+
+  /** The Slack host as a page shows it: its name, whether it is live, whether the edge refused it. */
+  slackHost(): { host: string | null; up: boolean; refused: boolean } {
+    if (!this.slack) return { host: null, up: false, refused: false };
+    const edge = readEdgeRecord(this.home);
+    const host = edge ? appHostname(edge.slug, this.slack.key) : null;
+    return { host, up: !!host && this.hosts().includes(host), refused: this.refused.has(this.slack.key) || this.edgeLacksAppHosts };
+  }
+
+  private slackIngress(): { host: string; port: number | null } | null {
+    if (!this.slack) return null;
+    const edge = readEdgeRecord(this.home);
+    return edge ? { host: appHostname(edge.slug, this.slack.key), port: this.slack.port } : null;
+  }
+
   /** Every hostname live now (base included while hands-free holds it); empty unless up. */
   hosts(): string[] { return this.phase === 'up' && this.lease ? [...this.lease.hosts] : []; }
 
@@ -333,7 +379,8 @@ export class LeaseKeeper {
       leaseId: this.lease?.leaseId ?? null,
       hosts: this.hosts(),
       lastError: this.lastError ? codeOf(this.lastError) : null,
-      refused: Object.fromEntries(this.refused),
+      // The Slack host is never shown as a shared App's refusal.
+      refused: Object.fromEntries([...this.refused].filter(([k]) => k !== this.slack?.key)),
       appHostsMissing: this.appHostsMissing(),
     };
   }
@@ -427,12 +474,14 @@ export class LeaseKeeper {
   /** What should be live: App hosts only while their listener is known and the edge has them. */
   private desired(): { base: boolean; apps: string[] } {
     const apps = this.listener && !this.edgeLacksAppHosts ? this.apps.filter((k) => !this.shed.has(k)) : [];
+    // The Slack host needs no App listener and is never shed (its own exact rule routes it).
+    if (this.slack && !this.edgeLacksAppHosts && !apps.includes(this.slack.key)) apps.push(this.slack.key);
     return { base: !!this.hf || this.standby, apps };
   }
 
   private desiredIngress(hosts: readonly string[], baseHostname: string): LeaseIngress {
     const baseHere = hosts.includes(baseHostname);
-    return { phonePort: this.hf && baseHere ? this.hf.phonePort : null, appPort: this.listener?.port ?? null, baseOff: !this.hf && baseHere };
+    return { phonePort: this.hf && baseHere ? this.hf.phonePort : null, appPort: this.listener?.port ?? null, baseOff: !this.hf && baseHere, slack: this.slackIngress() };
   }
 
   /** The edge half: open, reconcile or end the lease. Never throws: a failure is recorded, and a
@@ -508,7 +557,7 @@ export class LeaseKeeper {
     const client = this.d.client();
     const acquire = (base: boolean): Promise<LeaseTunnel> => acquireLease({
       home: this.home, client, identity: addr.identity, edge: addr.edge, want: { base, apps: d.apps },
-      ingress: { phonePort: base && this.hf ? this.hf.phonePort : null, appPort: this.listener?.port ?? null, baseOff: base && !this.hf },
+      ingress: { phonePort: base && this.hf ? this.hf.phonePort : null, appPort: this.listener?.port ?? null, baseOff: base && !this.hf, slack: this.slackIngress() },
     });
     let lt: LeaseTunnel;
     try {
@@ -638,8 +687,9 @@ export class LeaseKeeper {
     const next = this.desiredIngress(rec.hosts, rec.hostname);
     const baseRouted = next.phonePort !== null;
     try {
-      if (!this.ingress || next.phonePort !== this.ingress.phonePort || next.appPort !== this.ingress.appPort || !!next.baseOff !== !!this.ingress.baseOff) {
-        if (next.phonePort === null && next.appPort === null && !next.baseOff) return;
+      const slackChanged = (next.slack?.host ?? null) !== (this.ingress?.slack?.host ?? null) || (next.slack?.port ?? null) !== (this.ingress?.slack?.port ?? null);
+      if (!this.ingress || next.phonePort !== this.ingress.phonePort || next.appPort !== this.ingress.appPort || !!next.baseOff !== !!this.ingress.baseOff || slackChanged) {
+        if (next.phonePort === null && next.appPort === null && !next.baseOff && !next.slack) return;
         updateLeaseFiles(this.home, rec, next);
         const old = this.sup;
         this.sup = null;
@@ -666,7 +716,9 @@ export class LeaseKeeper {
   private async probeRun(rec: LeaseRecord): Promise<boolean> {
     const phone = this.hf && this.hf.probeNonce ? { nonce: this.hf.probeNonce, header: MAC_PROBE_HEADER } : null;
     const apps = this.listener && this.appNonce ? { nonce: this.appNonce, header: this.listener.probeHeader ?? MAC_PROBE_HEADER } : null;
-    const target = tunnel.leaseProbeTarget({ hosts: rec.hosts, baseHostname: rec.hostname, phone, apps });
+    const sl = this.slackIngress();
+    const slack = sl && this.slackNonce ? { host: sl.host, nonce: this.slackNonce, header: MAC_PROBE_HEADER } : null;
+    const target = tunnel.leaseProbeTarget({ hosts: rec.hosts, baseHostname: rec.hostname, phone, apps, slack });
     // The last answer is logged on a miss: a run that "did not reach its hosts" while the host
     // answered from outside (owner report 2026-12-13) could not be told apart from a dead route.
     const probe = this.d.probe ?? ((t: tunnel.ProbeTarget) => tunnel.probeReachable(t.url, t.nonce, {
@@ -739,7 +791,7 @@ export class LeaseKeeper {
       },
     };
     sup = make({
-      bin: this.bin!, macDir: macStoreDir(this.home), phonePort: ingress.phonePort ?? ingress.appPort ?? 0, fixed: null,
+      bin: this.bin!, macDir: macStoreDir(this.home), phonePort: ingress.phonePort ?? ingress.appPort ?? ingress.slack?.port ?? 0, fixed: null,
       lease: { hostname: lt.hostname, tunnelId: lt.tunnelId, credentialsFile: lt.credentialsFile, configFile: lt.configFile },
       serverPid: this.serverPid, refreshLease: () => this.refreshLease(),
     }, events);
@@ -762,7 +814,7 @@ export class LeaseKeeper {
     const d = this.desired();
     if (!addr || this.closed || (!d.base && d.apps.length === 0)) return null;
     try {
-      const ingress: LeaseIngress = { phonePort: d.base && this.hf ? this.hf.phonePort : null, appPort: this.listener?.port ?? null, baseOff: d.base && !this.hf };
+      const ingress: LeaseIngress = { phonePort: d.base && this.hf ? this.hf.phonePort : null, appPort: this.listener?.port ?? null, baseOff: d.base && !this.hf, slack: this.slackIngress() };
       const lt = await acquireLease({ home: this.home, client: this.d.client(), identity: addr.identity, edge: addr.edge, want: d, ingress });
       this.lease = readLeaseRecord(this.home);
       this.leaseFromLegacyEdge = !!lt.edgeLacksAppHosts;

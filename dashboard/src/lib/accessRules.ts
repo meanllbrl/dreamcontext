@@ -26,12 +26,12 @@ export interface AccessPeople { people: AccessPerson[]; tools: string[]; tamper:
 export interface ListedTool { name: string; full: string; description: string }
 export type ServerTools = { server: string; ok: true; tools: ListedTool[] } | { server: string; ok: false; error: string };
 
-export type CardChoice = 'always' | 'once' | 'typed' | 'deny' | 'send' | 'drop';
+export type CardChoice = 'always' | 'once' | 'typed' | 'deny' | 'send' | 'drop' | 'approve' | 'reject';
 
-/** An open access or draft card, as the Mac shows it. */
+/** An open access, draft or (Slack) request card, as the Mac shows it. */
 export interface AccessCardView {
   id: string;
-  card: 'access' | 'draft';
+  card: 'access' | 'draft' | 'request';
   scope: AccessScope;
   target: string;
   roomTitle: string;
@@ -49,6 +49,8 @@ export interface AccessCardView {
   why?: string;
   files?: string[];
   voice?: string;
+  /** A request card: what the agent was asked to do, shown whole (slack-uye-botlari C2). */
+  summary?: string;
   choices: { choice: CardChoice; label: string }[];
 }
 

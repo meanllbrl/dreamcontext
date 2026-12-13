@@ -19,11 +19,13 @@ import { join } from 'node:path';
 import { readJsonUnder, writeJsonUnder, type RoomKey } from '../../lib/telegram/config.js';
 import { ACCESS_SCOPE_RE, PERSON_ID_RE, accessBase } from '../../lib/access/profiles.js';
 
-export type CardKind = 'access' | 'draft';
-/** The access card's four choices (D11, drawing A) and the draft card's two. */
+export type CardKind = 'access' | 'draft' | 'request';
+/** The access card's four choices (D11, drawing A), the draft card's two and a request card's two. */
 export type AccessChoice = 'always' | 'once' | 'typed' | 'deny';
 export type DraftChoice = 'send' | 'drop';
-export type CardChoice = AccessChoice | DraftChoice;
+/** A room request card (slack-uye-botlari C2): Onayla / Reddet, never `send|drop`. */
+export type RequestChoice = 'approve' | 'reject';
+export type CardChoice = AccessChoice | DraftChoice | RequestChoice;
 
 export const CARD_ID_RE = /^[a-f0-9]{16}$/;
 /** How long "Kendim yazayım" waits for his next private text (D11). */
@@ -38,8 +40,12 @@ export const ROOM_OPEN_CARDS_MAX = 5;
 export interface AccessCard {
   id: string;
   card: CardKind;
-  /** The binding the card rides (its bot's private chat): `ActiveBinding.key`. */
+  /** The card's agent (`AgentLink.key`): a Telegram binding's key, or `slack:<scope>:<target>`. Its
+   *  room is found through the registry by this key (slack-uye-botlari C2 "card addresses"). */
   bot: string;
+  /** The Telegram binding that carries the card's copy when it is not `bot` itself (a Slack agent's
+   *  copy rides its own bot, else the Super's). Absent: the copy, if any, rides `bot`. */
+  copyBot?: string;
   target: string;
   room: RoomKey;
   roomTitle: string;
@@ -68,10 +74,18 @@ export interface AccessCard {
   at: number;
   /** The Telegram copy's message. */
   tg?: { messageId: number };
+  /** A request card: the hash of the request's words and summary the card showed (Onayla presses
+   *  only while the request still matches it). */
+  wordsHash?: string;
+  /** A request card: the request's summary, shown whole. */
+  summary?: string;
   /** "Kendim yazayım" pressed on Telegram: his next private text fills it until this time. */
   capture?: number;
   answered?: { choice: CardChoice; at: number; via: 'telegram' | 'mac' };
 }
+
+/** The Telegram binding a card's copy rides (its press and its close go through it). */
+export const copyBotOf = (c: Pick<AccessCard, 'bot' | 'copyBot'>): string => c.copyBot ?? c.bot;
 
 interface CardFile { v: 1; cards: AccessCard[] }
 
@@ -81,12 +95,12 @@ export function cardsFile(scope: string, home: string = homedir()): string {
 }
 
 const isStr = (v: unknown): v is string => typeof v === 'string';
-const CHOICES = new Set(['always', 'once', 'typed', 'deny', 'send', 'drop']);
+const CHOICES = new Set(['always', 'once', 'typed', 'deny', 'send', 'drop', 'approve', 'reject']);
 
 function isCard(v: unknown): v is AccessCard {
   const c = v as Record<string, unknown> | null;
-  return !!c && isStr(c.id) && CARD_ID_RE.test(c.id) && (c.card === 'access' || c.card === 'draft')
-    && isStr(c.bot) && isStr(c.target) && (typeof c.room === 'number' || isStr(c.room)) && isStr(c.roomTitle)
+  return !!c && isStr(c.id) && CARD_ID_RE.test(c.id) && (c.card === 'access' || c.card === 'draft' || c.card === 'request')
+    && isStr(c.bot) && (c.copyBot === undefined || isStr(c.copyBot)) && isStr(c.target) && (typeof c.room === 'number' || isStr(c.room)) && isStr(c.roomTitle)
     && (c.carrier === 'telegram' || c.carrier === 'slack') && isStr(c.person) && PERSON_ID_RE.test(c.person) && isStr(c.personLabel)
     && Array.isArray(c.words) && (c.words as unknown[]).every(isStr) && isStr(c.topic) && (c.kind === 'info' || c.kind === 'change')
     && typeof c.at === 'number'
@@ -131,9 +145,10 @@ export function getCard(scope: string, id: string, home: string = homedir()): Ac
 }
 
 /** The open (unanswered) cards: all, or a room's, or one person's in a room. */
-export function openCards(scope: string, home: string = homedir(), where?: { bot?: string; room?: RoomKey; person?: string; card?: CardKind }): AccessCard[] {
+export function openCards(scope: string, home: string = homedir(), where?: { bot?: string; room?: RoomKey; person?: string; card?: CardKind; requestId?: string }): AccessCard[] {
   return readCards(scope, home).filter((c) => !c.answered
     && (where?.bot === undefined || c.bot === where.bot)
+    && (where?.requestId === undefined || c.requestId === where.requestId)
     && (where?.room === undefined || c.room === where.room)
     && (where?.person === undefined || c.person === where.person)
     && (where?.card === undefined || c.card === where.card));
@@ -149,7 +164,8 @@ export function claimCard(scope: string, id: string, choice: CardChoice, via: 't
   const cards = readCards(scope, home);
   const c = cards.find((x) => x.id === id);
   if (!c || c.answered) return null;
-  const fits = c.card === 'access' ? ['always', 'once', 'typed', 'deny'].includes(choice) : ['send', 'drop'].includes(choice);
+  const fits = c.card === 'access' ? ['always', 'once', 'typed', 'deny'].includes(choice)
+    : c.card === 'request' ? ['approve', 'reject'].includes(choice) : ['send', 'drop'].includes(choice);
   if (!fits) return null;
   // "Bu konuda hep cevap ver" needs a topic to save (a judge that failed proposed none).
   if (choice === 'always' && !c.topic) return null;
