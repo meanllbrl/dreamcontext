@@ -12,6 +12,7 @@
  * cache (no network).
  */
 import { describe, it, expect, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { createElement } from '../../dashboard/node_modules/react/index.js';
 import { renderToStaticMarkup } from '../../dashboard/node_modules/react-dom/server.node.js';
 import type { ScorecardData, ScoreRun } from '../../dashboard/src/lib/scorecardModel.js';
@@ -24,6 +25,7 @@ vi.mock('../../dashboard/src/context/VaultContext.js', () => ({
 vi.mock('../../dashboard/src/components/aiteam/RunDocumentTile.js', () => ({ RunDocumentTile: () => null }));
 
 const { ScorecardCard } = await import('../../dashboard/src/components/sleepy/super/ScorecardCard.js');
+const { SuperScoreEntry, SuperScoreInPlace, scoreEntryLine } = await import('../../dashboard/src/components/sleepy/super/SuperScoreEntry.js');
 const { ruleFlagOf } = await import('../../dashboard/src/lib/scorecardModel.js');
 const { I18nProvider } = await import('../../dashboard/src/context/I18nContext.js');
 const { QueryClient, QueryClientProvider } = await import('../../dashboard/node_modules/@tanstack/react-query/build/modern/index.js');
@@ -135,5 +137,41 @@ describe('main\'s stage keeps the Super\'s Scorecard alone (D8, mirror of the st
     expect(missingMemberCards({ containers: win, groups: [] }, true)).toEqual([]);
     // A member's stage still gets all four.
     expect(missingMemberCards(empty).map((c) => c.ref)).toEqual(['routines', 'instructions', 'settings', 'scorecard']);
+  });
+});
+
+describe('the Super\'s Scorecard from Today, no new tab (owner 13 Dec)', () => {
+  it('Today\'s row says the average and how many, or that there are none yet', () => {
+    const rated = (n: string) => `${n} rated`;
+    expect(scoreEntryLine(4.25, 5, rated, 'No ratings yet')).toBe('★ 4.3 · 5 rated');
+    expect(scoreEntryLine(null, 0, rated, 'No ratings yet')).toBe('No ratings yet');
+    const html = render('super', createElement(SuperScoreEntry, { onOpen: () => {} }));
+    expect(html).toContain('data-testid="today-scorecard-entry"');
+    expect(html).toContain('class="today-job-btn"');
+    expect(html).toContain('>Scorecard<');
+    expect(html).toContain('★ 3.6 · 4 rated');
+  });
+
+  it('opens the card in Today\'s place with a back row to Today', () => {
+    const html = render('super', createElement(SuperScoreInPlace, { name: 'Super Agent', onBack: () => {} }));
+    expect(html).toContain('data-testid="today-scorecard-back"');
+    expect(html).toContain('Today</button>');
+    expect(html).not.toContain('sc-criteria');
+  });
+
+  it('the Mac: the head chip and the row open it in Today, never as a panel tab', () => {
+    const surface = readFileSync(new URL('../../dashboard/src/components/sleepy/super/SuperSurface.tsx', import.meta.url), 'utf8');
+    expect(surface).toContain("props.mainScorecard?.('headline', { onOpen: openTodayScore })");
+    expect(surface).not.toContain('openMemberCard(MAIN_MEMBER_CARD_REF)');
+    expect(surface).toContain("only: <SuperScoreInPlace name={t('super.centre.name')} onBack={() => setTodayScore(false)} />");
+    expect(surface).toContain('beforeWork: <SuperScoreEntry onOpen={openTodayScore} />');
+    expect(surface).toMatch(/const openTodayScore = \(\) => \{\n    setTodayScore\(true\);\n    termLeave\(\);\n    leaveBrowser\(\);\n    ptabs\.pick\('today'\);/);
+  });
+
+  it('the phone: main\'s Agenda tab has the same row and opens the card in place', () => {
+    const src = readFileSync(new URL('../../dashboard/src/components/phone/PhoneSuperDoors.tsx', import.meta.url), 'utf8');
+    expect(src).toContain('scorecard={scorecard ? title : undefined} />');
+    expect(src).toContain('only: <SuperScoreInPlace name={scorecard} phone onBack={() => setScoreOpen(false)} />');
+    expect(src).toContain('beforeWork: <SuperScoreEntry onOpen={() => setScoreOpen(true)} />');
   });
 });

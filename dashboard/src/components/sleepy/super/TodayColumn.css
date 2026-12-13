@@ -437,3 +437,18 @@
 .super-page-body > .panel-browser { position: absolute; inset: 0; }
 /* The Terminal tab's shell fills the body as the browser does (the body is not a flex box). */
 .super-page-body > .panel-terminal { position: absolute; inset: 0; flex: none; }
+/* The Super's Scorecard from Today (SuperScoreEntry): Today's own row at the top, and the card in
+   Today's place with a "‹ Today" back row; no panel tab. */
+.today-score-entry { margin: 0 0 var(--space-2); border-bottom: 1px solid var(--color-border); border-radius: var(--radius-md) var(--radius-md) 0 0; }
+.today-score-star { color: var(--color-accent); font-size: 13px; line-height: 18px; }
+.today-score-entry .today-line { grid-column: 2 / 3; }
+.today-score-chev { grid-column: 3; grid-row: 1 / span 2; display: inline-grid; place-items: center; color: var(--color-text-tertiary); }
+.today-score { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.today-score-back { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; min-height: 32px; padding: 0 var(--space-2) 0 var(--space-1); border: 0; background: transparent; font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); color: var(--color-text-secondary); cursor: pointer; border-radius: var(--radius-sm); }
+.today-score-back:hover { color: var(--color-text); background: var(--color-bg-secondary); }
+.today-score-back:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+.today-col[data-touch='true'] .today-score-entry { margin: 0 0 var(--space-2); border-radius: 0; }
+.today-col[data-touch='true'] .today-score-entry .today-job-btn { grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; }
+.today-col[data-touch='true'] .today-score-entry .today-line { grid-column: 2 / 3; }
+.today-col[data-touch='true'] .today-score-back { min-height: 44px; padding: 0 16px 0 12px; font-size: 15px; color: var(--pg-ink, var(--color-text)); }
+.today-col[data-touch='true'] .today-score > .mcb-body, .today-col[data-touch='true'] .today-score > :not(.today-score-back) { padding-left: 16px; padding-right: 16px; }

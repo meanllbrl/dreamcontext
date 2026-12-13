@@ -5,6 +5,7 @@ import type { ApiClient } from '../../api/client';
 import { agentFileUrl } from '../../api/client';
 import type { PadStatus, SuperDigestWire, SuperId, SuperStateView } from '../../lib/superTypes';
 import { SuperAgenda, type ThreadPress } from '../sleepy/super/SuperAgenda';
+import { SuperScoreEntry, SuperScoreInPlace } from '../sleepy/super/SuperScoreEntry';
 import { agendaWaitingCount, type AgendaRow } from '../sleepy/super/superHandover';
 import { digestToNotepadInput } from '../sleepy/super/phoneDigest';
 import { superRoute } from '../sleepy/super/superApi';
@@ -255,6 +256,8 @@ export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, jobs 
   }, [focusSection, tab, hasInput]);
   // The Super's Scorecard, opened from the Stage tab's first row; leaving the tab closes it.
   const [scoreOpen, setScoreOpen] = useState(false);
+  // Search is about the lists: opening it brings them back.
+  useEffect(() => { if (searchOpen) setScoreOpen(false); }, [searchOpen]);
   useEffect(() => { if (tab !== 'stage') setScoreOpen(false); }, [tab]);
   const openEntry = (e: StageEntry) => {
     if (e.url) { window.open(e.url, '_blank', 'noopener,noreferrer'); return; }
@@ -297,7 +300,7 @@ export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, jobs 
     >
       {tab === 'agenda'
         ? <AgendaTab input={input} jobs={jobs} onJob={onJob} onPadStatus={onPadStatus} onLater={onLater} onWriteAbout={onWriteAbout} onThread={onThread} threadRowKey={threadRowKey}
-            searchOpen={searchOpen} query={query} onSearch={onSearch} onQuery={setQuery} />
+            searchOpen={searchOpen} query={query} onSearch={onSearch} onQuery={setQuery} scorecard={scorecard ? title : undefined} />
         : scorecard && scoreOpen
           ? (
             <div className="pg-super-score" data-testid="phone-stage-scorecard">
@@ -362,7 +365,7 @@ export function ViewerLayer({ onClose, children }: { onClose: () => void; childr
   return <>{children}</>;
 }
 
-function AgendaTab({ input, jobs, onJob, onPadStatus, onLater, onWriteAbout, onThread, threadRowKey, searchOpen, query, onSearch, onQuery }: {
+function AgendaTab({ input, jobs, onJob, onPadStatus, onLater, onWriteAbout, onThread, threadRowKey, searchOpen, query, onSearch, onQuery, scorecard }: {
   input: ReturnType<typeof digestToNotepadInput> | null;
   jobs: readonly SuperJobWire[];
   onJob?: (conversationId: string) => void;
@@ -376,9 +379,14 @@ function AgendaTab({ input, jobs, onJob, onPadStatus, onLater, onWriteAbout, onT
   query: string;
   onSearch: (open: boolean) => void;
   onQuery: (q: string) => void;
+  /** The main Super's sheet: its Scorecard row at the top, the card in place (no new screen). */
+  scorecard?: string;
 }) {
   const { t } = useI18n();
   const dismiss = usePhoneSheetDismiss();
+  const [scoreOpen, setScoreOpen] = useState(false);
+  // Search is about the lists: opening it brings them back.
+  useEffect(() => { if (searchOpen) setScoreOpen(false); }, [searchOpen]);
   // The running jobs are the Agenda's own Working lines (the desktop's rows): a press opens that job's chat.
   // The column has no search of its own (the Mac's tab row drives it): the sheet's head row carries it.
   const [picked, setPicked] = useState<string | null>(null);
@@ -403,6 +411,9 @@ function AgendaTab({ input, jobs, onJob, onPadStatus, onLater, onWriteAbout, onT
         filter={false}
         working={working}
         ctl={ctl}
+        {...(scorecard !== undefined ? (scoreOpen
+          ? { only: <SuperScoreInPlace name={scorecard} phone onBack={() => setScoreOpen(false)} /> }
+          : { beforeWork: <SuperScoreEntry onOpen={() => setScoreOpen(true)} /> }) : {})}
         onLater={onLater}
         onShowChild={() => { /* the phone never shows a child */ }}
         onShowQuestion={() => dismiss()}

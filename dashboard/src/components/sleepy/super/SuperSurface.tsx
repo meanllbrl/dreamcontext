@@ -61,7 +61,7 @@ import { MemberAgendaTasks, MemberApprovalBand, MemberOpeningLine, MemberRefusal
 import { memberPanelSlots } from './MemberPanel';
 import { memberKey, useHoldsPanel } from './memberDrafts';
 import { setMemberPanelOpen, setMemberTab, useMemberPanelChoice, useMemberTab } from './memberTabs';
-import { MAIN_MEMBER_CARD_REF, MEMBER_CARD_IDS, type MemberCardRef } from '../../../lib/superTypes';
+import { MAIN_MEMBER_CARD_REF, type MemberCardRef } from '../../../lib/superTypes';
 import type { MemberCardVariant } from './MemberStage';
 import { TaskStrip } from './TaskStrip';
 import { planPage, type PagePanel } from './superPage';
@@ -73,6 +73,7 @@ import { readPanelBrowser, subscribePanelBrowser } from './panelBrowserStore';
 import { useHasFrame } from '../chat/ChatSidePanel';
 import type { PanelBrowserAnswer } from './superApi';
 import { TodayTabActions, agendaDayName, todayTabLabel, type TodayCtl } from './TodayTabActions';
+import { SuperScoreEntry, SuperScoreInPlace } from './SuperScoreEntry';
 import { readPanelWant, writePanelWant, type PanelWant } from './panelWidthStore';
 import { cardFileOf, pageOf, panelActionsOf } from './panelActions';
 import { revealCardFile } from '../../../lib/reveal';
@@ -566,12 +567,15 @@ export function SuperSurface(props: SuperSurfaceProps) {
   const [todaySearch, setTodaySearch] = useState(false);
   const [todayQuery, setTodayQuery] = useState('');
   const [todayAdding, setTodayAdding] = useState(false);
+  // The Super's Scorecard shown in Today's place (owner 13 Dec: no new tab): the tab row's own
+  // actions (another day, search, add) are about the lists, so they bring the lists back.
+  const [todayScore, setTodayScore] = useState(false);
   const todayCtl = useMemo<TodayCtl>(() => ({
     picked: todayPicked, searchOpen: todaySearch, query: todayQuery, adding: todayAdding,
-    onPick: (d) => { setTodayPicked(d); setTodayAdding(false); },
-    onSearch: (open) => { setTodaySearch(open); if (open) setTodayAdding(false); },
+    onPick: (d) => { setTodayPicked(d); setTodayAdding(false); setTodayScore(false); },
+    onSearch: (open) => { setTodaySearch(open); if (open) { setTodayAdding(false); setTodayScore(false); } },
     onQuery: setTodayQuery,
-    onAdding: setTodayAdding,
+    onAdding: (open) => { setTodayAdding(open); if (open) setTodayScore(false); },
   }), [todayPicked, todaySearch, todayQuery, todayAdding]);
   // The widths he dragged the panel to (C15): Today's and a card's, per Mac.
   const [panelWant, setPanelWant] = useState<PanelWant>(() => readPanelWant());
@@ -1553,8 +1557,6 @@ export function SuperSurface(props: SuperSurfaceProps) {
   const openMemberCard = (ref: MemberCardRef) => {
     const c = state.containers.find((k) => k.kind === 'member' && k.ref === ref);
     if (c) actions.onSideBySide(c.id);
-    // Main's record from before its Scorecard: the write itself adds the card first (inbox.ts).
-    else if (!member && ref === MAIN_MEMBER_CARD_REF) onLayout({ cards: [{ id: MEMBER_CARD_IDS[ref], place: 'float' }], view: { mode: 'half', card: MEMBER_CARD_IDS[ref] } });
     else return;
     setPageSide('panel');
   };
@@ -1573,6 +1575,16 @@ export function SuperSurface(props: SuperSurfaceProps) {
     ? memberPanelSlots({ ...member, card: (ref, v) => member.card?.(ref, v, { onOpen: openMemberCard }) }, !!superSession && !member.refusal, memberTabNow, memberWaiting)
     : null;
   const memberName = member ? (memberAgent?.title || member.slug) : '';
+  /** The head chip and Today's row: the Scorecard in Today's place, Today selected (no tab). */
+  const openTodayScore = () => {
+    setTodayScore(true);
+    termLeave();
+    leaveBrowser();
+    ptabs.pick('today');
+    setPageSide('panel');
+  };
+  // The Super's own page only: a member's page has its own Scorecard section.
+  const scoreHere = !member && !!props.page && !!props.mainScorecard;
   const renderAgenda = (size: AgendaSize, working?: ComponentProps<typeof SuperAgenda>['working'], ctl?: TodayCtl) => (
     <SuperAgenda
       ctl={ctl}
@@ -1609,7 +1621,9 @@ export function SuperSurface(props: SuperSurfaceProps) {
       {...(memberSlots && size === 'column' ? {
         head: memberSlots.head, filter: false, done: false, beforeWork: memberSlots.beforeWork, afterWork: memberSlots.afterWork, memberLook: true,
         emptyHint: null, only: memberSlots.only,
-      } : {})}
+      } : scoreHere && size === 'column' ? (todayScore
+        ? { filter: false, only: <SuperScoreInPlace name={t('super.centre.name')} onBack={() => setTodayScore(false)} /> }
+        : { beforeWork: <SuperScoreEntry onOpen={openTodayScore} /> }) : {})}
     />
   );
   const pillItem = (id: string): OthersItem => {
@@ -1957,7 +1971,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
               chat={plan.chat}
               telegramMember={memberTelegram}
               who={member ? <MemberStageHead info={member} onName={props.page ? openMemberProfile : undefined} /> : undefined}
-              rating={!member ? props.mainScorecard?.('headline', { onOpen: () => openMemberCard(MAIN_MEMBER_CARD_REF) }) : undefined}
+              rating={!member ? props.mainScorecard?.('headline', { onOpen: openTodayScore }) : undefined}
               onProfile={member ? openMemberProfile : undefined}
               agenda={(
                 <>
