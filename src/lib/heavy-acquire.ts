@@ -12,6 +12,7 @@ import {
   heavySlotPaths,
   heavySlotsHeld,
   isHardStop,
+  runningByProject,
   limitOfReading,
   machineStepLimit,
   stepsHeld,
@@ -21,7 +22,7 @@ import {
 } from './builder-tools.js';
 import { lightStepsAllowed, readHeavyLimit } from './heat.js';
 import type { WaitParts } from './run-ledger.js';
-import { QUEUE_KEEP_MS, QueuePlace, fastSlotLimit, ordered, readTickets, ticketRow, type QueueLine } from './heavy-queue.js';
+import { HEAVY_CANCELLED_EXIT, QUEUE_KEEP_MS, QueuePlace, checkoutId, fastSlotLimit, ordered, projectId, readTickets, ticketRow, type QueueLine } from './heavy-queue.js';
 
 /**
  * The heavy lock as `builder heavy` and `builder test` take it, with the one message both print
@@ -43,11 +44,18 @@ export interface HeavyAcquireOpts {
   heavyLimit?: () => Promise<number | LimitReading>;
   ps: () => string;
   /** This check's place in line. Absent: no queue, the lock is raced as it always was. */
-  job?: { key: string; size: number; label: string; line: QueueLine; shared?: boolean; /** False while the step cannot run now (its browser slot is busy): it then holds no one back. */ ready?: () => boolean };
+  job?: {
+    key: string; size: number; label: string; line: QueueLine; shared?: boolean;
+    /** False while the step cannot run now (its browser slot is busy): it then holds no one back. */ ready?: () => boolean;
+    /** Its project and checkout (default: read from `cwd` and `lockPath`): the fair turn's unit, and what a cancel finds. */
+    project?: string; checkout?: string;
+  };
   /** A line for the waiter, printed as it starts waiting and every {@link WAIT_NOTE_MS}. */
   note?: (line: string) => void;
   /** With a bare-number reader only: may light steps go on although the limit is 1 (no hard stop)? Tests inject it. */
   lightOk?: () => Promise<boolean>;
+  /** Was this job cancelled (`builder heavy --cancel`)? A signal in line then ends it with {@link HEAVY_CANCELLED_EXIT}. */
+  cancelled?: () => boolean;
 }
 
 export const WAIT_NOTE_MS = 60_000;
@@ -99,7 +107,11 @@ function limitParts(r: Reading): Pick<WaitParts, 'limit' | 'limitWhy'> {
   return r.why ? { limit: r.limit, limitWhy: r.why } : { limit: r.limit };
 }
 
-export async function acquireHeavyReporting(o: HeavyAcquireOpts): Promise<HeavyAcquired> {
+export async function acquireHeavyReporting(opts: HeavyAcquireOpts): Promise<HeavyAcquired> {
+  // Every ticket and slot names its project (the fair turn across projects) and its checkout (a cancel).
+  const o: HeavyAcquireOpts = opts.job
+    ? { ...opts, job: { ...opts.job, project: opts.job.project ?? projectId(opts.cwd), checkout: opts.job.checkout ?? checkoutId(opts.lockPath) } }
+    : opts;
   const first = await readOnce(o);
   const waitS = o.maxWaitS ?? (first.limit === 1 ? HEAVY_HOT_WAIT_S : HEAVY_DEFAULT_WAIT_S);
   const started = Date.now();
@@ -115,6 +127,7 @@ export async function acquireHeavyReporting(o: HeavyAcquireOpts): Promise<HeavyA
   const queued = Date.now();
   const shared = o.job?.shared === true;
   const place = o.job && !shared ? QueuePlace.enter(heavyQueueDir(o.lockPath), o.job, Date.now()) : null;
+  const meta = o.job?.project ? { project: o.job.project } : undefined;
   const tell = waitNotes(o, place, o.lockPath, 'heavy');
   let entry: Reading | null = fellBack ? null : first; // after a fall-back the limit is read afresh
   let cur: Reading = first;
@@ -123,7 +136,7 @@ export async function acquireHeavyReporting(o: HeavyAcquireOpts): Promise<HeavyA
   let slotNotes: (now: number) => void = () => {};
   const waits: WaitParts = { lockMs: 0, slotFullMs: 0, slotLineMs: 0, ...limitParts(first), fastMs };
   let tick = queued;
-  const undoPark = parkOnSignal(() => { place?.park(Date.now()); (slotPlace as QueuePlace | null)?.park(Date.now()); });
+  const undoPark = parkOnSignal(() => { place?.park(Date.now()); (slotPlace as QueuePlace | null)?.park(Date.now()); }, cancelExit(o));
   const held = await acquireHeavy(o.cwd, {
     waitMs: Math.max(0, waitS * 1000 - (Date.now() - started)),
     slotDir: o.slotDir,
@@ -135,6 +148,7 @@ export async function acquireHeavyReporting(o: HeavyAcquireOpts): Promise<HeavyA
       return cur.limit;
     },
     noRepoLock: shared,
+    meta,
     onLimit: () => { waits.limit = cur.limit; if (cur.why) waits.limitWhy = cur.why; else delete waits.limitWhy; },
     // Outside a hard stop the light line runs on its own budget: a heavy step is not held back by
     // light ones. At a hard stop the whole machine is one budget (owner, 2026-11-29).
@@ -144,7 +158,7 @@ export async function acquireHeavyReporting(o: HeavyAcquireOpts): Promise<HeavyA
       tick = Date.now();
       waits.lockMs = tick - queued;
       if (o.job) {
-        slotPlace = QueuePlace.enter(heavySlotQueueDir(o.slotDir), o.job, Date.now());
+        slotPlace = QueuePlace.enter(heavySlotQueueDir(o.slotDir), o.job, Date.now(), () => runningByProject(heavySlotPaths(o.slotDir)));
         slotNotes = waitNotes(o, slotPlace, null, 'heavy slot');
       }
     },
@@ -179,13 +193,27 @@ const SIGNALS = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 } as const;
  * While a check waits in line, a kill (the agent's Bash timeout sends SIGTERM) parks its places
  * first, so the same command takes them back: no waiter dies leaving a ghost. Returns the undo.
  */
-export function parkOnSignal(park: () => void): () => void {
+export function parkOnSignal(park: () => void, exitCode: () => number | undefined = () => undefined): () => void {
   const hs = (Object.keys(SIGNALS) as (keyof typeof SIGNALS)[]).map((sig) => {
-    const h = () => { try { park(); } catch { /* the place is a courtesy */ } process.exit(128 + SIGNALS[sig]); };
+    const h = () => {
+      try { park(); } catch { /* the place is a courtesy */ }
+      let code: number | undefined;
+      try { code = exitCode(); } catch { code = undefined; }
+      process.exit(code ?? 128 + SIGNALS[sig]);
+    };
     process.once(sig, h);
     return [sig, h] as const;
   });
   return () => { for (const [sig, h] of hs) process.off(sig, h); };
+}
+
+/** A waiter stopped by `builder heavy --cancel` says so and exits as cancelled; any other signal keeps its code. */
+function cancelExit(o: HeavyAcquireOpts): () => number | undefined {
+  return () => {
+    if (!o.cancelled?.()) return undefined;
+    o.note?.('CANCELLED in line (builder heavy --cancel): nothing ran, its place is dropped');
+    return HEAVY_CANCELLED_EXIT;
+  };
 }
 
 /** Its turn, and whether the step could use it: a step that cannot run now says so and stops holding the line. The turn is asked either way: it is the heartbeat. */
@@ -199,7 +227,7 @@ function turnOf(place: QueuePlace, now: number, ready: (() => boolean) | undefin
 
 /** `hot`: a hard stop came while waiting, the job goes to the one heavy line. `reading`: the last one taken. */
 async function tryFast(o: HeavyAcquireOpts, job: NonNullable<HeavyAcquireOpts['job']>, first: Reading, waitS: number): Promise<{ held: HeavyHold | null; hot: boolean; busy: string | null; reading: Reading }> {
-  const place = QueuePlace.enter(fastQueueDir(o.slotDir), job, Date.now());
+  const place = QueuePlace.enter(fastQueueDir(o.slotDir), job, Date.now(), () => runningByProject(fastSlotPaths(o.slotDir)));
   const tell = waitNotes(o, place, null, 'fast');
   let cur = first;
   let hot = false;
@@ -213,11 +241,12 @@ async function tryFast(o: HeavyAcquireOpts, job: NonNullable<HeavyAcquireOpts['j
     hot = n === 0;
     return n;
   };
-  const undoPark = parkOnSignal(() => place.park(Date.now()));
+  const undoPark = parkOnSignal(() => place.park(Date.now()), cancelExit(o));
   const held = await acquireFastSlot({
     waitMs: waitS * 1000, paths: fastSlotPaths(o.slotDir), limit,
     // The fast line's own budget: only fast holders count (a heavy step never holds a light one back).
     room: () => FAST_SLOTS - fastSlotsHeld(o.slotDir),
+    meta: job.project ? { project: job.project } : undefined,
     turn: (now) => { const mine = place.myTurn(now); if (!mine) tell(now); return mine; },
   });
   undoPark();
@@ -266,8 +295,13 @@ export function queueReport(lockPath: string, slotDir: string, ps: () => string,
     `heavy slots: ${heavyHolders(slotDir, ps)}`,
     `fast slots: ${fastHolders(slotDir, ps)}`,
   ];
-  for (const [line, dir] of [['heavy', heavyQueueDir(lockPath)], ['heavy slot', heavySlotQueueDir(slotDir)], ['fast', fastQueueDir(slotDir)]] as const) {
-    const all = ordered(readTickets(dir, nowMs), nowMs);
+  const lines: Array<[string, string, Record<string, number>]> = [
+    ['heavy', heavyQueueDir(lockPath), {}],
+    ['heavy slot', heavySlotQueueDir(slotDir), runningByProject(heavySlotPaths(slotDir))],
+    ['fast', fastQueueDir(slotDir), runningByProject(fastSlotPaths(slotDir))],
+  ];
+  for (const [line, dir, running] of lines) {
+    const all = ordered(readTickets(dir, nowMs), nowMs, running);
     out.push(`${line} line: ${all.length === 0 ? 'empty' : `${all.length} waiting or parked`}`);
     all.forEach((t, i) => out.push(`  ${ticketRow(t, i, nowMs)}`));
   }

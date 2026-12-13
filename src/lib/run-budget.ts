@@ -836,6 +836,26 @@ export function recordHarness(path: string, scope: BudgetScope, target: string, 
   }
 }
 
+/**
+ * A run stopped with `builder heavy --cancel` proved nothing: its count is given back, it is no
+ * red, and the `--because` it started on (its overrun row, written by {@link recordStart} at
+ * `startedMs`) is given back too, so the same run may be asked for again on the same terms.
+ */
+export function recordCancelled(path: string, scope: BudgetScope, target: string, startedMs: number, nowMs: number): void {
+  try {
+    const file = readBudget(path);
+    const key = scopeKey(scope, target);
+    const b = file.buckets[key];
+    if (!b) return;
+    b.runs = Math.max(0, b.runs - 1);
+    b.last = new Date(nowMs).toISOString();
+    const at = new Date(startedMs).toISOString();
+    const i = file.overruns.findIndex((o) => o.bucket === key && o.at === at);
+    if (i >= 0) file.overruns.splice(i, 1);
+    writeBudget(path, file, nowMs);
+  } catch { /* the budget never fails a check */ }
+}
+
 /** A reason a reader can use: the flag is the way out, so it must say something. */
 export const validReason = (reason: string | undefined): reason is string => (reason ?? '').trim().length >= 10;
 
