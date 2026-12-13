@@ -1950,12 +1950,6 @@ export interface CrewHandle {
    *  channel (sahip-karti-yerinde K6): resolves true once the registry has seen that frame (the
    *  wait closed by its card id), false when it could not go in. Only the server calls it. */
   sendOwnerReceipt?(text: string, mark: OwnerReceiptMark): Promise<boolean>;
-  /** Answer a request the process holds open right now, the way the window's card does:
-   *  `respond` builds the answer from the request (request-answer.ts) or refuses it (null).
-   *  False when that request is not open here or `respond` refused. For `super allow` and
-   *  `super answer` when the window does not answer (field 2026-11-13: an app in the background
-   *  held a Bypass child's permission for minutes). Only the server. */
-  answerRequest?(requestId: string, respond: (req: OpenRequest) => RequestResponse | null): boolean;
   /** The PATH the process really runs with (its login shell's, read once at spawn), or null while
    *  unknown: a grant resolves its interpreter with it, the way the session's hook will. */
   sessionPath?(): string | null;
@@ -1971,6 +1965,29 @@ export function registerCrewHandle(sessionId: string, handle: CrewHandle): () =>
 /** The crew handle of the chat with pin id `sessionId`, or null. Server-internal. */
 export function crewHandle(sessionId: string): CrewHandle | null {
   return crewHandles.get(sessionId) ?? null;
+}
+
+// ─── Request answerers: the server answers a request a chat holds open ──────
+//
+// Answer a request the process holds open right now, the way the window's card does: `respond`
+// builds the answer from the request (request-answer.ts) or refuses it (null). False when that
+// request is not open here or `respond` refused. Every registry chat has one, crew or not: a chat
+// the Super ADOPTED by a hand-over was spawned before it was crew, and with the window closed the
+// owner's answer from the phone had no other way in (owner 2026-12-13, every answer a 409). For
+// `super allow`/`super answer` and every owner answer when no window answers (field 2026-11-13).
+// Registered by agent-chat.ts at spawn, unregistered at exit. Only the server.
+export type RequestAnswerer = (requestId: string, respond: (req: OpenRequest) => RequestResponse | null) => boolean;
+const requestAnswerers = new Map<string, RequestAnswerer>();
+
+/** Returns the unregister, which removes only this answerer (a successor's stays). */
+export function registerRequestAnswerer(sessionId: string, answer: RequestAnswerer): () => void {
+  requestAnswerers.set(sessionId, answer);
+  return () => { if (requestAnswerers.get(sessionId) === answer) requestAnswerers.delete(sessionId); };
+}
+
+/** The live process of chat `sessionId` answers its open request `requestId`; false when it cannot. */
+export function answerOpenRequest(sessionId: string, requestId: string, respond: (req: OpenRequest) => RequestResponse | null): boolean {
+  return requestAnswerers.get(sessionId)?.(requestId, respond) === true;
 }
 
 // ─── Chat injectors (plan "Injector", B1, D1) ───────────────────────────────

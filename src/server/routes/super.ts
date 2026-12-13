@@ -64,7 +64,7 @@ import {
 } from '../../lib/super/inbox.js';
 import { ownerQuestionReach, settleOwnerReach } from '../../lib/super/owner-question.js';
 import { memberAskReach, pinnedMemberCard, planQuestion, superAnsweredFirst } from '../../lib/super/inbox.js';
-import { answerOwnerItem, memberMirrorTarget, ownerItemCall } from '../../lib/super/answer.js';
+import { answerByServer, answerOwnerItem, memberMirrorTarget, ownerItemCall, serverDelivers } from '../../lib/super/answer.js';
 import { allowByOwnerWords } from '../../lib/super/owner-consent.js';
 import { getAgent } from '../../lib/agents/store.js';
 import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
@@ -127,7 +127,7 @@ import { RECORD_FULL_MESSAGE, cardCounts, cardOutcome, makeRoom, noCardWarnings,
 import { childIsLive, foldLiveForRoom, isLiveChatCard, liveFoldRoom } from '../../lib/super/live.js';
 import { PERMISSION_FULL_CAP, activityOf, crewHandle, dropOwnerWait, getChat, onChatChange, pendingRequest, pendingRequestIds, earlierTextHead, thoughtInTurn, wroteInTurn } from '../../lib/assistant/chat-registry.js';
 import { superAllowRefusal } from '../../lib/shell-wipe-guard.js';
-import { permissionResponse, questionResponse, superAnswerPicks, type OpenRequest, type RequestResponse } from '../../lib/super/request-answer.js';
+import { permissionResponse, questionResponse, superAnswerPicks } from '../../lib/super/request-answer.js';
 import { noteSuperSend } from '../../lib/super/owner-wait.js';
 import { wrapUntrusted } from '../../lib/assistant/autonomy.js';
 import { liveTranscriptPath } from '../../lib/transcript-locate.js';
@@ -456,7 +456,7 @@ async function answerChild(c: SuperCaller, child: string, requestId: string, cho
   }
   const r = await sendSuperCommand(c.token, 'answer', { child, requestId, choices, ...(text ? { text } : {}), deadline: windowDeadline() });
   // No window answered: the server answers the card itself, built as the window builds it.
-  const byServer = serverDelivers(r, () => answerByServer(child, requestId, (req) => questionResponse(req, choices, text)));
+  const byServer = serverDelivers(r, () => answerByServer(vaultNameOf(c.who.contextRoot), child, requestId, (req) => questionResponse(req, choices, text)));
   if (!r.ok && !byServer) { refuse(res, r.error === 'no_window' ? 409 : 200, r.error, 'the window did not answer the child'); return null; }
   await writeSuper(c.who.contextRoot, callerSuper(c), (s) => {
     for (const q of s.queue) if (q.sessionId === child && q.requestId === requestId && q.kind === 'question') q.state = 'done';
@@ -3536,7 +3536,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     });
     // No window answered (an app in the background, field 2026-11-13): the server answers the
     // request the child still holds open itself (`serverDelivers`).
-    const byServer = serverDelivers(r, () => answerByServer(child, requestId, (req) => permissionResponse(req, behavior, message)));
+    const byServer = serverDelivers(r, () => answerByServer(vaultNameOf(c.who.contextRoot), child, requestId, (req) => permissionResponse(req, behavior, message)));
     if (!r.ok && !byServer) { refuse(res, r.error === 'no_window' ? 409 : 200, r.error, 'the window did not answer the child'); return; }
     // The caller's own record (a member's Super closes its own child's item, never main's).
     await writeSuper(c.who.contextRoot, callerSuper(c), (s) => {
@@ -5002,25 +5002,6 @@ export function sendLeadFor(contextRoot: string, child: string, ch: { tool?: str
   } catch {
     return null;
   }
-}
-
-/**
- * THE fallback of every Super verb that writes into a child through the window (`super allow`,
- * `super answer`, `super send`; field 2026-11-13: with the app in the background the window
- * answered none of them for minutes). Only when the window delivered nothing: it never answered
- * (`no_window`), or it woke past the verb's `deadline` (`windowDeadline`) and refused it
- * (`expired`). Every one of these verbs carries that deadline, so a window waking later refuses
- * too and the server's delivery is the only one. `deliver`: the server's own, true when it went in.
- */
-function serverDelivers(r: WindowResult, deliver: () => boolean): boolean {
-  return !r.ok && (r.error === 'no_window' || r.error === 'expired') && deliver();
-}
-
-/** A request the child's own process still holds open, answered by the server (`respond` builds
- *  the answer from it as the window's card would, request-answer.ts, or refuses it). */
-function answerByServer(child: string, requestId: string, respond: (req: OpenRequest) => RequestResponse | null): boolean {
-  if (!pendingRequest(getChat(child), requestId)) return false;
-  return crewHandle(child)?.answerRequest?.(requestId, respond) === true;
 }
 
 /** A child's open request as `super state` shows it: the newest one its process waits on, with

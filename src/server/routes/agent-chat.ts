@@ -148,7 +148,7 @@ import { assistantContextRoot, assistantExists, isAssistantVault, readAssistantC
 import { listCards, onCardsChange } from '../../lib/cards/records.js';
 import { flushHeldReports } from '../runs/delivery.js';
 import { ensureCards } from './run-terminal.js';
-import { assistantText, getChat, parkBackgroundCount, registerChat, isDelegatedConversation, listChats, registerChatInjector, registerCrewHandle, telegramRefs, type ChatEntry, type ChatHandle, type ChatStatus } from '../../lib/assistant/chat-registry.js';
+import { assistantText, getChat, parkBackgroundCount, registerChat, isDelegatedConversation, listChats, registerChatInjector, registerCrewHandle, registerRequestAnswerer, telegramRefs, type ChatEntry, type ChatHandle, type ChatStatus } from '../../lib/assistant/chat-registry.js';
 import { openCrewSeat, serverTurnNotes } from './crew-binding.js';
 import { parseTelegramPrefix, withTelegramRef, type HubResult, type InjectedSource } from '../../lib/telegram/contract.js';
 import { appendOwnerTurn, newOwnerTurnId, type OwnerTurnLine, type OwnerTurnVia } from '../../lib/owner-words.js';
@@ -3906,19 +3906,22 @@ export function startChatSession(
         });
       },
       sessionPath: () => crewSeat?.sessionPath() ?? null,
-      // An open request answered by the server (`super allow`/`super answer` when no window
-      // answers): the window's own `answer` frame, so the registry and the replay set settle
-      // the same way.
-      answerRequest: (requestId, respond) => {
-        if (!alive || handedOff) return false;
-        const req = openRequest(outstandingAsks.get(requestId)?.line, requestId);
-        const r = req ? respond(req) : null;
-        if (!r) return false;
-        onWsMessage(JSON.stringify({ type: 'answer', requestId, ...r }));
-        return true;
-      },
     })
     : () => { /* not a crew process */ };
+  // An open request answered by the server (`super allow`/`super answer`, the owner's answer from
+  // the phone, Telegram or the agenda, when no window answers): the window's own `answer` frame, so
+  // the registry and the replay set settle the same way. EVERY registry chat, crew or not: a chat
+  // the Super adopted was spawned before it was crew (chat-registry.ts `registerRequestAnswerer`).
+  const unregisterRequestAnswerer = registry
+    ? registerRequestAnswerer(chatRegistryId, (requestId, respond) => {
+      if (!alive || handedOff) return false;
+      const req = openRequest(outstandingAsks.get(requestId)?.line, requestId);
+      const r = req ? respond(req) : null;
+      if (!r) return false;
+      onWsMessage(JSON.stringify({ type: 'answer', requestId, ...r }));
+      return true;
+    })
+    : () => { /* not a registry chat */ };
   // Live edge (K6): what is held for this crew child (a card result, a cut-off notice) goes in
   // now that its process runs; every turn end is an edge too (inbox.ts onChange).
   if (handleable) {
@@ -5396,6 +5399,7 @@ export function startChatSession(
     // Its binding goes before its crew handle: no enforcer may still name a pid that is gone.
     crewSeat?.exited();
     unregisterCrewHandle();
+    unregisterRequestAnswerer();
     // A card result still on its way never went in: it stays held for the next live edge (K6).
     for (const v of [...ownerReceiptTurns.values()]) v.resolve(false);
     ownerReceiptTurns.clear();

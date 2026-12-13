@@ -136,7 +136,7 @@ function HeadLine({ who, asker, about, pill }: { who: string; asker?: SurveyAske
  *  stage): the card names it in one line, and a click brings it into view. */
 export interface SurveyRead { id: string; title: string; onOpen: () => void }
 
-export function SurveyCard({ item, session, draftKey, connected, reads, asker }: {
+export function SurveyCard({ item, session, draftKey, connected, reads, asker, notSent }: {
   item: PendingQuestion;
   /** A team member asks (MemberAskCard): its face and name replace the project, with its Open. */
   asker?: SurveyAsker;
@@ -149,6 +149,9 @@ export function SurveyCard({ item, session, draftKey, connected, reads, asker }:
   /** What the question points at to be read (owner 2026-10-30: information is read on its own
    *  card, the question carries only the decision). */
   reads?: readonly SurveyRead[];
+  /** The last answer was handed off and came back refused (the phone's route): the footer says
+   *  so, the picks stay, and another tap sends again. Never a silent card that just reappears. */
+  notSent?: boolean;
 }) {
   const { t } = useI18n();
   // Which project is asking (owner 2026-11-24: a question read as if it came from another project).
@@ -188,7 +191,7 @@ export function SurveyCard({ item, session, draftKey, connected, reads, asker }:
     const id = setTimeout(() => setLongDown(true), RECONNECT_CHIP_DELAY_MS);
     return () => clearTimeout(id);
   }, [connected]);
-  const waiting = connected === false && (held || longDown);
+  const waiting = (connected === false && (held || longDown)) || !!notSent;
 
   const total = questions.length;
   const swipe = isSwipeDeck(questions, item.source);
@@ -277,9 +280,10 @@ export function SurveyCard({ item, session, draftKey, connected, reads, asker }:
     window.setTimeout(clear, 600);   // an animation that never ran (reduced motion) ends no event
   }, [leaving, current]);
 
+  const waitingKey = notSent && connected !== false ? 'chat.survey.notSent' : 'chat.survey.waiting';
   const waitingLine = (
-    <span className="chat-surveycard-waiting" role="status" title={t('chat.survey.waitingDetail')} aria-label={t('chat.survey.waitingDetail')}>
-      {t('chat.survey.waiting')}
+    <span className="chat-surveycard-waiting" role="status" title={t(`${waitingKey}Detail`)} aria-label={t(`${waitingKey}Detail`)}>
+      {t(waitingKey)}
     </span>
   );
 
