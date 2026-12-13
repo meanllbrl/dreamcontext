@@ -18,7 +18,7 @@ import { RefusedPath } from '../../scripts/memory-eval/bench/paths.js';
 import { buildIdentity, sealCase, validatePublicReceipt, writeCases, type Case, type Clone, type TreeBuild } from '../../scripts/memory-eval/bench/schema.js';
 import {
   BuildRefused, InstalledChanged, ReplayLocked, assertInstalledUnchanged, buildOf, entryShaOf, gateHash, installedBuild, lockPath,
-  JournalBuildChanged, NoPinnedBuild, buildFromArg, carryWhenLines, cleanupLive, freezeWhenLines, frozenWhenLinesDir, frozenWhenVaults, whenLinesShaOf, WhenLinesUnregistered, type ReplayRow, pinPackage, pinnedBuild, relocate, replay, replayRuns, rulesStoreAsOf, runHook, sweepLeftovers, topicOf, type ReplayOptions,
+  JournalBuildChanged, NoPinnedBuild, buildFromArg, carryWhenLines, cleanupLive, freezeWhenLines, frozenWhenLinesDir, frozenWhenVaults, whenLinesShaOf, WhenLinesUnregistered, type ReplayRow, pinPackage, pinnedBuild, readJournal, relocate, replay, replayRuns, rulesStoreAsOf, runHook, sweepLeftovers, topicOf, type ReplayOptions,
 } from '../../scripts/memory-eval/bench/replay.js';
 import { SURFACE_PROFILES, UnknownProfile, surfaceProfile, validateProfiles } from '../../scripts/memory-eval/bench/surface-env.js';
 import { WhenLinesNotFrozen, freezeGateSlice, runGate } from '../../scripts/memory-eval/bench/gate.js';
@@ -579,6 +579,34 @@ describe('runGate', () => {
     // Same deliveries; only the spend differs (a pinned answer costs nothing).
     const del = (rows: ReplayRow[]) => rows.map((r) => { const { usd: _u, ...d } = stable(r.delivered) as Record<string, unknown>; return [r.build, r.run, JSON.stringify(d)]; }).sort();
     expect(del(second.rows)).toEqual(del(first.rows));
+  });
+
+  it('a cut-off gate resumes from its journal, and a written verdict leaves none behind', async () => {
+    const cand = fakeBuild('acme24', '0.41.24');
+    const ref = fakeBuild('acme25', '0.41.23');
+    writeCases(store, [mkCase(), mkCase({ id: 'acme-case-2' })]);
+    freezeGateSlice(store, ['acme-case-1', 'acme-case-2'], { perCaseMs: 8000, parallel: 1 });
+    writeBaseline(store, { version: 1, at: AT, setSha: sha256('set'), reference: { build: ref.id, identity: buildIdentity(ref), version: '0.41.23', entrySha: sha256('e') }, spread: {}, spreadRuns: 3, rows: [], notes: {} });
+    freezeAcme(store);
+    let clones = 0;
+    const lines: string[] = [];
+    const gate = (cutAt: number) => runGate({
+      candidate: 'unused', confirm: true, store, publicPath: join(root, 'R.json'), runs: 2, parallel: 1, builds: { candidate: cand, reference: ref },
+      cloneOf: async () => { if (++clones === cutAt) throw new Error('cut off'); return clone(); },
+      replayOptions: { live: [], cloudConsent: () => null, models: null, realClaude: fakeClaude, freeBytes: () => 1e12 }, log: (s) => lines.push(s),
+    });
+    await expect(gate(2)).rejects.toThrow('cut off');
+    const dir = join(store, 'gate-journal');
+    expect(readdirSync(dir)).toHaveLength(1);
+    const kept = readJournal(join(dir, readdirSync(dir)[0]!));
+    expect(kept).toHaveLength(4);
+    const r = await gate(0);
+    expect(r!.verdict).toBe('pass');
+    expect(lines.join('\n')).toContain('resuming: 4 rows');
+    // Only the unfinished case was replayed: 1 clone done, 1 cut, then 1 more.
+    expect(clones).toBe(3);
+    expect((JSON.parse(readFileSync(r!.receipt, 'utf-8')) as { rows: unknown[] }).rows).toHaveLength(8);
+    expect(readdirSync(dir)).toHaveLength(0);
   });
 
   it('refuses a frozen slice that names a case outside the train half', async () => {
