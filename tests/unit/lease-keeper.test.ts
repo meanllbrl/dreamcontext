@@ -815,7 +815,7 @@ describe('the Slack host never waits behind the App cap (owner 2026-12-13: an ho
     expect(put.apps).toHaveLength(10);
     expect(put.apps).toContain(SK);
     expect(put.apps).not.toContain(warm[1]);
-    expect(k.slackHost()).toMatchObject({ up: true, error: null, step: null, host: host(SK) });
+    await vi.waitFor(() => expect(k.slackHost()).toMatchObject({ up: true, error: null, step: null, host: host(SK) }));
     expect(k.state().lastError).toBeNull();
     await k.shutdown();
   });
@@ -863,11 +863,29 @@ describe('the Slack host never waits behind the App cap (owner 2026-12-13: an ho
     await k.setAppHosts([K1]);
     await k.setSlack(slackLink());
     // Granted at the edge and routed, but not answering yet: not Ready, the check step named.
-    expect(k.slackHost()).toMatchObject({ up: false, step: 'tunnel', error: 'lease_unreachable' });
+    await vi.waitFor(() => expect(k.slackHost()).toMatchObject({ up: false, step: 'tunnel', error: 'lease_unreachable' }));
     expect(asked).toContain('/slack/probe');
     slackAnswers = true;
     await k.retrySlack();
-    expect(k.slackHost()).toMatchObject({ up: true, error: null });
+    await vi.waitFor(() => expect(k.slackHost()).toMatchObject({ up: true, error: null }));
+    // The proof never held the queue: a share change right after answers at once.
+    const t0 = Date.now();
+    await k.setAppHosts([K1, K2]);
+    expect(Date.now() - t0).toBeLessThan(1000);
+    await k.shutdown();
+  });
+
+  it('a Slack probe still in flight never holds the queue: a share and a Return go through at once (review r1)', async () => {
+    let release: (v: boolean) => void = () => undefined;
+    const k = new LeaseKeeper(deps({ retryMs: 60_000, probe: (t) => (t.path === '/slack/probe' ? new Promise<boolean>((r) => { release = r; }) : Promise.resolve(true)) }));
+    await k.setAppListener(listener());
+    await k.setAppHosts([K1]);
+    await k.setSlack(slackLink());
+    await vi.waitFor(() => expect(k.slackHost()).toMatchObject({ up: false, step: 'check' }));
+    await k.setAppHosts([K1, K2]);
+    expect(k.hosts()).toContain(host(K2));
+    release(true);
+    await vi.waitFor(() => expect(k.slackHost().up).toBe(true));
     await k.shutdown();
   });
 

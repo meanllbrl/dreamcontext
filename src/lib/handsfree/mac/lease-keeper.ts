@@ -226,6 +226,10 @@ export class LeaseKeeper {
   /** The Slack host that answered its own probe through this lease's tunnel (null = not yet). */
   private slackProven: string | null = null;
   private slackProofTimer: NodeJS.Timeout | null = null;
+  private slackProving = false;
+  private slackProofMs = KEEPER_RETRY_MS;
+  /** The host was live at the page's last look: a drop starts a fresh start clock (never "slow" at once). */
+  private slackWasUp = false;
   /** The wake standby runs: the base record is held with hands-free off (see setStandby). */
   private standby = false;
   private apps: string[] = [];
@@ -273,6 +277,7 @@ export class LeaseKeeper {
     this.home = d.home ?? homedir();
     this.serverPid = d.serverPid ?? process.pid;
     this.backoffMs = d.retryMs ?? KEEPER_RETRY_MS;
+    this.slackProofMs = d.retryMs ?? KEEPER_RETRY_MS;
   }
 
   // ─── Events ──────────────────────────────────────────────────────────────────
@@ -410,7 +415,9 @@ export class LeaseKeeper {
     const up = !!host && this.hosts().includes(host) && this.slackProven === host;
     const refused = this.refused.has(this.slack.key) || this.edgeLacksAppHosts;
     const routed = !!host && !!this.lease && this.lease.hosts.includes(host);
-    const step: SlackHostStep | null = up ? null : !routed ? 'address' : this.probing ? 'check' : 'tunnel';
+    if (this.slackWasUp && !up) { this.slackSince = (this.d.now ?? Date.now)(); this.slackError = null; }
+    this.slackWasUp = up;
+    const step: SlackHostStep | null = up ? null : !routed ? 'address' : this.probing || this.slackProving ? 'check' : 'tunnel';
     const noRoom = !up && !this.edgeLacksAppHosts && fitSlackHost(this.wantedApps(), this.slack.key, this.optional).noRoom;
     const error: SlackHostError | null = up ? null : noRoom ? 'no_room' : this.slackError ? slackErrorOf(this.slackError) : null;
     return { host, up, refused, step, since: this.slackSince || null, error };
@@ -425,6 +432,9 @@ export class LeaseKeeper {
     this.slackSince = (this.d.now ?? Date.now)();
     this.slackError = null;
     this.slackProven = null;
+    this.slackProofMs = this.d.retryMs ?? KEEPER_RETRY_MS;
+    if (this.slackProofTimer) clearTimeout(this.slackProofTimer);
+    this.slackProofTimer = null;
     this.refused.delete(this.slack.key);
     this.clearRetry();
     this.backoffMs = this.d.retryMs ?? KEEPER_RETRY_MS;
@@ -801,7 +811,7 @@ export class LeaseKeeper {
       if (baseRouted && !this.baseLive) {
         if (!(await this.probeRun(rec))) throw new Error('lease_unreachable');
       }
-      await this.proveSlack(rec);
+      this.proveSlack(rec);
     } catch (e) {
       this.lastError = e;
       if (this.hf) this.baseError = this.baseError ?? e;
@@ -830,25 +840,34 @@ export class LeaseKeeper {
    * followed had Slack verify an address that did not answer yet, and the app stayed half made
    * (owner 2026-12-13, A0CRZ6QMXAP). A miss is named and asked again shortly; never throws.
    */
-  private async proveSlack(rec: LeaseRecord): Promise<void> {
+  private proveSlack(rec: LeaseRecord): void {
     const sl = this.slackIngress();
-    if (!sl || !this.slackNonce || !this.sup || !rec.hosts.includes(sl.host) || this.slackProven === sl.host) return;
+    // The host left the lease (no room, a re-lease): its next grant is proven anew.
+    if (sl && !rec.hosts.includes(sl.host) && this.slackProven === sl.host) this.slackProven = null;
+    if (!sl || !this.slackNonce || !this.sup || !rec.hosts.includes(sl.host) || this.slackProven === sl.host || this.slackProving) return;
     const target: tunnel.ProbeTarget = { url: `https://${sl.host}`, path: tunnel.SLACK_HOST_PROBE_PATH, header: MAC_PROBE_HEADER, nonce: this.slackNonce };
-    let ok = false;
-    this.probing = true;
-    try { ok = await this.probeFn()(target); } catch { ok = false; } finally { this.probing = false; }
-    if (this.slackIngress()?.host !== sl.host || this.lease?.leaseId !== rec.leaseId) return;
-    if (ok) { this.slackProven = sl.host; this.slackError = null; return; }
-    this.slackError = new Error('lease_unreachable');
-    this.scheduleSlackProof();
+    // OUTSIDE the keeper's queue (review r1): a probe may take its whole 90 s budget, and the
+    // queue also carries hands-free, shares and Return, which must never wait on it.
+    this.slackProving = true;
+    void (async () => {
+      let ok = false;
+      try { ok = await this.probeFn()(target); } catch { ok = false; } finally { this.slackProving = false; }
+      if (this.closed || this.slackIngress()?.host !== sl.host || this.lease?.leaseId !== rec.leaseId) return;
+      if (ok) { this.slackProven = sl.host; this.slackError = null; this.slackProofMs = this.d.retryMs ?? KEEPER_RETRY_MS; return; }
+      this.slackError = new Error('lease_unreachable');
+      this.scheduleSlackProof();
+    })();
   }
 
+  /** The next proof after a miss, the wait doubling up to {@link KEEPER_RETRY_MAX_MS} (Try again resets it). */
   private scheduleSlackProof(): void {
     if (this.slackProofTimer || this.closed) return;
+    const ms = this.slackProofMs;
+    this.slackProofMs = Math.min(this.slackProofMs * 2, KEEPER_RETRY_MAX_MS);
     this.slackProofTimer = setTimeout(() => {
       this.slackProofTimer = null;
-      void this.enqueue(async () => { if (this.lease && !this.closed && !this.paused) await this.proveSlack(this.lease); });
-    }, this.d.retryMs ?? KEEPER_RETRY_MS);
+      if (this.lease && !this.closed && !this.paused) this.proveSlack(this.lease);
+    }, ms);
     this.slackProofTimer.unref?.();
   }
 
