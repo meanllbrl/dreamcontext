@@ -101,7 +101,7 @@ export type ReplyToken = { onStop: () => void };
  * token when it started; null when the browser refused (the card keeps its play button). `onEnd`
  * runs when it finishes on its own; `onStop` when another reply or {@link stopReply} cut it.
  */
-export async function playReply(url: string, hooks: { onEnd: () => void; onStop: () => void; onProgress?: (part: number) => void }, opts: { since?: number } = {}): Promise<ReplyToken | null> {
+export async function playReply(url: string, hooks: { onEnd: () => void; onStop: () => void; onProgress?: (part: number) => void }, opts: { since?: number; speed?: number } = {}): Promise<ReplyToken | null> {
   const a = el();
   if (!a) return null;
   // An automatic play he stopped while it was still being made: it waits for a tap instead.
@@ -117,6 +117,7 @@ export async function playReply(url: string, hooks: { onEnd: () => void; onStop:
   try {
     a.muted = false;
     a.src = url;
+    if (opts.speed) { a.defaultPlaybackRate = opts.speed; a.playbackRate = opts.speed; a.preservesPitch = true; }
     await a.play();
     primed = true;
     return owner === me ? me : null;
@@ -124,6 +125,11 @@ export async function playReply(url: string, hooks: { onEnd: () => void; onStop:
     if (owner === me) owner = null;
     return null;
   }
+}
+
+/** Change the speed of the reply that holds the element now (the card's speed chip). */
+export function setReplySpeed(token: ReplyToken | null, speed: number): void {
+  if (token && owner === token && element) { element.defaultPlaybackRate = speed; element.playbackRate = speed; element.preservesPitch = true; }
 }
 
 /** `token` still holds the element (nothing else started since). */
