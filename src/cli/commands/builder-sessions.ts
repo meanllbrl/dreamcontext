@@ -49,6 +49,7 @@ import {
 } from '../../lib/builder-spawn.js';
 import { HEAVY_LOCK_BUSY_EXIT, heavyLockPath, heavySlotDir, heavySpawnPlan, listProcesses, repoToplevel } from '../../lib/builder-tools.js';
 import { acquireHeavyReporting } from '../../lib/heavy-acquire.js';
+import { HEAVY_CANCELLED_EXIT, asForegroundJob } from '../../lib/heavy-jobs.js';
 import { ensureDepsBeforeHeavy } from '../../lib/worktree-deps.js';
 import { contentTree, describeHit, distFingerprint, dropReceipt, findReceipt, planArgvReceipt, receiptState, receiptsDir, writeReceipt } from '../../lib/check-receipt.js';
 import {
@@ -208,6 +209,13 @@ function useReceipt(argv: string[], cwd: string, logFile: string): boolean {
 
 async function runCheckLocked(argv: string[], cwd: string, logFile: string, opts: { fresh?: boolean } = {}): Promise<number | null> {
   if (!opts.fresh && useReceipt(argv, cwd, logFile)) return 0;
+  // While it waits or runs it is a job of the repo: listed by `builder queue`, stopped by `builder heavy --cancel`.
+  const command = argv.join(' ');
+  const ticket = jobKey(cwd, command.replace(/--outputFile=\S+/, ''));
+  return asForegroundJob(cwd, { command, ticket, label: safeLabel(command) }, (cancelled) => runCheckHeld(argv, cwd, logFile, opts, ticket, cancelled));
+}
+
+async function runCheckHeld(argv: string[], cwd: string, logFile: string, opts: { fresh?: boolean }, ticket: string, cancelled: () => boolean): Promise<number | null> {
   // The repo's heavy lock, then one of the machine's heavy slots (plan r5 D12; one while the
   // Mac is very hot, lib/heat.ts). Busy: the same message `builder heavy` prints.
   const command = argv.join(' ');
@@ -217,8 +225,9 @@ async function runCheckLocked(argv: string[], cwd: string, logFile: string, opts
   const { held, busy, line, waits } = await acquireHeavyReporting({
     cwd, lockPath: heavyLockPath(cwd), slotDir: heavySlotDir(), ps: listProcesses,
     // The report's path is not the job: a retry of the same check must find its place.
-    job: { key: jobKey(cwd, command.replace(/--outputFile=\S+/, '')), size: pick.size, label, line: pick.line, shared: pick.shared },
+    job: { key: ticket, size: pick.size, label, line: pick.line, shared: pick.shared },
     note: (l) => { process.stderr.write(`builder test: ${l}\n`); },
+    cancelled,
   });
   if (!held) {
     const gaveUp = Date.now();
@@ -263,6 +272,10 @@ async function runCheckLocked(argv: string[], cwd: string, logFile: string, opts
     recordCheck(cwd, { label, line: line ?? pick.line, asked, ran, ended: Date.now(), exit, waits });
     held.release();
     for (const f of off) f();
+    if (killedBy && cancelled()) {
+      process.stderr.write('builder test: CANCELLED (builder heavy --cancel): the check was stopped and proves nothing\n');
+      process.exit(HEAVY_CANCELLED_EXIT);
+    }
     if (killedBy) process.kill(process.pid, killedBy);
   }
 }

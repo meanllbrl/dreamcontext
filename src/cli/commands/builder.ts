@@ -32,11 +32,12 @@ import {
   readSuiteRecord, recordToplevel, suiteLogPath, suiteRecordId, suiteRecordPath, writeSuiteRecord, type DistProof, type SuiteRecord,
 } from '../../lib/suite-record.js';
 import { declaredCeiling } from '../../lib/heavy-ceiling.js';
-import { countRelatedTests, jobKey, queueOf, safeLabel } from '../../lib/heavy-queue.js';
+import { CHECK_ID, HEAVY_CANCELLED_EXIT, asForegroundJob, cancelHeavy, checksDir, isCancelRequested, liveJobs, newCheckId, readCheckState, writeCheckState } from '../../lib/heavy-jobs.js';
+import { checkoutId, countRelatedTests, jobKey, queueOf, safeLabel } from '../../lib/heavy-queue.js';
 import { RouterPlanError, parseRouterPlan, pickEndReview } from '../../lib/review-route.js';
 import {
   BUDGET_LIMITS, FAST_BROWSER_TARGET, FAST_REFUSED_NEXT, HEAVY_OVER_BUDGET_EXIT, PROOF_DEFERRED_NEXT, SIMPLE_PROOF_WAIT_S, simpleProofNoWait, OWNER_RUN_ENV, OWNER_RUN_REASON, SIMPLE_BROWSER_LIMIT, becauseSpent, browserBudgetScope, intentScope, isCutOrIntegration, recordedRunBase, ownerRunCard, budgetPath, currentScope, heavyStep, markPhase, packageScripts, readBudget,
-  HARNESS_FREE_RUNS, VERIFY_HARNESS_EXIT, VERIFY_OLD_BUILD_ON_PURPOSE, drivesDist, recordHarness, recordRed, recordStart, refusal, shellQuote, staleDistFor, shellSegments, suiteInCommand, suiteScriptUnread, validReason, type BudgetKind, type BudgetScope,
+  HARNESS_FREE_RUNS, VERIFY_HARNESS_EXIT, VERIFY_OLD_BUILD_ON_PURPOSE, drivesDist, recordCancelled, recordHarness, recordRed, recordStart, refusal, shellQuote, staleDistFor, shellSegments, suiteInCommand, suiteScriptUnread, validReason, type BudgetKind, type BudgetScope,
 } from '../../lib/run-budget.js';
 import { FAST_DONE_LINE, FAST_LANE_MAX_LINES, LIGHT_LANE_MAX_LINES, SIMPLE_MAX_FILES, SIMPLE_MAX_LINES } from '../../lib/run-lane.js';
 import { laneHere } from '../../lib/lane-intent.js';
@@ -333,6 +334,10 @@ export interface HeavyOptions {
   maxRun?: string;
   /** Internal: the id a detached runner was started under. */
   runId?: string;
+  /** Stop a waiting or running job by its id, or every job of this checkout (`mine`). */
+  cancel?: string;
+  /** Internal: has a cancel been asked for this very call? (its job record, lib/heavy-jobs.ts) */
+  isCancelled?: () => boolean;
 }
 
 /** A check that runs past this many minutes is killed, process group and all (plan C5, F8: one ran 504 min). */
@@ -357,27 +362,8 @@ export const HEAVY_HANDED_OVER_EXIT = 78;
 export const HEAVY_DETACHED_WAIT_S = 1500;
 export const HEAVY_WAIT_SLICE_S = 100;
 
-/** Where detached checks keep their state and log: the repo's common git dir. */
-export const checksDir = (cwd: string): string => join(heavyRepoDir(cwd), 'dc-checks');
-const CHECK_ID = /^h[0-9a-z]{6,24}$/;
-
-interface CheckState { id: string; pid: number; state: 'started' | 'done'; command: string; log: string; at: string; exit?: number }
-
-function writeCheckState(cwd: string, s: CheckState): void {
-  try {
-    mkdirSync(checksDir(cwd), { recursive: true });
-    const p = join(checksDir(cwd), `${s.id}.json`);
-    writeFileSync(`${p}.${process.pid}.tmp`, `${JSON.stringify(s)}\n`);
-    renameSync(`${p}.${process.pid}.tmp`, p);
-  } catch { /* the caller reads a missing state as "not started" */ }
-}
-
-function readCheckState(cwd: string, id: string): CheckState | null {
-  try {
-    const s = JSON.parse(readFileSync(join(checksDir(cwd), `${id}.json`), 'utf-8')) as CheckState;
-    return s?.id === id && Number.isInteger(s.pid) ? s : null;
-  } catch { return null; }
-}
+/** Where detached checks keep their state and log: the repo's common git dir (lib/heavy-jobs.ts). */
+export { checksDir, HEAVY_CANCELLED_EXIT };
 
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch (err) { return (err as NodeJS.ErrnoException)?.code === 'EPERM'; } };
 
@@ -511,7 +497,7 @@ function printRed(deps: BuilderDeps, log: string, code: number, killed: string |
 
 /** `--detach`: start the check as its own process, print its id once it exists, return. */
 async function heavyDetach(deps: BuilderDeps, argv: string[], opts: HeavyOptions): Promise<number> {
-  const id = `h${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  const id = newCheckId();
   const dir = checksDir(deps.cwd());
   mkdirSync(dir, { recursive: true });
   const log = join(dir, `${id}.log`);
@@ -557,6 +543,10 @@ async function heavyWait(deps: BuilderDeps, id: string, opts: HeavyOptions): Pro
     if (s.state === 'done') {
       const lines = logTail(s.log, Number.isInteger(tail) && tail > 0 ? tail : 15);
       if (lines) deps.print(lines);
+      if (s.cancelled) {
+        deps.printErr(`builder heavy --wait: ${id} was CANCELLED (builder heavy --cancel): it proves nothing and was not counted; run it again if it is still needed.`);
+        return HEAVY_CANCELLED_EXIT;
+      }
       if (s.exit === HEAVY_LOCK_BUSY_EXIT) {
         // 75 means "still running, call again" here: a runner that gave up in line gets its own code.
         deps.printErr(`builder heavy --wait: ${id} ended WITHOUT running: its wait in line ran out (or a gate refused it). Read the lines above, then run the command again.`);
@@ -567,6 +557,12 @@ async function heavyWait(deps: BuilderDeps, id: string, opts: HeavyOptions): Pro
     }
     // Read again before calling it dead: the runner may have written its end and exited in between.
     if (!(deps.alive ?? alive)(s.pid) && readCheckState(deps.cwd(), id)?.state !== 'done') {
+      // Stopped by `--cancel` while it stood in line: no result, and none was wanted.
+      if (readCheckState(deps.cwd(), id)?.cancelRequested) {
+        writeCheckState(deps.cwd(), { ...s, state: 'done', exit: HEAVY_CANCELLED_EXIT, cancelled: true });
+        deps.printErr(`builder heavy --wait: ${id} was CANCELLED (builder heavy --cancel): it proves nothing and was not counted; run it again if it is still needed.`);
+        return HEAVY_CANCELLED_EXIT;
+      }
       // Nothing will write its end: a running suite record of that runner is incomplete now.
       const ctxStep = heavyStep(s.command, runScripts(s.command, deps.cwd()));
       const ctx = ctxStep?.kind === 'suite' ? suiteCtxOf(suiteRunDir(s.command, deps.cwd()) ?? deps.cwd(), ctxStep.target) : null;
@@ -603,15 +599,42 @@ function chainRefused(deps: BuilderDeps, command: string): boolean {
   return true;
 }
 
+/** What a job record carries to be found again: its checkout's lock, its place in the lines, its label (never the command). */
+function jobFields(deps: BuilderDeps, argv: string[]): { lock: string; ticket: string; label: string } {
+  const command = argv.join(' ');
+  return { lock: heavyLockPath(deps.cwd()), ticket: jobKey(deps.cwd(), command), label: safeLabel(command, runScripts(command, deps.cwd())) };
+}
+
+/** `--cancel <id|mine>`: stop the job's process tree, free its slot and lock, and drop its places. */
+async function heavyCancel(deps: BuilderDeps, target: string): Promise<number> {
+  const r = await cancelHeavy(deps.cwd(), target, { ps: deps.ps, slotDir: deps.heavySlotDir?.() ?? heavySlotDir(), ...(deps.alive ? { alive: deps.alive } : {}) });
+  if (r.error) { deps.printErr(`builder heavy --cancel: ${r.error}. "dreamcontext builder queue" lists the jobs and their ids.`); return 2; }
+  for (const j of r.stopped) deps.print(`builder heavy --cancel: ${j.id} (${j.label}) stopped, ${j.processes} process(es); its slot and lock are free and its place is dropped`);
+  if (r.parked.length > 0) deps.print(`builder heavy --cancel: ${r.parked.length} kept place(s) of this checkout dropped (${r.parked.map((t) => t.label).join('; ')})`);
+  if (r.stopped.length === 0 && r.parked.length === 0) deps.print('builder heavy --cancel: nothing of this checkout is waiting or running');
+  return 0;
+}
+
 export async function builderHeavy(deps: BuilderDeps, argv: string[], opts: HeavyOptions): Promise<number> {
+  if (opts.cancel !== undefined) {
+    if (argv.length > 0) { deps.printErr('builder heavy --cancel <id|mine> takes no command: NOTHING ran and nothing was stopped'); return 2; }
+    return heavyCancel(deps, opts.cancel);
+  }
   if (opts.wait !== undefined) return heavyWait(deps, opts.wait, opts);
   if (opts.runId !== undefined) {
     if (!CHECK_ID.test(opts.runId)) { deps.printErr('builder heavy: --run-id is internal'); return 2; }
     const log = join(checksDir(deps.cwd()), `${opts.runId}.log`);
     const command = argv.join(' ');
-    writeCheckState(deps.cwd(), { id: opts.runId, pid: process.pid, state: 'started', command, log, at: new Date().toISOString() });
+    const job = jobFields(deps, argv);
+    writeCheckState(deps.cwd(), { id: opts.runId, pid: process.pid, state: 'started', command, log, at: new Date().toISOString(), ...job });
     let code = 1;
-    try { code = await heavyRun(deps, argv, opts); } finally { writeCheckState(deps.cwd(), { id: opts.runId, pid: process.pid, state: 'done', command, log, at: new Date().toISOString(), exit: code }); }
+    const runId = opts.runId;
+    const cancelled = () => isCancelRequested(deps.cwd(), runId);
+    try { code = await heavyRun(deps, argv, { ...opts, isCancelled: cancelled }); } finally {
+      // A cancel marks the job before its signal: its end is written as cancelled, never as the exit the signal caused.
+      const stopped = code !== 0 && cancelled(); // a check that ended green before the signal stays green
+      writeCheckState(deps.cwd(), { id: runId, pid: process.pid, state: 'done', command, log, at: new Date().toISOString(), exit: stopped ? HEAVY_CANCELLED_EXIT : code, ...job, ...(stopped ? { cancelled: true } : {}) });
+    }
     return code;
   }
   if (opts.detach) {
@@ -625,9 +648,11 @@ export async function builderHeavy(deps: BuilderDeps, argv: string[], opts: Heav
   // be killed by the tool timeout. An explicit short --max-wait is the caller's own choice.
   const asked = opts.maxWait == null ? null : Number(opts.maxWait);
   const first = deps.firstWaitS ?? HEAVY_DEFAULT_WAIT_S;
-  if (asked !== null && (!Number.isFinite(asked) || asked <= first)) return heavyRun(deps, argv, opts);
+  // While it waits or runs, this call is a job of the repo: listed by `builder queue`, stopped by `--cancel`.
+  const fg = { command: argv.join(' '), ...jobFields(deps, argv) };
+  if (asked !== null && (!Number.isFinite(asked) || asked <= first)) return asForegroundJob(deps.cwd(), fg, (isCancelled) => heavyRun(deps, argv, { ...opts, isCancelled }));
   const handover: HandOver = { startedAt: Date.now(), budgetS: first, waited: false };
-  const code = await heavyRun(deps, argv, { ...opts, maxWait: String(first) }, handover);
+  const code = await asForegroundJob(deps.cwd(), fg, (isCancelled) => heavyRun(deps, argv, { ...opts, maxWait: String(first), isCancelled }, handover));
   // Only a wait in line that ran out hands over: a gate (a suite already running, which prints its own --wait line) is the answer as it is.
   if (code !== HEAVY_LOCK_BUSY_EXIT || !handover.waited) return code;
   deps.printErr(`builder heavy: still in line after ${first}s: it goes on by itself in the background (its place is kept), nothing for you to retry.`);
@@ -777,6 +802,7 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
     maxWaitS: lineWaitS, heavyLimit: deps.heavyLimit, ps: deps.ps,
     job: { key: jobKey(deps.cwd(), command), size: pick.size, label, line: pick.line, shared: pick.shared, ...(kind === 'browser' ? { ready: () => browserSlotsFree(deps.heavySlotDir?.() ?? heavySlotDir()) > 0 } : {}) },
     note: (l) => deps.printErr(`builder heavy: ${l}`),
+    cancelled: opts.isCancelled,
   });
   if (!held) {
     const gaveUp = Date.now();
@@ -825,10 +851,12 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
   const because = suite && red?.state === 'red' ? opts.because ?? (owner ? OWNER_RUN_REASON : undefined) : undefined;
   recordLedgerStart(deps.cwd(), { label, line: line ?? pick.line, asked: started, ran, waits, ...(because ? { because } : {}) });
   deps.printErr(`builder heavy: ${line} line (${pick.why}), waited ${Math.round((ran - started) / 1000)}s`);
+  // When this run was counted: a cancel gives back exactly that count and its --because.
+  const budgetAt = Date.now();
   if (kind && scope) {
     const reason = opts.because ?? OWNER_RUN_REASON;
     if (over) deps.printErr(`builder heavy: over the limit (${over}), run on purpose: ${reason}`);
-    recordStart(budget, scope, kind, target, Date.now(), over || because ? { command, reason } : undefined);
+    recordStart(budget, scope, kind, target, budgetAt, over || because ? { command, reason } : undefined);
   }
   if (because) deps.printErr(`builder heavy: a second full run on a RED record, run on purpose: ${because}`);
   // The suite's tree and its `running` record go down before it starts.
@@ -911,9 +939,15 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
         deps.printErr(r ? `builder heavy: green, receipt kept: the same check on the same code will not run again${opts.fresh ? ' (--fresh run recorded)' : ''}` : 'builder heavy: green, but no receipt (the code changed while it ran, or the receipt could not be written)');
       }
       if ((code !== 0 || killed) && receiptPlan && before) dropReceipt(receiptPlan, before);
-      if (recordable) settleSuite(deps, suite, { exit: killed ? null : code, killed, command, log: logPath, startTree, prev: red, because, dist: proof });
+      // Stopped by `builder heavy --cancel`: no red, no repeat spent, nothing proven.
+      let cancelled = false;
+      try { cancelled = killed !== undefined && killed !== 'ceiling' && (opts.isCancelled?.() ?? false); } catch { cancelled = false; }
+      // A cancelled run spent no --because: the red record keeps the one it had.
+      if (recordable) settleSuite(deps, suite, { exit: killed ? null : code, killed, command, log: logPath, startTree, prev: red, because: cancelled ? undefined : because, dist: proof });
       else if (logPath && code === 0 && !killed) rmSync(logPath, { force: true });
+      else if (cancelled) deps.printErr(`builder heavy: CANCELLED (builder heavy --cancel): it was stopped, proves nothing and is not counted${logPath ? `; its output so far: ${logPath}` : ''}`);
       else if (logPath) printRed(deps, logPath, code, killed);
+      if (cancelled && kind && scope) recordCancelled(budget, scope, target, budgetAt, Date.now());
       // A verify script that stopped in its own setup tested nothing: its run is given back (audit OR-5).
       const harness = code === VERIFY_HARNESS_EXIT && kind === 'browser' && !killed;
       const given = harness && scope ? recordHarness(budget, scope, target, Date.now()) : null;
@@ -922,10 +956,10 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
           ? `builder heavy: HARNESS: the check stopped in its own setup and tested nothing of the product; this run is not counted (${given} of ${HARNESS_FREE_RUNS} on this code). Fix the setup or the script.`
           : `builder heavy: HARNESS: the check stopped in its own setup${scope ? `, and the ${HARNESS_FREE_RUNS} uncounted HARNESS runs on this code are spent: this one counts` : ''}. Fix the setup or the script.`);
       }
-      if (code !== 0 && kind && scope && given === null) recordRed(budget, scope, target, Date.now(), recordable ? null : logPath);
+      if (code !== 0 && !cancelled && kind && scope && given === null) recordRed(budget, scope, target, Date.now(), recordable ? null : logPath);
       recordCheck(deps.cwd(), { label, line: line ?? pick.line, asked: started, ran, ended: Date.now(), exit: killed === 'ceiling' ? null : code, waits, ...(killed === 'ceiling' ? { reason: 'ceiling' } : {}) });
       held.release();
-      resolveExit(code);
+      resolveExit(cancelled ? HEAVY_CANCELLED_EXIT : code);
     };
     child.on('error', (err) => {
       deps.printErr(`builder heavy: could not start "${plan.file}": ${err.message}`);
@@ -963,6 +997,7 @@ export function registerBuilderCommand(program: Command, deps: BuilderDeps = DEF
     .option('--detach', 'Start the check as its own process (it outlives this session) and print its id at once; follow it with --wait <id>. A full test suite starts this way')
     .option('--wait <id>', `Block on a detached check (at most ${HEAVY_WAIT_SLICE_S / 60} min a call; call again) and exit with its exit (${HEAVY_DIED_EXIT} = it died with no result, ${HEAVY_NOT_RUN_EXIT} = it ended without running: its wait in line ran out)`)
     .option('--max-run <minutes>', `Kill the check and its whole process group after this many minutes of running (default ${HEAVY_MAX_RUN_MIN}, or the longer one the run script declares in its head)`)
+    .option('--cancel <id>', `Stop a waiting or running check by its job id ("builder queue" lists them; a detached one's --wait id), or "mine": every check of this checkout. Its whole process tree ends, its machine slot and checkout lock are free and its place in line is dropped (--wait then exits ${HEAVY_CANCELLED_EXIT})`)
     .addOption(new Option('--run-id <id>').hideHelp())
     .description(`Run a type-check, build, test run or browser verify script in its line: a short check through a fast slot, anything else holding this checkout's heavy lock (each worktree has its own) and one of the machine's heavy slots (every repo together: as many as its cores and free memory allow, at most 2 while the load is past the cores, 1 past twice the cores; short checks have their own 2 fast slots; serious or critical heat or critical memory pressure: one step for the whole machine, short checks included), smaller first; a check that already passed on the same code prints its receipt instead of running (exit: the command's, ${HEAVY_LOCK_BUSY_EXIT} = the wait ran out, nothing ran, the place is kept, ${HEAVY_HANDED_OVER_EXIT} = the line was still full after the wait, so the check goes on in the background: NOT passed yet, run the --wait <id> line it printed, or ${HEAVY_OVER_BUDGET_EXIT} = past the repeat limit or a RED full-suite record (rerun its files: builder test --failed), nothing ran, ${HEAVY_BUILD_FIRST_EXIT} = a full suite, or a browser check of the built app, needs a fresh build first; a verify script's ${VERIFY_HARNESS_EXIT} = HARNESS, it stopped in its own setup, and the run is not counted). A whole-suite run keeps a record of its red files`)
     .action(async (command: string[], opts: HeavyOptions) => {
@@ -1017,6 +1052,10 @@ export function registerBuilderCommand(program: Command, deps: BuilderDeps = DEF
     .description("Who holds this checkout's heavy lock and the machine's slots, and who waits in each line, in the order they will run")
     .action(() => {
       for (const l of queueReport(heavyLockPath(deps.cwd()), deps.heavySlotDir?.() ?? heavySlotDir(), deps.ps)) deps.print(l);
+      const jobs = liveJobs(deps.cwd(), deps.alive);
+      const mine = checkoutId(heavyLockPath(deps.cwd()));
+      deps.print(`jobs of this repo: ${jobs.length === 0 ? 'none' : `${jobs.length} waiting or running (stop one: dreamcontext builder heavy --cancel <id>, or --cancel mine)`}`);
+      for (const j of jobs) deps.print(`  ${j.id} ${j.label ?? 'a check'}, ${j.lock && checkoutId(j.lock) === mine ? 'this checkout' : 'another checkout'}, pid ${j.pid}, since ${Math.round((Date.now() - Date.parse(j.at)) / 60_000)} min`);
     });
 
   cmd

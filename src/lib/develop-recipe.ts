@@ -355,7 +355,9 @@ ${WAVE_SUBTASKS}
    75 = a check did not run, and your place in line is KEPT: read who is ahead, do other work,
    then run the same command (\`builder queue\` shows the line). A red that is a timeout under load is the machine:
    record the load line and re-run it before you change code. A key marked \`FAILED 2x\` after
-   a second fix = STOP and put it to the owner.
+   a second fix = STOP and put it to the owner. A check you no longer need (waiting or running):
+   \`dreamcontext builder heavy --cancel <id|mine>\` stops its process tree and frees its slot;
+   never kill a check's processes by hand.
 3. Tick that wave's criteria (only what is demonstrably true) and log it:
 
   dreamcontext tasks log "$S" "wN green: <what landed>; <the check's summary line>"

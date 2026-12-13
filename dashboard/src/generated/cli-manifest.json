@@ -1414,6 +1414,7 @@
         "--tail",
         "--wait",
         "--max-run",
+        "--cancel",
         "--run-id"
       ]
     },
