@@ -116,6 +116,7 @@ import {
   readDispatcherHeartbeat,
   type ConditionWitness,
 } from '../../lib/automations/registry.js';
+import { postSuperRoutineResult } from '../../lib/automations/post-grants.js';
 import { CONDITION_HELP, conditionEnv, runCondition, visibleScript, conditionWakes } from '../../lib/automations/condition.js';
 import { withConditionValidity } from '../../lib/agents/compose.js';
 import { agentDriven } from '../../lib/agent-filing-guard.js';
@@ -1787,7 +1788,7 @@ export function registerAutomationsCommand(program: Command): void {
     .option('--title <text>', `Threads: the post's title, plain text (at most ${THREADS_TITLE_MAX} characters; the run's first post only)`)
     .option('--kind <kind>', `Threads: what it is, ${THREADS_POST_KINDS.join('|')} (the run's first post only)`)
     .option('--channel <id>', 'Threads: the channel it belongs to (`dreamcontext threads channels`); none fits: leave it out (All)')
-    .action((slug: string, text: string, opts: { file: string[]; kv: ThreadSummaryRow[]; run?: string; title?: string; kind?: string; channel?: string }) => {
+    .action(async (slug: string, text: string, opts: { file: string[]; kv: ThreadSummaryRow[]; run?: string; title?: string; kind?: string; channel?: string }) => {
       if (refuseOtherAgent(slug, 'post')) return;
       const root = ensureContextRoot();
       try {
@@ -1878,6 +1879,10 @@ export function registerAutomationsCommand(program: Command): void {
         // indistinguishable from one that was never written to.
         const pruned = pruneThreads(root, slug);
         if (pruned > 0) console.log(chalk.dim(`  pruned ${pruned} day file${pruned === 1 ? '' : 's'} past retention.`));
+        // slack-uye-botlari C5: a Super routine's handed-over fire also reaches its places, once.
+        const outward = await postSuperRoutineResult(root, manifest, text);
+        if (outward === 'sent') console.log(chalk.dim("  also sent to this routine's places."));
+        else if (outward === 'failed') console.error(chalk.dim("  not sent to this routine's places."));
       } catch (err) {
         handleAutomationsError(err);
       }

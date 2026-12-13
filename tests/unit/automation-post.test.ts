@@ -16,7 +16,8 @@ import { scopeOfContextRoot, writeBinding } from '../../src/lib/telegram/config.
 import { markUrlSet, recordCreated, recordInstall } from '../../src/lib/slack/apps.js';
 import { APPROVAL_DIFF_FIELDS, needsOwnerConsent, postOf } from '../../src/lib/automations/types.js';
 import { createAutomation, getAutomation, updateAutomation } from '../../src/lib/automations/store.js';
-import { approvalFields, checkApproval, manifestHash } from '../../src/lib/automations/registry.js';
+import { approvalFields, approveAutomation, checkApproval, manifestHash } from '../../src/lib/automations/registry.js';
+import { mintPostGrant, postSuperRoutineResult } from '../../src/lib/automations/post-grants.js';
 import { createProgram } from '../../src/cli/program.js';
 
 const SUPER_TOKEN = '123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
@@ -163,5 +164,51 @@ describe('post in the manifest', () => {
     expect(code).toBe(1);
     expect(lines.join('\n')).toContain('Slack channel (post)');
     expect(checkApproval(project, getAutomation(root, 'gunluk-ozet')!, undefined, 'run').approved).toBe(false);
+  });
+});
+
+describe('a Super routine posts outward once per handed-over fire (slack-uye-botlari C5)', () => {
+  const FIRE = '2026-12-13T06:00:00.000Z';
+  const NOW = Date.parse(FIRE) + 60_000;
+  const opts = () => ({ home, now: NOW, fetchImpl: tg.fetch, slackFetch: slack.fetch });
+  function superRoutine(over: Record<string, unknown> = {}) {
+    createAutomation(root, { slug: 'gunluk-ozet', title: 'Günlük özet', days: 'daily', at: '09:00', prompt: 'Özetle.', target: 'super', ...over });
+    updateAutomation(root, 'gunluk-ozet', { post: ['slack:C0URUN'] });
+    const m = getAutomation(root, 'gunluk-ozet')!;
+    approveAutomation(project, m, new Date(NOW), home, 'super-verb');
+    return m;
+  }
+
+  it('with the fire\'s grant: ONE Slack post through the Super\'s app; a second post of the fire sends nothing', async () => {
+    const m = superRoutine();
+    mintPostGrant(scope, 'gunluk-ozet', FIRE, NOW, home);
+    expect(await postSuperRoutineResult(root, m, 'DAU 1.240.', opts())).toBe('sent');
+    expect(await postSuperRoutineResult(root, m, 'Bir daha.', opts())).toBe('none');
+    expect(slack.posts()).toEqual([expect.objectContaining({ app: 'A0SUPER', channel: 'C0URUN', text: '*Günlük özet*\nDAU 1.240.' })]);
+    expect(sentTo(OWNER)).toEqual([]);
+  });
+
+  it('no grant (a turn with no handed-over fire) sends nothing', async () => {
+    const m = superRoutine();
+    expect(await postSuperRoutineResult(root, m, 'DAU 1.240.', opts())).toBe('none');
+    expect(slack.posts()).toEqual([]);
+  });
+
+  it('an unapproved manifest (edited after approval) sends nothing and keeps the grant', async () => {
+    superRoutine();
+    updateAutomation(root, 'gunluk-ozet', { post: ['slack:C0URUN', `tg-group:${GROUP}`] });
+    mintPostGrant(scope, 'gunluk-ozet', FIRE, NOW, home);
+    expect(await postSuperRoutineResult(root, getAutomation(root, 'gunluk-ozet')!, 'x', opts())).toBe('none');
+    expect(slack.posts()).toEqual([]);
+    expect(sentTo(GROUP)).toEqual([]);
+  });
+
+  it('a routine that is not the Super\'s never posts outward through automations post', async () => {
+    const m = createAutomation(root, { slug: 'gunluk-ozet', title: 'Günlük özet', days: 'daily', at: '09:00', prompt: 'Özetle.' });
+    updateAutomation(root, 'gunluk-ozet', { post: ['slack:C0URUN'] });
+    approveAutomation(project, getAutomation(root, 'gunluk-ozet')!, new Date(NOW), home, 'super-verb');
+    mintPostGrant(scope, 'gunluk-ozet', FIRE, NOW, home);
+    expect(await postSuperRoutineResult(root, { ...m, post: ['slack:C0URUN'] }, 'x', opts())).toBe('none');
+    expect(slack.posts()).toEqual([]);
   });
 });
