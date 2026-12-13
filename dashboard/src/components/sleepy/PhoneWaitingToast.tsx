@@ -1,5 +1,6 @@
 import { useI18n } from '../../context/I18nContext';
 import type { HomeRow } from './phoneHome';
+import { superAgentName } from '../../lib/agentName';
 
 /**
  * The phone chat screen's one-line toast (hands-free sekmeler W3): another chat started waiting
@@ -8,7 +9,7 @@ import type { HomeRow } from './phoneHome';
  */
 export function PhoneWaitingToast({ row, onOpen }: { row: HomeRow | null; onOpen: () => void }) {
   const { t } = useI18n();
-  const title = !row ? '' : row.kind === 'super' ? t('handsfree.super.title') : (row.row.title || t('handsfree.mac.untitled'));
+  const title = !row ? '' : row.kind === 'super' ? superAgentName(row.vault) : (row.row.title || t('handsfree.mac.untitled'));
   return (
     <div role="status" aria-live="polite" className="mchat-toast-region">
       {row && (

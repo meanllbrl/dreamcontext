@@ -6,10 +6,11 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  activityRows, homeRows, memberName, projectWaiting, rowsOf, searchRows, type PhoneRow,
+  activityRows, homeRows, memberName, phoneRowTitle, projectWaiting, rowsOf, searchRows, type PhoneRow,
 } from '../../dashboard/src/components/sleepy/phoneHome.js';
 import type { LiveChatWire, LiveChatsWire } from '../../dashboard/src/components/handsfree/macContract.js';
 import type { StackTab } from '../../dashboard/src/components/sleepy/phoneStack.js';
+import { memberAgentName, superAgentName } from '../../dashboard/src/lib/agentName.js';
 
 const live = (conversationId: string, vault: string, state: LiveChatWire['state'], updatedAt: number | null, lastLine = `${conversationId} line`): LiveChatWire => ({
   conversationId, vault, title: conversationId, busy: state === 'working', state, lastLine, updatedAt,
@@ -103,5 +104,18 @@ describe('searchRows (D11)', () => {
 
   it('an empty query keeps every row', () => {
     expect(searchRows(rows, '  ').length).toBe(rows.length);
+  });
+});
+
+describe('the project\'s main agent is named by its project (owner 2026-12-13, lib/agentName.ts)', () => {
+  const superRow = { key: 'super:lantern', vault: 'lantern', section: 'idle', title: '', line: 'Release notes are ready', updatedAt: 1, kind: 'super', row: { conversationId: 's1', vault: 'lantern', live: true } } as unknown as PhoneRow;
+  it('its row is titled with the project, never "Super Agent"', () => {
+    expect(phoneRowTitle(superRow)).toBe('lantern');
+    expect(superAgentName('  ')).toBe('dreamcontext');
+    expect(memberAgentName('  ', 'rota')).toBe('rota');
+  });
+  it('search finds it by the project\'s name', () => {
+    expect(keys(searchRows([superRow], 'lantern'))).toEqual(['super:lantern']);
+    expect(searchRows([superRow], 'super')).toEqual([]);
   });
 });

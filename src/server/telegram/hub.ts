@@ -87,6 +87,7 @@ import { TextLedger, turnOf } from './sent-once.js';
 import { PhoneLedger } from '../../lib/telegram/phone-ledger.js';
 import { agentKey, answersPhoneOnly, anyAgentOn, ownerChannelOf, forgetOwnerChannelKey, noteOwnerChannelKey, ownerChannelOfKey, pushPhoneResult, type ChannelMark } from '../../lib/owner-channel.js';
 import { phoneInFront } from '../../lib/handsfree/mac/phone-front.js';
+import { agentDisplayName } from '../../lib/agent-identity.js';
 
 /** What a `room-voice` or `room-file` send carries (`sendRoom`). */
 export type RoomPayload = { kind: 'voice'; file: UploadFile; seconds: number } | { kind: 'file'; file: UploadFile; photo: boolean };
@@ -1262,7 +1263,7 @@ export class TelegramHub implements TelegramHubApi {
     if (!ab || ab.disabled) return null;
     const ident = ab.target === 'super' ? null : identityFor({ scope: ab.scope, target: ab.target, contextRoot: ab.contextRoot, projectName: ab.projectName }, this.home);
     return {
-      projectName: ab.projectName, target: ab.target, targetLabel: ab.target === 'super' ? 'Super' : ident?.name ?? ab.target,
+      projectName: ab.projectName, target: ab.target, targetLabel: ab.target === 'super' ? agentDisplayName({ target: 'super', projectName: ab.projectName }) : ident?.name ?? ab.target,
       botUsername: ab.binding.botUsername, botId: ab.binding.botId, chatId: a.chatId, title: a.title,
     };
   }

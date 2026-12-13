@@ -82,8 +82,8 @@ export function PhoneChatList({
   const { t, locale } = useI18n();
   const words = queryTokens(query);
   const searching = words.length > 0;
-  const superTitle = t('phone.row.super');
   const untitled = t('phone.row.untitled');
+  // A project's main agent is named by its project: its row never adds the project beside it.
   if (loading && !rows.length && !searching) {
     return (
       <div className="pg-list" data-testid="pg-list-loading" aria-busy="true">
@@ -106,7 +106,7 @@ export function PhoneChatList({
   return (
     <div className="pg-list" data-testid="pg-list">
       {rows.map((r) => {
-        const title = phoneRowTitle(r, superTitle, untitled);
+        const title = phoneRowTitle(r, untitled);
         const { state, unread } = phoneRowMark(r);
         const tab = r.kind === 'open' && r.row.kind === 'tab';
         return (
@@ -115,7 +115,7 @@ export function PhoneChatList({
             testId={`pg-row-${r.key}`}
             avatar={rowAvatar(r, title, logos)}
             name={<Marked text={title} words={words} />}
-            {...(showProject ? { project: r.vault } : {})}
+            {...(showProject && r.kind !== 'super' ? { project: r.vault } : {})}
             time={rowTimeLabel(r.updatedAt, now, t('phone.row.yesterday'), locale)}
             line={<Marked text={r.line} words={words} />}
             state={state}

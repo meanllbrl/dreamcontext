@@ -9,6 +9,7 @@ import { isSuperChild, superOfSession } from '../super/store.js';
 import { isHandedOverSuperSession, isMainWork, memberTurnOrigin, setOwnerWatchProbe, takeSuperEscalation } from '../super/inbox.js';
 import { memberOfSuperId } from '../super/store.js';
 import { getAgent } from '../agents/store.js';
+import { agentDisplayName } from '../agent-identity.js';
 import { NOTIFY_SOUND_OK } from '../automations/notifier.js';
 import { buildAppLink } from '../app-link.js';
 import { accountSwitchBanner, notchShowsNews } from '../notch-importance.js';
@@ -261,7 +262,8 @@ function bannerParts(ev: FinishedEvent): { link: string | null; body: string } {
 function postSuperFinish(ev: FinishedEvent): void {
   if (!finishBanner) return;
   const { link, body } = bannerParts(ev);
-  try { finishBanner(`Super Agent · ${ev.vault}`, body || 'Replied.', link, undefined, notchShowsNews({ kind: 'super-reply' })); } catch { /* the notch row still stands */ }
+  // The project's main agent IS the project (agent-identity.ts): its name, never "Super Agent".
+  try { finishBanner(agentDisplayName({ target: 'super', projectName: ev.vault }), body || 'Replied.', link, undefined, notchShowsNews({ kind: 'super-reply' })); } catch { /* the notch row still stands */ }
 }
 
 /** A member Super's reply to him: titled with the member, with sound (plan r4 D6). */

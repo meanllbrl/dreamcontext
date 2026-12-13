@@ -49,6 +49,9 @@ export interface PushPayload {
   body: string;
   /** Where a tap lands: the project's chat (D10 deep link), else the project. */
   url: string;
+  /** Who speaks, when an agent does (`agent-identity.ts`): the project's main agent (titled with
+   *  the project's name, drawn with its logo) or an AI Team member. Absent = an ordinary chat. */
+  who?: 'super' | 'member';
 }
 
 export interface PushNotifierDeps {
@@ -78,9 +81,11 @@ export interface PushNotifierDeps {
    *  gets exactly the turns the notch shows (owner 2026-12-11: "sadece notch seviyesi"). Absent =
    *  every turn this notifier allows. */
   turnIsNews?: (entry: ChatEntry) => boolean;
-  /** A MEMBER Super's own session (plan r4 D6): its name, and whether the turn now ending is main
-   *  Super's work. Read synchronously at the edge. Absent / null = not a member's session. */
-  memberOf?: (sessionId: string) => { name: string; mainWork: boolean } | null;
+  /** The agent a Super session speaks as (`agent-identity.ts` `sessionSpeaker`): a MEMBER Super
+   *  (plan r4 D6) with its name and whether the turn now ending is main Super's work, or the
+   *  project's main agent (`who: 'super'`) with the project's name. Read synchronously at the
+   *  edge. Absent / null = an ordinary chat. A missing `who` is a member. */
+  memberOf?: (sessionId: string) => { name: string; mainWork: boolean; who?: 'super' | 'member' } | null;
   /** Does this chat's agent answer him on Telegram now (his last message to it came through its
    *  bot, `lib/owner-channel.ts`)? Then Telegram carries it and the phone is not pushed (owner
    *  8 Dec 2026: one channel per agent, never both). Absent = never. */
@@ -135,21 +140,25 @@ const WORDS = {
 } as const;
 export type NoticeLanguage = keyof typeof WORDS;
 
-/** The push for one registry change, or null when this change is not one of the three. A member
- *  Super's turn is titled with the member and says only that it answered (no reply text on the
- *  lock screen, plan r4 D6). `lang` is the owner's language for this project (null = English). */
-export function pushFor(change: ChatChange, member: { name: string } | null = null, lang: NoticeLanguage | null = null): { key: string; payload: Omit<PushPayload, 'url'> } | null {
+/** The push for one registry change, or null when this change is not one of the three. A Super
+ *  session is titled with the agent it speaks as (owner 2026-12-13, `agent-identity.ts`): the
+ *  project's main agent by the project's name, a member by its own; a member's turn says only that
+ *  it answered (no reply text on the lock screen, plan r4 D6). `lang` is the owner's language for
+ *  this project (null = English). */
+export function pushFor(change: ChatChange, member: { name: string; who?: 'super' | 'member' } | null = null, lang: NoticeLanguage | null = null): { key: string; payload: Omit<PushPayload, 'url'> } | null {
   const e: ChatEntry = change.entry;
   const w = WORDS[lang ?? 'English'];
-  const base = { vault: e.vault, conversationId: e.conversationId };
+  const who = member ? (member.who ?? 'member') : null;
+  const base = { vault: e.vault, conversationId: e.conversationId, ...(who ? { who } : {}) };
   if (e.status === 'asking' && e.pendingQuestion) {
     const q = e.pendingQuestion;
     if (q.isPermission) {
       return { key: `ask:${e.sessionId}:${q.requestId}`, payload: { ...base, kind: 'permission', title: `${w.permission} · ${clip(e.vault, 40)}`, body: clip(w.wantsTool(q.toolName)) } };
     }
-    return { key: `ask:${e.sessionId}:${q.requestId}`, payload: { ...base, kind: 'question', title: `${w.asking} · ${clip(e.vault, 40)}`, body: clip(q.text || w.question) } };
+    return { key: `ask:${e.sessionId}:${q.requestId}`, payload: { ...base, kind: 'question', title: member ? clip(member.name, 80) : `${w.asking} · ${clip(e.vault, 40)}`, body: clip(q.text || w.question) } };
   }
   if (e.status === 'idle' && (change.from === 'working' || change.from === 'asking') && e.lastTurn && !e.lastTurn.interrupted) {
+    if (member && who === 'super') return { key: `turn:${e.sessionId}:${e.lastTurn.resultSeq}`, payload: { ...base, kind: 'turn', title: clip(member.name, 80), body: w.finished } };
     if (member) return { key: `turn:${e.sessionId}:${e.lastTurn.resultSeq}`, payload: { ...base, kind: 'turn', title: clip(member.name, 80), body: lang === 'English' ? w.answered : WORDS.Turkish.answered } };
     return { key: `turn:${e.sessionId}:${e.lastTurn.resultSeq}`, payload: { ...base, kind: 'turn', title: clip(e.title || 'Claude', 80), body: w.finished } };
   }
@@ -227,9 +236,9 @@ export class PushNotifier {
    * Telegram (owner 8 Dec 2026: a result goes where its message came from). The hub keeps it off
    * the bot and calls this; one `turn` push into that chat, once per (chat, ref).
    */
-  pushPhoneResult(r: { vault: string; sessionId: string; conversationId: string | null; ref: string; title: string }): { targeted: number; done: Promise<number> } {
+  pushPhoneResult(r: { vault: string; sessionId: string; conversationId: string | null; ref: string; title: string; who?: 'super' | 'member' }): { targeted: number; done: Promise<number> } {
     if (!this.reaches(r.vault)) return { targeted: 0, done: Promise.resolve(0) };
-    return this.deliver(`origin:${r.sessionId}:${r.ref}`, r.sessionId, { kind: 'turn', vault: r.vault, conversationId: r.conversationId, title: clip(r.title || 'Claude', 80), body: 'Cevap verdi' });
+    return this.deliver(`origin:${r.sessionId}:${r.ref}`, r.sessionId, { kind: 'turn', vault: r.vault, conversationId: r.conversationId, title: clip(r.title || 'Claude', 80), body: 'Cevap verdi', ...(r.who ? { who: r.who } : {}) });
   }
 
   /**
@@ -237,9 +246,9 @@ export class PushNotifier {
    * edge of its own, `lib/super/owner-question.ts`). A `question` push into the super chat, once
    * per key. `targeted` = the devices it goes to, known before any send.
    */
-  pushOwnerQuestion(q: { vault: string; sessionId: string; key: string; title: string; body: string }): { targeted: number; done: Promise<number> } {
+  pushOwnerQuestion(q: { vault: string; sessionId: string; key: string; title: string; body: string; who?: 'super' | 'member' }): { targeted: number; done: Promise<number> } {
     if (!this.reaches(q.vault)) return { targeted: 0, done: Promise.resolve(0) };
-    return this.deliver(q.key, q.sessionId, { kind: 'question', vault: q.vault, conversationId: q.sessionId, title: clip(q.title, 80), body: clip(q.body) });
+    return this.deliver(q.key, q.sessionId, { kind: 'question', vault: q.vault, conversationId: q.sessionId, title: clip(q.title, 80), body: clip(q.body), ...(q.who ? { who: q.who } : {}) });
   }
 
   /**

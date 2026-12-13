@@ -1,3 +1,4 @@
+import { agentDisplayName } from '../agent-identity.js';
 import { buildAppLink } from '../app-link.js';
 import { isSafetyRefusal, type SuperQueueItem, type SuperState } from './types.js';
 import { laterKeys } from './later.js';
@@ -67,6 +68,8 @@ export interface OwnerQuestionPush {
   key: string;
   title: string;
   body: string;
+  /** Who asks: the project's main agent, or an AI Team member (the phone draws its face). */
+  who?: 'super' | 'member';
 }
 
 export interface OwnerQuestionSinks {
@@ -291,7 +294,9 @@ function announceHead(vault: string, session: string, state: { children?: SuperS
     : head.kind === 'routine' ? `A routine waits on you · ${vault}`
     : head.kind === 'permission' ? `Permission needed · ${vault}`
     : head.kind === 'owner' ? `A job needs you · ${vault}`
-      : direct ? `${job || 'A job'} asks · ${vault}` : `Super Agent asks · ${vault}`;
+      // The project's main agent IS the project (agent-identity.ts): titled with its name alone,
+      // as a message from it, never "Super Agent".
+      : direct ? `${job || 'A job'} asks · ${vault}` : agentDisplayName({ target: 'super', projectName: vault });
   const body = bodyOf(head);
   if (!here) {
     let link: string | null = null;
@@ -304,7 +309,7 @@ function announceHead(vault: string, session: string, state: { children?: SuperS
   }
   // Telegram took it (offered just before): its bot carries it, the phone is not pushed too.
   const tgCarries = memberTitle === undefined && telegramTook(head.id);
-  try { if (!tgCarries && sinks.push({ vault, sessionId: session, key: `super-ask:${head.id}`, title, body }) > 0) via.push('phone'); } catch { /* idem */ }
+  try { if (!tgCarries && sinks.push({ vault, sessionId: session, key: `super-ask:${head.id}`, title, body, who: memberTitle !== undefined ? 'member' : 'super' }) > 0) via.push('phone'); } catch { /* idem */ }
   // Telegram is composed in at read time (`ownerQuestionReach`), from its real outcome.
   remember(head.id, { shown: true, ahead: 0, via, reached: via.some((x) => x !== 'notch'), note: '', ...(held ? { held: true as const } : {}) });
 }

@@ -20,6 +20,7 @@ import type { DrawerChatFact, DrawerWindowFact } from '../../../lib/drawerIntent
 import type { LiveChatWire, LiveChatsWire } from '../../handsfree/macContract';
 import { type OpenRow } from '../../sleepy/phoneList';
 import { homeRows, type HomeRow } from '../../sleepy/phoneHome';
+import { superAgentName } from '../../../lib/agentName';
 
 /** Team members the drawer lists by name: the ones with work. Everyone else is on AI Team. */
 export const LISTED_TEAM: ReadonlySet<TeamStatus> = new Set<TeamStatus>(['working', 'needs', 'approval']);
@@ -357,8 +358,8 @@ function deviceChildren(vault: string, d: DeviceDrawerInput, sel: { onChat: bool
     if (row.kind === 'super') {
       const sup = row.row;
       out.unshift({
-        // The product's name, the same in every language (`handsfree.super.title`).
-        kind: 'chat', id: `super:${vault}`, vault, title: 'Super Agent',
+        // A project's main agent is the project (owner 2026-12-13, `lib/agentName.ts`).
+        kind: 'chat', id: `super:${vault}`, vault, title: superAgentName(vault),
         state: sup.live ? (sup.state === 'asking' ? 'asking' : sup.state === 'working' ? 'working' : 'idle') : 'idle',
         flagged: false, selected: false, closable: false, row, ...(sup.live ? {} : { offline: true }),
       });

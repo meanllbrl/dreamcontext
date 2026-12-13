@@ -284,6 +284,7 @@ import { CAPS_KEPT_KEY, keep, readKept } from '../../lib/keptAnswer';
  */
 export { PROJECT_ROLLUP_EVENT } from '../../lib/projectRollup';
 import { PROJECT_ROLLUP_EVENT } from '../../lib/projectRollup';
+import { superAgentName } from '../../lib/agentName';
 
 // ── Layout model ─────────────────────────────────────────────────────────────────
 
@@ -3108,9 +3109,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // Mac that had stopped recognising the session would evict the window that holds it.
   const openSuperOnPhone = useCallback((row: SuperChatWire, title?: string) => {
     rememberSuperMirrorIds([row.conversationId]);
-    // The product's name, the same in every language (`handsfree.super.title`); a member's mirror
-    // (plan-r10 AC9) is named by the member, so the owner never thinks he writes to main.
-    resumePastSession({ id: row.conversationId, title: title || 'Super Agent', named: true, updatedAt: Date.now(), preview: '' } as unknown as PastSession, 'passive');
+    // A project's main agent is the project (owner 2026-12-13, `lib/agentName.ts`); a member's
+    // mirror (plan-r10 AC9) is named by the member, so the owner never thinks he writes to main.
+    resumePastSession({ id: row.conversationId, title: title || superAgentName(row.vault), named: true, updatedAt: Date.now(), preview: '' } as unknown as PastSession, 'passive');
   }, [resumePastSession]);
   // A Super the Mac runs no process for (an app restart, a reap): the phone asks the Mac to start
   // it, as a Telegram message does (superWake.ts), while its mirror says Starting. Up: the mirror
@@ -7810,7 +7811,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
           data-live={phoneSuperRow.row.live ? '1' : '0'}
           onClick={() => { if (vault) windowChrome.openChatRow(vault, phoneSuperRow); }}
         >
-          {t('handsfree.super.title')}
+          {superAgentName(vault)}
         </button>
       )}
     </div>
@@ -8009,7 +8010,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       ? memberPictureUrl(vault, mobileMemberSlug, memberPhotoStampOf(windowChrome.deviceChats, vault, mobileMemberSlug))
       : phoneSuperChat ? superPictureUrl(windowChrome.deviceChats, vault) : null,
     keep: mobileMemberSlug ? memberPictureKey(vault, mobileMemberSlug) : phoneSuperChat ? superPictureKey(vault) : null,
-    title: mobileMemberSlug ? mobileMemberName : (phoneSuperChat ? t('phone.row.super') : (mobileActive?.title ?? t('nav.chat'))),
+    title: mobileMemberSlug ? mobileMemberName : (phoneSuperChat ? superAgentName(vault) : (mobileActive?.title ?? t('nav.chat'))),
   };
   const phoneBackCount = phoneLayout === 'phone' ? deviceWaitingCount(windowChrome.deviceChats, vault ? { vault, chatId: mobileActive?.id } : null) : 0;
   const phoneMemberShown = isMobile && isMacPhoneSurface() && superView === 'super' && !!stageMember

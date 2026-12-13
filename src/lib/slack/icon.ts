@@ -11,22 +11,14 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { getAgent } from '../agents/store.js';
-import { resolveMemberPhoto } from '../automations/store.js';
-import { findContainedVaultLogo } from '../vault-logo.js';
+import { agentPictureFile } from '../agent-identity.js';
 
 const run = promisify(execFile);
 export const SLACK_ICON_PX = 1024;
 
-/** The picture file an agent's app shows: the project logo for the main agent, else the member's photo. */
+/** The picture file an agent's app shows (`agent-identity.ts`, the one rule every surface reads). */
 export function slackIconSource(contextRoot: string, target: string): string | null {
-  try {
-    if (target === 'super') return findContainedVaultLogo(contextRoot)?.path ?? null;
-    const agent = getAgent(contextRoot, target);
-    return agent ? resolveMemberPhoto(contextRoot, agent.slug, agent.photo) : null;
-  } catch {
-    return null;
-  }
+  return agentPictureFile(contextRoot, target);
 }
 
 /** `src` as a {@link SLACK_ICON_PX} square PNG, or null. macOS only (the Slack side runs in the Mac app). */

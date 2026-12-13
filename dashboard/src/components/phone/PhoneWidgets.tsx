@@ -19,6 +19,7 @@ import type { RefreshState } from './InsightRefreshButton';
 import { LabFace, LabFoot, lastSeenAt, type LabFaceItem, type LabItemView } from './PhoneInsightFace';
 import { Part } from '../../lib/parts';
 import './phoneWidgets.css';
+import { superAgentName } from '../../lib/agentName';
 
 // ─── The board's wire (src/server/apps/widget-board.ts `Board`) ───────────────────────────
 
@@ -360,7 +361,7 @@ function WidgetCard({ item, asleep, now, readAt, logos, onSettled }: { item: Boa
     ? t('phone.widgets.asleep').replace('{ago}', ago || t('phone.widgets.ago.now'))
     : item.state === 'super_off' ? t('phone.widgets.superOff')
       : item.error ? t('phone.widgets.error')
-        : item.source === 'dc' ? [t('phone.widgets.super'), ago].filter(Boolean).join(' · ')
+        : item.source === 'dc' ? [superAgentName(item.vault), ago].filter(Boolean).join(' · ')
           : [item.app?.name, ago].filter(Boolean).join(' · ');
   return (
     <div className="pg-wd-card" data-size={item.size} data-source={item.source} data-dim={dim || undefined} data-state={item.state}>

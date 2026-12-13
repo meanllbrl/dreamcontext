@@ -31,6 +31,7 @@ import { MemberDoneRow, MemberMark, TodayJobs, WorkRow, type JobAsk, type TodayJ
 import type { TodayCtl } from './TodayTabActions';
 import './SuperAgenda.css';
 import './TodayColumn.css';
+import { superAgentName } from '../../../lib/agentName';
 
 export type { AgendaSize } from './AgendaRow';
 
@@ -336,7 +337,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
 
   // The detail (one at a time), the status menu, medium's filter, the small card's add popover.
   const [selected, setSelected] = useState<string | null>(null);
-  const { bus: projectBus } = useVaultId();
+  const { bus: projectBus, vault: agendaVault } = useVaultId();
   // The filter strip's line name opens that line's detail here (agendaRowDetail).
   useEffect(() => {
     const on = (ev: Event) => {
@@ -702,7 +703,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
         // The status icon always opens the five statuses (owner 26 Nov); it never closes a line itself.
         onMenu={a.menu && onPadStatus ? (anchor) => setMenu({ key: e.key, anchor }) : undefined}
         onHover={{ ...lh, ask, more: toggleDetail }}
-        touch={touchOf(e, a, { ask }, e.group === 'later' ? undefined : t(r.author === 'owner' ? 'phone.agenda.yours' : 'phone.agenda.fromSuper'))}
+        touch={touchOf(e, a, { ask }, e.group === 'later' ? undefined : (r.author === 'owner' ? t('phone.agenda.yours') : t('phone.agenda.fromSuper').replace('{name}', () => superAgentName(agendaVault))))}
       />
     );
   };

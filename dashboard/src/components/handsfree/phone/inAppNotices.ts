@@ -9,6 +9,9 @@ export interface InAppEvent {
   title: string;
   body: string;
   url: string;
+  /** Who speaks, when an agent does (`agent-identity.ts`): the project's main agent (titled with
+   *  the project's name, its logo) or an AI Team member. Absent = an ordinary chat. */
+  who?: 'super' | 'member';
   /** The server's id: acked on the next ask once drawn (never lost, never drawn twice). */
   id: number;
   at: number;
@@ -44,6 +47,7 @@ export function parseInApp(raw: unknown): InAppEvent[] {
       title: x.title.slice(0, 120),
       body: x.body.slice(0, 200),
       url: x.url,
+      ...(x.who === 'super' || x.who === 'member' ? { who: x.who } : {}),
       id: x.id,
       at: typeof x.at === 'number' ? x.at : Date.now(),
     }];
