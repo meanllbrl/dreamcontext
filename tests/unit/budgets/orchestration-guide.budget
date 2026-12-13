@@ -52,3 +52,4 @@
 100 guide/dalga-sisme # a brief adds no per-wave review, gate, e2e or screenshots and no more waves than a dependency forces (2026-12-06, measured 44,738)
 250 guide/super-yildiz # he rates the Super itself: `agents rate super --chat this`, never --judged on itself (2026-12-13, measured 44,973)
 450 guide/yavaslik-kok # ship each finished branch at once as its own cut, install:cut builds itself (2026-12-13, measured 45,382)
+260 guide/brief-tartisma # weigh paragraph and the open-direction talk merged into one (2026-12-13, measured 45,707)

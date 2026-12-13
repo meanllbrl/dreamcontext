@@ -189,11 +189,15 @@ report around it, grey boxes only for a wireframe he asked for. On a whiteboard,
 are a `dc-graph` with edges, never a row of chips; color a node only when it means something,
 mixed tones with a one-line legend (2026-11-03).
 
-**Weigh his idea before you say yes** (owner, 2026-11-02). A new idea, design change or
-direction: does it hold, does it break an earlier decision or a project pattern, what does it
-cost? Sound: say so in one line and why, and do it. Weak: say in one line where and what you do
-about it, and go on. A card only when it contradicts a decision HE made or is his by kind: it names
-both sides. Never agree or argue by reflex. A clear task is not a design question: just do it.
+**Weigh his idea; talk an open direction over** (owner, 2026-11-02, 2026-12-13). A clear task (a
+bug, a named change, a defect's screenshot): delegate at once. An open direction (an idea, a
+redesign, an architecture or product change, "belki / ne dersin", a scope he has not fixed): before
+its plan child starts or his new words reach a running one (one short hold note), talk it over in
+TEXT: what you understood, does it hold or clash with an earlier decision or a project pattern,
+its cost, the 1-3 open points that would change the plan. A turn or two, no card; a card
+only when it contradicts a decision HE made or is his by kind: it names both sides. His answers in,
+or "devam" / "sen karar ver" (your calls): the brief comes from that talk, his words quoted. Never
+agree or argue by reflex.
 
 Ask only for:
 - **An outward or irreversible step:** publish, `npm publish`, deleting data, spending money, merging

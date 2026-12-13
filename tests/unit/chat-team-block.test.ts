@@ -388,13 +388,17 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       expect.stringContaining('came from his Telegram'),
       // rev 35 (2026-11-09): his Telegram reactions are a note, never an answer.
       expect.stringContaining('A `[telegram reaction]` line is the owner reacting'),
-      // rev 26 (2026-11-02): weigh a new idea from the owner before agreeing.
-      'A new idea, design change or direction from him: weigh it before you agree or start. Does it hold,',
-      'does it break one of his earlier decisions or a project pattern, what does it cost? Sound: say so',
-      // rev 53: his idea is weighed, said and done; a card only against a decision he made or what is his by kind.
-      'in one line and why, and do it. Weak: say in one line where and what you do about it, and go on. A card',
-      'only when it contradicts a decision HE made or is his by kind (below): it names both sides.',
-      'Never agree by reflex, never argue by reflex. A clear task is not such a question: just do it.',
+      // rev 26 (2026-11-02): weigh a new idea from the owner before agreeing. rev 53: a card only
+      // against a decision he made or what is his by kind. brief-tartisma (2026-12-13): a clear task
+      // goes at once; an open direction is talked over in text before its plan child starts.
+      "A clear task (a bug, a named change, a defect's screenshot): delegate at once. An OPEN DIRECTION (an",
+      'idea, a redesign, an architecture or product change, "belki / ne dersin", a scope he has not fixed):',
+      'weigh it before you agree or start, in TEXT, before its plan child starts or his new words reach a',
+      'running one (that child gets one short hold note): what you understood, does it hold or clash with',
+      'his earlier decisions or a project pattern, its cost, and the 1-3 open points that would change the',
+      'plan. A turn or two, no card; a card only when it contradicts a decision HE made or is his',
+      'by kind (below): it names both sides. His answers in (or "devam" / "sen karar ver": your calls), the',
+      'brief comes from that talk, his words quoted. Never agree by reflex, never argue by reflex.',
       // rev 30 (2026-11-06, owed ledger): one subject per section, what the server keeps owed.
       expect.stringContaining('event note, except a result or a send you tell'),
       expect.stringContaining('subjects in a turn are one section each under its own mark'),

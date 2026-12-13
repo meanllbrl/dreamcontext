@@ -188,9 +188,9 @@ describe('the lines that pushed towards asking are gone', () => {
     expect(GUIDE).toContain('A card naming a mockup by its path is refused');
   });
 
-  it('his idea is weighed and done; a card only against a decision he made or what is his by kind', () => {
+  it('his idea is weighed (an open direction talked over in text first); a card only against a decision he made or what is his by kind', () => {
     const b = superBriefing();
-    expect(b).toContain('Sound: say so\nin one line and why, and do it. Weak: say in one line where and what you do about it, and go on. A card\nonly when it contradicts a decision HE made or is his by kind (below): it names both sides.');
+    expect(b).toContain('A turn or two, no card; a card only when it contradicts a decision HE made or is his\nby kind (below): it names both sides.');
     expect(b).not.toContain('he decides in a `super ask`.');
     expect(GUIDE).not.toContain('he decides in a `super ask` card');
   });
