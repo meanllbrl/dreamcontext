@@ -77,8 +77,9 @@ export function getActiveVault(): string | null {
  * box whether it is painted `cover` or `contain`, landscape or portrait. A view that zooms or
  * goes full screen never passes it.
  */
-export function agentFileUrl(vault: string | null, path: string, opts: { raw?: boolean; session?: string | null; thumb?: number } = {}): string {
-  const raw = opts.raw ? `&raw=1${opts.thumb ? `&thumb=${Math.round(opts.thumb)}` : ''}` : '';
+export function agentFileUrl(vault: string | null, path: string, opts: { raw?: boolean; session?: string | null; thumb?: number; scheme?: 'light' | 'dark' } = {}): string {
+  // `scheme`: a page's preview picture is drawn in this theme (page-preview.ts); a picture ignores it.
+  const raw = opts.raw ? `&raw=1${opts.thumb ? `&thumb=${Math.round(opts.thumb)}${opts.scheme ? `&scheme=${opts.scheme}` : ''}` : ''}` : '';
   const scope = vault ? `&vault=${encodeURIComponent(vault)}` : '';
   // The chat session the path was written in: a child working in its own worktree names files
   // relative to THAT tree, which only the server can map back (session-worktree.ts).

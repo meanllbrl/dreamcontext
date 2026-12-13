@@ -553,6 +553,17 @@ body[data-phone-glass] .pg-present-preview-cell {
 /* A tall screenshot shows its top (the title, the first rows), never a slice of its empty middle. */
 body[data-phone-glass] .pg-present-preview-cell :is(img, video) { display: block; width: 100%; height: 100%; max-height: 420px; object-fit: cover; object-position: top; }
 body[data-phone-glass] .pg-present-preview[data-count='1'] :is(img, video) { object-fit: contain; height: auto; }
+/* A picture on its way (a report's first draw takes a moment, once): a quiet 4:3 block that
+   breathes, the picture laid over it unseen until it is drawn. */
+body[data-phone-glass] .pg-present-preview-skeleton { display: block; width: 100%; aspect-ratio: 4 / 3; background: var(--pg-fill); animation: pg-preview-breathe 1.4s ease-in-out infinite; }
+body[data-phone-glass] .pg-present-preview-cell img[data-state='loading'] { position: absolute; inset: 0; opacity: 0; }
+body[data-phone-glass] .pg-present-preview-cell img[data-state='ready'] { animation: pg-preview-in 180ms ease-out; }
+@keyframes pg-preview-breathe { 50% { opacity: 0.55; } }
+@keyframes pg-preview-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  body[data-phone-glass] .pg-present-preview-skeleton,
+  body[data-phone-glass] .pg-present-preview-cell img[data-state='ready'] { animation: none; }
+}
 body[data-phone-glass] .pg-present-preview-glyph { display: grid; place-items: center; width: 100%; height: 100%; min-height: 96px; font-size: 22px; font-weight: 700; }body[data-phone-glass] .pg-present-more {
   position: absolute;
   inset: 0;
