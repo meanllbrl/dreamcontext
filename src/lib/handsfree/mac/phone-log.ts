@@ -19,7 +19,7 @@ export const PHONE_LOG_KINDS = [
   'boot', 'attempt', 'open', 'close', 'reattached', 'ask', 'card-mount', 'respawn', 'chip', 'submit-held', 'mic',
 ] as const;
 /** Mirrors the dashboard's `PHONE_LOG_REASONS`. */
-export const PHONE_LOG_REASONS = ['account', 'mode', 'resume', 'offline', 'unsent', 'shown', 'hidden', 'open', 'relaunch', 'reload', 'back', 'granted', 'prompt', 'denied', 'unknown', 'ended'] as const;
+export const PHONE_LOG_REASONS = ['account', 'mode', 'resume', 'offline', 'unsent', 'shown', 'hidden', 'open', 'relaunch', 'reload', 'back', 'granted', 'prompt', 'denied', 'unknown', 'ended', 'stalled'] as const;
 
 export const PHONE_LOG_MAX_BYTES = 64 * 1024;
 export const PHONE_LOG_MAX_EVENTS = 500;

@@ -490,6 +490,9 @@ function ChatTerminalButton() {
   );
 }
 
+/** The phone recorder's press: where it began, whether it went hands free, when, and which finger. */
+interface GlassHold { x: number; y: number; locked: boolean; at: number; id: number }
+
 export function Composer({
   session, model, effort, modelConfig, onModelChange, onEffortChange, busy, connected,
   quote, onClearQuote, permissionMode = 'auto', projectPermissionMode,
@@ -2625,12 +2628,12 @@ export function Composer({
   // ENDS the take (owner 2026-12-12, item 11): an empty box sends it at once, a box holding text or
   // an attachment gets it as a chip. Send in the hands-free recorder does the same. The pointer is captured, so a finger leaving the
   // disc never ends the take.
-  const [glassRec, setGlassRecState] = useState<{ x: number; y: number; locked: boolean; at: number } | null>(null);
+  const [glassRec, setGlassRecState] = useState<GlassHold | null>(null);
   const glassRecRef = useRef(glassRec);
   glassRecRef.current = glassRec;
   // The ref follows at once, not on the next render: a slide that locks and a lift in the same
   // frame must read "locked".
-  const setGlassRec = useCallback((next: { x: number; y: number; locked: boolean; at: number } | null) => {
+  const setGlassRec = useCallback((next: GlassHold | null) => {
     glassRecRef.current = next;
     setGlassRecState(next);
   }, []);
@@ -2650,14 +2653,15 @@ export function Composer({
       const end = ta.selectionEnd ?? ta.value.length;
       if (ta.selectionStart !== end) ta.setSelectionRange(end, end);
     } else window.getSelection()?.removeAllRanges();
-    setGlassRec({ x: e.clientX, y: e.clientY, locked: false, at: Date.now() });
+    setGlassRec({ x: e.clientX, y: e.clientY, locked: false, at: Date.now(), id: e.pointerId });
     startTake();
   }, [startTake, setGlassRec]);
   const glassMicMove = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
     const r = glassRecRef.current;
     if (!r || r.locked) return;
     const move = recGesture(e.clientX - r.x, e.clientY - r.y);
-    if (move === 'cancel') { setGlassRec(null); voice.cancel(); return; }
+    // A gesture has no click of its own, so its tick is called here (Android; iOS cannot, lib/haptics.ts).
+    if (move === 'cancel') { haptic('medium'); setGlassRec(null); voice.cancel(); return; }
     if (move === 'lock') setGlassRec({ ...r, locked: true });
   }, [voice, setGlassRec]);
   const glassMicUp = useCallback(() => {
@@ -2669,7 +2673,7 @@ export function Composer({
     // empty box sends it, words or chips already there take it as a chip (`endTake`, the Mac's
     // own release). Still opening (a slow device, a permission sheet): the end waits for it.
     if (release === 'send') {
-      if (voice.state === 'recording') { setGlassRec(null); endTake(); }
+      if (voice.state === 'recording') { haptic('medium'); setGlassRec(null); endTake(); }
       else { setGlassRec({ ...r, locked: true }); endPendingRef.current = true; }
       return;
     }
@@ -2679,6 +2683,32 @@ export function Composer({
     if (voice.state !== 'recording') return;
     if (endPendingRef.current) { endPendingRef.current = false; setGlassRec(null); endTake(); }
   }, [voice.state, endTake, setGlassRec]);
+  // ── THE HOLD ENDS WHEREVER THE FINGER LIFTS (2026-12-13, the stuck recorder) ──────────────
+  // The holding face has no button of its own and is drawn OVER the mic, so its only end was the
+  // mic's own pointerup. That release does not always reach the mic: a connection blip disables
+  // it mid-hold (`canCompose`), a re-render can drop its pointer capture. The recorder then stayed
+  // "holding" with nothing on it to press, until the app was killed. So while a hold is open the
+  // window hears the lift too: the hold's own finger ends it as a release does (`glassMicUp`, which
+  // is idempotent, so the mic hearing it as well changes nothing), and any OTHER finger, a tap on
+  // the stuck face, opens the hands-free face (Delete, Pause, Send) rather than guessing.
+  const glassMicUpRef = useRef(glassMicUp);
+  glassMicUpRef.current = glassMicUp;
+  const holding = !!glassRec && !glassRec.locked;
+  useEffect(() => {
+    if (!holding) return undefined;
+    const onLift = (e: PointerEvent) => {
+      const r = glassRecRef.current;
+      if (!r || r.locked) return;
+      if (e.pointerId === r.id) { glassMicUpRef.current(); return; }
+      setGlassRec({ ...r, locked: true });
+    };
+    window.addEventListener('pointerup', onLift, true);
+    window.addEventListener('pointercancel', onLift, true);
+    return () => {
+      window.removeEventListener('pointerup', onLift, true);
+      window.removeEventListener('pointercancel', onLift, true);
+    };
+  }, [holding, setGlassRec]);
   const glassCancel = useCallback(() => { endPendingRef.current = false; setGlassRec(null); voice.cancel(); }, [voice, setGlassRec]);
   const glassLockedSend = useCallback(() => { setGlassRec(null); endTake(); }, [endTake, setGlassRec]);
   /** The preview of a paused take: its tape as audio and a waveform, taken once per pause. */
@@ -3834,7 +3864,9 @@ export function Composer({
                 // A real gesture is required for autoplay, and a context menu on a long press
                 // would swallow the pointerup that ends the take.
                 onContextMenu={(e) => e.preventDefault()}
-                disabled={!canCompose || voice.state === 'transcribing'}
+                // Never disabled under a running take: a disabled button hears no release, and a
+                // connection blip mid-hold left the recorder open with nothing to end it (2026-12-13).
+                disabled={(!canCompose && voice.state !== 'recording') || voice.state === 'transcribing'}
                 title={
                   micSteps.length > 0 && voice.state === 'idle' ? t('micmenu.mic.setup')
                   : voice.state === 'recording' ? `${t(takeDictates ? 'voice.rec.paste' : 'voice.rec.send')} ${voice.elapsed}s`

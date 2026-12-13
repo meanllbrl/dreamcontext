@@ -43,6 +43,17 @@ const session: ComposerHost = {
 };
 
 function Harness() {
+  // `__setConnected(false)`: the Mac link drops (the mic's `canCompose` goes false); `__leaveChat()`
+  // / `__backToChat()`: the chat is left (the composer unmounts) and opened again. Driven by
+  // scripts/verify/phone-rec-unstuck.mjs.
+  const [connected, setConnected] = useState(true);
+  const [inChat, setInChat] = useState(true);
+  useEffect(() => {
+    const w = window as unknown as { __setConnected?: (v: boolean) => void; __leaveChat?: () => void; __backToChat?: () => void };
+    w.__setConnected = setConnected;
+    w.__leaveChat = () => setInChat(false);
+    w.__backToChat = () => setInChat(true);
+  }, []);
   const modelConfig = useMemo(() => ({ models: [{ id: 'opus', label: 'Opus' }], efforts: ['medium', 'high'], defaultModel: 'opus', defaultEffort: 'high' }), []);
   return (
     <div className="window-chrome" data-shell="new" data-touch="true" style={{ position: 'fixed', inset: 0 }}>
@@ -54,7 +65,7 @@ function Harness() {
             <SentMessages />
             <PendingVoiceBubbles session={session} />
           </div>
-          <Composer
+          {inChat && <Composer
             session={session}
             model="opus"
             effort="high"
@@ -62,12 +73,12 @@ function Harness() {
             onModelChange={() => {}}
             onEffortChange={() => {}}
             busy={busy}
-            connected
+            connected={connected}
             quote={null}
             onClearQuote={() => {}}
             onSignIn={() => {}}
             mode="chat"
-          />
+          />}
         </div>
       </div>
     </div>
