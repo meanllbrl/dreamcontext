@@ -27,6 +27,7 @@ import { GATE_BEAT_ENV, syncAntigravityGate } from '../agent-runtime/adapters/ge
 import { codexEscalationNote, codexSurfaceVerbs } from '../agent-runtime/adapters/codex/verbs.js';
 import { HOST_RELAY_ENV, spawnCliRunner, startHostRelay } from '../agent-runtime/adapters/codex/host-relay.js';
 import { codexPolicyRoots } from './policy.js';
+import { agentPlaces, isGeminiRead } from '../agent-runtime/core/surface-policy.js';
 import { checkAcpServers } from '../antigravity-mcp.js';
 import { INSTANCE_PRIMARY_ID, isInstanceAccountId, isInstanceTool } from '../instance-accounts.js';
 import { carriedText, recordThreadTurn } from './instance-threads.js';
@@ -371,8 +372,14 @@ export function failureNotice(frame: WireFrame, label: string, shownText: string
  * asks. Bypass has no sandbox to leave; Plan and a read-only start (a review step) have no folder
  * both sides can write, so they keep the escalation note alone.
  */
-export function hostRelayPlan(o: { policyStart: boolean; mode: string; policy: SurfacePolicy; cwd: string; privateTmp: string }): { dir: string; verbs: string[]; roots: string[] } | null {
+export function hostRelayPlan(o: { policyStart: boolean; mode: string; policy: SurfacePolicy; cwd: string; privateTmp: string; env: NodeJS.ProcessEnv }): { dir: string; verbs: string[]; roots: string[] } | null {
   if (!o.policyStart || o.mode === 'bypassPermissions' || o.mode === 'plan') return null;
+  // The relay admits nothing an escalation ask of the same verb would not (codexBridgeVerdict):
+  // commands allowed on the run, and R2, every PATH folder outside where the agent writes, since
+  // the host run looks up `git` and the rest on the session's PATH.
+  if (o.policy.denied.includes('shell')) return null;
+  const places = agentPlaces({ projectRoot: o.cwd, policy: o.policy, env: o.env, tmp: [o.privateTmp, tmpdir(), '/tmp', '/private/tmp', '/var/tmp'] });
+  if (!isGeminiRead('true', o.env, places)) return null;
   const verbs = codexSurfaceVerbs(o.policy);
   if (!verbs.length) return null;
   const roots = codexPolicyRoots(o.policy, { cwd: o.cwd, privateTmp: o.privateTmp });
@@ -585,7 +592,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       ...(storePlan?.left ?? []).filter((l) => !names.includes(l.name)).map((l) => ({ name: l.name, scope: 'dynamic', status: 'failed' })),
     ];
   };
-  const relayPlan = hostRelayPlan({ policyStart: codexPolicyStart, mode: startMode, policy, cwd: args.cwd, privateTmp });
+  const relayPlan = hostRelayPlan({ policyStart: codexPolicyStart, mode: startMode, policy, cwd: args.cwd, privateTmp, env: childEnv });
   const relayDir = relayPlan?.dir ?? '';
   const launchArgs = isInstanceTool(args.tool) ? '' : args.tool === 'claude'
     ? claudeLaunchArgs({ briefingFile: args.briefingFile })

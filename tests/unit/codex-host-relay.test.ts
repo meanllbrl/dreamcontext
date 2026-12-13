@@ -13,7 +13,7 @@ import { policyForSpec } from '../../src/lib/agent-runtime/core/policy-for-spec.
 import type { SurfaceSpec } from '../../src/lib/agent-runtime/contract.js';
 import { codexEscalationNote } from '../../src/lib/agent-runtime/adapters/codex/verbs.js';
 import {
-  HOST_RELAY_ENV, RELAY_VERB_WORDS, argsMatchVerb, relayToHost, startHostRelay, type HostRelayRunner,
+  HOST_RELAY_ENV, MAX_STDIN_BYTES, RELAY_VERB_WORDS, argsMatchVerb, argsReadStdin, relayToHost, spawnCliRunner, startHostRelay, type HostRelayRunner,
 } from '../../src/lib/agent-runtime/adapters/codex/host-relay.js';
 import { hostRelayPlan } from '../../src/lib/t3-bridge/stdio.js';
 import { sandboxRefusalHint } from '../../src/lib/sandbox-hint.js';
@@ -37,6 +37,7 @@ afterEach(() => { if (root) { try { chmodSync(join(root, 'ro'), 0o755); } catch 
 
 const spec = (o: Partial<SurfaceSpec>): SurfaceSpec => ({ surface: 'chat', cwd: project, projectRoot: project, ...o });
 const superAuto = () => policyForSpec(spec({ surface: 'super', isSuper: true, mode: 'auto' }));
+const safeEnv: NodeJS.ProcessEnv = { PATH: '/usr/bin:/bin' };
 const stepWork = () => policyForSpec(spec({ surface: 'task-step', level: 'balanced', step: 'work' }));
 const stepReview = () => policyForSpec(spec({ surface: 'task-step', level: 'balanced', step: 'review' }));
 const builder = () => policyForSpec(spec({ surface: 'builder' }));
@@ -62,21 +63,36 @@ describe('which verbs relay', () => {
 
 describe('the plan: which starts relay (one place, every verb surface)', () => {
   it('the Super and a work step relay at Auto; a review step (read-only), Bypass and Plan do not', () => {
-    const sup = hostRelayPlan({ policyStart: true, mode: 'auto', policy: superAuto(), cwd: project, privateTmp });
+    const sup = hostRelayPlan({ policyStart: true, mode: 'auto', policy: superAuto(), cwd: project, privateTmp, env: safeEnv });
     expect(sup?.verbs).toEqual(['dreamcontext super']);
     expect(sup?.dir).toBe(join(privateTmp, 'dc-relay'));
     expect(sup?.roots).toContain(project);
-    expect(hostRelayPlan({ policyStart: true, mode: 'auto', policy: stepWork(), cwd: project, privateTmp })?.verbs).toEqual(['dreamcontext tasks deliver', 'dreamcontext automations propose']);
-    expect(hostRelayPlan({ policyStart: true, mode: 'default', policy: stepReview(), cwd: project, privateTmp })).toBeNull();
-    expect(hostRelayPlan({ policyStart: true, mode: 'bypassPermissions', policy: superAuto(), cwd: project, privateTmp })).toBeNull();
-    expect(hostRelayPlan({ policyStart: true, mode: 'plan', policy: superAuto(), cwd: project, privateTmp })).toBeNull();
+    expect(hostRelayPlan({ policyStart: true, mode: 'auto', policy: stepWork(), cwd: project, privateTmp, env: safeEnv })?.verbs).toEqual(['dreamcontext tasks deliver', 'dreamcontext automations propose']);
+    expect(hostRelayPlan({ policyStart: true, mode: 'default', policy: stepReview(), cwd: project, privateTmp, env: safeEnv })).toBeNull();
+    expect(hostRelayPlan({ policyStart: true, mode: 'bypassPermissions', policy: superAuto(), cwd: project, privateTmp, env: safeEnv })).toBeNull();
+    expect(hostRelayPlan({ policyStart: true, mode: 'plan', policy: superAuto(), cwd: project, privateTmp, env: safeEnv })).toBeNull();
   });
   it('a start that is not a policy start, or a surface with no verbs, never relays', () => {
-    expect(hostRelayPlan({ policyStart: false, mode: 'auto', policy: superAuto(), cwd: project, privateTmp })).toBeNull();
-    expect(hostRelayPlan({ policyStart: true, mode: 'auto', policy: builder(), cwd: project, privateTmp })).toBeNull();
+    expect(hostRelayPlan({ policyStart: false, mode: 'auto', policy: superAuto(), cwd: project, privateTmp, env: safeEnv })).toBeNull();
+    expect(hostRelayPlan({ policyStart: true, mode: 'auto', policy: builder(), cwd: project, privateTmp, env: safeEnv })).toBeNull();
+  });
+  it('admits no more than an escalation ask: an unsafe PATH or a shell-denied run never relays, on every verb surface', () => {
+    const unsafe: NodeJS.ProcessEnv[] = [
+      { PATH: `${join(project, 'bin')}:/usr/bin` },
+      { PATH: 'bin:/usr/bin' },
+      { PATH: '/usr/bin::/bin' },
+      { PATH: `${join(privateTmp, 'x')}:/usr/bin` },
+      {},
+    ];
+    for (const policy of [superAuto(), stepWork()]) {
+      for (const env of unsafe) expect(hostRelayPlan({ policyStart: true, mode: 'auto', policy, cwd: project, privateTmp, env })).toBeNull();
+      const noShell = { ...policy, denied: [...policy.denied, 'shell'] } as typeof policy;
+      expect(hostRelayPlan({ policyStart: true, mode: 'auto', policy: noShell, cwd: project, privateTmp, env: safeEnv })).toBeNull();
+      expect(hostRelayPlan({ policyStart: true, mode: 'auto', policy, cwd: project, privateTmp, env: safeEnv })).not.toBeNull();
+    }
   });
   it('the brain is never a relay root', () => {
-    const roots = hostRelayPlan({ policyStart: true, mode: 'auto', policy: stepWork(), cwd: project, privateTmp })?.roots ?? [];
+    const roots = hostRelayPlan({ policyStart: true, mode: 'auto', policy: stepWork(), cwd: project, privateTmp, env: safeEnv })?.roots ?? [];
     expect(roots.some((r) => /_dream_context/.test(r))).toBe(false);
   });
 });
@@ -110,6 +126,29 @@ describe.skipIf(!posix)('the relay end to end', () => {
       expect(r.calls[0]!.env[HOST_RELAY_ENV]).toBeUndefined();
       expect(r.calls[0]!.env.CODEX_SANDBOX).toBeUndefined();
     } finally { relay.stop(); }
+  });
+
+  it('a command that reads stdin takes it to the host; too much stdin runs it where it is', async () => {
+    const dir = join(privateTmp, 'dc-relay');
+    const got: Array<string | undefined> = [];
+    const relay = startHostRelay({ dir, verbs: ['dreamcontext super'], roots: [project], env: {}, run: async (_a, o) => { got.push(o.stdin); return { code: 0, stdout: '', stderr: '' }; }, pollMs: 10 });
+    try {
+      expect(argsReadStdin(['super', 'ask', '--json', '-'])).toBe(true);
+      expect(argsReadStdin(['super', 'ask', '--json=-'])).toBe(true);
+      expect(argsReadStdin(['super', 'state'])).toBe(false);
+      expect(await relayToHost(['super', 'ask', '--json', '-'], { env: env(dir), cwd: project, readStdin: () => '{"q":"ğüş"}' })).toBe(0);
+      expect(await relayToHost(['super', 'state'], { env: env(dir), cwd: project, readStdin: () => { throw new Error('never read'); } })).toBe(0);
+      expect(got).toEqual(['{"q":"ğüş"}', undefined]);
+      expect(await relayToHost(['super', 'ask', '--json', '-'], { env: env(dir), cwd: project, readStdin: () => 'x'.repeat(MAX_STDIN_BYTES + 1) })).toBeNull();
+    } finally { relay.stop(); }
+  });
+
+  it('the real runner hands stdin to the command and keeps a split multi-byte char whole', async () => {
+    const script = join(root, 'echo.cjs');
+    writeFileSync(script, "let s='';process.stdin.on('data',c=>s+=c);process.stdin.on('end',()=>{process.stdout.write(Buffer.from(s+'ş'.repeat(40000)))});");
+    const r = await spawnCliRunner(process.execPath, script)([], { cwd: root, env: process.env, limitMs: 20_000, stdin: 'ğ' });
+    expect(r.code).toBe(0);
+    expect(r.stdout).toBe('ğ' + 'ş'.repeat(40000));
   });
 
   it('the exit code and stderr come back as the host run gave them', async () => {

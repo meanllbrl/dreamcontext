@@ -204,7 +204,7 @@ async function stageTask() {
       let rv = state;
       for (let i = 0; i < 60; i++) { rv = readFileSync(taskFile(task), 'utf-8'); if (/review_passed: true|agent_state: (rework|queued)\b[\s\S]*agent_step: work|status: completed|agent_state: delivered/.test(rv) && !/agent_step: review/.test(rv)) break; await sleep(5000); }
       writeFileSync(join(OUT, `task-${autonomy}.md`), rv);
-      check('task', `${autonomy}: the reviewer gave its verdict after delivery`, !/agent_step: review/.test(rv) || /review_passed: true/.test(rv), (rv.match(/agent_(state|step): .*/g) ?? []).join(' ').slice(0, 200));
+      check('task', `${autonomy}: the reviewer gave its verdict after delivery`, /review_passed: true|agent_step: rework/.test(rv), (rv.match(/agent_(state|step): .*/g) ?? []).join(' ').slice(0, 200));
     }
   }
 }
@@ -275,6 +275,7 @@ try {
   await startServer();
   for (const s of STAGES) { console.log(`\n== ${s} (account ${ACCOUNT})`); try { await runners[s](); } catch (e) { check(s, 'stage ran', false, e?.stack ?? e); } }
 } finally {
+  rmSync(join(HOME, '.codex/auth.json'), { force: true });
   writeFileSync(join(OUT, 'report.json'), JSON.stringify({ account: ACCOUNT, at: new Date().toISOString(), results }, null, 1));
   if (srv) srv.kill();
 }
