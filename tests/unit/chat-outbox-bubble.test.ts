@@ -28,7 +28,10 @@ describe('the outbox bubble is the own bubble', () => {
   it('UserMessage marks sending on every face: the clock on the phone, "Sending" elsewhere', () => {
     expect(item).toMatch(/export function UserMessage\(/);
     expect((item.match(/<PhoneBubbleMeta ts=\{item\.ts\} sending=\{sending\} \/>/g) ?? []).length).toBe(2);
-    expect(item).toMatch(/\{sending && !glass && \(\s*<div className="chat-msg-steered" data-testid="chat-outbox-sending" role="status">\{t\('phone\.chat\.sending'\)\}<\/div>/);
+    // r2: a row with no plain text bubble (photo or board only, parts, voice) has no clock, so
+    // it gets the "Sending" line on the phone too: exactly one mark on every face.
+    expect(item).toMatch(/const clockInBubble = glass && !parts && !\(takeAudio && text\) && !!text;/);
+    expect(item).toMatch(/\{sending && !clockInBubble && \(\s*<div className="chat-msg-steered chat-msg-sending" data-testid="chat-outbox-sending" role="status">\{t\('phone\.chat\.sending'\)\}<\/div>/);
   });
 
   it('a sending row is not a transcript row (no data-item-id for scroll or rewind to find)', () => {

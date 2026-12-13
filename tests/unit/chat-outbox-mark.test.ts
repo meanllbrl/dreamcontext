@@ -19,6 +19,14 @@ describe('withoutOutbox (pure)', () => {
     ];
     expect(withoutOutbox(q)).toEqual([{ id: 'a', text: 'bir', ts: 1, steerWhenPossible: true }, { id: 'b', text: 'iki', ts: 2 }]);
   });
+  it('with `due`, only the rows whose own bound passed turn; a later row keeps its bubble (r2)', () => {
+    const q: QueuedMessage[] = [
+      { id: 'a', text: 'bir', ts: 1, outbox: true },
+      { id: 'b', text: 'iki', ts: 2, outbox: true },
+    ];
+    expect(withoutOutbox(q, new Set(['a']))).toEqual([{ id: 'a', text: 'bir', ts: 1 }, { id: 'b', text: 'iki', ts: 2, outbox: true }]);
+    expect(withoutOutbox(q, new Set(['gone']))).toBe(q);
+  });
   it('a queue with no outbox row is returned as it is (no redraw)', () => {
     const q: QueuedMessage[] = [{ id: 'b', text: 'iki', ts: 2 }];
     expect(withoutOutbox(q)).toBe(q);
@@ -32,10 +40,15 @@ describe('the session derives the mark once, for every caller', () => {
     expect(session).toMatch(/const outbox = !!opts\?\.outbox \|\| wireOnly;/);
     expect(session).toMatch(/queue\.appendQueued\(conv\.queued, text, qid, Date\.now\(\), \{ \.\.\.opts, outbox \}\)/);
   });
-  it('the bound is armed for every outbox row, restored ones included, and cleared with the last', () => {
+  it('the bound is armed for every outbox row, restored ones included, each from its own start (r2)', () => {
     expect(session).toMatch(/if \(outbox\) armOutboxBound\(\);/);
     expect(session).toMatch(/if \(conv\.queued\.some\(\(q\) => q\.outbox\)\) armOutboxBound\(\);/);
-    expect(session).toMatch(/if \(outboxTimer && !conv\.queued\.some\(\(q\) => q\.outbox\)\) \{ clearTimeout\(outboxTimer\); outboxTimer = null; \}/);
+    expect(session).toMatch(/const outboxSince = new Map<string, number>\(\);/);
+    expect(session).toMatch(/if \(!outboxSince\.has\(q\.id\)\) outboxSince\.set\(q\.id, now\);/);
+    expect(session).toMatch(/if \(at - since >= CONNECT_TIMEOUT_MS\) due\.add\(id\);/);
+    expect(session).toMatch(/queue\.withoutOutbox\(conv\.queued, due\)/);
+    expect(session).toMatch(/Math\.max\(0, first \+ CONNECT_TIMEOUT_MS - now\)/);
+    expect(session).toMatch(/if \(outboxTimer\) armOutboxBound\(\);/);
     expect(session).toMatch(/\.\.\.\(r\.outbox \? \{ outbox: true as const \} : \{\}\)/);
   });
 });

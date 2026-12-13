@@ -2558,6 +2558,8 @@ export function createChatSession(
   let resubmitTimer: ReturnType<typeof setTimeout> | null = null;
   /** Bounds how long his sends waiting on the wire stay his bubbles (`outbox`, see `enqueue`). */
   let outboxTimer: ReturnType<typeof setTimeout> | null = null;
+  /** When each outbox row started waiting here: every row gets the full bound from its own start. */
+  const outboxSince = new Map<string, number>();
   // Rows restored from the parked store come back as his bubbles: the same bound from now.
   if (conv.queued.some((q) => q.outbox)) armOutboxBound();
   /** Arms the backoff reset once an open has lasted {@link STABLE_OPEN_MS}. */
@@ -3254,15 +3256,35 @@ export function createChatSession(
   /** His bubble waiting on the wire is his bubble only while the wire may come back soon: past
    *  the connect timeout (the Mac asleep, a reconnect backing off) it becomes an ordinary strip
    *  row he can edit, send now or drop (sohbet-anlik-acilis r1, outbox-no-takeback). The same
-   *  bound as a held `resubmit` row; the timer notifies, so the pane redraws. */
+   *  bound as a held `resubmit` row; the timer notifies, so the pane redraws. Each row is timed
+   *  from its OWN start (r2: one shared timer cut a later row short), the timer aims at the
+   *  earliest deadline, and a row that left the queue drops out of the count. */
   function armOutboxBound(): void {
-    if (outboxTimer || disposed) return;
+    if (outboxTimer) { clearTimeout(outboxTimer); outboxTimer = null; }
+    if (disposed) return;
+    const now = Date.now();
+    const live = new Set<string>();
+    for (const q of conv.queued) {
+      if (!q.outbox) continue;
+      live.add(q.id);
+      if (!outboxSince.has(q.id)) outboxSince.set(q.id, now);
+    }
+    for (const id of [...outboxSince.keys()]) if (!live.has(id)) outboxSince.delete(id);
+    if (outboxSince.size === 0) return;
+    const first = Math.min(...outboxSince.values());
     outboxTimer = setTimeout(() => {
       outboxTimer = null;
-      if (disposed || !conv.queued.some((q) => q.outbox)) return;
-      applyAndNotify(() => { conv = { ...conv, queued: queue.withoutOutbox(conv.queued) }; });
-      persistParked();
-    }, CONNECT_TIMEOUT_MS);
+      if (disposed) return;
+      const at = Date.now();
+      const due = new Set<string>();
+      for (const [id, since] of outboxSince) if (at - since >= CONNECT_TIMEOUT_MS) due.add(id);
+      if (due.size > 0 && conv.queued.some((q) => q.outbox && due.has(q.id))) {
+        for (const id of due) outboxSince.delete(id);
+        applyAndNotify(() => { conv = { ...conv, queued: queue.withoutOutbox(conv.queued, due) }; });
+        persistParked();
+      }
+      armOutboxBound();
+    }, Math.max(0, first + CONNECT_TIMEOUT_MS - now));
   }
 
   function ownOfQueued(qid: string): string | null {
@@ -3405,7 +3427,7 @@ export function createChatSession(
     else conv = { ...conv, queued: [next, ...conv.queued] };
     persistParked();
     if (resubmitTimer && !conv.queued.some((q) => q.resubmit)) { clearTimeout(resubmitTimer); resubmitTimer = null; }
-    if (outboxTimer && !conv.queued.some((q) => q.outbox)) { clearTimeout(outboxTimer); outboxTimer = null; }
+    if (outboxTimer) armOutboxBound();
   }
 
   function answer(requestId: string, opts: { behavior: 'allow' | 'deny'; updatedInput?: unknown; message?: string }): boolean {

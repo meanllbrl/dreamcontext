@@ -55,20 +55,21 @@ export function appendQueued(
   }];
 }
 
-/** Every row as an ordinary one: the session can no longer send the held rows by itself
- *  (paused, stopped, closed, signed out, or the socket never opened), so they are the owner's
- *  to see, edit or drop — "the rows are the user's only copy". */
-/** Every outbox row as an ordinary strip row: the wire did not come back within the session's
- *  bound (`outboxTimer`), so he gets the row to edit, send now or drop (sohbet-anlik-acilis r1). */
-export function withoutOutbox(queue: QueuedMessage[]): QueuedMessage[] {
-  if (!queue.some((q) => q.outbox)) return queue;
+/** Outbox rows as ordinary strip rows: the wire did not come back within a row's OWN bound
+ *  (`armOutboxBound`), so he gets the row to edit, send now or drop (sohbet-anlik-acilis r1).
+ *  `due` names the rows whose bound passed; without it every outbox row turns. */
+export function withoutOutbox(queue: QueuedMessage[], due?: ReadonlySet<string>): QueuedMessage[] {
+  if (!queue.some((q) => q.outbox && (!due || due.has(q.id)))) return queue;
   return queue.map((q) => {
-    if (!q.outbox) return q;
+    if (!q.outbox || (due && !due.has(q.id))) return q;
     const { outbox: _waiting, ...rest } = q;
     return rest;
   });
 }
 
+/** Every row as an ordinary one: the session can no longer send the held rows by itself
+ *  (paused, stopped, closed, signed out, or the socket never opened), so they are the owner's
+ *  to see, edit or drop — "the rows are the user's only copy". */
 export function withoutResubmit(queue: QueuedMessage[]): QueuedMessage[] {
   return queue.map((q) => {
     if (!q.resubmit) return q;

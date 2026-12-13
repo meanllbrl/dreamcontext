@@ -182,6 +182,8 @@ export function UserMessage({
     const board = splitUserBoardRefs(tagged ? tagged.text : split.text);
     return { ...splitUserMediaAndPictures(board.text), refs: board.refs, about: split.about, parts: null, page: paged.page, boardComments: tagged };
   }, [item.text, superView]);
+  /** The phone clock (PhoneBubbleMeta) is drawn only inside a plain text bubble. */
+  const clockInBubble = glass && !parts && !(takeAudio && text) && !!text;
   return (
     <div className="chat-msg-user-row" data-item-id={sending ? undefined : item.id} tabIndex={-1} {...rowAttrs} {...gestures.rowProps}>
       {glass && !readOnly && <SwipeReplyMark />}
@@ -227,14 +229,17 @@ export function UserMessage({
       </>);
       // A message from Telegram is his normal bubble under a Telegram chip; its answer links under it by ref.
       return item.source === 'telegram' ? <TelegramTurnCard>{content}</TelegramTurnCard> : content; })()}
+      {/* A sending row shows exactly one sending mark on every face: the phone's clock rides
+          in a plain text bubble; any other layout (photo or board only, parts, voice, the Mac)
+          gets the quiet "Sending" line instead. */}
+      {sending && !clockInBubble && (
+        <div className="chat-msg-steered chat-msg-sending" data-testid="chat-outbox-sending" role="status">{t('phone.chat.sending')}</div>
+      )}
       {/* The one item whose position in the transcript runs ahead of the truth: a steered
           message appears the instant it goes on the wire, while the CLI only folds it in at
           its next tool boundary — so the tool calls rendered just below it were decided
           before it was read. Said once, quietly, rather than letting the gap read as the
           agent having ignored it. */}
-      {sending && !glass && (
-        <div className="chat-msg-steered" data-testid="chat-outbox-sending" role="status">{t('phone.chat.sending')}</div>
-      )}
       {item.steered && (
         <div className="chat-msg-steered" title="Sent into a turn that was already running — Claude picks it up at its next step">
           <span aria-hidden>⤵</span> sent mid-turn
