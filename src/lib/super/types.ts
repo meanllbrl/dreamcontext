@@ -2865,8 +2865,9 @@ export const SUPER_SHOW_SECTION = `## Show, don't tell
  *  one: the rule must not ask for a short reply to every message the owner happened to say. */
 export const SUPER_VOICE_SECTION = `## Voice
 Only a message carrying an \`<owner-voice>\` block is read aloud: answer it in one or two short
-sentences, any detail on a card. Every other message, typed or dictated, is only read on screen:
-give it your usual reply, as long as it needs.
+sentences, any detail on a card. Every other message, typed or dictated, gets your usual reply,
+as long as it needs; when he asked to be answered by voice (Spoken replies, in the surface), each
+answer also opens with its \`dream-voice\` block, typed message or not.
 A dictated \`<voice-take ref=…>\` message is nonsense: \`dreamcontext voice retry <ref>\`
 once (\`--language <code>\`), act only on sensible text, else ask him to say it again.`;
 

@@ -4,6 +4,7 @@ import { getByRef, getByChat } from './phoneVoiceStore';
 import { bubbleTime } from './phoneDays';
 import { useVaultId } from '../../context/VaultContext';
 import { takeAudioUrl } from '../../lib/voice/liveTake';
+import { playReply, pauseReply, resumeReply, stopReply, holdsReply, type ReplyToken } from '../../lib/voice/replyPlayer';
 
 /**
  * The phone's own message bubble parts (plan pwa-liquid-glass C5, D16): the time and the sent
@@ -109,7 +110,7 @@ function bars(ref: string, n = 28): number[] {
  *  the transcript is shown with the audio). `from="agent"` is an agent's spoken answer (a
  *  `dream-voice` block, owner 2026-12-12): the same bubble on the answer's side, no sent tick;
  *  `busy` while its voice is being made (the play button waits, the length reads "…"). */
-export function PhoneVoiceBubble({ take, ts, text, children, from = 'own', busy = false }: { take: BubbleTake; ts: number; text?: string; children?: ReactNode; from?: 'own' | 'agent'; busy?: boolean }) {
+export function PhoneVoiceBubble({ take, ts, text, children, from = 'own', busy = false, autoPlaySince }: { take: BubbleTake; ts: number; text?: string; children?: ReactNode; from?: 'own' | 'agent'; busy?: boolean; autoPlaySince?: number }) {
   const { t } = useI18n();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -125,7 +126,31 @@ export function PhoneVoiceBubble({ take, ts, text, children, from = 'own', busy 
     return () => { URL.revokeObjectURL(made); };
   }, [take.blob, take.url]);
   const wave = useMemo(() => bars(take.ref), [take.ref]);
+  // An agent's answer plays through the shared element (`replyPlayer`): the iPhone's unlock
+  // carries over and two replies never talk at once. His own take keeps its own element.
+  const token = useRef<ReplyToken | null>(null);
+  const autoDone = useRef(false);
+  const startReply = async (since?: number) => {
+    const halt = () => { setPlaying(false); setProgress(0); };
+    token.current = await playReply(url, { onEnd: halt, onStop: halt, onProgress: setProgress }, since === undefined ? {} : { since });
+    // A refused autoplay leaves the card ready: one tap plays it.
+    setPlaying(!!token.current);
+  };
+  useEffect(() => () => { stopReply(token.current); }, []);
+  useEffect(() => {
+    if (from !== 'agent' || autoPlaySince === undefined || busy || !url || autoDone.current) return;
+    autoDone.current = true;
+    void startReply(autoPlaySince);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [from, autoPlaySince, busy, url]);
   const toggle = () => {
+    if (from === 'agent') {
+      if (!url) return;
+      if (playing) { pauseReply(token.current); setPlaying(false); return; }
+      if (holdsReply(token.current)) { void resumeReply(token.current).then(setPlaying); return; }
+      void startReply();
+      return;
+    }
     const a = audioRef.current;
     if (!a) return;
     if (a.paused) { void a.play().then(() => setPlaying(true)).catch(() => setPlaying(false)); } else { a.pause(); setPlaying(false); }
@@ -147,7 +172,7 @@ export function PhoneVoiceBubble({ take, ts, text, children, from = 'own', busy 
       {text ? <p className="pg-voice-text" data-testid="pg-voice-text">{text}</p> : null}
       {children}
       {from === 'own' && <PhoneBubbleMeta ts={ts} />}
-      {url ? (
+      {url && from === 'own' ? (
         <audio
           ref={audioRef}
           src={url}

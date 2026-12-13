@@ -214,7 +214,9 @@ describe('the Super Agent speaks only while the switch is on', () => {
     const { SUPER_VOICE_SECTION } = await import('../../src/lib/super/types.js');
     const { SUPER_BRIEF_MARKER, SUPER_BRIEF_TEXT } = await import('../../src/server/chat-modes.js');
     expect(SUPER_VOICE_SECTION).toMatch(/Only a message carrying an `<owner-voice>` block is read aloud/);
-    expect(SUPER_VOICE_SECTION).toMatch(/Every other message, typed or dictated, is only read on screen/);
+    expect(SUPER_VOICE_SECTION).toMatch(/Every other message, typed or dictated, gets your usual reply/);
+    // Owner 2026-12-13: asked for voice in this chat, a typed message is answered with a voice too.
+    expect(SUPER_VOICE_SECTION).toMatch(/opens with its `dream-voice` block, typed message or not/);
     // The section changed, so the running super sessions are re-briefed once (K9).
     expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
   });

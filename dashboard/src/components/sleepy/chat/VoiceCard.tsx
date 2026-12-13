@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 import { phoneAllows } from '../../../lib/phoneSurface';
 import { PhoneVoiceBubble, type BubbleTake } from '../../phone/PhoneVoiceBubble';
+import { replyGeneration } from '../../../lib/voice/replyPlayer';
 import './VoiceCard.css';
 
 /** Characters of text shown before the fold. */
@@ -63,8 +64,11 @@ function resolve(text: string): Promise<State> {
  * length), its title and words under it, folded. The voice is made by the Mac's read-aloud model
  * once, when the card first comes into view, and stored; every later open plays the stored file.
  * When it cannot be made the card stays text and says in one line why.
+ *
+ * It plays BY ITSELF once, when `autoPlay` says so: the answer to a message this device sent, in
+ * a chat he asked to answer by voice (`ChatSession.claimVoiceAutoplay`, owner 2026-12-13).
  */
-export function VoiceCard({ title, text }: { title: string; text: string }) {
+export function VoiceCard({ title, text, autoPlay }: { title: string; text: string; autoPlay?: () => boolean }) {
   const { t } = useI18n();
   const canSpeak = phoneAllows('POST', SUMMARY);
   const [state, setState] = useState<State>({ kind: 'looking' });
@@ -101,6 +105,16 @@ export function VoiceCard({ title, text }: { title: string; text: string }) {
     window.addEventListener('online', again);
     return () => { window.clearInterval(timer); window.removeEventListener('online', again); };
   }, [offline, run]);
+
+  // Asked once, on mount: is this the reply he wants to hear? Then it is made at once, on screen
+  // or not, and plays when ready. His Stop, a steer or the mic in between cancels it (`since`).
+  const [autoSince, setAutoSince] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    const auto = canSpeak && !!autoPlay?.();
+    const since = auto ? replyGeneration() : undefined;
+    if (since !== undefined) { setAutoSince(since); setSeen(true); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const long = text.length > FOLD_CHARS;
   const shown = open || !long ? text : `${text.slice(0, FOLD_CHARS).replace(/\s+\S*$/, '')}…`;
@@ -139,9 +153,25 @@ export function VoiceCard({ title, text }: { title: string; text: string }) {
   const take: BubbleTake = state.kind === 'ready' ? { ...state.take, ref: seed } : { ref: seed, ms: 0 };
   return (
     <div className="chat-voice-msg" data-phase={state.kind} data-testid="chat-voice-card" ref={root}>
-      <PhoneVoiceBubble take={take} ts={0} from="agent" busy={state.kind !== 'ready'}>
+      <PhoneVoiceBubble take={take} ts={0} from="agent" busy={state.kind !== 'ready'} autoPlaySince={autoSince}>
         {words}
       </PhoneVoiceBubble>
     </div>
+  );
+}
+
+/** The `voice` view: spoken replies went on or off in this chat. One quiet line, never a card. */
+export function VoiceSwitchLine({ on }: { on: boolean }) {
+  const { t } = useI18n();
+  return (
+    <p className="chat-voice-switch" data-on={on} data-testid="chat-voice-switch">
+      <svg viewBox="0 0 24 24" aria-hidden>
+        <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" />
+        {on
+          ? <path d="M15.5 8.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+          : <path d="M16 9.5l5 5M21 9.5l-5 5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />}
+      </svg>
+      <span>{on ? t('voicecard.switchOn') : t('voicecard.switchOff')}</span>
+    </p>
   );
 }

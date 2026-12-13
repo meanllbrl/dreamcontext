@@ -115,3 +115,14 @@ body:not([data-phone-glass]) .chat-voice-msg .pg-voice-len { flex: none; color: 
 }
 .pg-voice-bubble[data-busy] .pg-voice-play { cursor: default; opacity: 0.85; }
 .pg-voice-bubble[data-busy] .pg-voice-wave i { opacity: 0.45; }
+
+/* The `voice` view: one quiet line saying spoken replies went on or off in this chat. */
+.chat-voice-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+.chat-voice-switch svg { width: 16px; height: 16px; flex: none; fill: currentColor; }
