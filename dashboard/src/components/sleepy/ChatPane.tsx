@@ -4295,6 +4295,7 @@ export function ChatPane({
           onLater={phoneSuperId === 'main' ? (key, until) => postPhoneLater(api, key, until) : undefined}
           onWriteAbout={phoneWriteAbout}
           onThread={phoneThread}
+          scorecard={phoneSuperId === 'main'}
           threadRowKey={threadFilter?.rowKey ?? null}
         />
       )}

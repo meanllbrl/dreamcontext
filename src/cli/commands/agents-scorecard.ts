@@ -9,7 +9,7 @@ import {
   watchInsight, watchView,
 } from '../../lib/agents/scorecard-ops.js';
 import { NO_CAPS, renderWatchBlock, watchCard } from '../../lib/agents/watch-block.js';
-import { ScorecardRefused, activeCriteria, readScorecard, resolveScorecard, runKeyFor, startFresh } from '../../lib/agents/scorecard.js';
+import { ScorecardRefused, activeCriteria, isSuperSubject, readScorecard, resolveScorecard, runKeyFor, startFresh } from '../../lib/agents/scorecard.js';
 import { checkRun, draftLesson, spawnScorecardJob } from '../../lib/agents/scorecard-judge.js';
 import { recentChatReplies } from '../../lib/agents/scorecard-subjects.js';
 import { getAgent } from '../../lib/agents/store.js';
@@ -175,7 +175,8 @@ export function registerScorecardCommands(agents: Command): void {
       const projectRoot = dirname(ensureContextRoot());
       try {
         const { card, damaged, scope } = readScorecard(projectRoot, member);
-        const runs = rateableRuns(projectRoot, member, { maxSessions: 20 }).runs;
+        // The Super has no runs of its own (plan super-yildiz D2): its replies and General only.
+        const runs = isSuperSubject(member) ? [] : rateableRuns(projectRoot, member, { maxSessions: 20 }).runs;
         if (opts.json) { console.log(JSON.stringify({ card, damaged: damaged ?? null, trend: trendOf(card), runs: runs.map((r) => ({ key: r.key, title: r.title, startedAt: r.startedAt, status: r.status })) }, null, 2)); return; }
         if (damaged) console.log(chalk.yellow(`The scorecard file could not be read; a copy was kept as ${damaged}.`));
         const t = trendOf(card);

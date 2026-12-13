@@ -11,7 +11,7 @@ import { isDeliveryNoteEntries, listAgentHistory, recentRunFacts, requestFacts, 
 import { amendmentRisks } from './amendments.js';
 import {
   NO_WRITE, SCORECARD_LIMITS, ScorecardRefused, TERMINAL_RUN_STATUSES, activeCriteria, askState, foldNote, isLiveRunning, isProjectKey, isWatchSlug,
-  newId, projectKeyOfRun, readScorecard, safeLabel, settleWatch, subjectOfKey, resolveScorecard, runKeyFor, sessionKeyOf, splitSessionKey, watchKey, withScorecard,
+  isSuperSubject, newId, projectKeyOfRun, readScorecard, safeLabel, settleWatch, subjectOfKey, resolveScorecard, runKeyFor, sessionKeyOf, splitSessionKey, watchKey, withScorecard,
   type Check, type Correction, type Incident, type Goal, type Lesson, type MemberCard, type ProjectRef, type RatedBy, type Rating, type ScorecardScope, type Watch,
 } from './scorecard.js';
 import { insightFreshness, type Freshness } from '../lab/freshness.js';
@@ -67,6 +67,8 @@ export interface RunsPage {
 
 /** One page of the member's runs (`runsOnly`: no talks, no job the main Super gave it), rateable ones only. */
 export function rateableRuns(projectRoot: string, member: string, opts: { before?: string | null; maxSessions?: number; home?: string; live?: Pick<ListHistoryOptions, 'isRunActive' | 'isRunHeld' | 'isLive' | 'isHeld'> } = {}): RunsPage {
+  // The Super has no runs of its own (plan super-yildiz D2): its replies and General are what he rates.
+  if (isSuperSubject(member)) return { runs: [], nextBefore: null };
   const contextRoot = contextRootOf(projectRoot);
   const page = listAgentHistory(contextRoot, member, {
     ...(opts.live ?? {}),
@@ -96,6 +98,7 @@ export function findRun(projectRoot: string, member: string, sessionKey: string,
 /** W3 C9: how many of this member's runs ask to be rated right now ("N to rate"): every run whose
  *  run id falls in the last 4 days, judged by `askState` against the card. No count cap. */
 export function openRequestCount(projectRoot: string, member: string, nowMs: number = Date.now(), home?: string): number {
+  if (isSuperSubject(member)) return 0;
   const { card, scope } = readScorecard(projectRoot, member, home);
   return recentRunFacts(contextRootOf(projectRoot), member, nowMs, 4, home)
     .filter((r) => askState(r.facts, card.ratings[runKeyFor(scope, r.key)], nowMs) === 'open').length;
@@ -240,6 +243,14 @@ export function rateRun(projectRoot: string, member: string, input: RateInput): 
   if (stars !== null && (!Number.isInteger(stars) || stars < 1 || stars > 5)) throw new ScorecardRefused('invalid_args', 400, 'Stars are 1 to 5.');
   // The member first: an unknown one is `unknown_member`, never "no run".
   resolveScorecard(projectRoot, member, input.home);
+  if (isSuperSubject(member)) {
+    // D5: the Super never grades itself; his number or nothing. D2: its work reaches him as replies,
+    // so a rating names a reply of its chat or the Super in general, never a run.
+    if (input.judged) throw new ScorecardRefused('invalid_args', 400, 'The Super never grades itself: record only the number he gives (ask him for it).');
+    if (input.last || (input.run && subjectOfKey(sessionKeyOf(input.run)) === 'run')) {
+      throw new ScorecardRefused('invalid_args', 400, 'Rate one of the Super\'s replies (--chat this, or --chat <session>#<ms>) or the Super as a whole (--general).');
+    }
+  }
   const quote = input.quote ? input.quote.replace(/\s+/g, ' ').trim().slice(0, 500) : undefined;
   // E13: only he clears a rating (his stars, his note, every correction and its lesson); an agent
   // records his words, it never takes them away.
@@ -483,6 +494,7 @@ export function moveRating(projectRoot: string, member: string, fromIn: string, 
   const subject = subjectOfKey(to);
   if (!subject) throw new ScorecardRefused('invalid_args', 400, 'Move it to general, a chat reply (chat:<session>#<ms>) or a run (<source>::<runId>).');
   if (to === from) throw new ScorecardRefused('invalid_args', 400, 'It is already there.');
+  if (subject === 'run' && isSuperSubject(member)) throw new ScorecardRefused('invalid_args', 400, 'Move it to general or to one of the Super\'s replies.');
   const now = opts.now ?? new Date();
   // What the new place is, read before the lock (a run's history, a chat's transcript).
   let snap: { title: string; runAt: string; status: string; viaSuper?: true };
@@ -531,7 +543,17 @@ function snapshotStatus(s: HistorySession): string {
 
 // ─── Criteria, verdicts, lessons, goal ────────────────────────────────────────────
 
+/**
+ * Plan super-yildiz D8: the Super's card has ratings and lessons only. His lasting rules about the
+ * Super already live in `dreamcontext learn`; "what good looks like" lines, checks, a goal or a
+ * watch list there would be a second home for them.
+ */
+export function refuseSuperExtra(member: string, what: string): void {
+  if (isSuperSubject(member)) throw new ScorecardRefused('invalid_args', 400, `The Super's scorecard has no ${what}: your lasting rules for it are \`dreamcontext learn\` rules.`);
+}
+
 export function addCriterion(projectRoot: string, member: string, text: string, home?: string, now: Date = new Date()): string {
+  refuseSuperExtra(member, 'lines');
   const clean = text.replace(/\s+/g, ' ').trim();
   if (!clean) throw new ScorecardRefused('invalid_args', 400, 'Write the line.');
   if (clean.length > SCORECARD_LIMITS.criterionChars) throw new ScorecardRefused('invalid_args', 400, `A line is at most ${SCORECARD_LIMITS.criterionChars} characters.`);
@@ -553,6 +575,7 @@ export function removeCriterion(projectRoot: string, member: string, id: string,
 
 /** His verdict on one check line: met, not met, or unset (null). A later check never overwrites it. */
 export function setVerdict(projectRoot: string, member: string, sessionKey: string, id: string, met: boolean | null, home?: string): void {
+  refuseSuperExtra(member, 'checks');
   withScorecard(projectRoot, member, (card, scope) => {
     const runKey = runKeyFor(scope, sessionKeyOf(sessionKey));
     const check = card.checks[runKey];
@@ -643,6 +666,7 @@ function titleHere(projectRoot: string, insight: string): string {
 }
 
 export function setGoal(projectRoot: string, member: string, input: GoalInput, home?: string, now: Date = new Date()): Goal {
+  refuseSuperExtra(member, 'goal');
   const g = goalSeries(projectRoot, input.insight);
   if (!g) throw new ScorecardRefused('invalid_args', 400, 'That Lab card has no number to follow here.');
   const baseline = input.baseline ?? g.latest;
@@ -683,6 +707,7 @@ export interface WatchResult {
  * uniqueness inside it.
  */
 export function watchInsight(projectRoot: string, member: string, insight: string, by: 'owner' | 'member', home?: string, now: Date = new Date()): WatchResult {
+  refuseSuperExtra(member, 'watched insights');
   if (!isWatchSlug(insight)) throw new ScorecardRefused('invalid_args', 400, `"${insight}" is not an insight slug.`);
   let manifest: { title: string } | undefined;
   try { manifest = listInsights(contextRootOf(projectRoot)).find((i) => i.slug === insight); } catch { manifest = undefined; }
@@ -876,9 +901,14 @@ export function incidentLine(i: Incident): string {
 }
 
 /** D5 + D7 in one: the run's previous lesson replaced, the new one active or held. */
-export function commitLesson(card: MemberCard, runKey: string, text: string, noteFold: string, now: Date, slot?: string, incident?: Incident): Lesson {
+/**
+ * `ruleFlags` (the Super's draft, plan super-yildiz D7): `rule:<id>` a lesson that contradicts or
+ * narrows one of his rules, `dup:<id>` one that only repeats it. Either holds the lesson out of
+ * the prompt, like a risk flag: it never touches the rule.
+ */
+export function commitLesson(card: MemberCard, runKey: string, text: string, noteFold: string, now: Date, slot?: string, incident?: Incident, ruleFlags: readonly string[] = []): Lesson {
   retireRunLessons(card, runKey, slot);
-  const flags = amendmentRisks('', text);
+  const flags = [...ruleFlags, ...amendmentRisks('', text)];
   const lesson: Lesson = {
     id: newId('le'), text, run: runKey, noteFold, at: now.toISOString(),
     status: flags.length ? 'held' : 'active', ...(flags.length ? { flags } : {}), ...(slot ? { slot } : {}),

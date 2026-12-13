@@ -7,7 +7,7 @@ import { refreshScorecard, useScorecard, useScorecardWrite, type ScorecardWrite 
 import { useLabSyncJob, useStartLabSyncJob } from '../../../hooks/useLab';
 import {
   barTone, checksMet, formatValue, goalChange, goalMoveForRun, latestRateable, localDay, lowerIsBetter,
-  askState, lessonIncidentOf, lessonWordsOf, nextVerdict, ratingKeyOf, trendWord, TERMINAL, type ScoreCorrection, type ScoreGoal, type ScoreIncident, type ScoreLesson,
+  askState, lessonIncidentOf, lessonWordsOf, nextVerdict, ruleFlagOf, ratingKeyOf, trendWord, TERMINAL, type ScoreCorrection, type ScoreGoal, type ScoreIncident, type ScoreLesson,
   type ScoreRating, type ScoreReply, type ScoreRun, type ScorecardData,
 } from '../../../lib/scorecardModel';
 import { FREE_NOTE, memberDrafts, useMemberDrafts, type HeldRun } from './memberDrafts';
@@ -43,9 +43,14 @@ export interface ScorecardCardProps {
   phone?: boolean;
   /** The panel's member key (`<vault>:<slug>`, memberDrafts): section only. */
   member?: string;
-  /** Opens the full card as a panel tab ("All work ›", the learned line): section only. */
+  /** Opens the full card as a panel tab ("All work ›", the learned line): section only; on
+   *  `headline`, the chip opens the card instead of its ratings list (the Super's head, D8). */
   onOpen?: () => void;
 }
+
+/** The project's Super (plan super-yildiz D8): no "What good looks like" and no goal, his lasting
+ *  rules live in `learn`. */
+export const isSuperCard = (slug: string) => slug === 'super';
 
 /** Below this card width the two columns stack (the phone's order). */
 export const TWO_COLUMN_MIN_PX = 620;
@@ -66,10 +71,10 @@ export function useSend(slug: string) {
   const { t } = useI18n();
   const write = useScorecardWrite(slug);
   const [error, setError] = useState<string | null>(null);
-  const send = (w: ScorecardWrite, onOk?: () => void) => {
+  const send = (w: ScorecardWrite, onOk?: (out: unknown) => void) => {
     setError(null);
     write.mutate(w, {
-      onSuccess: () => onOk?.(),
+      onSuccess: (out) => onOk?.(out),
       onError: (e) => setError((e as Error)?.message || t('scorecard.writeFailed')),
     });
   };
@@ -119,7 +124,7 @@ export function ScorecardCard({ slug, variant, phone, member, onOpen, name }: Sc
   const q = useScorecard(slug);
   const data = q.data;
   // The head's line says nothing until there is an average (no retry block inside the head).
-  if (variant === 'headline') return data ? <ScoreHeadline data={data} /> : null;
+  if (variant === 'headline') return data ? <ScoreHeadline data={data} onOpen={onOpen} /> : null;
   // The goal card and the note box draw nothing until the read lands, and say nothing of a
   // failed read: Recent jobs (the section) carries the one retry line for the card.
   if (variant === 'goal') return data && !data.damaged ? <GoalAndWatch ctx={ctxOf(slug, data, !!phone || data.phone)} name={firstName(name || slug)} /> : null;
@@ -479,8 +484,19 @@ export function IncidentLine({ inc, className = 'mcb-muted sc-quote' }: { inc?: 
 }
 
 /** A held lesson's reason in his words: the risk filter's codes are the server's. */
-export function heldWhy(flags: readonly string[] | undefined, t: (k: string) => string): string {
+export function heldWhy(flags: readonly string[] | undefined, t: (k: string) => string, rules?: Readonly<Record<string, string>>): string {
+  const f = ruleFlagOf({ flags: flags ? [...flags] : undefined });
+  if (f?.kind === 'rule') return rules?.[f.id] ? t('scorecard.heldRule').replace('{rule}', rules[f.id]) : t('scorecard.heldRuleBare');
   return flags && flags.length > 0 ? t('scorecard.heldWhy') : '';
+}
+
+/** A Super lesson that only repeats one of his rules: nothing was added (no Use it, no Undo). */
+export const isDupLesson = (l: Pick<ScoreLesson, 'flags'>) => ruleFlagOf(l)?.kind === 'dup';
+
+/** A held lesson's line: "Held: <why>". */
+export function heldLabel(l: Pick<ScoreLesson, 'flags'>, t: (k: string) => string, rules?: Readonly<Record<string, string>>): string {
+  const why = heldWhy(l.flags, t, rules);
+  return `${t('scorecard.held')}${why ? `: ${why}` : ''}`;
 }
 
 export function LessonActions({ ctx, l }: { ctx: Ctx; l: ScoreLesson }) {
@@ -489,10 +505,10 @@ export function LessonActions({ ctx, l }: { ctx: Ctx; l: ScoreLesson }) {
   const canUndo = phoneAllows('POST', `/api/agents/${encodeURIComponent(ctx.slug)}/scorecard/lessons/${encodeURIComponent(l.id)}/undo`);
   return (
     <>
-      {l.status === 'held' && ctx.can('lessons/x/use') && (
+      {l.status === 'held' && !isDupLesson(l) && ctx.can('lessons/x/use') && (
         <button type="button" className="mcb-link" data-testid="sc-lesson-use" disabled={w.busy} onClick={() => w.send({ kind: 'use', id: l.id })}>{t('scorecard.useIt')}</button>
       )}
-      {(l.status === 'active' || l.status === 'held') && canUndo && (
+      {(l.status === 'active' || l.status === 'held') && !isDupLesson(l) && canUndo && (
         <button type="button" className="mcb-link" data-testid="sc-lesson-undo" disabled={w.busy} onClick={() => w.send({ kind: 'undo', id: l.id })}>{t('scorecard.undo')}</button>
       )}
       <WriteError error={w.error} />
@@ -502,8 +518,8 @@ export function LessonActions({ ctx, l }: { ctx: Ctx; l: ScoreLesson }) {
 
 function Learned({ ctx, only }: { ctx: Ctx; only?: readonly ScoreLesson[] }) {
   const { t, locale } = useI18n();
-  const lessons = (only ?? ctx.data.card.lessons).filter((l) => l.status === 'active' || l.status === 'held').slice().sort((a, b) => (a.at < b.at ? 1 : -1));
-  const none = !ctx.data.card.lessons.some((l) => l.status === 'active' || l.status === 'held');
+  const lessons = (only ?? ctx.data.card.lessons).filter((l) => (l.status === 'active' || l.status === 'held') && !isDupLesson(l)).slice().sort((a, b) => (a.at < b.at ? 1 : -1));
+  const none = !ctx.data.card.lessons.some((l) => (l.status === 'active' || l.status === 'held') && !isDupLesson(l));
   const chars = ctx.data.ownerBlockChars;
   return (
     <section className="sc-section" data-testid="sc-learned">
@@ -517,7 +533,7 @@ function Learned({ ctx, only }: { ctx: Ctx; only?: readonly ScoreLesson[] }) {
           <IncidentLine inc={lessonIncidentOf(l, ctx.data.card.ratings)} />
           <span className="sc-lesson-meta mcb-muted">
             {l.status === 'held'
-              ? `${t('scorecard.held')}${heldWhy(l.flags, t) ? `: ${heldWhy(l.flags, t)}` : ''}`
+              ? heldLabel(l, t, ctx.data.rules)
               : lessonSource(l, ctx.data, locale, t)}
             {' · '}
             <LessonActions ctx={ctx} l={l} />
@@ -598,8 +614,9 @@ function ScoreFull({ slug, data, phone, name }: { slug: string; data: ScorecardD
   const hasCriteria = data.card.criteria.some((c) => !c.removedAt);
   // Lessons whose run is not in the list (older than the page) keep a home under it.
   const inList = new Set(done.flatMap((r) => [r.key, ratingKeyOf(r.key, data.prefix)]));
-  const orphans = data.card.lessons.filter((l) => live(l) && !inList.has(l.run));
-  const noLessons = !data.card.lessons.some(live);
+  const orphans = data.card.lessons.filter((l) => live(l) && !isDupLesson(l) && !inList.has(l.run));
+  const noLessons = !data.card.lessons.some((l) => live(l) && !isDupLesson(l));
+  const superCard = isSuperCard(slug);
   return (
     <div ref={ref} className={`mcb-body sc-full sc-work${oneColumn ? ' sc-full--one' : ''}${phone ? ' sc-full--phone' : ''}`}
       data-testid="sc-full" data-phone={phone ? 'true' : 'false'} data-columns={oneColumn ? '1' : '2'}>
@@ -611,12 +628,12 @@ function ScoreFull({ slug, data, phone, name }: { slug: string; data: ScorecardD
         </div>
       )}
       <WorkHead ctx={ctx} critOpen={critOpen} onCrit={() => setCritOpen((v) => !v)} goalEditing={goalEdit} onAddGoal={() => setGoalEdit(true)} name={name} />
-      {(critOpen || !hasCriteria) && <Criteria ctx={ctx} />}
-      {!phone && (goalEdit && ctx.can('goal')
+      {!superCard && (critOpen || !hasCriteria) && <Criteria ctx={ctx} />}
+      {!phone && !superCard && (goalEdit && ctx.can('goal')
         ? <GoalForm ctx={ctx} current={data.goal} onDone={() => setGoalEdit(false)} />
         : data.goal ? <GoalBand ctx={ctx} /> : null)}
       {/* The phone has no Overview: its scorecard sheet shows what the member watches, read-only. */}
-      {phone && (data.watch ?? []).length > 0 && <WatchList slug={slug} data={data} phone name={name} goalForm={() => null} />}
+      {phone && !superCard && (data.watch ?? []).length > 0 && <WatchList slug={slug} data={data} phone name={name} goalForm={() => null} />}
       {done.length > 0 && (
         <div className="sc-filters" role="group" aria-label={t('scorecard.work.filters')} data-testid="sc-filters">
           {filters.map((k) => (
@@ -650,7 +667,7 @@ function WorkHead({ ctx, critOpen, onCrit, goalEditing, onAddGoal, name }: { ctx
   const { average, before, bars } = ctx.data.trend;
   const word = trendWord(average, before);
   const crit = ctx.data.card.criteria.filter((c) => !c.removedAt);
-  const addGoal = !ctx.phone && !ctx.data.goal && !goalEditing && ctx.can('goal');
+  const addGoal = !ctx.phone && !isSuperCard(ctx.slug) && !ctx.data.goal && !goalEditing && ctx.can('goal');
   return (
     <section className="sc-section sc-trend sc-whead" data-testid="sc-trend">
       <div className="sc-trend-num">
@@ -810,8 +827,8 @@ function RunLesson({ ctx, l }: { ctx: Ctx; l: ScoreLesson }) {
   const { t } = useI18n();
   return (
     <div className="sc-run-lesson" data-testid="sc-run-lesson" data-status={l.status} title={l.status === 'held' && l.flags?.length ? l.flags.join(', ') : undefined}>
-      <span className="sc-accent sc-strong">{l.status === 'held' ? `${t('scorecard.held')}${heldWhy(l.flags, t) ? `: ${heldWhy(l.flags, t)}` : ''}` : t('scorecard.learnedShort')}</span>
-      <span className="sc-lesson-text">{l.text}</span>
+      <span className="sc-accent sc-strong">{l.status === 'held' && !isDupLesson(l) ? heldLabel(l, t, ctx.data.rules) : t('scorecard.learnedShort')}</span>
+      <span className="sc-lesson-text" data-testid={isDupLesson(l) ? 'sc-lesson-dup' : undefined}>{isDupLesson(l) ? t('scorecard.heldDup') : l.text}</span>
       <span className="sc-run-lesson-act"><LessonActions ctx={ctx} l={l} /></span>
     </div>
   );
@@ -975,12 +992,14 @@ function TargetSelect({ value, onChange, places, testId, withGeneral = true, thi
  * that becomes a lesson, one Submit. The Scorecard's Rate button opens it as a popover; a chat
  * reply's Rate opens it as a sheet with that reply chosen.
  */
-export function RateDialog({ slug, name, data, placement, onClose, reply, anchor }: {
+export function RateDialog({ slug, name, data, placement, onClose, reply, anchor, onRated }: {
   slug: string; name: string; data: ScorecardData; placement: 'popover' | 'sheet'; onClose: () => void;
   /** The button a popover hangs under (read once, when it opens). */
   anchor?: HTMLElement | null;
   /** Opened from a chat reply: that reply, found by its text in its session's transcript. */
   reply?: { sessionId: string; text: string; title: string };
+  /** A rating of `reply` was stored under this key (the server's `runKey`). */
+  onRated?: (runKey: string) => void;
 }) {
   const { t } = useI18n();
   const w = useSend(slug);
@@ -998,7 +1017,13 @@ export function RateDialog({ slug, name, data, placement, onClose, reply, anchor
     if (!stars) return;
     const text = note.trim();
     if (about === 'general') w.send({ kind: 'rateNew', about: { general: true }, stars, ...(text ? { note: text } : {}) }, onClose);
-    else if (about === 'this' && reply) w.send({ kind: 'rateNew', about: { chat: { sessionId: reply.sessionId, text: reply.text } }, stars, ...(text ? { note: text } : {}) }, onClose);
+    else if (about === 'this' && reply) {
+      w.send({ kind: 'rateNew', about: { chat: { sessionId: reply.sessionId, text: reply.text } }, stars, ...(text ? { note: text } : {}) }, (out) => {
+        const k = out && typeof out === 'object' ? (out as { runKey?: unknown }).runKey : undefined;
+        if (typeof k === 'string') onRated?.(k);
+        onClose();
+      });
+    }
     else w.send({ kind: 'rate', run: about.slice(4), stars, ...(text ? { note: text } : {}) }, onClose);
   };
   const title = t('scorecard.rate.title').replace('{name}', name);
@@ -1110,8 +1135,10 @@ function CheckLine({ ctx, run, w }: { ctx: Ctx; run: ScoreRun; w: Send }) {
  * cache by the run's key, so a run older than the card's run list still draws. An unrated run asks
  * while its request is open (`askState`), and past the window shows nothing; a rating stays.
  */
-export function RunStars({ member, sessionKey, request }: {
+export function RunStars({ member, sessionKey, request, reply }: {
   member: string; sessionKey: string;
+  /** Under a chat reply (drawing oy-super-yanit): set off from the reply by a dashed rule. */
+  reply?: boolean;
   /** The run's request facts from the history read (absent: an older server, no request row). */
   request?: { eligible: boolean; endedAt: string };
 }) {
@@ -1137,7 +1164,7 @@ export function RunStars({ member, sessionKey, request }: {
   const clear = () => { const was = r ? { stars: r.stars, ...(r.note ? { note: r.note } : {}) } : null; w.send({ kind: 'rate', run: sessionKey, stars: null }, () => setCleared(was)); };
   const undoClear = () => { if (cleared) w.send({ kind: 'rate', run: sessionKey, stars: cleared.stars, ...(cleared.note ? { note: cleared.note } : {}) }, () => setCleared(null)); };
   return (
-    <div className={`sc-runstars${r || cleared ? '' : ' sc-runstars--quiet'}`} data-testid="run-stars" data-run={sessionKey} data-ask={state}>
+    <div className={`sc-runstars${r || cleared ? '' : ' sc-runstars--quiet'}${reply ? ' sc-runstars--reply' : ''}`} data-testid="run-stars" data-run={sessionKey} data-ask={state}>
       <span className="sc-runstars-row">
         <Stars value={r?.stars ?? 0} judged={!!r?.judged} label={r?.judged ? t('scorecard.superRating') : t('scorecard.rateRun')} disabled={w.busy} onRate={rate} />
         {!r && cleared && <ClearedUndo onUndo={undoClear} busy={w.busy} />}
@@ -1156,9 +1183,9 @@ export function RunStars({ member, sessionKey, request }: {
       )}
       {lessons.map((l) => (
         <span key={l.id} className="sc-run-lesson" data-testid="run-stars-lesson">
-          <span className="sc-accent sc-strong">{l.status === 'held' ? t('scorecard.held') : t('scorecard.learnedShort')}</span>
-          <span className="sc-lesson-text">{l.text}</span>
-          {canUndo(l.id) && <button type="button" className="mcb-link" disabled={w.busy} onClick={() => w.send({ kind: 'undo', id: l.id })}>{t('scorecard.undo')}</button>}
+          <span className="sc-accent sc-strong">{l.status === 'held' && !isDupLesson(l) ? t('scorecard.held') : t('scorecard.learnedShort')}</span>
+          <span className="sc-lesson-text">{isDupLesson(l) ? t('scorecard.heldDup') : l.text}</span>
+          {canUndo(l.id) && !isDupLesson(l) && <button type="button" className="mcb-link" disabled={w.busy} onClick={() => w.send({ kind: 'undo', id: l.id })}>{t('scorecard.undo')}</button>}
         </span>
       ))}
       {r && (
@@ -1172,7 +1199,7 @@ export function RunStars({ member, sessionKey, request }: {
 // ─── The member panel (plan uye-ekrani-jakob r6) ─────────────────────────────────
 
 /** The head's rating chip: "★ 4.3 · 12 rated" (its trend in the title). Nothing before the first rating. */
-function ScoreHeadline({ data }: { data: ScorecardData }) {
+function ScoreHeadline({ data, onOpen }: { data: ScorecardData; onOpen?: () => void }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
@@ -1184,7 +1211,7 @@ function ScoreHeadline({ data }: { data: ScorecardData }) {
   return (
     <>
       <button type="button" ref={btn} className="member-chip member-head-rating sc-head-btn" data-testid="sc-headline" data-trend={word ?? undefined} title={trend}
-        aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        aria-haspopup={onOpen ? undefined : 'dialog'} aria-expanded={onOpen ? undefined : open} onClick={() => (onOpen ? onOpen() : setOpen((v) => !v))}>
         <span className="member-head-star" aria-hidden="true">★</span>
         <span className="member-head-avg" data-testid="sc-headline-avg">{average.toFixed(1)}</span>
         <span>· {t('superStage.member.panel.ratedN').replace('{n}', String(count))}</span>

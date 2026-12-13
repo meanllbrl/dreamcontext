@@ -126,3 +126,30 @@ body[data-phone-glass] .pg-super-stage-tx b {
 }
 body[data-phone-glass] .pg-super-stage-tx small { font-size: 13px; color: var(--pg-ink-muted); }
 body[data-phone-glass] .pg-super-stage-chev { color: var(--pg-ink-faint); flex: none; }
+
+/* The Super's Scorecard in the Stage tab (plan super-yildiz D9): its row's star tile, and the
+   card itself with a back row to the list. */
+body[data-phone-glass] .pg-super-stage-thumb[data-what="scorecard"] { display: grid; place-items: center; }
+body[data-phone-glass] .pg-super-stage-thumb[data-what="scorecard"] em {
+  position: static;
+  background: none;
+  color: var(--color-accent, var(--pg-ink));
+  font-size: 24px;
+  line-height: 1;
+}
+body[data-phone-glass] .pg-super-score { display: flex; flex-direction: column; gap: 8px; }
+body[data-phone-glass] .pg-super-score-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 0 4px 0 0;
+  border: 0;
+  background: none;
+  color: var(--pg-ink);
+  font-family: var(--font-family-text);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}

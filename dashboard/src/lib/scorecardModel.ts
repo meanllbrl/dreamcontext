@@ -18,6 +18,16 @@ export interface ScoreLesson {
   slot?: string;
   incident?: ScoreIncident;
 }
+/** The rule a Super lesson stands against (plan super-yildiz D7): `rule` = it bends that rule and is
+ *  held, `dup` = it only repeats it and nothing was added. Null for any other lesson. */
+export function ruleFlagOf(l: Pick<ScoreLesson, 'flags'>): { kind: 'rule' | 'dup'; id: string } | null {
+  for (const f of l.flags ?? []) {
+    const m = /^(rule|dup):(.+)$/.exec(f);
+    if (m) return { kind: m[1] as 'rule' | 'dup', id: m[2] };
+  }
+  return null;
+}
+
 /** The incident line a lesson shows: its words' current one (the note's or its correction's), else
  *  the one it was written with. */
 export function lessonIncidentOf(l: Pick<ScoreLesson, 'run' | 'slot' | 'incident'>, ratings: Record<string, ScoreRating | undefined>): ScoreIncident | undefined {
@@ -94,6 +104,8 @@ export interface ScorecardData {
   prefix?: string;
   /** The member's chat replies of the last two weeks (first page only), newest first. */
   replies?: ScoreReply[];
+  /** The Super only (plan super-yildiz D7): the words of each of his rules its held lessons name. */
+  rules?: Record<string, string>;
 }
 
 // ─── What the member watches (plan uye-insight-izleme C2/C9): MIRROR of scorecard-ops `WatchRow` ──
@@ -144,6 +156,22 @@ export function askState(facts: { eligible: boolean; endedAt: string } | null | 
 /** The card's key for a chat run (`<source>::<runId>`): a global member's carry its project prefix. */
 export function ratingKeyOf(sessionKey: string, prefix: string | undefined): string {
   return `${prefix ?? ''}${sessionKey}`;
+}
+
+/**
+ * The session key (`chat:<session>#<ms>`, prefix off) of the rating of the chat reply written at
+ * `ts`, or null. The server keys a reply by its transcript time, which a replayed reply's `ts`
+ * is; the session part is left out because the Super's pane spans several conversations keyed by
+ * its pin, which the chat does not hold. `known` (the key the Rate window's answer named) wins:
+ * a reply still live carries the client's clock, not the transcript's.
+ */
+export function chatRatingKeyAt(ratings: Record<string, unknown>, prefix: string | undefined, ts: number, known?: string | null): string | null {
+  const head = `${prefix ?? ''}chat:`;
+  if (known && known.startsWith(head) && ratings[known]) return known.slice((prefix ?? '').length);
+  if (!(ts > 0)) return null;
+  const tail = `#${ts}`;
+  for (const k of Object.keys(ratings)) if (k.startsWith(head) && k.endsWith(tail)) return k.slice((prefix ?? '').length);
+  return null;
 }
 
 /** Bars: 2 stars or less low (danger), 3 mid (muted), 4 or more high (accent). */

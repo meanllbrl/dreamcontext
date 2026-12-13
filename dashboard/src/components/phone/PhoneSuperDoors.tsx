@@ -5,6 +5,7 @@ import type { ApiClient } from '../../api/client';
 import { agentFileUrl } from '../../api/client';
 import type { PadStatus, SuperDigestWire, SuperId, SuperStateView } from '../../lib/superTypes';
 import { SuperAgenda, type ThreadPress } from '../sleepy/super/SuperAgenda';
+import { SuperScoreEntry, SuperScoreInPlace } from '../sleepy/super/SuperScoreEntry';
 import { agendaWaitingCount, type AgendaRow } from '../sleepy/super/superHandover';
 import { digestToNotepadInput } from '../sleepy/super/phoneDigest';
 import { superRoute } from '../sleepy/super/superApi';
@@ -16,6 +17,7 @@ import type { SuperJobWire } from '../handsfree/macContract';
 import type { TodayJob } from '../sleepy/super/TodayJobs';
 import type { TodayCtl } from '../sleepy/super/TodayTabActions';
 import { AgendaFind } from '../sleepy/super/AgendaFind';
+import { ScorecardCard } from '../sleepy/super/ScorecardCard';
 import './phoneSuperDoors.css';
 
 /**
@@ -184,7 +186,9 @@ export type SuperSheetTab = 'agenda' | 'stage';
  * a page, a PDF or a set of pictures opens in the full-screen viewer (`PhonePresent`), what only
  * the Mac can open says so and does not open.
  */
-export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, jobs = NO_JOBS, onJob, vault, onClose, onPadStatus, onLater, onWriteAbout, onThread, threadRowKey, focusSection }: {
+export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, jobs = NO_JOBS, onJob, vault, onClose, onPadStatus, onLater, onWriteAbout, onThread, threadRowKey, focusSection, scorecard }: {
+  /** Main's sheet (plan super-yildiz D9): the Stage tab's first row opens the Super's Scorecard. */
+  scorecard?: boolean;
   /** Later on a Waiting row (C6, main's sheet only): absent = no Later in the long-press menu. */
   onLater?: (key: string, until: number | null) => Promise<void>;
   tab: SuperSheetTab;
@@ -234,6 +238,11 @@ export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, jobs 
     }, 320);
     return () => window.clearTimeout(timer);
   }, [focusSection, tab, hasInput]);
+  // The Super's Scorecard, opened from the Stage tab's first row; leaving the tab closes it.
+  const [scoreOpen, setScoreOpen] = useState(false);
+  // Search is about the lists: opening it brings them back.
+  useEffect(() => { if (searchOpen) setScoreOpen(false); }, [searchOpen]);
+  useEffect(() => { if (tab !== 'stage') setScoreOpen(false); }, [tab]);
   const openEntry = (e: StageEntry) => {
     if (e.url) { window.open(e.url, '_blank', 'noopener,noreferrer'); return; }
     if (e.cards.length === 0) return;
@@ -275,8 +284,18 @@ export function PhoneSuperSheet({ tab, onTab, digest, stage, stageLoading, jobs 
     >
       {tab === 'agenda'
         ? <AgendaTab input={input} jobs={jobs} onJob={onJob} onPadStatus={onPadStatus} onLater={onLater} onWriteAbout={onWriteAbout} onThread={onThread} threadRowKey={threadRowKey}
-            searchOpen={searchOpen} query={query} onSearch={onSearch} onQuery={setQuery} />
-        : <StageTab entries={entries} loading={stageLoading && !stage} vault={vault} onOpen={openEntry} />}
+            searchOpen={searchOpen} query={query} onSearch={onSearch} onQuery={setQuery} scorecard={scorecard ? title : undefined} />
+        : scorecard && scoreOpen
+          ? (
+            <div className="pg-super-score" data-testid="phone-stage-scorecard">
+              <button type="button" className="pg-super-score-back" data-testid="phone-stage-scorecard-back" onClick={() => setScoreOpen(false)}>
+                <svg className="pg-icon" width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
+                {t('phone.stage.scorecard')}
+              </button>
+              <ScorecardCard slug="super" variant="full" phone name={title} />
+            </div>
+          )
+          : <StageTab entries={entries} loading={stageLoading && !stage} vault={vault} onOpen={openEntry} onScorecard={scorecard ? () => setScoreOpen(true) : undefined} />}
     </PhoneSheet>
     {open && typeof document !== 'undefined' && createPortal(
       <ViewerLayer onClose={() => setOpen(null)}>
@@ -330,7 +349,7 @@ export function ViewerLayer({ onClose, children }: { onClose: () => void; childr
   return <>{children}</>;
 }
 
-function AgendaTab({ input, jobs, onJob, onPadStatus, onLater, onWriteAbout, onThread, threadRowKey, searchOpen, query, onSearch, onQuery }: {
+function AgendaTab({ input, jobs, onJob, onPadStatus, onLater, onWriteAbout, onThread, threadRowKey, searchOpen, query, onSearch, onQuery, scorecard }: {
   input: ReturnType<typeof digestToNotepadInput> | null;
   jobs: readonly SuperJobWire[];
   onJob?: (conversationId: string) => void;
@@ -344,9 +363,14 @@ function AgendaTab({ input, jobs, onJob, onPadStatus, onLater, onWriteAbout, onT
   query: string;
   onSearch: (open: boolean) => void;
   onQuery: (q: string) => void;
+  /** The main Super's sheet: its Scorecard row at the top, the card in place (no new screen). */
+  scorecard?: string;
 }) {
   const { t } = useI18n();
   const dismiss = usePhoneSheetDismiss();
+  const [scoreOpen, setScoreOpen] = useState(false);
+  // Search is about the lists: opening it brings them back.
+  useEffect(() => { if (searchOpen) setScoreOpen(false); }, [searchOpen]);
   // The running jobs are the Agenda's own Working lines (the desktop's rows): a press opens that job's chat.
   // The column has no search of its own (the Mac's tab row drives it): the sheet's head row carries it.
   const [picked, setPicked] = useState<string | null>(null);
@@ -371,6 +395,9 @@ function AgendaTab({ input, jobs, onJob, onPadStatus, onLater, onWriteAbout, onT
         filter={false}
         working={working}
         ctl={ctl}
+        {...(scorecard !== undefined ? (scoreOpen
+          ? { only: <SuperScoreInPlace name={scorecard} phone onBack={() => setScoreOpen(false)} /> }
+          : { beforeWork: <SuperScoreEntry onOpen={() => setScoreOpen(true)} /> }) : {})}
         onLater={onLater}
         onShowChild={() => { /* the phone never shows a child */ }}
         onShowQuestion={() => dismiss()}
@@ -391,7 +418,7 @@ function thumbOf(vault: string | null, e: StageEntry): ReactNode {
 
 const NO_JOBS: readonly SuperJobWire[] = [];
 
-function StageTab({ entries, loading, vault, onOpen }: { entries: StageEntry[]; loading: boolean; vault: string | null; onOpen: (e: StageEntry) => void }) {
+function StageTab({ entries, loading, vault, onOpen, onScorecard }: { entries: StageEntry[]; loading: boolean; vault: string | null; onOpen: (e: StageEntry) => void; onScorecard?: () => void }) {
   const { t } = useI18n();
   const onPhone = entries.filter((e) => e.what !== 'mac');
   const macOnly = entries.filter((e) => e.what === 'mac');
@@ -414,6 +441,16 @@ function StageTab({ entries, loading, vault, onOpen }: { entries: StageEntry[]; 
   );
   return (
     <div className="pg-super-stage" data-testid="phone-stage">
+      {onScorecard && (
+        <button type="button" className="pg-super-stage-row" data-testid="phone-stage-scorecard-row" data-what="scorecard" onClick={onScorecard}>
+          <span className="pg-super-stage-thumb" data-what="scorecard"><em aria-hidden="true">★</em></span>
+          <span className="pg-super-stage-tx">
+            <b>{t('phone.stage.scorecard')}</b>
+            <small>{t('phone.stage.scorecardSub')}</small>
+          </span>
+          <svg className="pg-icon pg-super-stage-chev" width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+        </button>
+      )}
       {loading ? <p className="pg-super-empty">{t('phone.stage.loading')}</p>
         : entries.length === 0 ? <p className="pg-super-empty" data-testid="phone-stage-empty">{t('phone.stage.empty')}</p>
         : (

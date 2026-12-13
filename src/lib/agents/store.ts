@@ -1,4 +1,4 @@
-import { dropScorecard } from './scorecard.js';
+import { dropScorecard, isSuperSubject } from './scorecard.js';
 import { stopAgentTaskJobs } from './task-starter.js';
 import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync } from 'node:fs';
 import { removeMemberGrants } from '../grants/store.js';
@@ -510,6 +510,8 @@ export interface CreateAgentOptions {
  */
 export function createAgent(contextRoot: string, input: AgentInput, opts: CreateAgentOptions = {}): AgentManifest {
   const slug = input.slug.trim();
+  // The project's Super keys its own scorecard as `super` (plan super-yildiz D1): no member takes it.
+  if (isSuperSubject(slug)) throw new AutomationError('"super" is the Super Agent\'s name: pick another name for this member.');
   const draft: AgentManifest = {
     ...placeholderAgent(slug),
     title: input.title?.trim() ?? '',

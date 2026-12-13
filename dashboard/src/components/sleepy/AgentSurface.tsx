@@ -116,7 +116,7 @@ import { coldMembers, coldWaiting, memberMirrorVerdict, type ColdTry, phoneMembe
 import { heldUntilPolled, NO_HELD_IDS, useMemberHeldSessions, useMemberSummaries } from './super/useMemberSummaries';
 import { MemberApprovalBand, MemberRefusalLine } from './super/MemberStage';
 import { PhoneMemberStage } from './super/PhoneMemberStage';
-import { MemberRateHead } from './super/ScorecardCard';
+import { MemberRateHead, ScorecardCard } from './super/ScorecardCard';
 import { MemberRoutineQuestions } from './super/MemberRoutineQuestions';
 import { MemberCardBody, memberEditTarget, type MemberEdit } from './super/MemberCardBody';
 import { useMemberEdit } from '../aiteam/member/MemberEditProvider';
@@ -8101,6 +8101,11 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
         onDeleted={leaveDeletedMember} />
     ),
   } : undefined;
+  // Main's stage: the Super's own Scorecard (plan super-yildiz D8), the members' card with subject
+  // `super`: the stage card's body and the head's rating chip.
+  const renderMainScorecard = (variant: MemberCardVariant, opts?: { onOpen?: () => void }) => (
+    <ScorecardCard slug="super" variant={variant} name={t('super.centre.name')} phone={isMacPhoneSurface()} onOpen={opts?.onOpen} />
+  );
   let body: React.ReactNode;
   if (capsError && !caps) {
     body = <Centered>
@@ -8215,6 +8220,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
             key={activeSuperId}
             state={stageView}
             member={stageMemberInfo}
+            mainScorecard={stageMember ? undefined : renderMainScorecard}
             // Yön 2 (owner 25 Nov): the Super is a page with Today at its right; a member too, its
             // panel at the right (plan uye-ekrani-jakob D1). The phone's remote screen keeps the stage.
             page={!remoteDesktop}

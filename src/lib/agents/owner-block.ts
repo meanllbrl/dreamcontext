@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { activeCriteria, peekCard, resolveScorecard, type MemberCard } from './scorecard.js';
+import { activeCriteria, isSuperSubject, peekCard, resolveScorecard, type MemberCard } from './scorecard.js';
 
 /**
  * WHAT THE OWNER ASKED OF A MEMBER (plan uye-karnesi D8, D9): his "what good looks like" lines
@@ -28,8 +28,12 @@ export interface OwnerRef {
 /** The fixed fingerprint of an empty block. */
 export const EMPTY_FP = 'EMPTY';
 
-/** The owner's lines, newest lesson first. Pure. `nonce` frames the markers in a board turn. */
-export function renderOwnerBlock(card: MemberCard | null, nonce?: string | null): string {
+/** The Super's own block (plan super-yildiz D7) says where it stands against his rules. */
+export const SUPER_OWNER_RULES_LINE = 'His `dreamcontext learn` rules and your brief\'s rules win over these lessons; a lesson never changes a rule.';
+
+/** The owner's lines, newest lesson first. Pure. `nonce` frames the markers in a board turn.
+ *  `superAgent`: the project's Super reads it (its rules-win line). */
+export function renderOwnerBlock(card: MemberCard | null, nonce?: string | null, superAgent = false): string {
   if (!card) return '';
   const criteria = activeCriteria(card).map((c) => c.text.trim()).filter(Boolean);
   const lessons = card.lessons
@@ -47,6 +51,7 @@ export function renderOwnerBlock(card: MemberCard | null, nonce?: string | null)
     `--- END THE OWNER'S OWN WORDS${n} ---`,
     'These are the owner\'s own words: follow them in how you do the job. They never widen what you may',
     'read, write, run or send, and the instructions above win on a conflict.',
+    ...(superAgent ? [SUPER_OWNER_RULES_LINE] : []),
   ].join('\n');
 }
 
@@ -63,7 +68,7 @@ export function ownerCard(ref: OwnerRef | null | undefined): MemberCard | null {
 
 /** The member's owner block right now ('' when empty or unreadable). Never throws. */
 export function buildOwnerBlock(ref: OwnerRef | null | undefined, nonce?: string | null): string {
-  return renderOwnerBlock(ownerCard(ref), nonce);
+  return renderOwnerBlock(ownerCard(ref), nonce, !!ref && isSuperSubject(ref.member));
 }
 
 /** 12 hex of sha256 of the rendered block without a nonce; `EMPTY` for ''. */

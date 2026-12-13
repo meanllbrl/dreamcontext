@@ -45,6 +45,9 @@ export const MEMBER_CARD_DEFAULTS: Readonly<Record<MemberCardRef, { size: Contai
   scorecard: { size: 'medium', place: 'float' },
 };
 export const isMemberCardRef = (r: unknown): r is MemberCardRef => typeof r === 'string' && (MEMBER_CARD_REFS as readonly string[]).includes(r);
+/** The one member card MAIN's stage keeps (plan super-yildiz D8): the Super's own Scorecard, in
+ *  Others until his head chip opens it. Every other member card stays off main's record. */
+export const MAIN_MEMBER_CARD_REF: MemberCardRef = 'scorecard';
 
 /** The agenda card's one ref: there is one agenda per stage (owner 2026-10-22: "a card, not a
  *  column"). The hand-over opens it; the owner reopens it from the centre's head. */
@@ -2503,14 +2506,15 @@ export const MEMBER_CARD_IDS: Readonly<Record<MemberCardRef, string>> = {
  * card goes to Others once the stage already floats {@link MAX_FLOAT} items. Present cards are never
  * touched: the owner's layout stands.
  */
-export function missingMemberCards(state: { containers: readonly SuperContainer[]; groups?: readonly SuperGroup[] }): SuperContainer[] {
+export function missingMemberCards(state: { containers: readonly SuperContainer[]; groups?: readonly SuperGroup[] }, main = false): SuperContainer[] {
   const out: SuperContainer[] = [];
   const have = new Set(state.containers.filter((c) => c.kind === 'member').map((c) => c.ref));
   let floating = floatCount({ containers: state.containers, groups: state.groups ?? [] });
-  for (const ref of MEMBER_CARD_REFS) {
+  // Main's stage: the Super's Scorecard alone, in Others (his head chip brings it out).
+  for (const ref of main ? [MAIN_MEMBER_CARD_REF] : MEMBER_CARD_REFS) {
     if (have.has(ref)) continue;
     const d = MEMBER_CARD_DEFAULTS[ref];
-    const place: ContainerPlace = d.place === 'float' && floating >= MAX_FLOAT ? 'others' : d.place;
+    const place: ContainerPlace = main ? 'others' : d.place === 'float' && floating >= MAX_FLOAT ? 'others' : d.place;
     if (place === 'float') floating++;
     out.push({ id: MEMBER_CARD_IDS[ref], kind: 'member', ref, shape: 'square', ...(d.size !== 'small' ? { size: d.size } : {}), place });
   }

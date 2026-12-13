@@ -362,6 +362,9 @@ nothing more when he skips it; `run=` alone is not asked about.
   own ask matching what he named. Never "the newest". Two fit or none: rate nothing, ask in one line ("Meta'nın
   bütçe planı mı, sabah raporu mu?"). A new instruction is no verdict; never clear a rating.
 
+**He rates YOU** ("buna 3 yıldız"): `agents rate super --chat this --stars <n> --quote "…"` (your answer before
+his words; `--general`: you as a whole). No number: ask for it. His note is a lesson; his `learn` rules win.
+
 - **Runtime proof of a server or UI** → a `goal-validator` child in that worktree (headless browser; `scripts/verify/look.mjs` if the repo has it).
 - **Brain reorganisation** → a child running `/curator`, never beside another child that writes the brain, or sleep.
 - **Release** → the release checklist pattern; the publish step is outward (§2).

@@ -61,7 +61,8 @@ import { MemberAgendaTasks, MemberApprovalBand, MemberOpeningLine, MemberRefusal
 import { memberPanelSlots } from './MemberPanel';
 import { memberKey, useHoldsPanel } from './memberDrafts';
 import { setMemberPanelOpen, setMemberTab, useMemberPanelChoice, useMemberTab } from './memberTabs';
-import type { MemberCardRef } from '../../../lib/superTypes';
+import { MAIN_MEMBER_CARD_REF, MEMBER_CARD_IDS, type MemberCardRef } from '../../../lib/superTypes';
+import type { MemberCardVariant } from './MemberStage';
 import { TaskStrip } from './TaskStrip';
 import { planPage, type PagePanel } from './superPage';
 import { PagePanelView } from './PagePanelView';
@@ -72,6 +73,7 @@ import { readPanelBrowser, subscribePanelBrowser } from './panelBrowserStore';
 import { useHasFrame } from '../chat/ChatSidePanel';
 import type { PanelBrowserAnswer } from './superApi';
 import { TodayTabActions, agendaDayName, todayTabLabel, type TodayCtl } from './TodayTabActions';
+import { SuperScoreEntry, SuperScoreInPlace } from './SuperScoreEntry';
 import { readPanelWant, writePanelWant, type PanelWant } from './panelWidthStore';
 import { cardFileOf, pageOf, panelActionsOf } from './panelActions';
 import { revealCardFile } from '../../../lib/reveal';
@@ -219,6 +221,9 @@ export interface SuperSurfaceProps {
    *  model, Profil), its task strip and approval band above the chat, "Görevleri" in its agenda.
    *  Absent = main's stage, exactly as before. */
   member?: MemberStageInfo & { spawn: { model: string; effort: string } };
+  /** MAIN's stage only (plan super-yildiz D8): the Super's own Scorecard, handed in by the Chat
+   *  surface like a member's cards: its card body and the head's "★ 3.6 · 4 rated" chip. */
+  mainScorecard?: (variant: MemberCardVariant, opts?: { onOpen?: () => void }) => ReactNode;
   /** The Super as a page (Yön 2): the chat is the page, Today is a column at its right, and what
    *  the Super shows opens there as a tab. Off: the floating stage (member stage, remote screens). */
   page?: boolean;
@@ -261,8 +266,10 @@ export function routineTitleIn(automations: ReadonlyArray<{ slug: string; title?
  * Super dock both draw it; the dock passes no agenda (the agenda is a stage card), no Turn off and
  * no Add. A mini chat (a presentation's) keeps only Add in its ⋯.
  */
-export function SuperCentreHead({ chat, agenda, pending, onNewSession, noNewSession, onTurnOff, onAdd, actions, who, telegramMember, onProfile }: {
+export function SuperCentreHead({ chat, agenda, pending, onNewSession, noNewSession, onTurnOff, onAdd, actions, who, telegramMember, onProfile, rating }: {
   chat: string;
+  /** Main's head: the Super's rating chip beside its name (plan super-yildiz D8). */
+  rating?: ReactNode;
   /** A member's stage: its own head (face, name, model) instead of the Super Agent's mark and name. */
   who?: ReactNode;
   agenda?: ReactNode;
@@ -288,6 +295,7 @@ export function SuperCentreHead({ chat, agenda, pending, onNewSession, noNewSess
         <>
           <BrandMark size={28} />
           <span className="super-centre-name">{t('super.centre.name')}</span>
+          {rating}
         </>
       )}
       {column && agenda}
@@ -559,12 +567,15 @@ export function SuperSurface(props: SuperSurfaceProps) {
   const [todaySearch, setTodaySearch] = useState(false);
   const [todayQuery, setTodayQuery] = useState('');
   const [todayAdding, setTodayAdding] = useState(false);
+  // The Super's Scorecard shown in Today's place (owner 13 Dec: no new tab): the tab row's own
+  // actions (another day, search, add) are about the lists, so they bring the lists back.
+  const [todayScore, setTodayScore] = useState(false);
   const todayCtl = useMemo<TodayCtl>(() => ({
     picked: todayPicked, searchOpen: todaySearch, query: todayQuery, adding: todayAdding,
-    onPick: (d) => { setTodayPicked(d); setTodayAdding(false); },
-    onSearch: (open) => { setTodaySearch(open); if (open) setTodayAdding(false); },
+    onPick: (d) => { setTodayPicked(d); setTodayAdding(false); setTodayScore(false); },
+    onSearch: (open) => { setTodaySearch(open); if (open) { setTodayAdding(false); setTodayScore(false); } },
     onQuery: setTodayQuery,
-    onAdding: setTodayAdding,
+    onAdding: (open) => { setTodayAdding(open); if (open) setTodayScore(false); },
   }), [todayPicked, todaySearch, todayQuery, todayAdding]);
   // The widths he dragged the panel to (C15): Today's and a card's, per Mac.
   const [panelWant, setPanelWant] = useState<PanelWant>(() => readPanelWant());
@@ -1545,8 +1556,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
   // A member card's section title or "All work ›" opens that card as a panel tab (⌘W returns).
   const openMemberCard = (ref: MemberCardRef) => {
     const c = state.containers.find((k) => k.kind === 'member' && k.ref === ref);
-    if (!c) return;
-    actions.onSideBySide(c.id);
+    if (c) actions.onSideBySide(c.id);
+    else return;
     setPageSide('panel');
   };
   const memberPage = !!props.page && !!member;
@@ -1564,6 +1575,25 @@ export function SuperSurface(props: SuperSurfaceProps) {
     ? memberPanelSlots({ ...member, card: (ref, v) => member.card?.(ref, v, { onOpen: openMemberCard }) }, !!superSession && !member.refusal, memberTabNow, memberWaiting)
     : null;
   const memberName = member ? (memberAgent?.title || member.slug) : '';
+  /** The head chip and Today's row: the Scorecard in Today's place, Today selected (no tab).
+   *  Off the page (the phone's screen of the Mac, a stage with no Today panel) the chip opens the
+   *  card on the stage, as it did before Today had it. */
+  const openTodayScore = () => {
+    if (!props.page) {
+      const id = MEMBER_CARD_IDS[MAIN_MEMBER_CARD_REF];
+      const c = state.containers.find((k) => k.kind === 'member' && k.ref === MAIN_MEMBER_CARD_REF);
+      if (c) actions.onSideBySide(c.id);
+      else onLayout({ cards: [{ id, place: 'float' }], view: { mode: 'half', card: id } });
+      return;
+    }
+    setTodayScore(true);
+    termLeave();
+    leaveBrowser();
+    ptabs.pick('today');
+    setPageSide('panel');
+  };
+  // The Super's own page only: a member's page has its own Scorecard section.
+  const scoreHere = !member && !!props.page && !!props.mainScorecard;
   const renderAgenda = (size: AgendaSize, working?: ComponentProps<typeof SuperAgenda>['working'], ctl?: TodayCtl) => (
     <SuperAgenda
       ctl={ctl}
@@ -1600,7 +1630,9 @@ export function SuperSurface(props: SuperSurfaceProps) {
       {...(memberSlots && size === 'column' ? {
         head: memberSlots.head, filter: false, done: false, beforeWork: memberSlots.beforeWork, afterWork: memberSlots.afterWork, memberLook: true,
         emptyHint: null, only: memberSlots.only,
-      } : {})}
+      } : scoreHere && size === 'column' ? (todayScore
+        ? { filter: false, only: <SuperScoreInPlace name={t('super.centre.name')} onBack={() => setTodayScore(false)} /> }
+        : { beforeWork: <SuperScoreEntry onOpen={openTodayScore} /> }) : {})}
     />
   );
   const pillItem = (id: string): OthersItem => {
@@ -1948,6 +1980,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
               chat={plan.chat}
               telegramMember={memberTelegram}
               who={member ? <MemberStageHead info={member} onName={props.page ? openMemberProfile : undefined} /> : undefined}
+              rating={!member ? props.mainScorecard?.('headline', { onOpen: openTodayScore }) : undefined}
               onProfile={member ? openMemberProfile : undefined}
               agenda={(
                 <>
@@ -2077,7 +2110,9 @@ export function SuperSurface(props: SuperSurfaceProps) {
               onPressResize={ghost ? undefined : onPressResize}
               remote={!!remote}
               agenda={c.kind === 'agenda' ? renderAgenda : undefined}
-              member={c.kind === 'member' ? props.member?.card : undefined}
+              member={c.kind !== 'member' ? undefined
+                : props.member ? props.member.card
+                  : c.ref === MAIN_MEMBER_CARD_REF && props.mainScorecard ? ((_ref, v) => props.mainScorecard?.(v)) : undefined}
               // One big page (spotlight, review's site, a filmstrip's big card): at a desktop width.
               // A report in the brain is a document, not a site: scaled down it read at 10 px.
               desktopViewport={(plan.layout === 'spotlight' || plan.layout === 'review' || plan.layout === 'filmstrip') && cp.where === 'present' && !cp.fitted && !c.ref.startsWith('_dream_context/')}
