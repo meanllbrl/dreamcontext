@@ -7,7 +7,7 @@
  * Fictional project only ("Acme").
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -159,6 +159,35 @@ describe('its replies (C2)', () => {
     const r = rateRun(projectRoot, 'super', { chat: { sessionId: PIN, text: 'The market is two million tutors.' }, stars: 4, by: 'owner', home, now: NOW });
     expect(r.runKey).toBe(oldKey);
     expect(r.rating).toMatchObject({ title: 'Size the Acme market' });
+  });
+
+  it('the chain is read only as far back as the question needs: a transcript older than the window is never parsed', async () => {
+    const { talkStats } = await import('../../src/lib/agents/talks.js');
+    superChat();
+    const dir = join(home, '.claude', 'projects', '-acme');
+    const ids = Array.from({ length: 30 }, (_, i) => `0c0c0c0c-${String(i).padStart(4, '0')}-4aaa-8bbb-0123456789ab`);
+    const old = new Date(NOW.getTime() - 40 * 86_400_000);
+    const log: string[] = [];
+    ids.forEach((id, i) => {
+      const at = new Date(old.getTime() + i * 60_000).toISOString();
+      const f = join(dir, `${id}.jsonl`);
+      writeFileSync(f, [
+        JSON.stringify({ type: 'user', uuid: `u${i}`, timestamp: at, sessionId: id, message: { role: 'user', content: `Old question ${i}` } }),
+        JSON.stringify({ type: 'assistant', uuid: `a${i}`, timestamp: at, sessionId: id, message: { role: 'assistant', content: [{ type: 'text', text: `Old answer ${i}` }] } }),
+      ].join('\n') + '\n');
+      utimesSync(f, new Date(at), new Date(at));
+      log.push(JSON.stringify({ fromSession: id, toSession: ids[i + 1] ?? PIN, at }));
+    });
+    writeFileSync(join(contextRoot, 'state', '.handoff-log.jsonl'), log.join('\n') + '\n');
+    const before = talkStats.talkParses;
+    const keys = recentChatReplies(projectRoot, 'super', { now: NOW, home }).map((r) => r.key);
+    expect(keys).toContain(chatKey);
+    expect(keys.some((k) => k.endsWith(`#${old.getTime()}`))).toBe(false);
+    // Only the current transcript was parsed, none of the 30 old ones.
+    expect(talkStats.talkParses - before).toBeLessThanOrEqual(1);
+    // A reply on an old page is still found by its time, reading back only to it.
+    const oldMs = old.getTime() + 29 * 60_000;
+    expect(findChatReply(projectRoot, 'super', { sessionId: PIN, ms: oldMs }, home)?.key).toBe(`chat:${PIN}#${oldMs}`);
   });
 
   it('"this" is the answer to his own turn: never a reply to an injected event turn or a line of a turn his message was folded into', () => {

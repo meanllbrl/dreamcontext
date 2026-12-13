@@ -120,49 +120,69 @@ function foldedTimes(path: string): Set<number> {
       if (Number.isFinite(ms)) at.add(ms);
     } catch { /* a torn line is skipped */ }
   }
-  if (foldCache.size > 64) foldCache.clear();
+  if (foldCache.size >= 64) foldCache.delete(foldCache.keys().next().value as string);
   foldCache.set(path, { mtimeMs: st.mtimeMs, size: st.size, at });
   return at;
 }
 
-/** Every reply of one talk, oldest first; [] when the talk is not the member's here. */
-function repliesOf(ix: TalkIndex, sessionIdIn: string, path?: string | null): ChatReply[] {
-  const sessionId = ix.canon ? ix.canon(sessionIdIn) : sessionIdIn;
-  if (!/^[0-9A-Za-z-]{8,64}$/.test(sessionId) || !ix.ids.has(sessionId)) return [];
-  // The Super: every conversation of its pane, oldest first, keyed by its pin.
-  const files = ix.chain
-    ? ix.chain.map((id) => ({ id, file: ix.lookup.find(id) }))
-    : [{ id: sessionId, file: path ?? ix.lookup.find(sessionId) }];
+/**
+ * One transcript's replies, oldest first, keyed `chat:<key>#<ms>`, its turns numbered from `base`.
+ * The Super's (`chain`): each reply says whether its turn is his words and whether a message of his
+ * was folded into that turn after it. A transcript starts with no turn of its own: a handoff's
+ * continue turn is never drawn, so its first replies answer no message of his.
+ */
+function fileReplies(file: string, id: string, key: string, base: number, chain: boolean): ChatReply[] {
+  const { rows } = readTalkRows(file, id, ROWS_PER_TALK);
+  const folded = chain ? foldedTimes(file) : null;
   const out: ChatReply[] = [];
   let ask = '';
   let owner = false;
   let turn = 0;
   let segment = 0;
-  for (const { id, file } of files) {
-    if (!file) continue;
-    const { rows } = readTalkRows(file, id, ROWS_PER_TALK);
-    const folded = ix.chain ? foldedTimes(file) : null;
-    for (const r of rows) {
-      if (r.kind === 'user') {
-        // A message folded into a running turn: the replies before it were not that turn's answer.
-        if (folded?.has(Date.parse(r.at))) for (let i = segment; i < out.length; i++) out[i].cut = true;
-        ask = r.text; owner = isOwnerTurn(r.text); turn++; segment = out.length;
-        continue;
-      }
-      const ms = Date.parse(r.at);
-      if (!Number.isFinite(ms) || !r.text.trim()) continue;
-      out.push({
-        key: `chat:${sessionId}#${ms}`, sessionId, at: new Date(ms).toISOString(), title: lineOf(ask) || lineOf(r.text) || 'Chat reply', text: r.text, turn,
-        ...(ix.chain ? { owner: turn > 0 && owner } : {}),
-      });
+  for (const r of rows) {
+    if (r.kind === 'user') {
+      // A message folded into a running turn: the replies before it were not that turn's answer.
+      if (folded?.has(Date.parse(r.at))) for (let i = segment; i < out.length; i++) out[i].cut = true;
+      ask = r.text; owner = isOwnerTurn(r.text); turn++; segment = out.length;
+      continue;
     }
+    const ms = Date.parse(r.at);
+    if (!Number.isFinite(ms) || !r.text.trim()) continue;
+    out.push({
+      key: `chat:${key}#${ms}`, sessionId: key, at: new Date(ms).toISOString(), title: lineOf(ask) || lineOf(r.text) || 'Chat reply', text: r.text, turn: base + turn,
+      ...(chain ? { owner: turn > 0 && owner } : {}),
+    });
   }
   return out;
 }
 
+/** Turns of one chain transcript never meet another's: each starts this far past the one before. */
+const CHAIN_TURNS = 1_000_000;
+
+/**
+ * The replies of one talk, one transcript at a time, NEWEST transcript first (each oldest first).
+ * A member's talk is one transcript; the Super's is its pane's chain, read only as far back as the
+ * caller walks: `stop(mtimeMs)` true ends the walk before an older transcript is opened.
+ */
+function* talkFiles(ix: TalkIndex, sessionIdIn: string, path?: string | null, stop?: (mtimeMs: number) => boolean): Generator<ChatReply[]> {
+  const sessionId = ix.canon ? ix.canon(sessionIdIn) : sessionIdIn;
+  if (!/^[0-9A-Za-z-]{8,64}$/.test(sessionId) || !ix.ids.has(sessionId)) return;
+  const ids = ix.chain ?? [sessionId];
+  for (let i = ids.length - 1; i >= 0; i--) {
+    const file = !ix.chain && path ? path : ix.lookup.find(ids[i]);
+    if (!file) continue;
+    if (stop) {
+      let mtime = 0;
+      try { mtime = statSync(file).mtimeMs; } catch { continue; }
+      if (stop(mtime)) return;
+    }
+    yield fileReplies(file, ids[i], sessionId, i * CHAIN_TURNS, !!ix.chain);
+  }
+}
+
 /** Every reply of one talk of the member, oldest first; [] when the talk is not the member's here. */
 export function talkReplies(projectRoot: string, member: string, sessionId: string, home?: string): ChatReply[] {
-  return repliesOf(talkIndex(projectRoot, member, home), sessionId);
+  return [...talkFiles(talkIndex(projectRoot, member, home), sessionId)].reverse().flat();
 }
 
 /** The answer of each of his turns: the LAST reply before his next message, not the words in between. */
@@ -185,21 +205,32 @@ function answersOf(member: string, replies: ChatReply[]): ChatReply[] {
  * text it shows, not its transcript time) the newest reply whose text starts like `text`; or, with
  * neither, the answer he is rating: the newest turn's answer that ended BEFORE `before` (the time
  * he said the rating). A member that writes "recording it" before its tool call in the same turn
- * never rates its own filler line that way.
+ * never rates its own filler line that way. The Super's chain is read newest first and only until
+ * the reply is found: a transcript last written before `ms` cannot hold it.
  */
 export function findChatReply(projectRoot: string, member: string, q: { sessionId: string; ms?: number; text?: string; before?: number }, home?: string): ChatReply | null {
-  const all = talkReplies(projectRoot, member, q.sessionId, home);
-  if (q.ms !== undefined) return all.find((r) => Date.parse(r.at) === q.ms) ?? null;
+  const ix = talkIndex(projectRoot, member, home);
   const want = fold(q.text ?? '').slice(0, 120);
-  if (!want) {
-    const done = q.before === undefined ? all : all.filter((r) => Date.parse(r.at) < q.before!);
-    // His rating message starts a turn of its own, so every reply before it is a finished answer.
-    const answers = answersOf(member, done);
-    return answers[answers.length - 1] ?? null;
-  }
-  for (let i = all.length - 1; i >= 0; i--) {
-    const have = fold(all[i].text);
-    if (have.startsWith(want) || (have.length >= 20 && want.startsWith(have))) return all[i];
+  const ms = q.ms;
+  for (const replies of talkFiles(ix, q.sessionId, null, ms !== undefined ? (m) => m < ms - 2_000 : undefined)) {
+    if (ms !== undefined) {
+      const hit = replies.find((r) => Date.parse(r.at) === ms);
+      if (hit) return hit;
+      // Transcripts are in time order: one that starts before `ms` and lacks it ends the search.
+      if (replies.length && Date.parse(replies[0].at) < ms) return null;
+      continue;
+    }
+    if (!want) {
+      const done = q.before === undefined ? replies : replies.filter((r) => Date.parse(r.at) < q.before!);
+      // His rating message starts a turn of its own, so every reply before it is a finished answer.
+      const answers = answersOf(member, done);
+      if (answers.length) return answers[answers.length - 1];
+      continue;
+    }
+    for (let i = replies.length - 1; i >= 0; i--) {
+      const have = fold(replies[i].text);
+      if (have.startsWith(want) || (have.length >= 20 && want.startsWith(have))) return replies[i];
+    }
   }
   return null;
 }
@@ -207,19 +238,19 @@ export function findChatReply(projectRoot: string, member: string, q: { sessionI
 /**
  * The member's recent chat replies a rating can name, newest first: the answer of each of his
  * turns, from talks whose transcript changed in the last `days` days. Its cost follows that window,
- * not the member's lifetime: one session listing, one lookup, and an older transcript is never parsed.
+ * not the member's lifetime: one session listing, one lookup, and an older transcript is never
+ * parsed (the Super's chain walk stops at its first transcript last written before the window).
  */
 export function recentChatReplies(projectRoot: string, member: string, opts: { days?: number; now?: Date; home?: string } = {}): ChatReply[] {
   const since = (opts.now ?? new Date()).getTime() - (opts.days ?? 14) * 86_400_000;
   const ix = talkIndex(projectRoot, member, opts.home);
   const out: ChatReply[] = [];
   for (const id of ix.ids) {
-    const path = ix.lookup.find(id);
-    if (!path) continue;
-    let mtime = 0;
-    try { mtime = statSync(path).mtimeMs; } catch { continue; }
-    if (mtime < since) continue;
-    for (const r of answersOf(member, repliesOf(ix, id, path))) if (Date.parse(r.at) >= since) out.push(r);
+    const path = ix.chain ? null : ix.lookup.find(id);
+    if (!ix.chain && !path) continue;
+    for (const replies of talkFiles(ix, id, path, (m) => m < since)) {
+      for (const r of answersOf(member, replies)) if (Date.parse(r.at) >= since) out.push(r);
+    }
   }
   return out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
 }
