@@ -166,7 +166,7 @@ function TelegramRow({ slug, onOpen }: { slug: string; onOpen(): void }) {
   return <Row k={t('aiteam.window.sectionName.telegram')} v={v} onOpen={onOpen} id="telegram" />;
 }
 
-/** Slack rides the member's Telegram bot, so it shows wherever Telegram does. */
+/** The member's own Slack app (slack-uye-botlari): shown wherever its Telegram row is. */
 function SlackRow({ slug, onOpen }: { slug: string; onOpen(): void }) {
   const { t } = useI18n();
   return <Row k={t('slack.member.title')} v={useSlackMemberValue(slug)} onOpen={onOpen} id="slack" />;

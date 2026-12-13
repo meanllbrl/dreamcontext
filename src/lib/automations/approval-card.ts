@@ -41,6 +41,8 @@ export interface ApprovalCardFacts {
   title: string;
   /** The agent it runs as, when that is not the automation itself. */
   agentTitle: string | null;
+  /** That agent's slug (null: it runs as itself, the Super's bot and Slack app). Its channels name the post places. */
+  agent: string | null;
   /** The opening words of what the run is told to do ('' when nothing is written yet). */
   does: string;
   /** `cadenceLabel`: the same words `list`, `show` and the AI Team card use. */
@@ -149,6 +151,7 @@ export function approvalCardFacts(
     slug: m.slug,
     title: m.title,
     agentTitle: bound ? (m.agentTitle || m.agent) : null,
+    agent: bound ? m.agent : null,
     // A job bound to an agent says what THIS automation asks; the agent's own prompt is who it is.
     does: doesLine(bound && m.job.trim() ? m.job : m.prompt),
     cadence: cadenceLabel(m),
