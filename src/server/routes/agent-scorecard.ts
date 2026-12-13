@@ -36,7 +36,7 @@ import {
   addCriterion, assertNotRunning, clearGoal, goalCandidates, goalSeries, moveRating, openRequestCount, ownerBlockChars, rateRun, rateableRuns, refuseSuperExtra, removeCriterion,
   setGoal, setVerdict, trendOf, undoLesson, unwatchInsight, useLesson, watchInsight, watchView,
 } from '../../lib/agents/scorecard-ops.js';
-import { spawnScorecardJob, type SpawnScorecardFn } from '../../lib/agents/scorecard-judge.js';
+import { ownerRuleLines, spawnScorecardJob, type SpawnScorecardFn } from '../../lib/agents/scorecard-judge.js';
 import { markRated } from '../telegram/rate.js';
 import { recentChatReplies } from '../../lib/agents/scorecard-subjects.js';
 import { subjectOfKey } from '../../lib/agents/run-key.js';
@@ -178,8 +178,18 @@ export async function handleScorecardGet(req: IncomingMessage, res: ServerRespon
         replies = [];
       }
     }
+    // The Super's held lessons name his rule (`rule:<id>`, `dup:<id>`): the card quotes its words,
+    // read only and only for the ids its lessons name (plan super-yildiz D7).
+    let rules: Record<string, string> | undefined;
+    if (isSuperSubject(params.slug)) {
+      const named = new Set(card.lessons.flatMap((l) => (l.flags ?? []).map((f) => /^(?:rule|dup):(.+)$/.exec(f)?.[1]).filter((x): x is string => !!x)));
+      if (named.size > 0) {
+        try { rules = Object.fromEntries(ownerRuleLines(projectRoot).filter((r) => named.has(r.id)).map((r) => [r.id, r.text])); } catch { rules = undefined; }
+      }
+    }
     sendJson(res, 200, {
       card: { ...card, goal: undefined, watch: undefined, usedQuoteTurns: undefined, telegramAsks: undefined },
+      ...(rules ? { rules } : {}),
       runs,
       replies,
       toRate,

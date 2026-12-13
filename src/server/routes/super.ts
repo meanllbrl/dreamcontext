@@ -12,7 +12,7 @@ import {
 } from '../../lib/window-control.js';
 import { PhoneHeldError, SuperStoreRefused, isReservedId, keyOfRef, memberOfSuperId, memberTeamCardId, okMember, parseSuperId, parseSuperKey, phoneHeld, readSuperState, superIdOfMember, superKey, superRecordPath, superOfChild, superOfEnded, superOfSession, superWorktreeRoot } from '../../lib/super/store.js';
 import { registerOwnerCardWaker, type OwnerReceiptTarget } from '../owner-receipts.js';
-import { JOB_RISKS, type JobContext, type JobRisk, type OwnerWakeOutcome } from '../../lib/super/types.js';
+import { JOB_RISKS, MAIN_MEMBER_CARD_REF, type JobContext, type JobRisk, type OwnerWakeOutcome } from '../../lib/super/types.js';
 import { askedWords, asksForEffort, childPolicy, quoteWithin, FABLE_WORD_RE, type PolicyAllowedBy, type PolicyVerdict } from '../../lib/model-facts.js';
 import { ownerPictureOk } from '../../lib/t3-bridge/pictures.js';
 import { ownerCardLiveEdge, setBootChildReopener, setCutChildResumer } from '../../lib/super/inbox.js';
@@ -58,7 +58,7 @@ import { startChildHeadless } from '../headless-child.js';
 import { claimDelegatedChild, claimJob, expectDelegatedChild, jobKeyOf, releaseJob } from '../../lib/super/start-claim.js';
 import { HEADLESS_START_MS } from '../headless-super.js';
 import {
-  agendaMissing, openShellCount, containerIdFor, ensureAgendaCard, ensureChatContainer, minimiseAgendaCard, showAgendaCard, newQueueId, noteOwnerActivity, noteOwnerBatch, noteResuming, pumpSuper, setRow, startFailedDraft, superOpenBatch, takeStartError, expectChild,
+  agendaMissing, openShellCount, containerIdFor, ensureAgendaCard, ensureMemberCards, ensureChatContainer, minimiseAgendaCard, showAgendaCard, newQueueId, noteOwnerActivity, noteOwnerBatch, noteResuming, pumpSuper, setRow, startFailedDraft, superOpenBatch, takeStartError, expectChild,
   ownerHead, sendPromisedResult, type PromisedResult, superQueueHead, superSanitizeOpts, superVaultName, superView, writeSuper, noteSuperEscalation, permissionGoesToSuper, permissionToOwner,
 } from '../../lib/super/inbox.js';
 import { ownerQuestionReach, settleOwnerReach } from '../../lib/super/owner-question.js';
@@ -5690,6 +5690,11 @@ export function applyOwnerLayout(s: SuperState, body: Record<string, unknown>): 
     }
   };
   if (leave.length) { leaveGroups(s, leave); hold(leave, false); }
+  // Main's Scorecard (plan super-yildiz D8): his head chip names it; made here on his open, like
+  // the agenda, never seeded on main's record by any other write. A member's is always there.
+  const scorecardId = containerIdFor('member', MAIN_MEMBER_CARD_REF);
+  if (!s.member && !s.containers.some((x) => x.id === scorecardId)
+    && (cards as unknown[]).some((raw) => !!raw && typeof raw === 'object' && (raw as { id?: unknown }).id === scorecardId)) ensureMemberCards(s, 'main');
   for (const raw of cards as unknown[]) {
     const p = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
     const k = p && typeof p.id === 'string' ? (s.containers.find((x) => x.id === p.id) ?? s.groups.find((x) => x.id === p.id)) : undefined;

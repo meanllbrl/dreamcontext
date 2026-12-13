@@ -61,7 +61,8 @@ import { MemberAgendaTasks, MemberApprovalBand, MemberOpeningLine, MemberRefusal
 import { memberPanelSlots } from './MemberPanel';
 import { memberKey, useHoldsPanel } from './memberDrafts';
 import { setMemberPanelOpen, setMemberTab, useMemberPanelChoice, useMemberTab } from './memberTabs';
-import type { MemberCardRef } from '../../../lib/superTypes';
+import { MAIN_MEMBER_CARD_REF, MEMBER_CARD_IDS, type MemberCardRef } from '../../../lib/superTypes';
+import type { MemberCardVariant } from './MemberStage';
 import { TaskStrip } from './TaskStrip';
 import { planPage, type PagePanel } from './superPage';
 import { PagePanelView } from './PagePanelView';
@@ -219,6 +220,9 @@ export interface SuperSurfaceProps {
    *  model, Profil), its task strip and approval band above the chat, "Görevleri" in its agenda.
    *  Absent = main's stage, exactly as before. */
   member?: MemberStageInfo & { spawn: { model: string; effort: string } };
+  /** MAIN's stage only (plan super-yildiz D8): the Super's own Scorecard, handed in by the Chat
+   *  surface like a member's cards: its card body and the head's "★ 3.6 · 4 rated" chip. */
+  mainScorecard?: (variant: MemberCardVariant, opts?: { onOpen?: () => void }) => ReactNode;
   /** The Super as a page (Yön 2): the chat is the page, Today is a column at its right, and what
    *  the Super shows opens there as a tab. Off: the floating stage (member stage, remote screens). */
   page?: boolean;
@@ -261,8 +265,10 @@ export function routineTitleIn(automations: ReadonlyArray<{ slug: string; title?
  * Super dock both draw it; the dock passes no agenda (the agenda is a stage card), no Turn off and
  * no Add. A mini chat (a presentation's) keeps only Add in its ⋯.
  */
-export function SuperCentreHead({ chat, agenda, pending, onNewSession, noNewSession, onTurnOff, onAdd, actions, who, telegramMember, onProfile }: {
+export function SuperCentreHead({ chat, agenda, pending, onNewSession, noNewSession, onTurnOff, onAdd, actions, who, telegramMember, onProfile, rating }: {
   chat: string;
+  /** Main's head: the Super's rating chip beside its name (plan super-yildiz D8). */
+  rating?: ReactNode;
   /** A member's stage: its own head (face, name, model) instead of the Super Agent's mark and name. */
   who?: ReactNode;
   agenda?: ReactNode;
@@ -288,6 +294,7 @@ export function SuperCentreHead({ chat, agenda, pending, onNewSession, noNewSess
         <>
           <BrandMark size={28} />
           <span className="super-centre-name">{t('super.centre.name')}</span>
+          {rating}
         </>
       )}
       {column && agenda}
@@ -1545,8 +1552,10 @@ export function SuperSurface(props: SuperSurfaceProps) {
   // A member card's section title or "All work ›" opens that card as a panel tab (⌘W returns).
   const openMemberCard = (ref: MemberCardRef) => {
     const c = state.containers.find((k) => k.kind === 'member' && k.ref === ref);
-    if (!c) return;
-    actions.onSideBySide(c.id);
+    if (c) actions.onSideBySide(c.id);
+    // Main's record from before its Scorecard: the write itself adds the card first (inbox.ts).
+    else if (!member && ref === MAIN_MEMBER_CARD_REF) onLayout({ cards: [{ id: MEMBER_CARD_IDS[ref], place: 'float' }], view: { mode: 'half', card: MEMBER_CARD_IDS[ref] } });
+    else return;
     setPageSide('panel');
   };
   const memberPage = !!props.page && !!member;
@@ -1948,6 +1957,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
               chat={plan.chat}
               telegramMember={memberTelegram}
               who={member ? <MemberStageHead info={member} onName={props.page ? openMemberProfile : undefined} /> : undefined}
+              rating={!member ? props.mainScorecard?.('headline', { onOpen: () => openMemberCard(MAIN_MEMBER_CARD_REF) }) : undefined}
               onProfile={member ? openMemberProfile : undefined}
               agenda={(
                 <>
@@ -2077,7 +2087,9 @@ export function SuperSurface(props: SuperSurfaceProps) {
               onPressResize={ghost ? undefined : onPressResize}
               remote={!!remote}
               agenda={c.kind === 'agenda' ? renderAgenda : undefined}
-              member={c.kind === 'member' ? props.member?.card : undefined}
+              member={c.kind !== 'member' ? undefined
+                : props.member ? props.member.card
+                  : c.ref === MAIN_MEMBER_CARD_REF && props.mainScorecard ? ((_ref, v) => props.mainScorecard?.(v)) : undefined}
               // One big page (spotlight, review's site, a filmstrip's big card): at a desktop width.
               // A report in the brain is a document, not a site: scaled down it read at 10 px.
               desktopViewport={(plan.layout === 'spotlight' || plan.layout === 'review' || plan.layout === 'filmstrip') && cp.where === 'present' && !cp.fitted && !c.ref.startsWith('_dream_context/')}

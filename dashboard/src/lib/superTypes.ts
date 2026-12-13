@@ -84,6 +84,9 @@ export const MEMBER_CARD_DEFAULTS: Readonly<Record<MemberCardRef, { size: Contai
   scorecard: { size: 'medium', place: 'float' },
 };
 
+/** MAIN's one member card (MIRROR of the server's `MAIN_MEMBER_CARD_REF`): the Super's Scorecard. */
+export const MAIN_MEMBER_CARD_REF: MemberCardRef = 'scorecard';
+
 /** Each member card's container id (MIRROR: `containerIdFor('member', ref)` on the server). */
 export const MEMBER_CARD_IDS: Readonly<Record<MemberCardRef, string>> = {
   routines: 'member-82c37c372770',
@@ -101,14 +104,15 @@ export function floatCount(state: { containers: readonly SuperContainer[]; group
 
 /** The member cards a stage lacks, at their defaults (MIRROR of the server's `missingMemberCards`):
  *  drawn by the window, never saved. Present cards are never touched. */
-export function missingMemberCards(state: { containers: readonly SuperContainer[]; groups?: readonly SuperGroup[] }): SuperContainer[] {
+export function missingMemberCards(state: { containers: readonly SuperContainer[]; groups?: readonly SuperGroup[] }, main = false): SuperContainer[] {
   const out: SuperContainer[] = [];
   const have = new Set(state.containers.filter((c) => c.kind === 'member').map((c) => c.ref));
   let floating = floatCount({ containers: state.containers, groups: state.groups ?? [] });
-  for (const ref of MEMBER_CARD_REFS) {
+  // Main's stage: the Super's Scorecard alone, in Others (his head chip brings it out).
+  for (const ref of main ? [MAIN_MEMBER_CARD_REF] : MEMBER_CARD_REFS) {
     if (have.has(ref)) continue;
     const d = MEMBER_CARD_DEFAULTS[ref];
-    const place: ContainerPlace = d.place === 'float' && floating >= MAX_FLOAT ? 'others' : d.place;
+    const place: ContainerPlace = main ? 'others' : d.place === 'float' && floating >= MAX_FLOAT ? 'others' : d.place;
     if (place === 'float') floating++;
     out.push({ id: MEMBER_CARD_IDS[ref], kind: 'member', ref, shape: 'square', ...(d.size !== 'small' ? { size: d.size } : {}), place });
   }

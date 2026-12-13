@@ -287,15 +287,15 @@ export function ensureAgendaCard(s: SuperState, opts: { first?: boolean; bring?:
 /**
  * A member's stage always holds its three cards (plan r4 K3, G3): any one missing is added at its
  * default place; one that is there is never moved, resized or regrouped (the owner's layout
- * stands). Main's record never gets them. Counted in the record's cap but never retired (room.ts);
+ * stands). On main's record (the owner opening it) only the Super's own Scorecard, in Others. Counted in the record's cap but never retired (room.ts);
  * a full record makes room first. Returns the ids it added.
  */
 export function ensureMemberCards(s: SuperState, id: SuperId): string[] {
-  if (id === 'main') return [];
   const added: string[] = [];
   // One rule for the record and the window (plan uye-karnesi C7): the missing ones at their
-  // defaults, a default `float` card in Others once the stage floats MAX_FLOAT items.
-  for (const card of missingMemberCards(s)) {
+  // defaults, a default `float` card in Others once the stage floats MAX_FLOAT items. Main's
+  // record gets only the Super's Scorecard, in Others (plan super-yildiz D8).
+  for (const card of missingMemberCards(s, id === 'main')) {
     if (s.containers.length >= MAX_CONTAINERS) makeRoom(s, 1, added);
     if (s.containers.length >= MAX_CONTAINERS) break;
     s.containers.push(card);
@@ -995,8 +995,9 @@ export async function writeSuper(
     // sent something out) opens its result debt; the pump opens them before it delivers.
     const moved = out.queue.filter((q) => before.get(q.id) === 'pending' && q.state === 'delivered');
     if (moved.length) openResultDebts(out, moved, Date.now());
-    // A member's three cards are always there, an off member's too (plan r4 G3).
-    ensureMemberCards(out, superId);
+    // A member's three cards are always there, an off member's too (plan r4 G3). Main's one
+    // card (the Super's Scorecard) is made only when he opens it (applyOwnerLayout).
+    if (superId !== 'main') ensureMemberCards(out, superId);
     // …and its own agenda (main's comes with its hand-over and reload).
     ensureMemberAgenda(out, superId);
     floatLiveChildren(out);

@@ -244,3 +244,31 @@ describe('learning (D6, D7, C5, C6)', () => {
     expect(readFileSync(store.file, 'utf-8')).toBe(before);
   });
 });
+
+describe('the Scorecard card for the Super (C4, C7)', () => {
+  it('GET quotes the words of the rule a held lesson names, and only that rule', async () => {
+    const { handleScorecardGet } = await import('../../src/server/routes/agent-scorecard.js');
+    const { PassThrough } = await import('node:stream');
+    const bent = seedRule('Ask only when the work is truly blocked');
+    const repeated = seedRule('Write to the owner in Turkish');
+    seedRule('A rule no lesson names');
+    rateRun(projectRoot, 'super', { general: true, stars: 2, note: 'x', by: 'owner', home, now: NOW });
+    withScorecard(projectRoot, 'super', (card) => {
+      const run = Object.keys(card.ratings)[0];
+      card.lessons.push({ id: 'le-a', text: 'Ask before deciding', run, noteFold: 'x', at: NOW.toISOString(), status: 'held', flags: [`rule:${bent}`] });
+      card.lessons.push({ id: 'le-b', text: 'Turkish', run, noteFold: 'x', at: NOW.toISOString(), status: 'held', flags: [`dup:${repeated}`] });
+      return true;
+    }, { home });
+    const r = new PassThrough() as unknown as import('node:http').IncomingMessage & InstanceType<typeof PassThrough>;
+    Object.assign(r, { headers: { host: '127.0.0.1:4173', origin: 'http://127.0.0.1:4173' }, socket: { remoteAddress: '127.0.0.1' }, method: 'GET', url: '/' });
+    setImmediate(() => r.end(''));
+    const out = { status: 0, json: {} as Record<string, unknown> };
+    const s = {
+      writeHead: (n: number) => { out.status = n; }, setHeader: () => {},
+      end: (b?: string) => { out.json = b ? JSON.parse(b) : {}; },
+    } as unknown as import('node:http').ServerResponse;
+    await handleScorecardGet(r, s, { slug: 'super' }, contextRoot);
+    expect(out.status).toBe(200);
+    expect(out.json.rules).toEqual({ [bent]: 'Ask only when the work is truly blocked', [repeated]: 'Write to the owner in Turkish' });
+  });
+});

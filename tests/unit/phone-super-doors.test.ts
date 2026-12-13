@@ -182,3 +182,16 @@ describe('the Super answer on the phone draws what it showed as itself (owner 12
     expect(tsx).toContain('<PresentPreview cards={phone.cards}');
   });
 });
+
+describe('the Super\'s Scorecard in the Stage tab (plan super-yildiz D9)', () => {
+  const src = readFileSync(new URL('../../dashboard/src/components/phone/PhoneSuperDoors.tsx', import.meta.url), 'utf8');
+  it('main\'s sheet lists it first and opens the members\' card for `super`, one column, in place', () => {
+    expect(src).toContain('onScorecard={scorecard ? () => setScoreOpen(true) : undefined}');
+    expect(src).toContain('<ScorecardCard slug="super" variant="full" phone name={title} />');
+    expect(src.indexOf('data-testid="phone-stage-scorecard-row"')).toBeLessThan(src.indexOf('{loading ?'));
+    // Leaving the tab closes it; it never counts as a stage row.
+    expect(src).toContain("useEffect(() => { if (tab !== 'stage') setScoreOpen(false); }, [tab]);");
+    const pane = readFileSync(new URL('../../dashboard/src/components/sleepy/ChatPane.tsx', import.meta.url), 'utf8');
+    expect(pane).toContain("scorecard={phoneSuperId === 'main'}");
+  });
+});

@@ -18,6 +18,16 @@ export interface ScoreLesson {
   slot?: string;
   incident?: ScoreIncident;
 }
+/** The rule a Super lesson stands against (plan super-yildiz D7): `rule` = it bends that rule and is
+ *  held, `dup` = it only repeats it and nothing was added. Null for any other lesson. */
+export function ruleFlagOf(l: Pick<ScoreLesson, 'flags'>): { kind: 'rule' | 'dup'; id: string } | null {
+  for (const f of l.flags ?? []) {
+    const m = /^(rule|dup):(.+)$/.exec(f);
+    if (m) return { kind: m[1] as 'rule' | 'dup', id: m[2] };
+  }
+  return null;
+}
+
 /** The incident line a lesson shows: its words' current one (the note's or its correction's), else
  *  the one it was written with. */
 export function lessonIncidentOf(l: Pick<ScoreLesson, 'run' | 'slot' | 'incident'>, ratings: Record<string, ScoreRating | undefined>): ScoreIncident | undefined {
@@ -94,6 +104,8 @@ export interface ScorecardData {
   prefix?: string;
   /** The member's chat replies of the last two weeks (first page only), newest first. */
   replies?: ScoreReply[];
+  /** The Super only (plan super-yildiz D7): the words of each of his rules its held lessons name. */
+  rules?: Record<string, string>;
 }
 
 // ─── What the member watches (plan uye-insight-izleme C2/C9): MIRROR of scorecard-ops `WatchRow` ──
