@@ -36,17 +36,18 @@
 .slk-row-title { margin: 0; font-size: var(--font-size-md); color: var(--color-text); overflow-wrap: anywhere; }
 .slk-row-title strong { font-weight: var(--font-weight-semibold); }
 .slk-row-sub { margin: 0; font-size: var(--font-size-xs); color: var(--color-text-secondary); overflow-wrap: anywhere; }
-.slk-row-end { display: flex; justify-content: flex-end; }
+.slk-row-end { display: contents; }
+.slk-row-end > *, .slk-row .slk-add > button { justify-self: end; }
 .slk-row-again { grid-column: 2 / -1; }
-.slk-add { display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-1); max-width: 240px; }
-.slk-add .slk-why { text-align: right; }
+.slk-add { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); }
+/* In an agent row the button stays at the end and its reason or error takes the row's width under the name. */
+.slk-row .slk-add { display: contents; }
+.slk-row .slk-add > p { grid-column: 2 / -1; margin: 0; }
 .slk-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
 
 /* ─── A member's section (b1, b2) ─── */
 .slk-member { display: flex; flex-direction: column; gap: var(--space-2); }
 .slk-member-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
-.slk-member .slk-add { align-items: flex-start; max-width: none; }
-.slk-member .slk-add .slk-why { text-align: left; }
 .slk-member-who { margin: 0; font-size: var(--font-size-sm); color: var(--color-text); overflow-wrap: anywhere; }
 .slk-member-sub { margin: var(--space-2) 0 0; font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); color: var(--color-text); }
 .slk-links { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }

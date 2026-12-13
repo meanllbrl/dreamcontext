@@ -6,6 +6,11 @@
  *                             in Slack, a member waiting for Add to Slack (a1)
  *   member-slack              a member's Slack page: its channels with the mute tick, Open in Slack,
  *                             Remove (b2)
+ *   settings-slack-no-address Settings › Slack on a Mac with no dreamcontext address: the reason
+ *                             above the steps and Connect off; once connected, Add to Slack off with
+ *                             the same reason (C1)
+ *   people                    Settings › People & permissions with two people: each row says where
+ *                             they were seen and which agents they asked (drawing c, C7)
  *   request-card              the Mac's request card (Onayla / Reddet) of a Slack room ask (C2)
  * The Slack routes are answered by the page (the hub needs a real Slack), the Mac app is played by
  * `__TAURI_INTERNALS__`. Checks: the texts each drawing names, no console error, no sideways overflow.
@@ -20,6 +25,7 @@ import { openApp } from './lib/app.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const HOST = { available: true, up: true, why: null };
+const NO_HOST = { available: false, up: false, why: 'no_address' };
 const SETUP = { connected: false, tamper: false, workspace: null, ownerLabel: null, host: HOST, oldApp: false, agents: [] };
 const CONNECTED = {
   connected: true, tamper: false, workspace: 'NativeMinds', ownerLabel: 'mehmet', host: HOST, oldApp: false,
@@ -35,6 +41,15 @@ const MEMBER = {
       channels: [{ id: 'C0URUN', name: 'urun-ekibi' }, { id: 'C0GENEL', name: 'genel' }] },
   ],
 };
+const NO_ADDRESS = 'This Mac has no dreamcontext address yet, so Slack cannot reach it.';
+const DAY = 24 * 3600_000;
+const PEOPLE = [
+  { id: 'slack:T0ACME:U0AYSE', label: 'Ayşe Demir', carrier: 'slack', status: 'allowed', seen: ['#growth'],
+    asked: [{ target: 'atlas', name: 'Atlas' }, { target: 'super', name: null }], since: Date.now() - 10 * DAY,
+    lines: [{ id: 'ln000001', kind: 'grant', text: 'gelir hariç uygulama metrikleri verilebilir', source: 'card', at: Date.now() - 9 * DAY }] },
+  { id: 'tg:4242', label: 'Can', carrier: 'telegram', status: 'asked', seen: ['Ürün ekibi'],
+    asked: [{ target: 'super', name: null }], since: Date.now() - 2 * DAY, lines: [] },
+];
 const CARD = {
   id: 'cReq1', card: 'request', scope: 'global', target: 'super', roomTitle: '#urun-ekibi', carrier: 'slack',
   person: 'U0AYSE', personLabel: 'Ayşe', isNew: false, firstInRoom: false, words: ['Haftalık raporu kanala atar mısın?'],
@@ -128,6 +143,52 @@ try {
   }, { name: 'member-slack', init: () => SHELL });
 
   await app.look('/?vault=proj&page=settings', async (page, w) => {
+    const where = `settings-slack-no-address@${w.name}`;
+    await slackRoutes(page, { ...SETUP, host: NO_HOST });
+    await openSlackSettings(page);
+    const view = page.getByTestId('slack-setup');
+    await view.waitFor({ state: 'visible', timeout: 10_000 }).catch(() => app.findings.push(`${where}: no setup view`));
+    await need(where, view, [NO_ADDRESS]);
+    await page.getByTestId('slack-access-token').fill('xoxe.xoxp-1-0123456789abcdefghijklmnopqrstuvwxyz').catch(() => {});
+    const connect = view.getByRole('button', { name: 'Connect', exact: true }).first();
+    if (!(await connect.isDisabled().catch(() => false))) app.findings.push(`${where}: Connect is pressable with no address`);
+    console.log(`  ${where}: ${await text(view)}`);
+  }, { name: 'settings-slack-no-address', init: () => SHELL });
+
+  await app.look('/?vault=proj&page=settings', async (page, w) => {
+    const where = `settings-slack-no-address-connected@${w.name}`;
+    await slackRoutes(page, { ...CONNECTED, host: NO_HOST });
+    await openSlackSettings(page);
+    const view = page.getByTestId('slack-connected');
+    await view.waitFor({ state: 'visible', timeout: 10_000 }).catch(() => app.findings.push(`${where}: no connected view`));
+    await need(where, view, ['Atlas', NO_ADDRESS]);
+    const add = page.getByTestId('slack-add-atlas').first();
+    if (!(await add.isDisabled().catch(() => false))) app.findings.push(`${where}: Add to Slack is pressable with no address`);
+    await add.scrollIntoViewIfNeeded().catch(() => {});
+    console.log(`  ${where}: ${await text(view)}`);
+  }, { name: 'settings-slack-no-address-connected', init: () => SHELL });
+
+  await app.look('/?vault=proj&page=settings', async (page, w) => {
+    const where = `people@${w.name}`;
+    await page.route(/\/api\/(?:[^/]+\/)?access(\?|$)/, (r) => {
+      if (r.request().method() !== 'GET') return r.continue();
+      const global = new URL(r.request().url()).searchParams.get('scope') === 'global';
+      return r.fulfill(json({ people: global ? [] : PEOPLE, tools: [], tamper: false }));
+    });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    const got = page.getByRole('button', { name: 'Got it' });
+    if (await got.isVisible().catch(() => false)) await got.click();
+    const win = page.getByTestId('settings-window');
+    await win.waitFor({ state: 'visible', timeout: 15_000 });
+    await win.getByRole('button', { name: 'People & permissions', exact: true }).first().click({ timeout: 10_000 }).catch(() => app.findings.push(`${where}: no People & permissions entry`));
+    const ayse = win.getByTestId('acc-person-slack:T0ACME:U0AYSE');
+    await ayse.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => app.findings.push(`${where}: no row for Ayşe`));
+    await need(where, ayse, ['Ayşe Demir', '#growth', 'asked Atlas and the Super', 'gelir hariç uygulama metrikleri']);
+    await need(where, win.getByTestId('acc-person-tg:4242'), ['Can', 'Ürün ekibi', 'asked the Super']);
+    console.log(`  ${where}: ${await text(ayse)}`);
+  }, { name: 'people', init: () => SHELL });
+
+  await app.look('/?vault=proj&page=settings', async (page, w) => {
     const where = `people-empty@${w.name}`;
     await page.reload({ waitUntil: 'domcontentloaded' });
     const got = page.getByRole('button', { name: 'Got it' });
@@ -154,7 +215,7 @@ try {
     const box = page.getByTestId('tw-routine-where').first();
     await box.waitFor({ state: 'visible', timeout: 10_000 }).catch(() => app.findings.push(`${where}: no "Where the result goes" block`));
     await box.scrollIntoViewIfNeeded().catch(() => {});
-    await need(where, box, ['urun-ekibi']);
+    await need(where, box, ['urun-ekibi', 'posts as Atlas']);
     console.log(`  ${where}: ${await text(box)}`);
   }, { name: 'routine-where', init: () => SHELL });
 
