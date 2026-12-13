@@ -108,6 +108,24 @@ describe('Add to Slack after a half-made app', () => {
     expect(creates()).toBeLessThanOrEqual(3); // one remake (a clash retry in the fake counts as a call), never a loop
   });
 
+  it('Slack takes the address but sends no challenge: the press still reaches Allow (live 2026-12-14)', async () => {
+    slack.noChallenge = true;
+    const r = await press();
+    expect(r).toMatchObject({ ok: true });
+    expect(agentApp(SCOPE, 'super', home)!.state).toBe('url-set');
+    expect(creates()).toBe(1);
+  });
+
+  it('the picture is set even when a later step stops, and failed presses never make a second app', async () => {
+    slack.hostDown = true;
+    expect(await press()).toMatchObject({ ok: false, stage: 'update' });
+    const appId = agentApp(SCOPE, 'super', home)!.appId;
+    expect(slack.icons.get(appId)).toBe(PNG.length);
+    expect(await press()).toMatchObject({ ok: false, stage: 'update' });
+    expect(creates()).toBe(1);
+    expect(slack.apps.size).toBe(1);
+  });
+
   it('an installed-ready app renamed later is renamed in Slack; no picture = Slack\'s default, never a failed press', async () => {
     expect(await press({ name: 'Old name', icon: null })).toMatchObject({ ok: true });
     const appId = agentApp(SCOPE, 'super', home)!.appId;
