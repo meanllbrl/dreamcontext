@@ -123,6 +123,8 @@ function OpenAsk({ item, superSession, child, remote, reads }: {
     // Written = handed to the route. A refusal brings the card back with its picks (the draft),
     // except a stale one (answered elsewhere meanwhile): the next read takes that card away.
     const post = (body: Parameters<typeof remote.answer>[1]): boolean => {
+      // A new try is on its way: the old "did not go" line leaves until this one is refused too.
+      setNotSent(false);
       void remote.answer(item, body).then((r) => {
         if (!r.retry) return;
         // Refused: the card comes back with its picks AND says it did not go (owner 2026-12-13:

@@ -125,7 +125,7 @@ import { RECORD_FULL_MESSAGE, cardCounts, cardOutcome, makeRoom, noCardWarnings,
 import { childIsLive, foldLiveForRoom, isLiveChatCard, liveFoldRoom } from '../../lib/super/live.js';
 import { PERMISSION_FULL_CAP, activityOf, crewHandle, dropOwnerWait, getChat, onChatChange, pendingRequest, pendingRequestIds } from '../../lib/assistant/chat-registry.js';
 import { superAllowRefusal } from '../../lib/shell-wipe-guard.js';
-import { permissionResponse, questionResponse, superAnswerPicks, type OpenRequest, type RequestResponse } from '../../lib/super/request-answer.js';
+import { permissionResponse, questionResponse, superAnswerPicks } from '../../lib/super/request-answer.js';
 import { noteSuperSend } from '../../lib/super/owner-wait.js';
 import { wrapUntrusted } from '../../lib/assistant/autonomy.js';
 import { liveTranscriptPath } from '../../lib/transcript-locate.js';

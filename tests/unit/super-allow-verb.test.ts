@@ -495,6 +495,17 @@ describe('the phone answers with NO Mac window (owner 2026-12-13: the Super ran 
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     expect(p.written).toEqual([{ requestId: 'perm-1', behavior: 'allow', updatedInput: { command: 'rm -rf x' } }]);
   });
+
+  it('Deny from the phone goes in through the server with the window\'s own words', async () => {
+    makeVault('acme', { session: 'sess-a', enabled: true, children: { [CHILD]: kid(CHILD) }, queue: [permItem({ toSuper: undefined, state: 'pending' })] });
+    askPermission(CHILD, false);
+    const p = fakeProcess({ 'perm-1': { toolName: 'Bash', input: { command: 'rm -rf x' } } });
+    const r = res();
+    await handleSuperPhonePermission(req({ phone: true, headers: signedIn(), body: { item: 'q-perm1', requestId: 'perm-1', choice: 'deny' } }), r, {}, vaultA);
+    p.off();
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(p.written).toEqual([{ requestId: 'perm-1', behavior: 'deny', message: 'Declined by the owner.' }]);
+  });
 });
 
 describe('super allow from an AI Team member\'s Super (0.40.2 merge)', () => {

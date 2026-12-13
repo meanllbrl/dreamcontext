@@ -277,7 +277,7 @@ export async function answerChildPermission(
   if (!item || item.kind !== 'permission' || item.state === 'done' || item.requestId !== input.requestId
     || !ownChild(state, superVaultName(contextRoot), item) || !childPermission(item)) return { ok: false, error: 'stale_request' };
   const r = await viaWindow(state.session, 'allow', { child: item.sessionId, requestId: input.requestId, behavior: input.choice, by: 'owner' });
-  const byServer = serverDelivers(r, () => answerByServer(item.sessionId, input.requestId, (req) => permissionResponse(req, input.choice)));
+  const byServer = serverDelivers(r, () => answerByServer(item.sessionId, input.requestId, (req) => permissionResponse(req, input.choice, input.choice === 'deny' ? 'Declined by the owner.' : undefined)));
   if (!r.ok && !byServer) return { ok: false, error: r.error };
   try {
     await writeSuper(contextRoot, superId, (s) => {

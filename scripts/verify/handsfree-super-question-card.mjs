@@ -18,6 +18,9 @@
  *   4. the owner answers on the phone (a pick, two picks, a pick, Other with words): the CHILD
  *      gets one answer with all four, the Super gets none; the card leaves on both surfaces.
  *
+ *   HF_NO_WINDOW=1 closes the desktop window after step 3 (owner 2026-12-13: Super and children
+ *   headless, every phone answer came back 409): the server itself must deliver the answer.
+ *
  * Collect, don't fail fast: every check prints ✓/✗. Exit 0 iff all pass.
  */
 import { spawn, spawnSync } from 'node:child_process';
@@ -35,7 +38,9 @@ const SCRATCH = join(tmpdir(), `dc-verify-hf-super-card-${process.pid}`);
 const HOME = join(SCRATCH, 'home');
 const PROJ = join(SCRATCH, 'acme-app');
 const CLI = join(REPO, 'dist', 'index.js');
-const OUT = join(REPO, 'tmp', 'verify-handsfree-super-question-card');
+/** `HF_NO_WINDOW=1`: the desktop window closes after the card reaches the phone (step 3b). */
+const NO_WINDOW = process.env.HF_NO_WINDOW === '1';
+const OUT = join(REPO, 'tmp', `verify-handsfree-super-question-card${NO_WINDOW ? '-no-window' : ''}`);
 const FRAMES = join(SCRATCH, 'frames.ndjson');
 const REPORTS = join(SCRATCH, 'reports.ndjson');
 const POWER_LOG = join(SCRATCH, 'power.log');
@@ -274,6 +279,17 @@ async function main() {
     await card.scrollIntoViewIfNeeded();
     await phone.screenshot({ path: join(OUT, '01-phone-card-390.png') });
 
+    if (NO_WINDOW) {
+      // The field case (owner 2026-12-13): the app's window is closed, the Super and its child run
+      // without it; every phone answer came back 409 (`no_window`). The server must deliver it.
+      console.log('\n── 3b. NO WINDOW: the desktop window closes; Super and child keep running');
+      await page.close();
+      await new Promise((r) => setTimeout(r, 3000));
+      ok('…the card is still on the phone with the window gone', (await card.count()) === 1);
+    }
+    const answerCalls = [];
+    phone.on('response', (r) => { if (/\/api\/agent\/super-answer/.test(r.url())) answerCalls.push(r.status()); });
+
     console.log('\n── 4. the owner answers on the phone; the CHILD gets it');
     const pageAt = (i) => card.locator('.chat-surveycard-page').nth(i);
     const goTo = async (i) => { await card.locator('.chat-surveycard-dot').nth(i).click(); await phone.waitForTimeout(350); };
@@ -298,13 +314,14 @@ async function main() {
       && answers['Ship it today?'] === 'Yes' && /Ayşe from design/.test(answers['Who reviews it?'] ?? ''), JSON.stringify(answered));
     ok('…once (one answered report)', reports().filter((r) => r.role === 'child' && r.kind === 'answered').length === 1);
     ok('…never the Super (no [super answer] message)', !reports().some((r) => r.role === 'super' && r.kind === 'answer'));
+    ok(`the phone's answer call came back 200 (${answerCalls.join(',') || 'none seen'})`, answerCalls.length >= 1 && answerCalls.every((s) => s === 200));
     ok('the card leaves the phone', await until(phone, async () => (await card.count()) === 0, 15000));
-    ok('…and the desktop\'s card and job bar head too', await until(page, async () => (await page.locator('[data-super-slot="centre"] [data-testid="super-question-card"][data-kind="question"]').count()) === 0
+    if (!NO_WINDOW) ok('…and the desktop\'s card and job bar head too', await until(page, async () => (await page.locator('[data-super-slot="centre"] [data-testid="super-question-card"][data-kind="question"]').count()) === 0
       && (await page.getByTestId('super-queue-head').count()) === 0, 15000));
     const left = (await api('GET', '/api/super/state')).json.queue?.filter((q) => q.kind === 'question' && q.state !== 'done') ?? [];
     ok('the record closed the question', left.length === 0, JSON.stringify(left));
     await phone.screenshot({ path: join(OUT, '03-phone-after-390.png') });
-    await page.screenshot({ path: join(OUT, '04-desktop-after-1440.png') });
+    if (!NO_WINDOW) await page.screenshot({ path: join(OUT, '04-desktop-after-1440.png') });
     ok('no 403 on any request the phone made', forbidden.length === 0, forbidden.join(' | '));
     const real = errors.filter((e) => !/favicon|ERR_CONNECTION|WebSocket|Failed to load resource/i.test(e));
     ok('no console errors', real.length === 0, real.join('\n'));
