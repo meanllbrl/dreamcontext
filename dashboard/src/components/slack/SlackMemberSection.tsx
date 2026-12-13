@@ -73,7 +73,7 @@ function MemberChannels({ slug, name }: { slug: string; name: string }) {
   }, [armed]);
   const s = status.data!;
   const a = agentOf(s, slug)!;
-  const nameOf = (target: string) => (target === SUPER_TARGET ? t('slack.super.short') : agents.data?.find((x) => x.slug === target)?.title || target);
+  const nameOf = (target: string) => (target === SUPER_TARGET ? s.project.name : agents.data?.find((x) => x.slug === target)?.title || target);
 
   const run = async (key: string, call: () => Promise<unknown>) => {
     if (busy) return;

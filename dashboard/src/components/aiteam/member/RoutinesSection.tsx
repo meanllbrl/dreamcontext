@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useI18n } from '../../../context/I18nContext';
 import { useVault } from '../../../context/VaultContext';
+import { superAgentName } from '../../../lib/agentName';
 import {
   useAutomation, useCreateAgent, useDeleteAgent, useRunAutomation, useSetAutomationEnabled, useUpdateAgent,
   type AutomationDetail,
@@ -115,7 +116,7 @@ function RoutineInline({ slug, name, routine, own, readOnly, onToast }: {
   onToast(msg: string): void;
 }) {
   const { t } = useI18n();
-  const { bus } = useVault();
+  const { bus, vault } = useVault();
   const qc = useQueryClient();
   const edit = useEdit();
   const target: DraftTarget = { slug, section: 'routines', routine: routine?.slug ?? 'new' };
@@ -319,7 +320,7 @@ function RoutineInline({ slug, name, routine, own, readOnly, onToast }: {
                   const label = t('automations.where.slack').replace('{name}', () => c.name);
                   return (
                     <li key={entry} data-place={entry}>
-                      <span className="tw-where-t">{label}<small>{t('aiteam.routine.postsAs').replace('{name}', () => (bound ? name : t('slack.super.short')))}</small></span>
+                      <span className="tw-where-t">{label}<small>{t('aiteam.routine.postsAs').replace('{name}', () => (bound ? name : superAgentName(vault)))}</small></span>
                       <WhereSwitch on={post.includes(entry)} disabled={locked} label={label} onToggle={() => togglePost(entry, !post.includes(entry))} />
                     </li>
                   );

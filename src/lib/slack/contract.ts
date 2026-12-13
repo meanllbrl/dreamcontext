@@ -191,4 +191,9 @@ export interface SlackStatusView {
   /** An old one-app install (3 Dec) is still in the workspace: delete it in Slack. */
   oldApp: boolean;
   agents: SlackAgentStatus[];
+  /**
+   * The project's main agent as Slack names and draws it (`agent-identity.ts`): the project's
+   * registered name and whether it has a logo (its stamp busts the image cache). Never "Super".
+   */
+  project: { name: string; logo: boolean; logoStamp: number | null };
 }

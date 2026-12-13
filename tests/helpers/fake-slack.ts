@@ -132,6 +132,9 @@ export class FakeSlack {
         const a = this.apps.get(p.app_id);
         if (!a) return { ok: false, error: 'app_not_found' };
         const manifest = JSON.parse(p.manifest) as { settings?: { event_subscriptions?: { request_url?: string } } };
+        const newName = (manifest as { display_information?: { name?: string } }).display_information?.name;
+        const holder = newName ? this.appByName(newName) : undefined;
+        if (holder && holder.appId !== a.appId) return { ok: false, error: 'invalid_manifest: app name taken' };
         const reqUrl = manifest.settings?.event_subscriptions?.request_url;
         if (reqUrl && this.hostDown) return { ok: false, error: 'invalid_manifest', errors: [{ message: 'Couldn\'t verify the request URL', pointer: '/settings/event_subscriptions/request_url' }] };
         if (reqUrl) {

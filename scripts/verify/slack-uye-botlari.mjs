@@ -26,11 +26,12 @@ import { openApp } from './lib/app.mjs';
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const HOST = { available: true, up: true, why: null };
 const NO_HOST = { available: false, up: false, why: 'no_address' };
-const SETUP = { connected: false, tamper: false, workspace: null, ownerLabel: null, host: HOST, oldApp: false, agents: [] };
+const PROJECT = { name: 'proj', logo: false, logoStamp: null };
+const SETUP = { connected: false, tamper: false, workspace: null, ownerLabel: null, host: HOST, oldApp: false, agents: [], project: PROJECT };
 const CONNECTED = {
-  connected: true, tamper: false, workspace: 'NativeMinds', ownerLabel: 'mehmet', host: HOST, oldApp: false,
+  connected: true, tamper: false, workspace: 'NativeMinds', ownerLabel: 'mehmet', host: HOST, oldApp: false, project: PROJECT,
   agents: [
-    { target: 'super', name: 'proj Super', appId: 'A0SUPER01', state: 'installed', botUserId: 'U0SUPER', muted: [], channels: [{ id: 'C0URUN', name: 'urun-ekibi' }] },
+    { target: 'super', name: 'proj', appId: 'A0SUPER01', state: 'installed', botUserId: 'U0SUPER', muted: [], channels: [{ id: 'C0URUN', name: 'urun-ekibi' }] },
   ],
 };
 const MEMBER = {
