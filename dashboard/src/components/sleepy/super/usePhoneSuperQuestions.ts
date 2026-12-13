@@ -38,7 +38,8 @@ export interface PhoneSuperQuestionWire {
    *  agent's one-line description and the CLI's own reason for asking. */
   permission?: PhonePermission;
 }
-export interface PhonePermission { tool: string; text: string; description?: string; reason?: string; reasonType?: string }
+/** `who`: the job that asks (its chat card's name); absent = the Super Agent itself. */
+export interface PhonePermission { tool: string; text: string; description?: string; reason?: string; reasonType?: string; who?: string }
 export interface PhoneSuperQuestionsWire { session: string | null; questions: PhoneSuperQuestionWire[] }
 
 interface Api {
@@ -73,9 +74,10 @@ export function phoneQuestionItems(wire: PhoneSuperQuestionsWire): { open: Super
       const description = str(q.permission.description);
       const reason = str(q.permission.reason);
       const reasonType = str(q.permission.reasonType);
+      const who = str(q.permission.who);
       permissions.set(q.id, {
         tool: q.permission.tool, text: q.permission.text,
-        ...(description ? { description } : {}), ...(reason ? { reason } : {}), ...(reasonType ? { reasonType } : {}),
+        ...(description ? { description } : {}), ...(reason ? { reason } : {}), ...(reasonType ? { reasonType } : {}), ...(who ? { who } : {}),
       });
       continue;
     }

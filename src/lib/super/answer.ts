@@ -277,8 +277,10 @@ export async function answerChildPermission(
   if (!state) return { ok: false, error: 'unavailable' };
   if (!state.enabled || !state.session) return { ok: false, error: 'not_handed_over' };
   const item = state.queue.find((q) => q.id === input.item);
-  if (!item || item.kind !== 'permission' || item.state === 'done' || item.requestId !== input.requestId
-    || !ownChild(state, superVaultName(contextRoot), item) || !childPermission(item)) return { ok: false, error: 'stale_request' };
+  if (!item || item.kind !== 'permission' || item.state === 'done' || item.requestId !== input.requestId) return { ok: false, error: 'stale_request' };
+  // A member Super's own permission item: its own session asks, never through the child verbs.
+  if (item.own === true && item.sessionId === state.session) return answerOwnPermission(contextRoot, superId, { requestId: input.requestId, choice: input.choice });
+  if (!ownChild(state, superVaultName(contextRoot), item) || !childPermission(item)) return { ok: false, error: 'stale_request' };
   const r = await viaWindow(state.session, 'allow', { child: item.sessionId, requestId: input.requestId, behavior: input.choice, by: 'owner' });
   const byServer = serverDelivers(r, () => answerByServer(superVaultName(contextRoot), item.sessionId, input.requestId, (req) => permissionResponse(req, input.choice, input.choice === 'deny' ? 'Declined by the owner.' : undefined)));
   if (!r.ok && !byServer) return { ok: false, error: r.error };
@@ -290,6 +292,35 @@ export async function answerChildPermission(
     console.warn(`[super-answer] ${item.id}: the child was answered but the record was not closed: ${(err as Error).message}`);
   }
   return { ok: true };
+}
+
+/** The Super's OWN pending permission (its own session asks, no child), while it still waits.
+ *  Only a live chat of THIS project. A plan approval is never a permission here
+ *  (ownPendingResponse refuses ExitPlanMode). */
+export function ownPermission(vault: string, session: string, requestId: string): PendingQuestion | null {
+  const chat = getChat(session);
+  if (!chat || chat.vault !== vault) return null;
+  const pq = pendingRequest(chat, requestId);
+  return pq && pq.isPermission && pq.toolName !== 'ExitPlanMode' ? pq : null;
+}
+
+/** The owner's Allow/Deny on the Super's OWN pending permission from a surface without its window
+ *  (the phone; owner 2026-12-13: the Super waited on its own Bash for 90 minutes while the phone
+ *  said "Waiting on you" and drew no card). Its own window writes it when one holds the Super;
+ *  none, and the server answers its process, the same path Telegram's tap on main's prompt takes. */
+export async function answerOwnPermission(
+  contextRoot: string,
+  superId: SuperId,
+  input: { requestId: string; choice: 'allow' | 'deny' },
+): Promise<ChildAnswerResult> {
+  const state = await readState(contextRoot, superId);
+  if (!state) return { ok: false, error: 'unavailable' };
+  if (!state.enabled || !state.session) return { ok: false, error: 'not_handed_over' };
+  const vault = superVaultName(contextRoot);
+  if (!ownPermission(vault, state.session, input.requestId)) return { ok: false, error: 'stale_request' };
+  const r = await answerOwnPending(vault, state.session, { kind: 'permission', requestId: input.requestId, choice: input.choice === 'allow' ? 'allow_once' : 'deny' });
+  if (r === 'ok') return { ok: true };
+  return r === 'no_window' ? { ok: false, error: 'no_window' } : { ok: false, error: 'stale_request' };
 }
 
 // ─── One answer function for every surface (uye-bildirim K5) ─────────────────

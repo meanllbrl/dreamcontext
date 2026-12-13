@@ -8,7 +8,7 @@ import { ToolBadge, CodeSentence } from '../chat/atoms';
 import { PermissionDetails } from '../chat/PermissionDetails';
 import { permissionReasonLine } from '../chat/permissionReason';
 
-/** The phone's Allow / Deny for a child's permission: the chat's PermissionCard, read the same
+/** The phone's Allow / Deny for a permission (a child's, or the Super's own): the chat's PermissionCard, read the same
  *  way (owner 2026-11-05). What happens in words, one line on why it asks, the command folded
  *  behind "Show command" (plain text, never HTML). A refusal that may land again re-enables the
  *  buttons and says why; a stale one waits for the next read to take the card away. */
@@ -40,6 +40,8 @@ export function RemotePermission({ item, perm, answer }: {
         <CardHeader glyph="🔓" title={t('perm.title')} aside={<ToolBadge name={perm.tool} />} />
         <div className="chat-permcard-body">
           <div className="chat-permcard-lead">
+            {/* Every permission the phone draws sits in the Super's chat: a job's says whose it is. */}
+            {perm.who && <p className="chat-permcard-why" data-testid="permission-who">{t('super.queue.permissionFrom').replace('{name}', perm.who)}</p>}
             <p className="chat-permcard-desc"><CodeSentence text={lead} /></p>
             {reason && <p className="chat-permcard-why" data-testid="permission-why">{reason}</p>}
           </div>
