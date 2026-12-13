@@ -108,7 +108,7 @@ describe('POST /v1/lease with App hosts (C1)', () => {
       { apps: ['ABCDEFGH'] },
       { apps: ['abcdefg1'] },
       { apps: ['abcdefgh', 'abcdefgh'] },
-      { apps: keys(50, 11) },
+      { apps: keys(50, 101) },
       { base: false, apps: [] },
     ]) {
       const r = await lease(mac, body);
@@ -219,12 +219,14 @@ describe('PUT /v1/lease/hosts (C1 reconcile)', () => {
     for (const body of [
       { base: true, apps: [] },
       { leaseId: g.leaseId, apps: [] },
-      { leaseId: g.leaseId, base: true, apps: keys(1, 11) },
+      { leaseId: g.leaseId, base: true, apps: keys(1, 101) },
       { leaseId: g.leaseId, base: true, apps: ['nope'] },
       { leaseId: g.leaseId, base: false, apps: [] },
     ]) expect((await putHosts(mac, body)).status, JSON.stringify(body)).toBe(400);
     await seedRate(`hosts:${mac.slug}`, today(), 200);
-    const r = await putHosts(mac, { leaseId: g.leaseId, base: true, apps: [] });
+    // A changed set spends an update; an unchanged one (the Mac's 15-min refresh) never does.
+    expect((await putHosts(mac, { leaseId: g.leaseId, base: true, apps: [] })).status).toBe(200);
+    const r = await putHosts(mac, { leaseId: g.leaseId, base: true, apps: keys(1, 1) });
     expect(r.status).toBe(429);
     expect((await r.json<{ error: string }>()).error).toBe('rate_limited');
   });

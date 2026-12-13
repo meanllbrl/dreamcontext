@@ -9,7 +9,7 @@ import { homedir } from 'node:os';
 import { isScratchHome } from '../../scratch-home.js';
 import { dreamcontextVersion } from '../../manifest.js';
 import {
-  APP_KEY_RE, appHostLabel, EDGE_ERROR_CODES, EDGE_ORIGIN, HOST_POOLS, EDGE_ZONE, LEASE_ID_RE, LIMITS, SIG_HEADERS, SLUG_RE, macSigString, type EdgeErrorCode, type HostPool,
+  APP_KEY_RE, APP_KEYS_MAX, appHostLabel, EDGE_ERROR_CODES, EDGE_ORIGIN, HOST_POOLS, EDGE_ZONE, LEASE_ID_RE, LIMITS, SIG_HEADERS, SLUG_RE, macSigString, type EdgeErrorCode, type HostPool,
 } from './edge-contract.js';
 import type { MacIdentity } from './identity.js';
 
@@ -51,7 +51,24 @@ export function edgeOrigin(env: NodeJS.ProcessEnv = process.env, home: string = 
  * A lease grant. `hostname` is always the base `<slug>` hostname, even for a `base: false` lease
  * (C1); `hosts` is every hostname the edge made live for it, present when the edge sent it.
  */
-export interface LeaseGrant { leaseId: string; hostname: string; accountTag: string; tunnelId: string; tunnelSecret: string; hosts?: string[] }
+export interface LeaseGrant extends Routing { leaseId: string; hostname: string; accountTag: string; tunnelId: string; tunnelSecret: string; hosts?: string[] }
+
+/**
+ * Zero-record routing on a grant or hosts answer (plan app-adres-sicaklik C3): `routed` = asked App
+ * keys the edge routes with no record, `allowance` = live App addresses for this Mac. Each is
+ * present only when the edge sent it well-formed: `routed` unique asked keys, `allowance` an
+ * integer in 0..APP_KEYS_MAX. Anything else is dropped (the keeper then stays on records, cap 10).
+ */
+export interface Routing { routed?: string[]; allowance?: number }
+
+export function parseRouting(raw: { routed?: unknown; allowance?: unknown } | null | undefined, asked: readonly string[]): Routing {
+  const out: Routing = {};
+  const r = raw?.routed;
+  if (Array.isArray(r) && new Set(r).size === r.length && r.every((k) => typeof k === 'string' && asked.includes(k))) out.routed = [...r] as string[];
+  const a = raw?.allowance;
+  if (typeof a === 'number' && Number.isInteger(a) && a >= 0 && a <= APP_KEYS_MAX) out.allowance = a;
+  return out;
+}
 
 /** What a lease asks the edge to make live (C1): the base `<slug>` record and the App hosts. */
 export interface LeaseHostsWant { base: boolean; apps: readonly string[] }
@@ -67,7 +84,7 @@ export function hostsOf(slug: string, want: LeaseHostsWant): string[] {
 /** A `{base, apps}` body is well formed: unique App keys of {@link APP_KEY_RE}, at most the per-Mac cap. */
 export function assertHostsWant(want: LeaseHostsWant): void {
   if (typeof want.base !== 'boolean' || !Array.isArray(want.apps)) throw new TypeError('lease hosts: {base, apps} expected');
-  if (want.apps.length > LIMITS.appHostsPerSlug) throw new RangeError(`lease hosts: at most ${LIMITS.appHostsPerSlug} App hosts`);
+  if (want.apps.length > APP_KEYS_MAX) throw new RangeError(`lease hosts: at most ${APP_KEYS_MAX} App keys`);
   if (new Set(want.apps).size !== want.apps.length || !want.apps.every((k) => typeof k === 'string' && APP_KEY_RE.test(k))) throw new TypeError('lease hosts: bad App key');
 }
 
@@ -115,6 +132,17 @@ export class EdgeClient {
       if (!res.ok) return false;
       const b = await res.json() as { ok?: unknown; v?: unknown };
       return b.ok === true && b.v === 1;
+    } catch { return false; }
+  }
+
+  /** True only when the edge's health says it routes App hosts with no record (`routes: true`):
+   *  the capability gate before asking for more than `appHostsPerSlug` keys. */
+  async routesAppHosts(timeoutMs = 3000): Promise<boolean> {
+    try {
+      const res = await this.fetchImpl(`${this.origin}/v1/health`, { signal: AbortSignal.timeout(timeoutMs) });
+      if (!res.ok) return false;
+      const b = await res.json() as { ok?: unknown; routes?: unknown };
+      return b.ok === true && b.routes === true;
     } catch { return false; }
   }
 
@@ -184,7 +212,7 @@ export class EdgeClient {
     if (!g.hostname?.startsWith(`${slug}.`)) throw new EdgeError('bad_request', 502);
     const hosts = g.hosts === undefined ? undefined : parseHosts(g.hosts, slug);
     if (hosts === null) throw new EdgeError('bad_request', 502);
-    return { leaseId: g.leaseId, hostname: g.hostname, accountTag: g.accountTag, tunnelId: g.tunnelId, tunnelSecret: g.tunnelSecret, ...(hosts ? { hosts } : {}) };
+    return { leaseId: g.leaseId, hostname: g.hostname, accountTag: g.accountTag, tunnelId: g.tunnelId, tunnelSecret: g.tunnelSecret, ...(hosts ? { hosts } : {}), ...parseRouting(g as { routed?: unknown; allowance?: unknown }, want?.apps ?? []) };
   }
 
   /**
@@ -192,13 +220,13 @@ export class EdgeClient {
    * the hostnames now live. Refusals throw the {@link EdgeError} (`not_found`, `edge_full` with its
    * `pool`, `rate_limited`, `bad_request`).
    */
-  async putHosts(id: MacIdentity, slug: string, leaseId: string, want: LeaseHostsWant, o: { timeoutMs?: number } = {}): Promise<string[]> {
+  async putHosts(id: MacIdentity, slug: string, leaseId: string, want: LeaseHostsWant, o: { timeoutMs?: number } = {}): Promise<{ hosts: string[] } & Routing> {
     assertHostsWant(want);
     if (!LEASE_ID_RE.test(leaseId)) throw new TypeError('lease hosts: bad lease id');
-    const { json } = await this.signed<{ hosts?: unknown }>(id, 'PUT', '/v1/lease/hosts', slug, { leaseId, base: want.base, apps: [...want.apps] }, o.timeoutMs);
+    const { json } = await this.signed<{ hosts?: unknown; routed?: unknown; allowance?: unknown }>(id, 'PUT', '/v1/lease/hosts', slug, { leaseId, base: want.base, apps: [...want.apps] }, o.timeoutMs);
     const hosts = parseHosts(json?.hosts, slug);
     if (!hosts) throw new EdgeError('bad_request', 502);
-    return hosts;
+    return { hosts, ...parseRouting(json, want.apps) };
   }
 
   async unlease(id: MacIdentity, slug: string, leaseId: string): Promise<void> {

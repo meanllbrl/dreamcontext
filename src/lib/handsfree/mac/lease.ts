@@ -16,7 +16,7 @@
  * the tunnel (best effort, bounded), and the three files go whatever the edge answered.
  */
 import { join } from 'node:path';
-import { EdgeError, hostsOf, type EdgeClient, type LeaseGrant, type LeaseHostsWant } from './edge-client.js';
+import { appHostname, EdgeError, hostsOf, type EdgeClient, type LeaseGrant, type LeaseHostsWant, type Routing } from './edge-client.js';
 import { macStoreDir, readStoreJson, readStoreText, removeStoreFile, writeStoreText, type EdgeRecord, type MacIdentity } from './identity.js';
 import { LEASE_ID_RE } from './edge-contract.js';
 import { fixedConfigYaml } from './tunnel.js';
@@ -32,6 +32,20 @@ export interface LeaseTunnel {
   hostname: string; tunnelId: string; credentialsFile: string; configFile: string; leaseId: string; hosts: string[];
   /** The grant had no `hosts`: an edge built before App hosts granted it (base record only). */
   edgeLacksAppHosts?: true;
+  /** The grant's zero-record routing (`routed`, `allowance`), as the edge sent it well-formed. */
+  routing?: Routing;
+}
+
+/**
+ * The hosts live on a lease: its record hosts plus every routed App key's host, the routed part
+ * only while the base record is live (a routed key reaches this Mac through the base record's
+ * tunnel; plan app-adres-sicaklik C3). `lease.json` and the keeper hold this merged list.
+ */
+export function withRouted(records: readonly string[], slug: string, baseHostname: string, routed: readonly string[] | undefined): string[] {
+  const out = [...records];
+  if (!routed?.length || !records.includes(baseHostname)) return out;
+  for (const k of routed) { const h = appHostname(slug, k); if (!out.includes(h)) out.push(h); }
+  return out;
 }
 
 /** An App-hosts-only lease answered by an edge built before App hosts (it granted the base
@@ -148,8 +162,9 @@ export async function acquireLease(o: { home: string; client: EdgeClient; identi
     });
     throw e;
   }
-  const lt = writeLeaseFiles(o.home, { ...grant, hosts }, o.ingress);
-  return grant.hosts ? lt : { ...lt, edgeLacksAppHosts: true };
+  const routing: Routing = { ...(grant.routed ? { routed: grant.routed } : {}), ...(grant.allowance !== undefined ? { allowance: grant.allowance } : {}) };
+  const lt = writeLeaseFiles(o.home, { ...grant, hosts: withRouted(hosts, o.edge.slug, o.edge.hostname, grant.routed) }, o.ingress);
+  return grant.hosts ? { ...lt, routing } : { ...lt, edgeLacksAppHosts: true };
 }
 
 /** Return's budget for the edge's delete (AC2: record and tunnel gone within 5 s). */

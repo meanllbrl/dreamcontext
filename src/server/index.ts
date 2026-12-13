@@ -379,7 +379,7 @@ import {
 import { handleWidgetConsent, handleWidgetInstall, handleWidgetPreview, handleWidgetRefresh, handleWidgetStatus, handleWidgetToggle } from './routes/apps-widget.js';
 import { handleWidgetBoardGet, handleWidgetBoardOrder, handleWidgetBoardSize, handleDcInstall, handleDcToggle, handleWidgetGalleryGet, phoneWidgetRows, startLabWidgetTicker, stopLabWidgetTicker } from './apps/widget-board.js';
 import { setWidgetAddress, startWidgetService, stopWidgetService, syncWidgets, widgetImage, widgetInstallPage, widgetOnHashes, widgetSummary } from './apps/widget-service.js';
-import { APP_HOSTS_PER_SLUG as APP_HOSTS_CAP, AppHostStore } from './shares/app-hosts.js';
+import { AppHostStore } from './shares/app-hosts.js';
 import { createAppHostListener, type AppHostListener } from './shares/app-host-listener.js';
 import { createAppHostRoot, exposedProjects, OPEN_WAIT_MS, type AppHostRoot } from './shares/app-host-root.js';
 import { configureFixedShares, restoreFixedShares } from './shares/registry.js';
@@ -2236,7 +2236,7 @@ async function bootAppHosts(dashboardDir: string): Promise<void> {
     hasAddress: () => keeper.available(),
     poolFull: () => Object.keys(keeper.state().refused).length > 0,
     refusal: (key) => keeper.refusal(key),
-    capReached: (appHash) => store.list().filter((x) => x.appHash !== appHash && x.share?.open && !r.stopped(x.appHash)).length >= APP_HOSTS_CAP,
+    capReached: (appHash) => store.list().filter((x) => x.appHash !== appHash && x.share?.open && !r.stopped(x.appHash)).length >= keeper.liveCap(),
     originOf: (key) => { const edge = readEdgeRecord(home); return edge ? `https://${appHostname(edge.slug, key)}` : null; },
     hostLive: (key) => keeper.appHost(key) !== null,
     retrying: () => { const st = keeper.state(); return st.phase === 'retrying' || st.lastError !== null; },
@@ -2275,6 +2275,7 @@ async function bootAppHosts(dashboardDir: string): Promise<void> {
     r.schedule();
   }, EXPOSURE_CHECK_MS);
   exposureTimer.unref?.();
+  let lastLiveCap = keeper.liveCap();
   const offs: Array<() => void> = [
     () => clearInterval(exposureTimer),
     onDeviceRevoked((deviceHash) => {
@@ -2284,7 +2285,12 @@ async function bootAppHosts(dashboardDir: string): Promise<void> {
     onKeptDevicesChanged(() => { r.cutAll(); r.schedule(); }),
     onOwnerStopChange((hash, stopped) => r.ownerStopChanged(hash, stopped)),
     // A widget's quick address follows whether its App's permanent host is live (W-ADDR).
-    keeper.on('hostsChanged', () => { void syncWidgets(); }),
+    keeper.on('hostsChanged', () => {
+      void syncWidgets();
+      // The edge's allowance moved the cap (C4): the App host set is cut again at the new one.
+      const cap = keeper.liveCap();
+      if (cap !== lastLiveCap) { lastLiveCap = cap; r.schedule(); }
+    }),
   ];
 
   // Widget Apps of an earlier run get their host key before the first decision (W-D3).

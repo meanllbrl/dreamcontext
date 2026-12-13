@@ -27,11 +27,11 @@ import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { MAC_PROBE_HEADER } from './contract.js';
-import { appHostname, EdgeError, type EdgeClient } from './edge-client.js';
-import { APP_KEY_RE, LIMITS } from './edge-contract.js';
+import { appHostname, EdgeError, type EdgeClient, type Routing } from './edge-client.js';
+import { APP_KEY_RE, APP_KEYS_MAX, LIMITS } from './edge-contract.js';
 import { macStoreDir, readEdgeRecord, readIdentity, readStoreJson, removeStoreFile, writeStoreJson, type EdgeRecord, type MacIdentity } from './identity.js';
 import {
-  acquireLease, dropLease, DROP_LEASE_TIMEOUT_MS, EdgeLacksAppHosts, leaseTunnelOf, readLeaseRecord, removeLeaseFiles, updateLeaseFiles,
+  acquireLease, dropLease, DROP_LEASE_TIMEOUT_MS, EdgeLacksAppHosts, leaseTunnelOf, readLeaseRecord, removeLeaseFiles, updateLeaseFiles, withRouted,
   type LeaseIngress, type LeaseRecord, type LeaseTunnel,
 } from './lease.js';
 import * as tunnel from './tunnel.js';
@@ -56,6 +56,10 @@ export const KEEPER_RETRY_MAX_MS = 15 * 60_000;
 export const KEEPER_EDGE_RECHECK_MS = 15 * 60_000;
 /** An on-demand recheck (a phone tap) asks the edge at most this often. */
 export const KEEPER_EDGE_RECHECK_MIN_MS = 10_000;
+/** Zero-record routing (plan app-adres-sicaklik D6): while a lease is up the keeper re-PUTs its set
+ *  this often (an unchanged set costs the edge nothing), so a key the edge stops routing gets its
+ *  record back, and an edge that starts routing is noticed. */
+export const KEEPER_ROUTE_REFRESH_MS = 15 * 60_000;
 
 export type KeeperReason = 'handsfree' | 'slack';
 export type KeeperPhase = 'off' | 'starting' | 'up' | 'retrying';
@@ -264,6 +268,13 @@ export class LeaseKeeper {
   private edgeLacksAppHosts = false;
   /** The live lease came from such an edge: it has no `PUT /v1/lease/hosts` either. */
   private leaseFromLegacyEdge = false;
+  /** Zero-record routing (C3): the edge routes App hosts with no record (null = not asked yet).
+   *  Only then are more than `appHostsPerSlug` keys asked for. */
+  private edgeRoutes: boolean | null = null;
+  /** The last answer's validated `allowance`: null = the answer had none (cap 10), undefined = no
+   *  answer since routing was learned from health (every wanted key is asked; the edge cuts). */
+  private allowance: number | null | undefined = undefined;
+  private refreshTimer: NodeJS.Timeout | null = null;
   private recheckTimer: NodeJS.Timeout | null = null;
   /** A run kept up on the phone's proof after a probe miss is probed again on this timer. */
   private proofTimer: NodeJS.Timeout | null = null;
@@ -353,7 +364,8 @@ export class LeaseKeeper {
   async setAppHosts(keys: readonly string[], optional: readonly string[] = []): Promise<void> {
     const next = [...new Set(keys)];
     if (!next.every((k) => typeof k === 'string' && APP_KEY_RE.test(k))) throw new TypeError('setAppHosts: bad App key');
-    if (next.length > LIMITS.appHostsPerSlug) throw new RangeError(`setAppHosts: at most ${LIMITS.appHostsPerSlug} App hosts`);
+    // The cut to liveCap() is desired()'s: the cap can fall between the caller's read and this call.
+    if (next.length > APP_KEYS_MAX) throw new RangeError(`setAppHosts: at most ${APP_KEYS_MAX} App keys`);
     const opt = new Set(optional.filter((k) => next.includes(k)));
     const optChanged = opt.size !== this.optional.size || [...opt].some((k) => !this.optional.has(k));
     if (optChanged) {
@@ -418,7 +430,7 @@ export class LeaseKeeper {
     if (this.slackWasUp && !up) { this.slackSince = (this.d.now ?? Date.now)(); this.slackError = null; }
     this.slackWasUp = up;
     const step: SlackHostStep | null = up ? null : !routed ? 'address' : this.probing || this.slackProving ? 'check' : 'tunnel';
-    const noRoom = !up && !this.edgeLacksAppHosts && fitSlackHost(this.wantedApps(), this.slack.key, this.optional).noRoom;
+    const noRoom = !up && !this.edgeLacksAppHosts && fitSlackHost(this.wantedApps(), this.slack.key, this.optional, this.liveCap()).noRoom;
     const error: SlackHostError | null = up ? null : noRoom ? 'no_room' : this.slackError ? slackErrorOf(this.slackError) : null;
     return { host, up, refused, step, since: this.slackSince || null, error };
   }
@@ -447,6 +459,15 @@ export class LeaseKeeper {
     if (!this.slack) return null;
     const edge = readEdgeRecord(this.home);
     return edge ? { host: appHostname(edge.slug, this.slack.key), port: this.slack.port } : null;
+  }
+
+  /**
+   * How many App addresses this Mac may hold live (C4, the ONE cap of every site): the edge's last
+   * validated `allowance` while it routes App hosts with no record; otherwise `appHostsPerSlug`.
+   */
+  liveCap(): number {
+    if (this.edgeRoutes !== true || this.allowance === null) return LIMITS.appHostsPerSlug;
+    return this.allowance === undefined ? APP_KEYS_MAX : this.allowance;
   }
 
   /** Every hostname live now (base included while hands-free holds it); empty unless up. */
@@ -544,6 +565,8 @@ export class LeaseKeeper {
   async addressChanged(): Promise<void> {
     this.paused = false;
     this.edgeLacksAppHosts = false;
+    this.edgeRoutes = null;
+    this.allowance = undefined;
     if (this.closed) return;
     await this.enqueue(async () => { await this.reconcileEdge(); await this.applyIngress(); });
   }
@@ -577,8 +600,11 @@ export class LeaseKeeper {
     // The Slack host needs no App listener and is never shed (its own exact rule routes it). It
     // takes its place among the edge's App-shaped hosts first: appended to an already full set it
     // made every lease call fail before it left this Mac (owner 2026-12-13, an hour on "Starting").
-    if (this.slack && !this.edgeLacksAppHosts) apps = fitSlackHost(apps, this.slack.key, this.optional).apps;
-    return { base: !!this.hf || this.standby, apps };
+    const cap = this.liveCap();
+    if (this.slack && !this.edgeLacksAppHosts) apps = fitSlackHost(apps, this.slack.key, this.optional, cap).apps;
+    else apps = apps.slice(0, cap);
+    // Routed App hosts reach this Mac through the base record's tunnel: it lives while any App does (D2).
+    return { base: !!this.hf || this.standby || (this.edgeRoutes === true && apps.length > 0), apps };
   }
 
   /** The App keys that would be live without the Slack host (listener known, edge has them, not shed). */
@@ -595,8 +621,15 @@ export class LeaseKeeper {
    *  retry is scheduled while App hosts are wanted. */
   private async reconcileEdge(): Promise<void> {
     if (this.closed || this.paused) return;
+    let addr = this.address();
+    // The capability gate (D5): asked once, the first time an App or the Slack host is wanted, so
+    // the lease asks for the base and its routed keys from the start.
+    if (addr && this.edgeRoutes === null && (this.wantedApps().length > 0 || this.slack)) {
+      try { this.edgeRoutes = await this.d.client().routesAppHosts(); } catch { this.edgeRoutes = false; }
+      if (this.closed || this.paused) return;
+      addr = this.address();
+    }
     const d = this.desired();
-    const addr = this.address();
     try {
       if ((!d.base && d.apps.length === 0) || !addr) {
         this.clearRetry();
@@ -672,6 +705,13 @@ export class LeaseKeeper {
     try {
       lt = await acquire(d.base);
     } catch (e) {
+      if (this.routingRefused(e, d)) {
+        // An edge rolled back to a build without routing: ONE retry with the first 10 keys.
+        this.phase = 'off';
+        const nd = this.desired();
+        if (nd.base || nd.apps.length) await this.openLease(nd, addr);
+        return;
+      }
       if (this.shedOptional(e, d, [], 0)) {
         this.phase = 'off';
         const nd = this.desired();
@@ -703,6 +743,7 @@ export class LeaseKeeper {
       this.edgeLacksAppHosts = false;
       void this.enqueue(async () => { await this.reconcileEdge(); await this.applyIngress(); });
     }
+    this.noteRouting(lt.edgeLacksAppHosts ? undefined : lt.routing);
     this.noteGranted(this.edgeLacksAppHosts ? [] : d.apps, rec.hosts, addr.edge.slug);
     this.lease = rec;
     this.writeKeeper(null);
@@ -718,12 +759,13 @@ export class LeaseKeeper {
       throw e;
     }
     this.phase = 'up';
+    this.syncRefresh();
     this.emit('up', { url: this.runUrl!, hosts: [...rec.hosts], restarted: false });
     this.emit('hostsChanged', { hosts: [...rec.hosts] });
   }
 
   /** PUT the live lease's records to the desired set; `edge_full` keeps what fits. */
-  private async reconcileHosts(d: { base: boolean; apps: string[] }, addr: { identity: MacIdentity; edge: EdgeRecord }): Promise<void> {
+  private async reconcileHosts(d: { base: boolean; apps: string[] }, addr: { identity: MacIdentity; edge: EdgeRecord }, force = false): Promise<void> {
     const lease = this.lease!;
     if (this.leaseFromLegacyEdge && d.apps.length) {
       // No App hosts on that edge: asking would be a 404 that ends the live lease for nothing.
@@ -732,15 +774,26 @@ export class LeaseKeeper {
       if (!d.base) { await this.endLease('not_wanted'); return; }
     }
     const wantHosts = [...(d.base ? [addr.edge.hostname] : []), ...d.apps.map((k) => appHostname(addr.edge.slug, k))];
-    if (sameSet(wantHosts, lease.hosts)) return;
+    if (!force && sameSet(wantHosts, lease.hosts)) return;
     const client = this.d.client();
     const removingBase = lease.hosts.includes(addr.edge.hostname) && !d.base;
-    const put = (base: boolean, apps: string[]): Promise<string[]> => client.putHosts(addr.identity, addr.edge.slug, lease.leaseId, { base, apps },
-      removingBase ? { timeoutMs: DROP_LEASE_TIMEOUT_MS } : {});
+    let routing: Routing | undefined;
+    const put = async (base: boolean, apps: string[]): Promise<string[]> => {
+      const r = await client.putHosts(addr.identity, addr.edge.slug, lease.leaseId, { base, apps }, removingBase ? { timeoutMs: DROP_LEASE_TIMEOUT_MS } : {});
+      // An older client double answered the bare host list.
+      const ans = Array.isArray(r) ? { hosts: r as string[] } : r;
+      routing = { ...(ans.routed ? { routed: ans.routed } : {}), ...(ans.allowance !== undefined ? { allowance: ans.allowance } : {}) };
+      return withRouted(ans.hosts, addr.edge.slug, addr.edge.hostname, ans.routed);
+    };
     let hosts: string[];
     try {
       hosts = await put(d.base, d.apps);
     } catch (e) {
+      if (this.routingRefused(e, d)) {
+        // An edge rolled back to a build without routing: ONE retry with the first 10 keys.
+        await this.reconcileHosts(this.desired(), addr);
+        return;
+      }
       if (e instanceof EdgeError && e.code === 'not_found') {
         // The edge no longer knows this lease (reaped): a fresh one with the current set.
         await this.endLease('lease_gone', { quiet: true, noUnlease: true });
@@ -775,11 +828,67 @@ export class LeaseKeeper {
       if (sameSet(keptHosts, lease.hosts)) return;
       hosts = await put(base, apps);
     }
+    const capBefore = this.liveCap();
+    this.noteRouting(routing);
     this.noteGranted(d.apps, hosts, addr.edge.slug);
+    const same = sameSet(hosts, lease.hosts) && capBefore === this.liveCap();
     this.lease = { ...lease, hosts };
     if (!hosts.includes(addr.edge.hostname)) this.baseLive = false;
     updateLeaseFiles(this.home, this.lease, this.ingress ?? this.desiredIngress(hosts, lease.hostname));
-    this.emit('hostsChanged', { hosts: [...hosts] });
+    // A refresh that changed nothing is not news (every listener would recompute for nothing).
+    if (!same) this.emit('hostsChanged', { hosts: [...hosts] });
+  }
+
+  /**
+   * An answer's routing, noted (C3): `routed` present = the edge routes; `allowance` validated by the
+   * client (absent = none, so {@link liveCap} falls back to 10). No routing info = no routing.
+   */
+  private noteRouting(r: Routing | undefined): void {
+    if (!r) return;
+    this.edgeRoutes = !!r.routed;
+    this.allowance = r.routed && r.allowance !== undefined ? r.allowance : null;
+  }
+
+  /** A `400` to more than `appHostsPerSlug` keys: the edge does not route (rolled back). True =
+   *  routing is off now (until its health says `routes` again) and the caller asks once more. */
+  private routingRefused(e: unknown, d: { apps: string[] }): boolean {
+    if (!(e instanceof EdgeError) || e.code !== 'bad_request' || e.status !== 400 || d.apps.length <= LIMITS.appHostsPerSlug) return false;
+    console.warn('[lease-keeper] the edge refused more than 10 App keys: no zero-record routing, back to 10');
+    this.edgeRoutes = false;
+    this.allowance = null;
+    return true;
+  }
+
+  /** While a lease is up: every {@link KEEPER_ROUTE_REFRESH_MS} the set is re-PUT (routing) or the
+   *  edge's health asked whether it routes now (no routing). */
+  private syncRefresh(): void {
+    const want = !!this.lease && !this.closed && !this.paused && !this.leaseFromLegacyEdge;
+    if (!want) {
+      if (this.refreshTimer) clearInterval(this.refreshTimer);
+      this.refreshTimer = null;
+      return;
+    }
+    if (this.refreshTimer) return;
+    this.refreshTimer = setInterval(() => {
+      void this.enqueue(async () => {
+        const addr = this.address();
+        if (this.closed || this.paused || !this.lease || this.phase !== 'up' || !addr) return;
+        if (this.edgeRoutes !== true) {
+          let routes = false;
+          try { routes = await this.d.client().routesAppHosts(); } catch { routes = false; }
+          if (!routes) return;
+          // Learned from health; the next answer carries the allowance. The caller recomputes on the event.
+          this.edgeRoutes = true;
+          this.allowance = undefined;
+        }
+        const capBefore = this.liveCap();
+        try { await this.reconcileHosts(this.desired(), addr, true); this.lastError = null; }
+        catch (e) { this.lastError = e; console.warn(`[lease-keeper] the route refresh failed (${codeOf(e)})`); }
+        if (capBefore !== this.liveCap() && this.lease) this.emit('hostsChanged', { hosts: [...this.lease.hosts] });
+        await this.applyIngress();
+      });
+    }, KEEPER_ROUTE_REFRESH_MS);
+    this.refreshTimer.unref?.();
   }
 
   /** An edge answer that left a wanted App key out refused it (the pool had no room): recorded
@@ -977,6 +1086,7 @@ export class LeaseKeeper {
       const lt = await acquireLease({ home: this.home, client: this.d.client(), identity: addr.identity, edge: addr.edge, want: d, ingress });
       this.lease = readLeaseRecord(this.home);
       this.leaseFromLegacyEdge = !!lt.edgeLacksAppHosts;
+      this.noteRouting(lt.routing);
       // What was written, so applyIngress rewrites the config when the wanted rules differ.
       this.ingress = this.lease ? ingress : null;
       if (this.lease) { this.writeKeeper(null); this.emit('hostsChanged', { hosts: [...this.lease.hosts] }); }
@@ -1008,6 +1118,7 @@ export class LeaseKeeper {
     removeStoreFile(this.home, KEEPER_FILE);
     this.lease = null;
     this.leaseFromLegacyEdge = false;
+    this.syncRefresh();
     this.ingress = null;
     this.runUrl = null;
     this.slackProven = null;

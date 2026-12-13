@@ -694,9 +694,13 @@ export function desiredAppHosts(input: DesiredAppHostsInput): DesiredAppHosts {
   return { keys: ordered.slice(0, cap).map(([k]) => k), reasons, cut: ordered.slice(cap).map(([k]) => k) };
 }
 
-/** True when the OTHER Apps' open shares alone already fill the cap (the open route's `409 host_cap`). */
+/**
+ * True when the OTHER Apps' open shares and widgets alone already fill the cap (the open route's
+ * `409 host_cap`, "past the allowance"): only those are never cut for this App. Below that the App
+ * enters and the coldest owner or warm App leaves.
+ */
 export function hostCapReached(input: DesiredAppHostsInput, appHash: string): boolean {
   const cap = input.cap ?? APP_HOSTS_PER_SLUG;
-  const open = input.records.filter((r) => r.appHash !== appHash && r.share?.open && !input.stopped.has(r.appHash)).length;
-  return open >= cap;
+  const held = input.records.filter((r) => r.appHash !== appHash && ((r.share?.open && !input.stopped.has(r.appHash)) || input.widgetOn.has(r.appHash))).length;
+  return held >= cap;
 }

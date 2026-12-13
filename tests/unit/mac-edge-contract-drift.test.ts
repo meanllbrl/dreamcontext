@@ -14,6 +14,7 @@ describe('edge contract drift', () => {
     expect(mac.SIG_SKEW_S).toBe(edge.SIG_SKEW_S);
     expect(mac.NONCE_TTL_S).toBe(edge.NONCE_TTL_S);
     expect(mac.SLUG_LENGTH).toBe(edge.SLUG_LENGTH);
+    expect(mac.APP_KEYS_MAX).toBe(edge.APP_KEYS_MAX);
     for (const k of ['SLUG_RE', 'NONCE_RE', 'KID_RE', 'LEASE_ID_RE', 'APP_KEY_RE'] as const) expect(mac[k].source, k).toBe(edge[k].source);
   });
 
