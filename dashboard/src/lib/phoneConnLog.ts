@@ -23,7 +23,7 @@ const STORAGE_KEY = 'dc-phone-conn-log';
 
 /** Every event kind. Mirrored by the server's validator (src/lib/handsfree/mac/phone-log.ts). */
 export const PHONE_LOG_KINDS = [
-  'boot', 'attempt', 'open', 'close', 'reattached', 'ask', 'card-mount', 'respawn', 'chip', 'submit-held',
+  'boot', 'attempt', 'open', 'close', 'reattached', 'ask', 'card-mount', 'respawn', 'chip', 'submit-held', 'mic',
 ] as const;
 export type PhoneLogKind = (typeof PHONE_LOG_KINDS)[number];
 
@@ -38,6 +38,9 @@ export const PHONE_LOG_REASONS = [
   // boot: how this page came to be loaded (phoneLaunch.ts), with `code` = seconds since it was
   // last on screen. A `relaunch` is iOS having ended the app's process while it was away.
   'open', 'relaunch', 'reload', 'back',
+  // mic: the microphone permission as the page read it when a take began (this page's launch
+  // kind is the `boot` before it), or `ended` = the first track came back dead and was re-asked.
+  'granted', 'prompt', 'denied', 'unknown', 'ended',
 ] as const;
 export type PhoneLogReason = (typeof PHONE_LOG_REASONS)[number];
 

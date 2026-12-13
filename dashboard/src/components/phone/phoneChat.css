@@ -720,3 +720,7 @@ body[data-phone-glass] .mchat-toast-go { color: var(--pg-primary); }
 /* "Select text" from the menu: this one message is selectable again (the selection bar works on it). */
 body[data-phone-glass] [data-pg-msg][data-pg-select] { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 @media (prefers-reduced-motion: reduce) { body[data-phone-glass] [data-pg-msg][data-swipe-back] > :not(.pg-swipe-reply) { transition: none; } }
+/* The one-time microphone hint (phoneMicHint.ts): wraps, never truncated, with its own OK. */
+body[data-phone-glass] .pg-mic-hint { display: flex; align-items: center; gap: 8px; padding: 8px 4px 8px 14px; color: var(--pg-ink-muted); font-size: 13px; line-height: 18px; }
+body[data-phone-glass] .pg-mic-hint > span { flex: 1; min-width: 0; }
+body[data-phone-glass] .pg-mic-hint button { flex: none; height: 44px; padding: 0 10px; border: 0; background: transparent; font: inherit; font-size: 15px; font-weight: 600; color: var(--pg-primary); cursor: pointer; }

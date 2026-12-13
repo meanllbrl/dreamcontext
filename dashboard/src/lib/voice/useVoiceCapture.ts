@@ -80,6 +80,7 @@ import {
   nativeInputName, type NativeTake,
 } from './nativeMic';
 import { openLiveInput, keepRunning, type LiveInput } from './micInput';
+import { recordPhoneEvent } from '../phoneConnLog';
 
 /**
  * The constraint object: the voice-processing chain ON, one channel.
@@ -1213,6 +1214,8 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
         input = await openLiveInput(navigator.mediaDevices, {
           constraints: MIC,
           live: () => takeRef.current === take,
+          // iOS handed over a dead track (`micInput.ts`): logged on the phone as evidence.
+          onEndedOnArrival: () => recordPhoneEvent('mic', '', { reason: 'ended' }),
           onReplace: (next) => {
             const tap = tapRef.current;
             if (!tap) return;

@@ -76,6 +76,9 @@ export interface Attachment {
   failed?: boolean;
   /** `file` from the hands-free phone: its size in bytes, so the chip reads "report.pdf · 1.2 MB". */
   size?: number;
+  /** A phone video made smaller before it went: the size it was picked at, so the chip reads
+   *  "48 MB → 9 MB" in every state (uploading, waiting for the Mac, sent). */
+  sizeBefore?: number;
   /** What a failed chip says instead of the generic refusal (a phone photo this browser could
    *  not decode, a photo the phone's caps refused). */
   note?: string;

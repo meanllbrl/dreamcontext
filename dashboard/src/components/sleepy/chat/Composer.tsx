@@ -41,6 +41,7 @@ import { isMacPhoneSurface } from '../../../lib/phoneSurface';
 import { enterSends } from '../../../lib/enterKey';
 import { PHONE_PHOTOS_PER_MESSAGE, jpegName, photoUploadSignal, preparePhonePhotoQueued, withPhotoUploadSlot } from '../../../lib/phonePhoto';
 import { splitPhonePicks } from '../../../lib/phoneAttach';
+import { compressPhoneVideoQueued, shouldCompressVideo } from '../../../lib/phoneVideo';
 import { useAgentSessionStats, useClaudeAccounts, useToolAccounts, useUsageLimits, usePhoneDictation } from '../../../hooks/useAgentCapabilities';
 import {
   effortLabel, effortsForModel, modelLabelFor, quotePath, isSignInCommand, isMcpCommand, contextLimitFor, usageLimits,
@@ -94,6 +95,8 @@ import { MicSplit } from './MicSplit';
 import { takeMode as readTakeMode, setTakeMode, onTakeMode, type TakeMode } from '../../../lib/voice/takeMode';
 import { micVisible, micSetupSteps, micPressAction } from '../../../lib/voice/micMenu';
 import { useMicPermission } from '../../../lib/voice/micPermission';
+import { readPhoneMicPermission, isStandaloneApp, shouldShowMicHint, micHintSeen, markMicHintSeen } from '../../../lib/voice/phoneMicHint';
+import { recordPhoneEvent } from '../../../lib/phoneConnLog';
 import { REPLY_TO_RE } from '../../../lib/superTypes';
 import { useStageCards } from '../super/stageCards';
 import { noteOwnerWrote } from '../../../lib/ownerAtMac';
@@ -1252,11 +1255,22 @@ export function Composer({
           addAttachments(convId, [{ id, kind, name, size: file.size, failed: true, note: t('chat.file.empty'), inline: true, pending: true }]);
           continue;
         }
-        addAttachments(convId, [{ id, kind, name, size: file.size, uploading: true, inline: true, pending: true }]);
+        const big = kind === 'video' && shouldCompressVideo(file.size);
+        addAttachments(convId, [{ id, kind, name, size: file.size, uploading: true, inline: true, pending: true, ...(big ? { note: t('chat.video.compressing') } : {}) }]);
         if (kind === 'video') drawStagedVideoFrame(convId, id, file);
+        // A big video is made smaller on the phone first (`phoneVideo.ts`); anything that goes
+        // wrong there sends the original, as before. The chip says the size before and after.
+        const ready: Promise<{ body: Blob; name: string }> = !big ? Promise.resolve({ body: file, name })
+          : compressPhoneVideoQueued(file, { wanted: () => attachmentStaged(convId, id) }).then((small) => {
+            // The size before is a field of its own, so "48 MB → 9 MB" outlives the upload and any wait.
+            patchAttachment(convId, id, small ? { note: undefined, size: small.blob.size, sizeBefore: file.size } : { note: undefined });
+            return small ? { body: small.blob, name: small.name } : { body: file, name };
+          });
         // One resume point per chip: a try after a dropped connection goes on from the last part that landed.
         const resume = { at: 0 };
-        trackUpload(convId, sendWhenReached(id, () => withPhotoUploadSlot(() => uploadAgentFileOutcome(vault, file, name, undefined, resume)))
+        // A chip removed while its video was being made smaller is never uploaded.
+        trackUpload(convId, ready.then(({ body, name: sentName }) => (!attachmentStaged(convId, id) ? null
+          : sendWhenReached(id, () => withPhotoUploadSlot(() => uploadAgentFileOutcome(vault, body, sentName, undefined, resume)))))
           .then((path) => { settleAttachment(convId, id, path); }));
         continue;
       }
@@ -1862,6 +1876,8 @@ export function Composer({
   const [voiceSubmitTick, setVoiceSubmitTick] = useState(0);
   const submitRef = useRef<(m?: SubmitMode) => void>(() => {});
   const [voiceNotice, setVoiceNotice] = useState('');
+  /** The phone's one-time "why iOS keeps asking" hint (`phoneMicHint.ts`), up until dismissed. */
+  const [micHint, setMicHint] = useState(false);
   // "Added to draft" says what the box holds: once the box is empty (sent, or cleared) it is gone.
   useEffect(() => {
     if (!draft.trim()) setVoiceNotice((cur) => (cur === ADDED_TO_DRAFT_NOTICE ? '' : cur));
@@ -2559,7 +2575,18 @@ export function Composer({
     // feedback yok"). Android buzzes from here; on iOS 26.5 the mic's own armed tap ticks (data-haptic).
     haptic('medium');
     voice.start();
-  }, [voiceEnabled, voice, session]);
+    // The phone: read the permission WITHOUT asking (the take above asks, in the gesture), log it
+    // as evidence, and when iOS will show its sheet again, say once how to stop that for good.
+    if (phoneVoice && !isDesktop()) {
+      void readPhoneMicPermission().then((permission) => {
+        recordPhoneEvent('mic', convId ?? '', { reason: permission });
+        if (shouldShowMicHint({ permission, standalone: isStandaloneApp(), seen: micHintSeen() })) {
+          markMicHintSeen();
+          setMicHint(true);
+        }
+      });
+    }
+  }, [voiceEnabled, voice, session, phoneVoice, convId]);
 
   const endTake = useCallback(() => {
     if (!voiceEnabled) return;
@@ -3719,6 +3746,12 @@ export function Composer({
             <span>{t('phone.rec.recovered').replace('{t}', clockOf(voice.recovered.ms))}</span>
             <button type="button" className="is-drop" onClick={voice.dropRecovered} data-testid="pg-rec-recovered-drop">{t('phone.rec.delete')}</button>
             <button type="button" className="is-send" onClick={voice.sendRecovered} disabled={voice.busy} data-testid="pg-rec-recovered-send">{t('phone.chat.send')}</button>
+          </div>
+        )}
+        {voiceEnabled && glass && micHint && (
+          <div className="pg-mic-hint" data-testid="pg-mic-hint" role="status">
+            <span>{t('phone.mic.hint')}</span>
+            <button type="button" data-haptic="light" onClick={() => setMicHint(false)} data-testid="pg-mic-hint-ok">{t('phone.mic.hintOk')}</button>
           </div>
         )}
         {voiceEnabled && glass && voice.state === 'recording' && (
