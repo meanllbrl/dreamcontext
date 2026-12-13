@@ -6,7 +6,8 @@ import { promises as fsp } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import { parseJsonBody, sendError, sendJson } from '../middleware.js';
 import { openAgentTab, panelBrowserOp } from '../panel-browser.js';
-import { isCrossSiteRequest, isLoopback, isSameOriginStrict, requireLocalDesktop } from './agent-spawn-shared.js';
+import { claudeConversationExists, isCrossSiteRequest, isLoopback, isSameOriginStrict, requireLocalDesktop } from './agent-spawn-shared.js';
+import { superConversationTool } from '../../lib/super/start-tool.js';
 import {
   WINDOW_TOKEN_HEADER, channelFor, identityOf, pushFrame, sendSuperCommand, sendWindowCommand, superTokenOfSession, windowDeadline, windowGone, type WindowIdentity, type WindowResult,
 } from '../../lib/window-control.js';
@@ -286,7 +287,11 @@ export function vaultNameOf(contextRoot: string): string {
 }
 
 export function superStateView(contextRoot: string, state: SuperState): SuperStateView {
-  return superView(contextRoot, state);
+  const view = superView(contextRoot, state);
+  // D12 (plan codex-her-yerde): the tool its conversation lives in, so the window reopens it there.
+  let livesOn: string | null = null;
+  try { livesOn = state.session ? superConversationTool(contextRoot, state.session, claudeConversationExists, homedir()) : null; } catch { livesOn = null; }
+  return livesOn !== null ? { ...view, tool: livesOn } : view;
 }
 
 /** Why a store read failed, as the route's answer. */

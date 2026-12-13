@@ -1185,6 +1185,9 @@ export interface SuperStateView extends SuperState {
   rotating?: boolean;
   /** Events have waited undelivered for a few minutes: why, and since when (ms). Absent: no. */
   blocked?: { reason: string; since: number };
+  /** The tool this super's own conversation lives in (D12): '' = the default tool. Absent: no
+   *  conversation yet. */
+  tool?: string;
 }
 
 export const SUPER_WINDOW_VERBS = ['delegate', 'answer', 'resume', 'allow'] as const;

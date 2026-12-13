@@ -6,7 +6,9 @@ import { today } from '../id.js';
 import { insertToSection } from '../markdown.js';
 import { PARENT_BY_KIND } from '../task-status.js';
 import { readVaultFileSafe } from '../vault-read.js';
-import { findTranscriptBySessionId } from '../transcript-locate.js';
+import { findTranscriptBySessionId, isSafeSessionId } from '../transcript-locate.js';
+import { listAdapters } from '../agent-runtime/index.js';
+import { homedir } from 'node:os';
 import { TASK_CONTEXT_ROOT_ENV, TASK_WORKTREE_ENV } from '../context-path.js';
 import { listRegisteredProjects } from '../automations/registry.js';
 import { getRunTarget } from '../automations/store.js';
@@ -182,9 +184,40 @@ function resumePrompt(note: { kind: string; text: string } | null, contract: str
 }
 
 function defaultTranscriptSize(sessionId: string, home?: string): number | null {
-  const p = findTranscriptBySessionId([sessionId], home);
+  const p = findTranscriptBySessionId([sessionId], home) ?? listedTranscript(sessionId, home ?? homedir());
   if (!p) return null;
   try { return statSync(p).size; } catch { return null; }
+}
+
+/** Transcript paths found through an adapter's own listing, by session id: a path never moves. */
+const listedPaths = new Map<string, string>();
+
+/**
+ * D9 (plan codex-her-yerde): a tool that stores its transcripts in another layout (Codex's
+ * `sessions/YYYY/MM/DD/rollout-<ts>-<id>.jsonl`, listed by its adapter's `history.list`) is found
+ * through that listing, so the stall watcher sees its step's file grow. The neutral readers stay
+ * as they are (`NEUTRAL_HISTORY` reads only the neutral shape). Only a safe id is looked for.
+ */
+export function listedTranscript(sessionId: string, home: string): string | null {
+  if (!isSafeSessionId(sessionId)) return null;
+  const id = sessionId.toLowerCase();
+  const known = listedPaths.get(id);
+  if (known) return known;
+  for (const a of listAdapters()) {
+    if (!a.history.list) continue;
+    let sources: string[] = [];
+    try { sources = a.history.sources(home); } catch { sources = []; }
+    for (const src of sources) {
+      let hit: { id: string; path: string } | undefined;
+      try { hit = a.history.list(src).find((r) => r.id.toLowerCase() === id); } catch { hit = undefined; }
+      if (hit) {
+        if (listedPaths.size > 200) listedPaths.clear();
+        listedPaths.set(id, hit.path);
+        return hit.path;
+      }
+    }
+  }
+  return null;
 }
 
 /** The step's workspace: the worktree (code) or the project root (doc). Null + reason when it cannot run here. */

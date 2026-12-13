@@ -2327,9 +2327,10 @@ export function Composer({
   const saveModelDefault = () => {
     if (onSetModelDefault) { onSetModelDefault(); setSavedDefault(true); return; }
     const at = { model, effort: effortValue };
-    // The Super Agent keeps its own default (plan r4 D12): "Set as default" there writes it, not the chat's.
+    // The Super Agent keeps its own default (plan r4 D12): "Set as default" there writes it, not the
+    // chat's, with the pane's tool when the setting can keep it (plan codex-her-yerde D12).
     const write = mode === 'super'
-      ? patchAgentSettings({ superModel: at.model, superEffort: at.effort, superTool: '' })
+      ? patchAgentSettings({ superModel: at.model, superEffort: at.effort, superTool: savesDefault(session.tool) ? session.tool : '' })
       // A saved tool's pair is its own: the default tool's stays what it was for its chats.
       : patchAgentSettings(chatDefaultPatch(session.tool, at.model, at.effort));
     void savedDefaultReceipt(write, at, () => pickRef.current).then((show) => { if (show) setSavedDefault(true); });
@@ -2372,9 +2373,10 @@ export function Composer({
     // Eco Plus (plan eco-plus): the Super and new chats run on Sonnet; a pick here is not silent.
     if (s.ecoPlus && !session.tool) return t(mode === 'super' ? 'shell.settings.eco.plus.superLive' : 'shell.settings.eco.plus.chat');
     const saved = savedChatDefault(s);
-    const codex = mode !== 'super' && !!saved.tool;
+    const ownTool = mode === 'super' ? s.superTool : saved.tool;
+    const codex = !!ownTool;
     const [m, e] = mode === 'super' ? [s.superModel, s.superEffort] : [saved.model, saved.effort];
-    const value = [codex ? toolLabel(saved.tool) : '', m ? (codex ? m : modelLabelFor(modelConfig, m)) : t('shell.settings.models.inherit'), e].filter(Boolean).join(' · ');
+    const value = [codex ? toolLabel(ownTool) : '', m ? (codex ? m : modelLabelFor(modelConfig, m)) : t('shell.settings.models.inherit'), e].filter(Boolean).join(' · ');
     return t('shell.composer.newChats').replace('{value}', value);
   };
   /** Who this box talks to: the agent, else the tool this chat runs on. */

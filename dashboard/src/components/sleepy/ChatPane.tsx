@@ -71,7 +71,7 @@ import { openExternalUrl } from '../../lib/desktop';
 import {
   AccountSwitchBanner, HandoffCard,
   BranchStartBanner, EmptyState, type EmptyHero, StreamErrorBanner, ReconnectingChip, SessionEndedBanner, HandedOverBanner, TakenOverBanner,
-  SignInBanner, WorkingIndicator, RECONNECT_CHIP_DELAY_MS, reconnectChipDue, FallbackLine,
+  SignInBanner, WorkingIndicator, RECONNECT_CHIP_DELAY_MS, reconnectChipDue, FallbackLine, SuperToolLine,
 } from './chat/Banners';
 import { surveyDraftKey } from './chat/surveyDrafts';
 import { recordPhoneEvent } from '../../lib/phoneConnLog';
@@ -88,6 +88,7 @@ import { groupSuperEventTurns, replyAboutBlock, replySelectionBlock, selectionQu
 import { SuperRequestBlock } from './super/MemberStage';
 import { memberSuperId } from './super/memberStageModel';
 import { chatAgentFor } from '../../lib/chatAgentBinding';
+import { superCannotLead } from '../../lib/chatToolBinding';
 import type { SuperId, SuperQueueItem } from '../../lib/superTypes';
 import { parseSuperAnswer, placeQuestionCards, type AskRef } from './super/superQuestions';
 import { MemberWaitCard, SuperAnswerReceipt, SuperQuestionCard, SuperQuestionTail } from './super/SuperQuestionCard';
@@ -2673,6 +2674,10 @@ export function ChatPane({
         node: <AccountSwitchBanner key="notice-account-switch" move={conv.accountSwitch} onDismiss={session.dismissAccountSwitch} tool={session.tool} />,
       });
     }
+  }
+  // A Super whose tool cannot lead one started on Claude (D12): one grey line at the top.
+  if (!thread && session.mode === 'super' && superCannotLead(session.claudeId)) {
+    notices.push({ key: 'super-tool', cut: 0, node: <SuperToolLine key="notice-super-tool" /> });
   }
   // Where a turn moved to another model or account, or that move stopped (C5, D6): one grey
   // line each, in place, scrolling away with the turns before it.

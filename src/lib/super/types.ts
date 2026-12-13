@@ -2822,4 +2822,7 @@ export interface SuperStateView extends SuperState {
    *  blocker: `no_socket`, `no_chat`, `busy`, `rotating`, `not_written`, …) and since when (ms).
    *  The pump keeps looking meanwhile. Absent: nothing waits that long. */
   blocked?: { reason: string; since: number };
+  /** The tool this super's own conversation lives in (plan codex-her-yerde D12), so the window
+   *  reopens it there: '' = the default tool. Absent: no conversation yet. */
+  tool?: string;
 }

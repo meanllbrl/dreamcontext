@@ -28,7 +28,9 @@ import { awaitTwinsGone } from './orphan-chats.js';
 
 import { readAgentUiSettings } from './routes/launcher.js';
 import { rosterPermissionMode } from './routes/agent-sessions.js';
-import { capRuns, capability, defaultToolId, resolveToolId } from '../lib/agent-runtime/index.js';
+import { superConversationTool, superStartRule, type SuperSaved } from '../lib/super/start-tool.js';
+import { SUPER_AGENT_DEFAULT } from '../lib/model-facts.js';
+import { homedir } from 'node:os';
 
 /** How long a headless Super start waits for a copy an earlier server left running (then: busy, asked again). */
 const HEADLESS_SUPER_TWIN_WAIT_MS = 60_000;
@@ -168,29 +170,29 @@ async function startOnce(o: HeadlessSuperOpts): Promise<HeadlessWakeDetail> {
     if (!gone) { appendOpenLog('telegram_headless_refused', { session: short, status: 'held', cause }, o.home); return 'busy'; }
   }
   if (chatInjector(o.sessionId)) return 'live';
-  let model: string;
-  let effort: string;
   let bypass = false;
-  /** The Super's own tool (plan gemini-esitlik D11): the member's, or main's saved one, when that
-   *  tool can lead a Super; otherwise Claude, as before. Asked of the tool, never of its id. */
-  let tool: string | null = null;
+  /** The Super's own tool (plan codex-her-yerde D12, one rule with the window): the tool its
+   *  conversation lives in, else its saved default (the member's own, main's `superTool`), when
+   *  that tool can lead a Super; otherwise the default tool with the grey line. */
+  const livesOn = superConversationTool(contextRoot, o.sessionId, claudeConversationExists, o.home ?? homedir());
+  let saved: SuperSaved;
+  let fallback: { model: string; effort: string };
   if (o.member) {
     let agent: ReturnType<typeof getAgent> = null;
     try { agent = getAgent(contextRoot, o.member, o.home); } catch { agent = null; }
-    tool = superToolOf(agent?.tool ?? null);
-    const claude = !agent?.tool;
-    // A member on another tool runs on its own model, or that tool's default: never a Claude alias.
-    model = tool ? agent?.model || '' : (claude && agent?.model) || MEMBER_FALLBACK.model;
-    effort = tool ? agent?.effort || '' : (claude && agent?.effort) || MEMBER_FALLBACK.effort;
+    saved = { tool: agent?.tool ?? '', model: agent?.model ?? '', effort: agent?.effort ?? '' };
+    fallback = MEMBER_FALLBACK;
   } else {
     const s = readAgentUiSettings();
-    // Forward-compatible read (no setting names it yet): main's Super on a tool the owner saved.
-    tool = superToolOf((s as unknown as { superTool?: unknown }).superTool);
-    model = tool ? '' : s.superModel;
-    effort = tool ? '' : s.superEffort;
+    saved = { tool: s.superTool, model: s.superModel, effort: s.superEffort };
+    fallback = SUPER_AGENT_DEFAULT;
     // The window spawns main's Super under the project's chat permission mode (its roster's).
     bypass = rosterPermissionMode(contextRoot) === 'bypass';
   }
+  const start = superStartRule({ livesOn, saved, fallback });
+  const tool = start.tool;
+  const { model, effort } = start;
+  if (start.cannotLead) appendOpenLog('telegram_headless_tool_cannot_lead', { session: short, member: o.member ?? 'main', cause }, o.home);
   // A record whose first turn never ran has no transcript yet: started under its id, never resumed.
   // A bridge Super always names its pane: the bridge resumes the thread its tab map recorded.
   const resumed = tool ? true : claudeConversationExists(o.sessionId);
@@ -234,9 +236,8 @@ async function startOnce(o: HeadlessSuperOpts): Promise<HeadlessWakeDetail> {
 
 /** The tool a headless Super starts on: one whose capabilities say it can lead a Super, else null (Claude). */
 export function superToolOf(stored: unknown): string | null {
-  // The default tool (Claude) is today's path: no `tool` at all.
-  if (typeof stored !== 'string' || !stored || resolveToolId(stored) === defaultToolId()) return null;
-  return capRuns(capability(stored, 'superLeader')) ? stored : null;
+  if (typeof stored !== 'string' || !stored) return null;
+  return superStartRule({ livesOn: null, saved: { tool: stored, model: '', effort: '' }, fallback: MEMBER_FALLBACK }).tool;
 }
 
 /** Tests only. */

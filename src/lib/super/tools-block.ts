@@ -92,7 +92,7 @@ function toolLine(t: ToolInfo, claudeModels: readonly ModelOption[], note?: Tool
 export function renderToolsBlock(tools: readonly ToolInfo[], claudeModels: readonly ModelOption[] = BASE_MODEL_OPTIONS, note?: ToolsCatalogNote): string {
   const body = [
     'Each child runs on one tool. Start one with `dreamcontext super delegate --tool <tool> --model <id> --prompt \'…\'`',
-    '(`super pool add` takes the same flags). AI Team members (`super team ask`) run on Claude.',
+    '(`super pool add` takes the same flags). AI Team members (`super team ask`) run on their own tool.',
     'Map the owner\'s words: "Gemini" or Google = antigravity, "GPT", OpenAI or ChatGPT = codex, Opus/Sonnet/Haiku = claude.',
     'A model he names is matched to the closest id below (family, version, size, high/medium/low), never refused; none',
     'close: tell him which ones this Mac has. A tool that is not ready: tell him the one step, never start it there.',

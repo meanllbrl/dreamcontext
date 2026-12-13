@@ -28,11 +28,12 @@ describe('one chip per job', () => {
     expect(jobs).toMatch(/update\.mutateAsync\(\{ sleep: patch \}\)/);
   });
 
-  it('Super, Assistant and Sleep show Codex passive with the reason', () => {
-    // The Super chip writes no tool: every other tool is passive there too (`...others`).
-    expect(jobs).toMatch(/lockedTools: \{ codex: t\('shell\.sw\.locked\.super'\), \.\.\.others \}/);
-    expect(jobs).toMatch(/lockedTools: \{ codex: t\('shell\.sw\.locked\.assistant'\) \}/);
-    expect(jobs.match(/lockedTools: \{ codex: t\('shell\.sw\.locked\.sleep'\) \}/g)?.length).toBe(2);
+  it('Super, Assistant and Sleep show every other tool passive with the reason, from data (D14)', () => {
+    // The Super chip writes no tool: every other tool is passive there (`others`, by capability).
+    expect(jobs).toMatch(/lockedTools: others, efforts: \[\.\.\.SUPER_EFFORT_CHOICES\]/);
+    expect(jobs).toMatch(/lockedTools: othersLocked\(runtime, t\('shell\.sw\.locked\.assistant'\)\)/);
+    expect(jobs.match(/lockedTools: othersLocked\(runtime, t\('shell\.sw\.locked\.sleep'\)\)/g)?.length).toBe(2);
+    expect(jobs).not.toMatch(/\bcodex:/);
     expect(jobs).toMatch(/efforts: \[\.\.\.SLEEP_EFFORT_OPTIONS\]/);
   });
 

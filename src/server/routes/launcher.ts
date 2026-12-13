@@ -1178,7 +1178,8 @@ export function coerceAgentSettings(raw: Record<string, unknown>): AgentUiSettin
     // the Super Agent's default (`SUPER_AGENT_DEFAULT`, Opus · high), never to "inherit". A saved
     // value is the owner's and is kept as it is.
     superModel: sanitizeModel(typeof raw.superModel === 'string' ? raw.superModel : null) || AGENT_UI_DEFAULTS.superModel,
-    superEffort: sanitizeEffort(typeof raw.superEffort === 'string' ? raw.superEffort : null) || AGENT_UI_DEFAULTS.superEffort,
+    // D12 (plan codex-her-yerde): a saved Super tool keeps its own pair, gated against that tool's model.
+    superEffort: sanitizeEffort(typeof raw.superEffort === 'string' ? raw.superEffort : null, { tool: String(raw.superTool ?? ''), model: typeof raw.superModel === 'string' ? raw.superModel : null }) || AGENT_UI_DEFAULTS.superEffort,
     // Default-FALSE: speech only when the owner turned it on.
     readAloud: raw.readAloud === true,
     // Default-TRUE: only an explicit `false` turns Eco mode off for new chats.
