@@ -14,9 +14,10 @@
  * Light: the hook loads this on every tool call, so it imports no feature module.
  */
 import { homedir } from 'node:os';
-import { resolve } from 'node:path';
+import { isAbsolute, relative, resolve } from 'node:path';
 import { POLICY_GATE_ENV, type SurfacePolicy } from '../../contract.js';
 import { callPlaces, policyVerdict, realOf, type CallKind, type CanonicalCall } from '../../core/policy-verdict.js';
+import { isCodeConfigPath } from '../../core/surface-policy.js';
 
 export { POLICY_GATE_ENV };
 
@@ -87,15 +88,34 @@ export function codexCanonicalCalls(toolName: string, toolInput: Record<string, 
   return [{ ...base, kind, name: toolName, args: toolInput, places: () => callPlaces(toolInput, keys, cwd, home) }];
 }
 
+/** The marker is set but the start's policy could not be read (S-C4): only what it allows runs. */
+export const CODEX_UNREADABLE_POLICY_REFUSAL = 'Refused: this run\'s policy could not be read, so nothing beyond the narrowest policy runs. Finish without it, and say what you could not do.';
+/** K2: a repository's config is a hard refusal on Codex, where an in-sandbox patch never asks. */
+export const CODEX_CODE_CONFIG_REFUSAL = 'Refused: an edit of a repository\'s config (.git, .gitattributes, .gitmodules, the agent\'s own config) is never automatic on Codex. Leave it, and say so.';
+
+/** Does a write call land in a repository's config? Judged inside the run folder, so a parent folder's name never counts. */
+function writesCodeConfig(call: CanonicalCall, cwd: string): boolean {
+  const { paths } = call.places();
+  return paths.some((p) => [p, realOf(p)].some((abs) => {
+    const rel = relative(cwd, abs);
+    return isCodeConfigPath(rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : abs);
+  }));
+}
+
 /**
  * The policy's hard refusal of one Codex call, or null (D6): the first refused call of a patch
- * refuses it. `unlisted` passes to Codex's own approval policy.
+ * refuses it. Hard refusals: the policy's `deny`, a write to a repository's config (K2), and, with
+ * the policy unreadable (`unreadable`), anything the short policy does not allow (S-C4). Anything
+ * else `unlisted` passes to Codex's own approval policy.
  */
-export function codexPolicyRefusal(toolName: string, toolInput: Record<string, unknown>, cwd: string, g: { policy: SurfacePolicy; env: NodeJS.ProcessEnv; home?: string }): string | null {
+export function codexPolicyRefusal(toolName: string, toolInput: Record<string, unknown>, cwd: string, g: { policy: SurfacePolicy; env: NodeJS.ProcessEnv; home?: string; unreadable?: boolean }): string | null {
   const home = g.home ?? homedir();
   for (const call of codexCanonicalCalls(toolName, toolInput, cwd, home)) {
-    const v = policyVerdict(call, { ...g, home });
+    const v = policyVerdict(call, { policy: g.policy, env: g.env, home });
     if (v.kind === 'deny') return v.reason;
+    if (v.kind === 'allow') continue;
+    if (g.unreadable) return CODEX_UNREADABLE_POLICY_REFUSAL;
+    if (call.kind === 'write' && writesCodeConfig(call, cwd)) return CODEX_CODE_CONFIG_REFUSAL;
   }
   return null;
 }

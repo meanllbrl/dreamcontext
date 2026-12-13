@@ -9,7 +9,7 @@ import { GATE_BEAT_ENV, antigravityCallAsClaude, antigravitySkillsCwd, geminiPol
 // The light core only (never `agent-runtime/index.js`, which loads every builder on each hook call).
 import { POLICY_GATE_ENV, SURFACE_ENV } from '../../lib/agent-runtime/contract.js';
 import { codexPolicyRefusal, codexToolCallsAsClaude, isCodexGateFile, shellTouchesCodexGate } from '../../lib/agent-runtime/adapters/codex/gate.js';
-import { parseSurfacePolicy } from '../../lib/agent-runtime/core/surface-policy.js';
+import { parseSurfacePolicy, surfacePolicyReadable } from '../../lib/agent-runtime/core/surface-policy.js';
 import { classifyBash, gateHookOutput, parseGateContext, type BashGateContext } from '../../lib/apps/bash-gate.js';
 import { classifyFileTool } from '../../lib/apps/write-gate.js';
 import { appToolsBlock } from '../../lib/apps/tool-index.js';
@@ -3583,7 +3583,9 @@ export function registerHookCommand(program: Command): void {
         // D7: a policy start (the bridge's marker) is judged under its surface policy; a missing or
         // malformed policy there is the short read policy. No marker: today's gates alone.
         if (process.env[POLICY_GATE_ENV]) {
-          const refusal = codexPolicyRefusal(toolName, toolInput, at, { policy: parseSurfacePolicy(process.env[SURFACE_ENV]), env: process.env });
+          const raw = process.env[SURFACE_ENV];
+          const policy = parseSurfacePolicy(raw);
+          const refusal = codexPolicyRefusal(toolName, toolInput, at, { policy, env: process.env, unreadable: !surfacePolicyReadable(raw) });
           if (refusal) { deny(refusal); return; }
         }
         const pick = calls.find((c) => shareEdgeTarget(c.toolName, c.toolInput))

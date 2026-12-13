@@ -1261,12 +1261,6 @@ export function agentExecLine(flags: string, promptArg: string, mcpRefs: readonl
   return agentExecCommand(flags, promptArg, mcpRefs, home).line;
 }
 
-/**
- * {@link agentExecLine} and the env its line needs. Kind flag (plan D12): the launcher's
- * `--settings` goes first, before the flags, the prompt reference and the variadic
- * `--mcp-config`, and it rides by env reference (`"$DREAMCONTEXT_LAUNCH_SETTINGS"`) like the
- * stores, so HOME's text never enters the `-c` string. The flags are sanitized tokens.
- */
 /** A pane's env with no Codex policy marker (plan codex-her-yerde D7): only a policy start sets it. */
 export function withoutPolicyMarker<T extends Record<string, string | undefined>>(env: T): T {
   const out = { ...env };
@@ -1274,6 +1268,12 @@ export function withoutPolicyMarker<T extends Record<string, string | undefined>
   return out;
 }
 
+/**
+ * {@link agentExecLine} and the env its line needs. Kind flag (plan D12): the launcher's
+ * `--settings` goes first, before the flags, the prompt reference and the variadic
+ * `--mcp-config`, and it rides by env reference (`"$DREAMCONTEXT_LAUNCH_SETTINGS"`) like the
+ * stores, so HOME's text never enters the `-c` string. The flags are sanitized tokens.
+ */
 export function agentExecCommand(flags: string, promptArg: string, mcpRefs: readonly string[], home?: string): { line: string; env: Record<string, string> } {
   const mcp = mcpRefs.length ? ` --mcp-config ${mcpRefs.map((r) => `"${r}"`).join(' ')}` : '';
   const cmd = claudeCommand('flag', flags.trim().split(/\s+/).filter(Boolean), { bin: 'word', home });

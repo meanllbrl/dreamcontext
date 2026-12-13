@@ -181,6 +181,47 @@ describe('the Mac-wide Codex gate', () => {
   });
 });
 
+describe('the Codex gate under a policy start (plan codex-her-yerde D7, S-C6)', () => {
+  const patchOf = (file: string) => ({ tool_name: 'apply_patch', tool_input: { command: `*** Begin Patch\n*** Add File: ${file}\n+x\n*** End Patch` } });
+  const stepPolicy = (cwd: string) => JSON.stringify({
+    surface: 'task-step', run: 'headless', read: 'anywhere', readDeny: null, write: { scope: 'roots', allow: [] }, extraRoots: [],
+    shell: { base: 'reads', allow: [] }, network: false, mcp: false, subagents: true, denied: [], unlisted: 'deny',
+  });
+
+  it('a patch to Codex\'s own config is refused with no marker at all', () => {
+    expect(askHook(home, patchOf(join(codexHome, 'config.toml')))).toContain('Codex\'s own settings');
+    expect(askHook(home, { tool_name: 'Bash', tool_input: { command: `echo x >> ${join(codexHome, 'hooks.json')}` } })).toContain('Codex\'s own settings');
+  });
+
+  it('no marker: today\'s gates alone, a plain edit passes', () => {
+    const project = realpathSync(mkdtempSync(join(tmpdir(), 'dc-user-gate-plain-')));
+    expect(askHook(project, patchOf(join(project, 'a.txt')))).toBe('');
+  });
+
+  // D6: under the marker the gate holds the policy's HARD refusals (a denied kind, code config); a
+  // write it leaves open is Codex's sandbox's to judge, so an edit outside the roots passes here.
+  it('the marker with a step policy: an edit inside passes; a repository\'s config is refused', () => {
+    const project = realpathSync(mkdtempSync(join(tmpdir(), 'dc-user-gate-step-')));
+    mkdirSync(join(project, '.git'));
+    const env = { DREAMCONTEXT_POLICY_GATE: '1', DREAMCONTEXT_SURFACE: stepPolicy(project) };
+    expect(askHook(project, patchOf(join(project, 'a.txt')), env)).toBe('');
+    expect(askHook(project, patchOf(join(project, '.git', 'config')), env)).not.toBe('');
+  });
+
+  it('the marker with no readable policy: an edit is refused (S-C4)', () => {
+    const project = realpathSync(mkdtempSync(join(tmpdir(), 'dc-user-gate-short-')));
+    expect(askHook(project, patchOf(join(project, 'a.txt')), { DREAMCONTEXT_POLICY_GATE: '1' })).toContain('could not be read');
+    expect(askHook(project, patchOf(join(project, 'a.txt')), { DREAMCONTEXT_POLICY_GATE: '1', DREAMCONTEXT_SURFACE: '{"surface":' })).toContain('could not be read');
+  });
+
+  it('the marker with a policy that denies writes: the same edit is refused; without the marker it passes', () => {
+    const project = realpathSync(mkdtempSync(join(tmpdir(), 'dc-user-gate-review-')));
+    const review = JSON.stringify({ ...JSON.parse(stepPolicy(project)), write: { scope: 'none', allow: [] }, denied: ['write'] });
+    expect(askHook(project, patchOf(join(project, 'a.txt')), { DREAMCONTEXT_POLICY_GATE: '1', DREAMCONTEXT_SURFACE: review })).not.toBe('');
+    expect(askHook(project, patchOf(join(project, 'a.txt')), { DREAMCONTEXT_SURFACE: review })).toBe('');
+  });
+});
+
 describe('a Windows hook key (pure)', () => {
   it('REGRESSION: a key full of backslashes is approved, escaped as a TOML key', () => {
     const { rpc, edits } = fakeCodex([hook({ key: 'C:\\Users\\robin\\.codex\\hooks.json:pre_tool_use:0:0' })]);

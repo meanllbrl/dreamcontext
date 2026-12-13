@@ -11,7 +11,7 @@ import { shortReadPolicy, type SurfacePolicy } from '../../src/lib/agent-runtime
 import { bridgeVerdict, policyVerdict, type CanonicalCall } from '../../src/lib/agent-runtime/core/policy-verdict.js';
 import { geminiBridgeVerdict } from '../../src/lib/t3-bridge/policy.js';
 import { geminiPolicyVerdict } from '../../src/lib/agent-runtime/adapters/gemini/gate.js';
-import { codexCanonicalCalls, codexPolicyRefusal, codexToolCallsAsClaude, codexToolKind, isCodexGateFile, shellTouchesCodexGate } from '../../src/lib/agent-runtime/adapters/codex/gate.js';
+import { CODEX_CODE_CONFIG_REFUSAL, CODEX_UNREADABLE_POLICY_REFUSAL, codexCanonicalCalls, codexPolicyRefusal, codexToolCallsAsClaude, codexToolKind, isCodexGateFile, shellTouchesCodexGate } from '../../src/lib/agent-runtime/adapters/codex/gate.js';
 
 let home: string;
 let project: string;
@@ -103,6 +103,20 @@ describe('Codex at the gate (D6)', () => {
     expect(codexPolicyRefusal('mcp__srv__tool', {}, project, gate(member))).toBeNull();
     expect(codexPolicyRefusal('web_search', {}, project, gate(member))).toBeNull();
     expect(codexPolicyRefusal('apply_patch', { command: patch(join(home, 'outside.md')) }, project, gate(member))).toBeNull();
+  });
+
+  it('refuses a repository\'s config as a hard refusal (K2), judged inside the run folder only', () => {
+    const member = auto({ network: false, unlisted: 'ask' });
+    expect(codexPolicyRefusal('apply_patch', { command: patch('.git/config') }, project, gate(member))).toBe(CODEX_CODE_CONFIG_REFUSAL);
+    expect(codexPolicyRefusal('apply_patch', { command: patch('a.md', '.gitmodules') }, project, gate(member))).toBe(CODEX_CODE_CONFIG_REFUSAL);
+    expect(codexPolicyRefusal('apply_patch', { command: patch('src/a.md') }, project, gate(member))).toBeNull();
+  });
+
+  it('with the policy unreadable, refuses what the short policy does not allow (S-C4)', () => {
+    const g = { ...gate(shortReadPolicy(home)), unreadable: true };
+    expect(codexPolicyRefusal('apply_patch', { command: patch('a.md') }, project, g)).toBe(CODEX_UNREADABLE_POLICY_REFUSAL);
+    expect(codexPolicyRefusal('exec_command', { cmd: 'npm --version' }, project, g)).toBe(CODEX_UNREADABLE_POLICY_REFUSAL);
+    expect(codexPolicyRefusal('update_plan', {}, project, g)).toBeNull();
   });
 
   it('refuses a command when commands are denied, and history under read denies', () => {

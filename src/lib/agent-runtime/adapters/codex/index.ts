@@ -100,7 +100,6 @@ export interface CodexRunDeps {
   kill?: (pid: number, signal: NodeJS.Signals) => void;
 }
 
-/** `dreamcontext t3-run` for one Codex turn: the runners' own spawn, through the adapter. */
 /**
  * The `t3-run` argv of a Codex run. A surface that takes the policy (D1: a task step, a builder)
  * names its whole spec (`--surface-spec`), so `t3-run` runs THIS launch's policy (a review step's,
@@ -118,6 +117,7 @@ export function codexHeadlessArgs(req: HeadlessRequest, surface: HeadlessSurface
   return args;
 }
 
+/** `dreamcontext t3-run` for one Codex turn: the runners' own spawn, through the adapter. */
 export function runCodexHeadless(req: HeadlessRequest, o: CodexRunDeps = {}): HeadlessRun {
   let resolveReceipt!: (r: { sessionId: string }) => void;
   let rejectReceipt!: (e: Error) => void;
