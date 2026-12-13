@@ -39,7 +39,19 @@ export interface PhoneSuperQuestionWire {
   permission?: PhonePermission;
 }
 export interface PhonePermission { tool: string; text: string; description?: string; reason?: string; reasonType?: string }
-export interface PhoneSuperQuestionsWire { session: string | null; questions: PhoneSuperQuestionWire[] }
+export interface PhoneSuperQuestionsWire {
+  session: string | null;
+  questions: PhoneSuperQuestionWire[];
+  /** What waits behind the open card (bekleyen-soru-gorunur); absent from an older Mac. */
+  behind?: Array<{ id: string; name: string }>;
+}
+
+/** The wire's held-behind list, every hostile entry dropped. Pure. */
+export function phoneBehind(wire: Pick<PhoneSuperQuestionsWire, 'behind'>): { id: string; name: string }[] {
+  return (Array.isArray(wire.behind) ? wire.behind : [])
+    .filter((b) => b && typeof b.id === 'string' && b.id && typeof b.name === 'string')
+    .map((b) => ({ id: b.id, name: b.name.slice(0, 120) }));
+}
 
 interface Api {
   get<T>(path: string): Promise<T>;
@@ -165,11 +177,13 @@ export function usePhoneSuperQuestions(opts: {
         const superSession = sessionForRef.current(wire.session);
         watch(superSession);
         const { open, cards, permissions, key } = phoneQuestionItems(wire);
+        const behind = phoneBehind(wire);
         const now = new Map(open.filter((q) => q.kind === 'question' && q.requestId).map((q) => [q.id, surveyDraftKey(q.sessionId, q.requestId as string)] as const));
         for (const [id, draft] of drawn) if (now.get(id) !== draft) dropSurveyDraft(draft);
         drawn = now;
         const view: SuperQuestionView = {
           open,
+          behind,
           superSession,
           sessionFor: () => undefined,
           remote: {
@@ -198,7 +212,7 @@ export function usePhoneSuperQuestions(opts: {
           },
         };
         published = wire.session;
-        publishSuperQuestions(wire.session, view, `${key}\u0004${superSession?.id ?? ''}`);
+        publishSuperQuestions(wire.session, view, `${key}\u0004${superSession?.id ?? ''}\u0008${behind.map((b) => `${b.id}=${b.name}`).join(',')}`);
       } catch {
         // The Mac did not answer this time: what is drawn stays until the next read.
       } finally {

@@ -54,12 +54,14 @@ export function SuperQuestionCard({ ask, session }: {
       child={item.kind === 'question' ? view.sessionFor(item.sessionId) : undefined}
       remote={view.remote}
       reads={item.kind === 'ask' ? view.readsOf?.(item) : undefined}
+      behind={view.behind}
     />
   );
 }
 
-function OpenQuestion({ item, superSession, child, remote, reads }: {
+function OpenQuestion({ item, superSession, child, remote, reads, behind }: {
   item: SuperQueueItem;
+  behind?: readonly { id: string; name: string }[];
   superSession: ChatSession;
   child: ChatSession | undefined;
   remote?: SuperRemoteQuestions;
@@ -73,11 +75,27 @@ function OpenQuestion({ item, superSession, child, remote, reads }: {
     const perm = remote?.permissionOf?.(item.id) ?? null;
     return perm && remote?.answerPermission ? <RemotePermission item={item} perm={perm} answer={remote.answerPermission} /> : null;
   }
-  return <OpenAsk item={item} superSession={superSession} child={child} remote={remote} reads={reads} />;
+  return <OpenAsk item={item} superSession={superSession} child={child} remote={remote} reads={reads} behind={behind} />;
 }
 
-function OpenAsk({ item, superSession, child, remote, reads }: {
+/**
+ * Under the card he has open: what waits right after it (bekleyen-soru-gorunur, owner 13 Dec: a
+ * finished plan waited behind another card and nothing said so). The bar's own "more waiting"
+ * look; one at a time stays, this only says that more is coming.
+ */
+function BehindLine({ item, behind }: { item: SuperQueueItem; behind?: readonly { id: string; name: string }[] }) {
+  const { t } = useI18n();
+  const after = item.state === 'escalated' ? (behind ?? []).filter((b) => b.id !== item.id) : [];
+  if (!after.length) return null;
+  const text = after.length === 1
+    ? t('super.question.behindOne').replace('{name}', after[0].name)
+    : t('super.question.behindMany').replace('{n}', String(after.length));
+  return <div className="super-question-behind" data-testid="super-question-behind">{text}</div>;
+}
+
+function OpenAsk({ item, superSession, child, remote, reads, behind }: {
   item: SuperQueueItem;
+  behind?: readonly { id: string; name: string }[];
   superSession: ChatSession;
   child: ChatSession | undefined;
   remote?: SuperRemoteQuestions;
@@ -94,6 +112,7 @@ function OpenAsk({ item, superSession, child, remote, reads }: {
   const wrap = (card: React.ReactNode) => (
     <div data-testid="super-question-card" data-state="open" data-item={item.id} data-kind={item.kind}>
       {card}
+      <BehindLine item={item} behind={behind} />
     </div>
   );
 

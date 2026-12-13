@@ -922,10 +922,18 @@ export function plainJobName(name: string): string {
   return name.replace(/\s+·\s+(basic|plan|develop)\b[^·]*$/i, '').trim() || name;
 }
 
-function isQuestionOpen(state: Pick<SuperState, 'queue'> & Partial<Pick<SuperState, 'later'>>): boolean {
-  // A question he put in Later holds nothing (C13): no `queued` row stands behind it.
+/**
+ * The questions held behind the one open with the owner (bekleyen-soru-gorunur, owner 13 Dec:
+ * "plan bitmiş, bana niye söylemiyorsun"): a child's question that waits its turn while his card
+ * is open (the server's `noteHeld`), oldest first. Waiting on you lists each as a "Next" row with
+ * its words, and the open card counts them under itself. Empty while no question is open. Pure.
+ */
+export function heldBehind<Q extends Pick<SuperQueueItem, 'id' | 'kind' | 'state' | 'createdAt' | 'team' | 'direct'>>(state: { queue: readonly Q[]; later?: SuperState['later'] }): Q[] {
   const later = laterSet(state);
-  return state.queue.some((q) => (q.kind === 'question' || q.kind === 'ask') && q.state === 'escalated' && !later.has(`q:${q.id}`));
+  // A question he put in Later holds nothing (C13): no `queued` row stands behind it.
+  if (!state.queue.some((x) => (x.kind === 'question' || x.kind === 'ask') && x.state === 'escalated' && !later.has(`q:${x.id}`))) return [];
+  // A team job's question is the member's, asked of him in AI Team; a direct one is his own row.
+  return state.queue.filter((x) => x.kind === 'question' && x.state === 'pending' && !x.team && !x.direct).sort((a, b) => a.createdAt - b.createdAt);
 }
 
 /**
@@ -982,12 +990,10 @@ export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperStat
       chip: ownerWaitOf(q) ?? chipOf(q.kind), at: q.createdAt, ...(directChildQuestion(q) ? { direct: true } : {}), ...lat(`q:${q.id}`),
     });
   }
-  if (isQuestionOpen(state)) {
-    // A team job's question is the member's, asked of him in AI Team: no child here to name.
-    // A direct one is listed already, above, as his own.
-    for (const q of state.queue.filter((x) => x.kind === 'question' && x.state === 'pending' && !x.team && !x.direct).sort((a, b) => a.createdAt - b.createdAt)) {
-      out.waiting.push({ key: `q:${q.id}`, section: 'waiting', item: q.id, sid: q.sessionId, text: nameOf(q.sessionId), line: '', chip: 'queued', at: q.createdAt });
-    }
+  // What waits behind his open card: named by its job, its words under it (a row with no words
+  // told him nothing, 13 Dec), chipped "Next".
+  for (const q of heldBehind(state)) {
+    out.waiting.push({ key: `q:${q.id}`, section: 'waiting', item: q.id, sid: q.sessionId, text: nameOf(q.sessionId), line: shownQuestion(q.ownerText), chip: 'queued', at: q.createdAt });
   }
   // Mirrors src/lib/super/pad.ts (padRolledOff, padStale, ownerLine): a new day drops an earlier
   // day's Done line, his included (it is kept in its day); a line no job keeps true goes stale,

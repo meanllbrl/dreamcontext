@@ -214,7 +214,7 @@ import {
   SUPER_CHILD_VERBS, windowTabsFor, type HandoverTab, type SuperCaller, type SuperSendTarget,
   linkOpensSuperStage, superStageOfLink, presenceChatId, leanMcpFor, agendaAboutBlock, agendaRefName, type AgendaRow,
   boardPillLift, dockActiveSuper, freshPending, superDockLift, superDockOn, superDockPill, superSlotFor,
-  cardSelectionBlock, selectionQuote, plainJobName, unopenedChildren,
+  cardSelectionBlock, selectionQuote, plainJobName, unopenedChildren, heldBehind,
 } from './super/superHandover';
 import { StageCardsContext, type StageCardInfo, type StageCards } from './super/stageCards';
 import { cardMentionText, cleanCardTitle } from '../../lib/cardMention';
@@ -4139,6 +4139,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     .map((q) => [q.id, q.state, q.requestId ?? '', q.ownerText ?? '', (q.options ?? []).join('\u0002'), q.kind === 'question' ? chatByClaudeId(q.sessionId)?.id ?? '' : '',
       (q.read ?? []).map((id) => { const c = superContainers?.find((k) => k.id === id); return c ? `${id}=${c.place}=${readTitle(c)}` : ''; }).join('\u0002')].join('\u0003'))
     .join('\u0001');
+  // What waits behind his open card (bekleyen-soru-gorunur): the card counts it under itself.
+  const superBehind = useMemo(() => heldBehind({ queue: superQueue ?? [], later: superState?.later }), [superQueue, superState?.later]);
+  const superBehindKey = superBehind.map((q) => q.id).join(',');
   const publishedQuestionSid = useRef<string | null>(null);
   useEffect(() => {
     const prev = publishedQuestionSid.current;
@@ -4153,10 +4156,11 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       {
         open: openSuperQuestions, ...(isMain ? { members: mainMemberMirrors } : {}), superSession: superChatSession, sessionFor: chatByClaudeId, readsOf,
         cards: superSlotCards, titleFor: slotTitleFor, pausedFor: slotPausedFor,
+        behind: superBehind.map((q) => ({ id: q.id, name: slotTitleFor(q.sessionId) })),
       },
-      `${superQuestionKey}\u0004${superChatSession?.id ?? ''}\u0006${isMain ? memberMirrorKey : ''}\u0007${slotCardKey(superSlotCards)}\u0007${slotPausedKey}`,
+      `${superQuestionKey}\u0004${superChatSession?.id ?? ''}\u0006${isMain ? memberMirrorKey : ''}\u0007${slotCardKey(superSlotCards)}\u0007${slotPausedKey}\u0008${superBehindKey}`,
     );
-  }, [superQuestionSid, superQuestionKey, superQueue, superState?.session, openSuperQuestions, superChatSession, chatByClaudeId, readsOf, activeSuperId, mainMemberMirrors, memberMirrorKey, superSlotCards, slotTitleFor, slotPausedFor, slotPausedKey]);
+  }, [superBehind, superBehindKey, superQuestionSid, superQuestionKey, superQueue, superState?.session, openSuperQuestions, superChatSession, chatByClaudeId, readsOf, activeSuperId, mainMemberMirrors, memberMirrorKey, superSlotCards, slotTitleFor, slotPausedFor, slotPausedKey]);
   // Withdrawn with this surface (a project going cold): no card keeps a dead session.
   useEffect(() => () => {
     if (publishedQuestionSid.current) publishSuperQuestions(publishedQuestionSid.current, null);
