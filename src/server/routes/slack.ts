@@ -47,6 +47,8 @@ export interface SlackHostHooks {
   view(): SlackHostView;
   /** The host wanted (config token saved) or let go (Disconnect). */
   want(on: boolean): void;
+  /** Try again now: a fresh start of the host, no backoff wait (optional for older wiring). */
+  retry?(): Promise<void>;
 }
 let hostHooks: SlackHostHooks | null = null;
 export function configureSlackHost(h: SlackHostHooks | null): void { hostHooks = h; }
@@ -193,6 +195,16 @@ const disconnect: Handler = async (req, res) => {
   sendJson(res, 200, { ok: true });
 };
 
+/** Try again (Settings › Slack): starts the Slack address anew now and answers with its state. */
+const retryHost: Handler = async (req, res) => {
+  if (!ownerOk(req)) { refuseOwner(req, res, 'Only the owner\'s own click in the app restarts the Slack address.'); return; }
+  if (!readSlackConfig().config?.cfg) { sendError(res, 409, 'not_connected', 'Slack is not connected on this Mac.'); return; }
+  if (!hostView().available) { sendError(res, 409, 'no_address', 'This Mac has no dreamcontext address, so Slack cannot reach it.'); return; }
+  // The pass runs on; the page polls the state, so the answer never waits on a 90 s probe.
+  void hostHooks?.retry?.().catch(() => undefined);
+  sendJson(res, 200, { host: hostView() });
+};
+
 /** The routine dialog's places (C5): this project's bound Telegram groups and the agent's channels. */
 const targets: Handler = async (req, res, _p, contextRoot) => {
   if (!pageReadOk(req)) { sendError(res, 403, 'owner_page_only', 'Shown in the Mac app only.'); return; }
@@ -217,5 +229,6 @@ export function registerSlackRoutes(router: Router): void {
   router.post('/api/slack/mute', mute);
   router.post('/api/slack/remove', remove);
   router.post('/api/slack/disconnect', disconnect);
+  router.post('/api/slack/host/retry', retryHost);
   router.get('/api/slack', status);
 }

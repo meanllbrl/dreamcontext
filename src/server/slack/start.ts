@@ -6,7 +6,7 @@
 import { notifyViaBundle } from '../../lib/automations/notifier.js';
 import { readSlackConfig } from '../../lib/slack/store.js';
 import { slackHostKey } from '../../lib/slack/config-token.js';
-import type { SlackHostView } from '../../lib/slack/contract.js';
+import { slackHostViewOf, type SlackHostView } from '../../lib/slack/contract.js';
 import type { LeaseKeeper } from '../../lib/handsfree/mac/lease-keeper.js';
 import { macSession } from '../routes/handsfree-mac.js';
 import { configureSlackHost } from '../routes/slack.js';
@@ -31,10 +31,11 @@ export async function startSlackSide(tg: TelegramHub): Promise<void> {
   };
   const view = (): SlackHostView => {
     if (!keeper || !keeper.available()) return { available: false, up: false, why: 'no_address' };
-    const s = keeper.slackHost();
-    return { available: true, up: s.up, why: s.up ? null : (s.refused ? 'refused' : 'starting') };
+    return slackHostViewOf(keeper.slackHost(), Date.now());
   };
-  configureSlackHost({ view, want });
+  // Try again also re-asks for the host: a want that never reached the keeper (no key yet) is made again.
+  const retry = async (): Promise<void> => { if (!keeper) return; if (readSlackConfig().config?.cfg) want(true); await keeper.retrySlack(); };
+  configureSlackHost({ view, want, retry });
   startSlackHubs(tg, {
     host: () => keeper?.slackHost().host ?? null,
     notify: (title, body) => { try { notifyViaBundle(title, body); } catch { /* no banner */ } },

@@ -532,6 +532,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/slack/mute': deny(SECRET),
   'POST /api/slack/remove': deny(SECRET),
   'POST /api/slack/disconnect': deny(SECRET),
+  'POST /api/slack/host/retry': deny(SECRET),
   'POST /api/telegram-readopt/:id/start': deny(SECRET, 'cross:deny'),
   // The ONE voice route the phone reaches (task the-hands-free-phone-sends-a-voice-message…): its
   // take, recorded on the phone, transcribed by the engine the owner chose on this Mac (local

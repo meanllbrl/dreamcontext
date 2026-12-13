@@ -9,8 +9,9 @@ import { AgentAvatar } from '../agents/AgentAvatar';
 import { BrandMark } from '../brand/BrandMark';
 import {
   SLACK_APPS_PAGE, SUPER_TARGET, agentOf, slackRoutes, useInvalidateSlack, useSlackStatus,
-  type SlackAgentStatus, type SlackStatusView,
+  type SlackAgentStatus, type SlackHostView, type SlackStatusView,
 } from '../../api/slack';
+import '../layout/newshell/StatusMark.css';
 import '../access/access.css';
 import './slack.css';
 
@@ -150,11 +151,107 @@ function ConfigForm({ canSave, onDone }: { canSave: boolean; onDone: () => void 
 
 // ─── Connected (drawing a1) ─────────────────────────────────────────────────
 
-/** The Slack address's state as a chip: up, starting, or why it is not. */
+/** The Slack address's state as a chip: up, starting (with the shared spinner), or why it is not. */
 function HostChip({ s }: { s: SlackStatusView }) {
   const { t } = useI18n();
-  const [key, tone] = s.host.up ? ['slack.host.up', 'good'] : s.host.why === 'refused' ? ['slack.host.refused', 'bad'] : s.host.why === 'no_address' ? ['slack.host.none', 'bad'] : ['slack.host.starting', 'wait'];
-  return <span className={`acc-chip slk-chip--${tone}`} data-testid="slack-host">{t(key)}</span>;
+  const h = s.host;
+  const [key, tone] = h.up ? ['slack.host.up', 'good']
+    : h.why === 'refused' ? ['slack.host.refused', 'bad']
+    : h.why === 'no_address' ? ['slack.host.none', 'bad']
+    : h.why === 'failed' ? ['slack.host.failed', 'bad']
+    : ['slack.host.starting', 'wait'];
+  return (
+    <span className={`acc-chip slk-chip--${tone}`} data-testid="slack-host">
+      {tone === 'wait' && <span className="ns-mark-spin slk-chip-spin" aria-hidden="true" />}
+      {t(key)}
+    </span>
+  );
+}
+
+const HOST_STEPS = ['address', 'tunnel', 'check'] as const;
+
+/** The step a start is on, 1-based (a failure with no step stops at the first). */
+function stepIndex(h: SlackHostView): number {
+  const i = h.step ? HOST_STEPS.indexOf(h.step) : 0;
+  return i < 0 ? 0 : i;
+}
+
+/** "2 min", "40 s": how long this start has run. */
+function elapsed(since: number, now: number): string {
+  const s = Math.max(0, Math.round((now - since) / 1000));
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min`;
+}
+
+/**
+ * The Slack address on its way (owner 2026-12-13: "progress, retry, loading"): its three steps
+ * with the one in progress spinning, how long it has run, and, when it cannot finish, the reason
+ * in plain words and Try again. Never "Starting" with nothing else: a start past its budget says so.
+ */
+function HostProgress({ s }: { s: SlackStatusView }) {
+  const { t } = useI18n();
+  const api = useApi();
+  const invalidate = useInvalidateSlack();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const h = s.host;
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  if (h.up || !h.available || h.why === 'refused') return null;
+  const failed = h.why === 'failed';
+  const at = stepIndex(h);
+  const retry = () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    slackRoutes(api).retryHost().then(invalidate).catch((e) => setError(failureText(e, t, t('slack.error.generic')))).finally(() => setBusy(false));
+  };
+  return (
+    <div className="slk-progress" data-testid="slack-host-progress" role="status" aria-live="polite">
+      <ol className="slk-psteps">
+        {HOST_STEPS.map((k, i) => {
+          const state = i < at ? 'done' : i > at ? 'todo' : failed ? 'bad' : 'now';
+          return (
+            <li key={k} className={`slk-pstep slk-pstep--${state}`} data-testid={`slack-host-step-${k}`} data-state={state}>
+              <span className="slk-pstep-mark" aria-hidden="true">
+                {state === 'done' ? '✓' : state === 'bad' ? '!' : state === 'now' ? <span className="ns-mark-spin" /> : i + 1}
+              </span>
+              <span className="slk-pstep-text">{t(`slack.host.step.${k}`)}</span>
+            </li>
+          );
+        })}
+      </ol>
+      {failed ? (
+        <>
+          <p className="acc-error" data-testid="slack-host-why">{t(`slack.host.err.${h.error ?? 'other'}`)}</p>
+          <p className="acc-hint">{t(h.error === 'no_room' ? 'slack.host.err.noRoomHint' : 'slack.host.keepsTrying')}</p>
+        </>
+      ) : (
+        <p className="acc-hint" data-testid="slack-host-elapsed">
+          {h.since ? t('slack.host.running').replace('{time}', elapsed(h.since, now)) : t('slack.host.usually')}
+        </p>
+      )}
+      {error && <p className="acc-error" role="alert">{error}</p>}
+      {failed && (
+        <div>
+          <button type="button" className="acc-btn" onClick={retry} disabled={busy} data-testid="slack-host-retry">
+            {busy ? t('slack.host.retrying') : t('access.retry')}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Why Add to Slack waits, in the address's real state (an agent row and a member's page). */
+export function hostWhy(h: SlackHostView, t: (k: string) => string): string | null {
+  if (h.up) return null;
+  if (!h.available) return t('slack.host.noAddress');
+  if (h.why === 'refused') return t('slack.host.refused.why');
+  if (h.why === 'failed') return t('slack.add.hostFailed');
+  return t('slack.add.hostStarting').replace('{n}', String(stepIndex(h) + 1));
 }
 
 function SlackConnected({ status: s, onRenew }: { status: SlackStatusView; onRenew: () => void }) {
@@ -192,6 +289,7 @@ function SlackConnected({ status: s, onRenew }: { status: SlackStatusView; onRen
           <span className="slk-fact-end"><HostChip s={s} /><span className="acc-chip">{t('slack.host.signed')}</span></span>
         </p>
         {s.host.why === 'refused' && <p className="acc-warn" role="alert">{t('slack.host.refused.why')}</p>}
+        <HostProgress s={s} />
       </div>
       <h3 className="slk-h">{t('slack.agents')}</h3>
       <ul className="slk-agents" aria-label={t('slack.agents')}>
@@ -247,7 +345,7 @@ export function AgentAction({ status: s, target, a }: { status: SlackStatusView;
   const { t } = useI18n();
   if (a?.state === 'installed') return <span className="acc-chip slk-chip--good">{t('slack.agent.in')}</span>;
   if (a?.state === 'url-set') return <span className="acc-chip slk-chip--wait">{t('slack.agent.waiting')}</span>;
-  return <AddButton target={target} disabledWhy={!s.host.up ? t(s.host.available ? 'slack.add.hostDown' : 'slack.host.noAddress') : null} />;
+  return <AddButton target={target} disabledWhy={hostWhy(s.host, t)} />;
 }
 
 /**

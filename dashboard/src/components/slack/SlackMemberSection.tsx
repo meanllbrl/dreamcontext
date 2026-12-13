@@ -6,7 +6,7 @@ import { DELETE_ARM_MS } from '../../lib/agentDraft';
 import { failureText } from '../../lib/failureText';
 import { useAgents } from '../../hooks/useAgents';
 import { agentOf, othersIn, slackAppLink, slackRoutes, useInvalidateSlack, useSlackStatus, SUPER_TARGET } from '../../api/slack';
-import { AddButton, AllowAgain } from './SlackSettings';
+import { AddButton, AllowAgain, hostWhy } from './SlackSettings';
 import '../access/access.css';
 import './slack.css';
 
@@ -48,7 +48,7 @@ export function SlackMemberSection({ slug, name }: { slug: string; name: string 
           </p>
           {a?.state === 'url-set'
             ? <AllowAgain target={slug} label={t('slack.allow.again')} />
-            : <AddButton target={slug} disabledWhy={!s.host.up ? t(s.host.available ? 'slack.add.hostDown' : 'slack.host.noAddress') : null} />}
+            : <AddButton target={slug} disabledWhy={hostWhy(s.host, t)} />}
           <p className="acc-hint">{t('slack.member.people').replace(/\{name\}/g, name)}</p>
         </>
       )}

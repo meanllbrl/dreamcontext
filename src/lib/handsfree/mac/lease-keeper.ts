@@ -93,6 +93,58 @@ export interface AppListenerLink {
   setProbeNonce(nonce: string | null): void;
 }
 
+/**
+ * Where a wanted Slack host's start stands (Settings › Slack shows it step by step): `address` =
+ * the edge is asked for its DNS record, `tunnel` = cloudflared is (re)started with its rule,
+ * `check` = the keeper probes that the tunnel reaches this Mac.
+ */
+export type SlackHostStep = 'address' | 'tunnel' | 'check';
+
+/** A Slack host start's failure in words the page can name (never the raw message). */
+export type SlackHostError = 'no_room' | 'edge_unreachable' | 'rate_limited' | 'edge_full' | 'lease_unreachable' | 'tunnel_failed' | 'other';
+
+export interface SlackHostState {
+  host: string | null;
+  up: boolean;
+  /** The edge refused the key, or is a build without App hosts. */
+  refused: boolean;
+  step: SlackHostStep | null;
+  /** When this start began (ms; the want, or the last Try again). Null when not wanted. */
+  since: number | null;
+  /** The last failure while the host was wanted and not live; null while none (or up). */
+  error: SlackHostError | null;
+}
+
+/**
+ * The App keys a lease asks for once the Slack host takes its place. The edge holds at most
+ * `cap` App-shaped hosts per Mac and the Slack host is one of them, so it never waits behind the
+ * Apps: warm keys (kept live only ahead of need, `optional`) give way, the last in cut order first.
+ * Keys asked for their own sake (a share, a widget, an App the owner opened) never do; only when
+ * they alone fill the cap is there no room (`noRoom`), which the Slack page then says.
+ */
+export function fitSlackHost(apps: readonly string[], slackKey: string, optional: ReadonlySet<string>, cap: number = LIMITS.appHostsPerSlug): { apps: string[]; noRoom: boolean } {
+  const out = apps.filter((k) => k !== slackKey);
+  while (out.length >= cap) {
+    let i = out.length - 1;
+    while (i >= 0 && !optional.has(out[i])) i--;
+    if (i < 0) break;
+    out.splice(i, 1);
+  }
+  if (out.length >= cap) return { apps: out.slice(0, cap), noRoom: true };
+  return { apps: [...out, slackKey], noRoom: false };
+}
+
+const slackErrorOf = (e: unknown): SlackHostError => {
+  if (e instanceof EdgeError) {
+    if (e.code === 'edge_unreachable' || e.code === 'rate_limited' || e.code === 'edge_full') return e.code;
+    return 'other';
+  }
+  const m = (e as Error)?.message ?? String(e);
+  if (m === 'lease_unreachable') return 'lease_unreachable';
+  if (m.startsWith('tunnel_failed') || m.startsWith('cloudflared')) return 'tunnel_failed';
+  return 'other';
+};
+
 /** The Slack ingress as the keeper needs it (slack-uye-botlari C3 H1). */
 export interface SlackHostLink {
   /** The Slack host's own key (`config.json` hostKey, App key shape). */
@@ -165,6 +217,12 @@ export class LeaseKeeper {
   /** The Slack host (slack-uye-botlari C3 H1): its App-shaped key and its ingress (port null = 503). */
   private slack: SlackHostLink | null = null;
   private slackNonce: string | null = null;
+  /** When the current Slack host start began (the want, or the last Try again); 0 = not wanted. */
+  private slackSince = 0;
+  /** The last failure of a pass that wanted the Slack host while it was not live. */
+  private slackError: unknown = null;
+  /** The keeper is probing its run now (the Slack page's `check` step). */
+  private probing = false;
   /** The wake standby runs: the base record is held with hands-free off (see setStandby). */
   private standby = false;
   private apps: string[] = [];
@@ -328,6 +386,7 @@ export class LeaseKeeper {
     if (same) return;
     this.slack?.setProbeNonce(null);
     if (this.slack && (!s || s.key !== this.slack.key)) this.refused.delete(this.slack.key);
+    if (!s || !this.slack || s.key !== this.slack.key) { this.slackSince = s ? (this.d.now ?? Date.now)() : 0; this.slackError = null; }
     this.slack = s;
     this.slackNonce = s ? randomBytes(16).toString('hex') : null;
     s?.setProbeNonce(this.slackNonce);
@@ -335,12 +394,38 @@ export class LeaseKeeper {
     await this.enqueue(async () => { await this.reconcileEdge(); await this.applyIngress(); });
   }
 
-  /** The Slack host as a page shows it: its name, whether it is live, whether the edge refused it. */
-  slackHost(): { host: string | null; up: boolean; refused: boolean } {
-    if (!this.slack) return { host: null, up: false, refused: false };
+  /**
+   * The Slack host as a page shows it: its name, whether it is live, whether the edge refused it,
+   * the step its start is on, when that start began and its last failure (so the page never says
+   * "starting" without saying how far, and names a failure instead of waiting forever).
+   */
+  slackHost(): SlackHostState {
+    if (!this.slack) return { host: null, up: false, refused: false, step: null, since: null, error: null };
     const edge = readEdgeRecord(this.home);
     const host = edge ? appHostname(edge.slug, this.slack.key) : null;
-    return { host, up: !!host && this.hosts().includes(host), refused: this.refused.has(this.slack.key) || this.edgeLacksAppHosts };
+    const up = !!host && this.hosts().includes(host);
+    const refused = this.refused.has(this.slack.key) || this.edgeLacksAppHosts;
+    const routed = !!host && !!this.lease && this.lease.hosts.includes(host);
+    const step: SlackHostStep | null = up ? null : !routed ? 'address' : this.probing ? 'check' : 'tunnel';
+    const noRoom = !up && !this.edgeLacksAppHosts && fitSlackHost(this.wantedApps(), this.slack.key, this.optional).noRoom;
+    const error: SlackHostError | null = up ? null : noRoom ? 'no_room' : this.slackError ? slackErrorOf(this.slackError) : null;
+    return { host, up, refused, step, since: this.slackSince || null, error };
+  }
+
+  /**
+   * Try again (the Slack page's button): a fresh start now, its clock and failure reset, no
+   * backoff wait. An edge once found without App hosts is asked again first.
+   */
+  async retrySlack(): Promise<void> {
+    if (!this.slack || this.closed) return;
+    this.slackSince = (this.d.now ?? Date.now)();
+    this.slackError = null;
+    this.refused.delete(this.slack.key);
+    this.clearRetry();
+    this.backoffMs = this.d.retryMs ?? KEEPER_RETRY_MS;
+    if (this.paused) return;
+    if (this.edgeLacksAppHosts) { await this.recheckAppHosts({ force: true }); return; }
+    await this.enqueue(async () => { await this.reconcileEdge(); await this.applyIngress(); });
   }
 
   private slackIngress(): { host: string; port: number | null } | null {
@@ -473,10 +558,17 @@ export class LeaseKeeper {
 
   /** What should be live: App hosts only while their listener is known and the edge has them. */
   private desired(): { base: boolean; apps: string[] } {
-    const apps = this.listener && !this.edgeLacksAppHosts ? this.apps.filter((k) => !this.shed.has(k)) : [];
-    // The Slack host needs no App listener and is never shed (its own exact rule routes it).
-    if (this.slack && !this.edgeLacksAppHosts && !apps.includes(this.slack.key)) apps.push(this.slack.key);
+    let apps = this.wantedApps();
+    // The Slack host needs no App listener and is never shed (its own exact rule routes it). It
+    // takes its place among the edge's App-shaped hosts first: appended to an already full set it
+    // made every lease call fail before it left this Mac (owner 2026-12-13, an hour on "Starting").
+    if (this.slack && !this.edgeLacksAppHosts) apps = fitSlackHost(apps, this.slack.key, this.optional).apps;
     return { base: !!this.hf || this.standby, apps };
+  }
+
+  /** The App keys that would be live without the Slack host (listener known, edge has them, not shed). */
+  private wantedApps(): string[] {
+    return this.listener && !this.edgeLacksAppHosts ? this.apps.filter((k) => !this.shed.has(k)) : [];
   }
 
   private desiredIngress(hosts: readonly string[], baseHostname: string): LeaseIngress {
@@ -517,6 +609,8 @@ export class LeaseKeeper {
     for (const k of [...this.refused.keys()]) {
       if (!d.apps.includes(k) || (edge && live.includes(appHostname(edge.slug, k)))) this.refused.delete(k);
     }
+    // The Slack page names this pass's failure (none once a pass went through or the host is live).
+    if (this.slack) this.slackError = edge && live.includes(appHostname(edge.slug, this.slack.key)) ? null : this.lastError;
     const liveApps = edge ? live.filter((h) => h !== edge.hostname) : [];
     const appsShort = d.apps.length > 0 && (!this.lease || !d.apps.every((k) => edge && live.includes(appHostname(edge.slug, k))));
     const stale = !!edge && ((live.includes(edge.hostname) && !d.base) || liveApps.some((h) => !d.apps.some((k) => appHostname(edge.slug, k) === h)));
@@ -704,6 +798,7 @@ export class LeaseKeeper {
     } catch (e) {
       this.lastError = e;
       if (this.hf) this.baseError = this.baseError ?? e;
+      if (this.slack) this.slackError = e;
       if (!this.sup) {
         // The restart itself failed: the lease has no tunnel any more.
         await this.endLease('tunnel_failed');
@@ -725,7 +820,11 @@ export class LeaseKeeper {
       header: t.header, path: t.path, budgetMs: KEEPER_PROBE_BUDGET_MS,
       onMiss: (m) => console.warn(`[lease-keeper] probe ${new URL(t.url).hostname}${t.path} missed after ${m.asks} asks; last: ${m.last}`),
     }));
-    let ok = target ? await probe(target) : true;
+    let ok = true;
+    if (target) {
+      this.probing = true;
+      try { ok = await probe(target); } finally { this.probing = false; }
+    }
     const baseHere = !!this.hf && rec.hosts.includes(rec.hostname);
     if (!ok && baseHere) {
       // The probe is the Mac asking itself; the phone reaching the listener is the real thing.
