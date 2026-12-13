@@ -89,6 +89,7 @@ import { SelectionScope } from './chat/SelectionBar';
 import { chatReplyRef, insertRef, nextAttachmentId, readScratch, setQuote, subscribeScratch } from './chat/composerScratch';
 import { ownerRefOf, messagePart, replyGroups, replyHeadsById as headsById, type ReplyHead } from './chat/replyLinks';
 import { PartStrip, ReplyStrip } from './chat/AgendaAboutStrip';
+import { replyQuote, type QuoteMedia, type ReplyQuote } from './chat/replyQuote';
 import { msgRef, splitPageContext } from '../../lib/superTypes';
 import { createHiddenRenderGate } from './chat/hiddenRenderGate';
 import { shouldInterruptChat } from './chat/interruptKey';
@@ -253,20 +254,34 @@ function primaryToolPath(input: unknown): string | null {
 
 /** What a strip or a section head reads of one owner message: his own words (without an About
  *  block it opened with), or a question card's answer, clipped to `max` characters. */
-function ownerQuote(it: ChatItem | undefined, max: number): string {
-  if (!it || it.kind !== 'user') return '';
+function ownerQuoteOf(it: ChatItem | undefined): ReplyQuote | null {
+  if (!it || it.kind !== 'user') return null;
   // The `[On page …]` block is the dock's own mark, never part of his words (owner 2026-10-25).
   const text = splitPageContext(it.text).text;
   const answer = parseSuperAnswer(text);
+  if (answer) return { words: answer.values.join(', ').replace(/\s+/g, ' ').trim(), media: null, count: 0 };
   // A message with several references reads as its words, part by part, never its header text.
-  const multi = answer ? null : splitAboutParts(text);
-  const own = multi && multi.parts.length >= 2
-    ? [multi.preamble, ...multi.parts.map((p) => p.words)].filter((w) => w.trim()).join(' · ')
-    : splitAbout(text).text;
-  const words = (answer ? answer.values.join(', ') : boardTagsAsWords(own)).replace(/\s+/g, ' ').trim();
+  // Board tags read as their names first, so the attachment pass keeps them as words.
+  const quoteOf = (words: string): ReplyQuote => replyQuote(boardTagsAsWords(words));
+  const multi = splitAboutParts(text);
+  if (multi.parts.length >= 2) {
+    const qs = [multi.preamble, ...multi.parts.map((p) => p.words)].map(quoteOf);
+    const firstMedia = qs.find((q) => q.media)?.media ?? null;
+    return { words: qs.map((q) => q.words).filter(Boolean).join(' · '), media: firstMedia, count: qs.reduce((n, q) => n + q.count, 0) };
+  }
+  // His words without the About/Reply block, the attachments read out of them (owner 2026-12-13:
+  // never a `[Picture 1: /Users/…` line, a path or a ref).
+  return quoteOf(splitAbout(text).text);
+}
+
+function ownerQuote(it: ChatItem | undefined, max: number): string {
+  const words = ownerQuoteOf(it)?.words ?? '';
   const chars = Array.from(words);
   return chars.length > max ? `${chars.slice(0, max - 1).join('').trimEnd()}…` : words;
 }
+
+/** The first thing he attached to a message, for a reply quote's preview. */
+const ownerMedia = (it: ChatItem | undefined): QuoteMedia | null => ownerQuoteOf(it)?.media ?? null;
 
 /** What the quest model reads of the live items, as a memo key. A streamed token replaces the
  *  items array but changes only an unfinished block's text, which the quest never reads (it
@@ -1434,7 +1449,7 @@ export function ChatPane({
   const replyHeadsCache = useRef<Map<string, ReplyHead[]>>(new Map());
   const replyHeads = useMemo(() => {
     if (!replyMap || !replyItems) return null;
-    const next = headsById(replyMap, replyItems, (id, max) => ownerQuote(replyItems.get(id), max), replyHeadsCache.current);
+    const next = headsById(replyMap, replyItems, (id, max) => ownerQuote(replyItems.get(id), max), replyHeadsCache.current, (id) => ownerMedia(replyItems.get(id)));
     replyHeadsCache.current = next;
     return next;
   }, [replyMap, replyItems]);
@@ -3148,6 +3163,7 @@ export function ChatPane({
         <ReplyStrip
           label={label}
           quotes={g.targets.slice(0, 3).map((id) => replyQuoteOf(id, many ? 40 : 80))}
+          media={many ? null : ownerMedia(replyItems?.get(g.targets[0]))}
           onJump={() => replyJumpRef.current.jumpToReplyTarget(g.targets[0])}
         />
       </div>
