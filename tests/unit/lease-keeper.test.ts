@@ -168,11 +168,15 @@ describe('an Apps-only lease (D4, D20: hands-free off)', () => {
     expect(readLeaseRecord(home)?.hosts).toEqual([host(K1)]);
   });
 
-  it('refuses a bad key or more than the per-Mac cap', async () => {
+  it('refuses a bad key or more than APP_KEYS_MAX; past the live cap it cuts (no edge routing: 10 asked)', async () => {
     const k = new LeaseKeeper(deps());
     await expect(k.setAppHosts(['NOPE'])).rejects.toBeInstanceOf(TypeError);
-    const many = Array.from({ length: 11 }, (_, i) => `${'abcdefghijk'[i]}bcd2345`);
+    const B = 'abcdefghijklmnopqrstuvwxyz234567';
+    const many = Array.from({ length: 101 }, (_, i) => `${B[Math.floor(i / 32) % 32]}${B[i % 32]}cd2345`);
     await expect(k.setAppHosts(many)).rejects.toBeInstanceOf(RangeError);
+    await k.setAppListener(listener());
+    await k.setAppHosts(many.slice(0, 11));
+    expect(edgeCalls().at(-1)).toBe(`lease ${JSON.stringify({ base: false, apps: many.slice(0, 10) })}`);
   });
 
   it('an empty set with hands-free off drops the lease: records, tunnel, files and keeper.json', async () => {

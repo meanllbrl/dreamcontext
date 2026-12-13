@@ -19,6 +19,7 @@ import {
 import { bytesToB64, randomBytes, randomId } from './crypto.js';
 import { count, nowS, poolLimits } from './db.js';
 import type { Env } from './env.js';
+import { appAllowance, isRouted } from './route.js';
 
 /** Labels no lease ever writes, whatever a caller sends. */
 const RESERVED = new Set(['', '@', '*', 'edge', 'www', 'mail', 'abuse']);
@@ -42,7 +43,27 @@ export interface HostRow { label: string; slug: string; lease_id: string; record
 /** The hosts a Mac asks for: its base record or not, and its App keys (validated, unique). */
 export interface HostSet { base: boolean; apps: string[] }
 
-export interface LeaseGrant { leaseId: string; hostname: string; hosts: string[]; accountTag: string; tunnelId: string; tunnelSecret: string }
+/** What every grant and reconcile answers on top of its record hosts (C2): routed keys and the allowance. */
+export interface Routing { routed: string[]; allowance: number }
+
+export interface LeaseGrant extends Routing { leaseId: string; hostname: string; hosts: string[]; accountTag: string; tunnelId: string; tunnelSecret: string }
+
+/**
+ * C2: split an asked set. Only the first `allowance` keys are live at all; of those, the routed
+ * ones need no record, and the unrouted ones get records for the first `appHostsPerSlug` in asked
+ * order. Pools are judged on the record set only.
+ */
+export function splitAsked(env: Env, slug: string, asked: HostSet): { records: HostSet; routing: Routing } {
+  // With routing off (ROUTE_KEYS empty) only records make an App live: the allowance can be no
+  // more than they hold, so a Mac never counts on addresses it cannot have.
+  const routingOn = (env.ROUTE_KEYS ?? '').trim() !== '';
+  const allowance = routingOn ? appAllowance(slug, env) : Math.min(appAllowance(slug, env), poolLimits(env).appHostsPerSlug);
+  const within = asked.apps.slice(0, allowance);
+  const routed = within.filter((k) => isRouted(appHostLabel(slug, k), env));
+  const routedSet = new Set(routed);
+  const unrouted = within.filter((k) => !routedSet.has(k)).slice(0, poolLimits(env).appHostsPerSlug);
+  return { records: { base: asked.base, apps: unrouted }, routing: { routed, allowance } };
+}
 
 /** The one base hostname a slug may own. Throws for anything that is not a registered-slug label. */
 export function leaseHostname(env: Env, slug: string): string {
@@ -53,14 +74,14 @@ export function leaseHostname(env: Env, slug: string): string {
 /**
  * Parse `{base, apps}` from a request body. `baseDefault` is the value of a missing `base`
  * (`POST /v1/lease`: true) or null when it is required (`PUT /v1/lease/hosts`). Null for anything
- * malformed: a non-boolean base, apps not unique APP_KEY_RE keys, more than `appHostsPerSlug`, or
- * an empty set (a lease always holds at least one host; with none wanted the Mac drops it).
+ * malformed: a non-boolean base, apps not unique APP_KEY_RE keys, more than `max` (APP_KEYS_MAX),
+ * or an empty set (a lease always holds at least one host; with none wanted the Mac drops it).
  */
-export function parseHostSet(body: Record<string, unknown>, baseDefault: boolean | null, perSlug: number): HostSet | null {
+export function parseHostSet(body: Record<string, unknown>, baseDefault: boolean | null, max: number): HostSet | null {
   const base = body.base === undefined && baseDefault !== null ? baseDefault : body.base;
   if (typeof base !== 'boolean') return null;
   const raw = body.apps === undefined ? [] : body.apps;
-  if (!Array.isArray(raw) || raw.length > perSlug) return null;
+  if (!Array.isArray(raw) || raw.length > max) return null;
   if (!raw.every((k): k is string => typeof k === 'string' && APP_KEY_RE.test(k))) return null;
   if (new Set(raw).size !== raw.length) return null;
   if (!base && raw.length === 0) return null;
@@ -167,10 +188,11 @@ const staleBatch = (e: unknown): boolean => e instanceof CfError && e.status >= 
  * do not fit is granted without them; any failure after the tunnel exists deletes what this run
  * made.
  */
-export async function writeLease(env: Env, slug: string, net: string, asked: HostSet): Promise<LeaseGrant> {
+export async function writeLease(env: Env, slug: string, net: string, whole: HostSet): Promise<LeaseGrant> {
   const hostname = leaseHostname(env, slug);
   const mac = await env.DB.prepare("SELECT slug FROM macs WHERE slug = ?1 AND status = 'active'").bind(slug).first();
   if (!mac) throw new LeaseRefused('bad_request');
+  const { records: asked, routing } = splitAsked(env, slug, whole);
   const old = await leaseOf(env, slug);
   const verdict = await judgePools(env, slug, net, asked, await hostRowsOf(env, slug));
   if (verdict.base === 'full') throw await refuse(env, 'base');
@@ -217,7 +239,7 @@ export async function writeLease(env: Env, slug: string, net: string, asked: Hos
   // The previous lease's records are gone and its row replaced. A failure here is counted by
   // cf.ts and the cron's leftover sweep deletes that tunnel (a `dc-<slug>-…` no row holds).
   if (old) await deleteTunnel(env, old.tunnel_id).catch(() => undefined);
-  return { leaseId, hostname, hosts: wanted.map((w) => fqdn(env, w.label)), accountTag: env.ACCOUNT_ID, tunnelId: tunnel.id, tunnelSecret: secret };
+  return { leaseId, hostname, hosts: wanted.map((w) => fqdn(env, w.label)), accountTag: env.ACCOUNT_ID, tunnelId: tunnel.id, tunnelSecret: secret, ...routing };
 }
 
 /**
@@ -225,10 +247,12 @@ export async function writeLease(env: Env, slug: string, net: string, asked: Hos
  * (deletes and posts). When the batch fails on a stale record id, the slug's lease records are
  * listed once and the batch is rebuilt from what exists and retried once. A refused App set while
  * the base record is being added keeps the base (it is never refused for its App hosts) with the
- * App hosts already held. Returns every hostname now live.
+ * App hosts already held. Returns every record hostname now live, with the routed keys and the
+ * allowance (C2).
  */
-export async function reconcileHosts(env: Env, slug: string, leaseId: string, asked: HostSet): Promise<string[]> {
+export async function reconcileHosts(env: Env, slug: string, leaseId: string, whole: HostSet): Promise<{ hosts: string[] } & Routing> {
   leaseHostname(env, slug);
+  const { records: asked, routing } = splitAsked(env, slug, whole);
   const lease = await leaseOf(env, slug);
   if (!lease || lease.lease_id !== leaseId) throw new LeaseRefused('not_found');
   const held = await hostRowsOf(env, slug);
@@ -283,7 +307,20 @@ export async function reconcileHosts(env: Env, slug: string, leaseId: string, as
     if (made.size) await dnsBatch(env, [...made.values()], []).catch(() => undefined);
     throw new LeaseRefused('not_found');
   }
-  return rows.map((r) => fqdn(env, r.label));
+  return { hosts: rows.map((r) => fqdn(env, r.label)), ...routing };
+}
+
+/**
+ * Would reconciling `leaseId` to `whole` change nothing? True when the lease is live and its rows
+ * are exactly the record set `whole` asks for. The Mac's 15-min refresh re-PUTs an unchanged set;
+ * it costs no Cloudflare call and must not spend the slug's host updates of the day.
+ */
+export async function hostsUnchanged(env: Env, slug: string, leaseId: string, whole: HostSet): Promise<boolean> {
+  const lease = await leaseOf(env, slug);
+  if (!lease || lease.lease_id !== leaseId) return false;
+  const wanted = labelsOf(slug, splitAsked(env, slug, whole).records).map((w) => w.label).sort();
+  const held = (await hostRowsOf(env, slug)).filter((r) => r.lease_id === leaseId).map((r) => r.label).sort();
+  return wanted.length === held.length && wanted.every((l, i) => l === held[i]);
 }
 
 /**

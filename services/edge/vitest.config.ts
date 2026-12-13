@@ -23,6 +23,8 @@ export default defineConfig(async () => {
             ZONE_ID: 'zone-test',
             ACCOUNT_ID: 'acct-test',
             MIN_CLIENT_VERSION: '0.41.0',
+            // The record path is what most files test; route.test.ts sets ROUTE_KEYS per case.
+            ROUTE_KEYS: '',
           },
           outboundService: fakeCf,
         },

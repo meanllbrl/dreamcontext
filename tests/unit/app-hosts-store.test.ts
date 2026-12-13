@@ -224,7 +224,9 @@ describe('desiredAppHosts (C2 + W-D3)', () => {
     expect(out.keys).toEqual([...shares, recs[2], recs[4]]);
     expect(out.cut).toEqual([recs[3]]);
     expect(hostCapReached({ ...input, cap: 2 }, 'w1')).toBe(true);
-    expect(hostCapReached({ ...input, cap: 2 }, 's1')).toBe(false);
+    // Open shares AND widgets of the other Apps fill the cap (app-adres-sicaklik C4): s2 + w1 = 2.
+    expect(hostCapReached({ ...input, cap: 2 }, 's1')).toBe(true);
+    expect(hostCapReached({ ...input, cap: 3 }, 's1')).toBe(false);
   });
 
   it('keeps stored Apps of exposed projects warm while a kept phone exists, after owner Apps, never past the cap', () => {

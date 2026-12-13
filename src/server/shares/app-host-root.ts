@@ -46,6 +46,8 @@ export interface KeeperView {
   /** Ask the edge again whether it serves App hosts now; true when it does (bounded, throttled). */
   recheckAppHosts(): Promise<boolean>;
   on(event: 'hostsChanged', fn: (e: { hosts: string[] }) => void): () => void;
+  /** How many App addresses may be live (the edge's allowance while it routes, else 10; C4). */
+  liveCap?(): number;
 }
 
 export interface AppHostRootDeps {
@@ -162,6 +164,7 @@ export function createAppHostRoot(d: AppHostRootDeps): AppHostRoot {
     return {
       records: d.store.list().filter((r) => byHash.has(r.appHash)),
       stopped: stoppedSet, exposed, widgetOn: d.widgetOn(), keptDevices: d.keptDevices(), now: d.now(),
+      cap: d.keeper.liveCap?.() ?? APP_HOSTS_PER_SLUG,
     };
   };
 
@@ -237,7 +240,8 @@ export function createAppHostRoot(d: AppHostRootDeps): AppHostRoot {
     let next: DesiredAppHosts;
     try {
       mintWarmKeys();
-      next = withGrace(desiredAppHosts(inputs()), APP_HOSTS_PER_SLUG);
+      const input = inputs();
+      next = withGrace(desiredAppHosts(input), input.cap ?? APP_HOSTS_PER_SLUG);
     } catch (e) {
       d.log(`[app-hosts] could not read the App host inputs: ${(e as Error).message}`);
       return;
@@ -315,7 +319,7 @@ export function createAppHostRoot(d: AppHostRootDeps): AppHostRoot {
     }
     if (rec.stoppedByOwner) return { ok: false, status: 409, code: 'app_stopped', message: 'Bu app Mac\'te durduruldu; önce Mac\'te başlat.' };
     const input = inputs();
-    if (hostCapReached(input, appHash)) return { ok: false, status: 409, code: 'host_cap', message: 'Bu Mac\'te aynı anda en fazla 10 app telefona açık olur.' };
+    if (hostCapReached(input, appHash)) return { ok: false, status: 409, code: 'host_cap', message: `Bu Mac'in ${input.cap ?? APP_HOSTS_PER_SLUG} canlı App adresinin hepsi açık paylaşım ve widget'larda; sınırın ötesinde.` };
     const key = d.store.ensureKey(appHash);
     // The newest ticket puts this App first among the owner's Apps (C2), then the host comes up.
     const ticket = d.store.mintOwnerOpen(key, deviceId);

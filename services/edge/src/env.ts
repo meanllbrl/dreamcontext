@@ -15,6 +15,13 @@ export interface Env {
   APP_HOSTS_PER_SLUG?: string;
   APP_HOSTS_PER_NET?: string;
   HOST_UPDATES_PER_SLUG_DAY?: string;
+  /**
+   * Zero-record App routing (route.ts): `ROUTE_KEYS` = `<slug>-<key>` labels routed without a
+   * record (comma or space separated), `*` = all, unset/empty = none. `APP_ALLOWANCE` = live App
+   * addresses per Mac (integer 0..APP_KEYS_MAX, unset = 25).
+   */
+  ROUTE_KEYS?: string;
+  APP_ALLOWANCE?: string;
   /** Secrets (wrangler secret put): never in wrangler.toml, never logged. */
   CF_API_TOKEN: string;
   ADMIN_KEY: string;

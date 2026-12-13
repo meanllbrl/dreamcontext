@@ -2,8 +2,9 @@
  * dc-edge: the dreamcontext.app edge Worker. Gives each Mac, without an account, a permanent
  * `<slug>.<zone>` address plus one `<slug>-<key>.<zone>` host per App it serves, and leases it a
  * Cloudflare tunnel only while it wants one (hands-free on, or any App host); relays a paired
- * phone's signed wake to the Mac's standby socket. Our code is never in the traffic path: the
- * lease's CNAMEs point at the Mac's own tunnel.
+ * phone's signed wake to the Mac's standby socket. The lease's CNAMEs point at the Mac's own
+ * tunnel; an App host the edge ROUTES (route.ts) has no record and passes this Worker untouched,
+ * re-resolved to its slug's base name, only when a Worker route covers it (none by default).
  *
  * G8: the `Cookie` header is deleted before any handling; nothing logs an IP, a body or a token
  * (Workers Logs and tail are off in wrangler.toml); IP-keyed rows hold day-salted hashes only.
@@ -13,12 +14,13 @@ import { verifyMacCall, versionBelow } from './auth.js';
 import { MacBox } from './box.js';
 import { CfError } from './cf.js';
 import {
-  EDGE_API_VERSION, KID_RE, LEASE_ID_RE, LIMITS, NONCE_RE, SIG_SKEW_S, SLUG_LENGTH, SLUG_RE, WAKE_FIELDS, wakeString, type EdgeErrorCode,
+  APP_KEYS_MAX, EDGE_API_VERSION, KID_RE, LEASE_ID_RE, LIMITS, NONCE_RE, SIG_SKEW_S, SLUG_LENGTH, SLUG_RE, WAKE_FIELDS, wakeString, type EdgeErrorCode,
 } from './contract.js';
 import { b64urlToBytes, isP256PublicJwk, safeEqual, verifyP256, type P256Jwk } from './crypto.js';
 import { clientIp, count, dayOf, hashClient, hit, netOf, nowS, peek, poolLimits, prune, takeNonce, unhit } from './db.js';
 import type { Env } from './env.js';
-import { LeaseRefused, deleteLease, hostCounts, liveLeaseCount, parseHostSet, reapOrphans, reconcileHosts, writeLease } from './lease.js';
+import { LeaseRefused, deleteLease, hostCounts, hostsUnchanged, liveLeaseCount, parseHostSet, reapOrphans, reconcileHosts, writeLease } from './lease.js';
+import { routeHost } from './route.js';
 import { issueSlug } from './slug.js';
 
 export { MacBox };
@@ -127,7 +129,7 @@ async function lease(env: Env, req: Request): Promise<Response> {
   if (s.status === 'banned') return fail(env, 403, 'banned');
   if (s.status !== 'active') return fail(env, 404, 'unknown_slug');
   if (env.MIN_CLIENT_VERSION && versionBelow(s.clientVersion, env.MIN_CLIENT_VERSION)) return fail(env, 426, 'client_too_old');
-  const set = parseHostSet(s.body, true, poolLimits(env).appHostsPerSlug);
+  const set = parseHostSet(s.body, true, APP_KEYS_MAX);
   if (!set) return fail(env, 400, 'bad_request');
   const net = await hashClient(env, netOf(clientIp(req), 'lease'));
   const onNet = await env.DB.prepare('SELECT COUNT(*) AS n FROM leases WHERE net = ?1 AND slug != ?2').bind(net, s.slug).first<{ n: number }>();
@@ -152,11 +154,12 @@ async function leaseHosts(env: Env, req: Request): Promise<Response> {
   if (env.MIN_CLIENT_VERSION && versionBelow(s.clientVersion, env.MIN_CLIENT_VERSION)) return fail(env, 426, 'client_too_old');
   const limits = poolLimits(env);
   const leaseId = typeof s.body.leaseId === 'string' && LEASE_ID_RE.test(s.body.leaseId) ? s.body.leaseId : null;
-  const set = parseHostSet(s.body, null, limits.appHostsPerSlug);
+  const set = parseHostSet(s.body, null, APP_KEYS_MAX);
   if (!leaseId || !set) return fail(env, 400, 'bad_request');
-  if (await hit(env, `hosts:${s.slug}`, dayOf(), 86400) > limits.hostUpdatesPerSlugDay) return fail(env, 429, 'rate_limited', { retryAfter: secondsToUtcMidnight() });
+  // The Mac's 15-min refresh of an unchanged set is not an update: it spends nothing of the day.
+  if (!(await hostsUnchanged(env, s.slug, leaseId, set)) && await hit(env, `hosts:${s.slug}`, dayOf(), 86400) > limits.hostUpdatesPerSlugDay) return fail(env, 429, 'rate_limited', { retryAfter: secondsToUtcMidnight() });
   try {
-    return json(200, { hosts: await reconcileHosts(env, s.slug, leaseId, set) });
+    return json(200, await reconcileHosts(env, s.slug, leaseId, set));
   } catch (e) {
     return leaseFailure(env, e, 'hosts');
   }
@@ -318,8 +321,9 @@ async function route(env: Env, req: Request): Promise<Response> {
   const p = url.pathname;
   const m = req.method;
   // `hosts`: this build serves App hosts (`PUT /v1/lease/hosts`). A Mac whose lease came from an older
-  // edge reads it to learn the redeploy happened and asks for its App hosts again.
-  if (m === 'GET' && p === '/v1/health') return json(200, { ok: true, v: EDGE_API_VERSION, hosts: true });
+  // edge reads it to learn the redeploy happened and asks for its App hosts again. `routes`: this
+  // build takes up to APP_KEYS_MAX keys and answers `routed` + `allowance` (zero-record routing).
+  if (m === 'GET' && p === '/v1/health') return json(200, { ok: true, v: EDGE_API_VERSION, hosts: true, routes: true });
   if (m === 'POST' && p === '/v1/register') return register(env, req);
   if (m === 'POST' && p === '/v1/lease') return lease(env, req);
   if (m === 'DELETE' && p === '/v1/lease') return unlease(env, req);
@@ -334,8 +338,16 @@ async function route(env: Env, req: Request): Promise<Response> {
   return fail(env, 404, 'not_found');
 }
 
+/** C1: the edge's own API lives on the apex and `edge.<zone>` only. */
+function isApiHost(env: Env, req: Request): boolean {
+  const host = new URL(req.url).hostname.toLowerCase();
+  return host === env.ZONE_NAME || host === `edge.${env.ZONE_NAME}`;
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    // S1: a user-content host never reaches scrub, the API router or D1; its request goes on as is.
+    if (!isApiHost(env, request)) return routeHost(request, env);
     return route(env, scrub(request));
   },
   async scheduled(_c: ScheduledController, env: Env): Promise<void> {
