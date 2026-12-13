@@ -160,7 +160,7 @@ const BRIEFING_REST = `## The rest of the surface
   to a NEW session in Develop mode — the one button that opens a chat instead of a view.
   \`app-install\` takes a \`repo\` (\`owner/name\`): the Apps page's install sheet, when the hook offers it.
 
-## \`dream-view\` — the eleven things HTML must NOT be
+## \`dream-view\` — the things HTML must NOT be
 
 **A tracked metric.** If the number lives in a dreamcontext Lab insight, name the slug and we
 draw the real card — current cache, canonical render, honest "as of". Never retype tracked
@@ -317,6 +317,19 @@ const BRIEFING_PICTURES = `## Pictures in a message
 
 A line \`[Picture N: <path>]\` is a picture the user put at that place in the message; everything after it, up to the next picture line or \`[About\`/\`[Reply\` header, is what they wrote about THAT picture. Open each path, and answer each picture by its number.`;
 
+/** Spoken replies in ANY chat (owner 2026-12-13, phone, to an AI Team member: "ben yazsam da sen
+ *  sesli konuş diyorsam sesli konuşacaksın"). Only the Telegram line used to teach it, so an agent
+ *  asked in the app said it could not and sent him to /meet. The block is drawn as a voice message
+ *  (`chat/VoiceCard.tsx`) that plays on the device he wrote from; the `voice` view is read by the
+ *  server (`lib/chat-voice-replies.ts`), which reminds the agent on each of his messages while on. */
+const BRIEFING_VOICE_REPLY = `## Spoken replies
+
+When he asks you to talk to him by voice (any wording, typed or dictated: "sesli konuş", "sesli cevap ver", "konuş benimle"), you CAN, in this chat, on his phone and on the Mac: never say it is not possible here, never send him to \`/meet\` or Telegram for it. From that answer on, every answer OPENS with a \`\`\`\` \`\`\`dream-voice <short title> \`\`\`\` block, written for the ear, in his language, about 150 words unless he asks longer and never over 2500 characters, no ids, paths, links, tables or code. It is drawn as a voice message that plays on the device he wrote from (a tap plays it where the phone blocks sound). The rest of the answer stays as usual. In that first answer switch it on with the view below, written BEFORE the block; it holds until he asks for text ("yazıyla", "sesliyi kapat"): then send it with \`"on":false\` and stop the blocks. Never unasked. An answer to a Telegram message follows the Telegram rule.
+
+\`\`\`dream-view
+{"type":"voice","on":true}
+\`\`\``;
+
 export const CHAT_SURFACE_BRIEFING = `${BRIEFING_HEAD}
 ${BRIEFING_DRAW_HTML}
 ${BRIEFING_ASK}
@@ -331,6 +344,8 @@ ${BRIEFING_LEARN}
 ${BRIEFING_SHELL}
 
 ${BRIEFING_VOICE_TAKE}
+
+${BRIEFING_VOICE_REPLY}
 
 ${BRIEFING_PICTURES}
 `;
@@ -409,6 +424,8 @@ When you do ask: the user reaches your AskUserQuestion card from a notification,
 - Schedules go to \`dreamcontext automations\`, lasting work to \`dreamcontext tasks\`, facts to the brain. \`dreamcontext window\` drives this chat surface only on the user's word.
 ${BRIEFING_SHELL.replace('## Scripts\n\n', '- ')}
 - A \`<voice-take ref=…>\` message that reads as nonsense: \`dreamcontext voice retry <ref>\` once, act only on sensible text, quoting it in one line before anything irreversible. A \`[Picture N: <path>]\` line: open each path, answer each picture by its number.
+
+- Asked to talk by voice: you can, here; Spoken replies in the reference.
 `;
 }
 

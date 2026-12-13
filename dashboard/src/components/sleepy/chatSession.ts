@@ -3,6 +3,8 @@ import { ApiClient } from '../../api/client';
 import { SpeechQueue, type SpokenChunk, type StopReason } from '../../lib/voice/speechQueue';
 import { turnTrace } from '../../lib/voice/turnTrace';
 import { readAloudEnabled } from '../../lib/voice/readAloud';
+import { primeReplyPlayer, stopAnyReply } from '../../lib/voice/replyPlayer';
+import { readVoiceDirectiveText } from '../../../../src/lib/chat-voice-replies.js';
 import { lendContext as lendCueContext } from '../../lib/voice/cuePlayer';
 import { splitNotchCue, stripNotchCue, presentationOf, type NotchCue } from '../../lib/notchCue';
 import { splitReplyMark, type ReplySection } from '../../lib/replyMark';
@@ -682,6 +684,14 @@ export interface ChatSession {
    * the text evaporate.
    */
   steer: (text: string) => boolean;
+  /**
+   * May the `dream-voice` card at `placeKey` (`<item id>:<segment>`) play by itself? True ONCE,
+   * for the first such card of a LIVE answer to a message THIS device sent in its current turn
+   * (owner 2026-12-13: asked for voice, he hears it where he wrote). Never a replayed card, never
+   * an answer to a Telegram or server turn, never a hidden page, and never while this pane's own
+   * speech already reads the turn aloud (the Assistant, a spoken Super turn): no double speech.
+   */
+  claimVoiceAutoplay: (placeKey: string) => boolean;
   /** Whether {@link steer} would land right now, for callers that must decide BEFORE they
    *  have text to send (labelling ⏎, enabling a row's "Send now"). */
   canSteer: () => boolean;
@@ -1379,6 +1389,55 @@ export function createChatSession(
     spokenChars.set(itemId, full.length);
   }
 
+  // ── Spoken replies (owner 2026-12-13): the answer's voice plays on the device he wrote from ──
+  /** Armed when THIS client writes his message, cleared when that turn ends: the answer's first
+   *  `dream-voice` card may then play by itself (`claimVoiceAutoplay`). `at` keeps a card of an
+   *  older item (a replay, a re-render) from claiming it. */
+  let voiceAutoplay: { at: number; until?: number } | null = null;
+  /** The card that claimed it last, so the same card asking twice is answered the same. */
+  let claimedVoiceKey: string | null = null;
+  /** This pane's own speech reads the current turn aloud already. */
+  function speechReadsTurn(): boolean {
+    if (!speech || !readAloudEnabled()) return false;
+    return mode === 'assistant' || (mode === 'super' && voiceTurn);
+  }
+  function claimVoiceAutoplay(placeKey: string): boolean {
+    // The same card asking again (a re-mount, StrictMode's double effect) keeps its answer.
+    if (placeKey === claimedVoiceKey) return true;
+    const armed = voiceAutoplay;
+    if (!armed) return false;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
+    const itemId = placeKey.slice(0, placeKey.lastIndexOf(':'));
+    const item = conv.items.find((it) => it.id === itemId);
+    if (!item || item.kind !== 'text' || item.ts < armed.at) return false;
+    if (armed.until !== undefined && item.ts > armed.until) return false;
+    if (speechReadsTurn()) return false;
+    // Only where he asked: the newest `voice` view (the answer streaming now included) says on.
+    if (!voiceRepliesOn()) return false;
+    voiceAutoplay = null;
+    claimedVoiceKey = placeKey;
+    return true;
+  }
+  /** His message may ask for a spoken answer (any wording; only gates the phone's unlock). */
+  function mentionsVoice(text: string): boolean {
+    return /sesli|sesle|seslendir|konuş|dinlet|oku bana|voice|aloud|out loud|speak/u.test(text.toLocaleLowerCase('tr'));
+  }
+  /** He asked this chat to answer by voice and has not asked for text since: the newest `voice`
+   *  view in the conversation says so. Read only to unlock the phone's player on his send tap. */
+  function voiceRepliesOn(): boolean {
+    // Newest first, across the live items AND the replayed past: a reconnect or a resume moves
+    // the answer that turned it on into `history`, and that must not turn it off.
+    for (const list of [conv.items, conv.history]) {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const it = list[i];
+        if (it.kind !== 'text' || !it.text.includes('dream-view')) continue;
+        const said = readVoiceDirectiveText(it.text);
+        if (said !== null) return said;
+      }
+    }
+    return false;
+  }
+
   /** Speak the part of `full` that item `itemId` has not contributed yet. */
   function speakTail(itemId: string, full: string): void {
     if (!speech) return;
@@ -1510,6 +1569,7 @@ export function createChatSession(
     send,
     steer,
     canSteer: steerable,
+    claimVoiceAutoplay: (placeKey: string) => claimVoiceAutoplay(placeKey),
     enqueue,
     pauseQueue,
     editQueued,
@@ -2276,6 +2336,9 @@ export function createChatSession(
           lastResult: { success: ev.success, text: ev.text, costUsd: ev.costUsd, usage: ev.usage, numTurns: ev.numTurns, permissionDenials: ev.permissionDenials },
         };
         session.busy = false;
+        // The turn ended: its own answer may still mount its card (the whole answer and the end
+        // often land in one batch, before React draws it), but nothing written after now may.
+        if (voiceAutoplay && voiceAutoplay.until === undefined) voiceAutoplay = { ...voiceAutoplay, until: Date.now() };
         closeOpenBlocks();
         // The turn is over, so a trailing partial chunk will never be closed by more text.
         speech?.flushTurn();
@@ -2840,6 +2903,11 @@ export function createChatSession(
     const wire = own ? { ...frame, typed: true as const, own } : frame;
     try { ws.send(JSON.stringify(wire)); } catch { return false; }
     turnTrace.mark(vault, 'sent');
+    voiceAutoplay = { at: Date.now() };
+    // Still inside his tap: the phone's reply player is unlocked now, so the voice can play later.
+    // Also on the message that ASKS for voice (its answer turns it on); never on every send,
+    // since unlocking takes the phone's audio and would pause his music.
+    if (isMacPhoneSurface() && (voiceRepliesOn() || mentionsVoice(clean))) primeReplyPlayer();
     // The frame carried the text as it came (a resubmitted Telegram turn keeps its sentinel pair,
     // so the server honours its ref again, E1); the bubble shows the body and keeps the ref.
     const claim = parseTelegramClaim(clean);
@@ -2924,6 +2992,11 @@ export function createChatSession(
   function silenceSpeech(reason: StopReason = 'barge-in'): void {
     speech?.stop(reason);
     speech?.resume();
+    // A spoken reply playing by itself (any mode, a pane with no queue too) stops with him, and
+    // one still being made or not yet arrived in this turn no longer starts by itself.
+    stopAnyReply();
+    voiceAutoplay = null;
+    claimedVoiceKey = null;
   }
 
   /**

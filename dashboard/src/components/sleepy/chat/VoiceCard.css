@@ -56,3 +56,14 @@
 }
 .chat-voice-note { display: block; margin-top: var(--space-1); font-size: var(--font-size-xs); color: var(--color-text-tertiary); }
 .chat-voice-note[data-failed="true"] { color: var(--color-error); }
+
+/* The `voice` view: one quiet line saying spoken replies went on or off in this chat. */
+.chat-voice-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+.chat-voice-switch svg { width: 16px; height: 16px; flex: none; fill: currentColor; }

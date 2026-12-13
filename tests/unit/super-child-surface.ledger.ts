@@ -92,6 +92,16 @@ export const REWORDED: ReadonlyArray<readonly [string, string]> = [
 
 /** Ledgered to the reference file, under the same heading the full text has (it IS the full text). */
 export const TO_REFERENCE: readonly string[] = [
+  // Spoken replies (2026-12-13, sesli-cevap-her-yerde): the lean text says it can and points here.
+  "when he asks you to talk to him by voice",
+  "\"sesli konuş\", \"sesli cevap ver\", \"konuş",
+  "from that answer on, every answer opens ",
+  "it is drawn as a voice message that play",
+  "the rest of the answer stays as usual.",
+  "in that first answer switch it on with t",
+  "never unasked.",
+  "an answer to a telegram message follows ",
+  "{\"type\":\"voice\",\"on\":true}",
   "on telegram a link to a local picture, v",
   "use it.",
   "test: delete the block and keep the pros",

@@ -13,6 +13,7 @@ import { voicePrefs, refreshVoicePrefs, onVoicePrefs } from '../../../lib/voice/
 import { onSpeechMuted } from '../../../lib/voice/audioFocus';
 import { readAloudEnabled, onReadAloud } from '../../../lib/voice/readAloud';
 import { toggleReadAloud, wireReadAloudPersistence } from '../../../lib/voice/readAloudPersist';
+import { primeReplyPlayer } from '../../../lib/voice/replyPlayer';
 
 /** The exact text of the unspoken-answer notice, named so it can be RETRACTED without
  *  clobbering an unrelated message sharing the same row. */
@@ -1942,8 +1943,11 @@ export function Composer({
     setVoiceNotice('');
     draftAtTakeRef.current = liveRef.current.draft;
     session.bargeInSpeech?.();
+    // The phone's gesture for a spoken message: unlock the reply player now, since the take is
+    // sent seconds later, outside any gesture (the mic takes the audio anyway).
+    if (phoneVoice) primeReplyPlayer();
     voice.start();
-  }, [voiceEnabled, voice, session]);
+  }, [voiceEnabled, voice, session, phoneVoice]);
 
   const endTake = useCallback(() => {
     if (!voiceEnabled) return;

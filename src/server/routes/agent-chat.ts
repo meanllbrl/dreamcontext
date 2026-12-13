@@ -85,6 +85,7 @@ import {
   describeCheckoutClaim, describeCheckoutReset, readCheckoutDirective, readEditPaths,
 } from '../checkout-directive.js';
 import { clearSessionEdits, recordSessionEdit } from '../../lib/session-edits.js';
+import { VOICE_REPLIES_ON_TEXT, chatVoiceRepliesOn, readVoiceDirective, setChatVoiceReplies } from '../../lib/chat-voice-replies.js';
 import { forgetSessionFacts, readSessionFactsAsync } from '../../lib/session-facts.js';
 import { tabSessionEnv } from '../../lib/session-origin.js';
 import { claudeAwarePath } from '../../lib/claude-path.js';
@@ -4813,6 +4814,10 @@ export function startChatSession(
     // only what streams between `voice_turn` and `voice_turn_end`; an event turn never arms it.
     const voice = isSuper && spokenTexts.delete(text);
     if (voice) content.push({ type: 'text', text: OWNER_VOICE_TEXT });
+    // He asked this chat to answer by voice and has not asked for text again: every message of his
+    // says so, so a long or compacted conversation never drops back to text by itself. Only his own
+    // words here: a Telegram turn keeps its Telegram rule, and the server's own turns owe him nothing.
+    if (!tgSource && !serverWritten && !serverContinue && !text.startsWith('/') && chatVoiceRepliesOn(chatRegistryId)) content.push({ type: 'text', text: VOICE_REPLIES_ON_TEXT });
     // A dictated message (task sesli-giris-bozuk…): its take's ref, language and quality, so
     // the agent can `dreamcontext voice retry <ref>` a transcript that reads as nonsense.
     const take = voiceTakes.get(text);
@@ -5755,6 +5760,10 @@ export function startChatSession(
           }
         }
       }
+
+      // Spoken replies in this chat (lib/chat-voice-replies.ts): the agent switched them in its answer.
+      const voiceSaid = readVoiceDirective(obj);
+      if (voiceSaid !== null) setChatVoiceReplies(chatRegistryId, voiceSaid);
     }
   });
 
