@@ -4,57 +4,136 @@
  *    (branch kept) and this repo's own test temp folders older than a day (the full sweep:
  *    super-worktree-sweep.test.ts);
  *  - `super state` machine shows the 5 largest leftovers, Chrome copies measured, never removed;
- *  - the test temp prefixes it trusts are exactly the ones this repo's tests use (drift test).
+ *  - test temp is told from the product's by the suite's MARKED run root (`dc-testrun-*` holding
+ *    TEST_RUN_MARKER); an older folder counts as a test's only when no product code makes that name
+ *    (product list kept whole by a drift scan of src/ and the desktop's Rust).
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { PassThrough } from 'node:stream';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { TEST_TMP_PREFIXES } from '../../src/lib/super/test-tmp-prefixes.js';
-import { forgetLeftovers, isOurTestTmp, measureLeftovers, memoDiskUsage, oldTestTmp, shapeOf, SIZE_TRUST_MS } from '../../src/lib/super/disk-leftovers.js';
+import { basename, dirname, join, resolve } from 'node:path';
+import {
+  forgetLeftovers, isOurTestTmp, legacyTestTmp, measureLeftovers, memoDiskUsage, oldTestTmp, scanTestTmp, shapeOf, SIZE_TRUST_MS,
+  TEST_RUN_MARKER, TEST_RUN_PREFIX,
+} from '../../src/lib/super/disk-leftovers.js';
+import { PRODUCT_MKDTEMP_PREFIXES, PRODUCT_TMP_FAMILIES, productCouldOwn } from '../../src/lib/super/product-tmp-prefixes.js';
+import { LEGACY_TEST_TMP_PREFIXES } from '../../src/lib/super/test-tmp-prefixes.js';
 import { linkedReposFilePath } from '../../src/lib/linked-repos.js';
 import { canonicalRemote } from '../../src/lib/git-sync/origin-setup.js';
 import { createChildWorktree } from '../../src/lib/super/worktrees.js';
 
-// ── the prefix list, generated from the tests themselves ─────────────────────────────
+// ── which temp folders are a test's ──────────────────────────────────────────────────
 
-const PREFIX_FILE = resolve(__dirname, '../../src/lib/super/test-tmp-prefixes.ts');
-
-function testPrefixes(): string[] {
-  const out = new Set<string>();
-  const scan = (s: string) => {
-    for (const m of s.matchAll(/mkdtemp(?:Sync)?\(\s*(?:join\(\s*(?:tmpdir|os\.tmpdir)\(\)\s*,\s*|path\.join\(\s*(?:tmpdir|os\.tmpdir)\(\)\s*,\s*)?[`'"]([^`'"$]*)/g)) out.add(m[1]);
-    for (const m of s.matchAll(/mkdtemp(?:Sync)?\(\s*`\$\{(?:tmpdir|os\.tmpdir)\(\)\}\/([^`$]*)/g)) out.add(m[1]);
+/** Every name head the product makes under the temp folder, read from its sources. */
+function productTmpHeads(): { mkdtemp: string[]; other: string[] } {
+  const mkdtemp = new Set<string>();
+  const other = new Set<string>();
+  const TMP = String.raw`(?:(?:os\.)?tmpdir\(\)|realPath\((?:os\.)?tmpdir\(\)\))`;
+  const scanTs = (s: string) => {
+    // mkdtemp(join(tmpdir(), 'x-')): exactly `x-` + 6 characters.
+    for (const m of s.matchAll(new RegExp(String.raw`mkdtemp(?:Sync)?\(\s*join\(\s*${TMP}\s*,\s*'([^']+)'`, 'g'))) mkdtemp.add(m[1]);
+    // join(tmpdir(), `x-${...}`) or join(tmpdir(), 'x'): x and anything after it.
+    for (const m of s.matchAll(new RegExp(String.raw`join\(\s*${TMP}\s*,\s*\x60([^\x60$]*)`, 'g'))) other.add(m[1]);
+    for (const m of s.matchAll(new RegExp(String.raw`(?<!mkdtemp(?:Sync)?\(\s*)join\(\s*${TMP}\s*,\s*'([^']+)'`, 'g'))) other.add(m[1]);
+    // A prefix handed over in a constant or a field (PROBE_PREFIX, the model probes' `prefix:`).
+    if (/tmpdir\(\)/.test(s) || /prefix: '/.test(s)) {
+      for (const m of s.matchAll(/(?:const [A-Z_]*(?:PREFIX|DIR) = |prefix: )'((?:dc|dreamcontext)-[^']*)'/g)) mkdtemp.add(m[1]);
+    }
+  };
+  const scanRs = (s: string) => {
+    for (const m of s.matchAll(/temp_dir\(\)\s*\.join\(\s*format!\(\s*"([^"{]*)/g)) other.add(m[1]);
+    for (const m of s.matchAll(/temp_dir\(\)\s*\.join\(\s*"([^"]+)"/g)) other.add(m[1]);
   };
   const walk = (d: string) => {
+    if (!existsSync(d)) return;
     for (const f of readdirSync(d, { withFileTypes: true })) {
       const p = join(d, f.name);
-      if (f.isDirectory()) walk(p); else if (/\.(ts|tsx|mjs)$/.test(f.name)) scan(readFileSync(p, 'utf-8'));
+      if (f.isDirectory()) { if (f.name !== 'vendor' && f.name !== 'node_modules' && f.name !== 'target') walk(p); continue; }
+      if (/\.(ts|tsx|mjs)$/.test(f.name)) scanTs(readFileSync(p, 'utf-8'));
+      else if (f.name.endsWith('.rs')) scanRs(readFileSync(p, 'utf-8'));
     }
   };
-  walk(resolve(__dirname, '..'));
-  return [...out].filter(Boolean).sort();
+  walk(resolve(__dirname, '../../src'));
+  walk(resolve(__dirname, '../../desktop/src-tauri/src'));
+  // The suite's own run-root prefix is the TESTS', not the product's.
+  return { mkdtemp: [...mkdtemp].filter((h) => h && h !== TEST_RUN_PREFIX).sort(), other: [...other].filter((h) => h && !h.startsWith('/')).sort() };
 }
 
-describe('the test temp prefixes', () => {
-  it('match every mkdtemp prefix this repo\'s tests use (UPDATE_TEST_TMP_PREFIXES=1 rewrites them)', () => {
-    const want = testPrefixes();
-    if (process.env.UPDATE_TEST_TMP_PREFIXES === '1') {
-      const head = readFileSync(PREFIX_FILE, 'utf-8').split('export const')[0];
-      writeFileSync(PREFIX_FILE, `${head}export const TEST_TMP_PREFIXES: readonly string[] = [\n${want.map((p) => `  '${p}',`).join('\n').replace(/,$/, '')}\n];\n`);
-      return;
-    }
-    expect([...TEST_TMP_PREFIXES].sort()).toEqual(want);
+describe('the temp folders super clean may call a test\'s', () => {
+  it('the product list names every temp folder the product makes (drift scan of src/ and the desktop\'s Rust)', () => {
+    const { mkdtemp, other } = productTmpHeads();
+    expect(mkdtemp.length).toBeGreaterThan(10);
+    // A fixed mkdtemp prefix: listed (or under a family).
+    expect(mkdtemp.filter((h) => !productCouldOwn(h))).toEqual([]);
+    // Any other name the product builds: some family must cover its head.
+    expect(other.filter((h) => !PRODUCT_TMP_FAMILIES.some((f) => h.startsWith(f)))).toEqual([]);
+    for (const p of [...PRODUCT_MKDTEMP_PREFIXES, ...PRODUCT_TMP_FAMILIES]) expect(p).toMatch(/-$/);
   });
 
   it.each([
-    ['super-end-home-Ab12Cd', true], ['dc-ctx-watch-zz99ZZ', true],
-    ['super-end-home-', false], ['super-end-home-Ab12C', false], ['push-Ab12Cd', false],
-    ['com.google.Chrome.chrome_x_Ab12Cd', false], ['someone-elses-Ab12Cd', false],
-  ] as const)('%s is ours: %s', (name, want) => {
-    expect(isOurTestTmp(name)).toBe(want);
+    ['super-end-home-Ab12Cd', 'test'], ['dc-ctx-watch-zz99ZZ', 'test'], ['dc-board-chats-Ab12Cd', 'test'],
+    // The prefixes tests AND the product both use: never claimed.
+    ['dc-media-Ab12Cd', 'unsure'], ['dc-agy-probe-Ab12Cd', 'unsure'], ['dc-agy-models-Ab12Cd', 'unsure'], ['dc-design-core-Ab12Cd', 'unsure'],
+    ['super-end-home-', null], ['super-end-home-Ab12C', null], ['push-Ab12Cd', null],
+    ['com.google.Chrome.chrome_x_Ab12Cd', null], ['someone-elses-Ab12Cd', null], ['dc-board-Ab12Cd', 'unsure'],
+  ] as const)('%s: %s', (name, want) => {
+    expect(legacyTestTmp(name)).toBe(want);
+    expect(isOurTestTmp(name)).toBe(want === 'test');
+  });
+
+  it('every legacy prefix the product could also make is unsure, whatever else matches', () => {
+    for (const stem of LEGACY_TEST_TMP_PREFIXES) {
+      if (productCouldOwn(stem)) expect(legacyTestTmp(`${stem}Ab12Cd`)).not.toBe('test');
+    }
+  });
+
+  it('this run\'s own temp folder is the marked root the global setup made', () => {
+    const root = tmpdir();
+    expect(basename(root).startsWith(TEST_RUN_PREFIX)).toBe(true);
+    expect(existsSync(join(root, TEST_RUN_MARKER))).toBe(true);
+    // A test's folder lands inside it, whatever its prefix (a product one too).
+    const d = mkdtempSync(join(tmpdir(), 'dc-media-'));
+    expect(dirname(d)).toBe(root);
+    rmSync(d, { recursive: true, force: true });
+  });
+
+  describe('scanTestTmp', () => {
+    let tmp: string;
+    beforeEach(() => { tmp = mkdtempSync(join(tmpdir(), 'scan-test-tmp-')); });
+    afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+    const old = (p: string) => { const t = (Date.now() - 3 * 86_400_000) / 1000; utimesSync(p, t, t); };
+    const dir = (name: string, marker = false) => {
+      const p = join(tmp, name); mkdirSync(p);
+      if (marker) writeFileSync(join(p, TEST_RUN_MARKER), 'x');
+      writeFileSync(join(p, 'f'), 'x');
+      old(p);
+      return p;
+    };
+
+    it('removes marked run roots and test-only legacy names; keeps product names as unsure and everything else untouched', async () => {
+      const run = dir(`${TEST_RUN_PREFIX}Ab12Cd`, true);
+      const unmarked = dir(`${TEST_RUN_PREFIX}Zz99Zz`);
+      const legacy = dir('super-end-home-Qq11Ww');
+      const media = dir('dc-media-Ab12Cd');
+      const probe = dir('dc-agy-probe-Ab12Cd');
+      const board = dir('dc-board-Ab12Cd');
+      dir('someone-elses-Ab12Cd');
+      const fresh = join(tmp, `${TEST_RUN_PREFIX}Fr35hh`); mkdirSync(fresh); writeFileSync(join(fresh, TEST_RUN_MARKER), 'x');
+      // A symlink named like a run root, pointing at a marked folder elsewhere: never ours.
+      const elsewhere = dir('elsewhere', true);
+      symlinkSync(elsewhere, join(tmp, `${TEST_RUN_PREFIX}Ln1kkk`));
+      // A marker that is a symlink is no marker.
+      const fakeMark = join(tmp, `${TEST_RUN_PREFIX}Fk1mrk`); mkdirSync(fakeMark);
+      symlinkSync(join(elsewhere, TEST_RUN_MARKER), join(fakeMark, TEST_RUN_MARKER)); old(fakeMark);
+
+      const got = await scanTestTmp(tmp);
+      expect(got.remove.sort()).toEqual([run, legacy].sort());
+      expect(got.unsure.sort()).toEqual([media, probe, board].sort());
+      expect(await oldTestTmp(tmp)).toEqual(got.remove);
+      expect(got.remove).not.toContain(unmarked);
+    });
   });
 });
 
@@ -199,6 +278,12 @@ describe('super clean', () => {
     const ours = join(fakeTmp, 'super-end-home-Zx98Yw');
     mkdirSync(ours); writeFileSync(join(ours, 'f'), 'x');
     const t = (Date.now() - 3 * 86_400_000) / 1000; utimesSync(ours, t, t);
+    // A marked run root of an old, killed test run: ours.
+    const runRoot = join(fakeTmp, `${TEST_RUN_PREFIX}Rn01dd`);
+    mkdirSync(runRoot); writeFileSync(join(runRoot, TEST_RUN_MARKER), 'x'); utimesSync(runRoot, t, t);
+    // The product's caption folder: a test prefix too, so never removed, however old.
+    const product = join(fakeTmp, 'dc-media-Pr0dct');
+    mkdirSync(product); writeFileSync(join(product, 'f'), 'x'); utimesSync(product, t, t);
     const chrome = join(fakeTmp, 'com.google.Chrome.chrome_url_fetcher_.Ab12Cd');
     mkdirSync(chrome);
 
@@ -238,11 +323,14 @@ describe('super clean', () => {
     for (const body of [{}, { dryRun: false }, { dryRun: true }]) {
       const dry = await call(body);
       expect(dry.status).toBe(200);
-      const plan = dry.json.result as { dryRun: boolean; items: Array<{ path: string; category: string }>; kept: Array<{ path: string; reason: string }> };
+      const plan = dry.json.result as { dryRun: boolean; items: Array<{ path: string; category: string }>; kept: Array<{ path: string; reason: string; count?: number }>; keptTotals: Record<string, { count: number }> };
       expect(plan.dryRun).toBe(true);
       // Our old test temp is ONE row for all its folders (thousands on a real machine).
       expect(plan.items.map((i) => i.path).sort()).toEqual([R(merged.path), R(unmerged.path), fakeTmp].sort());
-      expect(plan.items.find((i) => i.category === 'test-tmp')).toMatchObject({ count: 1 });
+      expect(plan.items.find((i) => i.category === 'test-tmp')).toMatchObject({ count: 2 });
+      // The product-named one is counted apart: not sure, not deleted.
+      expect(plan.kept.find((k) => k.reason === 'test-tmp-unsure')).toMatchObject({ path: fakeTmp, count: 1 });
+      expect(plan.keptTotals['test-tmp-unsure']).toMatchObject({ count: 1 });
       expect(plan.items.find((i) => i.category === 'test-tmp')).not.toHaveProperty('remove');
       expect(plan.items.find((i) => i.path === R(merged.path))?.category).toBe('child-worktree');
       expect(plan.items.find((i) => i.path === R(unmerged.path))?.category).toBe('child-worktree');
@@ -252,9 +340,11 @@ describe('super clean', () => {
     }
 
     const real = await call({ apply: true });
-    expect((real.json.result as { removed: string[] }).removed.sort()).toEqual([mergedReal, unmergedReal, ours].sort());
+    expect((real.json.result as { removed: string[] }).removed.sort()).toEqual([mergedReal, unmergedReal, ours, runRoot].sort());
     expect(existsSync(merged.path)).toBe(false);
     expect(existsSync(ours)).toBe(false);
+    expect(existsSync(runRoot)).toBe(false);
+    expect(existsSync(product)).toBe(true);
     // Kept: both branches (the unmerged one with its commit), a live child's worktree, Chrome's folder.
     expect(g(repo, 'branch', '--list', merged.branch)).toContain(merged.branch);
     expect(g(repo, 'log', '-1', '--format=%s', unmerged.branch)).toBe('work');

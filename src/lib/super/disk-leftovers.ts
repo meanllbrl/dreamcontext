@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
 import { promises as fsp } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, sep } from 'node:path';
-import { TEST_TMP_PREFIXES } from './test-tmp-prefixes.js';
+import { basename, dirname, join, sep } from 'node:path';
+import { LEGACY_TEST_TMP_PREFIXES } from './test-tmp-prefixes.js';
+import { productCouldOwn } from './product-tmp-prefixes.js';
 
 /**
  * What finished super work leaves on disk (field 2026-10-21: the disk fell to 3.7 GB under
@@ -31,12 +32,45 @@ export interface Leftover {
 /** Test temp older than this is a leftover (a running suite's folders are younger). */
 export const TEST_TMP_MIN_AGE_MS = 24 * 60 * 60_000;
 
-/** mkdtemp appends exactly 6 characters. A one-word prefix (`push-`) is too generic to claim. */
-export function isOurTestTmp(name: string): boolean {
-  if (name.length < 7) return false;
+/**
+ * The suite's own temp root: tests/setup/test-tmp-root.global.ts makes ONE `<tmp>/dc-testrun-XXXXXX`
+ * per run, writes {@link TEST_RUN_MARKER} in it and points TMPDIR there, so every folder a test (or
+ * the code it drives) makes lands inside it. The product never writes the marker: a folder with the
+ * name AND the marker is a test's, whatever prefixes live inside it.
+ */
+export const TEST_RUN_PREFIX = 'dc-testrun-';
+export const TEST_RUN_MARKER = '.dreamcontext-test-run';
+
+/** mkdtemp appends exactly 6 characters. */
+const MKDTEMP_TAIL = /^[A-Za-z0-9]{6}$/;
+
+/**
+ * A folder name left by a test before the marked root existed: `'test'` when only a test could
+ * have made it, `'unsure'` when its prefix is a test's but the product makes the same name too
+ * (product-tmp-prefixes.ts: `dc-media-`, `dc-agy-probe-`, ...), null when it is no test's.
+ */
+export function legacyTestTmp(name: string): 'test' | 'unsure' | null {
+  if (name.length < 7 || !MKDTEMP_TAIL.test(name.slice(-6))) return null;
   const stem = name.slice(0, -6);
-  if (!/^[A-Za-z0-9]{6}$/.test(name.slice(-6))) return false;
-  return TEST_TMP_PREFIXES.includes(stem) && stem.split('-').filter(Boolean).length >= 2;
+  // A one-word prefix (`push-`) is too generic to claim.
+  if (!LEGACY_TEST_TMP_PREFIXES.includes(stem) || stem.split('-').filter(Boolean).length < 2) return null;
+  return productCouldOwn(stem) ? 'unsure' : 'test';
+}
+
+/** A legacy name only a test could have made (the marked run root is checked on disk: {@link testTmpKind}). */
+export function isOurTestTmp(name: string): boolean {
+  return legacyTestTmp(name) === 'test';
+}
+
+/** What a direct child of the temp folder is, read from disk now. A symlink is never ours. */
+export async function testTmpKind(dir: string): Promise<'run' | 'test' | 'unsure' | null> {
+  const name = basename(dir);
+  try { if (!(await fsp.lstat(dir)).isDirectory()) return null; } catch { return null; }
+  if (name.startsWith(TEST_RUN_PREFIX)) {
+    if (!MKDTEMP_TAIL.test(name.slice(TEST_RUN_PREFIX.length))) return null;
+    try { return (await fsp.lstat(join(dir, TEST_RUN_MARKER))).isFile() ? 'run' : null; } catch { return null; }
+  }
+  return legacyTestTmp(name);
 }
 
 /**
@@ -141,15 +175,29 @@ export function defaultPlaces(projects: readonly string[], removableWorktrees?: 
   return { worktrees: join(homedir(), '.claude-worktrees'), tmp: tmpdir(), projects, removableWorktrees };
 }
 
-/** Our test temp folders in `tmp`, older than {@link TEST_TMP_MIN_AGE_MS}. */
-export async function oldTestTmp(tmp: string, now = Date.now()): Promise<string[]> {
-  const out: string[] = [];
+/**
+ * The test temp folders in `tmp` older than {@link TEST_TMP_MIN_AGE_MS}: `remove` holds the marked
+ * run roots and the legacy folders only a test could have made; `unsure` the legacy-named ones
+ * the product could have made too (counted, never removed).
+ */
+export async function scanTestTmp(tmp: string, now = Date.now()): Promise<{ remove: string[]; unsure: string[] }> {
+  const remove: string[] = [];
+  const unsure: string[] = [];
   for (const d of await dirs(tmp)) {
-    const name = d.slice(tmp.replace(/\/$/, '').length + 1);
-    if (!isOurTestTmp(name)) continue;
-    try { if (now - (await fsp.stat(d)).mtimeMs >= TEST_TMP_MIN_AGE_MS) out.push(d); } catch { /* raced */ }
+    const name = basename(d);
+    // Cheap name check first: tens of thousands of folders on a real machine.
+    if (!name.startsWith(TEST_RUN_PREFIX) && !legacyTestTmp(name)) continue;
+    const kind = await testTmpKind(d);
+    if (!kind) continue;
+    try { if (now - (await fsp.lstat(d)).mtimeMs < TEST_TMP_MIN_AGE_MS) continue; } catch { continue; }
+    (kind === 'unsure' ? unsure : remove).push(d);
   }
-  return out;
+  return { remove, unsure };
+}
+
+/** Our removable test temp folders in `tmp`, older than {@link TEST_TMP_MIN_AGE_MS}. */
+export async function oldTestTmp(tmp: string, now = Date.now()): Promise<string[]> {
+  return (await scanTestTmp(tmp, now)).remove;
 }
 
 /**

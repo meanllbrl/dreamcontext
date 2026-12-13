@@ -137,7 +137,7 @@ import { END_PARK_CONTEXT, findParkable, parkChat, parkedSince, type ParkOutcome
 import { readLimitSignal } from '../../lib/claude-limit-signal.js';
 import { SUCCESSOR_STOP_TEXT, ownershipWarnings, succeedChild } from '../../lib/super/succession.js';
 import { addToOutbox, keepFirstPrompt } from '../../lib/super/outbox.js';
-import { cachedLeftovers, defaultPlaces, diskUsage, forgetLeftovers, oldTestTmp } from '../../lib/super/disk-leftovers.js';
+import { cachedLeftovers, defaultPlaces, diskUsage, forgetLeftovers, scanTestTmp } from '../../lib/super/disk-leftovers.js';
 import { applySweep, holdForResume, machineGuards, noteWorkBranch, planSweep, publicPlan, removingWorktrees, sweepEnded } from '../../lib/super/worktree-sweep.js';
 import { readMachineFacts } from './machine.js';
 import { homedir, tmpdir } from 'node:os';
@@ -3855,7 +3855,8 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     }
     const take = async () => machineGuards(wtRoot, root, homedir(), live);
     const { guards, warnings, root: realRoot } = await take();
-    const plan = await planSweep({ root: realRoot, guards, testTmp: await oldTestTmp(tmpdir()), warnings });
+    const testTmp = await scanTestTmp(tmpdir());
+    const plan = await planSweep({ root: realRoot, guards, testTmp: testTmp.remove, testTmpUnsure: testTmp.unsure, warnings });
     if (!apply) { ok(res, { dryRun: true, ...publicPlan(plan) }); return; }
     const fresh = (await take()).guards;
     // Each removal is re-checked right before it acts and written into its child's OWN record
