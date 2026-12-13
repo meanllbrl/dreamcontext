@@ -17,6 +17,8 @@ export interface AccessPerson {
   status: PersonStatus;
   lines: AccessLine[];
   seen: string[];
+  /** The agents the person wrote to, newest first; `name: null` is the Super. */
+  asked?: { target: string; name: string | null }[];
   since: number;
   otherTeam?: true;
 }
@@ -26,12 +28,12 @@ export interface AccessPeople { people: AccessPerson[]; tools: string[]; tamper:
 export interface ListedTool { name: string; full: string; description: string }
 export type ServerTools = { server: string; ok: true; tools: ListedTool[] } | { server: string; ok: false; error: string };
 
-export type CardChoice = 'always' | 'once' | 'typed' | 'deny' | 'send' | 'drop';
+export type CardChoice = 'always' | 'once' | 'typed' | 'deny' | 'send' | 'drop' | 'approve' | 'reject';
 
-/** An open access or draft card, as the Mac shows it. */
+/** An open access, draft or (Slack) request card, as the Mac shows it. */
 export interface AccessCardView {
   id: string;
-  card: 'access' | 'draft';
+  card: 'access' | 'draft' | 'request';
   scope: AccessScope;
   target: string;
   roomTitle: string;
@@ -49,6 +51,10 @@ export interface AccessCardView {
   why?: string;
   files?: string[];
   voice?: string;
+  /** A request card: what the agent was asked to do, shown whole (slack-uye-botlari C2). */
+  summary?: string;
+  /** A Telegram copy of this card was sent (answering one closes the other). */
+  phone?: boolean;
   choices: { choice: CardChoice; label: string }[];
 }
 

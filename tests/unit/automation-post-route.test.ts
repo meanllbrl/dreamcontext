@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createAutomation, getAutomation } from '../../src/lib/automations/store.js';
+import { createAgent } from '../../src/lib/agents/store.js';
 import { handleAutomationsShow, handleAutomationsUpdate } from '../../src/server/routes/automations.js';
 import { OWNER_KEY_HEADER, setOwnerKey } from '../../src/server/owner-key.js';
 
@@ -95,5 +96,22 @@ describe('the dialog\'s post through the update route', () => {
 
   it('a post that is not a list is a 400', async () => {
     expect((await update(OWNER, { post: 'slack:C0URUN' })).status).toBe(400);
+  });
+});
+
+describe('a member routine\'s "Where the result goes" (slack-uye-botlari drawing d)', () => {
+  it('saves its post on the split path (owner key to add); My Telegram stays the member bot\'s', async () => {
+    createAgent(contextRoot, { slug: 'ege', title: 'Ege', prompt: 'Funnel.' });
+    createAutomation(contextRoot, { slug: 'ege-gunluk', title: 'Ege günlük', agent: 'ege', days: 'daily', at: '09:00' });
+    const at = async (headers: Record<string, string>, body: Record<string, unknown>) => {
+      const r = makeRes();
+      await handleAutomationsUpdate(req('POST', headers, body), r.res, { slug: 'ege-gunluk' }, contextRoot);
+      return r.status();
+    };
+    expect(await at(PAGE, { post: ['slack:C0URUN'] })).toBe(403);
+    expect(await at(OWNER, { post: ['slack:C0URUN'] })).toBe(200);
+    expect(getAutomation(contextRoot, 'ege-gunluk')!.post).toEqual(['slack:C0URUN']);
+    expect(await at(PAGE, { post: [] })).toBe(200);
+    expect(getAutomation(contextRoot, 'ege-gunluk')!.post ?? []).toEqual([]);
   });
 });

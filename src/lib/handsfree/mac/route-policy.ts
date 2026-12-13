@@ -523,16 +523,14 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/access/cards': deny(SECRET),
   'POST /api/access/cards/:id': deny(SECRET),
   'POST /api/access/change': deny(SECRET),
-  // The Slack app (one per Mac): its keys, pairing and which agent answers where. Setup and
-  // its reads stay on this Mac, like Telegram's.
+  // Slack (slack-uye-botlari): the configuration token, each agent's own app (add, mute,
+  // remove) and the channels it is in. Setup and its reads stay on this Mac, like Telegram's.
   'GET /api/slack': deny(SECRET),
-  'GET /api/slack/manifest': deny(SECRET),
   'GET /api/slack/targets': deny(SECRET),
-  'POST /api/slack/tokens': deny(SECRET),
-  'POST /api/slack/pairing': deny(SECRET),
-  'GET /api/slack/pairing/:id': deny(SECRET, 'cross:deny'),
-  'POST /api/slack/pairing/:id/confirm': deny(SECRET, 'cross:deny'),
-  'POST /api/slack/agent': deny(SECRET),
+  'POST /api/slack/config': deny(SECRET),
+  'POST /api/slack/add': deny(SECRET),
+  'POST /api/slack/mute': deny(SECRET),
+  'POST /api/slack/remove': deny(SECRET),
   'POST /api/slack/disconnect': deny(SECRET),
   'POST /api/telegram-readopt/:id/start': deny(SECRET, 'cross:deny'),
   // The ONE voice route the phone reaches (task the-hands-free-phone-sends-a-voice-message…): its

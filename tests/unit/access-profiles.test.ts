@@ -3,13 +3,14 @@
  * narrow, and a store this process did not write read as `asked` for everyone. Fictional people.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   _resetAccessMemory, accessFile, cleanLine, personOf, readAccess, widens, writeAccess, type AccessProof,
 } from '../../src/lib/access/profiles.js';
-import { changeOf } from '../../src/server/routes/access.js';
+import { changeOf, peopleRows } from '../../src/server/routes/access.js';
+import { createAgent } from '../../src/lib/agents/store.js';
 
 const SCOPE = '0123456789abcdef';
 const CAN = 'tg:4242';
@@ -31,6 +32,25 @@ describe('a new person (D11)', () => {
     expect(writeAccess(SCOPE, { op: 'add-line', person: CAN, kind: 'grant', text: 'her şey' }, SEEN, home)).toEqual({ ok: false, error: 'owner_required' });
     expect(writeAccess(SCOPE, { op: 'status', person: CAN, status: 'silent' }, SEEN, home)).toEqual({ ok: false, error: 'owner_required' });
     expect(personOf(SCOPE, CAN, home).person?.status).toBe('asked');
+  });
+
+  it('records which agents the person asked, newest first, each once; a bad name is not stored; an older file without it still reads', () => {
+    const ask = (agent: string, where = 'Ürün ekibi') => writeAccess(SCOPE, { op: 'seen', person: ECE, label: 'Ece', carrier: 'slack', where, agent }, SEEN, home);
+    expect(ask('atlas').ok).toBe(true);
+    expect(ask('super').ok).toBe(true);
+    expect(ask('atlas').ok).toBe(true);
+    expect(ask('../x').ok).toBe(true);
+    expect(personOf(SCOPE, ECE, home).person).toMatchObject({ asked: ['atlas', 'super'], seen: ['Ürün ekibi'] });
+    seen(CAN, 'Can');
+    expect(personOf(SCOPE, CAN, home).person?.asked).toBeUndefined();
+    expect(readAccess(SCOPE, home).tamper).toBe(false);
+    // The page names them as the owner knows them: a member by its title, the Super as null, an unknown slug as itself.
+    const root = join(home, 'acme', '_dream_context');
+    mkdirSync(root, { recursive: true });
+    createAgent(root, { slug: 'atlas', title: 'Atlas', prompt: 'You plan the business.' });
+    ask('ghost');
+    const row = peopleRows(readAccess(SCOPE, home).store.people, root, home).find((p) => p.id === ECE)!;
+    expect(row.asked).toEqual([{ target: 'ghost', name: 'ghost' }, { target: 'atlas', name: 'Atlas' }, { target: 'super', name: null }]);
   });
 
   it('an unknown or malformed person id is refused; the file is 0600 under ~/.dreamcontext/access', () => {

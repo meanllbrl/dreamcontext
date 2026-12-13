@@ -569,7 +569,7 @@ export interface AutomationManifest {
   /**
    * `post:` (slack-izin-profili D13, C5): where the `ok` summary is ALSO posted besides the owner:
    * `tg-group:<chatId>` (a group bound to the routine's own bot) and/or `slack:<channelId>` (a
-   * channel the project's Slack app is in). Failures, questions and approvals stay private.
+   * channel the routine agent's own Slack app is in, slack-uye-botlari). Failures, questions and approvals stay private.
    * Approval-hashed, OMITTED when absent or empty and LAST; consent as `reply: telegram`.
    */
   post?: string[];

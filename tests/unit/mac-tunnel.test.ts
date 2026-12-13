@@ -548,6 +548,27 @@ describe('a lease\'s ingress and probe target (C2, C4)', () => {
     expect(leaseProbeTarget({ hosts: [base, app], baseHostname: base, phone: null, apps })).toMatchObject({ url: `https://${app}`, path: '/__share/probe' });
     expect(leaseProbeTarget({ hosts: [base], baseHostname: base, phone: null, apps })).toBeNull();
   });
+
+  it('the Slack host: an exact rule BEFORE the App wildcard, 503 while it has no listener (slack-uye-botlari H1)', () => {
+    const host = 'slackhst.dreamcontext.app';
+    const y = fixedConfigYaml(rec, '/c', null, { appPort: 45000, slack: { host, port: 47000 } });
+    expect(y).toContain(`ingress:\n  - hostname: ${host}\n    service: http://127.0.0.1:47000\n  - hostname: "*.dreamcontext.app"\n    service: http://127.0.0.1:45000\n  - service: http_status:404\n`);
+    const down = fixedConfigYaml(rec, '/c', null, { appPort: 45000, slack: { host, port: null } });
+    expect(down).toContain(`  - hostname: ${host}\n    service: http_status:503\n  - hostname: "*.dreamcontext.app"`);
+    expect(fixedConfigYaml(rec, '/c', null, { slack: { host, port: 47000 } })).toContain(`  - hostname: ${host}\n    service: http://127.0.0.1:47000\n  - service: http_status:404\n`);
+    expect(() => fixedConfigYaml(rec, '/c', null, { slack: { host: 'bad host', port: 1 } })).toThrow('invalid slack rule');
+    expect(() => fixedConfigYaml(rec, '/c', null, { slack: { host, port: 70000 } })).toThrow('invalid slack rule');
+  });
+
+  it('the Slack host is never probed as an App host; a Slack-only lease asks /slack/probe', () => {
+    const base = 'abcdefghij.dreamcontext.app';
+    const host = 'slackhst.dreamcontext.app';
+    const apps = { nonce: 'a', header: 'X-App-Probe' };
+    const slack = { host, nonce: 's', header: 'X-Dreamcontext-Mac-Probe' };
+    expect(leaseProbeTarget({ hosts: [host], baseHostname: base, phone: null, apps, slack })).toEqual({ url: `https://${host}`, path: '/slack/probe', header: slack.header, nonce: 's' });
+    expect(leaseProbeTarget({ hosts: [host, 'abcdefghij-abcd2345.dreamcontext.app'], baseHostname: base, phone: null, apps, slack })).toMatchObject({ path: APP_PROBE_PATH });
+    expect(leaseProbeTarget({ hosts: [base], baseHostname: base, phone: null, apps, slack })).toBeNull();
+  });
 });
 
 describe('getWithFreshDns opens its own connection per ask (owner report 2026-12-13)', () => {

@@ -1,61 +1,78 @@
 /**
- * A fake Slack Web API and Socket Mode for tests (slack-izin-profili W2): never the real Slack.
- * `fetch` answers the methods `src/lib/slack/web.ts` calls; `ws` hands out sockets a test drives
- * with `envelope(...)`. Every call is recorded with its parsed form body.
+ * A fake Slack for tests (slack-uye-botlari): never the real Slack. `fetch` answers the Web API
+ * methods `src/lib/slack/web.ts` calls, as one workspace holding several apps (one per agent):
+ * `apps.manifest.create|update|delete`, `tooling.tokens.rotate`, `oauth.v2.access`, and the bot
+ * methods, each answered for the app whose bot token called it. An update that adds a request URL
+ * sends Slack's signed `url_verification` to the ingress (real HTTP to 127.0.0.1) and fails when
+ * the challenge is not echoed, as Slack does. `event(...)` posts a signed event the same way.
+ * Every call is recorded with its parsed form body.
  */
+import { request } from 'node:http';
 import type { FetchLike } from '../../src/lib/slack/web.js';
-import type { WsLike } from '../../src/server/slack/socket.js';
 import type { SlackMessageLike } from '../../src/lib/slack/events.js';
+import { signSlack } from '../../src/lib/slack/signing.js';
 
-export const SLACK_BOT_TOKEN = `xoxb-${'1'.repeat(12)}-${'2'.repeat(12)}-abcdefghijklmnopqrstuvwx`;
-export const SLACK_APP_TOKEN = `xapp-1-A0APP-${'3'.repeat(12)}-${'f'.repeat(32)}`;
-
-export class FakeSlackWs implements WsLike {
-  sent: string[] = [];
-  closed = false;
-  private fns: Record<string, ((ev: { data?: unknown }) => void)[]> = {};
-  constructor(readonly url: string) {}
-  send(d: string): void { this.sent.push(d); }
-  close(): void { this.closed = true; }
-  addEventListener(type: string, fn: (ev: { data?: unknown }) => void): void { (this.fns[type] ??= []).push(fn); }
-  emit(type: string, data?: unknown): void { for (const f of this.fns[type] ?? []) f({ data: typeof data === 'string' || data === undefined ? data : JSON.stringify(data) }); }
-}
+export const CFG_ACCESS = (n = 1) => `xoxe.xoxp-1-${'A'.repeat(20)}${n}`;
+export const CFG_REFRESH = (n = 1) => `xoxe-1-${'B'.repeat(20)}${n}`;
 
 export interface SlackCall { method: string; token: string; params: Record<string, string> }
 
+export interface FakeApp {
+  appId: string;
+  clientId: string;
+  clientSecret: string;
+  signingSecret: string;
+  manifest: Record<string, unknown>;
+  botUserId: string;
+  botToken: string | null;
+  /** The channels this app's bot is in. */
+  channels: { id: string; name: string }[];
+}
+
 export class FakeSlack {
   calls: SlackCall[] = [];
-  sockets: FakeSlackWs[] = [];
   team = { id: 'T0ACME', name: 'Acme' };
-  bot = { userId: 'U0BOT', botId: 'B0BOT', appId: 'A0APP' };
-  channels: { id: string; name: string }[] = [{ id: 'C0URUN', name: 'urun' }];
+  /** The user who presses Allow. */
+  installer = 'U0DENIZ';
+  apps = new Map<string, FakeApp>();
   users: Record<string, { name: string; team?: string }> = {};
-  /** conversations.history per channel (newest first, as Slack answers). */
+  /** conversations.history per channel (any app reads the same channel). */
   history: Record<string, SlackMessageLike[]> = {};
   /** conversations.replies per `<channel>:<thread>`. */
   replies: Record<string, SlackMessageLike[]> = {};
-  refuse = new Set<string>();
-  /** Messages per history/replies page (Slack's `limit`); a smaller one makes a window span pages. */
+  refuse = new Map<string, string>();
   pageSize = 200;
-  /** Methods that fail once on a page with a cursor (a read failing midway). */
   failOnPage = new Set<string>();
-  /**
-   * Calls that fail every time with this error until removed: keyed by `<method>`,
-   * `<method>:<channel>` or `<method>:<channel>:<ts>` (one thread's replies).
-   */
   failAlways = new Map<string, string>();
+  /** Where the ingress listens (`http://127.0.0.1:<port>`): the Slack host's requests go there. */
+  ingress: string | null = null;
+  /** Sign requests with a wrong secret (a forger). */
+  forge = false;
+  cfgN = 1;
   private n = 0;
+  private codes = new Map<string, string>();
 
-  /** (oldest, latest] as Slack reads a window. */
+  /** The bot user and channel of a new app, assigned in creation order. */
+  nextBotUsers = ['U0BOTA', 'U0BOTB', 'U0BOTC', 'U0BOTD'];
+
   private inWindow(m: SlackMessageLike, p: Record<string, string>): boolean {
     return Number(m.ts) > Number(p.oldest) && (p.latest === undefined || Number(m.ts) <= Number(p.latest));
   }
 
-  /** One page of a window, with Slack's next_cursor while more remain. */
   private page(p: Record<string, string>, all: SlackMessageLike[]): Record<string, unknown> {
     const at = Number(p.cursor ?? 0);
     const more = at + this.pageSize < all.length;
     return { ok: true, messages: all.slice(at, at + this.pageSize), has_more: more, response_metadata: { next_cursor: more ? String(at + this.pageSize) : '' } };
+  }
+
+  appOfToken(token: string): FakeApp | null {
+    for (const a of this.apps.values()) if (a.botToken && a.botToken === token) return a;
+    return null;
+  }
+
+  appByName(name: string): FakeApp | null {
+    for (const a of this.apps.values()) if ((a.manifest.display_information as { name: string }).name === name) return a;
+    return null;
   }
 
   fetch: FetchLike = async (url, init) => {
@@ -63,47 +80,147 @@ export class FakeSlack {
     const token = String(init.headers.Authorization ?? '').replace(/^Bearer /, '');
     const params = Object.fromEntries(new URLSearchParams(init.body ?? ''));
     this.calls.push({ method, token, params });
-    const json = this.answer(method, params);
+    const json = await this.answer(method, token, params);
     return { ok: true, status: 200, headers: { get: () => null }, json: async () => json };
   };
 
-  ws = (url: string): WsLike => { const w = new FakeSlackWs(url); this.sockets.push(w); return w; };
+  private cfgOk(token: string): boolean { return token === CFG_ACCESS(this.cfgN); }
 
-  private answer(method: string, p: Record<string, string>): Record<string, unknown> {
-    if (this.refuse.has(method)) return { ok: false, error: 'invalid_auth' };
+  private async answer(method: string, token: string, p: Record<string, string>): Promise<Record<string, unknown>> {
+    const refused = this.refuse.get(method);
+    if (refused) return { ok: false, error: refused };
     const always = this.failAlways.get(`${method}:${p.channel}:${p.ts}`) ?? this.failAlways.get(`${method}:${p.channel}`) ?? this.failAlways.get(method);
     if (always) return { ok: false, error: always };
     if (p.cursor && this.failOnPage.has(method)) { this.failOnPage.delete(method); return { ok: false, error: 'ratelimited' }; }
     switch (method) {
-      case 'auth.test': return { ok: true, team_id: this.team.id, team: this.team.name, user_id: this.bot.userId, bot_id: this.bot.botId };
-      case 'bots.info': return { ok: true, bot: { app_id: this.bot.appId, name: 'dreamcontext' } };
-      case 'apps.connections.open': return { ok: true, url: `wss://fake.slack/${++this.n}` };
+      case 'tooling.tokens.rotate': {
+        if (p.refresh_token !== CFG_REFRESH(this.cfgN)) return { ok: false, error: 'invalid_refresh_token' };
+        this.cfgN++;
+        return { ok: true, token: CFG_ACCESS(this.cfgN), refresh_token: CFG_REFRESH(this.cfgN), exp: Math.floor(Date.now() / 1000) + 12 * 3600, team_id: this.team.id, user_id: this.installer };
+      }
+      case 'apps.manifest.create': {
+        if (!this.cfgOk(token)) return { ok: false, error: 'invalid_auth' };
+        const manifest = JSON.parse(p.manifest) as Record<string, unknown>;
+        const name = (manifest.display_information as { name: string }).name;
+        if (this.appByName(name)) return { ok: false, error: 'invalid_manifest: app name taken' };
+        const k = ++this.n;
+        const appId = `A0AGENT${k}`;
+        const a: FakeApp = {
+          appId, clientId: `11111${k}.22222${k}`, clientSecret: `${'c'.repeat(31)}${k}`, signingSecret: `${'5'.repeat(31)}${k}`,
+          manifest, botUserId: this.nextBotUsers.shift() ?? `U0BOT${k}`, botToken: null, channels: [],
+        };
+        this.apps.set(appId, a);
+        return { ok: true, app_id: appId, credentials: { client_id: a.clientId, client_secret: a.clientSecret, signing_secret: a.signingSecret } };
+      }
+      case 'apps.manifest.update': {
+        if (!this.cfgOk(token)) return { ok: false, error: 'invalid_auth' };
+        const a = this.apps.get(p.app_id);
+        if (!a) return { ok: false, error: 'app_not_found' };
+        const manifest = JSON.parse(p.manifest) as { settings?: { event_subscriptions?: { request_url?: string } } };
+        const reqUrl = manifest.settings?.event_subscriptions?.request_url;
+        if (reqUrl) {
+          const challenge = `ch${++this.n}`;
+          const r = await this.post(reqUrl, a, { type: 'url_verification', token: 'x', challenge });
+          if (r.status !== 200 || !r.body.includes(challenge)) return { ok: false, error: 'invalid_manifest: request_url_not_verified' };
+        }
+        a.manifest = manifest as Record<string, unknown>;
+        return { ok: true };
+      }
+      case 'apps.manifest.delete': {
+        if (!this.cfgOk(token)) return { ok: false, error: 'invalid_auth' };
+        if (!this.apps.delete(p.app_id)) return { ok: false, error: 'app_not_found' };
+        return { ok: true };
+      }
+      case 'oauth.v2.access': {
+        const a = [...this.apps.values()].find((x) => x.clientId === p.client_id);
+        if (!a || a.clientSecret !== p.client_secret) return { ok: false, error: 'invalid_client' };
+        const want = this.codes.get(p.code);
+        if (want !== a.appId) return { ok: false, error: 'invalid_code' };
+        this.codes.delete(p.code);
+        a.botToken = `xoxb-${a.appId.toLowerCase()}-${'7'.repeat(12)}-abcdefghijklmnopqrstuvwx`;
+        return { ok: true, access_token: a.botToken, bot_user_id: a.botUserId, app_id: a.appId, team: { id: this.team.id, name: this.team.name }, authed_user: { id: this.installer } };
+      }
+      case 'auth.test': {
+        const a = this.appOfToken(token);
+        return a ? { ok: true, team_id: this.team.id, team: this.team.name, user_id: a.botUserId } : { ok: false, error: 'invalid_auth' };
+      }
       case 'users.info': {
         const u = this.users[p.user];
         return u ? { ok: true, user: { name: u.name, team_id: u.team ?? this.team.id, profile: { display_name: u.name } } } : { ok: false, error: 'user_not_found' };
       }
-      case 'users.conversations': return { ok: true, channels: this.channels, response_metadata: { next_cursor: '' } };
+      case 'users.conversations': {
+        const a = this.appOfToken(token);
+        return a ? { ok: true, channels: a.channels, response_metadata: { next_cursor: '' } } : { ok: false, error: 'invalid_auth' };
+      }
       case 'conversations.history': return this.page(p, (this.history[p.channel] ?? []).filter((m) => this.inWindow(m, p)));
       case 'conversations.replies': return this.page(p, (this.replies[`${p.channel}:${p.ts}`] ?? []).filter((m) => m.ts === p.ts || this.inWindow(m, p)));
-      case 'chat.postMessage': return { ok: true, ts: `${1733300000 + ++this.n}.000100` };
+      case 'chat.postMessage': {
+        const a = this.appOfToken(token);
+        if (!a) return { ok: false, error: 'invalid_auth' };
+        if (!a.channels.some((c) => c.id === p.channel)) return { ok: false, error: 'not_in_channel' };
+        return { ok: true, ts: `${1733300000 + ++this.n}.000100` };
+      }
       default: return { ok: false, error: 'unknown_method' };
     }
   }
 
-  /** The newest socket (after a hello the hub catches up). */
-  get socket(): FakeSlackWs { return this.sockets[this.sockets.length - 1]; }
+  /** The Allow pressed on an authorize URL: Slack's redirect, with a fresh code (as the browser would follow it). */
+  allow(authorizeUrl: string): string {
+    const u = new URL(authorizeUrl);
+    const a = [...this.apps.values()].find((x) => x.clientId === u.searchParams.get('client_id'));
+    if (!a) throw new Error('unknown client');
+    const code = `code${++this.n}abcdef`;
+    this.codes.set(code, a.appId);
+    const back = new URL(u.searchParams.get('redirect_uri') ?? '');
+    back.searchParams.set('code', code);
+    back.searchParams.set('state', u.searchParams.get('state') ?? '');
+    return back.toString();
+  }
 
-  hello(): void { this.socket.emit('message', { type: 'hello' }); }
-
-  /** One Events API envelope on the newest socket. */
-  envelope(event: Record<string, unknown>, env: Record<string, unknown> = {}): void {
-    this.socket.emit('message', {
-      type: 'events_api', envelope_id: `env-${++this.n}`,
-      payload: { type: 'event_callback', team_id: this.team.id, api_app_id: this.bot.appId, event_id: `Ev${this.n}`, event, ...env },
+  /** A request to the Slack host, routed to the ingress (path kept). */
+  async hit(url: string, o: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<{ status: number; body: string; headers: Record<string, string | string[] | undefined> }> {
+    if (!this.ingress) throw new Error('no ingress');
+    const u = new URL(url);
+    const target = new URL(u.pathname + u.search, this.ingress);
+    return new Promise((resolve, reject) => {
+      const req = request(target, { method: o.method ?? 'GET', headers: { ...(o.headers ?? {}), ...(o.body !== undefined ? { 'Content-Length': String(Buffer.byteLength(o.body)) } : {}) } }, (res) => {
+        const parts: Buffer[] = [];
+        res.on('data', (c: Buffer) => parts.push(c));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(parts).toString('utf8'), headers: res.headers }));
+      });
+      req.on('error', reject);
+      if (o.body !== undefined) req.write(o.body);
+      req.end();
     });
   }
 
-  posts(): { channel: string; text: string; thread?: string; username?: string }[] {
-    return this.calls.filter((c) => c.method === 'chat.postMessage').map((c) => ({ channel: c.params.channel, text: c.params.text, thread: c.params.thread_ts, username: c.params.username }));
+  /** A signed POST as Slack sends it. */
+  async post(url: string, a: FakeApp, payload: unknown, tsOverride?: string): Promise<{ status: number; body: string }> {
+    const body = JSON.stringify(payload);
+    const t = tsOverride ?? String(Math.floor(Date.now() / 1000));
+    const sig = signSlack(this.forge ? 'f'.repeat(32) : a.signingSecret, t, body);
+    return this.hit(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Slack-Request-Timestamp': t, 'X-Slack-Signature': sig }, body });
+  }
+
+  /** One event to one app (its events URL), signed with its secret. */
+  async event(appId: string, event: Record<string, unknown>, env: Record<string, unknown> = {}): Promise<{ status: number; body: string }> {
+    const a = this.apps.get(appId);
+    if (!a) throw new Error('unknown app');
+    const reqUrl = (a.manifest as { settings?: { event_subscriptions?: { request_url?: string } } }).settings?.event_subscriptions?.request_url;
+    if (!reqUrl) throw new Error('app has no request url');
+    return this.post(reqUrl, a, { type: 'event_callback', team_id: this.team.id, api_app_id: appId, event_id: `Ev${++this.n}`, event, ...env });
+  }
+
+  /** A channel message as Slack sends it to every app whose bot is in that channel (mentions also as `app_mention`). */
+  async say(channel: string, m: SlackMessageLike): Promise<void> {
+    for (const a of [...this.apps.values()]) {
+      if (!a.botToken || !a.channels.some((c) => c.id === channel)) continue;
+      await this.event(a.appId, { type: 'message', channel_type: 'channel', channel, ...m });
+      if (typeof m.text === 'string' && m.text.includes(`<@${a.botUserId}>`)) await this.event(a.appId, { type: 'app_mention', channel, ...m });
+    }
+  }
+
+  posts(): { app: string | null; channel: string; text: string; thread?: string }[] {
+    return this.calls.filter((c) => c.method === 'chat.postMessage').map((c) => ({ app: this.appOfToken(c.token)?.appId ?? null, channel: c.params.channel, text: c.params.text, thread: c.params.thread_ts }));
   }
 }

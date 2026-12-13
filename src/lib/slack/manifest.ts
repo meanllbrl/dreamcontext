@@ -1,61 +1,53 @@
 /**
- * The Slack app's manifest (slack-izin-profili D1, build notes): one prefilled link creates the
- * project's app; the owner only presses Create and Install, then copies the two tokens.
- *
- * Socket Mode (no public URL), mentions and DMs only, interactivity off, no token rotation.
+ * One agent's Slack app manifest (slack-uye-botlari C4). Every agent (a project's Super, each AI
+ * Team member) is its own app, made by `apps.manifest.create` with NO event block (Slack would
+ * verify a request URL before the app exists here), then updated with the event URL on the Slack
+ * host (C3 H3). Mentions in channels only: no DMs (messages tab off), no interactivity, no Socket
+ * Mode, no token rotation.
  */
+import { SLACK_BOT_EVENTS, SLACK_BOT_SCOPES } from './contract.js';
 
-/** The app's name as Slack shows it: at most 35 characters. */
-export function slackAppName(projectName: string): string {
-  const clean = String(projectName ?? '').replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim();
-  const name = `dreamcontext · ${clean || 'proje'}`;
-  return name.length > 35 ? name.slice(0, 35).trimEnd() : name;
+/** Slack's limit for an app's name. */
+const NAME_MAX = 35;
+
+/** An agent's app name as Slack shows it: the member's name, or "<project> Super". */
+export function slackAgentName(o: { target: string; memberName?: string | null; projectName: string; clash?: boolean }): string {
+  const clean = (s: string) => String(s ?? '').replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim();
+  const project = clean(o.projectName) || 'dreamcontext';
+  let name = o.target === 'super' ? `${project} Super` : (clean(o.memberName ?? '') || clean(o.target) || 'Agent');
+  if (o.clash && o.target !== 'super') name = `${name} (${project})`;
+  return name.length > NAME_MAX ? name.slice(0, NAME_MAX).trimEnd() : name;
 }
 
-const yamlString = (s: string): string => JSON.stringify(s);
+/** The Slack host's paths an app is pointed at (made by `slackHostUrls`, never by hand). */
+export interface SlackHostUrls { events: (appId: string) => string; oauth: string }
 
-/** The manifest as YAML (Slack's create-from-manifest link takes YAML). */
-export function slackManifestYaml(projectName: string): string {
-  const name = slackAppName(projectName);
-  return [
-    'display_information:',
-    `  name: ${yamlString(name)}`,
-    `  description: ${yamlString('Ajanların Slack kanallarında cevap verir.')}`,
-    'features:',
-    '  app_home:',
-    '    home_tab_enabled: false',
-    '    messages_tab_enabled: true',
-    '    messages_tab_read_only_enabled: false',
-    '  bot_user:',
-    `    display_name: ${yamlString(name.slice(0, 80))}`,
-    '    always_online: true',
-    'oauth_config:',
-    '  scopes:',
-    '    bot:',
-    '      - app_mentions:read',
-    '      - channels:history',
-    '      - groups:history',
-    '      - im:history',
-    '      - chat:write',
-    '      - chat:write.customize',
-    '      - users:read',
-    '      - channels:read',
-    '      - groups:read',
-    'settings:',
-    '  event_subscriptions:',
-    '    bot_events:',
-    '      - app_mention',
-    '      - message.im',
-    '  interactivity:',
-    '    is_enabled: false',
-    '  org_deploy_enabled: false',
-    '  socket_mode_enabled: true',
-    '  token_rotation_enabled: false',
-    '',
-  ].join('\n');
+export function slackHostUrls(host: string): SlackHostUrls {
+  return { events: (appId) => `https://${host}/slack/events/${appId}`, oauth: `https://${host}/slack/oauth` };
 }
 
-/** The one link that opens Slack's "create an app" page with the manifest filled in. */
-export function slackManifestLink(projectName: string): string {
-  return `https://api.slack.com/apps?new_app=1&manifest_yaml=${encodeURIComponent(slackManifestYaml(projectName))}`;
+/** The OAuth return of one app (a sub-path of the registered redirect URL). */
+export const slackOAuthReturn = (host: string, appId: string): string => `https://${host}/slack/oauth/${appId}`;
+
+/**
+ * The manifest. `eventsUrl` absent = the create form (no event block); present = the update that
+ * adds the request URL and the bot events (also the re-enable after Slack disabled them).
+ */
+export function slackAgentManifest(name: string, urls: SlackHostUrls, eventsUrl?: string): Record<string, unknown> {
+  const settings: Record<string, unknown> = {
+    interactivity: { is_enabled: false },
+    org_deploy_enabled: false,
+    socket_mode_enabled: false,
+    token_rotation_enabled: false,
+  };
+  if (eventsUrl) settings.event_subscriptions = { request_url: eventsUrl, bot_events: [...SLACK_BOT_EVENTS] };
+  return {
+    display_information: { name, description: 'A dreamcontext agent. Mention it in a channel it is in.' },
+    features: {
+      app_home: { home_tab_enabled: false, messages_tab_enabled: false, messages_tab_read_only_enabled: false },
+      bot_user: { display_name: name, always_online: true },
+    },
+    oauth_config: { redirect_urls: [urls.oauth], scopes: { bot: [...SLACK_BOT_SCOPES] } },
+    settings,
+  };
 }

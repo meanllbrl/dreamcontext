@@ -1,6 +1,6 @@
 import { dropScorecard } from './scorecard.js';
 import { stopAgentTaskJobs } from './task-starter.js';
-import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, unlinkSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync } from 'node:fs';
 import { removeMemberGrants } from '../grants/store.js';
 import { basename, dirname, join } from 'node:path';
 import { lockHolderPid, withFileLockSync } from '../file-lock.js';
@@ -323,6 +323,35 @@ function callTargetFrom(contextRoot: string, agent: AgentManifest, files: readon
  *  is the machine home the global agents are read from (default: the real one). */
 export function listAgents(contextRoot: string, home?: string): AgentManifest[] {
   return resolveAgents(contextRoot, readSlotFiles(contextRoot), home);
+}
+
+/**
+ * No member of this name exists here at all: no slot, no agent file, no global agent of it. Only a
+ * PROVEN absence counts: the project folder reads, and every place the member could live answers
+ * "no such file". An unreadable, unmounted or moved project, a refused folder (EPERM/EACCES) or an
+ * unparseable file is NOT absent (a destructive sweep must never run on a bad read).
+ */
+export function agentAbsent(contextRoot: string, slug: string, home?: string): boolean {
+  if (!isSafeAutomationSlug(slug)) return false;
+  try {
+    if (!lstatSync(contextRoot).isDirectory()) return false;
+    readdirSync(contextRoot);
+  } catch {
+    return false;
+  }
+  return provenGone(automationPath(contextRoot, slug))
+    && provenGone(agentPath(contextRoot, slug))
+    && provenGone(globalAgentPath(slug, home));
+}
+
+/** True only when `lstat` says ENOENT: any other failure is "could not tell", never "gone". */
+function provenGone(path: string): boolean {
+  try {
+    lstatSync(path);
+    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code === 'ENOENT';
+  }
 }
 
 /** One agent, by the same precedence as {@link listAgents}, or null. */

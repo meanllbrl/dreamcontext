@@ -55,11 +55,12 @@ function AccessCard({ card }: { card: AccessCardView }) {
   return (
     <li className="acc-card" data-testid={`acc-card-${card.id}`}>
       <p className="acc-card-who">
-        {card.card === 'draft' ? `${t('access.card.draft')} · ${card.personLabel}` : card.personLabel}
+        {card.card === 'draft' ? `${t('access.card.draft')} · ${card.personLabel}` : card.card === 'request' ? `${t('access.card.request')} · ${card.personLabel}` : card.personLabel}
         <span>{` · ${where}${card.isNew && card.card === 'access' ? ` · ${t('access.card.firstTime')}` : ''}`}</span>
       </p>
       {card.words.length > 0 && <p className="acc-card-words">{card.words.join('\n')}</p>}
       {card.card === 'access' && card.topic && <p className="acc-card-topic">{t('access.card.topic').replace('{topic}', card.topic)}</p>}
+      {card.card === 'request' && card.summary && <p className="acc-card-draft" data-testid="acc-card-summary">{card.summary}</p>}
       {card.card === 'draft' && (
         <>
           <p className="acc-card-draft" data-testid="acc-card-draft">{card.draft ?? ''}</p>
@@ -89,7 +90,7 @@ function AccessCard({ card }: { card: AccessCardView }) {
         </div>
       )}
       {error && <p className="acc-error" role="alert">{error}</p>}
-      <p className="acc-card-foot">{t('access.card.foot')}</p>
+      {card.phone && <p className="acc-card-foot">{t('access.card.foot')}</p>}
     </li>
   );
 }

@@ -997,6 +997,19 @@ export class TelegramHub implements TelegramHubApi {
   }
 
   /** A member's own Super, born on its first message, judged on every one (`ensureMemberSuper`). */
+  /** A member's own Super session by slug (born on first use), or why not; no notice (Slack's caller tells the Mac). */
+  async memberSessionOf(root: string, slug: string): Promise<{ ok: true; session: string } | { ok: false; error: string }> {
+    const birth = this.deps.memberSuper
+      ?? (async (r: string, s2: string, home: string) => {
+        const { stopMemberSuper } = await import('../routes/super.js');
+        return ensureMemberSuper(r, s2, home, { stopSuper: stopMemberSuper });
+      });
+    try {
+      const r = await birth(root, slug, this.home);
+      return r.ok ? { ok: true, session: r.session } : { ok: false, error: r.error };
+    } catch { return { ok: false, error: 'unknown_member' }; }
+  }
+
   private async memberSession(ab: ActiveBinding, root: string): Promise<string | null> {
     const birth = this.deps.memberSuper
       ?? (async (r: string, slug: string, home: string) => {
@@ -1818,12 +1831,21 @@ export class TelegramHub implements TelegramHubApi {
    *  link and awaited (A3). `window: false` (work nobody at the Mac asked for: a run report, a
    *  schedule) stops before that last step: it never opens a window. */
   private async waitInjector(ab: ActiveBinding, sessionId: string, opts: { window: boolean } = { window: true }) {
+    return this.injectorFor({ root: this.rootOf(ab), scope: ab.scope, target: ab.target, projectName: ab.projectName }, sessionId, opts);
+  }
+
+  /**
+   * The injector of an agent's Super, by the agent rather than a bot (slack-uye-botlari C2: a Slack
+   * agent may have no Telegram bot): the live one, else the Super woken headless, else (`window`)
+   * its window reopened. The Telegram path calls it through `waitInjector`, unchanged.
+   */
+  async injectorFor(who: { root: string | null; scope: string; target: string; projectName?: string | undefined }, sessionId: string, opts: { window: boolean } = { window: true }) {
     const have = chatInjector(sessionId);
     if (have) return have;
-    const root = this.rootOf(ab);
+    const root = who.root;
     if (root && this.deps.wakeHeadless) {
-      const vault = (this.deps.vaults?.() ?? []).find((v) => v.contextRoot === root)?.name ?? (ab.scope !== 'global' ? ab.projectName : undefined);
-      const woke = await this.deps.wakeHeadless({ contextRoot: root, sessionId, member: ab.target === 'super' ? null : ab.target, home: this.home, ...(vault ? { vault } : {}) }).catch(() => 'refused' as const);
+      const vault = (this.deps.vaults?.() ?? []).find((v) => v.contextRoot === root)?.name ?? (who.scope !== 'global' ? who.projectName : undefined);
+      const woke = await this.deps.wakeHeadless({ contextRoot: root, sessionId, member: who.target === 'super' ? null : who.target, home: this.home, ...(vault ? { vault } : {}) }).catch(() => 'refused' as const);
       if (woke !== 'refused') {
         const inj = await this.registeredWithin(sessionId, this.deps.injectorWaitMs ?? INJECTOR_WAIT_MS);
         if (inj) return inj;

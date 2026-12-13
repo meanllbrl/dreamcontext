@@ -6,7 +6,7 @@
 import { escapeHtml, redactSecrets, showsAsWritten } from '../telegram/format.js';
 import { ROOM_LINES, oneLine } from '../telegram/rooms.js';
 
-export type AccessButtonChoice = 'always' | 'once' | 'typed' | 'deny' | 'send' | 'drop' | 'cancel';
+export type AccessButtonChoice = 'always' | 'once' | 'typed' | 'deny' | 'send' | 'drop' | 'cancel' | 'approve' | 'reject';
 
 /** The labels a card's buttons show, by choice (the Mac shows the same words). */
 export const CHOICE_LABELS: Record<AccessButtonChoice, string> = {
@@ -17,7 +17,14 @@ export const CHOICE_LABELS: Record<AccessButtonChoice, string> = {
   send: 'Gönder',
   drop: 'Gönderme',
   cancel: 'Vazgeç',
+  approve: 'Onayla',
+  reject: 'Reddet',
 };
+
+/** A room request card's two buttons (slack-uye-botlari C2): the same words as a Telegram group's. */
+export function requestCardButtons(): { rows: string[][]; choices: AccessButtonChoice[] } {
+  return { rows: [[CHOICE_LABELS.approve, CHOICE_LABELS.reject]], choices: ['approve', 'reject'] };
+}
 
 /** "Cevap verme" for a new person, "Verme" for a known one (drawing A, 3 and 3b). */
 export function denyLabel(isNew: boolean): string {

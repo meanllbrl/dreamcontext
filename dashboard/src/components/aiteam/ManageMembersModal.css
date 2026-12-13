@@ -251,6 +251,10 @@
 .tw-field { display: flex; flex-direction: column; gap: var(--space-1); }
 .tw-check { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-xs); }
 .tw-ta { width: 100%; }
+.tw-where { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.tw-where li { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) 0; border-top: 1px solid var(--color-border); }
+.tw-where-t { display: flex; flex: 1; flex-direction: column; min-width: 0; color: var(--color-text); font-size: var(--font-size-xs); overflow-wrap: anywhere; }
+.tw-where-t small { color: var(--color-text-secondary); font-size: var(--font-size-xs); }
 
 /* cards: templates, Works in, global members */
 .tw-tpl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-2); }

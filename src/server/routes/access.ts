@@ -16,12 +16,13 @@ import { fromPageHeaders } from './telegram.js';
 import { telegramHub } from '../telegram/hub.js';
 import { scopeOfContextRoot } from '../../lib/telegram/config.js';
 import {
-  LINE_ID_RE, PERSON_ID_RE, TOOL_NAME_RE, readAccess, writeAccess, type AccessChange, type AccessProof, type PersonStatus,
+  LINE_ID_RE, PERSON_ID_RE, TOOL_NAME_RE, readAccess, writeAccess, type AccessChange, type AccessProof, type Person, type PersonStatus,
 } from '../../lib/access/profiles.js';
 import { listMcpTools } from '../../lib/access/mcp-list.js';
 import { knownMcpServers } from '../../lib/super/lean-mcp.js';
 import { CARD_ID_RE, openCards, type AccessCard, type CardChoice } from '../access/cards.js';
-import { CHOICE_LABELS, accessCardButtons, denyLabel, draftCardButtons } from '../../lib/access/card-text.js';
+import { CHOICE_LABELS, accessCardButtons, denyLabel, draftCardButtons, requestCardButtons } from '../../lib/access/card-text.js';
+import { getAgent } from '../../lib/agents/store.js';
 import type { Router } from '../router.js';
 
 type Handler = (req: IncomingMessage, res: ServerResponse, params: Record<string, string>, contextRoot: string) => Promise<void>;
@@ -44,9 +45,28 @@ function scopeOf(req: IncomingMessage, contextRoot: string): string {
 const people: Handler = async (req, res, _p, contextRoot) => {
   if (!pageReadOk(req)) { sendError(res, 403, 'owner_page_only', 'People and permissions are shown in the Mac app only.'); return; }
   const r = readAccess(scopeOf(req, contextRoot));
-  const rows = Object.values(r.store.people).sort((a, b) => b.since - a.since);
-  sendJson(res, 200, { people: rows, tools: r.store.tools, tamper: r.tamper });
+  sendJson(res, 200, { people: peopleRows(r.store.people, contextRoot), tools: r.store.tools, tamper: r.tamper });
 };
+
+/**
+ * The People page's rows, newest first, each naming the agents the person asked by the name the
+ * owner knows them by (`name: null` = the Super; a member that cannot be read keeps its slug).
+ */
+export function peopleRows(people: Record<string, Person>, contextRoot: string, home?: string) {
+  const names = new Map<string, string>();
+  const nameOf = (target: string): string | null => {
+    if (target === 'super') return null;
+    let title = names.get(target);
+    if (title === undefined) {
+      title = target;
+      try { title = getAgent(contextRoot, target, home)?.title || target; } catch { /* the slug stands */ }
+      names.set(target, title);
+    }
+    return title;
+  };
+  return Object.values(people).sort((a, b) => b.since - a.since)
+    .map((p) => ({ ...p, asked: (p.asked ?? []).map((target) => ({ target, name: nameOf(target) })) }));
+}
 
 const mcpTools: Handler = async (req, res, _p, contextRoot) => {
   if (!pageReadOk(req)) { sendError(res, 403, 'owner_page_only', 'People and permissions are shown in the Mac app only.'); return; }
@@ -98,13 +118,16 @@ const change: Handler = async (req, res, _p, contextRoot) => {
 
 /** A card as the Mac shows it: the words, the topic or the draft, and its choices with their labels. */
 export function cardView(c: AccessCard): Record<string, unknown> {
-  const b = c.card === 'access' ? accessCardButtons({ topic: c.topic, isNew: c.isNew }) : draftCardButtons(true);
+  const b = c.card === 'access' ? accessCardButtons({ topic: c.topic, isNew: c.isNew }) : c.card === 'request' ? requestCardButtons() : draftCardButtons(true);
   return {
     id: c.id, card: c.card, target: c.target, roomTitle: c.roomTitle, carrier: c.carrier, person: c.person, personLabel: c.personLabel,
     isNew: c.isNew, firstInRoom: c.firstInRoom, words: c.words, topic: c.topic, kind: c.kind, at: c.at,
     ...(c.draft !== undefined ? { draft: c.draft, why: c.why ?? '' } : {}),
     ...(c.files?.length ? { files: c.files } : {}),
     ...(c.voice?.text ? { voice: c.voice.text } : {}),
+    ...(c.card === 'request' && c.summary !== undefined ? { summary: c.summary } : {}),
+    // A Telegram copy rides this card (a Slack agent may have none): only then does the card say so.
+    phone: c.tg !== undefined,
     choices: b.choices.map((choice) => ({ choice, label: choice === 'deny' ? denyLabel(c.isNew) : CHOICE_LABELS[choice] })),
   };
 }
@@ -117,7 +140,7 @@ const cards: Handler = async (req, res, _p, contextRoot) => {
   sendJson(res, 200, { cards: out });
 };
 
-const CHOICES = new Set<CardChoice>(['always', 'once', 'typed', 'deny', 'send', 'drop']);
+const CHOICES = new Set<CardChoice>(['always', 'once', 'typed', 'deny', 'send', 'drop', 'approve', 'reject']);
 
 const answer: Handler = async (req, res, params, contextRoot) => {
   if (fromRun(req) || !isDesktop() || !isLoopback(req) || !fromOwnerPage(req)) {
