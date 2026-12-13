@@ -5,7 +5,7 @@
  * Fictional people and project only.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeTelegram, textUpdate } from '../helpers/fake-telegram.js';
@@ -24,7 +24,7 @@ import { openCards } from '../../src/server/access/cards.js';
 import { readCursor, readSlackApps, readSlackConfig, forgetHeldSlackHashes } from '../../src/lib/slack/store.js';
 import { configAccess, saveConfigToken } from '../../src/lib/slack/config-token.js';
 import { setMuted, setUpAgentApp } from '../../src/lib/slack/apps.js';
-import { createAgent, removeAgent } from '../../src/lib/agents/store.js';
+import { agentAbsent, createAgent, removeAgent } from '../../src/lib/agents/store.js';
 import type { EgressResult, ScopeResult } from '../../src/lib/access/judge.js';
 import type { AccessJudge, EgressAsk, ScopeAsk } from '../../src/server/access/judge-run.js';
 import type { ClaudeExecOptions, ClaudeExecution } from '../../src/lib/automations/runner.js';
@@ -403,6 +403,31 @@ describe('end review r1: wake and sweep never lose or destroy', () => {
     const atlas = await install('atlas', 'Atlas');
     writeFileSync(join(root, 'agents', 'atlas.md'), '---\nname: [unclosed\n---\n');
     expect(await hubs.sweepDeleted()).toBe(0);
+    expect(slack.apps.has(atlas)).toBe(true);
+  });
+
+  it('a project folder that is missing, moved or refused keeps every member app (absence must be proven)', async () => {
+    const atlas = await install('atlas', 'Atlas');
+    removeAgent(root, 'atlas', { home });
+    // Proven absence: the folder reads and every place answers ENOENT.
+    expect(agentAbsent(root, 'atlas', home)).toBe(true);
+    // A refused folder (EPERM/EACCES) is "could not tell".
+    chmodSync(root, 0o000);
+    try {
+      expect(agentAbsent(root, 'atlas', home)).toBe(false);
+      expect(await hubs.sweepDeleted()).toBe(0);
+    } finally {
+      chmodSync(root, 0o755);
+    }
+    // A moved or unmounted project (the registered path is gone) is "could not tell".
+    const moved = `${root}-moved`;
+    renameSync(root, moved);
+    try {
+      expect(agentAbsent(root, 'atlas', home)).toBe(false);
+      expect(await hubs.sweepDeleted()).toBe(0);
+    } finally {
+      renameSync(moved, root);
+    }
     expect(slack.apps.has(atlas)).toBe(true);
   });
 });
