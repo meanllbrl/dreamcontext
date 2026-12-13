@@ -1474,6 +1474,23 @@ export function registerLearnCommand(program: Command): void {
     .option('--member <slug>', 'With --scope member: the member whose rule this is (default: this session\'s member)')
     .option('--by <who>', 'sleep (a sleep run proposing from his words)')
     .option('--json', 'Machine-readable receipt')
+    // `learn` and its subcommands share option names (--quote, --headline, --scope, --by, ...), and
+    // commander hands a flag typed after the subcommand name to the PARENT that declares it: `learn
+    // edit <id> --quote "..."` reached the edit with no quote ("--quote missing"). Give each
+    // subcommand the flags the parent took that it declares itself (a list option joins both).
+    .hook('preAction', (parent, sub) => {
+      if (sub === parent) return;
+      const mine = parent.opts() as Record<string, unknown>;
+      for (const o of sub.options) {
+        const key = o.attributeName();
+        const taken = mine[key];
+        if (taken === undefined || (Array.isArray(taken) && taken.length === 0)) continue;
+        const own = sub.getOptionValue(key);
+        // The parent's --quote is a list; a subcommand that takes ONE value (keep, drop) gets the last.
+        if (Array.isArray(own)) sub.setOptionValue(key, [...own, ...(Array.isArray(taken) ? taken : [taken])]);
+        else if (own === undefined) sub.setOptionValue(key, Array.isArray(taken) ? taken[taken.length - 1] : taken);
+      }
+    })
     .action(async (text: string | undefined, raw: Omit<LearnFlags, 'replaces'> & { replaces?: string[]; json?: boolean }) => {
       if (!text) { learnCmd.help(); return; }
       // `--replaces` repeated is a merge: the first id stays the one every reader knows.
