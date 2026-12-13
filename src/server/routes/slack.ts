@@ -121,7 +121,7 @@ const config: Handler = async (req, res) => {
 
 /**
  * "Add to Slack" (C3 H3): create the agent's app if it has none, point its events at the Slack
- * host, wait for Slack's verification, and return the authorize URL the page opens.
+ * host (Slack's ok sets it), and return the authorize URL the page opens.
  */
 const add: Handler = async (req, res, _p, contextRoot) => {
   if (!ownerOk(req)) { refuseOwner(req, res, 'Only the owner\'s own click in the app adds an agent to Slack.'); return; }

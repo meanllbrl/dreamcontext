@@ -4,7 +4,7 @@
  * started; its bot token only by the OAuth exchange (`recordInstall`, called by the ingress's I3).
  *
  * "Add to Slack" is one press: create (no event block) → record (`created`) → update with the
- * event URL → Slack's signed `url_verification` reaches the ingress → `url-set` → the authorize URL.
+ * event URL (Slack's ok, or its signed `url_verification` at the ingress) → `url-set` → the authorize URL.
  */
 import { homedir } from 'node:os';
 import {
@@ -123,8 +123,8 @@ export type CreateResult =
   | { ok: false; error: string; stage: 'create' | 'update' | 'verify' };
 
 /**
- * Create (once, with a name-clash retry), record, point the event URL at the Slack host, and wait
- * until the ingress saw Slack's signed challenge (`url-set`). An app that already exists picks up
+ * Create (once, with a name-clash retry), record, point the event URL at the Slack host, and mark
+ * it `url-set` once Slack took it. An app that already exists picks up
  * where it stopped: it is never created twice (the record keeps its id from the moment Slack made
  * it), and its name and picture follow the agent's on every press (a rename by manifest update,
  * the icon by `apps.icon.set`). The icon is best effort: its failure never fails the press.
