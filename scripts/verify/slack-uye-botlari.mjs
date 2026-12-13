@@ -47,7 +47,7 @@ const SHELL = "Object.defineProperty(window, '__TAURI_INTERNALS__', { value: { i
 const json = (body) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
 const slackRoutes = (page, status) => page.route(/\/api\/(?:[^/]+\/)?slack(?:\/targets)?(\?|$)/, (r) => {
   if (r.request().method() !== 'GET') return r.continue();
-  if (/\/slack\/targets/.test(r.request().url())) return r.fulfill(json({ telegram: [], slack: [] }));
+  if (/\/slack\/targets/.test(r.request().url())) return r.fulfill(json({ groups: [], channels: [{ id: 'C0URUN', name: 'urun-ekibi' }], agent: 'atlas', inSlack: true }));
   return r.fulfill(json(status));
 });
 
@@ -57,6 +57,11 @@ const made = spawnSync('npx', ['--yes', 'tsx', join(REPO, 'src', 'cli', 'index.t
   cwd: app.proj, env: { ...process.env, HOME: app.home }, encoding: 'utf-8',
 });
 if (made.status !== 0) app.findings.push(`setup: agents create atlas failed: ${(made.stderr || made.stdout).slice(0, 200)}`);
+// One routine of that member (drawing d).
+const rt = spawnSync('npx', ['--yes', 'tsx', join(REPO, 'src', 'cli', 'index.ts'), 'automations', 'create', 'atlas-haftalik', '--title', 'Haftalık rapor', '--agent', 'atlas', '--job', 'Haftalık satış raporunu yaz.', '--days', 'mon', '--at', '09:00'], {
+  cwd: app.proj, env: { ...process.env, HOME: app.home }, encoding: 'utf-8',
+});
+if (rt.status !== 0) app.findings.push(`setup: automations create failed: ${(rt.stderr || rt.stdout).slice(0, 200)}`);
 
 const text = async (loc) => (await loc.innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
 const need = async (where, scope, texts) => {
@@ -121,6 +126,36 @@ try {
     await need(where, sec, ['urun-ekibi', 'genel', 'Open in Slack']);
     console.log(`  ${where}: ${await text(sec)}`);
   }, { name: 'member-slack', init: () => SHELL });
+
+  await app.look('/?vault=proj&page=settings', async (page, w) => {
+    const where = `people-empty@${w.name}`;
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    const got = page.getByRole('button', { name: 'Got it' });
+    if (await got.isVisible().catch(() => false)) await got.click();
+    const win = page.getByTestId('settings-window');
+    await win.waitFor({ state: 'visible', timeout: 15_000 });
+    await win.getByRole('button', { name: 'People & permissions', exact: true }).first().click({ timeout: 10_000 }).catch(() => app.findings.push(`${where}: no People & permissions entry`));
+    await need(where, win, ['No one yet. People show up here once they write to your agents.']);
+  }, { name: 'people-empty', init: () => SHELL });
+
+  await app.look('/?vault=proj', async (page, w) => {
+    const where = `routine-where@${w.name}`;
+    await slackRoutes(page, MEMBER);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(1500);
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('dreamcontext-open-agents', { detail: { slug: 'atlas' } })));
+    if (w.width < 600) {
+      await page.waitForTimeout(1000);
+      await page.getByText('Atlas', { exact: true }).nth(0).click({ timeout: 5_000 }).catch(() => {});
+    }
+    await page.getByTestId('member-tab-routines').first().click({ timeout: 15_000 }).catch(() => app.findings.push(`${where}: no Routines tab`));
+    await page.locator('.tw-rt[data-routine="atlas-haftalik"] .tw-rt-id').first().click({ timeout: 10_000 }).catch(() => app.findings.push(`${where}: the routine row does not open`));
+    const box = page.getByTestId('tw-routine-where').first();
+    await box.waitFor({ state: 'visible', timeout: 10_000 }).catch(() => app.findings.push(`${where}: no "Where the result goes" block`));
+    await box.scrollIntoViewIfNeeded().catch(() => {});
+    await need(where, box, ['urun-ekibi']);
+    console.log(`  ${where}: ${await text(box)}`);
+  }, { name: 'routine-where', init: () => SHELL });
 
   await app.look('/?vault=proj', async (page, w) => {
     const where = `request-card@${w.name}`;

@@ -350,7 +350,7 @@ function RoutineInline({ slug, name, routine, own, readOnly, onToast }: {
             </div>
           )}
           <div className="tw-check">
-            <span>{t('aiteam.routine.review')}<small>{t('aiteam.routine.reviewHint')}</small></span>
+            <span className="tw-where-t">{t('aiteam.routine.review')}<small>{t('aiteam.routine.reviewHint')}</small></span>
             <button type="button" role="switch" aria-checked={values.review === true} aria-label={t('aiteam.routine.review')} disabled={locked}
               className={`agent-switch${values.review === true ? ' agent-switch--on' : ''}`} onClick={() => set({ review: values.review !== true })}>
               <span className="agent-switch-knob" aria-hidden="true" />
