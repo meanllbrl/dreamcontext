@@ -52,4 +52,9 @@ describe('configLinkRefusal', () => {
     const gone = join(root, 'accounts', 'gone');
     expect(configLinkRefusal(`cat ${gone}/projects/a/b.txt`, { CLAUDE_CONFIG_DIR: gone })).toBeNull();
   });
+
+  it('never refuses its own retry: a real path that still holds the link path goes through', () => {
+    const fake = (p: string): string => `/private${p}`;
+    expect(configLinkRefusal('cat /tmp/x/projects/a/b.txt', { CLAUDE_CONFIG_DIR: '/tmp/x' }, fake)).toBeNull();
+  });
 });

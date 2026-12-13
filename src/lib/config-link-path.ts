@@ -33,6 +33,9 @@ export function configLinkRefusal(
   try { target = real(link).replace(/\/+$/, ''); } catch { return null; }
   if (!target || target === link) return null;
   const rewritten = command.split(`${link}/`).join(`${target}/`);
+  // A target that still holds the link path (`/tmp/x/projects` → `/private/tmp/x/projects`) would
+  // refuse its own retry forever: let it through instead.
+  if (rewritten.includes(`${link}/`)) return null;
   return [
     `Not run: ${link} is a link to ${target}, and a shell read through the link stops on a permission card the owner may not be able to reach.`,
     `It is the same file: run it again on the real path, exactly: ${rewritten}`,
