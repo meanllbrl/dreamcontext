@@ -21,7 +21,9 @@
  *   HF_NO_WINDOW=1 closes the desktop window after step 3 (owner 2026-12-13: Super and children
  *   headless, every phone answer came back 409): the server itself must deliver the answer. The
  *   asking child is one the Super delegated, or (HF_CHILD=adopted) the hand-over's adopted chat;
- *   step 5 answers the Super's OWN question (`super ask`) on the phone, window still closed.
+ *   step 5 answers the Super's OWN question (`super ask`) on the phone, window still closed; step 6
+ *   the Super's OWN Bash permission (on the phone within one read, Allow reaches it), step 7 a
+ *   delegated child's permission (names its job, Deny reaches it).
  *
  * Collect, don't fail fast: every check prints ✓/✗. Exit 0 iff all pass.
  */
@@ -99,6 +101,16 @@ async function superTurn(text) {
   if (text.includes('GO-ASKOWNER')) { const r = bashCall('super', 'ask', 'Ship the login fix now?', '--options', 'Ship it|Wait'); report({ kind: 'asked', r }); return 'Ship the login fix now?'; }
   // Asked with no tool row the chat can read (the tail must still draw it).
   if (text.includes('GO-ASKQUIET')) { const r = cli('super', 'ask', 'Rename the app to Acme Go?', '--options', 'Yes|No'); report({ kind: 'askedQuiet', r }); return 'One more question for you.'; }
+  // Its OWN permission (owner 2026-12-13: the phone said "Waiting on you · Bash" and drew no card).
+  // His own message, never a server reminder ([super owed], [super event]) that quotes it.
+  const own = (k) => text.includes(k) && !/^\[super /.test(text.trim());
+  if (own('GO-OWNPERM')) { const r = await ask({ tool_name: 'Bash', display_name: 'Bash', input: { command: 'sed -n 1,50p ~/.dreamcontext/brief.txt' }, description: 'Read Super state brief' }); report({ kind: 'ownPerm', response: r }); return 'read it'; }
+  if (own('GO-CHILDPERM')) {
+    const kids = Object.values(cli('super', 'state').json?.children ?? {}).filter((c) => !c.adopted);
+    const target = kids[kids.length - 1]?.sessionId;
+    report({ kind: 'sentPerm', target, r: target ? cli('super', 'send', target, 'PERM-Q') : null });
+    return 'asked the child to write its packets';
+  }
   if (text.includes('GO-DELEGATE')) { report({ kind: 'delegated', r: cli('super', 'delegate', '--model', 'sonnet', '--prompt', 'ASK-Q about the settings page') }); return 'started a child'; }
   const go = text.match(/GO-CHILDASK (\\S+)/);
   if (go) { report({ kind: 'sent', r: cli('super', 'send', go[1], 'ASK-Q') }); return 'asked the child'; }
@@ -107,6 +119,11 @@ async function superTurn(text) {
   return 'ok';
 }
 async function childTurn(text) {
+  if (text.includes('PERM-Q')) {
+    const r = await ask({ tool_name: 'Bash', display_name: 'Bash', input: { command: 'dreamcontext builder review packet x --lens reviewer' }, description: 'Write round 2 packets for the fix' });
+    report({ kind: 'childPerm', response: r });
+    return 'packets written';
+  }
   if (text.includes('ASK-Q')) {
     const r = await ask({ tool_name: 'AskUserQuestion', display_name: 'AskUserQuestion', input: { questions: [
       { question: 'Which layout for the settings page?', header: 'Layout', multiSelect: false, options: [{ label: 'Grid', description: 'cards in rows' }, { label: 'List', description: 'one column' }] },
@@ -357,6 +374,60 @@ async function main() {
       ok('…its card leaves the phone', await until(phone, async () => (await own.count()) === 0, 15000));
       ok('…no "not sent" line anywhere', (await phone.locator('.chat-surveycard-waiting').count()) === 0);
       await phone.screenshot({ path: join(OUT, '06-phone-own-after-390.png') });
+
+      console.log('\n── 6. NO WINDOW: the Super\'s OWN permission is on the phone at once; Allow reaches it');
+      const permCalls = [];
+      phone.on('response', (r) => {
+        if (!/\/api\/agent\/super-permission/.test(r.url())) return;
+        permCalls.push(r.status());
+        if (r.status() !== 200) void r.text().then((t) => console.log(`      super-permission ${r.status()}: ${t.slice(0, 300)}`)).catch(() => {});
+      });
+      await typed.click();
+      await typed.fill('GO-OWNPERM');
+      await submit(phone);
+      const askedAt = Date.now();
+      const perm = phone.locator('[data-testid="super-question-card"][data-kind="permission"]:visible');
+      ok('the Super\'s own permission card is on the phone', await until(phone, async () => (await perm.count()) === 1, 20000));
+      const lag = Date.now() - askedAt;
+      ok(`…within the phone's read cadence (${lag} ms <= 6000)`, lag <= 6000);
+      ok('…it shows its words and tool', /Read Super state brief/.test(await perm.innerText()) && /Bash/.test(await perm.innerText()));
+      ok('…no job name: it is the Super\'s own', (await perm.getByTestId('permission-who').count()) === 0);
+      await perm.scrollIntoViewIfNeeded();
+      await phone.screenshot({ path: join(OUT, '07-phone-own-permission-390.png') });
+      await perm.getByTestId('super-permission-allow').click();
+      let ownResp = null;
+      ok('Allow reaches the Super with the window closed', await until(phone, async () => {
+        ownResp = reports().find((r) => r.kind === 'ownPerm')?.response ?? null;
+        return !!ownResp;
+      }, 20000), JSON.stringify(reports().slice(-3)));
+      ok('…as an allow of that call', ownResp?.behavior === 'allow', JSON.stringify(ownResp));
+      const left = await until(phone, async () => (await perm.count()) === 0, 15000);
+      const wireNow = left ? null : await phone.evaluate(() => fetch('/api/agent/super-questions').then((r) => r.json()).catch((e) => String(e)));
+      ok('…the card leaves the phone, no error line', left && (await phone.locator('.chat-permcard-explainer[role="alert"]').count()) === 0,
+        `wire: ${JSON.stringify(wireNow)} alert: ${await phone.locator('.chat-permcard-explainer[role="alert"]').allInnerTexts().catch(() => [])} reports: ${JSON.stringify(reports().slice(-4))}`);
+      await phone.screenshot({ path: join(OUT, '08-phone-own-permission-allowed-390.png') });
+
+      if (DELEGATED) {
+        console.log('\n── 7. NO WINDOW: a child\'s permission names its job; Deny reaches the child');
+        await typed.click();
+        await typed.fill('GO-CHILDPERM');
+        await submit(phone);
+        ok('the child asked for a permission', await until(phone, async () => frames().some((f) => f.role === 'child' && f.blocks.join('').includes('PERM-Q')), 60000), JSON.stringify(reports().slice(-3)));
+        ok('…its card is on the phone', await until(phone, async () => (await perm.count()) === 1, 20000));
+        const who = await perm.getByTestId('permission-who').innerText().catch(() => '');
+        ok(`…it says whose it is ("${who}")`, /\S is waiting for your permission$/.test(who));
+        await perm.scrollIntoViewIfNeeded();
+        await phone.screenshot({ path: join(OUT, '09-phone-child-permission-390.png') });
+        await perm.getByTestId('super-permission-deny').click();
+        let childResp = null;
+        ok('Deny reaches the child with the window closed', await until(phone, async () => {
+          childResp = reports().find((r) => r.kind === 'childPerm')?.response ?? null;
+          return !!childResp;
+        }, 20000), JSON.stringify(reports().slice(-3)));
+        ok('…as a deny', childResp?.behavior === 'deny', JSON.stringify(childResp));
+        ok('…the card leaves the phone', await until(phone, async () => (await perm.count()) === 0, 15000));
+      }
+      ok(`no refused permission call (${permCalls.join(',')})`, permCalls.length >= 1 && permCalls.every((s) => s === 200));
     }
     ok('no 403 on any request the phone made', forbidden.length === 0, forbidden.join(' | '));
     const real = errors.filter((e) => !/favicon|ERR_CONNECTION|WebSocket|Failed to load resource/i.test(e));

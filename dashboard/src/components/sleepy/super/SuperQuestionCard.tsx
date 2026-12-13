@@ -68,7 +68,7 @@ function OpenQuestion({ item, superSession, child, remote, reads, behind }: {
   /** Its report cards on the stage ("To read: <card> →"). */
   reads?: SurveyRead[];
 }) {
-  // A child's permission that waits for him, on a surface without the child's socket (the
+  // A permission that waits for him (a child's or the Super's own), on a surface without its socket (the
   // hands-free phone): Allow / Deny through the Mac window. On the laptop the child's own tab and
   // the bar answer it: nothing is drawn here.
   if (item.kind === 'permission') {
