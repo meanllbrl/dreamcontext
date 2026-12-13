@@ -855,6 +855,22 @@ describe('the Slack host never waits behind the App cap (owner 2026-12-13: an ho
     await k.shutdown();
   });
 
+  it('joined to a live lease, the Slack host is Ready only once its own probe answered through the tunnel (A0CRZ6QMXAP)', async () => {
+    let slackAnswers = false;
+    const asked: string[] = [];
+    const k = new LeaseKeeper(deps({ retryMs: 60_000, probe: async (t) => { asked.push(t.path); return t.path === '/slack/probe' ? slackAnswers : true; } }));
+    await k.setAppListener(listener());
+    await k.setAppHosts([K1]);
+    await k.setSlack(slackLink());
+    // Granted at the edge and routed, but not answering yet: not Ready, the check step named.
+    expect(k.slackHost()).toMatchObject({ up: false, step: 'tunnel', error: 'lease_unreachable' });
+    expect(asked).toContain('/slack/probe');
+    slackAnswers = true;
+    await k.retrySlack();
+    expect(k.slackHost()).toMatchObject({ up: true, error: null });
+    await k.shutdown();
+  });
+
   it('slackHostViewOf: starting within the budget, "slow" past it, a named failure at once, never "starting" forever', () => {
     const base = { up: false, refused: false, step: 'tunnel' as const, since: 1_000, error: null };
     expect(slackHostViewOf(base, 1_000 + 30_000)).toMatchObject({ why: 'starting', step: 'tunnel', error: null });

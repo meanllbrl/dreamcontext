@@ -20,7 +20,7 @@ const SLACK_READ_PAGES = 50;
 
 const API = 'https://slack.com/api/';
 
-export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; headers: { get(name: string): string | null }; json(): Promise<unknown> }>;
+export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string | FormData; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; headers: { get(name: string): string | null }; json(): Promise<unknown> }>;
 
 export interface SlackWebOptions {
   fetch?: FetchLike;
@@ -35,6 +35,18 @@ export type SlackResult<T = Record<string, unknown>> = ({ ok: true } & T) | { ok
 /** A token never shows in what we keep or show. */
 function scrubTokens(text: string): string {
   return String(text).replace(/\bx(?:ox[baprse]|app)[.-][A-Za-z0-9.-]{6,}/g, '<token>');
+}
+
+/**
+ * Slack's error code, with the field it names when it names one: `invalid_manifest` alone says
+ * nothing, `invalid_manifest:request_url` says Slack could not verify the event address.
+ */
+export function slackErrorText(json: Record<string, unknown>): string {
+  const code = String(json.error ?? 'unknown_error');
+  const errors = Array.isArray(json.errors) ? json.errors as { pointer?: unknown }[] : [];
+  const pointer = errors.map((e) => (typeof e?.pointer === 'string' ? e.pointer : '')).find(Boolean);
+  const field = pointer ? pointer.split('/').filter(Boolean).pop()?.replace(/[^a-z_]/gi, '').slice(0, 30) : '';
+  return field ? `${code}:${field}` : code;
 }
 
 /** What `apps.manifest.create` returns that dreamcontext keeps. */
@@ -88,7 +100,7 @@ export class SlackWeb {
         }
         const json = await res.json().catch(() => null) as Record<string, unknown> | null;
         if (!json || typeof json !== 'object') return { ok: false, error: `http_${res.status}` };
-        if (json.ok !== true) return { ok: false, error: scrubTokens(String(json.error ?? 'unknown_error')).slice(0, 80) };
+        if (json.ok !== true) return { ok: false, error: scrubTokens(slackErrorText(json)).slice(0, 80) };
         return json as { ok: true } & T;
       } catch (err) {
         return { ok: false, error: (err as Error).name === 'AbortError' ? 'timeout' : 'network' };
@@ -114,6 +126,29 @@ export class SlackWeb {
   /** The app's manifest replaced (adds the event URL; re-enables events after Slack disabled them). */
   async manifestUpdate(cfgToken: string, appId: string, manifest: object): Promise<SlackResult> {
     return this.call('apps.manifest.update', cfgToken, { app_id: appId, manifest: JSON.stringify(manifest) });
+  }
+
+  /**
+   * The app's icon (`apps.icon.set`, the configuration token; only for an app this token's
+   * manager created). `png` is 512 to 2000 px square. Multipart, so not through `call`.
+   */
+  async iconSet(cfgToken: string, appId: string, png: Uint8Array): Promise<SlackResult> {
+    const form = new FormData();
+    form.set('app_id', appId);
+    form.set('file', new Blob([Uint8Array.from(png)], { type: 'image/png' }), 'icon.png');
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), this.timeoutMs);
+    try {
+      const res = await this.fetchImpl(API + 'apps.icon.set', { method: 'POST', headers: { Authorization: `Bearer ${cfgToken}` }, body: form, signal: ctl.signal });
+      const json = await res.json().catch(() => null) as Record<string, unknown> | null;
+      if (!json || typeof json !== 'object') return { ok: false, error: `http_${res.status}` };
+      if (json.ok !== true) return { ok: false, error: scrubTokens(slackErrorText(json)).slice(0, 80) };
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: (err as Error).name === 'AbortError' ? 'timeout' : 'network' };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** The app removed from the workspace (Remove from Slack, Disconnect, a deleted member). */

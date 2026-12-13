@@ -223,6 +223,9 @@ export class LeaseKeeper {
   private slackError: unknown = null;
   /** The keeper is probing its run now (the Slack page's `check` step). */
   private probing = false;
+  /** The Slack host that answered its own probe through this lease's tunnel (null = not yet). */
+  private slackProven: string | null = null;
+  private slackProofTimer: NodeJS.Timeout | null = null;
   /** The wake standby runs: the base record is held with hands-free off (see setStandby). */
   private standby = false;
   private apps: string[] = [];
@@ -386,7 +389,7 @@ export class LeaseKeeper {
     if (same) return;
     this.slack?.setProbeNonce(null);
     if (this.slack && (!s || s.key !== this.slack.key)) this.refused.delete(this.slack.key);
-    if (!s || !this.slack || s.key !== this.slack.key) { this.slackSince = s ? (this.d.now ?? Date.now)() : 0; this.slackError = null; }
+    if (!s || !this.slack || s.key !== this.slack.key) { this.slackSince = s ? (this.d.now ?? Date.now)() : 0; this.slackError = null; this.slackProven = null; }
     this.slack = s;
     this.slackNonce = s ? randomBytes(16).toString('hex') : null;
     s?.setProbeNonce(this.slackNonce);
@@ -403,7 +406,8 @@ export class LeaseKeeper {
     if (!this.slack) return { host: null, up: false, refused: false, step: null, since: null, error: null };
     const edge = readEdgeRecord(this.home);
     const host = edge ? appHostname(edge.slug, this.slack.key) : null;
-    const up = !!host && this.hosts().includes(host);
+    // Live = granted at the edge AND answered its own probe through this tunnel (see proveSlack).
+    const up = !!host && this.hosts().includes(host) && this.slackProven === host;
     const refused = this.refused.has(this.slack.key) || this.edgeLacksAppHosts;
     const routed = !!host && !!this.lease && this.lease.hosts.includes(host);
     const step: SlackHostStep | null = up ? null : !routed ? 'address' : this.probing ? 'check' : 'tunnel';
@@ -420,6 +424,7 @@ export class LeaseKeeper {
     if (!this.slack || this.closed) return;
     this.slackSince = (this.d.now ?? Date.now)();
     this.slackError = null;
+    this.slackProven = null;
     this.refused.delete(this.slack.key);
     this.clearRetry();
     this.backoffMs = this.d.retryMs ?? KEEPER_RETRY_MS;
@@ -788,6 +793,7 @@ export class LeaseKeeper {
         const old = this.sup;
         this.sup = null;
         try { await old.stop(); } catch { /* gone */ }
+        this.slackProven = null;
         this.runUrl = await this.startSupervisor(leaseTunnelOf(this.home, rec), next);
         this.ingress = next;
         this.emit('up', { url: this.runUrl, hosts: [...rec.hosts], restarted: true });
@@ -795,6 +801,7 @@ export class LeaseKeeper {
       if (baseRouted && !this.baseLive) {
         if (!(await this.probeRun(rec))) throw new Error('lease_unreachable');
       }
+      await this.proveSlack(rec);
     } catch (e) {
       this.lastError = e;
       if (this.hf) this.baseError = this.baseError ?? e;
@@ -807,6 +814,44 @@ export class LeaseKeeper {
     }
   }
 
+  private probeFn(): (t: tunnel.ProbeTarget) => Promise<boolean> {
+    // The last answer is logged on a miss: a run that "did not reach its hosts" while the host
+    // answered from outside (owner report 2026-12-13) could not be told apart from a dead route.
+    return this.d.probe ?? ((t: tunnel.ProbeTarget) => tunnel.probeReachable(t.url, t.nonce, {
+      header: t.header, path: t.path, budgetMs: KEEPER_PROBE_BUDGET_MS,
+      onMiss: (m) => console.warn(`[lease-keeper] probe ${new URL(t.url).hostname}${t.path} missed after ${m.asks} asks; last: ${m.last}`),
+    }));
+  }
+
+  /**
+   * The Slack host is live only once it answered its own probe from outside, through this tunnel.
+   * A record PUT onto a live lease used to count as live at once: the page said Ready while the
+   * fresh DNS record and cloudflared's new rule were still on their way, so the Add to Slack that
+   * followed had Slack verify an address that did not answer yet, and the app stayed half made
+   * (owner 2026-12-13, A0CRZ6QMXAP). A miss is named and asked again shortly; never throws.
+   */
+  private async proveSlack(rec: LeaseRecord): Promise<void> {
+    const sl = this.slackIngress();
+    if (!sl || !this.slackNonce || !this.sup || !rec.hosts.includes(sl.host) || this.slackProven === sl.host) return;
+    const target: tunnel.ProbeTarget = { url: `https://${sl.host}`, path: tunnel.SLACK_HOST_PROBE_PATH, header: MAC_PROBE_HEADER, nonce: this.slackNonce };
+    let ok = false;
+    this.probing = true;
+    try { ok = await this.probeFn()(target); } catch { ok = false; } finally { this.probing = false; }
+    if (this.slackIngress()?.host !== sl.host || this.lease?.leaseId !== rec.leaseId) return;
+    if (ok) { this.slackProven = sl.host; this.slackError = null; return; }
+    this.slackError = new Error('lease_unreachable');
+    this.scheduleSlackProof();
+  }
+
+  private scheduleSlackProof(): void {
+    if (this.slackProofTimer || this.closed) return;
+    this.slackProofTimer = setTimeout(() => {
+      this.slackProofTimer = null;
+      void this.enqueue(async () => { if (this.lease && !this.closed && !this.paused) await this.proveSlack(this.lease); });
+    }, this.d.retryMs ?? KEEPER_RETRY_MS);
+    this.slackProofTimer.unref?.();
+  }
+
   /** Probe the run: the phone (sets `baseLive`) or the App host listener. */
   private async probeRun(rec: LeaseRecord): Promise<boolean> {
     const phone = this.hf && this.hf.probeNonce ? { nonce: this.hf.probeNonce, header: MAC_PROBE_HEADER } : null;
@@ -814,16 +859,12 @@ export class LeaseKeeper {
     const sl = this.slackIngress();
     const slack = sl && this.slackNonce ? { host: sl.host, nonce: this.slackNonce, header: MAC_PROBE_HEADER } : null;
     const target = tunnel.leaseProbeTarget({ hosts: rec.hosts, baseHostname: rec.hostname, phone, apps, slack });
-    // The last answer is logged on a miss: a run that "did not reach its hosts" while the host
-    // answered from outside (owner report 2026-12-13) could not be told apart from a dead route.
-    const probe = this.d.probe ?? ((t: tunnel.ProbeTarget) => tunnel.probeReachable(t.url, t.nonce, {
-      header: t.header, path: t.path, budgetMs: KEEPER_PROBE_BUDGET_MS,
-      onMiss: (m) => console.warn(`[lease-keeper] probe ${new URL(t.url).hostname}${t.path} missed after ${m.asks} asks; last: ${m.last}`),
-    }));
     let ok = true;
     if (target) {
       this.probing = true;
-      try { ok = await probe(target); } finally { this.probing = false; }
+      try { ok = await this.probeFn()(target); } finally { this.probing = false; }
+      // The run's probe went to the Slack host itself (nothing else to ask): that proves it too.
+      if (ok && slack && target.url === `https://${slack.host}`) this.slackProven = slack.host;
     }
     const baseHere = !!this.hf && rec.hosts.includes(rec.hostname);
     if (!ok && baseHere) {
@@ -950,6 +991,9 @@ export class LeaseKeeper {
     this.leaseFromLegacyEdge = false;
     this.ingress = null;
     this.runUrl = null;
+    this.slackProven = null;
+    if (this.slackProofTimer) clearTimeout(this.slackProofTimer);
+    this.slackProofTimer = null;
     this.baseLive = false;
     this.phase = 'off';
     if (wasUp && !o.quiet) {

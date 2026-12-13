@@ -41,15 +41,17 @@ describe('slack agent manifest', () => {
     expect(slackOAuthReturn(HOST, 'A0APP').startsWith(urls.oauth + '/')).toBe(true);
   });
 
-  it('names: the member\'s name, or "<project> Super"; a clash adds the project; clean and at most 35', () => {
-    expect(slackAgentName({ target: 'super', projectName: 'Acme' })).toBe('Acme Super');
+  it('names: the member\'s name, or the project\'s own; a clash adds the project; clean and at most 35', () => {
+    expect(slackAgentName({ target: 'super', projectName: 'Acme' })).toBe('Acme');
     expect(slackAgentName({ target: 'funnel', memberName: 'Funnel Can', projectName: 'Acme' })).toBe('Funnel Can');
     expect(slackAgentName({ target: 'funnel', memberName: 'Funnel Can', projectName: 'Acme', clash: true })).toBe('Funnel Can (Acme)');
-    expect(slackAgentName({ target: 'super', projectName: 'Acme', clash: true })).toBe('Acme Super');
+    expect(slackAgentName({ target: 'super', projectName: 'Acme', clash: true })).toBe('Acme agent');
+    // No name says Super (owner 2026-12-13).
+    expect(slackAgentName({ target: 'super', projectName: 'dreamcontext' })).not.toMatch(/Super/);
     expect(slackAgentName({ target: 'funnel', memberName: 'x'.repeat(80), projectName: 'Acme' }).length).toBeLessThanOrEqual(35);
     expect(slackAgentName({ target: 'funnel', memberName: 'a"b\nc: d<>', projectName: 'Acme' })).toBe('abc d');
     expect(slackAgentName({ target: 'funnel', memberName: '', projectName: 'Acme' })).toBe('funnel');
-    expect(slackAgentName({ target: 'super', projectName: '' })).toBe('dreamcontext Super');
-    expect(slackAgentName({ target: 'super', projectName: 'Çay Ödev' })).toBe('Çay Ödev Super');
+    expect(slackAgentName({ target: 'super', projectName: '' })).toBe('dreamcontext');
+    expect(slackAgentName({ target: 'super', projectName: 'Çay Ödev' })).toBe('Çay Ödev');
   });
 });

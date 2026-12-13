@@ -23,6 +23,8 @@ import { hasOldSlackApp, listSlackScopes, readSlackApps, readSlackConfig, remove
 import { configAccess, forgetSlackConfig, saveConfigToken } from '../../lib/slack/config-token.js';
 import { setMuted, setUpAgentApp } from '../../lib/slack/apps.js';
 import { slackAgentName } from '../../lib/slack/manifest.js';
+import { slackIconPng, slackIconSource } from '../../lib/slack/icon.js';
+import { vaultNameForContextRoot } from '../../lib/app-link.js';
 import { SlackWeb } from '../../lib/slack/web.js';
 import { getAgent } from '../../lib/agents/store.js';
 import type { Router } from '../router.js';
@@ -40,7 +42,8 @@ function refuseOwner(req: IncomingMessage, res: ServerResponse, why: string): vo
   sendError(res, 403, 'owner_key_required', ownerRefusalMessage(req, why));
 }
 
-const projectNameOf = (contextRoot: string) => basename(dirname(contextRoot));
+/** The project as the app shows it (its registered name, e.g. "dreamcontext"), else its folder's. */
+const projectNameOf = (contextRoot: string): string => vaultNameForContextRoot(contextRoot) ?? basename(dirname(contextRoot));
 
 /** The Slack host's state, from the hooks the server wires (lease keeper). */
 export interface SlackHostHooks {
@@ -134,6 +137,7 @@ const add: Handler = async (req, res, _p, contextRoot) => {
       web: hub.web, cfgToken: token, scope, target, host,
       name: slackAgentName({ target, memberName, projectName: project }),
       clashName: slackAgentName({ target, memberName, projectName: project, clash: true }),
+      icon: () => slackIconPng(slackIconSource(contextRoot, target)),
     });
   });
   if (!r.ok) { sendError(res, 409, r.error, `Slack refused (${r.error}).`); return; }

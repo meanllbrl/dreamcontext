@@ -84,6 +84,23 @@ export function setMuted(scope: string, target: string, channel: string, muted: 
   return true;
 }
 
+/** The app's name as Slack now shows it (after a rename by manifest update). */
+export function renameAgentApp(scope: string, target: string, name: string, home: string = homedir()): void {
+  const agents = appsOf(scope, home);
+  const a = agents[target];
+  if (!a || a.name === name) return;
+  agents[target] = { ...a, name };
+  put(scope, agents, home);
+}
+
+/**
+ * Slack's answer to an update that adds the event address, in the page's words: Slack could not
+ * reach this Mac to verify it (`url_not_verified`), or its own code.
+ */
+function updateError(error: string): string {
+  return /request_url|url_verification|challenge/i.test(error) ? 'url_not_verified' : error;
+}
+
 /** The record forgotten (after the app was deleted in Slack, or a refused first install). */
 export function dropAgentApp(scope: string, target: string, home: string = homedir()): void {
   const agents = appsOf(scope, home);
@@ -92,16 +109,22 @@ export function dropAgentApp(scope: string, target: string, home: string = homed
   put(scope, agents, home);
 }
 
-export type CreateResult = { ok: true; appId: string; clientId: string } | { ok: false; error: string; stage: 'create' | 'update' | 'verify' };
+export type CreateResult =
+  | { ok: true; appId: string; clientId: string; /** The icon could not be set (the app keeps Slack's default). */ iconError?: string }
+  | { ok: false; error: string; stage: 'create' | 'update' | 'verify' };
 
 /**
  * Create (once, with a name-clash retry), record, point the event URL at the Slack host, and wait
  * until the ingress saw Slack's signed challenge (`url-set`). An app that already exists picks up
- * where it stopped.
+ * where it stopped: it is never created twice (the record keeps its id from the moment Slack made
+ * it), and its name and picture follow the agent's on every press (a rename by manifest update,
+ * the icon by `apps.icon.set`). The icon is best effort: its failure never fails the press.
  */
 export async function setUpAgentApp(o: {
   web: SlackWeb; cfgToken: string; scope: string; target: string; name: string; clashName: string; host: string;
   home?: string; verifyWaitMs?: number; sleep?: (ms: number) => Promise<void>;
+  /** The agent's picture as Slack takes it (a 512-2000 px PNG), or null for none. */
+  icon?: () => Promise<Uint8Array | null>;
 }): Promise<CreateResult> {
   const home = o.home ?? homedir();
   const urls = slackHostUrls(o.host);
@@ -123,18 +146,32 @@ export async function setUpAgentApp(o: {
     app = agentApp(o.scope, o.target, home);
     if (!app) return { ok: false, error: 'not_kept', stage: 'create' };
   }
+  // An app made under an older name takes the agent's name now (never a clash name it was given).
+  const name = app.name === o.name || app.name === o.clashName ? app.name : o.name;
   if (app.state === 'created') {
-    const up = await o.web.manifestUpdate(o.cfgToken, app.appId, slackAgentManifest(app.name, urls, urls.events(app.appId)));
-    if (!up.ok) return { ok: false, error: up.error, stage: 'update' };
+    const up = await o.web.manifestUpdate(o.cfgToken, app.appId, slackAgentManifest(name, urls, urls.events(app.appId)));
+    if (!up.ok) return { ok: false, error: updateError(up.error), stage: 'update' };
+    renameAgentApp(o.scope, o.target, name, home);
     // Slack verifies the URL during the update; the ingress marks it. Wait a little for the mark.
     const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
     const until = Date.now() + (o.verifyWaitMs ?? 10_000);
     while (agentApp(o.scope, o.target, home)?.state === 'created' && Date.now() < until) await sleep(200);
     if (agentApp(o.scope, o.target, home)?.state === 'created') return { ok: false, error: 'url_not_verified', stage: 'verify' };
+  } else if (name !== app.name) {
+    const up = await o.web.manifestUpdate(o.cfgToken, app.appId, slackAgentManifest(name, urls, urls.events(app.appId)));
+    if (up.ok) renameAgentApp(o.scope, o.target, name, home);
   }
   const now = agentApp(o.scope, o.target, home);
   if (!now) return { ok: false, error: 'not_kept', stage: 'verify' };
-  return { ok: true, appId: now.appId, clientId: now.clientId };
+  let iconError: string | undefined;
+  if (o.icon) {
+    const png = await o.icon().catch(() => null);
+    if (png) {
+      const r = await o.web.iconSet(o.cfgToken, now.appId, png);
+      if (!r.ok) iconError = r.error;
+    }
+  }
+  return { ok: true, appId: now.appId, clientId: now.clientId, ...(iconError ? { iconError } : {}) };
 }
 
 /** The state a page may show. */
