@@ -14,7 +14,7 @@ beforeAll(async () => {
   ({ replyQuote } = await import('../../dashboard/src/components/sleepy/chat/replyQuote.js'));
 }, 60_000);
 
-const PIC = '/Users/x/projects/tilki/_dream_context/tmp/agent-drops/phone-1797114136808-34a5da75.png';
+const PIC = '/Users/x/projects/orbit/_dream_context/tmp/agent-drops/phone-1797114136808-34a5da75.png';
 
 describe('replyQuote', () => {
   it('a picture line then his words: the picture, his words, no path', () => {

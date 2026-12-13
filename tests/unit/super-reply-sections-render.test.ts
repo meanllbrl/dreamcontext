@@ -48,7 +48,7 @@ describe('a sectioned reply', () => {
 
   it('a head over a message with an attachment shows its preview and never a path (owner 2026-12-13)', () => {
     const withMedia = (media: unknown, quote: string) => draw({ item, replyHeads: [{ ...heads[0], quotes: [quote], media }, heads[1]] });
-    const pic = withMedia({ kind: 'picture', path: '/Users/x/projects/tilki/shot.png' }, 'Bu ekranda başlık');
+    const pic = withMedia({ kind: 'picture', path: '/Users/x/projects/orbit/shot.png' }, 'Bu ekranda başlık');
     expect(pic).toMatch(/data-media="picture"[^>]*>.*<img[^>]*src="[^"]*shot\.png[^"]*thumb=512/s);
     expect(pic).toContain('Bu ekranda başlık');
     expect(pic).not.toContain('[Picture');

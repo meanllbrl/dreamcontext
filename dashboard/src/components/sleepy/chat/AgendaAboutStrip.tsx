@@ -261,7 +261,7 @@ export function ReplyQuoteBox({ label, words, media, onClick, testId, head }: {
   const shown = words || kindLabel;
   const inner = (
     <>
-      {media && <QuoteThumb media={media} />}
+      {media && <QuoteThumb key={`${media.kind}:${media.path ?? ""}`} media={media} />}
       <span className="chat-reply-quote-text">
         <span className="chat-reply-quote-label">{label}</span>
         <span className={`chat-reply-quote-words${words ? '' : ' chat-reply-quote-words--kind'}`} title={shown}>{shown}</span>

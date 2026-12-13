@@ -42,6 +42,8 @@ export function replyQuote(raw: string): ReplyQuote {
   for (const m of body.matchAll(ATTACH_LINE_RE)) {
     const value = unquote(m[2].trim());
     // A picture chip can hold any file (a PDF dropped on the composer): its extension decides.
+    // A quoted path the folded-file pass already took counts once.
+    if (m[1] !== 'Voice' && found.some((f) => f.path === value)) continue;
     found.push(m[1] === 'Voice' ? { kind: 'voice' } : m[1] === 'Video' ? { kind: 'video', path: value } : mediaOfPath(value));
   }
   // Video and voice lines go here; picture lines, element blocks and card mentions go through
