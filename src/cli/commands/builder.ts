@@ -35,7 +35,7 @@ import { declaredCeiling } from '../../lib/heavy-ceiling.js';
 import { countRelatedTests, jobKey, queueOf, safeLabel } from '../../lib/heavy-queue.js';
 import { RouterPlanError, parseRouterPlan, pickEndReview } from '../../lib/review-route.js';
 import {
-  BUDGET_LIMITS, FAST_BROWSER_TARGET, FAST_REFUSED_NEXT, HEAVY_OVER_BUDGET_EXIT, OWNER_RUN_ENV, OWNER_RUN_REASON, SIMPLE_BROWSER_LIMIT, becauseSpent, browserBudgetScope, intentScope, isCutOrIntegration, recordedRunBase, ownerRunCard, budgetPath, currentScope, heavyStep, markPhase, packageScripts, readBudget,
+  BUDGET_LIMITS, FAST_BROWSER_TARGET, FAST_REFUSED_NEXT, HEAVY_OVER_BUDGET_EXIT, PROOF_DEFERRED_NEXT, SIMPLE_PROOF_WAIT_S, simpleProofNoWait, OWNER_RUN_ENV, OWNER_RUN_REASON, SIMPLE_BROWSER_LIMIT, becauseSpent, browserBudgetScope, intentScope, isCutOrIntegration, recordedRunBase, ownerRunCard, budgetPath, currentScope, heavyStep, markPhase, packageScripts, readBudget,
   HARNESS_FREE_RUNS, VERIFY_HARNESS_EXIT, VERIFY_OLD_BUILD_ON_PURPOSE, drivesDist, recordHarness, recordRed, recordStart, refusal, shellQuote, staleDistFor, shellSegments, suiteInCommand, suiteScriptUnread, validReason, type BudgetKind, type BudgetScope,
 } from '../../lib/run-budget.js';
 import { FAST_DONE_LINE, FAST_LANE_MAX_LINES, LIGHT_LANE_MAX_LINES, SIMPLE_MAX_FILES, SIMPLE_MAX_LINES } from '../../lib/run-lane.js';
@@ -765,8 +765,13 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
     return HEAVY_OVER_BUDGET_EXIT;
   }
   const started = Date.now();
+  // A simple job's screenshot proof (its build and its browser run) never stands in the heavy line
+  // (owner 2026-12-13: "her şeyi kanıtlamak zorunda değil, yaptım da diyebilsin"). Measured that
+  // day: a one-screen job's proof waited 75 min in line for 10 min of running. It runs when a slot
+  // is free now; otherwise nothing runs and the job ends on its green tests (PROOF_DEFERRED_NEXT).
+  const proofNoWait = simpleProofNoWait(kind, laned?.pick, owner, opts.because);
   // Everything this call did before the line (reading the tests, hashing the tree) is part of its budget.
-  const lineWaitS = handover ? Math.max(0, handover.budgetS - (started - handover.startedAt) / 1000) : maxWaitS;
+  const lineWaitS = proofNoWait ? SIMPLE_PROOF_WAIT_S : handover ? Math.max(0, handover.budgetS - (started - handover.startedAt) / 1000) : maxWaitS;
   const { held, busy, line, waits } = await acquireHeavyReporting({
     cwd: deps.cwd(), lockPath: heavyLockPath(deps.cwd()), slotDir: deps.heavySlotDir?.() ?? heavySlotDir(),
     maxWaitS: lineWaitS, heavyLimit: deps.heavyLimit, ps: deps.ps,
@@ -776,6 +781,11 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
   if (!held) {
     const gaveUp = Date.now();
     recordCheck(deps.cwd(), { label, line: line ?? pick.line, asked: started, ran: gaveUp, ended: gaveUp, exit: null, waits });
+    if (proofNoWait) {
+      deps.printErr(`builder heavy: PROOF DEFERRED, this is a simple job and the machine has no free slot for its ${kind} now. NOTHING ran, and it does not wait in line.`);
+      deps.printErr(`  ${PROOF_DEFERRED_NEXT}`);
+      return HEAVY_OVER_BUDGET_EXIT;
+    }
     if (handover) handover.waited = true;
     // On a hand-over the runner takes the kept place back: no "run the same command again" advice.
     deps.printErr(`builder heavy: ${handover ? (busy ?? '').replace(/ Your place is KEPT.*$/, '') : busy}`);
@@ -787,6 +797,11 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
     const freeBrowser = await acquireBrowserSlot({ slotDir: deps.heavySlotDir?.() ?? heavySlotDir(), waitMs: (lineWaitS ?? HEAVY_DEFAULT_WAIT_S) * 1000 });
     if (!freeBrowser) {
       held.release();
+      if (proofNoWait) {
+        deps.printErr(`builder heavy: PROOF DEFERRED, this is a simple job and both browser slots are busy. NOTHING ran, and it does not wait in line.`);
+        deps.printErr(`  ${PROOF_DEFERRED_NEXT}`);
+        return HEAVY_OVER_BUDGET_EXIT;
+      }
       if (handover) handover.waited = true;
       deps.printErr(`builder heavy: both of the machine's browser slots stayed busy for ${Math.round(lineWaitS ?? HEAVY_DEFAULT_WAIT_S)}s; NOTHING ran.${handover ? '' : ' Run the same command again.'}`);
       return HEAVY_LOCK_BUSY_EXIT;

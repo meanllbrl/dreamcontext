@@ -128,6 +128,9 @@ describe('superBriefing', () => {
     expect(brief).toContain('Its card still open (`<super-ask-still-open>`): it stays, never a second one.');
     expect(brief).toContain('is still his: ONE reworded card with what was missing, never the same card.');
   });
+  it('ships each finished branch to his Mac as its own cut, never held for a running job (yavaslik-kok)', () => {
+    expect(brief).toContain('Ship each to his\n  Mac as it finishes (its own cut), never held for a running job.');
+  });
   it('weighs a new idea from the owner before agreeing, and just does a clear task', () => {
     expect(brief).toContain('weigh it before you agree or start');
     expect(brief).toContain('earlier decisions or a project pattern');

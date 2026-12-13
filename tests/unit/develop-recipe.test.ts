@@ -44,6 +44,11 @@ describe('develop: the lead builds, checks each wave, and ONE clean reviewer jud
     expect(optIn).toMatch(/wrong plan, so STOP and say so/);
   });
 
+  it('a simple job\'s build and browser run never wait in line: exit 77 PROOF DEFERRED ends it on its green tests (owner 2026-12-13)', () => {
+    const flat = D.replace(/\s+/g, ' ');
+    expect(flat).toContain('its build and browser run never wait in line: no free slot now = exit 77 PROOF DEFERRED');
+    expect(flat).toContain('says done and that the screen is seen in the next install, never a retry');
+  });
   it('never ends its turn on a running judge, and never stops between waves to ask', () => {
     expect(D.indexOf('ABOVE EVERY OTHER RULE')).toBeLessThan(D.indexOf('## 0.'));
     expect(D).toMatch(/never end your turn while a judge you started is still running/);

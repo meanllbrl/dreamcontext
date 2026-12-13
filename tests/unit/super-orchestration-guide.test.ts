@@ -107,6 +107,12 @@ describe('super-orchestration guide: shape', () => {
   // Wave 3 rewrote the request route in place (+0). Merged in 0.40.2 (measured 24,236).
   // +425 (2026-11-03, rapor-kurali): a product mockup copies that product's real look, the kit is
   // only the report around it; steps in order are a dc-graph, never chips (measured 24,661).
+  it('ships each finished branch at once as its own cut; install:cut is the one build (yavaslik-kok, 2026-12-13)', () => {
+    expect(FLAT).toContain('**Ship each as it finishes**');
+    expect(FLAT).toContain('never hold it for a running job');
+    expect(FLAT).toContain('One that finishes during a cut rides the next.');
+    expect(FLAT).toContain('`npm run install:cut`, which builds itself: no build before it.');
+  });
   it('is at most 24,700 bytes', () => {
     expect(Buffer.byteLength(GUIDE, 'utf-8')).toBeLessThanOrEqual(budget('orchestration-guide'));  // tests/unit/budgets/orchestration-guide.budget
   });
