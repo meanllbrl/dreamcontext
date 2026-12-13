@@ -271,6 +271,17 @@ describe('the pane puts a pull-back back before anything notes it (13 Dec)', () 
   });
 });
 
+describe('a row never rewrites the same HTML on every commit (13 Dec: Safari pulled the list back 44 px each time)', () => {
+  it('no chat component hands React a fresh { __html } object each render', () => {
+    const card = read('dashboard/src/components/sleepy/chat/SurveyCard.tsx');
+    expect(card).toContain('const inner = useMemo(() => ({ __html: html }), [html]);');
+    expect(card).toContain('dangerouslySetInnerHTML={inner}');
+    for (const file of ['dashboard/src/components/sleepy/chat/SurveyCard.tsx', 'dashboard/src/components/sleepy/chat/TranscriptItem.tsx', 'dashboard/src/components/sleepy/ChatPane.tsx']) {
+      expect(read(file)).not.toMatch(/dangerouslySetInnerHTML=\{\{/);
+    }
+  });
+});
+
 describe('pulling the messages down puts the keyboard away (C7, AC9)', () => {
   const start = (): DragDismissState => ({ fromX: 100, fromY: 300, way: null, done: false });
   it('a downward vertical drag past the threshold dismisses, once per gesture', () => {

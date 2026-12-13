@@ -423,7 +423,10 @@ function judge(read) {
   let blinks = 0;
   for (let i = 2; i < frames.length; i++) {
     const a = frames[i - 2]; const b = frames[i - 1]; const c = frames[i];
-    if (c.t - a.t <= 80 && b.sh - a.sh <= -24 && c.sh - b.sh >= 24 && Math.abs(c.sh - a.sh) <= 0.5 * Math.abs(b.sh - a.sh)) blinks++;
+    // The SAME rows gone for a frame and back (the list's tail is the same row before and after).
+    // A row that leaves a frame before a DIFFERENT one arrives under it (the Working line, then an
+    // event line) is two changes, not a blink: no row he was reading moved, and `flicks` judges that.
+    if (c.t - a.t <= 80 && b.sh - a.sh <= -24 && c.sh - b.sh >= 24 && Math.abs(c.sh - a.sh) <= 0.5 * Math.abs(b.sh - a.sh) && a.tail === c.tail) blinks++;
   }
   const gaps = frames.map((f) => f.gap);
   // While the view follows (it moved down this frame), how far it trails the end, and its largest step.
@@ -866,6 +869,8 @@ async function runOne(engine) {
         await phone.waitForTimeout(2600);
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         const sentVoice = await until(phone, async () => (await phone.evaluate(() => window.__skSc().querySelectorAll('.chat-scroll-inner > [data-item-id]').length)) > rowsBefore, 20000);
+        // When its words became an item, on the page's clock (the frames' clock).
+        const wordsAt = await phone.evaluate(() => Math.round(performance.now()));
         await phone.waitForTimeout(700);
         const g0 = await view();
         await shot('8-voice-sent');
@@ -879,7 +884,9 @@ async function runOne(engine) {
         ok(`mid-turn, scrolled up, his voice message: the landing is one move of at most ${RUN_MS} ms`, v.runs.length > 0 && v.runs[0].ms <= RUN_MS && Math.abs(v.runs[0].dist) > 200, JSON.stringify(v.runs.slice(0, 2)));
         ok('mid-turn, scrolled up, his voice message: the view went to his message', !!g0.lastOwn && g0.lastOwn.top >= -PX && g0.lastOwn.bottom <= g0.ch + PX && /0:0\d/.test(g0.lastOwnText), JSON.stringify(g0));
         // Its words arriving are the same message, not a second send: one landing in the whole case.
-        ok('mid-turn, scrolled up, his voice message: its words arriving are no second landing', v.runs.filter((r) => Math.abs(r.dist) > 200).length === 1, JSON.stringify(v.runs.filter((r) => Math.abs(r.dist) > 200)));
+        // (The turn's own end, seconds later, may catch up a long way: that is the follow, not a send.)
+        const landings = v.runs.filter((r) => Math.abs(r.dist) > 200 && r.start <= wordsAt + 1000);
+        ok('mid-turn, scrolled up, his voice message: its words arriving are no second landing', landings.length === 1, JSON.stringify(landings));
         // His next send after a voice message, scrolled up again: a send like any other (end review
         // r1: a voice bubble that leaves must never swallow the send after it).
         console.log(`send-after-voice ${engine}`);
