@@ -69,6 +69,8 @@ export const ROOM_LINES = {
   // ── Person profiles (slack-izin-profili D8, D11) ──
   /** A new person, or a question outside their profile: the owner is asked first (once per card). */
   askingOwner: (owner: string) => `${dative(owner)} soruyorum.`,
+  /** Slack: their first card waits in another room; these words are not kept, so no promise. */
+  askedElsewhere: (owner: string) => `Seni ${dative(owner)} sordum; o cevap verince bunu burada yeniden yaz.`,
   /** A question a refusal line covers, or a draft the owner chose not to send. */
   cannotShare: 'Bunu paylaşamıyorum.',
   /** A silenced person hears this once per room, then nothing. */

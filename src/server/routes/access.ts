@@ -106,6 +106,8 @@ export function cardView(c: AccessCard): Record<string, unknown> {
     ...(c.files?.length ? { files: c.files } : {}),
     ...(c.voice?.text ? { voice: c.voice.text } : {}),
     ...(c.card === 'request' && c.summary !== undefined ? { summary: c.summary } : {}),
+    // A Telegram copy rides this card (a Slack agent may have none): only then does the card say so.
+    phone: c.tg !== undefined,
     choices: b.choices.map((choice) => ({ choice, label: choice === 'deny' ? denyLabel(c.isNew) : CHOICE_LABELS[choice] })),
   };
 }

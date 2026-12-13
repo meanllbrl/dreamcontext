@@ -102,6 +102,10 @@ function ConfigForm({ canSave, onDone }: { canSave: boolean; onDone: () => void 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const ok = ACCESS_RE.test(access.trim()) && REFRESH_RE.test(refresh.trim());
+  // Connect stays off only with a reason beside it: a field that is not its token, or the two swapped.
+  const swapped = REFRESH_RE.test(access.trim()) && ACCESS_RE.test(refresh.trim());
+  const accessWhy = !swapped && access.trim() && !ACCESS_RE.test(access.trim()) ? t('err.bad_config_token') : null;
+  const refreshWhy = !swapped && refresh.trim() && !REFRESH_RE.test(refresh.trim()) ? t('err.bad_refresh_token') : null;
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!ok || busy || !canSave) return;
@@ -124,12 +128,17 @@ function ConfigForm({ canSave, onDone }: { canSave: boolean; onDone: () => void 
     <form className="slk-form" onSubmit={(e) => void submit(e)}>
       <label className="slk-field">
         <span className="acc-field-label">{t('slack.step2.access')}</span>
-        <input className="acc-input slk-mono" type="password" autoComplete="off" spellCheck={false} placeholder="xoxe.xoxp-…" value={access} onChange={(e) => setAccess(e.target.value)} data-testid="slack-access-token" />
+        <input className="acc-input slk-mono" type="password" autoComplete="off" spellCheck={false} placeholder="xoxe.xoxp-…" value={access} onChange={(e) => setAccess(e.target.value)} data-testid="slack-access-token"
+          aria-invalid={accessWhy || swapped ? true : undefined} />
+        {accessWhy && <span className="acc-warn" data-testid="slack-access-why">{accessWhy}</span>}
       </label>
       <label className="slk-field">
         <span className="acc-field-label">{t('slack.step2.refresh')}</span>
-        <input className="acc-input slk-mono" type="password" autoComplete="off" spellCheck={false} placeholder="xoxe-…" value={refresh} onChange={(e) => setRefresh(e.target.value)} data-testid="slack-refresh-token" />
+        <input className="acc-input slk-mono" type="password" autoComplete="off" spellCheck={false} placeholder="xoxe-…" value={refresh} onChange={(e) => setRefresh(e.target.value)} data-testid="slack-refresh-token"
+          aria-invalid={refreshWhy || swapped ? true : undefined} />
+        {refreshWhy && <span className="acc-warn" data-testid="slack-refresh-why">{refreshWhy}</span>}
       </label>
+      {swapped && <p className="acc-warn" role="status" data-testid="slack-swapped">{t('slack.step2.swapped')}</p>}
       {error && <p className="acc-error" role="alert">{error}</p>}
       <div>
         <button type="submit" className="acc-btn acc-btn--primary" disabled={!ok || busy || !canSave} data-testid="slack-connect">
@@ -177,11 +186,11 @@ function SlackConnected({ status: s, onRenew }: { status: SlackStatusView; onRen
           <span className="slk-fact-label">{t('slack.workspace')}</span>
           <strong>{workspace}</strong>
           {s.ownerLabel && <span className="slk-muted">{t('slack.youAre').replace('{name}', s.ownerLabel.split(/\s+/)[0])}</span>}
-          <span className="slk-fact-end"><HostChip s={s} /></span>
+          <span className="slk-fact-end"><span className="acc-chip slk-chip--good" data-testid="slack-connected-chip">{t('slack.connected')}</span></span>
         </p>
         <p className="slk-fact">
           <span className="slk-muted">{t('slack.host.line')}</span>
-          <span className="slk-fact-end"><span className="acc-chip">{t('slack.host.signed')}</span></span>
+          <span className="slk-fact-end"><HostChip s={s} /><span className="acc-chip">{t('slack.host.signed')}</span></span>
         </p>
         {s.host.why === 'refused' && <p className="acc-warn" role="alert">{t('slack.host.refused.why')}</p>}
       </div>

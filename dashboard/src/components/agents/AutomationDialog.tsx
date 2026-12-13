@@ -395,8 +395,7 @@ export function AutomationDialog({
   const [bindSuper, setBindSuper] = useState(false);
   // "Where should the result go?" (slack-izin-profili C5, drawing 6): the groups and channels the
   // ok summary is also posted to. Edit only, seeded from the same fresh read, sent only when changed.
-  // A Super routine's places too (slack-uye-botlari C5): the Super sends its result there once per
-  // fire through `automations post`; its reply stays the Super schedule's own (no My Telegram row).
+  // A Super routine is left out: its answer arrives later as a Super turn, which posts nowhere yet.
   const fullPost = detail.isFetchedAfterMount ? detail.data?.automation.post ?? [] : undefined;
   const postSeed = useRef<string[] | null>(null);
   const [post, setPost] = useState<string[]>([]);
@@ -405,9 +404,8 @@ export function AutomationDialog({
     postSeed.current = fullPost;
     setPost(fullPost);
   }, [editing, fullPost]);
-  const placesOn = editing && postSeed.current !== null;
-  // The plain routine's and the Super's places are the Super app's channels (the server's default).
-  const places = useRoutineTargets(placesOn, 'super');
+  const placesOn = editing && !superTarget && postSeed.current !== null;
+  const places = useRoutineTargets(placesOn);
   const member = agent?.agent && agent.agent !== agent.slug ? agent.agent : null;
   // The routine's bot (as the server picks it): its member's own when bound, else the Super's;
   // null while a member routine's Telegram status is not in (its groups are not drawn yet).
@@ -986,7 +984,7 @@ export function AutomationDialog({
           </div>
         </div>
 
-        {editing && !bound && mode === 'sched' && replySeed.current !== null && postSeed.current !== null && (
+        {editing && !bound && !superTarget && mode === 'sched' && replySeed.current !== null && (
           <div className="agent-field" data-testid="automation-where" role="group" aria-labelledby="automation-where-label">
             <span className="agent-label" id="automation-where-label">{tx('automations.where', 'Where should the result go?')}</span>
             <ul className="automation-where">
@@ -997,14 +995,12 @@ export function AutomationDialog({
                   <span className="automation-where-meta">{tx('automations.where.always', 'always')}</span>
                 </label>
               </li>
-              {!superTarget && (
-                <li data-testid="automation-telegram-reply">
-                  <label className="agent-check">
-                    <input type="checkbox" checked={tgReply} onChange={(e) => setTgReply(e.target.checked)} />
-                    <span>{tx('automations.where.myTelegram', 'My Telegram')}</span>
-                  </label>
-                </li>
-              )}
+              <li data-testid="automation-telegram-reply">
+                <label className="agent-check">
+                  <input type="checkbox" checked={tgReply} onChange={(e) => setTgReply(e.target.checked)} />
+                  <span>{tx('automations.where.myTelegram', 'My Telegram')}</span>
+                </label>
+              </li>
               {where.groups.map((g) => {
                 const entry = `tg-group:${g.chatId}`;
                 const bot = rowOf(tgStatus.data, g.bot)?.botUsername;
@@ -1041,10 +1037,11 @@ export function AutomationDialog({
               ))}
             </ul>
             <p className="agent-note">
-              {!superTarget && <>{tx('automations.telegramReplyHint', 'Failures always come to Telegram; questions only while you are away.')}{' '}</>}
+              {tx('automations.telegramReplyHint', 'Failures always come to Telegram; questions only while you are away.')}
+              {' '}
               {tx('automations.where.hint', 'Only the result goes to a group or channel. Failures and questions stay with you.')}
             </p>
-            {!superTarget && tgStatus.isSuccess && !superBotBound && (
+            {tgStatus.isSuccess && !superBotBound && (
               <p className="agent-note" data-testid="automation-telegram-unbound">
                 {tx('automations.telegramReplyUnbound', "Super's bot is not connected")}
                 {' · '}

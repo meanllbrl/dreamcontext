@@ -568,8 +568,10 @@ export class RoomRunner {
     if (waiting) { updateCard(scope, waiting.id, (x) => { x.words = [...x.words, words]; }, this.hub.home); return; }
     // Slack (slack-uye-botlari D7): ONE access card per person per project, whichever agents they
     // mention; another room's words do not open a second card, the room hears the owner is asked.
+    // These words are not kept (the card answers its own room), so the room promises nothing: it
+    // says the owner is being asked about them and to write here again once he has answered.
     if (c.kind === 'slack' && openCards(scope, this.hub.home, { person: personId, card: 'access' }).length) {
-      await c.line(ROOM_LINES.askingOwner(await c.agent.ownerName()), thread);
+      await c.line(ROOM_LINES.askedElsewhere(await c.agent.ownerName()), thread);
       return;
     }
     const verdict = await judged(this.judge().scope({ person: last.author, lines: judgeLines(p.lines), words }), SCOPE_FAILED);
@@ -1023,7 +1025,7 @@ export class RoomRunner {
    * stays open and `reofferHead` offers it again with the room's next request.
    */
   private async offer(c: RoomCarrier, req: RoomRequest): Promise<'sent' | 'already' | 'refused' | 'failed'> {
-    if (this.offered(req.id)) return 'already';
+    if (this.offered(c, req.id)) return 'already';
     if (!consentable(req, c.title() ?? '')) {
       const record = readRoom(c.agent.scope, c.agent.target, c.key, this.hub.home);
       const q = record.requests.find((x) => x.id === req.id);
@@ -1037,15 +1039,10 @@ export class RoomRunner {
   }
 
   /** The request has its answer path now: a live card, a card on its way, or a delivery running. */
-  private offered(requestId: string): boolean {
+  private offered(c: RoomCarrier, requestId: string): boolean {
     if (this.inFlight.has(requestId) || this.hub.hasRequestCard(requestId)) return true;
-    // A Slack request's card is a cards.ts record (Mac, and a Telegram copy when one rides).
-    for (const c of this.registry.all()) {
-      if (c.kind !== 'slack') continue;
-      if (openCards(c.agent.scope, this.hub.home, { card: 'request', requestId }).length) return true;
-      break;
-    }
-    return false;
+    // A Slack request's card is a cards.ts record of ITS project (Mac, and a Telegram copy when one rides).
+    return c.kind === 'slack' && openCards(c.agent.scope, this.hub.home, { card: 'request', requestId }).length > 0;
   }
 
   /** The open request of a room with no live card (records do not survive a restart) gets one. */

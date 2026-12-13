@@ -23,7 +23,7 @@
 .slk-fact { margin: 0; display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; font-size: var(--font-size-sm); color: var(--color-text); }
 .slk-fact strong { font-weight: var(--font-weight-semibold); overflow-wrap: anywhere; }
 .slk-fact-label { color: var(--color-text-secondary); }
-.slk-fact-end { margin-left: auto; display: inline-flex; }
+.slk-fact-end { margin-left: auto; display: inline-flex; gap: var(--space-2); }
 .slk-muted { color: var(--color-text-secondary); overflow-wrap: anywhere; }
 .slk-chip--good { background: var(--color-success-subtle); color: var(--color-success-ink); }
 .slk-chip--wait { background: var(--color-warning-subtle); color: var(--color-warning-ink); }

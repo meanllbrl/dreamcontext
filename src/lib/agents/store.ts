@@ -325,6 +325,16 @@ export function listAgents(contextRoot: string, home?: string): AgentManifest[] 
   return resolveAgents(contextRoot, readSlotFiles(contextRoot), home);
 }
 
+/**
+ * No member of this name exists here at all: no slot, no agent file, no global agent of it. An
+ * unreadable or unparseable file is NOT absent (a destructive sweep must never run on a bad read).
+ */
+export function agentAbsent(contextRoot: string, slug: string, home?: string): boolean {
+  if (!isSafeAutomationSlug(slug)) return false;
+  if (pathOccupied(automationPath(contextRoot, slug)) || pathOccupied(agentPath(contextRoot, slug))) return false;
+  return !isGlobalAgentHere(contextRoot, slug, home);
+}
+
 /** One agent, by the same precedence as {@link listAgents}, or null. */
 export function getAgent(contextRoot: string, slug: string, home?: string): AgentManifest | null {
   if (!isSafeAutomationSlug(slug)) return null;

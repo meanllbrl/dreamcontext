@@ -319,7 +319,7 @@ function RoutineInline({ slug, name, routine, own, readOnly, onToast }: {
                   const label = t('automations.where.slack').replace('{name}', () => c.name);
                   return (
                     <li key={entry} data-place={entry}>
-                      <span className="tw-where-t">{label}<small>{t('aiteam.routine.postsAs').replace('{name}', () => (bound ? name : 'Super'))}</small></span>
+                      <span className="tw-where-t">{label}<small>{t('aiteam.routine.postsAs').replace('{name}', () => (bound ? name : t('slack.super.short')))}</small></span>
                       <WhereSwitch on={post.includes(entry)} disabled={locked} label={label} onToggle={() => togglePost(entry, !post.includes(entry))} />
                     </li>
                   );

@@ -27,7 +27,7 @@ import { listVaults } from '../../lib/vaults.js';
 import { scopeOfContextRoot } from '../../lib/telegram/config.js';
 import { ownerName } from '../../lib/telegram/rooms.js';
 import { readSuperState, superIdOfMember } from '../../lib/super/store.js';
-import { getAgent } from '../../lib/agents/store.js';
+import { agentAbsent } from '../../lib/agents/store.js';
 import { memberScope } from '../../lib/agents/scope.js';
 import type { AgentLink, RoomCarrier } from '../rooms/carrier.js';
 import { deliverRoomTurn } from '../rooms/deliver.js';
@@ -50,7 +50,11 @@ export const SLACK_NOTICES = {
   notDelivered: 'A Slack message could not reach its agent. It will be asked again.',
   reconnect: 'Slack needs you: open Settings › Slack and reconnect.',
   card: 'Someone on Slack is waiting for your answer. Open dreamcontext.',
+  eventsOff: 'Slack is not passing messages to your agents right now. dreamcontext keeps trying; open Settings › Slack if it lasts.',
 } as const;
+
+/** Failed re-enable rounds (one a minute) before the owner is told. */
+const REENABLE_TELL_AFTER = 3;
 
 type Found = { channel: string; m: SlackMessageLike };
 
@@ -83,6 +87,10 @@ export class SlackHubs {
   private retry: ReturnType<typeof setTimeout> | null = null;
   private wakeTimer: ReturnType<typeof setInterval> | null = null;
   private lastTick = 0;
+  /** A re-enable round is owed (an app did not take it yet) and how many rounds failed in a row. */
+  private reEnablePending = false;
+  private reEnableFails = 0;
+  private reEnabling = false;
   private unregister: (() => void) | null = null;
   /** The Mac notice line's Slack entries (fixed text). */
   readonly notices: MacNotice[] = [];
@@ -321,8 +329,9 @@ export class SlackHubs {
     updateCursor(scope, target, (cur) => {
       cur.handled[hk] = this.now();
       for (const [h, at] of Object.entries(cur.handled)) if (at < keep) delete cur.handled[h];
-      const was = cur.channels[channel];
-      if (!was || tsAfter(ts, was)) cur.channels[channel] = ts;
+      // A channel new to this agent starts here; a known one keeps its floor (only a whole
+      // catch-up read moves it), so a live event never hides a window no catch-up has read.
+      if (!cur.channels[channel]) cur.channels[channel] = ts;
     }, this.home);
     return true;
   }
@@ -427,7 +436,8 @@ export class SlackHubs {
     return { ok: true };
   }
 
-  /** Apps of members that no longer exist are deleted (at start and when the member list changes). */
+  /** Apps of members that no longer exist are deleted (at start). Only a member truly absent (no
+   *  file at all): an unreadable member file keeps its app. */
   async sweepDeleted(): Promise<number> {
     let n = 0;
     for (const scope of listSlackScopes(this.home)) {
@@ -435,9 +445,9 @@ export class SlackHubs {
       if (!p) continue;
       for (const target of Object.keys(readSlackApps(scope, this.home).apps?.agents ?? {})) {
         if (target === 'super' || !SLACK_TARGET_RE.test(target)) continue;
-        let exists = true;
-        try { exists = getAgent(p.root, target, this.home) !== null; } catch { exists = true; }
-        if (!exists && (await this.deleteApp(scope, target)).ok) n++;
+        let absent = false;
+        try { absent = agentAbsent(p.root, target, this.home); } catch { absent = false; }
+        if (absent && (await this.deleteApp(scope, target)).ok) n++;
       }
     }
     return n;
@@ -445,21 +455,44 @@ export class SlackHubs {
 
   // ── Wake (D4): catch-up and events re-enabled ──
 
-  /** Every installed agent's app pointed at the host again (Slack may have disabled its events). */
+  /**
+   * Every installed agent's app pointed at the host again (Slack may have disabled its events).
+   * Until every app took it (no host yet, no token, a timeout, Slack's URL check before the tunnel
+   * rule is live) it is tried again on every wake tick; the owner is told after a few failed rounds,
+   * and the first success after a failure reads back what was missed.
+   */
   async reEnable(): Promise<number> {
-    const host = this.host();
-    if (!host) return 0;
-    const all = this.installed();
-    if (!all.length) return 0;
-    const token = await configAccess(this.web, this.home, this.now);
-    if (!token) { this.noticeOnceGlobal(SLACK_NOTICES.reconnect); return 0; }
-    const urls = slackHostUrls(host);
-    let n = 0;
-    for (const a of all) {
-      const r = await this.web.manifestUpdate(token, a.app.appId, slackAgentManifest(a.app.name, urls, urls.events(a.app.appId)));
-      if (r.ok) n++;
+    if (this.reEnabling) return 0;
+    this.reEnabling = true;
+    try {
+      const all = this.installed();
+      if (!all.length) { this.reEnablePending = false; this.reEnableFails = 0; return 0; }
+      const host = this.host();
+      if (!host) { this.reEnablePending = true; return 0; }
+      const token = await configAccess(this.web, this.home, this.now);
+      if (!token) { this.reEnablePending = true; this.noticeOnceGlobal(SLACK_NOTICES.reconnect); return 0; }
+      const urls = slackHostUrls(host);
+      let n = 0;
+      let failed = 0;
+      for (const a of all) {
+        const r = await this.web.manifestUpdate(token, a.app.appId, slackAgentManifest(a.app.name, urls, urls.events(a.app.appId))).catch(() => ({ ok: false as const }));
+        if (r.ok) n++; else failed++;
+      }
+      if (failed) {
+        this.reEnablePending = true;
+        this.reEnableFails++;
+        if (this.reEnableFails >= REENABLE_TELL_AFTER) this.noticeOnceGlobal(SLACK_NOTICES.eventsOff);
+        return n;
+      }
+      const wasPending = this.reEnablePending;
+      this.reEnablePending = false;
+      this.reEnableFails = 0;
+      this.told.delete(`global ${SLACK_NOTICES.eventsOff}`);
+      if (wasPending) await this.catchUp().catch(() => 0);
+      return n;
+    } finally {
+      this.reEnabling = false;
     }
-    return n;
   }
 
   private noticeOnceGlobal(text: string): void {
@@ -533,6 +566,7 @@ export class SlackHubs {
     const dead: string[] = [];
     const deadThreads: string[] = [];
     const gaps = new Map<string, { from: string; to: string } | null>();
+    const readWhole: string[] = [];
     for (const ch of channels) {
       if (app.muted.includes(ch.id)) continue;
       const at = cur.channels[ch.id];
@@ -552,10 +586,13 @@ export class SlackHubs {
         if (r.dead) isDead = true; else if (!r.whole) missed = { from: missed ? missed.from : from, to: nowTs };
       }
       if (isDead) { dead.push(ch.id); missed = null; }
+      else if (at && !missed) readWhole.push(ch.id);
       gaps.set(ch.id, missed);
     }
     updateCursor(scope, target, (c) => {
       for (const ch of started) if (!c.channels[ch]) c.channels[ch] = nowTs;
+      // Read whole up to this read's start: the next catch-up begins there, not 24 h back.
+      for (const ch of readWhole) if (!c.channels[ch] || tsAfter(nowTs, c.channels[ch])) c.channels[ch] = nowTs;
       for (const ch of dead) { c.channels[ch] = nowTs; c.starts[ch] = nowTs; }
       for (const k of deadThreads) delete c.threads[k];
       for (const [ch, g] of gaps) {
@@ -600,6 +637,7 @@ export class SlackHubs {
         const slept = t - this.lastTick > WAKE_GAP_MS;
         this.lastTick = t;
         if (slept) void this.wake().catch(() => undefined);
+        else if (this.reEnablePending) void this.reEnable().catch(() => 0);
       }, WAKE_TICK_MS);
       this.wakeTimer.unref?.();
     }

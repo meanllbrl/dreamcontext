@@ -51,6 +51,8 @@ export interface AccessCardView {
   voice?: string;
   /** A request card: what the agent was asked to do, shown whole (slack-uye-botlari C2). */
   summary?: string;
+  /** A Telegram copy of this card was sent (answering one closes the other). */
+  phone?: boolean;
   choices: { choice: CardChoice; label: string }[];
 }
 

@@ -90,7 +90,7 @@ function AccessCard({ card }: { card: AccessCardView }) {
         </div>
       )}
       {error && <p className="acc-error" role="alert">{error}</p>}
-      <p className="acc-card-foot">{t('access.card.foot')}</p>
+      {card.phone && <p className="acc-card-foot">{t('access.card.foot')}</p>}
     </li>
   );
 }

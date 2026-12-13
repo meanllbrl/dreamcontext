@@ -12,7 +12,7 @@ import { FakeTelegram, textUpdate } from '../helpers/fake-telegram.js';
 import { CFG_ACCESS, CFG_REFRESH, FakeSlack } from '../helpers/fake-slack.js';
 import { TelegramHub } from '../../src/server/telegram/hub.js';
 import { wireTelegramRooms, type RoomRunner } from '../../src/server/telegram/room-agent.js';
-import { SlackHubs } from '../../src/server/slack/hub.js';
+import { SLACK_NOTICES, SlackHubs } from '../../src/server/slack/hub.js';
 import { SlackIngress } from '../../src/server/slack/ingress.js';
 import * as reg from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex } from '../../src/lib/super/store.js';
@@ -361,6 +361,49 @@ describe('the Mac was away (criterion 9)', () => {
     await hubs.catchUp();
     await quiet();
     expect(postsBy(appId).filter((p) => p.text === 'İki.')).toHaveLength(1);
+  });
+});
+
+describe('end review r1: wake and sweep never lose or destroy', () => {
+  it('a live mention that lands before the wake catch-up does not hide the away window', async () => {
+    const appId = await install('super', 'acme Super');
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    answers.push({ say: 'Bir.' });
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> DAU?', ts(1)));
+    await vi.waitFor(() => expect(postsBy(appId).map((p) => p.text)).toContain('Bir.'), { timeout: 5000 });
+    // Away: m2 only in history; then a live m3 arrives before the wake tick.
+    const m2 = { type: 'message', user: 'U0CAN', text: '<@U0BOTA> retention?', ts: ts(2) };
+    const m3 = { type: 'message', user: 'U0CAN', text: '<@U0BOTA> churn?', ts: ts(3) };
+    slack.history[CH] = [m2, m3];
+    answers.push({ say: 'Üç.' });
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> churn?', ts(3)));
+    await vi.waitFor(() => expect(postsBy(appId).map((p) => p.text)).toContain('Üç.'), { timeout: 5000 });
+    answers.push({ say: 'İki.' });
+    await hubs.wake();
+    await vi.waitFor(() => expect(postsBy(appId).map((p) => p.text)).toContain('İki.'), { timeout: 5000 });
+    expect(postsBy(appId).filter((p) => p.text === 'Üç.')).toHaveLength(1);
+  });
+
+  it('a re-enable Slack refuses is tried again, the owner is told after three rounds, and the first success reads back what was missed', async () => {
+    const appId = await install('super', 'acme Super');
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    await hubs.catchUp();
+    const web = (hubs as unknown as { web: { manifestUpdate: (...a: unknown[]) => Promise<unknown> } }).web;
+    const spy = vi.spyOn(web, 'manifestUpdate').mockResolvedValue({ ok: false, error: 'url_verification_failed' });
+    for (let i = 0; i < 3; i++) await hubs.reEnable();
+    expect(banners).toContain(SLACK_NOTICES.eventsOff);
+    spy.mockRestore();
+    slack.history[CH] = [{ type: 'message', user: 'U0CAN', text: '<@U0BOTA> DAU?', ts: ts(5) }];
+    answers.push({ say: 'Beş.' });
+    expect(await hubs.reEnable()).toBe(1);
+    await vi.waitFor(() => expect(postsBy(appId).map((p) => p.text)).toContain('Beş.'), { timeout: 5000 });
+  });
+
+  it('a member whose file cannot be read keeps its app; only a member with no file at all is swept', async () => {
+    const atlas = await install('atlas', 'Atlas');
+    writeFileSync(join(root, 'agents', 'atlas.md'), '---\nname: [unclosed\n---\n');
+    expect(await hubs.sweepDeleted()).toBe(0);
+    expect(slack.apps.has(atlas)).toBe(true);
   });
 });
 
