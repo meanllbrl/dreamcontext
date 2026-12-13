@@ -179,11 +179,19 @@ describe('builder heavy --cancel', () => {
   it('a running job learns it was cancelled (the mark goes down before the signal): CANCELLED, exit 79, never a red, and --wait agrees', async () => {
     const err: string[] = [];
     const deps: BuilderDeps = { cwd: () => repo, print: () => {}, printErr: (l) => err.push(l), ps: () => '', kill: () => {}, heavySlotDir: () => slots, heavyLimit: async () => 2 };
-    const run = builderHeavy(deps, [process.execPath, '-e', 'setInterval(() => {}, 1000)'], { runId: 'hrun00001', maxWait: '5' });
-    // Wait until the check runs (its job record exists and the slot is held).
-    for (let i = 0; i < 100 && !runningSlot(); i++) await new Promise((r) => setTimeout(r, 50));
-    function runningSlot(): boolean { return heavySlotPaths(slots).some((p) => existsSync(p)); }
-    expect(runningSlot()).toBe(true);
+    // A marker in the check's own command line, so `ps` finds this check's process and no other.
+    const marker = `/*${root}*/`;
+    const run = builderHeavy(deps, [process.execPath, '-e', `${marker}setInterval(() => {}, 1000)`], { runId: 'hrun00001', maxWait: '5' });
+    // Wait until the check's process is up. The slot file alone is not enough: it is written in
+    // the line, before the runner awaits more work (`git rev-parse` for the worktree deps) and only
+    // then spawns the check and starts listening for SIGTERM. A real SIGTERM in that gap ends the
+    // process by default; the emitted one below has no default, so it was lost and `run` hung
+    // (seen as a 60s/180s timeout whenever that gap was slow: the whole file, a loaded Mac).
+    // The spawn and the SIGTERM listener are one synchronous block, so a live check means a listener.
+    const checkPids = () => listProcesses().split('\n').filter((l) => l.includes(marker)).map((l) => Number(l.trim().split(/\s+/)[0]));
+    for (let i = 0; i < 200 && checkPids().length === 0; i++) await new Promise((r) => setTimeout(r, 50));
+    expect(checkPids().length).toBeGreaterThan(0);
+    expect(heavySlotPaths(slots).some((p) => existsSync(p))).toBe(true);
     let ended = false;
     void run.then(() => { ended = true; });
     // This test process stands in for the runner: its SIGTERM handler is what `kill` reaches.
@@ -193,7 +201,9 @@ describe('builder heavy --cancel', () => {
       alive: (pid) => (pid === process.pid ? !ended : !gone(pid)),
     });
     expect(r.stopped.map((j) => j.id)).toEqual(['hrun00001']);
-    expect(await run).toBe(HEAVY_CANCELLED_EXIT);
+    // Should the signal ever be lost again, fail in seconds and leave no check running, never hang.
+    const lost = setTimeout(() => { for (const p of checkPids()) { try { process.kill(p, 'SIGKILL'); } catch { /* gone */ } } }, 15_000);
+    try { expect(await run).toBe(HEAVY_CANCELLED_EXIT); } finally { clearTimeout(lost); }
     expect(err.join('\n')).toContain('CANCELLED');
     expect(err.join('\n')).not.toMatch(/RED \(/);
     expect(readCheckState(repo, 'hrun00001')).toMatchObject({ state: 'done', exit: HEAVY_CANCELLED_EXIT, cancelled: true });
