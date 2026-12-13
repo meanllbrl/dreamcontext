@@ -23,7 +23,7 @@
  *   asking child is one the Super delegated, or (HF_CHILD=adopted) the hand-over's adopted chat;
  *   step 5 answers the Super's OWN question (`super ask`) on the phone, window still closed; step 6
  *   the Super's OWN Bash permission (on the phone within one read, Allow reaches it), step 7 a
- *   delegated child's permission ("Asked by" its job, Deny reaches it).
+ *   delegated child's permission (names its job, Deny reaches it).
  *
  * Collect, don't fail fast: every check prints ✓/✗. Exit 0 iff all pass.
  */
@@ -389,7 +389,7 @@ async function main() {
       const lag = Date.now() - askedAt;
       ok(`…within the phone's read cadence (${lag} ms <= 6000)`, lag <= 6000);
       ok('…it shows its words and tool', /Read Super state brief/.test(await perm.innerText()) && /Bash/.test(await perm.innerText()));
-      ok('…no "Asked by": it is the Super\'s own', (await perm.getByTestId('permission-who').count()) === 0);
+      ok('…no job name: it is the Super\'s own', (await perm.getByTestId('permission-who').count()) === 0);
       await perm.scrollIntoViewIfNeeded();
       await phone.screenshot({ path: join(OUT, '07-phone-own-permission-390.png') });
       await perm.getByTestId('super-permission-allow').click();
@@ -410,7 +410,7 @@ async function main() {
         ok('the child asked for a permission', await until(phone, async () => frames().some((f) => f.role === 'child' && f.blocks.join('').includes('PERM-Q')), 60000), JSON.stringify(reports().slice(-3)));
         ok('…its card is on the phone', await until(phone, async () => (await perm.count()) === 1, 20000));
         const who = await perm.getByTestId('permission-who').innerText().catch(() => '');
-        ok(`…it says whose it is ("${who}")`, /^Asked by \S/.test(who));
+        ok(`…it says whose it is ("${who}")`, /\S is waiting for your permission$/.test(who));
         await perm.scrollIntoViewIfNeeded();
         await phone.screenshot({ path: join(OUT, '09-phone-child-permission-390.png') });
         await perm.getByTestId('super-permission-deny').click();

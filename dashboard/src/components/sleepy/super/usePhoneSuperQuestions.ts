@@ -90,7 +90,7 @@ export function phoneQuestionItems(wire: PhoneSuperQuestionsWire): { open: Super
     if (q.kind === 'question') cards.set(q.id, q.card);
   }
   // The same item re-asked under a new request id, or its card appearing, redraws.
-  const key = open.map((q) => `${q.id}\u0003${q.requestId ?? ''}\u0003${q.ownerText ?? ''}\u0003${cards.has(q.id) ? (cards.get(q.id) ? 'card' : 'words') : permissions.has(q.id) ? 'permission' : ''}`).join('\u0001');
+  const key = open.map((q) => `${q.id}\u0003${q.requestId ?? ''}\u0003${q.ownerText ?? ''}\u0003${cards.has(q.id) ? (cards.get(q.id) ? 'card' : 'words') : permissions.has(q.id) ? `permission\u0003${permissions.get(q.id)?.who ?? ''}` : ''}`).join('\u0001');
   return { open, cards, permissions, key };
 }
 

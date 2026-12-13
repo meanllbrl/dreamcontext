@@ -41,7 +41,7 @@ export function RemotePermission({ item, perm, answer }: {
         <div className="chat-permcard-body">
           <div className="chat-permcard-lead">
             {/* Every permission the phone draws sits in the Super's chat: a job's says whose it is. */}
-            {perm.who && <p className="chat-permcard-why" data-testid="permission-who">{t('super.queue.permissionFrom').replace('{name}', perm.who)}</p>}
+            {perm.who && <p className="chat-permcard-why" data-testid="permission-who">{t('super.queue.memberCardPermission').replace('{name}', () => perm.who as string)}</p>}
             <p className="chat-permcard-desc"><CodeSentence text={lead} /></p>
             {reason && <p className="chat-permcard-why" data-testid="permission-why">{reason}</p>}
           </div>

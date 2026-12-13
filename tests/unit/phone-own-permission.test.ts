@@ -219,3 +219,23 @@ describe('a child\'s permission in the Super chat says whose it is', () => {
     expect(phoneQuestionItems(wire).permissions.get('q-perm1')?.who).toBe('Chat scroll fix');
   });
 });
+
+describe('a Super\'s own permission item in its record (a member Super\'s, K1) takes the own path', () => {
+  it('answerChildPermission hands it to the Super\'s own process, never the child verbs', async () => {
+    const { answerChildPermission } = await import('../../src/lib/super/answer.js');
+    vault = makeVault({ session: SUPER, enabled: true, children: {}, queue: [{ id: 'q-own', sessionId: SUPER, kind: 'permission', own: true, requestId: 'perm-own', state: 'escalated', createdAt: 1 }] });
+    superAsks();
+    const p = superProcess({ 'perm-own': { toolName: 'Bash', input: { command: 'ls' } } });
+    const r = await answerChildPermission(vault, 'main', { item: 'q-own', requestId: 'perm-own', choice: 'allow' });
+    p.off();
+    expect(r).toEqual({ ok: true });
+    expect(p.written).toEqual([{ requestId: 'perm-own', behavior: 'allow', updatedInput: { command: 'ls' } }]);
+  });
+
+  it('listed once, by its item, never again as own:<id>', async () => {
+    vault = makeVault({ session: SUPER, enabled: true, children: {}, queue: [{ id: 'q-own', sessionId: SUPER, kind: 'permission', own: true, requestId: 'perm-own', state: 'escalated', createdAt: 1 }] });
+    superAsks();
+    const ids = (await phoneList()).questions.map((q) => q.id);
+    expect(ids).toEqual(['q-own']);
+  });
+});
