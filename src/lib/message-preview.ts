@@ -32,7 +32,7 @@ const AUDIO_EXT = /\.(?:m4a|mp3|wav|ogg|oga|opus|aac|flac|webm)$/i;
 /** `[Picture N: <path>]`, `[Video N: <path>]`, `[Voice N: <ref>]` (a quoted path may hold spaces). */
 const ATTACH_RE = /\[(Picture|Video|Voice|File) \d+: ('(?:[^']|'\\'')*'|[^\n\]]+)\]/g;
 /** The headers the app writes above his words: `[About …]`, `[Reply …]`, `[On page …]`. */
-const HEADER_LINE_RE = /^\[(?:About|Reply|On page|Re)\b[^\n]*\]?[ \t]*$/gm;
+const HEADER_LINE_RE = /^\[(?:About|Reply|On page)\b[^\n\]]*\][ \t]*$/gm;
 /** The quoted lines a reply header carries under it. */
 const QUOTE_LINE_RE = /^(?:>[^\n]*|quote:[^\n]*)$/gm;
 /** A picked element's whole block (the owner's Inspect pick). */

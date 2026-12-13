@@ -415,7 +415,7 @@ export function summarizeTranscript(
     || headScan.lastPromptRecord
     || '';
 
-  const title = messageLine(firstRaw, TITLE_MAX);
+  const title = messageLine(firstRaw, TITLE_MAX) || oneLine(promptLabel(firstRaw), TITLE_MAX);
   // Whitespace-only or unprintable prompts one-line down to nothing — a row with no label
   // is not a conversation anyone can pick out of a list.
   if (!title) return null;
