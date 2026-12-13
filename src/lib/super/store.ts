@@ -1161,7 +1161,7 @@ function sanitizeHeld(raw: unknown, queue: readonly SuperQueueItem[]): SuperHeld
     if (h.kind !== 'question' && h.kind !== 'done' && h.kind !== 'stuck' && h.kind !== 'gone' && h.kind !== 'owner') continue;
     const at = finite(h.at);
     if (at === undefined) continue;
-    out.push({ item: h.item, child: h.child, kind: h.kind, at });
+    out.push({ item: h.item, child: h.child, kind: h.kind, at, ...(h.noticed === true ? { noticed: true as const } : {}) });
   }
   return out.slice(-MAX_HELD);
 }

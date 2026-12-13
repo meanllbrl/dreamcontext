@@ -2365,6 +2365,9 @@ export interface SuperHeldEvent {
   child: string;
   kind: 'question' | 'done' | 'stuck' | 'gone' | 'owner';
   at: number;
+  /** The Super was told at once that it waits behind his open card (`heldNoticeBlock`): never
+   *  twice. Its full event still comes with his answer. */
+  noticed?: true;
 }
 export const MAX_HELD = 40;
 

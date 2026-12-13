@@ -4,7 +4,8 @@ import { isAgentRequest } from '../desktop.js';
 import { isPhoneSocket } from '../phone-origin.js';
 import { readSuperState } from '../../lib/super/store.js';
 import { querySuperId } from '../super-id-query.js';
-import { directQuestion, memberTitle, superSanitizeOpts, superVaultName } from '../../lib/super/inbox.js';
+import { directQuestion, heldBehindItems, memberTitle, superSanitizeOpts, superVaultName } from '../../lib/super/inbox.js';
+import { childDigestName } from '../../lib/super/phone-mirror.js';
 import { answerChildPermission, answerChildQuestion, answerOwnerItem, childPermission, childQuestions, ownChild } from '../../lib/super/answer.js';
 export { cleanPhoneAnswer, phoneAnswerOpen } from '../../lib/super/answer.js';
 import { askSpecFromLegacy, type SuperAskSpec, type SuperQueueItem, type SuperState } from '../../lib/super/types.js';
@@ -63,6 +64,9 @@ export interface PhoneSuperQuestions {
   /** The super session (its pin id), or null when the project is not handed over. */
   session: string | null;
   questions: PhoneSuperQuestion[];
+  /** The child questions held behind the one open with him (bekleyen-soru-gorunur), each with
+   *  its job's name: the phone's open card says "1 more decision waiting" under itself. */
+  behind?: Array<{ id: string; name: string }>;
 }
 
 const MAX_ANSWER = 4000;
@@ -214,7 +218,8 @@ export async function handleSuperPhoneQuestions(req: IncomingMessage, res: Serve
   }, titleOf);
   // A mirror's command text goes to the signed-in phone only, like a child's.
   if (!isPhoneSocket(req)) for (const q of listed.questions) if (q.member && q.permission) q.permission = { tool: q.permission.tool, text: '' };
-  sendJson(res, 200, listed);
+  const behind = heldBehindItems(state).map((q) => ({ id: q.id, name: childDigestName(state, q.sessionId) }));
+  sendJson(res, 200, behind.length ? { ...listed, behind } : listed);
 }
 
 /** POST /api/agent/super-answer {item, requestId, picked?, notes?, unclear?} */

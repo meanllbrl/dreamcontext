@@ -1788,6 +1788,45 @@ async function closeOpenAsks(key: string, sessionId: string, told: readonly stri
   void pumpSuper(key);
 }
 
+/**
+ * The child questions held behind the question open with the owner, oldest first (bekleyen-soru-
+ * gorunur, owner 13 Dec: "plan bitmiş, bana niye söylemiyorsun"): his agenda's Waiting on you,
+ * the open card's "1 more decision waiting" and the Super's one-line notice read this. Not a
+ * team job's (the member's) or a direct one (his own row already), not main's work. Pure.
+ */
+export function heldBehindItems(s: SuperState, now = Date.now()): SuperQueueItem[] {
+  if (!ownerQuestionOpen(s, now)) return [];
+  return s.queue.filter((q) => q.kind === 'question' && q.state === 'pending' && q.direct !== true && !q.team && ownerFacing(s, q))
+    .sort((a, b) => a.createdAt - b.createdAt);
+}
+
+/** The notice block's tags: the Super is told ONCE, at once, that a question waits behind his card. */
+export const HELD_NOTICE_OPEN = '<super-waits-behind-card';
+export const HELD_NOTICE_CLOSE = '</super-waits-behind-card>';
+
+/** A function: OWNER_VOICE is declared further down. */
+export const heldNoticeLine = (): string => `These child questions came in while the owner has a question card open, so they wait behind it (one card at a time) and reach you again, in full, with his answer; do NOT answer, relay or card them now. Only tell him: for each that is his by kind (a finished plan or work to approve, a screen, money, real data, an outward or irreversible step), say in ONE line of your text which job waits on him and on what, and that it comes right after the current card; never a second card, never its whole content. One that is yours to settle when its turn comes: say nothing of it. (${OWNER_VOICE})`;
+
+/**
+ * The notice for the held questions the Super was not told of yet (`SuperHeldEvent.noticed`), or
+ * null. Each line names the item, its child and the question in the child's words (untrusted).
+ */
+export function heldNoticeBlock(contextRoot: string, s: SuperState, now = Date.now()): { text: string; items: string[] } | null {
+  const told = new Set((s.held ?? []).filter((h) => h.noticed === true).map((h) => h.item));
+  const fresh = heldBehindItems(s, now).filter((q) => !told.has(q.id) && (s.held ?? []).some((h) => h.item === q.id));
+  if (!fresh.length) return null;
+  const vault = superVaultName(contextRoot);
+  const lines = fresh.flatMap((q) => {
+    const brief = s.children[q.sessionId]?.brief;
+    return [
+      `- item=${q.id} child=${q.sessionId} waits=behind-open-card`,
+      ...(brief ? [wrapUntrusted(vault, `Job: ${brief.slice(0, 200)}`)] : []),
+      wrapUntrusted(vault, `Question: ${(q.ownerText ?? '').slice(0, 600)}`),
+    ];
+  });
+  return { text: [`${HELD_NOTICE_OPEN} items=${fresh.length}>`, ...lines, heldNoticeLine(), HELD_NOTICE_CLOSE].join('\n'), items: fresh.map((q) => q.id) };
+}
+
 /** The held block's opening and closing tags (a block starting with `<` is dropped from the
  *  chat's replay: the owner's bubble keeps his own words). */
 export const HELD_OPEN = '<super-while-you-asked';
@@ -4534,7 +4573,11 @@ async function pumpOnce(key: string): Promise<void> {
     const held = solo || ownerQuestionOpen(state) ? null : heldBlock(key, state, now);
     const heldIds = new Set(held?.items ?? []);
     if (held) items = [...items.filter((q) => !heldIds.has(q.id)), ...state.queue.filter((q) => heldIds.has(q.id) && q.state === 'pending')];
-    if (!items.length && !held) return;
+    // A question held behind his open card is told at once, in one notice (bekleyen-soru-gorunur):
+    // the Super says in one line that it waits; its full event still comes with his answer.
+    const notice = solo ? null : heldNoticeBlock(key, state, now);
+    const noticeIds = new Set(notice?.items ?? []);
+    if (!items.length && !held && !notice) return;
     const owedTurn = solo && items[0].kind === 'owed' ? items[0] : null;
     // Its debts are re-decided at delivery: only those still open are named.
     const owedNow = owedTurn ? owedStillOpen(state, owedTurn.owed) : [];
@@ -4546,7 +4589,9 @@ async function pumpOnce(key: string): Promise<void> {
     }
     const batch = newBatchId();
     const body = owedTurn ? owedTurnText(key, owedNow)
-      : solo ? superEventText(key, state, items[0], now, batch) : superBatchText(key, state, items.filter((q) => !heldIds.has(q.id)), batch, now, held);
+      : solo ? superEventText(key, state, items[0], now, batch)
+      : !items.length && !held && notice ? [`[super events] batch=${batch} items=0`, notice.text].join('\n')
+      : [superBatchText(key, state, items.filter((q) => !heldIds.has(q.id)), batch, now, held), ...(notice ? [notice.text] : [])].join('\n');
     // Every server-written turn ends by naming the owner's language (owner-language.ts).
     const text = withOwnerLanguage(body, ownerLanguageOf(key, state));
     // A request, reply or owed turn goes as a batch of one (its own kind is no event kind of the window's).
@@ -4587,7 +4632,7 @@ async function pumpOnce(key: string): Promise<void> {
     // (`automation`: what happens now, `scheduler=missing` included): the super tells him, in full.
     // A member Super's question about main's own request (`from=member-super`) is main's to answer
     // (`super team answer`), never the owner's: it never makes the turn his (review 2026-11-02).
-    const tells = !!owedTurn || (!solo && (!!held || items.some((q) => !isRequestQuestion(state, q)
+    const tells = !!owedTurn || (!solo && (!!held || !!notice || items.some((q) => !isRequestQuestion(state, q)
       && (awaitedItem(state, q) || itemSent(state, q).length > 0 || progressItem(q) || q.kind === 'owner' || q.kind === 'member' || (q.kind === 'member-note' && (!!q.ownerAsked || !!q.origin)) || q.kind === 'routine' || q.kind === 'automation' || q.kind === 'migration' || q.kind === 'schedule' || (!!q.team && q.kind === 'question')))));
     const nudged = new Set(owedNow.map((d) => d.id));
     const fresh = solo && items[0].kind === 'fresh';
@@ -4622,6 +4667,7 @@ async function pumpOnce(key: string): Promise<void> {
       // The super's own question closes with its session; its text rode the fresh turn.
       if (fresh) for (const it of s.queue) if (it.kind === 'ask' && it.state === 'escalated') it.state = 'done';
       if (held && s.held) s.held = s.held.filter((h) => !heldIds.has(h.item));
+      if (notice && s.held) for (const h of s.held) if (noticeIds.has(h.item)) h.noticed = true;
       // The super tells the owner a result he waits on (or what waits on him): that turn renders in full.
       if (tells && !isMainWork(turnOrigin)) noteOwnerBatch(s, batch);
       // A member Super's turn for main Super: the owner's unread skips it (`mainBatches`).
