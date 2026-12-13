@@ -328,7 +328,7 @@ async function main() {
     ok('…never the Super (no [super answer] message)', !reports().some((r) => r.role === 'super' && r.kind === 'answer'));
     // The card answers over HTTP (super-answer) or, when the phone holds the child's own chat open,
     // through that chat: either way no call may be refused.
-    ok(`no refused answer call (super-answer: ${answerCalls.join(',') || 'not used, the child\'s own chat answered'})`, answerCalls.every((s) => s === 200));
+    ok(`no refused answer call (super-answer: ${answerCalls.join(',') || 'not used, the child\'s own chat answered'})`, (!DELEGATED || answerCalls.length >= 1) && answerCalls.every((s) => s === 200));
     ok('the card leaves the phone', await until(phone, async () => (await card.count()) === 0, 15000));
     if (!NO_WINDOW) ok('…and the desktop\'s card and job bar head too', await until(page, async () => (await page.locator('[data-super-slot="centre"] [data-testid="super-question-card"][data-kind="question"]').count()) === 0
       && (await page.getByTestId('super-queue-head').count()) === 0, 15000));

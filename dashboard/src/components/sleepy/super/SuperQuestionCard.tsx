@@ -6,7 +6,7 @@ import { SurveyCard, SurveyReceipt, type SurveyHost, type SurveyRead } from '../
 import { useSuperQuestions, type SuperRemoteQuestions } from './superJobsStore';
 import { OwnerCardSlot } from './OwnerCardSlot';
 import { ownerCardItemsOf, placeOwnerCards } from './cardPlacement';
-import { surveyDraftKey } from '../chat/surveyDrafts';
+import { superItemDraftKey, surveyDraftKey } from '../chat/surveyDrafts';
 import { RemotePermission } from './SuperPermissionCard';
 import { useI18n } from '../../../context/I18nContext';
 import { useAgent } from '../../../hooks/useAgents';
@@ -88,7 +88,7 @@ function OpenAsk({ item, superSession, child, remote, reads }: {
   useEffect(() => (child ? child.subscribe(() => force()) : undefined), [child]);
   /** Bumped when a send to the super wrote nothing: a fresh card, answerable again. */
   const [attempt, setAttempt] = useState(0);
-  /** The phone's last answer was refused (see `post` below). */
+  /** The last answer was refused (`post` on the phone, `send` to the Super): the card says so. */
   const [notSent, setNotSent] = useState(false);
 
   const own = childQuestionOf(item, child);
@@ -168,7 +168,7 @@ function OpenAsk({ item, superSession, child, remote, reads }: {
       item={pending}
       session={host}
       reads={reads}
-      draftKey={surveyDraftKey(item.sessionId, item.id)}
+      draftKey={superItemDraftKey(item.id)}
       notSent={notSent}
     />,
   );

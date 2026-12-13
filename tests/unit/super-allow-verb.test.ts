@@ -431,6 +431,17 @@ describe('the phone answers with NO Mac window (owner 2026-12-13: the Super ran 
     return r;
   }
 
+  it('the server reaches only a chat of THIS project (review 2026-12-13: a record is a same-user file)', async () => {
+    const { answerByServer } = await import('../../src/lib/super/answer.js');
+    askQuestion();
+    const p = fakeProcess({ 'q-1': { toolName: 'AskUserQuestion', input: { questions: [QUESTION] } } });
+    const respond = () => ({ behavior: 'deny' as const, message: 'x' });
+    expect(answerByServer('another-project', CHILD, 'q-1', respond)).toBe(false);
+    expect(p.written).toEqual([]);
+    expect(answerByServer('acme', CHILD, 'q-1', respond)).toBe(true);
+    p.off();
+  });
+
   it('an option tap: the server answers the child itself, the item closes', async () => {
     makeVault('acme', { session: 'sess-a', enabled: true, children: { [CHILD]: kid(CHILD) }, queue: [questionItem()] });
     askQuestion();

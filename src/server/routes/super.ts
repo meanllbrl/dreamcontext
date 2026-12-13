@@ -3267,7 +3267,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     }
     const r = await sendSuperCommand(c.token, 'answer', { child, requestId, choices, ...(text ? { text } : {}), deadline: windowDeadline() });
     // No window answered: the server answers the card itself, built as the window builds it.
-    const byServer = serverDelivers(r, () => answerByServer(child, requestId, (req) => questionResponse(req, choices, text)));
+    const byServer = serverDelivers(r, () => answerByServer(vaultNameOf(c.who.contextRoot), child, requestId, (req) => questionResponse(req, choices, text)));
     if (!r.ok && !byServer) { refuse(res, r.error === 'no_window' ? 409 : 200, r.error, 'the window did not answer the child'); return; }
     await writeSuper(c.who.contextRoot, callerSuper(c), (s) => {
       for (const q of s.queue) if (q.sessionId === child && q.requestId === requestId && q.kind === 'question') q.state = 'done';
@@ -3324,7 +3324,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     });
     // No window answered (an app in the background, field 2026-11-13): the server answers the
     // request the child still holds open itself (`serverDelivers`).
-    const byServer = serverDelivers(r, () => answerByServer(child, requestId, (req) => permissionResponse(req, behavior, message)));
+    const byServer = serverDelivers(r, () => answerByServer(vaultNameOf(c.who.contextRoot), child, requestId, (req) => permissionResponse(req, behavior, message)));
     if (!r.ok && !byServer) { refuse(res, r.error === 'no_window' ? 409 : 200, r.error, 'the window did not answer the child'); return; }
     // The caller's own record (a member's Super closes its own child's item, never main's).
     await writeSuper(c.who.contextRoot, callerSuper(c), (s) => {

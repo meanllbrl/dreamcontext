@@ -202,9 +202,12 @@ export function serverDelivers(r: WindowResult, deliver: () => boolean): boolean
 }
 
 /** A request the child's own process still holds open, answered by the server (`respond` builds
- *  the answer from it as the window's card would, request-answer.ts, or refuses it). */
-export function answerByServer(child: string, requestId: string, respond: (req: OpenRequest) => RequestResponse | null): boolean {
-  if (!pendingRequest(getChat(child), requestId)) return false;
+ *  the answer from it as the window's card would, request-answer.ts, or refuses it). Only a live
+ *  chat of THIS project (`vault`): the server reaches every registry chat, not only crew ones, and
+ *  a record is a same-user file, so a session id in it never reaches another project's chat. */
+export function answerByServer(vault: string, child: string, requestId: string, respond: (req: OpenRequest) => RequestResponse | null): boolean {
+  const chat = getChat(child);
+  if (!chat || chat.vault !== vault || !pendingRequest(chat, requestId)) return false;
   return answerOpenRequest(child, requestId, respond);
 }
 
@@ -251,7 +254,7 @@ export async function answerChildQuestion(
   const r = await viaWindow(state.session, 'answer', args);
   // No window took it (the app closed, the Super headless): the server answers the child's open
   // card itself, built exactly as the window's `answer` verb builds it.
-  const byServer = serverDelivers(r, () => answerByServer(item.sessionId, input.requestId, (req) => ownerQuestionResponse(req, picked ?? {}, notes ?? undefined, unclear)));
+  const byServer = serverDelivers(r, () => answerByServer(superVaultName(contextRoot), item.sessionId, input.requestId, (req) => ownerQuestionResponse(req, picked ?? {}, notes ?? undefined, unclear)));
   // `sent`: the window got the answer and did not confirm in time; it may have passed it on.
   if (!r.ok && !byServer) return { ok: false, error: r.error, ...(r.sent ? { sent: true } : {}) };
   try {
@@ -277,7 +280,7 @@ export async function answerChildPermission(
   if (!item || item.kind !== 'permission' || item.state === 'done' || item.requestId !== input.requestId
     || !ownChild(state, superVaultName(contextRoot), item) || !childPermission(item)) return { ok: false, error: 'stale_request' };
   const r = await viaWindow(state.session, 'allow', { child: item.sessionId, requestId: input.requestId, behavior: input.choice, by: 'owner' });
-  const byServer = serverDelivers(r, () => answerByServer(item.sessionId, input.requestId, (req) => permissionResponse(req, input.choice, input.choice === 'deny' ? 'Declined by the owner.' : undefined)));
+  const byServer = serverDelivers(r, () => answerByServer(superVaultName(contextRoot), item.sessionId, input.requestId, (req) => permissionResponse(req, input.choice, input.choice === 'deny' ? 'Declined by the owner.' : undefined)));
   if (!r.ok && !byServer) return { ok: false, error: r.error };
   try {
     await writeSuper(contextRoot, superId, (s) => {
@@ -458,13 +461,20 @@ type OwnPendingArgs =
  *  main's prompt takes (hub.ts `answer_pending`), never through a parent's child verbs. No window
  *  took it (none open, or it could not write it: the Super runs headless with the app closed,
  *  owner 2026-12-13): the server answers the Super's own process, as for a child. */
-async function answerOwnPending(sessionId: string, args: OwnPendingArgs): Promise<'ok' | 'no_window' | 'stale'> {
+async function answerOwnPending(vault: string, sessionId: string, args: OwnPendingArgs): Promise<'ok' | 'no_window' | 'stale'> {
   const token = superTokenOfSession(sessionId) ?? tokenOfSession(sessionId);
-  const r = token ? await sendHubCommand(token, 'answer_pending', args) : { ok: false as const, error: 'no_window' };
+  const r: { ok: true } | { ok: false; error: string; sent?: boolean } = token ? await sendHubCommand(token, 'answer_pending', args) : { ok: false, error: 'no_window', sent: false };
   if (r.ok) return 'ok';
-  const undelivered = r.error === 'no_window' || r.error === 'expired' || r.error === 'offline';
-  if (undelivered && answerByServer(sessionId, args.requestId, (req) => ownPendingResponse(req, args))) return 'ok';
-  return undelivered ? 'no_window' : 'stale';
+  // A window that took the frame and did not confirm in time may still write it (answer_pending
+  // has no deadline): never a second answer from here (owner 2026-11-26, the hub's own rule).
+  if (r.error === 'no_window' && r.sent === true) return 'no_window';
+  // The window wrote nothing: none open, offline, or its card list lacks this request or refused
+  // the pick (`not_pending`, `no_choice`). The server answers ONLY a request the process still
+  // holds open (answerByServer), so a stale one stays stale; the same answer whether a window is
+  // open or not (review 2026-12-13).
+  const wroteNothing = ['no_window', 'expired', 'offline', 'not_pending', 'no_choice'].includes(r.error);
+  if (wroteNothing && answerByServer(vault, sessionId, args.requestId, (req) => ownPendingResponse(req, args))) return 'ok';
+  return r.error === 'no_window' || r.error === 'expired' || r.error === 'offline' ? 'no_window' : 'stale';
 }
 
 /** The grant for one stored call (G2: built from the record, never from request text). */
@@ -647,7 +657,7 @@ async function answerLocked(root: string, superId: SuperId, req: OwnerAnswerRequ
     case 'question': {
       if (a.kind !== 'question' || !item.requestId) return fail('invalid', MSG.invalid);
       if (item.own) {
-        const r = await answerOwnPending(item.sessionId, { kind: 'question', requestId: item.requestId, picked: a.answers });
+        const r = await answerOwnPending(superVaultName(root), item.sessionId, { kind: 'question', requestId: item.requestId, picked: a.answers });
         if (r === 'no_window') return fail('no_window', MSG.noWindow);
         if (r === 'stale') return fail('already_answered', MSG.answered);
         await closeItem(root, superId, item.id);
@@ -664,7 +674,7 @@ async function answerLocked(root: string, superId: SuperId, req: OwnerAnswerRequ
       const rule = a.behavior === 'allow' ? permissionGrant(root, state, item, size) : null;
       if (rule === false) return fail('not_offered', MSG.notOffered);
       if (item.own) {
-        const r = await answerOwnPending(item.sessionId, { kind: 'permission', requestId: item.requestId, choice: a.behavior === 'allow' ? 'allow_once' : 'deny' });
+        const r = await answerOwnPending(superVaultName(root), item.sessionId, { kind: 'permission', requestId: item.requestId, choice: a.behavior === 'allow' ? 'allow_once' : 'deny' });
         if (r === 'no_window') return fail('no_window', MSG.noWindow);
         if (r === 'stale') return fail('already_answered', MSG.answered);
         if (rule) writeGrant(rule);
