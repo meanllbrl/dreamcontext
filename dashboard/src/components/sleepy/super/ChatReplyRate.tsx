@@ -58,7 +58,7 @@ export function ReplyStars({ session, ts, known }: { session: RateSession; ts: n
   useEffect(() => { if (found && found !== kept) setKept(found); }, [found, kept]);
   const sessionKey = found ?? kept;
   if (!subject || !sessionKey) return null;
-  return <RunStars member={subject} sessionKey={sessionKey} />;
+  return <RunStars member={subject} sessionKey={sessionKey} reply />;
 }
 
 /** One readable line of a reply: markdown marks out, at most 80 characters. */

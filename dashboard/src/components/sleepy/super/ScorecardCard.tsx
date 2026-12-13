@@ -1135,8 +1135,10 @@ function CheckLine({ ctx, run, w }: { ctx: Ctx; run: ScoreRun; w: Send }) {
  * cache by the run's key, so a run older than the card's run list still draws. An unrated run asks
  * while its request is open (`askState`), and past the window shows nothing; a rating stays.
  */
-export function RunStars({ member, sessionKey, request }: {
+export function RunStars({ member, sessionKey, request, reply }: {
   member: string; sessionKey: string;
+  /** Under a chat reply (drawing oy-super-yanit): set off from the reply by a dashed rule. */
+  reply?: boolean;
   /** The run's request facts from the history read (absent: an older server, no request row). */
   request?: { eligible: boolean; endedAt: string };
 }) {
@@ -1162,7 +1164,7 @@ export function RunStars({ member, sessionKey, request }: {
   const clear = () => { const was = r ? { stars: r.stars, ...(r.note ? { note: r.note } : {}) } : null; w.send({ kind: 'rate', run: sessionKey, stars: null }, () => setCleared(was)); };
   const undoClear = () => { if (cleared) w.send({ kind: 'rate', run: sessionKey, stars: cleared.stars, ...(cleared.note ? { note: cleared.note } : {}) }, () => setCleared(null)); };
   return (
-    <div className={`sc-runstars${r || cleared ? '' : ' sc-runstars--quiet'}`} data-testid="run-stars" data-run={sessionKey} data-ask={state}>
+    <div className={`sc-runstars${r || cleared ? '' : ' sc-runstars--quiet'}${reply ? ' sc-runstars--reply' : ''}`} data-testid="run-stars" data-run={sessionKey} data-ask={state}>
       <span className="sc-runstars-row">
         <Stars value={r?.stars ?? 0} judged={!!r?.judged} label={r?.judged ? t('scorecard.superRating') : t('scorecard.rateRun')} disabled={w.busy} onRate={rate} />
         {!r && cleared && <ClearedUndo onUndo={undoClear} busy={w.busy} />}

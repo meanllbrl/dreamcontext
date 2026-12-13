@@ -180,11 +180,6 @@ function* talkFiles(ix: TalkIndex, sessionIdIn: string, path?: string | null, st
   }
 }
 
-/** Every reply of one talk of the member, oldest first; [] when the talk is not the member's here. */
-export function talkReplies(projectRoot: string, member: string, sessionId: string, home?: string): ChatReply[] {
-  return [...talkFiles(talkIndex(projectRoot, member, home), sessionId)].reverse().flat();
-}
-
 /** The answer of each of his turns: the LAST reply before his next message, not the words in between. */
 function turnAnswers(replies: ChatReply[]): ChatReply[] {
   return replies.filter((r, i) => replies[i + 1]?.turn !== r.turn);
