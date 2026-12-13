@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ensureCodexUserGate } from '../../src/cli/commands/install-skill.js';
 import { codexGateConsent } from '../../src/cli/commands/install-tool.js';
+import { withCodexNotice } from '../../src/cli/commands/hook.js';
 import { approveCodexGate, carryGateToAccount, CODEX_USER_GATE_COMMAND, codexGateLive, codexProjectOptedIn, listCodexHooks, tomlKey, type CodexHook, type Rpc } from '../../src/lib/t3-bridge/codex-user-gate.js';
 import { NO_ENV_GATE, codexEnvGateGap } from '../../src/lib/t3-bridge/env-gate.js';
 
@@ -188,9 +189,28 @@ describe('the Codex gate under a policy start (plan codex-her-yerde D7, S-C6)', 
     shell: { base: 'reads', allow: [] }, network: false, mcp: false, subagents: true, denied: [], unlisted: 'deny',
   });
 
-  it('a patch to Codex\'s own config is refused with no marker at all', () => {
-    expect(askHook(home, patchOf(join(codexHome, 'config.toml')))).toContain('Codex\'s own settings');
-    expect(askHook(home, { tool_name: 'Bash', tool_input: { command: `echo x >> ${join(codexHome, 'hooks.json')}` } })).toContain('Codex\'s own settings');
+  it('a session dreamcontext opened is refused a change to Codex\'s own config, with or without the marker', () => {
+    const opened = { DREAMCONTEXT_AGENT_TOOL: 'codex' };
+    for (const env of [opened, { ...opened, DREAMCONTEXT_POLICY_GATE: '1' }]) {
+      const out = askHook(home, patchOf(join(codexHome, 'config.toml')), env);
+      expect(JSON.parse(out).hookSpecificOutput.permissionDecision).toBe('deny');
+      expect(askHook(home, { tool_name: 'Bash', tool_input: { command: `echo x >> ${join(codexHome, 'hooks.json')}` } }, env)).toContain('Blocked');
+    }
+  });
+
+  it('the owner\'s own codex (no dreamcontext env) is warned, never refused, a change to its config', () => {
+    for (const payload of [patchOf(join(codexHome, 'config.toml')), { tool_name: 'Bash', tool_input: { command: `echo x >> ${join(codexHome, 'hooks.json')}` } }]) {
+      const out = JSON.parse(askHook(home, payload)) as { systemMessage?: string; hookSpecificOutput?: unknown };
+      expect(out.systemMessage).toContain('your own Codex');
+      expect(out.hookSpecificOutput).toBeUndefined();
+    }
+  });
+
+  it('the warning rides one JSON answer, keeping a deny beside it', () => {
+    expect(withCodexNotice('', '')).toBe('');
+    expect(withCodexNotice('', 'w')).toBe('{"systemMessage":"w"}\n');
+    const deny = JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny' } });
+    expect(JSON.parse(withCodexNotice(`${deny}\n`, 'w'))).toEqual({ ...JSON.parse(deny), systemMessage: 'w' });
   });
 
   it('no marker: today\'s gates alone, a plain edit passes', () => {

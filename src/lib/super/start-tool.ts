@@ -90,11 +90,13 @@ function nonDefaultToolOfThread(thread: string, home: string): string | null {
  * The tool a Super's conversation lives in: '' for a default-tool transcript, a tool id when its
  * tab map entry names a thread of another tool, null when it has no conversation yet.
  * `defaultExists` answers whether the default tool holds the id (Claude's transcript lookup).
+ * `memo: false` (the headless wake, which starts the Super) always looks: a miss memo from a view
+ * seconds earlier must not open a Codex conversation on the default tool.
  */
-export function superConversationTool(contextRoot: string, sessionId: string, defaultExists: (id: string) => boolean, home: string): string | null {
+export function superConversationTool(contextRoot: string, sessionId: string, defaultExists: (id: string) => boolean, home: string, o: { memo?: boolean } = {}): string | null {
   if (!sessionId) return null;
   const key = `${contextRoot}\0${sessionId}`;
-  const missed = noConversationAt.get(key);
+  const missed = o.memo === false ? undefined : noConversationAt.get(key);
   if (missed !== undefined && Date.now() - missed < NO_CONVERSATION_MS) return null;
   const found = conversationToolOf(contextRoot, sessionId, defaultExists, home);
   if (found === null) {

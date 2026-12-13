@@ -2677,7 +2677,7 @@ export function ChatPane({
   }
   // A Super whose tool cannot lead one started on Claude (D12): one grey line at the top.
   if (!thread && session.mode === 'super' && superCannotLead(session.claudeId)) {
-    notices.push({ key: 'super-tool', cut: 0, node: <SuperToolLine key="notice-super-tool" /> });
+    notices.push({ key: 'super-tool', cut: 0, node: <SuperToolLine key="notice-super-tool" member={!!paneMember} /> });
   }
   // Where a turn moved to another model or account, or that move stopped (C5, D6): one grey
   // line each, in place, scrolling away with the turns before it.

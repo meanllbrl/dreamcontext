@@ -7,7 +7,7 @@
  * history (a Codex rollout on a fake home), never a tool id.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { superConversationTool, superStartRule, _resetSuperStartToolForTests } from '../../src/lib/super/start-tool.js';
@@ -138,5 +138,30 @@ describe('superConversationTool', () => {
     expect(superConversationTool(ctx, TAB, () => false, home)).toBeNull();
     _resetSuperStartToolForTests();
     expect(superConversationTool(ctx, TAB, () => false, home)).toBe('codex');
+  });
+
+  it('the headless wake (memo off) looks again inside the miss window: a Telegram wake never opens a Codex Super on the default tool', () => {
+    mapTo(THREAD);
+    expect(superConversationTool(ctx, TAB, () => false, home)).toBeNull(); // a view memoises the miss
+    const day = join(home, '.codex', 'sessions', '2026', '12', '13');
+    mkdirSync(day, { recursive: true });
+    writeFileSync(join(day, `rollout-2026-12-13T10-00-00-${THREAD}.jsonl`), '{}\n');
+    expect(superConversationTool(ctx, TAB, () => false, home)).toBeNull();
+    expect(superConversationTool(ctx, TAB, () => false, home, { memo: false })).toBe('codex');
+  });
+
+  it('the headless wake asks with the memo off (source pin)', () => {
+    expect(readFileSync(join(process.cwd(), 'src', 'server', 'headless-super.ts'), 'utf-8')).toContain('superConversationTool(contextRoot, o.sessionId, claudeConversationExists, o.home ?? homedir(), { memo: false })');
+  });
+});
+
+describe('the grey line names whose Super it is', () => {
+  const read = (rel: string) => readFileSync(join(process.cwd(), 'dashboard', 'src', rel), 'utf-8');
+  it('a member\'s Super says the member\'s tool; the main Super says the Super\'s own (EN and TR)', () => {
+    expect(read('components/sleepy/chat/Banners.tsx')).toContain("t(member ? 'chat.superTool.cannotLead' : 'chat.superTool.mainCannotLead')");
+    expect(read('components/sleepy/ChatPane.tsx')).toContain('<SuperToolLine key="notice-super-tool" member={!!paneMember} />');
+    const i18n = read('context/I18nContext.tsx');
+    expect(i18n).toContain(`'chat.superTool.mainCannotLead': "The Super Agent's tool cannot lead a Super Agent; the Super opened on Claude."`);
+    expect(i18n).toContain(`'chat.superTool.mainCannotLead': "Super'in aracı Super'i yönetemiyor; Super Claude'da açıldı."`);
   });
 });

@@ -174,7 +174,7 @@ async function startOnce(o: HeadlessSuperOpts): Promise<HeadlessWakeDetail> {
   /** The Super's own tool (plan codex-her-yerde D12, one rule with the window): the tool its
    *  conversation lives in, else its saved default (the member's own, main's `superTool`), when
    *  that tool can lead a Super; otherwise the default tool with the grey line. */
-  const livesOn = superConversationTool(contextRoot, o.sessionId, claudeConversationExists, o.home ?? homedir());
+  const livesOn = superConversationTool(contextRoot, o.sessionId, claudeConversationExists, o.home ?? homedir(), { memo: false });
   let saved: SuperSaved;
   let fallback: { model: string; effort: string };
   if (o.member) {

@@ -790,7 +790,8 @@ export function SessionEndedBanner({ onResume }: { onResume: () => void }) {
  * The grey line of a Super whose tool cannot lead one (plan codex-her-yerde D12): it started on
  * Claude. The same quiet line as the fallback below, never a card.
  */
-export function SuperToolLine() {
+/** `member`: a member's Super (its own tool could not lead); else the main Super (its saved tool could not). */
+export function SuperToolLine({ member }: { member: boolean }) {
   const { t } = useI18n();
   return (
     <div className="chat-fallback-line" role="note" data-testid="chat-super-tool-line">
@@ -798,7 +799,7 @@ export function SuperToolLine() {
         <path d="M3.5 8a4.5 4.5 0 1 0 1.4-3.3" />
         <path d="M3.2 2.6v2.6h2.6" />
       </svg>
-      <span>{t('chat.superTool.cannotLead')}</span>
+      <span>{t(member ? 'chat.superTool.cannotLead' : 'chat.superTool.mainCannotLead')}</span>
     </div>
   );
 }
