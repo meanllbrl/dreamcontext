@@ -41,6 +41,7 @@ import { ecoPlusDispatchModel } from '../../lib/eco-plus-dispatch.js';
 import { listAgentTargets } from '../../lib/agents/store.js';
 import { pendingGateCutNotes } from '../../lib/gate-cut.js';
 import { lateRecallForCall } from '../../lib/recall-render.js';
+import { configLinkRefusal } from '../../lib/config-link-path.js';
 
 /**
  * Gate 1d's last sentence (sahip-karti-yerinde K8): a refused heavy step can still be the
@@ -591,6 +592,17 @@ export function runPreToolUse(): void {
       const command = typeof toolInput.command === 'string' ? toolInput.command : '';
       const at = typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd();
       const reason = ciGateRefusal(command, at, typeof input.session_id === 'string' ? input.session_id : '');
+      if (reason) { deny(reason); return; }
+    } catch { /* fail open */ }
+  }
+
+  // Gate 1c2 (2026-12-13, "şu tip sorular telefonu kitliyor"): a shell read of Claude's own saved
+  // output through the account home's `projects` link stops on a permission card nothing can
+  // lift; the same command on the real path never asks (config-link-path.ts). Claude only: the
+  // link and the card are Claude Code's.
+  if (toolName === 'Bash' && !hookTool() && !agy) {
+    try {
+      const reason = configLinkRefusal(typeof toolInput.command === 'string' ? toolInput.command : '');
       if (reason) { deny(reason); return; }
     } catch { /* fail open */ }
   }
