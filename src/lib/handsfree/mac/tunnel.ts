@@ -30,6 +30,7 @@ import { gunzipSync } from 'node:zlib';
 import dns from 'node:dns';
 import https from 'node:https';
 import { downloadVerified, DownloadError } from '../../onboarding/download.js';
+import { isScratchHome } from '../../scratch-home.js';
 
 // ─── Pins ───────────────────────────────────────────────────────────────────
 
@@ -324,7 +325,21 @@ export function writeFixedConfig(macDir: string, rec: FixedTunnelRecord, phonePo
 
 export type SpawnImpl = (file: string, args: string[], opts: { env: Record<string, string>; cwd: string }) => ChildProcess;
 
-const defaultSpawn: SpawnImpl = (file, args, opts) => spawn(file, args, { env: opts.env, cwd: opts.cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+/**
+ * A trial run (HOME in a temp folder) never reaches Cloudflare: the fake project stays local.
+ * A verify script whose subject IS the real tunnel is run with
+ * `DREAMCONTEXT_VERIFY_REAL_TUNNEL=1` by whoever means to expose it.
+ */
+function assertMayExpose(): void {
+  if (process.env.DREAMCONTEXT_VERIFY_REAL_TUNNEL === '1' || !isScratchHome()) return;
+  throw new Error('trial run (HOME is in a temp folder): no tunnel to the outside is opened (DREAMCONTEXT_VERIFY_REAL_TUNNEL=1 allows one)');
+}
+
+/** The only real cloudflared tunnel spawn (tests pass their own `spawnImpl`). */
+const defaultSpawn: SpawnImpl = (file, args, opts) => {
+  assertMayExpose();
+  return spawn(file, args, { env: opts.env, cwd: opts.cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+};
 
 export const QUICK_URL_RE = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/;
 
@@ -354,7 +369,7 @@ export interface StartTunnelOptions {
  * it prints, within `timeoutMs`; fixed and lease: `https://<hostname>` once a connection
  * registers). Rejects (and kills the child) on timeout or early exit. Never logs a line of its output.
  */
-export function startTunnel(o: StartTunnelOptions): Promise<RunningTunnel> {
+export async function startTunnel(o: StartTunnelOptions): Promise<RunningTunnel> {
   const fixed = o.fixed ?? null;
   const lease = fixed ? null : o.lease ?? null;
   if (!fixed && !lease) return startQuickTunnel({ bin: o.bin, dir: o.macDir, port: o.phonePort, home: o.home, spawnImpl: o.spawnImpl, timeoutMs: o.timeoutMs });
@@ -394,7 +409,7 @@ export interface QuickTunnelOptions {
  * A quick tunnel (`--url http://127.0.0.1:<port>`) in its own dir: resolves with the first
  * trycloudflare URL it prints. Mac mode's quick branch and every live-link share use this.
  */
-export function startQuickTunnel(o: QuickTunnelOptions): Promise<RunningTunnel> {
+export async function startQuickTunnel(o: QuickTunnelOptions): Promise<RunningTunnel> {
   if (!Number.isInteger(o.port) || o.port <= 0 || o.port > 65535) return Promise.reject(new Error('invalid port'));
   const home = o.home ?? join(o.dir, 'cf-home');
   mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -749,6 +764,7 @@ export class TunnelSupervisor {
 export type CommandRunner = (file: string, args: string[], opts: { env: Record<string, string>; cwd: string; timeoutMs?: number; onLine?: (line: string) => void }) => Promise<{ code: number | null; stdout: string; stderr: string }>;
 
 export const defaultCommandRunner: CommandRunner = (file, args, opts) => new Promise((resolveRun, reject) => {
+  assertMayExpose(); // login / create / route make real tunnels and DNS records
   const child = spawn(file, args, { env: opts.env, cwd: opts.cwd, stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '';
   let stderr = '';

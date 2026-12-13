@@ -2,8 +2,8 @@ import { EventEmitter } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { carriesOwnOrigin } from '../owner-page.js';
 import { hasOwnerKey } from '../owner-key.js';
-import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import type { PowerRunner } from '../../lib/handsfree/mac/power.js';
 import { parseJsonBody, sendError, sendJson } from '../middleware.js';
@@ -33,7 +33,7 @@ import { MacModeError, MacSession, type MacSessionDeps } from '../../lib/handsfr
 import { isValidHostname } from '../../lib/handsfree/mac/tunnel.js';
 import { MAC_THERMAL_STATES, type MacErrorCode, type MacThermalState } from '../../lib/handsfree/mac/contract.js';
 import { PHONE_LOG_INTERVAL_MS, PHONE_LOG_MAX_BYTES, parsePhoneLog, writePhoneLog } from '../../lib/handsfree/mac/phone-log.js';
-import { realPath } from '../../lib/real-path.js';
+import { isScratchHome } from '../../lib/scratch-home.js';
 
 /**
  * Mac mode's routes (`/api/handsfree/mac/*`): the desktop's Hands-free sheet and the CLI drive
@@ -95,31 +95,27 @@ function notify(title: string, body: string): void {
 }
 
 /**
- * VERIFY SEAM (scripts/verify/handsfree-mac.mjs): `DREAMCONTEXT_MAC_VERIFY_POWER_LOG=<file>` swaps
- * the pmset/sudo runner for one that only LOGS what it would run (a verify cannot answer an
- * admin prompt). It polls the battery every 2 s and reads it from `<file>.batt` when that exists, so
- * the verify can drain it below the floor (AC13). Honoured only when HOME is inside the OS temp dir, i.e. a scratch vault — never
- * on the owner's real machine state.
- */
-function homeInTmp(): boolean {
-  try { return resolve(realPath(homedir())).startsWith(resolve(realPath(tmpdir())) + '/'); } catch { return false; }
-}
-
-/**
  * VERIFY SEAM: `DREAMCONTEXT_MAC_VERIFY_PUSH_ORIGIN=http://127.0.0.1:<port>` lets the verify's
  * local fake push service be subscribed (the store accepts only real push services otherwise).
  * Honoured only for a scratch HOME under the temp dir, like the power seam.
  */
 function verifyPushSeam(): void {
   const origin = process.env.DREAMCONTEXT_MAC_VERIFY_PUSH_ORIGIN;
-  if (!origin || !homeInTmp()) return;
+  if (!origin || !isScratchHome()) return;
   try { if (/^http:\/\/127\.0\.0\.1:\d+$/.test(new URL(origin).origin)) setVerifyPushOrigin(new URL(origin).origin); } catch { /* not a URL */ }
 }
 
+/**
+ * VERIFY SEAM (scripts/verify/handsfree-mac.mjs): `DREAMCONTEXT_MAC_VERIFY_POWER_LOG=<file>` swaps
+ * the pmset/sudo runner for one that only LOGS what it would run (a verify cannot answer an
+ * admin prompt). It polls the battery every 2 s and reads it from `<file>.batt` when that exists, so
+ * the verify can drain it below the floor (AC13). Honoured only when HOME is in a temp folder
+ * ({@link isScratchHome}), never on the owner's real machine state.
+ */
 export function verifyPowerSeam(): Partial<MacSessionDeps> {
   const log = process.env.DREAMCONTEXT_MAC_VERIFY_POWER_LOG;
   if (!log) return {};
-  if (!homeInTmp()) return {};
+  if (!isScratchHome()) return {};
   const state = { sleep: 0, b: 0, c: 1 };
   const run: PowerRunner = async (file, args) => {
     const line = [file, ...args].join(' ');

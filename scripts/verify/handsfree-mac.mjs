@@ -19,6 +19,9 @@
  *
  * FAILURE POLICY — collect, don't fail fast: every check prints ✓/✗; exit 0 iff all passed.
  * Screenshots land in tmp/verify-handsfree-mac/.
+ *
+ * REAL TUNNEL: the scratch HOME opens none unless run with DREAMCONTEXT_VERIFY_REAL_TUNNEL=1.
+ * The scratch project is reachable from the internet while it runs.
  */
 
 import { spawn, spawnSync } from 'node:child_process';
