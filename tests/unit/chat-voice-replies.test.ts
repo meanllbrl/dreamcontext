@@ -15,6 +15,9 @@ import {
 import { CHAT_SURFACE_BRIEFING, superChildSurfaceBriefing } from '../../src/server/chat-surface.js';
 import { SUPER_VOICE_SECTION } from '../../src/lib/super/types.js';
 import { parseViewBlock } from '../../src/lib/chat-view-spec.js';
+import {
+  asksForVoiceReply, playReply, primeReplyPlayer, resetReplyPlayerForTests,
+} from '../../dashboard/src/lib/voice/replyPlayer.js';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const read = (p: string) => readFileSync(join(ROOT, p), 'utf-8');
@@ -114,9 +117,9 @@ describe('the server and the client are wired', () => {
     expect(read('dashboard/src/components/sleepy/chat/VoiceCard.tsx')).toMatch(/const since = auto \? replyGeneration\(\) : undefined;/);
   });
 
-  it('the phone unlocks the reply player on the mic press and on a send that asks for voice', () => {
+  it('the phone unlocks the reply player on the mic press, and on a send only when voice is on or explicitly asked', () => {
     expect(read('dashboard/src/components/sleepy/chat/Composer.tsx')).toMatch(/session\.bargeInSpeech\?\.\(\);\n[^\n]*\n[^\n]*\n\s+if \(phoneVoice\) primeReplyPlayer\(\);/);
-    expect(session).toMatch(/if \(isMacPhoneSurface\(\) && \(voiceRepliesOn\(\) \|\| mentionsVoice\(clean\)\)\) primeReplyPlayer\(\);/);
+    expect(session).toMatch(/if \(isMacPhoneSurface\(\) && \(voiceRepliesOn\(\) \|\| asksForVoiceReply\(clean\)\)\) primeReplyPlayer\(\);/);
   });
 
   it('the switch is read from the replayed past too, so a reconnect or resume keeps it', () => {
@@ -125,5 +128,59 @@ describe('the server and the client are wired', () => {
 
   it('the voice card asks the session before it plays by itself', () => {
     expect(views).toMatch(/autoPlay=\{session && placeKey \? \(\) => session\.claimVoiceAutoplay\(placeKey\) : undefined\}/);
+  });
+});
+
+describe('the phone unlock never stops his music (owner 2026-12-13: music stopped on a word)', () => {
+  it('an explicit ask for a spoken answer counts', () => {
+    for (const t of [
+      'sesli konuş', 'Sesli konuşur musun', 'bundan sonra sesli cevap ver', 'sesli yanıtla lütfen',
+      'sesle anlat', 'cevabı seslendir', 'oku bana', 'answer by voice', 'reply in voice please',
+      'read it aloud', 'say that out loud', 'voice replies on',
+    ]) expect(asksForVoiceReply(t), t).toBe(true);
+  });
+
+  it('a word that only mentions voice does not', () => {
+    for (const t of [
+      'bu konuşmayı özetle', 'dünkü konuşma nasıldı', 'konuşalım mı', 'sesli mesaj özelliği bozuk',
+      'sesli konuşma özelliğini düzelt', 'seslendirme dosyası nerede', 'videoyu seslendir',
+      'voice notes are broken', 'the voice card is too big', 'speaker icon', 'sesliharf', 'yükseklik',
+      'okul', 'thinking aloudly', 'dinlet şu şarkıyı', 'voiceover script',
+    ]) expect(asksForVoiceReply(t), t).toBe(false);
+  });
+
+  class FakeAudio {
+    muted = false; src = ''; onended: (() => void) | null = null;
+    playedMuted: boolean[] = [];
+    play() { this.playedMuted.push(this.muted); return Promise.resolve(); }
+    pause() { /* nothing */ }
+  }
+  let made: FakeAudio[] = [];
+  beforeEach(() => {
+    made = [];
+    resetReplyPlayerForTests();
+    (globalThis as { Audio?: unknown }).Audio = class extends FakeAudio { constructor() { super(); made.push(this); } };
+  });
+
+  it('the unlock plays MUTED (an audible play takes the audio session and pauses music)', () => {
+    primeReplyPlayer();
+    expect(made).toHaveLength(1);
+    expect(made[0].playedMuted).toEqual([true]);
+  });
+
+  it('the reply itself plays unmuted through the same element', async () => {
+    primeReplyPlayer();
+    await Promise.resolve();
+    const tok = await playReply('blob:reply', { onEnd: () => {}, onStop: () => {} });
+    expect(tok).not.toBeNull();
+    expect(made).toHaveLength(1);
+    expect(made[0].playedMuted).toEqual([true, false]);
+    expect(made[0].src).toBe('blob:reply');
+  });
+
+  it('a send primes only when voice is on or the message explicitly asks (no substring guess left)', () => {
+    const session = read('dashboard/src/components/sleepy/chatSession.ts');
+    expect(session).not.toMatch(/mentionsVoice/);
+    expect(session).not.toMatch(/sesli\|sesle\|/);
   });
 });

@@ -3,7 +3,7 @@ import { ApiClient } from '../../api/client';
 import { SpeechQueue, type SpokenChunk, type StopReason } from '../../lib/voice/speechQueue';
 import { turnTrace } from '../../lib/voice/turnTrace';
 import { readAloudEnabled } from '../../lib/voice/readAloud';
-import { primeReplyPlayer, stopAnyReply } from '../../lib/voice/replyPlayer';
+import { asksForVoiceReply, primeReplyPlayer, stopAnyReply } from '../../lib/voice/replyPlayer';
 import { readVoiceDirectiveText } from '../../../../src/lib/chat-voice-replies.js';
 import { lendContext as lendCueContext } from '../../lib/voice/cuePlayer';
 import { splitNotchCue, stripNotchCue, presentationOf, type NotchCue } from '../../lib/notchCue';
@@ -1417,10 +1417,6 @@ export function createChatSession(
     voiceAutoplay = null;
     claimedVoiceKey = placeKey;
     return true;
-  }
-  /** His message may ask for a spoken answer (any wording; only gates the phone's unlock). */
-  function mentionsVoice(text: string): boolean {
-    return /sesli|sesle|seslendir|konuş|dinlet|oku bana|voice|aloud|out loud|speak/u.test(text.toLocaleLowerCase('tr'));
   }
   /** He asked this chat to answer by voice and has not asked for text since: the newest `voice`
    *  view in the conversation says so. Read only to unlock the phone's player on his send tap. */
@@ -2905,9 +2901,10 @@ export function createChatSession(
     turnTrace.mark(vault, 'sent');
     voiceAutoplay = { at: Date.now() };
     // Still inside his tap: the phone's reply player is unlocked now, so the voice can play later.
-    // Also on the message that ASKS for voice (its answer turns it on); never on every send,
-    // since unlocking takes the phone's audio and would pause his music.
-    if (isMacPhoneSurface() && (voiceRepliesOn() || mentionsVoice(clean))) primeReplyPlayer();
+    // Only where a spoken answer is really coming: voice is on in this chat, or this message
+    // explicitly asks for it (its answer turns it on). Never on a word that merely mentions
+    // voice ("konuşma", "voice notes"), and the unlock itself is muted, so his music plays on.
+    if (isMacPhoneSurface() && (voiceRepliesOn() || asksForVoiceReply(clean))) primeReplyPlayer();
     // The frame carried the text as it came (a resubmitted Telegram turn keeps its sentinel pair,
     // so the server honours its ref again, E1); the bubble shows the body and keeps the ref.
     const claim = parseTelegramClaim(clean);

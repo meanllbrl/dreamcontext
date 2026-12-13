@@ -7,7 +7,7 @@
  * played inside a user gesture. The reply's audio is made seconds after he tapped Send (the
  * answer streams, then `/api/agent/voice/summary` speaks it), far outside that gesture, so a new
  * `Audio()` there is refused. {@link primeReplyPlayer} runs INSIDE the send tap: it plays a few
- * milliseconds of silence on this element, and the same element then takes the reply's audio
+ * milliseconds of MUTED silence on this element (muted, so his music plays on), and the same element then takes the reply's audio
  * later. Where the phone still refuses (low-power mode, a muted page), the reply stays a voice
  * message with its play button: nothing is lost, it waits for a tap, like Telegram's.
  *
@@ -48,13 +48,44 @@ function el(): HTMLAudioElement | null {
   return element;
 }
 
-/** Call inside the owner's tap (Send). Cheap and silent; never throws. */
+/**
+ * His message itself asks for a spoken answer: an explicit ask ("sesli konuş", "sesli cevap ver",
+ * "answer by voice", "read it aloud"), matched as whole words. Never a word that only contains
+ * one ("konuşma", "voice notes", "sesli mesaj özelliği"): those talk ABOUT voice and must not
+ * unlock the phone's player.
+ */
+const LETTER = '[\\p{L}\\p{N}]';
+const VOICE_ASK = new RegExp(
+  `(?<!${LETTER})(?:`
+  + 'sesli\\s+(?:konuş(?!ma)\\p{L}*|cevapla\\p{L}*|yanıtla\\p{L}*|(?:cevap|yanıt)\\s+ver\\p{L}*|anlat\\p{L}*|söyle\\p{L}*|oku\\p{L}*)'
+  + '|sesle\\s+(?:konuş(?!ma)\\p{L}*|cevapla\\p{L}*|yanıtla\\p{L}*|(?:cevap|yanıt)\\s+ver\\p{L}*|anlat\\p{L}*|söyle\\p{L}*|oku\\p{L}*)'
+  + '|(?:cevab\\p{L}*|yanıt\\p{L}*|bunu|bana)\\s+seslendir\\p{L}*'
+  + '|oku\\s+bana'
+  + '|(?:answer|reply|respond|talk|speak)\\s+(?:to\\s+me\\s+)?(?:by|with|in)\\s+(?:a\\s+)?voice'
+  + '|voice\\s+(?:reply|replies|answer|answers)\\s+(?:please|on)'
+  + '|(?:read|say|answer|reply|speak)\\s+(?:\\S+\\s+){0,2}?(?:aloud|out\\s+loud)'
+  + `)(?!${LETTER})`,
+  'u',
+);
+export function asksForVoiceReply(text: string): boolean {
+  return VOICE_ASK.test(text.toLocaleLowerCase('tr'));
+}
+
+/**
+ * Call inside the owner's tap (Send, the phone mic). Cheap and silent; never throws.
+ *
+ * MUTED ON PURPOSE. An audible element that plays takes the iPhone's audio session and pauses his
+ * music, even for 0.05 s of silence. A MUTED element never takes it (the same reason a muted
+ * autoplaying video leaves music alone), yet its play() inside the tap still lifts the element's
+ * gesture restriction, so {@link playReply} can unmute it and play the answer later.
+ */
 export function primeReplyPlayer(): void {
   const a = el();
   if (!a || primed) return;
   // Something is playing through it already (a reply): it is unlocked, and must not be cut.
   if (owner) return;
   try {
+    a.muted = true;
     a.src = silentWav();
     const p = a.play();
     if (p && typeof p.then === 'function') p.then(() => { primed = true; }, () => { /* refused: a tap will play */ });
@@ -83,6 +114,7 @@ export async function playReply(url: string, hooks: { onEnd: () => void; onStop:
   owner = me;
   a.onended = () => { if (owner === me) { owner = null; hooks.onEnd(); } };
   try {
+    a.muted = false;
     a.src = url;
     await a.play();
     primed = true;
