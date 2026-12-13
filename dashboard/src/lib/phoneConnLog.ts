@@ -39,8 +39,9 @@ export const PHONE_LOG_REASONS = [
   // last on screen. A `relaunch` is iOS having ended the app's process while it was away.
   'open', 'relaunch', 'reload', 'back',
   // mic: the microphone permission as the page read it when a take began (this page's launch
-  // kind is the `boot` before it), or `ended` = the first track came back dead and was re-asked.
-  'granted', 'prompt', 'denied', 'unknown', 'ended',
+  // kind is the `boot` before it), `ended` = the first track came back dead and was re-asked,
+  // `stalled` = the microphone never opened and the take was given up (useVoiceCapture.ts).
+  'granted', 'prompt', 'denied', 'unknown', 'ended', 'stalled',
 ] as const;
 export type PhoneLogReason = (typeof PHONE_LOG_REASONS)[number];
 

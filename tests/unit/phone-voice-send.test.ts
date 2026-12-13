@@ -114,7 +114,7 @@ describe('the take can pause and be heard before it goes', () => {
     expect(composer).toMatch(/atMax: glass \? 'pause' as const : 'stop' as const/);
   });
   it('the composer: a hold let go ends the take (no preview step), one still opening ends once it starts; Stop is a labelled pill on the phone', () => {
-    expect(composer).toMatch(/if \(voice\.state === 'recording'\) \{ setGlassRec\(null\); endTake\(\); \}\s*else \{ setGlassRec\(\{ \.\.\.r, locked: true \}\); endPendingRef\.current = true; \}/);
+    expect(composer).toMatch(/if \(voice\.state === 'recording'\) \{ haptic\('medium'\); setGlassRec\(null\); endTake\(\); \}\s*else \{ setGlassRec\(\{ \.\.\.r, locked: true \}\); endPendingRef\.current = true; \}/);
     expect(composer).toMatch(/if \(endPendingRef\.current\) \{ endPendingRef\.current = false; setGlassRec\(null\); endTake\(\); \}/);
     expect(composer).toMatch(/\{glass && <span className="pg-stop-label">\{t\('phone\.chat\.stop'\)\}<\/span>\}/);
   });
@@ -126,7 +126,7 @@ describe('the composer wiring', () => {
     expect(composer).toMatch(/onPointerUp=\{glass \? glassMicUp : endTake\}/);
     expect(composer).toMatch(/setPointerCapture\(e\.pointerId\)/);
     expect(composer).toMatch(/const move = recGesture\(e\.clientX - r\.x, e\.clientY - r\.y\);/);
-    expect(composer).toMatch(/if \(move === 'cancel'\) \{ setGlassRec\(null\); voice\.cancel\(\); return; \}/);
+    expect(composer).toMatch(/if \(move === 'cancel'\) \{ haptic\('medium'\); setGlassRec\(null\); voice\.cancel\(\); return; \}/);
   });
   it('locked: Cancel drops the take, Send ends it (the Mac turns it into the message)', () => {
     expect(composer).toMatch(/const glassCancel = useCallback\(\(\) => \{ endPendingRef\.current = false; setGlassRec\(null\); voice\.cancel\(\); \}/);
