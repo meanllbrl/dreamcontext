@@ -94,6 +94,7 @@ async function superTurn(text) {
   if (text.includes('GO-ASKOWNER')) { const r = bashCall('super', 'ask', 'Ship the login fix now?', '--options', 'Ship it|Wait'); report({ kind: 'asked', r }); return 'Ship the login fix now?'; }
   // Asked with no tool row the chat can read (the tail must still draw it).
   if (text.includes('GO-ASKQUIET')) { const r = cli('super', 'ask', 'Rename the app to Acme Go?', '--options', 'Yes|No'); report({ kind: 'askedQuiet', r }); return 'One more question for you.'; }
+  if (text.includes('GO-DELEGATE')) { report({ kind: 'delegated', r: cli('super', 'delegate', '--model', 'sonnet', '--prompt', 'ASK-Q about the settings page') }); return 'started a child'; }
   const go = text.match(/GO-CHILDASK (\\S+)/);
   if (go) { report({ kind: 'sent', r: cli('super', 'send', go[1], 'ASK-Q') }); return 'asked the child'; }
   if (text.startsWith('[super answer]')) { report({ kind: 'answer', text }); return 'noted'; }
@@ -251,9 +252,11 @@ async function main() {
 
     console.log('\n── 2. the child asks four questions; the Super escalates them (queue ask)');
     await page.locator('[data-super-slot="centre"] .chat-cmp-input').first().click();
-    await page.locator('[data-super-slot="centre"] .chat-cmp-input').first().fill(`GO-CHILDASK ${child}`);
+    // NO_WINDOW: a child the Super STARTS (`super delegate`, a crew process, as in the field) asks;
+    // the hand-over's adopted chat is not one the server can answer once the window is gone.
+    await page.locator('[data-super-slot="centre"] .chat-cmp-input').first().fill(NO_WINDOW ? 'GO-DELEGATE' : `GO-CHILDASK ${child}`);
     await submit(page);
-    ok('the child asked (AskUserQuestion, 4 questions)', await until(page, async () => frames().some((f) => f.role === 'child' && f.blocks[0] === 'ASK-Q'), 30000));
+    ok('the child asked (AskUserQuestion, 4 questions)', await until(page, async () => frames().some((f) => f.role === 'child' && (NO_WINDOW ? f.blocks.join('').includes('ASK-Q') : f.blocks[0] === 'ASK-Q')), 60000), JSON.stringify(reports().slice(-3)));
     ok('the super agent escalated it (queue ask, exit 0)', await until(page, async () => reports().some((r) => r.kind === 'escalated' && r.esc?.status === 0), 60000), JSON.stringify(reports().slice(-3)));
     const esc = reports().find((r) => r.kind === 'escalated')?.esc;
     console.log(`      reply: ${JSON.stringify(result(esc))}`);
@@ -288,7 +291,11 @@ async function main() {
       ok('…the card is still on the phone with the window gone', (await card.count()) === 1);
     }
     const answerCalls = [];
-    phone.on('response', (r) => { if (/\/api\/agent\/super-answer/.test(r.url())) answerCalls.push(r.status()); });
+    phone.on('response', (r) => {
+      if (!/\/api\/agent\/super-answer/.test(r.url())) return;
+      answerCalls.push(r.status());
+      if (r.status() !== 200) void r.text().then((t) => console.log(`      super-answer ${r.status()}: ${t.slice(0, 300)}`)).catch(() => {});
+    });
 
     console.log('\n── 4. the owner answers on the phone; the CHILD gets it');
     const pageAt = (i) => card.locator('.chat-surveycard-page').nth(i);
@@ -303,7 +310,7 @@ async function main() {
     ok('Submit is enabled once all four are answered', await card.locator('.chat-btn.primary').isEnabled());
     await card.locator('.chat-btn.primary').click();
     let answered = null;
-    ok('the CHILD gets ONE answer with all four', await until(page, async () => {
+    ok('the CHILD gets ONE answer with all four', await until(phone, async () => {
       answered = reports().find((r) => r.role === 'child' && r.kind === 'answered')?.response ?? null;
       return !!answered;
     }, 20000), JSON.stringify(reports().slice(-4)));
