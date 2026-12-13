@@ -48,7 +48,8 @@ import * as Schema from 'effect/Schema';
 import * as Scope from 'effect/Scope';
 import * as Stream from 'effect/Stream';
 import * as ChildProcessSpawner from 'effect/process/ChildProcessSpawner';
-import { bypassNeedsOwner, claudeRuntimePolicy, codexRuntimePolicy, geminiBridgeVerdict, geminiWriteRoots, grantRoots, instanceRuntimePolicy, type BridgeVerdictCtx, type CodexRuntimePolicy } from './policy.js';
+import { bypassNeedsOwner, claudeRuntimePolicy, codexPolicyRoots, codexPolicyRuntime, codexRuntimePolicy, geminiBridgeVerdict, geminiWriteRoots, grantRoots, instanceRuntimePolicy, type BridgeVerdictCtx, type CodexRuntimePolicy } from './policy.js';
+import { codexPolicyAnswer } from './codex-answer.js';
 import { tmpdir } from 'node:os';
 import type { SurfacePolicy } from '../agent-runtime/contract.js';
 import { agentPlaces } from '../agent-runtime/core/surface-policy.js';
@@ -132,7 +133,10 @@ export interface BridgeSessionOptions {
   /**
    * The surface policy this session runs under (plan gemini-esitlik D18). On a tool whose agent
    * asks the bridge for every edit and command (Antigravity), every such ask is answered under it
-   * ({@link policyAnswer}). Absent = today's answers (the mode alone): a degraded start (S1) and Codex.
+   * ({@link policyAnswer}). On Codex only a policy start carries it (plan codex-her-yerde D1): its
+   * runtime comes from the policy (`codexPolicyRuntime`) and its asks are answered by D4
+   * (`codexPolicyAnswer`). Absent = today's answers (the mode alone): a degraded start (S1) and
+   * every other Codex start.
    */
   readonly surface?: SurfacePolicy;
 }
@@ -511,6 +515,7 @@ export class BridgeSession {
     if (this.opts.runtimePolicyOverride) return this.opts.runtimePolicyOverride;
     if (this.opts.tool === 'claude') return claudeRuntimePolicy({ mode: this.mode, cwd: this.opts.cwd });
     if (isInstanceTool(this.opts.tool)) return instanceRuntimePolicy({ mode: this.mode, cwd: this.opts.cwd });
+    if (this.codexPolicy()) return codexPolicyRuntime({ mode: this.mode, cwd: this.opts.cwd, policy: this.opts.surface!, privateTmp: this.opts.privateTmp ?? null });
     return codexRuntimePolicy({ mode: this.mode, cwd: this.opts.cwd, extraRoots: this.opts.extraRoots, privateTmp: this.opts.privateTmp ?? null });
   }
 
@@ -715,6 +720,7 @@ export class BridgeSession {
    * request and turning Bypass off holds from the next one. The gated writes still reach the owner.
    */
   private answeredForBypass(frame: WireFrame): boolean {
+    if (this.codexPolicy()) return this.answeredByCodexPolicy(frame);
     if (!isInstanceTool(this.opts.tool)) return false;
     const id = typeof frame.request_id === 'string' ? frame.request_id : '';
     if (frame.type === 'control_cancel_request') return this.bypassAnswered.delete(id);
@@ -772,6 +778,40 @@ export class BridgeSession {
     return true;
   }
 
+  /** A Codex start that runs under its surface policy (plan codex-her-yerde D1). */
+  private codexPolicy(): boolean {
+    return this.opts.tool === 'codex' && !!this.opts.surface;
+  }
+
+  /**
+   * A Codex policy start (D4): Codex's sandbox judged first, and what it asks about is answered
+   * here by the surface's named verbs and `write.allow`; the rest is the owner's card (interactive)
+   * or refused with its reason (headless). `accept` only: `answer` sends allow as one acceptance.
+   */
+  private answeredByCodexPolicy(frame: WireFrame): boolean {
+    const id = typeof frame.request_id === 'string' ? frame.request_id : '';
+    if (frame.type === 'control_cancel_request') return this.bypassAnswered.delete(id);
+    if (frame.type !== 'control_request' || !id) return false;
+    const req = frame.request as { subtype?: unknown; tool_name?: unknown; input?: unknown; description?: unknown } | undefined;
+    if (req?.subtype !== 'can_use_tool' || req.tool_name === 'AskUserQuestion') return false;
+    const policy = this.opts.surface!;
+    const untrusted = this.policy().approvalPolicy === 'untrusted';
+    const a = codexPolicyAnswer(policy, String(req.tool_name ?? ''), req.input, this.policyCtx(), { untrusted, changePaths: this.wire.changePathsOf(id) }, OWNER_ITEM_MESSAGE);
+    if (a.action === 'card') {
+      const note = cwdNote(req.input, this.opts.cwd);
+      if (note) req.description = typeof req.description === 'string' && req.description ? `${note}\n${req.description}` : note;
+      return false;
+    }
+    if (a.action === 'owner-item' && typeof req.tool_name === 'string' && req.tool_name) {
+      const toolUseId = typeof (req as { tool_use_id?: unknown }).tool_use_id === 'string' ? (req as { tool_use_id: string }).tool_use_id : undefined;
+      this.opts.emit({ ...unattendedRefusalFrame(req.tool_name, req.input, a.message, toolUseId) });
+    }
+    this.bypassAnswered.add(id);
+    const answer = a.action === 'allow' ? { behavior: 'allow' } : { behavior: 'deny', message: a.message };
+    void this.answer(id, answer).catch((err) => this.opts.log?.(`policy answer failed: ${String(err).slice(0, 200)}`));
+    return true;
+  }
+
   /** D10's roots and places, built once per session (the policy does not change in a process). */
   private verdictCtx: BridgeVerdictCtx | null = null;
   private policyCtx(): BridgeVerdictCtx {
@@ -780,7 +820,10 @@ export class BridgeSession {
     const tmp = [...(this.opts.privateTmp ? [this.opts.privateTmp] : []), tmpdir(), '/tmp', '/private/tmp', '/var/tmp'];
     this.verdictCtx = {
       cwd: this.opts.cwd,
-      roots: geminiWriteRoots(policy, { cwd: this.opts.cwd, privateTmp: this.opts.privateTmp ?? null }),
+      // K1: a Codex policy start's roots are its sandbox roots (never the brain, never a repo's config).
+      roots: this.codexPolicy()
+        ? codexPolicyRoots(policy, { cwd: this.opts.cwd, privateTmp: this.opts.privateTmp ?? null })
+        : geminiWriteRoots(policy, { cwd: this.opts.cwd, privateTmp: this.opts.privateTmp ?? null }),
       env: this.opts.env,
       places: agentPlaces({ projectRoot: this.opts.cwd, policy, env: this.opts.env, tmp }),
     };

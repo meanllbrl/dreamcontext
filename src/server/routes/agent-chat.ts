@@ -3368,11 +3368,17 @@ export function startChatSession(
   // policy core computes from `chatSpec` (D10, D18); the adapter maps it to an equal-or-narrower
   // native mode or refuses (row 19 for a Super child: the chat row of the mode it is given). The
   // bridge child computes the same policy itself from the spec (`t3-chat --surface-spec`).
-  const takesPolicy = !!bridgeTool && isInstanceTool(bridgeTool);
+  // A sandboxed tool (Codex) takes it only on the surfaces its adapter opens (plan codex-her-yerde
+  // D1: a Super, a member tab, an agent card) and runs in the mode its policy maps to (D3); every
+  // other start on it is exactly as before. Never the T3 Claude engine.
+  const instancePolicy = !!bridgeTool && isInstanceTool(bridgeTool);
+  const adapterPolicy = !!bridgeTool && bridgeTool !== 'claude' && !instancePolicy
+    && getAdapter(bridgeTool)?.takesPolicy?.({ surface: chatSpec.surface, memberTab: !!agentChat, agentCard: !!card }) === true;
+  const takesPolicy = instancePolicy || adapterPolicy;
   const chatPolicy = takesPolicy ? policyForSpec(chatSpec) : null;
   const mapped = chatPolicy ? getAdapter(bridgeTool)?.permissions.map(chatPolicy) ?? { refused: `${bridgeTool} is not a registered tool.` } : null;
   const crewBridge = takesPolicy
-    ? (mapped && 'mode' in mapped ? policyBridgeMode(mapped.mode, argv) : null)
+    ? (mapped && 'mode' in mapped ? (adapterPolicy ? (chatSpec.mode === 'plan' ? 'plan' : mapped.mode) : policyBridgeMode(mapped.mode, argv)) : null)
     : opts.memberCrew && bridgeTool ? crewBridgeMode(bridgeTool, memberCrewPermissionMode(contextRoot, [opts.memberCrew, ...(opts.memberCrewCap ?? [])], bypass)) : undefined;
   if (crewBridge === null) {
     const why = (mapped && 'refused' in mapped ? mapped.refused : null) ?? crewToolRefusal(bridgeTool ?? undefined, 'default') ?? 'This child cannot run on that tool within its member\'s level.';

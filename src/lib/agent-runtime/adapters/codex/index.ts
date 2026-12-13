@@ -18,6 +18,7 @@ import type {
 } from '../../contract.js';
 import { STOP_GRACE_MS, stoppedText } from '../../contract.js';
 import { isWholeRefusal } from '../../core/outcome.js';
+import { encodeSurfaceSpec } from '../../core/policy-for-spec.js';
 import capabilitiesJson from './capabilities.json' with { type: 'json' };
 import { codexHistory } from './history.js';
 import { codexText } from './text.js';
@@ -100,6 +101,23 @@ export interface CodexRunDeps {
 }
 
 /** `dreamcontext t3-run` for one Codex turn: the runners' own spawn, through the adapter. */
+/**
+ * The `t3-run` argv of a Codex run. A surface that takes the policy (D1: a task step, a builder)
+ * names its whole spec (`--surface-spec`), so `t3-run` runs THIS launch's policy (a review step's,
+ * a member's level); every other surface's argv is exactly as before. `--extra-root` stays last.
+ */
+export function codexHeadlessArgs(req: HeadlessRequest, surface: HeadlessSurface): string[] {
+  const roots = req.spec.addDirs ?? [];
+  const args = codexRunArgs({
+    surface, prompt: req.prompt, model: codexModelOf(req.model), effort: req.effort ?? null,
+    account: req.account ?? null, resume: req.resume ?? null, extraRoots: codexTakesPolicy({ surface }) ? [] : roots,
+  });
+  if (!codexTakesPolicy({ surface })) return args;
+  args.push('--surface-spec', encodeSurfaceSpec(req.spec));
+  if (roots.length) args.push('--extra-root', ...roots);
+  return args;
+}
+
 export function runCodexHeadless(req: HeadlessRequest, o: CodexRunDeps = {}): HeadlessRun {
   let resolveReceipt!: (r: { sessionId: string }) => void;
   let rejectReceipt!: (e: Error) => void;
@@ -135,10 +153,7 @@ export function runCodexHeadless(req: HeadlessRequest, o: CodexRunDeps = {}): He
   const node = o.node === undefined ? bridgeNode() : o.node;
   const cli = o.cli ?? (process.env.DREAMCONTEXT_CLI || process.argv[1] || '');
   if (!node || !cli) return refuse('Codex needs Node 22.16 or newer on this Mac.');
-  const args = [cli, ...codexRunArgs({
-    surface, prompt: req.prompt, model: codexModelOf(req.model), effort: req.effort ?? null,
-    account: req.account ?? null, resume: req.resume ?? null, extraRoots: req.spec.addDirs ?? [],
-  })];
+  const args = [cli, ...codexHeadlessArgs(req, surface)];
   // S2: a headless run never carries the window's key.
   const env: NodeJS.ProcessEnv = { ...(req.env ?? process.env) };
   delete env.DREAMCONTEXT_WINDOW_TOKEN;
