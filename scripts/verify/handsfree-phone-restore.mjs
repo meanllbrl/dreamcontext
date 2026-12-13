@@ -24,6 +24,9 @@
  * `DC_CLI=<dist/index.js>` runs another build (the pre-fix one must fail the spawn checks).
  * FAILURE POLICY: collect, don't fail fast; exit 0 iff every check passed.
  * Screenshots: tmp/verify-handsfree-phone-restore/*.png
+ *
+ * REAL TUNNEL: the scratch HOME opens none unless run with DREAMCONTEXT_VERIFY_REAL_TUNNEL=1 (not needed with --local).
+ * The scratch project is reachable from the internet while it runs.
  */
 
 import { spawn, spawnSync } from 'node:child_process';

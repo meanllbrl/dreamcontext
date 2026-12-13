@@ -5,9 +5,8 @@
  * tunnel secret (G7).
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { homedir, tmpdir } from 'node:os';
-import { resolve } from 'node:path';
-import { realPath } from '../../real-path.js';
+import { homedir } from 'node:os';
+import { isScratchHome } from '../../scratch-home.js';
 import { dreamcontextVersion } from '../../manifest.js';
 import {
   APP_KEY_RE, appHostLabel, EDGE_ERROR_CODES, EDGE_ORIGIN, HOST_POOLS, EDGE_ZONE, LEASE_ID_RE, LIMITS, SIG_HEADERS, SLUG_RE, macSigString, type EdgeErrorCode, type HostPool,
@@ -35,14 +34,12 @@ export interface EdgeClientOptions {
 /**
  * VERIFY SEAM: `DREAMCONTEXT_EDGE_URL=http://127.0.0.1:<port>` points the Mac at a local edge
  * (`wrangler dev` with the fake Cloudflare API). Honoured only when HOME is a scratch folder
- * inside the OS temp dir, like the power seam; never on the owner's real machine state.
+ * in a temp folder ({@link isScratchHome}), like the power seam; never on the owner's real machine state.
  */
 export function edgeOrigin(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
   const v = env.DREAMCONTEXT_EDGE_URL;
   if (!v) return EDGE_ORIGIN;
-  let scratch = false;
-  try { scratch = resolve(realPath(home)).startsWith(resolve(realPath(tmpdir())) + '/'); } catch { scratch = false; }
-  if (!scratch) return EDGE_ORIGIN;
+  if (!isScratchHome(home)) return EDGE_ORIGIN;
   try {
     const u = new URL(v);
     if (u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost')) return u.origin;
