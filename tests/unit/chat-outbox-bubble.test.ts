@@ -30,7 +30,11 @@ describe('the outbox bubble is the own bubble', () => {
     expect((item.match(/<PhoneBubbleMeta ts=\{item\.ts\} sending=\{sending\} \/>/g) ?? []).length).toBe(2);
     // r2: a row with no plain text bubble (photo or board only, parts, voice) has no clock, so
     // it gets the "Sending" line on the phone too: exactly one mark on every face.
-    expect(item).toMatch(/const clockInBubble = glass && !parts && !\(takeAudio && text\) && !!text;/);
+    expect(item).toMatch(/const clockInBubble = glass && !parts && !!text;/);
+    // r3: a voice row is a bubble of his words too: its own meta carries the clock, no second line.
+    expect(item).toMatch(/<PhoneVoiceBubble take=\{takeAudio\} ts=\{item\.ts\} text=\{text\} sending=\{sending\} \/>/);
+    const voice = readFileSync(join(process.cwd(), 'dashboard/src/components/phone/PhoneVoiceBubble.tsx'), 'utf8');
+    expect(voice).toMatch(/\{from === 'own' && <PhoneBubbleMeta ts=\{ts\} sending=\{sending\} \/>\}/);
     expect(item).toMatch(/\{sending && !clockInBubble && \(\s*<div className="chat-msg-steered chat-msg-sending" data-testid="chat-outbox-sending" role="status">\{t\('phone\.chat\.sending'\)\}<\/div>/);
   });
 

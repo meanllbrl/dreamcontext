@@ -113,7 +113,7 @@ function bars(ref: string, n = 28): number[] {
  *  the transcript is shown with the audio). `from="agent"` is an agent's spoken answer (a
  *  `dream-voice` block, owner 2026-12-12): the same bubble on the answer's side, no sent tick;
  *  `busy` while its voice is being made (the play button waits, the length reads "…"). */
-export function PhoneVoiceBubble({ take, ts, text, children, from = 'own', busy = false }: { take: BubbleTake; ts: number; text?: string; children?: ReactNode; from?: 'own' | 'agent'; busy?: boolean }) {
+export function PhoneVoiceBubble({ take, ts, text, children, from = 'own', busy = false, sending = false }: { take: BubbleTake; ts: number; text?: string; children?: ReactNode; from?: 'own' | 'agent'; busy?: boolean; sending?: boolean }) {
   const { t } = useI18n();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -150,7 +150,7 @@ export function PhoneVoiceBubble({ take, ts, text, children, from = 'own', busy 
       </div>
       {text ? <p className="pg-voice-text" data-testid="pg-voice-text">{text}</p> : null}
       {children}
-      {from === 'own' && <PhoneBubbleMeta ts={ts} />}
+      {from === 'own' && <PhoneBubbleMeta ts={ts} sending={sending} />}
       {url ? (
         <audio
           ref={audioRef}

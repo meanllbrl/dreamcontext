@@ -182,8 +182,10 @@ export function UserMessage({
     const board = splitUserBoardRefs(tagged ? tagged.text : split.text);
     return { ...splitUserMediaAndPictures(board.text), refs: board.refs, about: split.about, parts: null, page: paged.page, boardComments: tagged };
   }, [item.text, superView]);
-  /** The phone clock (PhoneBubbleMeta) is drawn only inside a plain text bubble. */
-  const clockInBubble = glass && !parts && !(takeAudio && text) && !!text;
+  /** Every phone bubble of his words (plain text or voice) draws PhoneBubbleMeta, which carries
+   *  the sending clock itself; a row with no such bubble (photo or board only, parts) and every
+   *  row off the phone get the "Sending" line instead: exactly one mark (r3). */
+  const clockInBubble = glass && !parts && !!text;
   return (
     <div className="chat-msg-user-row" data-item-id={sending ? undefined : item.id} tabIndex={-1} {...rowAttrs} {...gestures.rowProps}>
       {glass && !readOnly && <SwipeReplyMark />}
@@ -222,7 +224,7 @@ export function UserMessage({
       )}
       {parts
         ? <PartsBubble preamble={text} parts={parts} itemId={item.id} superSid={superView && session ? session.claudeId : null} onReplyJump={onReplyJump} onOpenFile={onOpenFile} />
-        : glass && takeAudio && text ? <PhoneVoiceBubble take={takeAudio} ts={item.ts} text={text} />
+        : glass && takeAudio && text ? <PhoneVoiceBubble take={takeAudio} ts={item.ts} text={text} sending={sending} />
         : text && (inlineRuns(text)
           ? <div className="chat-msg-user-bubble"><PictureWords text={text} onOpenFile={onOpenFile} />{glass && <PhoneBubbleMeta ts={item.ts} sending={sending} />}</div>
           : <div className="chat-msg-user-bubble">{text}{glass && <PhoneBubbleMeta ts={item.ts} sending={sending} />}</div>)}
