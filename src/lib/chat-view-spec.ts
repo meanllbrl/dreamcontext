@@ -274,10 +274,9 @@ export interface TitleViewSpec {
 /**
  * `type: "voice"` — spoken replies in THIS chat, on or off (owner 2026-12-13: "ben yazsam da sen
  * sesli konuş diyorsam sesli konuşacaksın"). The agent sends it when he asks, in any wording, to be
- * answered by voice (`on: true`) or in writing again (`on: false`). The SERVER reads it off the
- * stream (`lib/chat-voice-replies.ts`) and reminds the agent on each of his messages while it is
- * on; the chat draws it as one quiet line, and plays the answer's `dream-voice` block on the device
- * he wrote from (`chatSession.claimVoiceAutoplay`).
+ * answered by voice (`on: true`) or in writing again (`on: false`). RETIRED (owner 2026-12-13: the
+ * in-chat voice reply is gone): still a valid view so old transcripts parse, but nothing reads it
+ * and the chat draws nothing for it.
  */
 export interface VoiceViewSpec {
   type: 'voice';

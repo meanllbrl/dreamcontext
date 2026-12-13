@@ -30,7 +30,6 @@ import { Notice, NoticeRow, TokenDrop, ContextShrink, Glyph } from './Notice';
 import { HoverActions, ConfirmPrompt, ThinkingPill } from './molecules';
 import { PhoneMessageMenu, SwipeReplyMark, blockText, messageExcerpt, phoneActionRow, selectMessageText, usePhoneMessageGestures } from './PhoneMessageActions';
 import { ToolCard } from './ToolCard';
-import { useSpokenHighlight } from './useSpokenHighlight';
 import { splitAbout, splitAboutParts, type MessagePart } from '../super/superHandover';
 import { AgendaAboutStrip, PageStrip, RefChip, ReplySectionHead, ReplyStrip } from './AgendaAboutStrip';
 import { TurnCardTiles } from '../super/TurnCardTiles';
@@ -457,7 +456,7 @@ function PartsBubble({ preamble, parts, itemId, superSid, onReplyJump, onOpenFil
 /** Exported for the `#agents` channel, which renders an agent's answer with THIS — the
  *  chat's own card, markdown, leading and clickable paths — rather than a second, plainer
  *  paragraph that reads like a different product. */
-export function ProseSegment({ text, parts, superSid = null, onReplyTarget, onOpenFile, caret, session, itemId }: {
+export function ProseSegment({ text, parts, superSid = null, onReplyTarget, onOpenFile, caret, session }: {
   text: string;
   /** A sectioned Super reply (owner 2026-10-24, pick A): its parts inside this ONE body, each
    *  opening with its head, a dashed rule before every section after the first thing. */
@@ -479,7 +478,6 @@ export function ProseSegment({ text, parts, superSid = null, onReplyTarget, onOp
   useCopyableCodeBlocks(bodyRef);
   useInlineMedia(bodyRef, { onOpen: onOpenFile, onReveal: (path) => revealPath(api, path, 'auto', session?.claudeId), onGrant: (path) => grantFile(api, path), session: session?.claudeId });
   useClickablePaths(bodyRef, (path) => onOpenFile?.(path));
-  useSpokenHighlight(bodyRef, itemId ?? '', itemId ? session : undefined);
 
   return (
     <div className="chat-msg-assistant-body" ref={bodyRef}>

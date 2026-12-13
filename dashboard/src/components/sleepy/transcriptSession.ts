@@ -49,8 +49,6 @@ export function createTranscriptSession(
     status: 'open',
     takenOver: false,
     handedOver: false,
-    // A finished conversation plays nothing by itself: its voice cards wait for a tap.
-    claimVoiceAutoplay: () => false,
     takeBack: () => Promise.resolve(false),
     setOnScreen: noop,
     opened: true,

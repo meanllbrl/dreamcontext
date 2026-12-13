@@ -18,7 +18,7 @@ const ATOM = 'components/sleepy/chat/MediaEmbed.tsx';
  */
 const SHOWCASE_CLIPS: Record<string, string> = {
   'components/about/Hero.tsx': 'the About hero: autoplay, muted, loop, webm+mp4 sources, no controls',
-  'components/phone/PhoneVoiceBubble.tsx': 'the phone\'s own voice note (plan pwa-liquid-glass D16): a take recorded on this phone, played behind its glass play button and waveform, no native controls, never a file from the chat; the same bubble plays an agent\'s stored spoken answer (a dream-voice block, VoiceCard)',
+  'components/phone/PhoneVoiceBubble.tsx': 'the phone\'s own voice note (plan pwa-liquid-glass D16): a take recorded on this phone, played behind its glass play button and waveform, no native controls, never a file from the chat',
   'components/phone/PhoneRecorder.tsx': 'the paused recorder\'s preview of the take not yet sent (the phone\'s own copy, or the Mac\'s for a long one), played behind its own disc and waveform, no native controls, never a file from the chat',
 };
 

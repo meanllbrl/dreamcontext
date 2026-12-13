@@ -1,5 +1,5 @@
 /**
- * The one audio element a chat's spoken reply plays through (`chat/VoiceCard.tsx`), unlocked on
+ * The one audio element a chat's spoken reply plays through (the in-chat voice card is gone, owner 2026-12-13), unlocked on
  * the owner's own tap so the reply can play by itself when it arrives (owner 2026-12-13: "ben
  * yazsam da sen sesli konuş diyorsam sesli konuşacaksın").
  *

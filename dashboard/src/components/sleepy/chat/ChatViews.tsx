@@ -19,7 +19,6 @@ import { AppRequestCard } from './AppRequestCard';
 import { LearnedCard } from './LearnedCard';
 import { HtmlView, HtmlPending } from './HtmlView';
 import { InsightView } from './InsightView';
-import { VoiceCard, VoiceSwitchLine } from './VoiceCard';
 import './ChatViews.css';
 
 /**
@@ -74,8 +73,15 @@ export function ChatBlockSegment({ segment, conversationId, session, report, pla
     case 'html':
       return <HtmlView html={segment.html} />;
     case 'voice':
-      // Plays by itself once when the session says this is the reply he asked to hear.
-      return <VoiceCard title={segment.title} text={segment.text} autoPlay={session && placeKey ? () => session.claimVoiceAutoplay(placeKey) : undefined} />;
+      // Voice replies are off in the app (owner 2026-12-13): a block that still arrives (an old
+      // transcript, an agent that writes one anyway) reads as plain text, no player.
+      return (
+        <div className="chat-voice-plain" style={{ whiteSpace: 'pre-wrap' }}>
+          {segment.title ? <strong>{segment.title}</strong> : null}
+          {segment.title ? '\n' : null}
+          {segment.text}
+        </div>
+      );
     case 'view': {
       const sink = session ? (text: string) => postToSession(session, text) : report;
       return conversationId || sink
@@ -176,10 +182,9 @@ function ChatViewItem({ view, conversationId, report, session, placeKey }: {
     // Applied to the TAB by AgentSurface (`armAgentTitle`); the tab strip is where it shows.
     case 'title':
       return null;
-    // Spoken replies switched in this chat: applied by the SERVER (lib/chat-voice-replies.ts),
-    // shown here as one quiet line so he sees voice is on, and how it goes off.
+    // The `voice` switch does nothing in the app any more: it draws nothing.
     case 'voice':
-      return <VoiceSwitchLine on={view.on} />;
+      return null;
   }
 }
 

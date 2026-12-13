@@ -383,10 +383,8 @@ describe('section heads', () => {
     expect(third.get('live')).not.toBe(second.get('live'));
   });
 
-  it('the speech highlight never walks into a head; Copy copies the text, never a head', () => {
+  it('Copy copies the text, never a head', () => {
     const ROOT = fileURLToPath(new URL('../../', import.meta.url));
-    const speech = readFileSync(join(ROOT, 'dashboard/src/components/sleepy/chat/useSpokenHighlight.ts'), 'utf-8');
-    expect(speech).toMatch(/closest\('\[data-reply-head\]'\) \? NodeFilter\.FILTER_REJECT/);
     const item = readFileSync(join(ROOT, 'dashboard/src/components/sleepy/chat/TranscriptItem.tsx'), 'utf-8');
     expect(item).toContain('onClick={() => copyText(item.text)}');
     expect(readFileSync(join(ROOT, 'dashboard/src/components/sleepy/chat/AgendaAboutStrip.tsx'), 'utf-8')).toMatch(/data-reply-head=""\s+data-testid="chat-reply-head"/);

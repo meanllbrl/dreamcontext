@@ -2873,8 +2873,7 @@ export const SUPER_SHOW_SECTION = `## Show, don't tell
 export const SUPER_VOICE_SECTION = `## Voice
 Only a message carrying an \`<owner-voice>\` block is read aloud: answer it in one or two short
 sentences, any detail on a card. Every other message, typed or dictated, gets your usual reply,
-as long as it needs; when he asked to be answered by voice (Spoken replies, in the surface), each
-answer also opens with its \`dream-voice\` block, typed message or not.
+as long as it needs. Never open an answer with a \`dream-voice\` block here (only Telegram has one).
 A dictated \`<voice-take ref=…>\` message is nonsense: \`dreamcontext voice retry <ref>\`
 once (\`--language <code>\`), act only on sensible text, else ask him to say it again.`;
 
