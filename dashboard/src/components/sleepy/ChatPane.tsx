@@ -55,6 +55,7 @@ import { SubAgentCard, SubAgentRail } from './chat/SubAgentCard';
 import { TeamBoard, teamBoardState } from './chat/TeamBoard';
 import { BackgroundShellsTray } from './chat/BackgroundShellsTray';
 import { QueuedMessages } from './chat/QueuedMessages';
+import { OutboxBubbles } from './chat/OutboxBubbles';
 import { BrowserHostProvider, BrowserSlot, lastBrowserToolId } from './chat/browserHost';
 import { PresentRow } from './chat/PresentRow';
 import { presentRowOf } from '../../lib/presentRow';
@@ -3862,6 +3863,8 @@ export function ChatPane({
               </>
             )}
             {liveNodes}
+            {/* His messages sent while the wire comes back: his bubbles from the tap (sohbet-anlik-acilis). */}
+            {!readOnly && <OutboxBubbles session={session} />}
             {/* His voice messages sent before their words (owner 2026-12-07): at the end, as his own. */}
             {!readOnly && <PendingVoiceBubbles session={session} />}
             {/* Where the conversation's items end: the Super follow anchors above it only. */}

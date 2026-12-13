@@ -155,7 +155,7 @@ import { PhoneSuperDoorButton } from '../phone/PhoneSuperDoors';
 import { markClosed } from './phoneClosed';
 import { dropParked } from './chat/parkedQueueStore';
 import { homeRows, linkedHomeRow, type HomeRow } from './phoneHome';
-import { arrivalCovers, landsOnChat, DRAWER_INTENT_EVENT, DRAWER_SURFACE_EVENT, type DrawerChatFact, type DrawerIntent, type DrawerSurfaceState, type PendingDrawerIntent } from '../../lib/drawerIntents';
+import { arrivalCovers, landsOnChat, runsOnKeptFacts, DRAWER_INTENT_EVENT, DRAWER_SURFACE_EVENT, type DrawerChatFact, type DrawerIntent, type DrawerSurfaceState, type PendingDrawerIntent } from '../../lib/drawerIntents';
 import { planSuperRow, runSuperRow, SUPER_ROW_SPAWN } from './super/superRow';
 import { ownerBrief } from '../../../../src/lib/super/owner-brief.js';
 /** The first-read refusals the offer line words (C17); any other reads 'other'. */
@@ -6389,7 +6389,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     const showsStage = drawerIntent.intent.kind === 'super' && superKnownRef.current && !!readSuperRecord(vault, MAIN_SUPER)?.enabled;
     // Anything else may start a chat: it waits for the live capabilities, not the kept copy (a
     // claude CLI removed since would otherwise refuse one start before the answer corrects it).
-    const ready = caps !== null && settingsReady && superKnownRef.current && (showsStage || (hydratedRef.current && capsLiveRef.current));
+    // A phone's chat row opens a conversation that exists: the kept capabilities and the local
+    // settings seed are enough, never the roster's round trips (runsOnKeptFacts).
+    const kept = runsOnKeptFacts(drawerIntent.intent, isMacPhoneSurface()) && caps !== null && superKnownRef.current;
+    const ready = kept || (caps !== null && settingsReady && superKnownRef.current && (showsStage || (hydratedRef.current && capsLiveRef.current)));
     if (!ready && Date.now() - drawerIntent.since < LINKED_SESSION_WAIT_MS) {
       const timer = window.setTimeout(() => setDrawerWait((n) => n + 1), LINKED_SESSION_POLL_MS);
       return () => window.clearTimeout(timer);

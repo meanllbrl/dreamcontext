@@ -72,6 +72,8 @@ body[data-phone-glass] .pg-bubble-meta svg {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+/* On its way: the clock is quiet ink, never the sent tick's colour. */
+body[data-phone-glass] .pg-bubble-meta[data-sending] svg { stroke: var(--pg-ink-faint); stroke-width: 1.6; }
 
 /* ─── Voice bubble (D16) ─── */
 body[data-phone-glass] .pg-voice-bubble {

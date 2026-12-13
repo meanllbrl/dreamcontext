@@ -93,6 +93,30 @@ describe('the chat client coming back to the screen', () => {
     s.dispose();
   });
 
+  // sohbet-anlik-acilis: held, but drawn as HIS bubble from the tap (outbox), and once sent it is
+  // his own send, never a queue drain's item.
+  it('a message sent during the check is his outbox bubble at once, then his own sent bubble', async () => {
+    const { isOwnSend } = await import('../../dashboard/src/components/sleepy/chat/ownSend');
+    const s = await openChat();
+    const ws = FakeWebSocket.all[0];
+    ws.open();
+    goHidden();
+    await vi.advanceTimersByTimeAsync(10_000);
+    goVisible();
+    expect(s.send('hemen görünsün')).toBe(true);
+    const held = s.getModel().queued;
+    expect(held).toHaveLength(1);
+    expect(held[0]).toMatchObject({ text: 'hemen görünsün', outbox: true });
+    ws.onmessage?.({ data: JSON.stringify({ type: '_meta', subtype: 'app_pong', n: ws.pings()[0].n }) });
+    expect(ws.users()).toEqual(['hemen görünsün']);
+    const m = s.getModel();
+    expect(m.queued).toEqual([]);
+    const last = m.items[m.items.length - 1];
+    expect(last).toMatchObject({ kind: 'user', text: 'hemen görünsün' });
+    expect(isOwnSend(last as never)).toBe(true);
+    s.dispose();
+  });
+
   it('a silent socket is replaced at once and the held message goes out on the new one', async () => {
     const s = await openChat();
     const dead = FakeWebSocket.all[0];

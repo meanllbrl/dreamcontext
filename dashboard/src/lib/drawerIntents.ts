@@ -109,6 +109,20 @@ export function landsOnChat(intent: DrawerIntent): boolean {
     && intent.kind !== 'close-chat' && intent.kind !== 'page';
 }
 
+/**
+ * Does this intent run on the project's KEPT facts, without waiting for the Mac's live
+ * capabilities and its tab roster (sohbet-anlik-acilis)? On the phone, a chat row opens a
+ * conversation that already exists (a tab, a running chat of the Mac adopted passively, the
+ * Super's mirror): nothing is started, so a removed claude CLI cannot refuse it, and a tab the
+ * roster restores later is deduped against the one this opened (`mergeStoredRoster`). The roster
+ * read is two sequential round trips over the tunnel (sessions, then live-chats; 0.6 s median,
+ * 5 s at p90 on a busy Mac), and the tap's skeleton stood for all of it. Anything that may START
+ * a chat still waits for the live answer.
+ */
+export function runsOnKeptFacts(intent: DrawerIntent, phone: boolean): boolean {
+  return phone && intent.kind === 'open-chat';
+}
+
 /** One chat tab a mounted project publishes for the drawer's chat rows: the phone stack's tab
  *  fields (so the tunnel's `homeRows` reads the same shape) and the window it sits in. */
 export interface DrawerChatFact extends StackTab {

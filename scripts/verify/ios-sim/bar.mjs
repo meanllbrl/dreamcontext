@@ -6,7 +6,7 @@
  * "owner device" and never claimed.
  *
  *   node scripts/verify/ios-sim/bar.mjs [--cli <dist/index.js>] [--label <name>] [--out <dir>]
- *        [--flows 1,2,3,5,6,7,8,11] [--loopback] [--serve]
+ *        [--flows 1,2,3,5,6,7,8,11,14,15] [--loopback] [--serve] [--away <ms>]
  *
  * --cli      the build to measure (default: the globally installed dreamcontext, i.e. the cut on
  *            this Mac; `dist/index.js` after `npm run build` for a branch)
@@ -321,7 +321,7 @@ async function openLongChat() {
   const sel = '[data-testid="pg-list"] .pg-chat-row';
   await until(() => ev(`return !!__h.q(${JSON.stringify(sel)})`), 15000);
   const b = await ev(`const r=[...document.querySelectorAll(${JSON.stringify(sel)})].filter(__h.vis); const hit=r.find(x=>/Turn|check the build/.test(x.textContent))||r[0]; return __h.box(hit)`);
-  const tr = ev(String.raw`return __h.trace(10000, () => { const s=__h.scroller(); const txt = s ? s.textContent : ''; return [ !!document.querySelector('[data-testid="pg-nav-header"]') ? 1 : 0, s && s.querySelector('.markdown-body, .chat-msg-user-bubble') ? 1 : 0, txt.includes(${JSON.stringify(LONG_END)}) ? 1 : 0, /Say something to start/.test(txt) ? 1 : 0, __h.textField() ? 1 : 0, __h.kbOpen() ? 1 : 0 ]; }, 'touchend')`, 30000);
+  const tr = ev(String.raw`return __h.trace(10000, () => { const s=__h.scroller(); const txt = s ? s.textContent : ''; return [ !!document.querySelector('[data-testid="pg-nav-header"]') ? 1 : 0, s && s.querySelector('.markdown-body, .chat-msg-user-bubble') ? 1 : 0, txt.includes(${JSON.stringify(LONG_END)}) ? 1 : 0, /Say something to start/.test(txt) ? 1 : 0, __h.textField() ? 1 : 0, __h.kbOpen() ? 1 : 0, __h.q('[data-testid="pg-opening"]') ? 1 : 0, __h.q('[data-testid="agent-arriving"]') ? 1 : 0, __h.q('.chat-banner-reconnecting') ? 1 : 0 ]; }, 'touchend')`, 30000);
   await sleep(300);
   tap(UDID, b.x, b.y + OFF);
   return tr;
@@ -350,6 +350,85 @@ async function flow2() {
   if (emptyMs) results[results.length - 1].note = `drawn ${emptyMs} after the tap`;
   const kb = t.frames.some((x) => x[5] === 1 || x[6] === 1);
   row(2, 'open chat: keyboard stays closed', kb ? 'opened' : 'closed', 'closed', !kb);
+  RAW.f2 = t.frames;
+  standIns(2, 'open chat', t.frames);
+}
+
+/** The stand-ins a tap can show before the chat itself (sohbet-anlik-acilis): the opening
+ *  skeleton (PhoneChatOpening), the page's "Opening" hold, the reconnect chip. Columns 7-9 of an
+ *  openLongChat trace. A chat the phone already holds shows none of them. */
+function standIns(flow, what, frames) {
+  for (const [i, name] of [[7, 'skeleton'], [8, '"Opening" hold'], [9, 'reconnect chip']]) {
+    const on = frames.filter((x) => x[i] === 1);
+    row(flow, `${what}: ${name} drawn`, on.length ? `${on.length} frames, ${on[0][0]}-${on[on.length - 1][0]} ms` : 'none', 'none', on.length === 0);
+  }
+}
+
+/** Flow 14: the chat opened before (back to the list, then its row again): it is on the phone
+ *  already, so it is drawn whole at once, with no stand-in (sohbet-anlik-acilis). */
+async function flow14() {
+  const back = () => ev(`const b=document.querySelector('[data-testid="pg-nav-back"]'); if (b) b.click(); return !!b;`);
+  const times = [];
+  for (let rep = 1; rep <= 3; rep++) {
+    await back();
+    await until(() => ev(`return !!__h.q('[data-testid="pg-list"] .pg-chat-row')`), 8000);
+    await sleep(1500);
+    let t;
+    await rec(14, async () => { t = await openLongChat(); });
+    const first = (i) => { const f = t.frames.find((x) => x[i] === 1); return f ? f[0] : null; };
+    times.push(first(3));
+    row(14, `re-open #${rep}: last line on screen`, ms(first(3)), '<= 100 ms', first(3) !== null && first(3) <= 100);
+    standIns(14, `re-open #${rep}`, t.frames);
+    RAW[`f14_${rep}`] = t.frames;
+  }
+  row(14, 're-open: last line on screen (median)', ms(median(times)), '<= 100 ms', median(times) !== null && median(times) <= 100);
+}
+
+/** Flow 15: away and back (another app for 25 s, then Safari again), as a phone in the pocket:
+ *  no reload, no skeleton, no lost or redrawn history, no flash, the socket back by itself, and
+ *  a line typed right after the return goes out. */
+async function flow15() {
+  const away = Number(arg('--away', '25000'));
+  await ev(String.raw`window.__bg = { frames: [], t0: performance.now() }; const s0=__h.scroller(); window.__bgS = s0; const loop = () => { if (!window.__bg) return; const s=__h.scroller(); const txt = s ? s.textContent : ''; window.__bg.frames.push([Math.round(performance.now() - window.__bg.t0), txt.includes(${JSON.stringify(LONG_END)}) ? 1 : 0, __h.q('[data-testid="pg-opening"]') ? 1 : 0, __h.q('[data-testid="agent-arriving"]') ? 1 : 0, __h.q('.chat-banner-reconnecting') ? 1 : 0, s === window.__bgS ? 1 : 0, s ? Math.round(s.scrollHeight - s.clientHeight - s.scrollTop) : -1, /Say something to start/.test(txt) ? 1 : 0, document.visibilityState === 'visible' ? 1 : 0]); requestAnimationFrame(loop); }; requestAnimationFrame(loop); return 1;`);
+  let back = 0;
+  await rec(15, async () => {
+    spawnSync('xcrun', ['simctl', 'launch', UDID, 'com.apple.Preferences']);
+    await sleep(away);
+    back = Date.now();
+    spawnSync('xcrun', ['simctl', 'launch', UDID, 'com.apple.mobilesafari']);
+    await sleep(6000);
+  });
+  const same = await ev('return !!window.__bg', 8000).catch(() => false);
+  row(15, 'back from the pocket: page kept (no reload)', same ? 'kept' : 'reloaded', 'kept', !!same);
+  if (!same) return;
+  const all = await ev(String.raw`const f = window.__bg.frames; window.__bg = null; return f;`);
+  RAW.f15 = all;
+  // Frames after the return: the first visible frame after the longest gap.
+  let gapAt = 0; let gap = 0;
+  for (let k = 1; k < all.length; k++) if (all[k][0] - all[k - 1][0] > gap) { gap = all[k][0] - all[k - 1][0]; gapAt = k; }
+  const after = all.slice(gapAt);
+  const t0 = after.length ? after[0][0] : 0;
+  const rel = (x) => x[0] - t0;
+  const span = (i, v = 1) => { const on = after.filter((x) => x[i] === v); return on.length ? `${on.length} frames, ${rel(on[0])}-${rel(on[on.length - 1])} ms` : 'none'; };
+  row(15, 'back: away (rAF gap)', `${gap} ms`, 'info', null, `${after.length} frames sampled after it`);
+  row(15, 'back: history missing', span(1, 0), 'none', after.every((x) => x[1] === 1));
+  row(15, 'back: skeleton', span(2), 'none', after.every((x) => x[2] === 0));
+  row(15, 'back: "Opening" hold', span(3), 'none', after.every((x) => x[3] === 0));
+  row(15, 'back: reconnect chip', span(4), 'none', after.every((x) => x[4] === 0));
+  row(15, 'back: list redrawn (new scroller)', span(5, 0), 'none', after.every((x) => x[5] === 1));
+  row(15, 'back: "Say something to start"', span(7), 'none', after.every((x) => x[7] === 0));
+  const moved = after.filter((x, k) => k > 0 && x[6] >= 0 && after[k - 1][6] >= 0 && Math.abs(x[6] - after[k - 1][6]) > 4);
+  row(15, 'back: list moved by itself', moved.length ? `${moved.length} frames` : 'none', 'none', moved.length === 0);
+  // The socket came back on its own: a line sent right after the return reaches the stand-in.
+  const n0 = await ev(`return document.querySelectorAll('.chat-msg-user-bubble').length`);
+  await tapEl('.chat-cmp-input');
+  await sleep(400);
+  await typeInPage('Back from the pocket');
+  await ev(`const b=__h.q('.chat-cmp-send'); if (b) b.click(); return 1;`);
+  const t1 = Date.now();
+  // Answered = a row after his new bubble carries text (the stand-in's streamed answer).
+  const answered = await until(() => ev(String.raw`const s=__h.scroller(); const bs=[...document.querySelectorAll('.chat-msg-user-bubble')]; if (!s || bs.length <= ${n0}) return false; const nb=bs[bs.length-1]; const rows=[...s.querySelectorAll('[data-item-id]')]; const own=rows.findIndex((r) => r.contains(nb)); return own >= 0 && rows.slice(own+1).some((r) => r.textContent.trim().length > 3);`), 20000, 150);
+  row(15, 'back: a line sent after it is answered', answered ? `${Date.now() - t1} ms` : 'no answer', '<= 3000 ms', !!answered && Date.now() - t1 <= 3000);
 }
 
 /** Flow 3 + 5: send a line, then watch the streamed answer follow; a drag up stops following. */
@@ -380,7 +459,7 @@ async function flow3and5() {
   const f = all.filter((r) => r[0] <= 2500);
   const at = (i) => { const x = f.find((r) => r[i] === 1); return x ? x[0] : null; };
   row(3, 'send: input cleared', ms(at(1)), '<= 17 ms (same frame)', at(1) !== null && at(1) <= 17);
-  row(3, 'send: own bubble in the list', ms(at(2)), '<= 300 ms', at(2) !== null && at(2) <= 300);
+  row(3, 'send: own bubble in the list', ms(at(2)), '<= 34 ms (the tap\'s frame or the next)', at(2) !== null && at(2) <= 34);
   const tops = f.filter((r) => r[3] >= 0).map((r) => r[3]);
   const rise = tops.length > 1 ? tops[0] - Math.min(...tops) : 0;
   row(3, 'send: bubble glides (rise px)', `${rise} px`, '> 0 (moves, not drawn in place)', rise > 0);
@@ -403,6 +482,10 @@ async function flow3and5() {
   const settledSend = (firstGrow > 0 ? all.slice(0, firstGrow) : f).filter((r) => r[0] <= 2500);
   const offBottom = settledSend.length ? settledSend[settledSend.length - 1][7] : null;
   row(3, 'send: list at the bottom after', `${offBottom} px off`, '<= 4 px', offBottom !== null && offBottom <= 4);
+  // The reply starts: the first frame a row follows his bubble (column 11 is its top, 99999 = none).
+  // The stand-in answers ~0.9 s after it is sent, so this is the wire plus the drawing.
+  const ansRow = all.find((r) => r[2] === 1 && r[11] !== 99999);
+  row(3, 'send: reply row drawn', ansRow ? ms(ansRow[0]) : 'never', '<= 1500 ms (stand-in waits ~900)', !!ansRow && ansRow[0] <= 1500);
 
   // Flow 5: from the first frame the list grows after the bubble (the answer) to the drag.
   const bubbleAt = at(2) ?? 0;
@@ -687,6 +770,8 @@ try {
   await run(1, () => flow1(origin));
   await run(2, flow2);
   if (FLOWS.includes(3) || FLOWS.includes(5)) await run(3, flow3and5);
+  await run(14, flow14);
+  await run(15, flow15);
   await run(6, flow6);
   await run(7, flow7);
   await run(11, flow11);
@@ -702,6 +787,9 @@ try {
   code = failed.length ? 1 : 0;
 } catch (e) {
   console.error('bar failed:', e?.stack || e);
+  // Stopped in its own setup (sign-in, tunnel, calibration: a system dialog over Safari swallows
+  // the probe's tap) before any flow measured: HARNESS, it tested nothing (builder heavy's 78).
+  if (results.length === 0) code = 78;
 } finally {
   tunnel?.child.kill();
   proxy?.close();

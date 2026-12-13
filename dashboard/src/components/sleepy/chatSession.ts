@@ -727,7 +727,7 @@ export interface ChatSession {
    *  still wants the first opening rather than the end of the turn, and `maybeFlushQueue`
    *  gives it one as soon as there is one. Callers falling back from a refused steer should
    *  always pass it; ⌥⏎ never does. */
-  enqueue: (text: string, opts?: { steerWhenPossible?: boolean; resubmit?: boolean }) => void;
+  enqueue: (text: string, opts?: { steerWhenPossible?: boolean; resubmit?: boolean; outbox?: boolean }) => void;
   /** Hold the queue as Stop does (a no-op when it is empty). For a respawn carrying over the
    *  rows of a session whose queue the user had paused: the rows come along, the pause too. */
   pauseQueue: () => void;
@@ -3127,8 +3127,9 @@ export function createChatSession(
     // A return's liveness check is running: the words wait in the queue and go out the moment
     // the socket answers (or its replacement opens), never into a socket that may be dead.
     // The same while a reconnect's socket is still opening: its open edge drains the queue.
+    // Drawn as his sent bubble meanwhile (`outbox`), never a row of the queue strip.
     if ((verifying && ws.readyState === WebSocket.OPEN) || (isReconnect && ws.readyState === WebSocket.CONNECTING)) {
-      enqueue(text, { steerWhenPossible: true });
+      enqueue(text, { steerWhenPossible: true, outbox: true });
       return true;
     }
     return writeUser(withAbout(text), { steered: false, own: own ?? typedOwnFor(text) });
@@ -3215,7 +3216,7 @@ export function createChatSession(
 
   // ── Message queue (submitted while a turn was in flight) ──────────────────────────
 
-  function enqueue(text: string, opts?: { steerWhenPossible?: boolean; resubmit?: boolean }): void {
+  function enqueue(text: string, opts?: { steerWhenPossible?: boolean; resubmit?: boolean; outbox?: boolean }): void {
     if (ownerWordsTaken(text, !opts?.resubmit && !!typedOwnFor(text))) return;
     // A row the Composer queued keeps its mark until it is sent (C3); a resubmit never has one.
     const own = opts?.resubmit ? null : typedOwnFor(text);
@@ -3329,6 +3330,14 @@ export function createChatSession(
    * the first opening, and without this pass a card open at the wrong moment would quietly
    * turn a steer back into a wait-for-the-turn-to-end, which is the whole bug.
    */
+  /** An outbox row is his send from this pane that only waited on the wire: its bubble is an
+   *  own send (`ownSend.isOwnSend`), never a queue drain's `queued` item. */
+  function asOwnSend(row: queue.QueuedMessage, write: () => boolean): boolean {
+    if (!row.outbox) return write();
+    const was = draining;
+    draining = false;
+    try { return write(); } finally { draining = was; }
+  }
   function maybeFlushQueue(): void {
     const was = draining;
     draining = true;
@@ -3344,7 +3353,7 @@ export function createChatSession(
     });
     if (owed) {
       applyAndNotify(() => { conv = { ...conv, queued: conv.queued.filter((q) => q.id !== owed.id) }; });
-      if (steer(owed.text, ownOfQueued(owed.id))) queuedOwn.delete(owed.id);
+      if (asOwnSend(owed, () => steer(owed.text, ownOfQueued(owed.id)))) queuedOwn.delete(owed.id);
       else applyAndNotify(() => { conv = { ...conv, queued: [owed, ...conv.queued] }; });
       return;
     }
@@ -3366,7 +3375,7 @@ export function createChatSession(
     // the guard above and the write), so a message is never lost to a failed send.
     const remaining = conv.queued.slice(1);
     conv = { ...conv, queued: remaining };
-    if (send(next.text, ownOfQueued(next.id))) queuedOwn.delete(next.id);
+    if (asOwnSend(next, () => send(next.text, ownOfQueued(next.id)))) queuedOwn.delete(next.id);
     else conv = { ...conv, queued: [next, ...conv.queued] };
     persistParked();
     if (resubmitTimer && !conv.queued.some((q) => q.resubmit)) { clearTimeout(resubmitTimer); resubmitTimer = null; }

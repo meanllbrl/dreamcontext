@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildDrawerRows, teamRowsOf, type DrawerProjectInput } from '../../dashboard/src/components/layout/newshell/drawerModel';
 import { buildRoster, type TeamAgent } from '../../dashboard/src/components/aiteam/teamModel';
-import { arrivalCovers, landsOnChat } from '../../dashboard/src/lib/drawerIntents';
+import { arrivalCovers, landsOnChat, runsOnKeptFacts } from '../../dashboard/src/lib/drawerIntents';
 
 const src = (p: string) => readFileSync(join(__dirname, '..', '..', p), 'utf-8');
 const project = (name: string, o: Partial<DrawerProjectInput> = {}): DrawerProjectInput => ({
@@ -152,5 +152,24 @@ describe('a project is a job, the first project is the only job', () => {
     expect(src('dashboard/src/components/layout/newshell/NewProjectFlow.tsx')).toContain('purpose="new-project"');
     expect(src('dashboard/src/lib/handoffPlan.ts')).toContain("if (purpose === 'new-project') return ['project'];");
     expect(flow).toContain("{task ? t('onboarding.cancel') : t('onboarding.skip')}");
+  });
+});
+
+// sohbet-anlik-acilis: a phone tap on an existing chat runs on the kept facts, never the roster's round trips.
+describe('runsOnKeptFacts', () => {
+  const row = { kind: 'chat', id: 'c1' } as never;
+  it('a phone chat row opens on what the phone keeps', () => {
+    expect(runsOnKeptFacts({ kind: 'open-chat', row }, true)).toBe(true);
+  });
+  it('the Mac, and anything that may start a chat, still waits for the live answer', () => {
+    expect(runsOnKeptFacts({ kind: 'open-chat', row }, false)).toBe(false);
+    for (const intent of [{ kind: 'new-window' }, { kind: 'new-tab' }, { kind: 'super' }, { kind: 'open-session', sessionId: 's' }, { kind: 'member', slug: 'm', title: 'M' }] as const) {
+      expect(runsOnKeptFacts(intent, true)).toBe(false);
+    }
+  });
+  it('the surface asks it before the roster and the live capabilities', () => {
+    const surface = src('dashboard/src/components/sleepy/AgentSurface.tsx');
+    expect(surface).toMatch(/const kept = runsOnKeptFacts\(drawerIntent\.intent, isMacPhoneSurface\(\)\) && caps !== null && superKnownRef\.current;/);
+    expect(surface).toMatch(/const ready = kept \|\| \(/);
   });
 });

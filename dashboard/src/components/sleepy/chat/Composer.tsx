@@ -2990,14 +2990,15 @@ export function Composer({
     // (`sendVia`: a member channel), a slash command, or a draft that still holds an app's prefill.
     const prefill = prefilledRef.current;
     const own = slash || (prefill && text.includes(prefill)) ? '' : ownWords(text);
-    const enqueue = (opts?: { steerWhenPossible: true }): void => { session.enqueue(message, opts); onQueued?.(); };
+    const enqueue = (opts?: { steerWhenPossible: true; outbox?: true }): void => { session.enqueue(message, opts); onQueued?.(); };
     const deliver = (fn: () => void): void => {
       if (own) armTypedSend(message, own);
       try { fn(); } finally { disarmTypedSend(); }
     };
     if (sendVia) { const ok = !!sendVia(message); if (ok) sent(); return done(ok); }
-    // The socket is down on the phone (D13): parked, drawn as the queued row, sent on reconnect.
-    if (parked && !isConnected) { deliver(() => enqueue({ steerWhenPossible: true })); sent(); return done(true); }
+    // The socket is down on the phone (D13): parked and sent on reconnect, drawn meanwhile as his
+    // sent bubble from this frame (`outbox`, sohbet-anlik-acilis), never a row of the queue strip.
+    if (parked && !isConnected) { deliver(() => enqueue({ steerWhenPossible: true, outbox: true })); sent(); return done(true); }
     // A remote screen's tab whose chat the Mac's window holds (hands-free sekmeler W2, D3): the
     // first send takes the chat, then sends, once. A take that fails leaves the text here.
     if (session.takenOver && session.takeBack) {

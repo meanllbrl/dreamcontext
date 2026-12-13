@@ -75,13 +75,17 @@ export function useTakeAudio(item: { text: string; ts: number; voiceTake?: { ref
 }
 
 /** The time and the sent tick, bottom right inside the own bubble. */
-export function PhoneBubbleMeta({ ts }: { ts: number }) {
+/** `sending`: his message is on its way (the wire is coming back): a small clock where the tick
+ *  goes, as Telegram and iMessage draw it; the tick replaces it when it is sent. */
+export function PhoneBubbleMeta({ ts, sending = false }: { ts: number; sending?: boolean }) {
   const { t } = useI18n();
   if (!(ts > 0)) return null;
   return (
-    <span className="pg-bubble-meta" data-testid="pg-bubble-meta">
+    <span className="pg-bubble-meta" data-testid="pg-bubble-meta" data-sending={sending || undefined}>
       <time>{bubbleTime(ts)}</time>
-      <svg viewBox="0 0 16 16" aria-label={t('phone.chat.sent')} role="img"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" /></svg>
+      {sending
+        ? <svg viewBox="0 0 16 16" aria-label={t('phone.chat.sending')} role="img"><circle cx="8" cy="8" r="5.5" /><path d="M8 5v3.2l2 1.3" /></svg>
+        : <svg viewBox="0 0 16 16" aria-label={t('phone.chat.sent')} role="img"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" /></svg>}
     </span>
   );
 }
