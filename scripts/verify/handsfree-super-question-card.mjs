@@ -102,8 +102,10 @@ async function superTurn(text) {
   // Asked with no tool row the chat can read (the tail must still draw it).
   if (text.includes('GO-ASKQUIET')) { const r = cli('super', 'ask', 'Rename the app to Acme Go?', '--options', 'Yes|No'); report({ kind: 'askedQuiet', r }); return 'One more question for you.'; }
   // Its OWN permission (owner 2026-12-13: the phone said "Waiting on you · Bash" and drew no card).
-  if (text.includes('GO-OWNPERM')) { const r = await ask({ tool_name: 'Bash', display_name: 'Bash', input: { command: 'sed -n 1,50p ~/.dreamcontext/brief.txt' }, description: 'Read Super state brief' }); report({ kind: 'ownPerm', response: r }); return 'read it'; }
-  if (text.includes('GO-CHILDPERM')) {
+  // His own message, never a server reminder ([super owed], [super event]) that quotes it.
+  const own = (k) => text.includes(k) && !/^\[super /.test(text.trim());
+  if (own('GO-OWNPERM')) { const r = await ask({ tool_name: 'Bash', display_name: 'Bash', input: { command: 'sed -n 1,50p ~/.dreamcontext/brief.txt' }, description: 'Read Super state brief' }); report({ kind: 'ownPerm', response: r }); return 'read it'; }
+  if (own('GO-CHILDPERM')) {
     const kids = Object.values(cli('super', 'state').json?.children ?? {}).filter((c) => !c.adopted);
     const target = kids[kids.length - 1]?.sessionId;
     report({ kind: 'sentPerm', target, r: target ? cli('super', 'send', target, 'PERM-Q') : null });
@@ -399,7 +401,10 @@ async function main() {
         return !!ownResp;
       }, 20000), JSON.stringify(reports().slice(-3)));
       ok('…as an allow of that call', ownResp?.behavior === 'allow', JSON.stringify(ownResp));
-      ok('…the card leaves the phone, no error line', await until(phone, async () => (await perm.count()) === 0, 15000) && (await phone.locator('.chat-permcard-explainer[role="alert"]').count()) === 0);
+      const left = await until(phone, async () => (await perm.count()) === 0, 15000);
+      const wireNow = left ? null : await phone.evaluate(() => fetch('/api/agent/super-questions').then((r) => r.json()).catch((e) => String(e)));
+      ok('…the card leaves the phone, no error line', left && (await phone.locator('.chat-permcard-explainer[role="alert"]').count()) === 0,
+        `wire: ${JSON.stringify(wireNow)} alert: ${await phone.locator('.chat-permcard-explainer[role="alert"]').allInnerTexts().catch(() => [])} reports: ${JSON.stringify(reports().slice(-4))}`);
       await phone.screenshot({ path: join(OUT, '08-phone-own-permission-allowed-390.png') });
 
       if (DELEGATED) {

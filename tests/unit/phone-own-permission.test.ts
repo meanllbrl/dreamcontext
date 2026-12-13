@@ -239,3 +239,19 @@ describe('a Super\'s own permission item in its record (a member Super\'s, K1) t
     expect(ids).toEqual(['q-own']);
   });
 });
+
+describe('once answered, the card leaves the phone\'s read', () => {
+  it('the chat relays the answer (answered) and the CLI ends the call: no longer listed', async () => {
+    const h = registerChat({ sessionId: SUPER, conversationId: SUPER, vault: 'acme', mode: 'super' });
+    h.userSent('go');
+    h.observe({ type: 'system', subtype: 'init', session_id: 'c1', permissionMode: 'auto' });
+    h.observe({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'tu-own', name: 'Bash', input: { command: 'ls' } }] } });
+    h.observe({ type: 'control_request', request_id: 'perm-own', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' }, tool_use_id: 'tu-own', requires_user_interaction: true } });
+    expect((await phoneList()).questions.map((q) => q.id)).toEqual([OWN_ID]);
+    h.answered('perm-own');
+    expect((await phoneList()).questions).toEqual([]);
+    h.observe({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu-own', content: [{ type: 'text', text: 'ok' }] }] } });
+    h.observe({ type: 'result', subtype: 'success', is_error: false, result: 'read it', session_id: 'c1' });
+    expect((await phoneList()).questions).toEqual([]);
+  });
+});
