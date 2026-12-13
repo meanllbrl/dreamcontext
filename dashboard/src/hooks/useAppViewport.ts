@@ -75,6 +75,19 @@ export function keyboardGapOf(ua: string, standalone: boolean): number {
   return v && Number(v[1]) >= 26 ? IOS26_FORM_BAR_GAP : 0;
 }
 
+/** How much taller the window's box is once the keyboard is gone (pure). `appH`: the box as it is
+ *  drawn now (`--app-h`, mid-glide too); 0 with no keyboard, or where no box is kept (a computer). */
+export function boxShrinkOf(appH: number, innerH: number, keyboardBase: number): number {
+  if (!(appH > 0)) return 0;
+  return Math.max(0, Math.round(Math.max(innerH, keyboardBase) - appH));
+}
+/** The keyboard's bite out of the window right now: what a list's height gets back when it closes.
+ *  Reads the inline `--app-h` this hook writes and two window numbers, no layout. */
+export function keyboardShrink(win: Window = window): number {
+  const appH = parseFloat(win.document.documentElement.style.getPropertyValue('--app-h'));
+  return boxShrinkOf(appH, win.innerHeight, readKeyboard(win).base);
+}
+
 /** Undo a scroll of the document (iOS's reveal scroll, see the header). Answers whether it moved. */
 export function undoPageScroll(win: Pick<Window, 'scrollX' | 'scrollY' | 'scrollTo'>): boolean {
   if (win.scrollY === 0 && win.scrollX === 0) return false;

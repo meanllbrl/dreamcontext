@@ -80,6 +80,19 @@ export function publishPendingVoice(key: object, items: PendingVoice[], actions:
 }
 
 /**
+ * The chat took a bubble's words: the bubble leaves the bus NOW, in the same tick its real
+ * message joins the transcript, so React draws both changes in one commit. Left to the
+ * composer's own state and its publishing effect, the bubble stayed one more frame beside the
+ * message it had become (two copies of his voice message, the list 105 px taller for a frame).
+ * The composer's effect publishes the same list again afterwards, which changes nothing.
+ */
+export function dropPendingVoice(key: object, id: string): void {
+  const e = bus.get(key);
+  if (!e || !e.items.some((p) => p.id === id)) return;
+  publishPendingVoice(key, e.items.filter((p) => p.id !== id), e.actions);
+}
+
+/**
  * What is left of a chat's pending voice messages once its composer stops (it unmounts, or its
  * session is replaced): a take being written out stops with the composer, so its bubble and every
  * voice chip still being written out become failed, kept with their recordings for Try again.

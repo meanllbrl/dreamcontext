@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { superRowMarks } from '../../dashboard/src/components/sleepy/super/sessionHome';
 import type { SuperQueueItem } from '../../dashboard/src/lib/superTypes';
 import {
-  DWELL_MS, GLIDE_REACH, PROSE_LANDING, SAME_MESSAGE_MS, START_SLACK, SUPER_QUESTION_EVENT, advanceDwell, landingFor, readSide, startInView, startSeen, startSide, chooseLine, firstMountedRow, glideEase, glideFrom, leadIndex, mergeMarks, mostlyVisible, newestRead, ownerCanRead, sideOf, unreadOf, unreadSinceRead, unreadUnits, wordsKey, withRead,
+  DWELL_MS, GLIDE_REACH, bottomReadDelay, ownSendMovesLine, PROSE_LANDING, SAME_MESSAGE_MS, START_SLACK, SUPER_QUESTION_EVENT, advanceDwell, landingFor, readSide, startInView, startSeen, startSide, chooseLine, firstMountedRow, glideEase, glideFrom, leadIndex, mergeMarks, mostlyVisible, newestRead, ownerCanRead, sideOf, unreadOf, unreadSinceRead, unreadUnits, wordsKey, withRead,
   type ReadMarks, type UnreadItem,
 } from '../../dashboard/src/components/sleepy/super/superUnread';
 
@@ -189,6 +189,25 @@ describe('the reading rule', () => {
     expect(a.seen).toEqual([]);
     expect(advanceDwell(a.started, ['k'], DWELL_MS - 1).seen).toEqual([]);
     expect(advanceDwell(a.started, ['k'], DWELL_MS).seen).toEqual(['k']);
+  });
+
+  it('the bottom reached by a scroll reads at once; his own send moves the line (owner 2026-12-13)', () => {
+    // "Ben mesaj attıysam ve en aşağıya bir kere kaydıysam öncekilerin hepsini okumuşumdur":
+    // arriving at the bottom is a read now, never a second later (he may leave before that).
+    expect(bottomReadDelay('arrived')).toBe(0);
+    expect(bottomReadDelay('resting')).toBe(DWELL_MS);
+    // A message sent in this pane moves the line; the one found at opening never does.
+    expect(ownSendMovesLine(0, 1000)).toBe(false);
+    expect(ownSendMovesLine(1000, 1000)).toBe(false);
+    expect(ownSendMovesLine(1000, 2000)).toBe(true);
+    const hook = readFileSync('dashboard/src/components/sleepy/super/useSuperUnread.ts', 'utf8');
+    expect(hook).toContain("scroller?.addEventListener('scroll', arrived, { passive: true });");
+    expect(hook).toContain('if (wait <= 0) { if (dwell) { clearTimeout(dwell); dwell = null; } sendSeenRef.current(lastItem); return; }');
+    expect(hook).toContain('if (ownSendMovesLine(before, ownerAt)) sendSeenRef.current(`own:${ownerAt}`);');
+    // Whatever was read up to his newest message or the seen line never leads an opening.
+    const units = [{ key: 't:a', ts: 100, itemId: 'a', question: null }, { key: 't:b', ts: 200, itemId: 'b', question: null }, { key: 't:c', ts: 400, itemId: 'c', question: null }];
+    expect(unreadOf(units, { since: 0, read: [] }, 300).map((u) => u.itemId)).toEqual(['c']);
+    expect(unreadOf(units, { since: 0, read: [], seenAt: 400 }, 0)).toEqual([]);
   });
 
   it('leaving the view loses the time, so scrolling past never adds up', () => {

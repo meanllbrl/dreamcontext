@@ -872,6 +872,11 @@ const FOLD_OVER_LINES = 4;
 function SurveyDescription({ text }: { text: string }) {
   const { t } = useI18n();
   const html = useMemo(() => descriptionHtml(text), [text]);
+  // ONE object for the same text: React compares `dangerouslySetInnerHTML` by identity, so a fresh
+  // `{ __html }` every render wrote the same description into the DOM again on every commit of the
+  // chat. In Safari each rewrite pulled a list resting at its end back by the description's height
+  // (measured 13 Dec: 44 px, rows dropped and glided up again after every event of a turn).
+  const inner = useMemo(() => ({ __html: html }), [html]);
   const ref = useRef<HTMLDivElement | null>(null);
   const [long, setLong] = useState(false);
   const [open, setOpen] = useState(false);
@@ -905,7 +910,7 @@ function SurveyDescription({ text }: { text: string }) {
         className="chat-surveycard-desc"
         data-folded={folded ? '' : undefined}
         // Sanitized by descriptionHtml (light markdown's tags only).
-        dangerouslySetInnerHTML={{ __html: html }}
+        dangerouslySetInnerHTML={inner}
       />
       {long && (
         <button

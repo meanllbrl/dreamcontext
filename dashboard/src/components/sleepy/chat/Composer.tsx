@@ -6,14 +6,14 @@ import { McpPicker } from './McpPicker';
 import { asMcpHost } from './useMcpLive';
 import { pickFiles, pickFolders, pickerError, isDesktop } from '../../../lib/desktop';
 import { useVoiceCapture, canRetryTake, PHONE_MAX_TAKE_MS, PHONE_LONG_TAKE_MS, LOCAL_COPY_MAX_MS, STT_RETRIES, type TakeAudio, type TakeEvent, type TakePreview } from '../../../lib/voice/useVoiceCapture';
-import { bubbleOnTakeEvent, heldState, nextVoiceToSend, patchHeld, publishPendingVoice, readPendingVoice, stopPendingVoice, takeNote, type PendingVoice } from '../../../lib/voice/pendingVoice';
+import { bubbleOnTakeEvent, dropPendingVoice, heldState, nextVoiceToSend, patchHeld, publishPendingVoice, readPendingVoice, stopPendingVoice, takeNote, type PendingVoice } from '../../../lib/voice/pendingVoice';
 import { clockOf, takeAudioUrl } from '../../../lib/voice/liveTake';
 import { usePhoneGlass } from '../../../hooks/usePhoneLayout';
 import { usePhonePaneEvent } from '../../phone/PhoneChatInfo';
 import { deleteTake, getByRef, putTake } from '../../phone/phoneVoiceStore';
 import { recGesture, recRelease } from '../../phone/recGesture';
 import { PhoneRecorder } from '../../phone/PhoneRecorder';
-import { noteTakeStored } from '../../phone/PhoneVoiceBubble';
+import { noteTakeSent, noteTakeStored } from '../../phone/PhoneVoiceBubble';
 import { publishVoiceActivity, publishVoiceLevel } from '../../../lib/voice/voiceActivity';
 import { VoiceMeter } from './VoiceMeter';
 import {
@@ -1956,15 +1956,19 @@ export function Composer({
       ...(take ? { take } : {}),
       // A held message is the whole message already (his words, its chips): sent as it is.
       ...(composed ? { composed: true as const } : {}),
-      settle: (ok) => setVoiceBubbles((list) => {
+      settle: (ok) => {
+        // Off the chat's end in the same tick its message lands there (one commit, never two copies).
+        if (ok) dropPendingVoice(session, id);
+        setVoiceBubbles((list) => {
         if (!ok) return list.map((p) => (p.id === id ? { ...p, status: 'failed' as const, detail: t('voice.pending.unsent'), text, ...(take ? { take } : {}) } : p));
         // A held message's chips go with it: their previews and recordings are freed.
         const gone = list.find((p) => p.id === id);
         if (gone?.held) { releaseChips(gone.held.chips); gone.held.chips.forEach(forgetChip); }
         return list.filter((p) => p.id !== id);
-      }),
+        });
+      },
     });
-  }, [t]);
+  }, [t, session]);
 
 
   /** The configured push-to-talk chord, read from the shared prefs cache and kept live: a
@@ -3024,6 +3028,12 @@ export function Composer({
     if (spoken) session.armSpoken?.(message);
     // The dictated take, only when the draft is still exactly what was heard.
     if (take && take.text === text) session.armVoiceTake?.(message, take.ref);
+    // Its message is a voice bubble from its first frame: the audio the waiting bubble played
+    // (this phone's copy, or a long take's file on the Mac) is known before the item is drawn.
+    if (glass && take && take.text === text && takeAudioRef.current?.ref === take.ref) {
+      const a = takeAudioRef.current;
+      noteTakeSent({ ref: take.ref, ms: a.ms, ...(a.blob ? { blob: a.blob } : {}), ...(a.url ? { url: a.url } : {}) });
+    }
     // The phone keeps the take's audio on this phone, found again by its ref or by this chat and
     // the message's text after a reload (C7). A failed write leaves the bubble showing text.
     if (glass && take && take.text === text && takeAudioRef.current?.ref === take.ref && takeAudioRef.current.blob && takeAudioRef.current.ms <= LOCAL_COPY_MAX_MS) {

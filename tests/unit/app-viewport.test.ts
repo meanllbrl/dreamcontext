@@ -4,7 +4,7 @@
  * screen edge in both Home Screen installs, and right on the keyboard when it is up.
  */
 import { describe, it, expect } from 'vitest';
-import { appBox, bezierEase, keyboardGapOf, undoPageScroll } from '../../dashboard/src/hooks/useAppViewport.js';
+import { appBox, bezierEase, boxShrinkOf, keyboardGapOf, undoPageScroll } from '../../dashboard/src/hooks/useAppViewport.js';
 
 // iPhone Pro: 874 pt tall, a 62 pt top safe area.
 const S = 874;
@@ -53,6 +53,21 @@ describe('keyboardGapOf (iOS 26 form bar, owner 2026-12-12 "2 boşluk")', () => 
   it('the gap never touches the keyboard-down box', () => {
     expect(appBox({ innerH: S, vvH: S, vvTop: 0, safeTop: 62, screenH: S, standalone: true, keyboardGap: 10 }))
       .toEqual({ h: S, top: 0, bottom: 0 });
+  });
+});
+
+describe('boxShrinkOf (what a list gets back when the keyboard closes)', () => {
+  it('keys up: the tallest layout height minus the box as drawn, mid-glide too', () => {
+    expect(boxShrinkOf(387, 844, 844)).toBe(457);
+    // A Home Screen app whose innerHeight shrank with the keyboard: the base still knows.
+    expect(boxShrinkOf(387, 387, 844)).toBe(457);
+    expect(boxShrinkOf(600, 387, 844)).toBe(244);
+  });
+  it('no keyboard, a box taller than the layout (the top strip), or no box at all: 0', () => {
+    expect(boxShrinkOf(844, 844, 844)).toBe(0);
+    expect(boxShrinkOf(903, 844, 844)).toBe(0);
+    expect(boxShrinkOf(NaN, 900, 900)).toBe(0);
+    expect(boxShrinkOf(0, 900, 900)).toBe(0);
   });
 });
 

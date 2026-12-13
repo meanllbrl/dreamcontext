@@ -1434,6 +1434,20 @@ export function turnHasVisibleProgress(items: ProgressProbe[], pendingCount = 0,
 }
 
 /**
+ * Whether the text block after a landed run stands in for it (the Super view puts the run's
+ * quiet line away behind its answer). An OPEN block does from its first commit, before its
+ * first character: its row is already drawn (the ellipsis bubble; a Super answer opens with a
+ * reply mark that is held back until it is whole, so that row has no words for a moment).
+ * Waiting for the words kept the landed line one commit longer: the answer row came in under
+ * it and the line left about 70 ms later, so the tail of the list dipped 40 px and climbed
+ * back. A FINISHED block needs something to show: an answer that is only whitespace draws
+ * nothing and cannot stand in, the line stays.
+ */
+export function answerStandsInForRun(answer: { text?: string; done?: boolean }): boolean {
+  return answer.done === false || !!answer.text?.trim();
+}
+
+/**
  * Whether the plain Chat draws its "Working… 42s" pill. It holds its slot for the WHOLE turn:
  * a pill that only filled the gaps {@link turnHasVisibleProgress} finds (gone while a tool row
  * runs or the answer streams, back the moment it lands) changed the transcript's height on every
