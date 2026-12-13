@@ -5,17 +5,20 @@
  * Every worker, and every process a test spawns, inherits TMPDIR (TEMP / TMP on Windows), so
  * `tmpdir()` inside the run is this folder: a test that forgets its own cleanup, a helper that
  * makes a HOME per file and the temp files of the code under test all go with it. A run killed
- * before teardown leaves ONE `dc-run-XXXXXX` folder, which `super clean` removes a day later.
- * The name is short on purpose: unix socket paths have room for about 104 characters.
+ * before teardown leaves ONE `dc-testrun-XXXXXX` folder holding TEST_RUN_MARKER, which `super clean`
+ * removes a day later: by that name AND marker, so a test's leftovers are never mistaken for the
+ * product's own temp folders. The name stays short on purpose: unix socket paths have room for about 104 characters.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { TEST_RUN_MARKER, TEST_RUN_PREFIX } from '../../src/lib/super/disk-leftovers.js';
 
 const KEYS = ['TMPDIR', 'TMP', 'TEMP'] as const;
 
 export default function setup(): () => void {
-  const run = mkdtempSync(join(tmpdir(), 'dc-run-'));
+  const run = mkdtempSync(join(tmpdir(), TEST_RUN_PREFIX));
+  writeFileSync(join(run, TEST_RUN_MARKER), `dreamcontext test run, pid ${process.pid}, ${new Date().toISOString()}\n`);
   const saved = KEYS.map((key) => [key, process.env[key]] as const);
   for (const key of KEYS) process.env[key] = run;
   return () => {
