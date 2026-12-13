@@ -62,6 +62,8 @@ const KEYBOARD = 336;
 const VIEW = { width: 390, height: 844 };
 const SAID = 'Telefondan sesli mesaj, kaydırma denemesi.';
 const fails = [];
+/** Rows that are red only in the test browser, printed as such and never counted as a failure. */
+const testBrowserOnly = [];
 
 const RAPOR = (tag) => [
   `**Durum ${tag}: bugünkü durum**`,
@@ -501,6 +503,15 @@ function judge(read) {
 async function runOne(engine) {
   const OUT = join(SHOTS, engine);
   const ok = (name, pass, detail = '') => { console.log(`  ${pass ? '✓' : '✗'} [${engine}] ${name}${!pass && detail ? `\n      ${String(detail).slice(0, 1200)}` : ''}`); if (!pass) fails.push(`${engine}: ${name}`); return !!pass; };
+  /** A row that Playwright's WebKit build fails for a reason of its own (`why` says which, and
+   *  what proves real iOS does not): judged as ever in every other engine, and in WebKit printed
+   *  with `~` and listed at the end instead of failing the run. Never for a row real iOS fails. */
+  const okButTestWebKit = (name, pass, detail, why) => {
+    if (engine !== 'webkit' || pass) return ok(name, pass, detail);
+    console.log(`  ~ [${engine}] ${name} (test browser only)\n      ${why}\n      ${String(detail).slice(0, 600)}`);
+    testBrowserOnly.push(`${engine}: ${name}`);
+    return false;
+  };
   const SCRATCH = join(tmpdir(), `dc-kaydirma-${process.pid}-${engine}`);
   const HOME = join(SCRATCH, 'home');
   const PROJ = join(SCRATCH, 'acme-app');
@@ -1147,7 +1158,17 @@ async function runOne(engine) {
         ok('plain chat, keys up, his text: no jump button over his own send', !!k0 && k0.pill.length === 0, JSON.stringify(k0?.pill));
         ok('plain chat, keys up, his text: still at the end once the keyboard is gone', !!k1 && k1.gap <= PX, JSON.stringify(k1));
         ok('plain chat, keys up, his text: the streamed answer is followed', !!k1 && !!k2 && k2.st - k1.st > 100, `${k1?.st} -> ${k2?.st}`);
-        ok('plain chat, keys up, his text: never upward, no flick', v.up === 0 && v.flicks === 0 && v.blinks === 0, JSON.stringify({ runs: v.runs, flicks: v.flicks, blinks: v.blinks }));
+        // TEST BROWSER ONLY (Super's decision, 13 Dec): in Playwright's WebKit build the offset
+        // drops once (1019 -> 860 measured) in the frame a streamed tail block is taken out and
+        // put back by the markdown patcher: 860 plus the view (554) is the list's end WITHOUT that
+        // block, so the engine clamps the offset while the block is out. While the view follows,
+        // the pane puts such a pull-back back before it is drawn; once the follow has stopped at
+        // the answer's start the view rests and nothing does, by design (a resting view is never
+        // rewritten). Real iOS does not do it: the iPhone Simulator bar, flow 5 on this code
+        // (tmp/verify/ios-sim/kaydirma-anlik, 13 Dec), shows the stop and then 0 px every frame.
+        // Chromium still judges the row.
+        okButTestWebKit('plain chat, keys up, his text: never upward, no flick', v.up === 0 && v.flicks === 0 && v.blinks === 0, JSON.stringify({ runs: v.runs, flicks: v.flicks, blinks: v.blinks }),
+          'Playwright WebKit clamps the offset while a streamed tail block is swapped, after the follow stopped; the iPhone Simulator (flow 5) shows no upward step');
         ok(`plain chat, keys up, his text: the view never trails the end by more than ${LAG_PX} px while it follows`, v.lag <= LAG_PX, JSON.stringify({ lag: v.lag, step: v.step }));
       }
     }
@@ -1182,5 +1203,6 @@ mkdirSync(SHOTS, { recursive: true });
 const all = {};
 for (const engine of ENGINES) all[engine] = await runOne(engine);
 writeFileSync(join(SHOTS, 'summary.json'), `${JSON.stringify(all, null, 1)}\n`);
+if (testBrowserOnly.length) console.log(`\n~ ${testBrowserOnly.length} red in the test browser only (not counted, reason at the row):\n  ${testBrowserOnly.join('\n  ')}`);
 console.log(`\n${fails.length ? `✗ ${fails.length} failed:\n  ${fails.join('\n  ')}` : '✓ all passed'} — recordings, screenshots and numbers in ${SHOTS}`);
 process.exit(fails.length ? 1 : 0);

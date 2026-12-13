@@ -418,11 +418,15 @@ async function flow3and5() {
   const during = all.filter((r) => grow && r[0] >= grow[0] && r[0] < end);
   const moves = during.filter((r) => r[6] > 0).map((r) => r[6]);
   const maxStep = moves.length ? Math.max(...moves) : 0;
-  row(5, 'stream: largest follow step', grow ? `${maxStep} px/frame` : 'no answer', '<= 8 px', !!grow && moves.length > 0 && maxStep <= 8, `${moves.length} moving frames; steps over 8 px: ${moves.filter((v) => v > 8).length}`);
-  // A line can only be followed after it lands, so the frame it lands in is off by its height
-  // (26-42 px): the bar is how fast the list catches up, and that it never falls two lines behind.
+  // The follow is bound by TIME (Super's decision, 13 Dec): it is time based (it closes most of
+  // any distance in about 60 ms), so a tall row landing in one commit makes one large step and
+  // one frame far off the end. Pixels a frame and pixels behind are printed, not judged; the
+  // judged rows are that the list moves at all and that it is back at the end within 300 ms.
+  row(5, 'stream: the list follows', grow ? `${moves.length} moving frames` : 'no answer', '> 0', !!grow && moves.length > 0, 'while the answer grows, before the drag');
+  row(5, 'stream: largest follow step', grow ? `${maxStep} px/frame` : 'no answer', 'info', null, 'time based follow: a tall row is caught up in a few frames');
+  // A line can only be followed after it lands, so the frame it lands in is off by its height.
   const lag = during.length ? Math.max(...during.map((r) => r[7])) : null;
-  row(5, 'stream: never two lines behind', lag === null ? '-' : `${lag} px off at most`, '<= 60 px', lag !== null && lag <= 60, 'while the answer grows, before the drag');
+  row(5, 'stream: farthest behind', lag === null ? '-' : `${lag} px off at most`, 'info', null, 'the frame a row lands in; the bound is the catch-up time below');
   let catchUp = 0;
   for (let k = 1; k < during.length; k++) {
     if (during[k][10] <= during[k - 1][10]) continue;
