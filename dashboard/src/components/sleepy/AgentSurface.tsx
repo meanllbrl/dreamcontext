@@ -155,7 +155,7 @@ import { PhoneSuperDoorButton } from '../phone/PhoneSuperDoors';
 import { markClosed } from './phoneClosed';
 import { dropParked } from './chat/parkedQueueStore';
 import { homeRows, linkedHomeRow, type HomeRow } from './phoneHome';
-import { arrivalCovers, landsOnChat, DRAWER_INTENT_EVENT, DRAWER_SURFACE_EVENT, type DrawerChatFact, type DrawerIntent, type DrawerSurfaceState, type PendingDrawerIntent } from '../../lib/drawerIntents';
+import { arrivalCovers, landsOnChat, runsOnKeptFacts, DRAWER_INTENT_EVENT, DRAWER_SURFACE_EVENT, type DrawerChatFact, type DrawerIntent, type DrawerSurfaceState, type PendingDrawerIntent } from '../../lib/drawerIntents';
 import { planSuperRow, runSuperRow, SUPER_ROW_SPAWN } from './super/superRow';
 import { ownerBrief } from '../../../../src/lib/super/owner-brief.js';
 /** The first-read refusals the offer line words (C17); any other reads 'other'. */
@@ -546,10 +546,11 @@ function carryDraftInto(next: ChatSession, draft: string): void {
  * turns are the owner's SENT messages, so they ride as `resubmit` rows: out of sight while the
  * new session can send them by itself (`chatQueue.visibleQueued`).
  */
-function carryQueueInto(next: ChatSession, held: string[], queued: { texts: string[]; paused: boolean }): void {
+function carryQueueInto(next: ChatSession, held: string[], queued: { rows: Array<{ text: string; steerWhenPossible?: true; outbox?: true }>; paused: boolean }): void {
   for (const text of held) next.enqueue(text, { resubmit: true });
-  for (const text of queued.texts) next.enqueue(text);
-  if (queued.paused && queued.texts.length > 0) next.pauseQueue();
+  // A row keeps what it was: his bubble waiting on the wire stays his bubble (sohbet-anlik-acilis r1).
+  for (const r of queued.rows) next.enqueue(r.text, r.steerWhenPossible || r.outbox ? { steerWhenPossible: !!r.steerWhenPossible, outbox: !!r.outbox } : undefined);
+  if (queued.paused && queued.rows.length > 0) next.pauseQueue();
 }
 
 /** How long a chat link waits for the surface's capabilities, settings and saved roster
@@ -2568,7 +2569,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // queues behind the very message the server is holding.
     // A row still held from an EARLIER switch stays held: it rides ahead with this switch's.
     const oldQueued = cs.getModel().queued;
-    const carriedQueue = { texts: oldQueued.filter((q) => !q.resubmit).map((q) => q.text), paused: !!cs.getModel().queuePaused };
+    const carriedQueue = { rows: oldQueued.filter((q) => !q.resubmit).map((q) => ({ text: q.text, ...(q.steerWhenPossible ? { steerWhenPossible: true as const } : {}), ...(q.outbox ? { outbox: true as const } : {}) })), paused: !!cs.getModel().queuePaused };
     const held = [...oldQueued.filter((q) => q.resubmit).map((q) => q.text), ...heldTexts];
     recordPhoneEvent('respawn', cs.claudeId, { reason: targetAccountId ? 'account' : targetBypass !== undefined ? 'mode' : 'resume' });
     traceRespawn('resumeChatSession', 'begin', {
@@ -6378,6 +6379,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   const [drawerWait, setDrawerWait] = useState(0);
   /** A phone click's chat ran its intent and has not shown yet: never the empty Chat page meanwhile. */
   const [landPending, setLandPending] = useState(false);
+  /** The last drawer intent ran on kept facts: its chat is drawn, the roster is not awaited. */
+  const [keptLanding, setKeptLanding] = useState(false);
+  // Only until the roster and settings it skipped are read: a later re-read is marked loading again.
+  useEffect(() => { if (keptLanding && rosterKnown && settingsReady) setKeptLanding(false); }, [keptLanding, rosterKnown, settingsReady]);
   useEffect(() => {
     if (!landPending) return undefined;
     const timer = window.setTimeout(() => setLandPending(false), LINKED_SESSION_WAIT_MS + ARRIVAL_SLACK_MS);
@@ -6393,12 +6398,16 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     const showsStage = drawerIntent.intent.kind === 'super' && superKnownRef.current && !!readSuperRecord(vault, MAIN_SUPER)?.enabled;
     // Anything else may start a chat: it waits for the live capabilities, not the kept copy (a
     // claude CLI removed since would otherwise refuse one start before the answer corrects it).
-    const ready = caps !== null && settingsReady && superKnownRef.current && (showsStage || (hydratedRef.current && capsLiveRef.current));
+    // A phone's chat row opens a conversation that exists: the kept capabilities and the local
+    // settings seed are enough, never the roster's round trips (runsOnKeptFacts).
+    const kept = runsOnKeptFacts(drawerIntent.intent, isMacPhoneSurface()) && caps !== null && superKnownRef.current;
+    const ready = kept || (caps !== null && settingsReady && superKnownRef.current && (showsStage || (hydratedRef.current && capsLiveRef.current)));
     if (!ready && Date.now() - drawerIntent.since < LINKED_SESSION_WAIT_MS) {
       const timer = window.setTimeout(() => setDrawerWait((n) => n + 1), LINKED_SESSION_POLL_MS);
       return () => window.clearTimeout(timer);
     }
     setDrawerIntent(null);
+    setKeptLanding(kept);
     runDrawerIntentRef.current(drawerIntent.intent);
     // A chat-landing click on a phone: it is on its way until a chat shows (`phoneLandedNow`).
     if (isMobile && landsOnChat(drawerIntent.intent)) setLandPending(true);
@@ -8428,8 +8437,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
         data-dock-floating={caps?.desktop && expanded && minimizedRows.length > 0 ? 'true' : undefined}
         data-arrived={arrived ? 'true' : undefined}
         /* Tek-kenar C1 delta 2: landing on Chat, the surface is not drawn yet until its roster,
-           settings and Super record are read and the click's wait is over. Never collapsed. */
-        data-loading={expanded && (caps === null || !settingsReady || !rosterKnown || !superKnown || arriving !== null) ? '' : undefined}
+           settings and Super record are read and the click's wait is over. Never collapsed.
+           A phone chat row that ran on kept facts (runsOnKeptFacts) is drawn already: the
+           roster and settings still on their way change nothing it shows (sohbet-anlik-acilis). */
+        data-loading={expanded && (caps === null || !superKnown || arriving !== null || (!keptLanding && (!settingsReady || !rosterKnown))) ? '' : undefined}
         /* The phone layer's switch — every rule in `MobileChat.css` hangs off this one
            attribute, so the desktop layout is untouched at any width. */
         data-mobile={isMobile ? 'true' : undefined}

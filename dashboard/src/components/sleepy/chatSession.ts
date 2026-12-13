@@ -737,7 +737,7 @@ export interface ChatSession {
    *  still wants the first opening rather than the end of the turn, and `maybeFlushQueue`
    *  gives it one as soon as there is one. Callers falling back from a refused steer should
    *  always pass it; ⌥⏎ never does. */
-  enqueue: (text: string, opts?: { steerWhenPossible?: boolean; resubmit?: boolean }) => void;
+  enqueue: (text: string, opts?: { steerWhenPossible?: boolean; resubmit?: boolean; outbox?: boolean }) => void;
   /** Hold the queue as Stop does (a no-op when it is empty). For a respawn carrying over the
    *  rows of a session whose queue the user had paused: the rows come along, the pause too. */
   pauseQueue: () => void;
@@ -1602,7 +1602,7 @@ export function createChatSession(
     else if (back.rows.length > 0) {
       conv = {
         ...conv,
-        queued: back.rows.map((r) => ({ id: `q-${id}-${++queuedSeq}`, text: r.text, ts: r.ts, ...(r.steerWhenPossible ? { steerWhenPossible: true as const } : {}) })),
+        queued: back.rows.map((r) => ({ id: `q-${id}-${++queuedSeq}`, text: r.text, ts: r.ts, ...(r.steerWhenPossible ? { steerWhenPossible: true as const } : {}), ...(r.outbox ? { outbox: true as const } : {}) })),
         ...(back.paused ? { queuePaused: true } : {}),
       };
     }
@@ -2615,6 +2615,12 @@ export function createChatSession(
   /** Bounds how long an account switch's held, already-sent rows stay out of sight
    *  (see `enqueue`). */
   let resubmitTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Bounds how long his sends waiting on the wire stay his bubbles (`outbox`, see `enqueue`). */
+  let outboxTimer: ReturnType<typeof setTimeout> | null = null;
+  /** When each outbox row started waiting here: every row gets the full bound from its own start. */
+  const outboxSince = new Map<string, number>();
+  // Rows restored from the parked store come back as his bubbles: the same bound from now.
+  if (conv.queued.some((q) => q.outbox)) armOutboxBound();
   /** Arms the backoff reset once an open has lasted {@link STABLE_OPEN_MS}. */
   let stableTimer: ReturnType<typeof setTimeout> | null = null;
   /** How the current attempt attaches: a replacement for a hung one must ask the same way,
@@ -3192,8 +3198,9 @@ export function createChatSession(
     // A return's liveness check is running: the words wait in the queue and go out the moment
     // the socket answers (or its replacement opens), never into a socket that may be dead.
     // The same while a reconnect's socket is still opening: its open edge drains the queue.
+    // Drawn as his sent bubble meanwhile (`outbox`), never a row of the queue strip.
     if ((verifying && ws.readyState === WebSocket.OPEN) || (isReconnect && ws.readyState === WebSocket.CONNECTING)) {
-      enqueue(text, { steerWhenPossible: true });
+      enqueue(text, { steerWhenPossible: true, outbox: true });
       return true;
     }
     return writeUser(withAbout(text), { steered: false, own: own ?? typedOwnFor(text) });
@@ -3285,13 +3292,20 @@ export function createChatSession(
 
   // ── Message queue (submitted while a turn was in flight) ──────────────────────────
 
-  function enqueue(text: string, opts?: { steerWhenPossible?: boolean; resubmit?: boolean }): void {
+  function enqueue(text: string, opts?: { steerWhenPossible?: boolean; resubmit?: boolean; outbox?: boolean }): void {
     if (ownerWordsTaken(text, !opts?.resubmit && !!typedOwnFor(text))) return;
     // A row the Composer queued keeps its mark until it is sent (C3); a resubmit never has one.
     const own = opts?.resubmit ? null : typedOwnFor(text);
+    // THE rule for "only the wire is in the way" (sohbet-anlik-acilis r1, outbox-mark-lost): a
+    // row that wanted to go into the running turn now and is held back by nothing but a socket
+    // that is verifying or not open is his sent bubble, whoever queued it (the composer's steer
+    // fallback, a respawn's carry). A paused queue, an open card or an ended chat is not the wire.
+    const wireOnly = !!opts?.steerWhenPossible && !opts?.resubmit && !conv.queuePaused && !socketReady()
+      && queue.canSteer({ busy: session.busy, asking: session.asking, ended: !!conv.exited || !!conv.authRequired, socketOpen: true });
+    const outbox = !!opts?.outbox || wireOnly;
     applyAndNotify(() => {
       const qid = `q-${id}-${++queuedSeq}`;
-      const next = queue.appendQueued(conv.queued, text, qid, Date.now(), opts);
+      const next = queue.appendQueued(conv.queued, text, qid, Date.now(), { ...opts, outbox });
       if (next !== conv.queued) {
         conv = { ...conv, queued: next };
         if (own) queuedOwn.set(qid, own);
@@ -3306,6 +3320,41 @@ export function createChatSession(
         if (!disposed && conv.queued.some((q) => q.resubmit)) applyAndNotify(() => clearResubmit());
       }, CONNECT_TIMEOUT_MS);
     }
+    if (outbox) armOutboxBound();
+  }
+
+  /** His bubble waiting on the wire is his bubble only while the wire may come back soon: past
+   *  the connect timeout (the Mac asleep, a reconnect backing off) it becomes an ordinary strip
+   *  row he can edit, send now or drop (sohbet-anlik-acilis r1, outbox-no-takeback). The same
+   *  bound as a held `resubmit` row; the timer notifies, so the pane redraws. Each row is timed
+   *  from its OWN start (r2: one shared timer cut a later row short), the timer aims at the
+   *  earliest deadline, and a row that left the queue drops out of the count. */
+  function armOutboxBound(): void {
+    if (outboxTimer) { clearTimeout(outboxTimer); outboxTimer = null; }
+    if (disposed) return;
+    const now = Date.now();
+    const live = new Set<string>();
+    for (const q of conv.queued) {
+      if (!q.outbox) continue;
+      live.add(q.id);
+      if (!outboxSince.has(q.id)) outboxSince.set(q.id, now);
+    }
+    for (const id of [...outboxSince.keys()]) if (!live.has(id)) outboxSince.delete(id);
+    if (outboxSince.size === 0) return;
+    const first = Math.min(...outboxSince.values());
+    outboxTimer = setTimeout(() => {
+      outboxTimer = null;
+      if (disposed) return;
+      const at = Date.now();
+      const due = new Set<string>();
+      for (const [id, since] of outboxSince) if (at - since >= CONNECT_TIMEOUT_MS) due.add(id);
+      if (due.size > 0 && conv.queued.some((q) => q.outbox && due.has(q.id))) {
+        for (const id of due) outboxSince.delete(id);
+        applyAndNotify(() => { conv = { ...conv, queued: queue.withoutOutbox(conv.queued, due) }; });
+        persistParked();
+      }
+      armOutboxBound();
+    }, Math.max(0, first + CONNECT_TIMEOUT_MS - now));
   }
 
   function ownOfQueued(qid: string): string | null {
@@ -3399,6 +3448,14 @@ export function createChatSession(
    * the first opening, and without this pass a card open at the wrong moment would quietly
    * turn a steer back into a wait-for-the-turn-to-end, which is the whole bug.
    */
+  /** An outbox row is his send from this pane that only waited on the wire: its bubble is an
+   *  own send (`ownSend.isOwnSend`), never a queue drain's `queued` item. */
+  function asOwnSend(row: queue.QueuedMessage, write: () => boolean): boolean {
+    if (!row.outbox) return write();
+    const was = draining;
+    draining = false;
+    try { return write(); } finally { draining = was; }
+  }
   function maybeFlushQueue(): void {
     const was = draining;
     draining = true;
@@ -3414,7 +3471,7 @@ export function createChatSession(
     });
     if (owed) {
       applyAndNotify(() => { conv = { ...conv, queued: conv.queued.filter((q) => q.id !== owed.id) }; });
-      if (steer(owed.text, ownOfQueued(owed.id))) queuedOwn.delete(owed.id);
+      if (asOwnSend(owed, () => steer(owed.text, ownOfQueued(owed.id)))) queuedOwn.delete(owed.id);
       else applyAndNotify(() => { conv = { ...conv, queued: [owed, ...conv.queued] }; });
       return;
     }
@@ -3436,10 +3493,11 @@ export function createChatSession(
     // the guard above and the write), so a message is never lost to a failed send.
     const remaining = conv.queued.slice(1);
     conv = { ...conv, queued: remaining };
-    if (send(next.text, ownOfQueued(next.id))) queuedOwn.delete(next.id);
+    if (asOwnSend(next, () => send(next.text, ownOfQueued(next.id)))) queuedOwn.delete(next.id);
     else conv = { ...conv, queued: [next, ...conv.queued] };
     persistParked();
     if (resubmitTimer && !conv.queued.some((q) => q.resubmit)) { clearTimeout(resubmitTimer); resubmitTimer = null; }
+    if (outboxTimer) armOutboxBound();
   }
 
   function answer(requestId: string, opts: { behavior: 'allow' | 'deny'; updatedInput?: unknown; message?: string }): boolean {
@@ -4216,6 +4274,7 @@ export function createChatSession(
     clearConnectTimer();
     clearStableTimer();
     if (resubmitTimer) { clearTimeout(resubmitTimer); resubmitTimer = null; }
+    if (outboxTimer) { clearTimeout(outboxTimer); outboxTimer = null; }
     window.removeEventListener('online', onWake);
     window.removeEventListener('pageshow', onWake);
     document.removeEventListener('visibilitychange', onWake);

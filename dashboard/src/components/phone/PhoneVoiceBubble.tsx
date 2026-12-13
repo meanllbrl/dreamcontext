@@ -76,13 +76,17 @@ export function useTakeAudio(item: { text: string; ts: number; voiceTake?: { ref
 }
 
 /** The time and the sent tick, bottom right inside the own bubble. */
-export function PhoneBubbleMeta({ ts }: { ts: number }) {
+/** `sending`: his message is on its way (the wire is coming back): a small clock where the tick
+ *  goes, as Telegram and iMessage draw it; the tick replaces it when it is sent. */
+export function PhoneBubbleMeta({ ts, sending = false }: { ts: number; sending?: boolean }) {
   const { t } = useI18n();
   if (!(ts > 0)) return null;
   return (
-    <span className="pg-bubble-meta" data-testid="pg-bubble-meta">
+    <span className="pg-bubble-meta" data-testid="pg-bubble-meta" data-sending={sending || undefined}>
       <time>{bubbleTime(ts)}</time>
-      <svg viewBox="0 0 16 16" aria-label={t('phone.chat.sent')} role="img"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" /></svg>
+      {sending
+        ? <svg viewBox="0 0 16 16" aria-label={t('phone.chat.sending')} role="img"><circle cx="8" cy="8" r="5.5" /><path d="M8 5v3.2l2 1.3" /></svg>
+        : <svg viewBox="0 0 16 16" aria-label={t('phone.chat.sent')} role="img"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" /></svg>}
     </span>
   );
 }
@@ -110,7 +114,7 @@ function bars(ref: string, n = 28): number[] {
  *  the transcript is shown with the audio). `from="agent"` is an agent's spoken answer (a
  *  `dream-voice` block, owner 2026-12-12): the same bubble on the answer's side, no sent tick;
  *  `busy` while its voice is being made (the play button waits, the length reads "…"). */
-export function PhoneVoiceBubble({ take, ts, text, children, from = 'own', busy = false, autoPlaySince }: { take: BubbleTake; ts: number; text?: string; children?: ReactNode; from?: 'own' | 'agent'; busy?: boolean; autoPlaySince?: number }) {
+export function PhoneVoiceBubble({ take, ts, text, children, from = 'own', busy = false, autoPlaySince, sending = false }: { take: BubbleTake; ts: number; text?: string; children?: ReactNode; from?: 'own' | 'agent'; busy?: boolean; autoPlaySince?: number; sending?: boolean }) {
   const { t } = useI18n();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -171,7 +175,7 @@ export function PhoneVoiceBubble({ take, ts, text, children, from = 'own', busy 
       </div>
       {text ? <p className="pg-voice-text" data-testid="pg-voice-text">{text}</p> : null}
       {children}
-      {from === 'own' && <PhoneBubbleMeta ts={ts} />}
+      {from === 'own' && <PhoneBubbleMeta ts={ts} sending={sending} />}
       {url && from === 'own' ? (
         <audio
           ref={audioRef}

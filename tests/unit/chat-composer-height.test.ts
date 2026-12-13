@@ -372,6 +372,25 @@ describe('Composer.tsx keystroke path (source scan)', () => {
   });
 });
 
+// sohbet-anlik-acilis: an opened chat's composer eased its height for ~130 ms (a late font or pane
+// measure), and the move gate held the chat behind its skeleton meanwhile.
+describe('Composer.tsx eases only the owner\'s own edits (source scan)', () => {
+  const src = readFileSync(new URL('../../dashboard/src/components/sleepy/chat/Composer.tsx', import.meta.url), 'utf8');
+  it('only a draft or chip-row change marks the measure as easing', () => {
+    expect(src).toMatch(/const edited = draft !== prev\.draft \|\| quote !== prev\.quote \|\| attachments !== prev\.attachments;/);
+    // A draft adopted while the field is not focused (a stored draft read after the open) lands at once.
+    expect(src).toMatch(/easeRef\.current = edited && typeof document !== 'undefined' && document\.activeElement === taRef\.current;/);
+    expect(src).toMatch(/setInstantH\(!ease \|\| instantRef\.current \|\| dragRef\.current != null \|\| firstApplyRef\.current\);/);
+  });
+  it('a pass folded into the next frame keeps whether it eases', () => {
+    expect(src).toMatch(/frame\.ease = frame\.ease \|\| easeRef\.current;/);
+    expect(src).toMatch(/easeRef\.current = frame\.ease;/);
+  });
+  it('the instant mark is cleared a frame later, never before the browser styles the height', () => {
+    expect(src).toMatch(/const raf = requestAnimationFrame\(\(\) => setInstantH\(false\)\);/);
+  });
+});
+
 describe('composerBodyHeight — extra lines for a chip (the board box)', () => {
   it('opens two lines more than the usual rule, even in a pane too short for half of itself', () => {
     const usual = composerBodyHeight(base({ paneHeight: 40 }));

@@ -1440,7 +1440,11 @@ export function Composer({
   const appliedRef = useRef<number | null>(null);
   /** At most one content measure per animation frame: a second pass inside the same frame is
    *  folded into one rAF re-run. */
-  const frameRef = useRef<{ busy: boolean; again: boolean }>({ busy: false, again: false });
+  const frameRef = useRef<{ busy: boolean; again: boolean; ease: boolean }>({ busy: false, again: false, ease: false });
+  /** Set only around a measure the owner's own edit caused (the draft, a chip row): the one
+   *  change that eases. Anything else (mount, a late font or pane measure, a face change) lands
+   *  at once, so a chat that just opened never animates its composer (sohbet-anlik-acilis). */
+  const easeRef = useRef(false);
 
   const quietRefsRef = useRef(quietRefs);
   quietRefsRef.current = quietRefs;
@@ -1471,14 +1475,20 @@ export function Composer({
     const ta = taRef.current, body = bodyRef.current, row = rowRef.current;
     if (!ta || !body || !row) return;
     const frame = frameRef.current;
-    if (frame.busy) { frame.again = true; return; }
+    if (frame.busy) { frame.again = true; frame.ease = frame.ease || easeRef.current; return; }
     if (typeof requestAnimationFrame === 'function') {
       frame.busy = true;
       requestAnimationFrame(() => {
         frame.busy = false;
-        if (frame.again) { frame.again = false; resizeRef.current(); }
+        if (frame.again) {
+          frame.again = false;
+          easeRef.current = frame.ease;
+          frame.ease = false;
+          try { resizeRef.current(); } finally { easeRef.current = false; }
+        }
       });
     }
+    const ease = easeRef.current;
     const { lineHeight, fieldChrome, border } = fieldMetrics(ta);
     const contentHeight = fieldContentHeight(ta, border, contentRef.current, needFullRef.current);
     contentRef.current = contentHeight;
@@ -1495,7 +1505,7 @@ export function Composer({
     if (next === appliedRef.current) return;
     appliedRef.current = next;
     setBodyHeight(next);
-    setInstantH(instantRef.current || dragRef.current != null || firstApplyRef.current);
+    setInstantH(!ease || instantRef.current || dragRef.current != null || firstApplyRef.current);
     firstApplyRef.current = false;
   }, []);
   const resizeRef = useRef(resize);
@@ -1504,7 +1514,15 @@ export function Composer({
   // Clear the mark the frame AFTER it was used. This render changes only the attribute — the
   // height is unchanged, so re-enabling the transition here can't animate anything; the next
   // instant change re-marks itself in its own commit.
-  useEffect(() => { if (instantH) setInstantH(false); }, [instantH, bodyHeight]);
+  // On the next frame, not in this passive effect: a mark set from a layout effect has its
+  // passive effects flushed before the browser styles the frame, so clearing here let the
+  // instant height ease after all (sohbet-anlik-acilis, an opened chat's composer moving).
+  useEffect(() => {
+    if (!instantH) return undefined;
+    if (typeof requestAnimationFrame !== 'function') { setInstantH(false); return undefined; }
+    const raf = requestAnimationFrame(() => setInstantH(false));
+    return () => cancelAnimationFrame(raf);
+  }, [instantH, bodyHeight]);
 
   // Every input that can change how many lines the draft occupies, or how much of the box
   // the chips have taken: typing/paste (`draft`), an external `sendText` or a rewind prefill
@@ -1524,7 +1542,11 @@ export function Composer({
     }
     const chips = parseRefTokens(draft).length > 0;
     prevMeasuredRef.current = { draft, quote, attachments };
-    resize();
+    // His own edit is made in the field: a draft adopted while it is not focused (a stored draft
+    // read after the chat opened, an external fill) lands at once.
+    const edited = draft !== prev.draft || quote !== prev.quote || attachments !== prev.attachments;
+    easeRef.current = edited && typeof document !== 'undefined' && document.activeElement === taRef.current;
+    try { resize(); } finally { easeRef.current = false; }
     // The board's box opens up for a new chip and rests at the bottom, so the last line and the
     // caret show (the chip stands above, the words below).
     // Only while the caret is at the end: editing an earlier line keeps its own view.
@@ -3021,14 +3043,15 @@ export function Composer({
     // (`sendVia`: a member channel), a slash command, or a draft that still holds an app's prefill.
     const prefill = prefilledRef.current;
     const own = slash || (prefill && text.includes(prefill)) ? '' : ownWords(text);
-    const enqueue = (opts?: { steerWhenPossible: true }): void => { session.enqueue(message, opts); onQueued?.(); };
+    const enqueue = (opts?: { steerWhenPossible: true; outbox?: true }): void => { session.enqueue(message, opts); onQueued?.(); };
     const deliver = (fn: () => void): void => {
       if (own) armTypedSend(message, own);
       try { fn(); } finally { disarmTypedSend(); }
     };
     if (sendVia) { const ok = !!sendVia(message); if (ok) sent(); return done(ok); }
-    // The socket is down on the phone (D13): parked, drawn as the queued row, sent on reconnect.
-    if (parked && !isConnected) { deliver(() => enqueue({ steerWhenPossible: true })); sent(); return done(true); }
+    // The socket is down on the phone (D13): parked and sent on reconnect, drawn meanwhile as his
+    // sent bubble from this frame (`outbox`, sohbet-anlik-acilis), never a row of the queue strip.
+    if (parked && !isConnected) { deliver(() => enqueue({ steerWhenPossible: true, outbox: true })); sent(); return done(true); }
     // A remote screen's tab whose chat the Mac's window holds (hands-free sekmeler W2, D3): the
     // first send takes the chat, then sends, once. A take that fails leaves the text here.
     if (session.takenOver && session.takeBack) {

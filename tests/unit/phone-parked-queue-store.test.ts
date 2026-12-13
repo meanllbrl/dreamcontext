@@ -33,6 +33,22 @@ describe('the phone parked queue store (r1 parked-message-not-durable, r2 restor
     expect(readParked('other', 'chat-1', now)).toEqual({ rows: [] });
   });
 
+  // sohbet-anlik-acilis r1 outbox-mark-lost: iOS closing the page while the Mac sleeps never turns
+  // his bubble waiting on the wire into a strip row.
+  it('his bubble waiting on the wire comes back as his bubble after a reload', () => {
+    const now = 5_000_000;
+    saveParked('proj', 'chat-1', [
+      { id: 'q1', text: 'gitmeyi bekliyor', ts: now - 1000, steerWhenPossible: true, outbox: true },
+      { id: 'q2', text: 'sıradaki', ts: now - 500 },
+    ]);
+    expect(readParked('proj', 'chat-1', now)).toEqual({ rows: [
+      { text: 'gitmeyi bekliyor', ts: now - 1000, steerWhenPossible: true, outbox: true },
+      { text: 'sıradaki', ts: now - 500 },
+    ] });
+    store.map.set(parkedKey('proj', 'chat-2'), JSON.stringify({ rows: [{ text: 'x', ts: now, outbox: 'yes' }] }));
+    expect(readParked('proj', 'chat-2', now)).toEqual({ rows: [{ text: 'x', ts: now }] });
+  });
+
   it('a sent queue clears the entry, so a reload never sends it twice', () => {
     saveParked('proj', 'chat-1', [{ id: 'q1', text: 'bir', ts: 1 }]);
     expect(store.map.has(parkedKey('proj', 'chat-1'))).toBe(true);

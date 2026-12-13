@@ -135,8 +135,8 @@ function UserMediaItem({ path, onOpenFile }: { path: string; onOpenFile?: (path:
   );
 }
 
-function UserMessage({
-  item, session, onQuote, onOpenFile, readOnly, onReplyJump,
+export function UserMessage({
+  item, session, onQuote, onOpenFile, readOnly, onReplyJump, sending = false, rowAttrs,
 }: {
   item: ChatUserItem;
   session?: ChatSession;
@@ -146,6 +146,11 @@ function UserMessage({
   /** Open an attached image full-size (the same lightbox an answer's image uses). */
   onOpenFile?: (path: string) => void;
   readOnly: boolean;
+  /** Still waiting on the wire (OutboxBubbles): the SAME bubble his sent message gets, so the
+   *  swap to the real item changes only the mark; a clock on the phone, "Sending" elsewhere. */
+  sending?: boolean;
+  /** Extra attributes on the row (the outbox row's test and Mac-disc hooks). */
+  rowAttrs?: Record<string, string>;
 }) {
   const [confirming, setConfirming] = useState(false);
   const { t } = useI18n();
@@ -177,8 +182,12 @@ function UserMessage({
     const board = splitUserBoardRefs(tagged ? tagged.text : split.text);
     return { ...splitUserMediaAndPictures(board.text), refs: board.refs, about: split.about, parts: null, page: paged.page, boardComments: tagged };
   }, [item.text, superView]);
+  /** Every phone bubble of his words (plain text or voice) draws PhoneBubbleMeta, which carries
+   *  the sending clock itself; a row with no such bubble (photo or board only, parts) and every
+   *  row off the phone get the "Sending" line instead: exactly one mark (r3). */
+  const clockInBubble = glass && !parts && !!text;
   return (
-    <div className="chat-msg-user-row" data-item-id={item.id} tabIndex={-1} {...gestures.rowProps}>
+    <div className="chat-msg-user-row" data-item-id={sending ? undefined : item.id} tabIndex={-1} {...rowAttrs} {...gestures.rowProps}>
       {glass && !readOnly && <SwipeReplyMark />}
       {about?.kind === 'reply'
         ? (
@@ -215,13 +224,19 @@ function UserMessage({
       )}
       {parts
         ? <PartsBubble preamble={text} parts={parts} itemId={item.id} superSid={superView && session ? session.claudeId : null} onReplyJump={onReplyJump} onOpenFile={onOpenFile} />
-        : glass && takeAudio && text ? <PhoneVoiceBubble take={takeAudio} ts={item.ts} text={text} />
+        : glass && takeAudio && text ? <PhoneVoiceBubble take={takeAudio} ts={item.ts} text={text} sending={sending} />
         : text && (inlineRuns(text)
-          ? <div className="chat-msg-user-bubble"><PictureWords text={text} onOpenFile={onOpenFile} />{glass && <PhoneBubbleMeta ts={item.ts} />}</div>
-          : <div className="chat-msg-user-bubble">{text}{glass && <PhoneBubbleMeta ts={item.ts} />}</div>)}
+          ? <div className="chat-msg-user-bubble"><PictureWords text={text} onOpenFile={onOpenFile} />{glass && <PhoneBubbleMeta ts={item.ts} sending={sending} />}</div>
+          : <div className="chat-msg-user-bubble">{text}{glass && <PhoneBubbleMeta ts={item.ts} sending={sending} />}</div>)}
       </>);
       // A message from Telegram is his normal bubble under a Telegram chip; its answer links under it by ref.
       return item.source === 'telegram' ? <TelegramTurnCard>{content}</TelegramTurnCard> : content; })()}
+      {/* A sending row shows exactly one sending mark on every face: the phone's clock rides
+          in a plain text bubble; any other layout (photo or board only, parts, voice, the Mac)
+          gets the quiet "Sending" line instead. */}
+      {sending && !clockInBubble && (
+        <div className="chat-msg-steered chat-msg-sending" data-testid="chat-outbox-sending" role="status">{t('phone.chat.sending')}</div>
+      )}
       {/* The one item whose position in the transcript runs ahead of the truth: a steered
           message appears the instant it goes on the wire, while the CLI only folds it in at
           its next tool boundary — so the tool calls rendered just below it were decided

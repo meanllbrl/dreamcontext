@@ -55,6 +55,7 @@ import { SubAgentCard, SubAgentRail } from './chat/SubAgentCard';
 import { TeamBoard, teamBoardState } from './chat/TeamBoard';
 import { BackgroundShellsTray } from './chat/BackgroundShellsTray';
 import { QueuedMessages } from './chat/QueuedMessages';
+import { OutboxBubbles } from './chat/OutboxBubbles';
 import { BrowserHostProvider, BrowserSlot, lastBrowserToolId } from './chat/browserHost';
 import { PresentRow } from './chat/PresentRow';
 import { presentRowOf } from '../../lib/presentRow';
@@ -3308,7 +3309,7 @@ export function ChatPane({
     lastDay = d.day;
     chipN += 1;
     const current = seg === lastChipSeg;
-    return [<div key={`day-${d.day}-${chipN}`} className={current ? 'pg-day-chip pg-day-chip--current' : 'pg-day-chip'} data-testid="pg-day-chip"><span>{phoneDayLabel(d.ts, Date.now(), { today: t('phone.chat.today'), yesterday: t('phone.row.yesterday') })}</span></div>];
+    return [<div key={`day-${d.day}-${chipN}`} className={current ? 'pg-day-chip pg-day-chip--current' : 'pg-day-chip'} data-testid="pg-day-chip" data-settle-ignore=""><span>{phoneDayLabel(d.ts, Date.now(), { today: t('phone.chat.today'), yesterday: t('phone.row.yesterday') })}</span></div>];
   };
   const historyNodes = historySegments.flatMap((seg) => [...dayNodes(seg), ...inlineNodesOf(inlineAt.get(seg)), ...stripNodes(seg), renderSegment(seg, false, stretches), ...questionNodes(seg)]);
   const noticeNodes = (i: number) => (noticesAt.get(i) ?? []).map((n) => n.node);
@@ -3371,6 +3372,8 @@ export function ChatPane({
   // flashed before every reopened chat's history (owner 2026-12-06, the Super row on the phone).
   const isEmpty = !working && !conv.historyPending
     && conv.history.length === 0 && conv.items.length === 0 && conv.pending.length === 0
+    // His message waiting on the wire is drawn as his bubble (OutboxBubbles): never the empty hero over it.
+    && !conv.queued.some((q) => q.outbox)
     // A line's filter showing what was said before a handoff is not an empty chat (ajanda-baglar).
     && viewHistory.length === 0
     && (!feed || (feedLen === 0 && inlineFeed.length === 0 && !feed.loading && !feed.failed));
@@ -3878,6 +3881,8 @@ export function ChatPane({
               </>
             )}
             {liveNodes}
+            {/* His messages sent while the wire comes back: his bubbles from the tap (sohbet-anlik-acilis). */}
+            {!readOnly && <OutboxBubbles session={session} />}
             {/* His voice messages sent before their words (owner 2026-12-07): at the end, as his own. */}
             {!readOnly && <PendingVoiceBubbles session={session} />}
             {/* Where the conversation's items end: the Super follow anchors above it only. */}

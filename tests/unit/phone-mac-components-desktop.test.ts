@@ -38,7 +38,7 @@ describe('at desktop the shared chat code draws no glass part', () => {
   it('each other change sits behind the glass gate', () => {
     const ti = read('sleepy/chat/TranscriptItem.tsx');
     expect(ti).toMatch(/glass && takeAudio && text \? <PhoneVoiceBubble/);
-    expect(ti).toMatch(/\{glass && <PhoneBubbleMeta ts=\{item\.ts\} \/>\}/);
+    expect(ti).toMatch(/\{glass && <PhoneBubbleMeta ts=\{item\.ts\} sending=\{sending\} \/>\}/);
     const pane = read('sleepy/ChatPane.tsx');
     expect(pane).toMatch(/const dayNodes = \(seg: RunSegment<ChatItem>\): React\.ReactNode\[\] => \{\n\s*if \(!glass\) return \[\];/);
     const cmp = read('sleepy/chat/Composer.tsx');
