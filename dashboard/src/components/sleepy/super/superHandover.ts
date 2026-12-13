@@ -991,9 +991,9 @@ export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperStat
     });
   }
   // What waits behind his open card: named by its job, its words under it (a row with no words
-  // told him nothing, 13 Dec), chipped "Next".
+  // told him nothing, 13 Dec; only the question: its card's summary comes with the card; the phone's copy has its line breaks flattened), chipped "Next".
   for (const q of heldBehind(state)) {
-    out.waiting.push({ key: `q:${q.id}`, section: 'waiting', item: q.id, sid: q.sessionId, text: nameOf(q.sessionId), line: shownQuestion(q.ownerText), chip: 'queued', at: q.createdAt });
+    out.waiting.push({ key: `q:${q.id}`, section: 'waiting', item: q.id, sid: q.sessionId, text: nameOf(q.sessionId), line: shownQuestion((q.ownerText ?? '').split(/\s*Its card says:/)[0].trim()), chip: 'queued', at: q.createdAt });
   }
   // Mirrors src/lib/super/pad.ts (padRolledOff, padStale, ownerLine): a new day drops an earlier
   // day's Done line, his included (it is kept in its day); a line no job keeps true goes stale,

@@ -169,7 +169,7 @@ describe('what waits behind the open card (window and phone)', () => {
   const state = {
     queue: [
       q({ id: 'q-lang', sessionId: 'c1', state: 'escalated', createdAt: 2, ownerText: 'Should the UI be Turkish?' }),
-      q({ id: 'q-plan', sessionId: 'c2', createdAt: 5, ownerText: 'Slack bots plan is ready. Approve?' }),
+      q({ id: 'q-plan', sessionId: 'c2', createdAt: 5, ownerText: 'Slack bots plan is ready. Approve? (options: Approve | Wait)\nIts card says: The bot answers strangers.\n- A per-person permission profile' }),
     ],
   };
 
@@ -178,6 +178,9 @@ describe('what waits behind the open card (window and phone)', () => {
     const held = rows.find((r) => r.item === 'q-plan')!;
     expect(held).toMatchObject({ chip: 'queued', text: 'Slack bots plan', line: 'Slack bots plan is ready. Approve?', sid: 'c2' });
     expect(heldBehind(state).map((x) => x.id)).toEqual(['q-plan']);
+    // The phone's copy arrives with its line breaks flattened: the row still ends at the question.
+    const flat = { ...state, queue: state.queue.map((x) => ({ ...x, ownerText: x.ownerText?.replace(/\n/g, ' ') })) };
+    expect(superNotepad(flat, look).waiting.find((r) => r.item === 'q-plan')!.line).toBe('Slack bots plan is ready. Approve?');
   });
 
   it('nothing open: nothing held, the pending question is the Super\'s alone', () => {
