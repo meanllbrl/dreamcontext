@@ -411,13 +411,15 @@ describe('end review r1: wake and sweep never lose or destroy', () => {
     removeAgent(root, 'atlas', { home });
     // Proven absence: the folder reads and every place answers ENOENT.
     expect(agentAbsent(root, 'atlas', home)).toBe(true);
-    // A refused folder (EPERM/EACCES) is "could not tell".
-    chmodSync(root, 0o000);
-    try {
-      expect(agentAbsent(root, 'atlas', home)).toBe(false);
-      expect(await hubs.sweepDeleted()).toBe(0);
-    } finally {
-      chmodSync(root, 0o755);
+    // A refused folder (EPERM/EACCES) is "could not tell" (root bypasses the mode bits: skipped there).
+    if (process.getuid?.() !== 0) {
+      chmodSync(root, 0o000);
+      try {
+        expect(agentAbsent(root, 'atlas', home)).toBe(false);
+        expect(await hubs.sweepDeleted()).toBe(0);
+      } finally {
+        chmodSync(root, 0o755);
+      }
     }
     // A moved or unmounted project (the registered path is gone) is "could not tell".
     const moved = `${root}-moved`;
