@@ -19,8 +19,9 @@ import { pastDeadline } from '../../dashboard/src/components/sleepy/windowVerbs.
 import { superAllow } from '../../dashboard/src/components/sleepy/super/superAllow.js';
 import { _resetSuperInbox, chatVaultName } from '../../src/lib/super/inbox.js';
 import { handleSuperVerb } from '../../src/server/routes/super.js';
-import { handleSuperPhonePermission } from '../../src/server/routes/super-phone-questions.js';
+import { handleSuperPhoneAnswer, handleSuperPhonePermission } from '../../src/server/routes/super-phone-questions.js';
 import { markPhoneSocket } from '../../src/server/phone-origin.js';
+import { DEVICE_COOKIE, macHandsfreeAuth } from '../../src/server/handsfree-auth.js';
 
 let dir: string;
 let vaultA: string;
@@ -403,6 +404,96 @@ describe('the phone\'s Allow / Deny (POST /api/agent/super-permission)', () => {
     await handleSuperPhonePermission(req({ body: { item: 'q-perm1', requestId: 'perm-1', choice: 'allow' } }), r, {}, vaultA);
     expect(r.status).toBe(403);
     expect(frames).toEqual([]);
+  });
+});
+
+describe('the phone answers with NO Mac window (owner 2026-12-13: the Super ran headless, every phone answer came back 409)', () => {
+  const QUESTION = { question: 'Mac ve telefon arayüzü Türkçe olsun mu?', options: [{ label: 'Onayla' }, { label: 'Şimdilik yalnız dil anahtarı' }], multiSelect: false };
+  /** A signed-in phone: its device session (the gate `isAgentRequest` reads). */
+  const signedIn = () => ({ cookie: `${DEVICE_COOKIE}=${macHandsfreeAuth().store.createDevice()}` });
+  const questionItem = (): SuperQueueItem => ({ id: 'q-ask1', sessionId: CHILD, kind: 'question', requestId: 'q-1', state: 'escalated', createdAt: 1 });
+  function fakeProcess(open: Record<string, OpenRequest>) {
+    const written: Array<{ requestId: string } & RequestResponse> = [];
+    const off = registerCrewHandle(CHILD, {
+      sendServerTurn: () => true,
+      answerRequest: (requestId, respond) => {
+        const r = open[requestId] ? respond(open[requestId]) : null;
+        if (!r) return false;
+        written.push({ requestId, ...r });
+        return true;
+      },
+    });
+    return { written, off };
+  }
+  const askQuestion = () => {
+    const h = registerChat({ sessionId: CHILD, conversationId: CHILD, vault: 'acme', mode: 'basic' });
+    h.userSent('go');
+    h.observe({ type: 'control_request', request_id: 'q-1', request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input: { questions: [QUESTION] }, tool_use_id: 'tu-q' } });
+  };
+  async function phoneAnswer(body: Record<string, unknown>) {
+    const r = res();
+    await handleSuperPhoneAnswer(req({ phone: true, headers: signedIn(), body: { item: 'q-ask1', requestId: 'q-1', ...body } }), r, {}, vaultA);
+    return r;
+  }
+
+  it('an option tap: the server answers the child itself, the item closes', async () => {
+    makeVault('acme', { session: 'sess-a', enabled: true, children: { [CHILD]: kid(CHILD) }, queue: [questionItem()] });
+    askQuestion();
+    const p = fakeProcess({ 'q-1': { toolName: 'AskUserQuestion', input: { questions: [QUESTION] } } });
+    const r = await phoneAnswer({ picked: { [QUESTION.question]: 'Şimdilik yalnız dil anahtarı' }, notes: { [QUESTION.question]: 'Hayır ing kalsın' } });
+    p.off();
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json).toEqual({ ok: true });
+    expect(frames).toEqual([]);
+    expect(p.written).toEqual([{
+      requestId: 'q-1', behavior: 'allow',
+      updatedInput: { questions: [QUESTION], answers: { [QUESTION.question]: 'Şimdilik yalnız dil anahtarı' }, annotations: { [QUESTION.question]: { notes: 'Hayır ing kalsın' } } },
+    }]);
+    expect((await readSuperState(vaultA)).queue[0].state).toBe('done');
+  });
+
+  it('"Unclear, ask again": denied with his words, as the window does', async () => {
+    makeVault('acme', { session: 'sess-a', enabled: true, children: { [CHILD]: kid(CHILD) }, queue: [questionItem()] });
+    askQuestion();
+    const p = fakeProcess({ 'q-1': { toolName: 'AskUserQuestion', input: { questions: [QUESTION] } } });
+    const r = await phoneAnswer({ unclear: 'Önce raporu göster' });
+    p.off();
+    expect(r.status).toBe(200);
+    expect(p.written).toEqual([{ requestId: 'q-1', behavior: 'deny', message: 'Önce raporu göster' }]);
+  });
+
+  it('a window that holds the Super still answers first; the server stays out', async () => {
+    makeVault('acme', { session: 'sess-a', enabled: true, children: { [CHILD]: kid(CHILD) }, queue: [questionItem()] });
+    askQuestion();
+    const p = fakeProcess({ 'q-1': { toolName: 'AskUserQuestion', input: { questions: [QUESTION] } } });
+    token(vaultA, 'sess-a', 'super');
+    const r = await phoneAnswer({ picked: { [QUESTION.question]: 'Onayla' } });
+    p.off();
+    expect(r.status).toBe(200);
+    const sent = frames.filter((f) => f.frame.subtype === 'super_command');
+    expect(sent.map((f) => f.frame.verb)).toEqual(['answer']);
+    expect(typeof sent[0].frame.args.deadline).toBe('number');
+    expect(p.written).toEqual([]);
+  });
+
+  it('no window and no process to answer it: still 409 no_window, the item stays open', async () => {
+    makeVault('acme', { session: 'sess-a', enabled: true, children: { [CHILD]: kid(CHILD) }, queue: [questionItem()] });
+    askQuestion();
+    const r = await phoneAnswer({ picked: { [QUESTION.question]: 'Onayla' } });
+    expect(r.status).toBe(409);
+    expect(r.json.error).toBe('no_window');
+    expect((await readSuperState(vaultA)).queue[0].state).not.toBe('done');
+  });
+
+  it('a permission that waits for him: Allow from the phone goes in through the server', async () => {
+    makeVault('acme', { session: 'sess-a', enabled: true, children: { [CHILD]: kid(CHILD) }, queue: [permItem({ toSuper: undefined, state: 'pending' })] });
+    askPermission(CHILD, false);
+    const p = fakeProcess({ 'perm-1': { toolName: 'Bash', input: { command: 'rm -rf x' } } });
+    const r = res();
+    await handleSuperPhonePermission(req({ phone: true, headers: signedIn(), body: { item: 'q-perm1', requestId: 'perm-1', choice: 'allow' } }), r, {}, vaultA);
+    p.off();
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(p.written).toEqual([{ requestId: 'perm-1', behavior: 'allow', updatedInput: { command: 'rm -rf x' } }]);
   });
 });
 

@@ -88,6 +88,8 @@ function OpenAsk({ item, superSession, child, remote, reads }: {
   useEffect(() => (child ? child.subscribe(() => force()) : undefined), [child]);
   /** Bumped when a send to the super wrote nothing: a fresh card, answerable again. */
   const [attempt, setAttempt] = useState(0);
+  /** The phone's last answer was refused (see `post` below). */
+  const [notSent, setNotSent] = useState(false);
 
   const own = childQuestionOf(item, child);
   // The very card every chat draws, its look the same on every host (soru-karti D1).
@@ -121,7 +123,13 @@ function OpenAsk({ item, superSession, child, remote, reads }: {
     // Written = handed to the route. A refusal brings the card back with its picks (the draft),
     // except a stale one (answered elsewhere meanwhile): the next read takes that card away.
     const post = (body: Parameters<typeof remote.answer>[1]): boolean => {
-      void remote.answer(item, body).then((r) => { if (r.retry) setAttempt((a) => a + 1); });
+      void remote.answer(item, body).then((r) => {
+        if (!r.retry) return;
+        // Refused: the card comes back with its picks AND says it did not go (owner 2026-12-13:
+        // "seçeneklerden basıyorum gitmiyor", a 409 redrew the card with no word).
+        setNotSent(true);
+        setAttempt((a) => a + 1);
+      });
       return true;
     };
     const host: SurveyHost = {
@@ -134,6 +142,7 @@ function OpenAsk({ item, superSession, child, remote, reads }: {
         item={pending}
         session={host}
         draftKey={surveyDraftKey(item.sessionId, item.requestId)}
+        notSent={notSent}
       />,
     );
   }

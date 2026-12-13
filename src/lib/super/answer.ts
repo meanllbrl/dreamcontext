@@ -13,7 +13,8 @@
  */
 import { createHash } from 'node:crypto';
 import { crewHandle, dropOwnerWait, getChat, markOwnerAllowed, pendingRequest, type PendingQuestion, type RegistryQuestion } from '../assistant/chat-registry.js';
-import { sendHubCommand, sendSuperCommand, superTokenOfSession, tokenOfSession } from '../window-control.js';
+import { sendHubCommand, sendSuperCommand, superTokenOfSession, tokenOfSession, windowDeadline, type WindowResult } from '../window-control.js';
+import { ownerQuestionResponse, permissionResponse, type OpenRequest, type RequestResponse } from './request-answer.js';
 import { isReservedId, okMember, readSuperState, superIdOfMember, superKey } from './store.js';
 import {
   ALLOWED_WAITING_TEXT, ALLOW_TURN_HEAD, directQuestion, sendRewriteTurn, grantCtx, itemCall, type CallBirth, mootSuperCall, newQueueId, noteAllowedOnce, ownerCardItemsLeft, ownerItems, permissionCall, projectOfRoot, pumpSuper, superSanitizeOpts, superVaultName, writeSuper,
@@ -188,6 +189,32 @@ export function cleanPhoneAnswer(questions: readonly RegistryQuestion[], raw: un
   return out;
 }
 
+/**
+ * THE fallback of every answer that writes into a child through the window (`super answer`,
+ * `super allow`, the owner's answer from the phone, Telegram or the agenda). Only when the window
+ * delivered nothing: none is open (`no_window`, the Super runs headless with the app closed: owner
+ * 2026-12-13, every phone answer came back 409 for this), it woke past the verb's `deadline` and
+ * refused (`expired`), or it does not hold the child (`child_not_open`, a headless child it has not
+ * adopted). `deliver`: the server's own delivery, true when it went in.
+ */
+export function serverDelivers(r: WindowResult, deliver: () => boolean): boolean {
+  return !r.ok && (r.error === 'no_window' || r.error === 'expired' || r.error === 'child_not_open') && deliver();
+}
+
+/** A request the child's own process still holds open, answered by the server (`respond` builds
+ *  the answer from it as the window's card would, request-answer.ts, or refuses it). */
+export function answerByServer(child: string, requestId: string, respond: (req: OpenRequest) => RequestResponse | null): boolean {
+  if (!pendingRequest(getChat(child), requestId)) return false;
+  return crewHandle(child)?.answerRequest?.(requestId, respond) === true;
+}
+
+/** The window's answer when one holds the Super, else `no_window`: the caller then delivers itself. */
+async function viaWindow(session: string, verb: string, args: Record<string, unknown>): Promise<WindowResult> {
+  const token = superTokenOfSession(session);
+  if (!token) return { ok: false, error: 'no_window', sent: false };
+  return sendSuperCommand(token, verb, { ...args, deadline: windowDeadline() });
+}
+
 /** Does an answer still have an open question to go to: escalated, or his from birth. */
 export function phoneAnswerOpen(item: SuperQueueItem, requestId: string): boolean {
   return item.kind === 'question' && (item.state === 'escalated' || directQuestion(item)) && item.requestId === requestId;
@@ -218,14 +245,15 @@ export async function answerChildQuestion(
   const picked = cleanPhoneAnswer(questions, input.picked);
   const notes = cleanPhoneAnswer(questions, input.notes);
   if (unclear === null && (!picked || !notes || !Object.keys(picked).length)) return { ok: false, error: 'invalid_args' };
-  const token = superTokenOfSession(state.session);
-  if (!token) return { ok: false, error: 'no_window' };
   const args = unclear !== null
     ? { child: item.sessionId, requestId: input.requestId, unclear }
     : { child: item.sessionId, requestId: input.requestId, picked, ...(notes && Object.keys(notes).length ? { notes } : {}) };
-  const r = await sendSuperCommand(token, 'answer', args);
+  const r = await viaWindow(state.session, 'answer', args);
+  // No window took it (the app closed, the Super headless): the server answers the child's open
+  // card itself, built exactly as the window's `answer` verb builds it.
+  const byServer = serverDelivers(r, () => answerByServer(item.sessionId, input.requestId, (req) => ownerQuestionResponse(req, picked ?? {}, notes ?? undefined, unclear)));
   // `sent`: the window got the answer and did not confirm in time; it may have passed it on.
-  if (!r.ok) return { ok: false, error: r.error, ...(r.sent ? { sent: true } : {}) };
+  if (!r.ok && !byServer) return { ok: false, error: r.error, ...(r.sent ? { sent: true } : {}) };
   try {
     await writeSuper(contextRoot, superId, (s) => {
       for (const q of s.queue) if (q.kind === 'question' && q.sessionId === item.sessionId && q.requestId === input.requestId) q.state = 'done';
@@ -248,10 +276,9 @@ export async function answerChildPermission(
   const item = state.queue.find((q) => q.id === input.item);
   if (!item || item.kind !== 'permission' || item.state === 'done' || item.requestId !== input.requestId
     || !ownChild(state, superVaultName(contextRoot), item) || !childPermission(item)) return { ok: false, error: 'stale_request' };
-  const token = superTokenOfSession(state.session);
-  if (!token) return { ok: false, error: 'no_window' };
-  const r = await sendSuperCommand(token, 'allow', { child: item.sessionId, requestId: input.requestId, behavior: input.choice, by: 'owner' });
-  if (!r.ok) return { ok: false, error: r.error };
+  const r = await viaWindow(state.session, 'allow', { child: item.sessionId, requestId: input.requestId, behavior: input.choice, by: 'owner' });
+  const byServer = serverDelivers(r, () => answerByServer(item.sessionId, input.requestId, (req) => permissionResponse(req, input.choice)));
+  if (!r.ok && !byServer) return { ok: false, error: r.error };
   try {
     await writeSuper(contextRoot, superId, (s) => {
       for (const q of s.queue) if (q.kind === 'permission' && q.sessionId === item.sessionId && q.requestId === input.requestId) q.state = 'done';

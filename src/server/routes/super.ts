@@ -62,7 +62,7 @@ import {
 } from '../../lib/super/inbox.js';
 import { ownerQuestionReach, settleOwnerReach } from '../../lib/super/owner-question.js';
 import { memberAskReach, pinnedMemberCard, planQuestion, superAnsweredFirst } from '../../lib/super/inbox.js';
-import { answerOwnerItem, memberMirrorTarget, ownerItemCall } from '../../lib/super/answer.js';
+import { answerByServer, answerOwnerItem, memberMirrorTarget, ownerItemCall, serverDelivers } from '../../lib/super/answer.js';
 import { allowByOwnerWords } from '../../lib/super/owner-consent.js';
 import { getAgent } from '../../lib/agents/store.js';
 import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
@@ -4756,25 +4756,6 @@ export function sendLeadFor(contextRoot: string, child: string, ch: { tool?: str
   } catch {
     return null;
   }
-}
-
-/**
- * THE fallback of every Super verb that writes into a child through the window (`super allow`,
- * `super answer`, `super send`; field 2026-11-13: with the app in the background the window
- * answered none of them for minutes). Only when the window delivered nothing: it never answered
- * (`no_window`), or it woke past the verb's `deadline` (`windowDeadline`) and refused it
- * (`expired`). Every one of these verbs carries that deadline, so a window waking later refuses
- * too and the server's delivery is the only one. `deliver`: the server's own, true when it went in.
- */
-function serverDelivers(r: WindowResult, deliver: () => boolean): boolean {
-  return !r.ok && (r.error === 'no_window' || r.error === 'expired') && deliver();
-}
-
-/** A request the child's own process still holds open, answered by the server (`respond` builds
- *  the answer from it as the window's card would, request-answer.ts, or refuses it). */
-function answerByServer(child: string, requestId: string, respond: (req: OpenRequest) => RequestResponse | null): boolean {
-  if (!pendingRequest(getChat(child), requestId)) return false;
-  return crewHandle(child)?.answerRequest?.(requestId, respond) === true;
 }
 
 /** A child's open request as `super state` shows it: the newest one its process waits on, with
