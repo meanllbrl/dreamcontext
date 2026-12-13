@@ -14,7 +14,7 @@ import type { Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { ChildProcess, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { join, dirname, basename, extname, resolve } from 'node:path';
+import { join, dirname, basename, extname, resolve, relative } from 'node:path';
 import { tmpdir, homedir } from 'node:os';
 import {
   writeFileSync, rmSync, readFileSync, existsSync, statSync, readdirSync, createReadStream,
@@ -27,6 +27,8 @@ import { createSuperSignalObserver } from '../super-signals.js';
 import { readLoopbackGrants, setLoopbackGrant } from '../../lib/loopback-grants.js';
 import { serveMedia, etagMatches, fileEtag, REVALIDATE } from '../media.js';
 import { imagePreview, previewSizeFor } from '../image-preview.js';
+import { hasPagePreview, pagePreview, previewSchemeOf } from '../page-preview.js';
+import { pageWithOwnAssets } from '../telegram/cards.js';
 import { isAgentHost, isAgentRequest, isDesktop } from '../desktop.js';
 import { authFor, deviceIdHash, macHandsfreeAuth, onDeviceSessionsChanged } from '../handsfree-auth.js';
 import { notePhoneActivityHash } from '../phone-activity.js';
@@ -8248,6 +8250,21 @@ export async function handleAgentFile(
   const rawType = AGENT_FILE_RAW_CONTENT_TYPE[ext];
   const wantsRaw = url.searchParams.get('raw') === '1';
   const probe = url.searchParams.get('probe') === '1';
+
+  // A PAGE OR A PDF, AS ITS PICTURE: a preview tile (`thumb=`) draws a report's first screen or a
+  // PDF's first page (page-preview.ts), the way it draws a picture's small copy. No preview (no
+  // Chromium, a secret in the page) is a plain refusal: the tile keeps its kind's mark.
+  if (wantsRaw && url.searchParams.get('thumb') && hasPagePreview(abs)) {
+    if (probe) { sendProbe(res, st.size, AGENT_MEDIA_MAX_BYTES, st.mtimeMs); return; }
+    const scheme = previewSchemeOf(url.searchParams.get('scheme'));
+    const tag = fileEtag(st, `p${scheme}`);
+    if (etagMatches(req.headers['if-none-match'], tag)) { res.writeHead(304, { ETag: tag, 'Cache-Control': REVALIDATE }); res.end(); return; }
+    const rel = relative(projectRootOf(contextRoot), abs);
+    const shot = await pagePreview(abs, st, { scheme, page: (html) => pageWithOwnAssets({ contextRoot }, html, rel) });
+    if (!shot) { res.setHeader('Cache-Control', 'no-store'); sendError(res, 415, 'no_preview', 'No preview for this file.'); return; }
+    serveMedia(req, res, shot.abs, shot.size, shot.type, REVALIDATE, tag);
+    return;
+  }
 
   // AN SVG, AS AN IMAGE — for the Lightbox's `<img>` (Chat and the Agents page both open an
   // `.svg` there). An `<img>` never executes an SVG's script; `sandbox` plus `default-src
