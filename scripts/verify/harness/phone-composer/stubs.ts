@@ -18,6 +18,12 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const path = url.replace(/^https?:\/\/[^/]+/, '');
   if (!path.startsWith('/api/')) return realFetch(input, init);
   if (path.startsWith('/api/agent/capabilities')) return json({ dictation: true });
+  if (path.startsWith('/api/agent/drop')) {
+    // What the stand-in Mac received, part by part (`__drops`, read by phone-mic-video.mjs).
+    const h = (init?.headers ?? {}) as Record<string, string>;
+    const b = init?.body as { size?: number; byteLength?: number } | undefined;
+    ((w.__drops ??= []) as { name: string; bytes: number }[]).push({ name: decodeURIComponent(String(h['X-Dreamcontext-Filename'] ?? '')), bytes: b?.size ?? b?.byteLength ?? 0 });
+  }
   if (path.startsWith('/api/agent/drop')) return json({ path: `/tmp/phone-drop/${decodeURIComponent(String((init?.headers as Record<string, string>)?.['X-Dreamcontext-Filename'] ?? 'photo.jpg'))}` });
   // `?mac=1`: a long take streams to the real (scratch) Mac the verify script proxies to.
   if (params.get('mac') === '1' && path.startsWith('/api/agent/voice/take')) return realFetch(input, init);

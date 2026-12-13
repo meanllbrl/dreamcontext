@@ -720,3 +720,27 @@ body[data-phone-glass] .mchat-toast-go { color: var(--pg-primary); }
 /* "Select text" from the menu: this one message is selectable again (the selection bar works on it). */
 body[data-phone-glass] [data-pg-msg][data-pg-select] { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 @media (prefers-reduced-motion: reduce) { body[data-phone-glass] [data-pg-msg][data-swipe-back] > :not(.pg-swipe-reply) { transition: none; } }
+/* The one-time microphone hint (phoneMicHint.ts): wraps, never truncated, with its own OK. */
+/* Shown on the mic press, so it floats ABOVE the card, as a child of .chat-cmp: the card clips its
+   overflow and the recorder (.pg-rec, inset 0) covers all of it while the take runs. */
+body[data-phone-glass] .pg-mic-hint {
+  position: absolute;
+  /* The card's own side inset ([data-phone-cmp] .chat-cmp pads 10 px), so both edges line up. */
+  left: 10px;
+  right: 10px;
+  bottom: 100%;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 4px 8px 14px;
+  border-radius: 20px;
+  /* The card's surface over the page colour: the glass alone lets the transcript read through. */
+  background: linear-gradient(var(--pg-surface), var(--pg-surface)), var(--color-bg);
+  box-shadow: var(--pg-edge-shadow);
+  color: var(--pg-ink);
+  font-size: 13px;
+  line-height: 18px;
+}
+body[data-phone-glass] .pg-mic-hint > span { flex: 1; min-width: 0; }
+body[data-phone-glass] .pg-mic-hint button { flex: none; height: 44px; padding: 0 10px; border: 0; background: transparent; font: inherit; font-size: 15px; font-weight: 600; color: var(--pg-primary); cursor: pointer; }

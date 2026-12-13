@@ -291,7 +291,7 @@ export function RefPopover({ att, slot, left, bottom, onRemove, onGoTo, onOpenBo
                 : `${t('chat.chip.voiceFailed')}${att.voice?.detail ? ` · ${att.voice.detail}` : ''}`)
           : picture ? (att.kind === 'file' || att.kind === 'folder' ? att.path ?? att.name : att.name) : d.text}
         {att.kind === 'voice' && att.voice && <span className="chat-cmp-attachment-size">{clockOf(att.voice.ms)}</span>}
-        {att.kind === 'file' && att.size !== undefined && <span className="chat-cmp-attachment-size" data-testid="phone-file-size">{formatFileSize(att.size)}</span>}
+        {(att.kind === 'file' || att.kind === 'video') && att.size !== undefined && <span className="chat-cmp-attachment-size" data-testid="phone-file-size">{att.sizeBefore ? t('chat.video.compressed').replace('{from}', formatFileSize(att.sizeBefore)).replace('{to}', formatFileSize(att.size)) : formatFileSize(att.size)}</span>}
         {picture && att.uploading && <span className="chat-cmp-attachment-note">{att.note ?? t('chat.photo.attaching')}</span>}
         {picture && att.failed && <span className="chat-cmp-attachment-note">{att.note ?? t(att.kind === 'element' ? 'chat.chip.elementNoPicture' : 'chat.photo.notAttached')}</span>}
       </div>

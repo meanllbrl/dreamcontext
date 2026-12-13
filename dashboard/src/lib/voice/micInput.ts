@@ -27,6 +27,8 @@ export interface OpenInputOptions {
   onReplace: (stream: MediaStream) => void;
   /** A re-open failed: the take goes on silent, and the gate will say so. */
   onLost?: (err: unknown) => void;
+  /** The first stream came back with a track already ended and is asked for once more. */
+  onEndedOnArrival?: () => void;
 }
 
 export interface LiveInput {
@@ -57,6 +59,11 @@ export async function requestInput(devices: Devices, constraints: MediaTrackCons
   }
 }
 
+/** A stream whose audio track was dead before it was handed over (`openLiveInput`). */
+export function endedOnArrival(stream: Pick<MediaStream, 'getAudioTracks'>): boolean {
+  return stream.getAudioTracks().some((t) => t.readyState === 'ended');
+}
+
 /** Resume a context that is not running. `interrupted` is WebKit's own state after a sleep or a
  *  route change and is not in the DOM typings, hence the string compare. */
 export function keepRunning(ctx: Pick<AudioContext, 'state' | 'resume'>): void {
@@ -74,6 +81,20 @@ export async function openLiveInput(devices: Devices, o: OpenInputOptions): Prom
   if (!o.live()) {
     current.getTracks().forEach((t) => t.stop());
     return null;
+  }
+  // iOS (measured 2026-12-13, iPhone 17 Simulator, iOS 26.5, 4 runs of 4): the first stream after
+  // the permission sheet, or the first one in a freshly loaded page, can arrive with its track
+  // ALREADY `ended`. Its `ended` event has fired before anyone listened, so the re-open below
+  // never runs and the whole take records silence. The grant now holds for this page, so asking
+  // once more opens a live track with no second sheet.
+  if (endedOnArrival(current)) {
+    o.onEndedOnArrival?.();
+    current.getTracks().forEach((t) => t.stop());
+    current = await requestInput(devices, o.constraints);
+    if (!o.live()) {
+      current.getTracks().forEach((t) => t.stop());
+      return null;
+    }
   }
 
   const watch = (stream: MediaStream) => {
