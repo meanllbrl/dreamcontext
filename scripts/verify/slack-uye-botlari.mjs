@@ -1,0 +1,132 @@
+#!/usr/bin/env node
+/**
+ * slack-uye-botlari observed check (drawings a0, a1, b2 and the request card), at 390 and 1440 px:
+ *   settings-slack-setup      Settings › Slack before a configuration token (a0)
+ *   settings-slack-connected  Settings › Slack connected: workspace, Connected to Slack, the Super
+ *                             in Slack, a member waiting for Add to Slack (a1)
+ *   member-slack              a member's Slack page: its channels with the mute tick, Open in Slack,
+ *                             Remove (b2)
+ *   request-card              the Mac's request card (Onayla / Reddet) of a Slack room ask (C2)
+ * The Slack routes are answered by the page (the hub needs a real Slack), the Mac app is played by
+ * `__TAURI_INTERNALS__`. Checks: the texts each drawing names, no console error, no sideways overflow.
+ *
+ *   dreamcontext builder heavy -- node scripts/verify/slack-uye-botlari.mjs
+ */
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { openApp } from './lib/app.mjs';
+
+const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const HOST = { available: true, up: true, why: null };
+const SETUP = { connected: false, tamper: false, workspace: null, ownerLabel: null, host: HOST, oldApp: false, agents: [] };
+const CONNECTED = {
+  connected: true, tamper: false, workspace: 'NativeMinds', ownerLabel: 'mehmet', host: HOST, oldApp: false,
+  agents: [
+    { target: 'super', name: 'proj Super', appId: 'A0SUPER01', state: 'installed', botUserId: 'U0SUPER', muted: [], channels: [{ id: 'C0URUN', name: 'urun-ekibi' }] },
+  ],
+};
+const MEMBER = {
+  ...CONNECTED,
+  agents: [
+    ...CONNECTED.agents,
+    { target: 'atlas', name: 'Atlas', appId: 'A0ATLAS01', state: 'installed', botUserId: 'U0ATLAS', muted: ['C0GENEL'],
+      channels: [{ id: 'C0URUN', name: 'urun-ekibi' }, { id: 'C0GENEL', name: 'genel' }] },
+  ],
+};
+const CARD = {
+  id: 'cReq1', card: 'request', scope: 'global', target: 'super', roomTitle: '#urun-ekibi', carrier: 'slack',
+  person: 'U0AYSE', personLabel: 'Ayşe', isNew: false, firstInRoom: false, words: ['Haftalık raporu kanala atar mısın?'],
+  topic: 'Haftalık rapor', kind: 'change', at: Date.now() - 60_000,
+  summary: 'Ayşe, #urun-ekibi kanalında haftalık satış raporunun bu kanala gönderilmesini istiyor.',
+  phone: false, choices: [{ choice: 'approve', label: 'Onayla' }, { choice: 'reject', label: 'Reddet' }],
+};
+
+const SHELL = "Object.defineProperty(window, '__TAURI_INTERNALS__', { value: { invoke: () => Promise.reject(new Error('no shell')) }, configurable: true });";
+const json = (body) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+const slackRoutes = (page, status) => page.route(/\/api\/(?:[^/]+\/)?slack(?:\/targets)?(\?|$)/, (r) => {
+  if (r.request().method() !== 'GET') return r.continue();
+  if (/\/slack\/targets/.test(r.request().url())) return r.fulfill(json({ telegram: [], slack: [] }));
+  return r.fulfill(json(status));
+});
+
+const app = await openApp({ suite: 'slack-uye-botlari', target: '/?vault=proj&page=settings' });
+// One project member to open (drawing b2).
+const made = spawnSync('npx', ['--yes', 'tsx', join(REPO, 'src', 'cli', 'index.ts'), 'agents', 'create', 'atlas', '--title', 'Atlas', '--prompt', 'Strateji ve büyüme.'], {
+  cwd: app.proj, env: { ...process.env, HOME: app.home }, encoding: 'utf-8',
+});
+if (made.status !== 0) app.findings.push(`setup: agents create atlas failed: ${(made.stderr || made.stdout).slice(0, 200)}`);
+
+const text = async (loc) => (await loc.innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
+const need = async (where, scope, texts) => {
+  for (const t of texts) {
+    const seen = await scope.getByText(t, { exact: false }).first().isVisible().catch(() => false);
+    if (!seen) app.findings.push(`${where}: "${t}" is not on screen`);
+  }
+};
+const openSlackSettings = async (page) => {
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  const got = page.getByRole('button', { name: 'Got it' });
+  if (await got.isVisible().catch(() => false)) await got.click();
+  const win = page.getByTestId('settings-window');
+  await win.waitFor({ state: 'visible', timeout: 15_000 });
+  await win.getByRole('button', { name: 'Slack', exact: true }).first().click({ timeout: 10_000 });
+  return win;
+};
+
+try {
+  await app.look('/?vault=proj&page=settings', async (page, w) => {
+    const where = `settings-slack-setup@${w.name}`;
+    await slackRoutes(page, SETUP);
+    const win = await openSlackSettings(page);
+    const view = page.getByTestId('slack-setup');
+    await view.waitFor({ state: 'visible', timeout: 10_000 }).catch(() => app.findings.push(`${where}: no setup view`));
+    await need(where, win, ['Connect']);
+    await page.getByTestId('slack-access-token').fill('xoxe.xoxp-1-short').catch(() => {});
+    console.log(`  ${where}: ${await text(view)}`);
+  }, { name: 'settings-slack-setup', init: () => SHELL });
+
+  await app.look('/?vault=proj&page=settings', async (page, w) => {
+    const where = `settings-slack-connected@${w.name}`;
+    await slackRoutes(page, CONNECTED);
+    await openSlackSettings(page);
+    const view = page.getByTestId('slack-connected');
+    await view.waitFor({ state: 'visible', timeout: 10_000 }).catch(() => app.findings.push(`${where}: no connected view`));
+    await need(where, view, ['NativeMinds', 'Connected to Slack', 'Signed Slack messages only', 'In Slack', 'Atlas', 'Add to Slack']);
+    console.log(`  ${where}: ${await text(view)}`);
+  }, { name: 'settings-slack-connected', init: () => SHELL });
+
+  await app.look('/?vault=proj', async (page, w) => {
+    const where = `member-slack@${w.name}`;
+    await slackRoutes(page, MEMBER);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(1500);
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('dreamcontext-open-agents', { detail: { slug: 'atlas' } })));
+    const row = page.getByTestId('mp-row-slack').first();
+    await row.waitFor({ state: 'visible', timeout: 20_000 }).catch(async () => {
+      await page.getByTestId('member-tab-profile').first().click({ timeout: 5_000 }).catch(() => {});
+    });
+    await row.click({ timeout: 10_000 }).catch(() => app.findings.push(`${where}: no Slack row on the member profile`));
+    const sec = page.getByTestId('slack-member').first();
+    await sec.waitFor({ state: 'visible', timeout: 10_000 }).catch(() => app.findings.push(`${where}: no Slack section`));
+    await need(where, sec, ['urun-ekibi', 'genel', 'Open in Slack']);
+    console.log(`  ${where}: ${await text(sec)}`);
+  }, { name: 'member-slack', init: () => SHELL });
+
+  await app.look('/?vault=proj', async (page, w) => {
+    const where = `request-card@${w.name}`;
+    await page.route(/\/api\/(?:[^/]+\/)?access\/cards(\?|$)/, (r) => (r.request().method() === 'GET' ? r.fulfill(json({ cards: [CARD] })) : r.continue()));
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    const card = page.getByTestId('acc-card-cReq1').first();
+    await card.waitFor({ state: 'visible', timeout: 20_000 }).catch(() => app.findings.push(`${where}: no request card`));
+    await card.scrollIntoViewIfNeeded().catch(() => {});
+    await need(where, card, ['Onayla', 'Reddet', 'haftalık satış raporunun']);
+    const foot = await card.getByText('phone', { exact: false }).count().catch(() => 0);
+    if (foot > 0) app.findings.push(`${where}: a card with no Telegram copy says it is on the phone`);
+    console.log(`  ${where}: ${await text(card)}`);
+  }, { name: 'request-card', init: () => SHELL });
+} catch (err) {
+  app.findings.push(`could not finish: ${err instanceof Error ? err.message : err}`);
+}
+process.exit(await app.finish());
