@@ -39,6 +39,8 @@ export function slackRoutes(api: ReturnType<typeof useApi>) {
     mute: (target: string, channel: string, muted: boolean) => api.ownerPost<{ ok: true }>('/slack/mute', { target, channel, muted }),
     remove: (target: string) => api.ownerPost<{ ok: true }>('/slack/remove', { target }),
     disconnect: () => api.ownerPost<{ ok: true }>('/slack/disconnect', {}),
+    /** Try again: the Slack address starts anew now; the answer is its state. */
+    retryHost: () => api.ownerPost<{ host: SlackHostView }>('/slack/host/retry', {}),
     targets: (target?: string) => api.get<RoutineTargets>(`/slack/targets${target ? `?target=${enc(target)}` : ''}`),
   };
 }
@@ -54,7 +56,8 @@ export function useSlackStatus() {
     retry: 0,
     enabled: isDesktop(),
     // An Allow pressed in the browser and the Slack address coming up land on their own.
-    refetchInterval: () => pollMs(5_000),
+    // While the Slack address is on its way its steps move every few seconds.
+    refetchInterval: (q) => pollMs(q.state.data?.connected && !q.state.data.host.up && q.state.data.host.available ? 2_000 : 5_000),
   });
 }
 

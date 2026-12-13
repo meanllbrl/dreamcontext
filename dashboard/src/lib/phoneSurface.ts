@@ -286,6 +286,7 @@ export const MAC_DENIED_API_ROUTES: readonly string[] = [
   'POST /api/slack/mute',
   'POST /api/slack/remove',
   'POST /api/slack/disconnect',
+  'POST /api/slack/host/retry',
   'POST /api/telegram-readopt/:id/start',
   'POST /api/agent/voice/tts',
   'POST /api/agent/voice/warm',

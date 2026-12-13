@@ -49,6 +49,10 @@ export class FakeSlack {
   /** Sign requests with a wrong secret (a forger). */
   forge = false;
   cfgN = 1;
+  /** The Slack host does not answer yet (a fresh DNS record): an update adding a request URL fails as Slack's does. */
+  hostDown = false;
+  /** apps.icon.set: the bytes each app was given. */
+  icons = new Map<string, number>();
   private n = 0;
   private codes = new Map<string, string>();
 
@@ -78,8 +82,19 @@ export class FakeSlack {
   fetch: FetchLike = async (url, init) => {
     const method = url.replace('https://slack.com/api/', '');
     const token = String(init.headers.Authorization ?? '').replace(/^Bearer /, '');
-    const params = Object.fromEntries(new URLSearchParams(init.body ?? ''));
+    const form = typeof FormData !== 'undefined' && init.body instanceof FormData ? init.body : null;
+    const params: Record<string, string> = form
+      ? Object.fromEntries([...form.entries()].filter(([, v]) => typeof v === 'string') as [string, string][])
+      : Object.fromEntries(new URLSearchParams((init.body as string | undefined) ?? ''));
     this.calls.push({ method, token, params });
+    if (method === 'apps.icon.set') {
+      const file = form?.get('file');
+      const a = this.apps.get(params.app_id);
+      if (!this.cfgOk(token)) return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ ok: false, error: 'invalid_auth' }) };
+      if (!a || !(file instanceof Blob)) return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ ok: false, error: a ? 'invalid_arguments' : 'app_not_found' }) };
+      this.icons.set(a.appId, file.size);
+      return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ ok: true }) };
+    }
     const json = await this.answer(method, token, params);
     return { ok: true, status: 200, headers: { get: () => null }, json: async () => json };
   };
@@ -118,6 +133,7 @@ export class FakeSlack {
         if (!a) return { ok: false, error: 'app_not_found' };
         const manifest = JSON.parse(p.manifest) as { settings?: { event_subscriptions?: { request_url?: string } } };
         const reqUrl = manifest.settings?.event_subscriptions?.request_url;
+        if (reqUrl && this.hostDown) return { ok: false, error: 'invalid_manifest', errors: [{ message: 'Couldn\'t verify the request URL', pointer: '/settings/event_subscriptions/request_url' }] };
         if (reqUrl) {
           const challenge = `ch${++this.n}`;
           const r = await this.post(reqUrl, a, { type: 'url_verification', token: 'x', challenge });

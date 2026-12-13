@@ -4,8 +4,9 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { KEEPER_FILE, KEEPER_OUTSIDE_PROOF_MS, LeaseKeeper, readKeeperRecord, type AppListenerLink, type LeaseKeeperDeps } from '../../src/lib/handsfree/mac/lease-keeper.js';
-import { EdgeError, type EdgeClient, type LeaseGrant, type LeaseHostsWant } from '../../src/lib/handsfree/mac/edge-client.js';
+import { KEEPER_FILE, KEEPER_OUTSIDE_PROOF_MS, LeaseKeeper, fitSlackHost, readKeeperRecord, type AppListenerLink, type LeaseKeeperDeps, type SlackHostLink } from '../../src/lib/handsfree/mac/lease-keeper.js';
+import { EdgeError, assertHostsWant, type EdgeClient, type LeaseGrant, type LeaseHostsWant } from '../../src/lib/handsfree/mac/edge-client.js';
+import { SLACK_HOST_START_BUDGET_MS, slackHostViewOf } from '../../src/lib/slack/contract.js';
 import { ensureIdentity, macStoreDir, writeEdgeRecord, writeStoreJson } from '../../src/lib/handsfree/mac/identity.js';
 import { LEASE_CONFIG_FILE, LEASE_FILE, readLeaseRecord, writeLeaseFiles } from '../../src/lib/handsfree/mac/lease.js';
 import type { ProbeTarget, SupervisorEvents, SupervisorOptions } from '../../src/lib/handsfree/mac/tunnel.js';
@@ -34,12 +35,14 @@ function fakeClient(): EdgeClient {
   return {
     lease: async (_id: unknown, _slug: string, want: LeaseHostsWant) => {
       calls.push(`lease ${JSON.stringify(want)}`);
+      assertHostsWant(want); // the real client refuses a malformed set before it leaves the Mac
       if (leaseAnswer) return leaseAnswer(want);
       leaseN += 1;
       return { leaseId: `lease${String(leaseN).padStart(11, '0')}`, hostname: BASE, hosts: hostsFor(want), accountTag: 'acct', tunnelId: TUNNEL, tunnelSecret: 's' };
     },
     putHosts: async (_id: unknown, _slug: string, leaseId: string, want: LeaseHostsWant) => {
       calls.push(`put ${leaseId} ${JSON.stringify(want)}`);
+      assertHostsWant(want);
       return putAnswer ? putAnswer(want) : hostsFor(want);
     },
     unlease: async (_id: unknown, _slug: string, leaseId: string) => { calls.push(`unlease ${leaseId}`); },
@@ -775,5 +778,124 @@ describe('the proof recheck never ends an App-only lease (review note 2026-12-13
     expect(calls.some((c) => c.startsWith('unlease'))).toBe(false);
     expect(k.hosts()).toEqual([host(K1)]);
     await k.shutdown();
+  });
+});
+
+describe('the Slack host never waits behind the App cap (owner 2026-12-13: an hour on "Starting")', () => {
+  const SK = 'sssslack';
+  const slackLink = (): SlackHostLink => ({ key: SK, port: 46000, setProbeNonce: () => undefined });
+  const keys = (n: number, from = 0) => Array.from({ length: n }, (_, i) => `k${'abcdefghijklmnop'[i + from]}${'abcdefghijklmnop'[i + from]}a2345`);
+
+  it('fitSlackHost: the Slack key takes a place; warm keys give way last-first; keys asked for their own sake never do', () => {
+    const req = keys(8);
+    const warm = keys(2, 8);
+    const fit = fitSlackHost([...req, ...warm], SK, new Set(warm), 10);
+    expect(fit).toEqual({ apps: [...req, warm[0], SK], noRoom: false });
+    expect(fitSlackHost(keys(3), SK, new Set(), 10)).toEqual({ apps: [...keys(3), SK], noRoom: false });
+    // Ten keys asked for their own sake: no room, and the set sent stays within the cap.
+    const full = fitSlackHost(keys(10), SK, new Set(), 10);
+    expect(full.noRoom).toBe(true);
+    expect(full.apps).toEqual(keys(10));
+    // Already in the set: never twice.
+    expect(fitSlackHost([SK, ...keys(2)], SK, new Set(), 10).apps).toEqual([...keys(2), SK]);
+  });
+
+  it('ten App hosts live (two warm): wanting Slack PUTs ten keys, a warm one giving way, and the host comes up', async () => {
+    const req = keys(8);
+    const warm = keys(2, 8);
+    const k = new LeaseKeeper(deps());
+    await k.setAppListener(listener());
+    await k.setAppHosts([...req, ...warm], warm);
+    expect(k.hosts()).toHaveLength(10);
+    calls = [];
+    await k.setSlack(slackLink());
+    // Before the fix the eleventh key was refused by the client itself, every pass, forever.
+    expect(edgeCalls()).toHaveLength(1);
+    const put = JSON.parse(edgeCalls()[0].replace(/^put \S+ /, '')) as LeaseHostsWant;
+    expect(put.apps).toHaveLength(10);
+    expect(put.apps).toContain(SK);
+    expect(put.apps).not.toContain(warm[1]);
+    await vi.waitFor(() => expect(k.slackHost()).toMatchObject({ up: true, error: null, step: null, host: host(SK) }));
+    expect(k.state().lastError).toBeNull();
+    await k.shutdown();
+  });
+
+  it('ten Apps asked for their own sake: the page is told "no room" at once, no edge call fails, nothing loops', async () => {
+    const k = new LeaseKeeper(deps());
+    await k.setAppListener(listener());
+    await k.setAppHosts(keys(10));
+    calls = [];
+    await k.setSlack(slackLink());
+    expect(edgeCalls()).toEqual([]);
+    expect(k.slackHost()).toMatchObject({ up: false, error: 'no_room', step: 'address' });
+    expect(slackHostViewOf(k.slackHost() as Parameters<typeof slackHostViewOf>[0], Date.now())).toMatchObject({ why: 'failed', error: 'no_room' });
+    // One share stops: the Slack host takes the freed place.
+    await k.setAppHosts(keys(9));
+    await vi.waitFor(() => expect(k.slackHost().up).toBe(true));
+    await k.shutdown();
+  });
+
+  it('a failed start names its failure and step; Try again starts anew at once and comes up', async () => {
+    const k = new LeaseKeeper(deps({ retryMs: 60_000 }));
+    leaseAnswer = () => { throw new EdgeError('edge_unreachable', 0); };
+    await k.setSlack(slackLink());
+    const s = k.slackHost();
+    expect(s).toMatchObject({ up: false, step: 'address', error: 'edge_unreachable' });
+    expect(s.since).toEqual(expect.any(Number));
+    leaseAnswer = null;
+    await k.retrySlack();
+    expect(k.slackHost()).toMatchObject({ up: true, error: null });
+    await k.shutdown();
+  });
+
+  it('a probe miss is named lease_unreachable (the check step failed)', async () => {
+    const k = new LeaseKeeper(deps({ retryMs: 60_000, probe: async () => false }));
+    await k.setSlack(slackLink());
+    expect(k.slackHost()).toMatchObject({ up: false, error: 'lease_unreachable' });
+    await k.shutdown();
+  });
+
+  it('joined to a live lease, the Slack host is Ready only once its own probe answered through the tunnel (A0CRZ6QMXAP)', async () => {
+    let slackAnswers = false;
+    const asked: string[] = [];
+    const k = new LeaseKeeper(deps({ retryMs: 60_000, probe: async (t) => { asked.push(t.path); return t.path === '/slack/probe' ? slackAnswers : true; } }));
+    await k.setAppListener(listener());
+    await k.setAppHosts([K1]);
+    await k.setSlack(slackLink());
+    // Granted at the edge and routed, but not answering yet: not Ready, the check step named.
+    await vi.waitFor(() => expect(k.slackHost()).toMatchObject({ up: false, step: 'tunnel', error: 'lease_unreachable' }));
+    expect(asked).toContain('/slack/probe');
+    slackAnswers = true;
+    await k.retrySlack();
+    await vi.waitFor(() => expect(k.slackHost()).toMatchObject({ up: true, error: null }));
+    // The proof never held the queue: a share change right after answers at once.
+    const t0 = Date.now();
+    await k.setAppHosts([K1, K2]);
+    expect(Date.now() - t0).toBeLessThan(1000);
+    await k.shutdown();
+  });
+
+  it('a Slack probe still in flight never holds the queue: a share and a Return go through at once (review r1)', async () => {
+    let release: (v: boolean) => void = () => undefined;
+    const k = new LeaseKeeper(deps({ retryMs: 60_000, probe: (t) => (t.path === '/slack/probe' ? new Promise<boolean>((r) => { release = r; }) : Promise.resolve(true)) }));
+    await k.setAppListener(listener());
+    await k.setAppHosts([K1]);
+    await k.setSlack(slackLink());
+    await vi.waitFor(() => expect(k.slackHost()).toMatchObject({ up: false, step: 'check' }));
+    await k.setAppHosts([K1, K2]);
+    expect(k.hosts()).toContain(host(K2));
+    release(true);
+    await vi.waitFor(() => expect(k.slackHost().up).toBe(true));
+    await k.shutdown();
+  });
+
+  it('slackHostViewOf: starting within the budget, "slow" past it, a named failure at once, never "starting" forever', () => {
+    const base = { up: false, refused: false, step: 'tunnel' as const, since: 1_000, error: null };
+    expect(slackHostViewOf(base, 1_000 + 30_000)).toMatchObject({ why: 'starting', step: 'tunnel', error: null });
+    expect(slackHostViewOf(base, 1_000 + SLACK_HOST_START_BUDGET_MS + 1)).toMatchObject({ why: 'failed', error: 'slow' });
+    expect(slackHostViewOf({ ...base, error: 'tunnel_failed' }, 2_000)).toMatchObject({ why: 'failed', error: 'tunnel_failed' });
+    expect(slackHostViewOf({ ...base, since: null }, 2_000)).toMatchObject({ why: 'failed', error: 'other' });
+    expect(slackHostViewOf({ ...base, refused: true }, 2_000)).toMatchObject({ why: 'refused' });
+    expect(slackHostViewOf({ ...base, up: true }, 2_000)).toMatchObject({ up: true, why: null, error: null });
   });
 });

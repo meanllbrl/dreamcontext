@@ -142,8 +142,36 @@ export interface SlackHostView {
   available: boolean;
   /** The host is live through the tunnel now. */
   up: boolean;
-  /** Why it is not up: `no_address`, `refused`, `starting`, or null. */
-  why: 'no_address' | 'refused' | 'starting' | null;
+  /**
+   * Why it is not up: `no_address`, `refused`, `starting` (on its way, within the start budget),
+   * `failed` (a named failure, or no answer within {@link SLACK_HOST_START_BUDGET_MS}), or null.
+   */
+  why: 'no_address' | 'refused' | 'starting' | 'failed' | null;
+  /** The step a start is on (`address` → `tunnel` → `check`); null when up or not wanted. */
+  step?: 'address' | 'tunnel' | 'check' | null;
+  /** When this start began (ms since epoch); null when not wanted. */
+  since?: number | null;
+  /** The failure in words the page names; `slow` = no failure, but past the start budget. */
+  error?: 'no_room' | 'edge_unreachable' | 'rate_limited' | 'edge_full' | 'lease_unreachable' | 'tunnel_failed' | 'slow' | 'other' | null;
+}
+
+/**
+ * A start that reached neither up nor a named failure in this long says so on the page (`slow`).
+ * The probe alone may take 90 s (a fresh DNS record routes in about a minute), so three minutes.
+ */
+export const SLACK_HOST_START_BUDGET_MS = 3 * 60_000;
+
+/** The Slack page's view of the keeper's Slack host state (pure; `now` for tests). */
+export function slackHostViewOf(
+  s: { up: boolean; refused: boolean; step: 'address' | 'tunnel' | 'check' | null; since: number | null; error: Exclude<SlackHostView['error'], 'slow' | undefined> },
+  now: number,
+): SlackHostView {
+  if (s.up) return { available: true, up: true, why: null, step: null, since: s.since, error: null };
+  if (s.refused) return { available: true, up: false, why: 'refused', step: s.step, since: s.since, error: null };
+  // Wanted by the config but never handed to the keeper (its key could not be read): no clock runs, so say it.
+  if (s.since === null) return { available: true, up: false, why: 'failed', step: null, since: null, error: 'other' };
+  const error = s.error ?? (s.since !== null && now - s.since > SLACK_HOST_START_BUDGET_MS ? 'slow' : null);
+  return { available: true, up: false, why: error ? 'failed' : 'starting', step: s.step, since: s.since, error };
 }
 
 /** One agent as a route returns it: never a secret. `channels` only for an installed agent (null = Slack did not answer). */

@@ -61,3 +61,17 @@
 .slk-channel { display: flex; align-items: center; gap: var(--space-3); min-height: 36px; cursor: pointer; }
 .slk-channel .acc-check { margin: 0; }
 .slk-channel-name { flex: 1; min-width: 0; font-size: var(--font-size-sm); color: var(--color-text); overflow-wrap: anywhere; }
+
+/* ─── The Slack address on its way: three steps, the live one spinning (owner 2026-12-13) ───
+   The spinner is the shared .ns-mark-spin (StatusMark.css); the marks reuse .slk-step-n's circle. */
+.slk-chip-spin { width: 9px; height: 9px; margin-right: var(--space-1); border-color: currentColor; border-top-color: transparent; }
+.slk-progress { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-bg); }
+.slk-progress p { margin: 0; }
+.slk-psteps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.slk-pstep { display: flex; align-items: center; gap: var(--space-3); font-size: var(--font-size-sm); color: var(--color-text); }
+.slk-pstep-mark { flex: none; width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--color-bg-tertiary); color: var(--color-text-secondary); font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); }
+.slk-pstep-mark .ns-mark-spin { margin: 0; }
+.slk-pstep--done .slk-pstep-mark { background: var(--color-success-subtle); color: var(--color-success-ink); }
+.slk-pstep--bad .slk-pstep-mark { background: var(--color-error-subtle); color: var(--color-error-ink); }
+.slk-pstep--todo .slk-pstep-text { color: var(--color-text-tertiary); }
+.slk-pstep--now .slk-pstep-text { font-weight: var(--font-weight-semibold); }

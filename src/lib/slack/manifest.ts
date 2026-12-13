@@ -10,12 +10,17 @@ import { SLACK_BOT_EVENTS, SLACK_BOT_SCOPES } from './contract.js';
 /** Slack's limit for an app's name. */
 const NAME_MAX = 35;
 
-/** An agent's app name as Slack shows it: the member's name, or "<project> Super". */
+/**
+ * An agent's app name as Slack shows it (owner 2026-12-13): a project's main agent IS the project,
+ * so its app carries the project's name as the app shows it (the registered name, "dreamcontext",
+ * never the folder's "dreamcontext-brain"), and no name says "Super"; a member is its own name.
+ * On a name clash a member becomes "<name> (<project>)", the project "<project> agent".
+ */
 export function slackAgentName(o: { target: string; memberName?: string | null; projectName: string; clash?: boolean }): string {
   const clean = (s: string) => String(s ?? '').replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim();
   const project = clean(o.projectName) || 'dreamcontext';
-  let name = o.target === 'super' ? `${project} Super` : (clean(o.memberName ?? '') || clean(o.target) || 'Agent');
-  if (o.clash && o.target !== 'super') name = `${name} (${project})`;
+  let name = o.target === 'super' ? project : (clean(o.memberName ?? '') || clean(o.target) || 'Agent');
+  if (o.clash) name = o.target === 'super' ? `${project} agent` : `${name} (${project})`;
   return name.length > NAME_MAX ? name.slice(0, NAME_MAX).trimEnd() : name;
 }
 
