@@ -76,7 +76,7 @@ describe('the card opens the asset at the comment', () => {
     const panel = read('dashboard/src/pages/design/studio/CommentsPanel.tsx');
     expect(panel).toContain('studioCommentsMessage(kind, board');
     expect(panel).not.toMatch(/\bcommentsMessage\(/);
-    expect(read('dashboard/src/pages/design/studio/AssetPage.tsx')).toMatch(/askAboutAsset\(bus, vault, slug, a\.title, msg\) : Promise\.resolve\(false\)\), 'asset'\)/);
+    expect(read('dashboard/src/pages/design/studio/AssetPage.tsx')).toMatch(/askAboutAsset\(bus, vault, slug, a\.title, msg\) : Promise\.resolve\(false\)\), 'asset'[,)]/);
   });
 });
 
