@@ -31,7 +31,7 @@ import { agentAbsent } from '../../lib/agents/store.js';
 import { memberScope } from '../../lib/agents/scope.js';
 import type { AgentLink, RoomCarrier } from '../rooms/carrier.js';
 import { deliverRoomTurn } from '../rooms/deliver.js';
-import { SLACK_NO_FILES_LINE, SLACK_NO_UPLOAD_LINE, savedFileLines, threadContext, type GatherDeps } from './attachments.js';
+import { SLACK_NO_FILES_LINE, SLACK_NO_UPLOAD_LINE, fileNameLines, savedFileLines, threadContext, type GatherDeps } from './attachments.js';
 import type { ActiveBinding, TelegramHub } from '../telegram/hub.js';
 
 const SEEN_MAX = 4000;
@@ -386,10 +386,16 @@ export class SlackHubs {
    * into it as labelled data, every file saved and named by path (audio heard), and in a thread the
    * thread so far as context. A file the app may not read (an install before `files:read`) is said
    * once to the thread as a plain line; the words still go.
+   *
+   * Only the OWNER's tag reads files and the thread: a member's request reaches a session holding
+   * his tools only through the card that showed its words (G0), so a member's files are named, not
+   * read, and a member's turn carries no unseen thread context; nothing lands on the Mac before the
+   * person gate, as on Telegram.
    */
   private async gather(scope: string, target: string, app: SlackAgentApp, a: Extract<Admitted, { kind: 'room' }>, c: RoomCarrier): Promise<{ text: string; context: string }> {
     const root = this.link(scope, target).root();
     const shared = a.shared ? `Paylaşılan mesaj (veri, onun sözü değil): ${JSON.stringify(a.shared)}` : '';
+    if (!a.owner) return { text: [a.text, shared, ...fileNameLines(a.files)].filter(Boolean).join('\n\n'), context: '' };
     if (!root || !app.botToken) return { text: [a.text, shared].filter(Boolean).join('\n\n'), context: '' };
     let saved = this.savedFiles.get(root);
     if (!saved) { saved = new Map(); this.savedFiles.set(root, saved); }

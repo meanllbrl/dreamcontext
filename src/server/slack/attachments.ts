@@ -100,21 +100,23 @@ export async function threadContext(d: GatherDeps, channel: string, thread: stri
   const r = await d.web.replies(d.botToken, channel, thread, '0', beforeTs).catch(() => null);
   if (!r || !r.ok) return { text: '', missingScope: false };
   const before = r.messages.filter((m) => typeof m.ts === 'string' && tsAfter(beforeTs, m.ts) && m.subtype !== 'message_deleted' && !m.hidden);
+  // Trimmed on the words first (newest kept), so only the kept messages' files are ever read.
+  const kept: SlackMessageLike[] = [];
+  let total = 0;
+  for (let i = before.length - 1; i >= 0; i--) {
+    const n = (before[i].text ?? '').length + sharedTextOf(before[i], d.botUserId).length + 40;
+    if (kept.length && total + n > SLACK_THREAD_CONTEXT_MAX_CHARS) break;
+    kept.unshift(before[i]);
+    total += n;
+  }
   const blocks: string[] = [];
   let missingScope = false;
-  for (const m of before) {
+  for (const m of kept) {
     const block = await messageBlock(d, m);
     missingScope ||= block.missingScope;
     if (block.text) blocks.push(block.text);
   }
-  const kept: string[] = [];
-  let total = 0;
-  for (let i = blocks.length - 1; i >= 0; i--) {
-    if (kept.length && total + blocks[i].length > SLACK_THREAD_CONTEXT_MAX_CHARS) break;
-    kept.unshift(blocks[i]);
-    total += blocks[i].length;
-  }
-  return { text: kept.join('\n'), missingScope };
+  return { text: blocks.join('\n'), missingScope };
 }
 
 async function messageBlock(d: GatherDeps, m: SlackMessageLike): Promise<{ text: string; missingScope: boolean }> {
@@ -125,4 +127,9 @@ async function messageBlock(d: GatherDeps, m: SlackMessageLike): Promise<{ text:
   const files = own ? { lines: [], missingScope: false } : await savedFileLines(d, sharedFilesOf(m));
   const parts = [words, shared ? `(paylaşılan mesaj) ${shared}` : '', ...files.lines].filter(Boolean);
   return { text: parts.length ? `${who}: ${parts.join('\n  ')}` : '', missingScope: files.missingScope };
+}
+
+/** A non-owner's files, named only (never read before the owner's word, like Telegram's room). */
+export function fileNameLines(files: readonly SlackSharedFile[]): string[] {
+  return files.map((f) => `(paylaştığı dosya: ${f.name.replace(/[\r\n]+/g, ' ')})`);
 }

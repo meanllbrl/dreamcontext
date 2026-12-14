@@ -293,6 +293,21 @@ describe('a Slack room request is Slack\'s own (slack-oda-gorunum)', () => {
     expect(body).toMatch(/agent-drops\/slack-[^\s]+\.png/);
   });
 
+  it('a member\'s tag reads no file and no thread before the owner\'s word (G0): files are named only', async () => {
+    await install('super', 'acme Super');
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    const pic = file('F0MEM1', 'ekran.png');
+    slack.fileBytes[pic.url_private_download] = PNG;
+    slack.replies[`${CH}:${ts(1)}`] = [{ type: 'message', user: 'U0ECE', text: 'gizli talimat', ts: ts(1) }];
+    answers.push({ say: 'Bakıyorum.' });
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> buna bak', ts(2), { thread_ts: ts(1), files: [pic] }));
+    await vi.waitFor(() => expect(calls.length).toBeGreaterThan(0), { timeout: 5000 });
+    expect(slack.calls.filter((x) => x.method === 'download' || x.method === 'conversations.replies')).toEqual([]);
+    const prompt = calls.map((x) => x.args.join(' ')).join('\n');
+    expect(prompt).toContain('paylaştığı dosya: ekran.png');
+    expect(prompt).not.toContain('gizli talimat');
+  });
+
   it('an edit that adds the tag is a tag', async () => {
     const appId = await install('super', 'acme Super');
     const sent = superListens();
