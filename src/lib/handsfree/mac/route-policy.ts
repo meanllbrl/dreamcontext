@@ -766,6 +766,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/studio/assets/:slug/v/:n': allow('side-effect free read of a Studio version, a file inside this project: a raster image or a video (S1, sniffed, nosniff, never SVG)', 'media'),
   'GET /api/studio/assets/:slug/thumb/:n': allow('side-effect free read of a Studio poster, a file inside this project: a small JPEG (S1, nosniff)', 'media'),
   'GET /api/studio/assets/:slug/file': allow('side-effect free read of a Studio file, a file inside this project through S1: raster image, video or audio inside the asset\'s own folders (never SVG, nosniff)', 'media'),
+  'GET /api/studio/assets/:slug/path': deny('laptop-only: a path on the Mac\'s disk, for Show in Finder'),
   'POST /api/studio/assets/:slug/render': deny(STUDIO_MAC),
   'POST /api/studio/assets/:slug/layers/:id': deny(STUDIO_MAC),
   'POST /api/studio/brief': deny(STUDIO_MAC),

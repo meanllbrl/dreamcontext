@@ -323,6 +323,7 @@ export const MAC_DENIED_API_ROUTES: readonly string[] = [
   'POST /api/learned/:id/keep',
   'POST /api/learned/:id/edit',
   'POST /api/learned/:id/drop',
+  'GET /api/studio/assets/:slug/path',
   'POST /api/studio/assets/:slug/render',
   'POST /api/studio/assets/:slug/layers/:id',
   'POST /api/studio/brief',
