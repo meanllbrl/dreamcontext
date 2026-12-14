@@ -17,6 +17,7 @@ import { ActionRow } from './ActionRow';
 import { PictureChip } from './ComposerRefLayer';
 import { chipThumbFor } from './picturePeekBox';
 import { SentMediaChip } from './SentMediaChip';
+import { SentStudioComments } from './SentStudioComments';
 import { takeAudioUrl } from '../../../lib/voice/liveTake';
 import { GLYPH_IMAGE, refLabel, type BoardTag } from './composerRefs';
 import { useOpenBoardRef } from './useOpenBoardRef';
@@ -210,7 +211,10 @@ export function UserMessage({
           {media.map((p) => <UserMediaItem key={p} path={p} onOpenFile={onOpenFile} />)}
         </div>
       )}
-      {boardComments && (
+      {boardComments?.studio && (
+        <SentStudioComments slug={boardComments.board} ids={boardComments.ids} studio={boardComments.studio} />
+      )}
+      {boardComments && !boardComments.studio && (
         <div className="chat-msg-user-media">
           <SentBoardChip
             testId="chat-board-comments"

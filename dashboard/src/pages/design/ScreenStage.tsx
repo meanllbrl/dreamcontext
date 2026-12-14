@@ -142,7 +142,7 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   };
   const shownPage = useMemo(() => (page.data ? { ...page.data, size: [drawW, viewH] as [number, number] } : undefined), [page.data, drawW, viewH]);
 
-  const sender = useSendComments(flow, screen ? screenTitle(screen) : screenKey, `screen=${flow}/${screenKey} size=${size}`);
+  const sender = useSendComments(flow, screen ? screenTitle(screen) : screenKey, `screen=${flow}/${screenKey} size=${size}`, undefined, 'design', `screen:${flow}/${screenKey}`);
   // D7 takvim: the comment layer over the frame. Its pixels are the scaled screen's; design px are
   // those over the scale, the page's scroll added. A region keeps its size in the same units.
   const designW = page.data?.size?.[0] ?? card?.w ?? drawW;

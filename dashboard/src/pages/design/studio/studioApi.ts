@@ -181,12 +181,13 @@ export async function revealAssetFile(api: ApiClient, slug: string, n?: number |
   }
 }
 
-export function useAsset(slug: string) {
+export function useAsset(slug: string, enabled = true) {
   const api = useApi();
   const { vault, isActive } = useVault();
   return useQuery({
     queryKey: [...studioKey(vault), 'asset', slug],
     queryFn: () => api.get<AssetState>(`/studio/assets/${encodeURIComponent(slug)}`),
+    enabled: enabled && slug !== '',
     // A render in progress: its progress line moves, and the new version opens when it is done.
     // A version Claude adds (a render from the CLI, a fix) shows up without a reload: the change
     // hub re-reads it when the project's `studio` kind moves (C4), no 5 s timer.

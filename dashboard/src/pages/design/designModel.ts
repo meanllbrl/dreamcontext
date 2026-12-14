@@ -56,8 +56,8 @@ export type DesignView =
   | { kind: 'archive'; slug: string }
   /** Studio's Library (plan studio-video C1): every screen, image and video; Images and Videos are its chips. */
   | { kind: 'library'; filter: LibraryFilter }
-  /** One Studio image or video. */
-  | { kind: 'asset'; slug: string }
+  /** One Studio image or video; `comment`: open at that comment (a sent-comments card's click). */
+  | { kind: 'asset'; slug: string; comment?: string }
   /** One design: its sections (owner, 2026-12-09). */
   | { kind: 'design'; id: string }
   /** One asset folder: its images and videos. */
@@ -80,7 +80,7 @@ export function viewId(v: DesignView): string {
     case 'theme': return 'theme';
     case 'archive': return `archive:${v.slug}`;
     case 'library': return v.filter === 'all' ? 'library' : `library:${v.filter}`;
-    case 'asset': return `asset:${v.slug}`;
+    case 'asset': return v.comment ? `asset:${v.slug}~${v.comment}` : `asset:${v.slug}`;
     case 'design': return `design:${encodeURIComponent(v.id)}`;
     case 'folder': return `folder:${encodeURIComponent(v.name)}`;
   }
@@ -141,6 +141,10 @@ export function parseViewId(id: string | null | undefined): DesignView {
   if (head === 'archive' && SLUG.test(rest)) return { kind: 'archive', slug: rest };
   if (head === 'library' && (at < 0 || (LIBRARY_FILTERS as readonly string[]).includes(rest))) return { kind: 'library', filter: (at < 0 ? 'all' : rest) as LibraryFilter };
   if (head === 'asset' && SLUG.test(rest)) return { kind: 'asset', slug: rest };
+  if (head === 'asset') {
+    const [slug, comment] = rest.split('~');
+    if (SLUG.test(slug) && /^c[0-9a-z]{6,24}$/.test(comment ?? '')) return { kind: 'asset', slug, comment };
+  }
   if (head === 'design' && rest) { const id = safeDecode(rest); if (id) return { kind: 'design', id }; }
   if (head === 'folder' && rest) { const name = safeDecode(rest); if (name) return { kind: 'folder', name }; }
   if (at < 0 && SLUG.test(v)) return { kind: 'flow', flow: v };

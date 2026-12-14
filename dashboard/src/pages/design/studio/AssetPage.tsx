@@ -56,7 +56,7 @@ const typing = (el: EventTarget | null): boolean => {
   return n.tagName === 'TEXTAREA' || n.tagName === 'SELECT' || n.isContentEditable;
 };
 
-export function AssetPage({ slug, go, barSlot, narrow }: { slug: string; go: (v: DesignView) => void; barSlot: HTMLElement | null; narrow: boolean }) {
+export function AssetPage({ slug, comment, go, barSlot, narrow }: { slug: string; comment?: string; go: (v: DesignView) => void; barSlot: HTMLElement | null; narrow: boolean }) {
   const asset = useAsset(slug);
   const { t } = useI18n();
   const a = asset.data;
@@ -65,10 +65,10 @@ export function AssetPage({ slug, go, barSlot, narrow }: { slug: string; go: (v:
       ? <div className="std-state" data-testid="std-asset-missing"><h2>{t('std.assetGone')}</h2><p>{(asset.error as Error).message}</p><button type="button" className="dsn-btn" onClick={() => go({ kind: 'library', filter: 'all' })}>{t('std.backToLibrary')}</button></div>
       : <LoadingSkeleton shape="canvas" label={t('studio.loading')} />;
   }
-  return <AssetBody key={slug} a={a} barSlot={barSlot} narrow={narrow} />;
+  return <AssetBody key={slug} a={a} barSlot={barSlot} narrow={narrow} openAt={comment} />;
 }
 
-function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement | null; narrow: boolean }) {
+function AssetBody({ a, barSlot, narrow, openAt }: { a: AssetState; barSlot: HTMLElement | null; narrow: boolean; openAt?: string }) {
   const api = useApi();
   const qc = useQueryClient();
   const { vault, bus, isActive } = useVault();
@@ -272,11 +272,27 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
       setShownN(c.version === base?.n ? null : c.version);
       return;
     }
+    // The player not ready yet (opened from a chat card): seek once its metadata arrives.
+    if (target !== null && (!video.current || video.current.readyState < 1)) { pendingSeek.current = target; return; }
     if (target !== null) seek(target);
   };
 
+  // Opened from a sent-comments card in a chat: that comment in focus (its version, its second),
+  // its thread shown, once per comment asked for.
+  const openedAt = useRef<string | null>(null);
+  useEffect(() => {
+    if (!openAt || openedAt.current === openAt) return;
+    const c = comments.comments.find((x) => x.id === openAt);
+    if (!c) return;
+    openedAt.current = openAt;
+    setFilter(c.resolvedAt ? 'resolved' : 'open');
+    setSheetOpen(true);
+    focus(c);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the comment it waits for arrives
+  }, [openAt, comments.comments]);
+
   const landedAt = latest?.at ? Date.parse(latest.at) : null;
-  const sender = useSendComments(slug, a.title, '', (msg) => (vault ? askAboutAsset(bus, vault, slug, a.title, msg) : Promise.resolve(false)), Number.isFinite(landedAt) ? landedAt : null);
+  const sender = useSendComments(slug, a.title, '', (msg) => (vault ? askAboutAsset(bus, vault, slug, a.title, msg) : Promise.resolve(false)), 'asset', undefined, Number.isFinite(landedAt) ? landedAt : null);
 
   const render = async (kind: 'preview' | 'export' = 'preview') => {
     setError(null);
