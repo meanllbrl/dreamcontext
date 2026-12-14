@@ -41,7 +41,7 @@ import { appendSubagentStep } from './subagent-log.js';
 import { isInjectedUserText } from './codex-history.js';
 import { isCardFeedbackText } from '../chat-view-spec.js';
 import { expandSlash, slashCommandNames } from './slash.js';
-import { codexStorePlan, planLaunchArgs } from '../codex-mcp.js';
+import { codexStorePlan, planArgv, planLaunchArgs, probeCodexMcp, type CodexLiveServer } from '../codex-mcp.js';
 import { POLICY_GATE_ENV, SURFACE_ENV, capacityStep, capacityUntil, defaultSentId, getAdapter, markCapacity, shortPolicy, type FallbackFrame, type ModelInfo, type SurfacePolicy } from '../agent-runtime/index.js';
 
 export type AppContext = { key: string; text: string };
@@ -262,6 +262,8 @@ export interface StdioDeps {
   readonly codexKit?: (o: CodexKitOptions) => CodexKit;
   /** Tests: stands in for `codex mcp list --json`. */
   readonly listMcp?: () => CodexListedServer[] | null;
+  /** Tests: stands in for a transient Codex's `mcpServerStatus/list` (the sign-in state per server). */
+  readonly probeAuth?: typeof probeCodexMcp;
   /** Called by `/clear` after the fresh thread opened (consumes the handoff record). What it
    *  returns rides the NEXT turn as untrusted app context (the handoff banner). */
   readonly onRotated?: (nativeThreadId: string) => AppContext[] | void;
@@ -330,8 +332,10 @@ const ACK_STOP_MS = 1_000;
  * seconds to start, and a `failed` there told the pane, the health hook and the agent that working
  * servers were broken, and stopped the server's settle polling while they were still starting.
  */
-export function codexMcpRow(name: string, count: number | null | undefined): Record<string, unknown> {
+export function codexMcpRow(name: string, count: number | null | undefined, needsAuth = false): Record<string, unknown> {
   if (typeof count !== 'number') return { name, scope: 'dynamic', status: 'pending' };
+  // No tools, and Codex's own server status says it holds no sign-in: the state a Claude chat shows too.
+  if (count === 0 && needsAuth) return { name, scope: 'dynamic', status: 'needs-auth' };
   return { name, scope: 'dynamic', status: count > 0 ? 'connected' : 'failed', tools: Array.from({ length: count }, () => ({})) };
 }
 
@@ -596,10 +600,22 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
     if (args.tool !== 'codex') return [];
     const names = [...new Set([...(deps.brain ? ['dreamcontext'] : []), ...leanMcpNames(args.mcpConfig), ...(storePlan?.routes.map((r) => r.name) ?? [])])];
     const counts = await session.mcpToolCounts(names);
+    // A server that answered with no tools may just be signed out: Codex's own status says which.
+    const silent = names.filter((n) => counts.get(n) === 0);
+    const signedOut = silent.length ? await codexSignedOut(silent) : new Set<string>();
     return [
-      ...names.map((name) => codexMcpRow(name, counts.get(name))),
+      ...names.map((name) => codexMcpRow(name, counts.get(name), signedOut.has(name))),
       ...(storePlan?.left ?? []).filter((l) => !names.includes(l.name)).map((l) => ({ name: l.name, scope: 'dynamic', status: 'failed' })),
     ];
+  };
+  // One transient Codex, asked at most every 15 s, tells which tool-less servers hold no sign-in.
+  let authRead: { at: number; rows: CodexLiveServer[] | null } | null = null;
+  const codexSignedOut = async (silent: readonly string[]): Promise<Set<string>> => {
+    if (!authRead || Date.now() - authRead.at > 15_000) {
+      const rows = await (deps.probeAuth ?? probeCodexMcp)({ bin: binaryPath ?? (process.platform === 'win32' ? 'codex.cmd' : 'codex'), argv: storePlan ? planArgv(storePlan) : [], env: scrubbedCodexEnv(childEnv), cwd: args.cwd }).catch(() => null);
+      authRead = { at: Date.now(), rows };
+    }
+    return new Set((authRead.rows ?? []).filter((r) => silent.includes(r.name) && r.authStatus === 'not_logged_in').map((r) => r.name));
   };
   const relayPlan = hostRelayPlan({ policyStart: codexPolicyStart, mode: startMode, policy, cwd: args.cwd, privateTmp, env: childEnv });
   const relayDir = relayPlan?.dir ?? '';

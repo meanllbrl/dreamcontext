@@ -22,4 +22,10 @@ describe('codexMcpRow', () => {
   it('an answer with no tools is failed', () => {
     expect(codexMcpRow('posthog', 0)).toMatchObject({ name: 'posthog', status: 'failed', tools: [] });
   });
+
+  it('an answer with no tools from a server that holds no sign-in is needs-auth, not failed', () => {
+    expect(codexMcpRow('posthog', 0, true)).toEqual({ name: 'posthog', scope: 'dynamic', status: 'needs-auth' });
+    expect(codexMcpRow('posthog', 2, true).status).toBe('connected');
+    expect(codexMcpRow('posthog', null, true).status).toBe('pending');
+  });
 });
