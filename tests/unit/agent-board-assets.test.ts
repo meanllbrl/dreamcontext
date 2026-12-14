@@ -427,7 +427,7 @@ describe('CHAT_SURFACE_BRIEFING', () => {
  2026-12-14 (kural-yeri, memory v5 D6/D10/D13): +579 for the learn line's new scopes (`person`, `person-global`), the required `--paths` from the event tree, `--always`, and the one `dreamcontext guide <path>` sentence with its stop-once note → 16,400.
    */
   it('stays small enough to ride in every chat turn', () => {
-    expect(CHAT_SURFACE_BRIEFING.length).toBeLessThan(CEIL);
+    expect(CHAT_SURFACE_BRIEFING.length).toBeLessThan(16500);
   });
 
   /**
@@ -438,7 +438,7 @@ describe('CHAT_SURFACE_BRIEFING', () => {
    * is.
    */
   it('is the length its docstring claims — within a wording tweak', () => {
-    expect(Math.abs(CHAT_SURFACE_BRIEFING.length - ACTUAL)).toBeLessThanOrEqual(20);
+    expect(Math.abs(CHAT_SURFACE_BRIEFING.length - 16433)).toBeLessThanOrEqual(20);
   });
 
   /**

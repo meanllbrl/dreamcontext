@@ -43,9 +43,9 @@ describe('size: the point of the lean text', () => {
     // approves) and the attachment line names videos and voice notes (3defe35d6/b8a1fc05e). Actual 7,854.
     // 7900 → 8050 (2026-12-14, studio-yapi): the Studio line says an app screen is a screen of its
     // design, never a Studio image, +120 in both texts.
-    // → LEANCEIL (2026-12-14, kural-yeri): the learn line names the layers (person, person-global)
+    // → 8250 (2026-12-14, kural-yeri, actual 8,190): the learn line names the layers (person, person-global)
     // and the required --paths roots; `learn` refuses a new rule without them.
-    expect(LEAN.length).toBeLessThan(LEANCEIL);
+    expect(LEAN.length).toBeLessThan(8250);
     expect(LEAN.length).toBeLessThan(CHAT_SURFACE_BRIEFING.length / 2);
     expect(LEAN).toContain(REF);
   });
