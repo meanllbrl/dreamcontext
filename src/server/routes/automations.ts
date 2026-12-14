@@ -1,6 +1,5 @@
 import { syncRoutineNeeds } from '../../lib/super/inbox.js';
 import { isCodexAccountId } from '../../lib/t3-bridge/accounts.js';
-import { defaultToolId, getAdapter } from '../../lib/agent-runtime/index.js';
 import { telegramHub } from '../telegram/hub.js';
 import { deleteRoutine } from '../member-delete.js';
 import { IncomingMessage, ServerResponse } from 'node:http';
@@ -39,7 +38,7 @@ import {
   automationPath,
   getRunTarget,
   pathOccupied,
-  readManifestParts, runAccountIdOk, approveMadeHere } from '../../lib/automations/store.js';
+  readManifestParts, readToolChoice, approveMadeHere } from '../../lib/automations/store.js';
 import { getAgent, removeAgent } from '../../lib/agents/store.js';
 import { ownerEdit } from '../../lib/agents/amendments.js';
 import { agentKeyOf, readManifestFrontmatter } from '../../lib/agents/slot.js';
@@ -50,7 +49,7 @@ import { runLeavesNoSession, wouldStickToSession } from '../../lib/automations/l
 import { listRunSidecars } from '../../lib/automations/store.js';
 import type { AppRunBrief } from '../../lib/apps/brief.js';
 import { resolveRunSession, readSessionDigest } from '../../lib/automations/session.js';
-import { foreignRunEvidence } from '../../lib/automations/session-registry.js';
+import { foreignRunEvidence, readAutomationSession } from '../../lib/automations/session-registry.js';
 import {
   approvalFields,
   changedApprovalFields,
@@ -584,7 +583,7 @@ export async function handleAutomationsSession(
       sendError(res, 400, 'bad_run', 'run must be a positive integer (1 = most recent).');
       return;
     }
-    const resolved = resolveRunSession(readAutomationCache(contextRoot, manifest.slug), { runNumber });
+    const resolved = resolveRunSession(readAutomationCache(contextRoot, manifest.slug), { runNumber, slug: manifest.slug, projectRoot: dirname(contextRoot) });
     if (!resolved) {
       sendJson(res, 200, { session: null });
       return;
@@ -593,7 +592,8 @@ export async function handleAutomationsSession(
     // only once a session has produced a turn, and a run that never reached a
     // session has no id at all. The client renders the difference.
     // The cache is synced: its id opens a transcript only when this machine bound it to this slug.
-    const sessionId = offerableSession(manifest.slug, resolved.sessionId);
+    const sessionId = resolved.transcriptPath && resolved.sessionId
+      ? readAutomationSession(manifest.slug, resolved.sessionId) : null;
     const transcriptPath = sessionId ? resolved.transcriptPath : null;
     const digest = transcriptPath ? readSessionDigest(transcriptPath) : null;
     const phone = isPhoneSocket(req);
@@ -1106,23 +1106,6 @@ function readMode(v: unknown): AutomationMode | undefined {
   throw new AutomationError(`Invalid mode — must be one of: ${AUTOMATION_MODES.join(', ')}.`);
 }
 
-/** The tool and account a save asks for. Absent stays; `''` or null is Claude / no pin. */
-function readToolChoice(body: Record<string, unknown>): { tool: string | null | undefined; account: string | null | undefined } {
-  const t = body.tool;
-  // Any registered tool (plan gemini-esitlik D2): the default one (Claude) saves as null, every other
-  // one by its stored id (`gemini` as `antigravity`).
-  const adapter = typeof t === 'string' && t ? getAdapter(t) : null;
-  if (t !== undefined && t !== null && t !== '' && !adapter) throw new AutomationError('Invalid tool: Claude, Codex or Antigravity.');
-  const stored = adapter && adapter.id !== defaultToolId() ? adapter.storedIds[0] ?? adapter.id : null;
-  const a = body.account;
-  // No tool (or Claude): a pinned account is read as a Codex account id, as before.
-  const accountTool = stored ?? 'codex';
-  if (a !== undefined && a !== null && a !== '' && !(typeof a === 'string' && runAccountIdOk(accountTool, a))) throw new AutomationError('Invalid account.');
-  return {
-    tool: t === undefined ? undefined : stored,
-    account: a === undefined ? undefined : (a as string) || null,
-  };
-}
 
 function readEffort(v: unknown): EffortLevel | null | undefined {
   if (v === undefined) return undefined;
