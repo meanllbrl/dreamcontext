@@ -82,8 +82,16 @@ export const E5_TURN_ADD = 5;
  * e5 on the per-message turn (plan anlamca-arama-geri D9/D10): on only when the paid measurement on both
  * repos showed it catches more needed files without costing useful share, tokens or time. Off, every
  * `judgeShortlist` path is the installed cut's keyword-only shortlist and no model loads on a turn.
+ * Off since the 15 Dec measurement (tmp/olcum/anlamca-arama/RESULTS.md): Tilki caught more right files, but
+ * its child and member turns grew past +15 % recall tokens and dreamcontext caught no more needed files.
  */
-export const HOOK_DENSE_E5: boolean = true;
+export const HOOK_DENSE_E5: boolean = false;
+
+/** Test seam: the turn rule's tests run it with the gate on (it ships off). Never read from env. */
+let denseE5ForTest: boolean | null = null;
+export function setHookDenseE5ForTest(on: boolean | null): void {
+  denseE5ForTest = on;
+}
 
 /** The three raw ranked lists of one turn. */
 export interface TurnLists {
@@ -281,7 +289,7 @@ export async function judgeTurnLists(query: string, prev: string | null, corpus:
 
   // e5, behind its gate. Its state on this call comes from this call's own result.
   let e5: E5State = 'off';
-  if (o.turn && HOOK_DENSE_E5 && tier === 'local') {
+  if (o.turn && (denseE5ForTest ?? HOOK_DENSE_E5) && tier === 'local') {
     if (localReady(root)) {
       const [refreshed, qv] = await Promise.all([
         refreshEmbeddings(root, corpus, undefined, { additive: true, waitForLock: false, maxInlineEmbed: HOOK_MAX_INLINE_EMBED }).catch(() => null),

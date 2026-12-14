@@ -75,9 +75,13 @@ export function shortCause(cause: unknown): string {
   return line.length > 140 ? `${line.slice(0, 137)}...` : line;
 }
 
-/** The stages an `ok` at `stage` proves healthy: its own and the ones before it. */
+/**
+ * The stages an `ok` at `stage` proves healthy. A query and a passage embed run the same loaded model and
+ * tokenizer, so either one working clears both (and the load): after a repair, the one `embed refresh` that
+ * works must clear a query fault `doctor` recorded meanwhile. A load alone proves no embed.
+ */
 function clears(stage: E5Stage): E5Stage[] {
-  return stage === 'load' ? ['load'] : stage === 'index' ? ['index'] : ['load', stage];
+  return stage === 'load' ? ['load'] : stage === 'index' ? ['index'] : ['load', 'query', 'passage'];
 }
 
 function recordOk(path: string, stage: E5Stage): void {

@@ -54,12 +54,13 @@ describe('the state files', () => {
     expect(readModelHealth()).toMatchObject({ state: 'broken', stage: 'passage' });
   });
 
-  it('an ok clears only its own stage and the earlier ones', () => {
+  it('a load ok clears no embed fault; a query or passage ok clears both (one model, one tokenizer)', () => {
     recordModelBroken('query', 'q');
     recordModelOk('load');
     expect(readModelHealth()!.state).toBe('broken');
     recordModelOk('passage');
-    expect(readModelHealth()!.state).toBe('broken');
+    expect(readModelHealth()!.state).toBe('ok');
+    recordModelBroken('passage', 'p');
     recordModelOk('query');
     expect(readModelHealth()!.state).toBe('ok');
     recordModelBroken('load', 'l');

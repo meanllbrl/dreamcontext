@@ -31,7 +31,7 @@ vi.mock('../../src/lib/embeddings/store.js', async (orig) => ({
 
 import { buildCorpusCached } from '../../src/lib/recall-corpus-cache.js';
 import { docKey, type CorpusDoc } from '../../src/lib/recall.js';
-import { E5_TURN_ADD, judgeShortlist, shortlistFromWire, turnCandidateKeys } from '../../src/lib/recall-judged.js';
+import { E5_TURN_ADD, HOOK_DENSE_E5, judgeShortlist, setHookDenseE5ForTest, shortlistFromWire, turnCandidateKeys } from '../../src/lib/recall-judged.js';
 
 let dir: string;
 let root: string;
@@ -78,7 +78,22 @@ describe('turnCandidateKeys (the rule)', () => {
   });
 });
 
-describe('judgeShortlist with the e5 gate', () => {
+describe('as shipped (D10: the 15 Dec measurement failed the gate)', () => {
+  it('the gate is off: a turn is the keyword-only shortlist and no model runs', async () => {
+    expect(HOOK_DENSE_E5).toBe(false);
+    fake.ranked = [key('knowledge/meaning-0.md')];
+    const plain = await judgeShortlist(Q, null, corpus, root, { now: NOW });
+    const turn = await judgeShortlist(Q, null, corpus, root, { now: NOW, turn: true });
+    expect(fake.queries + fake.refreshes).toBe(0);
+    expect(turn.keys).toEqual(plain.keys);
+    expect(turn.channel).toBe('none');
+    expect(turn.e5).toBe('off');
+  });
+});
+
+describe('judgeShortlist with the e5 gate on (the rule, kept for a later round)', () => {
+  beforeAll(() => setHookDenseE5ForTest(true));
+  afterAll(() => setHookDenseE5ForTest(null));
   it('a turn: keyword list as before, e5 adds only unlisted files, never a done- or cancelled-kind task, strong stays keywords', async () => {
     const meaning = Array.from({ length: 8 }, (_, i) => key(`knowledge/meaning-${i}.md`));
     fake.ranked = [key('knowledge/checkout-flow.md'), key('state/old-dropped.md'), key('state/old-shipped.md'), key('state/live-doing.md'), ...meaning];
@@ -126,7 +141,8 @@ describe('judgeShortlist with the e5 gate', () => {
 describe('the e5 field over the wire', () => {
   it('survives shortlistFromWire; an older server without it parses with no field', async () => {
     fake.ranked = [];
-    const s = await judgeShortlist(Q, null, corpus, root, { now: NOW, turn: true });
+    setHookDenseE5ForTest(true);
+    const s = await judgeShortlist(Q, null, corpus, root, { now: NOW, turn: true }).finally(() => setHookDenseE5ForTest(null));
     expect(shortlistFromWire(JSON.parse(JSON.stringify(s)))?.e5).toBe('ok');
     const { e5: _drop, ...old } = JSON.parse(JSON.stringify(s));
     const parsed = shortlistFromWire(old);
