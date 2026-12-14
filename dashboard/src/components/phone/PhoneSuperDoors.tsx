@@ -105,6 +105,22 @@ export function phoneCardOf(kind: string, ref: string, title: string | undefined
   return k ? { path: ref, kind: k, title: title || baseName(ref) } : null;
 }
 
+/** What a card does on the phone: a project file opens in the full-screen viewer, an https page in
+ *  the phone's browser, anything else (a local server, a task or note card, the live browser) only
+ *  on the Mac (null).
+ *
+ *  THE ONE RULE for both doors to a card (owner 2026-12-10: "bu çiplerdeki sunumlar açılmıyor ama
+ *  aynı sunum stage'den gittiğimde açılıyor"): the Stage tab's rows (`stageEntries`) and the chips
+ *  under a Super answer (`phoneShowsOf` in TurnCardTiles) both read it, so a card never opens one
+ *  way from the Stage and another (or not at all) from the chat. Pure. */
+export function phoneOpenOf(kind: string, ref: string, title: string | undefined): { card: ChatPanelCard } | { url: string } | null {
+  if (kind === 'web' && /^https:\/\//i.test(ref)) return { url: ref };
+  // Any other address (http://localhost:5173, a custom scheme) is the Mac's: the phone cannot reach it.
+  if (/^[a-z][a-z0-9+.-]*:/i.test(ref)) return null;
+  const card = phoneCardOf(kind, ref, title);
+  return card ? { card } : null;
+}
+
 /**
  * The Stage tab's rows from the remote view, newest first. Pure. A group of presentable cards is
  * ONE row (a set of pictures swipes); an https page opens in the browser; a card with no address
@@ -116,7 +132,7 @@ export function stageEntries(stage: Pick<SuperStateView, 'containers' | 'groups'
   const grouped = new Set<string>();
   const out: StageEntry[] = [];
   const fromCards = (id: string, title: string, list: typeof stage.containers): StageEntry | null => {
-    const cards = list.map((c) => phoneCardOf(c.kind, c.ref, c.title)).filter((c): c is ChatPanelCard => c !== null);
+    const cards = list.map((c) => phoneOpenOf(c.kind, c.ref, c.title)).flatMap((o) => (o && 'card' in o ? [o.card] : []));
     if (cards.length === 0) return null;
     const kinds = new Set(cards.map((c) => c.kind));
     const what: StageEntry['what'] = kinds.size === 1 && kinds.has('image') ? 'pictures'
@@ -133,10 +149,11 @@ export function stageEntries(stage: Pick<SuperStateView, 'containers' | 'groups'
   }
   for (const c of stage.containers) {
     if (grouped.has(c.id) || NOT_SHOWN.has(c.kind)) continue;
-    if (c.kind === 'web' && /^https:\/\//i.test(c.ref)) {
-      let host = c.ref;
-      try { host = new URL(c.ref).host; } catch { /* the ref as it is */ }
-      out.push({ id: c.id, title: c.title || host, what: 'link', cards: [], url: c.ref });
+    const opens = phoneOpenOf(c.kind, c.ref, c.title);
+    if (opens && 'url' in opens) {
+      let host = opens.url;
+      try { host = new URL(opens.url).host; } catch { /* the ref as it is */ }
+      out.push({ id: c.id, title: c.title || host, what: 'link', cards: [], url: opens.url });
       continue;
     }
     const e = fromCards(c.id, c.title ?? '', [c]);

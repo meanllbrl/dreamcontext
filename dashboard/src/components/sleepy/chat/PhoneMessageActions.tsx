@@ -35,6 +35,8 @@ export const SWIPE_SLOP_PX = 10;
 export const SWIPE_REPLY_PX = 56;
 /** The message never travels further than this (it stretches with resistance past the arm point). */
 export const SWIPE_MAX_PX = 84;
+/** The spring home after a release runs this long (phoneChat.css: --pg-dur-base, 240 ms) plus a frame. */
+const SWIPE_HOME_MS = 260;
 /** A press held this long, still, opens the actions. */
 export const LONG_PRESS_MS = 450;
 
@@ -115,7 +117,7 @@ export function usePhoneMessageGestures({ enabled, onReply, pressOk }: {
   };
   const reset = (row: HTMLElement) => {
     place(row, 0, true);
-    window.setTimeout(() => { if (!press.current || press.current.row !== row) { row.removeAttribute('data-swiping'); row.removeAttribute('data-swipe-back'); } }, 220);
+    window.setTimeout(() => { if (!press.current || press.current.row !== row) { row.removeAttribute('data-swiping'); row.removeAttribute('data-swipe-back'); } }, SWIPE_HOME_MS);
   };
   const end = useCallback(() => {
     const p = press.current;

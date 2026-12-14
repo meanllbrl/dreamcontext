@@ -423,7 +423,8 @@ body[data-phone-glass] .pg-shared-seg { align-self: stretch; }
    selection stay off (Copy is in the sheet). */
 body[data-phone-glass] [data-pg-msg] { position: relative; touch-action: pan-y pinch-zoom; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 body[data-phone-glass] [data-pg-msg][data-swiping] > :not(.pg-swipe-reply) { transform: translate3d(var(--pg-swipe-x, 0px), 0, 0); }
-body[data-phone-glass] [data-pg-msg][data-swipe-back] > :not(.pg-swipe-reply) { transition: transform var(--pg-dur-fast) var(--pg-ease); }
+/* Released, the message springs home (Telegram's short overshoot, owner 2026-12-10), not a flat slide. */
+body[data-phone-glass] [data-pg-msg][data-swipe-back] > :not(.pg-swipe-reply) { transition: transform var(--pg-dur-base) var(--pg-ease-overshoot); }
 body[data-phone-glass] .pg-swipe-reply {
   position: absolute;
   top: 50%;

@@ -30,6 +30,13 @@ describe('swipe to reply', () => {
     expect(swipeIntent(-12, 20)).toBe('scroll');
     expect(swipeIntent(30, 2)).toBe('scroll');
   });
+  it('released, the message springs home with a short overshoot (owner 10 Dec, "Telegram gibi"), and the phone CSS alone carries it', () => {
+    const css = read('dashboard/src/components/phone/phoneChat.css');
+    expect(css).toContain('body[data-phone-glass] [data-pg-msg][data-swipe-back] > :not(.pg-swipe-reply) { transition: transform var(--pg-dur-base) var(--pg-ease-overshoot); }');
+    // The gestures and their CSS live only under the phone's glass face: the Mac is untouched.
+    expect(css).not.toMatch(/^\s*\[data-pg-msg\]/m);
+    expect(read('dashboard/src/components/sleepy/chat/PhoneMessageActions.tsx')).toContain('}, SWIPE_HOME_MS);');
+  });
   it('the row follows the finger to the arm point, then resists, and never passes its cap', () => {
     expect(swipeOffset(-10)).toBe(0);
     expect(swipeOffset(40)).toBe(40);

@@ -4,7 +4,7 @@ import { usePhoneGlass } from '../../../hooks/usePhoneLayout';
 import { PresentPreview } from '../chat/PresentRow';
 import type { ChatPanelCard, ChatPanelPresentation } from '../chat/chatPanelStore';
 import { PhonePresent } from '../../phone/PhonePresent';
-import { phoneCardOf, ViewerLayer } from '../../phone/PhoneSuperDoors';
+import { phoneOpenOf, ViewerLayer } from '../../phone/PhoneSuperDoors';
 import { useI18n } from '../../../context/I18nContext';
 import { useVaultId } from '../../../context/VaultContext';
 import { agentFileUrl, THUMB_SMALL } from '../../../api/client';
@@ -118,6 +118,13 @@ export function TurnCardTiles({ turn, superSid, onOpenFile }: {
     tile.kind === 'card' ? [tile.card] : tile.cards;
   const clickOf = (tile: TurnTile): (() => void) | null => {
     const first = cardsOf(tile)[0];
+    // The glass phone: a chip left beside the drawn preview opens the way its Stage row does
+    // (phoneOpenOf), an https page in the phone's browser; a Mac-only card does not open here,
+    // never into the Mac's full-screen view, which has nothing to draw on the phone.
+    if (phone) {
+      const url = cardsOf(tile).map((c) => phoneOpenOf(c.kind, c.ref, cardName(c))).find((o): o is { url: string } => !!o && 'url' in o)?.url;
+      return url ? () => { window.open(url, '_blank', 'noopener,noreferrer'); } : null;
+    }
     // A presentation of pictures opens as one wherever a stage is up (the phone's Super page too).
     if (onStage || (stage && isPresentationTile(tile))) {
       if (tile.kind === 'reopen') return () => { void stage!.reopen(tile.cards); };
@@ -145,7 +152,7 @@ export function TurnCardTiles({ turn, superSid, onOpenFile }: {
         }
         const click = clickOf(tile);
         const asPresentation = !!stage && isPresentationTile(tile);
-        const hint = !click ? name
+        const hint = !click ? (phone ? t('phone.stage.macOnly') : name)
           : asPresentation ? t('super.turnCards.present')
           : !onStage ? t('super.turnCards.full')
           : tile.kind === 'reopen' ? t('super.turnCards.reopen')
@@ -220,12 +227,13 @@ export function phoneShowsOf(tiles: readonly TurnTile[], gone: ReadonlySet<strin
     let any = false;
     for (const c of list) {
       if (gone.has(c.id)) continue;
-      // A web address (https, a localhost server) is no project file: it stays a chip, whose tap
-      // opens the page itself, as the Stage tab keeps it out of the viewer too.
-      if (!isProjectFileCard(c)) continue;
-      const card = phoneCardOf(c.kind, c.ref, cardName(c));
-      if (!card || cards.some((x) => x.path === card.path)) continue;
-      cards.push(card);
+      // The Stage tab's own rule (phoneOpenOf): a web address stays a chip, whose tap opens the page
+      // in the phone's browser, as the Stage row does; a Mac-only card stays a chip that says so.
+      const opens = phoneOpenOf(c.kind, c.ref, cardName(c));
+      const card = opens && 'card' in opens ? opens.card : null;
+      if (!card) continue;
+      // Shown already (the same file twice): still drawn, never left behind as a chip.
+      if (!cards.some((x) => x.path === card.path)) cards.push(card);
       any = true;
     }
     if (!any) rest.push(tile);
