@@ -148,6 +148,13 @@ function print(r: CallResult, verb?: string): void {
   if (result && typeof result.warning === 'string' && result.notEnded === true) process.stderr.write(`END REFUSED: ${result.warning}\n`);
   // `room say` of a member's request whose result left their profile: held for the owner, not posted.
   if (result && result.pendingReview === true) process.stderr.write('NOT POSTED: the result goes beyond what the owner lets this person see; it waits on his draft card (he sends or drops it). Never say it again.\n');
+  // `room say` that left a part out: each part and why, on stderr too (never a bare notSent).
+  if (result && Array.isArray(result.notSent) && result.notSent.length) {
+    const why = (result.why ?? {}) as Record<string, unknown>;
+    const parts = (result.notSent as unknown[]).map((n) => `${String(n)}: ${String(why[String(n)] ?? 'no reason given')}`);
+    const sent = Array.isArray(result.sent) && result.sent.length ? result.sent.join(', ') : 'nothing';
+    process.stderr.write(`NOT SENT: ${parts.join('; ')}. Sent now: ${sent}. A new say of this request posts only what did not go.\n`);
+  }
   // A start still waiting for the window is NOT started, and not failed either: said as such.
   if (result && result.started === false && result.pending === true) process.stderr.write(`CHILD NOT STARTED YET: waiting for the window to open it (by ${typeof result.until === 'number' ? new Date(result.until).toLocaleTimeString() : 'its deadline'}); never tell the owner it started\n`);
   else if (result && result.started === false) process.stderr.write(`CHILD DID NOT START: ${String(result.startError)}\n`);

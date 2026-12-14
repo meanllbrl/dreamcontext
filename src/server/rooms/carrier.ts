@@ -59,6 +59,9 @@ export interface AgentLink {
 
 export type CarrierKind = 'telegram' | 'slack';
 
+/** What a file into a room came to; `why` only when it did not land and the carrier knows. */
+export type RoomFileSent = { ok: true } | { ok: false; why?: string };
+
 export interface RoomCarrier {
   readonly kind: CarrierKind;
   /** The room's key under the binding's `rooms/` folder. */
@@ -82,8 +85,9 @@ export interface RoomCarrier {
   react(msgId: string): Promise<boolean>;
   /** The room sees the bot working. */
   typing(action?: 'typing' | 'record_voice'): void;
-  /** A file or picture into the room; false when it did not land. Never called when `files` is false. */
-  file(f: { file: UploadFile; photo: boolean }, thread?: string): Promise<boolean>;
+  /** A file or picture into the room: `ok` false when it did not land, with the reason the owner's
+   *  `room say` reads (`why`, plain words, never a token). Never called when `files` is false. */
+  file(f: { file: UploadFile; photo: boolean }, thread?: string): Promise<RoomFileSent>;
   /** A voice note into the room; false when it did not land. Never called when `voices` is false. */
   voice(v: { caption: string; ogg: Buffer; seconds: number }, thread?: string): Promise<boolean>;
   /** The carrier sends files and voice notes (Telegram yes, Slack v1 no). */

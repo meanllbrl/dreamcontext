@@ -346,6 +346,7 @@ export function AgentLine({ a }: { a: SlackAgentStatus | null }) {
   const { t } = useI18n();
   if (!a || a.state === 'created') return <p className="slk-row-sub">{t('slack.agent.notIn')}</p>;
   if (a.state === 'url-set') return <p className="slk-row-sub">{t('slack.agent.waitAllow')}</p>;
+  if (a.missingScopes?.length) return <p className="slk-row-sub" data-testid="slack-rescope">{t('slack.agent.rescope')}</p>;
   if (a.channels === null) return <p className="slk-row-sub">{t('slack.channels.unknown')}</p>;
   if (!a.channels.length) return <p className="slk-row-sub">{t('slack.channels.none').replace('{name}', a.name)}</p>;
   return <p className="slk-row-sub">{a.channels.map((c) => `#${c.name}`).join(', ')}</p>;
@@ -354,6 +355,7 @@ export function AgentLine({ a }: { a: SlackAgentStatus | null }) {
 /** The row's end: "In Slack", "Waiting on you", or the Add to Slack button. */
 export function AgentAction({ status: s, target, a }: { status: SlackStatusView; target: string; a: SlackAgentStatus | null }) {
   const { t } = useI18n();
+  if (a?.state === 'installed' && a.missingScopes?.length) return <ReAddButton target={target} disabledWhy={hostWhy(s.host, t)} />;
   if (a?.state === 'installed') return <span className="acc-chip slk-chip--good">{t('slack.agent.in')}</span>;
   if (a?.state === 'url-set') return <span className="acc-chip slk-chip--wait">{t('slack.agent.waiting')}</span>;
   return <AddButton target={target} disabledWhy={hostWhy(s.host, t)} />;
@@ -370,6 +372,24 @@ export function AddButton({ target, disabledWhy }: { target: string; disabledWhy
     <div className="slk-add">
       <button type="button" className="acc-btn acc-btn--primary" onClick={() => void run()} disabled={busy || !!disabledWhy} data-testid={`slack-add-${target}`}>
         {busy ? t('slack.add.busy') : t('slack.add')}
+      </button>
+      {disabledWhy && <p className="acc-hint slk-why">{disabledWhy}</p>}
+      {error && <p className="acc-error" role="alert">{error}</p>}
+    </div>
+  );
+}
+
+/**
+ * "Add to Slack again": an installed app made before some scopes joined the manifest. The same
+ * press as Add (today's manifest pushed, then Slack's Allow), which grants the missing scopes.
+ */
+export function ReAddButton({ target, disabledWhy }: { target: string; disabledWhy: string | null }) {
+  const { t } = useI18n();
+  const { busy, error, run } = useAdd(target);
+  return (
+    <div className="slk-add">
+      <button type="button" className="acc-btn acc-btn--primary" onClick={() => void run()} disabled={busy || !!disabledWhy} data-testid={`slack-readd-${target}`}>
+        {busy ? t('slack.add.busy') : t('slack.add.again')}
       </button>
       {disabledWhy && <p className="acc-hint slk-why">{disabledWhy}</p>}
       {error && <p className="acc-error" role="alert">{error}</p>}

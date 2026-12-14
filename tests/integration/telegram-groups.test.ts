@@ -535,7 +535,7 @@ describe('a room request (D6, D7, criterion 5)', () => {
     await vi.waitFor(() => expect(readRoom(scopeOfContextRoot(root), 'super', GROUP, home).requests[0].status).toBe('approved'), { timeout: 5000 });
     expect(await rooms.say({ root, superId: 'm:ua-manager' as never }, id, 'Bitti.')).toMatchObject({ ok: false, error: 'not_your_request' });
     expect(await rooms.say({ root: join(project, 'other'), superId: 'main' }, id, 'Bitti.')).toMatchObject({ ok: false, error: 'unknown_request' });
-    expect(await rooms.say({ root, superId: 'main' }, id, `Bitti, ${root}/state/x.md güncellendi.`)).toEqual({ ok: true, group: 'Ürün ekibi' });
+    expect(await rooms.say({ root, superId: 'main' }, id, `Bitti, ${root}/state/x.md güncellendi.`)).toEqual({ ok: true, group: 'Ürün ekibi', sent: ['text'] });
     expect(groupTexts()).toContain('Bitti, state/x.md güncellendi.');
     expect(privateTexts().some((t) => t.includes('«Ürün ekibi» grubuna yazıldı'))).toBe(true);
     expect(await rooms.say({ root, superId: 'main' }, id, 'Bir daha.')).toMatchObject({ ok: false, error: 'already_said' });
@@ -637,7 +637,7 @@ describe('a room request (D6, D7, criterion 5)', () => {
     tg.failing.delete('sendMessage');
     expect(readRoom(scopeOfContextRoot(root), 'super', GROUP, home).requests[0].status).toBe('approved');
     expect(echoes()).toBe(0);
-    expect(await rooms.say({ root, superId: 'main' }, id, 'Bitti.')).toEqual({ ok: true, group: 'Ürün ekibi' });
+    expect(await rooms.say({ root, superId: 'main' }, id, 'Bitti.')).toEqual({ ok: true, group: 'Ürün ekibi', sent: ['text'] });
     expect(echoes()).toBe(1);
     expect(await rooms.say({ root, superId: 'main' }, id, 'Bir daha.')).toMatchObject({ ok: false, error: 'already_said' });
   });
@@ -992,7 +992,7 @@ describe('a result in the group speaks and shows, as in his private chat (owner 
     speakWith(async (t) => { spoken.push(t); return { ok: true, ogg: Buffer.from('OggS-fake'), seconds: 3.2 }; });
     const id = await approvedId();
     const r = await rooms.say({ root, superId: 'main' }, id, `Özet hazır.\n\n\`\`\`dream-voice Haftanın özeti\nBu hafta iki iş bitti, ${root}/state/x.md güncellendi.\n\`\`\``);
-    expect(r).toEqual({ ok: true, group: 'Ürün ekibi' });
+    expect(r).toEqual({ ok: true, group: 'Ürün ekibi', sent: ['text', 'voice'] });
     expect(spoken).toEqual(['Bu hafta iki iş bitti, state/x.md güncellendi.']);
     const voice = groupSends().find((c) => c.method === 'sendVoice');
     expect(voice).toBeTruthy();
@@ -1006,7 +1006,7 @@ describe('a result in the group speaks and shows, as in his private chat (owner 
   it('a voice that cannot be made sends its words as text, and the owner hears why privately', async () => {
     speakWith(async () => ({ ok: false, reason: 'no_key' }));
     const id = await approvedId();
-    expect(await rooms.say({ root, superId: 'main' }, id, '```dream-voice\nİki iş bitti.\n```')).toEqual({ ok: true, group: 'Ürün ekibi' });
+    expect(await rooms.say({ root, superId: 'main' }, id, '```dream-voice\nİki iş bitti.\n```')).toEqual({ ok: true, group: 'Ürün ekibi', sent: ['voice'] });
     expect(groupTexts()).toContain('İki iş bitti.');
     expect(groupSends().some((c) => c.method === 'sendVoice')).toBe(false);
     await vi.waitFor(() => expect(privateTexts().some((t) => t.includes('sesli mesaj gidemedi'))).toBe(true));
@@ -1028,7 +1028,7 @@ describe('a result in the group speaks and shows, as in his private chat (owner 
       expect(await rooms.say({ root, superId: 'main' }, id, 'Bak.', [bad])).toMatchObject({ ok: false, error: 'bad_file' });
     }
     expect(groupSends().length).toBe(before);
-    expect(await rooms.say({ root, superId: 'main' }, id, 'Grafik ekte.', [png])).toEqual({ ok: true, group: 'Ürün ekibi' });
+    expect(await rooms.say({ root, superId: 'main' }, id, 'Grafik ekte.', [png])).toEqual({ ok: true, group: 'Ürün ekibi', sent: ['text', 'grafik.png'] });
     expect(groupSends().some((c) => c.method === 'sendPhoto')).toBe(true);
     expect(tg.uploads.find((u) => u.method === 'sendPhoto')?.name).toBe('grafik.png');
     expect(groupTexts()).toContain('Grafik ekte.');
@@ -1042,7 +1042,7 @@ describe('a result in the group speaks and shows, as in his private chat (owner 
     const before = groupSends().length;
     for (const b of bad) expect(await rooms.say({ root, superId: 'main' }, id, 'Bak.', [b]), b).toMatchObject({ ok: false, error: 'bad_file' });
     expect(groupSends().length).toBe(before);
-    expect(await rooms.say({ root, superId: 'main' }, id, 'Sayfa ekte.', [put('_dream_context/knowledge/yeni.md', '# Yeni')])).toEqual({ ok: true, group: 'Ürün ekibi' });
+    expect(await rooms.say({ root, superId: 'main' }, id, 'Sayfa ekte.', [put('_dream_context/knowledge/yeni.md', '# Yeni')])).toEqual({ ok: true, group: 'Ürün ekibi', sent: ['text', 'yeni.md'] });
     expect(groupSends().some((c) => c.method === 'sendDocument')).toBe(true);
   });
 
@@ -1053,19 +1053,22 @@ describe('a result in the group speaks and shows, as in his private chat (owner 
     writeFileSync(pdf, 'PDF');
     tg.failing.set('sendDocument', 400);
     const r = await rooms.say({ root, superId: 'main' }, id, 'Rapor ekte.', [pdf]);
-    expect(r).toEqual({ ok: true, group: 'Ürün ekibi', notSent: ['rapor.pdf'] });
+    expect(r).toEqual({ ok: true, group: 'Ürün ekibi', sent: ['text'], notSent: ['rapor.pdf'], why: { 'rapor.pdf': 'Telegram did not take the file' } });
     expect(readRoom(scopeOfContextRoot(root), 'super', GROUP, home).requests[0].status).toBe('approved');
     await vi.waitFor(() => expect(privateTexts().some((t) => t.includes('Gitmeyen: rapor.pdf'))).toBe(true));
     expect(privateTexts().some((t) => t.includes('📎'))).toBe(false);
     tg.failing.delete('sendDocument');
-    expect(await rooms.say({ root, superId: 'main' }, id, '', [pdf])).toEqual({ ok: true, group: 'Ürün ekibi' });
+    // The same say again (owner 2026-12-14: his retry posted the text twice): only the file goes.
+    const texts = groupTexts().filter((t) => t === 'Rapor ekte.').length;
+    expect(await rooms.say({ root, superId: 'main' }, id, 'Rapor ekte.', [pdf])).toEqual({ ok: true, group: 'Ürün ekibi', sent: ['rapor.pdf'], alreadySent: ['text'] });
+    expect(groupTexts().filter((t) => t === 'Rapor ekte.').length).toBe(texts);
     expect(readRoom(scopeOfContextRoot(root), 'super', GROUP, home).requests[0].status).toBe('done');
   });
 
   it('a long result full of & < > lands whole, over as many messages as it needs (r1, r2)', async () => {
     const id = await approvedId();
     const before = groupSends().length;
-    expect(await rooms.say({ root, superId: 'main' }, id, '<&>'.repeat(1500))).toEqual({ ok: true, group: 'Ürün ekibi' });
+    expect(await rooms.say({ root, superId: 'main' }, id, '<&>'.repeat(1500))).toEqual({ ok: true, group: 'Ürün ekibi', sent: ['text'] });
     const sent = groupSends().slice(before).filter((c) => c.method === 'sendMessage').map((c) => String(c.params.text));
     expect(sent.length).toBeGreaterThan(1);
     expect(Math.max(...sent.map((t) => t.length))).toBeLessThanOrEqual(4096);
@@ -1078,7 +1081,7 @@ describe('a result in the group speaks and shows, as in his private chat (owner 
     const pdf = join(project, 'rapor.pdf');
     writeFileSync(pdf, 'PDF');
     tg.failing.set('sendDocument', 400);
-    expect(await rooms.say({ root, superId: 'main' }, id, '&'.repeat(5000), [pdf])).toEqual({ ok: true, group: 'Ürün ekibi', notSent: ['rapor.pdf'] });
+    expect(await rooms.say({ root, superId: 'main' }, id, '&'.repeat(5000), [pdf])).toEqual({ ok: true, group: 'Ürün ekibi', sent: ['text'], notSent: ['rapor.pdf'], why: { 'rapor.pdf': 'Telegram did not take the file' } });
     await vi.waitFor(() => expect(privateTexts().some((t) => t.includes('grubuna yazıldı') && t.includes('Gitmeyen: rapor.pdf'))).toBe(true));
     expect(Math.max(...privateTexts().map((t) => t.length))).toBeLessThanOrEqual(4096);
   });
@@ -1090,7 +1093,7 @@ describe('a result in the group speaks and shows, as in his private chat (owner 
     const png = join(shots, 'ekran.png');
     writeFileSync(png, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]));
     try {
-      expect(await rooms.say({ root, superId: 'main' }, id, `Ekran görüntüsü:\n\n![Ana sayfa](${png})`)).toEqual({ ok: true, group: 'Ürün ekibi' });
+      expect(await rooms.say({ root, superId: 'main' }, id, `Ekran görüntüsü:\n\n![Ana sayfa](${png})`)).toEqual({ ok: true, group: 'Ürün ekibi', sent: ['text', 'ekran.png'] });
       expect(groupSends().some((c) => c.method === 'sendPhoto')).toBe(true);
       expect(tg.uploads.find((u) => u.method === 'sendPhoto')?.name).toBe('ekran.png');
       expect(groupTexts()).toContain('Ekran görüntüsü:');
@@ -1118,7 +1121,7 @@ describe('a result in the group speaks and shows, as in his private chat (owner 
   it('a key-shaped text never reaches the group, even in his own result', async () => {
     const id = await approvedId();
     const key = `sk-ant-api03-${'A'.repeat(40)}`;
-    expect(await rooms.say({ root, superId: 'main' }, id, `Anahtar: ${key} ve funnel dönüşümü %4,2.`)).toEqual({ ok: true, group: 'Ürün ekibi' });
+    expect(await rooms.say({ root, superId: 'main' }, id, `Anahtar: ${key} ve funnel dönüşümü %4,2.`)).toEqual({ ok: true, group: 'Ürün ekibi', sent: ['text'] });
     const all = groupSends().map((c) => JSON.stringify(c.params)).join('\n');
     expect(all).not.toContain(key);
     expect(groupTexts().some((t) => t.includes('funnel dönüşümü %4,2.'))).toBe(true);

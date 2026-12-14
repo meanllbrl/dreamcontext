@@ -189,9 +189,13 @@ export async function setUpAgentApp(o: {
     // answered 200 from outside, yet no challenge came and every press stopped here), so the
     // challenge is never waited for; the ingress still marks one when it comes.
     markUrlSet(o.scope, o.target, home);
-  } else if (name !== app.name) {
+  } else {
+    // Every press on an app already made pushes today's manifest (name AND scopes), so the Allow
+    // that follows grants every scope the features use, an app made before one joined included.
     const up = await o.web.manifestUpdate(o.cfgToken, app.appId, slackAgentManifest(name, urls, urls.events(app.appId)));
-    if (up.ok) renameAgentApp(o.scope, o.target, name, home);
+    // Refused: the Allow would grant the old scopes again, so the press stops with Slack's reason.
+    if (!up.ok) return { ok: false, error: updateError(up.error), stage: 'update' };
+    if (name !== app.name) renameAgentApp(o.scope, o.target, name, home);
   }
   const now = agentApp(o.scope, o.target, home);
   if (!now) return { ok: false, error: 'not_kept', stage: 'verify' };

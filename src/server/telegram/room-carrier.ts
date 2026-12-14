@@ -65,7 +65,7 @@ export function telegramCarrier(hub: TelegramHub, ab: ActiveBinding, chatId: num
     line: (text) => hub.sendRoom(ab, chatId, 'room-line', escapeHtml(text)),
     react: (msgId) => hub.sendRoom(ab, chatId, 'room-react', msgId),
     typing: (action) => { void hub.sendRoom(ab, chatId, 'room-typing', action === 'record_voice' ? 'record_voice' : ''); },
-    file: (f) => hub.sendRoom(ab, chatId, 'room-file', '', { kind: 'file', file: f.file, photo: f.photo }),
+    file: async (f) => ({ ok: await hub.sendRoom(ab, chatId, 'room-file', '', { kind: 'file', file: f.file, photo: f.photo }) }),
     voice: (v) => hub.sendRoom(ab, chatId, 'room-voice', v.caption, { kind: 'voice', file: { name: 'ozet.ogg', data: v.ogg, contentType: 'audio/ogg' }, seconds: v.seconds }),
   };
 }

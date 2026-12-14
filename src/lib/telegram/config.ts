@@ -259,6 +259,9 @@ export interface RoomRequest {
   thread?: string;
   /** The owner's own message id (Telegram `message_id`, Slack `ts`): the working reaction goes on it. */
   msgId?: string;
+  /** `room say` parts that already landed (`text`, `voice`, a file's name): a retry of the parts
+   *  that did not land never posts these twice. */
+  said?: string[];
   /** The thread so far (its untagged messages and their files), data for the turn; '' or gone once closed. */
   context?: string;
 }
