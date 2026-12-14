@@ -12,7 +12,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
-  SLACK_CATCHUP_MS, SLACK_DEAD_CHANNEL_ERRORS, SLACK_DEAD_THREAD_ERRORS, SLACK_LABEL_TTL_MS, SLACK_TARGET_RE,
+  SLACK_BOT_SCOPES, SLACK_CATCHUP_MS, SLACK_DEAD_CHANNEL_ERRORS, SLACK_DEAD_THREAD_ERRORS, SLACK_LABEL_TTL_MS, SLACK_TARGET_RE,
   slackAgentKey, slackPerson, slackRoomKey, type SlackAgentApp, type SlackChannel, type SlackKind,
 } from '../../lib/slack/contract.js';
 import { readCursor, readSlackApps, readSlackConfig, listSlackScopes, tsAfter, tsOf, updateCursor } from '../../lib/slack/store.js';
@@ -52,7 +52,11 @@ export const SLACK_NOTICES = {
   reconnect: 'Slack needs you: open Settings › Slack and reconnect.',
   card: 'Someone on Slack is waiting for your answer. Open dreamcontext.',
   eventsOff: 'Slack is not passing messages to your agents right now. dreamcontext keeps trying; open Settings › Slack if it lasts.',
+  rescope: 'A Slack agent was added before its newest permissions, so it cannot post files or react yet. Open Settings › Slack and press "Add to Slack again" on it, once.',
 } as const;
+
+/** How long a token's granted scopes are trusted before Slack is asked again. */
+const SCOPES_TTL_MS = 10 * 60_000;
 
 /** Failed re-enable rounds (one a minute) before the owner is told. */
 const REENABLE_TELL_AFTER = 3;
@@ -85,6 +89,8 @@ export class SlackHubs {
   private chains = new Map<string, Promise<void>>();
   private links = new Map<string, AgentLink>();
   private told = new Set<string>();
+  /** Each installed agent's scope gap (SLACK_BOT_SCOPES it was never granted), by agent key. */
+  private scopeGaps = new Map<string, { at: number; missing: string[] }>();
   /** Slack files already saved, per project root then file id (a thread read again reuses them). */
   private savedFiles = new Map<string, Map<string, { path: string; heard: string }>>();
   private retry: ReturnType<typeof setTimeout> | null = null;
@@ -298,15 +304,21 @@ export class SlackHubs {
       typing: () => { /* Slack shows no typing for a bot's Web API posts */ },
       file: async (f, thread) => {
         const app = hub.app(scope, target);
-        if (!app?.botToken || app.state !== 'installed' || app.muted.includes(channel) || titleOf() === null) return false;
+        if (!app?.botToken || app.state !== 'installed') return { ok: false, why: 'this agent is not in Slack (Settings › Slack)' };
+        if (app.muted.includes(channel)) return { ok: false, why: 'this channel is muted for the agent' };
+        if (titleOf() === null) return { ok: false, why: 'the agent is no longer in this channel' };
         const r = await hub.web.uploadFile(app.botToken, channel, f.file, thread ? { thread } : {});
-        if (r.ok) { if (thread) hub.answeredIn(scope, target, channel, thread); return true; }
-        // An install made before `files:write`: the thread is told how to give it, once per agent.
+        if (r.ok) { if (thread) hub.answeredIn(scope, target, channel, thread); return { ok: true }; }
+        // An install made before `files:write`: the thread is told how to give it, once per agent,
+        // and the owner's `room say` reads the same fix.
         if (r.error === 'missing_scope') {
+          hub.scopeGaps.delete(slackAgentKey(scope, target));
           const k = `${slackAgentKey(scope, target)} files:write`;
           if (!hub.told.has(k)) { hub.told.add(k); await post('room-line', SLACK_NO_UPLOAD_LINE, thread); }
+          return { ok: false, why: `the Slack app "${app.name}" was added before it could post files (no files:write): the owner presses "Add to Slack again" on it in Settings › Slack, once` };
         }
-        return false;
+        if (r.error === 'too_large') return { ok: false, why: 'the file is too large for Slack' };
+        return { ok: false, why: `Slack refused the upload${r.detail ? ` (${r.detail})` : ''}` };
       },
       voice: async () => false,
     };
@@ -468,6 +480,10 @@ export class SlackHubs {
       return { ok: false, error: claim.error };
     }
     try { recordInstall(found.scope, found.target, ex.access_token, ex.bot_user_id, this.home); } catch { return { ok: false, error: 'not_kept' }; }
+    // A reinstall's Allow granted the manifest's scopes: the gap is read again, and told again if it stays.
+    this.scopeGaps.delete(slackAgentKey(found.scope, found.target));
+    this.told.delete(`${slackAgentKey(found.scope, found.target)} rescope`);
+    this.told.delete(`${slackAgentKey(found.scope, found.target)} files:write`);
     void this.channelsOf(found.scope, found.target, true).catch(() => undefined);
     return { ok: true };
   }
@@ -558,6 +574,39 @@ export class SlackHubs {
   async wake(): Promise<void> {
     await this.catchUp().catch(() => 0);
     await this.reEnable().catch(() => 0);
+    await this.tellScopeGaps().catch(() => undefined);
+  }
+
+  /**
+   * The scopes this agent's app needs (SLACK_BOT_SCOPES) that its token was never granted: an app
+   * added before a scope joined the list (files, the 👀 reaction). Slack adds a scope to a token
+   * only on the owner's Allow, never by a manifest update, so this is what Settings shows as
+   * "Add to Slack again". null = not installed, or Slack did not say.
+   */
+  async missingScopes(scope: string, target: string): Promise<string[] | null> {
+    const app = this.app(scope, target);
+    if (!app?.botToken || app.state !== 'installed') return null;
+    const key = slackAgentKey(scope, target);
+    const hit = this.scopeGaps.get(key);
+    if (hit && this.now() - hit.at < SCOPES_TTL_MS) return hit.missing;
+    const granted = await this.web.grantedScopes(app.botToken);
+    if (!granted) return null;
+    const have = new Set(granted);
+    const missing = SLACK_BOT_SCOPES.filter((x) => !have.has(x));
+    this.scopeGaps.set(key, { at: this.now(), missing });
+    return missing;
+  }
+
+  /** The owner hears once per agent that an app lacks scopes it needs (and where to give them). */
+  private async tellScopeGaps(): Promise<void> {
+    for (const { scope, target } of this.installed()) {
+      const k = `${slackAgentKey(scope, target)} rescope`;
+      if (this.told.has(k)) continue;
+      const missing = await this.missingScopes(scope, target);
+      if (!missing?.length) continue;
+      this.told.add(k);
+      this.notice(SLACK_NOTICES.rescope, 'warn');
+    }
   }
 
   private async readWindow(app: SlackAgentApp, ctx: AgentContext, channel: string, from: string, to: string | undefined, threads: Record<string, number>, floor: number): Promise<{ found: Found[]; whole: boolean; dead: boolean; deadThreads: string[] }> {

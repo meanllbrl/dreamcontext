@@ -3959,7 +3959,11 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     if (!r.ok) { refuse(res, r.status, r.error, r.message); return; }
     // A member's result the egress judge did not pass (slack-izin-profili G1b): nothing reached
     // the room; the owner holds it as a draft card.
-    ok(res, { group: r.group, ...(r.notSent ? { notSent: r.notSent } : {}), ...(r.pendingReview ? { pendingReview: true } : {}) });
+    // The runner's whole answer (RoomSayResult, owner-facing only): what went, what an earlier say
+    // already put there, and each part that did not go with its reason. Passed whole, so a field
+    // the runner adds never stops here again (owner 2026-12-14: a bare notSent with no reason).
+    const { ok: _ok, ...said } = r;
+    ok(res, said);
   },
   schedule: async (c, b, res) => {
     if (c.superId !== 'main') { refuse(res, 403, 'main_only', 'only the project\'s Super Agent sets the owner\'s scheduled jobs'); return; }

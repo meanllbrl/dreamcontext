@@ -27,6 +27,8 @@ const SLACK_FILES_URL_RE = /^https:\/\/files\.slack\.com\/[^\s]*$/;
 
 /** Why a file did not go into or come from Slack: `missing_scope` = an install made before the files scopes. */
 export type SlackFileError = 'missing_scope' | 'too_large' | 'failed';
+/** A refused upload: the kind, and Slack's own code (tokens scrubbed) when it gave one. */
+export type SlackUploadResult = { ok: true } | { ok: false; error: SlackFileError; detail?: string };
 
 export interface SlackWebOptions {
   fetch?: FetchLike;
@@ -120,6 +122,27 @@ export class SlackWeb {
   /** A token's own ids: team, user. */
   async authTest(token: string): Promise<SlackResult<{ team_id: string; team: string; user_id: string; user?: string }>> {
     return this.call('auth.test', token);
+  }
+
+  /**
+   * The bot scopes this token was actually granted (Slack's `x-oauth-scopes` header on any call),
+   * or null when Slack did not answer. An app made before a scope joined SLACK_BOT_SCOPES keeps its
+   * old grant until the owner allows it again: the manifest alone never adds a scope to a token.
+   */
+  async grantedScopes(botToken: string): Promise<string[] | null> {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), this.timeoutMs);
+    try {
+      const res = await this.fetchImpl(API + 'auth.test', { method: 'POST', headers: { Authorization: `Bearer ${botToken}` }, body: '', signal: ctl.signal });
+      const json = await res.json().catch(() => null) as { ok?: unknown } | null;
+      const h = res.headers.get('x-oauth-scopes');
+      if (!json || json.ok !== true || h === null) return null;
+      return h.split(',').map((x) => x.trim()).filter(Boolean);
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   // ── The app lifecycle (the owner's configuration token) ──
@@ -258,30 +281,30 @@ export class SlackWeb {
    * Channels only, like `send`. Needs `files:write`; an install made before it answers
    * `missing_scope`, which the caller turns into a plain line.
    */
-  async uploadFile(botToken: string, channel: string, file: { name: string; data: Uint8Array; contentType?: string }, o: { thread?: string } = {}): Promise<{ ok: true } | { ok: false; error: SlackFileError }> {
+  async uploadFile(botToken: string, channel: string, file: { name: string; data: Uint8Array; contentType?: string }, o: { thread?: string } = {}): Promise<SlackUploadResult> {
     if (!SLACK_CHANNEL_RE.test(channel)) return { ok: false, error: 'failed' };
     if (o.thread !== undefined && !SLACK_TS_RE.test(o.thread)) return { ok: false, error: 'failed' };
     if (!file.data.length) return { ok: false, error: 'failed' };
     const name = file.name.replace(/[\r\n/\\]/g, '_').slice(0, 120) || 'file';
     const got = await this.call<{ upload_url?: string; file_id?: string }>('files.getUploadURLExternal', botToken, { filename: name, length: file.data.length });
-    if (!got.ok) return { ok: false, error: got.error.startsWith('missing_scope') ? 'missing_scope' : 'failed' };
-    if (typeof got.upload_url !== 'string' || !SLACK_FILES_URL_RE.test(got.upload_url) || typeof got.file_id !== 'string') return { ok: false, error: 'failed' };
+    if (!got.ok) return { ok: false, error: got.error.startsWith('missing_scope') ? 'missing_scope' : 'failed', detail: got.error };
+    if (typeof got.upload_url !== 'string' || !SLACK_FILES_URL_RE.test(got.upload_url) || typeof got.file_id !== 'string') return { ok: false, error: 'failed', detail: 'no_upload_url' };
     const form = new FormData();
     form.set('file', new Blob([Uint8Array.from(file.data)], { type: file.contentType ?? 'application/octet-stream' }), name);
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), Math.max(this.timeoutMs, 60_000));
     try {
       const res = await this.fetchImpl(got.upload_url, { method: 'POST', headers: {}, body: form, signal: ctl.signal });
-      if (!res.ok) return { ok: false, error: 'failed' };
-    } catch {
-      return { ok: false, error: 'failed' };
+      if (!res.ok) return { ok: false, error: 'failed', detail: `upload_http_${res.status}` };
+    } catch (err) {
+      return { ok: false, error: 'failed', detail: (err as Error).name === 'AbortError' ? 'upload_timeout' : 'upload_network' };
     } finally {
       clearTimeout(timer);
     }
     const done = await this.call('files.completeUploadExternal', botToken, {
       files: JSON.stringify([{ id: got.file_id, title: name }]), channel_id: channel, thread_ts: o.thread,
     });
-    if (!done.ok) return { ok: false, error: done.error.startsWith('missing_scope') ? 'missing_scope' : 'failed' };
+    if (!done.ok) return { ok: false, error: done.error.startsWith('missing_scope') ? 'missing_scope' : 'failed', detail: done.error };
     return { ok: true };
   }
 

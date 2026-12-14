@@ -177,6 +177,9 @@ export function slackHostViewOf(
 /** One agent as a route returns it: never a secret. `channels` only for an installed agent (null = Slack did not answer). */
 export interface SlackAgentStatus extends SlackAgentView {
   channels: SlackChannel[] | null;
+  /** An installed app's SLACK_BOT_SCOPES its token was never granted (made before they joined):
+   *  the row offers "Add to Slack again". Empty or absent = nothing missing (or Slack did not say). */
+  missingScopes?: string[];
 }
 
 /** `GET /api/slack`: the Mac's connection and this project's agents. */

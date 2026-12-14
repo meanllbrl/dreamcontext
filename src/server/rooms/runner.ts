@@ -73,7 +73,7 @@ import { claudeJudge, judged, type AccessJudge } from '../access/judge-run.js';
 import {
   CAPTURE_TTL_MS, ROOM_OPEN_CARDS_MAX, claimCard, copyBotOf, getCard, newCardId, openCards, putCard, updateCard, type AccessCard, type CardChoice,
 } from '../access/cards.js';
-import { RoomRegistry, carrierName, type AgentLink, type RoomCarrier } from './carrier.js';
+import { RoomRegistry, carrierName, type AgentLink, type RoomCarrier, type RoomFileSent } from './carrier.js';
 import { telegramCarrier } from '../telegram/room-carrier.js';
 
 type Obj = Record<string, unknown>;
@@ -211,10 +211,11 @@ interface RoomState {
   stopped: boolean;
 }
 
-/** Owner-facing results of `room say`. `notSent`: the parts the room did not take (the rest did);
- *  the request stays open for a say of only those parts. `pendingReview`: a non-owner's result went
+/** Owner-facing results of `room say`. `sent`: the parts this say put in the room; `alreadySent`:
+ *  parts an earlier say of it already put there (skipped, never twice); `notSent` with `why`: the
+ *  parts the room did not take and the reason; the request stays open for a say of only those parts. `pendingReview`: a non-owner's result went
  *  to the owner as a draft card first (G1b). */
-export type RoomSayResult = { ok: true; group: string; notSent?: string[]; pendingReview?: true } | { ok: false; status: number; error: string; message: string };
+export type RoomSayResult = { ok: true; group: string; sent?: string[]; alreadySent?: string[]; notSent?: string[]; why?: Record<string, string>; pendingReview?: true } | { ok: false; status: number; error: string; message: string };
 
 /** Telegram's limit for one message, after the HTML escape. */
 const TG_TEXT_MAX = 4096;
@@ -947,7 +948,7 @@ export class RoomRunner {
         const brainReal = (this.deps.brain ?? quickBrainRoot)(root) ?? root;
         const mediaRoots = await Promise.resolve((this.deps.fileRoots ?? ((r: string) => superMediaRoots(r, this.hub.home)))(root)).catch(() => [] as string[]);
         const files = readRoomFiles(card.files, { projectRoot: dirname(root), mediaRoots, brain: brainReal, ...(this.deps.isGitIgnored ? { isGitIgnored: this.deps.isGitIgnored } : {}) });
-        if (files.ok) for (const f of files.files) parts.push(await this.fileTo(c, f, card.thread));
+        if (files.ok) for (const f of files.files) parts.push((await this.fileTo(c, f, card.thread)).ok);
       }
     }
     if (card.requestId) {
@@ -960,11 +961,11 @@ export class RoomRunner {
   }
 
   /** A file into a room; a carrier that takes none sends it to the owner privately (D4 Slack). */
-  private async fileTo(c: RoomCarrier, f: { file: UploadFile; photo: boolean }, thread?: string): Promise<boolean> {
-    if (c.files) return c.file(f, thread);
+  private async fileTo(c: RoomCarrier, f: { file: UploadFile; photo: boolean }, thread?: string): Promise<RoomFileSent> {
+    if (c.files) return c.file(f, thread).catch(() => ({ ok: false as const }));
     const sent = await c.agent.sendPrivateFile(f.file, f.photo).catch(() => false);
     if (sent) await c.line(ROOM_LINES.fileToOwner(await c.agent.ownerName()), thread);
-    return sent;
+    return { ok: sent };
   }
 
   // ── Requests (C5, D6, D7, D9) ──
@@ -1323,35 +1324,52 @@ export class RoomRunner {
     // not take keeps the request open for a say of just that part.
     const landed: string[] = [];
     const notSent: string[] = [];
+    const why: Record<string, string> = {};
+    // Parts an earlier say of this request already put in the room: never posted twice (a retry
+    // after a refused file sends only that file).
+    const before = new Set(req.said ?? []);
+    const skipped: string[] = [];
+    const sent: string[] = [];
     try {
       if (say) {
-        if (await this.sendLong(c, say, req.thread)) landed.push(say);
-        else notSent.push('text');
+        if (before.has('text')) skipped.push('text');
+        else if (await this.sendLong(c, say, req.thread)) { landed.push(say); sent.push('text'); }
+        else { notSent.push('text'); why.text = `${carrierName(c.kind)} did not take the text`; }
       }
       if (spoken?.text) {
-        const how = await this.speakTo(c, spoken, req.thread);
-        if (how) landed.push(`${how === 'voice' ? '🔊' : '🔊✎'} ${spoken.text}`);
-        else notSent.push('voice');
+        if (before.has('voice')) skipped.push('voice');
+        else {
+          const how = await this.speakTo(c, spoken, req.thread);
+          if (how) { landed.push(`${how === 'voice' ? '🔊' : '🔊✎'} ${spoken.text}`); sent.push('voice'); }
+          else { notSent.push('voice'); why.voice = `${carrierName(c.kind)} did not take the voice`; }
+        }
       }
       for (const f of files.files) {
-        if (await this.fileTo(c, f, req.thread)) landed.push(`📎 ${f.file.name}`);
-        else notSent.push(f.file.name);
+        if (before.has(f.file.name)) { skipped.push(f.file.name); continue; }
+        const r = await this.fileTo(c, f, req.thread);
+        if (r.ok) { landed.push(`📎 ${f.file.name}`); sent.push(f.file.name); }
+        else { notSent.push(f.file.name); why[f.file.name] = (!r.ok && r.why) || `${carrierName(c.kind)} did not take the file`; }
       }
-      // Done only once every part landed; a part refused leaves it approved, to say that part again.
-      if (landed.length && !notSent.length) {
-        const now = readRoom(ab.scope, ab.target, c.key, this.hub.home);
-        const cur = now.requests.find((q) => q.id === requestId);
-        if (cur) { cur.status = 'done'; cur.words = ''; delete cur.context; writeRoom(ab.scope, ab.target, now, this.hub.home); }
+      // What landed is kept on the request; done only once every part landed (now or before).
+      const now = readRoom(ab.scope, ab.target, c.key, this.hub.home);
+      const cur = now.requests.find((q) => q.id === requestId);
+      if (cur && (sent.length || !notSent.length)) {
+        if (!notSent.length && (sent.length || skipped.length)) { cur.status = 'done'; cur.words = ''; delete cur.context; delete cur.said; }
+        else cur.said = [...new Set([...(cur.said ?? []), ...sent])];
+        writeRoom(ab.scope, ab.target, now, this.hub.home);
       }
     } finally { this.saying.delete(requestId); }
-    if (!landed.length) return { ok: false, status: 502, error: 'not_sent', message: `${carrierName(c.kind)} did not confirm the message; say it again` };
+    if (!landed.length && !(skipped.length && !notSent.length)) {
+      return { ok: false, status: 502, error: 'not_sent', message: `${carrierName(c.kind)} did not take it: ${notSent.map((n) => `${n} (${why[n]})`).join('; ') || 'nothing new to post'}. Say only that part again.` };
+    }
+    if (!landed.length) { await this.promoteHeld(c); return { ok: true, group: title, sent: [], alreadySent: skipped }; }
     // His copy: what did not go FIRST (never lost to a cut), then what landed, quoted as far as
     // one message holds (the room has the whole of it).
     const head = [escapeHtml(ROOM_LINES.sayEcho(title)), ...(notSent.length ? [`<b>${escapeHtml(ROOM_LINES.notSentEcho(notSent.join(', ')))}</b>`] : [])].join('\n');
     const quote = splitEscaped(landed.join('\n\n'), 3800 - head.length);
     await ab.echo(`${head}\n<blockquote>${quote[0] ?? ''}${quote.length > 1 ? '…' : ''}</blockquote>`).catch(() => undefined);
     if (!notSent.length) await this.promoteHeld(c);
-    return { ok: true, group: title, ...(notSent.length ? { notSent } : {}) };
+    return { ok: true, group: title, sent, ...(skipped.length ? { alreadySent: skipped } : {}), ...(notSent.length ? { notSent, why } : {}) };
   }
 
   /** A result's text into the room, as many messages as it needs; true only when every one landed. */

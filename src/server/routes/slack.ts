@@ -82,7 +82,8 @@ async function agentsOf(scope: string, hub: SlackHubs | null): Promise<SlackAgen
   const out: SlackAgentStatus[] = [];
   for (const [target, a] of Object.entries(readSlackApps(scope).apps?.agents ?? {})) {
     const channels = a.state === 'installed' && hub ? await hub.channelsOf(scope, target).catch(() => null) : null;
-    out.push({ ...agentViewOf(target, a), channels });
+    const missing = a.state === 'installed' && hub ? await hub.missingScopes(scope, target).catch(() => null) : null;
+    out.push({ ...agentViewOf(target, a), channels, ...(missing?.length ? { missingScopes: missing } : {}) });
   }
   return out;
 }

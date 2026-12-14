@@ -21,6 +21,7 @@ import { readRoom, scopeOfContextRoot } from '../../src/lib/telegram/config.js';
 import { resetWindowControl } from '../../src/lib/window-control.js';
 import { _resetAccessMemory, personOf, writeAccess } from '../../src/lib/access/profiles.js';
 import { openCards } from '../../src/server/access/cards.js';
+import { SLACK_BOT_SCOPES } from '../../src/lib/slack/contract.js';
 import { readCursor, readSlackApps, readSlackConfig, forgetHeldSlackHashes } from '../../src/lib/slack/store.js';
 import { configAccess, saveConfigToken } from '../../src/lib/slack/config-token.js';
 import { setMuted, setUpAgentApp } from '../../src/lib/slack/apps.js';
@@ -341,6 +342,37 @@ describe('a Slack room request is Slack\'s own (slack-oda-gorunum)', () => {
     writeFileSync(join(project, '.studio', 'plan', 'index-v1.png'), PNG);
     expect(await rooms.say({ root, superId: 'main' }, req.id, 'Buyur.', ['.studio/plan/index-v1.png'])).toMatchObject({ ok: true });
     expect(slack.uploads()).toEqual([{ app: appId, channel: CH, thread: ts(1), title: 'index-v1.png' }]);
+  });
+
+  it('an app added before files:write: room say names the reason and the fix; a retry never posts the text twice (owner 2026-12-14)', async () => {
+    const appId = await install('super', 'acme Super');
+    superListens();
+    await slack.say(CH, msg('U0DENIZ', '<@U0BOTA> foto at', ts(1)));
+    await vi.waitFor(() => expect(readRoom(scope, 'super', `slack-${CH}`, home).requests[0]?.status).toBe('approved'), { timeout: 5000 });
+    const req = readRoom(scope, 'super', `slack-${CH}`, home).requests[0];
+    mkdirSync(join(project, '.studio', 'plan'), { recursive: true });
+    writeFileSync(join(project, '.studio', 'plan', 'index-v1.png'), PNG);
+    slack.refuse.set('files.getUploadURLExternal', 'missing_scope');
+    const r = await rooms.say({ root, superId: 'main' }, req.id, 'Buyur.', ['.studio/plan/index-v1.png']);
+    expect(r).toMatchObject({ ok: true, sent: ['text'], notSent: ['index-v1.png'] });
+    expect((r as { why: Record<string, string> }).why['index-v1.png']).toContain('Add to Slack again');
+    slack.refuse.delete('files.getUploadURLExternal');
+    const before = slack.posts().filter((p) => p.text === 'Buyur.').length;
+    expect(await rooms.say({ root, superId: 'main' }, req.id, 'Buyur.', ['.studio/plan/index-v1.png'])).toEqual({ ok: true, group: expect.any(String), sent: ['index-v1.png'], alreadySent: ['text'] });
+    expect(slack.posts().filter((p) => p.text === 'Buyur.').length).toBe(before);
+    expect(slack.uploads()).toEqual([{ app: appId, channel: CH, thread: ts(1), title: 'index-v1.png' }]);
+    expect(readRoom(scope, 'super', `slack-${CH}`, home).requests[0].status).toBe('done');
+  });
+
+  it('an installed app missing scopes the features use is found from its token, and the owner is told once', async () => {
+    await install('super', 'acme Super');
+    expect(await hubs.missingScopes(scope, 'super')).toEqual([]);
+    slack.granted = SLACK_BOT_SCOPES.filter((x) => x !== 'files:write' && x !== 'reactions:write');
+    (hubs as unknown as { scopeGaps: Map<string, unknown> }).scopeGaps.clear();
+    expect(await hubs.missingScopes(scope, 'super')).toEqual(['reactions:write', 'files:write']);
+    await hubs.wake();
+    await hubs.wake();
+    expect(banners.filter((n) => n.includes('Add to Slack again'))).toHaveLength(1);
   });
 });
 

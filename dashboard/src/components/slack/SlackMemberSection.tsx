@@ -6,7 +6,7 @@ import { DELETE_ARM_MS } from '../../lib/agentDraft';
 import { failureText } from '../../lib/failureText';
 import { useAgents } from '../../hooks/useAgents';
 import { agentOf, othersIn, slackAppLink, slackRoutes, useInvalidateSlack, useSlackStatus, SUPER_TARGET } from '../../api/slack';
-import { AddButton, AllowAgain, hostWhy } from './SlackSettings';
+import { AddButton, AllowAgain, ReAddButton, hostWhy } from './SlackSettings';
 import '../access/access.css';
 import './slack.css';
 
@@ -38,6 +38,12 @@ export function SlackMemberSection({ slug, name }: { slug: string; name: string 
         <p className={status.isError ? 'acc-error' : 'acc-hint'}>{status.isError ? t('slack.error.load') : t('slack.loading')}</p>
       ) : !s.connected ? (
         <p className="acc-hint" data-testid="slack-member-off">{t('slack.member.notConnected')}</p>
+      ) : a?.state === 'installed' && a.missingScopes?.length ? (
+        <>
+          <p className="acc-hint" data-testid="slack-member-rescope">{t('slack.agent.rescope')}</p>
+          <ReAddButton target={slug} disabledWhy={hostWhy(s.host, t)} />
+          <MemberChannels slug={slug} name={name} />
+        </>
       ) : a?.state === 'installed' ? (
         <MemberChannels slug={slug} name={name} />
       ) : (

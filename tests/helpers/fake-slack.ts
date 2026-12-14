@@ -10,6 +10,7 @@
 import { request } from 'node:http';
 import type { FetchLike } from '../../src/lib/slack/web.js';
 import type { SlackMessageLike } from '../../src/lib/slack/events.js';
+import { SLACK_BOT_SCOPES } from '../../src/lib/slack/contract.js';
 import { signSlack } from '../../src/lib/slack/signing.js';
 
 export const CFG_ACCESS = (n = 1) => `xoxe.xoxp-1-${'A'.repeat(20)}${n}`;
@@ -41,6 +42,8 @@ export class FakeSlack {
   /** conversations.replies per `<channel>:<thread>`. */
   replies: Record<string, SlackMessageLike[]> = {};
   refuse = new Map<string, string>();
+  /** The bot scopes Slack says a token holds (`x-oauth-scopes`); null = every scope the app asks for. */
+  granted: string[] | null = null;
   pageSize = 200;
   failOnPage = new Set<string>();
   failAlways = new Map<string, string>();
@@ -117,7 +120,8 @@ export class FakeSlack {
       return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ ok: true }) };
     }
     const json = await this.answer(method, token, params);
-    return { ok: true, status: 200, headers: { get: () => null }, json: async () => json };
+    const scopes = this.appOfToken(token) ? (this.granted ?? [...SLACK_BOT_SCOPES]).join(',') : null;
+    return { ok: true, status: 200, headers: { get: (n: string) => (n.toLowerCase() === 'x-oauth-scopes' ? scopes : null) }, json: async () => json };
   };
 
   private cfgOk(token: string): boolean { return token === CFG_ACCESS(this.cfgN); }
