@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useI18n } from '../../context/I18nContext';
 import { useVault } from '../../context/VaultContext';
 import { keyboardOwner, type OpenSheet } from '../../lib/sheetStack';
+import './Sheet.css';
 
 /**
  * Shared apps on the Apps page (paylasilan-app-ler plan r3): Share, Install, Settings, Update,

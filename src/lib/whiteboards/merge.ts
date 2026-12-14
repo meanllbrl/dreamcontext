@@ -114,16 +114,39 @@ export function stripTombstones(elements: readonly WhiteboardElement[]): Whitebo
 /**
  * How long a tombstone stays in the file: Excalidraw's own collab window (its
  * `DELETED_ELEMENT_TIMEOUT`). Every open page polls every few seconds, so by then each has
- * folded the deletion in; a later stale copy is refused by the ledger.
+ * folded the deletion in; a later stale copy is refused by the ledger. A day also keeps the
+ * owner's Ctrl+Z: the browser's undo finds a deleted element only while its tombstone is there.
  */
 export const TOMBSTONE_KEEP_MS = 24 * 60 * 60 * 1000;
 
 /**
+ * How long a tombstone an AGENT made (a CLI remove or redraw, `ops.ts` `tombstone`) stays. No
+ * browser Undo covers it, and agents that redraw a board's sections leave thousands an hour: the
+ * Memory board reached 18 MB, 20136 of its 22077 elements dead, in six hours, and stopped opening
+ * on a busy Mac (2026-12-14). Open pages poll every few seconds, so minutes are enough.
+ */
+export const AGENT_TOMBSTONE_KEEP_MS = 10 * 60 * 1000;
+
+/**
+ * The `customData` key an agent's tombstone carries: the version it was deleted at. The short
+ * keep applies only while the element still has that version, so an owner who undoes it in the
+ * browser and deletes it again gets the full day for that deletion.
+ */
+export const AGENT_GONE_KEY = 'dcAgentGone';
+
+/** How long `el`, a tombstone, stays: the agent's short window when it is an agent's deletion. */
+function keepMsOf(el: WhiteboardElement): number {
+  const gone = (el.customData as Record<string, unknown> | null | undefined)?.[AGENT_GONE_KEY];
+  return typeof gone === 'number' && gone === el.version ? AGENT_TOMBSTONE_KEEP_MS : TOMBSTONE_KEEP_MS;
+}
+
+/**
  * How long a purged id stays in the ledger. Past it, a stale copy is still caught where one can
  * come from: an open page lets go of what disk dropped (`DiskIdentities.takeGone`), and git sync
- * decides by the common ancestor ({@link mergeBoardElements}).
+ * decides by the common ancestor ({@link mergeBoardElements}). A day, not a week: the ledger
+ * lives in the board file too, and a redrawn board adds an entry per dropped tombstone.
  */
-export const PURGE_LEDGER_KEEP_MS = 7 * TOMBSTONE_KEEP_MS;
+export const PURGE_LEDGER_KEEP_MS = 24 * 60 * 60 * 1000;
 
 /** When an element was last touched (`updated`, ms), or null when it carries none: an age never
  *  known is never old, so such a tombstone is never purged. */
@@ -157,7 +180,7 @@ function prunable(el: WhiteboardElement, input: PruneInput): boolean {
   // `__proto__` is no ledger key (it would set the object's prototype): that tombstone stays.
   if (el.isDeleted !== true || el.id === '__proto__') return false;
   const at = updatedOf(el);
-  if (at === null || at >= input.now - TOMBSTONE_KEEP_MS) return false;
+  if (at === null || at >= input.now - keepMsOf(el)) return false;
   if (input.before && input.before.get(el.id) !== identityOf(el)) return false;
   return !input.keep?.has(el.id);
 }

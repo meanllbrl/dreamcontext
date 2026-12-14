@@ -398,6 +398,9 @@ export function useWhiteboardEditor(slug: string, keepView = true, openAt: 'fit'
   const qc = useQueryClient();
   const { isActive, vault } = useVault();
   const [load, setLoad] = useState<WhiteboardLoad>({ kind: 'loading' });
+  // Bumped by `retry`: a failed first load (a timeout on a busy Mac) is asked for again on a tap.
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
   const [saveState, setSaveState] = useState<SaveState>({ kind: 'saved' });
   const [bytes, setBytes] = useState<number | null>(null);
   /** The board its design themes come from (frontmatter, atomik zincir): the canvas draws its cards in them. */
@@ -472,7 +475,7 @@ export function useWhiteboardEditor(slug: string, keepView = true, openAt: 'fit'
       },
     );
     return () => { cancelled = true; };
-  }, [api, slug, vault, pictures]);
+  }, [api, slug, vault, pictures, attempt]);
 
   const ready = load.kind === 'ready' ? load : null;
 
@@ -724,5 +727,5 @@ export function useWhiteboardEditor(slug: string, keepView = true, openAt: 'fit'
   const flushAndWait = useCallback(async () => { await loopRef.current?.flushAndWait(); }, []);
   /** Read the board from disk now (after a sync brought a teammate's drawing in). */
   const refresh = useCallback(async () => { await loopRef.current?.poll(); }, []);
-  return { load, saveState, bytes, gone, onApi, onSceneChange, exportFile, pictures, flush, flushAndWait, refresh, placed, themeFrom };
+  return { load, saveState, bytes, gone, onApi, onSceneChange, exportFile, pictures, flush, flushAndWait, refresh, retry, placed, themeFrom };
 }
