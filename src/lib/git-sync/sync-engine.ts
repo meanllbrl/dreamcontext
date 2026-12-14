@@ -3,6 +3,7 @@ import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { readSetupConfig, readBrainLocal, writeBrainLocal, type SetupConfig } from '../setup-config.js';
 import * as git from './git.js';
+import { outwardSyncBlocked } from '../outward-sync-gate.js';
 import { APP_DATA_HELD_NOTE, APP_DATA_PULL_NOTE, appDataInPushRange, appsExcludeSpec, dropStagedAppData, incomingAppData, underApps } from '../apps/data-stage.js';
 import {
   afterAppDataPush, finishAppPulls, largeSharedApps, pendingSharedAppFiles, prepareAppPull, recoverAppPullsHeld, restoreTeamFiles, settleAppPulls, stageOutbound,
@@ -532,6 +533,12 @@ export async function runBrainSync(opts: SyncOptions, depsOverride: Partial<Sync
       scrub: EMPTY_SCRUB,
       note: 'Cloud sync is off for this project. Enable it with `dreamcontext brain enable` or in Settings.',
     };
+  }
+
+  // A copied brain (or sync switched off) never pushes to the real brain repo.
+  const held = outwardSyncBlocked(projectRoot);
+  if (held) {
+    return { action: 'disabled', scrub: EMPTY_SCRUB, note: `Brain sync: skipped, ${held}.` };
   }
 
   const mode = resolveMode(config);

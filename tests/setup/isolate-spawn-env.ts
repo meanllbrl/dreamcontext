@@ -6,6 +6,7 @@ import { setCapacityFactsForTests } from '../../src/lib/super/capacity.js';
 import { setMcpHomeRedirectForTests } from '../../src/lib/mcp-store.js';
 import { setBrowsersHomeRedirectForTests } from '../../src/lib/browser-profiles.js';
 import { setAppsReadRedirectForTests } from '../../src/lib/apps/registry.js';
+import { setOutwardGateHomesForTests } from '../../src/lib/outward-sync-gate.js';
 import { mkdtempSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,6 +29,14 @@ process.env.DREAMCONTEXT_SERVER_PID = String(process.pid);
 //     owner-only routes open for it. CI has no such variable, so those tests passed on the Mac and
 //     went red on Linux. A test that needs the desktop sets it itself.
 delete process.env.DREAMCONTEXT_DESKTOP;
+
+// 2b'. The outward-sync gate holds every GitHub/ClickUp/brain sync under DREAMCONTEXT_BRAIN_SYNC=0
+//      or a sleep eval, and treats an unanchored brain as a copy when a project REGISTERED on this
+//      Mac syncs to the same place. A suite run from such a shell, or on the owner's Mac (whose
+//      real projects sync to real repos the fixtures also name), must not hold the fixtures' syncs.
+delete process.env.DREAMCONTEXT_BRAIN_SYNC;
+delete process.env.DREAMCONTEXT_SLEEP_EVAL;
+setOutwardGateHomesForTests([mkdtempSync(join(tmpdir(), 'dc-test-gate-home-'))]);
 
 // 2c. An agent running the suite passes its own session markers (Claude Code's CLAUDECODE and
 //     CLAUDE_CODE_SESSION_ID, a Codex thread, the brain MCP mark) to every CLI the tests launch,

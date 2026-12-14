@@ -383,6 +383,11 @@ export interface BrainRepoConfig {
  * `_dream_context/state/.brain-local.json`, gitignored.
  */
 export interface BrainLocalState {
+  /**
+   * The real path this brain's outward syncs were set up for on THIS machine (see
+   * `outward-sync-gate.ts`): a folder copy carries the original's path and stays offline.
+   */
+  anchorPath?: string;
   /** Absolute path to the paired code repo on THIS machine — must never be pushed. */
   codeRepoPath?: string;
   lastSyncedSha?: string;
@@ -857,6 +862,7 @@ export function readBrainLocal(projectRoot: string): BrainLocalState {
   try {
     const parsed = JSON.parse(readFileSync(path, 'utf-8')) as Partial<BrainLocalState>;
     const out: BrainLocalState = {};
+    if (typeof parsed.anchorPath === 'string' && parsed.anchorPath) out.anchorPath = parsed.anchorPath;
     if (typeof parsed.codeRepoPath === 'string') out.codeRepoPath = parsed.codeRepoPath;
     if (typeof parsed.lastSyncedSha === 'string') out.lastSyncedSha = parsed.lastSyncedSha;
     if (typeof parsed.lastFetchAt === 'number') out.lastFetchAt = parsed.lastFetchAt;

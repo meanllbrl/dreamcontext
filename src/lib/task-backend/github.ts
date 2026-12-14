@@ -3,6 +3,7 @@ import { basename, dirname, join } from 'node:path';
 import matter from 'gray-matter';
 import { generateId, slugify } from '../id.js';
 import type { SetupConfig } from '../setup-config.js';
+import { outwardSyncBlocked } from '../outward-sync-gate.js';
 import { ApiAdapter } from './api-adapter.js';
 import { foldAscii } from '../fold-ascii.js';
 import {
@@ -524,6 +525,9 @@ export class GitHubTaskBackend extends LocalTaskBackend {
    * exists, creating NOTHING — the Settings preview.
    */
   async provisionRemote(opts?: { dryRun?: boolean }): Promise<{ created: string[]; existing: string[]; backfilled: number; errors: string[] }> {
+    // A copied brain (or sync switched off) never creates labels on the real repo.
+    const held = opts?.dryRun === true ? null : outwardSyncBlocked(dirname(this.contextRoot));
+    if (held) return { created: [], existing: [], backfilled: 0, errors: [`skipped: ${held}.`] };
     const adapter = this.getAdapter();
     const { owner, repo } = this.requireRepo();
     const { created, existing, errors } = await this.createMissingLabels(adapter, owner, repo, opts?.dryRun === true);
@@ -661,6 +665,15 @@ export class GitHubTaskBackend extends LocalTaskBackend {
       watermark: null,
       noop: false,
     };
+
+    // A copied brain (or sync switched off) never writes to the real remote.
+    const held = outwardSyncBlocked(dirname(this.contextRoot));
+    if (held) {
+      report.skipped = 'held';
+      report.heldReason = held;
+      report.pendingQueue = this.ledger.readQueue().length;
+      return report;
+    }
 
     if (!this.ledger.acquireSyncLock(this.nowMs(), GitHubTaskBackend.LOCK_STALE_MS)) {
       report.skipped = 'locked';
