@@ -35,16 +35,17 @@ function versionOf(a: AssetState, c: BoardComment | undefined): VersionRow | nul
 /** A version's label as Studio shows it: v1 for an image, r1 for a render. */
 const versionLabel = (a: AssetState, v: VersionRow | null) => (v ? `${a.kind === 'video' ? 'r' : 'v'}${v.n}` : '');
 
-/** One comment's place on the picture, in % of the picture (own pixels → %). */
-function markStyle(c: BoardComment, own: [number, number] | null): { left: string; top: string; width?: string; height?: string } | null {
+type MarkPlace = { left: string; top: string };
+/** One comment's place on the picture (own pixels → %): its area (a region's box) and its number,
+ *  which always stays whole inside the picture, at the point or the box's top-left corner. */
+function markStyle(c: BoardComment, own: [number, number] | null): { box: (MarkPlace & { width: string; height: string }) | null; pin: MarkPlace } | null {
   if (!own || !(own[0] > 0) || !(own[1] > 0) || typeof c.x !== 'number' || typeof c.y !== 'number') return null;
   const pct = (v: number, of: number) => `${Math.min(100, Math.max(0, (v / of) * 100))}%`;
   // A pin near an edge stays whole on the small picture (its tip half a pin in).
   const pin = (v: number, of: number) => `clamp(10px, ${pct(v, of)}, calc(100% - 10px))`;
   const r = regionOf(c);
-  return r
-    ? { left: pct(r.x, own[0]), top: pct(r.y, own[1]), width: pct(r.w, own[0]), height: pct(r.h, own[1]) }
-    : { left: pin(c.x, own[0]), top: pin(c.y, own[1]) };
+  const box = r ? { left: pct(r.x, own[0]), top: pct(r.y, own[1]), width: pct(r.w, own[0]), height: pct(r.h, own[1]) } : null;
+  return { box, pin: { left: pin(r ? r.x : c.x, own[0]), top: pin(r ? r.y : c.y, own[1]) } };
 }
 
 /** The picture with its numbered marks. `own`: the version's own size, else the picture's. */
@@ -60,9 +61,12 @@ function MarkedThumb({ src, comments, numbers, size, stamp, testId }: { src: str
         const st = markStyle(c, own);
         if (!st) return null;
         const n = numbers.get(c.id);
-        return st.width
-          ? <span key={c.id} className="ssc-box" style={st}><span className="ssc-pin">{n}</span></span>
-          : <span key={c.id} className="ssc-pin ssc-pin--at" style={st}>{n}</span>;
+        return (
+          <span key={c.id}>
+            {st.box && <span className="ssc-box" style={st.box} />}
+            <span className="ssc-pin ssc-pin--at" style={st.pin}>{n}</span>
+          </span>
+        );
       })}
       {stamp && <span className="ssc-stamp">{stamp}</span>}
     </span>

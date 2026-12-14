@@ -143,6 +143,12 @@ export function studioCommentsMessage(kind: StudioCommentsKind, slug: string, id
   return `${line}\n\n[Studio comments ${kind}=${slug}${where} ids=${list} · read: dreamcontext whiteboard comments list ${slug} --ids ${list}${see}]`;
 }
 
+/** The line a Studio job handed to a new chat ends with, for the agent (`askAboutAsset`). The
+ *  chat drops it from his bubble (`splitCommentsTag`), so both read this one wording. */
+export function assetPointerLine(slug: string): string {
+  return `The asset is studio:${slug}. Read the design skill's studio.md first (\`dreamcontext studio show ${slug}\`).`;
+}
+
 /** The key a board's comments track is kept under (`sessionStorage`). */
 export const commentsTrackKey = (slug: string): string => `dreamcontext.whiteboard.commentsTrack.${slug}`;
 

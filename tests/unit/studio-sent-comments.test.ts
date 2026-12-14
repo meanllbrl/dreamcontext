@@ -8,7 +8,7 @@ import { describe, it, expect } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { studioCommentsMessage, studioTitleWord, commentsMessage } from '../../dashboard/src/components/whiteboard/commentsAskLogic.js';
+import { studioCommentsMessage, studioTitleWord, commentsMessage, assetPointerLine } from '../../dashboard/src/components/whiteboard/commentsAskLogic.js';
 import { splitCommentsTag } from '../../dashboard/src/components/sleepy/chat/chatEntities.js';
 import { replyQuote } from '../../dashboard/src/components/sleepy/chat/replyQuote.js';
 import { parseViewId, viewId } from '../../dashboard/src/pages/design/designModel.js';
@@ -44,8 +44,10 @@ describe('the chat reads it', () => {
     expect(splitCommentsTag(`${m}\n\nCan you finish tonight?`)?.text).toBe('Can you finish tonight?');
     expect(splitCommentsTag('[Studio comments asset=x ids=nope · read: y]')).toBeNull();
     // A send with no Super carries the agent's pointer line (askAboutAsset): never in his bubble.
-    const handed = `${m}\n\nThe asset is studio:acme-ad. Read the design skill's studio.md first (\`dreamcontext studio show acme-ad\`).`;
-    expect(splitCommentsTag(handed)?.text).toBe('');
+    expect(splitCommentsTag(`${m}\n\n${assetPointerLine('acme-ad')}`)?.text).toBe('');
+    const long = `a${'b'.repeat(120)}`;
+    expect(splitCommentsTag(`${studioCommentsMessage('asset', 'acme-ad', ['caaaaaa1'], 'x')!}\n\n${assetPointerLine(long)}`)?.text).toBe('');
+    expect(read('dashboard/src/pages/design/studio/StudioAsk.tsx')).toContain('assetPointerLine(slug)');
   });
   it('a board send is untouched (its chip, its words)', () => {
     const b = splitCommentsTag(commentsMessage('acme-board', ['caaaaaa1'])!);

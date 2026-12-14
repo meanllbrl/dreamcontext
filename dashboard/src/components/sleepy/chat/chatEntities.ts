@@ -2649,9 +2649,10 @@ const COMMENT_TAG_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const STUDIO_TAG_RE = /\[Studio comments (asset|design)=([^\s\]]+)(?: at=([a-z0-9][a-z0-9:/-]{0,160}))? ids=([^\s\]]+) · read: [^\]\n]*\]/;
 const STUDIO_LINE_RE = /^Answer these Studio comments(?: on "([^"\n]{1,120})")?, each under its own thread\.[ \t]*\n?/m;
 
-/** `at`: a design send's Studio view (`screen:<flow>/<key>`, `component:<name>`, `theme`). */
-const STUDIO_POINTER_RE = /^The asset is studio:[a-z0-9][a-z0-9-]{0,99}\. Read the design skill's studio\.md first \(`dreamcontext studio show [a-z0-9][a-z0-9-]{0,99}`\)\.[ \t]*$/m;
+/** The agent's pointer line (`assetPointerLine`); slugs as the server's studio routes allow. */
+const STUDIO_POINTER_RE = /^The asset is studio:[a-z0-9][a-z0-9-]{0,120}\. Read the design skill's studio\.md first \(`dreamcontext studio show [a-z0-9][a-z0-9-]{0,120}`\)\.[ \t]*$/m;
 
+/** `at`: a design send's Studio view (`screen:<flow>/<key>`, `component:<name>`, `theme`). */
 export interface StudioCommentsRef { kind: 'asset' | 'design'; title: string; at?: string }
 
 export function splitCommentsTag(raw: string): { text: string; board: string; ids: string[]; studio?: StudioCommentsRef } | null {

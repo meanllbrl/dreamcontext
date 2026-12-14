@@ -76,6 +76,12 @@ async function checkCard(page, n, words) {
     for (const s of words) if (!text.includes(s)) app.findings.push(`${name}: card ${n} lacks "${s}"`);
     const body = await page.locator('.chat-msg-user-row').last().innerText();
     if (/board comments/i.test(body)) app.findings.push(`${name}: card ${n} still says "board comments"`);
+    // Every number on a picture stays whole inside it.
+    const cut = await card.evaluate((el) => [...el.querySelectorAll('.ssc-thumb')].flatMap((t) => {
+      const b = t.getBoundingClientRect();
+      return [...t.querySelectorAll('.ssc-pin')].filter((p) => { const r = p.getBoundingClientRect(); return r.left < b.left - 0.5 || r.top < b.top - 0.5 || r.right > b.right + 0.5 || r.bottom > b.bottom + 0.5; }).map((p) => p.textContent);
+    }));
+    if (cut.length) app.findings.push(`${name}: card ${n} cuts mark(s) ${cut.join(',')} at the picture's edge`);
     if (/The asset is studio:/.test(body)) app.findings.push(`${name}: card ${n}'s bubble shows the agent's pointer line`);
     await page.screenshot({ path: join(out, `result-${n}-${name}.png`) });
   }
