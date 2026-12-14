@@ -1,7 +1,8 @@
 import { embedGrant } from './lib/frameGuard';
 import { lazyWithReload } from './lib/lazyWithReload';
 import { ShellModeProvider } from './lib/uxMode';
-import { markOpenedForLink } from './lib/windowLaunch';
+import { markOpenedForLink, markPageRequested } from './lib/windowLaunch';
+import { isShellPage } from './lib/shellPage';
 import { LauncherRoot } from './components/layout/LauncherRoot';
 import { Part } from './lib/parts';
 import { Component, Suspense, lazy, type ReactNode } from 'react';
@@ -110,6 +111,8 @@ const HaptikPage = lazy(() => import('./components/phone/HaptikPage'));
  * then taken OFF the URL, so a reload of the window does not land the same link again.
  */
 const initialLink = params.get('open');
+/** `?page=<page>`: the page this window was asked to show wins over the first Chat (windowLaunch.ts). */
+if (isShellPage(params.get('page'))) markPageRequested();
 if (initialLink !== null) {
   markOpenedForLink();
   try {

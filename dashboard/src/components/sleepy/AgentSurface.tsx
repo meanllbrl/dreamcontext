@@ -142,7 +142,7 @@ import {
   DEFAULT_WINDOW_ID, DEFAULT_WINDOW_NAME, TAB_CAP,
   type RestoredTab, type SavedWindowMeta, type WindowFact, type WindowsState, type WinPane,
 } from './chatWindows';
-import { wasOpenedForLink } from '../../lib/windowLaunch';
+import { pageWinsOverChat } from '../../lib/windowLaunch';
 import { chatOnScreen } from './chatOnScreen';
 import { deviceRefusesIntent, deviceWaitingCount, endedSuperChild, historyPickRefused, openChatPlan } from '../layout/newshell/drawerModel';
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
@@ -191,9 +191,6 @@ export function sessionGrantViews(
 /** Open items each member has in main's record (its mirrors and its routines), for the side
  *  menu's count. Rides the drawer's surface event beside the documented fields. */
 export type DrawerSurfaceWithWaits = DrawerSurfaceState & { memberWaits?: Record<string, number> };
-/** The window was opened to land a link (`&open=`, `openVaultWindow`): its page wins over Chat.
- *  Read from `lib/windowLaunch`, because `App.tsx` takes `&open=` off the URL at load. */
-const openedForLink = wasOpenedForLink;
 /** The hand-over folds the classic sidebar; the new shell has none to fold (D4), so it never
  *  holds one. The shell is frozen per window, so this reads one settled answer. */
 function holdSidebarCollapsed(instanceId: string, on: boolean): void {
@@ -6890,9 +6887,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   openOnRestoreRef.current = () => {
     // Once per window (lib/chatRestoreOpen.ts), not on every switch.
     if (chatRestoreDone() || readShellModeFrozen() !== 'new') return;
-    // A page the owner (or a link this window was opened for) already went to wins: the chat
+    // A page the owner (or a link or `?page=` this window was opened for) already went to wins: the chat
     // must not cover it once the restore lands.
-    if (navigatedRef.current || openedForLink()) { markChatRestoreDone(false); return; }
+    if (navigatedRef.current || pageWinsOverChat()) { markChatRestoreDone(false); return; }
     if (!isActive) return;
     // This runs once, after the restore: a Chat that cannot open now never opens, so the page
     // held under it (Shell, useCoveredPageHold.ts) is let go at once rather than after its cap.
