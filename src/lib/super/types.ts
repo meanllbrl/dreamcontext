@@ -1105,7 +1105,7 @@ rides its own one-item turn; the post and thread are quoted as data. `thread` na
 hand-off and its intent; `owner` is his relayed words. It stays open (delivered, `acceptedAt` once
 its turn ended = on it) until the Super's `threads reply` closes it (`closeThreadJob`).
  */
-export const QUEUE_KINDS = ['permission', 'question', 'done', 'gone', 'stuck', 'ask', 'recap', 'handover', 'ended', 'approval', 'fresh', 'owner', 'automation', 'request', 'reply', 'owed', 'restarted', 'schedule', 'member', 'nudge', 'routine', 'parked', 'owner-result', 'member-note', 'progress', 'migration', 'thread-job'] as const;
+export const QUEUE_KINDS = ['permission', 'question', 'done', 'gone', 'stuck', 'ask', 'recap', 'handover', 'ended', 'approval', 'fresh', 'owner', 'automation', 'request', 'reply', 'owed', 'restarted', 'schedule', 'member', 'nudge', 'routine', 'parked', 'owner-result', 'member-note', 'progress', 'migration', 'thread-job', 'project-result'] as const;
 export type QueueKind = typeof QUEUE_KINDS[number];
 
 /** A thread-job's hand-off id. (Its post ref's shape is `splitRef` in threads/ref-shape.ts, the one
@@ -1295,6 +1295,15 @@ export interface SuperQueueItem {
    *  Never a `workOrigin`: the note sits in MAIN's own record, where `main:*` would read as a member's
    *  work for main and fold the turn away from the owner. Server-written. */
   forRequest?: string;
+  /** A `request` the member's OWN chat in the Global team gave it (`super project`, owner 14 Dec:
+   *  "global team'deki agent neden iş yapamıyor veya paslayamıyor"): the owner's ask, run here as
+   *  this project's member; its `team done` goes back to that Global chat, never to main.
+   *  Server-written. */
+  global?: true;
+  /** A `project-result` item in a global member's Global team record: the project that ran the
+   *  job, its request there, and whether this is its result (`done`) or a note that it is still
+   *  open. Server-written. */
+  project?: { name: string; request: string; done: boolean };
   /** A `member-note` about a request of main's (`--for <item>`) whose team job answers an owner
    *  message: that message's ref, so the Super's text about it stands under it. Server-written. */
   origin?: string;
@@ -2781,6 +2790,9 @@ export const SUPER_VERBS = [
   // Threads (C3): a Super (main or member) posts into its own vault's posts, or answers a post it
   // owns or holds an open thread-job for. Allowed for main and member records alike.
   'thread-post', 'thread-reply',
+  // A global member's own Global team chat runs a job in a project as that project's member
+  // (owner 14 Dec): its result comes back to the Global chat.
+  'project-ask',
 ] as const;
 export type SuperVerb = typeof SUPER_VERBS[number];
 

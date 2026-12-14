@@ -524,6 +524,16 @@ export function registerSuperCommand(program: Command): void {
       return run('team-amend', body);
     });
 
+  s.command('project <project> <job>')
+    .description('A global member\'s own chat in the Global team only: run the owner\'s job in one of his projects (its name in the side menu, or its folder) without him moving. It starts at once there, as you, as that project\'s AI Team member, with its brain, tools and helpers; its result comes back to this chat by itself (event=project-result). Refused anywhere else (`global_only`), for a project this Mac does not have (`unknown_project`, listing them) and when you wait for your approval there (`member_unapproved`)')
+    .option('--model <alias>', 'This job only: the model it runs on')
+    .option('--effort <level>', 'This job only: low | medium | high | xhigh | max')
+    .action((project: string, job: string, o: { model?: string; effort?: string }) => run('project-ask', {
+      project, text: job,
+      ...(o.model !== undefined ? { model: o.model } : {}),
+      ...(o.effort !== undefined ? { effort: o.effort } : {}),
+    }));
+
   const q = s.command('queue').description('The one question queue');
   q.command('list')
     .description('Every queue item: what it is, whose, its state')

@@ -35,6 +35,8 @@ import { collectTeam, memberCallState, teamFit, type TeamMember } from '../../li
 import { modelHost } from '../../lib/embeddings/embedder.js';
 import { callRecallWorker } from '../recall-worker/client.js';
 import { ensureMemberSuper } from '../../lib/super/member-birth.js';
+import { isReservedVaultName, listVaults, vaultAtPath } from '../../lib/vaults.js';
+import { isGlobalHomePath } from '../../lib/global-team/home.js';
 import { agentModelChoices, parseModelOverride } from '../../lib/agents/model-choices.js';
 import { LIGHT_DEFAULT_EFFORT, LIGHT_DEFAULT_MODEL, wouldStickToSession } from '../../lib/automations/light-run.js';
 import { spawnModel } from '../../lib/automations/runner.js';
@@ -44,7 +46,7 @@ import { runChatSession } from '../../lib/automations/run-chat.js';
 import { pendingQuestion, pendingQuestionOfRun } from '../../lib/automations/hitl.js';
 import { agentActivity, automationJobById, currentReplyJob, runIsActive, whenReplySettles, whenRunSettles } from '../automation-job.js';
 import { getAutomation } from '../../lib/automations/store.js';
-import { memberScope } from '../../lib/agents/scope.js';
+import { isGlobalAgentHere, memberScope } from '../../lib/agents/scope.js';
 import { AmendmentRefused, amendMember, approvedTargets } from '../../lib/agents/amendments.js';
 import { quoteTypedHere } from '../../lib/owner-quote.js';
 import { findRelayedTurn } from '../../lib/super/owner-relay.js';
@@ -2605,7 +2607,7 @@ async function teamAskRequest(
   const sameText = foldCard(text);
   await writeSuper(root, memberId, (s) => {
     // D6: the same job to the same member, still open, is that job: never a second one.
-    const twin = s.queue.find((q) => q.kind === 'request' && q.state !== 'done' && typeof q.text === 'string' && foldCard(q.text) === sameText);
+    const twin = s.queue.find((q) => q.kind === 'request' && q.global !== true && q.state !== 'done' && typeof q.text === 'string' && foldCard(q.text) === sameText);
     if (twin) { repeatedReq = twin.id; return; }
     if (!s.session || openRequests(s) >= MAX_OPEN_REQUESTS) return;
     s.queue.push({
@@ -2754,6 +2756,90 @@ function linkChildReport(s: SuperState, child: string, to: { member: string; req
   if (ch && !ch.reportTo) ch.reportTo = to;
 }
 
+/** The project a `super project` call names: its registered name, or its folder (`~/` allowed). */
+function projectOfArg(arg: string, home: string = homedir()): { name: string; contextRoot: string } | null {
+  const vaults = listVaults(home);
+  const named = vaults.find((v) => v.name === arg) ?? vaults.find((v) => v.name.toLowerCase() === arg.toLowerCase());
+  const path = arg === '~' ? home : arg.startsWith('~/') ? join(home, arg.slice(2)) : arg;
+  const v = named ?? (isAbsolute(path) ? vaultAtPath(path, vaults) : undefined);
+  if (!v || isReservedVaultName(v.name) || isGlobalHomePath(v.path, home)) return null;
+  const contextRoot = join(v.path, '_dream_context');
+  return existsSync(contextRoot) ? { name: v.name, contextRoot } : null;
+}
+
+/**
+ * `super project <project> <job>` (owner 14 Dec: "global team'deki agent neden iş yapamıyor veya
+ * paslayamıyor"): a global member's OWN chat in the Global team runs the owner's job in a project
+ * without him moving. The job is a `request` in the member's own Super IN THAT PROJECT (born like a
+ * `team ask` does it), so it runs with that project's brain, tools and helpers, woken with no
+ * window; its `team done` comes back to the Global chat as a `project-result` event. Nothing to
+ * approve beyond what the member already needs in that project.
+ */
+async function projectAskVerb(c: SuperCaller, b: Record<string, unknown>, res: ServerResponse): Promise<void> {
+  const slug = memberOfSuperId(c.superId);
+  if (!slug || !isGlobalHomePath(dirname(c.who.contextRoot))) {
+    refuse(res, 403, 'global_only', 'only a global member\'s own chat in the Global team starts a job in a project this way; inside a project, do the work here (`super delegate`)');
+    return;
+  }
+  const arg = typeof b.project === 'string' ? b.project.trim() : '';
+  const text = typeof b.text === 'string' ? b.text : '';
+  if (!arg) { refuse(res, 400, 'invalid_args', 'name the project (its name in the side menu, or its folder)'); return; }
+  if (!text.trim()) { refuse(res, 400, 'invalid_args', 'write the job'); return; }
+  if (text.length > MAX_REQUEST_TEXT) {
+    refuse(res, 400, 'text_too_long', `the job is ${text.length} characters; at most ${MAX_REQUEST_TEXT} reach the project, so nothing was sent. Shorten it to what the job needs`);
+    return;
+  }
+  const project = projectOfArg(arg);
+  if (!project) {
+    const names = listVaults().filter((v) => !isReservedVaultName(v.name)).map((v) => v.name);
+    refuse(res, 404, 'unknown_project', `no project "${arg.slice(0, 80)}" on this Mac. Its projects: ${names.join(', ') || '(none)'}`);
+    return;
+  }
+  const root = project.contextRoot;
+  // A project agent (or automation) with this slug shadows the global member there: the job would
+  // run as that other agent and its result would come back here as this member's.
+  if (!isGlobalAgentHere(root, slug)) {
+    refuse(res, 409, 'slug_taken', `${project.name} has its own agent named "${slug}", so you cannot run there as yourself; nothing was started. Tell the owner in one sentence`);
+    return;
+  }
+  const born = await ensureMemberSuper(root, slug, undefined, { stopSuper: stopMemberSuper });
+  if (!born.ok) {
+    const why = born.error === 'member_unapproved'
+      ? `you wait for your approval card in ${project.name} (its Team page): tell the owner in one sentence, nothing was started`
+      : born.error === 'member_off' ? `you are turned off in ${project.name}: tell the owner, nothing was started` : born.message;
+    refuse(res, born.status, born.error, why);
+    return;
+  }
+  const memberId = born.superId;
+  const picked = parseModelOverride(b, agentModelChoices());
+  if (!picked.ok) { refuse(res, 400, 'invalid_args', picked.message); return; }
+  const requestId = newQueueId();
+  const sameText = foldCard(text);
+  let queued = false;
+  let repeated: string | null = null;
+  let full = false;
+  await writeSuper(root, memberId, (s) => {
+    // The same job, still open there, is that job: never a second one.
+    const twin = s.queue.find((q) => q.kind === 'request' && q.global === true && q.state !== 'done' && typeof q.text === 'string' && foldCard(q.text) === sameText);
+    if (twin) { repeated = twin.id; return; }
+    if (!s.session) return;
+    if (openRequests(s) >= MAX_OPEN_REQUESTS) { full = true; return; }
+    s.queue.push({
+      id: requestId, sessionId: s.session, kind: 'request', state: 'pending', createdAt: Date.now(), text, global: true,
+      ...(picked.override?.model ? { model: picked.override.model } : {}), ...(picked.override?.effort ? { effort: picked.override.effort } : {}),
+    });
+    queued = true;
+  });
+  if (repeated) { ok(res, { project: project.name, member: slug, request: repeated, repeated: true, note: 'that job is already open there: nothing was sent again; its result comes to this chat' }); return; }
+  if (full) { refuse(res, 429, 'member_queue_full', `you already have ${MAX_OPEN_REQUESTS} open jobs in ${project.name}; wait until one closes`); return; }
+  if (!queued) { refuse(res, 409, 'member_unborn', `your chat in ${project.name} could not be started`); return; }
+  void pumpSuper(root, memberId);
+  ok(res, {
+    project: project.name, member: slug, request: requestId, status: 'started',
+    note: `it runs now in ${project.name}, as you, with that project's brain, tools and helpers. Tell the owner in one sentence that it started there; its result comes back to this chat by itself (event=project-result)`,
+  });
+}
+
 /** Verbs only the project's own Super may run, and verbs only a member's Super may run. */
 const MAIN_ONLY_VERBS: Partial<Record<SuperVerb, { error: string; message: string }>> = {
   'team-ask': { error: 'member_cannot_assign', message: 'a member\'s Super does not give other members work: tell whoever gave you this job what it needs' },
@@ -2765,6 +2851,7 @@ const MAIN_ONLY_VERBS: Partial<Record<SuperVerb, { error: string; message: strin
 const MEMBER_ONLY_VERBS: Partial<Record<SuperVerb, { error: string; message: string }>> = {
   'team-done': { error: 'member_only', message: 'only a member\'s Super closes the request it was given' },
   'team-tell': { error: 'member_only', message: 'only an AI Team member tells the Super Agent something this way; you are the Super Agent' },
+  'project-ask': { error: 'global_only', message: 'only a global member\'s own chat in the Global team starts a job in a project this way; here, do the work yourself (`super delegate`) or give it to a member (`super team ask`)' },
 };
 
 /** Why `superId` may not run `verb` (403), or null. */
@@ -2826,6 +2913,9 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     if (told === 'super_off') { refuse(res, 409, 'super_off', 'the project\'s Super Agent is not running: tell the owner yourself, in your own chat'); return; }
     if (told === 'unknown_item') { refuse(res, 404, 'unknown_item', 'the Super Agent no longer holds that job; leave --for out'); return; }
     ok(res, { told: true, ...(forItem ? { for: forItem } : {}), ...(ownerAsked ? { ownerAsked: true } : {}) });
+  },
+  'project-ask': async (c, b, res) => {
+    await projectAskVerb(c, b, res);
   },
   'team-answer': async (c, b, res) => {
     // Main Super answers a member's question about a job it gave (plan-r10 1): the question lands in
