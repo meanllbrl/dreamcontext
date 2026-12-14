@@ -24,10 +24,10 @@ import { lstatSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parseClaudeModelId } from './model-list.js';
-import { claudeAccountsForCatalog, claudeFloor, probeClaudeModels } from './model-probes/claude.js';
+import { claudeAccountsForCatalog, claudeFloor, claudeInstalledVersion, probeClaudeModels } from './model-probes/claude.js';
 import { codexHealth } from './codex-bin.js';
 import { codexAccountsForCatalog, codexFloor, codexKnownIds, probeCodexModels } from './model-probes/codex.js';
-import { antigravityAccountsForCatalog, antigravityFloor, probeAntigravityModels } from './antigravity-models.js';
+import { antigravityAccountsForCatalog, antigravityFloor, managedRuntime, probeAntigravityModels } from './antigravity-models.js';
 
 // ─── Shape ──────────────────────────────────────────────────────────────────────────────
 
@@ -82,7 +82,8 @@ export interface ToolAdapter {
 
 // ─── Timing ─────────────────────────────────────────────────────────────────────────────
 
-/** Antigravity's probe starts the runtime (~8 s): its answer is trusted this long. */
+/** The old trust window of Antigravity's answer (its probe starts the runtime, ~8 s); the catalog now
+ *  re-asks it hourly like the others, since Google adds a model with no file here saying so. */
 export const CATALOG_TTL_MS = 6 * 60 * 60 * 1000;
 /** Claude Code and Codex answer in ~2 s at no cost: a subscription change shows within the hour. */
 export const FAST_TTL_MS = 60 * 60 * 1000;
@@ -243,9 +244,10 @@ function adapter(tool: CatalogTool): ToolAdapter {
   const o = adapterOverride?.[tool];
   if (o) return o;
   switch (tool) {
-    case 'claude': return { accounts: claudeAccountsForCatalog, probe: probeClaudeModels, floor: claudeFloor, ttlMs: FAST_TTL_MS };
+    case 'claude': return { accounts: claudeAccountsForCatalog, probe: probeClaudeModels, floor: claudeFloor, ttlMs: FAST_TTL_MS, toolVersion: claudeInstalledVersion };
     case 'codex': return { accounts: codexAccountsForCatalog, probe: probeCodexModels, floor: codexFloor, ttlMs: FAST_TTL_MS, toolKnows: codexKnownIds, toolVersion: () => codexHealth().version };
-    default: return { accounts: antigravityAccountsForCatalog, probe: probeAntigravityModels, floor: antigravityFloor, ttlMs: CATALOG_TTL_MS };
+    // Google adds a model with no file on this Mac saying so: the hour is the only signal then.
+    default: return { accounts: antigravityAccountsForCatalog, probe: probeAntigravityModels, floor: antigravityFloor, ttlMs: FAST_TTL_MS, toolVersion: (home) => managedRuntime(home)?.version ?? null };
   }
 }
 
