@@ -204,7 +204,7 @@ async function openAppInner({ suite = 'look', build = false, desktop = false, cl
     /** Open `path` at each width, run `act`, screenshot, and collect errors and overflow. */
     async look(path, act = async () => {}, { name = 'page', init } = {}) {
       for (const w of WIDTHS) {
-        const context = await browser.newContext({ viewport: { width: w.width, height: w.height } });
+        const context = await browser.newContext({ viewport: { width: w.width, height: w.height }, ...(process.env.DC_VERIFY_DSF ? { deviceScaleFactor: Number(process.env.DC_VERIFY_DSF) } : {}) });
         // `init(w)` may answer a script to run before the page's own (e.g. playing the Mac app's shell).
         const script = init?.(w);
         if (script) await context.addInitScript(script);

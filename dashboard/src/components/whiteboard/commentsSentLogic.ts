@@ -29,6 +29,30 @@ export function withSent(sent: SentRecord, sentNow: readonly BoardComment[]): Se
   return next;
 }
 
+/** Where open comments go: the Super Agent when one takes them, else a new Claude chat. One name for every surface. */
+export type SendTarget = 'super' | 'claude';
+export const TARGET_NAME: Readonly<Record<SendTarget, string>> = { super: 'Super Agent', claude: 'Claude' };
+
+/** The target a send went to (kept next to the sent record, so "Sent to ..." stays true after a remount). */
+const TARGET_KEY = (board: string): string => `dreamcontext.comments.sentTo.${board}`;
+export function readSentTarget(board: string): SendTarget {
+  try { return globalThis.sessionStorage?.getItem(TARGET_KEY(board)) === 'claude' ? 'claude' : 'super'; } catch { return 'super'; }
+}
+export function keepSentTarget(board: string, to: SendTarget): void {
+  try { globalThis.sessionStorage?.setItem(TARGET_KEY(board), to); } catch { /* private mode */ }
+}
+
+/** The send button's text: who will take it before, who took it after. */
+export function sendButtonLabel(
+  t: (k: string) => string,
+  s: { sending: boolean; done: boolean; count: number; target: SendTarget },
+): string {
+  const to = TARGET_NAME[s.target];
+  if (s.sending) return t('studio.sending');
+  if (s.done) return t('studio.sentState').replace('{to}', to);
+  return t(s.count === 1 ? 'studio.sendOne' : 'studio.sendN').replace('{n}', String(s.count)).replace('{to}', to);
+}
+
 const KEY = (board: string): string => `dreamcontext.comments.sent.${board}`;
 
 /** The kept record (survives a remount and a reload of the tab); empty when none or unreadable. */
