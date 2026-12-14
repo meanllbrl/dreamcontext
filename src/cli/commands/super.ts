@@ -399,13 +399,13 @@ export function registerSuperCommand(program: Command): void {
     .action((child: string, o: { bytes?: string }) => run('read', { child, bytes: o.bytes ? Number(o.bytes) : undefined }));
 
   s.command('answer <child> <requestId> [choice...]')
-    .description('Answer a child\'s QUESTION (never a permission) with its option label(s) or --text')
+    .description('Answer a child\'s QUESTION (never a permission) with its option label(s) or --text. <requestId> is either id of its event line: question=… or item=q-…')
     .option('--text <text>', 'A free-text answer instead of an option')
     .action((child: string, requestId: string, choice: string[], o: { text?: string }) =>
       run('answer', { child, requestId, choices: choice, text: o.text }));
 
   s.command('allow <child> <requestId>')
-    .description('Answer a permission request of a child the owner runs in Bypass (a [super events] permission line): allow it, or --deny it. Inside its own worktree or the project and covered by its brief: allow. Outside, push, publish, merge or unsure: `super queue ask <item> "<why>"` hands it to the owner. A child not in Bypass: the owner\'s alone. An allow is refused (unsafe_command) for an rm of a home folder, a folder directly under it, or root, a heredoc holding a forced or recursive rm or its own end line, or a command cut short: deny it or ask the owner')
+    .description('Answer a permission request of a child the owner runs in Bypass (a [super events] permission line): allow it, or --deny it. <requestId> is the line\'s request=… or its item=q-…. Inside its own worktree or the project and covered by its brief: allow. Outside, push, publish, merge or unsure: `super queue ask <item> "<why>"` hands it to the owner. A child not in Bypass: the owner\'s alone. An allow is refused (unsafe_command) for an rm of a home folder, a folder directly under it, or root, a heredoc holding a forced or recursive rm or its own end line, or a command cut short: deny it or ask the owner')
     .option('--deny', 'Deny the request instead of allowing it')
     .option('--why <text>', 'With --deny: one line the child reads as the reason')
     .action((child: string, requestId: string, o: { deny?: boolean; why?: string }) =>

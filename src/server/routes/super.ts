@@ -427,6 +427,33 @@ export interface OpenDoor {
   done(res: ServerResponse, result: unknown, state: SuperState): void;
 }
 
+/** The request ids a child holds open of one kind, safe to name outside a fence. */
+function openRequestIds(child: string, permission: boolean): string[] {
+  const chat = getChat(child);
+  return pendingRequestIds(chat).filter((id) => {
+    const p = pendingRequest(chat, id);
+    return !!p && p.isPermission === permission && /^[A-Za-z0-9_.:-]{1,120}$/.test(id);
+  });
+}
+
+const openRequestsNote = (noun: string, ids: string[]): string =>
+  ids.length ? `its open ${noun}${ids.length > 1 ? 's are' : ' is'} ${ids.join(', ')}` : `it has no open ${noun}`;
+
+/**
+ * The request a Super named by either id its event line carries: the request id (`question=` /
+ * `request=`) or the queue item's (`item=q-…`), which resolves to that item's request. An id that
+ * is neither of this child's is refused by name, never as stale (field 2026-12-14: a queue id read
+ * "not asking any more" while the child was asking, and a release sat blocked 50 minutes).
+ */
+function namedRequest(c: SuperCaller, child: string, given: string, permission: boolean, res: ServerResponse): string | null {
+  const item = c.state.queue.find((q) => q.id === given && q.sessionId === child && (q.kind === 'question' || q.kind === 'permission'));
+  if (item?.requestId) return item.requestId;
+  if (pendingRequest(getChat(child), given) || c.state.queue.some((q) => q.sessionId === child && q.requestId === given)) return given;
+  const noun = permission ? 'permission request' : 'question';
+  refuse(res, 404, permission ? 'unknown_request' : 'unknown_question', `not a ${noun} id of this child; ${openRequestsNote(noun, openRequestIds(child, permission))}`);
+  return null;
+}
+
 /**
  * Answer a child's AskUserQuestion with option labels and/or free text, as the window's card
  * does (the window first, the server itself when no window answers), then close every queue item
@@ -443,7 +470,8 @@ async function answerChild(c: SuperCaller, child: string, requestId: string, cho
     return null;
   }
   if (!asking || !pq || pq.requestId !== requestId || pq.isPermission || pq.toolName !== 'AskUserQuestion') {
-    refuse(res, 409, 'stale_request', 'that child is not asking this question any more');
+    const open = openRequestIds(child, false).filter((id) => id !== requestId);
+    refuse(res, 409, 'stale_request', `that child is not asking this question any more${open.length ? `; ${openRequestsNote('question', open)}` : ''}`);
     return null;
   }
   // A label the card does not offer is refused HERE, by name, before any window or the server's
@@ -3515,13 +3543,15 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     if (!requireHandedOver(c, res)) return;
     const child = childArg(c, b, res);
     if (!child) return;
-    const requestId = str(b.requestId);
-    if (!requestId || requestId.length > 200) { refuse(res, 400, 'invalid_args', 'name the question id'); return; }
+    const given = str(b.requestId);
+    if (!given || given.length > 200) { refuse(res, 400, 'invalid_args', 'name the question id'); return; }
     const choices = Array.isArray(b.choices)
       ? (b.choices as unknown[]).filter((x): x is string => typeof x === 'string' && !!x.trim() && x.length <= 500).slice(0, 8)
       : [];
     const text = typeof b.text === 'string' && b.text.trim() ? b.text.slice(0, MAX_OWNER_TEXT) : undefined;
     if (!choices.length && !text) { refuse(res, 400, 'invalid_args', 'give an option label or --text'); return; }
+    const requestId = namedRequest(c, child, given, false, res);
+    if (!requestId) return;
     const r = await answerChild(c, child, requestId, choices, text, res);
     if (r) ok(res, { child, requestId, answered: true, ...(r.byServer ? { via: 'server' } : {}) });
   },
@@ -3587,16 +3617,18 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       refuse(res, 403, 'not_your_child', 'only a permission of one of your own children (`dreamcontext super state` lists them)');
       return;
     }
-    const requestId = str(b.requestId);
-    if (!requestId || requestId.length > 200) { refuse(res, 400, 'invalid_args', 'name the permission request id'); return; }
+    const given = str(b.requestId);
+    if (!given || given.length > 200) { refuse(res, 400, 'invalid_args', 'name the permission request id'); return; }
     if (phoneHeld(child)) { refusePhoneHeld(res); return; }
     const chat = getChat(child);
-    const pq = pendingRequest(chat, requestId);
     // The live chat must be this project's too (the record alone is a same-user file).
     if (chat && chat.vault !== vaultNameOf(c.who.contextRoot)) {
       refuse(res, 403, 'not_your_child', 'only a permission of one of your own children (`dreamcontext super state` lists them)');
       return;
     }
+    const requestId = namedRequest(c, child, given, true, res);
+    if (!requestId) return;
+    const pq = pendingRequest(chat, requestId);
     if (!chat || !pq || !pq.isPermission) {
       refuse(res, 409, 'stale_request', 'that child is not asking this permission any more');
       return;
