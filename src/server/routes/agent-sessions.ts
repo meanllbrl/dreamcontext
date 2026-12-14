@@ -591,8 +591,28 @@ function serializeSurface(surface: SavedSurface, generation: number): string {
   return JSON.stringify(generation > 0 ? { ...sessionsFirst, generation } : sessionsFirst, null, 2) + '\n';
 }
 
+/** Whether two read rosters hold the same thing (an absent `activePane` is pane 0, absent drafts are none). */
+function sameSurface(a: StoredSurface, b: StoredSurface): boolean {
+  const norm = (s: StoredSurface): string => JSON.stringify({
+    sessions: s.sessions, activePane: s.activePane ?? 0, chatPermissionMode: s.chatPermissionMode,
+    drafts: s.drafts && Object.keys(s.drafts).length ? s.drafts : null, windows: s.windows ?? null, generation: s.generation,
+  });
+  return norm(a) === norm(b);
+}
+
 /** Atomically persist the surface (temp file + rename) so a crash can't leave a half-written blob. */
 function writeSurface(contextRoot: string, surface: SavedSurface, generation: number, phone = false): void {
+  const path = storePath(contextRoot, phone);
+  const body = serializeSurface(surface, generation);
+  // An unchanged roster (a window re-saving what it just read) is not written: the file's
+  // stamp is a change number (`live`, and the Global team's `agents`), and a no-op rewrite would
+  // send every open window to re-read (plan yeniden-indirme-kok W2). A missing file reads as the
+  // empty roster, so saving the empty roster over no file is the same no-op (field 2026-12-14:
+  // the Global team's first open wrote it, and its whole team was downloaded again).
+  let stored: string | null = null;
+  try { stored = readFileSync(path, 'utf-8'); } catch { /* missing or unreadable */ }
+  if (stored === body) return;
+  if (stored === null && !existsSync(path) && sameSurface(parseSurface(body), parseSurface(null))) return;
   // The roster is PER-MACHINE state (renamed tabs + Claude resume ids), never committed.
   // User projects track `state/*.md` (task PRDs) but do NOT blanket-ignore state dotfiles,
   // so — mirroring the task-backend secrets pattern — ensure the ignore entry BEFORE
@@ -606,12 +626,6 @@ function writeSurface(contextRoot: string, surface: SavedSurface, generation: nu
   } catch { /* best-effort — roster is machine-state, not a secret */ }
   const dir = join(contextRoot, 'state');
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  const path = storePath(contextRoot, phone);
-  const body = serializeSurface(surface, generation);
-  // An unchanged roster (a window re-saving what it just read) is not written: the file's
-  // stamp is a change number (`live`, and the Global team's `agents`), and a no-op rewrite would
-  // send every open window to re-read (plan yeniden-indirme-kok W2).
-  try { if (readFileSync(path, 'utf-8') === body) return; } catch { /* missing or unreadable: write it */ }
   const tmp = `${path}.${randomUUID()}.tmp`;
   writeFileSync(tmp, body, 'utf-8');
   renameSync(tmp, path);
