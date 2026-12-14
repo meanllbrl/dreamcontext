@@ -257,6 +257,8 @@ export interface RoomRequest {
   pressed?: { via: 'telegram' | 'mac'; at: number };
   /** A Slack request's thread (`thread_ts ?? ts`): its answer lands there. */
   thread?: string;
+  /** The thread so far (its untagged messages and their files), data for the turn; '' or gone once closed. */
+  context?: string;
 }
 
 export interface RoomFile {
@@ -319,6 +321,7 @@ function isRoomFile(v: unknown, chatId: RoomKey): v is RoomFile & { roomHash?: s
         && (x.own === undefined || x.own === true)
         && (x.personId === undefined || (typeof x.personId === 'string' && PERSON_ID_SHAPE.test(x.personId)))
         && (x.thread === undefined || (typeof x.thread === 'string' && /^\d{1,12}\.\d{1,8}$/.test(x.thread)))
+        && (x.context === undefined || typeof x.context === 'string')
         && (pressed === undefined || (!!pressed && typeof pressed === 'object' && (pressed.via === 'telegram' || pressed.via === 'mac') && typeof pressed.at === 'number' && Object.keys(pressed).length === 2));
     });
 }

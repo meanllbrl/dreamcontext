@@ -20,7 +20,13 @@ const SLACK_READ_PAGES = 50;
 
 const API = 'https://slack.com/api/';
 
-export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string | FormData; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; headers: { get(name: string): string | null }; json(): Promise<unknown> }>;
+export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string | FormData; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; headers: { get(name: string): string | null }; json(): Promise<unknown>; arrayBuffer?(): Promise<ArrayBuffer> }>;
+
+/** Slack's own file host: the only place a file is uploaded to or downloaded from. */
+const SLACK_FILES_URL_RE = /^https:\/\/files\.slack\.com\/[^\s]*$/;
+
+/** Why a file did not go into or come from Slack: `missing_scope` = an install made before the files scopes. */
+export type SlackFileError = 'missing_scope' | 'too_large' | 'failed';
 
 export interface SlackWebOptions {
   fetch?: FetchLike;
@@ -236,5 +242,65 @@ export class SlackWeb {
       if (!r.ok) return false;
     }
     return true;
+  }
+
+  /**
+   * A file into a channel's thread (slack-oda-gorunum), Slack's external upload: an upload URL for
+   * the name and size, the bytes posted to it, then the upload completed into `channel`/`thread`.
+   * Channels only, like `send`. Needs `files:write`; an install made before it answers
+   * `missing_scope`, which the caller turns into a plain line.
+   */
+  async uploadFile(botToken: string, channel: string, file: { name: string; data: Uint8Array; contentType?: string }, o: { thread?: string } = {}): Promise<{ ok: true } | { ok: false; error: SlackFileError }> {
+    if (!SLACK_CHANNEL_RE.test(channel)) return { ok: false, error: 'failed' };
+    if (o.thread !== undefined && !SLACK_TS_RE.test(o.thread)) return { ok: false, error: 'failed' };
+    if (!file.data.length) return { ok: false, error: 'failed' };
+    const name = file.name.replace(/[\r\n/\\]/g, '_').slice(0, 120) || 'file';
+    const got = await this.call<{ upload_url?: string; file_id?: string }>('files.getUploadURLExternal', botToken, { filename: name, length: file.data.length });
+    if (!got.ok) return { ok: false, error: got.error.startsWith('missing_scope') ? 'missing_scope' : 'failed' };
+    if (typeof got.upload_url !== 'string' || !SLACK_FILES_URL_RE.test(got.upload_url) || typeof got.file_id !== 'string') return { ok: false, error: 'failed' };
+    const form = new FormData();
+    form.set('file', new Blob([Uint8Array.from(file.data)], { type: file.contentType ?? 'application/octet-stream' }), name);
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), Math.max(this.timeoutMs, 60_000));
+    try {
+      const res = await this.fetchImpl(got.upload_url, { method: 'POST', headers: {}, body: form, signal: ctl.signal });
+      if (!res.ok) return { ok: false, error: 'failed' };
+    } catch {
+      return { ok: false, error: 'failed' };
+    } finally {
+      clearTimeout(timer);
+    }
+    const done = await this.call('files.completeUploadExternal', botToken, {
+      files: JSON.stringify([{ id: got.file_id, title: name }]), channel_id: channel, thread_ts: o.thread,
+    });
+    if (!done.ok) return { ok: false, error: done.error.startsWith('missing_scope') ? 'missing_scope' : 'failed' };
+    return { ok: true };
+  }
+
+  /**
+   * A file someone shared in a channel, read with the agent's bot token (`files:read`). Only from
+   * Slack's file host, at most `maxBytes`. Slack answers an install without the scope with its
+   * sign-in page (HTML), never the file: that is `missing_scope`.
+   */
+  async downloadFile(botToken: string, url: string, maxBytes: number): Promise<{ ok: true; data: Buffer } | { ok: false; error: SlackFileError }> {
+    if (!SLACK_FILES_URL_RE.test(url)) return { ok: false, error: 'failed' };
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), Math.max(this.timeoutMs, 60_000));
+    try {
+      const res = await this.fetchImpl(url, { method: 'GET', headers: { Authorization: `Bearer ${botToken}` }, signal: ctl.signal });
+      if (res.status === 401 || res.status === 403) return { ok: false, error: 'missing_scope' };
+      if (!res.ok || !res.arrayBuffer) return { ok: false, error: 'failed' };
+      if (/text\/html/i.test(res.headers.get('content-type') ?? '')) return { ok: false, error: 'missing_scope' };
+      const len = Number(res.headers.get('content-length') ?? '0');
+      if (len > maxBytes) return { ok: false, error: 'too_large' };
+      const data = Buffer.from(await res.arrayBuffer());
+      if (data.length > maxBytes) return { ok: false, error: 'too_large' };
+      if (!data.length) return { ok: false, error: 'failed' };
+      return { ok: true, data };
+    } catch {
+      return { ok: false, error: 'failed' };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }

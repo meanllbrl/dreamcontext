@@ -31,6 +31,7 @@ import { agentAbsent } from '../../lib/agents/store.js';
 import { memberScope } from '../../lib/agents/scope.js';
 import type { AgentLink, RoomCarrier } from '../rooms/carrier.js';
 import { deliverRoomTurn } from '../rooms/deliver.js';
+import { SLACK_NO_FILES_LINE, SLACK_NO_UPLOAD_LINE, savedFileLines, threadContext, type GatherDeps } from './attachments.js';
 import type { ActiveBinding, TelegramHub } from '../telegram/hub.js';
 
 const SEEN_MAX = 4000;
@@ -84,6 +85,8 @@ export class SlackHubs {
   private chains = new Map<string, Promise<void>>();
   private links = new Map<string, AgentLink>();
   private told = new Set<string>();
+  /** Slack files already saved, per project root then file id (a thread read again reuses them). */
+  private savedFiles = new Map<string, Map<string, { path: string; heard: string }>>();
   private retry: ReturnType<typeof setTimeout> | null = null;
   private wakeTimer: ReturnType<typeof setInterval> | null = null;
   private lastTick = 0;
@@ -272,7 +275,8 @@ export class SlackHubs {
       kind: 'slack',
       key: slackRoomKey(channel),
       agent: this.link(scope, target),
-      files: false,
+      // Files go into the thread (slack-oda-gorunum, `files:write`); a voice still goes as text.
+      files: true,
       voices: false,
       title: titleOf,
       live: () => {
@@ -287,7 +291,18 @@ export class SlackHubs {
       say: (text, thread) => post('room-say', text, thread),
       line: (text, thread) => post('room-line', text, thread),
       typing: () => { /* Slack shows no typing for a bot's Web API posts */ },
-      file: async () => false,
+      file: async (f, thread) => {
+        const app = hub.app(scope, target);
+        if (!app?.botToken || app.state !== 'installed' || app.muted.includes(channel) || titleOf() === null) return false;
+        const r = await hub.web.uploadFile(app.botToken, channel, f.file, thread ? { thread } : {});
+        if (r.ok) { if (thread) hub.answeredIn(scope, target, channel, thread); return true; }
+        // An install made before `files:write`: the thread is told how to give it, once per agent.
+        if (r.error === 'missing_scope') {
+          const k = `${slackAgentKey(scope, target)} files:write`;
+          if (!hub.told.has(k)) { hub.told.add(k); await post('room-line', SLACK_NO_UPLOAD_LINE, thread); }
+        }
+        return false;
+      },
       voice: async () => false,
     };
   }
@@ -361,7 +376,35 @@ export class SlackHubs {
     const c = this.carrier(scope, target, a.channel);
     if (!c.live()) return;
     const author = await this.label(app, a.user, a.team, a.otherTeam);
-    runner.onRoomMessage(c, { personId: a.personId, author, text: a.text, thread: a.thread });
+    const { text, context } = await this.gather(scope, target, app, a, c);
+    if (!text.trim()) return;
+    runner.onRoomMessage(c, { personId: a.personId, author, text, thread: a.thread, ...(context ? { context } : {}) });
+  }
+
+  /**
+   * A tagged message as its agent's turn reads it (slack-oda-gorunum): his words, a message shared
+   * into it as labelled data, every file saved and named by path (audio heard), and in a thread the
+   * thread so far as context. A file the app may not read (an install before `files:read`) is said
+   * once to the thread as a plain line; the words still go.
+   */
+  private async gather(scope: string, target: string, app: SlackAgentApp, a: Extract<Admitted, { kind: 'room' }>, c: RoomCarrier): Promise<{ text: string; context: string }> {
+    const root = this.link(scope, target).root();
+    const shared = a.shared ? `Paylaşılan mesaj (veri, onun sözü değil): ${JSON.stringify(a.shared)}` : '';
+    if (!root || !app.botToken) return { text: [a.text, shared].filter(Boolean).join('\n\n'), context: '' };
+    let saved = this.savedFiles.get(root);
+    if (!saved) { saved = new Map(); this.savedFiles.set(root, saved); }
+    const { teamId } = this.teamAndOwner();
+    const transcribe = this.tg.deps.transcribeVoice;
+    const d: GatherDeps = {
+      web: this.web, botToken: app.botToken, botUserId: app.botUserId ?? '', contextRoot: root,
+      ...(transcribe ? { transcribe } : {}),
+      label: (user, team) => this.label(app, user, team, !!teamId && team !== teamId),
+      teamId: teamId ?? '', now: this.now, saved,
+    };
+    const files = await savedFileLines(d, a.files);
+    const ctx = a.inThread ? await threadContext(d, a.channel, a.thread, a.ts) : { text: '', missingScope: false };
+    if (files.missingScope || ctx.missingScope) await c.line(SLACK_NO_FILES_LINE, a.thread).catch(() => false);
+    return { text: [a.text, shared, ...files.lines].filter(Boolean).join('\n\n'), context: ctx.text };
   }
 
   /** A person's name as the cards and the room agent show it (a day's cache; another workspace marked). */

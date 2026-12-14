@@ -143,6 +143,13 @@ describe('outbound classifier', () => {
     expect(ignoredButSendable('_dream_context/apps/a/x.png.txt')).toBe(false);
   });
 
+  it('a Studio picture, clip or PDF leaves though `.studio/` is git-ignored; anything else there stays (owner 2026-12-14)', () => {
+    expect(ignoredButSendable('.studio/plan/index-v1.jpg')).toBe(true);
+    expect(ignoredButSendable('.studio/plan/r2.mp4')).toBe(true);
+    expect(ignoredButSendable('.studio/plan/notes.json')).toBe(false);
+    expect(ignoredButSendable('x/.studio/plan/index-v1.jpg')).toBe(false);
+  });
+
   it('refuses a file over the upload cap', () => {
     expect(classifyOutbound(put(project, 'docs/big.bin', 'x'.repeat(100)), { ...opts(), maxBytes: 10 })).toEqual({ ok: false, reason: 'too_large' });
   });
