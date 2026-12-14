@@ -61,6 +61,34 @@ export interface AgentSessionEntry {
   /** The pane's Claude conversation from before it moved to another tool (a Super switched to
    *  Codex): the conversation a move back to Claude resumes, so the switch never loses it. */
   claude?: string;
+  /** The conversations this pane lived in on ANOTHER tool before the owner moved it (oldest
+   *  first, each once): its history shows them in one thread with the current one. */
+  past?: PaneSegment[];
+  /** The tool this pane last started on ('' = the default tool): a Super's headless wake and its
+   *  record follow it, so the picker and the tool answering never disagree. */
+  tool?: string;
+}
+
+/** One conversation a pane lived in, on the tool that holds it ('' = the default tool). */
+export interface PaneSegment { tool: string; id: string }
+
+const TOOL_RE = /^[a-z][a-z0-9-]{0,31}$/;
+
+function parsePast(v: unknown): PaneSegment[] {
+  if (!Array.isArray(v)) return [];
+  const out: PaneSegment[] = [];
+  for (const s of v) {
+    if (!s || typeof s !== 'object') continue;
+    const { tool, id } = s as { tool?: unknown; id?: unknown };
+    if (typeof id !== 'string' || !UUID_RE.test(id) || typeof tool !== 'string' || (tool && !TOOL_RE.test(tool))) continue;
+    if (!out.some((o) => o.id.toLowerCase() === id.toLowerCase())) out.push({ tool, id });
+  }
+  return out;
+}
+
+/** What every rewrite of an entry keeps: the pane's history across tools. */
+function kept(prev: AgentSessionEntry | null): Pick<AgentSessionEntry, 'past' | 'tool'> {
+  return { ...(prev?.past?.length ? { past: prev.past } : {}), ...(prev?.tool !== undefined ? { tool: prev.tool } : {}) };
 }
 
 function mapDir(contextRoot: string): string {
@@ -72,13 +100,16 @@ function readEntry(path: string): AgentSessionEntry | null {
   try {
     const raw = JSON.parse(readFileSync(path, 'utf-8')) as unknown;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-    const { current, updated, account, claude } = raw as { current?: unknown; updated?: unknown; account?: unknown; claude?: unknown };
+    const { current, updated, account, claude, past, tool } = raw as { current?: unknown; updated?: unknown; account?: unknown; claude?: unknown; past?: unknown; tool?: unknown };
     if (typeof current !== 'string' || !UUID_RE.test(current)) return null;
     const entry: AgentSessionEntry = {
       current, updated: typeof updated === 'string' ? updated : '',
       ...(typeof account === 'string' && /^[a-z0-9][a-z0-9-]{0,39}$/.test(account) ? { account } : {}),
       ...(typeof claude === 'string' && UUID_RE.test(claude) ? { claude } : {}),
     };
+    const segs = parsePast(past);
+    if (segs.length) entry.past = segs;
+    if (typeof tool === 'string' && (tool === '' || TOOL_RE.test(tool))) entry.tool = tool;
     return entry;
   } catch {
     return null;
@@ -148,9 +179,9 @@ export function recordAgentSession(contextRoot: string, tabId: string, sessionId
     if (existsSync(path) && !lstatSync(path).isFile()) return;
     // The Claude conversation kept across a move to another tool rides every later record of
     // the pane, until the pane is back on it.
-    const kept = readEntry(path)?.claude;
-    const claude = kept && kept !== sessionId ? kept : '';
-    writeEntryAtomic(path, { current: sessionId, updated: new Date().toISOString(), ...(account ? { account } : {}), ...(claude ? { claude } : {}) });
+    const prev = readEntry(path);
+    const claude = prev?.claude && prev.claude !== sessionId ? prev.claude : '';
+    writeEntryAtomic(path, { current: sessionId, updated: new Date().toISOString(), ...(account ? { account } : {}), ...(claude ? { claude } : {}), ...kept(prev) });
     resolveCache.delete(`${contextRoot}\0${tabId}`); // same-process read coherence
 
     // ONE directory pass feeds both the uniqueness sweep and the prune — this runs on
@@ -221,6 +252,52 @@ export function notePaneLeftClaude(contextRoot: string, tabId: string, claudeId:
 export function resolvePaneClaude(contextRoot: string, tabId: string): string {
   if (!UUID_RE.test(tabId)) return '';
   return readEntry(join(mapDir(contextRoot), `${tabId}.json`))?.claude ?? '';
+}
+
+/** Rewrite the pane's entry through `change` (an absent entry starts as the pane itself). */
+function updateEntry(contextRoot: string, tabId: string, change: (e: AgentSessionEntry) => AgentSessionEntry): void {
+  if (!UUID_RE.test(tabId)) return;
+  try {
+    const dir = ensureMapDir(contextRoot);
+    if (!dir) return;
+    const path = join(dir, `${tabId}.json`);
+    if (existsSync(path) && !lstatSync(path).isFile()) return;
+    const prev = readEntry(path) ?? { current: tabId, updated: '' };
+    writeEntryAtomic(path, { ...change(prev), updated: new Date().toISOString() });
+    resolveCache.delete(`${contextRoot}\0${tabId}`);
+  } catch { /* best-effort: the map is never a gate */ }
+}
+
+/**
+ * The owner moved pane `tabId` off conversation `id` on `tool` ('' = the default tool) to
+ * another tool: kept in the pane's `past`, so its history stays one thread across the move.
+ * A conversation already there keeps its place (a move back and forth lists it once).
+ */
+export function notePaneLeft(contextRoot: string, tabId: string, tool: string, id: string): void {
+  if (!UUID_RE.test(id) || (tool && !TOOL_RE.test(tool))) return;
+  updateEntry(contextRoot, tabId, (e) => {
+    const past = e.past ?? [];
+    return past.some((s) => s.id.toLowerCase() === id.toLowerCase()) ? e : { ...e, past: [...past, { tool, id }] };
+  });
+}
+
+/** The conversations pane `tabId` lived in on other tools, oldest first ({@link notePaneLeft}). */
+export function resolvePaneSegments(contextRoot: string, tabId: string): PaneSegment[] {
+  if (!UUID_RE.test(tabId)) return [];
+  return readEntry(join(mapDir(contextRoot), `${tabId}.json`))?.past ?? [];
+}
+
+/** Pane `tabId` starts on `tool` ('' = the default tool): what its Super record and wake follow. */
+export function notePaneTool(contextRoot: string, tabId: string, tool: string): void {
+  if (tool && !TOOL_RE.test(tool)) return;
+  if (resolvePaneTool(contextRoot, tabId) === tool) return;
+  updateEntry(contextRoot, tabId, (e) => ({ ...e, tool }));
+}
+
+/** The tool pane `tabId` last started on ('' = the default tool), or null when never noted. */
+export function resolvePaneTool(contextRoot: string, tabId: string): string | null {
+  if (!UUID_RE.test(tabId)) return null;
+  return readEntry(join(mapDir(contextRoot), `${tabId}.json`))?.tool ?? null;
 }
 
 export function resolveAgentSessionAccount(contextRoot: string, tabId: string): string {

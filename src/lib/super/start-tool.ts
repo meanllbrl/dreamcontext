@@ -17,7 +17,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { capRuns, capability, defaultToolId, listAdapters, resolveToolId } from '../agent-runtime/index.js';
-import { resolveAgentSession } from '../agent-session-map.js';
+import { resolveAgentSession, resolvePaneTool } from '../agent-session-map.js';
 
 export interface SuperSaved { tool: string; model: string; effort: string }
 export interface SuperStart {
@@ -111,6 +111,13 @@ const NO_CONVERSATION_MS = 10_000;
 const noConversationAt = new Map<string, number>();
 
 function conversationToolOf(contextRoot: string, sessionId: string, defaultExists: (id: string) => boolean, home: string): string | null {
+  // The owner moved this Super to another tool (its pane last started there): it lives there now,
+  // even before that tool's first turn, while its Claude transcript still sits under its id. A
+  // wake that read the transcript first answered on Claude under a picker saying Codex (field
+  // 2026-12-15). A pane back on the default tool falls through to the transcript rules below.
+  let picked: string | null = null;
+  try { picked = resolvePaneTool(contextRoot, sessionId); } catch { picked = null; }
+  if (picked && !isDefault(picked)) return picked;
   if (defaultExists(sessionId)) return '';
   let current = '';
   try { current = resolveAgentSession(contextRoot, sessionId); } catch { current = ''; }

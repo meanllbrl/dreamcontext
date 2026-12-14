@@ -1,10 +1,12 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { dirname } from 'node:path';
-import { readFile, realpath } from 'node:fs/promises';
+import { appendFile, readFile, realpath } from 'node:fs/promises';
 import { parseJsonBody, sendError, sendJson } from '../middleware.js';
 import { isDesktop } from '../desktop.js';
 import { isLoopback, findFirstTranscriptPath } from './agent-spawn-shared.js';
-import { resolveAgentSession } from '../../lib/agent-session-map.js';
+import { notePaneLeft, resolveAgentSession } from '../../lib/agent-session-map.js';
+import { superOfSession } from '../../lib/super/store.js';
+import { superHandoffFileOf, superHandoffTask } from '../../lib/super/handoff-file.js';
 import { registeredOwnerCandidates, transcriptOwnerCheck } from '../../lib/transcript-locate.js';
 import { parseTranscriptHistory } from '../../lib/transcript-history.js';
 import { codexHistoryFor } from '../../lib/t3-bridge/codex-history-route.js';
@@ -49,6 +51,12 @@ async function sourceMessages(tool: Tool, id: string, contextRoot: string): Prom
   return handoffMessages(parseTranscriptHistory(await readFile(path, 'utf-8')));
 }
 
+/** What a Super moved to another tool reads before its next move (its open work and decisions). */
+export function superToolMoveNote(from: string, to: string, handoffFile: string): string {
+  return `You are this project's Super Agent. The owner moved you from ${from} to ${to}: the same Super, the same stage, children, pool and cards. `
+    + `Before your next move read ${handoffFile} (its top entry is your latest handoff) and run \`dreamcontext super state --brief\`, then carry on from the conversation above.`;
+}
+
 /**
  * POST /api/agent/tool-handoff — the model picker's cross-tool switch (Track T W4), after the
  * owner confirmed that the text goes to the other vendor. Prepares the NEW pane's one-time seed;
@@ -69,7 +77,10 @@ export async function handleAgentToolHandoff(req: IncomingMessage, res: ServerRe
   }
   const messages = await sourceMessages(from, id, contextRoot).catch(() => 'refuse' as const);
   if (messages === 'refuse') { sendError(res, 403, 'thread_not_in_project', 'That conversation does not belong to this project.'); return; }
-  if (messages.length === 0) { sendJson(res, 200, { seeded: false }); return; }
+  // The pane keeps the conversation it leaves in its thread (pane-thread.ts): the owner reads one
+  // conversation across the move, whichever tool answers next. Kept only once the move goes ahead.
+  const keepLeft = () => notePaneLeft(contextRoot, pane, from === 'claude' ? '' : from, resolveAgentSession(contextRoot, id) || id);
+  if (messages.length === 0) { keepLeft(); sendJson(res, 200, { seeded: false }); return; }
 
   const node = handoffDeps.node();
   const cli = process.env.DREAMCONTEXT_CLI || process.argv[1] || '';
@@ -95,5 +106,13 @@ export async function handleAgentToolHandoff(req: IncomingMessage, res: ServerRe
     },
   ).catch(() => null);
   if (!result || failed) { sendError(res, 500, 'handoff_failed', 'The conversation could not be prepared for the other tool.'); return; }
+  keepLeft();
+  // The Super Agent picks up its open work too, not just the words: its own handoff file and its
+  // stage. Our text, outside the history fence (which is the conversation's, never instructions).
+  const own = superOfSession(pane);
+  if (own) {
+    const out = seedOutputPath(contextRoot, pane);
+    if (out) await appendFile(out, `\n\n${superToolMoveNote(LABEL[from], LABEL[to], superHandoffFileOf(superHandoffTask(own.superId)))}\n`, 'utf-8').catch(() => undefined);
+  }
   sendJson(res, 200, { seeded: true, carried: messages.length });
 }
