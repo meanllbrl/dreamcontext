@@ -152,7 +152,7 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
       case 'component': return <ComponentPage state={s} name={view.name} go={go} commenting={commenting} setCommenting={setCommenting} barSlot={bar} narrow={narrow} />;
       case 'theme': return <ThemePage state={s} go={go} commenting={commenting} setCommenting={setCommenting} barSlot={bar} narrow={narrow} />;
       case 'library': return <LibraryPage key={libKey} filter={view.filter} go={go} preset={preset} onKind={onKind} />;
-      case 'asset': return <AssetPage slug={view.slug} go={go} barSlot={bar} narrow={narrow} />;
+      case 'asset': return <AssetPage slug={view.slug} comment={view.comment} go={go} barSlot={bar} narrow={narrow} />;
       case 'design': return <DesignSections state={s} id={view.id} go={go} />;
       case 'folder': return <LibraryPage key={`folder:${view.name}`} filter="all" folder={view.name} go={go} />;
     }

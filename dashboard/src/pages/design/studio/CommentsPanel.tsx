@@ -10,7 +10,7 @@ import { useI18n } from '../../../context/I18nContext';
 import type { BoardComment } from '../../../hooks/useBoardComments';
 import { sendFromPageAwait } from '../../../lib/superPageBridge';
 import { handOff } from '../../../components/apps/askAgent';
-import { commentsMessage } from '../../../components/whiteboard/commentsAskLogic';
+import { studioCommentsMessage, type StudioCommentsKind } from '../../../components/whiteboard/commentsAskLogic';
 import { commentSig, readSent, recordFor, keepSent, unsentComments, withSent, type SentRecord } from '../../../components/whiteboard/commentsSentLogic';
 import { fmt } from '../designModel';
 
@@ -34,9 +34,11 @@ export interface CommentsSender {
  * Sends a board's open comments to Claude (the Super, else a new chat). The one place every Studio
  * surface gets its send state from: in flight it is locked (a ref, so two clicks in one tick cannot
  * both fire), and what was sent stays sent until the comment changes ({@link unsentComments}).
- * `fallback` hands off when no Super takes it (default: a new chat labelled `label`).
+ * `fallback` hands off when no Super takes it (default: a new chat labelled `label`). `kind`: an
+ * image or video (`asset`), else a design's screens, parts or theme; `at`: that design view's id
+ * (the sent card opens it).
  */
-export function useSendComments(board: string, label: string, extra = '', fallback?: (msg: string) => Promise<boolean>): CommentsSender {
+export function useSendComments(board: string, label: string, extra = '', fallback?: (msg: string) => Promise<boolean>, kind: StudioCommentsKind = 'design', at?: string): CommentsSender {
   const { bus, vault } = useVault();
   const { t } = useI18n();
   const [sending, setSending] = useState(false);
@@ -51,7 +53,8 @@ export function useSendComments(board: string, label: string, extra = '', fallba
   const send = async (comments: readonly BoardComment[]) => {
     if (busy.current) return;
     const todo = unsentComments(comments, held.current.rec);
-    const msg = commentsMessage(board, todo.map((c) => c.id));
+    // A Studio send's own tag (never the board's): the chat draws it as the sent-comments card.
+    const msg = studioCommentsMessage(kind, board, todo.map((c) => c.id), label, at);
     if (!msg) return;
     busy.current = true;
     setSending(true);

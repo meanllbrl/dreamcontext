@@ -2640,7 +2640,30 @@ const COMMENTS_TAG_RE = /\[Board comments board=([^\s\]]+) ids=([^\s\]]+) · rea
 const COMMENT_TAG_ID_RE = /^c[0-9a-z]{6,24}$/;
 const COMMENT_TAG_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
-export function splitCommentsTag(raw: string): { text: string; board: string; ids: string[] } | null {
+/**
+ * A Studio send (owner 14 Dec) rides `[Studio comments asset|design=<slug> ids=<id,...> · read: …]`
+ * after the line `Answer these Studio comments on "<title>", each under its own thread.`. Both go
+ * from the bubble: the line is the app's, not his words; the card (`SentStudioComments`) draws
+ * the asset, his marks and his comments instead.
+ */
+const STUDIO_TAG_RE = /\[Studio comments (asset|design)=([^\s\]]+)(?: at=([a-z0-9][a-z0-9:/-]{0,160}))? ids=([^\s\]]+) · read: [^\]\n]*\]/;
+const STUDIO_LINE_RE = /^Answer these Studio comments(?: on "([^"\n]{1,120})")?, each under its own thread\.[ \t]*\n?/m;
+
+/** `at`: a design send's Studio view (`screen:<flow>/<key>`, `component:<name>`, `theme`). */
+export interface StudioCommentsRef { kind: 'asset' | 'design'; title: string; at?: string }
+
+export function splitCommentsTag(raw: string): { text: string; board: string; ids: string[]; studio?: StudioCommentsRef } | null {
+  const s = STUDIO_TAG_RE.exec(raw);
+  if (s) {
+    const ids = s[4].split(',');
+    if (!COMMENT_TAG_SLUG_RE.test(s[2]) || ids.length === 0 || !ids.every((id) => COMMENT_TAG_ID_RE.test(id))) return null;
+    let rest = raw.slice(0, s.index) + raw.slice(s.index + s[0].length);
+    const line = STUDIO_LINE_RE.exec(rest);
+    const title = line?.[1]?.trim() ?? '';
+    if (line) rest = rest.slice(0, line.index) + rest.slice(line.index + line[0].length);
+    const studio: StudioCommentsRef = { kind: s[1] as 'asset' | 'design', title, ...(s[3] ? { at: s[3] } : {}) };
+    return { text: rest.replace(/\n{3,}/g, '\n\n').trim(), board: s[2], ids, studio };
+  }
   const m = COMMENTS_TAG_RE.exec(raw);
   if (!m) return null;
   const ids = m[2].split(',');

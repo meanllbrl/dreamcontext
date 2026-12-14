@@ -35,7 +35,8 @@ function mediaOfPath(path: string): QuoteMedia {
 export function replyQuote(raw: string): ReplyQuote {
   let text = raw.replace(VOICE_TAKE_RE, '');
   const tagged = splitCommentsTag(text);
-  if (tagged) text = tagged.text;
+  // A Studio send with no words of his: the quote names what he sent (the card is not text).
+  if (tagged) text = tagged.text || (tagged.studio ? `${tagged.ids.length === 1 ? '1 comment' : `${tagged.ids.length} comments`}${tagged.studio.title ? ` · ${tagged.studio.title}` : ''}` : '');
   text = splitUserBoardRefs(text).text;
   const { text: body, media: folded } = splitUserMediaAndPictures(text);
   const found: QuoteMedia[] = folded.map(mediaOfPath);

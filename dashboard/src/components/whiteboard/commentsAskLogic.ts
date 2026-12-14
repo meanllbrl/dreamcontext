@@ -113,6 +113,36 @@ export function commentsMessage(slug: string, ids: readonly string[]): string | 
   return `Answer these board comments, each under its own thread.\n\n[Board comments board=${slug} ids=${list} · read: dreamcontext whiteboard comments list ${slug} --ids ${list}]`;
 }
 
+/** What a Studio send is about: one image or video (`asset`), or a design's screens, parts or theme. */
+export type StudioCommentsKind = 'asset' | 'design';
+
+/** A title as the message line carries it: one line, no double quote, at most 120 characters. */
+export function studioTitleWord(title: string): string {
+  return title.replace(/["\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+}
+
+/**
+ * A Studio send (owner 14 Dec: his sent message must SHOW what he sent, never a board chip): the
+ * same read command as a board's, under its own `[Studio comments …]` tag, with the asset's title
+ * in the line so the chat draws the card (`SentStudioComments`) and the agent knows what it is.
+ * An asset also names its `studio show`; a design send the view its comments sit on (`at`).
+ * Null when no id fits the rule or the slug is bad.
+ */
+/** A Studio view id a design send names (`screen:<flow>/<key>`, `component:<name>`, `theme`). */
+export const STUDIO_AT_RE = /^[a-z0-9][a-z0-9:/-]{0,160}$/;
+
+export function studioCommentsMessage(kind: StudioCommentsKind, slug: string, ids: readonly string[], title: string, at?: string): string | null {
+  const ok = ids.filter((id) => COMMENT_ID_RE.test(id));
+  if (!BOARD_SLUG_RE.test(slug) || ok.length === 0) return null;
+  const list = ok.join(',');
+  const name = studioTitleWord(title);
+  const line = name ? `Answer these Studio comments on "${name}", each under its own thread.` : 'Answer these Studio comments, each under its own thread.';
+  const see = kind === 'asset' ? ` · see: dreamcontext studio show ${slug}` : '';
+  // A design send names where its comments sit (the screen, the part, the theme): the card opens there.
+  const where = kind === 'design' && at && STUDIO_AT_RE.test(at) ? ` at=${at}` : '';
+  return `${line}\n\n[Studio comments ${kind}=${slug}${where} ids=${list} · read: dreamcontext whiteboard comments list ${slug} --ids ${list}${see}]`;
+}
+
 /** The key a board's comments track is kept under (`sessionStorage`). */
 export const commentsTrackKey = (slug: string): string => `dreamcontext.whiteboard.commentsTrack.${slug}`;
 
