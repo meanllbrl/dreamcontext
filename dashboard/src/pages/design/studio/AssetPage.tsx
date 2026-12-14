@@ -152,7 +152,9 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
   const { view, setView, zoomAround } = pz;
   const actual = own && drawn.w > 0 ? Math.max(1, own.w / drawn.w) : 1;
   const zoomed = Math.abs(view.scale - 1) > 0.01;
+  // Space held: a ref for the handlers and state so the layer redraws when it goes down and up.
   const space = useRef(false);
+  const [spaceDown, setSpaceDown] = useState(false);
   const toActual = (cx?: number, cy?: number) => zoomAround(() => (Math.abs(view.scale - actual) < 0.01 ? 1 : actual), cx, cy);
 
   // Live mix: built for the video and its audio layers, torn down when it goes. A mixer built again
@@ -199,9 +201,9 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
         if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomAround((s) => s * ZOOM_STEP); return; }
         if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomAround((s) => s / ZOOM_STEP); return; }
         if (e.key === '0') { e.preventDefault(); setView(FIT); return; }
-        if (e.key === '1') { e.preventDefault(); zoomAround(() => actual); return; }
       }
       if (typing(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === '1') { e.preventDefault(); zoomAround(() => actual); return; }
       if (e.key === 'Escape') { if (draft) setDraft(null); else if (commenting) setCommenting(false); return; }
       if (e.key === 'c' || e.key === 'C') { e.preventDefault(); startComment(!commenting); return; }
       if (a.kind !== 'video' || !video.current) return;
@@ -213,12 +215,12 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
       }
     };
     // Space held pans a picture even in comment mode (a video keeps Space for play).
-    const down = (e: KeyboardEvent) => { if (e.key === ' ' && a.kind === 'image' && !typing(e.target)) { space.current = true; e.preventDefault(); } };
-    const up = (e: KeyboardEvent) => { if (e.key === ' ') space.current = false; };
+    const down = (e: KeyboardEvent) => { if (e.key === ' ' && a.kind === 'image' && !typing(e.target) && !(e.target as HTMLElement | null)?.closest?.('button, a')) { space.current = true; setSpaceDown(true); e.preventDefault(); } };
+    const up = (e: KeyboardEvent) => { if (e.key === ' ') { space.current = false; setSpaceDown(false); } };
     window.addEventListener('keydown', on);
     window.addEventListener('keydown', down);
     window.addEventListener('keyup', up);
-    return () => { window.removeEventListener('keydown', on); window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); space.current = false; };
+    return () => { window.removeEventListener('keydown', on); window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); space.current = false; setSpaceDown(false); };
   }, [a.kind, actual, commenting, draft, duration, fps, seek, setView, startComment, toggle, isActive, zoomAround]);
 
   // Drawing a comment (the shared layer, D7 takvim): a drag is a region, a click is a point.
@@ -334,7 +336,7 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
                 onLoadedMetadata={(e) => { setDuration(e.currentTarget.duration || 0); setNatural({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight }); const p = pendingSeek.current; pendingSeek.current = null; if (p !== null) seek(p); else setNow(e.currentTarget.currentTime); }}
                 onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)} onSeeked={(e) => setNow(e.currentTarget.currentTime)}
                 onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} />}
-          <CommentOverlay commenting={commenting && !!own && !space.current} scale={view.scale} busy={draft?.busy} onPick={onPick} onMark={(id) => { const c = open.find((x) => x.id === id); if (c) focus(c); }}
+          <CommentOverlay commenting={commenting && !!own && !spaceDown} scale={view.scale} busy={draft?.busy} onPick={onPick} onMark={(id) => { const c = open.find((x) => x.id === id); if (c) focus(c); }}
             draftBox={draft?.box && own ? toStage(draft.box, drawn, own) : null}
             marks={own ? open.filter(onThisVersion).map((c) => {
               const n = numberOf.get(c.id) ?? 0;
