@@ -42,7 +42,7 @@ import { cutProcessGroups } from '../../lib/automations/runner.js';
 import { awaitTwinsGone } from '../orphan-chats.js';
 
 import { trackChild } from '../lifecycle.js';
-import { recordAgentSession as recordTabSession, resolveAgentSession, resolveAgentSessionAccount } from '../../lib/agent-session-map.js';
+import { recordAgentSession as recordTabSession, resolveAgentSession, resolveAgentSessionAccount, notePaneLeftClaude, resolvePaneClaude } from '../../lib/agent-session-map.js';
 import { writeTabHandoff, readTabHandoff, resolveTabSeed, paneHandoffState, contextTokensFromUsage, ecoModeDefault, applyPaneHandoffToggle, readHandoffRecord, shouldRotateForHandoff, ecoPlusDefault, appendLowered, SPAWN_MODEL_ENV } from '../../lib/context-watch.js';
 import { ecoPlusKeepEnv, parseModelSource, resolveSpawnModel, type ModelSource } from '../../lib/eco-plus.js';
 import { renderModelsBlock, superModelsState, superModelsTurn, type EcoModelsState } from '../../lib/super/models-block.js';
@@ -515,7 +515,7 @@ export function plainOpenOfSuperRefusal(o: { mode: string; phone: boolean; conte
  */
 export function superOpenRefusalText(kind: 'second' | 'plain'): string {
   return kind === 'second'
-    ? 'This Super Agent could not start: the project\'s Super Agent runs as another conversation. Open the Super Agent again from the sidebar, or pick its model again.'
+    ? 'This Super Agent could not start here: it is not the project\'s current Super Agent conversation, or it is turned off. Open the Super Agent again from the sidebar.'
     : 'This chat is the project\'s Super Agent, so it opens only as the Super Agent. Open it from the Super Agent in the sidebar.';
 }
 
@@ -2949,7 +2949,9 @@ export function startChatSession(
     // id is the transcript before the rotation, and resuming it started a second process beside
     // the live one (field 2026-11-14: a second Super on the pre-handoff conversation).
     : mappedHeld ? ''
-    : [mappedId, resumeId].find(
+    // A pane back from another tool (its map names that tool's thread) resumes the Claude
+    // conversation it left (`notePaneLeftClaude`), never an older one under its pin.
+    : [mappedId, mappedId && resumeId && !claudeConversationExists(mappedId) ? resolvePaneClaude(contextRoot, resumeId) : '', resumeId].find(
       (c) => c && !liveConversations.has(c) && !(bridgeTool && liveConversations.has(resumeId || sessionId)) && claudeConversationExists(c),
     ) ?? '';
   const pinId = resumeId || sessionId;
@@ -2971,6 +2973,11 @@ export function startChatSession(
     // fresh on its pane instead of refusing as "still open in another pane".
     ? !!mappedId && mappedId !== resumeId && isCodexThreadId(mappedId) && !claudeConversationExists(mappedId)
     : isInstanceTool(bridgeTool) && !!mappedAccount && mappedAccount === toolAccountId;
+  // That Claude conversation is kept beside the map before the tool's thread takes the entry, so
+  // a move back to Claude resumes it (review r1: a Super that had rotated reopened an older one).
+  if (sandboxedBridgeTool(bridgeTool) && mappedId && mappedId !== resumeId && claudeConversationExists(mappedId)) {
+    notePaneLeftClaude(contextRoot, resumeId || sessionId, mappedId);
+  }
   // A pane moved to an account that cannot hold its thread: fresh, with the old thread's end.
   const carryThread = isInstanceTool(bridgeTool) && mappedAccount && mappedAccount !== toolAccountId ? mappedId || resumeId : '';
   // A bridge pane holds by pane. T3's Claude engine allocates its own thread id, so a pane that
