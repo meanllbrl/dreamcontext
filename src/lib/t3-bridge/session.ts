@@ -1035,7 +1035,7 @@ export class BridgeSession {
 
   /**
    * How many tools each named server shows in the tool's live session (Codex: its app-server's own
-   * server status). null = the session could not say; a tool with no such channel gives an empty map.
+   * server status). null = no answer in time (still starting); a refused ask is 0; a tool with no such channel gives an empty map.
    */
   async mcpToolCounts(names: readonly string[], ms = 5_000): Promise<Map<string, number | null>> {
     const out = new Map<string, number | null>();
@@ -1046,7 +1046,8 @@ export class BridgeSession {
     const counts = await Promise.all(names.map((server) => {
       const ask = this.run(apps.listTools({ providerThread: thread, server })).then((tools) => tools.length);
       const late = new Promise<null>((r) => { setTimeout(() => r(null), ms).unref(); });
-      return Promise.race([ask, late]).catch(() => null);
+      // A refusal is an answer (no tools: failed); only running out of time is "not yet" (null).
+      return Promise.race([ask, late]).catch(() => 0);
     }));
     names.forEach((server, i) => out.set(server, counts[i]));
     return out;

@@ -323,7 +323,6 @@ const MCP_LIST_LIMIT_MS = 15_000;
 /** How long a Stop's ack waits for the agent before it goes out anyway (the server kills at 5 s). */
 const ACK_STOP_MS = 1_000;
 
-/** The MCP status ask, which is answered beside the frame queue. */
 /**
  * One Codex server's `mcp_status` row from the tools its live thread shows. Tools = connected;
  * an answer with none = failed. No answer yet (the thread is not open, or the server is still
@@ -336,6 +335,7 @@ export function codexMcpRow(name: string, count: number | null | undefined): Rec
   return { name, scope: 'dynamic', status: count > 0 ? 'connected' : 'failed', tools: Array.from({ length: count }, () => ({})) };
 }
 
+/** The MCP status ask, which is answered beside the frame queue. */
 function isMcpStatusAsk(obj: object): obj is Record<string, unknown> {
   const frame = obj as { type?: unknown; request?: unknown };
   return frame.type === 'control_request' && !!frame.request && typeof frame.request === 'object' && (frame.request as { subtype?: unknown }).subtype === 'mcp_status';
