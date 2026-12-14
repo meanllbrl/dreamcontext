@@ -18,7 +18,7 @@
  * confidence prompt, deliver >= 1): 34-35/57 owner must files, 79-81% precision, silent 7-8/9.
  */
 import type { RecallTier } from './recall-cloud-config.js';
-import { bm25Search, docKey, queryTermCount, strongRecallHit, type CorpusDoc, type QuestionField } from './recall.js';
+import { bm25Search, docKey, type CorpusDoc, type QuestionField } from './recall.js';
 import { loadStatuses } from './overrides.js';
 import { isTerminal, type StatusDef } from './task-status.js';
 import type { E5State } from './embeddings/health.js';
@@ -61,26 +61,22 @@ export interface ShortlistOpts {
    */
   withPatterns?: boolean;
   /**
-   * The turn's candidate rule, passed ONLY by the per-message turn callers (the hook in-process, the
-   * dashboard's shortlist route, the recall worker). It is the e5 gate (plan anlamca-arama-geri C1, D5):
-   * without it (an agent's judged search) or on a cloud tier, the shortlist is the keyword-only one the
-   * installed cut built since 30 Nov, with no model loaded.
+   * A per-message turn: set ONLY by the turn callers (the hook in-process, the dashboard's shortlist route,
+   * the recall worker). It is the e5 gate (plan anlamca-arama-geri C1, D5): without it (an agent's judged
+   * search) or on a cloud tier, the shortlist is the keyword-only one the installed cut built since 30 Nov,
+   * with no model loaded.
    */
-  turnRule?: TurnRule;
+  turn?: boolean;
 }
 
 /**
- * The turn rules measured offline (plan anlamca-arama-geri D7). e5 never re-orders or replaces the keyword
- * list: it ADDS at most K files no keyword list holds (union of keywords and e5 grew the judge's list from
- * 24 to 45 and cost Tilki 4-5 pts of useful share; capping a fused list lost needed files).
- *   R1 = 5 additions on a gap turn only, R2 = 5 on every turn, R3 = 10 on a gap turn only.
+ * e5's few additions to a turn's list (plan anlamca-arama-geri D1, D7). e5 never re-orders or replaces the
+ * keyword list: union of keywords and e5 grew the judge's list from 24 to 45 and cost Tilki 4-5 pts of useful
+ * share, and capping a fused list lost needed files. Replayed offline on both repos (15 Dec), 5 additions on
+ * every turn held 2 more needed dreamcontext files and 14 more useful Tilki files than keywords alone, at +5
+ * candidates; adding only when keywords found nothing strong changed nothing (1-2 such turns in 80).
  */
-export type TurnRule = 'R1' | 'R2' | 'R3';
-export const TURN_RULE_ADD: Readonly<Record<TurnRule, { k: number; gapOnly: boolean }>> = {
-  R1: { k: 5, gapOnly: true },
-  R2: { k: 5, gapOnly: false },
-  R3: { k: 10, gapOnly: true },
-};
+export const E5_TURN_ADD = 5;
 
 /**
  * e5 on the per-message turn (plan anlamca-arama-geri D9/D10): on only when the paid measurement on both
@@ -88,13 +84,8 @@ export const TURN_RULE_ADD: Readonly<Record<TurnRule, { k: number; gapOnly: bool
  * `judgeShortlist` path is the installed cut's keyword-only shortlist and no model loads on a turn.
  */
 export const HOOK_DENSE_E5: boolean = true;
-/** The rule the turn callers pass (the offline replay's winner). */
-export const TURN_RULE: TurnRule = 'R1';
 
-/** The keyword hits a gap is read over: the window the model-free gate (`recallGatePasses`) reads, its top 5. */
-const GAP_WINDOW = 5;
-
-/** The three raw ranked lists of one turn and whether it is a gap turn (the replay dumps the same). */
+/** The three raw ranked lists of one turn. */
 export interface TurnLists {
   /** Keyword (BM25) keys over the turn. */
   words: string[];
@@ -102,24 +93,19 @@ export interface TurnLists {
   wordsPrev: string[];
   /** e5 keys over the turn (empty when e5 did not run). */
   dense: string[];
-  /** No keyword hit in the gate's window is strong, and the turn has at least 2 query terms. */
-  gap: boolean;
 }
 
 /**
- * The turn's candidate keys under `rule`: the keyword lists exactly as shipped (turn top 25, then turn +
- * previous top 10, in that order), then up to K e5 keys neither list holds and that are not a finished
- * task (36 finished tasks delivered, 0 needed). K is 0 on a non-gap turn under a gap-only rule.
+ * The turn's candidate keys: the keyword lists exactly as shipped (turn top 25, then turn + previous top 10,
+ * in that order), then up to {@link E5_TURN_ADD} e5 keys neither list holds and that are not a finished
+ * task (36 finished tasks delivered, 0 needed). The keyword channel keeps finished tasks.
  */
-export function turnCandidateKeys(l: TurnLists, rule: TurnRule, isTerminalKey: (key: string) => boolean): string[] {
+export function turnCandidateKeys(l: TurnLists, isTerminalKey: (key: string) => boolean, add: number = E5_TURN_ADD): string[] {
   const out = [...new Set([...l.words.slice(0, LIST_MAIN), ...l.wordsPrev.slice(0, LIST_PREV)])];
-  const { k, gapOnly } = TURN_RULE_ADD[rule];
-  const room = gapOnly && !l.gap ? 0 : k;
-  if (room === 0) return out;
   const have = new Set(out);
   let added = 0;
   for (const key of l.dense) {
-    if (added >= room) break;
+    if (added >= add) break;
     if (have.has(key) || isTerminalKey(key)) continue;
     out.push(key);
     have.add(key);
@@ -252,7 +238,7 @@ export interface TurnParts {
 
 /**
  * The raw lists of one turn. e5 runs (refresh, query embed, ranking, passages) only when the e5 gate holds:
- * a turn caller's `turnRule`, {@link HOOK_DENSE_E5} and the local tier (plan anlamca-arama-geri D5). Every
+ * a turn caller's `turn`, {@link HOOK_DENSE_E5} and the local tier (plan anlamca-arama-geri D5). Every
  * other call is the installed cut's keyword-only search, with no model loaded.
  */
 export async function judgeTurnLists(query: string, prev: string | null, corpus: CorpusDoc[], root: string, o: ShortlistOpts = {}): Promise<TurnParts> {
@@ -263,12 +249,8 @@ export async function judgeTurnLists(query: string, prev: string | null, corpus:
 
   const search = (q: string) => bm25Search(q, corpus, BM25_DEPTH, { now, collapseFamilies: true, snippets: false, ...(o.questions ? { questions: o.questions } : {}) })
     .filter((h) => ok(h.doc));
-  const turnHits = search(query);
-  const words = turnHits.map((h) => docKey(h.doc));
+  const words = search(query).map((h) => docKey(h.doc));
   const wordsPrev = q2 ? search(q2).map((h) => docKey(h.doc)) : [];
-  // A gap: no keyword hit in the gate's window is strong (an empty list is a gap), on a turn of 2+ terms.
-  const terms = queryTermCount(query);
-  const gap = terms >= 2 && !turnHits.slice(0, GAP_WINDOW).some((h) => strongRecallHit(h, terms));
 
   const excluded = new Set(DENSE_EXCLUDED_TYPES);
   const ranked = (sims: Map<string, { sim: number; seq: number }>): string[] => [...sims]
@@ -299,7 +281,7 @@ export async function judgeTurnLists(query: string, prev: string | null, corpus:
 
   // e5, behind its gate. Its state on this call comes from this call's own result.
   let e5: E5State = 'off';
-  if (o.turnRule && HOOK_DENSE_E5 && tier === 'local') {
+  if (o.turn && HOOK_DENSE_E5 && tier === 'local') {
     if (localReady(root)) {
       const [refreshed, qv] = await Promise.all([
         refreshEmbeddings(root, corpus, undefined, { additive: true, waitForLock: false, maxInlineEmbed: HOOK_MAX_INLINE_EMBED }).catch(() => null),
@@ -326,7 +308,7 @@ export async function judgeTurnLists(query: string, prev: string | null, corpus:
     defs ??= loadStatuses(root);
     return isTerminal(defs, d.status);
   };
-  return { lists: { words, wordsPrev, dense, gap }, cloud, cloudPrev, channel, seq, e5, isTerminalKey };
+  return { lists: { words, wordsPrev, dense }, cloud, cloudPrev, channel, seq, e5, isTerminalKey };
 }
 
 /**
@@ -345,8 +327,8 @@ export async function judgeShortlist(query: string, prev: string | null, corpus:
     strong = top([p.cloud, words, p.cloudPrev, wordsPrev]);
   } else {
     // The keyword lists as shipped, then e5's few additions (never "strong": the skip rule stays the keywords').
-    keys = p.channel === 'e5' && o.turnRule
-      ? turnCandidateKeys(p.lists, o.turnRule, p.isTerminalKey)
+    keys = p.channel === 'e5' && o.turn
+      ? turnCandidateKeys(p.lists, p.isTerminalKey)
       : [...new Set([...words.slice(0, LIST_MAIN), ...wordsPrev.slice(0, LIST_PREV)])];
     strong = top([words, wordsPrev]);
   }

@@ -33,7 +33,7 @@ import {
   markSessionRecall, markSessionUnjudged, readPrevOwnerTurn, sessionRecall, writePrevOwnerTurn, markSessionWork, sessionWork,
   SESSION_START_PART_HOOK, type PromptBlock, type PromptBlockKind, type SessionRecall,
 } from '../../lib/hook-delivery.js';
-import { TURN_RULE, isPattern, isRecallNoise, isRuleRecord, judgedRecall, judgedSearchOf, shortlistFromWire, type JudgedHit, type JudgedRecall, type Shortlist } from '../../lib/recall-judged.js';
+import { isPattern, isRecallNoise, isRuleRecord, judgedRecall, judgedSearchOf, shortlistFromWire, type JudgedHit, type JudgedRecall, type Shortlist } from '../../lib/recall-judged.js';
 import { isAutomationFirePrompt } from '../../lib/automations/fire-prompt.js';
 import { promptPictures } from '../../lib/media/prompt.js';
 import { captionAllowed, spawnCaptionRun } from '../../lib/media/caption.js';
@@ -851,7 +851,7 @@ export async function judgedPromptRecall(
     whenLines: whenLinesLookup(root, o.home),
     judge: judgeOpts,
     about: o.about ?? null,
-    turnRule: TURN_RULE,
+    turn: true,
     ...(remote ? { shortlist: remote.shortlist } : {}),
     ...(o.handOff ? { handOff: o.handOff } : {}),
   });
