@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   LEARNED_RULES_VIEW_REL,
+  PROJECT_RULES_VIEW_REL,
   RULES_JSON_REL,
   RulesStoreError,
   containedVaultFile,
@@ -127,7 +128,7 @@ describe('rules-store: files (C2, G2)', () => {
     withStore(ref, (s) => { s.rules.push(record()); return { result: null, changed: true }; });
     expect(readStore(ref).rules).toHaveLength(2);
     expect(JSON.parse(readFileSync(`${ref.file}.bak`, 'utf-8')).rules).toHaveLength(1);
-    const view = readFileSync(join(ctx, LEARNED_RULES_VIEW_REL), 'utf-8');
+    const view = readFileSync(join(ctx, PROJECT_RULES_VIEW_REL), 'utf-8');
     expect(view).toMatch(/^---\n[\s\S]*generated: true[\s\S]*---/);
     expect(view).toContain('## Active');
     expect(view).toContain('His words: "run the linter before you push"');
@@ -326,8 +327,9 @@ describe('rules-store: weekly sayings', () => {
 
 describe('patterns: a generated view is inert (W1 L1 patterns.ts edit)', () => {
   it('is still listed, gets no shim and is never matched', () => {
-    const ref = projectStoreRef(ctx, home);
-    withStore(ref, (s) => { s.rules.push(record()); return { result: null, changed: true }; });
+    // The legacy view as an older CLI on the same brain writes it (plan kural-yeri: cosmetic for one release).
+    mkdirSync(join(ctx, 'knowledge', 'patterns'), { recursive: true });
+    writeFileSync(join(ctx, LEARNED_RULES_VIEW_REL), renderRulesView({ version: 1, rules: [record()] }, { scope: 'project', contextRoot: ctx }));
     const listed = loadPatterns(ctx).find((p) => p.slug === 'learned-rules');
     expect(listed?.generated).toBe(true);
     const projectRoot = join(tmp, 'orchard');

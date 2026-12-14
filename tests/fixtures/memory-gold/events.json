@@ -1,0 +1,9 @@
+{
+  "engineering/release": ["rule:aaaaaaaaaa", "file:knowledge/release-checklist.md", "bullet:core/0.soul.md#Never push on Friday"],
+  "engineering": ["rule:aaaaaaaaaa", "file:knowledge/release-checklist.md", "bullet:core/0.soul.md#Never push on Friday", "bullet:core/2.memory.md#Payments go through the fictional PSP"],
+  "engineering/payments": ["bullet:core/2.memory.md#Payments go through the fictional PSP"],
+  "design/ui": ["rule:bbbbbbbbbb", "rule:dddddddddd", "file:knowledge/patterns/design.md", "bullet:core/0.soul.md#Screens stay calm"],
+  "design/video": ["rule:dddddddddd", "file:knowledge/patterns/design.md"],
+  "communication/owner": ["rule:eeeeeeeeee", "bullet:people/fixture-owner.md#Talk to me in short lines"],
+  "presentation/report": ["bullet:core/2.memory.md#Reports lead with the number"]
+}

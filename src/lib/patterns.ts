@@ -64,6 +64,7 @@ import { basename, dirname, join, relative, sep } from 'node:path';
 import fg from './glob.js';
 import { acquireFileLock, releaseFileLock } from './file-lock.js';
 import matter from 'gray-matter';
+import { frontmatterList } from './frontmatter.js';
 import { foldAscii } from './fold-ascii.js';
 import { HOOK_OUTPUT_MAX_CHARS } from './snapshot-budget.js';
 import { keyPath, realPath } from './real-path.js';
@@ -269,6 +270,12 @@ export interface PatternDoc {
    * (learning loop D16d, `rules-delivery.ts` actDelivery).
    */
   act?: boolean;
+  /**
+   * Memory v5 event paths written in the frontmatter (`paths:`), verbatim; absent when none. A
+   * pattern with a path this CLI knows is loaded by its event (`dreamcontext guide`); keyword
+   * matching is unchanged either way.
+   */
+  paths?: string[];
 }
 
 /**
@@ -493,6 +500,7 @@ export function loadPatternsReporting(contextRoot: string): PatternLoadResult {
         authored: authoredTriggers.length > 0,
         ...(fm.generated === true ? { generated: true } : {}),
         ...(fm.at === 'act' ? { act: true } : {}),
+        ...(frontmatterList(fm, 'paths') ? { paths: frontmatterList(fm, 'paths') } : {}),
       });
     } catch (err) {
       // Must never break the prompt hook — but must never be silent either.

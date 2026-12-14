@@ -163,7 +163,10 @@ describe('the import closure (class: memory-hash-coverage)', () => {
     // subsystem into the hook process: measure it, and exclude it only with a verified reason.
     const n = memoryFiles(ROOT).length;
     expect(n).toBeGreaterThan(400);
-    expect(n).toBeLessThan(600); // 574 on the 30 Kas cut (recall shortlist wire, picture captions, model catalog joined the hook's imports)
+    // 574 on the 30 Kas cut (recall shortlist wire, picture captions, model catalog joined the hook's imports);
+    // 622 with memory v5 (plan kural-yeri: the record index, event paths, person gate, tags sidecar,
+    // placement and the PreToolUse detectors are memory the hook itself serves).
+    expect(n).toBeLessThan(660);
   });
 });
 

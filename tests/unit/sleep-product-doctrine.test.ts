@@ -45,7 +45,7 @@ describe('agents/sleep-product.md', () => {
 
   it('one learn call per finding with --new, --same or --replaces, quotes never reworded', () => {
     const pass = flat(product.slice(product.indexOf('### Pass D'), product.indexOf('## Return')));
-    expect(pass).toContain('--by sleep --scope me|project --quote "<his exact words>"');
+    expect(pass).toContain('--by sleep --scope person|project|person-global --paths <event path> --quote "<his exact words>"');
     expect(pass).toContain('--new|--same <id>|--replaces <id>');
     expect(pass).toContain('never reworded, never joined across turns');
     expect(pass).toContain('no wider scope than his sentence');

@@ -47,6 +47,11 @@ import { loadProjectVocabulary, aliasGroups } from '../../lib/taxonomy.js';
 import { readFrontmatter, writeFrontmatter, updateFrontmatterFields } from '../../lib/frontmatter.js';
 import { today } from '../../lib/id.js';
 import { mediaSearch, pictureLines, statusLabel, type PictureHit } from '../../lib/media/recall.js';
+import { buildMemoryIndex } from '../../lib/memory-index.js';
+import { MEMORY_TYPES, type MemoryRecord } from '../../lib/memory-record.js';
+import { normalizePath, pathCovers, treeText } from '../../lib/memory-paths.js';
+import { personGate } from '../../lib/person-gate.js';
+import { registerMemoryTag } from './memory-tag.js';
 
 /** At most this many pictures beside a recall's documents. */
 export const RECALL_PICTURES_TOP = 3;
@@ -557,6 +562,38 @@ async function currentVaultRecall(
   return { hits, corpusSize };
 }
 
+/**
+ * `memory index`'s answer: the gated index, filtered. `--path` keeps records with a path on or
+ * under it, `--untagged` records with no known path (an unknown leaf counts as untagged).
+ */
+export function runMemoryIndex(
+  contextRoot: string,
+  opts: { path?: string; type?: string; untagged?: boolean; home?: string; gate?: string | null },
+): { records: MemoryRecord[]; notes: string[] } | { error: string } {
+  let path: string | null = null;
+  if (opts.path !== undefined) {
+    path = normalizePath(opts.path);
+    if (!path) return { error: `"${opts.path}" is not an event path this CLI knows. The tree:\n${treeText()}` };
+  }
+  if (opts.type !== undefined && !(MEMORY_TYPES as readonly string[]).includes(opts.type)) {
+    return { error: `"${opts.type}" is not a record type: ${MEMORY_TYPES.join(', ')}` };
+  }
+  const gate = opts.gate !== undefined ? opts.gate : personGate(contextRoot, opts.home);
+  const { records, notes } = buildMemoryIndex(contextRoot, { gate, ...(opts.home ? { home: opts.home } : {}) });
+  const kept = records.filter((rec) => (!path || rec.paths.some((p) => pathCovers(path!, p)))
+    && (!opts.type || rec.type === opts.type)
+    && (!opts.untagged || rec.paths.length === 0));
+  return { records: kept, notes };
+}
+
+/** One line per record: `id  type  scope  paths|untagged  title`. */
+export function memoryIndexLines(records: readonly MemoryRecord[]): string[] {
+  return records.map((r) => {
+    const paths = r.paths.length > 0 ? r.paths.join(',') : r.unknownPaths.length > 0 ? `untagged (unknown: ${r.unknownPaths.join(',')})` : 'untagged';
+    return `${r.id}  ${r.type}  ${r.scope}  ${paths}  ${r.title}`;
+  });
+}
+
 export function registerMemoryCommand(program: Command): void {
   const memory = program
     .command('memory')
@@ -874,6 +911,35 @@ export function registerMemoryCommand(program: Command): void {
       unlinkSync(filePath);
       success(`Deleted: knowledge/${slug}.md`);
     });
+
+  // index — the memory v5 record index (plan decision 4)
+  memory
+    .command('index')
+    .description('List every memory as one record (bullets, rules, files) with its event paths, type and scope')
+    .option('--path <path>', 'Only records on this event path or under it (e.g. design, engineering/release)')
+    .option('--type <type>', `Only records of this type: ${MEMORY_TYPES.join(', ')}`)
+    .option('--untagged', 'Only records with no event path this CLI knows (delivered as today)')
+    .option('--json', 'Machine-readable: {records, notes}')
+    .action((opts: { path?: string; type?: string; untagged?: boolean; json?: boolean }) => {
+      const root = ensureContextRoot();
+      const r = runMemoryIndex(root, opts);
+      if ('error' in r) {
+        if (opts.json) console.log(JSON.stringify({ error: r.error }, null, 2));
+        else error(r.error);
+        process.exitCode = 1;
+        return;
+      }
+      if (opts.json) {
+        console.log(JSON.stringify({ records: r.records, notes: r.notes }, null, 2));
+        return;
+      }
+      for (const line of memoryIndexLines(r.records)) console.log(line);
+      for (const n of r.notes) console.log(chalk.yellow(`note: ${n}`));
+      console.log(chalk.dim(`${r.records.length} record${r.records.length === 1 ? '' : 's'}`));
+    });
+
+  // tag, dedupe, undo, migrate: sleep's tagging pass (plan kural-yeri decisions 15, 16)
+  registerMemoryTag(memory);
 
   // list — list all corpus docs, optionally filtered
   memory

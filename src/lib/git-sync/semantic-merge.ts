@@ -35,13 +35,16 @@ import { compact, findOverlaps } from '../lab/grid.js';
 import { withFileLockSync } from '../file-lock.js';
 import {
   LEARNED_RULES_VIEW_REL,
+  PROJECT_RULES_VIEW_REL,
   RULES_JSON_REL,
   memberStoreRef,
   mergeRulesStores,
   parseStore,
+  personStoreRefUnchecked,
   projectStoreRef,
   writeStore,
 } from '../rules-store.js';
+import { MEMORY_TAGS_REL, mergeMemoryTags } from '../memory-tags.js';
 
 /**
  * Deterministic merge engine for the brain-repo sync engine — see
@@ -83,8 +86,14 @@ export type MergeClass =
   /** `core/RULES.json` (learning loop C2): union of records by id, events by eid (mergeRulesJson). */
   | 'rules-json'
   | 'member-rules-json'
-  /** `knowledge/patterns/learned-rules.md`: a generated view, never merged: regenerated from the merged store. */
+  /** `core/RULES.md` and the legacy `knowledge/patterns/learned-rules.md`: generated views, never merged: regenerated from the merged store. */
   | 'learned-rules-view'
+  /** `people/<slug>/rules.json` (plan kural-yeri C3): one person's rules, merged by id and event like `core/RULES.json`, any slug, as data. */
+  | 'person-rules-json'
+  /** `people/<slug>/rules.md`: that person's generated view, regenerated from the merged store. */
+  | 'person-rules-view'
+  /** `core/memory-tags.json`: the tags sidecar, merged per id, newest `at` wins (tombstones included). */
+  | 'memory-tags-json'
   /**
    * An app's data file under the brain's `apps/` (app-veri-ortak K5): never text-merged. The
    * team's copy goes into the index AND the disk (one side, never a blend), so a push can never
@@ -118,7 +127,10 @@ export function classifyPath(relPath: string): MergeClass {
   if (norm === RULES_JSON_REL) return 'rules-json';
   // A shared project member's rules (D1): merged as a rules store, by id and event.
   if (/^agents\/[a-z0-9][a-z0-9-]*\.rules\.json$/.test(norm)) return 'member-rules-json';
-  if (norm === LEARNED_RULES_VIEW_REL) return 'learned-rules-view';
+  if (norm === LEARNED_RULES_VIEW_REL || norm === PROJECT_RULES_VIEW_REL) return 'learned-rules-view';
+  if (/^people\/[a-z0-9][a-z0-9-]{0,63}\/rules\.json$/.test(norm)) return 'person-rules-json';
+  if (/^people\/[a-z0-9][a-z0-9-]{0,63}\/rules\.md$/.test(norm)) return 'person-rules-view';
+  if (norm === MEMORY_TAGS_REL) return 'memory-tags-json';
   if (norm === 'state/.task-objections.json') return 'task-objections-json';
   if (/^state\/[^/]+\.md$/.test(norm)) return 'task-md';
   if (/^knowledge\/features\//.test(norm)) return 'feature-md';
@@ -761,6 +773,8 @@ function rulesPrefix(relPath: string, rel: string): string {
 function writeMergedRules(cwd: string, prefix: string, mergedJson: string | null, opts: ResolveConflictsOptions): string[] {
   const contextRoot = join(cwd, prefix);
   const ref = projectStoreRef(contextRoot, opts.home);
+  // The legacy view is removed by the regenerated write (plan kural-yeri decision 3): its removal is staged too.
+  const hadLegacy = existsSync(join(contextRoot, LEARNED_RULES_VIEW_REL));
   return withFileLockSync(ref.lock, () => {
     let store: ReturnType<typeof parseStore>;
     if (mergedJson !== null) {
@@ -772,7 +786,32 @@ function writeMergedRules(cwd: string, prefix: string, mergedJson: string | null
       store = parseStore(text);
     }
     writeStore(ref, store, { fromMerge: true });
-    return [`${prefix}${RULES_JSON_REL}`, `${prefix}${LEARNED_RULES_VIEW_REL}`];
+    return [`${prefix}${RULES_JSON_REL}`, `${prefix}${PROJECT_RULES_VIEW_REL}`, ...(hadLegacy ? [`${prefix}${LEARNED_RULES_VIEW_REL}`] : [])];
+  });
+}
+
+/** The context root and slug of a `people/<slug>/rules.json|md` path (with or without the `_dream_context/` prefix). */
+function personRulesPath(cwd: string, relPath: string): { contextRoot: string; slug: string; prefix: string } {
+  const norm = relPath.replace(/\\/g, '/');
+  const m = /(?:^|\/)people\/([a-z0-9][a-z0-9-]{0,63})\/rules\.(?:json|md)$/.exec(norm);
+  if (!m) throw new Error(`${relPath} is not a person rules file`);
+  const prefix = norm.slice(0, norm.length - `people/${m[1]}/rules.${norm.endsWith('.md') ? 'md' : 'json'}`.length);
+  return { contextRoot: join(cwd, prefix), slug: m[1]!, prefix };
+}
+
+/**
+ * One person's store, merged by union (any slug, as data: C5's exception; nothing is printed into a
+ * context) and written under its own lock; its view is regenerated. `mergedJson` null: only the view
+ * conflicted, regenerated from the store as it stands. Returns the paths written, relative to `cwd`.
+ */
+function writeMergedPersonRules(cwd: string, relPath: string, mergedJson: string | null, opts: ResolveConflictsOptions): string[] {
+  const { contextRoot, slug, prefix } = personRulesPath(cwd, relPath);
+  const ref = personStoreRefUnchecked(contextRoot, slug, opts.home);
+  return withFileLockSync(ref.lock, () => {
+    let text = mergedJson;
+    if (text === null) { try { text = readFileSync(ref.file, 'utf-8'); } catch { text = ''; } }
+    writeStore(ref, parseStore(text), { fromMerge: true });
+    return [`${prefix}people/${slug}/rules.json`, `${prefix}people/${slug}/rules.md`];
   });
 }
 
@@ -1080,9 +1119,44 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
         mergedContent = doc.merged;
         break;
       }
+      case 'person-rules-json':
+      case 'person-rules-view': {
+        const key = `person:${relPath.replace(/rules\.(json|md)$/, '')}`;
+        if (cls === 'person-rules-view' && rulesWritten.has(key)) {
+          addPath(cwd, relPath);
+          resolved.push(relPath);
+          continue;
+        }
+        let merged: string | null = null;
+        if (cls === 'person-rules-json') {
+          let working = '';
+          try { working = readFileSync(join(cwd, relPath), 'utf-8'); } catch { working = ''; }
+          merged = mergeRulesJson(base, ours, theirs, working).merged;
+          if (merged === null) { deferredToHuman.push({ path: relPath, class: cls }); continue; }
+        }
+        try {
+          for (const w of writeMergedPersonRules(cwd, relPath, merged, opts)) addPath(cwd, w);
+          rulesWritten.add(key);
+          resolved.push(relPath);
+          if (cls === 'person-rules-json') notes.push(`${relPath}: a person's rules merged by id and event; the view was regenerated.`);
+        } catch {
+          deferredToHuman.push({ path: relPath, class: cls });
+        }
+        continue;
+      }
+      case 'memory-tags-json': {
+        let working = '';
+        try { working = readFileSync(join(cwd, relPath), 'utf-8'); } catch { working = ''; }
+        const merged = mergeMemoryTags([ours, theirs, working]);
+        if (merged === null) { deferredToHuman.push({ path: relPath, class: cls }); continue; }
+        mergedContent = merged;
+        notes.push(`${relPath}: memory tags merged per record, the newest write winning.`);
+        break;
+      }
       case 'rules-json':
       case 'learned-rules-view': {
-        const rel = cls === 'rules-json' ? RULES_JSON_REL : LEARNED_RULES_VIEW_REL;
+        const normRel = relPath.replace(/\\/g, '/');
+        const rel = cls === 'rules-json' ? RULES_JSON_REL : normRel.endsWith(PROJECT_RULES_VIEW_REL) ? PROJECT_RULES_VIEW_REL : LEARNED_RULES_VIEW_REL;
         const prefix = rulesPrefix(relPath, rel);
         if (cls === 'learned-rules-view' && rulesWritten.has(prefix)) {
           addPath(cwd, relPath);

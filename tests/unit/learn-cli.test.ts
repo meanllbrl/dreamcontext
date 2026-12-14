@@ -15,7 +15,7 @@ import {
 } from '../../src/cli/commands/learn.js';
 import type { OwnerTurnLine } from '../../src/lib/owner-words.js';
 import {
-  LEARNED_RULES_VIEW_REL,
+  PROJECT_RULES_VIEW_REL,
   RULES_JSON_REL,
   deriveRule,
   personalStoreRef,
@@ -99,7 +99,7 @@ describe('learn: scopes and the receipt (criterion 1)', () => {
     expect(r.lines[0]).toMatch(/^LEARNED [a-z2-7]{10} active project$/);
     expect(r.lines[1]).toBe('Kaydedildi: "Run the linter before every push" · bu projenin kuralları · yanlışsa "geri al" de');
     expect(existsSync(join(root, RULES_JSON_REL))).toBe(true);
-    expect(readFileSync(join(root, LEARNED_RULES_VIEW_REL), 'utf-8')).toContain('Run the linter before every push');
+    expect(readFileSync(join(root, PROJECT_RULES_VIEW_REL), 'utf-8')).toContain('Run the linter before every push');
   });
 
   it('scope me writes the personal store, creating me.json from git user.email', () => {
@@ -274,7 +274,7 @@ describe('learn --replaces, undo, sleep after undo, --supersedes (criterion 1)',
     expect(u.lines[1]).not.toContain('yeniden geçerli');
     expect(projectRule(a.id!).status).toBe('proposed');
     expect(learnList(ctx({}, [])).lines.join('\n')).toMatch(new RegExp(`${a.id}  proposed`));
-    expect(readFileSync(join(root, LEARNED_RULES_VIEW_REL), 'utf-8').split('## Waiting for his word')[1]).toContain(a.id!);
+    expect(readFileSync(join(root, PROJECT_RULES_VIEW_REL), 'utf-8').split('## Waiting for his word')[1]).toContain(a.id!);
   });
 
   it('--by sleep outside a sleep run is refused', () => {
@@ -424,7 +424,7 @@ describe('privacy (criterion 14, unit half)', () => {
     const own = 'Run the linter before you push. Also the vendor token=abcdef1234567890xyz is private, and Sam is on leave.';
     run('Run the linter before every push', { scope: 'project', quote: ['run the linter before you push'] }, ctx(SUPER_ENV, [turn(own)]));
     run('Mind the vendor token', { scope: 'project', new: true, quote: ['the vendor token=abcdef1234567890xyz is private'] }, ctx(SUPER_ENV, [turn(own)]));
-    for (const rel of [RULES_JSON_REL, LEARNED_RULES_VIEW_REL]) {
+    for (const rel of [RULES_JSON_REL, PROJECT_RULES_VIEW_REL]) {
       const text = readFileSync(join(root, rel), 'utf-8');
       expect(text).not.toContain('Sam is on leave');
       expect(text).not.toContain('abcdef1234567890xyz');

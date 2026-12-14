@@ -747,9 +747,10 @@ parent_task: null
     });
 
     it('shows empty message when no knowledge files exist', () => {
-      // A fresh init scaffolds knowledge/data-structures/default.md; clear it to
-      // exercise the truly-empty state.
+      // A fresh init scaffolds knowledge/data-structures/default.md and the five primal
+      // patterns (memory v5, Q1); clear both to exercise the truly-empty state.
       rmSync(join(tmpDir, '_dream_context', 'knowledge', 'data-structures'), { recursive: true, force: true });
+      rmSync(join(tmpDir, '_dream_context', 'knowledge', 'patterns'), { recursive: true, force: true });
       const output = run('knowledge index --plain', tmpDir);
       expect(output).toContain('No knowledge files found');
     });

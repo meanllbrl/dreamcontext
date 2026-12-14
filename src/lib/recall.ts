@@ -5,7 +5,13 @@ import { homedir } from 'node:os';
 import { appArgs, macAppTools, toolDocId } from './apps/tools.js';
 import { relPosix } from './paths.js';
 import fg from './glob.js';
-import { readFrontmatter } from './frontmatter.js';
+import { frontmatterList, readFrontmatter } from './frontmatter.js';
+import { splitPaths } from './memory-paths.js';
+import { isMemorySeverity, type MemoryRecord, type MemoryScope, type MemorySeverity, type MemoryType } from './memory-record.js';
+import {
+  corpusGate, frontmatterHasTaggedRecord, isGeneratedViewRel, soulBulletRecords, storeHasTaggedRecord, SOUL_REL,
+} from './memory-index.js';
+import { readRuleRecords } from './memory-rules-channel.js';
 import { AGENT_CORE_SKILL } from './catalog.js';
 import { readJsonArray } from './json-file.js';
 import { expandQueryTerms } from './recall-synonyms.js';
@@ -116,6 +122,36 @@ export interface CorpusDoc {
   // Derived importance 1–3 (see DocLevel). Optional so external CorpusDoc
   // literals stay valid; absent reads as DEFAULT_DOC_LEVEL everywhere.
   level?: DocLevel;
+  // Memory v5 (plan decision 4): frontmatter `paths` / `severity` as written, set ONLY when the
+  // file carries them (so an untagged vault's docs are unchanged). Never a ranking input.
+  memPaths?: string[];
+  memSeverity?: string;
+  // Memory v5: the record fields of a doc built from a record (a soul bullet, a rule), set only
+  // once the vault holds a tagged record. Never a ranking input. See {@link docMemory}.
+  memory?: DocMemory;
+}
+
+/** The record fields a corpus doc carries (memory v5, decision 4). */
+export interface DocMemory {
+  id: string;
+  type: MemoryType;
+  scope: MemoryScope;
+  paths: string[];
+  severity: MemorySeverity;
+}
+
+/**
+ * A doc's record fields: those of the record it was built from, else (a markdown file) its own
+ * frontmatter's known `paths` and `severity`. Null when the doc carries neither.
+ */
+export function docMemory(doc: CorpusDoc): DocMemory | null {
+  if (doc.memory) return doc.memory;
+  if (!doc.memPaths && !doc.memSeverity) return null;
+  const rel = doc.relPath.replace(/\\/g, '/');
+  const type: MemoryType = rel.startsWith('knowledge/patterns/') ? 'pattern' : 'reference';
+  const severity: MemorySeverity = isMemorySeverity(doc.memSeverity) ? doc.memSeverity
+    : rel.startsWith('knowledge/archive/') ? 'low' : 'normal';
+  return { id: `file:${rel}`, type, scope: 'project', paths: splitPaths(doc.memPaths).known, severity };
 }
 
 /** A doc's importance level, defaulting when the loader set none. */
@@ -595,6 +631,13 @@ function readStatus(data: Record<string, unknown>): string | undefined {
   return typeof v === 'string' && v.trim() ? v.trim() : undefined;
 }
 
+/** Memory v5 frontmatter fields of a markdown doc, only those the file carries. */
+function memFrontmatter(data: Record<string, unknown>): { memPaths?: string[]; memSeverity?: string } {
+  const paths = frontmatterList(data, 'paths');
+  const severity = typeof data.severity === 'string' && data.severity.trim() ? data.severity.trim() : undefined;
+  return { ...(paths ? { memPaths: paths } : {}), ...(severity ? { memSeverity: severity } : {}) };
+}
+
 /** Extract `<name>` from a path under `knowledge/products/<name>/…` (B1). */
 function productFromRelPath(relPath: string): string | undefined {
   const m = relPath.replace(/\\/g, '/').match(/(?:^|\/)knowledge\/products\/([^/]+)\//);
@@ -728,6 +771,8 @@ function loadMarkdownDocs(
         federated: data.federated === true,
         ...(data.cloud === false ? { cloudOptOut: true } : {}),
         level: deriveLevel(type, data as Record<string, unknown>, `${title} ${description} ${body}`),
+        // Memory v5: only a file that carries them gains these (an untagged vault's docs are unchanged).
+        ...memFrontmatter(data as Record<string, unknown>),
       };
       out.push(built);
       if (memo && sig !== null) memo.record(key, sig, { indexable: isIndexableKnowledge, docs: [built] });
@@ -1411,11 +1456,86 @@ export function buildCorpusWith(
       memo,
     ));
   }
+  const all = applyMemoryLayer(contextRoot, docs, types);
   if (opts.minLevel !== undefined) {
     const floor = opts.minLevel;
-    return docs.filter((doc) => docLevel(doc) >= floor);
+    return all.filter((doc) => docLevel(doc) >= floor);
   }
-  return docs;
+  return all;
+}
+
+// ─── Memory v5: one record per memory, once a record is tagged (decision 4) ──
+
+/**
+ * Whether this vault's corpus runs the memory v5 layer: it holds at least one record with a known
+ * event path. The docs already built answer for their files; the sidecar and the gated rule stores
+ * answer for the rest; a build that skipped the knowledge or core channel reads the frontmatter heads.
+ */
+function memoryLayerOn(contextRoot: string, docs: readonly CorpusDoc[], types: ReadonlySet<CorpusType>, gate: () => string | null): boolean {
+  if (docs.some((d) => d.memPaths && splitPaths(d.memPaths).known.length > 0)) return true;
+  if (storeHasTaggedRecord(contextRoot, { gate: gate() })) return true;
+  if (types.has('knowledge') && types.has('core')) return false;
+  return frontmatterHasTaggedRecord(contextRoot);
+}
+
+function recordDoc(r: MemoryRecord, type: CorpusType, path: string, relPath: string, slug: string, description: string): CorpusDoc {
+  const fields = buildFields({ title: r.title, description, tags: [], body: r.text });
+  return {
+    type, path, relPath, slug,
+    title: r.title,
+    description,
+    tags: [],
+    body: r.text,
+    tokens: fields.tokens,
+    tokenSet: new Set(fields.tokens),
+    termFreq: fields.termFreq,
+    fieldFreq: fields.fieldFreq,
+    fieldLen: fields.fieldLen,
+    links: fields.links,
+    identityTokens: fields.identityTokens,
+    level: starLevel(`${r.title} ${r.text}`) ?? (r.severity === 'critical' ? 3 : DEFAULT_DOC_LEVEL),
+    // A person's own rule (or one from this Mac's personal store) never leaves the machine.
+    ...(r.scope !== 'project' ? { cloudOptOut: true } : {}),
+    memory: { id: r.id, type: r.type, scope: r.scope, paths: r.paths, severity: r.severity },
+  };
+}
+
+/**
+ * Decision 4, gated on the first tagged record (zero tagged records: `docs` is returned as it is,
+ * so an upgraded vault's recall is byte-identical): the soul is indexed per bullet, the generated
+ * rule views leave the corpus, and every active rule of the gated layers that is not `always`
+ * (an `always` rule rides session start, never per-message recall) is one doc of its own. No
+ * other person's file or store is read (the gate). Never throws: on any failure the docs stay as built.
+ */
+function applyMemoryLayer(contextRoot: string, docs: CorpusDoc[], types: ReadonlySet<CorpusType>): CorpusDoc[] {
+  try {
+    let gateValue: string | null | undefined;
+    const gate = (): string | null => (gateValue === undefined ? (gateValue = corpusGate(contextRoot)) : gateValue);
+    if (!memoryLayerOn(contextRoot, docs, types, gate)) return docs;
+    // A soul with no bullet keeps its one file doc (nothing of it is lost).
+    const bullets = types.has('core') ? soulBulletRecords(contextRoot, gate()) : [];
+    const out = docs.filter((d) => {
+      const rel = d.relPath.replace(/\\/g, '/');
+      if (isGeneratedViewRel(rel)) return false;
+      return !(d.type === 'core' && rel === SOUL_REL && bullets.length > 0);
+    });
+    const soul = join(contextRoot, SOUL_REL);
+    for (const r of bullets) {
+      out.push(recordDoc(r, 'core', soul, SOUL_REL, `0.soul#${r.id}`, r.source.anchor ?? ''));
+    }
+    if (types.has('knowledge')) {
+      for (const r of readRuleRecords(contextRoot, gate())) {
+        // A member's rules reach only that member's sessions (rules-delivery SG5): never shared recall.
+        if (r.status !== 'active' || r.always || r.scope === 'member') continue;
+        const rel = r.source.file.replace(/\\/g, '/');
+        const abs = rel.startsWith('/') || rel.startsWith('~') ? rel : join(contextRoot, rel);
+        out.push(recordDoc(r, 'knowledge', abs, rel, `rule#${r.id}`, ''));
+      }
+    }
+    return out;
+  } catch {
+    return docs;
+  }
 }
 
 /**
@@ -1450,7 +1570,7 @@ export function corpusBuildFingerprint(): string {
   const sources: Array<(...args: never[]) => unknown> = [
     stemEn, stemTrOnce, stemTr, stemToken, tokenize, foldAscii, phoneTokens, isPhoneNumber, buildFields, parseLinks, tagIndexValue,
     starLevel, priorityLevel, deriveLevel, readUpdatedAt, readStatus, productFromRelPath,
-    loadMarkdownDocs, loadChangelogEntries, loadDigestDocs, readFrontmatter, featureProductFromRelPath,
+    loadMarkdownDocs, loadChangelogEntries, loadDigestDocs, readFrontmatter, featureProductFromRelPath, memFrontmatter, frontmatterList,
     extractExcalidrawText, isDarkDiagramSibling, diagramFolderDirs, isExcalidrawPath,
   ];
   const stamp = corpusSourceStamp();

@@ -2590,6 +2590,13 @@
       ]
     },
     {
+      "path": "guide",
+      "desc": "What the memory says for an event path, before the work (e.g. guide design/ui, guide engineering/release)",
+      "args": [
+        "[paths...]"
+      ]
+    },
+    {
       "path": "handsfree",
       "desc": "Hands-free mode: drive this laptop's sessions from your phone (Mac mode)",
       "args": [],
@@ -3193,7 +3200,12 @@
         "--supersedes",
         "--doc",
         "--member",
-        "--by"
+        "--by",
+        "--paths",
+        "--key",
+        "--load-when",
+        "--contradicts",
+        "--run"
       ]
     },
     {
@@ -3224,7 +3236,13 @@
         "--base",
         "--quote",
         "--why",
-        "--by"
+        "--by",
+        "--paths",
+        "--severity",
+        "--key",
+        "--load-when",
+        "--for",
+        "--run"
       ]
     },
     {
@@ -3262,6 +3280,17 @@
       "desc": "Every change of a rule, newest first: old -> new, why and his words",
       "args": [
         "<id>"
+      ]
+    },
+    {
+      "path": "learn move",
+      "desc": "Move a rule to another layer, keeping its id and his words (project, person, person-global)",
+      "args": [
+        "<id>"
+      ],
+      "valueFlags": [
+        "--to",
+        "--run"
       ]
     },
     {
@@ -3880,10 +3909,30 @@
       "group": true
     },
     {
+      "path": "memory dedupe",
+      "desc": "Remove a bullet whose principle a rule already holds (one home per principle; undo restores it)",
+      "args": [
+        "<bullet>"
+      ],
+      "valueFlags": [
+        "--keep",
+        "--run"
+      ]
+    },
+    {
       "path": "memory delete",
       "desc": "Delete a knowledge file (irreversible; use git to recover)",
       "args": [
         "<slug>"
+      ]
+    },
+    {
+      "path": "memory index",
+      "desc": "List every memory as one record (bullets, rules, files) with its event paths, type and scope",
+      "args": [],
+      "valueFlags": [
+        "--path",
+        "--type"
       ]
     },
     {
@@ -3893,6 +3942,14 @@
       "valueFlags": [
         "--types",
         "--level"
+      ]
+    },
+    {
+      "path": "memory migrate",
+      "desc": "The first tagging pass with no agent: classify, move his clearly personal rules, dedupe; one run, one undo",
+      "args": [],
+      "valueFlags": [
+        "--run"
       ]
     },
     {
@@ -3927,6 +3984,29 @@
       "path": "memory status",
       "desc": "Show corpus size and breakdown by type and importance level",
       "args": []
+    },
+    {
+      "path": "memory tag",
+      "desc": "Tag a bullet or file with the event paths it is loaded on (sleep's tagging pass)",
+      "args": [
+        "<id>"
+      ],
+      "valueFlags": [
+        "--paths",
+        "--severity",
+        "--links",
+        "--run"
+      ]
+    },
+    {
+      "path": "memory undo",
+      "desc": "Reverse one tagging run (or one item of it); later writes stay",
+      "args": [
+        "<run>"
+      ],
+      "valueFlags": [
+        "--item"
+      ]
     },
     {
       "path": "memory update",
