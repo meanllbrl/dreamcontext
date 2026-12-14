@@ -195,7 +195,7 @@ describe('the day chip and the haptics (items 6 and 9)', () => {
     expect(pane).not.toMatch(/previousElementSibling\.getBoundingClientRect|prev\.getBoundingClientRect\(\)\.bottom/);
   });
   it('the stuck day chip rests while the list rests, and only his scroll wakes it', () => {
-    expect(pane).toMatch(/dayChipOnScroll\(el, draggingRef\.current \|\| performance\.now\(\) - lastActivityAtRef\.current < 1500\);/);
+    expect(pane).toMatch(/dayChipOnScroll\(el, draggingRef\.current \|\| performance\.now\(\) - inputAt\(\) < 1500\);/);
     expect(readFileSync('dashboard/src/components/phone/phoneChat.css', 'utf8')).toMatch(/\.pg-day-chip--current\[data-rest\] span \{ opacity: 0;/);
   });
   it('the answer\'s first words after his send tick once', () => {

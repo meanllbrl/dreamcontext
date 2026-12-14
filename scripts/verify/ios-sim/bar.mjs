@@ -6,7 +6,7 @@
  * "owner device" and never claimed.
  *
  *   node scripts/verify/ios-sim/bar.mjs [--cli <dist/index.js>] [--label <name>] [--out <dir>]
- *        [--flows 1,2,3,5,6,7,8,11,14,15] [--loopback] [--serve] [--away <ms>]
+ *        [--flows 1,2,3,5,6,7,8,11,14,15,16] [--loopback] [--serve] [--away <ms>]
  *
  * --cli      the build to measure (default: the globally installed dreamcontext, i.e. the cut on
  *            this Mac; `dist/index.js` after `npm run build` for a branch)
@@ -527,6 +527,40 @@ async function flow3and5() {
   } else row(5, 'stream: drag up', 'no touch seen', '-', false);
 }
 
+/** A drag that STARTS ON A MESSAGE'S WORDS scrolls the list (owner 2026-12-14 iPhone: "yolladığım
+ *  mesajın içeriğinden kaydırmaya başladığımda kaymıyor"): an answer's paragraph and his own bubble,
+ *  each a real finger-down drag that must move the list up (older rows into view). */
+async function flow16() {
+  await sleep(1500);
+  const one = async (what, sel, prep) => {
+    // The owner's state: the list at the very end, following, and at rest ("Sadece en alttayken ve
+    // durmuş pozisyondayken"): his own flings to the end, then a still pause.
+    const box = await ev(`return __h.box(__h.scroller())`);
+    for (let i = 0; i < 3; i++) { swipe(UDID, box.x, box.bottom - 60 + OFF, box.x, box.top + 80 + OFF, 0.12); await sleep(300); }
+    await sleep(1800);
+    if (prep) { await ev(prep); await sleep(400); }
+    // A visible target well inside the list (never under the header or the composer).
+    const b = await ev(String.raw`const s=__h.scroller(); const r=s.getBoundingClientRect(); const hit=[...s.querySelectorAll(${JSON.stringify(sel)})].reverse().find((x) => { const q=x.getBoundingClientRect(); return q.height > 10 && q.bottom > r.top + 80 && q.top < r.bottom - 220; }); if (!hit) return null; const q=hit.getBoundingClientRect(); const py=Math.max(q.top, r.top + 80) + 8; const t=document.elementFromPoint(q.left + Math.min(40, q.width/2), py); return { x: Math.round(q.left + Math.min(40, q.width/2)), y: Math.round(py), on: t ? (t.closest(${JSON.stringify(sel)}) ? 1 : 0) : 0, top: s.scrollTop, end: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop) };`);
+    if (!b) { row(16, `drag from ${what}: list moves`, 'no target on screen', '>= 60 px', false); return; }
+    swipe(UDID, b.x, b.y + OFF, b.x, b.y + 150 + OFF, 0.4);
+    await sleep(1200);
+    const top = await ev('return __h.scroller().scrollTop');
+    const moved = Math.round(b.top - top);
+    row(16, `drag from ${what}: list moves`, `${moved} px`, '>= 60 px', b.on === 1 && moved >= 60, `${b.on === 1 ? 'finger down on it' : 'finger missed it'}, ${b.end} px from the end at rest`);
+  };
+  await rec(16, async () => {
+    await one('an answer paragraph', '.markdown-body p');
+    await one('his own bubble', '.chat-msg-user-bubble');
+    // A picture inside an answer (owner 2026-12-14: "Görsellerin üzerinden başlayınca kaydırma
+    // kaymıyor"). The stand-in chat has none: one goes into the answer on screen at the end.
+    await one('a picture in an answer', '.bar-f16-img', String.raw`const s=__h.scroller(); const r=s.getBoundingClientRect(); const x=r.left + r.width/2; let y=r.top + r.height*0.35; let at=null; for (; y < r.bottom - 240 && !at; y += 12) { const c=document.caretRangeFromPoint(x, y); if (c && c.startContainer.parentElement && c.startContainer.parentElement.closest('[data-pg-msg] .markdown-body')) at=c; } if (!at) return 0; const img=document.createElement('img'); img.className='bar-f16-img'; img.style.cssText='display:inline-block;width:220px;height:120px;background:#557;vertical-align:top'; img.src='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="220" height="120"><rect width="220" height="120" fill="#88a"/></svg>'); at.insertNode(img); return 1;`);
+    // The owner's chat: a turn running, lines arriving while the list rests at the end (the live
+    // row and the streamed answer of his 22:42 recording). A line every 400 ms grows the answer.
+    await one('an answer while lines arrive', '.markdown-body p', String.raw`const ps=[...__h.scroller().querySelectorAll('.markdown-body p')]; const p=ps[ps.length-1]; clearInterval(window.__f16tick); let n=0; window.__f16tick=setInterval(() => { const sp=document.createElement('span'); sp.textContent=' arriving line ' + (n++) + ' arriving line arriving line.'; p.append(sp, document.createElement('br')); }, 400); return 1;`);
+    await ev('clearInterval(window.__f16tick); return 1;');
+  });
+}
+
 async function flow6() {
   await sleep(3000); // the stream ends
   let gaps; let anchor; let chip;
@@ -711,7 +745,8 @@ try {
   const OTHER = randomUUID();
   longTranscript(LIGHTHOUSE, OTHER);
   const port = await freePort();
-  server = await startServer({ cli: CLI, cwd: ORCHARD, home: HOME, port, logFile: join(SCRATCH, 'server.log') });
+  // The rig measures the owner's real path (Mac mode's own quick tunnel); a scratch HOME opens none unless told.
+  server = await startServer({ cli: CLI, cwd: ORCHARD, home: HOME, port, logFile: join(SCRATCH, 'server.log'), extraEnv: { DREAMCONTEXT_VERIFY_REAL_TUNNEL: '1' } });
   const setup = await mac(port, 'POST', 'setup', {});
   if (setup.status !== 200) throw new Error(`Mac mode setup: ${JSON.stringify(setup.json).slice(0, 200)}`);
   const { WebSocket: NodeWs } = await import('ws');
@@ -776,6 +811,7 @@ try {
   if (FLOWS.includes(3) || FLOWS.includes(5)) await run(3, flow3and5);
   await run(14, flow14);
   await run(15, flow15);
+  await run(16, flow16);
   await run(6, flow6);
   await run(7, flow7);
   await run(11, flow11);

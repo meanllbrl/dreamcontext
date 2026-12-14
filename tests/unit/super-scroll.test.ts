@@ -245,7 +245,7 @@ describe('the keyboard keeps the bottom edge (owner 2026-12-13, "klavye açılı
   it('the pane applies it in the ResizeObserver, before the paint, on a phone, pinned or not, with no glide', () => {
     const pane = readFileSync('dashboard/src/components/sleepy/ChatPane.tsx', 'utf8');
     const ro = pane.slice(pane.indexOf('noteViewEdge(el);\n    const ro = new ResizeObserver'), pane.indexOf('ro.observe(el);'));
-    expect(ro).toMatch(/const was = viewEdgeOf\(el\);\n\s+const boxH = el\.clientHeight;\n\s+if \(scrollMirrorsWait\(\) && was && was\.h > 0 && boxH > 0 && was\.h !== boxH && !glideRef\.current\n\s+&& performance\.now\(\) - lastActivityAtRef\.current >= INPUT_QUIET_MS\) \{\n\s+const to = keepBottomEdge\(was\.bottom, boxH\);/);
+    expect(ro).toMatch(/const was = viewEdgeOf\(el\);\n\s+const boxH = el\.clientHeight;\n\s+if \(scrollMirrorsWait\(\) && was && was\.h > 0 && boxH > 0 && was\.h !== boxH && !glideRef\.current\n\s+&& performance\.now\(\) - inputAt\(\) >= INPUT_QUIET_MS\) \{\n\s+const to = keepBottomEdge\(was\.bottom, boxH\);/);
     // The edge is re-read on a real scroll only, never on the clamp that comes with a box change.
     expect(pane).toContain('if (el.clientHeight === viewEdgeOf(el)?.h) noteViewEdge(el);');
     // The unread jump writes through the engine too, so its landing is the edge the keyboard keeps.

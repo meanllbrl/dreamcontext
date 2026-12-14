@@ -261,12 +261,12 @@ describe('the pane puts a pull-back back before anything notes it (13 Dec)', () 
     const fn = pane.slice(pane.indexOf('const undoPullBack = useCallback('), pane.indexOf('/** One follow step of the Super chat'));
     // The ref and media guards come before the first layout read.
     expect(fn.indexOf('!scrollMirrorsWait()')).toBeLessThan(fn.indexOf('el.scrollTop'));
-    expect(fn.indexOf('lastActivityAtRef.current < INPUT_QUIET_MS')).toBeLessThan(fn.indexOf('el.scrollTop'));
+    expect(fn.indexOf('inputAt() < INPUT_QUIET_MS')).toBeLessThan(fn.indexOf('el.scrollTop'));
   });
   it('only for a phone that follows, never under a move of his or a jump', () => {
     const fn = pane.slice(pane.indexOf('const undoPullBack = useCallback('), pane.indexOf('/** One follow step of the Super chat'));
     expect(fn).toContain('!stickRef.current || glideRef.current || jumpHeldRef.current || !scrollMirrorsWait()');
-    expect(fn).toContain('userDriving() || performance.now() - lastActivityAtRef.current < INPUT_QUIET_MS');
+    expect(fn).toContain('userDriving() || performance.now() - inputAt() < INPUT_QUIET_MS');
     expect(fn).toContain('glideFrom(el.scrollTop, el.scrollHeight - el.clientHeight, el.clientHeight, viewEdgeOf(el))');
   });
 });
