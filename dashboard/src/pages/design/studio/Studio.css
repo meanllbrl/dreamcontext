@@ -153,3 +153,32 @@
 }
 .std-lib-top > .dsn-seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 .std-new-badge { width: auto; min-width: 0; padding: 0 6px; background: var(--color-accent-strong); color: var(--color-accent-text); }
+
+/* ─── zoom ─── */
+.std-stage-box { overflow: hidden; touch-action: none; }
+.std-stage-box[data-zoomed] { cursor: grab; }
+.std-stage-box[data-grabbing] { cursor: grabbing; }
+.std-canvas { transform-origin: center; will-change: transform; }
+/* Pins, labels and the draft keep their size while the asset zooms under them. */
+.std-pin { transform: translate(-50%, -100%) scale(var(--zi, 1)); transform-origin: 50% 100%; }
+.std-region i { transform: scale(var(--zi, 1)); transform-origin: 0 100%; }
+.std-draft { transform: scale(var(--zi, 1)); transform-origin: 0 0; }
+.std-zoom { position: absolute; right: var(--space-2); bottom: var(--space-2); z-index: 3; padding: 2px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-elevated); box-shadow: var(--shadow-md); }
+
+.std-thread-status { display: inline-flex; align-items: center; gap: 4px; }
+.std-thread-status[data-state="done"] { color: var(--color-success, var(--color-accent-ink)); }
+
+/* ─── the agent is working on a sent comment: its pin / box glows, its row is tinted ─── */
+@keyframes std-glow { 0%, 100% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 50%, transparent), 0 0 14px 4px color-mix(in srgb, var(--color-accent) 40%, transparent); } 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--color-accent) 22%, transparent), 0 0 30px 10px color-mix(in srgb, var(--color-accent) 24%, transparent); } }
+.std-pin[data-work], .std-region[data-work] { animation: std-glow 1.8s ease-in-out infinite; }
+.dsn-thread[data-work="working"] { background: linear-gradient(90deg, color-mix(in srgb, var(--color-accent) 16%, transparent), transparent 75%); box-shadow: inset 3px 0 0 var(--color-accent); }
+.dsn-thread[data-work="done"] { box-shadow: inset 3px 0 0 var(--color-success, #2fae78); }
+@media (prefers-reduced-motion: reduce) { .std-pin[data-work], .std-region[data-work] { animation: none; } }
+/* A zoomed video draws over the room the transport sits in: the transport stays on top and usable. */
+.std-transport { position: relative; z-index: 4; padding: 0 var(--space-2); border-radius: var(--radius-md); background: var(--color-bg-secondary); }
+
+/* right-click on a picture or video tile */
+.std-ctx { position: fixed; z-index: 50; min-width: 170px; padding: 4px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-elevated); box-shadow: var(--shadow-lg); }
+.std-ctx button { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--color-text); font: inherit; text-align: left; cursor: pointer; }
+.std-ctx button:hover { background: var(--color-bg-tertiary); }
+.std-ctx-note { position: fixed; right: var(--space-4); bottom: var(--space-4); z-index: 50; }

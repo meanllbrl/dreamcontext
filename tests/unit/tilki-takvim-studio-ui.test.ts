@@ -21,7 +21,7 @@ vi.mock('../../dashboard/src/context/VaultContext.js', () => ({
 }));
 
 const { isRegion, boxOf, CommentOverlay } = await import('../../dashboard/src/pages/design/studio/CommentOverlay.js');
-const { FlowOverview, screenItem, partsOfFlow, GROUP_PREVIEW } = await import('../../dashboard/src/pages/design/studio/FlowOverview.js');
+const { FlowOverview, screenItem, partsOfFlow } = await import('../../dashboard/src/pages/design/studio/FlowOverview.js');
 const { I18nProvider } = await import('../../dashboard/src/context/I18nContext.js');
 const { QueryClient, QueryClientProvider } = await import('../../dashboard/node_modules/@tanstack/react-query/build/modern/index.js');
 
@@ -97,23 +97,23 @@ describe("a flow's overview", () => {
     ]);
   });
 
-  it('draws the groups in order, a long group shortened to its first tiles and a +n', () => {
-    const long = Array.from({ length: GROUP_PREVIEW + 10 }, (_, i) => scr(`g${i}`, i + 1));
+  it('draws the groups in order, a long group in full with nothing to press for the rest', () => {
+    const long = Array.from({ length: 14 }, (_, i) => scr(`g${i}`, i + 1));
     const f = flowOf([{ name: '1 · Görünümler', screens: long }, { name: '4 · Planlama ve ekleme', screens: [scr('ders-ekle', 1, 'Ders ekle · boş')] }]);
     const html = render(createElement(FlowOverview, { state: stateWith(f), flow: f.slug, go: () => {} }));
     expect(html.indexOf('1 · Görünümler')).toBeLessThan(html.indexOf('4 · Planlama ve ekleme'));
     expect(html.match(/data-testid="dsn-flow-group"/g)).toHaveLength(2);
-    expect(html).toContain('data-testid="dsn-flow-more">+10<');
+    expect(html).not.toContain('dsn-flow-more');
     expect(html).toContain('1 · Ders ekle · boş');
     expect(html).toContain('data-testid="std-tile-flow:calendar-design:g0-g0"');
-    expect(html).not.toContain('std-tile-flow:calendar-design:g4-g4');
+    expect(html).toContain('std-tile-flow:calendar-design:g13-g13');
   });
 
-  it('a group one tile over the preview shows every tile, never "+1"', () => {
-    const f = flowOf([{ name: 'Other', screens: Array.from({ length: GROUP_PREVIEW + 1 }, (_, i) => scr(`s${i}`, i + 1)) }]);
+  it('a group of any size shows every tile, never a "+n"', () => {
+    const f = flowOf([{ name: 'Other', screens: Array.from({ length: 5 }, (_, i) => scr(`s${i}`, i + 1)) }]);
     const html = render(createElement(FlowOverview, { state: stateWith(f), flow: f.slug, go: () => {} }));
     expect(html).not.toContain('dsn-flow-more');
-    expect(html.match(/std-tile-flow:/g)).toHaveLength(GROUP_PREVIEW + 1);
+    expect(html.match(/std-tile-flow:/g)).toHaveLength(5);
   });
 
   it('a flow with no screens says so and points at its canvas', () => {

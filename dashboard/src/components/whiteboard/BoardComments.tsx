@@ -16,6 +16,7 @@ import {
 } from './commentsAskLogic';
 import type { CommentsAskHost } from './useBoardChatRunner';
 import type { BoardComment } from './commentsLogic';
+import { TARGET_NAME } from './commentsSentLogic';
 
 /**
  * The owner's board comments (whiteboard Tur 2, rapor §R2): the presentational
@@ -122,7 +123,7 @@ function CommentsAskBar({ host, comments, loaded, fresh, tx, line = false }: {
   // A pick from the menu lasts this page; it never writes the box's mode (Decision 2).
   const [picked, setPicked] = useState<AskTarget | null>(null);
   const target = picked ?? defaultTarget(rows, membersOn);
-  const superName = tx('board.members.super', 'Super');
+  const superName = TARGET_NAME.super;
   const nameOf = (tg: AskTarget) => (tg.kind === 'super' ? superName : tg.name);
   const [menu, setMenu] = useState(false);
   const wrap = useRef<HTMLDivElement | null>(null);

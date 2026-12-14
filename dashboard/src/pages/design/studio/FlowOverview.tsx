@@ -11,9 +11,6 @@ import type { LibraryItem } from './studioApi';
 import { GalleryTile } from './Gallery';
 import { flowOf, screenTitle, type DesignStateDto, type DesignView, type StateFlow, type StateMaster, type StateScreen } from '../designModel';
 
-/** Tiles a closed group shows before its "+n" (the drawing's row). */
-export const GROUP_PREVIEW = 4;
-
 /** A screen as a gallery tile: its step and plain title, its open comments as the badge. */
 export function screenItem(f: StateFlow, sc: StateScreen): LibraryItem {
   return {
@@ -43,7 +40,6 @@ export function FlowOverview({ state, flow, go }: { state: DesignStateDto; flow:
   const { t } = useI18n();
   const { vault } = useVault();
   const [tab, setTab] = useState<Tab>('screens');
-  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const f = flowOf(state, flow);
   if (!f) return <p className="dsn-empty-note">{flow}</p>;
   const parts = partsOfFlow(state.system?.masters ?? [], flow);
@@ -59,14 +55,13 @@ export function FlowOverview({ state, flow, go }: { state: DesignStateDto; flow:
         <p className="dsn-hint" data-testid="dsn-flow-empty">{t('studio.flowNoScreens')} <button type="button" className="dsn-link" onClick={() => go({ kind: 'canvas', flow: f.slug })}>{t('studio.openCanvas')}</button></p>
       )}
       {tab === 'screens' && f.groups.map((g, gi) => {
-        const all = opened.has(g.name) || g.screens.length <= GROUP_PREVIEW + 1;
-        const shown = all ? g.screens : g.screens.slice(0, GROUP_PREVIEW);
+        // Every screen of the section, in a wrapping grid: nothing to press to see the rest.
+        const shown = g.screens;
         return (
           <section key={`${gi}:${g.name}`} className="dsn-group std-home-sec" data-testid="dsn-flow-group">
             <h3>{g.name} <span className="dsn-meta">{g.screens.length}</span></h3>
             <div className="std-grid">
               {shown.map((sc) => <GalleryTile key={sc.key} it={screenItem(f, sc)} state={state} vault={vault ?? null} onOpen={() => go({ kind: 'screen', flow: f.slug, key: sc.key })} />)}
-              {!all && <button type="button" className="dsn-more" onClick={() => setOpened((s) => new Set(s).add(g.name))} data-testid="dsn-flow-more">+{g.screens.length - shown.length}</button>}
             </div>
           </section>
         );

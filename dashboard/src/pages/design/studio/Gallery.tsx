@@ -6,13 +6,14 @@
  * on this device). Built from the existing tile, chip, seg and badge: no new design system.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useVault } from '../../../context/VaultContext';
+import { useApi, useVault } from '../../../context/VaultContext';
+import { revealLabel } from '../../../lib/reveal';
 import { useI18n } from '../../../context/I18nContext';
 import { LoadingSkeleton } from '../../../components/common/LoadingSkeleton';
 import { DesignFrame } from '../DesignFrame';
 import { useCardPage, useDesignState } from '../useDesign';
 import { cardFor, coverUrl, designsOf, fmt, playOrder, screenOf, screenTitle, type DesignStateDto, type DesignView, type StateDesign, type StateFlow, type StateScreen } from '../designModel';
-import { mediaUrl, useLibrary, type LibraryItem } from './studioApi';
+import { mediaUrl, revealAssetFile, useLibrary, type LibraryItem } from './studioApi';
 import { FilmGlyph, ImageGlyph, SearchGlyph, whenLabel } from './LibraryPage';
 
 type T = (key: string) => string;
@@ -136,11 +137,26 @@ function ScreenGlyph() {
 /** One tile of the gallery, for a screen, an image or a video: a real picture, its kind, its badge. */
 export function GalleryTile({ it, state, vault, onOpen, waiting }: { it: LibraryItem; state: DesignStateDto | undefined; vault: string | null; onOpen: () => void; waiting?: boolean }) {
   const { t } = useI18n();
+  const api = useApi();
   const [broken, setBroken] = useState(false);
+  // Right-click on a picture or video: show its file in the file manager (a screen has no file).
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const menuEl = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!menu) return undefined;
+    // A press or key inside the menu is the menu's own (the capture phase sees it first).
+    const close = (e: Event) => { if (menuEl.current?.contains(e.target as Node)) return; setMenu(null); };
+    window.addEventListener('pointerdown', close, true);
+    window.addEventListener('keydown', close, true);
+    window.addEventListener('scroll', close, true);
+    return () => { window.removeEventListener('pointerdown', close, true); window.removeEventListener('keydown', close, true); window.removeEventListener('scroll', close, true); };
+  }, [menu]);
   const prefix = it.kind === 'video' ? 'r' : 'v';
   const glyph = it.kind === 'video' ? <FilmGlyph /> : it.kind === 'image' ? <ImageGlyph /> : <ScreenGlyph />;
   return (
-    <button type="button" className="dsn-tile std-tile" onClick={onOpen} data-kind={it.kind} data-waiting={waiting ? '' : undefined} data-testid={`std-tile-${it.slug}${it.screen ? `-${it.screen.key}` : ''}`} title={it.problem ?? undefined}>
+    <>
+    <button type="button" className="dsn-tile std-tile" onClick={onOpen} onContextMenu={it.kind === 'screen' ? undefined : (e) => { e.preventDefault(); setNote(null); setMenu({ x: e.clientX, y: e.clientY }); }} data-kind={it.kind} data-waiting={waiting ? '' : undefined} data-testid={`std-tile-${it.slug}${it.screen ? `-${it.screen.key}` : ''}`} title={it.problem ?? undefined}>
       <div className="std-thumb">
         {it.kind === 'screen' && it.screen
           ? <ScreenItemThumb state={state} flow={it.screen.flow} keyName={it.screen.key} w={180} h={140} />
@@ -154,6 +170,13 @@ export function GalleryTile({ it, state, vault, onOpen, waiting }: { it: Library
       <span className="dsn-tile-title">{it.kind === 'screen' ? it.title.replace(/\bdesign\b/gi, '').replace(/\s+/g, ' ').trim() || it.title : it.title}</span>
       <span className="dsn-tile-sub">{it.problem ? t('std.needsFix') : it.version ? `${prefix}${it.version} · ${whenLabel(it.when, t)}` : whenLabel(it.when, t)}</span>
     </button>
+    {menu && (
+      <div className="std-ctx" role="menu" ref={menuEl} style={{ left: menu.x, top: menu.y }} onPointerDown={(e) => e.stopPropagation()} data-testid="std-tile-menu">
+        <button type="button" role="menuitem" onClick={() => { setMenu(null); void revealAssetFile(api, it.slug, it.version ?? null).then(setNote); }} data-testid="std-tile-reveal">{revealLabel()}</button>
+      </div>
+    )}
+    {note && <span className="dsn-error std-ctx-note" role="alert">{note}</span>}
+    </>
   );
 }
 

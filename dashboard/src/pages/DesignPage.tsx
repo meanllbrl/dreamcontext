@@ -30,6 +30,7 @@ import {
 import { LibraryPage } from './design/studio/LibraryPage';
 import { DesignSections, HomePage, areaName, type LibraryPreset } from './design/studio/Gallery';
 import { AssetPage } from './design/studio/AssetPage';
+import { recallView, rememberView } from './design/studio/studioMemory';
 import { useAssetTitle } from './design/studio/studioApi';
 import './DesignPage.css';
 import './design/studio/Studio.css';
@@ -46,7 +47,9 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
   // head, the prototype fills the screen and the comments are a sheet. Measured, so it follows the pane.
   const [pageRef, pageBox] = useBox<HTMLDivElement>();
   const narrow = phone || (pageBox.w > 0 && pageBox.w < NARROW_PX);
-  const [view, setView] = useState<DesignView>(() => parseViewId(focus?.id));
+  // Opened without a target, the page returns to where he was in this project (kept while the app runs).
+  const [view, setView] = useState<DesignView>(() => parseViewId(focus?.id ?? recallView(vault)));
+  useEffect(() => { rememberView(vault, viewId(view)); }, [vault, view]);
   // The Home's search and the tree's "Seni bekleyen" open the Library with these set.
   const [preset, setPreset] = useState<LibraryPreset | null>(null);
   useFocusTarget(focus, (id) => { setPreset(null); setLibKey((k) => k + 1); setView(parseViewId(id)); });
