@@ -11,8 +11,10 @@
  * 3. Prints the run id, the undo command and how to run any other command with this branch.
  *
  * The script itself writes only inside the copy folder. The CLI it runs keeps its run log and locks under
- * ~/.dreamcontext as every command does, and never writes ~/.dreamcontext/me (migrate leaves person-global
- * rules for sleep). Override the CLI with DREAMCONTEXT_TRIAL_DIST (tests).
+ * ~/.dreamcontext as every command does. Migrate also tags his general rules in ~/.dreamcontext/me/rules.json,
+ * which the copy shares with the original (tags only: event paths and the agents each rule is for; the
+ * store is copied aside once as rules.json.pre-migrate, and the printed undo reverses it). Run the CLI under
+ * a scratch HOME to keep it off. Override the CLI with DREAMCONTEXT_TRIAL_DIST (tests).
  */
 import { copyFileSync, existsSync, lstatSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';

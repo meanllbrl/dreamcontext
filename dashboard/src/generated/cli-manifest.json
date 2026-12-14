@@ -3212,6 +3212,7 @@
         "--severity",
         "--key",
         "--load-when",
+        "--for",
         "--run"
       ]
     },

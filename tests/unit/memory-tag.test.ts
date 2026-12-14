@@ -266,7 +266,7 @@ describe('memory dedupe', () => {
 // ─── memory migrate (AC9) ───────────────────────────────────────────────────
 
 describe('memory migrate', () => {
-  it('tags every classifiable record, moves his clearly personal rule, dedupes, leaves person-global for sleep', () => {
+  it('tags every classifiable record, moves his clearly personal rule, dedupes, gives every rule its agents (his general ones too)', () => {
     const v = makeVault('v');
     const meBefore = read(join(home, '.dreamcontext', 'me', 'rules.json'));
     const r = migrateVault(v.root, { run: 'migrate-a1', home });
@@ -274,10 +274,14 @@ describe('memory migrate', () => {
     expect(r.moved).toEqual(['bbbbbbbbbb']);
     expect(r.deduped.map((d) => d.keep)).toEqual(['aaaaaaaaaa']);
     expect(r.untagged).toContain('file:knowledge/misc.md');
-    expect(r.leftForSleep).toContain('mmmmmmmmmm');
+    expect(r.leftForSleep).toEqual([]);
     expect(r.tagged.map((t) => t.id)).toEqual(expect.arrayContaining(['aaaaaaaaaa', 'cccccccccc', 'file:knowledge/release-notes.md']));
-    // Never ~/.dreamcontext/me (a copy shares it with the original).
-    expect(read(join(home, '.dreamcontext', 'me', 'rules.json'))).toBe(meBefore);
+    // His general rule is placed by the migration itself (never left for a later sleep): its agents are
+    // written, his store copied aside once first.
+    expect(r.audience.map((x) => x.id)).toEqual(expect.arrayContaining(['aaaaaaaaaa', 'cccccccccc', 'mmmmmmmmmm']));
+    const me = deriveRule(readStore(personalStoreRef(home)).rules.find((x) => x.id === 'mmmmmmmmmm')!);
+    expect(me.audience.length).toBeGreaterThan(0);
+    expect(read(preMigratePath(home))).toBe(meBefore);
     // The moved rule: active in the person store, the project copy marked moved (an old CLI filters it).
     const person = readStore(personStoreRef(v.root, OWNER, home));
     expect(deriveRule(person.rules.find((x) => x.id === 'bbbbbbbbbb')!).status).toBe('active');
@@ -353,8 +357,12 @@ describe('memory migrate', () => {
     const r = migrateVault(croot, { run: 'migrate-copy', home });
     expect(r.tagged.length).toBeGreaterThan(0);
     expect(snapshotTree(v.project)).toEqual(orig);
-    expect(read(join(home, '.dreamcontext', 'me', 'rules.json'))).toBe(meBefore);
+    expect(read(join(home, '.dreamcontext', 'me', 'rules.json'))).not.toBe(meBefore);
     undoRun(croot, 'migrate-copy', { home });
+    // His shared store: the run's tags reversed (the record reads as before).
+    const meView = deriveRule(readStore(personalStoreRef(home)).rules.find((x) => x.id === 'mmmmmmmmmm')!);
+    expect(meView.audience).toEqual([]);
+    expect(meView.paths).toEqual([]);
     const after = snapshotTree(croot);
     expect(withoutNotice(after.get('core/0.soul.md')!)).toBe(copyBefore.get('core/0.soul.md'));
     for (const f of ['core/2.memory.md', 'knowledge/release-notes.md', 'knowledge/misc.md', `people/${OWNER}.md`]) {
@@ -453,7 +461,9 @@ describe('memory undo', () => {
     const rec = me.rules.find((r) => r.id === 'mmmmmmmmmm')!;
     expect(deriveRule(rec).paths).toEqual(['communication/owner']);
     expect(eventsOf(rec).some((e) => e.run === 'sleep-a')).toBe(true);
-    expect(runEvents(join(home, '.dreamcontext', 'me', 'rules.json'), 'undo-migrate-b')).toBe(0);
+    // B's run gave it its agents; B's undo takes back only that.
+    expect(deriveRule(rec).audience).toEqual([]);
+    expect(runEvents(join(home, '.dreamcontext', 'me', 'rules.json'), 'undo-migrate-b')).toBe(1);
   });
 
   it('restores me/rules.json from its .pre-migrate copy only on an explicit undo, when it does not parse', () => {

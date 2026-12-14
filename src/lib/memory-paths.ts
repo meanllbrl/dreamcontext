@@ -97,10 +97,17 @@ export function loadWhenFor(paths: readonly string[]): string {
   return out.join('; ');
 }
 
-/** True for paths under communication/ or presentation/, which default to the person layer (decision 6). */
+/**
+ * The paths whose event is talking TO the owner (decision 6): they default to the person layer.
+ * `communication/team` (and the bare `communication` root that covers it) is a message to other
+ * people, the product's users or the team: that stays the project's (a rule about how the product
+ * writes to parents is no one's taste).
+ */
+export const OWNER_TALK_PATHS = ['communication/owner', 'communication/question', 'presentation'] as const;
+
+/** True for a path under {@link OWNER_TALK_PATHS}: it defaults to the person layer. */
 export function isPersonRoot(path: string): boolean {
   const n = normalizePath(path);
   if (!n) return false;
-  const root = n.split('/')[0];
-  return root === 'communication' || root === 'presentation';
+  return OWNER_TALK_PATHS.some((o) => n === o || n.startsWith(`${o}/`));
 }

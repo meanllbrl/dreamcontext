@@ -43,8 +43,9 @@ import { keyPath, realPath } from '../../lib/real-path.js';
 import {
   deriveRule, editRule, eventsOf, layerOf, meDir, moveRule, parseStore, personStoreRef, personalStoreRef, projectStoreRef, recordWithEvents,
   readStore, setsRuleField, setsTagField, undoMove, NO_CHANGE,
-  type Actor, type RuleEvent, type RuleRecord, type StoreRef,
+  type Actor, type AgentKind, type RuleEvent, type RuleRecord, type RuleView, type StoreRef,
 } from '../../lib/rules-store.js';
+import { derivedAudience } from '../../lib/rule-audience.js';
 
 // ─── Run ids and the run log (C10) ──────────────────────────────────────────
 
@@ -685,7 +686,7 @@ export function undoRun(contextRoot: string, run: string, opts: { item?: string;
       // A `same` link a move-back added stays: it names the copy this record came from.
       const moveLinks = v.links.filter((l) => l.kind === 'same' && !before.links.some((b) => same(b, l)));
       const r = editRule(ref, rec.id, {
-        paths: before.paths, always: before.always, links: [...before.links, ...moveLinks],
+        paths: before.paths, always: before.always, links: [...before.links, ...moveLinks], audience: before.audience,
         // Only a severity an event WROTE before the run comes back; a derived one stays derived (it
         // follows the roster), never frozen into the record by an undo.
         ...(writtenSeverity ? { severity: writtenSeverity } : {}),
@@ -882,6 +883,8 @@ export interface MigrateResult {
   moved: string[];
   deduped: Array<{ id: string; keep: string }>;
   untagged: string[];
+  /** Rules this run gave the agents they are for (`audience`). */
+  audience: Array<{ id: string; audience: AgentKind[] }>;
   leftForSleep: string[];
   failed: string[];
   undo: string;
@@ -891,9 +894,10 @@ const foldRule = (s: string): string => foldAscii(s).toLowerCase().replace(/[*_`
 
 /**
  * The deterministic first tagging pass (owner, 14 Dec): the writes sleep makes, with no agent. Writes
- * only inside this vault (project and the gate's person store, the sidecar, frontmatter, the soul
- * notice; the run log under ~/.dreamcontext/memory-runs) and never ~/.dreamcontext/me/: a person-global
- * rule is left for sleep. Idempotent: a second run writes nothing new.
+ * this vault (project and the gate's person store, the sidecar, frontmatter, the soul notice), his
+ * general store `~/.dreamcontext/me/rules.json` (tags only, copied aside once first) and the run log
+ * under ~/.dreamcontext/memory-runs. Every rule gets its event paths and the agents it is for
+ * (`audience`) here, never left for a later sleep. Idempotent: a second run writes nothing new.
  */
 export function migrateVault(contextRoot: string, opts: { run?: string; dryRun?: boolean; home?: string; now?: Date } = {}): MigrateResult {
   const home = homeOf(opts);
@@ -902,7 +906,7 @@ export function migrateVault(contextRoot: string, opts: { run?: string; dryRun?:
   if (!isRunId(run)) throw new TagError(`--run "${run}" is not a run id`);
   const dry = !!opts.dryRun;
   const res: MigrateResult = {
-    run, dryRun: dry, perRoot: Object.fromEntries(MEMORY_ROOTS.map((r) => [r, 0])), tagged: [], moved: [], deduped: [], untagged: [], leftForSleep: [], failed: [],
+    run, dryRun: dry, perRoot: Object.fromEntries(MEMORY_ROOTS.map((r) => [r, 0])), tagged: [], moved: [], deduped: [], untagged: [], audience: [], leftForSleep: [], failed: [],
     undo: `dreamcontext memory undo ${run}`,
   };
   const gate = personGate(contextRoot, home);
@@ -926,34 +930,49 @@ export function migrateVault(contextRoot: string, opts: { run?: string; dryRun?:
   if (res.deduped.length > 0 && !dry) idx = { gate, records: buildMemoryIndex(contextRoot, { gate, home }).records };
   const deduped = new Set(res.deduped.map((d) => d.id));
 
-  // (a) Every untagged record gets the paths its words name.
+  // (a) Every untagged record gets the paths its words name, and every rule (his general ones too)
+  //     the agents it is for, in the same edit: nothing is left for a later sleep.
   const planned = new Map<string, string[]>();
+  const views = new Map<string, Map<string, RuleView>>();
+  const viewOf = (ref: StoreRef, id: string): RuleView | null => {
+    let m = views.get(ref.file);
+    if (!m) { m = new Map(safeRead(ref).map((rec) => [rec.id, deriveRule(rec, now)])); views.set(ref.file, m); }
+    return m.get(id) ?? null;
+  };
+  let preMigrated = false;
   for (const r of idx.records) {
     if (deduped.has(r.id) || r.status === 'superseded') continue;
-    if (r.paths.length > 0) { planned.set(r.id, r.paths); continue; }
-    if (r.scope === 'person-global') { res.leftForSleep.push(r.id); continue; }
     if (r.scope === 'member') continue;
-    const paths = classifyPaths(r.text, r.title);
-    if (paths.length === 0) { res.untagged.push(r.id); continue; }
-    planned.set(r.id, paths);
-    let done = dry;
-    if (!dry) {
-      if (isProseId(r.id)) {
-        const o = tagRecord(contextRoot, r.id, { paths, run, home, now, index: idx });
+    const fresh = r.paths.length === 0 ? classifyPaths(r.text, r.title) : [];
+    const paths = r.paths.length > 0 ? r.paths : fresh;
+    if (paths.length > 0) planned.set(r.id, paths);
+    if (isProseId(r.id)) {
+      if (fresh.length === 0) { if (r.paths.length === 0) res.untagged.push(r.id); continue; }
+      let done = dry;
+      if (!dry) {
+        const o = tagRecord(contextRoot, r.id, { paths: fresh, run, home, now, index: idx });
         done = o.code === 0;
         if (!done) res.failed.push(...o.lines);
-      } else {
-        const ref = storeForRecord(contextRoot, r, gate, home);
-        if (!ref) { res.leftForSleep.push(r.id); continue; }
-        const e = editRule(ref, r.id, { paths, run }, actor);
-        done = e.ok || e.reason === NO_CHANGE;
-        if (!done) res.failed.push(`${r.id}: ${(e as { reason: string }).reason}`);
       }
+      if (done) countTagged(res, r.id, fresh);
+      continue;
     }
-    if (done) {
-      res.tagged.push({ id: r.id, paths });
-      for (const root of new Set(paths.map((p) => p.split('/')[0]!))) res.perRoot[root] = (res.perRoot[root] ?? 0) + 1;
+    const ref = storeForRecord(contextRoot, r, gate, home);
+    if (!ref) { if (r.paths.length === 0) res.leftForSleep.push(r.id); continue; }
+    const v = viewOf(ref, r.id);
+    const audience = v && v.audience.length === 0 ? derivedAudience({ scope: v.scope, headline: v.headline, text: v.text, paths }) : null;
+    if (fresh.length === 0 && !audience) { if (r.paths.length === 0) res.untagged.push(r.id); continue; }
+    let done = dry;
+    if (!dry) {
+      // His own store is copied aside once before the first write to it (C10).
+      if (ref.scope === 'me' && !preMigrated) { ensurePreMigrate(home); preMigrated = true; }
+      const e = editRule(ref, r.id, { ...(fresh.length > 0 ? { paths: fresh } : {}), ...(audience ? { audience } : {}), run }, actor);
+      done = e.ok || e.reason === NO_CHANGE;
+      if (!done) res.failed.push(`${r.id}: ${(e as { reason: string }).reason}`);
     }
+    if (done && audience) res.audience.push({ id: r.id, audience });
+    if (done && fresh.length > 0) countTagged(res, r.id, fresh);
+    else if (fresh.length === 0 && r.paths.length === 0) res.untagged.push(r.id);
   }
 
   // (b) A project rule on communication/ or presentation/ only, in the gate person's own words: his layer.
@@ -979,9 +998,19 @@ export function migrateVault(contextRoot: string, opts: { run?: string; dryRun?:
   return res;
 }
 
-/** The vault store a rule record lives in (never ~/.dreamcontext/me: a copy shares it with the original). */
+function countTagged(res: MigrateResult, id: string, paths: string[]): void {
+  res.tagged.push({ id, paths });
+  for (const root of new Set(paths.map((p) => p.split('/')[0]!))) res.perRoot[root] = (res.perRoot[root] ?? 0) + 1;
+}
+
+/**
+ * The store a rule record lives in. His general store (`~/.dreamcontext/me`) too: a copy shares it with
+ * the original, so a trial on a copy tags his real rules (tags only, undone by `memory undo <run>`, his
+ * store copied aside once as `rules.json.pre-migrate`).
+ */
 function storeForRecord(contextRoot: string, r: MemoryRecord, gate: string | null, home: string): StoreRef | null {
   if (r.scope === 'project') return projectStoreRef(contextRoot, home);
+  if (r.scope === 'person-global') return personalStoreRef(home);
   if (gate && r.scope === `person:${gate}`) { try { return personStoreRef(contextRoot, gate, home); } catch { return null; } }
   return null;
 }
@@ -989,10 +1018,10 @@ function storeForRecord(contextRoot: string, r: MemoryRecord, gate: string | nul
 export function migrateLines(r: MigrateResult): string[] {
   const roots = MEMORY_ROOTS.map((root) => `${root} ${r.perRoot[root] ?? 0}`).join(', ');
   const L = [
-    `${r.dryRun ? 'PLAN (nothing written)' : 'MIGRATED'} run ${r.run}: ${r.tagged.length} tagged (${roots}), ${r.moved.length} moved to the person layer, ${r.deduped.length} deduped, ${r.untagged.length} left untagged, ${r.leftForSleep.length} left for sleep.`,
+    `${r.dryRun ? 'PLAN (nothing written)' : 'MIGRATED'} run ${r.run}: ${r.tagged.length} tagged (${roots}), ${r.moved.length} moved to the person layer, ${r.deduped.length} deduped, ${r.untagged.length} left untagged, ${r.audience.length} given their agents, ${r.leftForSleep.length} left for sleep.`,
   ];
   if (r.untagged.length) L.push(`Untagged (no path fits their words; sleep tags them): ${r.untagged.join(', ')}`);
-  if (r.leftForSleep.length) L.push(`Left for sleep (person-global, never written by migrate): ${r.leftForSleep.join(', ')}`);
+  if (r.leftForSleep.length) L.push(`Left for sleep (another person's rules, not this machine's): ${r.leftForSleep.join(', ')}`);
   for (const f of r.failed) L.push(`FAILED ${f}`);
   if (!r.dryRun) L.push(`Undo: ${r.undo}`);
   return L;

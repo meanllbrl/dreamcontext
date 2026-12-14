@@ -268,7 +268,7 @@ describe('AC8 and AC13: the session-start lines', () => {
       .toBe('Events: design 0, engineering 1, writing 0, communication 0, presentation 0 · untagged 2 · dreamcontext guide <path>');
   });
 
-  it('a tagged brain: soul verbatim without the update notice, always rules one line, no "more" line, one Events line', () => {
+  it('a tagged brain: soul verbatim without the update notice, every rule one line, no "more" line, one Events line', () => {
     const soulBody = '# Orchard\n\n- **Be brief.** Answers fit a phone screen.\n- Never ship on a Friday.';
     writeFileSync(join(ctx, 'core', '0.soul.md'), `${soulBody}\n\n<!-- dc:update-notice -->\nThis brain uses a newer dreamcontext memory; update the app.\n<!-- /dc:update-notice -->\n`);
     const always = rule('project', 'Answer him in plain words', { text: 'Answer him in plain words, no jargon at all', tags: { paths: ['communication/owner'], always: true } });
@@ -280,7 +280,7 @@ describe('AC8 and AC13: the session-start lines', () => {
     expect(snap).not.toContain('update the app');
     expect(snap).toContain(`- Answer him in plain words [${always.id}, this project]`);
     expect(snap).not.toContain('no jargon at all');
-    expect(snap).not.toContain(normal.id);
+    expect(snap).toContain(`- Use the design tokens [${normal.id}, this project]`);
     expect(snap).not.toMatch(/- … \d+ more: `dreamcontext learn list`/);
     expect(snap.split('\n').filter((l) => l.startsWith('Events: '))).toEqual([
       expect.stringMatching(/^Events: design 1, engineering 30, writing 0, communication 1, presentation 0 · untagged \d+ · dreamcontext guide <path>$/),

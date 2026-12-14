@@ -146,12 +146,22 @@ export interface RuleEvent {
   pending_supersedes?: string[];
   /** The person a person-store event was written for (informational; the record's `person` decides). */
   person?: string;
+  /** The agent kinds the rule is for (tag, newest write wins); an empty list clears it (derived again). */
+  audience?: AgentKind[];
 }
 
+/**
+ * The kinds of agent a rule can be for: the Super Agent, a Super child, this project's AI Team
+ * member, a global member working here as a guest.
+ */
+export const AGENT_KINDS = ['super', 'child', 'member', 'global'] as const;
+export type AgentKind = typeof AGENT_KINDS[number];
+export const isAgentKind = (x: unknown): x is AgentKind => typeof x === 'string' && (AGENT_KINDS as readonly string[]).includes(x);
+
 /** The tag fields an event may set (plan kural-yeri C3). */
-export const TAG_FIELD_KEYS = ['paths', 'key', 'loadWhen', 'always', 'severity', 'learnedBy', 'links'] as const;
+export const TAG_FIELD_KEYS = ['paths', 'key', 'loadWhen', 'always', 'severity', 'learnedBy', 'links', 'audience'] as const;
 export type TagFieldKey = typeof TAG_FIELD_KEYS[number];
-export interface RuleTags { paths?: string[]; key?: string; loadWhen?: string; always?: boolean; severity?: MemorySeverity; learnedBy?: string; links?: MemoryLink[] }
+export interface RuleTags { paths?: string[]; key?: string; loadWhen?: string; always?: boolean; severity?: MemorySeverity; learnedBy?: string; links?: MemoryLink[]; audience?: AgentKind[] }
 
 /** True when the event sets at least one tag field. */
 export function setsTagField(e: RuleEvent): boolean {
@@ -783,6 +793,8 @@ export interface RuleView {
   severity?: MemorySeverity;
   learnedBy?: string;
   links: MemoryLink[];
+  /** The agent kinds it is written for; [] = none written (`ruleAudience` derives them). */
+  audience: AgentKind[];
   /** A person rule's person (roster slug). */
   person?: string;
   /** The layer the rule came from when its newest move brought it here. */
@@ -881,6 +893,7 @@ export function deriveRule(rec: RuleRecord, now: Date = new Date()): RuleView {
     paths: [],
     always: false,
     links: [],
+    audience: [],
     ...(rec.scope === 'person' && rec.person ? { person: rec.person } : {}),
   };
   const applyTags = (e: RuleEvent): void => {
@@ -891,6 +904,7 @@ export function deriveRule(rec: RuleRecord, now: Date = new Date()): RuleView {
     if (e.severity === 'critical' || e.severity === 'high' || e.severity === 'normal' || e.severity === 'low') v.severity = e.severity;
     if (typeof e.learnedBy === 'string') v.learnedBy = e.learnedBy;
     if (Array.isArray(e.links)) v.links = e.links.filter((l): l is MemoryLink => !!l && typeof l === 'object' && typeof l.id === 'string' && (l.kind === 'same' || l.kind === 'contradicts' || l.kind === 'supersedes'));
+    if (Array.isArray(e.audience)) v.audience = [...new Set(e.audience.filter(isAgentKind))];
     if (typeof e.moved_from === 'string') v.moved_from = e.moved_from;
     if (Array.isArray(e.pending_supersedes)) v.pending_supersedes = e.pending_supersedes.filter((id): id is string => typeof id === 'string');
   };
@@ -1290,6 +1304,7 @@ export interface RuleEdit {
   severity?: MemorySeverity;
   learnedBy?: string;
   links?: MemoryLink[];
+  audience?: AgentKind[];
   /** The sleep tagging run writing it. */
   run?: string;
 }
@@ -1303,6 +1318,7 @@ export function changedTags(edit: RuleEdit, now: RuleView): RuleTags {
   const f = editTags(edit) as Record<TagFieldKey, unknown>;
   const cur: Record<TagFieldKey, unknown> = {
     paths: now.paths, key: now.key, loadWhen: now.loadWhen, always: now.always, severity: now.severity, learnedBy: now.learnedBy, links: now.links,
+    audience: now.audience,
   };
   for (const k of Object.keys(f) as TagFieldKey[]) if (JSON.stringify(f[k] ?? null) === JSON.stringify(cur[k] ?? null)) delete f[k];
   return f as RuleTags;

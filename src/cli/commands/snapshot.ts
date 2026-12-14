@@ -32,6 +32,7 @@ import {
 import { resolveActivePerson } from '../../lib/people-resolve.js';
 import { preferencesBlock } from '../../lib/rules-delivery.js';
 import { sessionMember } from '../../lib/agents/session-member.js';
+import { sessionAgentKind } from '../../lib/rule-audience.js';
 import { eventsLine, stripUpdateNotice } from '../../lib/memory-detectors.js';
 import { personGate } from '../../lib/person-gate.js';
 import { loadStatuses, loadTaskOverride, renderOverrideBriefing, hasCustomStatuses } from '../../lib/overrides.js';
@@ -1453,7 +1454,7 @@ export function measureSnapshot(
   const pushPreferences = (): void => {
     let block: string | null = null;
     const member = sessionMember(process.env, root);
-    try { block = preferencesBlock(root, { member }); } catch { block = null; }
+    try { block = preferencesBlock(root, { member, kind: sessionAgentKind(process.env, member, root) }); } catch { block = null; }
     if (block) { parts.push(block); parts.push(''); }
     // Decision 12 (plan kural-yeri): once a record is tagged, ONE line counts the memory per event
     // root and names `guide`. Nothing while no record is tagged.

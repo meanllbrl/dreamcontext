@@ -378,11 +378,12 @@ describe('one severity for delivery and the index (decision 8)', () => {
     const indexed = readRuleRecords(root, 'ayla-test', home);
     expect(indexed.find((x) => x.id === r.id)!.severity).toBe(view.severity);
     expect(indexed.find((x) => x.id === plain.id)!.severity).toBe('high');
-    // Weeks later (no longer hot): the critical one still rides by position, in full; the other waits for its event.
+    // Weeks later (no longer hot): both keep their one line at session start (an event may never fire
+    // in a session); per turn only the critical one rides by position.
     const later = new Date('2027-03-01T09:00:00.000Z');
     const block = preferencesBlock(root, { home, now: later }) ?? '';
     expect(block).toContain(r.id!);
-    expect(block).not.toContain(plain.id!);
+    expect(block).toContain(`- Name branches after the task [${plain.id}, this project]`);
   });
 });
 
@@ -403,13 +404,13 @@ describe('a teammate\'s words are never the owner\'s (decision 8, task name)', (
     return id;
   }
 
-  it('his never-rule derives high, not critical, in delivery and the index; session start does not carry it; --always is refused', () => {
+  it('his never-rule derives high, not critical, in delivery and the index; session start carries it as one line; --always is refused', () => {
     const id = seedTeammateNever();
     const view = rulesInForce(root, { home, now: NOW }).active.find((v) => v.id === id)!;
     expect(view.severity).toBe('high');
     expect(readRuleRecords(root, 'ayla-test', home).find((x) => x.id === id)!.severity).toBe('high');
     const block = preferencesBlock(root, { home, now: new Date('2027-03-01T09:00:00.000Z') }) ?? '';
-    expect(block).not.toContain(id);
+    expect(block).toMatch(new RegExp(`^- Never use tables in replies \\[${id}, this project\\]$`, "m"));
     expect(learnEdit(id, { always: true }, ctx(SUPER_ENV, [])).code).toBe(1);
   });
 

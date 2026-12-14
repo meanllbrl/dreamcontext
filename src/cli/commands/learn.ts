@@ -101,7 +101,8 @@ import { inspectSleepLock, type SleepState } from '../../lib/sleep-consolidation
 import { realPath } from '../../lib/real-path.js';
 import { fallbackShown } from '../../lib/rules-delivery.js';
 import { closedGateLine, ownerWordsSlug, personGate, projectOwnerSlug } from '../../lib/person-gate.js';
-import { readMeFile, personStoreRef, undoMove } from '../../lib/rules-store.js';
+import { readMeFile, personStoreRef, undoMove, AGENT_KINDS, isAgentKind } from '../../lib/rules-store.js';
+import { ruleAudience } from '../../lib/rule-audience.js';
 import { splitPaths, treeText } from '../../lib/memory-paths.js';
 import { MEMORY_SEVERITIES, type MemorySeverity } from '../../lib/memory-record.js';
 import { bumpMemoryIndexKey } from '../../lib/memory-index.js';
@@ -1331,6 +1332,8 @@ export interface EditFlags {
   severity?: string;
   key?: string;
   loadWhen?: string;
+  /** The agent kinds it is for (`super child member global`); `--for` with none clears it (derived again). */
+  for?: string[];
   run?: string;
 }
 
@@ -1342,6 +1345,8 @@ export function learnTag(id: string, flags: EditFlags, ctx: LearnContext): Learn
     const split = splitPaths(flags.paths ?? []);
     if (split.unknown.length > 0) return unknownPathRefusal(split.unknown);
     if (flags.severity !== undefined && !MEMORY_SEVERITIES.includes(flags.severity as MemorySeverity)) return refuse(`--severity must be one of ${MEMORY_SEVERITIES.join(', ')}`);
+    const badKind = (flags.for ?? []).find((k) => !isAgentKind(k));
+    if (badKind !== undefined) return refuse(`--for takes ${AGENT_KINDS.join(', ')}: "${badKind}" is none of them`);
     const actor = actorOf(ctx, flags.by === 'sleep' ? 'sleep' : undefined);
     // `always` (decision 9): his own always/never rule only, never an agent-derived one.
     // The view's severity (written, else derived once in deriveRule): the same value delivery and the index read.
@@ -1354,6 +1359,7 @@ export function learnTag(id: string, flags: EditFlags, ctx: LearnContext): Learn
       ...(flags.severity !== undefined ? { severity: flags.severity as MemorySeverity } : {}),
       ...(flags.key !== undefined ? { key: oneLine(flags.key).slice(0, 80) } : {}),
       ...(flags.loadWhen !== undefined ? { loadWhen: oneLine(flags.loadWhen).slice(0, TEXT_LIMITS.phrase) } : {}),
+      ...(flags.for !== undefined ? { audience: [...new Set(flags.for.filter(isAgentKind))] } : {}),
       ...(flags.run ? { run: flags.run } : {}),
     };
     const e = editRule(found.ref, id, edit, actor);
@@ -1363,7 +1369,7 @@ export function learnTag(id: string, flags: EditFlags, ctx: LearnContext): Learn
     const v = e.rule;
     return {
       code: 0,
-      lines: [`TAGGED ${id} ${v.status} ${found.ref.scope}${e.eid ? ` ${e.eid}` : ''}`, `paths: ${v.paths.join(', ') || '(none)'}${v.severity ? ` · severity ${v.severity}` : ''}${v.always ? ' · always' : ''}`],
+      lines: [`TAGGED ${id} ${v.status} ${found.ref.scope}${e.eid ? ` ${e.eid}` : ''}`, `paths: ${v.paths.join(', ') || '(none)'}${v.severity ? ` · severity ${v.severity}` : ''}${v.always ? ' · always' : ''} · for ${ruleAudience(v).join(', ')}`],
       id, status: v.status, scope: found.ref.scope,
     };
   } catch (e) { return storeFailure(e); }
@@ -1432,10 +1438,10 @@ function editReceipt(ctx: LearnContext, before: RuleView, after: RuleView, eid: 
 }
 
 export function learnEdit(id: string, flags: EditFlags, ctx: LearnContext): LearnOutcome {
-  const tagging = flags.paths !== undefined || flags.always !== undefined || flags.severity !== undefined || flags.key !== undefined || flags.loadWhen !== undefined;
+  const tagging = flags.paths !== undefined || flags.always !== undefined || flags.severity !== undefined || flags.key !== undefined || flags.loadWhen !== undefined || flags.for !== undefined;
   const ruleField = (['headline', 'text', 'says', 'at', 'doc', 'when', 'scope', 'member'] as const).some((k) => flags[k] !== undefined);
   if (tagging && !ruleField) return learnTag(id, flags, ctx);
-  if (tagging) return refuse('tags (--paths, --always, --severity, --key, --load-when) are a change of their own: run them without the rule fields');
+  if (tagging) return refuse('tags (--paths, --always, --severity, --key, --load-when, --for) are a change of their own: run them without the rule fields');
   try {
     const found = locateRule(ctx, id);
     if (!found) return refuse(`no rule ${id}`);
@@ -1908,8 +1914,9 @@ export function registerLearnCommand(program: Command): void {
     .option('--severity <level>', 'Tag: critical | high | normal | low')
     .option('--key <slug>', 'Tag: English slug')
     .option('--load-when <hint>', 'Tag: English hint of when to load it')
+    .option('--for [kinds...]', 'Tag: the agents it is for (super child member global); none: derived again')
     .option('--run <id>', 'The sleep tagging run writing it')
-    .action((id: string, opts: EditFlags) => print(learnEdit(id, opts, liveContext())));
+    .action((id: string, opts: EditFlags & { for?: string[] | true }) => print(learnEdit(id, { ...opts, ...(opts.for === true ? { for: [] } : {}) } as EditFlags, liveContext())));
 
   learnCmd
     .command('move')

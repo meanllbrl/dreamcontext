@@ -3,8 +3,8 @@
  *
  * Measured after W1 (plan "After W1"): no per-message matcher reaches his repeats without firing on
  * most turns, so rules reach agents by POSITION, never by matching his words:
- *   - session start (and again after a compaction): every active rule in short form with its id
- *     ({@link preferencesBlock}, the snapshot's "His preferences");
+ *   - session start (and again after a compaction): every active rule meant for this kind of agent,
+ *     one line with its id ({@link preferencesBlock}, the snapshot's "His preferences");
  *   - each owner turn and finished-work event (P1): the `always`, hot and `report`/`ask` rules (a
  *     tagged one: on communication/owner|question or presentation/report) as "Before you answer him:" lines;
  *   - a sub-agent's start and a dispatch prompt: the `always` and hot rules, and every rule its job
@@ -37,13 +37,16 @@ import {
 } from './rules-store.js';
 import { closedGateLine, personGate } from './person-gate.js';
 import { splitPaths } from './memory-paths.js';
+import { reaches, ridesMemberTurn, subAgentKind, type AgentKind } from './rule-audience.js';
 
 // ─── Per-record delivery (plan kural-yeri C1, decisions 9, 12) ──────────────
 //
-// A rule with at least one event path this CLI knows is TAGGED: it arrives on its event (`guide`, the
-// PreToolUse detectors), not by position. Every other rule keeps exactly today's delivery, so a vault
-// with no tagged rule prints byte for byte what it printed before. A tagged rule still rides by position
-// when it is `always` (one line, never in per-message relevance) or `critical` (in full).
+// A rule with at least one event path this CLI knows is TAGGED: on a turn it arrives on its event
+// (`guide`, the PreToolUse detectors), not by position; at session start it keeps its one line like
+// every rule (an event may never fire in a session). A tagged rule still rides every turn when it is
+// `always` (one line, never in per-message relevance), and at session start in full when `critical`.
+// Who receives a rule is its audience (rule-audience.ts): every surface but `act` keeps only the rules
+// meant for the receiving kind of agent.
 
 /** True when the rule has >=1 known event path (C1: event-loaded). */
 export function isTaggedRule(v: Pick<RuleView, 'paths'>): boolean {
@@ -79,12 +82,14 @@ function criticalForm(v: RuleView): string {
   return `- ${v.headline} [${v.id}${whereOf(v)}]${body}`;
 }
 
-/** The session-start line of one rule: today's short form; a tagged always rule one line, a critical one in full. */
-function sessionLine(v: RuleView): string | null {
-  if (!isTaggedRule(v)) return shortForm(v);
-  if (isAlwaysRule(v)) return fallbackForm(v);
-  if (v.severity === 'critical') return criticalForm(v);
-  return v.hot ? shortForm(v) : null;
+/**
+ * The session-start line of one rule: one line each (a hot rule's text rides every turn in full, so
+ * not here too); a tagged critical one in full. No rule leaves session start except by its audience:
+ * a tagged rule's event may never fire in a session (Tilki: 12 of 37 rules reached no agent).
+ */
+function sessionLine(v: RuleView): string {
+  if (isTaggedRule(v) && !isAlwaysRule(v) && v.severity === 'critical') return criticalForm(v);
+  return fallbackForm(v);
 }
 
 /** A turn's line of an `always` rule: today's short form, one line when tagged. */
@@ -118,6 +123,11 @@ export interface DeliveryOpts {
   member?: DeliveryMember | null;
   /** Room for the turn's lines (default {@link TURN_LINES_MAX_CHARS}); the host's limit, never a count. */
   max?: number;
+  /**
+   * The kind of agent that receives the rules (`sessionAgentKind`, `subAgentKind`): only rules meant
+   * for it ride ({@link reaches}). Null or absent: every rule (a terminal, an unmarked session).
+   */
+  kind?: AgentKind | null;
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
@@ -208,8 +218,10 @@ export function rulesInForce(contextRoot: string | null, opts: DeliveryOpts = {}
       .filter((v) => v.scope === 'member' && v.member === m.slug));
   }
   const heaviest = (a: RuleView, b: RuleView): number => weightOrder(a, b);
+  // Only the rules meant for this kind of agent; its own rules and his language ride every agent (D4).
+  const forKind = (v: RuleView): boolean => reaches(v, opts.kind) || isOwnMemberRule(v, opts.member) || namesLanguage(v);
   return {
-    active: views.filter((v) => v.status === 'active').sort(heaviest),
+    active: views.filter((v) => v.status === 'active' && forKind(v)).sort(heaviest),
     proposed: views.filter((v) => v.status === 'proposed').sort(heaviest),
     notes,
   };
@@ -311,9 +323,7 @@ export const PREFERENCES_BLOCK_MAX_CHARS = 6_000;
 export function preferencesBlock(contextRoot: string, opts: DeliveryOpts & { max?: number } = {}): string | null {
   const r = rulesInForce(contextRoot, opts);
   // The session member's own rules ride whole wherever it works (D4), tagged or not, as on its turns.
-  const shown = r.active
-    .map((v) => (isOwnMemberRule(v, opts.member) && !isAlwaysRule(v) ? shortForm(v) : sessionLine(v)))
-    .filter((l): l is string => l !== null);
+  const shown = r.active.map((v) => (isOwnMemberRule(v, opts.member) && !isAlwaysRule(v) ? shortForm(v) : sessionLine(v)));
   if (shown.length === 0 && r.proposed.length === 0 && r.notes.length === 0) return null;
   const L: string[] = ['### His preferences (learned rules, `dreamcontext learn`)', ''];
   if (shown.length > 0) {
@@ -440,13 +450,20 @@ function sized(d: Omit<Delivery, 'chars'>): Delivery {
  */
 export function deliverForTurn(root: string, input: DeliverInput, opts: DeliveryOpts = {}): Delivery {
   if (input.surface === 'machine') return empty();
+  // Before something that cannot be taken back every rule rides, whoever acts (safety); a sub-agent
+  // and a dispatch prompt go to a helper: its member's kind, else a child (never the Super).
+  const kind = input.surface === 'act' ? null
+    : opts.kind !== undefined ? opts.kind
+    : input.surface === 'child' || input.surface === 'dispatch' ? subAgentKind(opts.member) : null;
   let r: RulesInForce;
-  try { r = rulesInForce(root, opts); } catch { return empty(); }
+  try { r = rulesInForce(root, { ...opts, kind }); } catch { return empty(); }
   if (input.surface === 'act') return actDelivery(root, input, r.active);
   // A child's first prompt already carries its rules block: those ids are not printed twice (owner
   // turn only; lines are only removed, so the memory room never shrinks).
   const inPrompt = input.surface === 'owner' ? idsInRulesBlock(str(input.prompt)) : new Set<string>();
-  const active = inPrompt.size > 0 ? r.active.filter((v) => !inPrompt.has(v.id)) : r.active;
+  // A member's turn: only rules meant for every agent (its session start keeps the rest), its own, his language.
+  const forTurn = r.active.filter((v) => ridesMemberTurn(v, kind) || isOwnMemberRule(v, opts.member) || namesLanguage(v));
+  const active = inPrompt.size > 0 ? forTurn.filter((v) => !inPrompt.has(v.id)) : forTurn;
   // `always` rides first; then this member's own rules (whole, D4), a rule naming his language, hot
   // rules, and on his turns and finished work the report/ask ones.
   // A tagged rule rides by position only when always (one line) or critical; else on its event (C1).
@@ -459,7 +476,7 @@ export function deliverForTurn(root: string, input: DeliverInput, opts: Delivery
   // tagged rule only when critical, and never an always one (decision 9).
   const taken = new Set([...always, ...rest].map((v) => v.id));
   const relevant = input.surface === 'child' || input.surface === 'dispatch'
-    ? relevantRules(jobText(input), r.active.filter((v) => !isTaggedRule(v) || (v.severity === 'critical' && !v.always))).filter((v) => !taken.has(v.id))
+    ? relevantRules(jobText(input), forTurn.filter((v) => !isTaggedRule(v) || (v.severity === 'critical' && !v.always))).filter((v) => !taken.has(v.id))
     : [];
   const lines = foldLines([...always.map(alwaysLine), ...rest.map(shortForm), ...relevant.map(textForm)], opts.max ?? TURN_LINES_MAX_CHARS, moreLine(opts.member));
   const a = Math.min(always.length, lines.length);
@@ -554,12 +571,15 @@ export function briefText(contextRoot: string, prompt: string): string {
  */
 export function briefingBlock(contextRoot: string, job: string, opts: DeliveryOpts = {}): string | null {
   try {
-    const r = rulesInForce(contextRoot, opts);
+    const r = rulesInForce(contextRoot, { ...opts, kind: opts.kind !== undefined ? opts.kind : subAgentKind(opts.member) });
     if (r.active.length === 0) return null;
     const relevant = new Set(relevantRules(job, r.active.filter((v) => !isTaggedRule(v) || (v.severity === 'critical' && !v.always))).map((v) => v.id));
+    // His own rules (how to work with him) ride every briefing, tagged or not: a tagged one's event
+    // may never fire in the child's session (it lost 5azoa64hmr that way).
     const pick = r.active.filter((v) => isAlwaysRule(v) || v.hot
       || isOwnMemberRule(v, opts.member) || namesLanguage(v)
-      || (byPosition(v) && (v.scope === 'me' || v.scope === 'person' || relevant.has(v.id))));
+      || v.scope === 'me' || v.scope === 'person'
+      || (byPosition(v) && relevant.has(v.id)));
     if (pick.length === 0) return null;
     const always = pick.filter(isAlwaysRule);
     const rest = pick.filter((v) => !isAlwaysRule(v));
@@ -722,8 +742,8 @@ export function newSinceLines(root: string | null, session: string, opts: Delive
   if (!since) return null;
   let r: RulesInForce;
   try { r = rulesInForce(root, opts); } catch { return null; }
-  // A tagged rule is new news here only when this turn is its event: this member's own, or one on talking to him.
-  const fresh = r.active.filter((v) => v.changed_at > since && (byPosition(v) || isAlwaysRule(v) || isOwnMemberRule(v, opts.member) || onOwnerTurn(v)));
+  // Session start carries every rule meant for this agent, so does the news of one written since.
+  const fresh = r.active.filter((v) => v.changed_at > since);
   if (fresh.length === 0) return null;
   return ['New since this session started (in force now):', ...foldLines(fresh.map(shortForm), 2_000, moreLine(opts.member))].join('\n');
 }

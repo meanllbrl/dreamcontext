@@ -244,7 +244,7 @@ describe('per-record delivery (plan kural-yeri C1, decisions 9 and 12)', () => {
     ]);
   });
 
-  it('a tagged rule rides by position only when always (one line) or critical (in full)', () => {
+  it('session start: every rule one line, a tagged critical one in full; per turn a tagged rule rides only when always', () => {
     const untagged = rule('project', 'Untagged rule stays');
     const normal = tagged('project', 'Tagged normal rule', { paths: ['design/ui'] });
     const crit = tagged('project', 'Tagged critical rule', { paths: ['engineering/release'], severity: 'critical' }, { text: 'Never push without the tests green' });
@@ -253,7 +253,8 @@ describe('per-record delivery (plan kural-yeri C1, decisions 9 and 12)', () => {
     writeStore(projectStoreRef(ctx, home), { version: 1, rules: [untagged, normal, crit, always, unknownLeaf] });
     const block = preferencesBlock(ctx, { home: join(tmp, 'nobody'), now: NOW })!;
     expect(block).toContain(untagged.id);
-    expect(block).not.toContain(normal.id);
+    // Its event may never fire in a session: the one line stays (Tilki: 12 of 37 rules reached no agent).
+    expect(block).toContain(`- Tagged normal rule [${normal.id}, this project]`);
     expect(block).toContain(`Tagged critical rule [${crit.id}, this project]: Never push without the tests green`);
     expect(block).toContain(`- Tagged always rule [${always.id}, this project]`);
     expect(block).not.toContain('Always answer him in Turkish, briefly');
@@ -273,7 +274,7 @@ describe('per-record delivery (plan kural-yeri C1, decisions 9 and 12)', () => {
     expect(r.active.find((v) => v.id === plain.id)!.severity).toBe('high');
     const block = preferencesBlock(ctx, { home: join(tmp, 'nobody'), now: NOW })!;
     expect(block).toContain(`Never push on Fridays [${never.id}, this project]: Never push on Fridays, the release waits`);
-    expect(block).not.toContain(plain.id);
+    expect(block).toContain(`- Push from the release branch [${plain.id}, this project]\n`);
   });
 
   it('a tagged always rule never rides per-message relevance; an untagged one still matches its job', () => {
@@ -311,7 +312,7 @@ describe('per-record delivery (plan kural-yeri C1, decisions 9 and 12)', () => {
     }
     const child = deliverForTurn(ctx, { surface: 'child', prompt: 'build the pricing page' }, opts);
     expect([...child.always, ...child.moment, ...child.matched].join('\n')).not.toContain(owner.id);
-    // Session start keeps decision 12: the first turn carries it.
-    expect(preferencesBlock(ctx, opts) ?? '').not.toContain(owner.id);
+    // Session start carries it too, as one line like every rule.
+    expect(preferencesBlock(ctx, opts) ?? '').toContain(`- Lead with the result [${owner.id}, this project]`);
   });
 });

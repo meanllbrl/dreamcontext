@@ -51,5 +51,10 @@ describe('memory-paths: the event tree (C2)', () => {
     expect(isPersonRoot('presentation')).toBe(true);
     expect(isPersonRoot('engineering/code')).toBe(false);
     expect(isPersonRoot('communication/nope')).toBe(false);
+    // Messages to other people (the product's users, the team) are the project's, never his taste.
+    expect(isPersonRoot('communication/question')).toBe(true);
+    expect(isPersonRoot('presentation/mockup')).toBe(true);
+    expect(isPersonRoot('communication/team')).toBe(false);
+    expect(isPersonRoot('communication')).toBe(false);
   });
 });

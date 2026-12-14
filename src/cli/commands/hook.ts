@@ -82,6 +82,7 @@ import {
   deliverForTurn, helperLines, momentLines, newSinceLines, promptSurface, stampSession,
   takeDispatchJob,
 } from '../../lib/rules-delivery.js';
+import { sessionAgentKind } from '../../lib/rule-audience.js';
 import { sessionMember } from '../../lib/agents/session-member.js';
 import { hasTaggedRecord, storeHasTaggedRecord } from '../../lib/memory-index.js';
 import { GUIDE_TURN_LINE } from '../../lib/memory-detectors.js';
@@ -3480,11 +3481,12 @@ export function registerHookCommand(program: Command): void {
         const surface = promptSurface(rawPrompt);
         if (surface !== 'machine') {
           const member = sessionMember(process.env, root);
-          const lines = momentLines(deliverForTurn(root, { ...input, surface }, { member }));
+          const kind = sessionAgentKind(process.env, member, root);
+          const lines = momentLines(deliverForTurn(root, { ...input, surface }, { member, kind }));
           if (lines) console.log(lines);
           // D5: a rule written while this session was open, on its very next turn.
           const sidNow = typeof input.session_id === 'string' ? input.session_id : '';
-          const fresh = sidNow ? newSinceLines(root, sidNow, { member }) : null;
+          const fresh = sidNow ? newSinceLines(root, sidNow, { member, kind }) : null;
           if (fresh) console.log(fresh);
           // Decision 12 (plan kural-yeri): once a record is tagged, one line names the five roots
           // and `guide`. A vault with no tagged record prints nothing new.
