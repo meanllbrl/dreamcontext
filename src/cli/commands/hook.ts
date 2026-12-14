@@ -33,7 +33,7 @@ import {
   markSessionRecall, markSessionUnjudged, readPrevOwnerTurn, sessionRecall, writePrevOwnerTurn, markSessionWork, sessionWork,
   SESSION_START_PART_HOOK, type PromptBlock, type PromptBlockKind, type SessionRecall,
 } from '../../lib/hook-delivery.js';
-import { isPattern, isRecallNoise, judgedRecall, judgedSearchOf, shortlistFromWire, type JudgedHit, type JudgedRecall, type Shortlist } from '../../lib/recall-judged.js';
+import { isPattern, isRecallNoise, isRuleRecord, judgedRecall, judgedSearchOf, shortlistFromWire, type JudgedHit, type JudgedRecall, type Shortlist } from '../../lib/recall-judged.js';
 import { isAutomationFirePrompt } from '../../lib/automations/fire-prompt.js';
 import { promptPictures } from '../../lib/media/prompt.js';
 import { captionAllowed, spawnCaptionRun } from '../../lib/media/caption.js';
@@ -870,14 +870,14 @@ export const UNJUDGED_OUTCOMES: ReadonlySet<JudgedRecall['outcome']> = new Set([
 /**
  * The files a turn matches strongly on its words plus what it points at (`strongRecallHit`, the same rule
  * the model-free gate uses), minus what this context already holds and the brain's bookkeeping
- * (`isRecallNoise`), patterns (they arrive through their own block) and files an earlier judge already
+ * (`isRecallNoise`), patterns and rule records (they arrive through their own blocks) and files an earlier judge already
  * passed over, the same exclusions the judge's own candidates get. What prints when nothing was judged:
  * a lexically obvious file is not lost to a late or failed judge.
  */
 export function unjudgedStrongHits(search: string, corpus: CorpusDoc[], inContext: ReadonlySet<string>, passedOver: ReadonlySet<string> = new Set()): RecallHit[] {
   const terms = queryTermCount(search);
   return bm25Search(search, corpus, RECALL_INJECT_TOP_K, { collapseFamilies: true })
-    .filter((h) => strongRecallHit(h, terms) && !inContext.has(docKey(h.doc)) && !passedOver.has(docKey(h.doc)) && !isRecallNoise(h.doc) && !isPattern(h.doc));
+    .filter((h) => strongRecallHit(h, terms) && !inContext.has(docKey(h.doc)) && !passedOver.has(docKey(h.doc)) && !isRecallNoise(h.doc) && !isPattern(h.doc) && !isRuleRecord(h.doc));
 }
 
 /** The files no unjudged line may print again: those a judge delivered and those already printed unjudged. */
@@ -3754,9 +3754,10 @@ export function registerHookCommand(program: Command): void {
                 const timingLine = recallTimingLine(picked.timing);
                 if (timingLine) console.error(timingLine);
                 const haiku = picked.haiku;
-                // A file this context already holds, or this path already printed, is not delivered again.
+                // A file this context already holds, or this path already printed, is not delivered again;
+                // nor a rule record (the rule blocks carry every rule, so a copy here is noise).
                 const held = heldOrPrinted(seen);
-                const hits = picked.hits.filter((h) => !held.has(docKey(h.doc)));
+                const hits = picked.hits.filter((h) => !held.has(docKey(h.doc)) && !isRuleRecord(h.doc));
 
                 // Hits are ordered by rankScore (field/recency/synonym signals), but the
                 // gate must test the RAW BM25 score, which may not sit at index 0 after

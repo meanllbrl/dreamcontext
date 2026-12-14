@@ -301,8 +301,12 @@ const CLIP_LINE_CHARS = [1_200, 600, 300, 160];
 const joined = (blocks: readonly PromptBlock[]): string =>
   blocks.filter((b) => b.text !== '').map((b) => b.text).join('\n');
 
-/** A hit's own line (`  [knowledge] knowledge/x.md …`): the path the agent opens, never cut. */
-const HIT_PATH_LINE = /^\s*\[[\w-]+\] \S/;
+/**
+ * A hit's own line (`  [knowledge] knowledge/x.md …`, a judged must pick `  [task · must] state/y.md …`): the path
+ * the agent opens, never cut. The must tag was missed once, so the files the judge rated must were the ones
+ * whose path arrived cut whenever a turn ran over budget (1-4 per 40 turns, each unopenable, measured 14 Dec).
+ */
+const HIT_PATH_LINE = /^\s*\[[\w-]+(?: · [\w-]+)*\] \S/;
 
 function clipLines(text: string, max: number): string {
   return text.split('\n').map((line) => {

@@ -132,6 +132,17 @@ export function isPattern(doc: CorpusDoc): boolean {
 }
 
 /**
+ * A rule record (memory v5: one corpus doc per rule, `rule#<id>`). Rules arrive through their own blocks
+ * (the session start lists every rule in force, a turn its matching ones), so on a turn's list a rule is
+ * a copy of what the context already holds: measured after the migration, the owner's personal and person
+ * rule files the judge delivered were graded 0 by the blind grader every time (16 of 16). An agent's own
+ * search ({@link ShortlistOpts.withPatterns}) still finds them.
+ */
+export function isRuleRecord(doc: CorpusDoc): boolean {
+  return doc.slug.startsWith('rule#');
+}
+
+/**
  * Bookkeeping, never a recall candidate: the sleep bookmark file, the changelog and the session digests.
  * On a 774-turn replay they filled the judge's list on most turns (changelog 69 of 78, digests 55 of 57)
  * and were never the file a turn needed. `memory recall` and `memory search` still find them; only the
@@ -155,7 +166,7 @@ export function isRecallNoise(doc: CorpusDoc): boolean {
 export async function judgeShortlist(query: string, prev: string | null, corpus: CorpusDoc[], root: string, o: ShortlistOpts = {}): Promise<Shortlist> {
   const t0 = Date.now();
   const byKey = new Map(corpus.map((d) => [docKey(d), d]));
-  const ok = (d: CorpusDoc | undefined): d is CorpusDoc => !!d && (o.withPatterns || !isPattern(d)) && !isRecallNoise(d) && !(o.exclude?.(d) ?? false);
+  const ok = (d: CorpusDoc | undefined): d is CorpusDoc => !!d && (o.withPatterns || (!isPattern(d) && !isRuleRecord(d))) && !isRecallNoise(d) && !(o.exclude?.(d) ?? false);
   const q2 = prev && prev.trim() ? `${query}\n${prev}` : null;
   const now = o.now ?? new Date();
 
