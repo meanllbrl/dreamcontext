@@ -14,6 +14,8 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { codexRolloutToClaudeJsonl, isCodexRollout, readTranscriptText } from '../../src/lib/codex-rollout.js';
 import { analyzeTranscript } from '../../src/cli/commands/hook.js';
 import { distillTranscript } from '../../src/cli/commands/transcript.js';
+import { readTypedTurns } from '../../src/lib/sleep-packet.js';
+import { currentSessionTranscript, findQuote } from '../../src/lib/filing-basis.js';
 
 const THREAD = '01a192a3-a693-78f1-b679-ba3eab789b33';
 const base = realpathSync(mkdtempSync(join(tmpdir(), 'dc-codex-transcripts-')));
@@ -42,6 +44,35 @@ const records = [
 writeFileSync(ROLLOUT, records.map((r) => JSON.stringify(r)).join('\n') + '\n');
 
 describe('a Codex rollout in the Claude transcript shape', () => {
+  it('keeps the same owner words in sleep and filing, with the previous cycle excluded', () => {
+    const own = currentSessionTranscript({ CODEX_THREAD_ID: THREAD, CODEX_HOME: join(HOME, '.codex') });
+    expect(own).toEqual({ id: THREAD, transcript: ROLLOUT });
+    expect(currentSessionTranscript({
+      DREAMCONTEXT_AGENT_TOOL: 'codex', CODEX_THREAD_ID: THREAD, CLAUDE_CODE_SESSION_ID: 'parent', HOME,
+    })).toEqual(own);
+    const turns = readTypedTurns(ROLLOUT, null).turns;
+    expect(turns.map(t => t.text)).toEqual(['Make the checkout three steps and log it to the task.']);
+    expect(readTypedTurns(ROLLOUT, t(4)).turns).toEqual([]);
+    expect(findQuote([own!], 'checkout three steps', 'owner').session).toBe(THREAD);
+    expect(findQuote([own!], 'Agent Context', 'owner').session).toBeNull();
+    expect(findQuote([own!], 'payment form', 'owner').session).toBeNull();
+  });
+
+  it('keeps both Codex tool output formats separate from owner requests', () => {
+    const path = join(base, `rollout-test-${THREAD}.jsonl`);
+    const outputs = [
+      { type: 'custom_tool_call_output', output: [{ type: 'input_text', text: 'command not found: orchard' }] },
+      { type: 'function_call_output', output: 'missing orchard catalog' },
+    ];
+    writeFileSync(path, outputs.map(payload => JSON.stringify({ type: 'response_item', timestamp: t(6), payload })).join('\n'));
+    const sessions = [{ id: THREAD, transcript: path }];
+    expect(readTypedTurns(path, null).turns).toEqual([]);
+    expect(readTypedTurns(path, null).errors).toHaveLength(1);
+    expect(findQuote(sessions, 'missing orchard catalog', 'tools').session).toBe(THREAD);
+    expect(findQuote(sessions, 'command not found: orchard', 'owner').session).toBeNull();
+    expect(readTranscriptText(path)).toBe('');
+  });
+
   it('is recognised by its file name only', () => {
     expect(isCodexRollout(ROLLOUT)).toBe(true);
     expect(isCodexRollout('/home/.claude/projects/x/8a7b6c5d-4e3f-4210-9a8b-7c6d5e4f3a2b.jsonl')).toBe(false);
