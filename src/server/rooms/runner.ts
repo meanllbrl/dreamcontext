@@ -202,7 +202,7 @@ const waitsOnOwner = (q: RoomRequest): boolean => (q.status === 'open' || q.stat
 /** A waiting item of a room, in arrival order: a person's text, their voice note (heard in the
  *  drain), or work an owner's card answer queued behind the room's running turn. */
 type Who = { authorId: number; author: string; personId: string; thread?: string };
-type Pending = (Who & { text: string }) | (Who & { voice: VoiceNote }) | { job: () => Promise<void> };
+type Pending = (Who & { text: string; context?: string }) | (Who & { voice: VoiceNote }) | { job: () => Promise<void> };
 
 interface RoomState {
   pending: Pending[];
@@ -386,11 +386,12 @@ export class RoomRunner {
    * One addressed message of any carrier (the Slack hub's way in). The owner's own message goes
    * to his Super as written; anyone else's waits in the room's queue as that person's.
    */
-  onRoomMessage(c: RoomCarrier, m: { personId: string; author: string; text: string; thread?: string; authorId?: number; msgId?: string }): void {
+  onRoomMessage(c: RoomCarrier, m: { personId: string; author: string; text: string; thread?: string; authorId?: number; msgId?: string; context?: string }): void {
     const text = m.text.trim();
     if (!text) return;
-    if (c.isOwner(m.personId)) { this.ownText(c, { authorId: m.authorId ?? 0, author: m.author, text, personId: m.personId, ...(m.thread ? { thread: m.thread } : {}), ...(m.msgId ? { msgId: m.msgId } : {}) }); return; }
-    this.queue(c, { authorId: m.authorId ?? 0, author: m.author, personId: m.personId, text, ...(m.thread ? { thread: m.thread } : {}) });
+    const context = m.context?.trim() ? { context: m.context.trim() } : {};
+    if (c.isOwner(m.personId)) { this.ownText(c, { authorId: m.authorId ?? 0, author: m.author, text, personId: m.personId, ...(m.thread ? { thread: m.thread } : {}), ...(m.msgId ? { msgId: m.msgId } : {}), ...context }); return; }
+    this.queue(c, { authorId: m.authorId ?? 0, author: m.author, personId: m.personId, text, ...(m.thread ? { thread: m.thread } : {}), ...context });
   }
 
   /**
@@ -952,7 +953,7 @@ export class RoomRunner {
     if (card.requestId) {
       const now = readRoom(c.agent.scope, c.agent.target, c.key, this.hub.home);
       const cur = now.requests.find((q) => q.id === card.requestId);
-      if (cur && cur.status !== 'done') { cur.status = 'done'; cur.words = ''; writeRoom(c.agent.scope, c.agent.target, now, this.hub.home); }
+      if (cur && cur.status !== 'done') { cur.status = 'done'; cur.words = ''; delete cur.context; writeRoom(c.agent.scope, c.agent.target, now, this.hub.home); }
       await this.promoteHeld(c);
     }
     if (parts.some((x) => !x)) await c.agent.notice('warn', ROOM_LINES.notSentEcho('taslak')).catch(() => undefined);
@@ -998,6 +999,7 @@ export class RoomRunner {
     if (last.personId) req.personId = last.personId;
     if (thread) req.thread = thread;
     if (own && last.msgId) req.msgId = last.msgId;
+    if (last.context) req.context = last.context;
     // An own request left open by a restart mid-delivery has nobody to close it: it goes too.
     record.requests = [...record.requests.filter((q) => q.status !== 'done' && q.status !== 'refused' && !(q.own && q.status === 'open' && !this.inFlight.has(q.id))), req];
     writeRoom(ab.scope, ab.target, record, this.hub.home);
@@ -1031,7 +1033,7 @@ export class RoomRunner {
     if (!consentable(req, c.title() ?? '')) {
       const record = readRoom(c.agent.scope, c.agent.target, c.key, this.hub.home);
       const q = record.requests.find((x) => x.id === req.id);
-      if (q) { q.status = 'refused'; q.words = ''; writeRoom(c.agent.scope, c.agent.target, record, this.hub.home); }
+      if (q) { q.status = 'refused'; q.words = ''; delete q.context; writeRoom(c.agent.scope, c.agent.target, record, this.hub.home); }
       await c.line(ROOM_LINES.unshowable, req.thread);
       await this.promoteHeld(c);
       return 'refused';
@@ -1116,7 +1118,7 @@ export class RoomRunner {
     const owner = await c.agent.ownerName();
     if (choice === 'reject') {
       req.status = 'refused';
-      req.words = '';
+      req.words = ''; delete req.context;
       writeRoom(scope, c.agent.target, record, this.hub.home);
       await c.line(ROOM_LINES.refused(owner), req.thread);
       await this.promoteHeld(c);
@@ -1169,7 +1171,7 @@ export class RoomRunner {
       const title = c.title() ?? '';
       if (idx === 1) {
         req.status = 'refused';
-        req.words = '';
+        req.words = ''; delete req.context;
         writeRoom(ab.scope, ab.target, record, this.hub.home);
         this.inFlight.delete(id);
         await c.line(ROOM_LINES.refused(owner), req.thread);
@@ -1199,7 +1201,7 @@ export class RoomRunner {
     if (!req.own && !req.pressed) return;
     // Consent matches display for a CARD; his own message had none, and goes as he wrote it.
     if (!req.own && !consentable(req, title)) {
-      req.status = 'refused'; req.words = ''; writeRoom(ab.scope, ab.target, record, this.hub.home);
+      req.status = 'refused'; req.words = ''; delete req.context; writeRoom(ab.scope, ab.target, record, this.hub.home);
       await c.line(ROOM_LINES.unshowable, req.thread);
       this.inFlight.delete(requestId);
       await this.promoteHeld(c);
@@ -1212,6 +1214,7 @@ export class RoomRunner {
     const text = approvedTurnText({
       group: title, author: req.authorLabel, owner, requestId: req.id, words: req.words, summary: req.summary, own: req.own === true,
       ...(lines ? { lines: judgeLines(lines) } : {}), ...(c.kind === 'slack' ? { slack: true } : {}),
+      ...(req.context ? { context: req.context } : {}),
     });
     // His own message waits for a closed Super as his private message does (on `ab.chain`, the one
     // caller allowed to hold); a member's approved request keeps the button path's fail-fast.
@@ -1221,7 +1224,7 @@ export class RoomRunner {
     if (!cur || cur.status !== 'open') return;
     if (!ok && cur.own) {
       // His own request never becomes a card for him: it is dropped, and he writes again.
-      cur.status = 'refused'; cur.words = '';
+      cur.status = 'refused'; cur.words = ''; delete cur.context;
       writeRoom(ab.scope, ab.target, now, this.hub.home);
       await c.line(ROOM_LINES.ownNotDelivered, cur.thread);
       return;
@@ -1237,7 +1240,7 @@ export class RoomRunner {
     }
     cur.status = 'approved';
     // His words are in his Super's turn now; the room keeps no copy of them.
-    if (cur.own) cur.words = '';
+    if (cur.own) cur.words = ''; delete cur.context;
     // His first own message in this group: the group hears ONCE that his answers here are public
     // to it (a notice, never a lock: his tools and MCP stay open). Marked before it is said.
     const notice = cur.own && now.ownNoticed !== true;
@@ -1310,7 +1313,7 @@ export class RoomRunner {
           });
           const now = readRoom(ab.scope, ab.target, c.key, this.hub.home);
           const cur = now.requests.find((q) => q.id === requestId);
-          if (cur) { cur.status = 'done'; cur.words = ''; writeRoom(ab.scope, ab.target, now, this.hub.home); }
+          if (cur) { cur.status = 'done'; cur.words = ''; delete cur.context; writeRoom(ab.scope, ab.target, now, this.hub.home); }
           return { ok: true, group: title, pendingReview: true };
         }
       } finally { this.saying.delete(requestId); }
@@ -1338,7 +1341,7 @@ export class RoomRunner {
       if (landed.length && !notSent.length) {
         const now = readRoom(ab.scope, ab.target, c.key, this.hub.home);
         const cur = now.requests.find((q) => q.id === requestId);
-        if (cur) { cur.status = 'done'; cur.words = ''; writeRoom(ab.scope, ab.target, now, this.hub.home); }
+        if (cur) { cur.status = 'done'; cur.words = ''; delete cur.context; writeRoom(ab.scope, ab.target, now, this.hub.home); }
       }
     } finally { this.saying.delete(requestId); }
     if (!landed.length) return { ok: false, status: 502, error: 'not_sent', message: `${carrierName(c.kind)} did not confirm the message; say it again` };

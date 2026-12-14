@@ -2,7 +2,7 @@
  * Which Slack events an agent acts on (slack-uye-botlari C3 I2, D5): only its own app's events of
  * the Mac's workspace; never a bot's (or one of this Mac's agents') message, an edit or another
  * subtype (a thread broadcast is the one subtype taken), a muted channel or a DM. A mention of THIS
- * agent's bot is its room; a thread follow-up with no mention goes to the agent that answered last.
+ * agent's bot is its room; a thread message with no mention starts nothing (owner 2026-12-14).
  * Fictional workspace and people.
  */
 import { describe, expect, it } from 'vitest';
@@ -51,18 +51,36 @@ describe('admitSlack: a mention of this agent', () => {
   });
 });
 
-describe('a follow-up in a thread (D5)', () => {
-  it('no mention, in the thread this agent answered last: its room', () => {
-    expect(admitSlack(ctx(), plain({ thread_ts: THREAD }))).toMatchObject({ kind: 'room', target: 'super', thread: THREAD, via: 'follow', text: 'peki ya dün?' });
+describe('only a mention starts a turn (owner 2026-12-14)', () => {
+  it('no mention, in the thread this agent answered last: nothing (its words are context on the next tag)', () => {
+    expect(admitSlack(ctx(), plain({ thread_ts: THREAD }))).toEqual({ kind: 'ignore', why: 'untagged_thread' });
   });
-  it('another agent answered last: not this one', () => {
-    expect(admitSlack(ctx(), plain({ thread_ts: '1733222000.000002' }))).toEqual({ kind: 'ignore', why: 'not_for_this_agent' });
-  });
-  it('a follow-up that mentions another of this Mac\'s agents goes to that one only', () => {
-    expect(admitSlack(ctx(), plain({ thread_ts: THREAD, text: '<@U0FUNNEL> sen bak' }))).toEqual({ kind: 'ignore', why: 'not_for_this_agent' });
+  it('a follow-up that mentions another of this Mac\'s agents is not this one\'s', () => {
+    expect(admitSlack(ctx(), plain({ thread_ts: THREAD, text: '<@U0FUNNEL> sen bak' }))).toEqual({ kind: 'ignore', why: 'untagged_thread' });
   });
   it('a plain channel message outside a thread is not acted on', () => {
     expect(admitSlack(ctx(), plain())).toEqual({ kind: 'ignore', why: 'not_for_this_agent' });
+  });
+  it('a mention in a thread says it is in one', () => {
+    expect(admitSlack(ctx(), mention({ thread_ts: THREAD }))).toMatchObject({ kind: 'room', inThread: true, thread: THREAD });
+    expect(admitSlack(ctx(), mention())).toMatchObject({ kind: 'room', inThread: false });
+  });
+});
+
+describe('files, shared messages and edits (slack-oda-gorunum)', () => {
+  const f = (id: string, url = `https://files.slack.com/files-pri/T0ACME-${id}/x.png`) => ({ id, name: 'x.png', mimetype: 'image/png', size: 10, url_private_download: url });
+  it('a file_share mention lists its files and a shared message\'s files once each; only Slack\'s file host', () => {
+    const a = admitSlack(ctx(), mention({ subtype: 'file_share', files: [f('F0A'), f('F0EVIL', 'https://evil.example/x.png')], attachments: [{ is_share: true, author_name: 'Fatih', text: 'bak', files: [f('F0B'), f('F0A')] }] }));
+    expect(a).toMatchObject({ kind: 'room', shared: 'Fatih: bak' });
+    expect((a as { files: { id: string }[] }).files.map((x) => x.id)).toEqual(['F0A', 'F0B']);
+  });
+  it('a mention with only a file (no words) is still a turn', () => {
+    expect(admitSlack(ctx(), mention({ text: '<@U0BOT>', files: [f('F0A')] }))).toMatchObject({ kind: 'room', text: '' });
+  });
+  it('an edit that adds the mention is a mention; one that already had it is not', () => {
+    const edit = (prev: string, now: string) => mention({ type: 'message', subtype: 'message_changed', hidden: true, message: { type: 'message', user: 'U0DENIZ', text: now, ts: '1733222333.000100' }, previous_message: { text: prev } });
+    expect(admitSlack(ctx(), edit('buna bak', 'buna bak <@U0BOT>'))).toMatchObject({ kind: 'room', text: 'buna bak', owner: true });
+    expect(admitSlack(ctx(), edit('<@U0BOT> buna bak', '<@U0BOT> buna bak!'))).toEqual({ kind: 'ignore', why: 'already_tagged' });
   });
 });
 

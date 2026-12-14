@@ -1,6 +1,7 @@
 import { memo, useMemo, useRef, useState } from 'react';
 import { writeClipboard } from '../../../lib/clipboard';
 import { TelegramTurnCard } from '../../telegram/TelegramTurnCard';
+import { parseRoomRequest } from '../../../lib/roomRequest';
 import { isMacPhoneSurface } from '../../../lib/phoneSurface';
 import { MarkdownPreview } from '../../core/MarkdownPreview';
 import { SelectionItemContext } from './SelectionBar';
@@ -162,25 +163,29 @@ export function UserMessage({
   const gestures = usePhoneMessageGestures({ enabled: glass && !readOnly, onReply: onQuote ? () => onQuote(item) : undefined });
   // What was attached is drawn; what was typed stays in the bubble. Copy/quote/rewind all
   // keep `item.text` — the real message, paths and all, is what was sent.
+  // A room request (a Slack channel's or a Telegram group's, slack-oda-gorunum): only the room,
+  // who wrote and their words are drawn; the instructions around them stay the agent's.
+  const room = useMemo(() => parseRoomRequest(item.text), [item.text]);
+  const shown = room ? room.words : item.text;
   const { text, media, refs, about, parts, page, boardComments } = useMemo(() => {
     // Several references in one message (owner 2026-10-24, the Super view only): his words
     // with each part's chip inline where he put it; the files at the top are the preamble's.
-    const multi = superView ? splitAboutParts(splitPageContext(item.text).text) : null;
+    const multi = superView ? splitAboutParts(splitPageContext(shown).text) : null;
     if (multi && multi.parts.length >= 2) {
       const tagged = splitCommentsTag(multi.preamble);
       const board = splitUserBoardRefs(tagged ? tagged.text : multi.preamble);
-      return { ...splitUserMediaAndPictures(board.text), refs: board.refs, about: null, parts: multi.parts, page: splitPageContext(item.text).page, boardComments: tagged };
+      return { ...splitUserMediaAndPictures(board.text), refs: board.refs, about: null, parts: multi.parts, page: splitPageContext(shown).page, boardComments: tagged };
     }
     // A message written about an agenda line, or replying to one message (owner 2026-10-23),
     // opens with its block: drawn as a strip above the bubble, the bubble keeps only his words.
     // One sent from the Super dock ends with the page it was written from (2026-10-25).
-    const paged = splitPageContext(item.text);
+    const paged = splitPageContext(shown);
     const split = splitAbout(paged.text);
     // A board's comments sent in one press: a "💬 N comments" chip (tahta-yorum-ajana C4).
     const tagged = splitCommentsTag(split.text);
     const board = splitUserBoardRefs(tagged ? tagged.text : split.text);
     return { ...splitUserMediaAndPictures(board.text), refs: board.refs, about: split.about, parts: null, page: paged.page, boardComments: tagged };
-  }, [item.text, superView]);
+  }, [shown, superView]);
   /** Every phone bubble of his words (plain text or voice) draws PhoneBubbleMeta, which carries
    *  the sending clock itself; a row with no such bubble (photo or board only, parts) and every
    *  row off the phone get the "Sending" line instead: exactly one mark (r3). */
@@ -229,6 +234,7 @@ export function UserMessage({
           : <div className="chat-msg-user-bubble">{text}{glass && <PhoneBubbleMeta ts={item.ts} sending={sending} />}</div>)}
       </>);
       // A message from Telegram is his normal bubble under a Telegram chip; its answer links under it by ref.
+      if (room) return <TelegramTurnCard brand={room.via} label={room.from ? `${room.room} · ${room.from}` : room.room}>{content}</TelegramTurnCard>;
       return item.source === 'telegram' ? <TelegramTurnCard>{content}</TelegramTurnCard> : content; })()}
       {/* A sending row shows exactly one sending mark on every face: the phone's clock rides
           in a plain text bubble; any other layout (photo or board only, parts, voice, the Mac)

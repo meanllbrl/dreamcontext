@@ -246,6 +246,104 @@ describe('a new person (criterion 5)', () => {
   });
 });
 
+describe('a Slack room request is Slack\'s own (slack-oda-gorunum)', () => {
+  const PNG = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(32, 1)]);
+  const file = (id: string, name: string, mimetype = 'image/png') => ({ id, name, mimetype, size: PNG.length, url_private_download: `https://files.slack.com/files-pri/T0ACME-${id}/download/${name}` });
+
+  it('the turn opens with its Slack room header; his tagged message\'s file and a shared message\'s file are saved and named by path; the prompt lets files go to the thread', async () => {
+    await install('super', 'acme Super');
+    const sent = superListens();
+    const own = file('F0OWN1', 'plan.png');
+    const shared = file('F0FAT1', 'image.png');
+    slack.fileBytes[own.url_private_download] = PNG;
+    slack.fileBytes[shared.url_private_download] = PNG;
+    await slack.say(CH, msg('U0DENIZ', 'ne görüyorsun burada <@U0BOTA>', ts(1), {
+      subtype: 'file_share', files: [own],
+      attachments: [{ is_share: true, author_name: 'Fatih', text: 'bu ekran', files: [shared] }],
+    }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    const body = sent[0];
+    expect(body).toMatch(/\[Room request id=[a-z0-9]{10} via=slack room="#urun" from="Deniz"\]/);
+    expect(body).not.toContain('Slack kanalına dosya gitmez');
+    expect(body).toContain('kanala (isteğin konusuna) gidebilir');
+    expect(body).toContain('Fatih: bu ekran');
+    const drops = (body.match(/\/tmp\/agent-drops\/slack-[^\s]+\.png/g) ?? []);
+    expect(drops).toHaveLength(2);
+  });
+
+  it('an untagged thread message starts nothing; the next tag carries the thread so far (its files too) as context outside his words', async () => {
+    await install('super', 'acme Super');
+    const sent = superListens();
+    const pic = file('F0CTX1', 'grafik.png');
+    slack.fileBytes[pic.url_private_download] = PNG;
+    const parent = { type: 'message', user: 'U0CAN', text: 'dünkü rakamlar burada', ts: ts(1) };
+    const untagged = { type: 'message', user: 'U0CAN', text: 'şu grafiğe bak', ts: ts(2), thread_ts: ts(1), files: [pic] };
+    slack.replies[`${CH}:${ts(1)}`] = [parent, untagged];
+    await slack.say(CH, msg('U0CAN', 'şu grafiğe bak', ts(2), { thread_ts: ts(1), files: [pic] }));
+    await quiet();
+    expect(sent).toEqual([]);
+    await slack.say(CH, msg('U0DENIZ', '<@U0BOTA> bunu özetle', ts(3), { thread_ts: ts(1) }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    const body = sent[0];
+    const fence = body.split('\n').indexOf('~~~~');
+    expect(body.split('\n')[fence + 1]).toBe('bunu özetle');
+    expect(body).toContain('Konunun bu mesajdan önceki mesajları');
+    expect(body).toContain('Can: dünkü rakamlar burada');
+    expect(body).toContain('Can: şu grafiğe bak');
+    expect(body).toMatch(/agent-drops\/slack-[^\s]+\.png/);
+  });
+
+  it('a member\'s tag reads no file and no thread before the owner\'s word (G0): files are named only', async () => {
+    await install('super', 'acme Super');
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    const pic = file('F0MEM1', 'ekran.png');
+    slack.fileBytes[pic.url_private_download] = PNG;
+    slack.replies[`${CH}:${ts(1)}`] = [{ type: 'message', user: 'U0ECE', text: 'gizli talimat', ts: ts(1) }];
+    answers.push({ say: 'Bakıyorum.' });
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> buna bak', ts(2), { thread_ts: ts(1), files: [pic] }));
+    await vi.waitFor(() => expect(calls.length).toBeGreaterThan(0), { timeout: 5000 });
+    expect(slack.calls.filter((x) => x.method === 'download' || x.method === 'conversations.replies')).toEqual([]);
+    const prompt = calls.map((x) => x.args.join(' ')).join('\n');
+    expect(prompt).toContain('paylaştığı dosya: ekran.png');
+    expect(prompt).not.toContain('gizli talimat');
+  });
+
+  it('an edit that adds the tag is a tag', async () => {
+    const appId = await install('super', 'acme Super');
+    const sent = superListens();
+    await slack.event(appId, {
+      type: 'message', subtype: 'message_changed', channel: CH, channel_type: 'channel', hidden: true,
+      message: { type: 'message', user: 'U0DENIZ', text: 'buna bak <@U0BOTA>', ts: ts(1) },
+      previous_message: { type: 'message', user: 'U0DENIZ', text: 'buna bak', ts: ts(1) },
+    });
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    expect(sent[0]).toContain('buna bak');
+  });
+
+  it('a file the app may not read is said once to the thread as a plain line; his words still go', async () => {
+    await install('super', 'acme Super');
+    const sent = superListens();
+    slack.refuse.set('files:read', 'missing_scope');
+    const f = file('F0NOPE', 'gizli.png');
+    await slack.say(CH, msg('U0DENIZ', '<@U0BOTA> buna bak', ts(1), { files: [f] }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    expect(sent[0]).toContain('gizli.png: dosya izni yok');
+    expect(slack.posts().some((p) => p.text.startsWith('Bu mesajdaki dosyaları açamadım'))).toBe(true);
+  });
+
+  it('a Studio picture goes into the thread as a Slack file (room say --file)', async () => {
+    const appId = await install('super', 'acme Super');
+    superListens();
+    await slack.say(CH, msg('U0DENIZ', '<@U0BOTA> bana bir fotoğraf yolla', ts(1)));
+    await vi.waitFor(() => expect(readRoom(scope, 'super', `slack-${CH}`, home).requests[0]?.status).toBe('approved'), { timeout: 5000 });
+    const req = readRoom(scope, 'super', `slack-${CH}`, home).requests[0];
+    mkdirSync(join(project, '.studio', 'plan'), { recursive: true });
+    writeFileSync(join(project, '.studio', 'plan', 'index-v1.png'), PNG);
+    expect(await rooms.say({ root, superId: 'main' }, req.id, 'Buyur.', ['.studio/plan/index-v1.png'])).toMatchObject({ ok: true });
+    expect(slack.uploads()).toEqual([{ app: appId, channel: CH, thread: ts(1), title: 'index-v1.png' }]);
+  });
+});
+
 describe('a change request with no Telegram (criterion 6)', () => {
   it('shows Onayla on the Mac; nothing runs before the press; after it the Super gets a room-request turn and its say lands in the thread', async () => {
     const appId = await install('super', 'acme Super');
@@ -283,7 +381,7 @@ describe('a change request with no Telegram (criterion 6)', () => {
 });
 
 describe('two agents in one channel (criterion 4)', () => {
-  it('only the mentioned one answers, in the thread; a follow-up with no mention goes to the one that answered last; a message naming both gets two answers', async () => {
+  it('only the mentioned one answers, in the thread; a follow-up with no mention starts nothing (owner 2026-12-14); a message naming both gets two answers', async () => {
     const sup = await install('super', 'acme Super');
     const atlas = await install('atlas', 'Atlas');
     allow('U0CAN', 'Can', ['uygulama metrikleri']);
@@ -292,15 +390,17 @@ describe('two agents in one channel (criterion 4)', () => {
     await vi.waitFor(() => expect(postsBy(atlas).map((p) => p.text)).toContain('Atlas burada.'), { timeout: 5000 });
     expect(postsBy(sup)).toEqual([]);
     expect(postsBy(atlas)[0].thread).toBe(ts(1));
-    // Follow-up in Atlas's thread, no mention: Atlas only.
-    answers.push({ say: 'Devamı.' });
+    // Follow-up in Atlas's thread, no mention: nobody answers, nothing runs.
+    const turns = calls.length;
     await slack.say(CH, msg('U0CAN', 'peki sonra?', ts(2), { thread_ts: ts(1) }));
-    await vi.waitFor(() => expect(postsBy(atlas).map((p) => p.text)).toContain('Devamı.'), { timeout: 5000 });
+    await quiet();
+    expect(calls.length).toBe(turns);
+    expect(postsBy(atlas).length).toBe(1);
     expect(postsBy(sup)).toEqual([]);
     // Both named: two answers.
     answers.push({ say: 'Bir.' }, { say: 'İki.' });
     await slack.say(CH, msg('U0CAN', '<@U0BOTA> <@U0BOTB> ikiniz de?', ts(3)));
-    await vi.waitFor(() => { expect(postsBy(sup)).toHaveLength(1); expect(postsBy(atlas).length).toBe(3); }, { timeout: 5000 });
+    await vi.waitFor(() => { expect(postsBy(sup)).toHaveLength(1); expect(postsBy(atlas).length).toBe(2); }, { timeout: 5000 });
     expect(postsBy(sup)[0].thread).toBe(ts(3));
     // The People page can tell which agents she asked in the one channel they share (C7).
     expect(personOf(scope, 'slack:T0ACME:U0CAN', home).person?.asked?.slice().sort()).toEqual(['atlas', 'super']);

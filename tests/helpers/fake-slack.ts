@@ -81,7 +81,26 @@ export class FakeSlack {
     return null;
   }
 
+  /** Files on Slack's file host by URL (a download with a bot token reads them; `files:read`). */
+  fileBytes: Record<string, Buffer> = {};
+  /** Bytes posted to an upload URL, by that URL. */
+  uploaded: Record<string, number> = {};
+
   fetch: FetchLike = async (url, init) => {
+    if (url.startsWith('https://files.slack.com/')) {
+      if (init.method === 'POST') {
+        const file = init.body instanceof FormData ? init.body.get('file') : null;
+        this.uploaded[url] = file instanceof Blob ? file.size : 0;
+        this.calls.push({ method: 'upload', token: '', params: { url } });
+        return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({}) };
+      }
+      const token = String(init.headers.Authorization ?? '').replace(/^Bearer /, '');
+      this.calls.push({ method: 'download', token, params: { url } });
+      const data = this.fileBytes[url];
+      if (this.refuse.get('files:read') || !this.appOfToken(token)) return { ok: true, status: 200, headers: { get: (n: string) => (n.toLowerCase() === 'content-type' ? 'text/html' : null) }, json: async () => ({}), arrayBuffer: async () => new ArrayBuffer(0) };
+      if (!data) return { ok: false, status: 404, headers: { get: () => null }, json: async () => ({}) };
+      return { ok: true, status: 200, headers: { get: (n: string) => (n.toLowerCase() === 'content-type' ? 'image/png' : null) }, json: async () => ({}), arrayBuffer: async () => data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer };
+    }
     const method = url.replace('https://slack.com/api/', '');
     const token = String(init.headers.Authorization ?? '').replace(/^Bearer /, '');
     const form = typeof FormData !== 'undefined' && init.body instanceof FormData ? init.body : null;
@@ -181,6 +200,17 @@ export class FakeSlack {
         if (!a.channels.some((c) => c.id === p.channel)) return { ok: false, error: 'not_in_channel' };
         return { ok: true, ts: `${1733300000 + ++this.n}.000100` };
       }
+      case 'files.getUploadURLExternal': {
+        if (!this.appOfToken(token)) return { ok: false, error: 'invalid_auth' };
+        const id = `F0UP${++this.n}`;
+        return { ok: true, upload_url: `https://files.slack.com/upload/v1/${id}`, file_id: id };
+      }
+      case 'files.completeUploadExternal': {
+        const a = this.appOfToken(token);
+        if (!a) return { ok: false, error: 'invalid_auth' };
+        if (!a.channels.some((c) => c.id === p.channel_id)) return { ok: false, error: 'not_in_channel' };
+        return { ok: true, files: JSON.parse(p.files) };
+      }
       default: return { ok: false, error: 'unknown_method' };
     }
   }
@@ -239,6 +269,11 @@ export class FakeSlack {
       await this.event(a.appId, { type: 'message', channel_type: 'channel', channel, ...m });
       if (typeof m.text === 'string' && m.text.includes(`<@${a.botUserId}>`)) await this.event(a.appId, { type: 'app_mention', channel, ...m });
     }
+  }
+
+  /** Files completed into a channel: who, where, which thread, the title. */
+  uploads(): { app: string | null; channel: string; thread?: string; title: string }[] {
+    return this.calls.filter((c) => c.method === 'files.completeUploadExternal').map((c) => ({ app: this.appOfToken(c.token)?.appId ?? null, channel: c.params.channel_id, thread: c.params.thread_ts, title: (JSON.parse(c.params.files) as { title: string }[])[0]?.title ?? '' }));
   }
 
   posts(): { app: string | null; channel: string; text: string; thread?: string }[] {
