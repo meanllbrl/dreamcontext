@@ -43,6 +43,9 @@ describe('the chat reads it', () => {
     expect(splitCommentsTag(m)).toEqual({ text: '', board: 'acme-ad', ids: ['caaaaaa1', 'caaaaaa2'], studio: { kind: 'asset', title: 'Acme ad' } });
     expect(splitCommentsTag(`${m}\n\nCan you finish tonight?`)?.text).toBe('Can you finish tonight?');
     expect(splitCommentsTag('[Studio comments asset=x ids=nope · read: y]')).toBeNull();
+    // A send with no Super carries the agent's pointer line (askAboutAsset): never in his bubble.
+    const handed = `${m}\n\nThe asset is studio:acme-ad. Read the design skill's studio.md first (\`dreamcontext studio show acme-ad\`).`;
+    expect(splitCommentsTag(handed)?.text).toBe('');
   });
   it('a board send is untouched (its chip, its words)', () => {
     const b = splitCommentsTag(commentsMessage('acme-board', ['caaaaaa1'])!);

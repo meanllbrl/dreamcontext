@@ -2650,6 +2650,8 @@ const STUDIO_TAG_RE = /\[Studio comments (asset|design)=([^\s\]]+)(?: at=([a-z0-
 const STUDIO_LINE_RE = /^Answer these Studio comments(?: on "([^"\n]{1,120})")?, each under its own thread\.[ \t]*\n?/m;
 
 /** `at`: a design send's Studio view (`screen:<flow>/<key>`, `component:<name>`, `theme`). */
+const STUDIO_POINTER_RE = /^The asset is studio:[a-z0-9][a-z0-9-]{0,99}\. Read the design skill's studio\.md first \(`dreamcontext studio show [a-z0-9][a-z0-9-]{0,99}`\)\.[ \t]*$/m;
+
 export interface StudioCommentsRef { kind: 'asset' | 'design'; title: string; at?: string }
 
 export function splitCommentsTag(raw: string): { text: string; board: string; ids: string[]; studio?: StudioCommentsRef } | null {
@@ -2661,6 +2663,9 @@ export function splitCommentsTag(raw: string): { text: string; board: string; id
     const line = STUDIO_LINE_RE.exec(rest);
     const title = line?.[1]?.trim() ?? '';
     if (line) rest = rest.slice(0, line.index) + rest.slice(line.index + line[0].length);
+    // A send with no Super goes to a new chat with the asset's pointer for the agent (StudioAsk
+    // `askAboutAsset`): the agent's line, not his words.
+    rest = rest.replace(STUDIO_POINTER_RE, '');
     const studio: StudioCommentsRef = { kind: s[1] as 'asset' | 'design', title, ...(s[3] ? { at: s[3] } : {}) };
     return { text: rest.replace(/\n{3,}/g, '\n\n').trim(), board: s[2], ids, studio };
   }

@@ -39,10 +39,12 @@ const versionLabel = (a: AssetState, v: VersionRow | null) => (v ? `${a.kind ===
 function markStyle(c: BoardComment, own: [number, number] | null): { left: string; top: string; width?: string; height?: string } | null {
   if (!own || !(own[0] > 0) || !(own[1] > 0) || typeof c.x !== 'number' || typeof c.y !== 'number') return null;
   const pct = (v: number, of: number) => `${Math.min(100, Math.max(0, (v / of) * 100))}%`;
+  // A pin near an edge stays whole on the small picture (its tip half a pin in).
+  const pin = (v: number, of: number) => `clamp(10px, ${pct(v, of)}, calc(100% - 10px))`;
   const r = regionOf(c);
   return r
     ? { left: pct(r.x, own[0]), top: pct(r.y, own[1]), width: pct(r.w, own[0]), height: pct(r.h, own[1]) }
-    : { left: pct(c.x, own[0]), top: pct(c.y, own[1]) };
+    : { left: pin(c.x, own[0]), top: pin(c.y, own[1]) };
 }
 
 /** The picture with its numbered marks. `own`: the version's own size, else the picture's. */

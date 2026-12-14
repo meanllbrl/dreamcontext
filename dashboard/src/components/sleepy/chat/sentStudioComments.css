@@ -66,7 +66,7 @@
   box-shadow: 0 0 0 2px var(--color-bg);
 }
 .ssc-pin--at { margin: -10px 0 0 -10px; }
-.ssc-box .ssc-pin { margin: -10px 0 0 -10px; }
+.ssc-box .ssc-pin { margin: -2px 0 0 -2px; }
 .ssc-box {
   position: absolute;
   border: 2px solid var(--color-accent);

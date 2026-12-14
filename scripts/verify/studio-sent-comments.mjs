@@ -16,7 +16,7 @@ const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i < 0 ?
 const out = resolve(arg('out', join('tmp', 'studio-sent-comments')));
 mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const app = await openApp({ suite: 'studio-sent-comments', ownerKey: true });
+const app = await openApp({ suite: 'studio-sent-comments', ownerKey: true, build: true });
 const REPO = resolve('.');
 const dc = (args) => execFileSync('npx', ['--yes', 'tsx', join(REPO, 'src', 'cli', 'index.ts'), ...args], {
   cwd: app.proj, env: { ...process.env, HOME: app.home }, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'],
@@ -33,7 +33,7 @@ else execFileSync(ff, ['-nostdin', '-y', '-loglevel', 'error', '-f', 'lavfi', '-
 dc(['studio', 'add', '25+ ozel ders ogretmeni Tilki kullaniyor', '--kind', 'image', '--import', png]);
 dc(['studio', 'add', '18 Kasim reeli', '--kind', 'video', '--import', mp4]);
 const assets = JSON.parse(dc(['studio', 'list', '--json']));
-const slugOf = (re) => (assets.assets ?? assets).find((a) => re.test(a.title ?? a.slug)).slug;
+const slugOf = (re) => assets.find((a) => re.test(a.name ?? a.slug)).slug;
 const IMG = slugOf(/ozel ders/);
 const VID = slugOf(/Kasim/);
 dc(['whiteboard', 'comments', 'add', IMG, '100+ demek lazım', '--x', '159', '--y', '55', '--version', '1', '--as', 'Mehmet']);
@@ -41,10 +41,19 @@ dc(['whiteboard', 'comments', 'add', IMG, 'Buton yazısı "Ücretsiz Dene" olsun
 dc(['whiteboard', 'comments', 'add', VID, 'Bu sahne çok hızlı geçiyor, 1 saniye daha kalsın', '--x', '270', '--y', '380', '--t', '4', '--version', '1', '--as', 'Mehmet']);
 dc(['whiteboard', 'comments', 'add', VID, 'Alt yazı burada logoya biniyor', '--region', '40,760,460,120', '--t', '11', '--version', '1', '--as', 'Mehmet']);
 
+const DESK = { width: 1488, height: 918 };
+const PHONE = { width: 390, height: 844 };
+
 async function sendFrom(page, slug) {
+  // Studio's library and send button are the Mac's: the send runs at the Mac width.
+  await page.setViewportSize(DESK);
   await goPage(page, 'design', /Studio/);
   await page.locator('.dsn-page').first().waitFor({ state: 'visible', timeout: 30_000 });
-  await page.locator('[data-testid="dsn-library"] button').first().click();
+  if (await page.locator('[data-testid="std-asset"]').isVisible().catch(() => false)) {
+    await page.locator('.dsn-crumb button').first().click();
+    await sleep(800);
+  }
+  await page.locator('[data-testid="dsn-library"]').first().click();
   await page.locator(`[data-testid="std-tile-${slug}"]`).first().click();
   await page.locator('[data-testid="std-asset"]').waitFor({ state: 'visible' });
   await sleep(1500);
@@ -52,27 +61,42 @@ async function sendFrom(page, slug) {
   await sleep(4000);
 }
 
-async function checkCard(page, n, w, words) {
-  const card = page.locator('[data-testid="chat-studio-comments"]').last();
-  await card.waitFor({ state: 'visible', timeout: 20_000 });
-  await sleep(1500);
-  const text = await card.innerText();
-  for (const s of words) if (!text.includes(s)) app.findings.push(`${w}: card ${n} lacks "${s}"`);
-  const body = await page.locator('.chat-msg-user-row').last().innerText();
-  if (/board comments/i.test(body)) app.findings.push(`${w}: card ${n} still says "board comments"`);
-  await page.screenshot({ path: join(out, `result-${n}-${w}.png`) });
+async function checkCard(page, n, words) {
+  for (const [name, size] of [['desktop', DESK], ['phone', PHONE]]) {
+    await page.setViewportSize(size);
+    const card = page.locator('[data-testid="chat-studio-comments"]:visible').last();
+    const seen = await card.waitFor({ state: 'visible', timeout: 20_000 }).then(() => true, () => false);
+    if (!seen) {
+      await page.screenshot({ path: join(out, `debug-${n}-${name}.png`) });
+      throw new Error(`card ${n} not shown; page text: ${(await page.locator('body').innerText()).slice(0, 1500)}`);
+    }
+    await card.scrollIntoViewIfNeeded();
+    await sleep(1500);
+    const text = await card.innerText();
+    for (const s of words) if (!text.includes(s)) app.findings.push(`${name}: card ${n} lacks "${s}"`);
+    const body = await page.locator('.chat-msg-user-row').last().innerText();
+    if (/board comments/i.test(body)) app.findings.push(`${name}: card ${n} still says "board comments"`);
+    if (/The asset is studio:/.test(body)) app.findings.push(`${name}: card ${n}'s bubble shows the agent's pointer line`);
+    await page.screenshot({ path: join(out, `result-${n}-${name}.png`) });
+  }
 }
 
+// One pass sends both (a sent comment stays sent) and shoots each card at both widths.
 await app.look('/?vault=proj', async (page, w) => {
+  if (w.name !== 'phone') return;
   page.setDefaultTimeout(20_000);
+  // The owner's theme: dark.
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
   await sendFrom(page, IMG);
-  await checkCard(page, 1, w.name, ['100+ demek lazım', 'Ücretsiz Dene', 'Marked area', 'Open in Studio', 'v1']);
+  await checkCard(page, 1, ['100+ demek lazım', 'Ücretsiz Dene', 'Marked area', 'Open in Studio', 'v1']);
   await sendFrom(page, VID);
-  await checkCard(page, 2, w.name, ['Bu sahne çok hızlı', 'at 0:04', 'at 0:11']);
+  await checkCard(page, 2, ['Bu sahne çok hızlı', 'at 0:04', 'at 0:11']);
   // The card opens the asset in Studio.
-  await page.locator('[data-testid="chat-studio-comments"]').last().click();
+  await page.setViewportSize(DESK);
+  await page.locator('[data-testid="chat-studio-comments"]:visible').last().click();
   const opened = await page.locator('[data-testid="std-asset"]').waitFor({ state: 'visible', timeout: 15_000 }).then(() => true, () => false);
-  if (!opened) app.findings.push(`${w.name}: a click on the card did not open the asset`);
-  else await page.screenshot({ path: join(out, `result-open-${w.name}.png`) });
+  if (!opened) app.findings.push('a click on the card did not open the asset');
+  else { await sleep(2000); await page.screenshot({ path: join(out, 'result-open.png') }); }
 }, { name: 'sent-card' });
 process.exit(await app.finish());
