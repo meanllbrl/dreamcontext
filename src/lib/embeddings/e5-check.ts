@@ -7,7 +7,7 @@
 import { buildCorpus } from '../recall.js';
 import { spawnEmbeddingCatchUp } from '../sleep-cycle-tools.js';
 import { EMBED_DIMS, EMBED_MODEL, embedModelDir, embedQuery } from './embedder.js';
-import { recordModelBroken, recordVaultOk, shortCause, type E5State } from './health.js';
+import { clearVaultHealth, recordModelBroken, recordVaultOk, shortCause, type E5State } from './health.js';
 import { E5_MODEL_FILES, checkModelFiles, damagedModelMessage } from './model-files.js';
 import { embeddingBacklog, embeddingCacheUsable } from './store.js';
 
@@ -33,6 +33,7 @@ function cos(a: Float32Array, b: Float32Array): number {
 export async function checkE5(contextRoot: string, o: { catchUp?: (contextRoot: string) => boolean } = {}): Promise<E5Check> {
   const files = checkModelFiles(embedModelDir(), E5_MODEL_FILES);
   const usable = embeddingCacheUsable(contextRoot);
+  if (!usable) clearVaultHealth(contextRoot);
   if (!files.ok) {
     if (!usable) return { state: 'off', message: 'Semantic memory search is off (no model and no index in this vault).' };
     const cause = files.damaged ? damagedModelMessage(files.bad) : `The ${EMBED_MODEL} model files are missing.`;

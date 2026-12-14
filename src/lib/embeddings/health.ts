@@ -123,15 +123,21 @@ export function recordVaultBroken(contextRoot: string, cause: unknown): void {
 export function readVaultHealth(contextRoot: string): E5Health | null {
   return read(vaultHealthPath(contextRoot));
 }
+/** Drop the vault's index record (doctor, in a vault without a usable index: nothing there would ever clear it). */
+export function clearVaultHealth(contextRoot: string): void {
+  try { rmSync(vaultHealthPath(contextRoot), { force: true }); } catch { /* best effort */ }
+}
 
 /**
- * The broken record the SessionStart line shows for this vault, model first; null = not broken. The model's
- * record is machine-wide, so it counts only in a vault with a usable e5 index (`hasIndex`): a vault without
- * one runs on keywords by design, and `doctor` calls it off there, never broken.
+ * The broken record the SessionStart line shows for this vault, model first; null = not broken. Both records
+ * count only in a vault with a usable e5 index (`hasIndex`): a vault without one runs on keywords by design,
+ * `doctor` calls it off there (and drops a leftover vault record), never broken, and nothing in it would
+ * ever clear a stale record.
  */
 export function brokenE5(contextRoot: string, home?: string, hasIndex = true): E5Health | null {
+  if (!hasIndex) return null;
   const m = readModelHealth(home);
-  if (m?.state === 'broken' && hasIndex) return m;
+  if (m?.state === 'broken') return m;
   const v = readVaultHealth(contextRoot);
   return v?.state === 'broken' ? v : null;
 }
