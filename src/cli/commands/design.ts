@@ -139,7 +139,7 @@ export function registerDesignCommand(program: Command): void {
     .option('--json', 'Machine-readable output')
     .action(run(async (name: string, opts: { lang: string; design?: string; json?: boolean }) => {
       const root = ensureContextRoot();
-      const placed = designFor(root, opts.design);
+      const placed = designFor(root, opts.design, name);
       const r = await createFlow(root, name, { lang: opts.lang === 'tr' ? 'tr' : 'en', folder: placed.design });
       if (opts.json) { console.log(JSON.stringify({ ...r, design: placed.design }, null, 2)); return; }
       console.log(chalk.green('✓') + ` Flow ${chalk.bold(r.slug)} made in ${chalk.bold(placed.design)}${placed.why ? chalk.dim(` (${placed.why})`) : ''}; it draws in ${r.system}'s theme.`);
@@ -159,7 +159,7 @@ export function registerDesignCommand(program: Command): void {
         const top = topFolder(row?.group ?? null);
         if (top && !opts.design) placed = { design: top, why: 'it already sits there' };
         else {
-          placed = designFor(root, opts.design, board);
+          placed = designFor(root, opts.design, row?.name ?? board, board);
           if (!top || topFolder(placed.design) !== top) await setWhiteboardGroup(root, board, placed.design, { by: 'agent', force: true });
         }
       }
@@ -498,9 +498,10 @@ function readWhiteboardBoard(root: string, slug: string): Parameters<typeof upse
 
 /**
  * D7 studio-yapi: the design a flow is a section of: `--design`, else the project's one design
- * (said in the output); several or none: refused, naming them and the flag.
+ * (said in the output); several: refused, naming them and the flag; none yet: a new design named
+ * after the flow (`first`), as Studio already showed a lone flow, so the next flow joins it.
  */
-function designFor(root: string, asked: string | undefined, skip?: string): { design: string; why: string | null } {
+function designFor(root: string, asked: string | undefined, first: string, skip?: string): { design: string; why: string | null } {
   if (asked !== undefined) {
     const t = asked.trim();
     if (!t) throw new WhiteboardValidationError('--design names a design ("Dreamcontext PWA")');
@@ -508,6 +509,10 @@ function designFor(root: string, asked: string | undefined, skip?: string): { de
   }
   const names = [...new Set(designsOf(designState(root).flows.filter((f) => f.slug !== skip)).map((d) => d.folder).filter((f): f is string => !!f))];
   if (names.length === 1) return { design: names[0]!, why: "the project's one design" };
-  if (!names.length) throw new WhiteboardValidationError('this project has no design yet: name the one this flow is a section of (--design "<Design>")');
+  if (!names.length) {
+    const t = first.trim().replace(/\//g, '-');
+    if (!t) throw new WhiteboardValidationError('this project has no design yet: name it with --design "<Design>"');
+    return { design: t, why: 'the project\'s first design; another one: --design "<Design>"' };
+  }
   throw new WhiteboardValidationError(`this project has ${names.length} designs (${names.join(', ')}): say which one with --design "<Design>"`);
 }

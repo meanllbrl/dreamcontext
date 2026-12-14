@@ -302,8 +302,9 @@ describe('design link add (criteria 3, 4, 7)', () => {
 describe('a flow is a section of a design (criteria 5, 7)', () => {
   it('lands in the one design, is refused with several, --design wins; outside one is a problem', async () => {
     await ok(['design', 'system', 'init']);
-    await bad(['design', 'flow', 'create', 'Ilk'], /no design yet/);
-    await ok(['design', 'flow', 'create', 'Ilk', '--design', 'App']);
+    // The first flow with no design makes one named after it; the next joins it.
+    const one = JSON.parse((await ok(['design', 'flow', 'create', 'App', '--json'])).out);
+    expect(one.design).toBe('App');
     const two = JSON.parse((await ok(['design', 'flow', 'create', 'Iki', '--json'])).out);
     expect(two.design).toBe('App');
     await ok(['design', 'flow', 'create', 'Uc', '--design', 'Panel']);
