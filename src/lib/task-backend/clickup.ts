@@ -4,6 +4,7 @@ import matter from 'gray-matter';
 import { generateId, slugify } from '../id.js';
 import { mergeRice, normalizeRice, type RiceInput } from '../rice.js';
 import type { SetupConfig } from '../setup-config.js';
+import { outwardSyncBlocked } from '../outward-sync-gate.js';
 import { ApiAdapter } from './api-adapter.js';
 import {
   bodyToDescription,
@@ -647,6 +648,15 @@ export class ClickUpTaskBackend extends LocalTaskBackend {
       watermark: null,
       noop: false,
     };
+
+    // A copied brain (or sync switched off) never writes to the real remote.
+    const held = outwardSyncBlocked(dirname(this.contextRoot));
+    if (held) {
+      report.skipped = 'held';
+      report.heldReason = held;
+      report.pendingQueue = this.ledger.readQueue().length;
+      return report;
+    }
 
     // ONE sync engine per project: manual CLI, git hooks, post-sleep, and
     // the dashboard button can all fire concurrently — the loser yields.

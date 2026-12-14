@@ -119,6 +119,7 @@ import {
   clearPrivateDerivationMarker,
 } from '../../lib/automations/consumption.js';
 import { listAutomations } from '../../lib/automations/store.js';
+import { outwardSyncBlocked } from '../../lib/outward-sync-gate.js';
 import {
   sleepinessLevel,
   sleepinessRange,
@@ -593,6 +594,10 @@ export async function runPostSleepTaskSync(root: string): Promise<void> {
       let report;
       try {
         report = await backend.sync('both', syncOpts);
+        if (report.skipped === 'held') {
+          info(`Task sync: skipped, ${report.heldReason}.`);
+          return;
+        }
         // SL-7 — a token the remote refused OUTRIGHT (nothing moved, every
         // error a credential refusal) will be refused again: no retry, no
         // wording that reads as a completion. One task's 403 (a GitHub rate
@@ -1680,6 +1685,12 @@ export function registerSleepCommand(program: Command): void {
     .description('Post-sleep brain sync then task sync, in that order (started in the background by sleep done)')
     .action(async () => {
       const root = ensureContextRoot();
+      // A copied brain, a sleep eval or DREAMCONTEXT_BRAIN_SYNC=0: nothing leaves this machine.
+      const held = outwardSyncBlocked(dirname(root));
+      if (held) {
+        info(`Post-sleep sync: skipped, ${held}.`);
+        return;
+      }
       info(`Post-sleep sync started ${new Date().toISOString()}`);
       await runPostSleepBrainSync(root);
       console.log(BRAIN_SYNC_DONE_MARK);

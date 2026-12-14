@@ -3,6 +3,7 @@ import { basename, dirname, join } from 'node:path';
 import matter from 'gray-matter';
 import { generateId, slugify } from '../id.js';
 import type { SetupConfig } from '../setup-config.js';
+import { outwardSyncBlocked } from '../outward-sync-gate.js';
 import { ApiAdapter } from './api-adapter.js';
 import { foldAscii } from '../fold-ascii.js';
 import {
@@ -661,6 +662,15 @@ export class GitHubTaskBackend extends LocalTaskBackend {
       watermark: null,
       noop: false,
     };
+
+    // A copied brain (or sync switched off) never writes to the real remote.
+    const held = outwardSyncBlocked(dirname(this.contextRoot));
+    if (held) {
+      report.skipped = 'held';
+      report.heldReason = held;
+      report.pendingQueue = this.ledger.readQueue().length;
+      return report;
+    }
 
     if (!this.ledger.acquireSyncLock(this.nowMs(), GitHubTaskBackend.LOCK_STALE_MS)) {
       report.skipped = 'locked';

@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { outwardSyncBlocked } from '../outward-sync-gate.js';
 import { SyncLedger } from './sync-state.js';
 import { TASKS_MAP_REL, TASKS_QUEUE_REL, TASKS_SYNC_REL } from './paths.js';
 import { ensureGitignoreEntries } from '../gitignore.js';
@@ -42,6 +43,9 @@ export async function hardRefreshTasks(
   if (backend.name === 'local') {
     throw new Error('hard refresh needs a remote task backend — with the local backend, state/ already is the source of truth.');
   }
+  // Before any wipe: a brain whose outward sync is held would lose its mirrors and pull nothing back.
+  const held = outwardSyncBlocked(dirname(contextRoot));
+  if (held) throw new Error(`hard refresh skipped: ${held}.`);
 
   const ledger = new SyncLedger(contextRoot);
   if (!ledger.acquireSyncLock(nowMs(), LOCK_STALE_MS)) {
