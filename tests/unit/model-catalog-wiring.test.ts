@@ -170,28 +170,50 @@ describe('sleep accepts what a Claude account offers (C2, at save time)', () => 
   });
 });
 
-describe('a list the tool itself has moved past is re-asked before the TTL', () => {
-  it('Codex naming a model our answer lacks re-asks (after the 5-minute floor); a matching list does not', async () => {
-    let known: string[] = ['gpt-6'];
-    let probes = 0;
+describe('a list the tool itself has moved past is re-asked at once, not after the TTL', () => {
+  function counting(known: () => string[], version: () => string | null) {
+    const n = { probes: 0 };
     setCatalogAdaptersForTests({
-      codex: { ...adapter('codex', []), probe: async (id) => { probes++; return answers[id] ?? { ok: false, error: 'exit' }; }, toolKnows: () => known },
+      codex: {
+        ...adapter('codex', []),
+        probe: async (id) => { n.probes++; return answers[id] ?? { ok: false, error: 'exit' }; },
+        toolKnows: () => known(),
+        toolVersion: () => version(),
+      },
     });
-    answers['codex-a'] = CODEX_GOOD;
-    const t0 = 1_000_000_000_000;
-    await refreshModels('codex', 'codex-a', { home, now: t0 });
-    expect(probes).toBe(1);
-    // The same list in Codex's own file: the TTL holds.
-    await refreshModels('codex', 'codex-a', { home, now: t0 + 10 * 60_000 });
-    expect(probes).toBe(1);
-    // Codex was updated and names a newer model: not asked inside the 5-minute floor...
+    return n;
+  }
+
+  it('Codex naming a model the answer lacks re-asks at once, and only once for that change', async () => {
+    let known = ['gpt-6'];
+    const n = counting(() => known, () => '0.177.4');
+    answers['codex-a'] = { ...CODEX_GOOD, toolVersion: '0.177.4' };
+    await refreshModels('codex', 'codex-a', { home });
+    expect(n.probes).toBe(1);
+    await refreshModels('codex', 'codex-a', { home });
+    expect(n.probes).toBe(1); // the same list: the TTL holds
     known = ['gpt-6.3-astra', 'gpt-6'];
-    await refreshModels('codex', 'codex-a', { home, now: t0 + 60_000 });
-    expect(probes).toBe(1);
-    // ...and asked after it, long before the hour is up.
-    answers['codex-a'] = { ...CODEX_GOOD, models: [row('gpt-6.3-astra', { isDefault: true }), row('gpt-6')] };
-    const e = await refreshModels('codex', 'codex-a', { home, now: t0 + 6 * 60_000 });
-    expect(probes).toBe(2);
+    const e = await refreshModels('codex', 'codex-a', { home });
+    expect(n.probes).toBe(2); // asked at once, no waiting
+    // The probe still does not carry it (an older Codex): not asked again for the same change.
+    expect(e.models.map((m) => m.id)).not.toContain('gpt-6.3-astra');
+    await refreshModels('codex', 'codex-a', { home });
+    expect(n.probes).toBe(2);
+  });
+
+  it('an updated Codex binary re-asks at once', async () => {
+    let version = '0.164.0';
+    const n = counting(() => [], () => version);
+    answers['codex-a'] = { ...CODEX_GOOD, toolVersion: '0.164.0' };
+    await refreshModels('codex', 'codex-a', { home });
+    await refreshModels('codex', 'codex-a', { home });
+    expect(n.probes).toBe(1);
+    version = '0.177.4';
+    answers['codex-a'] = { ...CODEX_GOOD, toolVersion: '0.177.4', models: [row('gpt-6.3-astra', { isDefault: true }), row('gpt-6')] };
+    const e = await refreshModels('codex', 'codex-a', { home });
+    expect(n.probes).toBe(2);
     expect(e.models.map((m) => m.id)).toContain('gpt-6.3-astra');
+    await refreshModels('codex', 'codex-a', { home });
+    expect(n.probes).toBe(2); // the new answer carries the new version: nothing left to ask
   });
 });
