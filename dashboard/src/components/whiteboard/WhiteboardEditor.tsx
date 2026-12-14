@@ -108,7 +108,7 @@ const NO_RECENT: readonly string[] = [];
 
 function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent = NO_RECENT, explorerToggle, compact = false, onPlaced, chatConv = null, ownWindow = false, openAt = 'fit' }: EditorProps) {
   const { t, locale } = useI18n();
-  const { load, saveState, bytes, gone, onApi, onSceneChange: onSceneSave, exportFile, pictures, flush, flushAndWait, refresh, placed, themeFrom } = useWhiteboardEditor(slug, !compact, openAt);
+  const { load, saveState, bytes, gone, onApi, onSceneChange: onSceneSave, exportFile, pictures, flush, flushAndWait, refresh, retry, placed, themeFrom } = useWhiteboardEditor(slug, !compact, openAt);
   const sizeNotice = boardSizeNotice(bytes);
   const { bus, vault } = useVault();
   // The board writing field (2026-11-11), on every ready board.
@@ -225,6 +225,7 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
             <>
               <h2 className="wbp-state-title">{t('whiteboard.page.loadFailed')}</h2>
               <p className="wbp-state-reason">{load.message}</p>
+              <button type="button" className="wbp-btn" onClick={retry}>{t('whiteboard.page.retry')}</button>
             </>
           )}
         </div>

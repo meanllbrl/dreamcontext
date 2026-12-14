@@ -22,6 +22,7 @@ import {
 import { nextIndices } from './store.js';
 import { readWikiSections } from './nav.js';
 import { designRoleOf } from './design.js';
+import { AGENT_GONE_KEY } from './merge.js';
 
 /**
  * Element-level operations behind the `dreamcontext whiteboard` verbs, kept out of the CLI so
@@ -121,8 +122,13 @@ export function bumpVersion(el: WhiteboardElement, now = Date.now()): Whiteboard
   return { ...el, version: num(el.version) + 1, versionNonce: randomInteger(), updated: now };
 }
 
+/**
+ * An agent's deletion (CLI remove, redraw, design ops): marked with the version it was deleted
+ * at, so the store drops it after minutes, not a day (merge.ts `AGENT_TOMBSTONE_KEEP_MS`).
+ */
 export function tombstone(el: WhiteboardElement, now = Date.now()): WhiteboardElement {
-  return bumpVersion({ ...el, isDeleted: true }, now);
+  const dead = bumpVersion({ ...el, isDeleted: true }, now);
+  return { ...dead, customData: { ...(dead.customData ?? {}), [AGENT_GONE_KEY]: dead.version } };
 }
 
 /**

@@ -572,9 +572,9 @@ export function identityKey(el: WhiteboardElement): string {
 
 /**
  * Tombstones do not pile up forever (a large real board was 8796 of 9650 elements): every write
- * drops the day-old ones it did not itself touch ({@link pruneTombstones}) and records each id and
+ * drops the old ones (merge.ts `TOMBSTONE_KEEP_MS`) it did not itself touch ({@link pruneTombstones}) and records each id and
  * version in the board's purge ledger, so a stale copy of one is refused by the merge instead of
- * coming back; ledger entries leave after a week. A deletion an Undo can still take back (a quick
+ * coming back; ledger entries leave after a day. A deletion an Undo can still take back (a quick
  * edit or a guest round not undone) keeps its tombstone: the undo restores over it.
  * Returns how many tombstones left.
  */
