@@ -58,6 +58,9 @@ export interface AgentSessionEntry {
   updated: string;
   /** Antigravity: the account whose private profile holds this thread. */
   account?: string;
+  /** The pane's Claude conversation from before it moved to another tool (a Super switched to
+   *  Codex): the conversation a move back to Claude resumes, so the switch never loses it. */
+  claude?: string;
 }
 
 function mapDir(contextRoot: string): string {
@@ -69,11 +72,12 @@ function readEntry(path: string): AgentSessionEntry | null {
   try {
     const raw = JSON.parse(readFileSync(path, 'utf-8')) as unknown;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-    const { current, updated, account } = raw as { current?: unknown; updated?: unknown; account?: unknown };
+    const { current, updated, account, claude } = raw as { current?: unknown; updated?: unknown; account?: unknown; claude?: unknown };
     if (typeof current !== 'string' || !UUID_RE.test(current)) return null;
     const entry: AgentSessionEntry = {
       current, updated: typeof updated === 'string' ? updated : '',
       ...(typeof account === 'string' && /^[a-z0-9][a-z0-9-]{0,39}$/.test(account) ? { account } : {}),
+      ...(typeof claude === 'string' && UUID_RE.test(claude) ? { claude } : {}),
     };
     return entry;
   } catch {
@@ -142,7 +146,11 @@ export function recordAgentSession(contextRoot: string, tabId: string, sessionId
 
     const path = join(dir, `${tabId}.json`);
     if (existsSync(path) && !lstatSync(path).isFile()) return;
-    writeEntryAtomic(path, { current: sessionId, updated: new Date().toISOString(), ...(account ? { account } : {}) });
+    // The Claude conversation kept across a move to another tool rides every later record of
+    // the pane, until the pane is back on it.
+    const kept = readEntry(path)?.claude;
+    const claude = kept && kept !== sessionId ? kept : '';
+    writeEntryAtomic(path, { current: sessionId, updated: new Date().toISOString(), ...(account ? { account } : {}), ...(claude ? { claude } : {}) });
     resolveCache.delete(`${contextRoot}\0${tabId}`); // same-process read coherence
 
     // ONE directory pass feeds both the uniqueness sweep and the prune — this runs on
@@ -191,6 +199,30 @@ const RESOLVE_CACHE_MAX = 512;
  * and identity mappings are collapsed to `''` so callers can treat "mapped" as
  * "actually rotated".
  */
+/**
+ * A pane leaves its Claude conversation `claudeId` for another tool (a Super switched to Codex):
+ * kept beside its map entry, so the tool's own thread may take `current` and a move back to
+ * Claude still resumes this conversation ({@link resolvePaneClaude}).
+ */
+export function notePaneLeftClaude(contextRoot: string, tabId: string, claudeId: string): void {
+  if (!UUID_RE.test(tabId) || !UUID_RE.test(claudeId)) return;
+  try {
+    const dir = ensureMapDir(contextRoot);
+    if (!dir) return;
+    const path = join(dir, `${tabId}.json`);
+    if (existsSync(path) && !lstatSync(path).isFile()) return;
+    const prev = readEntry(path);
+    writeEntryAtomic(path, { ...(prev ?? { current: claudeId }), updated: new Date().toISOString(), claude: claudeId });
+    resolveCache.delete(`${contextRoot}\0${tabId}`);
+  } catch { /* best-effort: the move back then resumes the pinned chain */ }
+}
+
+/** The Claude conversation a pane left for another tool, or '' ({@link notePaneLeftClaude}). */
+export function resolvePaneClaude(contextRoot: string, tabId: string): string {
+  if (!UUID_RE.test(tabId)) return '';
+  return readEntry(join(mapDir(contextRoot), `${tabId}.json`))?.claude ?? '';
+}
+
 export function resolveAgentSessionAccount(contextRoot: string, tabId: string): string {
   if (!UUID_RE.test(tabId)) return '';
   const raw = readEntry(join(mapDir(contextRoot), `${tabId}.json`))?.account;
