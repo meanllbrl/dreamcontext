@@ -4773,7 +4773,9 @@ export function startChatSession(
   };
   // Right after spawn most servers are still `pending`: read until they settle (≤ 20 s).
   // A Codex or Antigravity chat answers from its bridge (stdio.ts `mcp_status`), after its session opened.
-  if (!scopedCard) setImmediate(() => mcpSettle());
+  // Codex starts its servers with the thread, and a slow one takes ~30 s (measured: whatsapp): its
+  // `pending` rows are read for a minute, not left as the last word.
+  if (!scopedCard) setImmediate(() => mcpSettle(bridgeTool === 'codex' ? 60_000 : undefined));
 
   /** The socket's MCP verbs. Refused unless the socket holding the chat RIGHT NOW is the desktop. */
   const onMcpMessage = (msg: { type?: string; name?: unknown }): void => {
