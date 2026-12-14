@@ -175,6 +175,42 @@ describe('the Super answer on the phone draws what it showed as itself (owner 12
     // A page on the web or a local server stays a chip (its tap opens the page), never a viewer cell.
     expect(rest.map((t) => t.key)).toEqual(['t', 'w', 'l', 'gone']);
   });
+  it('a chip and its Stage row open the same card the same way: ONE rule, phoneOpenOf (owner 10 Dec, "stage\'den açılıyor, çipten açılmıyor")', async () => {
+    const { phoneShowsOf } = await import('../../dashboard/src/components/sleepy/super/TurnCardTiles.js');
+    const cases: Array<[string, string]> = [
+      ['image', 'tmp/a.png'], ['pdf', 'docs/x.pdf'], ['video', 'tmp/c.mp4'], ['board', 'boards/b.excalidraw.md'],
+      ['web', 'tmp/plan.html'], ['web', 'https://example.com/r'], ['web', 'http://localhost:5173/'],
+      ['task', 'some-task'], ['whiteboard', 'design-board'], ['browser', ''],
+    ];
+    for (const [kind, ref] of cases) {
+      const opens = D.phoneOpenOf(kind, ref, 'T');
+      const [row] = D.stageEntries({ containers: [c('x', kind, ref, 'T')], groups: [] } as never);
+      const { cards, rest } = phoneShowsOf([{ kind: 'card' as const, key: 'x', card: { id: 'x', kind, ref, title: 'T' } }], new Set());
+      const label = `${kind} ${ref}`;
+      if (opens && 'card' in opens) {
+        expect(row.cards, label).toEqual([opens.card]);
+        expect(cards, label).toEqual([opens.card]);
+      } else {
+        expect(row.cards, label).toEqual([]);
+        expect(cards, label).toEqual([]);
+        expect(rest.length, label).toBe(1);
+        expect(row.url, label).toBe(opens && 'url' in opens ? opens.url : undefined);
+      }
+    }
+    // A local server is out of the phone's reach on both doors: the Mac's.
+    expect(D.phoneOpenOf('web', 'http://localhost:5173/', 'Dev')).toBeNull();
+    expect(D.phoneOpenOf('web', 'https://example.com/r', 'R')).toEqual({ url: 'https://example.com/r' });
+    // The same file shown twice is drawn once and never left behind as a chip.
+    const twice = phoneShowsOf([
+      { kind: 'card' as const, key: 'a', card: { id: 'a', kind: 'image', ref: 'tmp/a.png' } },
+      { kind: 'card' as const, key: 'b', card: { id: 'b', kind: 'image', ref: 'tmp/a.png' } },
+    ], new Set());
+    expect([twice.cards.length, twice.rest.length]).toEqual([1, 0]);
+  });
+  it('a chip left on the phone never opens the Mac\'s full-screen view (the blank dark viewer of the 10 Dec recording)', () => {
+    const tsx = readFileSync(new URL('../../dashboard/src/components/sleepy/super/TurnCardTiles.tsx', import.meta.url), 'utf-8');
+    expect(tsx).toMatch(/if \(phone\) \{[\s\S]*?phoneOpenOf\([\s\S]*?return url \? [\s\S]*?: null;\s*\}/);
+  });
   it('the phone never reads the Mac stage\'s presentation row, and the viewer is the phone\'s own', () => {
     const tsx = readFileSync(new URL('../../dashboard/src/components/sleepy/super/TurnCardTiles.tsx', import.meta.url), 'utf-8');
     expect(tsx).toContain('const row = stage && !phone ? presentRowCards(tiles) : null;');
