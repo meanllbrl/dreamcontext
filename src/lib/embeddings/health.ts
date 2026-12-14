@@ -124,17 +124,21 @@ export function readVaultHealth(contextRoot: string): E5Health | null {
   return read(vaultHealthPath(contextRoot));
 }
 
-/** The broken record the SessionStart line and `doctor` show for this vault, model first; null = not broken. */
-export function brokenE5(contextRoot: string, home?: string): E5Health | null {
+/**
+ * The broken record the SessionStart line shows for this vault, model first; null = not broken. The model's
+ * record is machine-wide, so it counts only in a vault with a usable e5 index (`hasIndex`): a vault without
+ * one runs on keywords by design, and `doctor` calls it off there, never broken.
+ */
+export function brokenE5(contextRoot: string, home?: string, hasIndex = true): E5Health | null {
   const m = readModelHealth(home);
-  if (m?.state === 'broken') return m;
+  if (m?.state === 'broken' && hasIndex) return m;
   const v = readVaultHealth(contextRoot);
   return v?.state === 'broken' ? v : null;
 }
 
 /** The SessionStart line (one line, no colour), or null when e5 is not broken. */
-export function e5WarningLine(contextRoot: string, home?: string): string | null {
-  const b = brokenE5(contextRoot, home);
+export function e5WarningLine(contextRoot: string, home?: string, hasIndex = true): string | null {
+  const b = brokenE5(contextRoot, home, hasIndex);
   if (!b) return null;
   const since = b.at ? b.at.slice(0, 16).replace('T', ' ') : 'recently';
   return `⚠ Semantic memory search is broken since ${since}: ${b.cause ?? 'unknown error'}. Memory runs on keywords only; run dreamcontext doctor.`;

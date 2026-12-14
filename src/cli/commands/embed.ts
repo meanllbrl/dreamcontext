@@ -67,7 +67,7 @@ export function registerEmbedCommand(program: Command): void {
     .description('Bring the embedding index up to date with the corpus (embeds only changed chunks)')
     .option('--force', 'Re-chunk every doc (content hash fully authoritative; catches same-mtime+size edits)')
     .option('--if-present', 'Exit quietly unless an embedding cache already exists (safe for cron/sleep: never triggers a first-time model download)')
-    .addOption(new Option('--claim <path>', 'The catch-up claim this refresh holds (doctor and the hook start it); kept fresh, removed on exit').hideHelp())
+    .addOption(new Option('--claim <path>', 'The catch-up claim this refresh holds (doctor starts it); kept fresh, removed on exit').hideHelp())
     .action(async (opts: { force?: boolean; ifPresent?: boolean; claim?: string }) => {
       const root = ensureContextRoot();
       // The single-flight claim of a background catch-up (plan anlamca-arama-geri D13): only this vault's own.

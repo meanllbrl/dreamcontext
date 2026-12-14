@@ -68,6 +68,15 @@ describe('the state files', () => {
     expect(readModelHealth()!.state).toBe('ok');
   });
 
+  it('a broken model warns only in a vault with a usable index (doctor calls a vault without one off)', () => {
+    recordModelBroken('load', 'model files are missing');
+    expect(e5WarningLine(vaultA, undefined, false)).toBeNull();
+    expect(e5WarningLine(vaultA, undefined, true)).toMatch(/model files are missing/);
+    // The vault's own index record is its own: it still shows.
+    recordVaultBroken(vaultB, 'disk full');
+    expect(e5WarningLine(vaultB, undefined, false)).toMatch(/disk full/);
+  });
+
   it('two vaults keep their own index state; the model state is shared', () => {
     recordVaultBroken(vaultA, new Error('ENOSPC: no space left on device, write'));
     expect(readVaultHealth(vaultA)!.state).toBe('broken');
