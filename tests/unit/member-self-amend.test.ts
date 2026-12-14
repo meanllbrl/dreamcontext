@@ -141,7 +141,7 @@ describe('a member corrects its own instructions from his feedback', () => {
     expect(brief).toContain('--quote "<his exact words>"');
     expect(brief).toContain('Yourself only');
     // D11/D7/D8: his correction is its member rule; a relayed one is his word; the amend prints AMENDED.
-    expect(brief).toContain('--scope member --quote "<his exact words>"');
+    expect(brief).toContain('--scope member --paths <event path> --quote "<his exact words>"');
     expect(brief).toContain('<owner-relay>');
     expect(brief).toContain('AMENDED <id>');
   });

@@ -549,8 +549,9 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       '  under `_dream_context/state/.super/approved/` when he approves it, and remove the file once the send',
       '  is confirmed. Every handoff lists the files there by itself.',
       // 2026-11-25 (learn-kalite): the trigger and the same/replaces/job paragraph come from lib/learn-instruction.ts.
-      `- ${LEARN_WHEN}: \`dreamcontext learn "<rule>" --scope me|project|member --quote "<his exact words>"\` in that turn`,
-      '  (`me` only for how to work with him in general; a word about one product or project is `project`).',
+      // 2026-12-14 (kural-yeri D6/D13): the scopes of memory v5 and the event path a new rule needs.
+      `- ${LEARN_WHEN}: \`dreamcontext learn "<rule>" --scope person|project|person-global|member --paths <event path> --quote "<his exact words>"\` in that turn`,
+      '  (`person` his taste in this project, the default under communication/ and presentation/; `person-global` only for how to work with him in general; a product or code rule for everyone is `project`; `--paths` from design/ engineering/ writing/ communication/ presentation/, nearest leaf).',
       `  ${LEARN_CORE}`,
       // rev 44 (2026-11-13, ogrenme-dongusu W2 L3): the receipt is its card; Telegram draws it with Geri al.
       '  Never stricter than his words. Paste its',

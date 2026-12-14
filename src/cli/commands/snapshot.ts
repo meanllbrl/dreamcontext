@@ -32,6 +32,8 @@ import {
 import { resolveActivePerson } from '../../lib/people-resolve.js';
 import { preferencesBlock } from '../../lib/rules-delivery.js';
 import { sessionMember } from '../../lib/agents/session-member.js';
+import { eventsLine, stripUpdateNotice } from '../../lib/memory-detectors.js';
+import { personGate } from '../../lib/person-gate.js';
 import { loadStatuses, loadTaskOverride, renderOverrideBriefing, hasCustomStatuses } from '../../lib/overrides.js';
 import { DEFAULT_STATUSES, isActive, isTerminal, statusKeys, statusKind, type StatusDef } from '../../lib/task-status.js';
 import { readVersionCache, isCacheFresh, buildNudge, readAutoUpgradeMarker, shouldSuppressCliNudge, compareVersions } from '../../lib/version-check.js';
@@ -1410,7 +1412,8 @@ export function measureSnapshot(
   const SOUL_HEADER = '## Soul (Agent Identity, Principles, Rules)\n';
   const soulPath = join(root, 'core', '0.soul.md');
   if (existsSync(soulPath)) {
-    const content = readFileSync(soulPath, 'utf-8').trim();
+    // The update line written for old CLIs (plan kural-yeri decision 17) is never shown by this one.
+    const content = stripUpdateNotice(readFileSync(soulPath, 'utf-8')).trim();
     parts.push(SOUL_HEADER);
     parts.push(content);
     parts.push('');
@@ -1449,8 +1452,14 @@ export function measureSnapshot(
   // compaction because the snapshot is. Never in a peer's snapshot: its rules are its own.
   const pushPreferences = (): void => {
     let block: string | null = null;
-    try { block = preferencesBlock(root, { member: sessionMember(process.env, root) }); } catch { block = null; }
+    const member = sessionMember(process.env, root);
+    try { block = preferencesBlock(root, { member }); } catch { block = null; }
     if (block) { parts.push(block); parts.push(''); }
+    // Decision 12 (plan kural-yeri): once a record is tagged, ONE line counts the memory per event
+    // root and names `guide`. Nothing while no record is tagged.
+    let events: string | null = null;
+    try { events = eventsLine(root, personGate(root), member?.slug); } catch { events = null; }
+    if (events) { parts.push(events); parts.push(''); }
   };
   if (activePerson) {
     const constitutionPath = activePerson.slug ? personFilePath(root, activePerson.slug) : null;
@@ -2960,7 +2969,7 @@ function pushBriefingProject(root: string, sections: BudgetSection[], clippable:
   if (existsSync(soulPath)) {
     const { data, content } = readFrontmatter(soulPath);
     const projectName = typeof data.name === 'string' ? data.name : '';
-    const summaryLine = content.split('\n').find((l) => {
+    const summaryLine = stripUpdateNotice(content).split('\n').find((l) => {
       const t = l.trim();
       return t && !t.startsWith('#') && !t.startsWith('>') && !t.startsWith('<!--') && !t.startsWith('---');
     });

@@ -29,7 +29,7 @@ import { resolveContextRoot } from '../../lib/context-path.js';
 import { detectDrawIntent, drawDirective } from '../../lib/draw-intent.js';
 import {
   enterHookProject, firstInSession, fitPromptContext, markShownBlocks, hookContextRoot, hookSettingsRoot, promptOverflowNote, sessionStartPartsInstalled, splitHookOutput,
-  resetSessionOnce, takeSessionStartPart, writePromptOverflow, writeSessionStartParts, writeStdoutSync,
+  cachedSessionFlag, resetSessionOnce, resetServedMain, takeSessionStartPart, writePromptOverflow, writeSessionStartParts, writeStdoutSync,
   markSessionRecall, markSessionUnjudged, readPrevOwnerTurn, sessionRecall, writePrevOwnerTurn, markSessionWork, sessionWork,
   SESSION_START_PART_HOOK, type PromptBlock, type PromptBlockKind, type SessionRecall,
 } from '../../lib/hook-delivery.js';
@@ -83,6 +83,9 @@ import {
   takeDispatchJob,
 } from '../../lib/rules-delivery.js';
 import { sessionMember } from '../../lib/agents/session-member.js';
+import { hasTaggedRecord, storeHasTaggedRecord } from '../../lib/memory-index.js';
+import { GUIDE_TURN_LINE } from '../../lib/memory-detectors.js';
+import { personGate } from '../../lib/person-gate.js';
 import { hookQueryOf, workRoot } from '../../lib/agents/work-trace.js';
 import { renderPastWork, selectViaServer } from '../../lib/agents/work-index.js';
 import { HOOK_OUTPUT_MAX_CHARS } from '../../lib/snapshot-budget.js';
@@ -2960,6 +2963,10 @@ export function registerHookCommand(program: Command): void {
         // A member's chat stamps its reset for its past work (D10) on its very first start too.
         const chat = (process.env.DREAMCONTEXT_AGENT_CHAT ?? '').trim();
         resetSessionOnce(sid, undefined, undefined, { memberChat: !!chat && !chat.startsWith('app-') });
+        // C9: the main chain's served paths and acts are forgotten when its context is (compact,
+        // clear, resume): its next release is stopped once again.
+        const startSource = typeof input?.source === 'string' ? input.source : '';
+        if (startSource === 'compact' || startSource === 'clear' || startSource === 'resume') resetServedMain(sid);
       }
       // D5: the snapshot below delivers every rule in force; later ones are "new since" on a turn.
       if (sid) stampSession(sid);
@@ -3479,6 +3486,13 @@ export function registerHookCommand(program: Command): void {
           const sidNow = typeof input.session_id === 'string' ? input.session_id : '';
           const fresh = sidNow ? newSinceLines(root, sidNow, { member }) : null;
           if (fresh) console.log(fresh);
+          // Decision 12 (plan kural-yeri): once a record is tagged, one line names the five roots
+          // and `guide`. A vault with no tagged record prints nothing new.
+          // Cheap: the sidecar and rule stores first; the frontmatter scan (and the person gate) at
+          // most once per session and vault every 10 minutes (a tagged answer is kept).
+          const tagged = storeHasTaggedRecord(root, { gate: null })
+            || cachedSessionFlag(sidNow, root, 'tagged', 10 * 60_000, () => hasTaggedRecord(root, { gate: personGate(root) }));
+          if (tagged) console.log(GUIDE_TURN_LINE);
         }
       } catch { /* the rules are also in the session-start block */ }
 

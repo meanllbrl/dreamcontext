@@ -90,7 +90,9 @@ describe('C8: the learn paragraph is in every text an agent reads', () => {
   for (const [name, text] of Object.entries(TEXTS)) {
     it(`${name}: when, scope, his quote, same or replaces by id, never stricter`, () => {
       expect(text, name).toContain('dreamcontext learn "');
-      expect(text, name).toMatch(/--scope me/);
+      // 2026-12-14 (kural-yeri D13): `me` is `person-global` in the text; `person` is his taste in one project.
+      expect(text, name).toMatch(/--scope (person|member)/);
+      expect(text, name).toContain('--paths <');
       expect(text, name).toContain('--quote "<his exact words>"');
       expect(text, name).toContain('--same <id>');
       expect(text, name).toContain('--replaces <id>');
@@ -108,7 +110,9 @@ describe('C8: the learn paragraph is in every text an agent reads', () => {
       expect(text, name).toMatch(/in general/);
       expect(text, name).toMatch(/(do not|never) record/i);
       expect(text, name).toMatch(/"remember" said or not|with or without the word "remember"/);
-      expect(text, name).toContain('--scope me|project|member');
+      expect(text, name).toContain('--scope person|project|person-global|member --paths <event path>');
+      // The required event path names the tree's five roots, and the guide command is taught.
+      expect(text, name).toMatch(/design\/ engineering\/ writing\/ communication\/ presentation\//);
     });
   }
 

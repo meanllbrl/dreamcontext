@@ -1,4 +1,5 @@
 import { Command } from 'commander';
+import { writePrimalPatterns } from '../../lib/primal-patterns/index.js';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { input, confirm, checkbox } from '@inquirer/prompts';
@@ -312,6 +313,10 @@ export function registerInitCommand(program: Command): void {
       // Scaffold taxonomy vocabulary (JSON format). contextDir is _dream_context/
       // which is the contextRoot expected by ensureTaxonomyFile.
       ensureTaxonomyFile(contextDir);
+
+      // The five main pattern files (memory v5, decision 3): neutral craft defaults per event root,
+      // written for a new vault only and never over a file.
+      writePrimalPatterns(contextDir, dateStr);
 
       // Write/merge state/.config.json via WS-1's helper (preserves any
       // platforms/packs/setupVersion WS-1 already wrote during a setup flow).

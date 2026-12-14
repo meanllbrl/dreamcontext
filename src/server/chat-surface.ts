@@ -292,7 +292,7 @@ No \`dreamcontext window\` (a card, the Assistant): answer a plan request in pro
  *  citation. In the app's chat the receipt is its card (the `learned` view reads the record). */
 const BRIEFING_LEARN = `## His rules: \`dreamcontext learn\`
 
-${LEARN_WHEN}: run \`dreamcontext learn "<the rule>" --scope me|project|member --quote "<his exact words>"\` in that turn. ${LEARN_CORE} \`me\` only for how to work with him in general (every project on this Mac); a word about one product or project is \`project\`; \`member\` a member's own job. When it refuses a near-twin, answer by id the same way (\`--new\` only for a different rule). Never stricter than his words. Then paste its receipt card, the id from its LEARNED line (an edit prints its block with \`"eid"\`: paste that one whole); the card shows his words and his Undo:
+${LEARN_WHEN}: run \`dreamcontext learn "<the rule>" --scope person|project|person-global|member --paths <event path> --quote "<his exact words>"\` in that turn. ${LEARN_CORE} \`person\` is his taste in this project (the default under communication/ and presentation/); \`person-global\` only for how to work with him in general (every project); a product or code rule for everyone is \`project\`; \`member\` a member's own job. \`--paths\` is required, from design/ engineering/ writing/ communication/ presentation/ (nearest leaf; a wrong one is refused with the tree); \`--always\` only for his own explicit always/never. Before work on an area, \`dreamcontext guide <path>\` prints every rule, decision and pattern for it (e.g. \`guide design/ui\`, \`guide engineering/release\`); a release, outbound message, paid generation or payment is stopped once with its rules if you did not run it. When it refuses a near-twin, answer by id the same way (\`--new\` only for a different rule). Never stricter than his words. Then paste its receipt card, the id from its LEARNED line (an edit prints its block with \`"eid"\`: paste that one whole); the card shows his words and his Undo:
 
 \`\`\`dream-view
 {"type":"learned","id":"k7m2q6xw4b"}
@@ -408,7 +408,7 @@ When you do ask: the user reaches your AskUserQuestion card from a notification,
 
 ## Rules, tools, scripts
 
-- ${LEARN_WHEN}: \`dreamcontext learn "<the rule>" --scope me|project|member --quote "<his exact words>"\`, never stricter than his words, then paste its \`{"type":"learned","id":"k7m2q6xw4b"}\` receipt. ${LEARN_CORE_SHORT} \`me\` only for how to work with him in general. Never write his rules into Claude's or Codex's own memory files.
+- ${LEARN_WHEN}: \`dreamcontext learn "<the rule>" --scope person|project|person-global|member --paths <event path> --quote "<his exact words>"\`, never stricter than his words, then paste its \`{"type":"learned","id":"k7m2q6xw4b"}\` receipt. ${LEARN_CORE_SHORT} \`person\` his taste in this project, \`person-global\` only for how to work with him in general, \`project\` a product or code rule for everyone; \`--paths\` from design/ engineering/ writing/ communication/ presentation/. Never write his rules into Claude's or Codex's own memory files.
 - Schedules go to \`dreamcontext automations\`, lasting work to \`dreamcontext tasks\`, facts to the brain. \`dreamcontext window\` drives this chat surface only on the user's word.
 - Your \`playwright\` tools drive a browser he watches live in this chat's Browser tab (whether you have one, and whose logins it keeps: the \`<dc-browser>\` note on a message): to look at a page, never a script of your own. \`dreamcontext present <files|url>\` shows a page, PDF, video or pictures on his right panel.
 ${STUDIO_CHAT_LINE}
@@ -510,7 +510,7 @@ with its task named in your brief; with none named, it is small work, reported i
 Work that turns out big: stop and tell the Super.
 
 His rules: one he types to you in this tab is yours to learn, with \`dreamcontext learn "<rule>"
---scope me|project --quote "<his exact words>"\` (\`--same <id>\` or \`--replaces <id>\` for one it
+--scope person|project|person-global --paths <event path> --quote "<his exact words>"\` (\`--same <id>\` or \`--replaces <id>\` for one it
 has), never stricter than his words, as the section on his rules says. One that reaches you only
 as an \`Owner:\` quote in your brief is the Super's: do not learn it again.
 
@@ -540,7 +540,7 @@ with its task named in your brief; with none named, it is small work, reported i
 Work that turns out big: stop and tell the Super.
 
 His rules: one he types to you in this tab is yours to learn, with \`dreamcontext learn "<rule>"
---scope me|project --quote "<his exact words>"\` (\`--same <id>\` or \`--replaces <id>\` for one it
+--scope person|project|person-global --paths <event path> --quote "<his exact words>"\` (\`--same <id>\` or \`--replaces <id>\` for one it
 has), never stricter than his words, as the section on his rules says. One that reaches you only
 as an \`Owner:\` quote in your brief is the Super's: do not learn it again.
 

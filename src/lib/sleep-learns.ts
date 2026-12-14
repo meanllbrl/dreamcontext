@@ -21,9 +21,10 @@ import { readOwnerTurns, occasion, type OwnerTurnLine } from './owner-words.js';
 import { detectRememberIntent } from './remember-intent.js';
 import { ACT_REFUSAL_LEAD } from './rules-delivery.js';
 import {
-  deriveChanges, deriveAll, eventsOf, personalStoreRef, projectStoreRef, readStore, supersedeFlags, weeklySayings,
-  RulesStoreError, type RuleRecord, type RuleView,
+  deriveChanges, deriveAll, eventsOf, personStoreRef, personalStoreRef, projectStoreRef, readStore, supersedeFlags, weeklySayings,
+  RulesStoreError, type RuleRecord, type RuleView, type StoreRef,
 } from './rules-store.js';
+import { personGate } from './person-gate.js';
 import { keyPath } from './real-path.js';
 
 // ─── Tool errors ────────────────────────────────────────────────────────────
@@ -217,7 +218,11 @@ function headTail(text: string, max: number): string {
 function storeViews(contextRoot: string, home: string, notes: string[]): { views: RuleView[]; records: RuleRecord[] } {
   const views: RuleView[] = [];
   const records: RuleRecord[] = [];
-  for (const [label, ref] of [['personal', personalStoreRef(home)], ['project', projectStoreRef(contextRoot, home)]] as const) {
+  const refs: Array<[string, StoreRef]> = [['personal', personalStoreRef(home)], ['project', projectStoreRef(contextRoot, home)]];
+  // The person layer read by this sleep is the gate's own only (C5): a teammate's sleep never sees his.
+  const gate = personGate(contextRoot, home);
+  if (gate) { try { refs.push([`${gate} person`, personStoreRef(contextRoot, gate, home)]); } catch { /* not on the roster */ } }
+  for (const [label, ref] of refs) {
     try {
       const store = readStore(ref);
       records.push(...store.rules);
@@ -283,7 +288,7 @@ export function renderOwnerWords(b: OwnerWordsBlock): string[] {
   L.push('');
   L.push(`### Rules in the store (${b.rules.length})`);
   if (b.rules.length === 0) L.push('none yet');
-  for (const r of b.rules) L.push(`- ${r.id} · ${r.scope === 'me' ? 'his preference' : 'this project'} · ${r.status} · ${r.headline}`);
+  for (const r of b.rules) L.push(`- ${r.id} · ${r.scope === 'me' ? 'his preference' : r.scope === 'person' ? 'his preference in this project' : 'this project'} · ${r.status} · ${r.headline}`);
   for (const n of b.notes) L.push(n);
   return L;
 }

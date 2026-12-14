@@ -82,6 +82,12 @@ import {
 } from '../../lib/sleep-flags.js';
 import { loadStatuses } from '../../lib/overrides.js';
 import { learnedThisSleep } from '../../lib/sleep-learns.js';
+import { buildMemoryIndex, hasTaggedRecord } from '../../lib/memory-index.js';
+import { personGate } from '../../lib/person-gate.js';
+import {
+  clearSleepMemoryRun, currentSleepMemoryRun, ensurePreMigrate, ensureUpdateNotice, markRunReported, memoryTaggingBrief,
+  moveToPersonOffers, openSleepMemoryRun, runChanges, runReportLines,
+} from './memory-tag.js';
 import { pruneOwnerWords } from '../../lib/owner-words.js';
 import { buildSleepPacket, renderSleepPacket, renderSleepBoard, writeSleepPacket, PACKET_MD_REL, PACKET_BOARD_REL, type SleepPacket } from '../../lib/sleep-packet.js';
 import { getActivePlanningVersion } from '../../lib/active-version.js';
@@ -1027,6 +1033,21 @@ export function registerSleepCommand(program: Command): void {
           if (line.startsWith('!')) say.warn(line.slice(1)); else say.info(line);
         }
 
+        // Memory v5 (plan kural-yeri decision 15): this cycle's tagging run. Sleep tags record by record
+        // through the CLI under one run id, so `memory undo <run>` reverses it; `me/rules.json` is copied
+        // aside once before the first run that may write it. Best-effort: a failure here tags nothing.
+        let memoryRun: { run: string; untagged: number; total: number } | null = null;
+        try {
+          const run = openSleepMemoryRun(root);
+          ensurePreMigrate();
+          const { records } = buildMemoryIndex(root, { gate: personGate(root) });
+          const untagged = records.filter((r) => r.status === 'active' && r.paths.length === 0).length;
+          memoryRun = { run, untagged, total: records.length };
+          for (const line of memoryTaggingBrief(run, untagged, records.length)) say.info(line);
+        } catch (err) {
+          say.warn(`Memory tagging: no run this cycle (${(err as Error).message ?? err}).`);
+        }
+
         // SL-6 — the taxonomy pass is deterministic, so it runs HERE at zero tokens
         // instead of as specialist turns at peak context: scaffold the vocabulary,
         // apply the safe alias rewrites (never inside knowledge/archive/), and hand
@@ -1107,6 +1128,7 @@ export function registerSleepCommand(program: Command): void {
             taxonomy,
             dispatch,
             packet: packetPath,
+            memoryRun,
           }, null, 2));
         }
       } finally {
@@ -1372,6 +1394,26 @@ export function registerSleepCommand(program: Command): void {
       // owner-words ledger's month files past their age go. Best-effort, like every tail step.
       try { for (const line of learnedThisSleep(root, epoch ?? null)) info(line); } catch (err) {
         warn(`Learned this sleep: not listed (${(err as Error).message ?? err}).`);
+      }
+      // Memory v5 (decisions 16, 17): what this cycle's tagging run changed, each with its Undo, for the
+      // morning report; the soul's update notice once a record is tagged. Nothing waits for a yes.
+      try {
+        const cur = currentSleepMemoryRun(root);
+        if (cur) {
+          if (hasTaggedRecord(root, { gate: personGate(root) })) ensureUpdateNotice(root, cur.run);
+          const changes = runChanges(root, cur.run);
+          const offers = moveToPersonOffers(root, epoch ?? null);
+          const changed = changes.tags.length + changes.ruleTags.length + changes.moves.length + changes.dedupes.length > 0;
+          const first = changed ? markRunReported(root, cur.run) : false;
+          const lines = runReportLines(cur.run, changes, { first, offers });
+          if (lines.length > 0) {
+            info('Memory changes for the morning report (put these lines and blocks in it as they are):');
+            for (const line of lines) console.log(line);
+          }
+          clearSleepMemoryRun(root);
+        }
+      } catch (err) {
+        warn(`Memory changes: not listed (${(err as Error).message ?? err}).`);
       }
       try { pruneOwnerWords(); } catch { /* the next sleep prunes */ }
       timer.lap('state');

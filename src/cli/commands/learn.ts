@@ -100,6 +100,13 @@ import { deriveChanges, revertEdit, revertedEid, type RuleChange } from '../../l
 import { inspectSleepLock, type SleepState } from '../../lib/sleep-consolidation.js';
 import { realPath } from '../../lib/real-path.js';
 import { fallbackShown } from '../../lib/rules-delivery.js';
+import { closedGateLine, ownerWordsSlug, personGate, projectOwnerSlug } from '../../lib/person-gate.js';
+import { readMeFile, personStoreRef, undoMove } from '../../lib/rules-store.js';
+import { splitPaths, treeText } from '../../lib/memory-paths.js';
+import { MEMORY_SEVERITIES, type MemorySeverity } from '../../lib/memory-record.js';
+import { bumpMemoryIndexKey } from '../../lib/memory-index.js';
+import { placeRecord, type PlaceInput } from '../../lib/memory-place.js';
+import { readRuleRecords } from '../../lib/memory-rules-channel.js';
 
 // ─── Context ────────────────────────────────────────────────────────────────
 
@@ -144,6 +151,76 @@ export interface LearnFlags {
    * typed here is refused instead of proposed (invariant I1: doubt and silence never write a proposal).
    */
   refuseIfProposed?: string;
+  // ── Plan kural-yeri decision 13 ──
+  /** Event paths (`design/ui`), repeatable; a new record needs them (or `--always`). */
+  paths?: string[];
+  /** His own always/never rule: one line at session start, its full text on its event. Owner only. */
+  always?: boolean;
+  /** English slug; derived from the headline when absent. */
+  key?: string;
+  /** English hint; derived from the paths when absent. */
+  loadWhen?: string;
+  /** A teammate said it for everyone: a project rule the owner's report offers to move to him. */
+  forEveryone?: boolean;
+  /** Ids this rule contradicts (the agent's or sleep's judgment); placement decides who wins (C11). */
+  contradicts?: string[];
+  /** The sleep tagging run writing it. */
+  run?: string;
+  /**
+   * Set by the `learn` command, never a flag: a new record must name its event paths (or `--always`).
+   * In-process callers that predate the event tree keep today's behavior.
+   */
+  requirePaths?: boolean;
+}
+
+/** `--scope` as stored: `person-global` (and its alias `me`) is the `me` store; null when unknown. */
+export function normalizeScope(scope: string | undefined): RuleScope | undefined | null {
+  if (scope === undefined || scope === '') return undefined;
+  if (scope === 'me' || scope === 'person-global') return 'me';
+  if (scope === 'project' || scope === 'member' || scope === 'person') return scope;
+  return null;
+}
+
+const SCOPE_REFUSAL = '--scope must be project, person, person-global (alias me) or member';
+
+/** The refusal for an event path this CLI does not know: the tree, one root per line. */
+function unknownPathRefusal(unknown: readonly string[]): LearnOutcome {
+  return refuse(`unknown event path${unknown.length > 1 ? 's' : ''} ${unknown.map((p) => `"${p}"`).join(', ')}: pass --paths with one of these (a root covers its leaves)`, ...treeText().split('\n'));
+}
+
+const NO_GATE_REFUSAL = 'no person passes the person gate on this machine: run `dreamcontext people whoami --set <your slug>` and name your roster email in ~/.dreamcontext/me/me.json, or use --scope person-global';
+
+/**
+ * The `at:` tag an older CLI reads for a new tagged rule (decision 13), from its paths: always, an
+ * irreversible act, a plan, a report or question to him, a build step. Undefined: delivered by position.
+ */
+export function derivedAtTag(paths: readonly string[], always: boolean): AtTag | undefined {
+  if (always) return 'always';
+  const has = (p: string): boolean => paths.some((x) => x === p || x.startsWith(`${p}/`));
+  if (has('engineering/release') || has('engineering/payments') || has('communication/team') || has('design/creative')) return 'act';
+  if (has('presentation/plan')) return 'plan';
+  if (has('presentation/report')) return 'report';
+  if (has('communication/owner') || has('communication/question')) return 'ask';
+  if (has('engineering/code') || has('engineering/test')) return 'build';
+  return undefined;
+}
+
+/** Who said the words of a write (decision 6, 7): sleep, the project owner, a teammate, or an agent alone. */
+export function speakerOf(ctx: LearnContext, bySleep: boolean, verified: boolean): PlaceInput['speaker'] {
+  if (bySleep) return 'sleep';
+  if (!ownerProcess(ctx.env) && !verified) return 'agent';
+  if (!ctx.contextRoot) return 'owner';
+  let active: string | null = null;
+  try { active = resolveActivePerson(ctx.contextRoot).slug; } catch { active = null; }
+  // The same answer severity reads (ownerWordsSlug): a write placed as his is derived as his.
+  const owner = ownerWordsSlug(ctx.contextRoot, ctx.home);
+  return !active || !owner || active === owner ? 'owner' : 'teammate';
+}
+
+/** Every learn / move / tag write changes what `guide` and the detectors answer: their cache key moves. */
+function bumpIndex(ctx: LearnContext): void {
+  if (!ctx.contextRoot) return;
+  try { bumpMemoryIndexKey(ctx.contextRoot); } catch { /* the index rebuilds on its own next read */ }
 }
 
 /** A near-twin: this share of the smaller rule's content terms, and at least two terms, in common. */
@@ -202,8 +279,14 @@ function ledger(ctx: LearnContext): OwnerTurnLine[] {
   return readOwnerTurns({ home: ctx.home, since });
 }
 
-function storeRef(ctx: LearnContext, scope: RuleScope, member?: { slug: string; scope: 'global' | 'project' }): StoreRef {
+function storeRef(ctx: LearnContext, scope: RuleScope, member?: { slug: string; scope: 'global' | 'project' }, person?: string): StoreRef {
   if (scope === 'me') return personalStoreRef(ctx.home);
+  if (scope === 'person') {
+    if (!ctx.contextRoot) throw new RulesStoreError('scope person needs a vault: run it inside a project with _dream_context/', 'refused');
+    const gate = personGate(ctx.contextRoot, ctx.home);
+    if (!gate || (person && person !== gate)) throw new RulesStoreError(NO_GATE_REFUSAL, 'refused');
+    return personStoreRef(ctx.contextRoot, gate, ctx.home);
+  }
   if (scope === 'member') {
     if (!member) throw new RulesStoreError('scope member needs its member', 'refused');
     return memberStoreRef(member, ctx.contextRoot, ctx.home);
@@ -219,6 +302,7 @@ export function ownerLine(v: RuleView, replacedHeadline?: string, memberTitle?: 
   switch (v.status) {
     case 'active': {
       const where = v.scope === 'me' ? 'senin tercihlerin, her projede'
+        : v.scope === 'person' ? 'sizin tercihiniz, bu projede'
         : v.scope === 'member' ? `${memberTitle || v.member || 'üye'}'nın kuralı, her projede`
           : 'bu projenin kuralları';
       // He said a rule it already had (`--same`): nothing new was recorded, his words joined it.
@@ -416,14 +500,73 @@ export function writeGate(rawQuotes: readonly string[], ctx: LearnContext, o: { 
 }
 
 export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): LearnOutcome {
-  const scope = flags.scope;
-  if (scope !== 'me' && scope !== 'project' && scope !== 'member') {
-    return refuse('--scope must be me, project or member');
-  }
+  const askedScope = normalizeScope(flags.scope);
+  if (askedScope === null) return refuse(SCOPE_REFUSAL);
   const text = oneLine(rawText ?? '');
   if (!text) return refuse('the rule text is empty');
   const asked = learnInputRefusal(text);
   if (asked) return asked;
+
+  // Event paths (decision 13): unknown ones are refused with the tree; a new record names them.
+  const split = splitPaths(flags.paths ?? []);
+  if (split.unknown.length > 0) return unknownPathRefusal(split.unknown);
+  let paths = split.known;
+  const always = flags.always === true;
+  if (paths.length === 0 && flags.replaces) {
+    // A replacement keeps the event paths of the rule it replaces.
+    try {
+      const old = locateIn(locator(ctx), flags.replaces, ctx.now);
+      if (old) paths = splitPaths(old.view.paths).known;
+    } catch { /* no paths to carry */ }
+  }
+  if (flags.requirePaths && !flags.same && paths.length === 0 && !always) {
+    return refuse('a new rule names its event paths: --paths <root/leaf> (repeatable), or --always for his own always/never rule', ...treeText().split('\n'));
+  }
+  if (askedScope === undefined && paths.length === 0 && !always) return refuse(SCOPE_REFUSAL);
+  if (askedScope === undefined && flags.member) return refuse('--member goes with --scope member');
+
+  // No --scope: placement decides (C11), with the words' speaker. --scope given always wins.
+  const bySleepEarly = flags.by === 'sleep';
+  let placement: ReturnType<typeof placeRecord> | null = null;
+  const contradicts = flags.contradicts ?? [];
+  // Only a call that needs a person layer or a placement reads the gate and the speaker (a plain
+  // `--scope project` call costs what it did).
+  let gateSlug: string | null = null;
+  if (ctx.contextRoot && (askedScope === 'person' || askedScope === undefined || contradicts.length > 0)) {
+    try { gateSlug = personGate(ctx.contextRoot, ctx.home); } catch { gateSlug = null; }
+  }
+  let scope: RuleScope = askedScope ?? 'project';
+  const placeNotes: string[] = [];
+  if (askedScope === undefined || always || flags.forEveryone || contradicts.length > 0) {
+    let verified = false;
+    try { verified = (flags.quote ?? []).length > 0 && writeGate((flags.quote ?? []).map(oneLine).filter(Boolean), ctx, { bySleep: bySleepEarly }).allHere; } catch { verified = false; }
+    const speaker = speakerOf(ctx, bySleepEarly, verified);
+    if (always && !(ownerProcess(ctx.env) || (speaker === 'owner' && verified))) {
+      return refuse('--always is only for his own always/never rule, in his words typed here (or at his own shell): leave it out, the rule then arrives on its event');
+    }
+    let index: ReturnType<typeof readRuleRecords> = [];
+    if ((flags.contradicts ?? []).length > 0 && ctx.contextRoot) { try { index = readRuleRecords(ctx.contextRoot, gateSlug, ctx.home); } catch { index = []; } }
+    const requested = askedScope === 'me' ? 'person-global' : askedScope;
+    placement = placeRecord({
+      paths, speaker, text, at: ctx.now.toISOString(),
+      ...(flags.forEveryone ? { forEveryone: true } : {}),
+      ...(requested ? { requestedScope: requested } : { unsure: true }),
+      ...(flags.contradicts?.length ? { contradicts: flags.contradicts } : {}),
+      ownerSlug: ctx.contextRoot ? ownerWordsSlug(ctx.contextRoot, ctx.home) : null,
+    }, index);
+    const placed = placement.scope === 'person-global' ? 'me' : placement.scope;
+    scope = askedScope ?? placed;
+    if (askedScope === undefined) placeNotes.push(`Placed in the ${placed === 'me' ? 'person-global' : placed} layer (no --scope: decision 6).`);
+  }
+  // `person` with no gate slug: his person-global layer when me.json names him, else refused.
+  if (scope === 'person' && !gateSlug) {
+    if (readMeFile(ctx.home)) {
+      scope = 'me';
+      placeNotes.push('No person passes the gate here: stored in the person-global layer (every project on this Mac). `dreamcontext people whoami --set <your slug>` keeps the next one in this project.');
+    } else {
+      return refuse(NO_GATE_REFUSAL);
+    }
+  }
 
   let member: { slug: string; scope: 'global' | 'project' } | undefined;
   if (scope === 'member') {
@@ -495,7 +638,8 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
   }
 
   let ref: StoreRef;
-  try { ref = storeRef(ctx, scope, member); } catch (e) { return refuse((e as Error).message); }
+  const personSlug = scope === 'person' ? gateSlug : null;
+  try { ref = storeRef(ctx, scope, member, personSlug ?? undefined); } catch (e) { return refuse((e as Error).message); }
   let person = '';
   if (ctx.contextRoot) { try { person = resolveActivePerson(ctx.contextRoot).slug ?? ''; } catch { person = ''; } }
 
@@ -621,10 +765,18 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
       return { result: { rec }, changed: true };
     }
 
+    const tagAt = atTag ?? derivedAtTag(paths, always);
+    // Only a rule in force supersedes another (C11): a proposed write records the clash as `contradicts`
+    // and keeps the ids for his keep (rules-store supersedeReplaced), as a waiting --replaces does.
+    const placedLinks = placement && placement.links.length
+      ? (gate === 'active' ? placement.links : placement.links.map((l) => (l.kind === 'supersedes' ? { kind: 'contradicts' as const, id: l.id } : l)))
+      : [];
+    const pendingSupersedes = placement && gate !== 'active' ? placement.supersedes : [];
     const create = (op: 'create' | 'replace', refId?: string, also?: string[]): RuleRecord => ({
       id: newRuleId(),
       scope,
       ...(member ? { member: member.slug } : {}),
+      ...(scope === 'person' && personSlug ? { person: personSlug } : {}),
       created: { at: ctx.now.toISOString(), by: actor.by, person },
       events: [{
         ...stamp(),
@@ -634,7 +786,15 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
         text,
         ...(says ? { says } : {}),
         ...(when ? { when } : {}),
-        ...(atTag ? { at_tag: atTag } : {}),
+        ...(tagAt ? { at_tag: tagAt } : {}),
+        ...(paths.length ? { paths } : {}),
+        ...(always ? { always: true } : {}),
+        ...(flags.key ? { key: oneLine(flags.key).slice(0, 80) } : {}),
+        ...(flags.loadWhen ? { loadWhen: oneLine(flags.loadWhen).slice(0, TEXT_LIMITS.phrase) } : {}),
+        ...(placedLinks.length ? { links: placedLinks } : {}),
+        ...(pendingSupersedes.length ? { pending_supersedes: pendingSupersedes } : {}),
+        ...(flags.run ? { run: flags.run } : {}),
+        ...(scope === 'person' && personSlug ? { person: personSlug } : {}),
         ...(doc ? { doc } : {}),
         ...(supersedes && supersedes.length ? { supersedes } : {}),
         quotes,
@@ -759,8 +919,67 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
     const n = instructionLinesNotice(ctx, member.slug, view.headline, view.text);
     if (n) extra.push(n);
   }
-  if (!flags.same) extra.push(...nearestLines(ctx, view.id, headline, text, flags.scope as RuleScope, member));
-  return receipt(ctx, view, { replaced: done.result.replaced, notice: done.notice, extra });
+  if (!flags.same) extra.push(...nearestLines(ctx, view.id, headline, text, scope, member));
+  if (!flags.same && done.result.rec && placement) extra.push(...placementLines(ctx, view, ref, placement, actor));
+  extra.unshift(...placeNotes);
+  bumpIndex(ctx);
+  return receipt(ctx, placement?.supersededBy ? deriveRuleFresh(ref, view) : view, { replaced: done.result.replaced, notice: done.notice, extra });
+}
+
+/** The "Kişiye taşı" offer line of a teammate's "for everyone" rule (C11). */
+function moveOfferLine(ctx: LearnContext, view: RuleView): string {
+  const owner = ctx.contextRoot ? projectOwnerSlug(ctx.contextRoot) : null;
+  return `MOVE-TO-PERSON-OFFER ${view.id}${owner ? ` person:${owner}` : ''}: a teammate said it for everyone; the owner's next sleep report offers "Kişiye taşı" (\`dreamcontext learn move ${view.id} --to person\`, on his machine).`;
+}
+
+/** The view as it stands after the placement writes (a record placed as the loser is superseded now). */
+function deriveRuleFresh(ref: StoreRef, v: RuleView): RuleView {
+  try {
+    const rec = findRecord(readStore(ref), v.id);
+    return rec ? deriveRule(rec) : v;
+  } catch { return v; }
+}
+
+/**
+ * After a write placed by {@link placeRecord} (C11): the records it wins over are superseded in their
+ * own stores; a record that loses is written superseded by the winner; a teammate's "for everyone"
+ * rule is named for the owner's report ("Kişiye taşı"). One line each; nothing waits for a yes.
+ * Only a rule in force (`active`: his verified words) supersedes another: a proposed one leaves them in
+ * force until his keep (rules-store supersedeReplaced reads its `pending_supersedes`).
+ */
+function placementLines(ctx: LearnContext, view: RuleView, ref: StoreRef, placement: ReturnType<typeof placeRecord>, actor: Actor): string[] {
+  const out: string[] = [];
+  if (view.status === 'proposed') {
+    if (placement.supersedes.length > 0) out.push(`It contradicts ${placement.supersedes.join(', ')}, which stay${placement.supersedes.length === 1 ? 's' : ''} in force until his card keeps this one.`);
+    if (placement.moveToPersonOffer) out.push(moveOfferLine(ctx, view));
+    return out;
+  }
+  if (view.status !== 'active') return out;
+  for (const old of placement.supersedes) {
+    try {
+      const found = locateIn(locator(ctx), old, ctx.now);
+      if (!found || found.view.status !== 'active') continue;
+      const fn = (store: ReturnType<typeof readStore>): { result: string | null; changed: boolean } => {
+        const step = applyStatusOp(store, old, 'supersede', actor, { ref: view.id, scope: found.ref.scope });
+        return { result: step.ok ? null : step.reason, changed: step.ok };
+      };
+      const r = found.ref.scope === 'member'
+        ? withStore<string | null>(found.ref as MemberStoreRef, fn, { now: ctx.now, gate: { actor: { owner: false }, quote: { text: '', here: false } } })
+        : withStore<string | null>(found.ref, fn, { now: ctx.now });
+      out.push(r.result ? `${old} stays active beside it: ${r.result}.` : `It supersedes ${old} (contradicting rule; the sleep report lists it with Undo).`);
+    } catch (e) { out.push(`${old} stays active beside it: ${(e as Error).message}.`); }
+  }
+  if (placement.supersededBy) {
+    try {
+      withStore<null>(ref, (store) => {
+        const step = applyStatusOp(store, view.id, 'supersede', actor, { ref: placement.supersededBy, scope: ref.scope });
+        return { result: null, changed: step.ok };
+      }, { now: ctx.now });
+      out.push(`${placement.supersededBy} wins over it (decisions 6, 7): stored superseded, the sleep report lists it with Undo.`);
+    } catch (e) { out.push(`It could not be marked superseded by ${placement.supersededBy}: ${(e as Error).message}.`); }
+  }
+  if (placement.moveToPersonOffer) out.push(moveOfferLine(ctx, view));
+  return out;
 }
 
 /** Content terms with a 4-letter stem, so Turkish suffixes still meet ("yayına" / "yayınlanan"). */
@@ -885,8 +1104,11 @@ export type LearnJudgeFn = (input: JudgeInput) => Promise<JudgeOutcome>;
  * not resolve, a store that cannot be read): his words typed here go on with the term check; words
  * not found here record nothing (I1).
  */
-export async function learnJudged(rawText: string, flags: LearnFlags, ctx: LearnContext, judge: LearnJudgeFn | null = judgeRule): Promise<LearnOutcome> {
-  const scope = flags.scope;
+export async function learnJudged(rawText: string, given: LearnFlags, ctx: LearnContext, judge: LearnJudgeFn | null = judgeRule): Promise<LearnOutcome> {
+  // `person-global` is the `me` store; with no --scope (placement) the judge reads it as a project rule.
+  const norm = normalizeScope(given.scope);
+  const flags: LearnFlags = norm === 'me' ? { ...given, scope: 'me' } : given;
+  const scope = norm === 'person' ? 'me' : norm === undefined && (given.paths ?? []).length > 0 ? 'project' : flags.scope;
   const text = oneLine(rawText ?? '');
   const asked = text ? learnInputRefusal(text) : null;
   if (asked) return asked;
@@ -909,7 +1131,7 @@ export async function learnJudged(rawText: string, flags: LearnFlags, ctx: Learn
     words: quotes,
     text,
     scope,
-    rules: rules.map((v) => ({ id: v.id, scope: v.scope, ...(v.member ? { member: v.member } : {}), status: v.status as 'active' | 'proposed', text: v.text, says: v.says })),
+    rules: rules.map((v) => ({ id: v.id, scope: v.scope === 'person' ? 'me' as const : v.scope, ...(v.member ? { member: v.member } : {}), status: v.status as 'active' | 'proposed', text: v.text, says: v.says })),
   };
   const out = await judge(input);
   if (!out.verdict) {
@@ -976,6 +1198,7 @@ export function locateRule(ctx: LearnContext, id: string): { ref: StoreRef; view
 /** Which store, in words, for a receipt read from a session that may not be the rule's own. */
 function storeName(ref: StoreRef): string {
   if (ref.scope === 'me') return 'his preferences';
+  if (ref.scope === 'person') return `${ref.person ?? 'a person'}'s rules in this project`;
   if (ref.scope === 'member') return `${ref.member?.slug ?? 'a member'}'s rules`;
   return 'this project\'s rules';
 }
@@ -1001,8 +1224,17 @@ export function learnUndo(id: string, ctx: LearnContext): LearnOutcome {
     if (!found) return refuse(`no rule ${id}`);
     const own = memberWriteRefusal(ctx, found.ref);
     if (own) return refuse(own);
+    // A moved rule goes back to its old layer (C12; the one helper the card's Undo uses too), never switched off.
+    const rec = findRecord(readStore(found.ref), id);
+    const back = rec ? undoMove(ctx.contextRoot, found.ref, rec, actorOf(ctx), ctx.home) : null;
+    if (back) {
+      if (!back.ok) return refuse(back.reason);
+      bumpIndex(ctx);
+      return { code: 0, lines: [`MOVED-BACK ${id} ${back.rule.scope} ${back.rule.id}`, `Geri alındı: "${back.rule.headline}" eski yerine döndü`], id: back.rule.id, status: back.rule.status, scope: back.rule.scope };
+    }
     const r = undoRule(found.ref, id, actorOf(ctx), { locate: locator(ctx) });
     if (!r.ok) return refuse(r.reason);
+    bumpIndex(ctx);
     const lines = [`UNDONE ${id} ${found.ref.scope}`, `Geri alındı: "${r.rule.headline}"${restoredLine(r.restored)}${(r.restoredAlso ?? []).map(restoredLine).join('')}`];
     // From a session that is not the rule's own (the main Super undoing a member's rule): say which store.
     if (found.ref.scope === 'member' && sessionMemberSlug(ctx.env) !== found.ref.member?.slug) lines.push(`It was one of ${storeName(found.ref)}.`);
@@ -1058,6 +1290,7 @@ export function learnKeep(id: string, ctx: LearnContext, quote?: string): LearnO
     }
     const r = keepRule(found.ref, id, actorOf(ctx), { locate: locator(ctx), gate: gateOf(ctx, quote ? [quote] : [], true) });
     if (!r.ok) return refuse(r.reason);
+    bumpIndex(ctx);
     return receipt(ctx, r.rule, { notice: r.notice });
   } catch (e) { return storeFailure(e); }
 }
@@ -1075,6 +1308,7 @@ export function learnDrop(id: string, ctx: LearnContext, quote?: string): LearnO
     }
     const r = dropRule(found.ref, id, actorOf(ctx), { locate: locator(ctx) });
     if (!r.ok) return refuse(r.reason);
+    bumpIndex(ctx);
     const lines = [`DROPPED ${id} ${found.ref.scope}`, `Atıldı: "${r.rule.headline}"${restoredLine(r.restored)}${(r.restoredAlso ?? []).map(restoredLine).join('')}`];
     if (r.notice) lines.push(r.notice);
     return { code: 0, lines, id, status: r.rule.status, scope: found.ref.scope };
@@ -1091,6 +1325,87 @@ export interface EditFlags {
   why?: string;
   /** `sleep`: a sleep run improving a rule from his words. */
   by?: string;
+  // ── Memory tags (plan kural-yeri decision 15): a tag-only edit needs no quote, base or why. ──
+  paths?: string[];
+  always?: boolean;
+  severity?: string;
+  key?: string;
+  loadWhen?: string;
+  run?: string;
+}
+
+/** A tag-only edit (`learn edit <id> --paths …`): sleep's tagging pass and his own shell. No permission step. */
+export function learnTag(id: string, flags: EditFlags, ctx: LearnContext): LearnOutcome {
+  try {
+    const found = locateRule(ctx, id);
+    if (!found) return refuse(`no rule ${id}`);
+    const split = splitPaths(flags.paths ?? []);
+    if (split.unknown.length > 0) return unknownPathRefusal(split.unknown);
+    if (flags.severity !== undefined && !MEMORY_SEVERITIES.includes(flags.severity as MemorySeverity)) return refuse(`--severity must be one of ${MEMORY_SEVERITIES.join(', ')}`);
+    const actor = actorOf(ctx, flags.by === 'sleep' ? 'sleep' : undefined);
+    // `always` (decision 9): his own always/never rule only, never an agent-derived one.
+    // The view's severity (written, else derived once in deriveRule): the same value delivery and the index read.
+    if (flags.always === true && !found.view.always && !actor.owner) {
+      if (found.view.severity !== 'critical') return refuse(`--always is only for his own always/never rule: ${id} is not one (its words do not say always or never)`);
+    }
+    const edit = {
+      ...(flags.paths !== undefined ? { paths: split.known } : {}),
+      ...(flags.always !== undefined ? { always: flags.always } : {}),
+      ...(flags.severity !== undefined ? { severity: flags.severity as MemorySeverity } : {}),
+      ...(flags.key !== undefined ? { key: oneLine(flags.key).slice(0, 80) } : {}),
+      ...(flags.loadWhen !== undefined ? { loadWhen: oneLine(flags.loadWhen).slice(0, TEXT_LIMITS.phrase) } : {}),
+      ...(flags.run ? { run: flags.run } : {}),
+    };
+    const e = editRule(found.ref, id, edit, actor);
+    if (!e.ok && e.unchanged) return { code: 0, lines: [`TAGGED ${id} unchanged ${found.ref.scope}`, 'Nothing changed: the rule already carries these tags.'], id, status: e.unchanged.status, scope: found.ref.scope };
+    if (!e.ok) return refuse(e.reason);
+    bumpIndex(ctx);
+    const v = e.rule;
+    return {
+      code: 0,
+      lines: [`TAGGED ${id} ${v.status} ${found.ref.scope}${e.eid ? ` ${e.eid}` : ''}`, `paths: ${v.paths.join(', ') || '(none)'}${v.severity ? ` · severity ${v.severity}` : ''}${v.always ? ' · always' : ''}`],
+      id, status: v.status, scope: found.ref.scope,
+    };
+  } catch (e) { return storeFailure(e); }
+}
+
+/**
+ * `learn move <id> --to project|person[:<slug>]|person-global` (decision 6, C12): a rule changes layer
+ * with its id and his words. A person layer is only the gate's own (C5). No permission step: the sleep
+ * report lists the move with Undo.
+ */
+export function learnMove(id: string, to: string, ctx: LearnContext, opts: { run?: string } = {}): LearnOutcome {
+  try {
+    const found = locateRule(ctx, id);
+    if (!found) return refuse(`no rule ${id}`);
+    const own = memberWriteRefusal(ctx, found.ref);
+    if (own) return refuse(own);
+    const want = (to ?? '').trim();
+    let target: StoreRef;
+    if (want === 'project') target = storeRef(ctx, 'project');
+    else if (want === 'me' || want === 'person-global') {
+      const email = ctx.gitEmail !== undefined ? ctx.gitEmail : readGitIdentity(ctx.contextRoot ? dirname(ctx.contextRoot) : process.cwd()).email;
+      if (!ensureMeFile(ctx.home, email)) return refuse('~/.dreamcontext/me is a link: the personal store is refused there');
+      target = personalStoreRef(ctx.home);
+    } else if (want === 'person' || want.startsWith('person:')) {
+      if (!ctx.contextRoot) return refuse('a person layer lives in a vault: run inside one');
+      const gate = personGate(ctx.contextRoot, ctx.home);
+      if (!gate) return refuse(NO_GATE_REFUSAL);
+      const slug = want === 'person' ? gate : want.slice('person:'.length);
+      if (slug !== gate) return refuse(`a rule moves only into the person layer of whoever passes the gate here (${gate}): ${slug}'s own machine moves theirs`);
+      target = personStoreRef(ctx.contextRoot, gate, ctx.home);
+    } else {
+      return refuse('--to must be project, person (or person:<your slug>) or person-global (alias me); a member move is `learn edit <id> --scope member` at his own shell');
+    }
+    const actor = actorOf(ctx);
+    const r = moveRule(found.ref, target, id, opts.run ? { run: opts.run } : {}, actor);
+    if (!r.ok) return refuse(r.reason);
+    bumpIndex(ctx);
+    const lines = [`MOVED ${id} ${found.ref.scope} -> ${target.scope}${r.rule.id !== id ? ` as ${r.rule.id}` : ''}`, ownerLine(r.rule)];
+    // An agent's move of his personal rule into the project: everyone on the team reads it from now on.
+    if (!actor.owner && found.ref.scope === 'me' && target.scope === 'project') lines.push('Note: an agent moved his personal rule into the project: every teammate reads it now. `dreamcontext learn undo` puts it back.');
+    return { code: 0, lines, id: r.rule.id, status: r.rule.status, scope: target.scope };
+  } catch (e) { return storeFailure(e); }
 }
 
 /** Trimmed, case-insensitive: a headline "differs" only when its words do (plan r5). */
@@ -1117,6 +1432,10 @@ function editReceipt(ctx: LearnContext, before: RuleView, after: RuleView, eid: 
 }
 
 export function learnEdit(id: string, flags: EditFlags, ctx: LearnContext): LearnOutcome {
+  const tagging = flags.paths !== undefined || flags.always !== undefined || flags.severity !== undefined || flags.key !== undefined || flags.loadWhen !== undefined;
+  const ruleField = (['headline', 'text', 'says', 'at', 'doc', 'when', 'scope', 'member'] as const).some((k) => flags[k] !== undefined);
+  if (tagging && !ruleField) return learnTag(id, flags, ctx);
+  if (tagging) return refuse('tags (--paths, --always, --severity, --key, --load-when) are a change of their own: run them without the rule fields');
   try {
     const found = locateRule(ctx, id);
     if (!found) return refuse(`no rule ${id}`);
@@ -1179,20 +1498,23 @@ export function learnEdit(id: string, flags: EditFlags, ctx: LearnContext): Lear
     if (flags.doc !== undefined && !ctx.contextRoot) return refuse('--doc names a file in a vault: run inside one');
     if (flags.member !== undefined && flags.scope !== 'member') return refuse('--member goes with --scope member');
     let r: StatusChange;
-    if (flags.scope !== undefined && flags.scope !== found.ref.scope) {
-      if (flags.scope !== 'me' && flags.scope !== 'project' && flags.scope !== 'member') return refuse('--scope must be me, project or member');
+    const moveTo = normalizeScope(flags.scope);
+    if (flags.scope !== undefined && moveTo !== found.ref.scope) {
+      if (!moveTo) return refuse(SCOPE_REFUSAL);
       let target: StoreRef;
-      if (flags.scope === 'member') {
+      if (moveTo === 'person') {
+        try { target = storeRef(ctx, 'person'); } catch (e) { return refuse((e as Error).message); }
+      } else if (moveTo === 'member') {
         const m = resolveMember(ctx, flags.member);
         if (typeof m === 'string') return refuse(m);
         if (m.scope === 'project' && ctx.contextRoot) { try { ensureAgentsGitignore(ctx.contextRoot); } catch (e) { return refuse(`the member rules file cannot be kept out of git (${(e as Error).message}): nothing was moved`); } }
         target = storeRef(ctx, 'member', m);
       } else {
-        if (flags.scope === 'me') {
+        if (moveTo === 'me') {
           const email = ctx.gitEmail !== undefined ? ctx.gitEmail : readGitIdentity(ctx.contextRoot ? dirname(ctx.contextRoot) : process.cwd()).email;
           if (!ensureMeFile(ctx.home, email)) return refuse('~/.dreamcontext/me is a link: the personal store is refused there');
         }
-        target = storeRef(ctx, flags.scope);
+        target = storeRef(ctx, moveTo);
       }
       r = moveRule(found.ref, target, id, edit, actor);
     } else if (found.ref.scope === 'member' && flags.member !== undefined && flags.member !== found.ref.member?.slug) {
@@ -1204,9 +1526,11 @@ export function learnEdit(id: string, flags: EditFlags, ctx: LearnContext): Lear
         return refuse(actor.owner && !bySleep ? `nothing changed: ${id} already says this` : learnNextStep({ kind: 'edit-no-change', rule: e.unchanged }));
       }
       if (!e.ok) return refuse(e.reason);
+      bumpIndex(ctx);
       return e.eid ? editReceipt(ctx, v, e.rule, e.eid, e.notice) : receipt(ctx, e.rule, { notice: e.notice });
     }
     if (!r.ok) return refuse(r.reason);
+    bumpIndex(ctx);
     return receipt(ctx, r.rule, { notice: r.notice });
   } catch (e) { return storeFailure(e); }
 }
@@ -1298,8 +1622,8 @@ export async function learnTidy(ctx: LearnContext, opts: { dryRun?: boolean; quo
     if (Date.parse(v.created.at) >= before) { row.why = 'made after his word'; continue; }
     const others = views.filter((o) => o.v.id !== v.id).map((o) => o.v);
     const out = await judge({
-      words, text: v.text, scope: v.scope as 'me' | 'project',
-      rules: others.map((o) => ({ id: o.id, scope: o.scope, status: o.status as 'active' | 'proposed', text: o.text, says: o.says })),
+      words, text: v.text, scope: (v.scope === 'person' ? 'me' : v.scope) as 'me' | 'project',
+      rules: others.map((o) => ({ id: o.id, scope: (o.scope === 'person' ? 'me' : o.scope) as 'me' | 'project' | 'member', status: o.status as 'active' | 'proposed', text: o.text, says: o.says })),
     });
     if (!out.verdict) { row.verdict = 'no verdict'; row.why = out.cause ?? ''; continue; }
     const vd = out.verdict;
@@ -1365,6 +1689,20 @@ export function learnList(ctx: LearnContext, opts: { me?: boolean; project?: boo
     }
   }
   if (showProject) section('This project\'s rules', projectStoreRef(ctx.contextRoot!, ctx.home));
+  // The person layer: only the gate's own store (C5); a closed gate with a store on disk says so once.
+  if (showProject) {
+    const gate = personGate(ctx.contextRoot!, ctx.home);
+    if (gate) {
+      try {
+        const ref = personStoreRef(ctx.contextRoot!, gate, ctx.home);
+        section(`${gate}'s rules in this project (person layer)`, ref);
+        try { const skipped = readStore(ref).invalid_ids ?? []; if (skipped.length) lines.push(`  skipped (names another person): ${skipped.join(', ')}`); } catch { /* listed above */ }
+      } catch (e) { lines.push(`${gate}'s rules: ${(e as Error).message}`); }
+    } else {
+      const line = closedGateLine(ctx.contextRoot!, ctx.home);
+      if (line) lines.push(line);
+    }
+  }
   if (memberSlug) {
     const m = resolveMember(ctx, memberSlug);
     if (typeof m === 'string') lines.push(`Member rules: ${m}`);
@@ -1460,7 +1798,7 @@ export function registerLearnCommand(program: Command): void {
     .command('learn')
     .argument('[text]', 'The rule, one line, never stricter than his words')
     .description('Store a rule he stated (his preference, this project\'s rule, or how one AI Team member works) and print the line to repeat to him')
-    .option('--scope <scope>', 'me (how to work with him in general, every project) | project (one product or project) | member (how this member works, every project it works in)')
+    .option('--scope <scope>', 'project (this product) | person (his own preference, in this project) | person-global, alias me (how to work with him, every project) | member (how this member works, every project it works in). Absent: placed by its paths')
     .option('--quote <words>', 'His words the rule comes from, copied verbatim (repeatable)', collect, [])
     .option('--headline <text>', 'The rule itself in at most 60 characters')
     .option('--says <phrases>', 'Other ways he says it, in his languages, split by |')
@@ -1473,6 +1811,13 @@ export function registerLearnCommand(program: Command): void {
     .option('--doc <path>', 'A long-form pattern in this vault the rule links to')
     .option('--member <slug>', 'With --scope member: the member whose rule this is (default: this session\'s member)')
     .option('--by <who>', 'sleep (a sleep run proposing from his words)')
+    .option('--paths <paths...>', 'Event paths it is loaded on (root or root/leaf, e.g. design/ui engineering/release); a new rule needs them')
+    .option('--always', 'His own always/never rule: one line at session start, full text on its event (his words only)')
+    .option('--key <slug>', 'English slug (derived from the headline when absent)')
+    .option('--load-when <hint>', 'English hint of when to load it (derived from the paths when absent)')
+    .option('--for-everyone', 'A teammate said it for everyone: a project rule the owner may move to his own layer')
+    .option('--contradicts <id>', 'A rule this one contradicts (repeatable): placement decides which stays in force', collect, [])
+    .option('--run <id>', 'The sleep tagging run writing it')
     .option('--json', 'Machine-readable receipt')
     // `learn` and its subcommands share option names (--quote, --headline, --scope, --by, ...), and
     // commander hands a flag typed after the subcommand name to the PARENT that declares it: `learn
@@ -1496,8 +1841,8 @@ export function registerLearnCommand(program: Command): void {
       // `--replaces` repeated is a merge: the first id stays the one every reader knows.
       const [first, ...rest] = raw.replaces ?? [];
       const opts: LearnFlags & { json?: boolean } = { ...raw, replaces: first, alsoReplaces: rest.length ? rest : undefined };
-      // `refuseIfProposed` is the judge path's, never a flag a caller passes.
-      print(await learnJudged(text, { ...opts, refuseIfProposed: undefined }, liveContext()), opts.json);
+      // `refuseIfProposed` is the judge path's, never a flag a caller passes; a command call names its paths.
+      print(await learnJudged(text, { ...opts, refuseIfProposed: undefined, requirePaths: true }, liveContext()), opts.json);
     });
 
   learnCmd
@@ -1558,7 +1903,21 @@ export function registerLearnCommand(program: Command): void {
     .option('--quote <words>', 'His words behind the change, verbatim (repeatable); an agent must pass them', collect, [])
     .option('--why <line>', 'What his words add, one line; an agent must pass it')
     .option('--by <who>', 'sleep (a sleep run improving a rule from his words)')
+    .option('--paths <paths...>', 'Tag: the event paths it is loaded on (a tag-only edit needs no quote)')
+    .option('--always', 'Tag: his own always/never rule')
+    .option('--severity <level>', 'Tag: critical | high | normal | low')
+    .option('--key <slug>', 'Tag: English slug')
+    .option('--load-when <hint>', 'Tag: English hint of when to load it')
+    .option('--run <id>', 'The sleep tagging run writing it')
     .action((id: string, opts: EditFlags) => print(learnEdit(id, opts, liveContext())));
+
+  learnCmd
+    .command('move')
+    .argument('<id>', 'Rule id')
+    .description('Move a rule to another layer, keeping its id and his words (project, person, person-global)')
+    .requiredOption('--to <layer>', 'project | person (your own layer in this project) | person-global (alias me)')
+    .option('--run <id>', 'The sleep tagging run writing it')
+    .action((id: string, opts: { to: string; run?: string }) => print(learnMove(id, opts.to, liveContext(), { run: opts.run })));
 
   learnCmd
     .command('log')

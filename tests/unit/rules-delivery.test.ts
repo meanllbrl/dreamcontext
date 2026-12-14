@@ -8,7 +8,7 @@ import {
 } from '../../src/lib/rules-store.js';
 import {
   DISPATCH_RULES_OPEN, actKind, actRefusal, appendToDispatch, deliverForTurn, foldLines, helperLines,
-  momentLines, preferencesBlock, promptSurface,
+  momentLines, preferencesBlock, promptSurface, rulesInForce,
 } from '../../src/lib/rules-delivery.js';
 import { firstActInSession } from '../../src/lib/hook-delivery.js';
 import { HOOK_OUTPUT_MAX_CHARS } from '../../src/lib/snapshot-budget.js';
@@ -216,5 +216,83 @@ describe('rules-delivery: before something that cannot be taken back (criterion 
     expect(firstActInSession('s-1', 'git push', home)).toBe(true);
     expect(firstActInSession('s-2', 'npm publish', home)).toBe(true);
     expect(firstActInSession('', 'npm publish', home)).toBe(false);
+  });
+});
+
+describe('per-record delivery (plan kural-yeri C1, decisions 9 and 12)', () => {
+  /** A rule with tags on its create event (what `learn --paths` writes). */
+  function tagged(scope: RuleScope, headline: string, tags: Partial<RuleEvent>, opts: { at?: AtTag; text?: string } = {}): RuleRecord {
+    const r = rule(scope, headline, opts);
+    Object.assign(r.events[0]!, tags);
+    return r;
+  }
+
+  it('zero tagged records: the block is byte for byte today\'s', () => {
+    const c: RuleRecord = { ...rule('project', 'Run the linter before a push'), id: 'aaaaaaaaaa' };
+    const d: RuleRecord = { ...rule('project', 'Numbers first in a report', { text: 'Numbers first, then the story' }), id: 'bbbbbbbbbb' };
+    writeStore(projectStoreRef(ctx, home), { version: 1, rules: [c, d] });
+    const block = preferencesBlock(ctx, { home: join(tmp, 'nobody'), now: NOW });
+    const lines = block!.split('\n');
+    expect(lines.slice(0, 3)).toEqual([
+      '### His preferences (learned rules, `dreamcontext learn`)',
+      '',
+      'Every rule below is in force. Follow each one; edit one by its id (`learn --same|--replaces <id>`), never add a twin.',
+    ]);
+    expect(lines.slice(3).sort()).toEqual([
+      '- Numbers first in a report [bbbbbbbbbb, this project]',
+      '- Run the linter before a push [aaaaaaaaaa, this project]',
+    ]);
+  });
+
+  it('a tagged rule rides by position only when always (one line) or critical (in full)', () => {
+    const untagged = rule('project', 'Untagged rule stays');
+    const normal = tagged('project', 'Tagged normal rule', { paths: ['design/ui'] });
+    const crit = tagged('project', 'Tagged critical rule', { paths: ['engineering/release'], severity: 'critical' }, { text: 'Never push without the tests green' });
+    const always = tagged('project', 'Tagged always rule', { paths: ['communication/owner'], always: true }, { text: 'Always answer him in Turkish, briefly' });
+    const unknownLeaf = tagged('project', 'Rule on an unknown leaf', { paths: ['design/holograms'] });
+    writeStore(projectStoreRef(ctx, home), { version: 1, rules: [untagged, normal, crit, always, unknownLeaf] });
+    const block = preferencesBlock(ctx, { home: join(tmp, 'nobody'), now: NOW })!;
+    expect(block).toContain(untagged.id);
+    expect(block).not.toContain(normal.id);
+    expect(block).toContain(`Tagged critical rule [${crit.id}, this project]: Never push without the tests green`);
+    expect(block).toContain(`- Tagged always rule [${always.id}, this project]`);
+    expect(block).not.toContain('Always answer him in Turkish, briefly');
+    // A path this CLI does not know keeps today's delivery (criterion 8).
+    expect(block).toContain(unknownLeaf.id);
+    const turn = deliverForTurn(ctx, { surface: 'owner', prompt: 'hello' }, { home: join(tmp, 'nobody'), now: NOW });
+    expect(turn.always.join('\n')).toContain(always.id);
+    expect([...turn.always, ...turn.moment, ...turn.matched].join('\n')).not.toContain(normal.id);
+  });
+
+  it('no event wrote a severity: his never/always words make a tagged rule critical in the view, so it rides in full', () => {
+    const never = tagged('project', 'Never push on Fridays', { paths: ['engineering/release'] }, { text: 'Never push on Fridays, the release waits' });
+    const plain = tagged('project', 'Push from the release branch', { paths: ['engineering/release'] });
+    writeStore(projectStoreRef(ctx, home), { version: 1, rules: [never, plain] });
+    const r = rulesInForce(ctx, { home: join(tmp, 'nobody'), now: NOW });
+    expect(r.active.find((v) => v.id === never.id)!.severity).toBe('critical');
+    expect(r.active.find((v) => v.id === plain.id)!.severity).toBe('high');
+    const block = preferencesBlock(ctx, { home: join(tmp, 'nobody'), now: NOW })!;
+    expect(block).toContain(`Never push on Fridays [${never.id}, this project]: Never push on Fridays, the release waits`);
+    expect(block).not.toContain(plain.id);
+  });
+
+  it('a tagged always rule never rides per-message relevance; an untagged one still matches its job', () => {
+    const job = 'Write the release notes for the orchard pricing page and check the copy tone';
+    const untagged = rule('project', 'Release notes copy tone stays plain');
+    const taggedNormal = tagged('project', 'Release notes pricing copy tone short', { paths: ['writing/copy'] });
+    writeStore(projectStoreRef(ctx, home), { version: 1, rules: [untagged, taggedNormal] });
+    const d = deliverForTurn(ctx, { surface: 'dispatch', tool_input: { prompt: job } }, { home: join(tmp, 'nobody'), now: NOW });
+    expect(d.matched.join('\n')).not.toContain(taggedNormal.id);
+  });
+
+  it('the act refusal keeps today\'s text for an untagged act rule; a tagged act rule waits for its detector', () => {
+    const untagged = rule('project', 'Bump the version before publish', { at: 'act' });
+    const taggedAct = tagged('project', 'Publish only from main', { paths: ['engineering/release'] }, { at: 'act' });
+    writeStore(projectStoreRef(ctx, home), { version: 1, rules: [untagged, taggedAct] });
+    const d = deliverForTurn(ctx, { surface: 'act', tool_name: 'Bash', tool_input: { command: 'npm publish' } }, { home: join(tmp, 'nobody'), now: NOW });
+    const text = actRefusal('npm publish', d)!;
+    expect(text.startsWith('Not run yet: this is `npm publish`')).toBe(true);
+    expect(text).toContain(untagged.id);
+    expect(text).not.toContain(taggedAct.id);
   });
 });

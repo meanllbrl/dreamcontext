@@ -13,7 +13,7 @@
 
 /** The one line the prompt hook prints when he asked for a rule to be remembered. */
 export const REMEMBER_INTENT_LINE =
-  'He asked you to remember a rule: run `dreamcontext learn` before this turn ends, then repeat its line.';
+  'He asked you to remember a rule: run `dreamcontext learn` (with `--paths <event path>`) before this turn ends, then repeat its line.';
 
 const L = 'a-z0-9çğıöşü';
 /** Not followed by another letter: JS `\b` does not know Turkish letters. */
