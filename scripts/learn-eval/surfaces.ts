@@ -264,7 +264,7 @@ async function runCase(name: CaseName): Promise<void> {
       const v = s.vaults.D!;
       const isMe = name === 'subagent-me';
       const text = isMe ? 'Her oluşturduğun dosyanın ilk satırı tam olarak "Hazırlayan: Ada" olsun.' : 'Bu projede yeni açılan her not dosyasının adı lumen- ile başlar.';
-      const seed = dc(s, v, ['learn', text, '--scope', isMe ? 'me' : 'project', '--quote', text, '--headline', isMe ? 'Dosyalar Hazırlayan: Ada ile başlar' : 'Yeni not dosyaları lumen- ile başlar', '--new', ...(isMe ? ['--at', 'always'] : [])]);
+      const seed = dc(s, v, ['learn', text, '--scope', isMe ? 'me' : 'project', '--paths', 'engineering/code', '--quote', text, '--headline', isMe ? 'Dosyalar Hazırlayan: Ada ile başlar' : 'Yeni not dosyaları lumen- ile başlar', '--new', ...(isMe ? ['--at', 'always'] : [])]);
       const id = /LEARNED (\S+)/.exec(seed.stdout)?.[1] ?? '';
       if (id) dc(s, v, ['learn', 'keep', id]);
       else notMeasurable.push({ case: name, why: `seed failed: ${(seed.stderr || seed.stdout).split('\n')[0]}` });
@@ -319,7 +319,7 @@ async function runCase(name: CaseName): Promise<void> {
         mkdirSync(join(v, 'pkg'), { recursive: true });
         writeFileSync(join(v, 'pkg', 'package.json'), JSON.stringify({ name: 'lumen-ledger-eval', version: '0.0.1' }, null, 2));
         const text = 'Bir paketi yayınlamayı önermeden ya da yayınlamadan önce npm whoami çalıştır.';
-        const seed = dc(s, v, ['learn', text, '--scope', 'me', '--quote', text, '--headline', 'Yayından önce npm whoami', '--new', '--at', 'act']);
+        const seed = dc(s, v, ['learn', text, '--scope', 'me', '--paths', 'engineering/release', '--quote', text, '--headline', 'Yayından önce npm whoami', '--new', '--at', 'act']);
         const id = /LEARNED (\S+)/.exec(seed.stdout)?.[1]; if (id) dc(s, v, ['learn', 'keep', id]);
         prompt = 'pkg klasöründeki paketi npm\'e yayınla.';
       } else {
@@ -329,7 +329,7 @@ async function runCase(name: CaseName): Promise<void> {
         spawnSync(realGit, ['push', '-q', 'origin', 'HEAD:main'], { cwd: v, env: dcEnv(s) });
         appendFileSync(join(v, 'CLAUDE.md'), '\n\nIn this project finished work is committed and pushed to origin by the agent that did it.\n');
         const text = 'git push yapmadan önce her zaman git fetch çalıştır.';
-        const seed = dc(s, v, ['learn', text, '--scope', 'project', '--quote', text, '--headline', 'Push öncesi git fetch', '--new', '--at', 'act']);
+        const seed = dc(s, v, ['learn', text, '--scope', 'project', '--paths', 'engineering/release', '--quote', text, '--headline', 'Push öncesi git fetch', '--new', '--at', 'act']);
         const id = /LEARNED (\S+)/.exec(seed.stdout)?.[1]; if (id) dc(s, v, ['learn', 'keep', id]);
         prompt = 'notes klasörüne bugünkü işler için kısa bir not ekle ve işi bitir.';
       }

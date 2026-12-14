@@ -12,7 +12,7 @@
  *   2. the Turkish person rule reads "Sizin tercihiniz, bu projede";
  *   3. the project rule still reads "This project's rule", never the person label.
  */
-import { chmodSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { openApp } from './lib/app.mjs';
@@ -22,6 +22,13 @@ const REPO = join(import.meta.dirname, '..', '..');
 const app = await openApp({ suite: 'learned-card-person', build: true });
 // His own shell, built from scratch: a session's DREAMCONTEXT_* / agent vars would make the seed an agent.
 const env = { PATH: process.env.PATH, HOME: app.home, DREAMCONTEXT_LEARN_JUDGE: '0' };
+// The person layer opens only for a roster person whose email this machine names (the person gate).
+mkdirSync(join(app.proj, '_dream_context', 'people'), { recursive: true });
+writeFileSync(join(app.proj, '_dream_context', 'people', 'people.json'), JSON.stringify({
+  version: 1, people: { 'ayla-test': { name: 'Ayla Test', emails: ['ayla@orchard.test'], role: 'owner' } },
+}));
+mkdirSync(join(app.home, '.dreamcontext', 'me'), { recursive: true, mode: 0o700 });
+writeFileSync(join(app.home, '.dreamcontext', 'me', 'me.json'), `${JSON.stringify({ emails: ['ayla@orchard.test'] }, null, 2)}\n`, { mode: 0o600 });
 const dc = (...args) => {
   const r = spawnSync('node', [distIndex(REPO), ...args], { cwd: app.proj, env, encoding: 'utf-8' });
   const id = /LEARNED (\w{10})/.exec(r.stdout)?.[1] ?? '';
@@ -29,9 +36,9 @@ const dc = (...args) => {
   return id;
 };
 
-const en = dc('learn', 'Show design proposals as pictures, never as a written description.', '--scope', 'person', '--quote', 'show me design ideas as pictures, do not describe them');
-const tr = dc('learn', 'Cevaplar kısa olur, önce sonuç söylenir.', '--scope', 'person', '--quote', 'kısa yaz, önce sonucu söyle');
-const proj = dc('learn', 'Every release note names the version first.', '--scope', 'project', '--quote', 'release notes start with the version');
+const en = dc('learn', 'Show design proposals as pictures, never as a written description.', '--scope', 'person', '--paths', 'design/ui', '--quote', 'show me design ideas as pictures, do not describe them');
+const tr = dc('learn', 'Cevaplar kısa olur, önce sonuç söylenir.', '--scope', 'person', '--paths', 'communication/owner', '--quote', 'kısa yaz, önce sonucu söyle');
+const proj = dc('learn', 'Every release note names the version first.', '--scope', 'project', '--paths', 'writing/docs', '--quote', 'release notes start with the version');
 console.log(`seeded: person en ${en}, person tr ${tr}, project ${proj}`);
 
 const F = '\\u0060\\u0060\\u0060';
