@@ -71,9 +71,9 @@ export interface ShortlistOpts {
 
 /**
  * e5's few additions to a turn's list (plan anlamca-arama-geri D1, D7). e5 never re-orders or replaces the
- * keyword list: union of keywords and e5 grew the judge's list from 24 to 45 and cost Tilki 4-5 pts of useful
+ * keyword list: union of keywords and e5 grew the judge's list from 24 to 45 and cost the second repo 4-5 pts of useful
  * share, and capping a fused list lost needed files. Replayed offline on both repos (15 Dec), 5 additions on
- * every turn held 2 more needed dreamcontext files and 14 more useful Tilki files than keywords alone, at +5
+ * every turn held 2 more needed dreamcontext files and 14 more useful second-repo files than keywords alone, at +5
  * candidates; adding only when keywords found nothing strong changed nothing (1-2 such turns in 80).
  */
 export const E5_TURN_ADD = 5;
@@ -82,7 +82,7 @@ export const E5_TURN_ADD = 5;
  * e5 on the per-message turn (plan anlamca-arama-geri D9/D10): on only when the paid measurement on both
  * repos showed it catches more needed files without costing useful share, tokens or time. Off, every
  * `judgeShortlist` path is the installed cut's keyword-only shortlist and no model loads on a turn.
- * Off since the 15 Dec measurement (tmp/olcum/anlamca-arama/RESULTS.md): Tilki caught more right files, but
+ * Off since the 15 Dec measurement (tmp/olcum/anlamca-arama/RESULTS.md): the second repo caught more right files, but
  * its child and member turns grew past +15 % recall tokens and dreamcontext caught no more needed files.
  */
 export const HOOK_DENSE_E5: boolean = false;
