@@ -41,7 +41,7 @@ import { appendSubagentStep } from './subagent-log.js';
 import { isInjectedUserText } from './codex-history.js';
 import { isCardFeedbackText } from '../chat-view-spec.js';
 import { expandSlash, slashCommandNames } from './slash.js';
-import { codexStorePlan, planLaunchArgs } from '../codex-mcp.js';
+import { codexStorePlan, planArgv, planLaunchArgs, probeCodexMcp, type CodexLiveServer } from '../codex-mcp.js';
 import { POLICY_GATE_ENV, SURFACE_ENV, capacityStep, capacityUntil, defaultSentId, getAdapter, markCapacity, shortPolicy, type FallbackFrame, type ModelInfo, type SurfacePolicy } from '../agent-runtime/index.js';
 
 export type AppContext = { key: string; text: string };
@@ -262,6 +262,8 @@ export interface StdioDeps {
   readonly codexKit?: (o: CodexKitOptions) => CodexKit;
   /** Tests: stands in for `codex mcp list --json`. */
   readonly listMcp?: () => CodexListedServer[] | null;
+  /** Tests: stands in for a transient Codex's `mcpServerStatus/list` (the sign-in state per server). */
+  readonly probeAuth?: typeof probeCodexMcp;
   /** Called by `/clear` after the fresh thread opened (consumes the handoff record). What it
    *  returns rides the NEXT turn as untrusted app context (the handoff banner). */
   readonly onRotated?: (nativeThreadId: string) => AppContext[] | void;
@@ -330,8 +332,10 @@ const ACK_STOP_MS = 1_000;
  * seconds to start, and a `failed` there told the pane, the health hook and the agent that working
  * servers were broken, and stopped the server's settle polling while they were still starting.
  */
-export function codexMcpRow(name: string, count: number | null | undefined): Record<string, unknown> {
+export function codexMcpRow(name: string, count: number | null | undefined, needsAuth = false): Record<string, unknown> {
   if (typeof count !== 'number') return { name, scope: 'dynamic', status: 'pending' };
+  // No tools, and Codex's own server status says it holds no sign-in: the state a Claude chat shows too.
+  if (count === 0 && needsAuth) return { name, scope: 'dynamic', status: 'needs-auth' };
   return { name, scope: 'dynamic', status: count > 0 ? 'connected' : 'failed', tools: Array.from({ length: count }, () => ({})) };
 }
 
@@ -596,10 +600,31 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
     if (args.tool !== 'codex') return [];
     const names = [...new Set([...(deps.brain ? ['dreamcontext'] : []), ...leanMcpNames(args.mcpConfig), ...(storePlan?.routes.map((r) => r.name) ?? [])])];
     const counts = await session.mcpToolCounts(names);
+    // A server that answered with no tools may just be signed out: Codex's own status says which.
+    const silent = names.filter((n) => counts.get(n) === 0);
+    const auth = silent.length ? codexSignedOut() : null;
     return [
-      ...names.map((name) => codexMcpRow(name, counts.get(name))),
+      ...names.map((name) => {
+        // Never wait for the sign-in read: until it lands a tool-less server is pending (the settle asks again).
+        if (counts.get(name) === 0 && auth?.rows === undefined) return { name, scope: 'dynamic', status: 'pending' };
+        return codexMcpRow(name, counts.get(name), auth?.rows?.some((r) => r.name === name && r.authStatus === 'not_logged_in') === true);
+      }),
       ...(storePlan?.left ?? []).filter((l) => !names.includes(l.name)).map((l) => ({ name: l.name, scope: 'dynamic', status: 'failed' })),
     ];
+  };
+  // One transient Codex tells which tool-less servers hold no sign-in. Read in the background, one at a
+  // time, refreshed after 15 s; the status ask answers from the last read and never waits for it.
+  // rows: undefined = no read finished yet, null = the read failed (the old `failed`).
+  let authRead: { at: number; rows: CodexLiveServer[] | null | undefined } = { at: 0, rows: undefined };
+  let authFlight = false;
+  const codexSignedOut = (): { rows: CodexLiveServer[] | null | undefined } => {
+    if (!authFlight && Date.now() - authRead.at > 15_000) {
+      authFlight = true;
+      void (deps.probeAuth ?? probeCodexMcp)({ bin: binaryPath ?? (process.platform === 'win32' ? 'codex.cmd' : 'codex'), argv: storePlan ? planArgv(storePlan) : [], env: scrubbedCodexEnv(childEnv), cwd: args.cwd, deadlineMs: 20_000 })
+        .catch(() => null)
+        .then((rows) => { authRead = { at: Date.now(), rows }; authFlight = false; });
+    }
+    return authRead;
   };
   const relayPlan = hostRelayPlan({ policyStart: codexPolicyStart, mode: startMode, policy, cwd: args.cwd, privateTmp, env: childEnv });
   const relayDir = relayPlan?.dir ?? '';
