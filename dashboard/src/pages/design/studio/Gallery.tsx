@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useApi, useVault } from '../../../context/VaultContext';
 import { revealLabel } from '../../../lib/reveal';
 import { useI18n } from '../../../context/I18nContext';
+import { ChevronGlyph, SidePanelGlyph } from './ViewerGlyphs';
 import { LoadingSkeleton } from '../../../components/common/LoadingSkeleton';
 import { DesignFrame } from '../DesignFrame';
 import { useCardPage, useDesignState } from '../useDesign';
@@ -370,13 +371,21 @@ function FullGlyph({ out }: { out: boolean }) {
     : <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden><path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4" /></svg>;
 }
 
-/** The three buttons every viewer carries: the bottom bar fold, the comments fold, full screen. */
+/** The icon buttons every viewer carries on its top bar: the comments column fold and full screen. */
 export function ViewerChromeButtons({ c, narrow, t }: { c: ViewerChrome; narrow: boolean; t: T }) {
   return (
     <>
-      {!narrow && <button type="button" className="dsn-btn" aria-pressed={c.bar} onClick={c.toggleBar} title={t('std.barToggle')} data-testid="std-fold-bar">{t('std.bar')}</button>}
-      {!narrow && <button type="button" className="dsn-btn" aria-pressed={c.side} onClick={c.toggleSide} title={t('std.sideToggle')} data-testid="std-fold-side">{t('studio.comments')}</button>}
+      {!narrow && <button type="button" className="dsn-icon-btn" aria-pressed={c.side} onClick={c.toggleSide} aria-label={t('std.sideToggle')} title={t('std.sideToggle')} data-testid="std-fold-side"><SidePanelGlyph /></button>}
       <button type="button" className="dsn-icon-btn" onClick={() => c.setFull(!c.full)} aria-label={c.full ? t('std.fullExit') : t('std.full')} title={`${c.full ? t('std.fullExit') : t('std.full')} (F)`} data-testid="std-full"><FullGlyph out={c.full} /></button>
     </>
+  );
+}
+
+/** The edit bar's handle, at the foot of the stage like a timeline's: it folds the bar above it. */
+export function EditBarHandle({ c, t }: { c: ViewerChrome; t: T }) {
+  return (
+    <button type="button" className="std-bar-handle" aria-pressed={c.bar} onClick={c.toggleBar} title={t('std.barToggle')} data-testid="std-fold-bar">
+      <ChevronGlyph up={!c.bar} /> {t('std.bar')}
+    </button>
   );
 }

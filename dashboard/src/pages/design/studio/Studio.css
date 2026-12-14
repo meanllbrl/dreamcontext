@@ -182,3 +182,10 @@
 .std-ctx button { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--color-text); font: inherit; text-align: left; cursor: pointer; }
 .std-ctx button:hover { background: var(--color-bg-tertiary); }
 .std-ctx-note { position: fixed; right: var(--space-4); bottom: var(--space-4); z-index: 50; }
+
+/* ─── the edit bar's handle (foot of the stage) and the spinning render icon ─── */
+.std-bar-handle { align-self: center; display: inline-flex; align-items: center; gap: var(--space-1); padding: 2px var(--space-3); border: 0; border-radius: var(--radius-md); background: transparent; color: var(--color-text-secondary); font: inherit; font-size: var(--font-size-xs); cursor: pointer; }
+.std-bar-handle:hover, .std-bar-handle:focus-visible { background: var(--color-bg-secondary); color: var(--color-text); }
+.std-spin { animation: std-spin 0.9s linear infinite; }
+@keyframes std-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .std-spin { animation: none; } }
