@@ -24,13 +24,13 @@ import { useDesignState } from './design/useDesign';
 import { ComponentPage, ThemePage } from './design/SystemPages';
 import { FlowOverview } from './design/studio/FlowOverview';
 import {
-  NARROW_PX, OVERVIEW, componentTree, designOfFlow, designsOf, flowOf, fmt, parseViewId, playOrder, screenOf, screenTitle, viewId,
+  NARROW_PX, OVERVIEW, assetCrumbFolder, componentTree, designOfFlow, designsOf, flowOf, fmt, parseViewId, playOrder, screenOf, screenTitle, viewId,
   type DesignStateDto, type DesignView, type LibraryFilter,
 } from './design/designModel';
 import { LibraryPage } from './design/studio/LibraryPage';
 import { DesignSections, HomePage, areaName, type LibraryPreset } from './design/studio/Gallery';
 import { AssetPage } from './design/studio/AssetPage';
-import { useAssetTitle } from './design/studio/studioApi';
+import { useAssetInfo } from './design/studio/studioApi';
 import './DesignPage.css';
 import './design/studio/Studio.css';
 
@@ -62,7 +62,11 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [bar, setBar] = useState<HTMLDivElement | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const assetTitle = useAssetTitle(view.kind === 'asset' ? view.slug : null);
+  const assetInfo = useAssetInfo(view.kind === 'asset' ? view.slug : null);
+  const assetTitle = assetInfo?.title ?? null;
+  // C7 studio-yapi: an image that moved into its design opens as that screen.
+  const movedTo = view.kind === 'asset' ? assetInfo?.moved ?? null : null;
+  useEffect(() => { if (movedTo) setView({ kind: 'screen', flow: movedTo.flow, key: movedTo.key }); }, [movedTo?.flow, movedTo?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   const openLibrary = useCallback((p: Omit<LibraryPreset, 'n'>) => { setPreset((cur) => ({ ...p, n: (cur?.n ?? 0) + 1 })); setLibKey((k) => k + 1); setView({ kind: 'library', filter: 'all' }); }, []);
 
   // Comment mode stays across a screen and its prototype; any other move (another part, the theme) ends it.
@@ -102,7 +106,7 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
     return <div className="dsn-page" ref={pageRef}>{tree}{design.isError ? <p className="dsn-empty-note" role="alert">{fmt(t('studio.loadFailed'), { why: (design.error as Error)?.message ?? '' })}</p> : <LoadingSkeleton shape="canvas" label={t('studio.loading')} />}</div>;
   }
 
-  const crumbs = crumbsOf(state, view, vault ?? '', t, assetTitle);
+  const crumbs = crumbsOf(state, view, vault ?? '', t, assetTitle, assetInfo?.folders ?? []);
   // No system and no flow: the Design side is empty, but the Library (and an asset) still opens.
   const empty = !state.system && state.flows.length === 0 && view.kind !== 'library' && view.kind !== 'asset';
 
@@ -170,7 +174,7 @@ function designCrumb(s: DesignStateDto, flow: string): Crumb[] {
   return d && d.sections.length > 1 ? [{ label: areaName(d.name), to: { kind: 'design', id: d.id } }] : [];
 }
 
-function crumbsOf(s: DesignStateDto, v: DesignView, project: string, t: T, assetTitle: string | null): Crumb[] {
+function crumbsOf(s: DesignStateDto, v: DesignView, project: string, t: T, assetTitle: string | null, assetFolders: readonly string[] = []): Crumb[] {
   const root: Crumb = { label: t('std.home'), to: OVERVIEW };
   const components: Crumb = { label: t('std.parts'), to: { kind: 'overview', tab: 'components' } };
   void project;
@@ -197,7 +201,11 @@ function crumbsOf(s: DesignStateDto, v: DesignView, project: string, t: T, asset
     }
     case 'theme': return [components, { label: t('studio.theme') }];
     case 'library': return v.filter === 'all' ? [root, { label: t('std.filter.all') }] : [root, { label: t(`std.filter.${v.filter}`) }];
-    case 'asset': return [root, { label: assetTitle ?? v.slug }];
+    case 'asset': {
+      // C8 studio-yapi: Home / <folder> / <title>: the folder it was opened from, else its first one.
+      const folder = assetCrumbFolder(v, assetFolders);
+      return folder ? [root, { label: folder, to: { kind: 'folder', name: folder } }, { label: assetTitle ?? v.slug }] : [root, { label: assetTitle ?? v.slug }];
+    }
   }
 }
 

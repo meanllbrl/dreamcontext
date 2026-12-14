@@ -18,10 +18,14 @@ import { foldPlan } from '../../lib/whiteboards/design-devices.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createFlow, initSystem, repairDesignRoles, requireSystem, setBoardRole } from '../../lib/whiteboards/design-roles.js';
+import { createFlow, initSystem, repairDesignRoles, requireSystem, setBoardRole, systemBoard } from '../../lib/whiteboards/design-roles.js';
 import { keepBeforeUpsert, listScreenVersions, screenVersion } from '../../lib/whiteboards/design-versions.js';
-import { addLink } from '../../lib/whiteboards/design-link-add.js';
-import { designState, stateCounts, OTHER_GROUP } from '../../lib/whiteboards/design-state.js';
+import { designState, designsOf, stateCounts, OTHER_GROUP } from '../../lib/whiteboards/design-state.js';
+import { linkArea, linkPart, linkScreen, parseArea, unlinkArea } from '../../lib/whiteboards/design-link-write.js';
+import { writePictureScreen } from '../../lib/whiteboards/design-picture-write.js';
+import { pictureHtml } from '../../lib/whiteboards/design.js';
+import { listWhiteboards, setWhiteboardGroup, topFolder } from '../../lib/whiteboards/store.js';
+import { movedProblems } from '../../lib/studio/moved.js';
 import { designOf, upsertMaster } from '../../lib/whiteboards/design-ops.js';
 
 function run<A extends unknown[]>(fn: (...args: A) => Promise<void> | void): (...args: A) => Promise<void> {
@@ -76,7 +80,9 @@ function askedLevel(file: string, level: string | undefined): string | undefined
 }
 
 function printStatus(root: string, json: boolean): void {
-  const s = designState(root);
+  const base = designState(root);
+  // C7 studio-yapi: a moved Studio asset whose screen is gone (assets are read here, not in the cached state).
+  const s = { ...base, problems: [...base.problems, ...movedProblems(root, base)] };
   const counts = stateCounts(s);
   if (json) {
     console.log(JSON.stringify({ ...s, counts }, null, 2));
@@ -127,29 +133,47 @@ export function registerDesignCommand(program: Command): void {
 
   const flow = design.command('flow').description('Flows: one board per flow, its screens drawn in the system\'s theme');
   flow.command('create <name>')
-    .description('A new flow board taking its theme from the system (refused without a system)')
+    .description('A new flow board taking its theme from the system, as a section of a design (refused without a system)')
+    .option('--design <name>', 'The design it is a section of (its folder; made when new). Without it: the project\'s one design')
     .option('--lang <en|tr>', 'Section titles', 'en')
     .option('--json', 'Machine-readable output')
-    .action(run(async (name: string, opts: { lang: string; json?: boolean }) => {
-      const r = await createFlow(ensureContextRoot(), name, { lang: opts.lang === 'tr' ? 'tr' : 'en' });
-      if (opts.json) { console.log(JSON.stringify(r, null, 2)); return; }
-      console.log(chalk.green('✓') + ` Flow ${chalk.bold(r.slug)} made; it draws in ${r.system}'s theme.`);
+    .action(run(async (name: string, opts: { lang: string; design?: string; json?: boolean }) => {
+      const root = ensureContextRoot();
+      const placed = designFor(root, opts.design);
+      const r = await createFlow(root, name, { lang: opts.lang === 'tr' ? 'tr' : 'en', folder: placed.design });
+      if (opts.json) { console.log(JSON.stringify({ ...r, design: placed.design }, null, 2)); return; }
+      console.log(chalk.green('✓') + ` Flow ${chalk.bold(r.slug)} made in ${chalk.bold(placed.design)}${placed.why ? chalk.dim(` (${placed.why})`) : ''}; it draws in ${r.system}'s theme.`);
       console.log(chalk.dim(`  Screens: dreamcontext design master ${r.slug} <screen> --file <x.html> --level screen, then design screen ${r.slug} <screen> --group "<group>" --step 1`));
     }));
 
   design.command('role <board> <role>')
-    .description('Give an existing board its place: system (refused when the project has one) or flow (takes the system\'s theme)')
+    .description('Give an existing board its place: system (refused when the project has one) or flow (takes the system\'s theme; a section of a design)')
+    .option('--design <name>', 'A flow: the design it is a section of (a board already in a design stays there)')
     .option('--json', 'Machine-readable output')
-    .action(run(async (board: string, role: string, opts: { json?: boolean }) => {
+    .action(run(async (board: string, role: string, opts: { design?: string; json?: boolean }) => {
       if (role !== 'system' && role !== 'flow') throw new WhiteboardValidationError(`role is system or flow (got '${role}')`);
-      const r = await setBoardRole(ensureContextRoot(), board, role);
-      if (opts.json) { console.log(JSON.stringify({ board, role, ...r }, null, 2)); return; }
-      console.log(chalk.green('✓') + ` ${board} is ${role === 'system' ? 'the design system' : 'a flow'}${r.changed ? '' : ' (it already was)'}${r.themeFrom ? `; it draws in ${r.themeFrom}'s theme` : ''}.`);
+      const root = ensureContextRoot();
+      let placed: { design: string; why: string | null } | null = null;
+      if (role === 'flow') {
+        const row = listWhiteboards(root).find((b) => b.slug === board);
+        const top = topFolder(row?.group ?? null);
+        if (top && !opts.design) placed = { design: top, why: 'it already sits there' };
+        else {
+          placed = designFor(root, opts.design, board);
+          if (!top || topFolder(placed.design) !== top) await setWhiteboardGroup(root, board, placed.design, { by: 'agent', force: true });
+        }
+      }
+      const r = await setBoardRole(root, board, role);
+      if (opts.json) { console.log(JSON.stringify({ board, role, ...r, ...(placed ? { design: placed.design } : {}) }, null, 2)); return; }
+      console.log(chalk.green('✓') + ` ${board} is ${role === 'system' ? 'the design system' : `a flow of ${placed!.design}`}${r.changed ? '' : ' (it already was)'}${r.themeFrom ? `; it draws in ${r.themeFrom}'s theme` : ''}.`);
     }));
 
   design.command('master <boardOrName> [name]')
-    .description('Upsert a master from an HTML file. One name: the design system (atoms, molecules, organisms). Board + name: that flow (screens). A reusable part is refused on a flow')
-    .requiredOption('--file <x.html>', 'The master source (an optional data-dc-master meta block: level, folder, props, variants, size, states, ux, screens)')
+    .description('Upsert a master from an HTML file. One name: the design system (atoms, molecules, organisms). Board + name: that flow (screens). A reusable part is refused on a flow. A capture of the real app is a picture screen: --picture')
+    .option('--file <x.html>', 'The master source (an optional data-dc-master meta block: level, folder, props, variants, size, states, ux, screens, nav)')
+    .option('--picture <png>', 'A picture screen (a capture of the real app): its light picture, read at the device\'s density (1170 px = 390 @3). Never with --file')
+    .option('--picture-dark <png>', 'The same screen\'s dark picture, of the same pixel size')
+    .option('--no-dark', 'Drop the stored dark picture')
     .option('--level <atom|molecule|organism|screen|frame>', 'Its level (overrides the meta block)')
     .option('--ux <text>', 'How it should feel when used')
     .option('--title <text>', 'Card title')
@@ -160,13 +184,33 @@ export function registerDesignCommand(program: Command): void {
     .option('--shot', 'Photograph every section the master reaches')
     .option('--out <dir>', 'Where --shot writes')
     .option('--json', 'Machine-readable output')
-    .action(run(async (a: string, b: string | undefined, opts: Record<string, unknown> & { file: string; level?: string }) => {
+    .action(run(async (a: string, b: string | undefined, opts: Record<string, unknown> & { file?: string; level?: string; picture?: string; pictureDark?: string; dark?: boolean }) => {
       const root = ensureContextRoot();
-      const level = askedLevel(opts.file, opts.level);
+      const pictured = opts.picture !== undefined || opts.pictureDark !== undefined || opts.dark === false;
+      if (pictured) {
+        if (opts.file !== undefined) throw new WhiteboardValidationError('a screen is a picture (--picture) or HTML (--file), never both');
+        if (b === undefined) throw new WhiteboardValidationError(`a picture screen goes on a flow: dreamcontext design master <flow> ${a} --picture <file>`);
+        const device = opts.device as string | undefined;
+        if (device !== undefined && !(DEVICE_LAYOUTS as readonly string[]).includes(device)) throw new WhiteboardValidationError(`--device is ${DEVICE_LAYOUTS.join(' or ')} (got '${device}')`);
+        const r = await writePictureScreen(root, a, b, {
+          picture: opts.picture, pictureDark: opts.pictureDark, noDark: opts.dark === false,
+          ...(device ? { device: device as DeviceLayout } : {}), ...(opts.title !== undefined ? { title: String(opts.title) } : {}),
+        });
+        if (opts.json) { console.log(JSON.stringify(r, null, 2)); return; }
+        console.log(chalk.green('✓') + ` ${r.created ? 'Added' : 'Updated'} picture screen ${chalk.bold(r.master)} on ${a}: ${r.px[0]}x${r.px[1]} px @${r.density} = ${r.size[0]}x${r.size[1]}${r.uses.length ? `, ${r.uses.length} card${r.uses.length === 1 ? '' : 's'} placed` : ''}`);
+        if (r.dark === 'kept') console.log(chalk.dim(`  dark kept${r.kept ? ` from v${r.kept}` : ''}: pass --picture-dark to update it, or --no-dark`));
+        if (r.dark === 'removed') console.log(chalk.dim('  dark picture dropped'));
+        if (r.kept) console.log(chalk.dim(`  the screen it replaced is kept as v${r.kept}: dreamcontext design version list ${a} ${r.master}`));
+        if (r.outside) console.log(chalk.yellow(`  ${r.outside} link area${r.outside === 1 ? ' falls' : 's fall'} outside the new picture (kept): design links ${a}`));
+        return;
+      }
+      if (opts.file === undefined) throw new WhiteboardValidationError('name the master\'s source: --file <x.html> (or --picture <png> for a capture of the real app)');
+      const file: string = opts.file;
+      const level = askedLevel(file, opts.level);
       let board: string;
       let name: string;
       if (b === undefined) {
-        if (level && normalizeLevel(level) === 'screen') throw new WhiteboardValidationError(`a screen is written to a flow: dreamcontext design master <flow> ${a} --file ${opts.file} --level screen`);
+        if (level && normalizeLevel(level) === 'screen') throw new WhiteboardValidationError(`a screen is written to a flow: dreamcontext design master <flow> ${a} --file ${file} --level screen`);
         board = requireSystem(root);
         name = a;
       } else {
@@ -177,9 +221,9 @@ export function registerDesignCommand(program: Command): void {
       if (device !== undefined) {
         // Blocker 11: a device layout of one screen, written with its `device` meta so the flow
         // shows it in the screen's own frame.
-        if (b === undefined) throw new WhiteboardValidationError(`a device layout belongs to a screen of a flow: dreamcontext design master <flow> ${a} --file ${opts.file} --device ${device}`);
+        if (b === undefined) throw new WhiteboardValidationError(`a device layout belongs to a screen of a flow: dreamcontext design master <flow> ${a} --file ${file} --device ${device}`);
         if (!(DEVICE_LAYOUTS as readonly string[]).includes(device)) throw new WhiteboardValidationError(`--device is ${DEVICE_LAYOUTS.join(' or ')} (got '${device}')`);
-        const parsed = parseMasterSource(readFileSync(resolve(opts.file), 'utf-8'));
+        const parsed = parseMasterSource(readFileSync(resolve(file), 'utf-8'));
         const size = parsed.meta.size ?? (device === 'desktop' ? [1440, 900] as [number, number] : [834, 1112] as [number, number]);
         const meta = { ...parsed.meta, level: 'screen' as const, size, device: { of: name, size: device as DeviceLayout } };
         const dir = mkdtempSync(join(tmpdir(), 'dc-device-'));
@@ -321,10 +365,19 @@ export function registerDesignCommand(program: Command): void {
       const v = screenVersion(root, flowSlug, screen, n);
       let kept: number | null = null;
       await mutateWhiteboard(root, flowSlug, (b) => {
-        boardMaster(b, screen, flowSlug);
-        const master = { ...v.master, name: screen };
-        kept = keepBeforeUpsert(root, flowSlug, b, { master, html: v.html }, { restoredTo: n });
-        upsertMaster(b, master, v.html);
+        const cur = boardMaster(b, screen, flowSlug).master;
+        let master: DesignMaster = { ...v.master, name: screen };
+        let html = v.html;
+        // C3 studio-yapi: a picture screen's restore brings its pictures back and keeps its links
+        // (areas) and nav mark as they are now.
+        if (master.picture && master.size) {
+          const picture = { ...master.picture };
+          if (cur.picture?.areas?.length) picture.areas = cur.picture.areas; else delete picture.areas;
+          master = { ...master, picture, ...(cur.nav !== undefined ? { nav: cur.nav } : {}) };
+          html = pictureHtml(picture, master.size!, master.screens?.['*']?.title ?? screen);
+        } else if (cur.nav !== undefined) master = { ...master, nav: cur.nav };
+        kept = keepBeforeUpsert(root, flowSlug, b, { master, html }, { restoredTo: n });
+        upsertMaster(b, master, html);
       });
       if (opts.json) { console.log(JSON.stringify({ flow: flowSlug, screen, restored: n, kept }, null, 2)); return; }
       console.log(chalk.green('✓') + ` ${screen} on ${flowSlug} is v${n} again${kept ? `; the one it replaced is kept as v${kept}` : ' (it already was)'}`);
@@ -370,26 +423,60 @@ export function registerDesignCommand(program: Command): void {
     }));
 
   const link = design.command('link').description('Prototype links on a screen (data-go); `design links` lists them');
-  link.command('add <flow> <screen> <selector> <target>')
-    .description('Make an element of a screen lead to another screen: selector #id, .class, tag, [attr=value] or text=<its text>; target <screen>, <screen>:<variant>, <flow>/<screen> or back')
+  link.command('add <board> <master> <selectorOrTarget> [target]')
+    .description('Make an element lead to a screen, checked first (a target that is no screen is refused). On a flow screen: <flow> <screen> <selector> <target>; on a picture screen: <flow> <screen> <target> --area x,y,w,h; on a design system part (every screen using it follows): <system> <part> <selector> <flow>/<screen>, --variant <role> for a part whose roles lead to different pages. Selector #id, .class, tag, [attr=value] or text=<its text>; target <screen>, <screen>:<variant>, <flow>/<screen> or back')
+    .option('--area <x,y,w,h>', 'A box of a picture screen, in the picture\'s own pixels')
+    .option('--layout <desktop|tablet>', 'The area is on the screen\'s desktop or tablet layout')
+    .option('--variant <v>', 'On a part with variants: the variant (role) this target is for; default = the part\'s own')
+    .option('--item <name>', 'On a part link with --variant: the item\'s name (default: the selector\'s text)')
+    .option('--old', 'The target sits in an old section (Eski) on purpose: the item only shows in the old layout')
     .option('--nth <n>', 'Which one, when the selector matches several (1-based)')
     .option('--json', 'Machine-readable output')
-    .action(run(async (flowSlug: string, screen: string, selector: string, target: string, opts: { nth?: string; json?: boolean }) => {
+    .action(run(async (board: string, master: string, third: string, fourth: string | undefined, opts: { area?: string; layout?: string; variant?: string; item?: string; old?: boolean; nth?: string; json?: boolean }) => {
       const root = ensureContextRoot();
       const nth = opts.nth === undefined ? undefined : Number(opts.nth);
-      let res: ReturnType<typeof addLink> | null = null;
-      let kept: number | null = null;
-      await mutateWhiteboard(root, flowSlug, (b) => {
-        const entry = boardMaster(b, screen, flowSlug);
-        res = addLink(entry.html, selector, target, nth);
-        kept = keepBeforeUpsert(root, flowSlug, b, { master: entry.master, html: res.html });
-        upsertMaster(b, entry.master, res.html);
+      if (opts.layout !== undefined && opts.layout !== 'desktop' && opts.layout !== 'tablet') throw new WhiteboardValidationError(`--layout is desktop or tablet (got '${opts.layout}')`);
+      const layout = opts.layout as 'desktop' | 'tablet' | undefined;
+      const sys = systemBoard(root);
+      let r;
+      if (opts.area !== undefined) {
+        if (fourth !== undefined) throw new WhiteboardValidationError('--area and a selector cannot go together: design link add <flow> <screen> <target> --area x,y,w,h');
+        r = await linkArea(root, board, master, parseArea(opts.area), third, { layout, old: !!opts.old });
+      } else {
+        if (fourth === undefined) throw new WhiteboardValidationError('name the element and the target: design link add <flow> <screen> <selector> <target> (or <target> --area x,y,w,h on a picture screen)');
+        if (board === sys || board === 'system') r = await linkPart(root, master, third, fourth, { variant: opts.variant, item: opts.item, nth, old: !!opts.old });
+        else {
+          if (opts.variant !== undefined) throw new WhiteboardValidationError('--variant is for a design system part; a flow screen links its own element');
+          r = await linkScreen(root, board, master, third, fourth, { nth, old: !!opts.old });
+        }
+      }
+      if (opts.json) { console.log(JSON.stringify(r, null, 2)); return; }
+      const what = r.area !== undefined ? `area ${r.area}` : `<${r.element}>`;
+      console.log(chalk.green('✓') + ` ${what} on ${r.board}/${r.master}${r.variant ? ` (${r.variant})` : ''} now leads to ${r.target}${r.replaced && !r.replaced.startsWith('{{') ? chalk.dim(` (was ${r.replaced})`) : ''}${r.kept ? chalk.dim(`; the screen before is kept as v${r.kept}`) : ''}`);
+    }));
+  link.command('rm <flow> <screen>')
+    .description('Remove a link area of a picture screen (its number, as design links lists them)')
+    .requiredOption('--area <n>', 'The area\'s number (1-based)')
+    .option('--layout <desktop|tablet>', 'The area is on the screen\'s desktop or tablet layout')
+    .action(run(async (flowSlug: string, screen: string, opts: { area: string; layout?: string }) => {
+      if (opts.layout !== undefined && opts.layout !== 'desktop' && opts.layout !== 'tablet') throw new WhiteboardValidationError(`--layout is desktop or tablet (got '${opts.layout}')`);
+      const r = await unlinkArea(ensureContextRoot(), flowSlug, screen, Number(opts.area), { layout: opts.layout as 'desktop' | 'tablet' | undefined });
+      console.log(chalk.green('✓') + ` area ${opts.area} (${r.removed.go}) removed from ${flowSlug}/${screen}`);
+    }));
+
+  design.command('nav <part>')
+    .description('Mark a design system part as navigation (tab bar, side menu, in-page tabs, back header): design status reports it while it leads nowhere; --clear unmarks it')
+    .option('--clear', 'Not a navigation part')
+    .action(run(async (part: string, opts: { clear?: boolean }) => {
+      const root = ensureContextRoot();
+      const board = requireSystem(root);
+      await mutateWhiteboard(root, board, (b) => {
+        const entry = boardMaster(b, part, board);
+        const next: DesignMaster = { ...entry.master };
+        if (opts.clear) delete next.nav; else next.nav = true;
+        upsertMaster(b, next, entry.html);
       });
-      const r = res as unknown as ReturnType<typeof addLink>;
-      const broken = designState(root).flows.find((f) => f.slug === flowSlug)?.groups.flatMap((g) => g.screens).find((sc) => sc.master === screen || sc.key === screen)?.links.find((l) => l.go === target)?.broken ?? false;
-      if (opts.json) { console.log(JSON.stringify({ flow: flowSlug, screen, selector, target, element: r.tag, replaced: r.before, kept, broken }, null, 2)); return; }
-      console.log(chalk.green('✓') + ` <${r.tag}> on ${flowSlug}/${screen} now leads to ${target}${r.before ? chalk.dim(` (was ${r.before})`) : ''}${kept ? chalk.dim(`; the screen before is kept as v${kept}`) : ''}`);
-      if (broken) console.log(chalk.yellow(`  ${target} does not resolve to a screen yet (design links ${flowSlug})`));
+      console.log(chalk.green('✓') + ` ${part} ${opts.clear ? 'is not a navigation part' : 'is a navigation part: it must lead somewhere (design status)'}`);
     }));
 
   // Unknown verb: point at the board-level verbs that stay under `whiteboard design`.
@@ -407,4 +494,20 @@ function boardMaster(b: Parameters<typeof upsertMaster>[0], name: string, slug: 
 
 function readWhiteboardBoard(root: string, slug: string): Parameters<typeof upsertMaster>[0] {
   return readWhiteboard(root, slug).board;
+}
+
+/**
+ * D7 studio-yapi: the design a flow is a section of: `--design`, else the project's one design
+ * (said in the output); several or none: refused, naming them and the flag.
+ */
+function designFor(root: string, asked: string | undefined, skip?: string): { design: string; why: string | null } {
+  if (asked !== undefined) {
+    const t = asked.trim();
+    if (!t) throw new WhiteboardValidationError('--design names a design ("Dreamcontext PWA")');
+    return { design: t, why: null };
+  }
+  const names = [...new Set(designsOf(designState(root).flows.filter((f) => f.slug !== skip)).map((d) => d.folder).filter((f): f is string => !!f))];
+  if (names.length === 1) return { design: names[0]!, why: "the project's one design" };
+  if (!names.length) throw new WhiteboardValidationError('this project has no design yet: name the one this flow is a section of (--design "<Design>")');
+  throw new WhiteboardValidationError(`this project has ${names.length} designs (${names.join(', ')}): say which one with --design "<Design>"`);
 }

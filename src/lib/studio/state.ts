@@ -9,6 +9,7 @@ import { designState } from '../whiteboards/design-state.js';
 import { listRecords } from '../media/store.js';
 import { mediaSearch } from '../media/recall.js';
 import { assetBoards, isProblem, readAsset, resolveAssetHome, type AssetHome, type StudioAsset, type StudioProblem } from './asset.js';
+import { movedAssets, movedScreen } from './moved.js';
 import { listVersions, versionRecords, type VersionMeta } from './versions.js';
 import { readJob, type RenderJob } from './render.js';
 import { assetCopy, assetView, libraryCopy, libraryView, type AssetView, type LibraryView, type ViewCopy } from './view.js';
@@ -73,9 +74,13 @@ export function posterStamp(file: string): number | null {
 }
 
 function assetItems(contextRoot: string): LibraryItem[] {
-  return assetBoards(contextRoot).map((row) => {
+  // C7 studio-yapi: a moved image lives on as its design screen; it is listed nowhere while that screen exists.
+  let moved = new Map<string, unknown>();
+  try { moved = movedAssets(contextRoot); } catch { /* no design: nothing hidden */ }
+  return assetBoards(contextRoot).filter((row) => !moved.has(row.slug)).map((row) => {
     const meta = isProblem(row.asset) ? {} : { ...(row.asset.folders?.length ? { folders: row.asset.folders } : {}), ...(row.asset.tags?.length ? { tags: row.asset.tags } : {}) };
-    const base = { slug: row.slug, title: row.name, openComments: openCommentCount(contextRoot, row.slug), ...meta };
+    const note = !isProblem(row.asset) && row.asset.movedTo ? { problem: `moved screen not found: ${row.asset.movedTo}` } : {};
+    const base = { slug: row.slug, title: row.name, openComments: openCommentCount(contextRoot, row.slug), ...meta, ...note };
     if (isProblem(row.asset)) return { ...base, kind: 'image' as const, thumb: null, when: row.updatedAt, version: null, problem: row.asset.problem };
     const home = resolveAssetHome(contextRoot, row.slug, row.asset);
     if (isProblem(home)) return { ...base, kind: row.asset.kind, thumb: null, when: row.updatedAt, version: null, problem: home.problem };
@@ -177,6 +182,8 @@ export interface AssetState {
   openComments: number;
   /** The version shown as current: the one `studio version current` set, else the newest; null with none. */
   current: number | null;
+  /** C7 studio-yapi: the design screen this image moved to, when it still exists (opening it opens the screen). */
+  moved?: { flow: string; key: string };
 }
 
 export function assetHomeOf(contextRoot: string, slug: string): { row: NonNullable<ReturnType<typeof readAsset>>; asset: StudioAsset; home: AssetHome } | { problem: StudioProblem; row: ReturnType<typeof readAsset> } {
@@ -190,6 +197,14 @@ export function assetHomeOf(contextRoot: string, slug: string): { row: NonNullab
 
 /** One asset as its screen draws it. Null when there is no such asset. */
 export function assetState(contextRoot: string, slug: string, opts: { phone?: boolean } = {}): AssetState | null {
+  const out = assetStateOf(contextRoot, slug, opts);
+  if (!out || isProblem(out.asset) || !out.asset.movedTo) return out;
+  let hit: { flow: string; key: string } | null = null;
+  try { hit = movedScreen(designState(contextRoot), out.asset.movedTo); } catch { hit = null; }
+  return hit ? { ...out, moved: hit } : out;
+}
+
+function assetStateOf(contextRoot: string, slug: string, opts: { phone?: boolean }): AssetState | null {
   const r = assetHomeOf(contextRoot, slug);
   if (!r.row) return null;
   const row = r.row;

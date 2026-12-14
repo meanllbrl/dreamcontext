@@ -9,6 +9,7 @@ import {
 } from './design.js';
 import { designWithLibraries } from './design-libraries.js';
 import { systemBoard } from './design-roles.js';
+import { inlineBoardPictures } from './design-pictures.js';
 import { readWhiteboard } from './store.js';
 
 export interface PagePayload {
@@ -37,7 +38,8 @@ export function designCardPage(root: string, slug: string, cardId: string): Page
   if (!el) return null;
   const p = designPageOf(design, el);
   if (!p) return null;
-  return { css: p.css, body: p.body, scheme: p.scheme, ...(p.notice ? { notice: p.notice } : {}), size: p.size ?? null, level: p.level, themeName: p.themeName, hasUx: !!p.ux };
+  // C2 studio-yapi: a picture screen's bytes, filled after expansion (the flow board holds them).
+  return { css: p.css, body: inlineBoardPictures(root, slug, p.body, p.scheme), scheme: p.scheme, ...(p.notice ? { notice: p.notice } : {}), size: p.size ?? null, level: p.level, themeName: p.themeName, hasUx: !!p.ux };
 }
 
 const SPECIMEN_CSS = `

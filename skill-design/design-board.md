@@ -114,8 +114,16 @@ reason): never write your own diff script. Bulk work is one command: `design sho
 A project has ONE design system board and one board per flow; the Design tab shows them as a tree
 (Theme, Components by level and folder, Screens by flow and group) with a live prototype. Use the
 `design` verbs here, never `whiteboard design`, for these boards. Start with `design status`.
-- No system yet: `design system init`. A new flow: `design flow create "<name>"` (it takes the
-  system's theme; a flow has no theme of its own). An existing board: `design role <board> system|flow`.
+- No system yet: `design system init`. A new flow: `design flow create "<name>" --design "<Design>"`
+  (it takes the system's theme and sits in that design as a section; without `--design` it goes in
+  the project's one design, and with several it is refused). An existing board: `design role <board>
+  system|flow` (`--design` for a flow outside every design).
+- **A product screen is never a Studio image**: every app page (designed, or a capture of the real
+  app) is a screen in its design and section. A capture is a **picture screen**: `design master
+  <flow> <screen> --picture shot.png [--picture-dark dark.png] [--device desktop] [--title "…"]`
+  (1170 px wide is read as 390 @3; a long capture scrolls inside the phone frame). A rewrite keeps
+  its links and its other theme; a new light picture at another size needs `--picture-dark` or
+  `--no-dark`. A screen you DESIGN stays HTML from the system's parts, never a picture.
 - **One design = one folder**: Studio Home shows a folder of flows as ONE design, its flows as
   sections inside it (a sub-folder labels its sections). Keep every flow of a design in its folder.
 - **A plan mockup is never a flow**: draw it with `whiteboard design init <board> --theme-from
@@ -146,6 +154,18 @@ A project has ONE design system board and one board per flow; the Design tab sho
   Wire one without rewriting the HTML: `design link add <flow> <screen> <selector> <target>`
   (selector `#id`, `.class`, `tag`, `[attr=value]`, combined, or `text=<its text>`; `--nth <n>` when
   it matches several). `design links <flow>` lists every link and the broken ones first; fix those before you finish.
+- **A link is checked when written**: a target that is no screen is refused, naming the nearest
+  ones, so draw the target first (a hand-written `data-go` stays the way to point at a screen not
+  drawn yet; `design links` reports it broken until then). A target in an old section (`…/Eski`)
+  from a current screen needs `--old`.
+- **A picture screen links by box**: `design link add <flow> <screen> <target> --area x,y,w,h` (the
+  picture's own pixels; `--layout desktop` for its desktop layout); `design link rm <flow> <screen>
+  --area <n>`.
+- **Every nav part links, once, on the part**: mark it `design nav <part>`; link its items on the
+  system (`design link add <system> <part> text=Takvim <flow>/<screen>`), and every screen using it
+  follows. A part whose roles lead to different pages links per variant (`--variant kurum`,
+  `--variant default` for its own). `design status` names a nav part that leads nowhere
+  (`nav-unlinked`).
 - The owner comments on a screen in the prototype; the comment lands on the flow board under that
   screen's card, with the size it was left at (Phone, Tablet, Desktop). Read with `comments list
   <flow> --ids`, fix at the right level, reply in text.

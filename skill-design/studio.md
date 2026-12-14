@@ -39,8 +39,15 @@ This file is the one source of the Studio rules: the core skill, the chat briefi
 - Register: `studio add "<name>" --kind image --import <file>`, or for a Remotion video
   `studio add "<name>" --kind video --repo <linked repo|~remotion> --dir <folder> --composition <id>`.
   Then `studio render <slug>` (or `--import <mp4>` for a video that is already rendered).
-- Give it `--tags` and a `--description` that say what it shows (a blue terminal, a phone mockup):
+- Give it `--tags` and a `--description` that say what it shows (a blue terminal, a poster):
   that is how the owner finds it again in a week.
+- **Screens are not Studio images**: a page of a product (designed, or a capture of the real app,
+  phone or Mac) is a screen in its design and section, never `studio add`: a capture is
+  `design master <flow> <screen> --picture <png> [--picture-dark <png>] [--device desktop]` (the
+  design skill's `design-board.md`). Studio images are pictures that are not a product screen: ads,
+  posters, photos, promo shots.
+- `studio add` never leaves an asset loose on Home: no `--folder` and no family folder files it in
+  "Images" or "Videos"; name its folder with `--folder "<folder>"`.
 
 ## Comments: the review loop
 
