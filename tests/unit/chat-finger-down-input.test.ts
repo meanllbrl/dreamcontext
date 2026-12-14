@@ -21,6 +21,13 @@ describe('chat list: a finger that is down owns the scroller', () => {
     expect(SRC).toMatch(/f\.ids\.size > 0 && performance\.now\(\) - f\.at < FINGER_STALE_MS/);
   });
 
+  it('a tap leaves the activity time alone (its keyboard close keeps the bottom edge); only a drag marks it', () => {
+    expect(SRC).toMatch(/if \(f\.moved\) markActivity\(\);\n\s+f\.moved = false;/);
+    const down = SRC.slice(SRC.indexOf('const fingersDown = '), SRC.indexOf('/** Pending settled-reveal timer'));
+    expect(down).not.toMatch(/^\s+markActivity\(\);$/m);
+    expect(SRC).toMatch(/fingersRef\.current\.moved = true;\n\s+markActivity\(\);/);
+  });
+
   it('a view that still follows catches up with what arrived while he touched, once the quiet ends', () => {
     expect(SRC).toMatch(/if \(stickRef\.current && !fingerDownRef\.current\) scrollToBottom\(\); \}, INPUT_QUIET_MS \+ 20\);/);
   });
