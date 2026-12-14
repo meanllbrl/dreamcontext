@@ -176,3 +176,9 @@
 @media (prefers-reduced-motion: reduce) { .std-pin[data-work], .std-region[data-work] { animation: none; } }
 /* A zoomed video draws over the room the transport sits in: the transport stays on top and usable. */
 .std-transport { position: relative; z-index: 4; padding: 0 var(--space-2); border-radius: var(--radius-md); background: var(--color-bg-secondary); }
+
+/* right-click on a picture or video tile */
+.std-ctx { position: fixed; z-index: 50; min-width: 170px; padding: 4px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-elevated); box-shadow: var(--shadow-lg); }
+.std-ctx button { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--color-text); font: inherit; text-align: left; cursor: pointer; }
+.std-ctx button:hover { background: var(--color-bg-tertiary); }
+.std-ctx-note { position: fixed; right: var(--space-4); bottom: var(--space-4); z-index: 50; }

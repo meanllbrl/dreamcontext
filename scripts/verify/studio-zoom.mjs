@@ -67,6 +67,20 @@ await app.look('/?vault=proj', async (page, w) => {
     await page.screenshot({ path: join(out, 'result-3.png') });
     await page.keyboard.press('Escape');
   }
+  // Space held pans a picture even in comment mode: no comment box is drawn, the scale holds.
+  await page.keyboard.press('c');
+  const sBefore = await canvas.boundingBox();
+  await page.keyboard.down(' ');
+  await sleep(250);
+  await page.mouse.move(900, 600); await page.mouse.down(); await page.mouse.move(800, 560, { steps: 5 }); await page.mouse.up();
+  await page.keyboard.up(' ');
+  await sleep(250);
+  const sAfter = await canvas.boundingBox();
+  if (Number(await canvas.getAttribute('data-scale')) !== scale) app.findings.push('Space-drag changed the zoom');
+  if (Math.abs(sAfter.x - sBefore.x) < 4 && Math.abs(sAfter.y - sBefore.y) < 4) app.findings.push('Space-drag did not pan the picture');
+  if (await page.locator('[data-testid="std-draft"]').count()) app.findings.push('Space-drag opened a comment draft');
+  await page.keyboard.press('c');
+  if (!(await page.locator('[data-testid="std-reveal"]').count())) app.findings.push('no Show in Finder button on the asset page');
   // Fit, 100%, keys.
   await page.keyboard.press('Escape');
   await page.keyboard.press('Control+0');

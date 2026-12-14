@@ -6,6 +6,8 @@
 import { useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi, useVault } from '../../../context/VaultContext';
+import type { ApiClient } from '../../../api/client';
+import { revealPath } from '../../../lib/reveal';
 
 export type LibraryKind = 'all' | 'screen' | 'image' | 'video';
 export type AssetKind = 'image' | 'video';
@@ -167,6 +169,16 @@ export function useLibrary(q: string, kind: LibraryKind, folder: string | null =
     queryFn: () => api.get<LibraryState>(`/studio/library?q=${encodeURIComponent(q)}&kind=${kind}${folder ? `&folder=${encodeURIComponent(folder)}` : ''}`),
     placeholderData: (prev) => prev,
   });
+}
+
+/** Show an asset's file (the version asked for, else the one shown) in the file manager. Resolves to a line to show when it did not go. */
+export async function revealAssetFile(api: ApiClient, slug: string, n?: number | null): Promise<string | null> {
+  try {
+    const r = await api.get<{ path: string }>(`/studio/assets/${encodeURIComponent(slug)}/path${n ? `?n=${n}` : ''}`);
+    return await revealPath(api, r.path, 'reveal');
+  } catch (e) {
+    return (e as Error).message || 'the file could not be found';
+  }
 }
 
 export function useAsset(slug: string) {

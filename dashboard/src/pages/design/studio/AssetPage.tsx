@@ -18,7 +18,7 @@ import { fmt, type DesignView } from '../designModel';
 import {
   commentSecond, dragRegion, fitSize, onFrame, regionOf, seekTarget, stepTime, storedT, timeLabel, timeMarks, toStage, toVersionPx, DEFAULT_FPS, type Box, type Size,
 } from './assetComments';
-import { mediaUrl, useAsset, useStudioRefresh, type AssetState, type VersionRow, type ViewButton } from './studioApi';
+import { mediaUrl, revealAssetFile, useAsset, useStudioRefresh, type AssetState, type VersionRow, type ViewButton } from './studioApi';
 import { StateBlock, whenLabel } from './LibraryPage';
 import { askAboutAsset } from './StudioAsk';
 import { ViewerChromeButtons, markSeen, useViewerChrome } from './Gallery';
@@ -27,6 +27,7 @@ import { CommentOverlay } from './CommentOverlay';
 import { CommentGlyph, SendCommentsButton, ThreadStatus, useSendComments } from './CommentsPanel';
 import { LiveMix, type MixState } from './liveMix';
 import { ZoomControl } from './ZoomControl';
+import { revealLabel } from '../../../lib/reveal';
 import { usePanZoom, type View } from '../../../components/layout/usePanZoom';
 
 const FIT: View = { scale: 1, x: 0, y: 0 };
@@ -139,7 +140,9 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
   // The stage: the version fitted into what is left of the pane.
   const [stageRef, stageBox] = useBox<HTMLDivElement>();
   const reserve = a.kind === 'video' ? 64 : 0;
-  const drawn: Size = own ? fitSize(own, { w: Math.max(0, stageBox.w - 32), h: Math.max(0, stageBox.h - 24 - reserve) }) : { w: 0, h: 0 };
+  // Memoised: the zoom hook and the key handlers below depend on its identity, a new object per render re-attaches them all.
+  const ownW = own?.w; const ownH = own?.h;
+  const drawn: Size = useMemo(() => (ownW && ownH ? fitSize({ w: ownW, h: ownH }, { w: Math.max(0, stageBox.w - 32), h: Math.max(0, stageBox.h - 24 - reserve) }) : { w: 0, h: 0 }), [ownW, ownH, stageBox.w, stageBox.h, reserve]);
 
   // Zoom and pan (the viewers' shared hook): a pinch, Ctrl/Cmd + wheel, two-finger scroll and a drag
   // move the canvas as one piece, so pins and boxes stay on the same spot of the asset at any zoom.
@@ -192,6 +195,9 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
     else video.current?.pause();
   }, []);
 
+  // Space held is let go when this viewer stops listening (another project, another asset).
+  useEffect(() => () => { space.current = false; setSpaceDown(false); }, [isActive, a.kind]);
+
   // Keys: Space plays, ← → a frame, Shift a second, C comments, Esc steps back. Only the project on
   // screen listens: a hidden one never plays or swallows a key.
   useEffect(() => {
@@ -220,7 +226,7 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
     window.addEventListener('keydown', on);
     window.addEventListener('keydown', down);
     window.addEventListener('keyup', up);
-    return () => { window.removeEventListener('keydown', on); window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); space.current = false; setSpaceDown(false); };
+    return () => { window.removeEventListener('keydown', on); window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); };
   }, [a.kind, actual, commenting, draft, duration, fps, seek, setView, startComment, toggle, isActive, zoomAround]);
 
   // Drawing a comment (the shared layer, D7 takvim): a drag is a region, a click is a point.
@@ -310,6 +316,9 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
         <CommentGlyph /> <span className="dsn-btn-label">{t('studio.comment')}</span> {open.length > 0 ? <span className="dsn-btn-n">{open.length}</span> : !narrow && <kbd>C</kbd>}
       </button>
       <button type="button" className="dsn-btn" onClick={askHere} title={t('std.askClaudeHint')} data-testid="std-ask-claude">{t('std.askClaude')}</button>
+      {shown && !a.phone && (
+        <button type="button" className="dsn-btn" onClick={() => { setError(null); void revealAssetFile(api, slug, shown.n).then((err) => { if (err) setError(err); }); }} title={revealLabel()} data-testid="std-reveal">{revealLabel()}</button>
+      )}
       {a.kind === 'video' && a.canRender && (
         <button type="button" className="dsn-btn dsn-btn--primary" onClick={() => void render()} disabled={a.view === 'rendering'} title={a.project ? `${a.project.path} · ${a.project.composition}` : undefined} data-testid="std-render">
           {a.view === 'rendering' ? t('std.rendering') : t('std.render')}

@@ -268,7 +268,7 @@ import {
 } from './routes/whiteboards.js';
 import { handleChatHtmlKitGet } from './routes/chat-html-kit.js';
 import { handleDesignCover, handleDesignPage, handleDesignRev, handleDesignSpecimen, handleDesignState, handleDesignThemes, handleDesignSystemInit, handleDesignFlowCreate } from './routes/design.js';
-import { handleStudioAsset, handleStudioBrief, handleStudioCurrent, handleStudioFile, handleStudioFolders, handleStudioLayer, handleStudioLibrary, handleStudioRender, handleStudioThumb, handleStudioVersionFile } from './routes/studio.js';
+import { handleStudioAsset, handleStudioBrief, handleStudioCurrent, handleStudioFile, handleStudioFolders, handleStudioLayer, handleStudioLibrary, handleStudioRender, handleStudioThumb, handleStudioVersionFile, handleStudioVersionPath } from './routes/studio.js';
 import {
   handleAgentCapabilities,
   handleOpenTerminal,
@@ -1359,6 +1359,7 @@ export function buildRouter(): Router {
   router.get('/api/studio/library', handleStudioLibrary);
   router.get('/api/studio/assets/:slug', handleStudioAsset);
   router.get('/api/studio/assets/:slug/v/:n', handleStudioVersionFile);
+  router.get('/api/studio/assets/:slug/path', handleStudioVersionPath);
   router.get('/api/studio/assets/:slug/thumb/:n', handleStudioThumb);
   router.get('/api/studio/assets/:slug/file', handleStudioFile);
   router.post('/api/studio/assets/:slug/render', handleStudioRender);
