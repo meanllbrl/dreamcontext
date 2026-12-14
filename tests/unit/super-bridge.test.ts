@@ -68,7 +68,7 @@ vi.mock('../../src/lib/claude-usage-probe.js', async (importOriginal) => {
 const { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } = await import('node:fs');
 const { tmpdir } = await import('node:os');
 const { join } = await import('node:path');
-const { startChatSession, superUpgradeRefusal, superAllowedTools } = await import('../../src/server/routes/agent-chat.js');
+const { startChatSession, superUpgradeRefusal, superAllowedTools, superOpenRefusalText } = await import('../../src/server/routes/agent-chat.js');
 const { _resetChatRegistry, getChat } = await import('../../src/lib/assistant/chat-registry.js');
 const { SUPER_STATE_REL, peekSuperNote, readSuperState, resetSuperIndex } = await import('../../src/lib/super/store.js');
 const { SUPER_NOTE_TEXT, emptySuperState, ownerMsgBlock, msgRef } = await import('../../src/lib/super/types.js');
@@ -426,7 +426,19 @@ describe('one super session per vault at the upgrade (D3)', () => {
   it('the upgrade handler applies it before anything spawns', () => {
     const src = readFileSync(new URL('../../src/server/routes/agent-chat.ts', import.meta.url), 'utf-8');
     const handler = src.slice(src.indexOf('export function attachAgentChat'), src.indexOf('export function chatOpenDecision'));
-    expect(handler).toMatch(/superUpgradeRefusal\(\{ mode, phone,[^}]*\}\);\s*if \(superRefused\) \{ rejectUpgrade\(socket, superRefused\); return; \}/);
+    expect(handler).toMatch(/superUpgradeRefusal\(\{ mode, phone,[^}]*\}\);[\s\S]{0,400}if \(superRefused\) \{\s*if \(phone\) rejectUpgrade\(socket, superRefused\);\s*else refuseChatOpen\(req, socket, head, superRefused, superOpenRefusalText\('second'\)\);\s*return;\s*\}/);
     expect(handler.indexOf('superUpgradeRefusal')).toBeLessThan(handler.indexOf('startChatSession('));
+  });
+
+  it('a desktop refusal is said in the chat, never a bare dropped socket the pane retries forever', () => {
+    const src = readFileSync(new URL('../../src/server/routes/agent-chat.ts', import.meta.url), 'utf-8');
+    const handler = src.slice(src.indexOf('export function attachAgentChat'), src.indexOf('export function chatOpenDecision'));
+    expect(handler).toMatch(/if \(plainSuper\) \{ refuseChatOpen\(req, socket, head, plainSuper, superOpenRefusalText\('plain'\)\); return; \}/);
+    // The helper finishes the handshake and sends a `_meta` error, which the pane shows and stops on.
+    const helper = src.slice(src.indexOf('function refuseChatOpen'), src.indexOf('export const AMBIGUOUS_CREW'));
+    expect(helper).toMatch(/handleUpgrade\(req, socket, head/);
+    expect(helper).toMatch(/type: '_meta', subtype: 'error', code: 'super_refused', message/);
+    expect(superOpenRefusalText('second')).toMatch(/could not start/);
+    expect(superOpenRefusalText('second')).not.toMatch(/—/);
   });
 });

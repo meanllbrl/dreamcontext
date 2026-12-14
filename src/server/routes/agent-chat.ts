@@ -507,6 +507,33 @@ export function plainOpenOfSuperRefusal(o: { mode: string; phone: boolean; conte
   return null;
 }
 
+/**
+ * What the owner reads when a desktop open of a Super is refused. A refused HTTP upgrade reaches
+ * the browser as a bare dropped socket with no status, so the pane retried it forever on
+ * "Reconnecting…" (field 2026-12-15: a Super moved to Codex under a new id, refused 409 on every
+ * try). The refusal now rides the socket as an error frame the chat shows, and the retry stops.
+ */
+export function superOpenRefusalText(kind: 'second' | 'plain'): string {
+  return kind === 'second'
+    ? 'This Super Agent could not start: the project\'s Super Agent runs as another conversation. Open the Super Agent again from the sidebar, or pick its model again.'
+    : 'This chat is the project\'s Super Agent, so it opens only as the Super Agent. Open it from the Super Agent in the sidebar.';
+}
+
+/** Refuse a desktop chat open WITH its reason: the handshake completes, one `_meta` error frame
+ *  says why, and the socket closes, so the pane shows the reason and does not reconnect. */
+function refuseChatOpen(req: IncomingMessage, socket: Duplex, head: Buffer, code: number, message: string): void {
+  void (async () => {
+    let WebSocketServer: typeof import('ws').WebSocketServer;
+    try { ({ WebSocketServer } = await import('ws')); }
+    catch { rejectUpgrade(socket, code); return; }
+    new WebSocketServer({ noServer: true }).handleUpgrade(req, socket, head, (ws) => {
+      ws.on('error', () => { /* the close is what counts */ });
+      try { ws.send(JSON.stringify({ type: '_meta', subtype: 'error', code: 'super_refused', message })); } catch { /* gone */ }
+      try { ws.close(); } catch { /* gone */ }
+    });
+  })();
+}
+
 /** The crew mark of a child no ticket or record ties to exactly ONE member (security, end review):
  *  never a slug, so no member's "own run" rule ever reads it as that member. */
 export const AMBIGUOUS_CREW = '*';
@@ -2176,9 +2203,15 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
       if (child) { watchChild(req, socket, head, child, superCtx); return; }
     }
     const superRefused = superUpgradeRefusal({ mode, phone, contextRoot: superCtx, resumeId, sessionId, chatAgent: parseChatAgent(url.searchParams.get('chatAgent')) });
-    if (superRefused) { rejectUpgrade(socket, superRefused); return; }
+    // The phone's refusal stays a bare HTTP one (its client decides before the handshake); a
+    // desktop pane is told why, so it never sits on "Reconnecting…" (superOpenRefusalText).
+    if (superRefused) {
+      if (phone) rejectUpgrade(socket, superRefused);
+      else refuseChatOpen(req, socket, head, superRefused, superOpenRefusalText('second'));
+      return;
+    }
     const plainSuper = plainOpenOfSuperRefusal({ mode, phone, contextRoot: superCtx, resumeId, sessionId });
-    if (plainSuper) { rejectUpgrade(socket, plainSuper); return; }
+    if (plainSuper) { refuseChatOpen(req, socket, head, plainSuper, superOpenRefusalText('plain')); return; }
     // Which Claude ACCOUNT this session runs on. '' = none requested, which resolves to the
     // preferred account (and, with no preferred account, to account #0 — the real HOME, i.e.
     // exactly today's behaviour). An id that is not in the register is REFUSED below rather
@@ -2933,7 +2966,10 @@ export function startChatSession(
   // thread whose record would overwrite the map and lose the conversation for good.
   // A History row is pinned to its own thread, which the map collapses to '': the account says it.
   const bridgeMapped = sandboxedBridgeTool(bridgeTool)
-    ? !!mappedId && mappedId !== resumeId && isCodexThreadId(mappedId)
+    // A Claude conversation in the map is the pane's life before it moved to this tool (a Super
+    // whose model was switched to Codex keeps its own id): not a thread to protect, so it opens
+    // fresh on its pane instead of refusing as "still open in another pane".
+    ? !!mappedId && mappedId !== resumeId && isCodexThreadId(mappedId) && !claudeConversationExists(mappedId)
     : isInstanceTool(bridgeTool) && !!mappedAccount && mappedAccount === toolAccountId;
   // A pane moved to an account that cannot hold its thread: fresh, with the old thread's end.
   const carryThread = isInstanceTool(bridgeTool) && mappedAccount && mappedAccount !== toolAccountId ? mappedId || resumeId : '';

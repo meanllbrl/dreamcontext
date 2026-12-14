@@ -2560,7 +2560,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // resumed session's trigger then shows what the new process is genuinely running (ChatPane
   // resolves it from the CLI's own `system:init`), so the indicator stays truthful even when
   // this seed is a beat behind.
-  const resumeChatSession = useCallback((cs: ChatSession, targetBypass?: boolean, targetAccountId?: string, heldTexts: string[] = []) => {
+  const resumeChatSession = useCallback((cs: ChatSession, targetBypass?: boolean, targetAccountId?: string, heldTexts: string[] = [], pick?: { model: string; effort: string }) => {
     // Captured BEFORE dispose, applied after the respawn — see `carryDraftInto`. This path is
     // also the permission-mode fallback, so it is the one a Bypass switch actually takes.
     const carried = cs.getModel().draft;
@@ -2594,7 +2594,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     const acct = targetAccountId ?? cs.accountId;
     let s: ChatSession | Session;
     try {
-      s = spawn(bp, cs.claudeId, true, 'chat', '', modelForSession(cs), true, '', false, effortForSession(cs), true, cs.mode, acct);
+      // `pick`: a Super moved to another tool keeps its id and takes that tool's model and effort.
+      s = spawn(bp, cs.claudeId, true, 'chat', '', pick ? pick.model : modelForSession(cs), true, '', false, pick ? pick.effort : effortForSession(cs), true, cs.mode, acct);
     } catch (err) {
       // The old session is already disposed and deleted, so a throw here leaves the roster
       // entry pointing at nothing — the orphan this trace exists to catch. Reported rather
@@ -2695,9 +2696,14 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     const chat = cs as ChatSession;
     if (chat.tool === tool) return;
     const fresh = !chat.busy && chat.getModel().items.length === 0;
-    if (!fresh && !admitTab()) return;
+    // The Super Agent is ONE conversation id per project (the server refuses any other as a
+    // second Super, field 2026-12-15: a Super moved to Codex under a new id sat on "Reconnecting…"
+    // forever). It moves to the other tool IN PLACE: same id, restarted on that tool, its text
+    // carried by the same confirmed hand-off a plain chat's switch uses.
+    const superMove = chat.mode === 'super';
+    if (!fresh && !superMove && !admitTab()) return;
     const carried = fresh ? chat.getModel().draft : '';
-    const claudeId = newClaudeId();
+    const claudeId = superMove ? chat.claudeId : newClaudeId();
     if (!fresh) {
       // The tool's own name and vendor, as the registry lists them (`/api/agent-runtime/tools`).
       const name = toolLabel(tool);
@@ -2716,6 +2722,12 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       }
     }
     bindChatTool(claudeId, tool);
+    if (superMove) {
+      // Another tool never inherits this one's effort or account; the model is the owner's pick.
+      noteChatModelPick(claudeId, pickedModel);
+      resumeChatSession(chat, undefined, '', [], { model: pickedModel, effort: '' });
+      return;
+    }
     bindChatAgent(claudeId, '');
     if (fresh) {
       try { chat.dispose(); } catch { /* best-effort */ }
@@ -2748,7 +2760,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       tabs.splice(at + 1, 0, s.id);
       return { ...p, tabs, active: s.id };
     }));
-  }, [spawn, modelForSession, effortForSession, vault, admitTab, scopedApi]);
+  }, [spawn, modelForSession, effortForSession, vault, admitTab, scopedApi, resumeChatSession]);
 
   /**
    * The `bypass` segment in ONE chat composer. Switches THAT conversation, and remembers the
