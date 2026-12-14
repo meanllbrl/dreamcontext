@@ -1,14 +1,14 @@
 {
-  "memoryHash": "55bdf555284a6dd5a88ab0f794e40ec147c43a9dad9700b210e1483749ac5faa",
-  "commit": "0194c3193fcb4d49d7479c84bf9d43542e8e6c43",
+  "memoryHash": "c211b62d2b336b1570f6ca9341222e23ba1dc75c35c25a17c031889e1ea59f32",
+  "commit": "eccab55e865d4d0b63d82c0aff111ca8ae58a020",
   "verdict": "pass",
-  "at": "2026-12-13T03:37:58.173Z",
+  "at": "2026-12-14T04:52:27.024Z",
   "setSha": "e8ba27c2560a8af35006cbefc8958d59f2f1b42f1e1cfe75a0157c9a5a348cee",
   "reference": {
     "version": "0.41.23",
     "entrySha": "0b3b44960697d6259a40c4266de29c283c112a7f61bd2bf0b3c3b5aca8269153"
   },
-  "digest": "442dde1e70dd0e342e678e64581077aaf1d8e03bdaa7437c718d6d294737bd2a",
+  "digest": "7c9ea6c56ddecc87faa957be45a59d48058bfbec05c454164c8721a288aa5f84",
   "kinds": {
     "all": {
       "cases": 52,
@@ -165,5 +165,5 @@
       "precision": null
     }
   },
-  "spendUsd": 0.06
+  "spendUsd": 0
 }

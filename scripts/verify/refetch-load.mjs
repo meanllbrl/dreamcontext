@@ -63,6 +63,8 @@ const OUT = shotsDir(REPO, REAL ? 'refetch-load-real' : 'refetch-load');
 const AFTER = PHASE === 'after' && !REAL;
 const SECTIONS = new Set((process.env.SECTIONS || 'idle,covered,open,live,phone').split(',').map((s) => s.trim()));
 const IDLE_S = Number(process.env.IDLE_S || 60);
+/** A diagnosis run: the server writes a V8 CPU profile here (never a receipt run's concern). */
+const CPU_PROF = process.env.DC_VERIFY_CPU_PROF || '';
 const MB = 1024 * 1024;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -541,9 +543,13 @@ async function sectionLive(browser, base) {
     const r2 = recorder(p2);
     let slow = true;
     await p2.route('**/api/**', async (route) => { if (slow) await sleep(2000); await route.continue().catch(() => {}); });
+    const g0 = Date.now();
+    let writeDone = null;
     await p2.goto(`${base}/?vault=big&page=tasks`, { waitUntil: 'domcontentloaded' });
     await sleep(800);
-    await liveRow(p2, r2, 'write during a 2 s late first load', () => { okCli(BIG, 'tasks', 'create', `Late load task ${Date.now()}`, '-w', 'refetch-load late-load row'); setTimeout(() => { slow = false; }, 3000); }, /^\/api\/tasks$/);
+    await liveRow(p2, r2, 'write during a 2 s late first load', () => { okCli(BIG, 'tasks', 'create', `Late load task ${Date.now()}`, '-w', 'refetch-load late-load row'); writeDone = Date.now() - g0; setTimeout(() => { slow = false; }, 3000); }, /^\/api\/tasks$/);
+    // Diagnosis only (never a threshold): every request of that page, ms after its goto.
+    if (process.env.DC_VERIFY_TRACE) console.log(`      late-load trace (write done at ${writeDone} ms): ${r2.since(0).map((x) => `${x.t - g0}:${x.path}`).join(' ')}`);
     await ctx2.close();
   } catch (e) { check('live late first load: measured', false, e.message.split('\n')[0]); }
 }
@@ -672,7 +678,7 @@ try {
       console.log('      fixture …');
       await setupScratch();
       const port = await freePort();
-      server = await startServer({ cli: DIST_INDEX, cwd: BIG, home: HOME, port, logFile: join(SCRATCH, 'server.log'), extraEnv: { DC_VERIFY: '1' } });
+      server = await startServer({ cli: DIST_INDEX, cwd: BIG, home: HOME, port, logFile: join(SCRATCH, 'server.log'), extraEnv: { DC_VERIFY: '1' }, nodeArgs: CPU_PROF ? ['--cpu-prof', `--cpu-prof-dir=${CPU_PROF}`] : [] });
       const base = `http://127.0.0.1:${port}`;
       // The measurement starts once the transcript index is built (it sweeps 17,600 folders).
       await sleep(20_000);
@@ -699,7 +705,7 @@ try {
   exitCode = 2;
 } finally {
   if (side) await side.stop().catch(() => {});
-  if (server) { server.kill('SIGTERM'); await sleep(800); try { server.kill('SIGKILL'); } catch { /* gone */ } }
+  if (server) { server.kill('SIGTERM'); await sleep(CPU_PROF ? 6000 : 800); try { server.kill('SIGKILL'); } catch { /* gone */ } }
   spawnSync('pkill', ['-f', join(HOME, '.local', 'bin', 'claude')]);
   numbers.checks = results;
   writeFileSync(join(OUT, 'numbers.json'), `${JSON.stringify(numbers, null, 2)}\n`);

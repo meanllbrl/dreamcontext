@@ -8,7 +8,7 @@
  * Mirrors the desktop shell's search (`desktop/src-tauri/src/node_runtime.rs`).
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -60,12 +60,28 @@ export interface NodeSearch {
   readonly probe?: (path: string) => string | null;
 }
 
+/** `<node> --version` per binary, kept while the file is the same (its size and mtime). */
+const probed = new Map<string, { stamp: string; answer: string | null }>();
+
 function probeVersion(path: string): string | null {
+  // A Node's version changes only when its file does: the synchronous start (100-300 ms of the
+  // server's only thread under load, once a minute per candidate on a Mac whose Node is older
+  // than the floor) runs once per binary, not once per search.
+  let stamp = '';
+  try { const st = statSync(path); stamp = `${st.size}:${st.mtimeMs}`; } catch { return null; }
+  const had = probed.get(path);
+  if (had && had.stamp === stamp) return had.answer;
+  let answer: string | null;
   try {
-    return execFileSync(path, ['--version'], { encoding: 'utf-8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] });
+    answer = execFileSync(path, ['--version'], { encoding: 'utf-8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] });
   } catch {
-    return null;
+    answer = null;
   }
+  // A failed start (a timeout under load) is asked again next time, never remembered.
+  if (answer === null) return null;
+  if (probed.size > 64) probed.clear();
+  probed.set(path, { stamp, answer });
+  return answer;
 }
 
 /** A Node at the floor for a bridge child, or null. The running Node wins: no second search. */
@@ -105,6 +121,7 @@ export function bridgeNode(now: number = Date.now()): string | null {
 
 export function resetBridgeNodeCache(): void {
   cached = null;
+  probed.clear();
 }
 
 /** What a pane says when no Node at the floor exists. */

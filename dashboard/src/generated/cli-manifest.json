@@ -1289,6 +1289,11 @@
       "group": true
     },
     {
+      "path": "brain adopt",
+      "desc": "Make THIS folder the brain's home for outward syncs (after you moved the project on purpose; a copy never syncs on its own)",
+      "args": []
+    },
+    {
       "path": "brain disable",
       "desc": "Turn cloud sync OFF — the brain is still committed in-tree locally, never pushed",
       "args": []

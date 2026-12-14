@@ -114,6 +114,18 @@ describe('roster generation', () => {
     expect(stored().sessions[0].title).toBe('B');
   });
 
+  it('the empty roster over no file is not written (a missing file reads as it): no file, no .gitignore line', async () => {
+    const gitignore = join(scratch, 'proj', '.gitignore');
+    expect((await put({ sessions: [], chatPermissionMode: 'auto', drafts: {}, activePane: 0 })).status).toBe(200);
+    expect(readdirSync(join(contextRoot, 'state'))).toEqual([]);
+    expect(() => statSync(gitignore)).toThrow();
+    expect((await get())).toMatchObject({ generation: 0, sessions: [], chatPermissionMode: 'auto' });
+    // Anything the absent file does not already say is written.
+    expect((await put({ sessions: [], chatPermissionMode: 'bypass' })).status).toBe(200);
+    expect(stored().chatPermissionMode).toBe('bypass');
+    expect(readFileSync(gitignore, 'utf-8')).toContain('_dream_context/state/.agent-sessions.json');
+  });
+
   it('a roster lock left by a DEAD process is reclaimed at once', async () => {
     const lock = join(contextRoot, 'state', '.agent-sessions.json.lock');
     const dead = spawn('/usr/bin/true');
