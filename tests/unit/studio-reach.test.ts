@@ -81,7 +81,9 @@ describe('chat briefing: one line, every chat', () => {
     expect(STUDIO_CHAT_LINE).toContain("the design skill's `studio.md`");
     expect(STUDIO_CHAT_LINE).toContain('uretim-araclari');
     expect(STUDIO_CHAT_LINE).not.toContain('studio gen');
-    expect(STUDIO_CHAT_LINE.length).toBeLessThan(420);
+    // 420 → 560 (2026-12-14, studio-yapi): +1 sentence, an app screen is a screen of its design,
+    // never a Studio image, with its capture command (a Super child's design had fallen to Home).
+    expect(STUDIO_CHAT_LINE.length).toBeLessThan(560);
   });
 
   it("an app window says it cannot draw the studio button", () => {

@@ -56,8 +56,9 @@ export type DesignView =
   | { kind: 'archive'; slug: string }
   /** Studio's Library (plan studio-video C1): every screen, image and video; Images and Videos are its chips. */
   | { kind: 'library'; filter: LibraryFilter }
-  /** One Studio image or video; `comment`: open at that comment (a sent-comments card's click). */
-  | { kind: 'asset'; slug: string; comment?: string }
+  /** One Studio image or video. `comment`: open at that comment (a sent-comments card's click).
+   *  `folder`: the folder it was opened from (its crumb, C8 studio-yapi); not part of its id. */
+  | { kind: 'asset'; slug: string; comment?: string; folder?: string }
   /** One design: its sections (owner, 2026-12-09). */
   | { kind: 'design'; id: string }
   /** One asset folder: its images and videos. */
@@ -67,6 +68,12 @@ export type LibraryFilter = 'all' | 'screen' | 'image' | 'video';
 const LIBRARY_FILTERS: readonly LibraryFilter[] = ['all', 'screen', 'image', 'video'];
 
 export const OVERVIEW: DesignView = { kind: 'overview', tab: 'flows' };
+
+/** C8 studio-yapi: the folder an image's crumb names: the one it was opened from, else its first; null = none. */
+export function assetCrumbFolder(v: DesignView, folders: readonly string[]): string | null {
+  if (v.kind !== 'asset') return null;
+  return v.folder ?? folders[0] ?? null;
+}
 
 /** The view as the nav focus id (`navigate('design', id)` opens it again). */
 export function viewId(v: DesignView): string {

@@ -18,7 +18,10 @@ const SPEND_RULE = 'A paid step (an image or a video model): say what it costs i
  * the rules themselves live in the design skill's `studio.md`. Probes before it: asked for an image,
  * a video or "last week's blue terminal video", 3 of 3 agents never reached Studio.
  */
-export const STUDIO_CHAT_LINE = '- **Studio** — every image and video here is made, found (`media find`) and versioned in Studio, never a loose file: read the design skill\'s `studio.md` first. Asked for one, you make it with his skills (uretim-araclari): state the cost, his "yap" in chat approves, then file it (`studio add` / `studio version add <slug> <file> --from <n> --comment <id>`). Open one with a `studio` button (`id`: the asset slug).';
+export const STUDIO_CHAT_LINE = '- **Studio** — every image and video is made, found (`media find`) and versioned in Studio, never a loose file; read the design skill\'s `studio.md` first. Asked for one: make it with his skills (uretim-araclari), state the cost, his "yap" in chat approves, file it (`studio add --folder "<f>"`, `studio version add <slug> <file> --from <n> --comment <id>`). An app screen is never a Studio image but a screen of its design (a capture: `design master <flow> <screen> --picture <png>`). Open one with a `studio` button (`id`: the asset slug).';
+
+/** D9 studio-yapi: what every Studio request says about screens (the road agents took to Home). */
+export const SCREEN_CLAUSE = 'A product screen (a page of an app, designed or a capture of the real app) is never a Studio image: it is a screen in its design and section. Write a capture with `dreamcontext design master <flow> <screen> --picture <png> [--picture-dark <png>] [--device desktop]` and a designed one from the system\'s parts (the design skill\'s `design-board.md`); link its tabs and buttons (`design link add`).';
 
 /** The pointer an asset's comment list carries (C2): its kind's skills and how a fix lands. */
 export function studioPointer(contextRoot: string, kind: 'image' | 'video', slug: string, opts: { project?: boolean } = {}): string {
@@ -46,14 +49,15 @@ export function studioBrief(contextRoot: string, intent: BriefIntent, kind: 'ima
       : `Add the owner's existing image to Studio. The owner wrote: "${ask}".`);
     lines.push(kind === 'video'
       ? 'Find it (a Remotion project under ~/remotion/<name> or a linked repo; its rendered mp4 under out/). Register it: `dreamcontext studio add "<name>" --kind video --repo <linked repo | ~remotion> --dir <project folder> --composition <id> --import <rendered mp4> --tags "<what it shows>"`. With no project, `--import <mp4>` alone keeps it as a local video.'
-      : 'Find the file. Register it: `dreamcontext studio add "<name>" --kind image --import <file> --tags "<what it shows>"`.');
+      : 'Find the file. Register it: `dreamcontext studio add "<name>" --kind image --import <file> --tags "<what it shows>" --folder "<its folder>"`.');
   } else {
     lines.push(kind === 'video' ? `Make a new video. The owner wrote: "${ask}".` : `Make a new image. The owner wrote: "${ask}".`);
     lines.push(kind === 'video'
-      ? 'Build it as Remotion code (the video-remotion skill: a project under ~/remotion/<name>), register it with `dreamcontext studio add "<name>" --kind video --repo ~remotion --dir <name> --composition <id>`, then `dreamcontext studio render <slug>`.'
-      : 'Make it with his skills (uretim-araclari: say the cost first, his yes in chat approves), then `dreamcontext studio add "<name>" --kind image --import <file> --tags "<what it shows>"`.');
+      ? 'Build it as Remotion code (the video-remotion skill: a project under ~/remotion/<name>), register it with `dreamcontext studio add "<name>" --kind video --repo ~remotion --dir <name> --composition <id> --folder "<its folder>"`, then `dreamcontext studio render <slug>`.'
+      : 'Make it with his skills (uretim-araclari: say the cost first, his yes in chat approves), then `dreamcontext studio add "<name>" --kind image --import <file> --tags "<what it shows>" --folder "<its folder>"`.');
   }
   lines.push(`Read these skills first: ${skills}.`);
+  if (kind === 'image') lines.push(SCREEN_CLAUSE);
   lines.push(SPEND_RULE);
   lines.push('When it is in Studio, say its name and that it is in the Library.');
   const title = intent === 'add-existing' ? (kind === 'video' ? 'Add a video' : 'Add an image') : (kind === 'video' ? 'New video' : 'New image');

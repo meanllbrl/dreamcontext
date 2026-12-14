@@ -96,7 +96,8 @@ export function LibraryPage({ filter, go, preset, onKind, folder = null }: { fil
     else if (b.action === 'add-existing') setAsking('add-existing');
     else if (b.action === 'clear-search') { setQ(''); setQuery(''); }
   };
-  const open = (it: LibraryItem) => openItem(it, go);
+  // C8 studio-yapi: an image opened from a folder keeps that folder in its crumb.
+  const open = (it: LibraryItem) => (folder && it.kind !== 'screen' ? go({ kind: 'asset', slug: it.slug, folder }) : openItem(it, go));
   // The owner's filters on what the server found: open comment, date, area. Applied here, so the
   // kind counts stay the server's.
   const groups = useMemo(() => {

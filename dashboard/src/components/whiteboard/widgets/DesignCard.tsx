@@ -11,6 +11,7 @@ import { HEIGHT_REQUEST_KEY } from '../../sleepy/chat/chatHtmlKit';
 import { designLayout, type DesignIssue, type DesignPage } from '../../../lib/whiteboardDesign';
 import { BOARD_HTML_SANDBOX, buildDesignSrcdoc, readBoardFrameMessage, readBoardWheelMessage, type BoardWheel } from '../htmlWidgetFrame';
 import { designPage, fnv, nextBoardDesign } from '../boardDesign';
+import { usePagePictures } from '../designPictures';
 import { useBoardDesign, useDesignZoom } from '../BoardDesignContext';
 import { holdStill, nextStillScale, pickShown, releaseStill, renderStill, stillScale, wantsLive, type CardShown, type DesignZoom, type StillHolder } from '../designStill';
 import { useWbText, useWhiteboardHost } from '../whiteboardHost';
@@ -39,7 +40,10 @@ export function DesignCard({ elementId, payload, active, size }: WidgetProps) {
     () => ctx ?? nextBoardDesign(null, [{ id: elementId, customData: { dc } }]),
     [ctx, elementId, dc],
   );
-  const page = useMemo(() => designPage(state.design, elementId, dc), [state, elementId, dc]);
+  const raw = useMemo(() => designPage(state.design, elementId, dc), [state, elementId, dc]);
+  const { vault: pictureVault } = useVault();
+  // C2 studio-yapi: a picture screen's bytes come from its board's files, filled after expansion.
+  const page = usePagePictures(raw, state.design.self ?? null, pictureVault);
   const [draft, setDraft] = useState<string | null>(null);
   if (!page) return null;
 

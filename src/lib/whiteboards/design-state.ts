@@ -6,6 +6,8 @@
  * is a problem row, never an error.
  */
 import { createHash } from 'node:crypto';
+import { statSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   expandUse,
   isReusableLevel,
@@ -17,10 +19,12 @@ import {
   type DeviceLayout,
   type ShownLevel,
 } from './design.js';
-import { resolveLinks, type LinkScreen, type ResolvedLink } from './design-links.js';
+import { goValues, resolveLinks, type LinkScreen, type ResolvedLink } from './design-links.js';
+import { areaLabel, areaRows } from './design-areas.js';
+import { FILES_DIR, locateBoardFile } from './files.js';
 import { designWithLibraries, libraryClosure, libraryUsers } from './design-libraries.js';
 import { commentsRev, listComments } from './comments.js';
-import { boardDesignRefs, listWhiteboards, readWhiteboard, topFolder, whiteboardRev, type WhiteboardSummary } from './store.js';
+import { boardDesignRefs, listWhiteboards, readWhiteboard, resolveWhiteboardPath, topFolder, whiteboardRev, type WhiteboardSummary } from './store.js';
 
 export const OTHER_GROUP = 'Other';
 
@@ -120,7 +124,10 @@ function revOf(root: string, boards: readonly WhiteboardSummary[]): string {
     try { r = whiteboardRev(root, b.slug); } catch { r = 'x'; }
     let c = '';
     try { c = commentsRev(root, b.slug); } catch { c = 'x'; }
-    h.update(`${b.slug}:${b.role}:${r}:${c}\n`);
+    // studio-yapi: a picture screen's bytes live in files/; a file added or gone changes picture-missing.
+    let f = '';
+    try { f = String(statSync(join(resolveWhiteboardPath(root, b.slug).dir, FILES_DIR)).mtimeMs); } catch { f = '-'; }
+    h.update(`${b.slug}:${b.role}:${r}:${c}:${f}\n`);
   }
   return h.digest('hex').slice(0, 16);
 }
@@ -292,6 +299,16 @@ export function designState(root: string): DesignState {
         })
         .sort((a, b) => a.name.localeCompare(b.name));
       system = { slug: sys.slug, title: sys.name, themes: [...d.themes.keys()], defaultTheme: d.defaultTheme, masters };
+      // D6 studio-yapi: a navigation part leads somewhere; counted on the expanded page, so a link
+      // that comes in through a nested part or a variant's prop counts. Report only.
+      for (const e of d.masters.values()) {
+        if (e.master.nav !== true) continue;
+        const variants: (string | undefined)[] = [undefined, ...Object.keys(e.master.variants ?? {})];
+        const linked = variants.some((v) => {
+          try { return goValues(expandUse(d, { master: e.master.name, ...(v ? { variant: v } : {}) }).body).length > 0; } catch { return false; }
+        });
+        if (!linked) problems.push({ code: 'nav-unlinked', text: `navigation part '${e.master.name}' leads nowhere: link its items (dreamcontext design link add ${sys.slug} ${e.master.name} <selector> <flow>/<screen>)`, board: sys.slug });
+      }
     } catch (err) {
       problems.push({ code: 'unreadable', text: `the design system '${sys.name}' does not open: ${(err as Error).message}`, board: sys.slug });
     }
@@ -310,6 +327,15 @@ export function designState(root: string): DesignState {
         for (const k of Object.keys(e.master.screens ?? {})) {
           if (k !== '*' && !(e.master.variants && Object.prototype.hasOwnProperty.call(e.master.variants, k))) problems.push({ code: 'screen-variant-unknown', text: `screen master '${name}' on '${b.name}' places '${k}', which is not one of its variants`, board: b.slug });
         }
+      }
+      for (const [name, e] of d.masters) {
+        const p = e.master.picture;
+        if (!p) continue;
+        for (const id of [p.light, ...(p.dark ? [p.dark] : [])]) {
+          try { locateBoardFile(root, b.slug, id); } catch { problems.push({ code: 'picture-missing', text: `picture screen '${name}' on '${b.name}' draws picture ${id.slice(0, 12)}…, which is not in the board's files: write it again with design master ${b.slug} ${name} --picture <file>`, board: b.slug }); }
+        }
+        const out = areaRows(p).filter((r) => r.outside);
+        if (out.length) problems.push({ code: 'area-outside', text: `picture screen '${name}' on '${b.name}' has ${out.length} link area${out.length === 1 ? '' : 's'} outside its ${p.px[0]}x${p.px[1]} picture (${out.map(areaLabel).join('; ')}): remove ${out.length === 1 ? 'it' : 'each, highest number first (the ones after a removed area move up)'} with design link rm ${b.slug} ${name} --area ${out[out.length - 1]!.n}, then add it again inside the picture (design link add ${b.slug} ${name} <target> --area x,y,w,h)`, board: b.slug });
       }
       if (d.themeSource && !d.themeSource.borrowed) problems.push({ code: 'theme-source', text: `flow '${b.name}' cannot draw in the system's theme (${d.themeSource.state})`, board: b.slug });
       const screenCount = [...groups.values()].reduce((n, l) => n + l.length, 0);
@@ -344,6 +370,10 @@ export function designState(root: string): DesignState {
     }));
   }
 
+  // D7 studio-yapi: once the project has a design (a folder of flows), a flow outside every design is a problem.
+  if (flows.some((f) => topFolder(f.group))) {
+    for (const f of flows) if (!topFolder(f.group)) problems.push({ code: 'flow-outside-design', text: `flow '${f.title}' sits outside every design: put it in one (dreamcontext design role ${f.slug} flow --design "<Design>")`, board: f.slug });
+  }
   const archive = roleRows.filter((b) => b.role === 'archive').map((b) => ({ slug: b.slug, title: b.name }));
   if (!system && flows.length) problems.push({ code: 'no-system', text: 'flows exist but the project has no design system: run `dreamcontext design system init`' });
   const sortedFlows = flows.map(({ _groups, ...f }) => f).sort((a, b) => a.title.localeCompare(b.title));

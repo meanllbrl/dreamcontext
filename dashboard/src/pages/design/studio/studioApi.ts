@@ -105,7 +105,7 @@ export interface AssetState {
   kind: AssetKind;
   view: 'problem' | 'no-version' | 'rendering' | 'failed' | 'ready';
   copy: ViewCopy;
-  asset: { kind?: AssetKind; home?: 'local' | 'repo'; size?: [number, number]; tags?: string[]; problem?: string; fix?: string };
+  asset: { kind?: AssetKind; home?: 'local' | 'repo'; size?: [number, number]; tags?: string[]; folders?: string[]; movedTo?: string; problem?: string; fix?: string };
   project?: { path: string; composition: string };
   /** The version shown by default: the pinned one, else the newest. */
   current?: number | null;
@@ -116,6 +116,8 @@ export interface AssetState {
   openComments: number;
   layers: LayerState | null;
   phone: string | null;
+  /** C7 studio-yapi: the design screen this image moved to (opening it opens the screen). */
+  moved?: { flow: string; key: string };
 }
 
 export interface ModelRow {
@@ -203,8 +205,8 @@ export function useStudioRefresh() {
   return useCallback(() => qc.invalidateQueries({ queryKey: studioKey(vault) }), [qc, vault]);
 }
 
-/** The open asset's name, for the head's path (the same cache the asset page reads). */
-export function useAssetTitle(slug: string | null): string | null {
+/** The asset's title, folders and the screen it moved to (one read, the same query as the page's). */
+export function useAssetInfo(slug: string | null): { title: string; folders: string[]; moved: { flow: string; key: string } | null } | null {
   const api = useApi();
   const { vault } = useVault();
   const q = useQuery({
@@ -212,5 +214,7 @@ export function useAssetTitle(slug: string | null): string | null {
     queryFn: () => api.get<AssetState>(`/studio/assets/${encodeURIComponent(slug ?? '')}`),
     enabled: !!slug,
   });
-  return slug ? q.data?.title ?? null : null;
+  if (!slug || !q.data) return null;
+  return { title: q.data.title, folders: q.data.asset.folders ?? [], moved: q.data.moved ?? null };
 }
+
