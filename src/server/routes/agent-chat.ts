@@ -42,7 +42,7 @@ import { cutProcessGroups } from '../../lib/automations/runner.js';
 import { awaitTwinsGone } from '../orphan-chats.js';
 
 import { trackChild } from '../lifecycle.js';
-import { recordAgentSession as recordTabSession, resolveAgentSession, resolveAgentSessionAccount, notePaneLeftClaude, resolvePaneClaude } from '../../lib/agent-session-map.js';
+import { recordAgentSession as recordTabSession, resolveAgentSession, resolveAgentSessionAccount, notePaneLeftClaude, resolvePaneClaude, notePaneTool, resolvePaneSegments } from '../../lib/agent-session-map.js';
 import { writeTabHandoff, readTabHandoff, resolveTabSeed, paneHandoffState, contextTokensFromUsage, ecoModeDefault, applyPaneHandoffToggle, readHandoffRecord, shouldRotateForHandoff, ecoPlusDefault, appendLowered, SPAWN_MODEL_ENV } from '../../lib/context-watch.js';
 import { ecoPlusKeepEnv, parseModelSource, resolveSpawnModel, type ModelSource } from '../../lib/eco-plus.js';
 import { renderModelsBlock, superModelsState, superModelsTurn, type EcoModelsState } from '../../lib/super/models-block.js';
@@ -207,6 +207,8 @@ import {
   signalGroup, unregisterLiveChat, wsPingMs, type LiveChatEntry,
 } from './agent-chat-live.js';
 import { codexHistoryFor } from '../../lib/t3-bridge/codex-history-route.js';
+import { mergePaneThread, pastParts, paneThreadRev } from '../../lib/pane-thread.js';
+import type { PaneSegment } from '../../lib/agent-session-map.js';
 import { bridgeChatCommand, bridgeResumeTarget } from '../../lib/t3-bridge/spawn.js';
 import { HeadlessSocket } from '../headless-super.js';
 import { pruneToolHandoffSeeds } from '../../lib/t3-bridge/tool-handoff.js';
@@ -2978,6 +2980,9 @@ export function startChatSession(
   if (sandboxedBridgeTool(bridgeTool) && mappedId && mappedId !== resumeId && claudeConversationExists(mappedId)) {
     notePaneLeftClaude(contextRoot, resumeId || sessionId, mappedId);
   }
+  // The tool a Super pane starts on is the one its wake and its record name from now on
+  // (start-tool.ts): the picker and the tool answering never disagree.
+  if (isSuper) notePaneTool(contextRoot, resumeId || sessionId, opts.adapterTool || (bridgeTool && !claudeEngineTool(bridgeTool) ? bridgeTool : ''));
   // A pane moved to an account that cannot hold its thread: fresh, with the old thread's end.
   const carryThread = isInstanceTool(bridgeTool) && mappedAccount && mappedAccount !== toolAccountId ? mappedId || resumeId : '';
   // A bridge pane holds by pane. T3's Claude engine allocates its own thread id, so a pane that
@@ -7748,10 +7753,21 @@ export async function handleAgentChatHistory(
       if (raw !== null) { sendJson(res, 200, { items: parseTranscriptHistory(raw, { sidechain: true }) }); return; }
     }
   }
+  // One thread across tools (pane-thread.ts): the parts this pane lived in on other tools before
+  // the owner moved it, each read by its own tool's path and checks. Not for a sub-agent's steps.
+  const withPast = async (current: ChatHistoryItem[], currentTool: string, currentIds: string[]): Promise<{ items: ChatHistoryItem[]; parts: number }> => {
+    if (!contextRoot || bridgeSub || url.searchParams.has('subagent')) return { items: current, parts: 0 };
+    const parts = pastParts(resolvePaneSegments(contextRoot, id), currentTool, currentIds);
+    if (!parts.length) return { items: current, parts: 0 };
+    const chunks: ChatHistoryItem[][] = [];
+    for (const part of parts) chunks.push(await paneSegmentItems(req, contextRoot, part).catch(() => []));
+    return { items: mergePaneThread(chunks, current), parts: parts.length };
+  };
   if (isInstanceTool(tool)) {
     const history = instanceHistory({ thread: liveId || id, contextRoot });
     if (history === 'refuse') { sendError(res, 403, 'thread_not_in_project', 'That thread does not belong to this project.'); return; }
-    sendJson(res, 200, { ...history, items: shown(history.items) });
+    const merged = await withPast(history.items, 'antigravity', [liveId || id]);
+    sendJson(res, 200, { ...history, items: shown(merged.items) });
     return;
   }
   // `earlier=<ms>` (ajanda-baglar): what an agenda line's filter needs from before what the pane
@@ -7793,9 +7809,13 @@ export async function handleAgentChatHistory(
   // A bridge sub-agent with no step log yet: nothing to show, never the parent thread's history.
   if (!path && bridgeSub) { sendJson(res, 200, { items: [] }); return; }
   if (!path) {
-    const codex = await codexHistoryFor({ tool, id, liveId, contextRoot });
+    // A pane just moved here from Claude: until Codex records its thread, the map still names the
+    // Claude conversation it left. That is no Codex thread to refuse, just none yet.
+    const codexLive = liveId && claudeConversationExists(liveId) ? '' : liveId;
+    const codex = await codexHistoryFor({ tool, id, liveId: codexLive, contextRoot });
     if (codex === 'refuse') { sendError(res, 403, 'thread_not_in_project', 'That Codex thread does not belong to this project.'); return; }
-    sendJson(res, 200, { items: shown((codex?.items ?? []) as ChatHistoryItem[]) });
+    const merged = await withPast((codex?.items ?? []) as ChatHistoryItem[], 'codex', [codexLive || id]);
+    sendJson(res, 200, { items: shown(merged.items) });
     return;
   }
   // AC16: a phone reads only the chosen projects' conversations (a sub-agent's by its parent's).
@@ -7825,10 +7845,32 @@ export async function handleAgentChatHistory(
   // Which conversation answered, and the one it took over by a handoff (its older page): a pane is
   // ONE conversation for the owner, whatever rotated under it.
   const session = basename(path, '.jsonl');
+  // A pane back from another tool: that tool's part of the conversation, in the same thread.
+  const partsHere = contextRoot ? pastParts(resolvePaneSegments(contextRoot, id), '', [session]).length : 0;
+  const rev = paneThreadRev(h.rev, partsHere);
   // A poll that already holds this rev learned both with it: its answer stays the bare "unchanged".
-  if (since === h.rev) { sendJson(res, 200, { items: [], unchanged: true, rev: h.rev, ...appChat }); return; }
+  if (since === rev) { sendJson(res, 200, { items: [], unchanged: true, rev, ...appChat }); return; }
+  const merged = partsHere ? (await withPast(h.items, '', [session])).items : h.items;
   const chain = contextRoot ? { session, ...olderOf(contextRoot, session) } : { session };
-  sendJson(res, 200, { items: shown(h.items), rev: h.rev, ...appChat, ...chain });
+  sendJson(res, 200, { items: shown(merged), rev, ...appChat, ...chain });
+}
+
+/** One part of a pane's thread on another tool (pane-thread.ts), read by that tool's own history
+ *  path: a Claude transcript (a phone reads only the projects it may), a Codex rollout of THIS
+ *  project, an Antigravity thread of this project. Anything refused or unreadable is no rows. */
+async function paneSegmentItems(req: IncomingMessage, contextRoot: string, part: PaneSegment): Promise<ChatHistoryItem[]> {
+  const tool = sanitizeTool(part.tool);
+  if (isInstanceTool(tool)) {
+    const h = instanceHistory({ thread: part.id, contextRoot });
+    return h === 'refuse' ? [] : h.items;
+  }
+  if (tool && sandboxedBridgeTool(tool)) {
+    const codex = await codexHistoryFor({ tool, id: part.id, liveId: part.id, contextRoot });
+    return codex && codex !== 'refuse' ? (codex.items as ChatHistoryItem[]) : [];
+  }
+  const p = findFirstTranscriptPath([part.id]);
+  if (!p || phoneTranscriptRefused(req, contextRoot, p)) return [];
+  return (await historyOfFile(p)).items;
 }
 
 /** `{ older }` when `session` took over an earlier conversation by a handoff, else nothing. */

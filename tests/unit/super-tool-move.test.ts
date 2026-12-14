@@ -15,17 +15,17 @@ describe('a Super moved to another tool keeps its one conversation id', () => {
   const pick = surface.slice(surface.indexOf('const pickChatTool = useCallback'), surface.indexOf('The `bypass` segment'));
 
   it('keeps the Super\'s own id instead of minting a second Super', () => {
-    expect(pick).toMatch(/const superMove = chat\.mode === 'super';/);
-    expect(pick).toMatch(/const claudeId = superMove \? chat\.claudeId : newClaudeId\(\);/);
+    expect(pick).toMatch(/const inPlace = chat\.mode === 'super' \|\| !fresh;/);
+    expect(pick).toMatch(/const claudeId = inPlace \? chat\.claudeId : newClaudeId\(\);/);
   });
 
   it('restarts the same conversation on the picked tool, with that tool\'s model and its own effort', () => {
-    const branch = pick.slice(pick.indexOf('if (superMove) {'), pick.indexOf("bindChatAgent(claudeId, '');"));
+    const branch = pick.slice(pick.indexOf('if (inPlace) {'), pick.indexOf("bindChatAgent(claudeId, '');"));
     expect(branch).toMatch(/noteChatModelPick\(claudeId, pickedModel\);/);
     expect(branch).toMatch(/resumeChatSession\(chat, undefined, '', \[\], \{ model: pickedModel, effort: '' \}\);/);
     expect(branch).toMatch(/return;/);
     // bound to the tool BEFORE the restart, so the respawn's URL carries `&tool=`
-    expect(pick.indexOf('bindChatTool(claudeId, tool);')).toBeLessThan(pick.indexOf('if (superMove) {'));
+    expect(pick.indexOf('bindChatTool(claudeId, tool);')).toBeLessThan(pick.indexOf('if (inPlace) {'));
   });
 
   it('the restart takes the pick over the old tool\'s model and effort', () => {
@@ -33,8 +33,9 @@ describe('a Super moved to another tool keeps its one conversation id', () => {
     expect(surface).toMatch(/pick \? pick\.effort : effortForSession\(cs\)/);
   });
 
-  it('a plain chat still opens a new conversation (unchanged)', () => {
-    expect(pick).toMatch(/if \(!fresh && !superMove && !admitTab\(\)\) return;/);
+  it('a plain chat with history continues in place too: no second tab beside it (owner 2026-12-15)', () => {
+    expect(pick).not.toMatch(/admitTab\(\)/);
+    expect(pick).not.toMatch(/tabs\.splice\(at \+ 1, 0, s\.id\)/);
   });
 });
 

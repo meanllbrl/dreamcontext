@@ -2684,11 +2684,13 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   }, [spawn, modelForSession, effortForSession]);
 
   /**
-   * The model picker's cross-tool pick (Track T W4): a NEW conversation on the other tool, in THIS
-   * tab when nothing has been said in it yet, beside it otherwise, so the old one keeps running.
-   * With history, the owner confirms once that its text goes to the other vendor; the server then
-   * prepares the seed the new pane's first turn carries. A refusal leaves everything as it was.
-   * Effort and account stay the new tool's own; mode, permission and an unsent draft carry over.
+   * The model picker's cross-tool pick (Track T W4). A chat with history CONTINUES on the other
+   * tool in place (owner 2026-12-15, "bu sessiona da devam eder misin"): same tab, same id, one
+   * thread. The owner confirms once that its text goes to the other vendor; the server keeps the
+   * part it leaves in the pane's thread (pane-thread.ts) and prepares the seed the next turn
+   * carries. A chat with nothing said yet simply starts fresh on the other tool in this tab. A
+   * refusal leaves everything as it was. Effort and account stay the new tool's own; mode,
+   * permission and an unsent draft carry over.
    */
   const pickChatTool = useCallback(async (sid: string, tool: ChatTool, pickedModel = '') => {
     const cs = sessions.current.get(sid);
@@ -2700,10 +2702,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // second Super, field 2026-12-15: a Super moved to Codex under a new id sat on "Reconnecting…"
     // forever). It moves to the other tool IN PLACE: same id, restarted on that tool, its text
     // carried by the same confirmed hand-off a plain chat's switch uses.
-    const superMove = chat.mode === 'super';
-    if (!fresh && !superMove && !admitTab()) return;
+    // A plain chat with history moves the same way: one thread, never a second tab beside it.
+    const inPlace = chat.mode === 'super' || !fresh;
     const carried = fresh ? chat.getModel().draft : '';
-    const claudeId = superMove ? chat.claudeId : newClaudeId();
+    const claudeId = inPlace ? chat.claudeId : newClaudeId();
     // The new chat's first message when a conversation was carried: it picks up at once, as the
     // confirm promised, instead of waiting blank for the owner to say something (field 2026-12-15:
     // a Codex chat out of its usage limit opened an empty Claude chat that looked like nothing
@@ -2714,7 +2716,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       const name = toolLabel(tool);
       const ok = await confirmAction({
         title: tRef.current('chat.toolHandoff.title').replace('{tool}', name),
-        body: tRef.current('chat.toolHandoff.body').replace('{tool}', name).replace('{vendor}', findRuntimeTool(tool || null)?.vendor ?? name),
+        // A reply running now stops at the move (the chat restarts on the other tool): said, not hidden.
+        body: tRef.current('chat.toolHandoff.body').replaceAll('{tool}', name).replace('{vendor}', findRuntimeTool(tool || null)?.vendor ?? name)
+          + (chat.busy ? ` ${tRef.current('chat.toolHandoff.busy')}` : ''),
         confirmLabel: tRef.current('chat.toolHandoff.confirm'),
         cancelLabel: tRef.current('chat.toolHandoff.cancel'),
       });
@@ -2728,45 +2732,33 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       }
     }
     bindChatTool(claudeId, tool);
-    if (superMove) {
+    if (inPlace) {
       // Another tool never inherits this one's effort or account; the model is the owner's pick.
+      // The draft and queue ride the respawn (`resumeChatSession`).
       noteChatModelPick(claudeId, pickedModel);
       resumeChatSession(chat, undefined, '', [], { model: pickedModel, effort: '' });
       return;
     }
     bindChatAgent(claudeId, '');
-    if (fresh) {
-      try { chat.dispose(); } catch { /* best-effort */ }
-      sessions.current.delete(chat.id);
-    }
+    try { chat.dispose(); } catch { /* best-effort */ }
+    sessions.current.delete(chat.id);
     // Another tool never inherits this one's effort or account; the model is the owner's pick.
     noteChatModelPick(claudeId, pickedModel);
     const s = spawn(chat.bypass, claudeId, false, 'chat', opening, pickedModel, true, '', false, '', true, chat.mode, '') as ChatSession;
     carryDraftInto(s, carried);
     if (carried) clearDraft(vault, chat.claudeId);
-    if (fresh) carryPendingVoice(chat, s);
+    carryPendingVoice(chat, s);
     const meta: SessionMeta = {
       id: s.id, title: titleFor(s), kind: 'chat', bypass: s.bypass, claudeId,
       ...(chat.mode !== DEFAULT_CHAT_MODE ? { mode: chat.mode } : {}),
     };
-    if (fresh) {
-      setSessionList((prev) => prev.map((m) => (m.id === chat.id ? meta : m)));
-      setPanes((prev) => prev.map((p) => ({
-        ...p,
-        tabs: p.tabs.map((t) => (t === chat.id ? s.id : t)),
-        active: p.active === chat.id ? s.id : p.active,
-      })));
-      return;
-    }
-    setSessionList((prev) => [...prev, meta]);
-    setPanes((prev) => prev.map((p) => {
-      const at = p.tabs.indexOf(chat.id);
-      if (at < 0) return p;
-      const tabs = [...p.tabs];
-      tabs.splice(at + 1, 0, s.id);
-      return { ...p, tabs, active: s.id };
-    }));
-  }, [spawn, modelForSession, effortForSession, vault, admitTab, scopedApi, resumeChatSession]);
+    setSessionList((prev) => prev.map((m) => (m.id === chat.id ? meta : m)));
+    setPanes((prev) => prev.map((p) => ({
+      ...p,
+      tabs: p.tabs.map((t) => (t === chat.id ? s.id : t)),
+      active: p.active === chat.id ? s.id : p.active,
+    })));
+  }, [spawn, modelForSession, effortForSession, vault, scopedApi, resumeChatSession]);
 
   /**
    * The `bypass` segment in ONE chat composer. Switches THAT conversation, and remembers the
