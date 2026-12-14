@@ -3,7 +3,10 @@ import { dirname } from 'node:path';
 import { readFile, realpath } from 'node:fs/promises';
 import { parseJsonBody, sendError, sendJson } from '../middleware.js';
 import { isDesktop } from '../desktop.js';
-import { isLoopback, findFirstTranscriptPath } from './agent-spawn-shared.js';
+import { isLoopback, findFirstTranscriptPath, projectRootOf } from './agent-spawn-shared.js';
+import { resolveSessionDirAsync } from './agent-shelf.js';
+import { enterSessionCheckout } from '../../lib/session-cwd.js';
+import { readSessionFactsAsync } from '../../lib/session-facts.js';
 import { resolveAgentSession } from '../../lib/agent-session-map.js';
 import { registeredOwnerCandidates, transcriptOwnerCheck } from '../../lib/transcript-locate.js';
 import { parseTranscriptHistory } from '../../lib/transcript-history.js';
@@ -12,7 +15,7 @@ import { replaceSession } from '../../lib/t3-bridge/replace-session.js';
 import { bridgeNode } from '../../lib/t3-bridge/node-floor.js';
 import { defaultCodexRunner, type CodexRunner } from '../../lib/codex-accounts.js';
 import {
-  CLAUDE_SEED_BYTES, handoffMessages, removeRawHandoff, seedOutputPath, writeRawHandoff,
+  appendSeedNote, checkoutNote, CLAUDE_SEED_BYTES, handoffMessages, removeRawHandoff, seedOutputPath, writeRawHandoff,
   type RawHandoffMessage,
 } from '../../lib/t3-bridge/tool-handoff.js';
 import { instanceHistory } from '../../lib/t3-bridge/instance-threads.js';
@@ -95,5 +98,21 @@ export async function handleAgentToolHandoff(req: IncomingMessage, res: ServerRe
     },
   ).catch(() => null);
   if (!result || failed) { sendError(res, 500, 'handoff_failed', 'The conversation could not be prepared for the other tool.'); return; }
-  sendJson(res, 200, { seeded: true, carried: messages.length });
+  const checkout = await carryCheckout(contextRoot, id, pane).catch(() => null);
+  sendJson(res, 200, { seeded: true, carried: messages.length, ...(checkout ? { checkout } : {}) });
+}
+
+/**
+ * The checkout the source chat was working in goes with it: the new pane's branch chip shows it
+ * (a claim, the same registry a `checkout` directive writes) and its seed says where the work is.
+ * Nothing when the source stood in the project root, which is where a new pane starts anyway.
+ */
+async function carryCheckout(contextRoot: string, id: string, pane: string): Promise<string | null> {
+  const projectRoot = projectRootOf(contextRoot);
+  const dir = await resolveSessionDirAsync(id, projectRoot);
+  if (!dir || dir === projectRoot) return null;
+  if (!enterSessionCheckout(pane, dir, projectRoot, { claim: true })) return null;
+  const facts = await readSessionFactsAsync(dir, Date.now(), projectRoot).catch(() => null);
+  appendSeedNote(contextRoot, pane, checkoutNote(dir, facts?.branch ?? null));
+  return dir;
 }
