@@ -324,6 +324,18 @@ const MCP_LIST_LIMIT_MS = 15_000;
 const ACK_STOP_MS = 1_000;
 
 /** The MCP status ask, which is answered beside the frame queue. */
+/**
+ * One Codex server's `mcp_status` row from the tools its live thread shows. Tools = connected;
+ * an answer with none = failed. No answer yet (the thread is not open, or the server is still
+ * starting and the ask ran out of time) is `pending`, never `failed`: a fresh chat's servers take
+ * seconds to start, and a `failed` there told the pane, the health hook and the agent that working
+ * servers were broken, and stopped the server's settle polling while they were still starting.
+ */
+export function codexMcpRow(name: string, count: number | null | undefined): Record<string, unknown> {
+  if (typeof count !== 'number') return { name, scope: 'dynamic', status: 'pending' };
+  return { name, scope: 'dynamic', status: count > 0 ? 'connected' : 'failed', tools: Array.from({ length: count }, () => ({})) };
+}
+
 function isMcpStatusAsk(obj: object): obj is Record<string, unknown> {
   const frame = obj as { type?: unknown; request?: unknown };
   return frame.type === 'control_request' && !!frame.request && typeof frame.request === 'object' && (frame.request as { subtype?: unknown }).subtype === 'mcp_status';
@@ -568,8 +580,8 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
   /**
    * The servers this chat was given, as the tool's session reports them. Antigravity: the brain and
    * what the check before `session/new` found (a server left out stays out for the session). Codex:
-   * its own app-server's server status, asked of the live thread; a store server Codex could not
-   * reach is `failed`.
+   * its own app-server's server status, asked of the live thread (`codexMcpRow`: no answer yet is
+   * `pending`); a store server the plan left out is `failed`.
    */
   const mcpStatusRows = async (): Promise<Record<string, unknown>[]> => {
     if (isInstanceTool(args.tool)) {
@@ -585,10 +597,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
     const names = [...new Set([...(deps.brain ? ['dreamcontext'] : []), ...leanMcpNames(args.mcpConfig), ...(storePlan?.routes.map((r) => r.name) ?? [])])];
     const counts = await session.mcpToolCounts(names);
     return [
-      ...names.map((name) => {
-        const n = counts.get(name);
-        return { name, scope: 'dynamic', status: typeof n === 'number' && n > 0 ? 'connected' : 'failed', ...(typeof n === 'number' ? { tools: Array.from({ length: n }, () => ({})) } : {}) };
-      }),
+      ...names.map((name) => codexMcpRow(name, counts.get(name))),
       ...(storePlan?.left ?? []).filter((l) => !names.includes(l.name)).map((l) => ({ name: l.name, scope: 'dynamic', status: 'failed' })),
     ];
   };
