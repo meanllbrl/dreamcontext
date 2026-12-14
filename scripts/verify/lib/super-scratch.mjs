@@ -32,11 +32,11 @@ export function cleanEnv(home, extra = {}) {
 }
 
 /** The real dashboard server from the built dist, its log in `logFile`. */
-export async function startServer({ cli, cwd, home, port, logFile, extraEnv = {}, ownerKey = null }) {
+export async function startServer({ cli, cwd, home, port, logFile, extraEnv = {}, ownerKey = null, nodeArgs = [] }) {
   const PATH = [join(home, '.local', 'bin'), '/usr/bin', '/bin', '/usr/sbin', '/sbin', dirname(process.execPath)].join(':');
   // ownerKey: the desktop owner key, handed on stdin as the app does (pair with desktopShell(key)).
   const keyEnv = ownerKey ? { DREAMCONTEXT_OWNER_KEY_STDIN: '1' } : {};
-  const srv = spawn(process.execPath, [cli, 'dashboard', '--no-open', '-p', String(port)], { cwd, env: { ...cleanEnv(home, extraEnv), PATH, ...keyEnv }, stdio: [ownerKey ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
+  const srv = spawn(process.execPath, [...nodeArgs, cli, 'dashboard', '--no-open', '-p', String(port)], { cwd, env: { ...cleanEnv(home, extraEnv), PATH, ...keyEnv }, stdio: [ownerKey ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
   if (ownerKey) srv.stdin.write(`${ownerKey}\n`);
   const log = createWriteStream(logFile, { flags: 'a' });
   srv.stdout.pipe(log);
