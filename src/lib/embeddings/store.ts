@@ -4,6 +4,7 @@ import fg from '../glob.js';
 import { docKey, type CorpusDoc, type CorpusType } from '../recall.js';
 import { chunkDoc, type Chunk } from './chunker.js';
 import { EMBED_MODEL, embedPassages } from './embedder.js';
+import { recordVaultBroken, recordVaultOk } from './health.js';
 import { acquireFileLockWithin, releaseFileLock } from '../file-lock.js';
 import { registerMemo, touchMemo } from '../memo-clock.js';
 import { openShardStore, SHARD_BUCKETS, fnv1a32, fromRootRelative, toRootRelative, type ShardBucket, type ShardStore } from '../shard-store.js';
@@ -641,6 +642,35 @@ export async function refreshEmbeddings(
   embed: (texts: string[], onProgress?: (done: number, total: number) => void) => Promise<Float32Array[] | null> = embedPassages,
   opts: RefreshOptions = {},
 ): Promise<{ index: DenseIndex; stats: RefreshStats } | null> {
+  // The vault's e5 health (health.ts, plan anlamca-arama-geri C2), recorded here so every refresher
+  // (the hook, the index build, sleep, `embed refresh`, dedup) feeds it: a result is `ok`; a throw while
+  // loading or saving the index is `broken`. A null result and a throw from the model are model facts
+  // the embedder already recorded; a busy lock says nothing.
+  let embedThrew = false;
+  const tracked: typeof embed = async (texts, onProgress) => {
+    try {
+      return await embed(texts, onProgress);
+    } catch (err) {
+      embedThrew = true;
+      throw err;
+    }
+  };
+  try {
+    const res = await refreshEmbeddingsUnrecorded(contextRoot, corpus, tracked, opts);
+    if (res !== null) recordVaultOk(contextRoot);
+    return res;
+  } catch (err) {
+    if (!embedThrew && !(err instanceof EmbeddingLockBusyError)) recordVaultBroken(contextRoot, err);
+    throw err;
+  }
+}
+
+async function refreshEmbeddingsUnrecorded(
+  contextRoot: string,
+  corpus: CorpusDoc[],
+  embed: (texts: string[], onProgress?: (done: number, total: number) => void) => Promise<Float32Array[] | null>,
+  opts: RefreshOptions,
+): Promise<{ index: DenseIndex; stats: RefreshStats } | null> {
   // The snapshot this refresh computes against. Never written back as-is.
   const cache = loadCache(contextRoot);
 
@@ -826,4 +856,19 @@ export async function refreshEmbeddings(
       ...(deferredCount > 0 ? { deferred: deferredCount } : {}),
     },
   };
+}
+
+/**
+ * How many corpus docs the index does not cover as they are now: no entry, a changed file, or a chunk
+ * without a vector (`doctor`'s backlog, plan anlamca-arama-geri D13). Reads the index; embeds nothing.
+ */
+export function embeddingBacklog(contextRoot: string, corpus: CorpusDoc[]): number {
+  const cache = loadCache(contextRoot);
+  let n = 0;
+  for (const doc of corpus) {
+    const e = cache.docs[docKey(doc)];
+    const st = statOf(doc.path);
+    if (!e || e.path !== doc.path || e.mtimeMs !== st.mtimeMs || e.sizeBytes !== st.sizeBytes || !e.hashes.every((h) => cache.vectors.has(h))) n++;
+  }
+  return n;
 }

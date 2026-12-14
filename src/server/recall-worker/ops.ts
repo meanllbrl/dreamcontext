@@ -104,7 +104,7 @@ export async function runRecallOp(op: RecallWorkerOp, rawArgs: unknown, ctx: OpC
       const teamQueryRaw = optStr(a, 'teamQuery');
       const teamQuery = teamQueryRaw && teamQueryRaw.trim() ? teamQueryRaw.slice(0, FIT_QUERY_CHARS) : null;
       const corpus = buildCorpusCached(root);
-      const shortlist = await judgeShortlist(search, prev, corpus, root, { tier, now });
+      const shortlist = await judgeShortlist(search, prev, corpus, root, { tier, now, turn: true });
       const teamHits = teamQuery ? teamHitsOf(teamQuery, corpus, now) : undefined;
       return { kind: 'shortlist', tier, shortlist, ...(teamHits ? { teamHits } : {}) };
     }

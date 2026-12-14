@@ -132,7 +132,7 @@ describe('sleep-cycle-tools', () => {
   it('the embedding refresh is launched detached with the forced, cache-only command', () => {
     const launch = vi.fn();
     expect(spawnEmbeddingRefresh('/p', launch, '/cli.js')).toBe(true);
-    expect(launch).toHaveBeenCalledWith('/cli.js', '/p', expect.any(Object));
+    expect(launch).toHaveBeenCalledWith('/cli.js', '/p', expect.any(Object), ['--force', '--if-present']);
   });
 
   it('archives are never rewritten by taxonomy --fix', () => {

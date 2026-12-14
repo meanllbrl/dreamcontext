@@ -44,11 +44,14 @@ let board: string;
 let server: Server;
 let port: number;
 
+const realHome = process.env.HOME;
 beforeAll(async () => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'dc-worker-routes-')));
   root = join(dir, 'proj', '_dream_context');
   home = join(dir, 'home');
   mkdirSync(join(home, '.dreamcontext'), { recursive: true });
+  // An in-process embed records e5's health under HOME (embeddings/health.ts): never the developer's real one.
+  process.env.HOME = home;
   for (const d of ['knowledge', 'state', 'agents', 'assets']) mkdirSync(join(root, d), { recursive: true });
   const md = (rel: string, fm: string, body: string) => writeFileSync(join(root, rel), `---\n${fm}\n---\n${body}\n`);
   md('knowledge/checkout-flow.md', 'name: checkout-flow\ndescription: how the checkout pays', '## Flow\ncheckout flow payment provider webhook retries');
@@ -74,6 +77,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 afterAll(() => {
+  process.env.HOME = realHome;
   server.close();
   rmSync(dir, { recursive: true, force: true });
 });

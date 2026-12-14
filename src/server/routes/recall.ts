@@ -352,7 +352,7 @@ async function handleShortlist(req: IncomingMessage, res: ServerResponse, body: 
     const corpus = buildCorpusCached(contextRoot);
     // The corpus walk and the ranking are each ~100 ms of synchronous work: let the loop answer the UI's polls between them.
     await new Promise<void>((r) => setImmediate(r));
-    const shortlist = await judgeShortlist(search, prev, corpus, contextRoot, { tier, now });
+    const shortlist = await judgeShortlist(search, prev, corpus, contextRoot, { tier, now, turn: true });
     const teamHits = teamQuery ? teamHitsOf(teamQuery, corpus, now) : undefined;
     sendJson(res, 200, { kind: 'shortlist', tier, shortlist, ...(teamHits ? { teamHits } : {}) });
   } catch (err) {
