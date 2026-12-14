@@ -25,6 +25,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parseClaudeModelId } from './model-list.js';
 import { claudeAccountsForCatalog, claudeFloor, probeClaudeModels } from './model-probes/claude.js';
+import { codexHealth } from './codex-bin.js';
 import { codexAccountsForCatalog, codexFloor, codexKnownIds, probeCodexModels } from './model-probes/codex.js';
 import { antigravityAccountsForCatalog, antigravityFloor, probeAntigravityModels } from './antigravity-models.js';
 
@@ -74,6 +75,9 @@ export interface ToolAdapter {
   /** The model ids the tool's OWN list file names now (Codex's `models_cache.json`), when it keeps
    *  one: an id our answer lacks means the tool learned of it (an update, a release) since we asked. */
   toolKnows?(accountId: string, home: string): readonly string[];
+  /** The installed tool's version now (cheap: remembered per binary file): another version than
+   *  the one that answered means the tool was updated, and an update can change the list. */
+  toolVersion?(home: string): string | null;
 }
 
 // ─── Timing ─────────────────────────────────────────────────────────────────────────────
@@ -82,9 +86,6 @@ export interface ToolAdapter {
 export const CATALOG_TTL_MS = 6 * 60 * 60 * 1000;
 /** Claude Code and Codex answer in ~2 s at no cost: a subscription change shows within the hour. */
 export const FAST_TTL_MS = 60 * 60 * 1000;
-/** An answer the tool's own list has moved past is re-asked, but never sooner than this after it
- *  (a tool whose file names a model its probe never returns must not be asked on every read). */
-export const BEHIND_MIN_MS = 5 * 60 * 1000;
 /** A probe that failed is not retried before this. */
 export const RETRY_MS = 30 * 60 * 1000;
 /** At most this many probes run at once in one process. */
@@ -226,6 +227,7 @@ export function _resetCatalog(): void {
   memo = null;
   inFlight.clear();
   failedAt.clear();
+  askedFor.clear();
   running = 0;
   queue.length = 0;
   adapterOverride = null;
@@ -242,7 +244,7 @@ function adapter(tool: CatalogTool): ToolAdapter {
   if (o) return o;
   switch (tool) {
     case 'claude': return { accounts: claudeAccountsForCatalog, probe: probeClaudeModels, floor: claudeFloor, ttlMs: FAST_TTL_MS };
-    case 'codex': return { accounts: codexAccountsForCatalog, probe: probeCodexModels, floor: codexFloor, ttlMs: FAST_TTL_MS, toolKnows: codexKnownIds };
+    case 'codex': return { accounts: codexAccountsForCatalog, probe: probeCodexModels, floor: codexFloor, ttlMs: FAST_TTL_MS, toolKnows: codexKnownIds, toolVersion: () => codexHealth().version };
     default: return { accounts: antigravityAccountsForCatalog, probe: probeAntigravityModels, floor: antigravityFloor, ttlMs: CATALOG_TTL_MS };
   }
 }
@@ -378,14 +380,28 @@ function stale(e: CatalogEntry | undefined, ttl: number, now: number): boolean {
   return !e || e.source !== 'tool' || e.checkedAt === null || now - e.checkedAt >= ttl;
 }
 
-/** The tool's own list names a model this answer lacks: Codex was updated or a model came out
- *  after we asked, so the TTL must not hold the new one back for up to an hour. */
-function behindTool(e: CatalogEntry, ad: ToolAdapter, acct: string, home: string, now: number): boolean {
-  if (!ad.toolKnows || e.checkedAt === null || now - e.checkedAt < BEHIND_MIN_MS) return false;
-  let known: readonly string[];
-  try { known = ad.toolKnows(acct, home); } catch { return false; }
+/** The change each tool+account was last re-asked for: one ask per change, so a tool whose own
+ *  file names a model its answer never carries is not asked again on every read. */
+const askedFor = new Map<string, string>();
+
+const xyz = (v: string | null | undefined): string => /(\d+\.\d+\.\d+)/.exec(v ?? '')?.[1] ?? '';
+
+/** The tool moved past this answer: it was updated, or its own list names a model the answer
+ *  lacks (a release). Asked again AT ONCE, never held back by the TTL, once per such change. */
+function behindTool(e: CatalogEntry, ad: ToolAdapter, key: string, acct: string, home: string): boolean {
+  if (!ad.toolKnows && !ad.toolVersion) return false;
+  let version = '';
+  let known: readonly string[] = [];
+  try { version = xyz(ad.toolVersion?.(home)); } catch { /* unknown */ }
+  try { known = ad.toolKnows?.(acct, home) ?? []; } catch { /* unknown */ }
   const have = new Set(e.models.map((m) => m.id));
-  return known.some((id) => !have.has(id));
+  const missing = known.filter((id) => !have.has(id)).sort();
+  const updated = !!version && !!xyz(e.toolVersion) && version !== xyz(e.toolVersion);
+  if (!missing.length && !updated) return false;
+  const change = `${updated ? version : ''}|${missing.join(',')}`;
+  if (askedFor.get(key) === change) return false;
+  askedFor.set(key, change);
+  return true;
 }
 
 /**
@@ -404,7 +420,7 @@ export function refreshModels(tool: CatalogTool, accountId?: string | null, o: {
   const cached = readStore(home)[tool]?.[acct];
   if (!account || !account.signedIn) return Promise.resolve(modelsFor(tool, acct, home));
   const ad = adapter(tool);
-  if (!o.force && !stale(cached, ad.ttlMs, now) && !behindTool(cached!, ad, acct, home, now)) return Promise.resolve(cached!);
+  if (!o.force && !stale(cached, ad.ttlMs, now) && !behindTool(cached!, ad, key, acct, home)) return Promise.resolve(cached!);
   const existing = inFlight.get(key);
   if (existing) return existing;
   const lastFail = Math.max(failedAt.get(key) ?? 0, cached?.lastErrorAt ?? 0);
