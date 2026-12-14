@@ -62,6 +62,12 @@ export interface ModelPickerProps {
   accounts: AccountOption[];
   activeAccountId: string;
   onAccountChange?: (id: string) => void;
+  /** The rail moved to another tool (the parent reads that tool's accounts). */
+  onRailChange?: (tool: PickerTool) => void;
+  /** The accounts of the tool the rail shows when it is not this chat's, and the one a new chat
+   *  there starts on: the chip names THAT account, never this chat's (a Codex tab showing the
+   *  Claude account read as if Codex had none). */
+  railAccounts?: { accounts: AccountOption[]; startsId: string | null };
   /** The limit rule this chat's tool follows; `error` = the last change the server refused. */
   autoSwitch?: { enabled: boolean; onToggle: () => void; error?: string; /** The default tool's name when the switch is its (shared). */ shared?: string };
   /** "New chats: Opus · High": what a new chat starts with. */
@@ -181,7 +187,11 @@ export function ModelPicker(p: ModelPickerProps) {
     if (m) { e.preventDefault(); pick(m); }
   };
 
-  const active = p.accounts.find((a) => a.id === p.activeAccountId) ?? null;
+  // The chip follows the rail: this chat's account on its own tool, else where a new chat starts.
+  const ownChip = rail === p.currentTool;
+  const chipAccounts = ownChip ? p.accounts : (p.railAccounts?.accounts ?? []);
+  const chipActiveId = ownChip ? p.activeAccountId : (p.railAccounts?.startsId ?? chipAccounts[0]?.id ?? '');
+  const active = chipAccounts.find((a) => a.id === chipActiveId) ?? null;
   const pct = (n: number | null): string => (n == null ? '—' : `${n}%`);
   const searching = !!query.trim();
   // "New chats: Opus · High": the value is what the eye looks for (r29).
@@ -232,7 +242,7 @@ export function ModelPicker(p: ModelPickerProps) {
               title={toolLockedWhy(t.tool) ?? (t.ready ? t.label : blockerLine(t))}
               aria-pressed={rail === t.tool}
               data-tool={t.tool}
-              onClick={() => { setRail(t.tool); setQuery(''); setLegacyOpen(false); setPanel(''); }}
+              onClick={() => { setRail(t.tool); p.onRailChange?.(t.tool); setQuery(''); setLegacyOpen(false); setPanel(''); }}
             >
               <ToolMark tool={t.tool} />
               <span className="mp-tool-name">{t.label}</span>
@@ -322,28 +332,28 @@ export function ModelPicker(p: ModelPickerProps) {
           )}
           {panel === 'account' && (
             <div className="mp-accounts" data-testid="model-picker-accounts">
-              {p.accounts.map((a) => (
+              {chipAccounts.map((a) => (
                 <button
                   key={a.id}
                   type="button"
-                  className={`mp-acct${a.id === p.activeAccountId ? ' is-on' : ''}`}
-                  disabled={!p.onAccountChange || a.id === p.activeAccountId}
+                  className={`mp-acct${a.id === chipActiveId ? ' is-on' : ''}`}
+                  disabled={!ownChip || !p.onAccountChange || a.id === chipActiveId}
                   onClick={() => { p.onAccountChange?.(a.id); p.close(); }}
                 >
                   <span className="mp-acct-email">{a.email}</span>
                   <span className={`mp-acct-pct${(a.sessionPercent ?? 0) >= 80 ? ' is-warn' : ''}`}>{a.state === 'needs-relogin' ? 'Sign in' : pct(a.sessionPercent)}</span>
-                  {a.id === p.activeAccountId && <span className="mp-check" aria-hidden>✓</span>}
+                  {a.id === chipActiveId && <span className="mp-check" aria-hidden>✓</span>}
                 </button>
               ))}
               <div className="mp-acct-foot">
-                {p.autoSwitch && (
+                {ownChip && p.autoSwitch && (
                   <label className="mp-switch">
                     <input type="checkbox" checked={p.autoSwitch.enabled} onChange={p.autoSwitch.onToggle} />
                     <span>Auto-switch near a limit{p.autoSwitch.shared ? ` ${tx('chat.autoSwitch.sharedNote').replace('{tool}', p.autoSwitch.shared)}` : ''}</span>
                   </label>
                 )}
-                {p.autoSwitch?.error && <span className="mp-switch-error" role="alert" data-testid="model-picker-autoswitch-error">{p.autoSwitch.error}</span>}
-                <button type="button" className="mp-link mp-link--quiet" onClick={() => { p.onOpenSettings(accountsTarget(p.currentTool)); p.close(); }}>Add ›</button>
+                {ownChip && p.autoSwitch?.error && <span className="mp-switch-error" role="alert" data-testid="model-picker-autoswitch-error">{p.autoSwitch.error}</span>}
+                <button type="button" className="mp-link mp-link--quiet" onClick={() => { p.onOpenSettings(accountsTarget(rail)); p.close(); }}>Add ›</button>
               </div>
             </div>
           )}
