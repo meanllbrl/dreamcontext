@@ -15,7 +15,7 @@ import { useI18n } from '../../context/I18nContext';
 import { useBoardComments, type BoardComment } from '../../hooks/useBoardComments';
 import { FullscreenOverlay } from '../../components/layout/FullscreenOverlay';
 import { DesignFrame, type DesignFrameHandle } from './DesignFrame';
-import { ViewerChromeButtons, useViewerChrome } from './studio/Gallery';
+import { EditBarHandle, ViewerChromeButtons, useViewerChrome } from './studio/Gallery';
 import { CommentOverlay, isRegion, type Pt } from './studio/CommentOverlay';
 import { CommentGlyph, CommentsPanel, useSendComments } from './studio/CommentsPanel';
 import { useCardPage } from './useDesign';
@@ -311,6 +311,7 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
             {!commenting && <button type="button" className="dsn-icon-btn" onClick={restart} title={t('studio.restart')} aria-label={t('studio.restartLabel')}><RestartGlyph /></button>}
           </div>
         )}
+        {mode === 'proto' && !narrow && !full && <EditBarHandle c={chrome} t={t} />}
       </div>
       {showPanel && (
         <CommentsPanel open={open} resolved={resolved} focusId={focusId} send={sender} narrow={narrow} sheetOpen={sheetOpen} setSheetOpen={setSheetOpen}

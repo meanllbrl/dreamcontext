@@ -21,7 +21,8 @@ import {
 import { mediaUrl, revealAssetFile, useAsset, useStudioRefresh, type AssetState, type VersionRow, type ViewButton } from './studioApi';
 import { StateBlock, whenLabel } from './LibraryPage';
 import { askAboutAsset } from './StudioAsk';
-import { ViewerChromeButtons, markSeen, useViewerChrome } from './Gallery';
+import { DownloadGlyph, FolderGlyph, SpinnerGlyph } from './ViewerGlyphs';
+import { EditBarHandle, ViewerChromeButtons, markSeen, useViewerChrome } from './Gallery';
 import { LayersView } from './LayersView';
 import { CommentOverlay } from './CommentOverlay';
 import { CommentGlyph, SendCommentsButton, ThreadStatus, useSendComments } from './CommentsPanel';
@@ -303,7 +304,7 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
     else if (b.action === 'ask-claude') ask(`${a.copy.title}. ${a.copy.body}`);
   };
 
-  // The head bar: version, Watch | Layers, Comment, Generate, Render.
+  // The head bar: version, Watch | Layers, Comment, Ask Claude, then icons (Finder, Render, comments column, full screen). The edit bar's own handle sits at the foot.
   const bar = (
     <>
       {shown && <span className="dsn-chip" data-testid="std-version-chip">{versionName(a, shown)} · {whenLabel(shown.at, t)}</span>}
@@ -317,11 +318,11 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
       </button>
       <button type="button" className="dsn-btn" onClick={askHere} title={t('std.askClaudeHint')} data-testid="std-ask-claude">{t('std.askClaude')}</button>
       {shown && !a.phone && (
-        <button type="button" className="dsn-btn" onClick={() => { setError(null); void revealAssetFile(api, slug, shown.n).then((err) => { if (err) setError(err); }); }} title={revealLabel()} data-testid="std-reveal">{revealLabel()}</button>
+        <button type="button" className="dsn-icon-btn" onClick={() => { setError(null); void revealAssetFile(api, slug, shown.n).then((err) => { if (err) setError(err); }); }} title={revealLabel()} aria-label={revealLabel()} data-testid="std-reveal"><FolderGlyph /></button>
       )}
       {a.kind === 'video' && a.canRender && (
-        <button type="button" className="dsn-btn dsn-btn--primary" onClick={() => void render()} disabled={a.view === 'rendering'} title={a.project ? `${a.project.path} · ${a.project.composition}` : undefined} data-testid="std-render">
-          {a.view === 'rendering' ? t('std.rendering') : t('std.render')}
+        <button type="button" className="dsn-icon-btn" onClick={() => void render()} disabled={a.view === 'rendering'} aria-busy={a.view === 'rendering'} aria-label={a.view === 'rendering' ? t('std.rendering') : t('std.render')} title={a.view === 'rendering' ? t('std.rendering') : `${t('std.render')}${a.project ? ` · ${a.project.path} · ${a.project.composition}` : ''}`} data-testid="std-render">
+          {a.view === 'rendering' ? <SpinnerGlyph /> : <DownloadGlyph />}
         </button>
       )}
       <ViewerChromeButtons c={chrome} narrow={narrow} t={t} />
@@ -460,6 +461,7 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
             selected={layer} onSelect={setLayer} mix={mix} setMix={setMix} onSeek={(s) => seek(s)} onAsk={ask} />
         )}
         {a.versions.length > 0 && chrome.bar && !chrome.full && <VersionStrip a={a} shownN={shown?.n ?? null} onPick={(n) => { setDraft(null); setShownN(n === base?.n ? null : n); }} vault={vault ?? null} />}
+        {!narrow && !chrome.full && (a.versions.length > 0 || (mode === 'layers' && !!a.layers)) && <EditBarHandle c={chrome} t={t} />}
       </div>
       {panel}
     </div>
