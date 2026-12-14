@@ -335,7 +335,7 @@ export function designState(root: string): DesignState {
           try { locateBoardFile(root, b.slug, id); } catch { problems.push({ code: 'picture-missing', text: `picture screen '${name}' on '${b.name}' draws picture ${id.slice(0, 12)}…, which is not in the board's files: write it again with design master ${b.slug} ${name} --picture <file>`, board: b.slug }); }
         }
         const out = areaRows(p).filter((r) => r.outside);
-        if (out.length) problems.push({ code: 'area-outside', text: `picture screen '${name}' on '${b.name}' has ${out.length} link area${out.length === 1 ? '' : 's'} outside its ${p.px[0]}x${p.px[1]} picture (${out.map(areaLabel).join('; ')}): remove ${out.length === 1 ? 'it' : 'each'} with design link rm ${b.slug} ${name} --area ${out[0]!.n}, then add it again inside the picture (design link add ${b.slug} ${name} <target> --area x,y,w,h)`, board: b.slug });
+        if (out.length) problems.push({ code: 'area-outside', text: `picture screen '${name}' on '${b.name}' has ${out.length} link area${out.length === 1 ? '' : 's'} outside its ${p.px[0]}x${p.px[1]} picture (${out.map(areaLabel).join('; ')}): remove ${out.length === 1 ? 'it' : 'each, highest number first (the ones after a removed area move up)'} with design link rm ${b.slug} ${name} --area ${out[out.length - 1]!.n}, then add it again inside the picture (design link add ${b.slug} ${name} <target> --area x,y,w,h)`, board: b.slug });
       }
       if (d.themeSource && !d.themeSource.borrowed) problems.push({ code: 'theme-source', text: `flow '${b.name}' cannot draw in the system's theme (${d.themeSource.state})`, board: b.slug });
       const screenCount = [...groups.values()].reduce((n, l) => n + l.length, 0);

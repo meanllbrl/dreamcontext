@@ -250,7 +250,7 @@ describe('design link add (criteria 3, 4, 7)', () => {
     expect(st.problems.find((x: { code: string }) => x.code === 'area-outside').text).toMatch(/#1 0,2400,585,132 → hafta.*--area 1/);
     const links = await ok(['design', 'links', flow]);
     expect(links.out).toMatch(/#1 0,2400,585,132 → hafta\s+outside the picture/);
-    expect(JSON.parse((await ok(['design', 'links', flow, '--json'])).out).areas[0].areas[0]).toMatchObject({ n: 1, box: '0,2400,585,132', go: 'hafta', outside: true });
+    expect(JSON.parse((await ok(['design', 'links', flow, '--json'])).out).find((r: { area?: number }) => r.area === 1)).toMatchObject({ screen: 'ana', box: '0,2400,585,132', go: 'hafta', outside: true });
     // A restore brings the old picture back and keeps today's link areas.
     const lightNow = masterOf(flow, 'ana').master.picture!.light;
     await ok(['design', 'version', 'restore', flow, 'ana', '1']);

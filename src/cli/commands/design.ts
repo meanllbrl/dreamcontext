@@ -334,7 +334,8 @@ export function registerDesignCommand(program: Command): void {
         try { masters = designOf(readWhiteboard(root, f.slug).board).masters; } catch { continue; }
         for (const [name, e] of masters) if (e.master.picture?.areas?.length) areas.push({ flow: f.slug, screen: name, areas: areaRows(e.master.picture) });
       }
-      if (opts.json) { console.log(JSON.stringify(areas.length ? { links: rows, areas } : rows, null, 2)); return; }
+      // One shape: an array of rows; a picture area's row carries its number, box and outside flag.
+      if (opts.json) { console.log(JSON.stringify([...rows, ...areas.flatMap((a) => a.areas.map((r) => ({ flow: a.flow, screen: a.screen, area: r.n, box: r.box, go: r.go, outside: r.outside })))], null, 2)); return; }
       for (const a of areas) {
         console.log(chalk.bold(`${a.flow}/${a.screen}`) + chalk.dim(' link areas (picture px):'));
         for (const r of a.areas) console.log(`  ${r.outside ? chalk.yellow('!') : ' '} ${areaLabel(r)}${r.outside ? chalk.yellow('  outside the picture') : ''}`);
