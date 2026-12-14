@@ -1689,6 +1689,8 @@ export function registerSleepCommand(program: Command): void {
       const held = outwardSyncBlocked(dirname(root));
       if (held) {
         info(`Post-sleep sync: skipped, ${held}.`);
+        // `sleep done` waits for this mark: held is a finished brain sync, not a dead child.
+        console.log(BRAIN_SYNC_DONE_MARK);
         return;
       }
       info(`Post-sleep sync started ${new Date().toISOString()}`);

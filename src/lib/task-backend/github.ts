@@ -525,6 +525,9 @@ export class GitHubTaskBackend extends LocalTaskBackend {
    * exists, creating NOTHING — the Settings preview.
    */
   async provisionRemote(opts?: { dryRun?: boolean }): Promise<{ created: string[]; existing: string[]; backfilled: number; errors: string[] }> {
+    // A copied brain (or sync switched off) never creates labels on the real repo.
+    const held = opts?.dryRun === true ? null : outwardSyncBlocked(dirname(this.contextRoot));
+    if (held) return { created: [], existing: [], backfilled: 0, errors: [`skipped: ${held}.`] };
     const adapter = this.getAdapter();
     const { owner, repo } = this.requireRepo();
     const { created, existing, errors } = await this.createMissingLabels(adapter, owner, repo, opts?.dryRun === true);

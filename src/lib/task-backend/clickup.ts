@@ -474,6 +474,9 @@ export class ClickUpTaskBackend extends LocalTaskBackend {
    * exists, creating NOTHING and skipping backfill — the Settings preview.
    */
   async provisionRemote(opts?: { dryRun?: boolean }): Promise<{ created: string[]; existing: string[]; backfilled: number; errors: string[] }> {
+    // A copied brain (or sync switched off) never writes fields or values to the real list.
+    const held = opts?.dryRun === true ? null : outwardSyncBlocked(dirname(this.contextRoot));
+    if (held) return { created: [], existing: [], backfilled: 0, errors: [`skipped: ${held}.`] };
     const dryRun = opts?.dryRun === true;
     const adapter = this.getAdapter();
     const listId = this.requireListId();

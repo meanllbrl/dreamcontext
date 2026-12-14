@@ -165,6 +165,10 @@ describe('outward sync gate', () => {
       expect(report.heldReason).toMatch(/copy of/);
       expect(held.calls()).toBe(0);
 
+      const prov = await held.backend.provisionRemote!();
+      expect(prov.errors.join(' ')).toMatch(/copy of/);
+      expect(held.calls()).toBe(0);
+
       const real = make(root);
       const realReport = await real.backend.sync('both');
       expect(realReport.skipped).toBeUndefined();
