@@ -2154,11 +2154,12 @@
     },
     {
       "path": "design flow create",
-      "desc": "A new flow board taking its theme from the system (refused without a system)",
+      "desc": "A new flow board taking its theme from the system, as a section of a design (refused without a system)",
       "args": [
         "<name>"
       ],
       "valueFlags": [
+        "--design",
         "--lang"
       ]
     },
@@ -2178,15 +2179,31 @@
     },
     {
       "path": "design link add",
-      "desc": "Make an element of a screen lead to another screen: selector #id, .class, tag, [attr=value] or text=<its text>; target <screen>, <screen>:<variant>, <flow>/<screen> or back",
+      "desc": "Make an element lead to a screen, checked first (a target that is no screen is refused). On a flow screen: <flow> <screen> <selector> <target>; on a picture screen: <flow> <screen> <target> --area x,y,w,h; on a design system part (every screen using it follows): <system> <part> <selector> <flow>/<screen>, --variant <role> for a part whose roles lead to different pages. Selector #id, .class, tag, [attr=value] or text=<its text>; target <screen>, <screen>:<variant>, <flow>/<screen> or back",
       "args": [
-        "<flow>",
-        "<screen>",
-        "<selector>",
-        "<target>"
+        "<board>",
+        "<master>",
+        "<selectorOrTarget>",
+        "[target]"
       ],
       "valueFlags": [
+        "--area",
+        "--layout",
+        "--variant",
+        "--item",
         "--nth"
+      ]
+    },
+    {
+      "path": "design link rm",
+      "desc": "Remove a link area of a picture screen (its number, as design links lists them)",
+      "args": [
+        "<flow>",
+        "<screen>"
+      ],
+      "valueFlags": [
+        "--area",
+        "--layout"
       ]
     },
     {
@@ -2198,13 +2215,15 @@
     },
     {
       "path": "design master",
-      "desc": "Upsert a master from an HTML file. One name: the design system (atoms, molecules, organisms). Board + name: that flow (screens). A reusable part is refused on a flow",
+      "desc": "Upsert a master from an HTML file. One name: the design system (atoms, molecules, organisms). Board + name: that flow (screens). A reusable part is refused on a flow. A capture of the real app is a picture screen: --picture",
       "args": [
         "<boardOrName>",
         "[name]"
       ],
       "valueFlags": [
         "--file",
+        "--picture",
+        "--picture-dark",
         "--level",
         "--ux",
         "--title",
@@ -2215,16 +2234,26 @@
       ]
     },
     {
+      "path": "design nav",
+      "desc": "Mark a design system part as navigation (tab bar, side menu, in-page tabs, back header): design status reports it while it leads nowhere; --clear unmarks it",
+      "args": [
+        "<part>"
+      ]
+    },
+    {
       "path": "design repair",
       "desc": "Give every design board (kind: design) that lost or never had its place (system or flow) that place in writing, as the Design tab already reads it; only adds the key, never deletes",
       "args": []
     },
     {
       "path": "design role",
-      "desc": "Give an existing board its place: system (refused when the project has one) or flow (takes the system's theme)",
+      "desc": "Give an existing board its place: system (refused when the project has one) or flow (takes the system's theme; a section of a design)",
       "args": [
         "<board>",
         "<role>"
+      ],
+      "valueFlags": [
+        "--design"
       ]
     },
     {
@@ -4879,7 +4908,8 @@
         "--entry",
         "--timeline",
         "--home",
-        "--tags"
+        "--tags",
+        "--moved-to"
       ]
     },
     {

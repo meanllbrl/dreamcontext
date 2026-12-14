@@ -6,6 +6,8 @@
  * is a problem row, never an error.
  */
 import { createHash } from 'node:crypto';
+import { statSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   areasOutside,
   expandUse,
@@ -19,10 +21,10 @@ import {
   type ShownLevel,
 } from './design.js';
 import { goValues, resolveLinks, type LinkScreen, type ResolvedLink } from './design-links.js';
-import { locateBoardFile } from './files.js';
+import { FILES_DIR, locateBoardFile } from './files.js';
 import { designWithLibraries, libraryClosure, libraryUsers } from './design-libraries.js';
 import { commentsRev, listComments } from './comments.js';
-import { boardDesignRefs, listWhiteboards, readWhiteboard, topFolder, whiteboardRev, type WhiteboardSummary } from './store.js';
+import { boardDesignRefs, listWhiteboards, readWhiteboard, resolveWhiteboardPath, topFolder, whiteboardRev, type WhiteboardSummary } from './store.js';
 
 export const OTHER_GROUP = 'Other';
 
@@ -122,7 +124,10 @@ function revOf(root: string, boards: readonly WhiteboardSummary[]): string {
     try { r = whiteboardRev(root, b.slug); } catch { r = 'x'; }
     let c = '';
     try { c = commentsRev(root, b.slug); } catch { c = 'x'; }
-    h.update(`${b.slug}:${b.role}:${r}:${c}\n`);
+    // studio-yapi: a picture screen's bytes live in files/; a file added or gone changes picture-missing.
+    let f = '';
+    try { f = String(statSync(join(resolveWhiteboardPath(root, b.slug).dir, FILES_DIR)).mtimeMs); } catch { f = '-'; }
+    h.update(`${b.slug}:${b.role}:${r}:${c}:${f}\n`);
   }
   return h.digest('hex').slice(0, 16);
 }

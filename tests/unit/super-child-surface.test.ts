@@ -41,8 +41,11 @@ describe('size: the point of the lean text', () => {
     // 7650 → 7900 (2026-12-13, kirmizi-12aralik-g): two owner-asked lines grew it: the Studio line
     // now says how to make and file (692f9a882, owner 9 Dec: no built-in generator, "yap" in chat
     // approves) and the attachment line names videos and voice notes (3defe35d6/b8a1fc05e). Actual 7,854.
-    expect(LEAN.length).toBeLessThan(7900);
-    expect(LEAN.length).toBeLessThan(CHAT_SURFACE_BRIEFING.length / 2);
+    // 7900 → 8050 (2026-12-14, studio-yapi): the Studio line says an app screen is a screen of its
+    // design, never a Studio image (a Super child's new design had fallen to Studio Home as an
+    // image), +114 in both texts. Actual 7,976; half the full text 7,920, so the share is 0.505.
+    expect(LEAN.length).toBeLessThan(8050);
+    expect(LEAN.length).toBeLessThan(CHAT_SURFACE_BRIEFING.length * 0.505);
     expect(LEAN).toContain(REF);
   });
 });
