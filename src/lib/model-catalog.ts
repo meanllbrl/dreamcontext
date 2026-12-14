@@ -25,7 +25,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parseClaudeModelId } from './model-list.js';
 import { claudeAccountsForCatalog, claudeFloor, probeClaudeModels } from './model-probes/claude.js';
-import { codexAccountsForCatalog, codexFloor, probeCodexModels } from './model-probes/codex.js';
+import { codexAccountsForCatalog, codexFloor, codexKnownIds, probeCodexModels } from './model-probes/codex.js';
 import { antigravityAccountsForCatalog, antigravityFloor, probeAntigravityModels } from './antigravity-models.js';
 
 // ─── Shape ──────────────────────────────────────────────────────────────────────────────
@@ -71,6 +71,9 @@ export interface ToolAdapter {
   probe(accountId: string, home: string): Promise<ProbeResult>;
   floor(accountId: string, home: string): Omit<CatalogEntry, 'lastError' | 'lastErrorAt'>;
   ttlMs: number;
+  /** The model ids the tool's OWN list file names now (Codex's `models_cache.json`), when it keeps
+   *  one: an id our answer lacks means the tool learned of it (an update, a release) since we asked. */
+  toolKnows?(accountId: string, home: string): readonly string[];
 }
 
 // ─── Timing ─────────────────────────────────────────────────────────────────────────────
@@ -79,6 +82,9 @@ export interface ToolAdapter {
 export const CATALOG_TTL_MS = 6 * 60 * 60 * 1000;
 /** Claude Code and Codex answer in ~2 s at no cost: a subscription change shows within the hour. */
 export const FAST_TTL_MS = 60 * 60 * 1000;
+/** An answer the tool's own list has moved past is re-asked, but never sooner than this after it
+ *  (a tool whose file names a model its probe never returns must not be asked on every read). */
+export const BEHIND_MIN_MS = 5 * 60 * 1000;
 /** A probe that failed is not retried before this. */
 export const RETRY_MS = 30 * 60 * 1000;
 /** At most this many probes run at once in one process. */
@@ -236,7 +242,7 @@ function adapter(tool: CatalogTool): ToolAdapter {
   if (o) return o;
   switch (tool) {
     case 'claude': return { accounts: claudeAccountsForCatalog, probe: probeClaudeModels, floor: claudeFloor, ttlMs: FAST_TTL_MS };
-    case 'codex': return { accounts: codexAccountsForCatalog, probe: probeCodexModels, floor: codexFloor, ttlMs: FAST_TTL_MS };
+    case 'codex': return { accounts: codexAccountsForCatalog, probe: probeCodexModels, floor: codexFloor, ttlMs: FAST_TTL_MS, toolKnows: codexKnownIds };
     default: return { accounts: antigravityAccountsForCatalog, probe: probeAntigravityModels, floor: antigravityFloor, ttlMs: CATALOG_TTL_MS };
   }
 }
@@ -372,6 +378,16 @@ function stale(e: CatalogEntry | undefined, ttl: number, now: number): boolean {
   return !e || e.source !== 'tool' || e.checkedAt === null || now - e.checkedAt >= ttl;
 }
 
+/** The tool's own list names a model this answer lacks: Codex was updated or a model came out
+ *  after we asked, so the TTL must not hold the new one back for up to an hour. */
+function behindTool(e: CatalogEntry, ad: ToolAdapter, acct: string, home: string, now: number): boolean {
+  if (!ad.toolKnows || e.checkedAt === null || now - e.checkedAt < BEHIND_MIN_MS) return false;
+  let known: readonly string[];
+  try { known = ad.toolKnows(acct, home); } catch { return false; }
+  const have = new Set(e.models.map((m) => m.id));
+  return known.some((id) => !have.has(id));
+}
+
 /**
  * Ask the tool for one account (none = the start account) when its answer is missing or older
  * than the TTL, or `force`. One probe per tool+account, at most {@link MAX_PARALLEL_PROBES} at
@@ -388,7 +404,7 @@ export function refreshModels(tool: CatalogTool, accountId?: string | null, o: {
   const cached = readStore(home)[tool]?.[acct];
   if (!account || !account.signedIn) return Promise.resolve(modelsFor(tool, acct, home));
   const ad = adapter(tool);
-  if (!o.force && !stale(cached, ad.ttlMs, now)) return Promise.resolve(cached!);
+  if (!o.force && !stale(cached, ad.ttlMs, now) && !behindTool(cached!, ad, acct, home, now)) return Promise.resolve(cached!);
   const existing = inFlight.get(key);
   if (existing) return existing;
   const lastFail = Math.max(failedAt.get(key) ?? 0, cached?.lastErrorAt ?? 0);
