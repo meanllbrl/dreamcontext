@@ -193,12 +193,13 @@ export class SlackIngress {
       const app = findSlackApp(appId, this.home)?.app;
       if (!app) { this.refuse(res, 404); return; }
       const check = verifySlackSignature(app.signingSecret, ts, sig, body, this.now());
-      if (!check.ok) { this.ipTake(ip, 5); this.refuse(res, 401); return; }
+      if (!check.ok) { console.error(`[slack] events for ${appId} refused: signature (${check.why})`); this.ipTake(ip, 5); this.refuse(res, 401); return; }
       if (!this.global.take(1, this.now())) { this.refuse(res, 429); return; }
       let payload: SlackEventPayload & { challenge?: unknown };
       try { payload = JSON.parse(body.toString('utf8')); } catch { this.refuse(res, 400); return; }
       if (payload && payload.type === 'url_verification' && typeof payload.challenge === 'string' && payload.challenge.length <= 200) {
-        if (app.state === 'created') { try { markUrlSet(found.scope, found.target, this.home); } catch { /* the next verify marks it */ } }
+        console.error(`[slack] url_verification for ${appId} (${app.state})`);
+        if (app.state === 'created') { try { markUrlSet(found.scope, found.target, this.home); } catch (e) { console.error(`[slack] url_verification for ${appId} not marked: ${(e as Error).message}`); } }
         res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
         res.end(JSON.stringify({ challenge: payload.challenge }));
         return;

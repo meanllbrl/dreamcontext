@@ -51,6 +51,8 @@ export class FakeSlack {
   cfgN = 1;
   /** The Slack host does not answer yet (a fresh DNS record): an update adding a request URL fails as Slack's does. */
   hostDown = false;
+  /** Slack takes the event address without sending a `url_verification` (seen live, 2026-12-14). */
+  noChallenge = false;
   /** apps.icon.set: the bytes each app was given. */
   icons = new Map<string, number>();
   private n = 0;
@@ -137,7 +139,7 @@ export class FakeSlack {
         if (holder && holder.appId !== a.appId) return { ok: false, error: 'invalid_manifest: app name taken' };
         const reqUrl = manifest.settings?.event_subscriptions?.request_url;
         if (reqUrl && this.hostDown) return { ok: false, error: 'invalid_manifest', errors: [{ message: 'Couldn\'t verify the request URL', pointer: '/settings/event_subscriptions/request_url' }] };
-        if (reqUrl) {
+        if (reqUrl && !this.noChallenge) {
           const challenge = `ch${++this.n}`;
           const r = await this.post(reqUrl, a, { type: 'url_verification', token: 'x', challenge });
           if (r.status !== 200 || !r.body.includes(challenge)) return { ok: false, error: 'invalid_manifest: request_url_not_verified' };

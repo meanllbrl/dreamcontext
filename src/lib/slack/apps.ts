@@ -4,7 +4,7 @@
  * started; its bot token only by the OAuth exchange (`recordInstall`, called by the ingress's I3).
  *
  * "Add to Slack" is one press: create (no event block) → record (`created`) → update with the
- * event URL → Slack's signed `url_verification` reaches the ingress → `url-set` → the authorize URL.
+ * event URL (Slack's ok, or its signed `url_verification` at the ingress) → `url-set` → the authorize URL.
  */
 import { homedir } from 'node:os';
 import {
@@ -123,8 +123,8 @@ export type CreateResult =
   | { ok: false; error: string; stage: 'create' | 'update' | 'verify' };
 
 /**
- * Create (once, with a name-clash retry), record, point the event URL at the Slack host, and wait
- * until the ingress saw Slack's signed challenge (`url-set`). An app that already exists picks up
+ * Create (once, with a name-clash retry), record, point the event URL at the Slack host, and mark
+ * it `url-set` once Slack took it. An app that already exists picks up
  * where it stopped: it is never created twice (the record keeps its id from the moment Slack made
  * it), and its name and picture follow the agent's on every press (a rename by manifest update,
  * the icon by `apps.icon.set`). The icon is best effort: its failure never fails the press.
@@ -157,6 +157,16 @@ export async function setUpAgentApp(o: {
     app = agentApp(o.scope, o.target, home);
     if (!app) return { ok: false, error: 'not_kept', stage: 'create' };
   }
+  // The picture first, on every press: an app is never left with Slack's default face because a
+  // later step stopped (owner 2026-12-14: the apps showed Sleepy, not the project's icon).
+  let iconError: string | undefined;
+  if (o.icon) {
+    const png = await o.icon().catch(() => null);
+    if (png) {
+      const r = await o.web.iconSet(o.cfgToken, app.appId, png);
+      if (!r.ok) iconError = r.error;
+    }
+  }
   // An app made under an older name takes the agent's name now (never a clash name it was given).
   let name = app.name === o.name || app.name === o.clashName ? app.name : o.name;
   if (app.state === 'created') {
@@ -173,25 +183,18 @@ export async function setUpAgentApp(o: {
     }
     if (!up.ok) return { ok: false, error: updateError(up.error), stage: 'update' };
     renameAgentApp(o.scope, o.target, name, home);
-    // Slack verifies the URL during the update; the ingress marks it. Wait a little for the mark.
-    const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-    const until = Date.now() + (o.verifyWaitMs ?? 10_000);
-    while (agentApp(o.scope, o.target, home)?.state === 'created' && Date.now() < until) await sleep(200);
-    if (agentApp(o.scope, o.target, home)?.state === 'created') return { ok: false, error: 'url_not_verified', stage: 'verify' };
+    // Slack's ok IS the answer: it refuses an event address it could not use (`url_not_verified`
+    // above), and the press only runs once this Mac's address answered its own probe. Slack does not
+    // always send a `url_verification` on a manifest update (owner 2026-12-14: the signed path
+    // answered 200 from outside, yet no challenge came and every press stopped here), so the
+    // challenge is never waited for; the ingress still marks one when it comes.
+    markUrlSet(o.scope, o.target, home);
   } else if (name !== app.name) {
     const up = await o.web.manifestUpdate(o.cfgToken, app.appId, slackAgentManifest(name, urls, urls.events(app.appId)));
     if (up.ok) renameAgentApp(o.scope, o.target, name, home);
   }
   const now = agentApp(o.scope, o.target, home);
   if (!now) return { ok: false, error: 'not_kept', stage: 'verify' };
-  let iconError: string | undefined;
-  if (o.icon) {
-    const png = await o.icon().catch(() => null);
-    if (png) {
-      const r = await o.web.iconSet(o.cfgToken, now.appId, png);
-      if (!r.ok) iconError = r.error;
-    }
-  }
   return { ok: true, appId: now.appId, clientId: now.clientId, ...(iconError ? { iconError } : {}) };
 }
 
