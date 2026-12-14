@@ -5251,6 +5251,18 @@
       ]
     },
     {
+      "path": "super project",
+      "desc": "A global member's own chat in the Global team only: run the owner's job in one of his projects (its name in the side menu, or its folder) without him moving. It starts at once there, as you, as that project's AI Team member, with its brain, tools and helpers; its result comes back to this chat by itself (event=project-result). Refused anywhere else (`global_only`), for a project this Mac does not have (`unknown_project`, listing them) and when you wait for your approval there (`member_unapproved`)",
+      "args": [
+        "<project>",
+        "<job>"
+      ],
+      "valueFlags": [
+        "--model",
+        "--effort"
+      ]
+    },
+    {
       "path": "super queue",
       "desc": "The one question queue",
       "args": [],

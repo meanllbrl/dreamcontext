@@ -524,6 +524,14 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
     if (isRoutine && (!routine || !fact)) continue;
     // A `member-note` (`super team tell`) names the member that wrote it and carries its text.
     const isNote = q.kind === 'member-note';
+    // A `project-result` (`super project`'s job, back in the Global team chat) names its project
+    // and request and carries its text; one missing any is dropped (nothing to say).
+    const isProjectResult = q.kind === 'project-result';
+    const project = isProjectResult && isRecord(q.project) && typeof q.project.name === 'string' && q.project.name.length > 0 && q.project.name.length <= MAX_TITLE
+      && typeof q.project.request === 'string' && QUEUE_ID_RE.test(q.project.request)
+      ? { name: stripControls(q.project.name), request: q.project.request, done: q.project.done === true }
+      : undefined;
+    if (isProjectResult && (!project || typeof q.text !== 'string' || !q.text.trim())) continue;
     const member = (q.kind === 'approval' || q.kind === 'automation' || isMirror || isRoutine || isNote) && typeof q.member === 'string' && okMember(q.member) ? q.member : undefined;
     if ((q.kind === 'approval' || isNote) && !member) continue;
     const mirrorOf = isMirror && oneOf(MEMBER_ITEM_OF, q.of) ? q.of : undefined;
@@ -587,7 +595,7 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
     if (isThreadJob && !thread) continue;
     // A team event about a member Super's job (its result, a note, its question to main) carries text too.
     const teamText = !!team && (q.kind === 'done' || q.kind === 'question');
-    const text = isRequest || isReply || teamText || isNote || isThreadJob ? cap(q.text, MAX_REQUEST_TEXT) : undefined;
+    const text = isRequest || isReply || teamText || isNote || isThreadJob || isProjectResult ? cap(q.text, MAX_REQUEST_TEXT) : undefined;
     if ((isRequest || isReply || isNote) && !text) continue;
     const answers = (isReply || isMirror || (q.kind === 'question' && !!team)) && typeof q.answers === 'string' && QUEUE_ID_RE.test(q.answers) ? q.answers : undefined;
     const result = isRequest ? cap(q.result, MAX_REQUEST_RESULT) : undefined;
@@ -654,6 +662,8 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
       ...(isRequest && typeof q.model === 'string' && sanitizeModel(q.model) ? { model: q.model } : {}),
       ...(isRequest && typeof q.effort === 'string' && (JOB_EFFORTS as readonly string[]).includes(q.effort) ? { effort: q.effort } : {}),
       ...(isRequest && q.light === true ? { light: true as const } : {}),
+      ...(isRequest && q.global === true ? { global: true as const } : {}),
+      ...(project ? { project } : {}),
       ...(isRequest || isThreadJob ? cleanRelayedOwner(q.owner) : {}),
       ...(thread ? { thread } : {}),
       ...(result ? { result } : {}),
