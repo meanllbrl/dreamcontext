@@ -169,3 +169,29 @@ describe('sleep accepts what a Claude account offers (C2, at save time)', () => 
     expect(isKnownSleepModel('claude-kestrel-9')).toBe(false);
   });
 });
+
+describe('a list the tool itself has moved past is re-asked before the TTL', () => {
+  it('Codex naming a model our answer lacks re-asks (after the 5-minute floor); a matching list does not', async () => {
+    let known: string[] = ['gpt-6'];
+    let probes = 0;
+    setCatalogAdaptersForTests({
+      codex: { ...adapter('codex', []), probe: async (id) => { probes++; return answers[id] ?? { ok: false, error: 'exit' }; }, toolKnows: () => known },
+    });
+    answers['codex-a'] = CODEX_GOOD;
+    const t0 = 1_000_000_000_000;
+    await refreshModels('codex', 'codex-a', { home, now: t0 });
+    expect(probes).toBe(1);
+    // The same list in Codex's own file: the TTL holds.
+    await refreshModels('codex', 'codex-a', { home, now: t0 + 10 * 60_000 });
+    expect(probes).toBe(1);
+    // Codex was updated and names a newer model: not asked inside the 5-minute floor...
+    known = ['gpt-6.3-astra', 'gpt-6'];
+    await refreshModels('codex', 'codex-a', { home, now: t0 + 60_000 });
+    expect(probes).toBe(1);
+    // ...and asked after it, long before the hour is up.
+    answers['codex-a'] = { ...CODEX_GOOD, models: [row('gpt-6.3-astra', { isDefault: true }), row('gpt-6')] };
+    const e = await refreshModels('codex', 'codex-a', { home, now: t0 + 6 * 60_000 });
+    expect(probes).toBe(2);
+    expect(e.models.map((m) => m.id)).toContain('gpt-6.3-astra');
+  });
+});
