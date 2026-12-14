@@ -96,6 +96,57 @@ export function lightKnowledgeEntry(e: KnowledgeEntry): LightKnowledgeEntry {
   return { ...rest, excerpt: content.slice(0, KNOWLEDGE_EXCERPT_CHARS), diagram: isDiagramPage(e.slug, content) };
 }
 
+/**
+ * Every page as last parsed, per knowledge folder, kept while its file is the same (size and
+ * mtime). The server lists knowledge on every page poll and live change; re-reading and
+ * re-parsing every file each time held its only thread 100-330 ms on a 300-page brain (CPU
+ * profile of the load gate, 2026-12-14). Only files present at the last build are kept.
+ */
+interface ParsedPage { stamp: string; indexable: boolean; entry: KnowledgeEntry }
+const parsedByDir = new Map<string, Map<string, ParsedPage>>();
+const PARSED_DIRS_MAX = 32;
+
+/** Tests: forget every remembered page. */
+export function resetKnowledgeIndexMemo(): void { parsedByDir.clear(); }
+
+function parsePage(file: string, knowledgeDir: string, mtimeMs: number, stamp: string): ParsedPage | null {
+  let data: Record<string, unknown>;
+  let content: string;
+  try { ({ data, content } = readFrontmatter(file)); } catch { return null; }
+  // Dark siblings: tooling files beside a board (generator/spec/notes) are
+  // excluded — UNLESS the .md declares itself as knowledge via `name:`
+  // frontmatter, which surfaces a co-located teardown as first-class.
+  const indexable = typeof data.name === 'string' && data.name.trim() !== '';
+  const slug = relative(knowledgeDir, file).replace(/\\/g, '/').replace(/\.md$/, '');
+  // For Excalidraw boards: store only extracted text (frontmatter + Text
+  // Elements labels) — never scene JSON/base64. This keeps entry.content
+  // clean for list route, snapshot warm path, and pinned preview.
+  const indexedContent = isExcalidrawPath(file) ? extractExcalidrawText(content) : content.trim();
+  const entry: KnowledgeEntry = {
+    slug,
+    name: String(data.name ?? slug),
+    description: String(data.description ?? ''),
+    tags: Array.isArray(data.tags) ? data.tags.map(String) : [],
+    date: String(data.date ?? ''),
+    pinned: data.pinned === true,
+    content: indexedContent,
+    mtime: mtimeMs,
+  };
+  if (typeof data.type === 'string' && data.type.trim() !== '') {
+    entry.type = data.type;
+  }
+  if (typeof data.status === 'string' && data.status.trim() !== '') {
+    entry.status = data.status;
+  }
+  if (typeof data.pinned_preview_lines === 'number' && data.pinned_preview_lines > 0) {
+    entry.pinnedPreviewLines = data.pinned_preview_lines;
+  }
+  if (data.pinned_preview === 'all') {
+    entry.pinnedPreviewAll = true;
+  }
+  return { stamp, indexable, entry };
+}
+
 export function buildKnowledgeIndex(
   contextRoot: string,
   options: KnowledgeIndexOptions = {},
@@ -109,55 +160,29 @@ export function buildKnowledgeIndex(
   const boardDirs = diagramFolderDirs(files);
   const entries: KnowledgeEntry[] = [];
 
+  const had = parsedByDir.get(knowledgeDir);
+  const next = new Map<string, ParsedPage>();
   for (const file of files) {
-    try {
-      const { data, content } = readFrontmatter(file);
-      // Dark siblings: tooling files beside a board (generator/spec/notes) are
-      // excluded — UNLESS the .md declares itself as knowledge via `name:`
-      // frontmatter, which surfaces a co-located teardown as first-class.
-      const isIndexableKnowledge =
-        typeof data.name === 'string' && data.name.trim() !== '';
-      if (isDarkDiagramSibling(file, boardDirs, isIndexableKnowledge)) continue;
-
-      const slug = relative(knowledgeDir, file).replace(/\\/g, '/').replace(/\.md$/, '');
-      // knowledge/features/** is excluded by default — the snapshot Features
-      // section and `--types feature` recall already surface PRDs, so listing
-      // them here would double-count (see KnowledgeIndexOptions.includeFeatures).
-      if (!options.includeFeatures && (slug === 'features' || slug.startsWith('features/'))) continue;
-      // For Excalidraw boards: store only extracted text (frontmatter + Text
-      // Elements labels) — never scene JSON/base64. This keeps entry.content
-      // clean for list route, snapshot warm path, and pinned preview.
-      // detail=raw (knowledge.ts serves raw body for the renderer).
-      const indexedContent = isExcalidrawPath(file)
-        ? extractExcalidrawText(content)
-        : content.trim();
-      const entry: KnowledgeEntry = {
-        slug,
-        name: String(data.name ?? slug),
-        description: String(data.description ?? ''),
-        tags: Array.isArray(data.tags) ? data.tags.map(String) : [],
-        date: String(data.date ?? ''),
-        pinned: data.pinned === true,
-        content: indexedContent,
-        mtime: statSync(file).mtimeMs,
-      };
-      if (typeof data.type === 'string' && data.type.trim() !== '') {
-        entry.type = data.type;
-      }
-      if (typeof data.status === 'string' && data.status.trim() !== '') {
-        entry.status = data.status;
-      }
-      if (typeof data.pinned_preview_lines === 'number' && data.pinned_preview_lines > 0) {
-        entry.pinnedPreviewLines = data.pinned_preview_lines;
-      }
-      if (data.pinned_preview === 'all') {
-        entry.pinnedPreviewAll = true;
-      }
-      entries.push(entry);
-    } catch {
-      // skip unreadable files
+    let st: { size: number; mtimeMs: number };
+    try { st = statSync(file); } catch { continue; } // vanished between the listing and here
+    const stamp = `${st.size}:${st.mtimeMs}`;
+    let page = had?.get(file);
+    if (!page || page.stamp !== stamp) {
+      page = parsePage(file, knowledgeDir, st.mtimeMs, stamp) ?? undefined;
+      if (!page) continue; // unreadable: skipped, read again next time
     }
+    next.set(file, page);
+    if (isDarkDiagramSibling(file, boardDirs, page.indexable)) continue;
+    const slug = page.entry.slug;
+    // knowledge/features/** is excluded by default — the snapshot Features
+    // section and `--types feature` recall already surface PRDs, so listing
+    // them here would double-count (see KnowledgeIndexOptions.includeFeatures).
+    if (!options.includeFeatures && (slug === 'features' || slug.startsWith('features/'))) continue;
+    // A copy: a caller may change its rows, the remembered page stays as read.
+    entries.push({ ...page.entry, tags: [...page.entry.tags] });
   }
+  if (parsedByDir.size >= PARSED_DIRS_MAX && !parsedByDir.has(knowledgeDir)) parsedByDir.clear();
+  parsedByDir.set(knowledgeDir, next);
 
   entries.sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
