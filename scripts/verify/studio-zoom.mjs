@@ -99,5 +99,10 @@ await app.look('/?vault=proj', async (page, w) => {
   const kept = await page.locator('[data-testid="std-search"]').inputValue();
   if (kept !== 'kapak') app.findings.push(`the Library lost its search: "${kept}"`);
   await page.screenshot({ path: join(out, 'result-4.png') });
+  // Right-click a tile: the menu stays open for the click and the asset is not opened under it.
+  await page.locator('[data-testid="std-tile-kapak"]').first().click({ button: 'right' });
+  await page.locator('[data-testid="std-tile-reveal"]').click();
+  await sleep(400);
+  if (await page.locator('[data-testid="std-asset"]').count()) app.findings.push('the tile menu click opened the asset instead of revealing it');
 }, { name: 'zoom' });
 process.exit(await app.finish());

@@ -142,9 +142,11 @@ export function GalleryTile({ it, state, vault, onOpen, waiting }: { it: Library
   // Right-click on a picture or video: show its file in the file manager (a screen has no file).
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const menuEl = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!menu) return undefined;
-    const close = () => setMenu(null);
+    // A press or key inside the menu is the menu's own (the capture phase sees it first).
+    const close = (e: Event) => { if (menuEl.current?.contains(e.target as Node)) return; setMenu(null); };
     window.addEventListener('pointerdown', close, true);
     window.addEventListener('keydown', close, true);
     window.addEventListener('scroll', close, true);
@@ -169,7 +171,7 @@ export function GalleryTile({ it, state, vault, onOpen, waiting }: { it: Library
       <span className="dsn-tile-sub">{it.problem ? t('std.needsFix') : it.version ? `${prefix}${it.version} · ${whenLabel(it.when, t)}` : whenLabel(it.when, t)}</span>
     </button>
     {menu && (
-      <div className="std-ctx" role="menu" style={{ left: menu.x, top: menu.y }} onPointerDown={(e) => e.stopPropagation()} data-testid="std-tile-menu">
+      <div className="std-ctx" role="menu" ref={menuEl} style={{ left: menu.x, top: menu.y }} onPointerDown={(e) => e.stopPropagation()} data-testid="std-tile-menu">
         <button type="button" role="menuitem" onClick={() => { setMenu(null); void revealAssetFile(api, it.slug, it.version ?? null).then(setNote); }} data-testid="std-tile-reveal">{revealLabel()}</button>
       </div>
     )}
