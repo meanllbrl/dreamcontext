@@ -5,8 +5,8 @@
  * most turns, so rules reach agents by POSITION, never by matching his words:
  *   - session start (and again after a compaction): every active rule in short form with its id
  *     ({@link preferencesBlock}, the snapshot's "His preferences");
- *   - each owner turn and finished-work event (P1): the `always`, hot and `report`/`ask` rules as
- *     "Before you answer him:" lines;
+ *   - each owner turn and finished-work event (P1): the `always`, hot and `report`/`ask` rules (a
+ *     tagged one: on communication/owner|question or presentation/report) as "Before you answer him:" lines;
  *   - a sub-agent's start and a dispatch prompt: the `always` and hot rules, and every rule its job
  *     (the dispatch prompt) is about ({@link relevantRules}; never by age: plan hiz-kural-cocuklara);
  *   - a Super child's (or a member child's) first prompt: one {@link briefingBlock} with his general
@@ -58,6 +58,19 @@ function isAlwaysRule(v: RuleView): boolean {
 /** Delivered by position as today: an untagged rule, or a tagged `critical` one. */
 function byPosition(v: RuleView): boolean {
   return !isTaggedRule(v) || v.severity === 'critical';
+}
+
+/** The event paths whose event IS a turn with him (decision 11): answering, asking or reporting to him. */
+const OWNER_TURN_PATHS = ['communication/owner', 'communication/question', 'presentation/report'] as const;
+
+/**
+ * A rule his own turns and finished work carry: an untagged one tagged `at: report|ask` (today), or a
+ * tagged one on a path whose event is that turn (a root covers its leaves). No detector fires for
+ * answering him, so without this a tagged rule about how to talk to him would reach no turn at all.
+ */
+function onOwnerTurn(v: RuleView): boolean {
+  if (!isTaggedRule(v)) return v.at_tag === 'report' || v.at_tag === 'ask';
+  return splitPaths(v.paths).known.some((p) => OWNER_TURN_PATHS.some((o) => o === p || o.startsWith(`${p}/`)));
 }
 
 /** A tagged `critical` rule in full (decision 12): headline, id, where, text. */
@@ -297,7 +310,10 @@ export const PREFERENCES_BLOCK_MAX_CHARS = 6_000;
  */
 export function preferencesBlock(contextRoot: string, opts: DeliveryOpts & { max?: number } = {}): string | null {
   const r = rulesInForce(contextRoot, opts);
-  const shown = r.active.map(sessionLine).filter((l): l is string => l !== null);
+  // The session member's own rules ride whole wherever it works (D4), tagged or not, as on its turns.
+  const shown = r.active
+    .map((v) => (isOwnMemberRule(v, opts.member) && !isAlwaysRule(v) ? shortForm(v) : sessionLine(v)))
+    .filter((l): l is string => l !== null);
   if (shown.length === 0 && r.proposed.length === 0 && r.notes.length === 0) return null;
   const L: string[] = ['### His preferences (learned rules, `dreamcontext learn`)', ''];
   if (shown.length > 0) {
@@ -438,7 +454,7 @@ export function deliverForTurn(root: string, input: DeliverInput, opts: Delivery
   const rest = active.filter((v) => !isAlwaysRule(v) && (v.hot
     || isOwnMemberRule(v, opts.member)
     || namesLanguage(v)
-    || (byPosition(v) && (input.surface === 'owner' || input.surface === 'finished') && (v.at_tag === 'report' || v.at_tag === 'ask'))));
+    || ((input.surface === 'owner' || input.surface === 'finished') && onOwnerTurn(v))));
   // A sub-agent and a dispatch prompt also get every other rule its job is about (never by age); a
   // tagged rule only when critical, and never an always one (decision 9).
   const taken = new Set([...always, ...rest].map((v) => v.id));
@@ -706,7 +722,8 @@ export function newSinceLines(root: string | null, session: string, opts: Delive
   if (!since) return null;
   let r: RulesInForce;
   try { r = rulesInForce(root, opts); } catch { return null; }
-  const fresh = r.active.filter((v) => v.changed_at > since && (byPosition(v) || isAlwaysRule(v)));
+  // A tagged rule is new news here only when this turn is its event: this member's own, or one on talking to him.
+  const fresh = r.active.filter((v) => v.changed_at > since && (byPosition(v) || isAlwaysRule(v) || isOwnMemberRule(v, opts.member) || onOwnerTurn(v)));
   if (fresh.length === 0) return null;
   return ['New since this session started (in force now):', ...foldLines(fresh.map(shortForm), 2_000, moreLine(opts.member))].join('\n');
 }

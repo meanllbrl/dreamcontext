@@ -41,7 +41,9 @@ describe('size: the point of the lean text', () => {
     // 7650 → 7900 (2026-12-13, kirmizi-12aralik-g): two owner-asked lines grew it: the Studio line
     // now says how to make and file (692f9a882, owner 9 Dec: no built-in generator, "yap" in chat
     // approves) and the attachment line names videos and voice notes (3defe35d6/b8a1fc05e). Actual 7,854.
-    expect(LEAN.length).toBeLessThan(7900);
+    // 7900 → 8100 (2026-12-14, kural-yeri): the learn line names the layers (person, person-global)
+    // and the required --paths roots; `learn` refuses a new rule without them. Actual 8,063.
+    expect(LEAN.length).toBeLessThan(8100);
     expect(LEAN.length).toBeLessThan(CHAT_SURFACE_BRIEFING.length / 2);
     expect(LEAN).toContain(REF);
   });

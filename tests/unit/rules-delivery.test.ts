@@ -295,4 +295,23 @@ describe('per-record delivery (plan kural-yeri C1, decisions 9 and 12)', () => {
     expect(text).toContain(untagged.id);
     expect(text).not.toContain(taggedAct.id);
   });
+
+  it('a tagged rule on talking to him rides his turns and finished work (that turn is its event); other tagged rules do not', () => {
+    const owner = tagged('project', 'Lead with the result', { paths: ['communication/owner'] });
+    const report = tagged('project', 'Reports name what changed', { paths: ['presentation/report'] });
+    const root = tagged('project', 'Plain words with him', { paths: ['communication'] });
+    const ui = tagged('project', 'Buttons use one verb', { paths: ['design/ui'] });
+    writeStore(projectStoreRef(ctx, home), { version: 1, rules: [owner, report, root, ui] });
+    const opts = { home: join(tmp, 'nobody'), now: NOW };
+    for (const surface of ['owner', 'finished'] as const) {
+      const d = deliverForTurn(ctx, { surface, prompt: 'how did it go?' }, opts);
+      const text = [...d.always, ...d.moment, ...d.matched].join('\n');
+      for (const r of [owner, report, root]) expect(text, `${surface}: ${r.id}`).toContain(r.id);
+      expect(text).not.toContain(ui.id);
+    }
+    const child = deliverForTurn(ctx, { surface: 'child', prompt: 'build the pricing page' }, opts);
+    expect([...child.always, ...child.moment, ...child.matched].join('\n')).not.toContain(owner.id);
+    // Session start keeps decision 12: the first turn carries it.
+    expect(preferencesBlock(ctx, opts) ?? '').not.toContain(owner.id);
+  });
 });

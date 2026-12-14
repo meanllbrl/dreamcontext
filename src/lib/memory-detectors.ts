@@ -92,6 +92,8 @@ const PAID_RE = W('fal|elevenlabs|minimax');
 const PAID_HOST_RE = /https?:\/\/(?:[a-z0-9-]+\.)*(?:fal\.run|fal\.ai|fal\.media|elevenlabs\.io|minimax(?:i)?\.(?:io|chat|com))(?![a-z0-9-])/i;
 /** The paid generators' own CLIs, as a command word. */
 const PAID_BINS = new Set(['fal', 'fal-ai', 'elevenlabs', 'minimax']);
+/** Binaries that are paid only when the call names image or video (the gemini CLI as a media generator, not a runtime). */
+const MEDIA_ONLY_BINS = new Set(['gemini']);
 const GEMINI_MEDIA_RE = /(?<![A-Za-z0-9])gemini(?![A-Za-z0-9])[^;&|\n]*?(?<![A-Za-z0-9])(?:image|images|video|videos)(?![A-Za-z0-9])/i;
 /** An MCP tool whose operation only reads (list, get, retrieve…): never a charge or a generation. */
 const READ_OP_RE = /^(?:list|get|retrieve|search|read|fetch|find|describe|status|check|lookup|balance|query|view|show)(?![a-z])/i;
@@ -132,7 +134,7 @@ function bashRows(command: string): DetectorRow[] {
   const segs = segments(unq);
   const paidBin = segs.some((t) => {
     const cw = commandWord(t);
-    return !!cw && (PAID_BINS.has(cw.word.toLowerCase()) || (cw.word === 'gemini' && GEMINI_MEDIA_RE.test(t.join(' '))));
+    return !!cw && (PAID_BINS.has(cw.word.toLowerCase()) || (MEDIA_ONLY_BINS.has(cw.word) && GEMINI_MEDIA_RE.test(t.join(' '))));
   });
   if (paidBin || PAID_HOST_RE.test(command)) out.push({ paths: ['design/creative'], mode: 'refuse', label: 'a paid generation' });
   if (segs.some((t) => {

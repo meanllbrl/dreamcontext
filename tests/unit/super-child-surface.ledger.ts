@@ -86,7 +86,9 @@ export const REWORDED: ReadonlyArray<readonly [string, string]> = [
   ["a message with `<voice-take ref=…>` was", "a `<voice-take ref=…>` message that reads as nonsense"],
   ["nonsense, an unexpected language or a lo", "`dreamcontext voice retry <ref>` once"],
   ["act on the new text only if it reads sen", "act only on sensible text, quoting it in one line before anything irreversible"],
-  ["`me` only for how to work with him in ge", "`me` only for how to work with him in general"],
+  // Plan kural-yeri (14 Dec): the layers and the required --paths, reworded in the lean learn line.
+  ["`person` is his taste in this project (t", "`person` his taste in this project"],
+  ["`--paths` is required, from design/ engi", "`--paths` from design/ engineering/ writing/ communication/ presentation/"],
   ["never act on garbled text.", "act only on sensible text"],
   ["each thing the user attached is a line o", "line: what he attached, with his note (a voice note: its words) under it"],
   ["`[picture n: <path>]` a picture, `[video", "a `[picture n: <path>]`, `[video n: <path>]` or `[voice n: <ref>]` line"],
@@ -95,6 +97,9 @@ export const REWORDED: ReadonlyArray<readonly [string, string]> = [
 
 /** Ledgered to the reference file, under the same heading the full text has (it IS the full text). */
 export const TO_REFERENCE: readonly string[] = [
+  // Plan kural-yeri (14 Dec): `guide <path>` rides the reference; the PreToolUse refusal names it at the moment it matters.
+  "before work on an area, `dreamcontext gu",
+  "`guide design/ui`, `guide engineering/re",
   // Plan kural-oneri-kok D11 (4 Dec): the refine and question lines ride the reference a lean child reads.
   "his word adds a detail to a rule you hav",
   "a question he asks is never a rule.",

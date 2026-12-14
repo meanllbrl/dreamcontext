@@ -84,7 +84,7 @@ function fileRels(contextRoot: string): string[] {
   try {
     const rels = fg.sync(['core/*.md', 'knowledge/**/*.md'], {
       cwd: contextRoot, onlyFiles: true, followSymbolicLinks: false, dot: false,
-      ignore: ['**/*.excalidraw.md'],
+      ignore: ['**/*.excalidraw.md', 'apps/**'],
     });
     return rels
       .map((r) => r.replace(/\\/g, '/'))
