@@ -9,7 +9,6 @@ import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  areasOutside,
   expandUse,
   isReusableLevel,
   masterEntryOf,
@@ -21,6 +20,7 @@ import {
   type ShownLevel,
 } from './design.js';
 import { goValues, resolveLinks, type LinkScreen, type ResolvedLink } from './design-links.js';
+import { areaLabel, areaRows } from './design-areas.js';
 import { FILES_DIR, locateBoardFile } from './files.js';
 import { designWithLibraries, libraryClosure, libraryUsers } from './design-libraries.js';
 import { commentsRev, listComments } from './comments.js';
@@ -334,8 +334,8 @@ export function designState(root: string): DesignState {
         for (const id of [p.light, ...(p.dark ? [p.dark] : [])]) {
           try { locateBoardFile(root, b.slug, id); } catch { problems.push({ code: 'picture-missing', text: `picture screen '${name}' on '${b.name}' draws picture ${id.slice(0, 12)}…, which is not in the board's files: write it again with design master ${b.slug} ${name} --picture <file>`, board: b.slug }); }
         }
-        const out = areasOutside(p);
-        if (out.length) problems.push({ code: 'area-outside', text: `picture screen '${name}' on '${b.name}' has ${out.length} link area${out.length === 1 ? '' : 's'} outside its ${p.px[0]}x${p.px[1]} picture (${out.map((a) => a.go).join(', ')}): move or remove ${out.length === 1 ? 'it' : 'them'} (design link rm ${b.slug} ${name} --area <n>)`, board: b.slug });
+        const out = areaRows(p).filter((r) => r.outside);
+        if (out.length) problems.push({ code: 'area-outside', text: `picture screen '${name}' on '${b.name}' has ${out.length} link area${out.length === 1 ? '' : 's'} outside its ${p.px[0]}x${p.px[1]} picture (${out.map(areaLabel).join('; ')}): remove ${out.length === 1 ? 'it' : 'each'} with design link rm ${b.slug} ${name} --area ${out[0]!.n}, then add it again inside the picture (design link add ${b.slug} ${name} <target> --area x,y,w,h)`, board: b.slug });
       }
       if (d.themeSource && !d.themeSource.borrowed) problems.push({ code: 'theme-source', text: `flow '${b.name}' cannot draw in the system's theme (${d.themeSource.state})`, board: b.slug });
       const screenCount = [...groups.values()].reduce((n, l) => n + l.length, 0);

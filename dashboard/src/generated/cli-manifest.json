@@ -2208,7 +2208,7 @@
     },
     {
       "path": "design links",
-      "desc": "Every screen's prototype links (data-go) and where each leads; broken ones first",
+      "desc": "Every screen's prototype links (data-go) and where each leads, broken ones first; a picture screen's link areas by number and box (design link rm --area <n>)",
       "args": [
         "[flow]"
       ]

@@ -22,11 +22,12 @@ import { createFlow, initSystem, repairDesignRoles, requireSystem, setBoardRole,
 import { keepBeforeUpsert, listScreenVersions, screenVersion } from '../../lib/whiteboards/design-versions.js';
 import { designState, designsOf, stateCounts, OTHER_GROUP } from '../../lib/whiteboards/design-state.js';
 import { linkArea, linkPart, linkScreen, parseArea, unlinkArea } from '../../lib/whiteboards/design-link-write.js';
+import { areaLabel, areaRows, type AreaRow } from '../../lib/whiteboards/design-areas.js';
 import { writePictureScreen } from '../../lib/whiteboards/design-picture-write.js';
 import { pictureHtml } from '../../lib/whiteboards/design.js';
 import { listWhiteboards, setWhiteboardGroup, topFolder } from '../../lib/whiteboards/store.js';
 import { movedProblems } from '../../lib/studio/moved.js';
-import { designOf, upsertMaster } from '../../lib/whiteboards/design-ops.js';
+import { designOf, fitUsesToSize, upsertMaster } from '../../lib/whiteboards/design-ops.js';
 
 function run<A extends unknown[]>(fn: (...args: A) => Promise<void> | void): (...args: A) => Promise<void> {
   return async (...args: A) => {
@@ -318,14 +319,27 @@ export function registerDesignCommand(program: Command): void {
     }));
 
   design.command('links [flow]')
-    .description('Every screen\'s prototype links (data-go) and where each leads; broken ones first')
+    .description('Every screen\'s prototype links (data-go) and where each leads, broken ones first; a picture screen\'s link areas by number and box (design link rm --area <n>)')
     .option('--json', 'Machine-readable output')
     .action(run((flowSlug: string | undefined, opts: { json?: boolean }) => {
-      const s = designState(ensureContextRoot());
+      const root = ensureContextRoot();
+      const s = designState(root);
       const flows = flowSlug ? s.flows.filter((f) => f.slug === flowSlug) : s.flows;
       if (flowSlug && !flows.length) throw new WhiteboardValidationError(`no flow '${flowSlug}' (design status lists them)`);
       const rows = flows.flatMap((f) => f.groups.flatMap((g) => g.screens.flatMap((sc) => sc.links.map((l) => ({ flow: f.slug, screen: sc.key, go: l.go, target: l.target, broken: l.broken })))));
-      if (opts.json) { console.log(JSON.stringify(rows, null, 2)); return; }
+      // A picture screen's areas, numbered as design link rm takes them (two areas to one target stay two rows).
+      const areas: { flow: string; screen: string; areas: AreaRow[] }[] = [];
+      for (const f of flows) {
+        let masters;
+        try { masters = designOf(readWhiteboard(root, f.slug).board).masters; } catch { continue; }
+        for (const [name, e] of masters) if (e.master.picture?.areas?.length) areas.push({ flow: f.slug, screen: name, areas: areaRows(e.master.picture) });
+      }
+      if (opts.json) { console.log(JSON.stringify(areas.length ? { links: rows, areas } : rows, null, 2)); return; }
+      for (const a of areas) {
+        console.log(chalk.bold(`${a.flow}/${a.screen}`) + chalk.dim(' link areas (picture px):'));
+        for (const r of a.areas) console.log(`  ${r.outside ? chalk.yellow('!') : ' '} ${areaLabel(r)}${r.outside ? chalk.yellow('  outside the picture') : ''}`);
+      }
+      if (!rows.length && areas.length) return;
       if (!rows.length) { console.log('No links yet. A screen links with data-go="<screen>", "<screen>:<variant>", "<flow>/<screen>" or "back".'); return; }
       for (const r of [...rows].sort((a, b) => +b.broken - +a.broken)) {
         const to = r.target === 'back' ? 'back' : r.target ? `${r.target.flow === r.flow ? '' : `${r.target.flow}/`}${r.target.key}` : chalk.red('broken');
@@ -378,6 +392,7 @@ export function registerDesignCommand(program: Command): void {
         } else if (cur.nav !== undefined) master = { ...master, nav: cur.nav };
         kept = keepBeforeUpsert(root, flowSlug, b, { master, html }, { restoredTo: n });
         upsertMaster(b, master, html);
+        if (master.picture && master.size) fitUsesToSize(b, screen, master.size);
       });
       if (opts.json) { console.log(JSON.stringify({ flow: flowSlug, screen, restored: n, kept }, null, 2)); return; }
       console.log(chalk.green('✓') + ` ${screen} on ${flowSlug} is v${n} again${kept ? `; the one it replaced is kept as v${kept}` : ' (it already was)'}`);
@@ -461,7 +476,9 @@ export function registerDesignCommand(program: Command): void {
     .action(run(async (flowSlug: string, screen: string, opts: { area: string; layout?: string }) => {
       if (opts.layout !== undefined && opts.layout !== 'desktop' && opts.layout !== 'tablet') throw new WhiteboardValidationError(`--layout is desktop or tablet (got '${opts.layout}')`);
       const r = await unlinkArea(ensureContextRoot(), flowSlug, screen, Number(opts.area), { layout: opts.layout as 'desktop' | 'tablet' | undefined });
-      console.log(chalk.green('✓') + ` area ${opts.area} (${r.removed.go}) removed from ${flowSlug}/${screen}`);
+      const box = `${r.removed.x},${r.removed.y},${r.removed.w},${r.removed.h}`;
+      console.log(chalk.green('✓') + ` area ${opts.area} (${box} → ${r.removed.go}) removed from ${flowSlug}/${screen}; the areas after it move up one number`);
+      console.log(chalk.dim(`  undo: dreamcontext design link add ${flowSlug} ${screen} ${r.removed.go} --area ${box}${opts.layout ? ` --layout ${opts.layout}` : ''}`));
     }));
 
   design.command('nav <part>')

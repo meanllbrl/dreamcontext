@@ -244,14 +244,21 @@ describe('design link add (criteria 3, 4, 7)', () => {
     await ok(['design', 'master', flow, 'ana', '--picture', png('b.png', 1170, 2532, 2)]);
     expect(goValues(html())).toEqual(['hafta']);
     await ok(['design', 'master', flow, 'ana', '--picture', png('c.png', 1170, 2000, 3)]);
-    expect(codes(await status())).toContain('area-outside');
+    const st = await status();
+    expect(codes(st)).toContain('area-outside');
+    // The number an agent reads is the one rm takes: status, links and rm name it with its box.
+    expect(st.problems.find((x: { code: string }) => x.code === 'area-outside').text).toMatch(/#1 0,2400,585,132 → hafta.*--area 1/);
+    const links = await ok(['design', 'links', flow]);
+    expect(links.out).toMatch(/#1 0,2400,585,132 → hafta\s+outside the picture/);
+    expect(JSON.parse((await ok(['design', 'links', flow, '--json'])).out).areas[0].areas[0]).toMatchObject({ n: 1, box: '0,2400,585,132', go: 'hafta', outside: true });
     // A restore brings the old picture back and keeps today's link areas.
     const lightNow = masterOf(flow, 'ana').master.picture!.light;
     await ok(['design', 'version', 'restore', flow, 'ana', '1']);
     expect(masterOf(flow, 'ana').master.picture!.light).not.toBe(lightNow);
     expect(goValues(html())).toEqual(['hafta']);
     await bad(['design', 'link', 'rm', flow, 'ana', '--area', '2'], /--area is 1-1/);
-    await ok(['design', 'link', 'rm', flow, 'ana', '--area', '1']);
+    const rm = await ok(['design', 'link', 'rm', flow, 'ana', '--area', '1']);
+    expect(rm.out).toMatch(new RegExp(`undo: dreamcontext design link add ${flow} ana hafta --area 0,2400,585,132`));
     expect(goValues(html())).toEqual([]);
     expect(codes(await status())).not.toContain('area-outside');
   });

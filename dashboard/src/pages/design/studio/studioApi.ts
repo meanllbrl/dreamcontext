@@ -192,7 +192,6 @@ export function useStudioRefresh() {
   return useCallback(() => qc.invalidateQueries({ queryKey: studioKey(vault) }), [qc, vault]);
 }
 
-/** The open asset's name, for the head's path (the same cache the asset page reads). */
 /** The asset's title, folders and the screen it moved to (one read, the same query as the page's). */
 export function useAssetInfo(slug: string | null): { title: string; folders: string[]; moved: { flow: string; key: string } | null } | null {
   const api = useApi();
@@ -206,6 +205,7 @@ export function useAssetInfo(slug: string | null): { title: string; folders: str
   return { title: q.data.title, folders: q.data.asset.folders ?? [], moved: q.data.moved ?? null };
 }
 
+/** The open asset's name, for the head's path (the same cache the asset page reads). */
 export function useAssetTitle(slug: string | null): string | null {
   const api = useApi();
   const { vault } = useVault();

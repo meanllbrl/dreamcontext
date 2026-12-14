@@ -123,7 +123,8 @@ function titleOf(m: DesignMaster, fallback: string): string {
 /**
  * An area link on a picture screen (C3, C4): checked, then added to its picture meta and the HTML
  * generated again. An identical area (same box and target) is not added twice. No version is
- * kept for an area alone (the screen's versions read as its picture history).
+ * kept for an area alone (the screen's versions read as its picture history): `design links`
+ * lists every area by number and box, and `link rm` prints the box it removed with its undo.
  */
 export async function linkArea(root: string, flow: string, screen: string, area: Omit<PictureArea, 'go'>, target: string, opts: { layout?: 'desktop' | 'tablet'; old?: boolean } = {}): Promise<LinkWriteResult> {
   const s = designState(root);
@@ -149,7 +150,7 @@ export async function linkArea(root: string, flow: string, screen: string, area:
   return out!;
 }
 
-/** Remove a picture screen's area by its number (1-based, as `design links --areas` lists them). */
+/** Remove a picture screen's area by its number (1-based, as `design links` lists them). */
 export async function unlinkArea(root: string, flow: string, screen: string, n: number, opts: { layout?: 'desktop' | 'tablet' } = {}): Promise<{ removed: PictureArea }> {
   const name = opts.layout ? `${screen}-${opts.layout}` : screen;
   let removed: PictureArea | null = null;
