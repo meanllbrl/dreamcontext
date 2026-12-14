@@ -32,6 +32,8 @@ beforeEach(() => {
   dir = realpathSync(raw);
   transcript = join(dir, 's1.jsonl');
   writeFileSync(transcript, [
+    line({ type: 'user', message: { role: 'user', content: '[super recap] item=q-1 children=3\nAutomated recap only' } }),
+    line({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'Ürün adını da düzelt' } }),
     line({ type: 'user', message: { role: 'user', content: 'Şunu da ekle: görev sayfasında İTİRAZ düğmesi olsun, lütfen!' } }),
     line({ type: 'user', isCompactSummary: true, message: { role: 'user', content: 'Summary: the owner wants a dark mode toggle in settings' } }),
     line({ type: 'user', isMeta: true, message: { role: 'user', content: 'Base directory for this skill: wants a purple header bar' } }),
@@ -72,6 +74,8 @@ describe('findQuote', () => {
     expect(hit.missing).toEqual(['missing-one']);
   });
   it('a compaction summary, a skill loader and the assistant are not the owner', () => {
+    expect(findQuote(sessions(), 'Automated recap only', 'owner').session).toBeNull();
+    expect(findQuote(sessions(), 'Ürün adını da düzelt', 'owner').session).toBe('s1');
     expect(findQuote(sessions(), 'wants a dark mode toggle', 'owner').session).toBeNull();
     expect(findQuote(sessions(), 'wants a purple header bar', 'owner').session).toBeNull();
     expect(findQuote(sessions(), 'add a sync button to the header', 'owner').session).toBeNull();

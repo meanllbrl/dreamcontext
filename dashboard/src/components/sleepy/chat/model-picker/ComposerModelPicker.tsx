@@ -2,14 +2,18 @@
  * The r29 picker in the composer (Track T W4): the part that reads the machine. Mounted only
  * while the menu is open, so the auto-switch flag costs nothing otherwise.
  */
+import { useMemo, useState } from 'react';
 import { useVaultId, emitInstance } from '../../../../context/VaultContext';
+import { useI18n } from '../../../../context/I18nContext';
+import { useClaudeAccounts, useToolAccounts } from '../../../../hooks/useAgentCapabilities';
 import { OPEN_TOOL_CHAT_EVENT, type OpenToolChatDetail } from '../../../../lib/chatToolBinding';
 import { defaultToolId, isDefaultTool } from '../../../../lib/runtimeTools';
 import { useToolRule } from '../../../../lib/toolRules';
 import { useEmbed } from '../../../embed/embedMode';
 import type { AccountOption, ToolPick } from '../ComposerMenus';
+import { claudeAccountOptions, toolAccountOptions } from '../accountOptions';
 import { ModelPicker, type SettingsTarget } from './ModelPicker';
-import { effortsFor } from './pickerModel';
+import { effortsFor, type PickerTool } from './pickerModel';
 
 export function ComposerModelPicker({ pick, model, effort, onModelChange, onEffortChange, accounts, activeAccountId, onAccountChange, newChatsLine, onSetDefault, savedDefault, close }: {
   pick: ToolPick;
@@ -33,6 +37,19 @@ export function ComposerModelPicker({ pick, model, effort, onModelChange, onEffo
   // entry when it has one (Codex), else the default tool's (Gemini today). Never another tool's.
   const rule = useToolRule(current);
   const toggleAutoSwitch = (): void => { if (rule.on !== undefined) void rule.set(!rule.on); };
+  // The rail's other tool: its accounts, and the one a new chat there starts on, for the chip.
+  const { t } = useI18n();
+  const [rail, setRail] = useState<PickerTool>(current);
+  const other = rail !== current ? rail : null;
+  const otherIsDefault = !!other && isDefaultTool(other);
+  const otherClaude = useClaudeAccounts(otherIsDefault).data;
+  const otherTool = useToolAccounts(other && !otherIsDefault ? other : '', !!other && !otherIsDefault).data;
+  const railAccounts = useMemo(() => {
+    if (!other) return undefined;
+    const accounts = otherIsDefault ? claudeAccountOptions(otherClaude?.accounts) : toolAccountOptions(other, otherTool?.accounts, t);
+    const startsId = (otherIsDefault ? otherClaude?.nextSessionAccountId : otherTool?.nextSessionAccountId) ?? null;
+    return { accounts, startsId };
+  }, [other, otherIsDefault, otherClaude, otherTool, t]);
   const openSettings = (target: SettingsTarget): void => emitInstance(bus, 'dreamcontext-agent-open-page', { page: 'settings', id: target });
 
   // A version without this chat's effort lands on one it has: the CLI would take the old value
@@ -61,6 +78,8 @@ export function ComposerModelPicker({ pick, model, effort, onModelChange, onEffo
       accounts={accounts}
       activeAccountId={activeAccountId}
       onAccountChange={onAccountChange}
+      onRailChange={setRail}
+      railAccounts={railAccounts}
       autoSwitch={rule.on === undefined || embedded ? undefined : {
         enabled: rule.on,
         onToggle: toggleAutoSwitch,

@@ -143,6 +143,14 @@ export function codexCacheRows(dir: string): { models: CatalogModel[]; fetchedAt
   }
 }
 
+/** The ids this account's own `models_cache.json` lists now (Codex rewrites it when it learns of
+ *  a model): the catalog re-asks when one is missing from its answer (`toolKnows`). */
+export function codexKnownIds(accountId: string, home: string = homedir()): string[] {
+  let dir: string;
+  try { dir = codexAccountDir(accountId, home); } catch { return []; }
+  return codexCacheRows(dir).models.map((m) => m.id);
+}
+
 /** D7: this account's own `models_cache.json`; else #0's; else Codex's known default only. */
 export function codexFloor(accountId: string, home: string = homedir()): Omit<CatalogEntry, 'lastError' | 'lastErrorAt'> {
   let dir: string;

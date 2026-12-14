@@ -14,7 +14,7 @@
  *     Claude spawn uses (account #0 CLEARS an inherited `CLAUDE_CONFIG_DIR`).
  * G5: the answer's email and organisation are never kept.
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { accountEnvFor, isRealHomeConfigDir, listClaudeAccounts, preferredClaudeAccount, resolveConfigDir } from '../claude-accounts.js';
@@ -88,6 +88,19 @@ export function claudeProbeEnv(accountId: string, home: string, base: NodeJS.Pro
   const configDir = accountId === CLAUDE_DEFAULT_KEY ? home : resolveConfigDir(accountId, home);
   const merged: Record<string, string | undefined> = { ...base, PATH: claudeAwarePath(base.PATH ?? ''), ...accountEnvFor(configDir, home) };
   return definedEnv(merged);
+}
+
+
+/** The installed Claude Code's version, from where its binary really lives (the native installer
+ *  keeps each one in `versions/<x.y.z>`): a path read, nothing started. Null when the path does
+ *  not say (an npm install), and the TTL alone refreshes then. */
+export function claudeInstalledVersion(): string | null {
+  try {
+    const bin = claudeBinForDisplay();
+    return bin ? /versions[\\/](\d+\.\d+\.\d+)/.exec(realpathSync(bin))?.[1] ?? null : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Ask Claude Code which models this account can use. Never throws. */

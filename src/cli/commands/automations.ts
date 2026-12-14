@@ -56,6 +56,7 @@ import {
   updateAutomation,
   writeFlowSection,
   reviewMismatch,
+  readToolChoice,
   type ShareState,
 } from '../../lib/automations/store.js';
 import { resolveRunSession, readSessionDigest, toolCallLabel } from '../../lib/automations/session.js';
@@ -1128,10 +1129,22 @@ function printInstallCheck(check: InstallCheck): void {
   }
 }
 
+/** Only newly created standalone jobs inherit the Codex chat. Bound jobs use their member. */
+export function newAutomationTool(
+  opts: { tool?: string; account?: string },
+  env: NodeJS.ProcessEnv = process.env,
+): { tool?: string; account?: string } {
+  const requested = opts.tool ?? (env.DREAMCONTEXT_AGENT_TOOL === 'codex' ? 'codex' : undefined);
+  if (requested === '' || opts.account === '') throw new AutomationError('Tool and account names cannot be empty.');
+  const { tool, account } = readToolChoice({ tool: requested, account: opts.account });
+  if (account && !tool) throw new AutomationError('--account requires --tool codex or --tool gemini.');
+  return tool ? { tool, ...(account ? { account } : {}) } : {};
+}
+
 export function registerAutomationsCommand(program: Command): void {
   const automations = program
     .command('automations')
-    .description('Scheduled headless claude runs — user-authored, ships fully disabled until installed and approved');
+    .description('Scheduled and on-call agent runs');
 
   automations
     .command('create')
@@ -1153,8 +1166,10 @@ export function registerAutomationsCommand(program: Command): void {
     .option('--at <HH:MM>', 'One-slot shorthand: time, 24h local (e.g. 18:00) (with --days)')
     .option('--mode <sched|call>', 'sched = runs on its schedule (default); call = no schedule, runs only when you call it')
     .option('--photo <path>', `Agent photo, brain-relative under ${AUTOMATION_PHOTOS_DIR}/ (default: initials)`)
-    .option('--model <model>', 'Model override (default: let claude pick; the list: dreamcontext models)')
-    .option('--effort <level>', `Reasoning effort: ${EFFORT_LEVELS.join('|')} (default: let claude pick)`)
+    .option('--tool <tool>', 'For a new agent: claude, codex or gemini. Defaults to Codex in Codex chats, otherwise Claude.')
+    .option('--account <id>', 'Pin the selected tool to an account instead of choosing at run time')
+    .option('--model <model>', 'Model override (see dreamcontext models)')
+    .option('--effort <level>', `Reasoning effort: ${EFFORT_LEVELS.join('|')}`)
     .option('--timeout <minutes>', `Timeout in minutes, 1-${MAX_TIMEOUT_MINUTES} (default ${DEFAULT_TIMEOUT_MINUTES})`)
     .option('--catchup <hours>', `Catch-up window in hours, 1-${MAX_CATCHUP_HOURS} (default ${DEFAULT_CATCHUP_HOURS})`)
     .option('--prompt-file <path>', 'Read the ## Prompt body from this file instead of the scaffold stub')
@@ -1181,6 +1196,7 @@ export function registerAutomationsCommand(program: Command): void {
     )
     .action((slug: string, opts: {
       title: string; slot: string[]; days?: string; at?: string; mode?: string; photo?: string; model?: string;
+      tool?: string; account?: string;
       effort?: string; timeout?: string;
       catchup?: string; promptFile?: string; disabled?: boolean; shared?: boolean; notify?: boolean;
       learning?: boolean; review?: string; whiteboard?: string; boardOnly?: boolean; agent?: string; job?: string; answer?: string; app?: string; appTools?: string;
@@ -1200,6 +1216,11 @@ export function registerAutomationsCommand(program: Command): void {
       // agent run or the Super Agent's crew creates is judged on what was written (`judgeAgentCreate`,
       // `jobRisks`): made on this Mac, so it stamps unless a background process wrote risky text.
       const stamp = !createNeedsOwner() || gate.question !== null;
+      if (opts.agent !== undefined && (opts.tool !== undefined || opts.account !== undefined)) {
+        error('A routine uses its existing agent’s tool and account. Drop --tool and --account.');
+        process.exitCode = 1;
+        return;
+      }
       if (opts.agent !== undefined) {
         const created = createBoundFromFlags(root, slug, stamp, opts);
         if (created) recordRoutineCreated(root, gate, created);
@@ -1241,7 +1262,10 @@ export function registerAutomationsCommand(program: Command): void {
           }
           prompt = readFileSync(opts.promptFile, 'utf-8');
         }
+        const choice = newAutomationTool(opts);
+        if (choice.tool && whiteboard) throw new AutomationError('Whiteboard agents require --tool claude.');
         let manifest = createAutomation(root, {
+          ...choice,
           slug,
           title: opts.title,
           mode,
@@ -1448,6 +1472,7 @@ export function registerAutomationsCommand(program: Command): void {
             : chalk.red(' · board not found, runs are refused')}`,
         );
       }
+      console.log(`  tool: ${manifest.tool ?? 'claude'}${manifest.account ? ' · ' + manifest.account : ''}`);
       console.log(`  model: ${manifest.model ?? '(default)'}`);
       console.log(`  effort: ${manifest.effort ?? '(default)'}`);
       console.log(`  timeout: ${manifest.timeoutMinutes}m · catchup: ${manifest.catchupHours}h`);
@@ -2033,7 +2058,7 @@ export function registerAutomationsCommand(program: Command): void {
   automations
     .command('session')
     .argument('<slug>', 'Automation slug')
-    .description('Show the claude session a run actually had — its turns, tool calls, and errors')
+    .description('Show the session for a run, including turns, tool calls and errors')
     .option('--run <n>', 'Which run, newest first (default: the most recent one that has a session)')
     .option('--path', 'Print only the transcript path')
     .option('--json', 'Emit the parsed session as JSON')
@@ -2050,7 +2075,7 @@ export function registerAutomationsCommand(program: Command): void {
         process.exitCode = 1;
         return;
       }
-      const resolved = resolveRunSession(cache, { runNumber });
+      const resolved = resolveRunSession(cache, { runNumber, slug, projectRoot: dirname(root) });
       if (!resolved) {
         if (runNumber !== undefined) {
           // An explicitly-named run that does not exist is a user error, and
@@ -2088,7 +2113,7 @@ export function registerAutomationsCommand(program: Command): void {
       console.log(header(`Session: ${slug} · run #${resolved.runNumber}`));
       console.log(`  fired: ${ev.firedAt} · status: ${ev.status}`);
       if (ev.error) console.log(chalk.red(`  error: ${ev.error}`));
-      console.log(`  session: ${resolved.sessionId ?? chalk.dim('(none recorded — the run never reached a claude session)')}`);
+      console.log(`  session: ${resolved.sessionId ?? chalk.dim('(no session recorded)')}`);
       if (ev.costUsd !== null || ev.numTurns !== null) {
         const bits = [
           ev.numTurns !== null ? `${ev.numTurns} turns` : null,
@@ -2102,7 +2127,7 @@ export function registerAutomationsCommand(program: Command): void {
         // A missing transcript is normal, not a fault: `claude` writes one only
         // once a session has produced a turn, and nothing in dreamcontext owns
         // that file's lifetime.
-        console.log(chalk.dim('  transcript: not on disk (never written, or pruned by claude).'));
+        console.log(chalk.dim('  transcript: unavailable on this Mac.'));
         if (ev.outputPath) console.log(chalk.dim(`  output document: ${ev.outputPath}`));
         return;
       }

@@ -1,6 +1,6 @@
 import { isCodexAccountId } from '../t3-bridge/accounts.js';
 import { isInstanceAccountId } from '../instance-accounts.js';
-import { getAdapter } from '../agent-runtime/index.js';
+import { defaultToolId, getAdapter } from '../agent-runtime/index.js';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { withFileLockSync } from '../file-lock.js';
@@ -231,6 +231,24 @@ export function toolFieldsOf(data: Record<string, unknown>): { tool?: RunTool; a
 /** An account id `tool` could hold (its first account is never pinned by id). */
 export function runAccountIdOk(tool: RunTool, id: string): boolean {
   return getAdapter(tool)?.id === getAdapter('codex')?.id ? isCodexAccountId(id) : isInstanceAccountId(id);
+}
+
+/** The tool and account a save asks for. Absent stays; `''` or null is Claude / no pin. */
+export function readToolChoice(body: Record<string, unknown>): { tool: string | null | undefined; account: string | null | undefined } {
+  const t = body.tool;
+  // Any registered tool (plan gemini-esitlik D2): the default one (Claude) saves as null, every other
+  // one by its stored id (`gemini` as `antigravity`).
+  const adapter = typeof t === 'string' && t ? getAdapter(t) : null;
+  if (t !== undefined && t !== null && t !== '' && !adapter) throw new AutomationError('Invalid tool: Claude, Codex or Antigravity.');
+  const stored = adapter && adapter.id !== defaultToolId() ? adapter.storedIds[0] ?? adapter.id : null;
+  const a = body.account;
+  // No tool (or Claude): a pinned account is read as a Codex account id, as before.
+  const accountTool = stored ?? 'codex';
+  if (a !== undefined && a !== null && a !== '' && !(typeof a === 'string' && runAccountIdOk(accountTool, a))) throw new AutomationError('Invalid account.');
+  return {
+    tool: t === undefined ? undefined : stored,
+    account: a === undefined ? undefined : (a as string) || null,
+  };
 }
 
 export function parseEffort(v: unknown): EffortLevel | null {
