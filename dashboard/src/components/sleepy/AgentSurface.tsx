@@ -2704,6 +2704,11 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     if (!fresh && !superMove && !admitTab()) return;
     const carried = fresh ? chat.getModel().draft : '';
     const claudeId = superMove ? chat.claudeId : newClaudeId();
+    // The new chat's first message when a conversation was carried: it picks up at once, as the
+    // confirm promised, instead of waiting blank for the owner to say something (field 2026-12-15:
+    // a Codex chat out of its usage limit opened an empty Claude chat that looked like nothing
+    // had been handed over). The hook adds the carried text to exactly this turn.
+    let opening = '';
     if (!fresh) {
       // The tool's own name and vendor, as the registry lists them (`/api/agent-runtime/tools`).
       const name = toolLabel(tool);
@@ -2715,7 +2720,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       });
       if (!ok) return;
       try {
-        await scopedApi.post('/agent/tool-handoff', { from: isDefaultTool(chat.tool) ? defaultToolId() : chat.tool, to: isDefaultTool(tool) ? defaultToolId() : tool, id: chat.claudeId, pane: claudeId });
+        const r = await scopedApi.post<{ seeded?: boolean }>('/agent/tool-handoff', { from: isDefaultTool(chat.tool) ? defaultToolId() : chat.tool, to: isDefaultTool(tool) ? defaultToolId() : tool, id: chat.claudeId, pane: claudeId });
+        if (r?.seeded) opening = tRef.current('chat.toolHandoff.continue').replace('{tool}', toolLabel(chat.tool));
       } catch (err) {
         void confirmAction({ title: tRef.current('chat.toolHandoff.failed'), body: err instanceof Error ? err.message : String(err), confirmLabel: tRef.current('chat.toolHandoff.ok') });
         return;
@@ -2735,7 +2741,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     }
     // Another tool never inherits this one's effort or account; the model is the owner's pick.
     noteChatModelPick(claudeId, pickedModel);
-    const s = spawn(chat.bypass, claudeId, false, 'chat', '', pickedModel, true, '', false, '', true, chat.mode, '') as ChatSession;
+    const s = spawn(chat.bypass, claudeId, false, 'chat', opening, pickedModel, true, '', false, '', true, chat.mode, '') as ChatSession;
     carryDraftInto(s, carried);
     if (carried) clearDraft(vault, chat.claudeId);
     if (fresh) carryPendingVoice(chat, s);
