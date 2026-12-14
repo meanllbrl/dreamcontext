@@ -29,14 +29,19 @@ export function withSent(sent: SentRecord, sentNow: readonly BoardComment[]): Se
   return next;
 }
 
-/** Where open comments go: the Super Agent when one takes them, else a new Claude chat. One name for every surface. */
-export type SendTarget = 'super' | 'claude';
-export const TARGET_NAME: Readonly<Record<SendTarget, string>> = { super: 'Super Agent', claude: 'Claude' };
+/** Where open comments go: the Super Agent when one takes them, else a new chat (a place, not a
+ *  tool id: the shown name stays Claude). One name for every surface. */
+export type SendTarget = 'super' | 'chat';
+export const TARGET_NAME: Readonly<Record<SendTarget, string>> = { super: 'Super Agent', chat: 'Claude' };
 
 /** The target a send went to (kept next to the sent record, so "Sent to ..." stays true after a remount). */
 const TARGET_KEY = (board: string): string => `dreamcontext.comments.sentTo.${board}`;
 export function readSentTarget(board: string): SendTarget {
-  try { return globalThis.sessionStorage?.getItem(TARGET_KEY(board)) === 'claude' ? 'claude' : 'super'; } catch { return 'super'; }
+  try {
+    // Any kept value that is not the Super was a new chat (also what an earlier build kept).
+    const kept = globalThis.sessionStorage?.getItem(TARGET_KEY(board));
+    return kept && kept !== 'super' ? 'chat' : 'super';
+  } catch { return 'super'; }
 }
 export function keepSentTarget(board: string, to: SendTarget): void {
   try { globalThis.sessionStorage?.setItem(TARGET_KEY(board), to); } catch { /* private mode */ }

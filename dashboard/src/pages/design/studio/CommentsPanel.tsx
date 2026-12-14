@@ -98,7 +98,7 @@ export function useSendComments(board: string, label: string, extra = '', fallba
       if (r.accepted) { keepTrack({ target: { kind: 'super' }, ids: todo.map((c) => c.id), ...startTrack(msgRef(msg), presence, Date.now()) }); mark(todo); setLast('super'); keepSentTarget(board, 'super'); setSent(fmt(t('studio.sentN'), { n: todo.length, to: TARGET_NAME.super })); return; }
       // No Super to take it: the same message starts a new chat, never a dead end.
       const ok = fallback ? await fallback(msg) : vault ? await handOff(bus, vault, `Studio: ${label}`, extra ? `${msg}\n\n${extra}` : msg) : false;
-      if (ok) { mark(todo); setLast('claude'); keepSentTarget(board, 'claude'); }
+      if (ok) { mark(todo); setLast('chat'); keepSentTarget(board, 'chat'); }
       setSent(ok ? t('std.sentNewChat') : t('studio.notTaken'));
     } catch {
       setSent(t('studio.notTaken'));
@@ -113,7 +113,7 @@ export function useSendComments(board: string, label: string, extra = '', fallba
     // One batch, one new version: every sent comment is worked on together until it lands.
     return 'working';
   };
-  return { send, sending, target: present ? 'super' : 'claude', lastTarget: last, sent, pending, work, of };
+  return { send, sending, target: present ? 'super' : 'chat', lastTarget: last, sent, pending, work, of };
 }
 
 /** The send button and its line, the same on every Studio surface. */

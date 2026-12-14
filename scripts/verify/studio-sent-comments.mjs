@@ -16,6 +16,19 @@ const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i < 0 ?
 const out = resolve(arg('out', join('tmp', 'studio-sent-comments')));
 mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Imports sit inside the Images or Videos folder of the Library (studio-yapi): open theirs first.
+const openFolderOf = async (page, slug) => {
+  const folders = page.locator('[data-testid^="std-folder-"]');
+  await folders.first().waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+  if (await page.locator(`[data-testid="std-tile-${slug}"]`).count()) return;
+  for (const name of ['Images', 'Videos']) {
+    const folder = page.locator(`[data-testid="std-folder-${name}"]`).first();
+    if (!(await folder.count())) continue;
+    await folder.click();
+    if (await page.locator(`[data-testid="std-tile-${slug}"]`).first().waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false)) return;
+    await page.locator('[data-testid="dsn-library"]').first().click();
+  }
+};
 const app = await openApp({ suite: 'studio-sent-comments', ownerKey: true, build: true });
 const REPO = resolve('.');
 const dc = (args) => execFileSync('npx', ['--yes', 'tsx', join(REPO, 'src', 'cli', 'index.ts'), ...args], {
@@ -54,6 +67,7 @@ async function sendFrom(page, slug) {
     await sleep(800);
   }
   await page.locator('[data-testid="dsn-library"]').first().click();
+  await openFolderOf(page, slug);
   await page.locator(`[data-testid="std-tile-${slug}"]`).first().click();
   await page.locator('[data-testid="std-asset"]').waitFor({ state: 'visible' });
   await sleep(1500);

@@ -111,7 +111,7 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
 
   const crumbs = crumbsOf(state, view, vault ?? '', t, assetTitle, assetInfo?.folders ?? []);
   // No system and no flow: the Design side is empty, but the Library (and an asset) still opens.
-  const empty = !state.system && state.flows.length === 0 && view.kind !== 'library' && view.kind !== 'asset';
+  const empty = !state.system && state.flows.length === 0 && view.kind !== 'library' && view.kind !== 'folder' && view.kind !== 'asset';
 
   return (
     <div className="dsn-page" ref={pageRef} data-narrow={narrow ? '' : undefined}>

@@ -15,6 +15,11 @@ const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i < 0 ?
 const out = resolve(arg('out', join('tmp', 'studio-send-once')));
 mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Imported images sit inside the Images folder of the Library (studio-yapi): open it first.
+const openImagesFolder = async (page) => {
+  const folder = page.locator('[data-testid="std-folder-Images"]').first();
+  if (await folder.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false)) await folder.click();
+};
 const app = await openApp({ suite: 'studio-send-once', ownerKey: true });
 const REPO = resolve('.');
 const dc = (args) => execFileSync('npx', ['--yes', 'tsx', join(REPO, 'src', 'cli', 'index.ts'), ...args], {
@@ -34,6 +39,7 @@ await app.look('/?vault=proj', async (page, w) => {
   await goPage(page, 'design', /Studio/);
   await page.locator('.dsn-page').first().waitFor({ state: 'visible', timeout: 30_000 });
   await page.locator('[data-testid="dsn-library"] button').first().click();
+  await openImagesFolder(page);
   await page.locator('[data-testid="std-tile-kapak"]').first().click();
   await page.locator('[data-testid="std-asset"]').waitFor({ state: 'visible' });
   await sleep(1500);
@@ -48,6 +54,7 @@ await app.look('/?vault=proj', async (page, w) => {
   await page.locator('.dsn-page').first().waitFor({ state: 'visible', timeout: 30_000 });
   await page.locator('[data-testid="std-asset"]').waitFor({ state: 'visible', timeout: 5000 }).catch(async () => {
     await page.locator('[data-testid="dsn-library"] button').first().click();
+    await openImagesFolder(page);
     await page.locator('[data-testid="std-tile-kapak"]').first().click();
     await page.locator('[data-testid="std-asset"]').waitFor({ state: 'visible' });
   });
