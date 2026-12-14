@@ -63,7 +63,7 @@ import {
 import { writeAwayState } from '../../lib/telegram/away-state.js';
 import { onOwnerAtMac, type OwnerWordsAt } from '../../lib/telegram/back-at-mac.js';
 import { actorOf, admit, cleanLabel, commandOf, isAuthorized, mintPairingSecret, PairingBook, senderOf, StrangerCounter, type TgUpdateLike } from '../../lib/telegram/auth.js';
-import { isGroupKind, oneLine, ownerName, ROOM_LINES, type GroupKind } from '../../lib/telegram/rooms.js';
+import { isGroupKind, oneLine, ownerName, ROOM_LINES, ROOM_WORKING_EMOJI, type GroupKind } from '../../lib/telegram/rooms.js';
 import type { RoomRunner } from './room-agent.js';
 import { identityFor } from './identity.js';
 import { TelegramTransport, type FetchLike, type UploadFile } from '../../lib/telegram/transport.js';
@@ -1130,6 +1130,11 @@ export class TelegramHub implements TelegramHubApi {
     if (this.active.get(ab.key) !== ab || ab.disabled || ab.halted) return false;
     const took = (p: Promise<unknown>): Promise<boolean> => p.then(() => true, () => false);
     if (kind === 'room-typing') return took(ab.transport.sendChatAction(chatId, html === 'record_voice' ? 'record_voice' : 'typing'));
+    // The working reaction on a message of this group (`html` = its message id).
+    if (kind === 'room-react') {
+      const mid = Number(html);
+      return Number.isSafeInteger(mid) && mid > 0 ? took(ab.transport.setMessageReaction(chatId, mid, ROOM_WORKING_EMOJI)) : false;
+    }
     if (kind === 'room-voice') {
       if (!payload || payload.kind !== 'voice') return false;
       return took(ab.transport.sendVoice(chatId, payload.file, { ...(html ? { caption: html } : {}), duration: Math.max(1, Math.ceil(payload.seconds)) }));

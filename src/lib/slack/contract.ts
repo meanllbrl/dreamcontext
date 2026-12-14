@@ -44,7 +44,7 @@ export const SLACK_CONFIG_RENEW_MS = 10 * 60 * 1000;
 export const SLACK_OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 
 /** The bot scopes every agent's app asks for (C4). */
-export const SLACK_BOT_SCOPES = ['app_mentions:read', 'channels:history', 'groups:history', 'chat:write', 'users:read', 'channels:read', 'groups:read'] as const;
+export const SLACK_BOT_SCOPES = ['app_mentions:read', 'channels:history', 'groups:history', 'chat:write', 'users:read', 'channels:read', 'groups:read', 'reactions:write'] as const;
 /** The bot events, added with the request URL by the update after create (C3 H3). */
 export const SLACK_BOT_EVENTS = ['app_mention', 'message.channels', 'message.groups'] as const;
 

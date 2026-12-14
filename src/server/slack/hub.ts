@@ -25,7 +25,7 @@ import { slackAgentManifest, slackHostUrls, slackOAuthReturn } from '../../lib/s
 import { cleanLabel } from '../../lib/access/profiles.js';
 import { listVaults } from '../../lib/vaults.js';
 import { scopeOfContextRoot } from '../../lib/telegram/config.js';
-import { ownerName } from '../../lib/telegram/rooms.js';
+import { ownerName, ROOM_WORKING_SLACK } from '../../lib/telegram/rooms.js';
 import { readSuperState, superIdOfMember } from '../../lib/super/store.js';
 import { agentAbsent } from '../../lib/agents/store.js';
 import { memberScope } from '../../lib/agents/scope.js';
@@ -286,6 +286,11 @@ export class SlackHubs {
       },
       say: (text, thread) => post('room-say', text, thread),
       line: (text, thread) => post('room-line', text, thread),
+      react: async (msgId) => {
+        const app = hub.app(scope, target);
+        if (!app?.botToken || app.state !== 'installed' || app.muted.includes(channel) || titleOf() === null) return false;
+        return hub.web.react(app.botToken, channel, msgId, ROOM_WORKING_SLACK).catch(() => false);
+      },
       typing: () => { /* Slack shows no typing for a bot's Web API posts */ },
       file: async () => false,
       voice: async () => false,
@@ -361,7 +366,7 @@ export class SlackHubs {
     const c = this.carrier(scope, target, a.channel);
     if (!c.live()) return;
     const author = await this.label(app, a.user, a.team, a.otherTeam);
-    runner.onRoomMessage(c, { personId: a.personId, author, text: a.text, thread: a.thread });
+    runner.onRoomMessage(c, { personId: a.personId, author, text: a.text, thread: a.thread, msgId: a.ts });
   }
 
   /** A person's name as the cards and the room agent show it (a day's cache; another workspace marked). */

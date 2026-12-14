@@ -10,6 +10,7 @@ import { join, relative } from 'node:path';
 import { SlackWeb, type FetchLike } from '../../src/lib/slack/web.js';
 import { escapeSlack, slackText, splitSlack } from '../../src/lib/slack/format.js';
 import { redactSecrets } from '../../src/lib/telegram/format.js';
+import { SLACK_BOT_SCOPES } from '../../src/lib/slack/contract.js';
 
 const REPO = join(__dirname, '..', '..');
 const BOT = `xoxb-${'1'.repeat(12)}-${'2'.repeat(12)}-abcdefghijklmnop`;
@@ -113,5 +114,45 @@ describe('format', () => {
     expect(parts.every((p) => p.length <= 3500)).toBe(true);
     expect(parts.join('')).toBe(t);
     expect(parts[1].startsWith('&amp;')).toBe(true);
+  });
+});
+
+describe('SlackWeb.react (the owner\'s own room message: 👀 instead of "Tamam, bakıyorum.")', () => {
+  const answering = (body: Record<string, unknown>) => {
+    const calls: { url: string; body: URLSearchParams }[] = [];
+    const fetch: FetchLike = async (url, init) => {
+      calls.push({ url, body: new URLSearchParams(String(init.body ?? '')) });
+      return { ok: true, status: 200, headers: { get: () => null }, json: async () => body };
+    };
+    return { fetch, calls };
+  };
+
+  it('puts the named reaction on the channel message by its ts', async () => {
+    const f = answering({ ok: true });
+    const web = new SlackWeb({ fetch: f.fetch });
+    expect(await web.react(BOT, 'C0URUN', '1733222333.000100', 'eyes')).toBe(true);
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0].url.endsWith('/reactions.add')).toBe(true);
+    expect(f.calls[0].body.get('channel')).toBe('C0URUN');
+    expect(f.calls[0].body.get('timestamp')).toBe('1733222333.000100');
+    expect(f.calls[0].body.get('name')).toBe('eyes');
+  });
+
+  it('an app installed before reactions:write answers false (the caller says the line instead); one already there counts', async () => {
+    expect(await new SlackWeb({ fetch: answering({ ok: false, error: 'missing_scope' }).fetch }).react(BOT, 'C0URUN', '1733222333.000100', 'eyes')).toBe(false);
+    expect(await new SlackWeb({ fetch: answering({ ok: false, error: 'already_reacted' }).fetch }).react(BOT, 'C0URUN', '1733222333.000100', 'eyes')).toBe(true);
+  });
+
+  it('refuses a DM, a bad ts or a bad name without calling Slack', async () => {
+    const f = answering({ ok: true });
+    const web = new SlackWeb({ fetch: f.fetch });
+    expect(await web.react(BOT, 'D0DM', '1733222333.000100', 'eyes')).toBe(false);
+    expect(await web.react(BOT, 'C0URUN', 'x', 'eyes')).toBe(false);
+    expect(await web.react(BOT, 'C0URUN', '1733222333.000100', ':eyes:')).toBe(false);
+    expect(f.calls).toEqual([]);
+  });
+
+  it('the app asks for reactions:write', () => {
+    expect(SLACK_BOT_SCOPES).toContain('reactions:write');
   });
 });

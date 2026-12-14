@@ -257,6 +257,8 @@ export interface RoomRequest {
   pressed?: { via: 'telegram' | 'mac'; at: number };
   /** A Slack request's thread (`thread_ts ?? ts`): its answer lands there. */
   thread?: string;
+  /** The owner's own message id (Telegram `message_id`, Slack `ts`): the working reaction goes on it. */
+  msgId?: string;
 }
 
 export interface RoomFile {

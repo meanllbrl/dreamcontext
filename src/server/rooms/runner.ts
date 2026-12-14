@@ -386,10 +386,10 @@ export class RoomRunner {
    * One addressed message of any carrier (the Slack hub's way in). The owner's own message goes
    * to his Super as written; anyone else's waits in the room's queue as that person's.
    */
-  onRoomMessage(c: RoomCarrier, m: { personId: string; author: string; text: string; thread?: string; authorId?: number }): void {
+  onRoomMessage(c: RoomCarrier, m: { personId: string; author: string; text: string; thread?: string; authorId?: number; msgId?: string }): void {
     const text = m.text.trim();
     if (!text) return;
-    if (c.isOwner(m.personId)) { this.ownText(c, { authorId: m.authorId ?? 0, author: m.author, text, personId: m.personId, ...(m.thread ? { thread: m.thread } : {}) }); return; }
+    if (c.isOwner(m.personId)) { this.ownText(c, { authorId: m.authorId ?? 0, author: m.author, text, personId: m.personId, ...(m.thread ? { thread: m.thread } : {}), ...(m.msgId ? { msgId: m.msgId } : {}) }); return; }
     this.queue(c, { authorId: m.authorId ?? 0, author: m.author, personId: m.personId, text, ...(m.thread ? { thread: m.thread } : {}) });
   }
 
@@ -427,7 +427,8 @@ export class RoomRunner {
       if (spoken) text = `${spoken}${text ? `\n\n${text}` : ''}`;
       if (!text.trim()) { await c.line(ROOM_LINES.cannotAnswer); return; }
       if (!c.live()) return;
-      await this.newRequest(c, [{ authorId: from.id, author: authorLabel(from), text, personId: tgPerson(from.id) }], '', arrivedAt);
+      const mid = typeof msg.message_id === 'number' ? { msgId: String(msg.message_id) } : {};
+      await this.newRequest(c, [{ authorId: from.id, author: authorLabel(from), text, personId: tgPerson(from.id), ...mid }], '', arrivedAt);
     }).catch(() => c.line(ROOM_LINES.cannotAnswer).then(() => undefined));
     this.ownLine.set(key, next);
     void next.finally(() => { if (this.ownLine.get(key) === next) this.ownLine.delete(key); });
@@ -996,6 +997,7 @@ export class RoomRunner {
     if (own) req.own = true;
     if (last.personId) req.personId = last.personId;
     if (thread) req.thread = thread;
+    if (own && last.msgId) req.msgId = last.msgId;
     // An own request left open by a restart mid-delivery has nobody to close it: it goes too.
     record.requests = [...record.requests.filter((q) => q.status !== 'done' && q.status !== 'refused' && !(q.own && q.status === 'open' && !this.inFlight.has(q.id))), req];
     writeRoom(ab.scope, ab.target, record, this.hub.home);
@@ -1241,7 +1243,9 @@ export class RoomRunner {
     const notice = cur.own && now.ownNoticed !== true;
     if (notice) now.ownNoticed = true;
     writeRoom(ab.scope, ab.target, now, this.hub.home);
-    await c.line(cur.own ? ROOM_LINES.started : ROOM_LINES.approved(owner), cur.thread);
+    // His own: a reaction on his message says it started; only when it does not land is it said in words.
+    if (!cur.own) await c.line(ROOM_LINES.approved(owner), cur.thread);
+    else if (!(cur.msgId && await c.react(cur.msgId).catch(() => false))) await c.line(ROOM_LINES.started, cur.thread);
     if (notice) await c.line(ROOM_LINES.ownVisible, cur.thread);
     this.inFlight.delete(requestId);
     // Answered: the next waiting request is asked now (D9), never left behind a later one.

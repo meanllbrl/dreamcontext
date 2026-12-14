@@ -11,7 +11,7 @@ import { join, relative } from 'node:path';
 const REPO = join(__dirname, '..', '..');
 const DIRS = ['src/server/telegram', 'src/lib/telegram'];
 const FILES = ['src/server/super-schedule.ts', 'src/lib/automations/routine-posts.ts'];
-const METHODS = ['sendMessage', 'editMessageText', 'editMessageReplyMarkup', 'sendChatAction', 'sendPhoto', 'sendMediaGroup', 'sendDocument', 'sendVoice', 'sendVideo', 'sendSticker', 'sendAnimation', 'sendAudio', 'copyMessage', 'forwardMessage'];
+const METHODS = ['sendMessage', 'setMessageReaction', 'editMessageText', 'editMessageReplyMarkup', 'sendChatAction', 'sendPhoto', 'sendMediaGroup', 'sendDocument', 'sendVoice', 'sendVideo', 'sendSticker', 'sendAnimation', 'sendAudio', 'copyMessage', 'forwardMessage'];
 
 /** The private chat, as the code spells it. */
 const PRIVATE_CHAT = new Set(['ab.binding.chatId', 'o.ab.binding.chatId', 'binding.chatId', 'b.chatId', 'b.binding.chatId']);

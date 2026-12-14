@@ -218,6 +218,14 @@ export class SlackWeb {
     return { ok: true, messages: r.messages.sort((a, b) => (tsAfter(String(a.ts), String(b.ts)) ? 1 : -1)) };
   }
 
+  /** One reaction (by its Slack name, no colons) on a channel message; false when it did not land
+   *  (an app installed before `reactions:write` gets `missing_scope`). One already there counts. */
+  async react(botToken: string, channel: string, ts: string, name: string): Promise<boolean> {
+    if (!SLACK_CHANNEL_RE.test(channel) || !SLACK_TS_RE.test(ts) || !/^[a-z0-9_+-]{1,64}$/.test(name)) return false;
+    const r = await this.call('reactions.add', botToken, { channel, timestamp: ts, name });
+    return r.ok || (!r.ok && r.error === 'already_reacted');
+  }
+
   /**
    * THE one way a message goes into Slack. `kind` must be one of SLACK_KINDS and goes only to a
    * channel (C…/G…), never a DM. The text is escaped and scrubbed here, whatever the caller did.

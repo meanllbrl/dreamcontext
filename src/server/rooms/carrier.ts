@@ -77,6 +77,9 @@ export interface RoomCarrier {
   say(text: string, thread?: string): Promise<boolean>;
   /** A fixed line into the room. */
   line(text: string, thread?: string): Promise<boolean>;
+  /** The working reaction on a room message by its id (Telegram `message_id`, Slack `ts`); false
+   *  when it did not land, and the caller says it in words instead. */
+  react(msgId: string): Promise<boolean>;
   /** The room sees the bot working. */
   typing(action?: 'typing' | 'record_voice'): void;
   /** A file or picture into the room; false when it did not land. Never called when `files` is false. */

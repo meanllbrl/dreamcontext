@@ -89,6 +89,8 @@ const groupsOf = () => { const r = readBinding(scopeOfContextRoot(root), 'super'
 /** What went TO the group: reads about it (`getChatMember`, privacy-mode probe) are not sends. */
 const groupSends = () => tg.calls.filter((c) => Number(c.params.chat_id) === GROUP && c.method !== 'getChatMember');
 const groupTexts = () => groupSends().filter((c) => c.method === 'sendMessage').map((c) => String(c.params.text));
+/** The bot's reactions on group messages (the owner's own message: it started). */
+const reactions = () => groupSends().filter((c) => c.method === 'setMessageReaction');
 const privateTexts = () => tg.calls.filter((c) => c.method === 'sendMessage' && Number(c.params.chat_id) === OWNER).map((c) => String(c.params.text));
 
 async function superOn(): Promise<void> {
@@ -806,7 +808,10 @@ describe('the owner in his own group (owner 2026-11-19: "ben oyum ya zaten niye 
     // No room agent ran, so there is no summary: only his words are the job.
     expect(body).not.toContain('Oda ajanının anladığı');
     expect(body).toContain('İş yalnız yukarıdaki sözleridir');
-    await vi.waitFor(() => expect(groupTexts()).toContain('Tamam, bakıyorum.'), { timeout: 5000 });
+    // The group hears it is on by a reaction on his own message, never a "Tamam, bakıyorum." line (owner 2026-12-14).
+    await vi.waitFor(() => expect(reactions()).toHaveLength(1), { timeout: 5000 });
+    expect(reactions()[0].params.reaction).toEqual([{ type: 'emoji', emoji: '👀' }]);
+    expect(groupTexts()).not.toContain('Tamam, bakıyorum.');
     expect(groupTexts().some((t) => t.includes('özelden sordum') || t.includes('soracağım'))).toBe(false);
     expect(cards()).toEqual([]);
     const req = readRoom(scopeOfContextRoot(root), 'super', GROUP, home).requests[0];
@@ -824,9 +829,20 @@ describe('the owner in his own group (owner 2026-11-19: "ben oyum ya zaten niye 
     expect(parseTelegramPrefix(sent[0]).body).toContain("Araçların ve MCP'lerin özel sohbetteki gibi açık");
     tg.push(TOKEN, groupMsg(OWNER, 'bir de dünkü rapor', { at: true }));
     await vi.waitFor(() => expect(sent).toHaveLength(2), { timeout: 5000 });
-    await vi.waitFor(() => expect(groupTexts().filter((t) => t === 'Tamam, bakıyorum.')).toHaveLength(2), { timeout: 5000 });
+    await vi.waitFor(() => expect(reactions()).toHaveLength(2), { timeout: 5000 });
     expect(groupTexts().filter(notice)).toHaveLength(1);
     expect(calls).toEqual([]);
+  });
+
+  it('a reaction Telegram refuses (reactions turned off in the group) falls back to the "Tamam, bakıyorum." line, never silence', async () => {
+    const sent = superListens();
+    tg.failing.set('setMessageReaction', 400);
+    tg.failText.set('setMessageReaction', 'Bad Request: REACTION_INVALID');
+    const m = groupMsg(OWNER, 'dünkü rapor', { at: true });
+    tg.push(TOKEN, m);
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    await vi.waitFor(() => expect(groupTexts()).toContain('Tamam, bakıyorum.'), { timeout: 5000 });
+    expect(reactions()[0].params.message_id).toBe((m.message as { message_id: number }).message_id);
   });
 
   it('his question in the group is a turn of the SAME Super session as his private chat (same tools and MCP servers), even a plain question', async () => {
@@ -899,7 +915,7 @@ describe('the owner in his own group (owner 2026-11-19: "ben oyum ya zaten niye 
     const sent = superListens();
     await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
     expect(parseTelegramPrefix(sent[0]).body).toContain('rapor hazır mı?');
-    await vi.waitFor(() => expect(groupTexts()).toContain('Tamam, bakıyorum.'), { timeout: 5000 });
+    await vi.waitFor(() => expect(reactions()).toHaveLength(1), { timeout: 5000 });
     // His words leave the room record once they are in his Super's turn.
     expect(readRoom(scopeOfContextRoot(root), 'super', GROUP, home).requests[0]).toMatchObject({ status: 'approved', words: '' });
   });

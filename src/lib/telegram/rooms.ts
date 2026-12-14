@@ -15,11 +15,16 @@ import { escapeHtml, redactSecrets, showsAsWritten } from './format.js';
 
 /** What may go to a group. Nothing else ever does: never a button. A voice and a file go only as
  *  an approved request's result (`super room say`), never from the room agent. */
-export const GROUP_KINDS = ['room-say', 'room-line', 'room-typing', 'room-voice', 'room-file'] as const;
+export const GROUP_KINDS = ['room-say', 'room-line', 'room-typing', 'room-voice', 'room-file', 'room-react'] as const;
 export type GroupKind = typeof GROUP_KINDS[number];
 export function isGroupKind(kind: unknown): kind is GroupKind {
   return (GROUP_KINDS as readonly unknown[]).includes(kind);
 }
+
+/** The reaction on the owner's own room message that says "I'm on it" (owner 2026-12-14: an emoji
+ *  instead of the "Tamam, bakıyorum." line). Telegram takes the emoji; Slack takes its name. */
+export const ROOM_WORKING_EMOJI = '👀';
+export const ROOM_WORKING_SLACK = 'eyes';
 
 /** The fixed lines a group or the owner hears about a room (one place, owner's words). */
 export const ROOM_LINES = {
@@ -27,7 +32,9 @@ export const ROOM_LINES = {
   askedOwner: (owner: string) => `${dative(owner)} özelden sordum.`,
   heldBehind: 'Önceki istek hâlâ onay bekliyor; bu istek ondan sonra sorulacak.',
   approved: (owner: string) => `${owner} onayladı, iş başladı.`,
-  /** The owner's own message in the group reached his Super: nothing is asked of him. */
+  /** The owner's own message in the group reached his Super: nothing is asked of him. Said only
+   *  when the {@link ROOM_WORKING_EMOJI} reaction on his message did not land (an old Slack install
+   *  without `reactions:write`, a group that turned reactions off). */
   started: 'Tamam, bakıyorum.',
   /** Said once per group, with his first own message there: his answers here are public to it. */
   ownVisible: 'Not: bu grupta bana yazdıklarına verdiğim cevapları gruptaki herkes görür. Gizli bir şey için bana özelden yaz.',
@@ -216,6 +223,8 @@ export interface RoomLine {
   personId?: string;
   /** A Slack message's thread (`thread_ts ?? ts`). */
   thread?: string;
+  /** The message's own id (Telegram `message_id`, Slack `ts`): where the working reaction goes. */
+  msgId?: string;
 }
 
 /** The most a folded batch carries (a quality bound, never a count, owner rule). */
