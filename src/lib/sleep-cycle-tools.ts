@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import matter from 'gray-matter';
 import { findPackageDir } from './catalog.js';
@@ -115,19 +115,64 @@ export function createPhaseTimer(now: () => number = () => performance.now()): P
  */
 export function spawnEmbeddingRefresh(
   projectRoot: string,
-  launch: (cliEntry: string, cwd: string, env: NodeJS.ProcessEnv) => void = defaultEmbedLaunch,
+  launch: (cliEntry: string, cwd: string, env: NodeJS.ProcessEnv, args: string[]) => void = defaultEmbedLaunch,
   cliEntry: string | undefined = process.argv[1],
+  args: string[] = ['--force', '--if-present'],
 ): boolean {
   if (!cliEntry) return false;
   const env = { ...process.env };
   delete env.DREAMCONTEXT_TAB_SESSION;
   delete env.CLAUDE_CODE_SESSION_ID;
-  launch(cliEntry, projectRoot, env);
+  launch(cliEntry, projectRoot, env, args);
   return true;
 }
 
-function defaultEmbedLaunch(cliEntry: string, cwd: string, env: NodeJS.ProcessEnv): void {
-  const child = spawn(process.execPath, [cliEntry, 'embed', 'refresh', '--force', '--if-present'], {
+/** The single-flight marker of a background catch-up refresh (plan anlamca-arama-geri D13). */
+export const REFRESH_CLAIM_FILE = 'refresh.claim';
+/** A claim untouched this long belongs to a refresh that died: it is taken over. */
+export const REFRESH_CLAIM_STALE_MS = 30 * 60_000;
+
+export function refreshClaimPath(contextRoot: string): string {
+  return join(contextRoot, '.embeddings', REFRESH_CLAIM_FILE);
+}
+
+/** Take the vault's catch-up claim (`wx`): true when this process holds it now, false when a live one does. */
+export function takeRefreshClaim(contextRoot: string, now: number = Date.now()): boolean {
+  const path = refreshClaimPath(contextRoot);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, `${process.pid}\n`, { flag: 'wx' });
+      return true;
+    } catch {
+      try {
+        const st = lstatSync(path);
+        if (st.isSymbolicLink() || now - statSync(path).mtimeMs < REFRESH_CLAIM_STALE_MS) return false;
+        rmSync(path, { force: true });
+      } catch {
+        return false;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Start ONE detached `embed refresh --if-present` that brings a stale index up to date (an install whose
+ * e5 was broken since 30 Nov has a backlog). Single-flight through the claim; the child keeps the claim
+ * fresh while it runs and removes it when it exits. CLI processes only: never the server or the worker.
+ */
+export function spawnEmbeddingCatchUp(
+  contextRoot: string,
+  launch: (cliEntry: string, cwd: string, env: NodeJS.ProcessEnv, args: string[]) => void = defaultEmbedLaunch,
+  cliEntry: string | undefined = process.argv[1],
+): boolean {
+  if (!cliEntry || !takeRefreshClaim(contextRoot)) return false;
+  return spawnEmbeddingRefresh(dirname(contextRoot), launch, cliEntry, ['--if-present', '--claim', refreshClaimPath(contextRoot)]);
+}
+
+function defaultEmbedLaunch(cliEntry: string, cwd: string, env: NodeJS.ProcessEnv, args: string[]): void {
+  const child = spawn(process.execPath, [cliEntry, 'embed', 'refresh', ...args], {
     detached: true,
     stdio: 'ignore',
     windowsHide: true,

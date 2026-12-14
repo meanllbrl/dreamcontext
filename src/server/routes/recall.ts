@@ -19,7 +19,7 @@ import { isLoopback, isLoopbackHostHeader } from './agent-spawn-shared.js';
 import { realPath } from '../../lib/real-path.js';
 import { withAppChat } from '../../lib/apps/tools.js';
 import { buildCorpusCached } from '../../lib/recall-corpus-cache.js';
-import { judgeShortlist } from '../../lib/recall-judged.js';
+import { TURN_RULE, judgeShortlist } from '../../lib/recall-judged.js';
 import { teamHitsOf, FIT_QUERY_CHARS } from '../../lib/agents/team-roster.js';
 import { modelHost } from '../../lib/embeddings/embedder.js';
 import { registerMemo, touchMemo } from '../../lib/memo-clock.js';
@@ -352,7 +352,7 @@ async function handleShortlist(req: IncomingMessage, res: ServerResponse, body: 
     const corpus = buildCorpusCached(contextRoot);
     // The corpus walk and the ranking are each ~100 ms of synchronous work: let the loop answer the UI's polls between them.
     await new Promise<void>((r) => setImmediate(r));
-    const shortlist = await judgeShortlist(search, prev, corpus, contextRoot, { tier, now });
+    const shortlist = await judgeShortlist(search, prev, corpus, contextRoot, { tier, now, turnRule: TURN_RULE });
     const teamHits = teamQuery ? teamHitsOf(teamQuery, corpus, now) : undefined;
     sendJson(res, 200, { kind: 'shortlist', tier, shortlist, ...(teamHits ? { teamHits } : {}) });
   } catch (err) {

@@ -33,7 +33,7 @@ import {
   markSessionRecall, markSessionUnjudged, readPrevOwnerTurn, sessionRecall, writePrevOwnerTurn, markSessionWork, sessionWork,
   SESSION_START_PART_HOOK, type PromptBlock, type PromptBlockKind, type SessionRecall,
 } from '../../lib/hook-delivery.js';
-import { isPattern, isRecallNoise, isRuleRecord, judgedRecall, judgedSearchOf, shortlistFromWire, type JudgedHit, type JudgedRecall, type Shortlist } from '../../lib/recall-judged.js';
+import { TURN_RULE, isPattern, isRecallNoise, isRuleRecord, judgedRecall, judgedSearchOf, shortlistFromWire, type JudgedHit, type JudgedRecall, type Shortlist } from '../../lib/recall-judged.js';
 import { isAutomationFirePrompt } from '../../lib/automations/fire-prompt.js';
 import { promptPictures } from '../../lib/media/prompt.js';
 import { captionAllowed, spawnCaptionRun } from '../../lib/media/caption.js';
@@ -851,11 +851,15 @@ export async function judgedPromptRecall(
     whenLines: whenLinesLookup(root, o.home),
     judge: judgeOpts,
     about: o.about ?? null,
+    turnRule: TURN_RULE,
     ...(remote ? { shortlist: remote.shortlist } : {}),
     ...(o.handOff ? { handOff: o.handOff } : {}),
   });
   const where = result.channel === 'voyage' ? 'cloud index' : result.channel === 'e5' ? 'local search' : 'keyword search';
-  const label = `${judge === 'codex' ? 'Codex judge' : 'Haiku'} · ${where}`;
+  // e5's state rides on the label (plan anlamca-arama-geri C2): a broken e5 is never silent, and a server
+  // that predates the field says so (its answer is still used: the warm path stays fast).
+  const e5Note = result.e5 === 'broken' ? ' · e5 broken' : remote && result.e5 === undefined ? ' · server out of date' : '';
+  const label = `${judge === 'codex' ? 'Codex judge' : 'Haiku'} · ${where}${e5Note}`;
   return remote?.teamHits ? { result, label, teamHits: remote.teamHits } : { result, label };
 }
 

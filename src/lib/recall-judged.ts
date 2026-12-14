@@ -18,13 +18,16 @@
  * confidence prompt, deliver >= 1): 34-35/57 owner must files, 79-81% precision, silent 7-8/9.
  */
 import type { RecallTier } from './recall-cloud-config.js';
-import { bm25Search, docKey, type CorpusDoc, type QuestionField } from './recall.js';
+import { bm25Search, docKey, queryTermCount, strongRecallHit, type CorpusDoc, type QuestionField } from './recall.js';
+import { loadStatuses } from './overrides.js';
+import { isTerminal, type StatusDef } from './task-status.js';
+import type { E5State } from './embeddings/health.js';
 import { chunkDoc, type Chunk } from './embeddings/chunker.js';
 import { pickBestChunkLexical } from './embeddings/egress-rules.js';
 import { embedQuery } from './embeddings/embedder.js';
 import { DENSE_EXCLUDED_TYPES, HOOK_MAX_INLINE_EMBED, cloudTierReady, localReady } from './embeddings/hybrid.js';
 import { isNanoDownloaded, nanoEmbedQuery } from './embeddings/nano.js';
-import { refreshEmbeddings, type DenseIndex } from './embeddings/store.js';
+import { embeddingCacheUsable, refreshEmbeddings, type DenseIndex } from './embeddings/store.js';
 import { loadVectorIndex } from './embeddings/vector-store.js';
 import {
   DELIVER_MIN, JUDGE_TIMEOUT_MS, decide, pickPrompt, runJudge, searchPrompt,
@@ -57,6 +60,72 @@ export interface ShortlistOpts {
    * them to their own block, but an agent that searches is often looking for one).
    */
   withPatterns?: boolean;
+  /**
+   * The turn's candidate rule, passed ONLY by the per-message turn callers (the hook in-process, the
+   * dashboard's shortlist route, the recall worker). It is the e5 gate (plan anlamca-arama-geri C1, D5):
+   * without it (an agent's judged search) or on a cloud tier, the shortlist is the keyword-only one the
+   * installed cut built since 30 Nov, with no model loaded.
+   */
+  turnRule?: TurnRule;
+}
+
+/**
+ * The turn rules measured offline (plan anlamca-arama-geri D7). e5 never re-orders or replaces the keyword
+ * list: it ADDS at most K files no keyword list holds (union of keywords and e5 grew the judge's list from
+ * 24 to 45 and cost Tilki 4-5 pts of useful share; capping a fused list lost needed files).
+ *   R1 = 5 additions on a gap turn only, R2 = 5 on every turn, R3 = 10 on a gap turn only.
+ */
+export type TurnRule = 'R1' | 'R2' | 'R3';
+export const TURN_RULE_ADD: Readonly<Record<TurnRule, { k: number; gapOnly: boolean }>> = {
+  R1: { k: 5, gapOnly: true },
+  R2: { k: 5, gapOnly: false },
+  R3: { k: 10, gapOnly: true },
+};
+
+/**
+ * e5 on the per-message turn (plan anlamca-arama-geri D9/D10): on only when the paid measurement on both
+ * repos showed it catches more needed files without costing useful share, tokens or time. Off, every
+ * `judgeShortlist` path is the installed cut's keyword-only shortlist and no model loads on a turn.
+ */
+export const HOOK_DENSE_E5: boolean = true;
+/** The rule the turn callers pass (the offline replay's winner). */
+export const TURN_RULE: TurnRule = 'R1';
+
+/** The keyword hits a gap is read over: the window the model-free gate (`recallGatePasses`) reads, its top 5. */
+const GAP_WINDOW = 5;
+
+/** The three raw ranked lists of one turn and whether it is a gap turn (the replay dumps the same). */
+export interface TurnLists {
+  /** Keyword (BM25) keys over the turn. */
+  words: string[];
+  /** Keyword keys over the turn + the previous turn. */
+  wordsPrev: string[];
+  /** e5 keys over the turn (empty when e5 did not run). */
+  dense: string[];
+  /** No keyword hit in the gate's window is strong, and the turn has at least 2 query terms. */
+  gap: boolean;
+}
+
+/**
+ * The turn's candidate keys under `rule`: the keyword lists exactly as shipped (turn top 25, then turn +
+ * previous top 10, in that order), then up to K e5 keys neither list holds and that are not a finished
+ * task (36 finished tasks delivered, 0 needed). K is 0 on a non-gap turn under a gap-only rule.
+ */
+export function turnCandidateKeys(l: TurnLists, rule: TurnRule, isTerminalKey: (key: string) => boolean): string[] {
+  const out = [...new Set([...l.words.slice(0, LIST_MAIN), ...l.wordsPrev.slice(0, LIST_PREV)])];
+  const { k, gapOnly } = TURN_RULE_ADD[rule];
+  const room = gapOnly && !l.gap ? 0 : k;
+  if (room === 0) return out;
+  const have = new Set(out);
+  let added = 0;
+  for (const key of l.dense) {
+    if (added >= room) break;
+    if (have.has(key) || isTerminalKey(key)) continue;
+    out.push(key);
+    have.add(key);
+    added++;
+  }
+  return out;
 }
 
 /**
@@ -79,11 +148,17 @@ export interface ShortlistDoc {
 }
 
 export interface Shortlist {
-  /** Candidate keys in judge order: dense turn top 25, BM25 turn top 25, dense prev top 10, BM25 prev top 10. */
+  /**
+   * Candidate keys in judge order. A turn: BM25 turn top 25, BM25 prev top 10, then e5's few additions
+   * ({@link turnCandidateKeys}). A cloud tier: dense turn top 25, BM25 turn top 25, dense prev top 10,
+   * BM25 prev top 10.
+   */
   keys: string[];
-  /** Strong candidates (each channel's top 3, turn and turn + previous). */
+  /** Strong candidates (each channel's top 3, turn and turn + previous; never an e5 addition). */
   strong: string[];
   channel: DenseChannel;
+  /** e5's state on this call (embeddings/health.ts); absent on a shortlist from an older server. */
+  e5?: E5State;
   /** Every key's doc and passage, in `keys` order (pairs, so it survives JSON with its order). */
   docs: [string, ShortlistDoc][];
   ms: number;
@@ -109,7 +184,9 @@ export function shortlistFromWire(raw: unknown): Shortlist | null {
       description: d.description, tags: d.tags, bodyChars: d.bodyChars, section: { heading: sec.heading, text: sec.text },
     }]);
   }
-  return { keys: s.keys, strong: s.strong, channel: s.channel, docs, ms: typeof s.ms === 'number' ? s.ms : 0 };
+  // A server older than the e5 health guard sends no `e5`: left absent, the hook labels it out of date (D12).
+  const e5 = s.e5 === 'ok' || s.e5 === 'broken' || s.e5 === 'off' ? { e5: s.e5 as E5State } : {};
+  return { keys: s.keys, strong: s.strong, channel: s.channel, ...e5, docs, ms: typeof s.ms === 'number' ? s.ms : 0 };
 }
 
 /** Best-section similarity per doc over one dense index. */
@@ -159,68 +236,121 @@ export function isRecallNoise(doc: CorpusDoc): boolean {
     || p.startsWith('state/.session-digests/') || doc.slug.startsWith('digest#');
 }
 
+/** What {@link judgeTurnLists} found: the turn's lists, the cloud channel's own lists, passages and e5's state. */
+export interface TurnParts {
+  lists: TurnLists;
+  /** The cloud index's ranking over the turn and over turn + previous (a cloud tier only). */
+  cloud: string[];
+  cloudPrev: string[];
+  channel: DenseChannel;
+  /** The best chunk per doc (cloud first, then e5): the passage the judge reads. */
+  seq: Map<string, number>;
+  e5: E5State;
+  /** A finished task (done- or cancelled-kind under the vault's own statuses): never an e5 addition. */
+  isTerminalKey: (key: string) => boolean;
+}
+
+/**
+ * The raw lists of one turn. e5 runs (refresh, query embed, ranking, passages) only when the e5 gate holds:
+ * a turn caller's `turnRule`, {@link HOOK_DENSE_E5} and the local tier (plan anlamca-arama-geri D5). Every
+ * other call is the installed cut's keyword-only search, with no model loaded.
+ */
+export async function judgeTurnLists(query: string, prev: string | null, corpus: CorpusDoc[], root: string, o: ShortlistOpts = {}): Promise<TurnParts> {
+  const byKey = new Map(corpus.map((d) => [docKey(d), d]));
+  const ok = (d: CorpusDoc | undefined): d is CorpusDoc => !!d && (o.withPatterns || (!isPattern(d) && !isRuleRecord(d))) && !isRecallNoise(d) && !(o.exclude?.(d) ?? false);
+  const q2 = prev && prev.trim() ? `${query}\n${prev}` : null;
+  const now = o.now ?? new Date();
+
+  const search = (q: string) => bm25Search(q, corpus, BM25_DEPTH, { now, collapseFamilies: true, snippets: false, ...(o.questions ? { questions: o.questions } : {}) })
+    .filter((h) => ok(h.doc));
+  const turnHits = search(query);
+  const words = turnHits.map((h) => docKey(h.doc));
+  const wordsPrev = q2 ? search(q2).map((h) => docKey(h.doc)) : [];
+  // A gap: no keyword hit in the gate's window is strong (an empty list is a gap), on a turn of 2+ terms.
+  const terms = queryTermCount(query);
+  const gap = terms >= 2 && !turnHits.slice(0, GAP_WINDOW).some((h) => strongRecallHit(h, terms));
+
+  const excluded = new Set(DENSE_EXCLUDED_TYPES);
+  const ranked = (sims: Map<string, { sim: number; seq: number }>): string[] => [...sims]
+    .filter(([k]) => { const d = byKey.get(k); return ok(d) && !excluded.has(d.type); })
+    .sort((x, y) => y[1].sim - x[1].sim).map(([k]) => k);
+  let channel: DenseChannel = 'none';
+  let cloud: string[] = [];
+  let cloudPrev: string[] = [];
+  let dense: string[] = [];
+  const seq = new Map<string, number>();
+  const tier = o.tier ?? 'local';
+
+  // The cloud channel, as shipped.
+  if (tier !== 'local' && cloudTierReady(tier, root, false, o.home) && isNanoDownloaded(o.home)) {
+    const index = loadVectorIndex(root, 'voyage-4');
+    const qv = index ? await nanoEmbedQuery(query, { home: o.home }).catch(() => null) : null;
+    if (index && qv) {
+      const sims = denseSims(index, qv);
+      cloud = ranked(sims);
+      for (const [k, sim] of sims) seq.set(k, sim.seq);
+      if (q2) {
+        const qv2 = await nanoEmbedQuery(q2, { home: o.home }).catch(() => null);
+        if (qv2) cloudPrev = ranked(denseSims(index, qv2));
+      }
+      channel = 'voyage';
+    }
+  }
+
+  // e5, behind its gate. Its state on this call comes from this call's own result.
+  let e5: E5State = 'off';
+  if (o.turnRule && HOOK_DENSE_E5 && tier === 'local') {
+    if (localReady(root)) {
+      const [refreshed, qv] = await Promise.all([
+        refreshEmbeddings(root, corpus, undefined, { additive: true, waitForLock: false, maxInlineEmbed: HOOK_MAX_INLINE_EMBED }).catch(() => null),
+        embedQuery(query).catch(() => null),
+      ]);
+      e5 = refreshed && qv ? 'ok' : 'broken';
+      if (refreshed && refreshed.index.chunks.length && qv) {
+        const sims = denseSims(refreshed.index, qv);
+        dense = ranked(sims);
+        // The passage: e5's best chunk (measured: as good as voyage's).
+        for (const [k, sim] of sims) seq.set(k, sim.seq);
+        channel = 'e5';
+      }
+    } else if (embeddingCacheUsable(root)) {
+      // An index and no usable model: the model files are missing or damaged.
+      e5 = 'broken';
+    }
+  }
+
+  let defs: StatusDef[] | null = null;
+  const isTerminalKey = (key: string): boolean => {
+    const d = byKey.get(key);
+    if (!d || d.type !== 'task') return false;
+    defs ??= loadStatuses(root);
+    return isTerminal(defs, d.status);
+  };
+  return { lists: { words, wordsPrev, dense, gap }, cloud, cloudPrev, channel, seq, e5, isTerminalKey };
+}
+
 /**
  * The candidates of one turn. Free: no network (a cloud tier's query runs on the local nano model), no
  * download, no full index build (an e5 refresh embeds at most {@link HOOK_MAX_INLINE_EMBED} chunks).
  */
 export async function judgeShortlist(query: string, prev: string | null, corpus: CorpusDoc[], root: string, o: ShortlistOpts = {}): Promise<Shortlist> {
   const t0 = Date.now();
+  const p = await judgeTurnLists(query, prev, corpus, root, o);
+  const { words, wordsPrev } = p.lists;
+  const top = (lists: string[][]): string[] => [...new Set(lists.flatMap((l) => l.slice(0, STRONG_PER_CHANNEL)))];
+  let keys: string[];
+  let strong: string[];
+  if (p.channel === 'voyage') {
+    keys = [...new Set([...p.cloud.slice(0, LIST_MAIN), ...words.slice(0, LIST_MAIN), ...p.cloudPrev.slice(0, LIST_PREV), ...wordsPrev.slice(0, LIST_PREV)])];
+    strong = top([p.cloud, words, p.cloudPrev, wordsPrev]);
+  } else {
+    // The keyword lists as shipped, then e5's few additions (never "strong": the skip rule stays the keywords').
+    keys = p.channel === 'e5' && o.turnRule
+      ? turnCandidateKeys(p.lists, o.turnRule, p.isTerminalKey)
+      : [...new Set([...words.slice(0, LIST_MAIN), ...wordsPrev.slice(0, LIST_PREV)])];
+    strong = top([words, wordsPrev]);
+  }
   const byKey = new Map(corpus.map((d) => [docKey(d), d]));
-  const ok = (d: CorpusDoc | undefined): d is CorpusDoc => !!d && (o.withPatterns || (!isPattern(d) && !isRuleRecord(d))) && !isRecallNoise(d) && !(o.exclude?.(d) ?? false);
-  const q2 = prev && prev.trim() ? `${query}\n${prev}` : null;
-  const now = o.now ?? new Date();
-
-  const words = (q: string): string[] => bm25Search(q, corpus, BM25_DEPTH, { now, collapseFamilies: true, snippets: false, ...(o.questions ? { questions: o.questions } : {}) })
-    .filter((h) => ok(h.doc)).map((h) => docKey(h.doc));
-  const bm25 = words(query);
-  const bm25p = q2 ? words(q2) : [];
-
-  // The dense channel: the cloud index when the vault's tier can answer locally, else e5.
-  const excluded = new Set(DENSE_EXCLUDED_TYPES);
-  const ranked = (sims: Map<string, { sim: number; seq: number }>): string[] => [...sims]
-    .filter(([k]) => { const d = byKey.get(k); return ok(d) && !excluded.has(d.type); })
-    .sort((a, b) => b[1].sim - a[1].sim).map(([k]) => k);
-  let channel: DenseChannel = 'none';
-  let dense: string[] = [];
-  let densep: string[] = [];
-  const seq = new Map<string, number>();
-  let e5Index: DenseIndex | null = null;
-  let e5Sims: Map<string, { sim: number; seq: number }> | null = null;
-  if (localReady(root)) {
-    const [refreshed, qv] = await Promise.all([
-      refreshEmbeddings(root, corpus, undefined, { additive: true, waitForLock: false, maxInlineEmbed: HOOK_MAX_INLINE_EMBED }).catch(() => null),
-      embedQuery(query).catch(() => null),
-    ]);
-    if (refreshed && refreshed.index.chunks.length && qv) { e5Index = refreshed.index; e5Sims = denseSims(e5Index, qv); }
-  }
-  const tier = o.tier ?? 'local';
-  if (tier !== 'local' && cloudTierReady(tier, root, false, o.home) && isNanoDownloaded(o.home)) {
-    const index = loadVectorIndex(root, 'voyage-4');
-    const qv = index ? await nanoEmbedQuery(query, { home: o.home }).catch(() => null) : null;
-    if (index && qv) {
-      const sims = denseSims(index, qv);
-      dense = ranked(sims);
-      for (const [k, s] of sims) seq.set(k, s.seq);
-      if (q2) {
-        const qv2 = await nanoEmbedQuery(q2, { home: o.home }).catch(() => null);
-        if (qv2) densep = ranked(denseSims(index, qv2));
-      }
-      channel = 'voyage';
-    }
-  }
-  if (channel === 'none' && e5Index && e5Sims) {
-    dense = ranked(e5Sims);
-    if (q2) {
-      const qv2 = await embedQuery(q2).catch(() => null);
-      if (qv2) densep = ranked(denseSims(e5Index, qv2));
-    }
-    channel = 'e5';
-  }
-  // The passage: e5's best chunk when it has one (measured: as good as voyage's), else the channel's.
-  if (e5Sims) for (const [k, s] of e5Sims) seq.set(k, s.seq);
-
-  const keys = [...new Set([...dense.slice(0, LIST_MAIN), ...bm25.slice(0, LIST_MAIN), ...densep.slice(0, LIST_PREV), ...bm25p.slice(0, LIST_PREV)])];
-  const strong = [...new Set([dense, bm25, densep, bm25p].flatMap((l) => l.slice(0, STRONG_PER_CHANNEL)))];
   const docs: [string, ShortlistDoc][] = [];
   for (const k of keys) {
     const d = byKey.get(k);
@@ -228,10 +358,10 @@ export async function judgeShortlist(query: string, prev: string | null, corpus:
     docs.push([k, {
       type: d.type, path: d.path, relPath: d.relPath, slug: d.slug, title: d.title,
       description: d.description ?? '', tags: d.tags, bodyChars: d.body.length,
-      section: passageOf(d, query, seq.get(k) ?? null),
+      section: passageOf(d, query, p.seq.get(k) ?? null),
     }]);
   }
-  return { keys, strong, channel, docs, ms: Date.now() - t0 };
+  return { keys, strong, channel: p.channel, e5: p.e5, docs, ms: Date.now() - t0 };
 }
 
 /** The search text of a turn: his words, then the subject the turn points at (judgedRecall's rule). */
@@ -279,6 +409,8 @@ export interface JudgedRecall {
   /** The keys the judge was shown (empty when it was not called). */
   shown: string[];
   channel: DenseChannel;
+  /** e5's state on this search (the shortlist's; absent = an older server built it). */
+  e5?: E5State;
   /** The skip rule held (with `forceJudge` the judge ran anyway). */
   wouldSkip: boolean;
   usd: number;
@@ -337,7 +469,7 @@ export async function judgedRecall(query: string, prev: string | null, corpus: C
   const { search, about } = judgedSearchOf(query, o.about);
   // A shortlist the dashboard server built for this very search (the hook's warm path), else our own.
   const sl = o.shortlist ?? await judgeShortlist(search, prev, corpus, root, o);
-  const base = { channel: sl.channel, usd: 0, searchMs: sl.ms, judgeMs: 0 };
+  const base = { channel: sl.channel, ...(sl.e5 ? { e5: sl.e5 } : {}), usd: 0, searchMs: sl.ms, judgeMs: 0 };
   const wouldSkip = nothingNew(sl.strong, inContext, passedOver);
   const keys = sl.keys.filter((k) => !inContext.has(k));
   if (keys.length === 0) return { ...base, outcome: sl.keys.length ? 'nothing_new' : 'no_candidates', hits: [], shown: [], wouldSkip: sl.keys.length > 0 };

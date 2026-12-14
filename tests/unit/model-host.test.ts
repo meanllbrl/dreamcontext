@@ -5,6 +5,16 @@
  * the host's own progress. Without a host, nothing changes.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll } from 'vitest';
+
+// The in-process embedder records e5's health under HOME (embeddings/health.ts): never the developer's real one.
+const realHome = process.env.HOME;
+const fakeHome = mkdtempSync(join(tmpdir(), 'dc-model-host-home-'));
+process.env.HOME = fakeHome;
+afterAll(() => { process.env.HOME = realHome; rmSync(fakeHome, { recursive: true, force: true }); });
 
 const fake = vi.hoisted(() => ({ imports: 0 }));
 vi.mock('@huggingface/transformers', () => {

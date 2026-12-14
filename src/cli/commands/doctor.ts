@@ -1,6 +1,7 @@
 import { Command } from 'commander';
 import { churnSentence, indexStopSentence, recallCloudStatus } from '../../lib/recall-cloud-config.js';
 import { cloudIndexReady } from '../../lib/embeddings/vector-store.js';
+import { checkE5 } from '../../lib/embeddings/e5-check.js';
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import chalk from 'chalk';
@@ -1963,6 +1964,16 @@ export function registerDoctorCommand(program: Command): void {
           ? [checkJson(root, 'state/.platforms.json', 'Platform defaults', 'object')]
           : []),
       ];
+
+      // e5, the semantic half of memory (plan anlamca-arama-geri C2): broken fails, off is a fact.
+      const e5 = await checkE5(root).catch((err: unknown) => ({ state: 'broken' as const, message: `The check itself failed: ${err instanceof Error ? err.message : String(err)}` }));
+      results.push({
+        name: 'Semantic memory (e5)',
+        code: 'doctor/e5',
+        status: e5.state === 'broken' ? 'error' : e5.state === 'off' ? 'info' : 'ok',
+        message: e5.message,
+        evidence: { state: e5.state, ...('backlog' in e5 && e5.backlog !== undefined ? { backlog: e5.backlog } : {}) },
+      });
 
       // Sleep SETTINGS checks — a setting that is silently ignored is worse than
       // no setting at all, so both ways that can happen are reported here.
