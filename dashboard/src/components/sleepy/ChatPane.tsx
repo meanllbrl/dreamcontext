@@ -801,6 +801,9 @@ const NO_PHONE_JOBS: readonly SuperJobWire[] = [];
 const ANSWER_TICK_WINDOW_MS = 5 * 60_000;
 /** How long a touch scroll must be still before its React mirrors are applied (see `scrollMirror`). */
 const SCROLL_MIRROR_QUIET_MS = 120;
+/** A finger we saw go down but never saw lift, with no touch event for this long, no longer
+ *  counts as his input (its end went to a row that left the list). */
+const FINGER_STALE_MS = 4000;
 /** A finger-only screen (a phone, a tablet): the scroll's React mirrors wait for it to stop. */
 function scrollMirrorsWait(): boolean {
   try { return typeof window !== 'undefined' && !!window.matchMedia?.('(hover: none)').matches; } catch { return false; }
@@ -1232,7 +1235,7 @@ export function ChatPane({
     glideScrollTo(el, target,
       // A view he took is never pulled back: setStick(false) stops this glide (the one release
       // point). The follow's own stop does not, so its last glide lands on the cap.
-      (from, to) => !glideRef.current && shouldWrite(from, to, lastActivityAtRef.current, performance.now()),
+      (from, to) => !glideRef.current && shouldWrite(from, to, inputAt(), performance.now()),
       (top) => { prevTopRef.current = top; restoreTopRef.current = top; });
   }, []);
   /** A phone that follows: the browser's own pull-back of the offset (a row at the end giving way
@@ -1245,7 +1248,7 @@ export function ChatPane({
    *  pay nothing for it (CPU RCA K3). */
   const undoPullBack = useCallback((el: HTMLElement) => {
     if (!stickRef.current || glideRef.current || jumpHeldRef.current || !scrollMirrorsWait()) return;
-    if (userDriving() || performance.now() - lastActivityAtRef.current < INPUT_QUIET_MS) return;
+    if (userDriving() || performance.now() - inputAt() < INPUT_QUIET_MS) return;
     const back = glideFrom(el.scrollTop, el.scrollHeight - el.clientHeight, el.clientHeight, viewEdgeOf(el));
     if (back - el.scrollTop < 1) return;
     setScrollTop(el, back);
@@ -1263,7 +1266,7 @@ export function ChatPane({
       anchorTop: superAnchorTop(el),
       clearance: RAIL_CLEARANCE,
     });
-    if (shouldWrite(el.scrollTop, top, lastActivityAtRef.current, performance.now())) {
+    if (shouldWrite(el.scrollTop, top, inputAt(), performance.now())) {
       // A phone glides to growth he is watching arrive (`followGlides`); everything else, and a
       // computer's view, lands at once, in this frame.
       if (scrollMirrorsWait() && followGlides({
@@ -1408,11 +1411,50 @@ export function ChatPane({
    *  again: a jump starts inside the bottom's slack, and `nextStickToBottom` rule 1 would read
    *  its first frames as arriving there, leaving the view pinned on its way up. */
   const jumpHeldRef = useRef(false);
+  /** A finger is on the list. Finger-down IS his input, for as long as it stays down (owner
+   *  2026-12-14 iPhone: "Sadece en alttayken ve durmuş pozisyondayken" yukarı kaymıyor). Only a
+   *  MOVING finger used to count (touchmove), so at the end, at rest, with the list growing (a live
+   *  row, a streamed line), the follow wrote the offset between his touch and his first move and
+   *  pulled the list back under his finger. Every write guard reads `inputAt()`, never the bare ref.
+   *  The fingers are counted by touch id, and a touch whose end never reaches us (its row left the
+   *  DOM under the finger: WebKit sends the end to that detached row) stops counting after
+   *  FINGER_STALE_MS without a touch event: a lost end can never freeze the follow. */
+  const fingersRef = useRef<{ ids: Set<number>; at: number }>({ ids: new Set(), at: 0 });
+  const fingerDownRef = { get current() { const f = fingersRef.current; return f.ids.size > 0 && performance.now() - f.at < FINGER_STALE_MS; } };
+  const inputAt = () => (fingerDownRef.current ? performance.now() : lastActivityAtRef.current);
   const markActivity = useCallback(() => {
     lastActivityAtRef.current = performance.now();
     jumpHeldRef.current = false;
     stopGlideRef.current();
   }, []);
+  const catchUpTimerRef = useRef(0);
+  useEffect(() => () => window.clearTimeout(catchUpTimerRef.current), []);
+  /** His finger(s) lifted: the quiet window starts here, and once it ends a view that still
+   *  follows catches up with what arrived while he touched (the follow wrote nothing then). */
+  const fingersUp = (e: TouchEvent | React.TouchEvent) => {
+    const f = fingersRef.current;
+    for (const t of Array.from(e.changedTouches)) f.ids.delete(t.identifier);
+    f.at = performance.now();
+    if (f.ids.size > 0) return;
+    markActivity();
+    window.clearTimeout(catchUpTimerRef.current);
+    catchUpTimerRef.current = window.setTimeout(() => { if (stickRef.current && !fingerDownRef.current) scrollToBottom(); }, INPUT_QUIET_MS + 20);
+  };
+  const fingersDown = (e: React.TouchEvent) => {
+    const f = fingersRef.current;
+    // A finger that went away unseen (stale) is no finger: start counting afresh.
+    if (!fingerDownRef.current) f.ids.clear();
+    for (const t of Array.from(e.changedTouches)) f.ids.add(t.identifier);
+    f.at = performance.now();
+    markActivity();
+    // The end goes to where the touch started, even once that row has left the list: hear it there.
+    const target = e.target as EventTarget | null;
+    if (target && 'addEventListener' in target) {
+      const up = (ev: Event) => { target.removeEventListener('touchend', up); target.removeEventListener('touchcancel', up); if (!(target as Node).isConnected) fingersUp(ev as TouchEvent); };
+      target.addEventListener('touchend', up, { passive: true });
+      target.addEventListener('touchcancel', up, { passive: true });
+    }
+  };
   /** Pending settled-reveal timer, so a burst of scroll events keeps exactly one alive. */
   const settleTimerRef = useRef(0);
 
@@ -1428,7 +1470,7 @@ export function ChatPane({
     if (settleTimerRef.current) window.clearTimeout(settleTimerRef.current);
     const tick = () => {
       settleTimerRef.current = 0;
-      const wait = remainingSettleMs(performance.now(), lastActivityAtRef.current);
+      const wait = remainingSettleMs(performance.now(), inputAt());
       if (wait > 0) { settleTimerRef.current = window.setTimeout(tick, wait); return; }
       if (draggingRef.current) return;
       const el = scrollRef.current;
@@ -1824,7 +1866,7 @@ export function ChatPane({
   // The thread filter reads its own earlier words (loadEarlier); the full chat pages the chain.
   const historyHasMore = !!conv.historyMore && !thread && !!session.loadOlderHistory;
   const windowTotal = feedLen + viewHistory.length + viewItems.length;
-  const settledNow = remainingSettleMs(performance.now(), lastActivityAtRef.current) === 0;
+  const settledNow = remainingSettleMs(performance.now(), inputAt()) === 0;
   // The conversation as ONE index space for the card walk — the concatenation the window has
   // always been an index into, read without ever building it (a resumed history is thousands
   // of entries and this runs per streamed token).
@@ -2353,7 +2395,7 @@ export function ChatPane({
       const was = viewEdgeOf(el);
       const boxH = el.clientHeight;
       if (scrollMirrorsWait() && was && was.h > 0 && boxH > 0 && was.h !== boxH && !glideRef.current
-        && performance.now() - lastActivityAtRef.current >= INPUT_QUIET_MS) {
+        && performance.now() - inputAt() >= INPUT_QUIET_MS) {
         const to = keepBottomEdge(was.bottom, boxH);
         if (Math.abs(to - el.scrollTop) >= 1) {
           setScrollTop(el, to);
@@ -3777,7 +3819,7 @@ export function ChatPane({
             // A scroll with the box as last measured is a real move of the view: its bottom edge
             // is noted. One that comes with a box change (the browser's clamp) is the observer's.
             if (el.clientHeight === viewEdgeOf(el)?.h) noteViewEdge(el);
-            dayChipOnScroll(el, draggingRef.current || performance.now() - lastActivityAtRef.current < 1500);
+            dayChipOnScroll(el, draggingRef.current || performance.now() - inputAt() < 1500);
             const metrics = {
               scrollTop: el.scrollTop,
               scrollHeight: el.scrollHeight,
@@ -3787,7 +3829,7 @@ export function ChatPane({
             };
             // The reader's own input, fresh: what tells his arrival at the end from a clamp or the
             // pane's own write (plan r1 C3/E4).
-            const readerMoving = metrics.userDriven || performance.now() - lastActivityAtRef.current < SCROLL_SETTLE_MS;
+            const readerMoving = metrics.userDriven || performance.now() - inputAt() < SCROLL_SETTLE_MS;
             if (!jumpHeldRef.current) {
               const stick = nextStickToBottom(stickRef.current, metrics);
               // The Super chat follows again only when HE brings the view to the bottom: the
@@ -3891,8 +3933,12 @@ export function ChatPane({
             // to scroll, no event, ever. Reading upward is the ask either way.
             armRevealFromInput(intent);
           }}
-          onTouchStart={(e) => { touchYRef.current = e.touches[0]?.clientY ?? 0; }}
+          onTouchStart={(e) => { fingersDown(e); touchYRef.current = e.touches[0]?.clientY ?? 0; }}
+          // The finger leaves: the quiet window starts here (momentum carries on from his release).
+          onTouchEnd={fingersUp}
+          onTouchCancel={fingersUp}
           onTouchMove={(e) => {
+            fingersRef.current.at = performance.now();
             markActivity();
             const y = e.touches[0]?.clientY ?? touchYRef.current;
             // Pulling the messages DOWN puts the phone's keyboard away: `useChatScroller` (C7).
