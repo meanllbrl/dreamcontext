@@ -8,12 +8,12 @@
  * a test pins the skill file to it verbatim.
  */
 
-/** How and when to run recall, over every channel it actually ranks. */
+/** When to run recall, and `guide` before work on an area. */
 export const RECALL_GUIDANCE =
   'RECALL: before Glob/Grep on any "where / why / what do we know about X" question, run '
-  + '`dreamcontext memory recall "<keywords>"`. It ranks knowledge, features, tasks, memory, '
-  + 'changelog, objectives, insights, theses and automations, plus connected projects. '
-  + 'Narrow with `--types <csv>` or `--level 2|3`.';
+  + '`dreamcontext memory recall "<keywords>"` (every channel and connected projects; narrow with '
+  + '`--types <csv>` or `--level 2|3`). Before work on an area, '
+  + '`dreamcontext guide <path>` prints its rules and patterns.';
 
 /** The one task-creation command a sub-agent should copy. */
 export const TASK_CREATE_GUIDANCE =

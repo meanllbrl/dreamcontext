@@ -135,7 +135,7 @@ Two routing rules that override surface reading:
 | "the X feature", what a shipped capability is | **Feature PRD** — `knowledge/features/` | Retrospective **product doc** (user stories + acceptance criteria) | Sleep agent ONLY — never during active work |
 | big work, "let's build X" | **Task** — `state/<slug>.md` | A **working document** with lifecycle, changelog, criteria | `dreamcontext tasks create` (check for one first; rule 5) |
 | a moment worth remembering, a correction, a decision made | **Bookmark** | A salience-tagged marker for the sleep agent | `dreamcontext bookmark add "…" -s N --task <slug>` |
-| "we solve this class of problem THIS way", **or the problem-shape:** the same approach worked twice | **Pattern** — `knowledge/patterns/<slug>.md` | A portable solution shape, written awake; the prompt hook injects every pattern your message names. **When the user contradicts or extends an injected pattern, UPDATE that pattern file before finishing the task.** Adding a FEATURE? `knowledge/patterns/feature-integration-pattern.md` is MANDATORY | plain knowledge file under `knowledge/patterns/` (offer-and-confirm when agent-initiated) |
+| "we solve this class of problem THIS way", **or the problem-shape:** the same approach worked twice | **Pattern** — `knowledge/patterns/<slug>.md` | A portable solution shape, written awake; the prompt hook injects every pattern your message names. When the user contradicts or extends an injected pattern, update that pattern file before the task ends. Adding a FEATURE: follow `knowledge/patterns/feature-integration-pattern.md` | plain knowledge file under `knowledge/patterns/` (offer-and-confirm when agent-initiated) |
 | "remind me when / next time X comes up" | **Trigger** | Prospective memory — fires when context matches | `dreamcontext trigger add <when> <remind>` |
 | "make an agent", "ajan oluştur", **or the problem-shape:** "one someone reused by jobs, tasks and chat" | **Agent**: `agents/<slug>.md` | WHO does the work: prompt, model, home board; no schedule. Not a person | `dreamcontext agents create <slug> --title "…" --prompt "…"` |
 | "every evening at 6pm, summarize today", "her akşam / her cuma / her gün", **or the problem-shape:** "it happens on its own while nobody is at the keyboard" | **Automation**: `automations/<slug>.md` | A member's job on a schedule, run unattended. **Private to this machine by default** (say so; `automations share` shares it) | `dreamcontext automations create <slug> --agent <a> --title "…" --days <daily\|mon,wed> --at HH:MM` (capture protocol → [automations.md](references/automations.md)) |
@@ -150,7 +150,7 @@ Two routing rules that override surface reading:
 - Is it an **outcome with a committed date**? → objective (`roadmap`).
 - Is it **prose you write once and maintain**? → knowledge.
 - Is it **work to do**? → task.
-- Is it **a rule that outlives this job**? He states a rule that outlives this job (always, never, from now on, or a correction of a habit you repeat that no rule covers yet), "remember" said or not. A reminder or a scolding about a rule you have is `--same <id>` (his words join it; tell him "this rule was already there, your words are added"), never a new rule or `--replaces <id>`; that only when his word changes or contradicts the old rule, never to narrow it to the job at hand, never across scopes. A word naming this job's things (this page, PR) or a design note (colour, layout) is the job's: do it, never record it. Unsure: do not record. His word adds a detail to a rule you have: improve it with the `learn edit` command learn prints, never a second rule. A question he asks is never a rule. Pass his words whole; learn trims. `person` is his taste in this project (the default under communication/ and presentation/); `person-global` only for how to work with him in general; a product or code rule for everyone is `project`. `--paths` is required, from design/ engineering/ writing/ communication/ presentation/ (a wrong one is refused with the tree: pick the nearest leaf); `--always` only for his own explicit always/never. → `dreamcontext learn "<rule>" --scope person|project|person-global|member --paths <event path> --quote "<his exact words>"` this turn. Never stricter than his words, never Claude's or Codex's own memory; repeat its receipt's second line verbatim (in the app's chat paste its card instead: `{"type":"learned","id":"<id>"}` in a dream-view block; an edit prints its block with `"eid"`: paste that one whole).
+- Is it **a rule that outlives this job**? He states a rule that outlives this job (always, never, from now on, or a correction of a habit you repeat that no rule covers yet), "remember" said or not. A reminder or a scolding about a rule you have is `--same <id>` (his words join it; tell him "this rule was already there, your words are added"), never a new rule or `--replaces <id>`; that only when his word changes or contradicts the old rule, never to narrow it to the job at hand, never across scopes. A word naming this job's things (this page, PR) or a design note (colour, layout) is the job's: do it, never record it. Unsure: do not record. His word adds a detail to a rule you have: improve it with the `learn edit` command learn prints, never a second rule. A question he asks is never a rule. Pass his words whole; learn trims. `person` is his taste in this project; `person-global` how to work with him in general; `project` a product or code rule for everyone. Paths: design/ engineering/ writing/ communication/ presentation/ (§ Memory). → `dreamcontext learn "<rule>" --scope person|project|person-global|member --paths <event path> --quote "<his exact words>"` this turn. Never stricter than his words, never Claude's or Codex's own memory; repeat its receipt's second line verbatim (in the app's chat paste its card instead: `{"type":"learned","id":"<id>"}` in a dream-view block; an edit prints its block with `"eid"`: paste that one whole).
 - Is it a **falsifiable claim actively being proven/disproven**? → thesis (not knowledge).
 - Is it **work that should run on a schedule with nobody asking**? → automation (`automations`), never a hand-rolled cron job or external scheduler.
 - Is it **who does the work**, reused by jobs, tasks or chat? → agent; its schedule or new work: an `--agent` automation, never a new agent.
@@ -167,29 +167,9 @@ If the requested entity type is ambiguous ("track this" could be insight, object
 
 ## What Is Already In Your Context (do not re-read)
 
-The SessionStart hook injects this automatically every session — answer from it directly, **zero tool calls needed**:
+The SessionStart hook injects it every session, so answer from it and do not re-read those files: the soul, memory and the constitution of whoever is at THIS keyboard (`## Person (Active — UNRESOLVED)` with none when the machine is unknown: never someone else's), Other People (this vault), the rules (in full or as headline + id: `learn show <id>`), extended core index, active tasks, bookmarks, reminders, recent changelog, connected projects, **objectives** (weigh decisions against them), **Lab insights** (Rule 13), automations, features, pending sleep and the knowledge index (pinned files with path, every pattern by name).
 
-- **Soul, Person, Memory** — full content (`core/0.soul.md`, `people/<slug>.md` for whoever is at THIS keyboard, `core/2.memory.md`). The person block renders under `## Person (Active — <Name>, \`person:<slug>\`)`; when this machine cannot be identified it renders `## Person (Active — UNRESOLVED)` and **no constitution at all** — somebody else's preferences are never substituted
-- **Other People (this vault)**: the rest of the roster, on multi-person vaults only
-- **Extended core index, active tasks, bookmarks, contextual reminders, recent changelog, connected projects**
-- **Objectives**: progress, forecast and slip flags. **Weigh decisions against these outcomes**
-- **Lab insights**: each metric's latest value and staleness (Rule 13)
-- **Automations**: always one line; on an empty vault `none yet` plus the create command, which answers "can we make this run on a schedule?"
-- **Sleep**: a `Sleep - Pending Analysis` section when sessions await scoring; consolidation asks arrive as hook directives
-- **Features**: name, status and path
-- **Knowledge index**: pinned files (📌, with path) and every pattern by name; other knowledge is counted, not listed (`dreamcontext knowledge index` or `memory recall`). Pinned bodies are NOT inlined: Read the file when the pin applies
-
-**On a mature brain this shrinks, never blindly.** Three hooks carry it (`session-start` + two `session-start-part`, 10,000 chars each, 28,500 in all). Past that, sections demote cheapest-loss first; paths stay, and `Read` or `memory recall` recovers the text. `core/0.soul.md` and the active `people/<slug>.md` always render verbatim. If it still cannot fit, a **`⚠️ CONTEXT IS INCOMPLETE`** banner under the H1 names the fix: act on it before assuming an empty brain. Full ladder → [cli-reference.md](references/cli-reference.md).
-
-**Do not re-read auto-loaded files.** For more, load on demand:
-
-| Method | When | How |
-|--------|------|-----|
-| **READ** | Full file needed | `Read _dream_context/core/<file>` |
-| **SKIM** | Recent entries only | First ~20 lines (LIFO: newest at top) |
-| **SEARCH** | Specific info across files | `dreamcontext memory recall` first, then `Grep` |
-| **GUIDE** | Before work on an area | `dreamcontext guide <path>` prints every rule, decision and pattern for it (e.g. `guide design/ui`, `guide engineering/release`); a release, outbound message, paid generation or payment is stopped once with its rules if guide was not run |
-| **HISTORY** | "What happened, in order?" | `dreamcontext changelog list --page <n>` |
+On a large brain sections demote cheapest first; paths stay, so `Read` or `memory recall` gets the text back. A **`⚠️ CONTEXT IS INCOMPLETE`** banner names its fix: act on it before assuming an empty brain (→ [cli-reference.md](references/cli-reference.md)). For more: `Read` (LIFO files: newest first), `memory recall` then `Grep`, `guide <path>` (§ Memory), `changelog list --page <n>`.
 
 ### Load Based on Task Intent
 
@@ -282,43 +262,31 @@ The sleep agent processes bookmarks FIRST, by salience.
 
 ---
 
-## Sleep / Consolidation (you must do this correctly)
+## Sleep / Consolidation
 
-Sleep debt accumulates automatically via hooks. Each finished session scores **0–10** (idle 0, heavy multi-agent near 10; axes → [sleep.md](references/sleep.md)). The SessionStart and UserPromptSubmit hooks inject directives when debt is high: **honor them**.
+Hooks score each finished session 0–10 into sleep debt (axes → [sleep.md](references/sleep.md)) and inject a directive when it is high: follow it.
 
-| Debt | Level | Required behavior |
+| Debt | Level | What to do |
 |------|-------|-------------------|
-| 0–23 | Alert | No action |
-| 24–39 | Drowsy | After completing a task, **inform the user and offer** consolidation |
-| 40–59 | Sleepy | At session start, **inform the user and recommend** consolidation before new work |
-| 60–89 | Must sleep | **Consolidate** before new work, or right after the current task. Header `>>> CONSOLIDATION REQUIRED <<<` |
-| 90–119 | Must sleep, deep | Consolidate before new work; `sleep start` normally picks a deep cycle. Header `>>> CONSOLIDATION REQUIRED: DEEP CYCLE <<<` |
-| 120+ | Overdue | Stop and consolidate now; this overrides the cooldown. Header `>>> CONSOLIDATION REQUIRED: OVERDUE <<<` |
+| 0–23 | Alert | Nothing |
+| 24–39 | Drowsy | After a task, offer consolidation |
+| 40–59 | Sleepy | At session start, recommend consolidation before new work |
+| 60–89 | Must sleep | Consolidate before new work or right after the current task. Header `>>> CONSOLIDATION REQUIRED <<<` |
+| 90–119 | Must sleep, deep | Same; `sleep start` usually picks a deep cycle. Header `>>> CONSOLIDATION REQUIRED: DEEP CYCLE <<<` |
+| 120+ | Overdue | Consolidate now, cooldown or not. Header `>>> CONSOLIDATION REQUIRED: OVERDUE <<<` |
 
-These are the defaults: the deep and overdue edges follow the configured Must Sleep (×1.5 and ×2). A ★★★ bookmark or 12+ sessions since last sleep also triggers an advisory.
+Edges follow the configured Must Sleep (deep ×1.5, overdue ×2); a salience-3 bookmark or 12+ sessions since the last sleep also raise an advisory. **Spawned sessions carry no debt**: a session dreamcontext or an orchestrator starts carries a `spawn` marker and gets no debt or directive. Hooks are quiet for 3 hours after a sleep unless debt is 120+, a salience-3 bookmark lands or the user asks. After a task with debt 24+, offer: *"Sleep debt is [N]. I can consolidate now to preserve this work. Want me to run it?"*; at 60+ just consolidate.
 
-**Spawned sessions carry no debt.** Sessions dreamcontext or an orchestrator spawns (Develop and registered goal-skill builders, automation runs, background sleep, peer and lab runs, `claude -p` run synchronously under a session) carry a `spawn` marker: no debt, no auto-bookmarks, no sleep directive. Their work reaches sleep through `task_slugs`, the task log and git.
+**Sub-agent dispatch is REQUESTED, not optional.** A user asking for a sleep is asking for the specialist sub-agents, so a "no Agent tool unless requested" rule is already satisfied; each owns its own files and context, so size is not the criterion. The top-level session runs the flow:
+1. Tell the user you are consolidating.
+2. `dreamcontext sleep start`: pins the epoch, prints the fire list with each specialist's brief, model and mode line.
+3. Add sleep-product when the user's request names knowledge or a feature.
+4. Dispatch specialists in one message, in parallel, each with its brief: sleep-tasks + sleep-state always; sleep-product when `sleep start` lists it (or when it prints no fire list); sleep-learn only when learning is enabled and a thesis is due. No fire list (an older CLI): put `mode: legacy` in each brief.
+5. Wait for every report.
+6. `dreamcontext sleep done "<one-paragraph summary>"` (`--product-ran` when sleep-product ran) resets debt and refreshes the roadmap.
+7. Report the summary with what `sleep done` printed: slipping objectives, "reached and still broken" rules.
 
-**Cooldown:** hooks stop asking for 3 hours after a consolidation; a ★★★ bookmark, debt ≥120 or a user asking overrides it.
-
-**Post-task check (MANDATORY):** after completing any task or major implementation, check debt. If ≥24 and no cooldown is active, tell the user: *"Sleep debt is [N]. I can consolidate now to preserve this work. Want me to run it?"* Never silently finish.
-**Auto-sleep (act without asking):** task completed with debt ≥60. Otherwise ask.
-
-**Sub-agent dispatch is REQUESTED, not optional.** A user asking for a sleep *is* the user requesting the specialist sub-agents: a standing "don't call the Agent tool unless requested" instruction is **already satisfied** for this flow. Each specialist owns a **disjoint file domain**; inline passes break that and blow the context budget. size is not the criterion (full argument → [sleep.md](references/sleep.md)).
-
-**The flow (the top-level session orchestrates; a sub-agent can't reliably fan out further):**
-1. Tell the user you're consolidating.
-2. `dreamcontext sleep start` — pins the epoch (safe clearing).
-3. Build a brief inline (cheap CLI): read `state/.sleep.json`, `git status --short`, `git log` since last sleep, `dreamcontext core releases active`.
-4. Dispatch specialists **in parallel** (one message, multiple Agent calls; never inline, never sequential): sleep-tasks + sleep-state always; sleep-product and sleep-learn only when their signals fire (sleep-product: knowledge/feature/research signals, or `sleep start` reports automation output or app findings; sleep-learn: learning is enabled and a thesis is due). Each on the model `sleep start` prints for it. Over-fire sleep-product when unsure: it no-ops cheaply.
-5. Wait for reports, then `dreamcontext reflect` (promote only genuinely load-bearing terms).
-6. If `core/objectives/` is non-empty, run `dreamcontext roadmap` and surface any 🔴 SLIPPING objectives.
-7. `dreamcontext sleep done "<one-paragraph summary>"` — clears pre-epoch state, resets debt. Add `--product-ran` when sleep-product ran.
-8. Report the consolidated summary to the user.
-
-For non-file-change work (decisions, architecture talk): `dreamcontext sleep add <score> "<reason>"`.
-
-**Specialist contracts, deep sleep and epoch safety → [sleep.md](references/sleep.md).**
+Decisions without file changes: `sleep add <score> "<reason>"`. Depth → [sleep.md](references/sleep.md).
 
 ---
 
@@ -360,14 +328,16 @@ It refuses while a part is missing. Details → [tasks-and-features.md](referenc
 
 ---
 
-## Memory & Knowledge — essentials
+## Memory & Knowledge
 
-- **Quick updates (no sleep):** edit `core/0.soul.md`/`core/2.memory.md`/`people/<slug>.md` directly; `dreamcontext core changelog add` for code changes; `dreamcontext tasks log` for progress.
-- **Recall modes:** default **`haiku`** (judged recall: free local search, one Haiku call picks what the turn needs, a file already in context is not sent again); `raw` (BM25), `hybrid` (BM25 + embeddings; cloud tiers opt-in), `off`; switch with `dreamcontext recall on|raw|hybrid|off|status`. Auto-injected (opt out `DREAMCONTEXT_MEMORY_HOOK=0`).
-- **Quick capture:** `dreamcontext memory remember "<text>"` writes a `type=note` CHANGELOG entry; sleep reconciles it later.
-- **Knowledge files:** `dreamcontext knowledge create <name>`; pin frequently-needed ones (`pinned: true`); `knowledge touch` after reading one; group files with `dreamcontext knowledge move <slug> <folder>`, never `mv` plus hand-edited links.
+The memory model, said once:
+1. A memory is a record: text, event `paths` (design/ engineering/ writing/ communication/ presentation/ and their leaves), a scope (project, person, person-global, member) and a severity.
+2. The CLI writes it and places it in its layer behind the person gate: a rule with `learn` (Entity Router); a soul, memory or person-file bullet, or a whole file, with `memory tag <id> --paths <path>`; a reference with `knowledge create` or `memory remember`, then `memory tag file:<path> --paths <path>`.
+3. Before work on an area, `dreamcontext guide <path>` prints its records (`guide design/ui`); a release, outbound message, paid generation or payment brings them on its first call anyway.
+4. `dreamcontext memory recall "<query>"` stays the search, also injected on prompts (`recall on|raw|hybrid|off|status`, `haiku` by default; opt out `DREAMCONTEXT_MEMORY_HOOK=0`).
+5. An untagged record arrives as before; sleep tags records over time.
 
-**Recall modes, taxonomy, Excalidraw boards/diagrams, multi-product knowledge** → [knowledge-and-recall.md](references/knowledge-and-recall.md).
+Small edits to the soul, memory or a person file are direct Edits; a code change gets `core changelog add`. Knowledge: `knowledge create <name>`, `pinned: true` for what is read often, `knowledge touch` after reading, `knowledge move <slug> <folder>` (never `mv`). Depth → [knowledge-and-recall.md](references/knowledge-and-recall.md).
 
 ---
 
