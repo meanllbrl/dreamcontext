@@ -222,8 +222,12 @@ interface ProjectsIndex {
   lastColdScan: number;
 }
 /** A project folder Claude Code named after a temp cwd (`/private/var/folders/…`, `/tmp/…`). */
-const TEMP_PROJECT_DIR = /^-(private-)?(var-folders|tmp)-/;
+export const TEMP_PROJECT_DIR = /^-(private-)?(var-folders|tmp)-/;
 const projectIndexes = new Map<string, ProjectsIndex>();
+/** Temp folders a transcript was found in through the host's listing, per base, oldest first. */
+const hostHits = new Map<string, Map<string, true>>();
+/** An exact lookup's listing of a base that moved past the host's: the folders the host has not seen. */
+const exactUnseen = new Map<string, { mtimeMs: number; view: HostFolders; unseen: string[] }>();
 const foundAt = new Map<string, string>();
 const missScannedAt = new Map<string, { at: number; gap: number }>();
 
@@ -241,6 +245,25 @@ export interface TranscriptIndexHost {
   ready(base: string): boolean;
   /** The project folder (a name under `base`) the index last saw `<id>.jsonl` in, or null. */
   lookup(base: string, id: string): string | null;
+  /**
+   * The folders an exact miss probes synchronously, from the index's own listing of `base` (read
+   * with `fs.promises` and kept current by a watcher): the real projects' folders, the temp
+   * folders that appeared since the first listing with when, and the base's mtime at the last
+   * FULL listing. Null until that listing exists. With it the request path never lists
+   * the base itself: on the owner's Mac (17,600 folders, 150 new a minute while tests run) that
+   * listing was re-read on almost every poll and held the server's only thread 0.3-2.5 s each
+   * time (CPU profile, load gate 2026-12-14).
+   */
+  hotFolders?(base: string): HostFolders | null;
+}
+
+/** {@link TranscriptIndexHost.hotFolders}' answer. */
+export interface HostFolders {
+  mtimeMs: number;
+  /** Every folder name of that listing. */
+  names: ReadonlySet<string>;
+  real: ReadonlySet<string>;
+  fresh: ReadonlyMap<string, number>;
 }
 let indexHost: TranscriptIndexHost | null = null;
 /** Install (server start) or remove (tests, shutdown) the index host. */
@@ -249,6 +272,8 @@ export function setTranscriptIndexHost(host: TranscriptIndexHost | null): void {
 /** Forget every remembered listing and answer (tests; nothing else needs to). */
 export function resetTranscriptLocateMemo(): void {
   projectIndexes.clear();
+  hostHits.clear();
+  exactUnseen.clear();
   foundAt.clear();
   missScannedAt.clear();
   locateStats.listings = 0;
@@ -314,6 +339,8 @@ export function findInProjectsBase(base: string, id: string, opts: { mode?: Tran
     if (existsSync(known)) return known;
     foundAt.delete(key);
   }
+  const viaHost = hostAnswer(base, id, key, now, opts.mode ?? 'exact');
+  if (viaHost !== undefined) return viaHost;
   const idx = projectsIndex(base, now);
   if (!idx) return null;
   const hit = (dir: string, p: string): string => {
@@ -359,6 +386,70 @@ export function findInProjectsBase(base: string, id: string, opts: { mode?: Tran
   }
   if (missScannedAt.size >= LOCATE_MEMO_MAX) missScannedAt.clear();
   missScannedAt.set(key, { at: now, gap: last ? Math.min(last.gap * 2, TRANSCRIPT_MISS_RESCAN_MAX_MS) : TRANSCRIPT_MISS_RESCAN_MS });
+  return null;
+}
+
+/**
+ * A lookup answered from the server's index (no listing of `base` on this thread for a screen's
+ * poll), or `undefined` when it cannot be: no host, or the host does not cover `base` yet. An
+ * `exact` lookup while the base has moved since the host's listing lists it once and probes the
+ * folders the host has not seen yet too, so a decision never misses a brand-new conversation; a
+ * `display` miss accepts such a folder showing up at the host's next listing (seconds).
+ */
+function hostAnswer(base: string, id: string, key: string, now: number, mode: TranscriptLookupMode): string | null | undefined {
+  if (!indexHost || !indexHost.ready(base)) return undefined;
+  const view = indexHost.hotFolders?.(base) ?? null;
+  if (!view) return undefined;
+  let unseen: string[] = [];
+  if (mode === 'exact') {
+    let mtimeMs: number;
+    try { mtimeMs = statSync(base).mtimeMs; } catch { return null; }
+    if (mtimeMs !== view.mtimeMs) {
+      // One listing per base mtime, shared by every exact lookup until the base moves again.
+      const had = exactUnseen.get(base);
+      if (had && had.mtimeMs === mtimeMs && had.view === view) unseen = had.unseen;
+      else {
+        try { unseen = readdirSync(base).filter((d) => !view.names.has(d)); } catch { return null; }
+        locateStats.listings++;
+        exactUnseen.set(base, { mtimeMs, view, unseen });
+      }
+    }
+  }
+  let hits = hostHits.get(base);
+  if (!hits) { hits = new Map(); hostHits.set(base, hits); }
+  const found = (dir: string, p: string): string => {
+    if (!view.real.has(dir)) {
+      hits.delete(dir);
+      hits.set(dir, true);
+      if (hits.size > TRANSCRIPT_HOT_HITS_MAX) hits.delete(hits.keys().next().value as string);
+    }
+    if (foundAt.size >= LOCATE_MEMO_MAX) foundAt.clear();
+    foundAt.set(key, p);
+    missScannedAt.delete(key);
+    return p;
+  };
+  const tried = new Set<string>();
+  const probe = (dir: string): string | null => {
+    if (tried.has(dir)) return null;
+    tried.add(dir);
+    const p = join(base, dir, `${id}.jsonl`);
+    return existsSync(p) ? found(dir, p) : null;
+  };
+  locateStats.indexAnswers++;
+  // The index first: a known id costs one existsSync, wherever its folder is.
+  const known = indexHost.lookup(base, id);
+  if (known) { const p = probe(known); if (p) return p; }
+  // A screen's poll stops here: the host re-reads the hot folders every few seconds, so a new
+  // conversation is in its index by then. Probing the ~300 hot folders here instead cost a poll
+  // 200-400 ms of the only thread on a loaded Mac (CPU profile, 2026-12-15).
+  if (mode === 'display') return null;
+  for (let i = unseen.length - 1; i >= 0; i--) { const p = probe(unseen[i]); if (p) return p; }
+  for (const dir of view.real) { const p = probe(dir); if (p) return p; }
+  for (const [dir, at] of view.fresh) {
+    if (now - at >= TRANSCRIPT_NEW_DIR_HOT_MS || now < at) continue;
+    const p = probe(dir); if (p) return p;
+  }
+  for (const dir of [...hits.keys()]) { const p = probe(dir); if (p) return p; }
   return null;
 }
 

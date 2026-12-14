@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 /** Every synchronous fs call transcript-locate makes, counted (the C1 budget invariant). */
-const syncCalls = { n: 0 };
+const syncCalls = { n: 0, readdir: 0 };
 vi.mock('node:fs', async (orig) => {
   const real = await orig<typeof import('node:fs')>();
   const count = <F extends (...a: never[]) => unknown>(f: F): F => ((...a: Parameters<F>) => { syncCalls.n++; return f(...a); }) as F;
@@ -13,7 +13,7 @@ vi.mock('node:fs', async (orig) => {
     default: real,
     existsSync: count(real.existsSync),
     statSync: count(real.statSync),
-    readdirSync: count(real.readdirSync),
+    readdirSync: count(((...a: Parameters<typeof real.readdirSync>) => { syncCalls.readdir++; return real.readdirSync(...a); }) as typeof real.readdirSync),
   };
 });
 
@@ -109,7 +109,8 @@ describe('transcript index (C1)', () => {
       for (let i = 0; i < TRANSCRIPT_FRESH_MAX + 50; i++) { const d = join(base, `-private-var-folders-x-T-fresh-${i}`); mkdirSync(d); made.push(d); }
       const id = '44444444-4444-4444-8444-444444444444';
       const p = writeFlat(id, made[made.length - 1]);
-      expect(findInProjectsBase(base, id)).toBe(p); // newest: hot
+      expect(findInProjectsBase(base, id)).toBe(p); // newest: an exact lookup lists the moved base once
+      await idx.list(); // the host's next listing (LIST_MS)
       syncCalls.n = 0;
       expect(findInProjectsBase(base, MISSING)).toBeNull();
       expect(syncCalls.n).toBeLessThanOrEqual(REAL_DIRS + TRANSCRIPT_FRESH_MAX + 1 + 2);
@@ -118,6 +119,68 @@ describe('transcript index (C1)', () => {
       await idx.sweep();
       expect(findInProjectsBase(base, early)).toBe(pe);
     } finally { idx.stop(); for (const d of made) rmSync(d, { recursive: true, force: true }); }
+  });
+
+  it('a screen\'s poll (display) never lists the base on the request path, even while new folders keep appearing', async () => {
+    const idx = startTranscriptIndex({ home, sweepMs: 3_600_000, listMs: 3_600_000 });
+    const made: string[] = [];
+    try {
+      await idx.ready;
+      syncCalls.readdir = 0;
+      syncCalls.n = 0;
+      for (let round = 0; round < 5; round++) {
+        const d = join(base, `-private-var-folders-x-T-poll-${round}`);
+        mkdirSync(d); made.push(d); // the base moves before every poll, as 150 folders a minute do
+        expect(findInProjectsBase(base, MISSING, { mode: 'display' })).toBeNull();
+      }
+      expect(syncCalls.readdir).toBe(0);
+      expect(syncCalls.n).toBeLessThanOrEqual(5 * (REAL_DIRS + 1));
+      expect(locateStats.listings).toBe(0);
+      expect(locateStats.fullScans).toBe(0);
+      // A conversation in a folder made since the host's listing shows up once it lists again.
+      const id = '66666666-6666-4666-8666-666666666666';
+      const p = writeFlat(id, made[4]);
+      expect(findInProjectsBase(base, id, { mode: 'display' })).toBeNull();
+      await idx.list();
+      expect(findInProjectsBase(base, id, { mode: 'display' })).toBe(p);
+      expect(syncCalls.readdir).toBe(0);
+      // The same id from an exact lookup: found, from the memo.
+      expect(findInProjectsBase(base, id)).toBe(p);
+    } finally { idx.stop(); for (const d of made) rmSync(d, { recursive: true, force: true }); }
+  });
+
+  it('an exact lookup finds a conversation in a folder made after the host\'s listing', async () => {
+    const idx = startTranscriptIndex({ home, sweepMs: 3_600_000, listMs: 3_600_000 });
+    const d = join(base, '-private-var-folders-x-T-brand-new');
+    try {
+      await idx.ready;
+      mkdirSync(d);
+      const id = '77777777-7777-4777-8777-777777777777';
+      const p = writeFlat(id, d);
+      expect(findInProjectsBase(base, id)).toBe(p);
+      expect(locateStats.fullScans).toBe(0);
+      // Misses at the same base mtime share that one listing.
+      syncCalls.readdir = 0;
+      expect(findInProjectsBase(base, MISSING)).toBeNull();
+      expect(findInProjectsBase(base, '88888888-8888-4888-8888-888888888888')).toBeNull();
+      expect(syncCalls.readdir).toBe(0);
+    } finally { idx.stop(); rmSync(d, { recursive: true, force: true }); }
+  });
+
+  it('a new folder joins the hot set from the watcher, with no full listing of the base', async () => {
+    const idx = startTranscriptIndex({ home, sweepMs: 3_600_000, listMs: 3_600_000 });
+    const d = join(base, '-private-var-folders-x-T-watched');
+    try {
+      await idx.ready;
+      const fullAt = idx.view()?.mtimeMs;
+      mkdirSync(d);
+      for (let i = 0; i < 100 && !idx.view()?.fresh.has('-private-var-folders-x-T-watched'); i++) await new Promise((r) => setTimeout(r, 20));
+      expect(idx.view()?.fresh.has('-private-var-folders-x-T-watched')).toBe(true);
+      expect(idx.view()?.mtimeMs).toBe(fullAt); // still the full listing's: exact lookups stay safe
+      rmSync(d, { recursive: true, force: true });
+      for (let i = 0; i < 100 && idx.view()?.names.has('-private-var-folders-x-T-watched'); i++) await new Promise((r) => setTimeout(r, 20));
+      expect(idx.view()?.names.has('-private-var-folders-x-T-watched')).toBe(false);
+    } finally { idx.stop(); rmSync(d, { recursive: true, force: true }); }
   });
 
   it('another account base keeps today\'s full probe', async () => {
