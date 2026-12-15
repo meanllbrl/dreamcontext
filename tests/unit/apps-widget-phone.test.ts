@@ -466,8 +466,22 @@ describe('threads-sohbet-listesi C4: agents faces in the Scriptable copy', () =>
     await run(phoneScript(tin), s);
     expect(s.decoded).toEqual(['UE5H']);
     const ops = s.draws.flat();
-    // No background-coloured fill anywhere (the old corner paint), dark or light.
-    for (const bg of ['#1c1c1e', '#ffffff', '#e5e5ea', '#3a3a3c']) expect(ops.filter((op) => op[0] === 'fill' && String(op[1]).toLowerCase() === bg)).toHaveLength(0);
+    // No background-coloured fill anywhere (the old corner paint), dark or light. A figure's
+    // features (its eyes) are white on its tone by design: that draw is the figure's, inside
+    // its circle, so white is allowed there only.
+    const isFigure = (d: Array<[string, ...unknown[]]>) => d.some((op) => op[0] === 'fill' && op[2] === 0.28);
+    for (const d of s.draws) {
+      const bgs = isFigure(d) ? ['#1c1c1e', '#e5e5ea', '#3a3a3c'] : ['#1c1c1e', '#ffffff', '#e5e5ea', '#3a3a3c'];
+      for (const bg of bgs) expect(d.filter((op) => op[0] === 'fill' && String(op[1]).toLowerCase() === bg)).toHaveLength(0);
+    }
+    // The white in a figure only ever fills its features (a path), never a disc or the square.
+    for (const d of s.draws.filter(isFigure)) {
+      const at = d.findIndex((op) => op[0] === 'fill' && String(op[1]).toLowerCase() === '#ffffff');
+      if (at < 0) continue;
+      const rest = d.slice(at + 1);
+      const next = rest.findIndex((op) => op[0] === 'fill');
+      expect((next < 0 ? rest : rest.slice(0, next)).some((op) => op[0] === 'ellipse')).toBe(false);
+    }
     // The badges: orange "!" in dark ink for the one waiting, red counts for unread.
     expect(ops).toContainEqual(['fill', '#ff9f0a', 1]);
     expect(ops).toContainEqual(['text', '!']);

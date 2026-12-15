@@ -102,7 +102,7 @@ export interface FeedPost {
   replies: (FeedReply | FeedHidden)[];
   handed: (FeedHanded | FeedHidden)[];
   /** His own words and a run's later agent entries under the post (counted with replies). */
-  said?: { kind: 'owner' | 'agent'; at: string }[];
+  said?: { kind: 'owner' | 'agent'; at: string; text?: string }[];
   last: string;
   lastId: string;
   run?: { slug: string; runId: string };
