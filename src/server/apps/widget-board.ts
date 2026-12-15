@@ -50,11 +50,11 @@ import {
   isOldCopy, markDcSeeded, markThreadsSeeded, materializeWidgetMap, newWidgetKey, placeDcWidget, readWidgetStore, reorderNamed, setDcKey, setWidgetSize, threadsSeeded, THREADS_ID,
   THREADS_SIZES, THREADS_SOURCE, unplaceByKey, unplaceDcWidget, type DcWidgetId, type ScriptV, type WidgetEntry, type WidgetStore,
 } from '../../lib/apps/widget/store.js';
-import { buildThreadsFeed, threadsViewOpts, type FeedPost } from '../../lib/threads/feed.js';
-import { parseRef } from '../../lib/threads/ref.js';
-import { threadsWidgetModel, type Attach, type FaceLook, type ThreadsWidgetModel } from '../../lib/threads/widget-rows.js';
+import type { FaceLook } from '../../lib/threads/widget-rows.js';
 import type { AgentFace } from '../../lib/agents/figure.js';
-import { mapLimit, threadsWidgetImage, type ThreadsImageSrc } from './threads-widget-images.js';
+import { agentFaces, agentsWidgetModel, phoneAgentRows, type AgentsWidgetModel, type PhoneAgentRow } from '../../lib/super/phone-agents.js';
+import { superSanitizeOpts } from '../../lib/super/inbox.js';
+import { mapLimit, roundFaceImage } from './threads-widget-images.js';
 import { getInsight, isSafeInsightSlug, listInsights, readCache } from '../../lib/lab/store.js';
 import { insightTtlMinutes, lastConfirmedMs } from '../../lib/lab/sync.js';
 import { insightFallbackDoc, insightHeadline, labWidgetSizes, type InsightHeadline } from '../../lib/lab/widget-headline.js';
@@ -96,12 +96,10 @@ export interface BoardDeps {
   superMtime: (contextRoot: string) => number;
   appFace: typeof widgetBoardFace;
   now: () => number;
-  /** The unread posts of ONE Threads scan in a view: a phone's exposed projects, or null (the Mac: all). */
-  threadsUnread: (exposed: readonly string[] | null, home: string) => FeedPost[];
-  /** A Home Screen picture (T4b), null when it is not a real contained picture. */
-  threadImage: (src: ThreadsImageSrc) => Promise<string | null>;
-  /** A ref may be sent as data only when it parses (a registered vault, a valid author and stamp). */
-  refOk: (ref: string, home: string) => boolean;
+  /** The agents of these projects as the phone's Chats list shows them (threads-sohbet-listesi C1). */
+  agentRows: (vaults: ReadonlyArray<{ name: string; path: string }>) => Promise<PhoneAgentRow[]>;
+  /** A face as a round PNG data URI (C3), null when it is not a real contained picture. */
+  faceImage: (src: { kind: 'photo'; contextRoot: string; slug: string } | { kind: 'logo'; contextRoot: string }) => Promise<string | null>;
   /** One insight's manifest and headline (contained reads), or null when it is gone. */
   lab: (contextRoot: string, slug: string, now: number) => { manifest: InsightManifest; headline: InsightHeadline } | null;
   /** How many insights a vault has (the picker's project list). */
@@ -129,9 +127,8 @@ const realDeps: BoardDeps = {
   superMtime: (cr) => { try { return statSync(superStatePath(cr)).mtimeMs; } catch { return 0; } },
   appFace: widgetBoardFace,
   now: () => Date.now(),
-  threadsUnread: (exposed, home) => buildThreadsFeed({ ...threadsViewOpts(exposed), home, filters: { unread: true } }).posts,
-  threadImage: threadsWidgetImage,
-  refOk: (ref, home) => parseRef(ref, home) !== null,
+  agentRows: (vaults) => phoneAgentRows(vaults, { sanitize: superSanitizeOpts() }),
+  faceImage: roundFaceImage,
   lab: readLabHeadline,
   labCount: (cr) => listInsights(cr).length,
   labSync: (cr, slugs) => { startLabSyncJob(cr, { slugs }); },
@@ -235,9 +232,10 @@ export interface BoardItem {
   /** That copy predates the tap link: a tap on it opens Scriptable; adding it again fixes it. */
   oldCopy?: boolean;
   every: number;
-  /** The Threads widget (threads-widget T3): its scope, and its faces and posts (null: Threads could not be read). */
+  /** The agents widget (threads-sohbet-listesi D1, the old Threads widget's slot and key): its
+   *  scope, and its faces (null: the agents could not be read). */
   scope?: 'threads';
-  threads?: ThreadsWidgetModel | null;
+  agents?: AgentsWidgetModel | null;
   /** An insight widget: its headline; `gone` = the insight was deleted; `hidden` = its project is
    *  not open to this device (no name, slug, title or number). */
   lab?: { slug: string; title: string; headline: InsightHeadline | null; gone?: true } | { hidden: true };
@@ -314,24 +312,22 @@ function seedThreads(vaults: readonly VaultView[]): void {
   bumpWidgets();
 }
 
-export const THREADS_WORDS = { title: 'Threads', line: 'New posts from your agents', failed: 'Threads could not be read.' } as const;
+/** The agents widget's words (D5: the old Threads widget's slot, its gallery name now "Agents"). */
+export const THREADS_WORDS = { title: 'Agents', line: 'Quick access to your agents', failed: 'Your agents could not be read.' } as const;
 
-/** The project names a caller's Threads view covers: null on the Mac (every project). */
-const threadsView = (c: Caller | 'rows', vaults: readonly VaultView[]): string[] | null => (c === 'desktop' ? null : vaults.map((v) => v.name));
-
-/** The Threads model of one scan in a caller's view; null when Threads could not be read. */
-function threadsModelFor(c: Caller | 'rows', vaults: readonly VaultView[]): ThreadsWidgetModel | null {
-  try { return threadsWidgetModel(deps.threadsUnread(threadsView(c, vaults), deps.home()), deps.now()); } catch { return null; }
+/** The agents model of the projects a caller sees (D1-D4); null when they could not be read. */
+async function agentsModelFor(vaults: readonly VaultView[]): Promise<AgentsWidgetModel | null> {
+  try { return agentsWidgetModel(agentFaces(await deps.agentRows(vaults.map((v) => ({ name: v.name, path: v.path }))))); } catch { return null; }
 }
 
-function threadsItem(slotSize: BoardItem['size'] | undefined, entry: WidgetEntry, model: ThreadsWidgetModel | null): BoardItem {
+function threadsItem(slotSize: BoardItem['size'] | undefined, entry: WidgetEntry, model: AgentsWidgetModel | null): BoardItem {
   const sizes = [...THREADS_SIZES];
   return {
     source: 'dc', key: THREADS_SOURCE, vault: '', scope: 'threads', id: THREADS_ID, title: THREADS_WORDS.title,
     size: sizeOf(slotSize, sizes), sizes, state: 'on', doc: null, image: null,
     fetchedAt: model ? new Date(deps.now()).toISOString() : null,
     error: model ? null : { code: 'read_failed', text: THREADS_WORDS.failed },
-    count: model?.count ?? 0, threads: model,
+    count: model ? model.faces.reduce((n, f) => n + f.n, 0) : 0, agents: model,
     installed: !!entry.keySha256, oldCopy: isOldCopy(entry), every: DC_EVERY,
   };
 }
@@ -370,7 +366,7 @@ export async function buildBoard(c: Caller, opts: { seed?: boolean } = {}): Prom
     if (entry.dc && isThreadsDc(entry.dc)) {
       // Threads spans every project the caller sees; with none, there is nothing to show.
       if (slot.id !== THREADS_ID || slot.source !== THREADS_SOURCE || !vaults.length) continue;
-      items.push(threadsItem(slot.size, entry, threadsModelFor(c, vaults)));
+      items.push(threadsItem(slot.size, entry, await agentsModelFor(vaults)));
       continue;
     }
     const lab = dcLabOf(entry);
@@ -759,21 +755,28 @@ function liveVault(store: WidgetStore, source: string): VaultView | null {
   return visibleVaults('rows').find((v) => v.root === vault && dcSourceKey(v.path) === source) ?? null;
 }
 
-// ─── The Threads widget's Home Screen answer (threads-widget T4, T4b) ───────
+// ─── The agents widget's Home Screen answer (threads-sohbet-listesi C2) ───────
 
-/** A face as the Scriptable copy draws it: a picture key into `imgs`, else the figure, else initials. */
+/** A face as the Scriptable copy draws it: a round picture key into `imgs`, else the figure, else initials. */
 export interface HomeLook { img?: string; figure?: AgentFace; initials: string; tone: number }
-export type HomeAttach = { kind: 'image'; img?: string } | { kind: 'file'; ext: string };
-export interface HomeThreads {
+/** One face of the Home Screen copy: names and counts only, and the phone link it opens as data. */
+export interface HomeAgent { name: string; kind: 'super' | 'member'; n: number; asking: boolean; look: HomeLook; open: string }
+export interface HomeAgents { faces: HomeAgent[]; more: number }
+/**
+ * The answer an older copy of the script still draws (D5, the copy already on his phone): the same
+ * agents as faces with their counts, initials only (its own corner paint would bake a colour), no
+ * posts. `count` is only its "anything to draw" test: the faces' number, never an unread figure.
+ */
+export interface HomeThreadsCompat {
   count: number;
   priority: boolean;
   more: number;
-  faces: Array<{ who: string; project: string; n: number; priority: boolean; look: HomeLook; attach?: HomeAttach; open?: string }>;
-  posts: Array<{ who: string; project: string; at: string; title: string; snippet: string; priority: boolean; look: HomeLook; attach?: HomeAttach; ref?: string }>;
+  faces: Array<{ who: string; project: string; n: number; priority: boolean; look: { initials: string; tone: number } }>;
+  posts: [];
 }
 
-/** The answer's ceiling (D14): pictures are dropped, newest-last, until it fits. */
-export const THREADS_PAYLOAD_MAX = 256 * 1024;
+/** The answer's ceiling: round pictures are dropped, last face first, until it fits. */
+export const THREADS_PAYLOAD_MAX = 640 * 1024;
 
 function initialsTone(who: string): { initials: string; tone: number } {
   const letters = who.trim().split(/\s+/).filter(Boolean).map((w) => Array.from(w).find((ch) => /\p{L}|\p{N}/u.test(ch)) ?? '').filter(Boolean).slice(0, 2).join('');
@@ -783,48 +786,34 @@ function initialsTone(who: string): { initials: string; tone: number } {
 }
 
 /**
- * The Home Screen copy of the model: no path, no file name, no body past the snippet. Photos,
- * logos and pictures become keys into `imgs` (made by T4b; a failed one is simply absent); refs are
- * sent only when they parse, as data the script builds its own link from.
+ * The Home Screen copy of the agents model: no path, no file name, no message text (names and
+ * counts only). Photos and logos become keys into `imgs`: ROUND PNGs made on the Mac (C3), so the
+ * script never paints a corner. `open` is data the script checks and builds its own link from.
  */
-async function homeThreads(model: ThreadsWidgetModel, vaults: readonly VaultView[]): Promise<{ threads: HomeThreads; imgs: Record<string, string> }> {
-  const home = deps.home();
+async function homeAgents(model: AgentsWidgetModel, vaults: readonly VaultView[]): Promise<{ agents: HomeAgents; compat: HomeThreadsCompat; imgs: Record<string, string> }> {
   const rootOf = (project: string) => vaults.find((v) => v.name === project)?.contextRoot ?? null;
-  const jobs: Array<{ key: string; src: ThreadsImageSrc }> = [];
-  const keyOf = new Map<string, string>();
-  const want = (id: string, src: ThreadsImageSrc | null): string | undefined => {
-    if (!src) return undefined;
-    let key = keyOf.get(id);
-    if (!key) { key = `i${jobs.length}`; keyOf.set(id, key); jobs.push({ key, src }); }
-    return key;
-  };
+  const jobs: Array<{ key: string; src: Parameters<BoardDeps['faceImage']>[0] }> = [];
   const look = (l: FaceLook, who: string, project: string): HomeLook => {
     const base = initialsTone(who);
     const cr = rootOf(project);
-    if ('photo' in l) return { ...base, ...(l.figure ? { figure: l.figure } : {}), img: cr ? want(`p:${project}:${l.photo.slug}`, { kind: 'photo', contextRoot: cr, slug: l.photo.slug }) : undefined };
+    const want = (src: Parameters<BoardDeps['faceImage']>[0]): string => { const key = `i${jobs.length}`; jobs.push({ key, src }); return key; };
+    if ('photo' in l) return { ...base, ...(l.figure ? { figure: l.figure } : {}), ...(cr ? { img: want({ kind: 'photo', contextRoot: cr, slug: l.photo.slug }) } : {}) };
     if ('figure' in l) return { ...base, figure: l.figure };
-    if ('logo' in l) return { ...base, img: cr ? want(`l:${project}`, { kind: 'logo', contextRoot: cr }) : undefined };
+    if ('logo' in l) return { ...base, ...(cr ? { img: want({ kind: 'logo', contextRoot: cr }) } : {}) };
     return { initials: l.initials, tone: l.tone };
   };
-  const attach = (a: Attach | undefined): HomeAttach | undefined => {
-    if (!a) return undefined;
-    if (a.kind === 'file') return { kind: 'file', ext: a.ext };
-    const cr = rootOf(a.vault);
-    return { kind: 'image', ...(cr ? { img: want(`a:${a.vault}:${a.path}`, { kind: 'attach', contextRoot: cr, path: a.path }) } : {}) };
-  };
-  const ref = (r: string): string | undefined => (deps.refOk(r, home) ? r : undefined);
-  const clean = <T extends object>(o: T): T => JSON.parse(JSON.stringify(o)) as T;
-  const threads: HomeThreads = clean({
-    count: model.count,
-    priority: model.priority,
-    more: model.more,
-    faces: model.faces.map((f) => ({ who: f.who, project: f.project, n: f.n, priority: f.priority, look: look(f.look, f.who, f.project), attach: attach(f.attach), open: ref(f.open) })),
-    posts: model.posts.map((p) => ({ who: p.who, project: p.project, at: p.at, title: p.title, snippet: p.snippet, priority: p.priority, look: look(p.look, p.who, p.project), attach: attach(p.attach), ref: ref(p.ref) })),
-  });
-  const made = await mapLimit(jobs, 2, async (j) => ({ key: j.key, uri: await deps.threadImage(j.src) }));
+  const faces: HomeAgent[] = model.faces.map((f) => ({ name: f.name, kind: f.kind, n: f.n, asking: f.asking, look: look(f.look, f.name, f.vault), open: f.open }));
+  const made = await mapLimit(jobs, 2, async (j) => ({ key: j.key, uri: await deps.faceImage(j.src) }));
   const imgs: Record<string, string> = {};
-  for (const m of made) if (m.uri && m.uri.startsWith('data:image/jpeg;base64,')) imgs[m.key] = m.uri;
-  return { threads, imgs };
+  for (const m of made) if (m.uri && m.uri.startsWith('data:image/png;base64,')) imgs[m.key] = m.uri;
+  // A face whose picture did not come draws its figure or initials: its key leaves the answer.
+  for (const f of faces) if (f.look.img && !imgs[f.look.img]) delete f.look.img;
+  const compat: HomeThreadsCompat = {
+    count: faces.length, priority: faces.some((f) => f.asking), more: model.more,
+    faces: model.faces.slice(0, 8).map((f) => ({ who: f.name, project: f.vault, n: f.n, priority: f.asking, look: initialsTone(f.name) })),
+    posts: [],
+  };
+  return { agents: { faces, more: model.more }, compat, imgs };
 }
 
 async function threadsRows(res: ServerResponse, entry: WidgetEntry, asked: string): Promise<void> {
@@ -832,14 +821,19 @@ async function threadsRows(res: ServerResponse, entry: WidgetEntry, asked: strin
   const vaults = visibleVaults('rows');
   if (!vaults.length) { gone(res); return; }
   const widget = { id: THREADS_ID, title: THREADS_WORDS.title, sizes: [...THREADS_SIZES], every: DC_EVERY };
-  const head = { v: 1, app: { name: 'dreamcontext' }, widget, every: DC_EVERY };
-  const model = threadsModelFor('rows', vaults);
-  // A failed read sends no threads: the script draws its last good copy, never a false "all read".
-  if (!model) { sendRows(res, 200, { ...head, fetchedAt: null, threads: null, error: { code: 'read_failed', text: 'Okunamadı' } }); return; }
-  const { threads, imgs } = await homeThreads(model, vaults);
-  const body = { ...head, fetchedAt: new Date(deps.now()).toISOString(), threads, imgs };
+  // `v: 1` stays: the copy already on his phone reads only v1 answers (D5, no step for him).
+  const head = { v: 1, kind: 'agents', app: { name: 'dreamcontext' }, widget, every: DC_EVERY };
+  const model = await agentsModelFor(vaults);
+  // A failed read sends no faces: the script draws its last good copy, never an empty grid.
+  if (!model) { sendRows(res, 200, { ...head, fetchedAt: null, agents: null, threads: null, error: { code: 'read_failed', text: 'Okunamadı' } }); return; }
+  const { agents, compat, imgs } = await homeAgents(model, vaults);
+  const body = { ...head, fetchedAt: new Date(deps.now()).toISOString(), agents, threads: compat, imgs };
   const keys = Object.keys(imgs);
-  while (keys.length && Buffer.byteLength(JSON.stringify(body)) > THREADS_PAYLOAD_MAX) delete imgs[keys.pop()!];
+  while (keys.length && Buffer.byteLength(JSON.stringify(body)) > THREADS_PAYLOAD_MAX) {
+    const k = keys.pop()!;
+    delete imgs[k];
+    for (const f of agents.faces) if (f.look.img === k) delete f.look.img;
+  }
   sendRows(res, 200, body);
 }
 
@@ -850,6 +844,7 @@ async function threadsInstall(req: IncomingMessage, res: ServerResponse, ip: str
   if (!isThreadsDc(entry?.dc) || !entry?.on || !entry.widgets?.[THREADS_ID]?.on || !visibleVaults('rows').length || !deps.fixedHost() || !origin) {
     failed(ip); sendPage(res, 410, gonePage(lang), true); return;
   }
+  // The script keeps its old name: saved over the copy he has, his widget picks it up with no step.
   const name = 'dreamcontext Threads';
   const key = newWidgetKey();
   let script: string;

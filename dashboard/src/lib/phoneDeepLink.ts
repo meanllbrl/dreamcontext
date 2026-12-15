@@ -10,7 +10,14 @@ export interface InsightDeepLink { kind: 'insight'; key: string; refresh: boolea
 /** A Home Screen widget's own tap (owner 2026-12-12, never Scriptable): `#widgets/w/<source>/<id>`
  *  opens what the same widget opens on the Widgets tab; an empty id = that source's first widget. */
 export interface WidgetDeepLink { kind: 'widget'; key: string; id: string }
-export type PhoneDeepLink = InsightDeepLink | WidgetDeepLink;
+/** An agent's chat (plan threads-sohbet-listesi C5): the agents widget's face, a Threads
+ *  conversation's chat button. `slug` null = the project's Super. */
+export interface ChatDeepLink { kind: 'chat'; vault: string; slug: string | null }
+/** The Chats list itself (the agents widget's "+N" and small size). */
+export interface ChatsDeepLink { kind: 'chats' }
+export type PhoneDeepLink = InsightDeepLink | WidgetDeepLink | ChatDeepLink | ChatsDeepLink;
+/** The links the Widgets tab acts on. */
+export type WidgetsDeepLink = InsightDeepLink | WidgetDeepLink;
 
 /**
  * What a link does against the board the phone has now (pure, D13). The first board may be the
@@ -33,12 +40,39 @@ export function deepLinkStep(
 const INSIGHT_LINK = /^#widgets\/insight\/([0-9a-f]{16})(\/yenile)?$/;
 const WIDGET_LINK = /^#widgets\/w\/([0-9a-f]{16})\/([a-z][a-z0-9-]{0,23})?$/;
 
+const CHAT_LINK = /^#chat\/([A-Za-z0-9._%-]{1,240})\/(super|member\/([a-z0-9-]{1,80}))$/;
+
 /** A hash as a deep link (pure), or null. */
 export function parseDeepLink(hash: string): PhoneDeepLink | null {
   const m = INSIGHT_LINK.exec(hash);
   if (m) return { kind: 'insight', key: m[1], refresh: !!m[2] };
   const w = WIDGET_LINK.exec(hash);
-  return w ? { kind: 'widget', key: w[1], id: w[2] ?? '' } : null;
+  if (w) return { kind: 'widget', key: w[1], id: w[2] ?? '' };
+  if (hash === '#chats') return { kind: 'chats' };
+  const c = CHAT_LINK.exec(hash);
+  if (!c) return null;
+  let vault: string;
+  try { vault = decodeURIComponent(c[1]); } catch { return null; }
+  if (!vault.trim() || /[\u0000-\u001f/]/.test(vault)) return null;
+  return { kind: 'chat', vault, slug: c[3] ?? null };
+}
+
+/** The phone link of an agent's chat (C5's grammar; the inverse of {@link parseDeepLink}). */
+export function chatHash(vault: string, slug: string | null): string {
+  return slug ? `#chat/${encodeURIComponent(vault)}/member/${slug}` : `#chat/${encodeURIComponent(vault)}/super`;
+}
+
+/**
+ * Which Chats row a chat link opens (pure): the project's Super row, or that member's row. The rows
+ * may not have come yet (a cold open): `wait` until they did (`loaded`), then a miss opens the
+ * Chats list instead (an agent that went away, a project not on this phone).
+ */
+export function chatLinkStep<R extends { kind: string; vault: string; slug?: string }>(
+  link: ChatDeepLink, rows: readonly R[], loaded: boolean,
+): { open: R | null; done: boolean } {
+  const hit = rows.find((r) => r.vault === link.vault && (link.slug === null ? r.kind === 'super' : r.kind === 'member' && r.slug === link.slug)) ?? null;
+  if (hit) return { open: hit, done: true };
+  return { open: null, done: loaded };
 }
 
 /**

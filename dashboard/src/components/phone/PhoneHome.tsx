@@ -18,7 +18,10 @@ import { PhoneTabBar, type PhoneTab } from './glass/PhoneTabBar';
 import { PhoneApps } from './PhoneApps';
 import { PhoneWidgets } from './PhoneWidgets';
 import { PhoneWidgetGallery } from './PhoneWidgetGallery';
-import { parseDeepLink, type PhoneDeepLink } from '../../lib/phoneDeepLink';
+import { chatLinkStep, parseDeepLink, type ChatDeepLink, type WidgetsDeepLink } from '../../lib/phoneDeepLink';
+
+/** How long a chat link waits for the Chats rows on a cold open before it gives up (stays on Chats). */
+const CHAT_LINK_WAIT_MS = 8_000;
 // The phone's shared glass rules (menus, info lists, their motion): components on the first
 // screen and in every part use them, so they land with the first screen, where PhoneSuperDoors
 // used to bring them in before the split.
@@ -143,7 +146,10 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   };
   // A Home Screen insight link (insight-widget D13): read at load and on every hash change, it
   // opens the Widgets tab, and the hash leaves the address so a reload or a share never repeats it.
-  const [deepLink, setDeepLink] = useState<PhoneDeepLink | null>(null);
+  const [deepLink, setDeepLink] = useState<WidgetsDeepLink | null>(null);
+  // An agent's chat (threads-sohbet-listesi C5): the agents widget's face, a Threads conversation's
+  // chat button. It opens on the Chats tab the way a row tap does, once that row is known.
+  const [chatLink, setChatLink] = useState<ChatDeepLink | null>(null);
   const deepRef = useRef(onDeepLink);
   deepRef.current = onDeepLink;
   useEffect(() => {
@@ -152,6 +158,13 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
       if (!link) return;
       window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
       setAdding(false);
+      if (link.kind === 'chat' || link.kind === 'chats') {
+        setTabState('chats');
+        writeSession(TAB_KEY, 'chats');
+        setChatLink(link.kind === 'chat' ? link : null);
+        deepRef.current?.();
+        return;
+      }
       setTabState('widgets');
       writeSession(TAB_KEY, 'widgets');
       setWidgetsBuilt(true);
@@ -230,6 +243,22 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
     const title = phoneRowTitle(r, t('phone.row.untitled'));
     onIntent(r.vault, rowIntent(r), { title, sub: r.vault, avatar: rowAvatar(r, title, chats.logos, 32) });
   };
+  // A chat link opens its row exactly as a tap does; a cold open waits for the rows (at most
+  // CHAT_LINK_WAIT_MS), and a link to an agent this phone does not list leaves him on Chats.
+  const openRef = useRef(open);
+  openRef.current = open;
+  const rowsLoaded = chats.liveAnswered && all.length > 0;
+  useEffect(() => {
+    if (!chatLink) return;
+    const step = chatLinkStep(chatLink, all, rowsLoaded);
+    if (step.open) openRef.current(step.open);
+    if (step.done) setChatLink(null);
+  }, [chatLink, all, rowsLoaded]);
+  useEffect(() => {
+    if (!chatLink) return undefined;
+    const timer = window.setTimeout(() => setChatLink(null), CHAT_LINK_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [chatLink]);
   const close = (r: PhoneRow) => { if (r.kind === 'open' && r.row.kind === 'tab') onIntent(r.vault, { kind: 'close-chat', id: r.row.id }); };
   const openSession = (vault: string, id: string) => { noteOpened(vault); onIntent(vault, { kind: 'open-session', sessionId: id }); };
   const pen = penProject(selected, lastOpened, projects);
