@@ -1,0 +1,61 @@
+/**
+ * Runs before any dashboard module: the page is the hands-free phone (the surface meta and the
+ * glass switch in index.html), the Mac has dictation, `/api/threads/targets` answers two agents,
+ * `/api/threads/say` records what was sent (`window.__said`). `?theme=dark|light`.
+ * The microphone: WebKit has no fake device, so `getUserMedia` answers a quiet oscillator.
+ */
+import { detailFor, feedFor, unread } from './feed';
+
+const w = window as unknown as Record<string, unknown>;
+const params = new URLSearchParams(location.search);
+localStorage.setItem('dreamcontext-theme', params.get('theme') === 'light' ? 'light' : 'dark');
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+const targets = [
+  { target: 'member:acme-storefront/scout', kind: 'member', name: 'Scout · Growth', project: 'acme-storefront', group: 'team', available: true },
+  { target: 'member:atlas-mobile/scribe', kind: 'member', name: 'Scribe', project: 'atlas-mobile', group: 'team', available: true },
+  { target: 'super:acme-storefront', kind: 'super', name: 'Super Agent', project: 'acme-storefront', group: 'super', available: true },
+];
+
+const said: unknown[] = [];
+w.__said = said;
+const realFetch = window.fetch.bind(window);
+window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  const path = url.replace(/^https?:\/\/[^/]+/, '');
+  if (!path.startsWith('/api/')) return realFetch(input, init);
+  if (path.startsWith('/api/agent/capabilities')) return json({ dictation: true });
+  if (path.startsWith('/api/threads/targets')) return json({ targets });
+  if (path.startsWith('/api/threads/say')) { said.push(JSON.parse(String(init?.body ?? 'null'))); return json({ ok: true, handoffs: [] }, 202); }
+  // `?view=window` (telefon A): the whole Threads window over a sample feed.
+  if (path.startsWith('/api/threads/unread')) return json(unread);
+  if (path.startsWith('/api/threads/read')) { ((window as unknown as { __seen?: string[] }).__seen ??= []).push(String(init?.body ?? '')); return json({ ok: true }); }
+  if (path === '/api/threads' || path.startsWith('/api/threads?')) return json(feedFor(new URL(url, location.href).searchParams));
+  if (path.startsWith('/api/threads/')) {
+    const ref = decodeURIComponent(path.slice('/api/threads/'.length).split('?')[0]);
+    const d = detailFor(ref);
+    return d ? json(d) : json({ error: 'not_found' }, 404);
+  }
+  if (path.startsWith('/api/agent/voice/stt')) return new Promise<Response>(() => {});
+  return json({});
+}) as typeof fetch;
+
+if (navigator.mediaDevices) {
+  navigator.mediaDevices.getUserMedia = async () => {
+    const ctx = new AudioContext();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    // A wobbling level so the recorder's meter moves.
+    const lfo = ctx.createOscillator();
+    const lfoGain = ctx.createGain();
+    lfo.frequency.value = 3; lfoGain.gain.value = 0.4;
+    lfo.connect(lfoGain).connect(gain.gain);
+    gain.gain.value = 0.5;
+    const dest = ctx.createMediaStreamDestination();
+    osc.connect(gain).connect(dest);
+    osc.start(); lfo.start();
+    return dest.stream;
+  };
+}

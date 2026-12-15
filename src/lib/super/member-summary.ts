@@ -51,6 +51,7 @@ export function summarizeMember(
     ...(stored ? { lastLine: stored } : {}),
   };
   if (!s) return base;
+  if (s.session) base.session = s.session;
   // What waits for the member's Super to be attached (plan-r10 1): main's requests and replies
   // the pump has not carried yet. A spawn signal for the window, never part of the owner's count.
   const pending = s.queue.filter((q) => (q.kind === 'request' || q.kind === 'reply') && q.state === 'pending').length;

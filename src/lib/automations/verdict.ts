@@ -44,6 +44,8 @@ import { homedir } from 'node:os';
 import { win32PowerShell } from '../proc.js';
 import { effectivePattern } from '../agents/agent-sync.js';
 import { buildOwnerBlock, type OwnerRef } from '../agents/owner-block.js';
+import { buildWatchBlock, headlessCaps, type SessionCaps } from '../agents/watch-block.js';
+import { RUN_MEMBER_ENV, sessionMember } from '../agents/session-member.js';
 import { acquireFileLock, releaseFileLock } from '../file-lock.js';
 import { accountEnvFor } from '../claude-accounts.js';
 import { ensureSandbox } from '../claude-account-sandbox.js';
@@ -529,7 +531,7 @@ function boardParts(turn: TurnBoardContext): string[] {
 }
 
 /** A resume's board-only envelope: null for any other agent. */
-interface ResumeScope {
+export interface ResumeScope {
   scope: BoardScope;
   paths: ScopePaths;
 }
@@ -924,6 +926,40 @@ export async function resumeWithAnswer(
   }
 }
 
+/**
+ * The member a resume speaks as (plan uye-insight-izleme D8): `[RUN_MEMBER_ENV]` computed exactly
+ * as the run spawn does, for a resume that is neither board-only nor light; `{}` otherwise.
+ */
+export function resumeMemberEnv(contextRoot: string, m: Pick<AutomationManifest, 'agent' | 'slug'>, boardOnly: unknown, light: boolean): Record<string, string> {
+  if (boardOnly || light) return {};
+  try {
+    const who = sessionMember({ [RUN_MEMBER_ENV]: m.agent || m.slug }, contextRoot)?.slug ?? '';
+    return who ? { [RUN_MEMBER_ENV]: who } : {};
+  } catch { return {}; }
+}
+
+/**
+ * The WHAT YOU WATCH block of a resumed turn (a thread reply, a direct message), with the caps of
+ * the envelope this resume really spawns with and, beside them, those of the run it resumes. ''
+ * on any miss. Never throws.
+ */
+export function resumeWatchBlock(contextRoot: string, m: AutomationManifest, resume: ResumeScope | null, light: boolean, nonce: string | null, home?: string): string {
+  try {
+    const member = m.agent || m.slug;
+    const allowedTools = resume ? boardScopeArgs(resume.scope, resume.paths) : null;
+    const scopeVars = resume ? scopeEnv(resume.scope, resume.paths) : {};
+    const capsFor = (isLight: boolean): SessionCaps => headlessCaps({
+      tool: m.tool ?? null, light: isLight, allowedTools,
+      childEnv: { ...process.env, ...resumeMemberEnv(contextRoot, m, resume, isLight), ...scopeVars },
+      contextRoot, member, ...(home ? { home } : {}),
+    });
+    const caps = capsFor(light);
+    // A light job names no command at all, the "cannot" line included.
+    const firstCaps = light ? null : capsFor(false);
+    return buildWatchBlock({ projectRoot: dirname(contextRoot), member, ...(home ? { home } : {}) }, { caps, nonce, firstCaps });
+  } catch { return ''; }
+}
+
 /** The resume spawn both an answer and a talk share — sidecar-before-await
  *  contract, the resume envelope, `buildResumeArgs`. `fireAt` is the fire this
  *  resume belongs to: the asking run's for an answer, the moment of the
@@ -969,6 +1005,9 @@ function spawnSessionResume(
   // the caller: nothing in `opts.env` can name a board, a self or a scratch folder.
   const scopeVars = resume ? scopeEnv(resume.scope, resume.paths) : {};
   const scopeArgs = resume ? boardScopeArgs(resume.scope, resume.paths) : openHome ? openBoardArgs() : null;
+  // D8: a resume that is not board-only and not light speaks as the run's member, as the run
+  // spawn does, so what the resumed run was told it can do (bind, its own scorecard) still holds.
+  const memberVars = resumeMemberEnv(contextRoot, m, resume, opts.override?.light === true);
   // Never an "Only mine" account (account protection): the owner's reply resumes agent work, so
   // it leaves the accounts they keep for themself alone; the threshold does not gate it.
   // Another tool resumes through its adapter (plan gemini-esitlik D12): `runHeadless` with the
@@ -1075,7 +1114,7 @@ function spawnSessionResume(
       cwd: projectRoot,
       ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(account ? { account } : {}),
       resume: sessionId,
-      env: { ...process.env, DREAMCONTEXT_WINDOW_TOKEN: undefined, DREAMCONTEXT_WINDOW_URL: undefined, PATH: cliAwarePath(claudeAwarePath()), ...hints },
+      env: { ...process.env, DREAMCONTEXT_WINDOW_TOKEN: undefined, DREAMCONTEXT_WINDOW_URL: undefined, PATH: cliAwarePath(claudeAwarePath()), ...hints, ...memberVars },
     }, {
       timeoutMs, ...(opts.log ? { log: opts.log } : {}), now: nowFn,
       // P1: the adapter's group gets this turn's sidecar the moment it exists; the timeout stops it.
@@ -1095,7 +1134,7 @@ function spawnSessionResume(
       // meaning a resume could be billed to, and read the usage of, whichever account the
       // dashboard process happened to be started under. The hints spread after it cannot
       // clobber `CLAUDE_CONFIG_DIR`: the filter above admits no such key.
-      env: { ...accountEnvFor(account.configDir, opts.home), ...hints, ...scopeVars },
+      env: { ...accountEnvFor(account.configDir, opts.home), ...hints, ...memberVars, ...scopeVars },
       // Only a board-only envelope goes without MCP: a home board that does not limit keeps it.
       sharedMcpHome: resume && !opts.override?.light ? undefined : opts.home ?? homedir(),
       spawnImpl: opts.spawnImpl,
@@ -1135,7 +1174,7 @@ export interface TalkOutcome {
   costUsd?: number | null;
 }
 
-function buildMessagePreamble(message: string, turn?: TurnBoardContext | null): string {
+function buildMessagePreamble(message: string, turn?: TurnBoardContext | null, watched: string = ''): string {
   if (turn) {
     // A board turn: the human's message moves last, fenced with this turn's nonce, after
     // the board material it must outrank.
@@ -1147,6 +1186,7 @@ function buildMessagePreamble(message: string, turn?: TurnBoardContext | null): 
       'is delivered back to the human on their phone, so write it as a direct, plain-text reply with no',
       'meta-commentary and no markdown tables.',
       ...boardParts(turn),
+      ...(watched ? ['', watched] : []),
       '',
       `--- THE HUMAN'S MESSAGE (verbatim)${n} ---`,
       message.trim(),
@@ -1155,6 +1195,7 @@ function buildMessagePreamble(message: string, turn?: TurnBoardContext | null): 
   }
   return [
     'This is a scheduled dreamcontext automation resuming because the HUMAN WHO OPERATES IT sent it a message.',
+    ...(watched ? ['', watched] : []),
     '',
     "--- THE HUMAN'S MESSAGE (verbatim) ---",
     message.trim(),
@@ -1189,6 +1230,8 @@ export function buildThreadMessagePreamble(
   turn?: TurnBoardContext | null,
   /** Whose owner block rides beside the notes (plan uye-karnesi D8). Absent ⇒ none. */
   owner?: OwnerRef | null,
+  /** The member's WHAT YOU WATCH block for this reply (`resumeWatchBlock`). Absent ⇒ none. */
+  watched: string = '',
 ): string {
   const n = markerNonce(turn?.nonce);
   // ORDER IS LOAD-BEARING, the same rule as a run's prompt: framing and instructions, then
@@ -1216,6 +1259,7 @@ export function buildThreadMessagePreamble(
     ...(turn ? boardParts(turn) : []),
     ...(pattern ? ['', pattern] : []),
     ...(owned ? ['', owned] : []),
+    ...(watched ? ['', watched] : []),
     ...(learning ? ['', learning] : []),
     '',
     `--- THE HUMAN'S MESSAGE (verbatim)${n} ---`,
@@ -1319,6 +1363,9 @@ export async function resumeWithMessage(
     // direct message only in a board turn, so an ordinary one stays exactly as it was.
     const { turn, display } = buildBoardTurn(contextRoot, resume?.scope ?? envelope.home, opts.board, text);
     const messageText = display ?? text;
+    // A thread reply always has a nonce; a direct message only in a board turn.
+    const threadTurn = thread ? turn ?? { nonce: newTurnNonce(), board: '', refs: '' } : turn;
+    const watched = resumeWatchBlock(contextRoot, envelope.manifest, resume, opts.override?.light === true, threadTurn?.nonce ?? null, opts.home);
     const execution = await spawnSessionResume(
       contextRoot,
       envelope.manifest,
@@ -1329,10 +1376,11 @@ export async function resumeWithMessage(
           messageText,
           // The agent's notes as THIS machine adopted them (B1-6), never a synced edit from elsewhere.
           { ...envelope.manifest, pattern: effectivePattern(contextRoot, envelope.manifest.agent || slug, envelope.manifest.pattern ?? '') },
-          turn ?? { nonce: newTurnNonce(), board: '', refs: '' },
+          threadTurn,
           { projectRoot: dirname(contextRoot), member: envelope.manifest.agent || slug, home: opts.home },
+          watched,
         )
-        : buildMessagePreamble(messageText, turn),
+        : buildMessagePreamble(messageText, turn, watched),
       opts,
       resume,
       held.slot,

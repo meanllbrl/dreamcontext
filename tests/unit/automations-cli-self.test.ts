@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { refuseOtherAgent } from '../../src/cli/commands/automations.js';
+import { newAutomationTool, refuseOtherAgent } from '../../src/cli/commands/automations.js';
 import { AGENT_SELF_ENV } from '../../src/lib/automations/types.js';
 
 /**
@@ -8,6 +8,23 @@ import { AGENT_SELF_ENV } from '../../src/lib/automations/types.js';
  * The integration suite proves it end to end through the built CLI; this pins
  * the decision itself, including the empty-value case, without a build.
  */
+describe('new standalone automation tool', () => {
+  const env = { DREAMCONTEXT_AGENT_TOOL: 'codex' };
+  it('inherits Codex only in its chat and respects explicit choices', () => {
+    expect(newAutomationTool({}, env)).toEqual({ tool: 'codex' });
+    expect(newAutomationTool({}, {})).toEqual({});
+    expect(newAutomationTool({ tool: 'claude' }, env)).toEqual({});
+    expect(newAutomationTool({ tool: 'gemini' }, env)).toEqual({ tool: 'antigravity' });
+    const pin = { tool: 'codex', account: 'acct-1a2b3c' };
+    expect(newAutomationTool(pin, {})).toEqual(pin);
+  });
+  it('does not fall back to Claude or discard invalid pins', () => {
+    expect(() => newAutomationTool({ tool: 'codez' }, env)).toThrow();
+    expect(() => newAutomationTool({ account: '../other' }, env)).toThrow();
+    expect(() => newAutomationTool({ tool: 'claude', account: 'acct-1a2b3c' }, env)).toThrow();
+  });
+});
+
 describe('refuseOtherAgent', () => {
   afterEach(() => {
     process.exitCode = undefined;

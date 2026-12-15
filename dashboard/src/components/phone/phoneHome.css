@@ -1,0 +1,427 @@
+/*
+ * The phone's home (plan pwa-liquid-glass W2 lane A, pwa-02/03/06/07): the host the window draws
+ * it in, the list, the skeleton, the empty state, Earlier chats, the Apps grid, the Mac disc and
+ * its sheet. EVERY rule is scoped under body[data-phone-glass] (C1): at the desktop nothing here
+ * matches. Colours come from tokens.css only.
+ */
+
+/* ─── The host: the whole screen on a phone, a 360 px column on an upright tablet ─── */
+body[data-phone-glass] .pg-home-host {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: var(--app-top, 0px);
+  height: var(--app-h, 100dvh);
+  z-index: 35;
+  display: flex;
+}
+/* The list stays mounted under an open chat and moves aside instead of going (owner 2026-12-06,
+   his Telegram comparison): a row tap slides it away to the left as the chat comes up, back slides
+   it in again, and a finger from the chat's left edge pulls it along (`--pg-pull`, 0..1,
+   usePhoneEdgeBack.ts). iOS's own sheet curve. */
+body[data-phone-glass='phone'] .pg-home-host {
+  --pg-nav-ease: var(--pg-ease-spring);
+  background: var(--color-bg);
+  transition: transform var(--pg-dur-slow) var(--pg-nav-ease), opacity var(--pg-dur-slow) var(--pg-nav-ease), visibility 0s linear 0s;
+}
+body[data-phone-glass='phone'] .pg-home-host[data-shown='false'] {
+  transform: translateX(-30%);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: transform var(--pg-dur-slow) var(--pg-nav-ease), opacity var(--pg-dur-bar) var(--pg-nav-ease), visibility 0s linear var(--pg-dur-slow);
+}
+body[data-phone-glass='phone'] .pg-home-host[data-pull] {
+  visibility: visible;
+  transform: translateX(calc(-30% * (1 - var(--pg-pull, 0))));
+  opacity: var(--pg-pull, 0);
+}
+body[data-phone-glass='phone'] .pg-home-host[data-pull='drag'] { transition: none; }
+/* An edge drag that locked sideways: the chat under it holds still (usePhoneEdgeBack, which no
+   longer cancels the touch: its listener is passive so no finger ever waits for the script). */
+html[data-edge-pull] body[data-phone-glass='phone'] .chat-scroll { overflow-y: hidden; }
+body[data-phone-glass='phone'] .pg-home-host[data-pull='settle'] {
+  transition: transform var(--pg-dur-settle) var(--pg-nav-ease), opacity var(--pg-dur-settle) var(--pg-nav-ease), visibility 0s;
+}
+body[data-phone-glass='tablet'] .pg-home-host {
+  position: relative;
+  inset: auto;
+  height: auto;
+  z-index: 2;
+  flex: 0 0 360px;
+  width: 360px;
+  min-height: 0;
+  border-right: 1px solid var(--pg-line);
+}
+body[data-phone-glass] .pg-home {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--pg-ink);
+  background: var(--color-bg);
+}
+/* The tab deck (owner 2026-12-11, his reference recording): Chats and Apps side by side, each a
+   whole page, moved by a transform only. A tap on a tab to the right slides the new page in from
+   the right while the old one leaves to the left; the way back slides the other way. The header
+   and the bar stay put. A page off screen goes hidden once it has left (scroll kept, not focusable).
+   300 ms on iOS's own sheet curve, the same one the home uses to make way for a chat. */
+body[data-phone-glass] .pg-tab-deck {
+  --pg-tab-dur: var(--pg-dur-nav);
+  --pg-tab-ease: var(--pg-ease-spring);
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  overflow: clip;
+}
+body[data-phone-glass] .pg-tab-page {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  transform: translate3d(calc(var(--pg-tab-off, 0) * 100%), 0, 0);
+  backface-visibility: hidden;
+  visibility: hidden;
+  transition: transform var(--pg-tab-dur) var(--pg-tab-ease), visibility 0s linear var(--pg-tab-dur);
+}
+body[data-phone-glass] .pg-tab-page[data-on] {
+  visibility: visible;
+  transition: transform var(--pg-tab-dur) var(--pg-tab-ease), visibility 0s;
+}
+/* Threads, the last tab (owner 12 Dec: the bar stays in Threads, Slack's way): it has its own glass
+   header, so its page covers the home's header too and slides in over the whole screen, under the
+   bar. The home's header leaves with the page it heads, the same distance, the same curve. */
+body[data-phone-glass] .pg-tab-page--cover {
+  --pg-tab-dur: var(--pg-dur-nav);
+  --pg-tab-ease: var(--pg-ease-spring);
+  z-index: 3;
+  background: var(--color-bg);
+}
+body[data-phone-glass] .pg-home > .pg-app-header {
+  transition: transform var(--pg-dur-nav) var(--pg-ease-spring), visibility 0s linear 0s;
+}
+body[data-phone-glass] .pg-home[data-tab='threads'] > .pg-app-header {
+  transform: translate3d(-100%, 0, 0);
+  visibility: hidden;
+  transition: transform var(--pg-dur-nav) var(--pg-ease-spring), visibility 0s linear var(--pg-dur-nav);
+}
+/* The bar steps away (slides down) inside a thread, and while the keyboard is up in Threads. */
+body[data-phone-glass] .pg-tab-bar { transition: transform var(--pg-dur-bar) var(--pg-ease-spring), opacity var(--pg-dur-fade) var(--pg-ease); }
+body[data-phone-glass] .pg-tab-bar[data-away],
+body[data-phone-glass] .window-chrome[data-keyboard='true'] .pg-home[data-tab='threads'] .pg-tab-bar {
+  transform: translate3d(0, calc(100% + 8px), 0);
+  opacity: 0;
+}
+body[data-phone-glass] .pg-tab-bar[data-away] .pg-tab-bar-cap,
+body[data-phone-glass] .window-chrome[data-keyboard='true'] .pg-home[data-tab='threads'] .pg-tab-bar-cap { pointer-events: none; }
+body[data-phone-glass] .pg-home-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overscroll-behavior-x: none;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y pinch-zoom;
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 96px);
+}
+body[data-phone-glass] .pg-home-pane { animation: pg-fade var(--pg-dur-base) var(--pg-ease); }
+/* The pages (owner 2026-12-06, his Telegram reference): the strip's items side by side in one
+   native scroll-snap row. The finger drags the row itself, iOS settles it on a page with its own
+   momentum; up and down scroll the page under the finger. A page is never rebuilt, so it never
+   fades in. */
+body[data-phone-glass] .pg-pager {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+body[data-phone-glass] .pg-pager::-webkit-scrollbar { display: none; }
+body[data-phone-glass] .pg-pager > .pg-page {
+  flex: 0 0 100%;
+  width: 100%;
+  min-width: 0;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  touch-action: pan-x pan-y pinch-zoom;
+}
+body[data-phone-glass] .pg-page > .pg-home-pane { animation: none; }
+@keyframes pg-fade { from { opacity: 0; } to { opacity: 1; } }
+body[data-phone-glass] .pg-pen-gap { width: 44px; height: 44px; flex: none; }
+
+/* The search field's clear. */
+body[data-phone-glass] .pg-search-x {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-right: -8px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--pg-fill);
+  color: var(--pg-ink-muted);
+}
+body[data-phone-glass] .pg-search input[type='search']::-webkit-search-cancel-button { display: none; }
+
+/* ─── The list ─── */
+body[data-phone-glass] .pg-list { display: flex; flex-direction: column; padding: 4px 0 0; }
+body[data-phone-glass] .pg-hit {
+  background: var(--color-accent-soft);
+  color: inherit;
+  border-radius: 3px;
+}
+body[data-phone-glass] .pg-list-note {
+  margin: 12px 16px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--pg-ink-muted);
+}
+body[data-phone-glass] .pg-section-h {
+  margin: 16px 16px 4px;
+  font: 600 13px/18px var(--font-family-text);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--pg-ink-faint);
+}
+
+/* Skeleton rows: the real row's height, so nothing jumps when the list lands. */
+body[data-phone-glass] .pg-skel-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 76px;
+  padding: 0 16px;
+}
+body[data-phone-glass] .pg-skel-c {
+  width: 56px;
+  height: 56px;
+  flex: none;
+  border-radius: var(--radius-full);
+  background: var(--pg-fill);
+}
+body[data-phone-glass] .pg-skel-b { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+body[data-phone-glass] .pg-skel-b i { display: block; height: 14px; width: 70%; border-radius: 7px; background: var(--pg-fill); }
+body[data-phone-glass] .pg-skel-b i + i { height: 12px; width: 45%; }
+body[data-phone-glass] .pg-skel-c,
+body[data-phone-glass] .pg-skel-b i,
+body[data-phone-glass] .pg-app-skel { animation: var(--dc-motion-status-name, pg-pulse) 1.2s ease-in-out infinite alternate; animation-play-state: var(--dc-motion-play, running); }
+
+/* The tapped chat while it lands (PhoneChatOpening.tsx): its header at once, a conversation's
+   skeleton under it and the composer's place, in the chat's own frame, under the home. */
+body[data-phone-glass] .pg-opening {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: var(--app-top, 0px);
+  height: var(--app-h, 100dvh);
+  z-index: 34;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-bg);
+}
+body[data-phone-glass] .pg-opening .pg-nav-header { flex: 0 0 auto; }
+body[data-phone-glass] .pg-opening-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 0 16px 16px;
+  overflow: hidden;
+}
+body[data-phone-glass] .pg-opening-b { display: block; width: 68%; height: 44px; border-radius: 18px; background: var(--pg-fill); }
+body[data-phone-glass] .pg-opening-b--short { width: 42%; }
+body[data-phone-glass] .pg-opening-b[data-side='end'] { align-self: flex-end; }
+body[data-phone-glass] .pg-opening-cmp {
+  flex: 0 0 auto;
+  height: 48px;
+  margin: 0 12px calc(env(safe-area-inset-bottom, 0px) + 8px);
+  border-radius: var(--radius-full);
+  background: var(--pg-fill);
+}
+body[data-phone-glass] .pg-opening-b { animation: var(--dc-motion-status-name, pg-pulse) 1.2s ease-in-out infinite alternate; animation-play-state: var(--dc-motion-play, running); }
+@keyframes pg-pulse { from { opacity: 0.55; } to { opacity: 1; } }
+
+/* The empty state (pwa-01 `empty-state`): only after an answered, empty read. */
+body[data-phone-glass] .pg-list--empty { display: flex; justify-content: center; }
+body[data-phone-glass] .pg-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 32px;
+}
+body[data-phone-glass] .pg-empty b { font: 600 17px/22px var(--font-family-text); color: var(--pg-ink); }
+body[data-phone-glass] .pg-empty p { margin: 8px 0 0; font-size: 15px; line-height: 21px; color: var(--pg-ink-muted); }
+
+/* ─── Apps (pwa-06): the Mac's tiles, two columns ─── */
+body[data-phone-glass] .pg-apps {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 8px 16px 0;
+}
+body[data-phone-glass='tablet'] .pg-apps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+body[data-phone-glass] .pg-apps .app-tile {
+  position: relative;
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-secondary);
+}
+/* One line each at 390 px: the name and its state never wrap into the next card's rhythm. */
+body[data-phone-glass] .pg-apps .app-tile__open { width: 100%; }
+body[data-phone-glass] .pg-apps .app-tile__text { width: 100%; }
+body[data-phone-glass] .pg-apps .app-tile__name,
+body[data-phone-glass] .pg-apps .app-tile__sub { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+body[data-phone-glass] .pg-app-skel {
+  height: 170px;
+  border-radius: var(--radius-xl);
+  background: var(--pg-fill);
+}
+body[data-phone-glass] .app-tile__more {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--pg-ink-muted);
+}
+body[data-phone-glass] .app-tile__more:active { background: var(--pg-fill); }
+
+/* ─── The Mac disc (D12) ─── */
+body[data-phone-glass] .pg-mac-disc { position: relative; }
+body[data-phone-glass] .pg-mac-disc-dot {
+  position: absolute;
+  right: 8px;
+  bottom: 9px;
+  width: 9px;
+  height: 9px;
+  border-radius: var(--radius-full);
+  background: var(--pg-ink-faint);
+  box-shadow: 0 0 0 2px var(--color-bg);
+}
+body[data-phone-glass] .pg-mac-disc--awake .pg-mac-disc-dot { background: var(--pg-success); }
+body[data-phone-glass] .pg-mac-disc--checking .pg-mac-disc-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--pg-ink-faint), 0 0 0 2px var(--color-bg); }
+body[data-phone-glass] .pg-mac-disc--waking::after {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  border-radius: var(--radius-full);
+  border: 2px solid transparent;
+  border-top-color: var(--pg-primary);
+  animation: var(--dc-motion-status-name, pg-spin) 0.9s linear infinite;
+  animation-play-state: var(--dc-motion-play, running);
+}
+@keyframes pg-spin { to { transform: rotate(360deg); } }
+
+/* The disc's sheet. */
+body[data-phone-glass] .pg-disc-body { display: flex; flex-direction: column; gap: 4px; padding: 0 16px 16px; }
+/* A row keeps its own height in a short sheet (the sheet scrolls): shrunk, a two-line note ran
+   over the next row's line. */
+body[data-phone-glass] .pg-disc-body > * { flex-shrink: 0; }
+body[data-phone-glass] .pg-disc-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font: 600 15px/20px var(--font-family-text);
+  color: var(--pg-ink);
+}
+body[data-phone-glass] .pg-disc-state-dot { width: 9px; height: 9px; border-radius: var(--radius-full); background: var(--pg-success); }
+body[data-phone-glass] .pg-disc-state-dot--warm { background: var(--pg-waiting); }
+body[data-phone-glass] .pg-disc-state-dot--low { background: var(--pg-danger); }
+body[data-phone-glass] .pg-disc-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 52px;
+  border-top: 1px solid var(--pg-line);
+  font-size: 15px;
+}
+body[data-phone-glass] .pg-disc-row-l { color: var(--pg-ink); }
+body[data-phone-glass] .pg-disc-row-v { color: var(--pg-ink-muted); }
+body[data-phone-glass] .pg-disc-btn {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--pg-fill);
+  color: var(--pg-ink);
+  font: 600 15px/20px var(--font-family-text);
+}
+body[data-phone-glass] .pg-disc-note { flex-basis: 100%; margin: 4px 0; font-size: 13px; line-height: 18px; color: var(--pg-ink-muted); }
+body[data-phone-glass] .pg-seg {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: var(--radius-full);
+  background: var(--pg-fill);
+}
+body[data-phone-glass] .pg-seg-b {
+  min-height: 38px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--pg-ink-muted);
+  font: 500 14px/18px var(--font-family-text);
+}
+body[data-phone-glass] .pg-seg-b--on { background: var(--color-bg-secondary); color: var(--pg-ink); box-shadow: var(--pg-glass-shadow); }
+
+/* The window's refusal over an open chat. */
+body[data-phone-glass] .pg-shell-notice {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  top: calc(env(safe-area-inset-top, 0px) + 64px);
+  z-index: 45;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body[data-phone-glass] .pg-home-host { transition: none !important; }
+  /* No slide: the pages stay in place and cross-fade, short. */
+  body[data-phone-glass] .pg-tab-page {
+    transform: none;
+    opacity: 0;
+    transition: opacity var(--pg-dur-fast) linear, visibility 0s linear var(--pg-dur-fast);
+  }
+  body[data-phone-glass] .pg-tab-page[data-on] { opacity: 1; transition: opacity var(--pg-dur-fast) linear, visibility 0s; }
+  body[data-phone-glass] .pg-home > .pg-app-header,
+  body[data-phone-glass] .pg-home[data-tab='threads'] > .pg-app-header,
+  body[data-phone-glass] .pg-tab-bar { transition: none; }
+  body[data-phone-glass] .pg-home-pane,
+  body[data-phone-glass] .pg-skel-c,
+  body[data-phone-glass] .pg-skel-b i,
+  body[data-phone-glass] .pg-app-skel,
+  body[data-phone-glass] .pg-opening-b,
+  body[data-phone-glass] .pg-mac-disc--waking::after { animation: none; }
+}
+body[data-phone-glass] .pg-haptic-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 12px 0; }
+body[data-phone-glass] .pg-haptik-page { min-height: 100dvh; padding: calc(env(safe-area-inset-top) + 16px) 0 24px; background: var(--color-bg); color: var(--pg-ink); }
+body[data-phone-glass] .pg-haptik-page > h1 { padding: 0 16px 8px; }
+
+/* The phone's one long-press rule (lib/phoneHold.ts PHONE_HOLD_CLASS): no text selection, loupe or
+   iOS callout on a held surface or anything inside it, so only our own menu opens. */
+body[data-phone-glass] .pg-hold,
+body[data-phone-glass] .pg-hold * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}

@@ -12,6 +12,18 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+/* Phone: a double tap never zooms (pinch still does: the viewport meta stays scalable, AC17) and a
+   vertical drag never rubber-bands sideways. `manipulation` on the root, `overscroll-behavior-x`
+   on both roots; the vertical scrollers carry their own `overflow-x: hidden` (phoneGlass.css). */
+html,
+body {
+  touch-action: manipulation;
+  overscroll-behavior-x: none;
+  /* Turning the phone sideways never inflates the text (iOS does it by itself otherwise). */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 body {
   background-color: var(--color-bg);
   color: var(--color-text);

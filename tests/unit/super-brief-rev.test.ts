@@ -5,14 +5,37 @@
  */
 import { describe, it, expect } from 'vitest';
 import { superBriefState } from '../../src/server/chat-mode-drift.js';
-import { SUPER_BRIEF_TEXT, memberSlotOf, superBriefing } from '../../src/server/chat-modes.js';
-import { OWNER_VOICE_TEXT, SUPER_BRIEF_MARKER, SUPER_BRIEF_REV } from '../../src/lib/super/types.js';
+import { SUPER_BRIEF_MARKER, SUPER_BRIEF_REV, SUPER_BRIEF_TEXT, briefRevOf, memberSlotOf, superBriefing } from '../../src/server/chat-modes.js';
+import { OWNER_VOICE_TEXT } from '../../src/lib/super/types.js';
 import { ASK_RULES } from '../../src/lib/ask-rules.js';
 
 const j = (...rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join('\n');
 const snapshot = (text: string) => ({ type: 'attachment', attachment: { type: 'prompt_snapshot', systemPrompt: [text] } });
 const owner = (...blocks: string[]) => ({ type: 'user', message: { role: 'user', content: blocks.map((text) => ({ type: 'text', text })) } });
 const compact = { type: 'system', subtype: 'compact_boundary' };
+
+describe('the revision is derived from the briefing, never bumped by hand (speed audit unit 6)', () => {
+  it('is the first 32 bits of the briefing text without its marker, the same on every call', () => {
+    const b = superBriefing();
+    expect(b.endsWith(`${SUPER_BRIEF_MARKER}\n`)).toBe(true);
+    const text = b.slice(0, -`${SUPER_BRIEF_MARKER}\n`.length);
+    expect(SUPER_BRIEF_REV).toBe(briefRevOf(text));
+    expect(Number.isSafeInteger(SUPER_BRIEF_REV) && SUPER_BRIEF_REV >= 0 && SUPER_BRIEF_REV <= 0xffffffff).toBe(true);
+    expect(SUPER_BRIEF_MARKER).toBe(`<super-brief rev=${SUPER_BRIEF_REV}>`);
+    // The transcript reader matches /rev=(\d+)/: the derived number keeps that shape.
+    expect(/^<super-brief rev=\d+>$/.test(SUPER_BRIEF_MARKER)).toBe(true);
+  });
+  it('any change of the text is a new revision; the same text is the same one', () => {
+    const base = superBriefing().replace(SUPER_BRIEF_MARKER, '');
+    expect(briefRevOf(base)).toBe(briefRevOf(base));
+    expect(briefRevOf(`${base}x`)).not.toBe(briefRevOf(base));
+    expect(briefRevOf(base.replace('## Trust', '## Trust '))).not.toBe(briefRevOf(base));
+  });
+  it('a session still holding the last hand-bumped revision (67) gets the derived one once', () => {
+    const old = { type: 'attachment', attachment: { type: 'prompt_snapshot', systemPrompt: ['# Mode: Super Agent\n<super-brief rev=67>'] } };
+    expect(superBriefState(JSON.stringify(old), SUPER_BRIEF_REV)).toEqual({ inPrompt: false, due: true });
+  });
+});
 
 describe('the briefing carries the jarvis sections and its revision', () => {
   it('Show, don\'t tell and Voice are in the briefing and in the update block, both marked', () => {
@@ -58,7 +81,7 @@ describe('the briefing carries the jarvis sections and its revision', () => {
 
   it('rev 12 (2026-10-24): several references in one message, a section per part', () => {
     // One revision for the whole 0.34.6 line: the briefing text of every branch merged into it.
-    expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(13);
+    expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
       expect(t).toContain('A message may carry SEVERAL `[About…]`/`[Reply…]` headers');
       expect(t).toContain('lists `parts="…"`, one ref per header in order');
@@ -152,25 +175,25 @@ describe('superBriefState', () => {
     expect(superBriefState(j(old, owner('x', SUPER_BRIEF_TEXT), compact, summary), SUPER_BRIEF_REV).due).toBe(true);
   });
   it('rev 61 (2026-11-29, tahta-parca): a board selection or area is handed on as a `whiteboard focus` first step', () => {
-    expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(61);
+    expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
       expect(t).toContain('`dreamcontext whiteboard focus <board> --ids <ids> --box <box>` as its first step.');
       expect(t).toContain('first step `whiteboard focus <board> --area <area>`.');
     }
   });
   it('rev 53 (2026-11-17): after `super ask`, the answer already given is never re-written', () => {
-    expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(53);
+    expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) expect(t).toContain('(a late line lands above the card; never re-say your answer in other words)');
   });
   it('rev 51 (2026-11-15): a child\'s question (`shown=owner`) waits on the Mac bar only, never Telegram; `queue ask` when it is his and he is away (rev 53: the Super answers it first)', () => {
-    expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(53);
+    expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
       expect(t).toContain('One marked `shown=owner` is\n  already on his Mac bar only, never on Telegram: answer it the same way; his by kind and he is away:\n  put it to him with `queue ask` or in your own words.');
     }
   });
 
   it('rev 15 (2026-10-29): a dreamcontext whiteboard opens with `super open whiteboard <slug>`, never board', () => {
-    expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(15);
+    expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
       expect(t).toContain('A dreamcontext whiteboard opens with `super open whiteboard <slug>`');
       expect(t).toContain('never `board`');
@@ -178,7 +201,7 @@ describe('superBriefState', () => {
   });
 
   it('rev 16 (2026-10-29): pictures shown as a result open with `--present`; a group card alone is not showing', () => {
-    expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(16);
+    expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
       expect(t).toContain('Pictures you show the owner as a result');
       expect(t).toContain('`--present`');
@@ -187,7 +210,7 @@ describe('superBriefState', () => {
   });
 
   it('rev 25 (2026-11-01): `super ask` is the last act of the turn; rev 53 (2026-11-18): no line before it that a question waits', () => {
-    expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(53);
+    expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
       expect(t).not.toContain('your one line FIRST');
       expect(t).toContain('as the LAST act of the turn, with no text after it');
@@ -197,7 +220,7 @@ describe('superBriefState', () => {
   });
 
   it('rev 53 (2026-11-18, soru-azaltma): the ask rules reach a running session whole', () => {
-    expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(53);
+    expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
       expect(t).toContain('## When you ask him');
       expect(t).toContain(ASK_RULES);
@@ -207,7 +230,7 @@ describe('superBriefState', () => {
   });
 
   it('rev 26 (2026-11-02): a new idea from the owner is weighed before agreeing, a clear task is just done', () => {
-    expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(26);
+    expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
       expect(t).toContain('weigh it before you agree or start');
       expect(t).toContain('Never agree by reflex, never argue by reflex');
@@ -215,7 +238,7 @@ describe('superBriefState', () => {
   });
 
   it('rev 27 (2026-11-02, the 0.40.1 cut): the tool-and-model line and the weigh-first rule ship together under one revision', () => {
-    expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(27);
+    expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
       expect(t).toContain('`## Tools on this Mac`');
       expect(t).toContain('weigh it before you agree or start');
@@ -223,7 +246,7 @@ describe('superBriefState', () => {
   });
 
   it('rev 32 (2026-11-07): what he asked for is written in text, never only thought; a gap he reports is never blamed on his screen; a question he did not understand is explained and reworded', () => {
-    expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(32);
+    expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
       expect(t).toContain('He sees your text, never your thinking');
       expect(t).toContain('never blame his screen.');
@@ -232,26 +255,26 @@ describe('superBriefState', () => {
     }
   });
   it('rev 55 (2026-11-24, izin-takilma): a brief file is written with the Write tool, never a heredoc in Bash', () => {
-    expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(55);
+    expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
       expect(t).toContain('/brief.md`) made with the Write tool, never `cat <<EOF`,');
     }
   });
   it('rev 46 (2026-11-14, sunum-sirasi): a present while he looks at another presentation is queued, never claimed as shown', () => {
-    expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(46);
+    expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
       expect(t).toContain('answers `queued: {at, of}`: it waits its turn; say so, never that it is shown.');
     }
   });
   it('rev 42 (2026-11-12, super-push-red): a push, PR or deploy his own message named is the child\'s; a long brief is a file', () => {
-    expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(42);
+    expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
       expect(t).toContain('A push, PR or deploy HIS own message\n  named is the child\'s: `delegate --outward "<that step>"`');
       expect(t).toContain('an inline heredoc or `$(cat …)` is refused in an auto-mode project.');
     }
   });
   it('rev 40 (2026-11-12, gece-apps C1): the main Super runs a changing app tool after his yes; a member Super only when its approved file names it', () => {
-    expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(40);
+    expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
       expect(t).toContain('One that changes: `--confirm` after his yes, only in a turn he opened. Your children ask you.');
       expect(t).not.toContain('is refused for you and your children');

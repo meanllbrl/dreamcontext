@@ -441,7 +441,10 @@ const PROBE_LIMIT = 2;
 /** One probe in flight per account and project, machine-wide: a second "Check" waits for it. */
 const probesInFlight = new Map<string, Promise<McpLiveServer[] | null>>();
 
-export function probeAccount(o: LiveChildOptions & { accountId: string; projectRoot: string; home?: string }): Promise<McpLiveServer[] | null> {
+/** A probe's extra step before its reading is kept: the live token check (`tokenStatusOverlay`). */
+export type ReadingOverlay = (servers: McpLiveServer[]) => Promise<McpLiveServer[]>;
+
+export function probeAccount(o: LiveChildOptions & { accountId: string; projectRoot: string; home?: string; overlay?: ReadingOverlay }): Promise<McpLiveServer[] | null> {
   const key = `${o.accountId}\0${o.projectRoot}`;
   const running = probesInFlight.get(key);
   if (running) return running;
@@ -450,14 +453,16 @@ export function probeAccount(o: LiveChildOptions & { accountId: string; projectR
   return p;
 }
 
-async function runProbe(o: LiveChildOptions & { accountId: string; projectRoot: string; home?: string }): Promise<McpLiveServer[] | null> {
+async function runProbe(o: LiveChildOptions & { accountId: string; projectRoot: string; home?: string; overlay?: ReadingOverlay }): Promise<McpLiveServer[] | null> {
   while (probesRunning >= PROBE_LIMIT) await sleep(250);
   probesRunning += 1;
   const child = startLiveChild(o);
   try {
     if (!child) return null;
     const ctx = redactContextFor(o.projectRoot, o.home);
-    const servers = await pollUntilSettled(child.control, ctx, { onRaw: (raw) => { recordConnectorUrls(o.accountId, raw, o.home); } });
+    let servers = await pollUntilSettled(child.control, ctx, { onRaw: (raw) => { recordConnectorUrls(o.accountId, raw, o.home); } });
+    // The CLI's "connected" is its transport, not the token: the server itself has the last word.
+    if (servers && o.overlay) { try { servers = await o.overlay(servers); } catch { /* the CLI's reading stands */ } }
     if (servers) {
       try { writeStatusCache(o.accountId, servers, ctx, o.home, Date.now(), { full: true }); } catch { /* a reading not kept is still shown */ }
     }
@@ -477,7 +482,12 @@ export interface ConnectTicket {
   url?: string;
   host?: string;
   startedAt: number;
+  /** After a sign-in: which accounts got it, in one line (account ids and status words only). */
+  note?: string;
 }
+
+/** What a finished sign-in turns into once it is spread to the other accounts (`renewMcpSignIn`). */
+export type ConnectFollowUp = () => Promise<{ state: 'connected' | 'failed'; note?: string }>;
 
 let activeTicket: (ConnectTicket & { stop: () => void }) | null = null;
 
@@ -500,6 +510,8 @@ export function cancelConnect(id: string): boolean {
  */
 export function startConnect(o: LiveChildOptions & {
   accountId: string; name: string; projectRoot: string; home?: string; windowMs?: number; everyMs?: number;
+  /** Runs once the CLI says connected; its answer is the ticket's final state. */
+  followUp?: ConnectFollowUp;
 }): ConnectTicket | 'busy' | null {
   if (activeTicket && (activeTicket.state === 'opening' || activeTicket.state === 'waiting')) return 'busy';
   const child = startLiveChild(o);
@@ -531,8 +543,14 @@ export function startConnect(o: LiveChildOptions & {
         try { servers = redactStatus(await child.control.status(), ctx); } catch { servers = []; }
         const row = servers.find((s) => s.name === o.name);
         if (row?.status === 'connected') {
-          ticket.state = 'connected';
           try { writeStatusCache(o.accountId, servers, ctx, o.home); } catch { /* shown anyway */ }
+          if (o.followUp) {
+            try {
+              const done = await o.followUp();
+              if (done.note) ticket.note = done.note;
+              ticket.state = done.state;
+            } catch { ticket.state = 'connected'; }
+          } else ticket.state = 'connected';
           break;
         }
         if (Date.now() >= deadline) {

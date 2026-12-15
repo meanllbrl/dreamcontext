@@ -3,14 +3,15 @@ import { useApi } from '../context/VaultContext';
 import { pollMs } from '../lib/windowActivity';
 
 /**
- * useAutoSleep — this machine's background-consolidation switch and its job.
+ * useAutoSleep — this machine's background-consolidation switch, its trigger score and its job.
  *
  * MACHINE-LOCAL, unlike everything else in Settings › Sleep: it lives in
- * `.brain-local.json`, never `.config.json`. A synced "yes, sleep for me" would
- * start unattended headless cycles on every teammate's laptop.
+ * `.brain-local.json`, never `.config.json`. On by default (D8): no setting means on at 100.
  */
 
-export type AutoSleepTrigger = 'must-sleep' | 'sleepy';
+/** The score that starts a sleep when nothing is set (mirrors DEFAULT_SLEEP_TRIGGER in setup-config.ts). */
+export const DEFAULT_SLEEP_TRIGGER = 100;
+export type AutoSleepTrigger = number;
 export type AutoSleepJobStatus = 'running' | 'ok' | 'failed' | 'timeout' | 'cancelled' | 'aborted';
 
 export interface AutoSleepJob {
@@ -26,14 +27,12 @@ export interface AutoSleepJob {
 
 export interface AutoSleepState {
   enabled: boolean;
+  /** The score that starts a sleep. */
   trigger: AutoSleepTrigger;
-  approvedAt: string | null;
-  /**
-   * Enabled, but PAUSED: the settings changed since they were approved. Reported
-   * separately from `enabled` because the two look identical from the toggle
-   * alone, and "it says ON but nothing runs" is the worst state to be quiet about.
-   */
-  consentStale: boolean;
+  /** The local setting could not be read, so it counts as off until it is written again. */
+  unreadable?: boolean;
+  /** Always false: there is no approval to go stale any more (kept for older servers). */
+  consentStale?: boolean;
   job: AutoSleepJob | null;
   /** The recorded job's pid is actually alive right now. */
   jobLive: boolean;
@@ -59,8 +58,7 @@ export function useSetAutoSleep() {
       api.put<AutoSleepState>('/sleep/auto', body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['sleep-auto'] });
-      // Turning it on silences every sleep directive, so the tracker's own view
-      // of "should I offer a sleep?" changes with it.
+      // The trigger is the bar's maximum, so the tracker re-reads it.
       qc.invalidateQueries({ queryKey: ['sleep'] });
     },
   });

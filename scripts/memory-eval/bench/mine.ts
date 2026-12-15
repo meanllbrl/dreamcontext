@@ -1,7 +1,7 @@
 // The miner (plan hafiza-en-iyi D3, C3): every owner turn of the PRESERVED transcripts (preserve.ts
 // output under <store>/transcripts, never ~/.claude directly) that carries evidence becomes a draft.
 //
-//   vite-node scripts/memory-eval/bench/mine.ts [--doc-agenda <session> --doc-agenda-file <rel>]
+//   vite-node --script scripts/memory-eval/bench/mine.ts [--doc-agenda <session> --doc-agenda-file <rel>]
 //       [--doc-number <session> --doc-number-skill <name>] [--legacy-vault <vault>=<legacy name>,…]
 //
 // Sources of expectation:

@@ -339,12 +339,14 @@ export interface ChatInjector {
   sessionId: string;
   chatRegistryId: string;
   /** `text` already carries `withTelegramRef(ref, …)`; the hub has `put` the ref first. `own`
+   *  also rides an owner's OWN room message (a group or Slack channel, the carrier proved him by id),
+   *  with `ownVia: 'slack'` from a Slack channel. `own`
    *  (learning loop C3) is ONLY what he typed or said: the cleaned text of a message that is not a
    *  forward, plus a voice note's transcript; never the hub's header, a forward, a quote
    *  ("Alıntı"), a replied-to message ("Yanıtlanan mesaj") or a saved file's path. Absent for
    *  everything the hub writes on his behalf (a card tap, a run report, a schedule): those write
    *  no owner-words line. */
-  sendOwnerText(text: string, opts: { ref: string; source: InjectedSource; own?: string }): Promise<{ ok: true } | { ok: false; reason: 'closed' | 'refused' }>;
+  sendOwnerText(text: string, opts: { ref: string; source: InjectedSource; own?: string; ownVia?: 'slack' }): Promise<{ ok: true } | { ok: false; reason: 'closed' | 'refused' }>;
   /** `/dur` fallback ONLY when no window is mounted (P4); a mounted window gets `hub_command interrupt`. */
   interrupt(): void;
 }
@@ -555,7 +557,7 @@ export interface ButtonRecord {
   textHash: string;
   /** `owner-card`: a CHILD's owner card (sahip-karti-yerinde K7, D3): Remind and Not needed only,
    *  never Run. */
-  kind: 'permission' | 'question' | 'approval' | 'run' | 'secret' | 'handsfree' | 'agenda' | 'confirm' | 'owner-card' | 'voice-retry' | 'room-request';
+  kind: 'permission' | 'question' | 'approval' | 'run' | 'secret' | 'handsfree' | 'agenda' | 'confirm' | 'owner-card' | 'voice-retry' | 'room-request' | 'access';
   requestId?: string;
   sessionId?: string;
   cardRef?: string;

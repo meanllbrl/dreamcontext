@@ -91,8 +91,11 @@ describe('service worker and offline page on the phone listener', () => {
     expect(html).toContain("fetch('/api/health'");
     expect(html).toContain("cache:'no-store'");
     expect(html).toContain('Reaching your Mac…');
-    expect(html).toContain('Your Mac is off right now');
-    for (const t of ['Mac\'in şu an kapalı', 'Mesajsız aç (Uyandır)', 'Mac açılıyor…', 'Mac\'e ulaşılamadı', 'Mac yanıt vermedi',
+    // telefon-handsfree-ayir D12 (Superseded row "the offline page fully inline"): the off page
+    // names what cannot be reached, never "start Hands-free again".
+    expect(html).toContain('Your Mac cannot be reached right now');
+    expect(html).not.toMatch(/start Hands-free again|Eller serbest'i yeniden başlat/);
+    for (const t of ['Mac\'ine şu an ulaşılamıyor', 'Mac uyuyor, internetsiz ya da dreamcontext kapalı.', 'Kapak kapalıyken de bağlı kalsın istersen Mac\'te Eller serbest\'i aç.', 'Mesajsız aç (Uyandır)', 'Mac açılıyor…', 'Mac\'e ulaşılamadı', 'Mac yanıt vermedi',
       'Bağlı cihazın uyuyor: Mac kapalı ya da şarjda değil.', 'Mac açık, ama bu adreste değil', 'Telefonunun saati yanlış']) {
       expect(html).toContain(t);
     }
@@ -120,6 +123,41 @@ describe('service worker and offline page on the phone listener', () => {
     expect(js).toContain("credentials:'omit'");
     // The slug comes from the page's own dreamcontext.app host.
     expect(js).toContain('dreamcontext\\.app$/');
+  });
+
+  it('opening the app wakes the Mac by itself, never a reload (D7, owner 2026-12-03)', () => {
+    const { html } = renderOfflinePage('en');
+    const data = JSON.parse(/<script type="application\/json" id="dc-data">([\s\S]*?)<\/script>/.exec(html)![1]);
+    expect(data.autoGap).toBe(60_000);
+    expect(data.wakeFlag).toBe('dc-hf-wake-on-load');
+    expect(data.flagMs).toBe(30_000);
+    const js = /<script>([\s\S]*?)<\/script>/.exec(html)![1];
+    // A launch or a link wants a wake; a reload (the page's own after the Mac's auto-close) does not.
+    expect(js).toContain("want=nv?nv.type!=='reload'");
+    // The app's resume hands the intent over once (read, then removed), only while fresh.
+    expect(js).toContain('sessionStorage.removeItem(d.wakeFlag)');
+    expect(js).toContain('Date.now()-Number(hk)<d.flagMs');
+    // Back on the screen after being hidden is an opening too.
+    expect(js).toContain('if(wasHidden){wasHidden=false;want=true;}');
+    // Only once the record is read and the probe found the Mac down, at most once a minute, through
+    // the same signed wake as the button (doWake), so its states and Uyandır stay. Behaviour:
+    // handsfree-offline-autowake.test.ts runs the script.
+    expect(js).toMatch(/if\(!loaded\)return;\s*if\(phase==='checking'\|\|phase==='kept'\)setOff\(\);\s*autoWake\(\);/);
+    expect(js).toContain("if(!canWake()||phase==='starting'||phase==='waking'||Date.now()-lastAuto<d.autoGap)return;");
+    expect(js).toContain('curId=carry?sentHere:null;');
+    expect(js).toMatch(/function autoWake\(\)\{[\s\S]*?doWake\(carry\);\s*\}/);
+  });
+
+  it('on the permanent address a phone without a key is told how to get one', () => {
+    const { html } = renderOfflinePage('tr');
+    const data = JSON.parse(/<script type="application\/json" id="dc-data">([\s\S]*?)<\/script>/.exec(html)![1]);
+    // telefon-handsfree-ayir D12 (Superseded row "a phone without a key is told how to get one"):
+    // the key comes from connecting the phone again on the Mac, not from starting Hands-free.
+    expect(data.strings.en.leadNoKey).toMatch(/connect this phone again on the Mac/);
+    expect(data.strings.tr.leadNoKey).toMatch(/bu telefonu Mac'te yeniden bağla/);
+    expect(data.strings.tr.leadNoKey).not.toMatch(/Eller serbest/);
+    const js = /<script>([\s\S]*?)<\/script>/.exec(html)![1];
+    expect(js).toContain('(slug&&!rec.wakeKey)?s.leadNoKey:s.lead');
   });
 
   it('the verify seam puts its own edge (and the slug) on the off page', () => {
@@ -182,6 +220,22 @@ describe('GET /login?t= and the manifest (D6, C5)', () => {
     }
   });
 
+  it('the sign-in carries the wake key on a fixed host, kept only once the Mac took it (D7)', () => {
+    setMacHostMode('lease');
+    const html = page(`/login?t=${TOKEN}`).body();
+    expect(dataOf(html).db).toEqual({ name: 'dreamcontext-handsfree', version: 1, store: 'phone', key: 'record' });
+    const js = /<script>([\s\S]*?)<\/script>/.exec(html)![1];
+    // Made only on a fixed host, non-extractable, its public half posted WITH the sign-in.
+    expect(js).toContain("if(!d.fixed||!window.crypto||!crypto.subtle||!window.indexedDB)return Promise.resolve(null);");
+    expect(js).toContain("generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify'])");
+    expect(js).toContain('if(k)body.wakeKey={kid:k.kid,jwk:k.jwk};');
+    // The private half lands in the record only on {ok, wake: true}, before the page moves on.
+    expect(js).toContain('(k&&o.body.wake===true?keep(k):Promise.resolve()).then(landed)');
+    expect(js).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+    setMacHostMode('quick');
+    expect(dataOf(page(`/login?t=${TOKEN}`).body()).fixed).toBe(false);
+  });
+
   it('a malformed token is no token', () => {
     setMacHostMode('lease');
     for (const bad of ['short', 'has space in it 1234567', `${'a'.repeat(129)}`, '<script>alert(1)</script>xxxxxxx']) {
@@ -232,6 +286,6 @@ describe('GET /api/handsfree/phone', () => {
     const r = await phone(phoneSocket());
     expect(r.status()).toBe(200);
     expect(r.headers['cache-control']).toBe('no-store');
-    expect(JSON.parse(r.body())).toEqual({ mode: 'mac', battery: { percent: 42, charging: false }, sleepAllowed: false, fixedHost: false });
+    expect(JSON.parse(r.body())).toEqual({ mode: 'mac', battery: { percent: 42, charging: false }, sleepAllowed: false, fixedHost: false, wake: false });
   });
 });

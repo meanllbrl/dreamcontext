@@ -6,6 +6,7 @@ import { publishSuperQuestions, type SuperQuestionView } from './superJobsStore'
 import { dropSurveyDraft, surveyDraftKey } from '../chat/surveyDrafts';
 import type { SuperId } from '../../../lib/superTypes';
 import { superRoute } from './superApi';
+import { kindsOfEndpoints, onKindsMoved } from '../../../lib/changeFeedHub';
 
 /**
  * The hands-free phone's Super Agent questions (owner 2026-10-24: a child's 4-question card the
@@ -16,13 +17,19 @@ import { superRoute } from './superApi';
  * asks it) and publishes it for the phone's mirror of the Super's chat, with the route that
  * answers a child's card through the Mac window (`POST /api/agent/super-answer`).
  *
- * Read on open, every {@link PHONE_QUESTIONS_POLL_MS} while the page is visible, and soon after
- * the mirror's transcript grows (a `queue ask` row landing; never on each streamed token), at most
- * once a second. A child question's draft (keyed by the child's request) is dropped when the
+ * Read on open, when the change hub sees the questions' kinds move (the Super record, the
+ * members' records, a chat's status: `live`), on coming forward, and soon after the mirror's
+ * transcript grows (a `queue ask` row landing; never on each streamed token), at most once a
+ * second. Every {@link PHONE_QUESTIONS_POLL_MS} only while the hub is absent or failing (W2 C12). A child question's draft (keyed by the child's request) is dropped when the
  * question leaves the wire.
  */
 
 export const PHONE_QUESTIONS_POLL_MS = 3_000;
+/** What the questions read: the route's kinds plus `live` (a permission that waits is a chat's status). */
+const QUESTION_KINDS = (() => {
+  const k = kindsOfEndpoints('/agent/super-questions');
+  return { vault: k.vault, global: [...new Set([...(k.global ?? []), 'live' as const])].sort() as typeof k.global };
+})();
 const ON_CHANGE_MIN_MS = 1_000;
 
 /** The server's wire (src/server/routes/super-phone-questions.ts). */
@@ -38,8 +45,21 @@ export interface PhoneSuperQuestionWire {
    *  agent's one-line description and the CLI's own reason for asking. */
   permission?: PhonePermission;
 }
-export interface PhonePermission { tool: string; text: string; description?: string; reason?: string; reasonType?: string }
-export interface PhoneSuperQuestionsWire { session: string | null; questions: PhoneSuperQuestionWire[] }
+/** `who`: the job that asks (its chat card's name); absent = the Super Agent itself. */
+export interface PhonePermission { tool: string; text: string; description?: string; reason?: string; reasonType?: string; who?: string }
+export interface PhoneSuperQuestionsWire {
+  session: string | null;
+  questions: PhoneSuperQuestionWire[];
+  /** What waits behind the open card (bekleyen-soru-gorunur); absent from an older Mac. */
+  behind?: Array<{ id: string; name: string }>;
+}
+
+/** The wire's held-behind list, every hostile entry dropped. Pure. */
+export function phoneBehind(wire: Pick<PhoneSuperQuestionsWire, 'behind'>): { id: string; name: string }[] {
+  return (Array.isArray(wire.behind) ? wire.behind : [])
+    .filter((b) => b && typeof b.id === 'string' && b.id && typeof b.name === 'string')
+    .map((b) => ({ id: b.id, name: b.name.slice(0, 120) }));
+}
 
 interface Api {
   get<T>(path: string): Promise<T>;
@@ -73,9 +93,10 @@ export function phoneQuestionItems(wire: PhoneSuperQuestionsWire): { open: Super
       const description = str(q.permission.description);
       const reason = str(q.permission.reason);
       const reasonType = str(q.permission.reasonType);
+      const who = str(q.permission.who);
       permissions.set(q.id, {
         tool: q.permission.tool, text: q.permission.text,
-        ...(description ? { description } : {}), ...(reason ? { reason } : {}), ...(reasonType ? { reasonType } : {}),
+        ...(description ? { description } : {}), ...(reason ? { reason } : {}), ...(reasonType ? { reasonType } : {}), ...(who ? { who } : {}),
       });
       continue;
     }
@@ -88,7 +109,7 @@ export function phoneQuestionItems(wire: PhoneSuperQuestionsWire): { open: Super
     if (q.kind === 'question') cards.set(q.id, q.card);
   }
   // The same item re-asked under a new request id, or its card appearing, redraws.
-  const key = open.map((q) => `${q.id}\u0003${q.requestId ?? ''}\u0003${q.ownerText ?? ''}\u0003${cards.has(q.id) ? (cards.get(q.id) ? 'card' : 'words') : permissions.has(q.id) ? 'permission' : ''}`).join('\u0001');
+  const key = open.map((q) => `${q.id}\u0003${q.requestId ?? ''}\u0003${q.ownerText ?? ''}\u0003${cards.has(q.id) ? (cards.get(q.id) ? 'card' : 'words') : permissions.has(q.id) ? `permission\u0003${permissions.get(q.id)?.who ?? ''}` : ''}`).join('\u0001');
   return { open, cards, permissions, key };
 }
 
@@ -106,8 +127,11 @@ export function usePhoneSuperQuestions(opts: {
   /** Whose questions (plan-r10 AC9): the super the phone shows, a member's from its Ekip sheet.
    *  Absent = main, every request byte-identical to before. */
   superId?: SuperId;
+  /** The project whose Super this is (the change hub asks for its kinds). */
+  vault?: string | null;
 }): void {
   const { enabled, sessionFor } = opts;
+  const vault = opts.vault ?? null;
   const superId = opts.superId ?? 'main';
   // A member's questions and answers go through its own door (`?superId=m:<slug>`).
   const base = opts.api;
@@ -165,11 +189,13 @@ export function usePhoneSuperQuestions(opts: {
         const superSession = sessionForRef.current(wire.session);
         watch(superSession);
         const { open, cards, permissions, key } = phoneQuestionItems(wire);
+        const behind = phoneBehind(wire);
         const now = new Map(open.filter((q) => q.kind === 'question' && q.requestId).map((q) => [q.id, surveyDraftKey(q.sessionId, q.requestId as string)] as const));
         for (const [id, draft] of drawn) if (now.get(id) !== draft) dropSurveyDraft(draft);
         drawn = now;
         const view: SuperQuestionView = {
           open,
+          behind,
           superSession,
           sessionFor: () => undefined,
           remote: {
@@ -198,7 +224,7 @@ export function usePhoneSuperQuestions(opts: {
           },
         };
         published = wire.session;
-        publishSuperQuestions(wire.session, view, `${key}\u0004${superSession?.id ?? ''}`);
+        publishSuperQuestions(wire.session, view, `${key}\u0004${superSession?.id ?? ''}\u0008${behind.map((b) => `${b.id}=${b.name}`).join(',')}`);
       } catch {
         // The Mac did not answer this time: what is drawn stays until the next read.
       } finally {
@@ -208,18 +234,16 @@ export function usePhoneSuperQuestions(opts: {
     };
 
     void read();
-    // The window's poll cadence (windowActivity.ts), like every other super poll.
-    const tick = (): void => { void read(); };
-    const timer = setInterval(tick, pollMs(PHONE_QUESTIONS_POLL_MS));
+    const offMoves = onKindsMoved(QUESTION_KINDS, vault, () => { void read(); }, pollMs(PHONE_QUESTIONS_POLL_MS));
     const onVisible = () => { if (document.visibilityState === 'visible') void read(); };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       disposed = true;
-      clearInterval(timer);
+      offMoves();
       if (soon) clearTimeout(soon);
       document.removeEventListener('visibilitychange', onVisible);
       unsubscribe?.();
       unpublish();
     };
-  }, [enabled, api]);
+  }, [enabled, api, vault]);
 }

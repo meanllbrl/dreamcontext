@@ -29,6 +29,7 @@ import { isDesktop } from '../desktop.js';
 import { parseJsonBody, sendJson } from '../middleware.js';
 import { hasOwnerKey } from '../owner-key.js';
 import { mintCardTicket } from '../card-ticket.js';
+import { attachRun } from '../runs/registry.js';
 import {
   checklistReceipt, closeOwnerItemOutcome, deliverOwnerReceipt, dropOwnerReceipts, holdOwnerReceipt, newSubmitId,
   ownerReceiptViews, type OwnerDeliverOutcome,
@@ -95,6 +96,14 @@ export async function handleCardTicket(req: IncomingMessage, res: ServerResponse
   // ticket; the ticket binds it, and the start compares it again (end review r2).
   const press = await pressRoot(rec, typeof b.root === 'string' ? b.root : null);
   if (!press.ok) { sendJson(res, 409, folderRefusalBody(press)); return; }
+  // Watching a run that has already finished (a fast command: the card read it as running a beat
+  // before it ended) starts nothing and needs no ticket: the card reads the result instead. Read
+  // after the folder check's await; a run that ends after this point is told `run_ended` at the
+  // upgrade (run-terminal.ts), never refused there.
+  if (action === 'attach' && rec.exit !== undefined && !attachRun(rec.sessionId, rec.cardRef)) {
+    sendJson(res, 409, { error: 'run_ended', message: 'This command already finished.' });
+    return;
+  }
   sendJson(res, 200, mintCardTicket({ project: rec.vault, postingSession: rec.sessionId, cardRef: rec.cardRef, action, shown: b.shown, root: press.root }));
 }
 

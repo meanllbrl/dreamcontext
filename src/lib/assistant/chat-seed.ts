@@ -2,7 +2,8 @@ import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { readSessionTitles } from '../session-titles.js';
 import { findTranscriptBySessionId } from '../transcript-locate.js';
-import { oneLine, promptLabel, scanChunk } from '../transcript-sessions.js';
+import { scanChunk } from '../transcript-sessions.js';
+import { messageLine } from '../message-preview.js';
 
 /**
  * What an EXISTING conversation is already about, read from disk once when its chat registers.
@@ -82,7 +83,7 @@ export function seedForConversation(contextRoot: string | null, ids: string[], o
         // 2, not 1: past its cap scanChunk overwrites the LAST slot, so with one slot
         // prompts[0] would be the head's newest prompt rather than its first.
         const first = scanChunk(head, 2).prompts[0];
-        if (first) title = oneLine(promptLabel(first), 80);
+        if (first) title = messageLine(first, 80);
       }
       // A short tail (a 64-128 KB file) can hold no reply at all: fall back to the head's.
       texts = tail ? assistantTexts(tail) : [];

@@ -197,11 +197,10 @@ describe('machine heavy slots under heat', () => {
     const two = await acquireHeavy(root, { waitMs: 0, slotDir: slots, repoLock: lock('two'), limit: async () => 2 });
     expect(two!.slot).toBe(paths[0]);
     expect(await acquireHeavy(root, { waitMs: 0, slotDir: slots, repoLock: lock('full'), limit: async () => 2 })).toBeNull();
-    // The limit never passes MACHINE_STEP_CAP (2): asking for 5 still finds the machine full.
-    expect(await acquireHeavy(root, { waitMs: 0, slotDir: slots, repoLock: lock('five'), limit: async () => 5 })).toBeNull();
-    releaseFileLock(paths[3]);
+    // A raised limit (the machine's own room, no fixed cap since 2026-12-05) lets the next one in.
     const next = await acquireHeavy(root, { waitMs: 0, slotDir: slots, repoLock: lock('five'), limit: async () => 5 });
     expect(next!.slot).toBe(paths[1]);
+    releaseFileLock(paths[3]);
     two!.release(); next!.release();
   });
 
@@ -223,7 +222,7 @@ describe('machine heavy slots under heat', () => {
     const code = await builderHeavy(deps(join(root, 'x'), async () => 1), [process.execPath, '-e', `require('fs').writeFileSync(${JSON.stringify(marker)},'x')`], { maxWait: '0' });
     expect(code).toBe(HEAVY_LOCK_BUSY_EXIT);
     expect(existsSync(marker)).toBe(false);
-    expect(err.join('\n')).toMatch(/critical heat or memory pressure, so this machine runs one heavy step at a time; slot held by pid \d+/);
+    expect(err.join('\n')).toMatch(/critical heat or memory pressure, so this machine runs one step at a time \(light checks included\); slot held by pid \d+/);
   });
 
   it('a repo-lock timeout keeps the repo-lock text, never the heat text', async () => {

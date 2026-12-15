@@ -5,13 +5,14 @@
  */
 import type { MemberSendRefusal } from '../../lib/superPageBridge';
 import type { MemberPickState } from './quickEditLogic';
+import { memberNameParts } from '../../lib/memberName';
+import { plainLine } from '../aiteam/teamModel';
 
 /** The roster fields a row reads (`AgentSummary` from `/api/agents`). */
 export interface RosterAgent {
   slug: string;
   title: string;
   summary?: string | null;
-  roleLine?: string;
   hasPhoto?: boolean;
   face?: unknown;
   scope?: 'project' | 'global';
@@ -25,7 +26,9 @@ export type MemberRowState = 'ready' | 'off' | 'waiting';
 export interface MemberRow {
   slug: string;
   title: string;
-  /** Its one-line field: the owner's summary, else the first line of its prompt. */
+  /** The title without its role ("Muse" of "Muse · UA Lead"). */
+  name: string;
+  /** The line under the name (`memberSubline`); '' when it has none. */
   field: string;
   hasPhoto: boolean;
   face: unknown;
@@ -40,13 +43,20 @@ export function memberState(a: Pick<RosterAgent, 'enabled' | 'approvedToRun'>): 
   return 'ready';
 }
 
+/** What a member does, in one plain line: the role in its title, else the owner's own summary.
+ *  Never the prompt (owner 3 Dec: its first line showed as the subtitle, raw `**` and all). */
+export function memberSubline(a: { slug: string; title?: string | null; summary?: string | null }): string {
+  return plainLine(memberNameParts(a.title, a.slug).role || (a.summary ?? ''));
+}
+
 /** Every member he can talk to: a teammate's (read-only) is left out; project members first,
  *  then global ones, each group by title. No count limit (the menu scrolls). */
 export function memberRows(agents: readonly RosterAgent[] | null | undefined): MemberRow[] {
   const rows = (agents ?? []).filter((a) => !a.readOnly && typeof a.slug === 'string' && a.slug).map((a): MemberRow => ({
     slug: a.slug,
     title: a.title || a.slug,
-    field: (a.summary ?? '').trim() || (a.roleLine ?? '').trim(),
+    name: memberNameParts(a.title, a.slug).name,
+    field: memberSubline(a),
     hasPhoto: !!a.hasPhoto,
     face: a.face,
     scope: a.scope === 'global' ? 'global' : 'project',

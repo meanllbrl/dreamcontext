@@ -23,8 +23,15 @@ export interface KnowledgeEntry {
   readOnly?: boolean;
 }
 
+/**
+ * One page as the LIST returns it (plan yeniden-indirme-kok C3): no body. `excerpt` is the
+ * body's first 200 characters, `diagram` the server's own diagram-page verdict. The body comes
+ * only from the detail query, or from {@link useKnowledgeFullText} while a search is typed.
+ */
+export type KnowledgeListEntry = Omit<KnowledgeEntry, 'content'> & { content?: string; excerpt?: string; diagram?: boolean };
+
 interface KnowledgeListResponse {
-  entries: KnowledgeEntry[];
+  entries: KnowledgeListEntry[];
 }
 
 interface KnowledgeResponse {
@@ -37,6 +44,22 @@ export function useKnowledgeList() {
     queryKey: ['knowledge'],
     queryFn: () => api.get<KnowledgeListResponse>('/knowledge'),
     select: (data) => data.entries,
+  });
+}
+
+/**
+ * Every page WITH its body (`?full=1`), for full-text search only: fetched while `enabled` (a
+ * search is typed), refreshed by the hub when knowledge moves, dropped a minute after the
+ * search closes.
+ */
+export function useKnowledgeFullText(enabled: boolean) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['knowledge-full'],
+    queryFn: () => api.get<{ entries: KnowledgeEntry[] }>('/knowledge?full=1'),
+    select: (data) => data.entries,
+    enabled,
+    gcTime: 60_000,
   });
 }
 

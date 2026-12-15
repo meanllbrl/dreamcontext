@@ -49,7 +49,7 @@ describe('a press on a row of the project being prepared', () => {
   it('retargets that prepare instead of jumping in before the project is ready', () => {
     const chrome = src('dashboard/src/components/layout/WindowChrome.tsx');
     const tracked = chrome.slice(chrome.indexOf('const trackedIntent = useCallback'), chrome.indexOf('queueDrawerIntentRef.current = trackedIntent'));
-    expect(tracked).toContain("const prepare = vault !== activeRef.current && gate.current()?.vault === vault;");
+    expect(tracked).toContain("const prepare = vault !== activeRef.current && (!!opts?.prepare || gate.current()?.vault === vault);");
     expect(tracked).toContain('prepare ? { prepare: true, moveId: id } : undefined');
     expect(tracked).toContain('stampInput();');
   });

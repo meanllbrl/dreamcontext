@@ -24,11 +24,13 @@ import {
 } from '../lib/automations/store.js';
 import { checkApproval, registerProject } from '../lib/automations/registry.js';
 import { formatLocalFire, formatSchedule, nextFire, parseSlot } from '../lib/automations/schedule.js';
-import { AUTOMATION_REPLIES, effectiveReply, type AutomationManifest, type AutomationReply, type Weekday } from '../lib/automations/types.js';
+import { AUTOMATION_REPLIES, effectiveReply, postOf, type AutomationManifest, type AutomationReply, type Weekday } from '../lib/automations/types.js';
+import { mintPostGrant, revokePostGrant } from '../lib/automations/post-grants.js';
 import { defaultNotify } from '../lib/automations/runner.js';
 import { scopeOfContextRoot } from '../lib/telegram/config.js';
 import { readSuperState } from '../lib/super/store.js';
 import { countEvent, newQueueId, pumpSuper, superVaultName, writeSuper } from '../lib/super/inbox.js';
+import { agentDisplayName } from '../lib/agent-identity.js';
 import { isRotating } from '../lib/super/fresh-session.js';
 import {
   claimScheduleFire, listScheduleItems, markTold, releaseScheduleFire, removeScheduleItem, toldKey, type ScheduleItem, type ToldWhat,
@@ -86,7 +88,8 @@ export async function sayToOwner(contextRoot: string, line: string, deps: Schedu
     await hub.notice(ab, 'info', line, true);
     return;
   }
-  (deps.banner ?? ((t, b) => defaultNotify(t, b, deps.home)))('Super', line);
+  // Titled with the project's main agent's name (agent-identity.ts), never "Super".
+  (deps.banner ?? ((t, b) => defaultNotify(t, b, deps.home)))(agentDisplayName({ target: 'super', projectName: superVaultName(contextRoot) }), line);
   try { await addPadNote(contextRoot, 'waiting', line); } catch { /* the banner went */ }
 }
 
@@ -163,7 +166,7 @@ export async function sweepProject(contextRoot: string, deps: ScheduleDeps = {})
       continue;
     }
     try {
-      await deliver(contextRoot, scope, item, effectiveReply(job.manifest), job.job, state.session, deps);
+      await deliver(contextRoot, scope, item, effectiveReply(job.manifest), job.job, state.session, deps, postOf(job.manifest.post ?? []));
     } catch (err) {
       // Claimed but not handed over: never silent (Decision 10), never retried into a double.
       log(`[super-schedule] ${item.slug}@${item.fireIso} could not be handed over: ${(err as Error).message}`);
@@ -175,23 +178,39 @@ export async function sweepProject(contextRoot: string, deps: ScheduleDeps = {})
   }
 }
 
-async function deliver(contextRoot: string, scope: string, item: ScheduleItem, reply: string, job: string, session: string, deps: ScheduleDeps): Promise<void> {
+async function deliver(contextRoot: string, scope: string, item: ScheduleItem, reply: string, job: string, session: string, deps: ScheduleDeps, post: string[] = []): Promise<void> {
   const home = deps.home ?? homedir();
+  // slack-uye-botlari C5: this fire may post outward once (minted before the turn can run, gone
+  // again if it is not handed over).
+  const granted = post.length > 0;
+  if (granted) mintPostGrant(scope, item.slug, item.fireIso, (deps.now ?? Date.now)(), home);
+  try {
+    if (await handOver(contextRoot, scope, item, reply, job, session, deps, post, home)) return;
+  } catch (err) {
+    if (granted) revokePostGrant(scope, item.slug, item.fireIso, home);
+    throw err;
+  }
+  if (granted) revokePostGrant(scope, item.slug, item.fireIso, home);
+}
+
+/** The turn to the Super (Telegram or its inbox); false = it waits (the Super went off). */
+async function handOver(contextRoot: string, scope: string, item: ScheduleItem, reply: string, job: string, session: string, deps: ScheduleDeps, post: string[], home: string): Promise<boolean> {
   const hub = (deps.hub ?? telegramHub)();
   const ab = hub?.superBindingOfVault(superVaultName(contextRoot)) ?? null;
   const bound = !!(hub && ab && !ab.disabled);
-  const wantsTelegram = reply === 'telegram' || (reply === 'auto' && bound && hub!.ownerAway());
+  const wantsTelegram = reply === 'telegram' || (reply === 'auto' && bound && hub!.ownerAway({ resultLater: true }));
   if (reply === 'telegram' && !bound) await tellScheduleOwner(contextRoot, item, 'no-bot', SCHEDULE_LINES.noBot(fireClock(item.fireIso)), deps);
   // A rotating Super (between /clear and its first turn) takes nothing on the owner path: the
   // inbox holds it until the fresh session has read its handoff.
   if (wantsTelegram && bound && !isRotating(session)) {
-    const ref = await hub!.injectText(ab!, hub!.syntheticUpdateId(), scheduleTurnText(item.slug, item.fireIso, job, item.data), session, { kind: 'schedule' });
-    if (ref) { removeScheduleItem(scope, item, home); return; }
+    const ref = await hub!.injectText(ab!, hub!.syntheticUpdateId(), scheduleTurnText(item.slug, item.fireIso, job, item.data, post), session, { kind: 'schedule' });
+    if (ref) { removeScheduleItem(scope, item, home); return true; }
   }
   const queued = await (deps.enqueue ?? ((root, slug, fireIso, data) => enqueueSchedule(root, slug, fireIso, deps, data)))(contextRoot, item.slug, item.fireIso, item.data);
   // The Super went off between the check and the queue: the item stays and waits for it.
-  if (!queued) { releaseScheduleFire(scope, item.slug, item.fireIso, home); return; }
+  if (!queued) { releaseScheduleFire(scope, item.slug, item.fireIso, home); return false; }
   removeScheduleItem(scope, item, home);
+  return true;
 }
 
 /** The Mac door: a `schedule` item in the Super inbox, delivered when the Super is idle. */

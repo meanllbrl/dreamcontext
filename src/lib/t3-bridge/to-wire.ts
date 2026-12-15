@@ -261,6 +261,10 @@ export class ToWire {
   private readonly toolCalls = new Map<string, ToolCall>();
   /** The tool call a native item started (native item id → call): an approval names it. */
   private readonly toolByNative = new Map<string, ToolCall>();
+  /** Every file a native file change touches (native item id → paths, a move's source too). */
+  private readonly changePathsByNative = new Map<string, string[]>();
+  /** A file-change ask's full file list, by the card id the client sees (plan codex-her-yerde D4). */
+  private readonly askChangePaths = new Map<string, readonly string[] | null>();
   private readonly closedItems = new Set<string>();
   /** The chat's own tool calls (never a sub-agent's steps) still open, by turn item id. */
   private readonly mainOpen = new Map<string, BackgroundEntry>();
@@ -672,6 +676,7 @@ export class ToWire {
     if (item.type === 'subagent' && item.childThreadId && !this.runByChild.has(item.childThreadId)) this.runByChild.set(item.childThreadId, run);
     const call = toolCallFor(item);
     if (!call) return [];
+    this.noteChangePaths(item);
     const out: WireFrame[] = [];
     let open = this.toolCalls.get(item.id);
     if (!open) {
@@ -705,6 +710,7 @@ export class ToWire {
     if (item.type === 'user_input_request') return this.question(item);
     const call = toolCallFor(item);
     if (!call) return [];
+    this.noteChangePaths(item);
     const out: WireFrame[] = [];
     let open = this.toolCalls.get(item.id);
     if (!open) {
@@ -841,6 +847,7 @@ export class ToWire {
         : { name: item.appName ? `mcp__${item.appName}` : 'Permission', input: { request: item.prompt ?? item.requestKind } };
     const name = call?.name ?? fallback.name;
     const input = call?.input ?? fallback.input;
+    if (item.requestKind === 'file-change') this.askChangePaths.set(this.wireIdFor(item.requestId), native ? this.changePathsByNative.get(native) ?? null : null);
     return [{
       type: 'control_request',
       request_id: this.wireIdFor(item.requestId),
@@ -852,6 +859,22 @@ export class ToWire {
         ...(item.reason || item.prompt ? { description: item.reason ?? item.prompt } : {}),
       },
     }];
+  }
+
+  /** A native file change's every path (its moves' sources too), kept for the ask that may follow. */
+  private noteChangePaths(item: TurnItem): void {
+    if (item.type !== 'file_change' || !item.nativeItemRef?.nativeId) return;
+    const paths = (item.changes ?? []).flatMap((c) => [c.path, ...(c.oldPath ? [c.oldPath] : [])]);
+    if (!paths.includes(item.fileName)) paths.unshift(item.fileName);
+    this.changePathsByNative.set(item.nativeItemRef.nativeId, paths);
+  }
+
+  /**
+   * Every file a file-change ask (by its card id) would write, or null when the change it belongs
+   * to was never seen: a patch is admitted only when each of its files is (plan codex-her-yerde D4).
+   */
+  changePathsOf(wireId: string): readonly string[] | null {
+    return this.askChangePaths.get(wireId) ?? null;
   }
 
   private question(item: Extract<TurnItem, { type: 'user_input_request' }>): WireFrame[] {

@@ -20,7 +20,7 @@ export const boardAttachConv = (board: string): string => `board-field:${board}`
 
 /** The attachments the field shows and sends: pictures and files, in the order staged. */
 export const fieldAttachments = (staged: readonly Attachment[]): Attachment[] =>
-  staged.filter((a) => a.kind === 'image' || a.kind === 'file');
+  staged.filter((a) => a.kind === 'image' || a.kind === 'video' || a.kind === 'file');
 
 /** Sendable: uploaded, not refused. */
 const sendable = (a: Attachment): boolean => !a.failed && !a.uploading && !!a.path;
@@ -40,8 +40,9 @@ export function quickAttachmentPaths(atts: readonly Attachment[]): string[] {
 
 /**
  * The Super message: the field's text, then each attachment as the Chat writes it. Each one is
- * put in as its chip token at the end, so the Chat's composer places `[Picture N: <path>]` lines
- * after the words, the way a Chat message with its pictures after the text reads.
+ * put in as its chip token at the end, so the Chat's composer places `[Picture N: <path>]` /
+ * `[Video N: <path>]` lines after the words, the way a Chat message with its pictures after the
+ * text reads.
  */
 export function superMessageWith(text: string, atts: readonly Attachment[]): string {
   const going = atts.filter(sendable).map((a) => ({ ...a, inline: true, pending: false }));

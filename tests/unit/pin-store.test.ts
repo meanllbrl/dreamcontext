@@ -248,18 +248,18 @@ describe('flushPendingPins — the debounce must not eat the last write before a
  * The defect this file's store was found to have was NOT a logic bug — every function below
  * was correct and tested. It was that two of them were never CALLED, so the store grew
  * without bound against a quota shared with every other project on this origin. A unit test
- * cannot reach `main.tsx`'s boot side effect (importing it would mount React), so the wiring
+ * cannot reach `boot.tsx`'s boot side effect (importing it would mount React), so the wiring
  * is pinned by reading the source: crude, but it fails the moment someone deletes the call,
  * which is exactly the regression that already happened once.
  */
 describe('the sweeps are actually WIRED (the defect was an uncalled function)', () => {
-  const boot = repoFile('dashboard/src/main.tsx');
+  const boot = repoFile('dashboard/src/boot.tsx');
 
-  it('main.tsx calls the pin sweep at boot', () => {
+  it('boot.tsx calls the pin sweep at boot', () => {
     expect(boot).toContain('sweepExpiredPins');
   });
 
-  it('main.tsx calls the checklist sweep at the same site', () => {
+  it('boot.tsx calls the checklist sweep at the same site', () => {
     expect(boot).toContain('sweepExpired');
   });
 

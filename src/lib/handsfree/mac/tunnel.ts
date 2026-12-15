@@ -28,8 +28,10 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import dns from 'node:dns';
+import { EDGE_ZONE } from './edge-contract.js';
 import https from 'node:https';
 import { downloadVerified, DownloadError } from '../../onboarding/download.js';
+import { isScratchHome } from '../../scratch-home.js';
 
 // ─── Pins ───────────────────────────────────────────────────────────────────
 
@@ -296,18 +298,41 @@ export function isValidHostname(h: string): boolean {
   return HOSTNAME_RE.test(h.trim().toLowerCase());
 }
 
-/** The ingress config, written at EVERY start: the phone port, then 404 for anything else. */
-export function fixedConfigYaml(rec: FixedTunnelRecord, credentialsFile: string, phonePort: number): string {
+const isPort = (p: unknown): p is number => Number.isInteger(p) && (p as number) > 0 && (p as number) <= 65535;
+
+/** The wildcard every App host `<slug>-<key>.dreamcontext.app` is routed by (C4): one rule, so
+ *  adding or removing an App host never changes the ingress (C2). */
+export const APP_HOSTS_WILDCARD = `*.${EDGE_ZONE}`;
+
+/**
+ * The ingress config, written at EVERY start, rules in order: the hostname to the phone port
+ * (`phonePort` null = no base rule: a lease whose hands-free reason is not held, C4; with
+ * `baseOff` the hostname answers 503 instead, so a base record held for the standby reads "the Mac
+ * is off" on the phone and never falls through to the App rule), then `"*.dreamcontext.app"` to the
+ * App host listener (`appPort`, a lease only), then 404 for anything else. At least one rule is
+ * required.
+ */
+export function fixedConfigYaml(rec: FixedTunnelRecord, credentialsFile: string, phonePort: number | null, o: { appPort?: number | null; baseOff?: boolean; slack?: { host: string; port: number | null } | null } = {}): string {
   if (!isValidHostname(rec.hostname)) throw new Error('invalid hostname');
   if (!/^[0-9a-f-]{36}$/.test(rec.tunnelId)) throw new Error('invalid tunnel id');
-  if (!Number.isInteger(phonePort) || phonePort <= 0 || phonePort > 65535) throw new Error('invalid port');
+  const appPort = o.appPort ?? null;
+  if (phonePort !== null && !isPort(phonePort)) throw new Error('invalid port');
+  if (appPort !== null && !isPort(appPort)) throw new Error('invalid port');
+  const baseOff = phonePort === null && o.baseOff === true;
+  // The Slack host (slack-uye-botlari C3 H1): an exact rule BEFORE the App wildcard, to the Slack
+  // ingress only, or 503 while it has no listener (never falls through to the App listener).
+  const slack = o.slack ?? null;
+  if (slack && (!isValidHostname(slack.host) || (slack.port !== null && !isPort(slack.port)))) throw new Error('invalid slack rule');
+  if (phonePort === null && appPort === null && !baseOff && !slack) throw new Error('no ingress rule');
   return [
     `tunnel: ${rec.tunnelId}`,
     `credentials-file: ${JSON.stringify(credentialsFile)}`,
     'no-autoupdate: true',
     'ingress:',
-    `  - hostname: ${rec.hostname}`,
-    `    service: http://127.0.0.1:${phonePort}`,
+    ...(phonePort !== null ? [`  - hostname: ${rec.hostname}`, `    service: http://127.0.0.1:${phonePort}`] : []),
+    ...(baseOff ? [`  - hostname: ${rec.hostname}`, '    service: http_status:503'] : []),
+    ...(slack ? [`  - hostname: ${slack.host}`, slack.port !== null ? `    service: http://127.0.0.1:${slack.port}` : '    service: http_status:503'] : []),
+    ...(appPort !== null ? [`  - hostname: ${JSON.stringify(APP_HOSTS_WILDCARD)}`, `    service: http://127.0.0.1:${appPort}`] : []),
     '  - service: http_status:404',
     '',
   ].join('\n');
@@ -324,7 +349,21 @@ export function writeFixedConfig(macDir: string, rec: FixedTunnelRecord, phonePo
 
 export type SpawnImpl = (file: string, args: string[], opts: { env: Record<string, string>; cwd: string }) => ChildProcess;
 
-const defaultSpawn: SpawnImpl = (file, args, opts) => spawn(file, args, { env: opts.env, cwd: opts.cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+/**
+ * A trial run (HOME in a temp folder) never reaches Cloudflare: the fake project stays local.
+ * A verify script whose subject IS the real tunnel is run with
+ * `DREAMCONTEXT_VERIFY_REAL_TUNNEL=1` by whoever means to expose it.
+ */
+function assertMayExpose(): void {
+  if (process.env.DREAMCONTEXT_VERIFY_REAL_TUNNEL === '1' || !isScratchHome()) return;
+  throw new Error('trial run (HOME is in a temp folder): no tunnel to the outside is opened (DREAMCONTEXT_VERIFY_REAL_TUNNEL=1 allows one)');
+}
+
+/** The only real cloudflared tunnel spawn (tests pass their own `spawnImpl`). */
+const defaultSpawn: SpawnImpl = (file, args, opts) => {
+  assertMayExpose();
+  return spawn(file, args, { env: opts.env, cwd: opts.cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+};
 
 export const QUICK_URL_RE = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/;
 
@@ -354,7 +393,7 @@ export interface StartTunnelOptions {
  * it prints, within `timeoutMs`; fixed and lease: `https://<hostname>` once a connection
  * registers). Rejects (and kills the child) on timeout or early exit. Never logs a line of its output.
  */
-export function startTunnel(o: StartTunnelOptions): Promise<RunningTunnel> {
+export async function startTunnel(o: StartTunnelOptions): Promise<RunningTunnel> {
   const fixed = o.fixed ?? null;
   const lease = fixed ? null : o.lease ?? null;
   if (!fixed && !lease) return startQuickTunnel({ bin: o.bin, dir: o.macDir, port: o.phonePort, home: o.home, spawnImpl: o.spawnImpl, timeoutMs: o.timeoutMs });
@@ -394,7 +433,7 @@ export interface QuickTunnelOptions {
  * A quick tunnel (`--url http://127.0.0.1:<port>`) in its own dir: resolves with the first
  * trycloudflare URL it prints. Mac mode's quick branch and every live-link share use this.
  */
-export function startQuickTunnel(o: QuickTunnelOptions): Promise<RunningTunnel> {
+export async function startQuickTunnel(o: QuickTunnelOptions): Promise<RunningTunnel> {
   if (!Number.isInteger(o.port) || o.port <= 0 || o.port > 65535) return Promise.reject(new Error('invalid port'));
   const home = o.home ?? join(o.dir, 'cf-home');
   mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -537,10 +576,16 @@ export async function resolveFreshName(hostname: string, st: FreshDnsStages = re
  * One GET over https to a fresh name: resolved FIRST ({@link resolveFreshName}, its own timers),
  * so `timeoutMs` covers only the connection and the answer. TLS is still verified against the
  * hostname; only the address comes from the lookup.
+ *
+ * Every ask opens its OWN connection (`agent: false`). Node's shared https agent keeps sockets
+ * alive, and asks 1 s apart never let one idle out: the long-running server reused the socket of
+ * its first ask, opened while cloudflared was still connecting, for the whole 90 s budget and saw
+ * the tunnel as dead while the same probe from a fresh process passed in 2.5 s (owner report
+ * 2026-12-13; measured: one local port for every ask without it, a new one per ask with it).
  */
-export async function getWithFreshDns(url: string, header: string, timeoutMs = 5000): Promise<{ status: number; value: string | null }> {
+export async function getWithFreshDns(url: string, header: string, timeoutMs = 5000, st: FreshDnsStages = realStages): Promise<{ status: number; value: string | null }> {
   const u = new URL(url);
-  const address = await resolveFreshName(u.hostname);
+  const address = await resolveFreshName(u.hostname, st);
   return new Promise((resolveGet, reject) => {
     const lookup = (_h: string, opts: { all?: boolean } | ((...a: unknown[]) => void), cb?: (...a: unknown[]) => void): void => {
       const done = (typeof opts === 'function' ? opts : cb)!;
@@ -548,7 +593,7 @@ export async function getWithFreshDns(url: string, header: string, timeoutMs = 5
     };
     const req = https.request({
       host: u.hostname, servername: u.hostname, port: 443, path: u.pathname + u.search, method: 'GET',
-      lookup: lookup as never, timeout: timeoutMs, headers: { 'Cache-Control': 'no-store' },
+      agent: false, lookup: lookup as never, timeout: timeoutMs, headers: { 'Cache-Control': 'no-store' },
     }, (res) => {
       res.resume();
       const raw = res.headers[header.toLowerCase()];
@@ -572,21 +617,61 @@ export const QUICK_PROBE_BUDGET_MS = 85_000;
  * waits {@link QUICK_DNS_GRACE_MS} so it never caches the name's absence). Proves the tunnel reaches THIS listener; the value is
  * public and never authenticates anything.
  */
-export async function probeReachable(url: string, nonce: string, o: { header: string; budgetMs?: number; get?: typeof getWithFreshDns; stepMs?: number; firstAskAfterMs?: number; path?: string; signal?: AbortSignal }): Promise<boolean> {
+export async function probeReachable(url: string, nonce: string, o: { header: string; budgetMs?: number; get?: typeof getWithFreshDns; stepMs?: number; firstAskAfterMs?: number; path?: string; signal?: AbortSignal; onMiss?: (last: ProbeMiss) => void }): Promise<boolean> {
   const get = o.get ?? getWithFreshDns;
   const until = Date.now() + (o.budgetMs ?? 30_000);
   const path = o.path ?? '/api/health';
+  let asks = 0;
+  let last = 'never asked';
   // Asking before the record is published caches the NXDOMAIN for the zone's negative TTL, even
   // at Cloudflare's authoritative edge (see resolveFreshName): wait first, ask once it exists.
   if (o.firstAskAfterMs) await abortableSleep(o.firstAskAfterMs, o.signal);
   while (Date.now() < until && !o.signal?.aborted) {
+    asks += 1;
     try {
       const r = await get(`${url.replace(/\/+$/, '')}${path}`, o.header);
       if (r.value === nonce) return !o.signal?.aborted;
-    } catch { /* not resolvable yet */ }
+      last = `HTTP ${r.status}, ${r.value === null ? 'no probe header' : 'a different probe value'}`;
+    } catch (e) {
+      /* not resolvable yet */
+      const x = e as NodeJS.ErrnoException;
+      last = `error ${x?.code ?? x?.message ?? String(e)}`;
+    }
     await abortableSleep(o.stepMs ?? 1000, o.signal);
   }
+  o.onMiss?.({ asks, last });
   return false;
+}
+
+/** Why a probe gave up: how often it asked and its last answer (a log line, never shown raw). */
+export interface ProbeMiss { asks: number; last: string }
+
+/** The App host listener's probe path (C2, C4): answers the keeper's nonce on any live App host. */
+export const APP_PROBE_PATH = '/__share/probe';
+/** The Slack ingress's probe path (slack-uye-botlari C3 H2). */
+export const SLACK_HOST_PROBE_PATH = '/slack/probe';
+
+/** What a lease run's reachability probe asks: `url` + `path`, expecting `nonce` in `header`. */
+export interface ProbeTarget { url: string; path: string; header: string; nonce: string }
+
+/**
+ * The probe target of a lease run (C2): the phone listener's `/api/health` on the base host while
+ * the hands-free reason is held, else the App host listener's {@link APP_PROBE_PATH} on the first
+ * App host. Null when neither can be asked (no host, or no nonce for it).
+ */
+export function leaseProbeTarget(o: {
+  hosts: readonly string[];
+  baseHostname: string;
+  phone: { nonce: string; header: string } | null;
+  apps: { nonce: string; header: string } | null;
+  /** The Slack host (never probed as an App host): asked at {@link SLACK_HOST_PROBE_PATH} when nothing else can be. */
+  slack?: { host: string; nonce: string; header: string } | null;
+}): ProbeTarget | null {
+  if (o.phone && o.hosts.includes(o.baseHostname)) return { url: `https://${o.baseHostname}`, path: '/api/health', header: o.phone.header, nonce: o.phone.nonce };
+  const app = o.hosts.find((h) => h !== o.baseHostname && h !== o.slack?.host);
+  if (o.apps && app) return { url: `https://${app}`, path: APP_PROBE_PATH, header: o.apps.header, nonce: o.apps.nonce };
+  if (o.slack && o.hosts.includes(o.slack.host)) return { url: `https://${o.slack.host}`, path: SLACK_HOST_PROBE_PATH, header: o.slack.header, nonce: o.slack.nonce };
+  return null;
 }
 
 /** setTimeout as a promise that ends early (resolves) when `signal` aborts. */
@@ -662,8 +747,17 @@ export class TunnelSupervisor {
   private opts: SupervisorOptions;
   private reaped = false;
   private releasedOnce = false;
+  private restarting = false;
 
   constructor(opts: SupervisorOptions, private readonly events: SupervisorEvents) { this.opts = { ...opts }; }
+
+  /** The tunnel is up or a restart is in flight; false once stopped or gone for good. */
+  get running(): boolean {
+    if (this.stopped) return false;
+    if (this.restarting) return true;
+    const c = this.current?.child;
+    return !!c && c.exitCode === null && c.signalCode === null;
+  }
 
   get pid(): number | null { return this.current?.child.pid ?? null; }
   get watchdogPid(): number | null { return this.watchdog?.pid ?? null; }
@@ -697,6 +791,11 @@ export class TunnelSupervisor {
   }
 
   private async restart(): Promise<void> {
+    this.restarting = true;
+    try { await this.restartOnce(); } finally { this.restarting = false; }
+  }
+
+  private async restartOnce(): Promise<void> {
     const now = (this.opts.now ?? Date.now)();
     this.restarts = this.restarts.filter((t) => t > now - RESTART_WINDOW_MS);
     if (this.restarts.length >= MAX_RESTARTS) { this.current = null; this.events.onGiveUp('restart_budget'); return; }
@@ -719,7 +818,7 @@ export class TunnelSupervisor {
       // The restart itself found the tunnel gone: the one re-lease, then the same restart.
       if ((err as Error).message === 'lease_reaped' && !this.releasedOnce && this.opts.refreshLease && !this.stopped) {
         this.reaped = true;
-        return this.restart();
+        return this.restartOnce();
       }
       this.current = null;
       this.events.onGiveUp((err as Error).message);
@@ -749,6 +848,7 @@ export class TunnelSupervisor {
 export type CommandRunner = (file: string, args: string[], opts: { env: Record<string, string>; cwd: string; timeoutMs?: number; onLine?: (line: string) => void }) => Promise<{ code: number | null; stdout: string; stderr: string }>;
 
 export const defaultCommandRunner: CommandRunner = (file, args, opts) => new Promise((resolveRun, reject) => {
+  assertMayExpose(); // login / create / route make real tunnels and DNS records
   const child = spawn(file, args, { env: opts.env, cwd: opts.cwd, stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '';
   let stderr = '';

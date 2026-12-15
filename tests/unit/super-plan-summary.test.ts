@@ -8,11 +8,11 @@
  * is a text to read.
  */
 import { describe, it, expect } from 'vitest';
-import { SUPER_BRIEF_TEXT, superBriefing } from '../../src/server/chat-modes.js';
+import { SUPER_BRIEF_MARKER, SUPER_BRIEF_TEXT, superBriefing } from '../../src/server/chat-modes.js';
 import { AWAITED_LINE, PLAN_DONE_LINE, superBatchText } from '../../src/lib/super/inbox.js';
 import { LONG_PREVIEW_WARNING, MAX_PREVIEW_TEXT, NO_START_CARD, START_ASK_NOTE, START_ASK_WARNING, askWarning } from '../../src/lib/super/ask-summary.js';
 import { ASK_HIS_KINDS } from '../../src/lib/ask-rules.js';
-import { SUPER_BRIEF_REV, emptySuperState, type SuperAskSpec, type SuperState } from '../../src/lib/super/types.js';
+import { emptySuperState, type SuperAskSpec, type SuperState } from '../../src/lib/super/types.js';
 
 const SUMMARY = `<div class="dc-doc"><p class="dc-p">Teachers cannot block weekly hours.</p><ul class="dc-list">
 <li>Blocked hours show hatched on the calendar</li><li>A lesson put there warns, never blocks</li>
@@ -85,12 +85,12 @@ describe('askWarning', () => {
 });
 
 describe('the rule rides where the Super reads it', () => {
-  it(`the briefing (rev ${SUPER_BRIEF_REV}) puts the information on a report card, the decision in the question, the summary in ONE place`, () => {
-    expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(19);
+  it(`the briefing puts the information on a report card, the decision in the question, the summary in ONE place`, () => {
+    expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
-      expect(t).toContain('must READ never rides in a question: it is a report card on his stage.');
+      expect(t).toContain('Information he must READ never rides\nin a question: it is a report card on his stage.');
       // Rev 67 (2026-12-15): what a yes sends rides inside the card, the phone has no stage.
-      expect(t).toContain('What a yes SENDS rides whole in\n`--body` (phone: no stage)');
+      expect(t).toContain('What a yes SENDS rides whole\nin `--body` (phone: no stage)');
       expect(t).toContain('`super open web <that path> --title "<name>"`, and ask with `--show <its card>`');
       expect(t).toContain('the question is the decision in one short line');
       expect(t).toContain('the report stays after his answer');

@@ -2,7 +2,7 @@
  * Unit tests for agent-drop pure utilities:
  *   - sanitizeDropFilename  — rejects path traversal, strips separators, UUID fallback
  *   - sniffImageType        — magic-byte content-type detection
- *   - MAX_DROP_BYTES        — documented 25 MB cap constant
+ *   - MAX_DROP_BYTES        — the per-request (part) bound
  */
 
 import { describe, it, expect } from 'vitest';
@@ -29,8 +29,8 @@ const PDF_HEADER = Buffer.from([0x25, 0x50, 0x44, 0x46]);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\./;
 
 describe('MAX_DROP_BYTES', () => {
-  it('is exactly 25 MB', () => {
-    expect(MAX_DROP_BYTES).toBe(25 * 1024 * 1024);
+  it('bounds one request (a part), under the tunnel\'s 100 MB body limit; a file has no limit', () => {
+    expect(MAX_DROP_BYTES).toBe(64 * 1024 * 1024);
   });
 });
 

@@ -90,7 +90,7 @@ export interface SetupConfig {
    */
   projectId?: string;
   /**
-   * Proactive learning layer (thesis lifecycle + sleep-learn specialist).
+   * Proactive learning layer (thesis lifecycle, re-tested by the sleep coordinator).
    * Gates sleep dispatch, CLI/snapshot noise, and the dashboard Hypotheses
    * nav item + page. Default OFF: absent ⇒ disabled (opt-in per project,
    * enabled via `dreamcontext theses enable`).
@@ -257,22 +257,29 @@ export interface LearningConfig {
   enabled: boolean;
 }
 
-/** The four sleep-cycle specialists whose model/effort are tunable per brain. */
+/**
+ * The sleep agent whose model/effort are tunable per brain: the one coordinator (plan
+ * hafiza-yeni-yon D10). Its model is the Sleep line in Settings › Models.
+ */
 export const SLEEP_SPECIALISTS = [
-  'sleep-tasks',
-  'sleep-state',
-  'sleep-product',
-  'sleep-learn',
+  'sleep-coordinator',
 ] as const;
+
+/**
+ * The four specialists the coordinator replaced (D10, D21). A brain that still carries a per-helper
+ * override for one of them has it mapped onto the Sleep line on read: the strongest model and the
+ * strongest effort set among the four, unless the line already holds its own (D20).
+ */
+export const MERGED_SLEEP_SPECIALISTS = ['sleep-tasks', 'sleep-state', 'sleep-product', 'sleep-learn'] as const;
 
 /**
  * Specialists dreamcontext once shipped and has retired. They are no longer
  * tunable, dispatched or installed; the name is kept so code that must stay
- * compatible with older brains (the auto-sleep consent fingerprint, a config
- * still carrying an override for one) can recognise it. An override for a
- * retired name in `.config.json` is dropped silently by the parser.
+ * compatible with older brains (a config still carrying an override for one)
+ * can recognise it. An override for a retired name in `.config.json` is dropped
+ * by the parser (the four merged ones are mapped onto the Sleep line first).
  */
-export const RETIRED_SLEEP_SPECIALISTS = ['sleep-federation', 'sleep-migration'] as const;
+export const RETIRED_SLEEP_SPECIALISTS = ['sleep-federation', 'sleep-migration', ...MERGED_SLEEP_SPECIALISTS] as const;
 export type SleepSpecialist = (typeof SLEEP_SPECIALISTS)[number];
 
 export function isSleepSpecialist(v: unknown): v is SleepSpecialist {
@@ -315,6 +322,35 @@ export function effectiveSpecialist(
   const effort = own?.effort ?? config?.effort;
   if (model === undefined && effort === undefined) return undefined;
   return { ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) };
+}
+
+/** How strong a model id is, for mapping old helper overrides (D20): opus > sonnet > haiku > anything else. */
+export function sleepModelStrength(model: string): number {
+  const m = model.toLowerCase();
+  if (m.includes('opus')) return 3;
+  if (m.includes('sonnet')) return 2;
+  if (m.includes('haiku')) return 1;
+  return 0;
+}
+
+const EFFORT_STRENGTH: Record<SleepEffort, number> = { low: 0, medium: 1, high: 2 };
+
+/** The strongest model and effort among the merged helpers' overrides (D20), each absent when none was set. */
+export function mergedHelperOverride(src: Record<string, unknown>): SleepSpecialistConfig {
+  let model: string | undefined;
+  let effort: SleepEffort | undefined;
+  for (const name of MERGED_SLEEP_SPECIALISTS) {
+    const v = src[name];
+    if (v === null || typeof v !== 'object' || Array.isArray(v)) continue;
+    const e = v as Record<string, unknown>;
+    const m = typeof e.model === 'string' ? sanitizeModel(e.model) : '';
+    if (m && (model === undefined || sleepModelStrength(m) > sleepModelStrength(model))) model = m;
+    if (typeof e.effort === 'string' && (SLEEP_EFFORT_LEVELS as readonly string[]).includes(e.effort)) {
+      const ef = e.effort as SleepEffort;
+      if (effort === undefined || EFFORT_STRENGTH[ef] > EFFORT_STRENGTH[effort]) effort = ef;
+    }
+  }
+  return { ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
 }
 
 /**
@@ -383,6 +419,11 @@ export interface BrainRepoConfig {
  * `_dream_context/state/.brain-local.json`, gitignored.
  */
 export interface BrainLocalState {
+  /**
+   * The real path this brain's outward syncs were set up for on THIS machine (see
+   * `outward-sync-gate.ts`): a folder copy carries the original's path and stays offline.
+   */
+  anchorPath?: string;
   /** Absolute path to the paired code repo on THIS machine — must never be pushed. */
   codeRepoPath?: string;
   lastSyncedSha?: string;
@@ -438,10 +479,8 @@ export interface BrainLocalState {
    *
    * Deliberately NOT in `.config.json`: a synced boolean would let one laptop's
    * "yes, sleep for me" start unattended headless cycles on every teammate's
-   * machine. `approvedFingerprint` is the consent envelope (specialist
-   * model/effort map + cap + trigger + the six agent-customization digests) —
-   * when it stops matching `currentAutoSleepFingerprint`, auto-sleep pauses
-   * with `consent-stale` rather than running under settings nobody approved.
+   * machine. On by default with no approval (plan hafiza-yeni-yon D8): no block
+   * means on at {@link DEFAULT_SLEEP_TRIGGER}; see {@link resolveAutoSleep}.
    */
   /**
    * RETIRED 2026-11-08: the per-project Eco mode default. Eco mode is now one setting for this
@@ -450,13 +489,70 @@ export interface BrainLocalState {
    * consulted on the spawn path.
    */
   contextHandoffDefault?: boolean;
-  autoSleep?: {
-    enabled: boolean;
-    /** Debt level at which a Stop hook may dispatch a background cycle. */
-    trigger: 'must-sleep' | 'sleepy';
-    approvedAt: string;
-    approvedFingerprint: string;
-  };
+  autoSleep?: AutoSleepSetting;
+}
+
+/** The sleep score at which a background sleep starts, unless this Mac set its own (plan hafiza-yeni-yon D8). */
+export const DEFAULT_SLEEP_TRIGGER = 100;
+/** The display bands of the sleep bar, as shares of the trigger (D8: today's drowsy/sleepy/must-sleep ratios). */
+export const SLEEP_BAND_SHARES = { drowsy: 0.4, sleepy: 0.67 } as const;
+
+/**
+ * This Mac's background-sleep switch (D8): on by default, a number to start at, nothing to approve.
+ * `approvedAt` / `approvedFingerprint` are what an older release wrote; they are read and ignored.
+ */
+export interface AutoSleepSetting {
+  enabled: boolean;
+  /** The sleep score at which a Stop hook starts a background sleep. */
+  trigger: number;
+  /** Set when the stored block could not be read: it reads as off. */
+  unreadable?: true;
+  approvedAt?: string;
+  approvedFingerprint?: string;
+}
+
+/** A stored trigger as the number it means: a number in range, or an older release's level name. */
+export function triggerNumber(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 1 && raw <= 1000) return raw;
+  if (typeof raw === 'string' && /^\s*\d{1,4}\s*$/.test(raw)) return triggerNumber(Number(raw));
+  if (raw === 'must-sleep') return DEFAULT_SLEEP_TRIGGER;
+  if (raw === 'sleepy') return Math.round(DEFAULT_SLEEP_TRIGGER * SLEEP_BAND_SHARES.sleepy);
+  return null;
+}
+
+/**
+ * Read a stored `autoSleep` block (D8): `enabled:false` in any shape is off; a readable on block keeps
+ * its trigger (an older level name becomes its number); anything else present is unreadable, so off.
+ */
+export function parseAutoSleepBlock(auto: unknown): AutoSleepSetting {
+  if (auto && typeof auto === 'object' && !Array.isArray(auto)) {
+    const a = auto as Record<string, unknown>;
+    const trigger = a.trigger === undefined ? DEFAULT_SLEEP_TRIGGER : triggerNumber(a.trigger);
+    if (a.enabled === false) return { enabled: false, trigger: trigger ?? DEFAULT_SLEEP_TRIGGER };
+    if (a.enabled === true && trigger !== null) {
+      return {
+        enabled: true, trigger,
+        ...(typeof a.approvedAt === 'string' ? { approvedAt: a.approvedAt } : {}),
+        ...(typeof a.approvedFingerprint === 'string' ? { approvedFingerprint: a.approvedFingerprint } : {}),
+      };
+    }
+  }
+  return { enabled: false, trigger: DEFAULT_SLEEP_TRIGGER, unreadable: true };
+}
+
+/**
+ * Whether background sleep is on for this Mac, and at what score (D8): no block is on at the
+ * default trigger; a block reads as {@link parseAutoSleepBlock} says.
+ */
+export function resolveAutoSleep(local: BrainLocalState | null | undefined): { enabled: boolean; trigger: number; explicit: boolean } {
+  const a = local?.autoSleep;
+  if (!a) return { enabled: true, trigger: DEFAULT_SLEEP_TRIGGER, explicit: false };
+  return { enabled: a.enabled && !a.unreadable, trigger: a.trigger, explicit: true };
+}
+
+/** The block every off switch writes (D8): always `{enabled:false}`, block or no block. */
+export function autoSleepOffBlock(local: BrainLocalState | null | undefined): AutoSleepSetting {
+  return { enabled: false, trigger: local?.autoSleep?.trigger ?? DEFAULT_SLEEP_TRIGGER };
 }
 
 export interface ClickUpConfig {
@@ -581,6 +677,11 @@ function sanitizeSleep(raw: unknown): SleepConfig | undefined {
   if (o.specialists !== null && typeof o.specialists === 'object' && !Array.isArray(o.specialists)) {
     const src = o.specialists as Record<string, unknown>;
     const specialists: NonNullable<SleepConfig['specialists']> = {};
+    // D20: an override of one of the four merged helpers maps onto the Sleep line (strongest wins),
+    // unless the line holds its own choice already.
+    const merged = mergedHelperOverride(src);
+    if (merged.model && out.model === undefined) out.model = merged.model;
+    if (merged.effort && out.effort === undefined) out.effort = merged.effort;
     for (const [name, value] of Object.entries(src)) {
       // Unknown specialist names are dropped, not carried.
       if (!isSleepSpecialist(name)) continue;
@@ -857,6 +958,7 @@ export function readBrainLocal(projectRoot: string): BrainLocalState {
   try {
     const parsed = JSON.parse(readFileSync(path, 'utf-8')) as Partial<BrainLocalState>;
     const out: BrainLocalState = {};
+    if (typeof parsed.anchorPath === 'string' && parsed.anchorPath) out.anchorPath = parsed.anchorPath;
     if (typeof parsed.codeRepoPath === 'string') out.codeRepoPath = parsed.codeRepoPath;
     if (typeof parsed.lastSyncedSha === 'string') out.lastSyncedSha = parsed.lastSyncedSha;
     if (typeof parsed.lastFetchAt === 'number') out.lastFetchAt = parsed.lastFetchAt;
@@ -875,27 +977,13 @@ export function readBrainLocal(projectRoot: string): BrainLocalState {
     }
     if (typeof parsed.activePersonSlug === 'string') out.activePersonSlug = parsed.activePersonSlug;
     if (typeof parsed.contextHandoffDefault === 'boolean') out.contextHandoffDefault = parsed.contextHandoffDefault;
-    // Background auto-sleep. Validated field by field, like everything above:
-    // this switch hands an unattended agent the brain, so a half-written or
-    // hand-edited block must read as OFF rather than as a vague yes.
-    const auto = parsed.autoSleep;
-    if (
-      auto && typeof auto === 'object' && !Array.isArray(auto)
-      && typeof auto.enabled === 'boolean'
-      && (auto.trigger === 'must-sleep' || auto.trigger === 'sleepy')
-      && typeof auto.approvedAt === 'string'
-      && typeof auto.approvedFingerprint === 'string'
-    ) {
-      out.autoSleep = {
-        enabled: auto.enabled,
-        trigger: auto.trigger,
-        approvedAt: auto.approvedAt,
-        approvedFingerprint: auto.approvedFingerprint,
-      };
-    }
+    // Background auto-sleep (D8): no block reads as on; a block that is present but cannot be read
+    // reads as off, and `enabled:false` in any shape is off.
+    if ('autoSleep' in parsed && parsed.autoSleep !== undefined) out.autoSleep = parseAutoSleepBlock(parsed.autoSleep);
     return out;
   } catch {
-    return {};
+    // A file that is there but cannot be read: background sleep reads as off (D8), never as a silent yes.
+    return { autoSleep: { enabled: false, trigger: DEFAULT_SLEEP_TRIGGER, unreadable: true } };
   }
 }
 
@@ -908,6 +996,8 @@ export function readBrainLocal(projectRoot: string): BrainLocalState {
 export function writeBrainLocal(projectRoot: string, patch: Partial<BrainLocalState>): BrainLocalState {
   const existing = readBrainLocal(projectRoot);
   const next: BrainLocalState = { ...existing, ...patch };
+  // The "could not be read" mark is a reading, never a stored value: the block it marks is written as off.
+  if (next.autoSleep?.unreadable) next.autoSleep = { enabled: false, trigger: next.autoSleep.trigger };
   const path = brainLocalPath(projectRoot);
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;

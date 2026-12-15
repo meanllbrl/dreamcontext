@@ -80,6 +80,7 @@ beforeEach(() => {
   process.chdir(project);
   designShotHooks.shoot = async () => { throw new BoardShotError('no browser in tests'); };
   designShotHooks.pick = async () => { throw new BoardShotError('no browser in tests'); };
+  designShotHooks.measure = async () => { throw new BoardShotError('no browser in tests'); };
 });
 afterEach(() => {
   Object.assign(designShotHooks, realHooks);

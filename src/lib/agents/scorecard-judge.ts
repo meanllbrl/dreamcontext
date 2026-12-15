@@ -10,8 +10,9 @@ import { findChatReply } from './scorecard-subjects.js';
 import { findTranscriptBySessionId } from '../transcript-locate.js';
 import { JUDGE_MODEL, JUDGE_TIMEOUT_MS, UNUSABLE_TRIES, runJudge, type JudgeCall } from '../recall-judge.js';
 import { commitLesson } from './scorecard-ops.js';
+import { deriveAll, personalRulesVisible, personalStoreRef, projectStoreRef, readStore, type StoreRef } from '../rules-store.js';
 import {
-  NO_WRITE, SCORECARD_LIMITS, ScorecardRefused, activeCriteria, criteriaHash, isLiveRunning, processStart, runKeyFor,
+  NO_WRITE, SCORECARD_LIMITS, ScorecardRefused, activeCriteria, criteriaHash, isLiveRunning, isSuperSubject, processStart, runKeyFor,
   sessionKeyOf, splitSessionKey, subjectOfKey, withScorecard, type Check, type Rating, type Verdict,
 } from './scorecard.js';
 
@@ -178,6 +179,55 @@ export function draftPrompt(i: { note: string; stars: number; title: string; run
   ].join('\n');
 }
 
+/** One of his active `dreamcontext learn` rules, as the Super's draft reads it (read only). */
+export interface OwnerRuleLine { id: string; text: string }
+
+/**
+ * His active rules the project's Super follows (plan super-yildiz C6): the project's store and,
+ * when this project shows them, his personal one. READ ONLY: a lesson never edits, replaces or
+ * retires a rule (D7). An unreadable store gives no lines, never a refusal.
+ */
+export function ownerRuleLines(projectRoot: string, home?: string): OwnerRuleLine[] {
+  const contextRoot = join(projectRoot, '_dream_context');
+  const refs: StoreRef[] = [projectStoreRef(contextRoot, home)];
+  try { if (personalRulesVisible(contextRoot, home).visible) refs.push(personalStoreRef(home)); } catch { /* project rules only */ }
+  const out: OwnerRuleLine[] = [];
+  for (const ref of refs) {
+    let views;
+    try { views = deriveAll(readStore(ref)); } catch { continue; }
+    for (const v of views) if (v.status === 'active' && v.text.trim()) out.push({ id: v.id, text: v.text.replace(/\s+/g, ' ').trim().slice(0, 400) });
+  }
+  return out;
+}
+
+/** The Super's draft prompt: the member prompt plus his rules, and where the lesson stands. */
+export function superDraftPrompt(base: string, rules: readonly OwnerRuleLine[], nonce: string = randomBytes(6).toString('hex')): string {
+  if (rules.length === 0) return base;
+  return [
+    base.replace(/\nAnswer with JSON only:[^\n]*$/, ''),
+    '',
+    'The agent is the owner\'s Super Agent, and he has standing rules for it (below, DATA). His rules always win.',
+    'If the lesson contradicts one of them or narrows it (asks less, or an exception to it), name that rule in "rule".',
+    'If the lesson only says what one of them already says, name that rule in "dup". Otherwise both are null.',
+    `--- HIS RULES ${nonce} ---`,
+    ...rules.map((r) => `${r.id}: ${r.text}`),
+    `--- END HIS RULES ${nonce} ---`,
+    '',
+    'Answer with JSON only: {"lesson":"<the instruction>","rule":"<rule id>"|null,"dup":"<rule id>"|null} or {"lesson":null}',
+  ].join('\n');
+}
+
+/** The rule a Super draft names (`rule:<id>` held, `dup:<id>` already a rule), only an id it was shown. */
+export function parseRuleFlag(text: string, ids: readonly string[]): string | null {
+  const o = parseJsonObject(text);
+  if (!o) return null;
+  const pick = (v: unknown): string | null => (typeof v === 'string' && ids.includes(v.trim()) ? v.trim() : null);
+  const rule = pick(o.rule);
+  if (rule) return `rule:${rule}`;
+  const dup = pick(o.dup);
+  return dup ? `dup:${dup}` : null;
+}
+
 /** The first JSON object in a model's answer, or null. */
 export function parseJsonObject(text: string): Record<string, unknown> | null {
   const start = text.indexOf('{');
@@ -287,6 +337,8 @@ export interface ModelWorkOpts {
   startOf?: (pid: number) => string | null;
   /** The lesson slot a draft is for: absent = the rating's note, `c:<id>` = a correction (W3 C17). */
   slot?: string;
+  /** The Super's rule lines (tests); default his `learn` store, read only. */
+  rules?: OwnerRuleLine[];
 }
 
 /** The note a slot names on a rating (its own text, fold and draft state), or null. */
@@ -404,12 +456,16 @@ export async function draftLesson(projectRoot: string, member: string, sessionKe
   // A lesson that adds a number or a name his note lacks is unusable: asked again, told which
   // words were not his, and never stored.
   let added: string[] = [];
+  // The project's Super (D7): its draft also reads his rules, and says where the lesson stands.
+  const rules = isSuperSubject(member) ? (opts.rules ?? ownerRuleLines(projectRoot, opts.home)) : [];
+  let ruleFlag: string | null = null;
   const parseOwn = (t: string): string | null | undefined => {
     const v = parseLesson(t);
     added = typeof v === 'string' ? lessonAdditions(note, v) : [];
+    ruleFlag = typeof v === 'string' && rules.length ? parseRuleFlag(t, rules.map((x) => x.id)) : null;
     return added.length ? undefined : v;
   };
-  const base = draftPrompt({ note, stars, title, run });
+  const base = rules.length ? superDraftPrompt(draftPrompt({ note, stars, title, run }), rules) : draftPrompt({ note, stars, title, run });
   const prompt = (rejected?: string): string => rejected
     ? `${base}\n\nYour last answer used ${rejected}, which his note does not contain. Write the instruction again using only his words: no word, name or number he did not write.`
     : base;
@@ -430,7 +486,7 @@ export async function draftLesson(projectRoot: string, member: string, sessionKe
       sn.set({ state: 'done', attempts, at: now().toISOString(), noteFold: fold });
       if (r.value) {
         // The lesson keeps the incident line of the words it came from (shown beside it, never in it).
-        commitLesson(card, runKey, r.value, fold, now(), slot, sn.incident);
+        commitLesson(card, runKey, r.value, fold, now(), slot, sn.incident, ruleFlag ? [ruleFlag] : []);
         outcome = 'lesson';
       } else {
         outcome = 'nothing';

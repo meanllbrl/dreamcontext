@@ -50,6 +50,12 @@ describe('composerHeightBounds', () => {
     expect(min).toBeLessThan(88);
   });
 
+  it('the phone glass row opens at one line; absent, the usual two', () => {
+    expect(composerHeightBounds(base({ minLines: 1 })).min).toBe(heightFor(1));
+    expect(composerHeightBounds(base({ minLines: undefined })).min).toBe(heightFor(COMPOSER_MIN_LINES));
+    expect(composerBodyHeight({ ...base({ minLines: 1 }), contentHeight: LINE + FIELD_CHROME, draggedHeight: null })).toBe(heightFor(1));
+  });
+
   it('follows the font-size token instead of drifting when it changes', () => {
     const big = composerHeightBounds(base({ lineHeight: LINE * 2 })).min;
     expect(big).toBe(Math.round(LINE * 2 * COMPOSER_MIN_LINES + FIELD_CHROME + BODY_CHROME));
@@ -366,6 +372,25 @@ describe('Composer.tsx keystroke path (source scan)', () => {
   });
 });
 
+// sohbet-anlik-acilis: an opened chat's composer eased its height for ~130 ms (a late font or pane
+// measure), and the move gate held the chat behind its skeleton meanwhile.
+describe('Composer.tsx eases only the owner\'s own edits (source scan)', () => {
+  const src = readFileSync(new URL('../../dashboard/src/components/sleepy/chat/Composer.tsx', import.meta.url), 'utf8');
+  it('only a draft or chip-row change marks the measure as easing', () => {
+    expect(src).toMatch(/const edited = draft !== prev\.draft \|\| quote !== prev\.quote \|\| attachments !== prev\.attachments;/);
+    // A draft adopted while the field is not focused (a stored draft read after the open) lands at once.
+    expect(src).toMatch(/easeRef\.current = edited && typeof document !== 'undefined' && document\.activeElement === taRef\.current;/);
+    expect(src).toMatch(/setInstantH\(!ease \|\| instantRef\.current \|\| dragRef\.current != null \|\| firstApplyRef\.current\);/);
+  });
+  it('a pass folded into the next frame keeps whether it eases', () => {
+    expect(src).toMatch(/frame\.ease = frame\.ease \|\| easeRef\.current;/);
+    expect(src).toMatch(/easeRef\.current = frame\.ease;/);
+  });
+  it('the instant mark is cleared a frame later, never before the browser styles the height', () => {
+    expect(src).toMatch(/const raf = requestAnimationFrame\(\(\) => setInstantH\(false\)\);/);
+  });
+});
+
 describe('composerBodyHeight — extra lines for a chip (the board box)', () => {
   it('opens two lines more than the usual rule, even in a pane too short for half of itself', () => {
     const usual = composerBodyHeight(base({ paneHeight: 40 }));
@@ -374,5 +399,12 @@ describe('composerBodyHeight — extra lines for a chip (the board box)', () => 
   });
   it('is the usual rule with none', () => {
     expect(composerBodyHeight(base({ extraLines: 0 }))).toBe(composerBodyHeight(base()));
+  });
+});
+
+describe('composerHeightBounds — minLines (the board box rests at one line)', () => {
+  it('one line rests one line shorter than the chat default', () => {
+    const i = { lineHeight: LINE, fieldChrome: 8, chromeHeight: 8, paneHeight: 2000 };
+    expect(Math.abs(composerHeightBounds(i).min - composerHeightBounds({ ...i, minLines: 1 }).min - LINE)).toBeLessThanOrEqual(1);
   });
 });

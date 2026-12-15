@@ -27,7 +27,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { _resetChatRegistry, getChat, pendingRequestIds, registerChat, type ChatHandle } from '../../src/lib/assistant/chat-registry.js';
+import { _resetChatRegistry, assistantText, assistantThinking, getChat, isNarrationBlock, pendingRequestIds, registerChat, type ChatHandle } from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex } from '../../src/lib/super/store.js';
 import { emptySuperState } from '../../src/lib/super/types.js';
 import {
@@ -39,8 +39,9 @@ import { handleSuperVerb } from '../../src/server/routes/super.js';
 import { deliverSuperResult, mintWindowToken, resetWindowControl } from '../../src/lib/window-control.js';
 import { queueHead } from '../../dashboard/src/components/sleepy/super/superHandover.js';
 import { openOwnerQuestions } from '../../dashboard/src/components/sleepy/super/superQuestions.js';
-import { PLAN_QUESTION_LINE } from '../../src/lib/super/inbox.js';
-import { PLAN_REPORT_REFUSAL, planReportRefusal } from '../../src/lib/super/ask-summary.js';
+import { BATCH_LAST_LINE, OWNER_VOICE, PLAN_QUESTION_LINE } from '../../src/lib/super/inbox.js';
+import { FINDING_FIRST_REFUSAL, PLAN_REPORT_REFUSAL, findingFirstRefusal, planReportRefusal } from '../../src/lib/super/ask-summary.js';
+import { superBriefing } from '../../src/server/chat-modes.js';
 
 const SUPER = 'sup-plan-1';
 const C1 = 'child-0001-aaaa';
@@ -215,5 +216,177 @@ describe('the pure checks', () => {
     expect(PLAN_REPORT_REFUSAL).toContain('A question that is yours (it changes no screen and stays on his machine) you answer yourself');
     expect(PLAN_REPORT_REFUSAL).toContain('The report carries the summary: your text does not repeat it.');
     expect(PLAN_REPORT_REFUSAL).not.toContain('same summary');
+  });
+});
+
+// Owner 2026-12-02 ("önce soru sorma sonra açıklama yapma sorunu devam ediyor gibi"): an event
+// turn's card asked "what do we do?" with no word of what happened. A question to him now comes
+// only after text of the same turn: the finding it rests on.
+describe('the finding comes before the card (2026-12-02)', { timeout: 30_000 }, () => {
+  const FINDING = 'Özlem Hoca wants Ali Berke\'s package at 4,000 instead of 4,750. If her office edits it, the parent sees a wrong debt; if we do it, the parent sees 4,000.';
+  async function superAsk() {
+    const r = res();
+    await handleSuperVerb(req({ text: 'Do we lower it?', options: ['Yes', 'Ask her first'] }), r, { verb: 'ask' });
+    return r;
+  }
+
+  it('a `queue ask` with no text in the turn is refused and leaves the question open; with the finding it goes', async () => {
+    askQuestion(reg(C2), 'req-price', 'Lower the package?');
+    await vi.waitFor(async () => expect(await itemOf('req-price')).toBeDefined(), W);
+    const id = (await itemOf('req-price'))!.id;
+    const bare = await queueAsk(id);
+    expect(bare.status).toBe(400);
+    expect(JSON.stringify(bare.json)).toContain('finding_missing');
+    expect((await itemOf('req-price'))?.state).not.toBe('escalated');
+    superSays(FINDING);
+    const ok = await queueAsk(id);
+    expect(ok.status).toBe(200);
+    expect((await itemOf('req-price'))?.state).toBe('escalated');
+  });
+
+  it('a `super ask` with no text in the turn is refused; the text of an EARLIER turn does not count', async () => {
+    superSays(FINDING);
+    handles.get(SUPER)!.observe({ type: 'result' });
+    const bare = await superAsk();
+    expect(bare.status).toBe(400);
+    expect(JSON.stringify(bare.json)).toContain('finding_missing');
+    expect((await readSuperState(root)).queue.some((q) => q.kind === 'ask')).toBe(false);
+    superSays(FINDING);
+    const ok = await superAsk();
+    expect(ok.status).toBe(200);
+    expect((await readSuperState(root)).queue.some((q) => q.kind === 'ask' && q.state === 'escalated')).toBe(true);
+  });
+
+  it('a finding written only as THINKING is refused, and the refusal says it went into thinking (field 2026-12-03)', async () => {
+    const superThinks = (thinking: string) => handles.get(SUPER)!.observe({ type: 'assistant', message: { content: [{ type: 'thinking', thinking }] } } as never);
+    // An earlier turn's thinking is never quoted in this turn's refusal.
+    superThinks('Old turn thought.');
+    handles.get(SUPER)!.observe({ type: 'result' });
+    const plain = await superAsk();
+    expect(plain.status).toBe(400);
+    expect(JSON.stringify(plain.json)).not.toContain('thinking only');
+    superThinks('Sağ panel şeridi için üç yöntem hazırladım ve önerim A.');
+    const thought = await superAsk();
+    expect(thought.status).toBe(400);
+    const body = JSON.stringify(thought.json);
+    expect(body).toContain('finding_missing');
+    expect(body).toContain('thinking only');
+    expect(body).toContain('Sağ panel şeridi için üç yöntem');
+    expect((await readSuperState(root)).queue.some((q) => q.kind === 'ask')).toBe(false);
+    superSays(FINDING);
+    const ok = await superAsk();
+    expect(ok.status).toBe(200);
+  });
+
+  // Field 2026-12-04 (Super 554b59b6, 21:27-21:28): the frames of that event turn, replayed. Its
+  // last TEXT was a `re:` reply section 18 minutes earlier; in the event turn every "finding" went
+  // out as a second, non-empty thinking block after an empty signed one, and the generic refusal
+  // came back four times. Now the refusal names both ways it failed, and a real text written in
+  // the event turn between its tool calls lets the same card go.
+  it('an event turn: the refusal names the thinking AND the earlier turn\'s text; text between tool calls passes (field 2026-12-04)', async () => {
+    const sup = handles.get(SUPER)!;
+    sup.observe({ type: 'assistant', message: { content: [{ type: 'text', text: '<!-- re:jow7b8 -->\n**Plan işini başlattım.** Kod senin onayından önce yazılmayacak.' }] } } as never);
+    sup.observe({ type: 'result' });
+    sup.userSent?.('[super events] batch=b-1 items=1\nchild e3a5da49 finished (plan)');
+    sup.observe({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu-read', name: 'Bash', input: { command: 'dreamcontext super read e3a5da49' } }] } } as never);
+    sup.observe({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu-read', content: 'Plan ve çizimler hazır.' }] } } as never);
+    sup.observe({ type: 'assistant', message: { content: [{ type: 'thinking', thinking: '', signature: 'sig' }] } } as never);
+    sup.observe({ type: 'assistant', message: { content: [{ type: 'thinking', thinking: 'Widget planı ve çizimler hazır, ürün kodu henüz yazılmadı.\n\n', signature: 'sig' }] } } as never);
+    const refused = await superAsk();
+    expect(refused.status).toBe(400);
+    const body = String((refused.json as { message?: unknown }).message ?? JSON.stringify(refused.json));
+    expect(body).toContain('thinking only');
+    expect(body).toContain('Widget planı ve çizimler hazır');
+    expect(body).toContain('earlier turn');
+    expect(body).toContain('Plan işini başlattım');
+    expect(body).not.toContain('re:jow7b8');
+    expect((await readSuperState(root)).queue.some((q) => q.kind === 'ask')).toBe(false);
+    // The finding as visible text, written after a tool call of the same event turn.
+    sup.observe({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu-state', name: 'Bash', input: { command: 'dreamcontext super state' } }] } } as never);
+    sup.observe({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu-state', content: 'ok' }] } } as never);
+    sup.observe({ type: 'assistant', message: { content: [{ type: 'text', text: '<!-- re:jow7b8 -->\nPlan istediğin iki yeteneği kapsıyor; halo-lamba widget\'ı aynı kalacak, wallet yeniden çizilecek.' }] } } as never);
+    const ok = await superAsk();
+    expect(ok.status).toBe(200);
+  });
+
+  // Field 2026-12-05 (Super c0155629, 16:32): under Claude Code's `updates` thinking display the
+  // finding written before `super ask` came as a `thinking` block whose signature names the kind
+  // `narration` (the heads below are the field's own signature heads; a real thought names
+  // `thinking` and is redacted). Narration is words to the reader: it is the finding. A real
+  // thought with words is still refused as thinking only.
+  const NARRATION_SIG = 'CAQSrAoKEQgUGAI4AUIJbmFycmF0aW9uEgw=';
+  const THINKING_SIG = 'CAQStwcKEAgUGAI4AUIIdGhpbmtpbmcSDA==';
+  it('an event turn: a narration block written before the card is the finding; a real thought is not (field 2026-12-05)', async () => {
+    const sup = handles.get(SUPER)!;
+    sup.observe({ type: 'assistant', message: { content: [{ type: 'text', text: '<!-- re:t2gzw8 -->\n**Telefonda harf yerine gerçek fotoğraflar gelecek.**' }] } } as never);
+    sup.observe({ type: 'result' });
+    sup.userSent?.('[super events] batch=b-2 items=1\nchild 68c9699b asks');
+    sup.observe({ type: 'assistant', message: { content: [{ type: 'thinking', thinking: '', signature: THINKING_SIG }] } } as never);
+    sup.observe({ type: 'assistant', message: { content: [{ type: 'thinking', thinking: 'Bunu kendime not ediyorum, sahibe değil.', signature: THINKING_SIG }] } } as never);
+    const refused = await superAsk();
+    expect(refused.status).toBe(400);
+    const body = String((refused.json as { message?: unknown }).message ?? '');
+    expect(body).toContain('thinking only');
+    expect(body).toContain('Bunu kendime not ediyorum');
+    sup.observe({ type: 'assistant', message: { content: [{ type: 'thinking', thinking: '', signature: THINKING_SIG }] } } as never);
+    sup.observe({ type: 'assistant', message: { content: [{ type: 'thinking', thinking: 'Telefondaki ajanda için üç yön çizdim; önerim A, çünkü senin fikrinden geliyor.', signature: NARRATION_SIG }] } } as never);
+    const ok = await superAsk();
+    expect(ok.status).toBe(200);
+  });
+
+  it('narration reads as text and never as thinking; an unsigned or empty thinking stays thinking', () => {
+    const frame = { type: 'assistant', message: { content: [
+      { type: 'thinking', thinking: '', signature: THINKING_SIG },
+      { type: 'thinking', thinking: 'Söylenen güncelleme.', signature: NARRATION_SIG },
+      { type: 'thinking', thinking: 'Gerçek düşünce.', signature: THINKING_SIG },
+      { type: 'thinking', thinking: 'İmzasız düşünce.' },
+      { type: 'text', text: 'Son söz.' },
+    ] } };
+    expect(assistantText(frame)).toBe('Söylenen güncelleme.\nSon söz.');
+    expect(assistantThinking(frame)).toBe('Gerçek düşünce.\nİmzasız düşünce.');
+    expect(isNarrationBlock({ type: 'thinking', thinking: '  ', signature: NARRATION_SIG })).toBe(false);
+    expect(isNarrationBlock({ type: 'thinking', thinking: 'x', signature: 'not base64 !!' })).toBe(false);
+  });
+
+  it('the text of an earlier turn alone is named as such, with no thinking note', async () => {
+    superSays('Dün yazdığım özet.');
+    handles.get(SUPER)!.observe({ type: 'result' });
+    const r = await superAsk();
+    expect(r.status).toBe(400);
+    const body = JSON.stringify(r.json);
+    expect(body).toContain('earlier turn');
+    expect(body).toContain('Dün yazdığım özet');
+    expect(body).not.toContain('thinking only');
+  });
+
+  it('a reply mark alone is no finding', async () => {
+    superSays('<!-- re:abc123 -->');
+    const bare = await superAsk();
+    expect(bare.status).toBe(400);
+  });
+
+  it('the pure check fails open when the chat is not held here, and the refusal says what the finding is', () => {
+    expect(findingFirstRefusal(null)).toBeNull();
+    expect(findingFirstRefusal(true)).toBeNull();
+    expect(findingFirstRefusal(false)).toBe(FINDING_FIRST_REFUSAL);
+    expect(findingFirstRefusal(true, 'thought')).toBeNull();
+    expect(findingFirstRefusal(false, 'A  long\nthought')).toMatch(/^This turn wrote thinking only, no text: "A long thought…".*he never sees thinking/);
+    expect(findingFirstRefusal(false, 'x')).toContain(FINDING_FIRST_REFUSAL);
+    expect(findingFirstRefusal(true, null, 'old')).toBeNull();
+    expect(findingFirstRefusal(false, null, 'Old  reply')).toMatch(/^Your last text \("Old reply…"\) was written in an earlier turn: a new message \(an event batch too\) starts a new turn/);
+    expect(findingFirstRefusal(false, 't', 'o')).toMatch(/^This turn wrote thinking only.*Your last text \("o…"\) was written in an earlier turn.*Not sent:/);
+    expect(FINDING_FIRST_REFUSAL).toMatch(/2-4 plain sentences/);
+    expect(FINDING_FIRST_REFUSAL).toMatch(/Not the question, not its options, not that a card waits/);
+    expect(FINDING_FIRST_REFUSAL).toMatch(/event turn/);
+  });
+
+  it('every prompt the Super reads asks for the finding before the card, and none says a card stands alone', () => {
+    expect(BATCH_LAST_LINE).toMatch(/BEFORE the card write the finding it rests on/);
+    expect(BATCH_LAST_LINE).not.toMatch(/its card alone/);
+    expect(OWNER_VOICE).toMatch(/the finding it rests on in 2-4 sentences/);
+    expect(OWNER_VOICE).not.toMatch(/says in one line that one waits/);
+    expect(PLAN_QUESTION_LINE).toMatch(/your text is the finding the decision rests on/);
+    expect(superBriefing()).toMatch(/Every card comes after its FINDING/);
+    expect(superBriefing()).not.toMatch(/its card alone/);
   });
 });

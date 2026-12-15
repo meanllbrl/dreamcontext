@@ -61,7 +61,37 @@ function print(r: CallResult): void {
 export function registerVoiceCommand(program: Command): void {
   const v = program
     .command('voice')
-    .description('Dictation from inside a chat: retranscribe a voice message that reads as nonsense (only from a dreamcontext chat)');
+    .description('Voice: speak text into an audio file with dreamcontext\'s own voice (speak), retranscribe a dictated message (retry)');
+
+  v.command('speak')
+    .description('Turn text into an audio file (.mp3, .m4a, .ogg, .opus, .wav) with dreamcontext\'s own voice, the one the app reads aloud with. The ONE way to make a spoken summary or "sesli anlat" file: never macOS say, never a TTS API directly. Exit 1 with the reason when it cannot')
+    .argument('[text]', 'the words to speak, written for the ear (or use --file)')
+    .requiredOption('--out <path>', 'the audio file to write; its extension picks the format')
+    .option('--file <path>', 'read the text from this file instead')
+    .action(async (text: string | undefined, opts: { out: string; file?: string }) => {
+      const { readFileSync } = await import('node:fs');
+      let words = text ?? '';
+      if (opts.file) {
+        try { words = readFileSync(opts.file, 'utf-8'); } catch {
+          process.stderr.write(`${JSON.stringify({ error: 'no_file', message: `Cannot read ${opts.file}.` }, null, 2)}\n`);
+          process.exitCode = 1;
+          return;
+        }
+      }
+      if (!words.trim()) {
+        process.stderr.write(`${JSON.stringify({ error: 'no_text', message: 'Give the text as an argument or with --file.' }, null, 2)}\n`);
+        process.exitCode = 1;
+        return;
+      }
+      const { speakToFile } = await import('../../server/voice-file.js');
+      const r = await speakToFile(words, opts.out, { signal: AbortSignal.timeout(10 * 60_000) });
+      if (!r.ok) {
+        process.stderr.write(`${JSON.stringify({ error: r.reason, message: r.message }, null, 2)}\n`);
+        process.exitCode = 1;
+        return;
+      }
+      process.stdout.write(`${JSON.stringify({ path: r.path, seconds: Number(r.seconds.toFixed(1)) }, null, 2)}\n`);
+    });
 
   v.command('retry')
     .description('Transcribe a dictated message again, once, from the same audio (its <voice-take ref>); omit ref for this chat\'s latest take')
@@ -69,5 +99,24 @@ export function registerVoiceCommand(program: Command): void {
     .option('--language <code>', 'force the language you two are speaking (a code like tr or en)')
     .action(async (ref: string | undefined, opts: { language?: string }) => {
       print(await callRetranscribe({ ...(ref ? { ref } : {}), ...(opts.language ? { language: opts.language } : {}) }));
+    });
+  v.command('model')
+    .description('Print the path of the whisper.cpp model on this machine (any quantised variant counts; the best one wins). Exit 1 with the one command that fixes it when none exists')
+    .option('--id <id>', 'a specific size (tiny, base, small, medium, large-v3-turbo); omit for the best this machine can carry')
+    .action(async (opts: { id?: string }) => {
+      const { findModel, NO_MODEL_MESSAGE } = await import('../../lib/voice/whisper.js');
+      const { isWhisperModelId } = await import('../../lib/voice/whisperModels.js');
+      if (opts.id && !isWhisperModelId(opts.id)) {
+        process.stderr.write(`Unknown model "${opts.id}". Use tiny, base, small, medium or large-v3-turbo.\n`);
+        process.exitCode = 2;
+        return;
+      }
+      const path = findModel(process.env, opts.id ? { model: opts.id as never } : {});
+      if (!path) {
+        process.stderr.write(`${NO_MODEL_MESSAGE}\n`);
+        process.exitCode = 1;
+        return;
+      }
+      process.stdout.write(`${path}\n`);
     });
 }

@@ -64,7 +64,8 @@ export async function runBridgeChat(o: T3ChatOptions, claudeKit?: ClaudeKit): Pr
       ...(o.strictMcp ? { strictMcp: true } : {}),
       ...(o.storeMcp ? { storeMcp: true } : {}),
       ...(o.unattended ? { unattended: true } : {}),
-      ...(o.surface ? { surface: o.surface } : {}),
+      // `t3-chat` reads a spec into a policy only for Gemini, and for Codex on its policy starts (D1).
+      ...(o.surface ? { surface: o.surface, ...(o.tool === 'codex' ? { policyStart: true } : {}) } : {}),
     },
     {
       ...(claudeKit ? { claudeKit } : {}),

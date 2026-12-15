@@ -243,6 +243,20 @@ describe('reveal gate: the region', () => {
     expect(regionSettled(root(node(), node({ anims: [anim(false)] })), pageT)).toBe(true);
   });
 
+  // sohbet-anlik-acilis: the chat's floating day chip fading in as the chat lands on its last line
+  // held a tapped chat behind its skeleton ~350 ms (Simulator trace); a marked decoration never holds it.
+  it('a decoration marked data-settle-ignore never holds it; the same motion unmarked does', () => {
+    const onChip = (marked: boolean): Anim => ({
+      playState: 'running',
+      effect: { getComputedTiming: () => ({ iterations: 1 }), target: { closest: (q: string) => (marked && q === '[data-settle-ignore]' ? {} : null) } } as never,
+    });
+    const chat = { kind: 'chat' as const };
+    expect(regionSettled(root(node(), node({ classes: ['expanded'], anims: [onChip(true)] })), chat)).toBe(true);
+    expect(regionSettled(root(node(), node({ classes: ['expanded'], anims: [onChip(false)] })), chat)).toBe(false);
+    const pane = readFileSync(join(process.cwd(), 'dashboard/src/components/sleepy/ChatPane.tsx'), 'utf8');
+    expect(pane).toMatch(/data-testid="pg-day-chip" data-settle-ignore=""/);
+  });
+
   it('the surface at the target state: expanded for Chat, collapsed and not closing for a page', () => {
     expect(regionSettled(root(node(), node({ classes: ['closing'] })), pageT)).toBe(false);
     expect(regionSettled(root(node(), node({ classes: ['expanded'] })), pageT)).toBe(false);
@@ -271,5 +285,26 @@ describe('reveal gate: the window wires it', () => {
     const open = [{ vault: 'a', instanceId: 'a', cold: false, rollup: roll }, { vault: 'b', instanceId: 'b', cold: false, rollup: roll }, { vault: 'c', instanceId: 'c', cold: false, rollup: roll }];
     expect(oldestEvictable(open, ceilingKeep('a', 'b'))?.vault).toBe('c');
     expect(oldestEvictable(open, ceilingKeep('a', null))?.vault).toBe('b');
+  });
+});
+
+describe('the glass phone\'s cold bound (owner 2026-12-06, finding 4)', () => {
+  it('a cold prepare given coldMs waits that long before the bound, never the desktop 1.5 s', async () => {
+    const { createRevealGate, PHONE_PREPARE_COLD_MS, PREPARE_COLD_MS } = await import('../../dashboard/src/lib/revealGate');
+    let t = 0;
+    const timers: Array<{ at: number; fn: () => void }> = [];
+    const activated: string[] = [];
+    const gate = createRevealGate({
+      now: () => t,
+      setTimer: (fn, ms) => { const h = { at: t + ms, fn }; timers.push(h); return h; },
+      clearTimer: (h) => { const i = timers.indexOf(h as never); if (i >= 0) timers.splice(i, 1); },
+      onActivate: (p, why) => activated.push(`${p.vault}:${why}`),
+    });
+    gate.start('b', { kind: 'chat' }, { cold: true, nonce: null, moveId: null, coldMs: PHONE_PREPARE_COLD_MS });
+    expect(timers.at(-1)?.at).toBe(PHONE_PREPARE_COLD_MS);
+    expect(PHONE_PREPARE_COLD_MS).toBeGreaterThan(PREPARE_COLD_MS);
+    t = PREPARE_COLD_MS;
+    expect(activated).toEqual([]);
+    gate.dispose();
   });
 });

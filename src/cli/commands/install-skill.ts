@@ -48,6 +48,15 @@ const SESSION_START_HOOK = hookCommand('session-start');
 const STOP_HOOK = hookCommand('stop');
 const SUBAGENT_START_HOOK = hookCommand('subagent-start');
 const PRE_TOOL_USE_HOOK = hookCommand('pre-tool-use');
+/**
+ * 10 s, not 5: Claude Code runs a call whose PreToolUse hook passed its timeout with NO check (the
+ * wipe guard, the heavy-step lock, the protected files). On one busy Mac the gate was cut 1,055
+ * times in 14 days (5 Dec 2026). The gate now starts from its own small bundle (src/cli/gate.ts,
+ * ~0.1 s); the timeout only matters on a machine so loaded that even that start is slow, and there
+ * a few seconds of waiting beats an unchecked call. A cut that still happens is reported to the
+ * agent by the next gate run (lib/gate-cut.ts).
+ */
+export const PRE_TOOL_USE_TIMEOUT_S = 10;
 const USER_PROMPT_SUBMIT_HOOK = hookCommand('user-prompt-submit');
 const POST_TOOL_USE_HOOK = hookCommand('post-tool-use');
 const PRE_COMPACT_HOOK = hookCommand('pre-compact');
@@ -112,20 +121,20 @@ export const HOOK_SPECS: readonly HookSpec[] = [
   { event: 'Stop', name: 'stop', command: STOP_HOOK, timeout: 45 },
   // 10 s, not 5: under load a hook killed by its timeout left the sub-agent with no briefing at all.
   { event: 'SubagentStart', name: 'subagent-start', command: SUBAGENT_START_HOOK, timeout: 10 },
-  { event: 'PreToolUse', name: 'pre-tool-use', command: PRE_TOOL_USE_HOOK, timeout: 5, matcher: 'Agent' },
+  { event: 'PreToolUse', name: 'pre-tool-use', command: PRE_TOOL_USE_HOOK, timeout: PRE_TOOL_USE_TIMEOUT_S, matcher: 'Agent' },
   // Second PreToolUse entry: gates direct writes to protected files (e.g. marketing/.env).
   // The hook.ts action already branches on tool_name, so the same command serves both gates.
-  { event: 'PreToolUse', name: 'pre-tool-use', command: PRE_TOOL_USE_HOOK, timeout: 5, matcher: 'Edit|Write|MultiEdit' },
+  { event: 'PreToolUse', name: 'pre-tool-use', command: PRE_TOOL_USE_HOOK, timeout: PRE_TOOL_USE_TIMEOUT_S, matcher: 'Edit|Write|MultiEdit' },
   // Third: the same gate for a shell write. A member's file (`agents/*.md`, `automations/*.md`) was
   // once appended to from a heredoc, which dropped its approval (`member-file-guard.ts`).
   // (Also) a heavy shell step goes through `builder heavy` (lock + repeat limit, lib/run-budget.ts).
-  { event: 'PreToolUse', name: 'pre-tool-use', command: PRE_TOOL_USE_HOOK, timeout: 5, matcher: 'Bash' },
+  { event: 'PreToolUse', name: 'pre-tool-use', command: PRE_TOOL_USE_HOOK, timeout: PRE_TOOL_USE_TIMEOUT_S, matcher: 'Bash' },
   // Fourth: MCP tools, only so the grant gate (hook.ts `allow()`, uye-bildirim K3) can see them. The
   // owner's "Allow once" or "For this job" on a refused MCP call is written to the grant store, and
   // without this matcher the hook never ran for that call, so the grant could never be used. No
   // deny gate reads an MCP tool name: the call falls through to `allow()`, and an unbound session
   // pays one failed binding lookup. The narrowest matcher that covers every `mcp__<server>__<tool>`.
-  { event: 'PreToolUse', name: 'pre-tool-use', command: PRE_TOOL_USE_HOOK, timeout: 5, matcher: MCP_TOOL_MATCHER },
+  { event: 'PreToolUse', name: 'pre-tool-use', command: PRE_TOOL_USE_HOOK, timeout: PRE_TOOL_USE_TIMEOUT_S, matcher: MCP_TOOL_MATCHER },
   { event: 'UserPromptSubmit', name: 'user-prompt-submit', command: USER_PROMPT_SUBMIT_HOOK, timeout: 120 },
   { event: 'PostToolUse', name: 'post-tool-use', command: POST_TOOL_USE_HOOK, timeout: 30, matcher: 'Edit|Write' },
   { event: 'PreCompact', name: 'pre-compact', command: PRE_COMPACT_HOOK, timeout: 5 },
@@ -480,7 +489,11 @@ function recordIfManifest(
  * `sleep-migration` retired 2026-11-22 (oto-migration C5): a migration's agent work runs in a
  * session of its own (the Super's Taşıma child, or `dreamcontext migrations pending`), never at sleep.
  */
-export const RETIRED_CORE_AGENTS = ['sleep-federation', 'review-coordinator', 'sleep-migration'] as const;
+export const RETIRED_CORE_AGENTS = [
+  'sleep-federation', 'review-coordinator', 'sleep-migration',
+  // hafiza-yeni-yon D10, D21: the four sleep specialists became the one sleep-coordinator.
+  'sleep-tasks', 'sleep-state', 'sleep-product', 'sleep-learn',
+] as const;
 
 /**
  * Delete the installed copy of every retired core agent that is still exactly

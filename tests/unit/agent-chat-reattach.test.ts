@@ -114,6 +114,26 @@ describe('agent-chat detach / reattach', () => {
     expect(child.stdin.end).toHaveBeenCalledTimes(1);
   });
 
+  it('a detached child waiting on its question is never reaped; the busy cap counts again from the answer (field 2026-12-04)', () => {
+    const { ws, child, id } = startPinned({ prompt: 'plan job' });
+    ws.drop();
+    vi.advanceTimersByTime(60 * 60_000);
+    child.print({
+      type: 'control_request', request_id: 'q-1',
+      request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', tool_use_id: 'tu-1', input: { questions: [{ question: 'Go?', options: [{ label: 'Yes' }, { label: 'No' }] }] } },
+    });
+    // A whole day on the owner's card: the child stays, its question with it.
+    vi.advanceTimersByTime(DETACH_BUSY_CAP_MS * 6);
+    expect(child.stdin.end).not.toHaveBeenCalled();
+    expect(findLiveChat(id)).not.toBeNull();
+    // The answer reaches the CLI (its tool_result settles the request): working again, capped from here.
+    child.print({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu-1', content: 'Yes' }] } });
+    vi.advanceTimersByTime(DETACH_BUSY_CAP_MS - 1);
+    expect(child.stdin.end).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(child.stdin.end).toHaveBeenCalledTimes(1);
+  });
+
   it('a turn that ends while detached starts the 15 min idle clock from its end', () => {
     const { ws, child } = startPinned({ prompt: 'job' });
     ws.drop();

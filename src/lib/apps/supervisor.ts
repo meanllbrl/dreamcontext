@@ -47,6 +47,8 @@ import { killPortable, win32PowerShell, win32System32 } from '../proc.js';
 export type AppState = 'stopped' | 'starting' | 'running' | 'updating' | 'error';
 
 export const WINDOW_LEASE_TTL_MS = 30_000;
+/** How often the guard probe asks before "answered nothing" fails an App (apps-server-off). */
+export const GUARD_PROBE_TRIES = 3;
 export const CALL_LEASE_TTL_MS = 5 * 60_000;
 const HEALTH_TIMEOUT_MS = 15_000;
 const DEBOUNCE_MS = 400;
@@ -342,6 +344,8 @@ export class AppRuntime {
   private callSeq = 0;
   /** Live-link leases (tunel-paylasim C9): the backend stays up while a share holds one. */
   private shareLeases = new Set<number>();
+  /** Phone leases (app-sabit-pwa D20): the App's permanent host is live for the owner's phone. */
+  private phoneLeases = new Set<number>();
   private redact: Redactor;
   private secrets: SecretValue[] = [];
   private watcher: FSWatcher | null = null;
@@ -383,6 +387,7 @@ export class AppRuntime {
   constructor(rec: AppRecord, private deps: SupervisorDeps = {}) {
     this.rec = rec;
     this.hash = rec.hash;
+    noteOwnerStop(rec);
     this.home = deps.home ?? homedir();
     this.redact = makeRedactor([]);
     this.log = new LineLog(this.redact);
@@ -758,7 +763,15 @@ export class AppRuntime {
         else return msg;
       }
     }
-    const bare = await httpGet(b.port, be.health, { host: `127.0.0.1:${b.port}` }, 2000);
+    // No answer at all is a busy Mac (a slow first request, a loaded disk), not a missing guard: it is
+    // asked again before the App is failed (apps-server-off: Ege sat in `error` for a 2 s miss). Any
+    // real answer other than 401/403 is judged at once.
+    let bare: number | null = null;
+    for (let i = 0; i < GUARD_PROBE_TRIES; i++) {
+      if (b.child.exitCode !== null) break;
+      bare = await httpGet(b.port, be.health, { host: `127.0.0.1:${b.port}` }, 2000);
+      if (bare !== null) break;
+    }
     if (bare !== 401 && bare !== 403) {
       const msg = `dcGuard missing: ${be.health} answered ${bare ?? 'nothing'} without the gateway secret (it must refuse requests without X-DC-Gateway-Secret)`;
       if (be.unguarded) this.warnings.push(msg);
@@ -873,6 +886,22 @@ export class AppRuntime {
     return this.shareLeases.size;
   }
 
+  /**
+   * Hold a phone lease (app-sabit-pwa D20, C5): the twin of {@link acquireShare} for an App whose
+   * permanent host is live for the owner's own phone (D3 b). The backend is not swept while it is
+   * held; `stoppedByOwner` still wins. Returns its release (idempotent).
+   */
+  acquirePhone(): () => void {
+    const id = ++this.callSeq;
+    this.phoneLeases.add(id);
+    return () => { this.phoneLeases.delete(id); };
+  }
+
+  /** Phone leases held now. */
+  phoneLeaseCount(): number {
+    return this.phoneLeases.size;
+  }
+
   /** Stop the backend when no lease is left. Returns true when it stopped it. */
   sweep(): boolean {
     const now = this.now();
@@ -886,7 +915,7 @@ export class AppRuntime {
     // A call lease is never aged out: it lives exactly as long as its request (release() runs in
     // a finally), so a long action is not killed mid-way. The request's own idle timeout bounds it.
     const launching = now - this.launchHoldAt < WINDOW_LEASE_TTL_MS;
-    const leased = this.liveWindows() > 0 || this.calls.size > 0 || this.shareLeases.size > 0 || launching;
+    const leased = this.liveWindows() > 0 || this.calls.size > 0 || this.shareLeases.size > 0 || this.phoneLeases.size > 0 || launching;
     const ownerStopped = !!this.rec.stoppedByOwner && (!!this.backend || this.state === 'running' || this.state === 'updating');
     if (ownerStopped || (!leased && (this.state === 'running' || this.state === 'error') && (this.backend || this.watcher))) {
       this.stop();
@@ -1006,10 +1035,36 @@ export class AppRuntime {
   /** Mark the runtime's record (after a registry write). */
   setRecord(rec: AppRecord): void {
     this.rec = rec;
+    noteOwnerStop(rec);
   }
 }
 
 const runtimes = new Map<string, AppRuntime>();
+
+// ─── The owner's Stop as an event (app-sabit-pwa C2: one of the App host set's inputs) ──────
+
+const ownerStopSeen = new Map<string, boolean>();
+const ownerStopListeners = new Set<(hash: string, stopped: boolean) => void>();
+
+/** Called on every change of an App's `stoppedByOwner` (Stop, Start, a runner's start). */
+export function onOwnerStopChange(fn: (hash: string, stopped: boolean) => void): () => void {
+  ownerStopListeners.add(fn);
+  return () => { ownerStopListeners.delete(fn); };
+}
+
+/**
+ * A record with this `stoppedByOwner` was seen (a runtime's record set, or the Stop route with no
+ * runtime). Listeners hear it only when the flag differs from the last one seen for the App; an
+ * App never seen counts as running.
+ */
+export function noteOwnerStop(rec: Pick<AppRecord, 'hash' | 'stoppedByOwner'>): void {
+  const stopped = !!rec.stoppedByOwner;
+  if ((ownerStopSeen.get(rec.hash) ?? false) === stopped) { ownerStopSeen.set(rec.hash, stopped); return; }
+  ownerStopSeen.set(rec.hash, stopped);
+  for (const fn of [...ownerStopListeners]) {
+    try { fn(rec.hash, stopped); } catch (e) { console.warn(`[apps] an owner-stop listener failed for ${rec.hash}: ${(e as Error)?.message ?? String(e)}`); }
+  }
+}
 
 export function runtimeFor(rec: AppRecord, deps: SupervisorDeps = {}): AppRuntime {
   let r = runtimes.get(rec.hash);
@@ -1028,6 +1083,23 @@ export function existingRuntime(hash: string): AppRuntime | null {
 
 export function allRuntimes(): AppRuntime[] {
   return [...runtimes.values()];
+}
+
+/** Bumped when a list field computed off the reply lands (the unpublished check): the Apps list's next read differs. */
+let appsListRevision = 0;
+export function bumpAppsListRevision(): void { appsListRevision++; }
+
+/**
+ * The in-memory half of the `apps` change number (plan yeniden-indirme-kok C2): every field the
+ * Apps list reads from a runtime (state, rev, error, warnings, live windows, port fallback) plus
+ * the off-reply revision. Cheap: no I/O, a handful of runtimes.
+ */
+export function appsRuntimeStamp(): string {
+  const parts = [String(appsListRevision)];
+  for (const [hash, r] of [...runtimes].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    parts.push(`${hash}:${r.state}:${r.rev}:${r.lastError ?? ''}:${r.warnings.length}:${r.liveWindows()}:${r.portFallback ? 1 : 0}:${r.rec.stoppedByOwner ? 1 : 0}`);
+  }
+  return parts.join('|');
 }
 
 export function forgetRuntime(hash: string): void {

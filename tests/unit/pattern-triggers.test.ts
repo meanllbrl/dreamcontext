@@ -393,7 +393,7 @@ describe('the keep-them-true rule ships in the hook, not only in prose', () => {
 
   it('keeps sleep out of pattern CONTENT: his rules go through `learn`, never into a pattern file', () => {
     const sleepRef = readFileSync(join(__dirname, '..', '..', 'skill', 'references', 'sleep.md'), 'utf-8');
-    const sleepAgent = readFileSync(join(__dirname, '..', '..', 'agents', 'sleep-product.md'), 'utf-8');
+    const sleepAgent = readFileSync(join(__dirname, '..', '..', 'agents', 'sleep-coordinator.md'), 'utf-8');
     expect(sleepRef).toContain('a pattern file is never rewritten to hold a rule');
     expect(sleepAgent).toContain('a pattern file is never rewritten to hold one');
     expect(sleepRef).not.toContain('Sleep does NOT fold user corrections into patterns');

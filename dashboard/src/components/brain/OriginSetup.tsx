@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useI18n } from '../../context/I18nContext';
-import { GitHubMark } from './GitHubLogin';
+import { BrandLogo } from '../brand/BrandLogo';
 import {
   useAuthStatus,
   useBrainStatus,
@@ -90,7 +90,7 @@ export function OriginSetup({ compact = false }: { compact?: boolean } = {}) {
       <>
         <div className="origin-setup origin-setup--done">
           <p className="origin-setup-title">
-            <span className="origin-setup-mark" aria-hidden="true"><GitHubMark size={14} /></span>
+            <span className="origin-setup-mark" aria-hidden="true"><BrandLogo name="github" size={14} /></span>
             {t('brain.origin.connected').replace('{repo}', result.fullName ?? result.remote)}
           </p>
           <p className={`origin-setup-outcome${failed ? ' origin-setup-outcome--warn' : ''}`}>
@@ -255,7 +255,7 @@ function ConnectedOriginCard({ origin }: { origin: string }) {
   return (
     <div className="origin-setup origin-setup--connected">
       <p className="origin-setup-title">
-        <span className="origin-setup-mark" aria-hidden="true"><GitHubMark size={14} /></span>
+        <span className="origin-setup-mark" aria-hidden="true"><BrandLogo name="github" size={14} /></span>
         {t('brain.origin.connectedTitle')}
       </p>
       <div className="origin-connected-repo">

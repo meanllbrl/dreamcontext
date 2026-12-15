@@ -39,7 +39,7 @@ describe('K8: the refusal names the run card the owner can run', () => {
   });
 
   it('Gate 1d and `builder heavy`\'s spent-because refusal print it', () => {
-    const hook = readFileSync(join(REPO, 'src/cli/commands/hook.ts'), 'utf-8');
+    const hook = readFileSync(join(REPO, 'src/cli/hooks/pre-tool-use.ts'), 'utf-8');
     const gate = hook.slice(hook.indexOf('// Gate 1d'), hook.indexOf('// Gate 2'));
     expect(gate).toContain('OWNER_RUN_CARD_LINE');
     const builder = readFileSync(join(REPO, 'src/cli/commands/builder.ts'), 'utf-8');

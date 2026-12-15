@@ -58,6 +58,17 @@ describe('EdgeClient', () => {
     expect(calls[0].headers[SIG_HEADERS.sig]).toBeUndefined();
   });
 
+  it('servesAppHosts is true only when health says hosts: true (the pre-App-hosts edge answers without it)', async () => {
+    answer = () => json(200, { ok: true, v: 1 });
+    expect(await client().servesAppHosts()).toBe(false);
+    answer = () => json(200, { ok: true, v: 1, hosts: true });
+    expect(await client().servesAppHosts()).toBe(true);
+    answer = () => json(503, { ok: true, v: 1, hosts: true });
+    expect(await client().servesAppHosts()).toBe(false);
+    answer = () => { throw new Error('offline'); };
+    expect(await client().servesAppHosts()).toBe(false);
+  });
+
   it('register signs with slug "-" and sends the pub; a malformed answer is refused', async () => {
     answer = () => json(201, { slug: 'abcdefghij', hostname: 'abcdefghij.dreamcontext.app' });
     expect(await client().register(id)).toEqual({ slug: 'abcdefghij', hostname: 'abcdefghij.dreamcontext.app' });

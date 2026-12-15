@@ -6,7 +6,7 @@
  * more (History lists them).
  */
 import { describe, it, expect } from 'vitest';
-import { homeRows, newlyWaiting, swipeTarget, HOME_SECTIONS } from '../../dashboard/src/components/sleepy/phoneHome.js';
+import { chatTailOf, homeRows, newlyWaiting, swipeTarget, HOME_SECTIONS } from '../../dashboard/src/components/sleepy/phoneHome.js';
 import { readFileSync } from 'node:fs';
 import { buildDrawerRows, deviceChatsOf, deviceWaitingCount } from '../../dashboard/src/components/layout/newshell/drawerModel.js';
 import type { LiveChatWire, LiveChatsWire } from '../../dashboard/src/components/handsfree/macContract.js';
@@ -55,6 +55,19 @@ describe('homeRows', () => {
   it('a mounted project\'s tabs come from otherTabs; an unmounted one shows only the Mac\'s chats', () => {
     const r = homeRows({ vault: 'acme', tabs: [], otherTabs: { beta: [tab('bt', 'b-tab', 'working')] }, projects: ['acme', 'beta'], live: { chats: [], draining: [] } });
     expect(r.map((x) => [x.vault, x.kind, x.section])).toEqual([['beta', 'open', 'working']]);
+  });
+});
+
+describe('chatTailOf: what the phone reads ahead before a tap (telefon-premium-cita F2)', () => {
+  it('a tab row, a Mac chat row and a Super row name their conversation; a Codex chat is read on the tap', () => {
+    const r = homeRows({
+      vault: 'acme', tabs: [tab('t1', 'a-tab', 'asking')], projects: ['acme', 'beta'],
+      live: {
+        chats: [live('a-work', 'acme', 'working'), { ...live('b-codex', 'beta', 'idle'), tool: 'codex' }], draining: [],
+        supers: [{ ...live('sup', 'beta', 'idle'), vault: 'beta', live: true, jobs: [], runningIds: [], childIds: [] }],
+      },
+    });
+    expect(r.map(chatTailOf).sort()).toEqual(['', 'acme\ta-tab', 'acme\ta-work', 'beta\tsup'].sort());
   });
 });
 

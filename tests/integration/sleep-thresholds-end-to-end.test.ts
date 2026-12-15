@@ -61,15 +61,13 @@ function setLadder(drowsy: number, sleepy: number, mustSleep: number): void {
 }
 
 describe('a brain\'s configured thresholds reach every consumer', () => {
-  it('the SAME debt reads Drowsy on the defaults and REQUIRED on a custom ladder', () => {
+  // hafiza-yeni-yon D8: the prompt hook no longer reads the ladder at all; `sleep status` does.
+  it('the prompt hook says nothing about sleep on the defaults or on a custom ladder', () => {
     setDebt(30);
-    expect(promptHook()).toContain('After completing the current task, offer to consolidate');
-
+    expect(promptHook()).not.toContain('Sleep debt is');
     setLadder(10, 20, 30);
-    expect(promptHook()).toContain('CONSOLIDATION REQUIRED');
-
-    cli('sleep config reset thresholds');
-    expect(promptHook()).toContain('After completing the current task, offer to consolidate');
+    expect(promptHook()).not.toContain('CONSOLIDATION');
+    expect(promptHook()).not.toContain('Sleep debt is');
   });
 
   it('`sleep status` labels the level on the same ladder', () => {
@@ -92,21 +90,17 @@ describe('a brain\'s configured thresholds reach every consumer', () => {
     const refused = cli('sleep config set thresholds.must-sleep 30');
     expect(refused).toContain('must be less than must-sleep (30)');
     // Still the defaults — nothing was half-applied.
-    expect(promptHook()).toContain('After completing the current task, offer to consolidate');
+    expect(cli('sleep status')).toContain('Drowsy');
     expect(JSON.parse(readFileSync(join(ctx, 'state', '.config.json'), 'utf8')).sleep).toBeUndefined();
   });
 
-  it('a zero-config brain is byte-for-byte the old behaviour at every boundary', () => {
-    for (const [debt, expected] of [
-      [23, null],
-      [24, 'offer to consolidate'],
-      [40, 'Consolidation recommended'],
-      [60, 'CONSOLIDATION REQUIRED'],
-    ] as const) {
+  it('a zero-config brain prints no per-prompt sleep line at any old boundary', () => {
+    for (const debt of [23, 24, 40, 60, 200]) {
       setDebt(debt);
       const out = promptHook();
-      if (expected === null) expect(out).not.toContain('Sleep debt is');
-      else expect(out).toContain(expected);
+      expect(out).not.toContain('Sleep debt is');
+      expect(out).not.toContain('CONSOLIDATION');
+      expect(out).not.toContain('offer to consolidate');
     }
   });
 });

@@ -98,6 +98,11 @@ export function runIdentity(run: SubAgentRun): AgentIdentity {
   });
 }
 
+/** The name a run goes by on every surface: the AI Team member it is, else its role's label. */
+export function runLabel(run: SubAgentRun): string {
+  return run.member?.title ?? AGENT_ROLES[runIdentity(run).role].label;
+}
+
 /** A judge's verdict, from its own summary or report. Best effort; never guessed. */
 export function runVerdict(run: SubAgentRun): Verdict | null {
   if (!isJudgeRole(runIdentity(run).role)) return null;
@@ -129,7 +134,7 @@ const NAMED_ROLES: ReadonlySet<AgentRoleId> = new Set(['implementer', 'headless'
  * whatever its role. Null when the name is a command line rather than words a person wrote.
  */
 export function runName(run: SubAgentRun): string | null {
-  if (!NAMED_ROLES.has(runIdentity(run).role) && !isTeammateRun(run)) return null;
+  if (!NAMED_ROLES.has(runIdentity(run).role) && !isTeammateRun(run) && !run.member) return null;
   const name = run.name.trim();
   return name && !JARGON_RE.test(name) ? name : null;
 }
@@ -388,7 +393,14 @@ export function partyLine<T>(phases: readonly T[], partyOf: (phase: T) => Party)
 
 /** "Scout", or "3 reviewers": the party named the way a person would count it. */
 function partyNoun(p: Party): string {
-  const roles = p.runs.map((r) => AGENT_ROLES[runIdentity(r).role]);
+  // AI Team members are named, never counted as a role: "Ada", "Ada and Kerem".
+  const members = p.runs.map((r) => r.member?.title ?? null);
+  if (members.every((m): m is string => m !== null)) {
+    const distinct = [...new Set(members)];
+    if (distinct.length === 1 && members.length === 1) return distinct[0];
+    if (distinct.length === 2 && members.length === 2) return `${distinct[0]} and ${distinct[1]}`;
+  }
+  const roles = p.runs.map((r) => (r.member ? AGENT_ROLES.agent : AGENT_ROLES[runIdentity(r).role]));
   if (roles.length === 1) return roles[0].noun.one;
   const many = roles.every((r) => r.noun.many === roles[0].noun.many) ? roles[0].noun.many : 'teammates';
   return `${roles.length} ${many}`;

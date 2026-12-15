@@ -1,5 +1,5 @@
 import { IncomingMessage, ServerResponse } from 'node:http';
-import { loadProjectVocabulary, auditCorpus, resolveAlias } from '../../lib/taxonomy.js';
+import { loadProjectVocabulary, auditCorpus, resolveAlias, taxonomyAuditable } from '../../lib/taxonomy.js';
 import { buildCorpusCached } from '../../lib/recall-corpus-cache.js';
 import { sendJson } from '../middleware.js';
 
@@ -32,7 +32,7 @@ export async function handleTaxonomyGet(
   }
 
   const audit = auditCorpus(
-    corpus.map((d) => ({ slug: d.slug, tags: d.tags })),
+    taxonomyAuditable(corpus).map((d) => ({ slug: d.slug, tags: d.tags })),
     vocabulary,
   );
 

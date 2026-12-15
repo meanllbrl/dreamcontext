@@ -77,6 +77,9 @@ export interface Parkable {
   /** Background shells and agents the CLI reports running (chat only; a terminal reports 0
    *  and is checked through its process tree and transcripts instead). */
   backgroundTasks: () => number;
+  /** Of those, the background AGENTS (a sub-agent the CLI runs): an end never closes them for the
+   *  owner's child, it waits for them. Absent = none known. */
+  backgroundAgents?: () => number;
   /** The last sign of the owner or the agent (a turn edge, terminal IO, the spawn). */
   idleSince: () => number;
   /** The last `focus` frame from the window (0 = never). */
@@ -89,6 +92,10 @@ export interface Parkable {
    *  model or tool call writing nothing, so ANY sub-agent transcript written since then keeps
    *  the tab until a later turn. */
   lastTurnStartedAt?: () => number;
+  /** Its conversation has no transcript yet (its first turn never got that far): the sweep and
+   *  the done-child backstop never park it. Absent = always started (a terminal, a bridged
+   *  Codex or Antigravity pane). */
+  unstarted?: () => boolean;
   /** Send the park frame (or drain when there is no socket). Idempotent. */
   park: (reason: string, opts?: ParkOptions) => Promise<ParkOutcome>;
 }
@@ -162,6 +169,8 @@ export interface ParkCandidate {
   /** An open owner card waits on the owner (K3). */
   ownerWait: boolean;
   backgroundTasks: number;
+  /** Of those, background agents (absent = 0). */
+  backgroundAgents?: number;
   idleSince: number;
   focusedAt: number;
 }
@@ -180,7 +189,9 @@ export function keepReason(
   if (c.exempt) return 'exempt';
   if (c.busy) return 'busy';
   if (c.asking) return 'asking';
-  if (c.backgroundTasks > 0) return 'background';
+  // An END (`super end`, succession, retire) closes the child's background SHELLS itself
+  // (owner 2026-12-03) and lists them; a background AGENT still refuses it.
+  if (ctx.end ? (c.backgroundAgents ?? 0) > 0 : c.backgroundTasks > 0) return 'background';
   if (c.ownerWait && ctx.pressure !== 'hard' && !ctx.end) return 'owner';
   if (c.focusedAt > 0 && now - c.focusedAt < focusGraceMs) return 'focused';
   if (now - c.idleSince < minIdleMs) return 'busy';
@@ -452,10 +463,20 @@ function candidateOf(p: Parkable): ParkCandidate {
     asking: p.asking(),
     ownerWait: !!p.ownerWait?.(),
     backgroundTasks: p.backgroundTasks(),
+    backgroundAgents: p.backgroundAgents?.() ?? 0,
     idleSince: p.idleSince(),
     focusedAt: p.focusedAt(),
   };
 }
+
+/*
+ * Never park an UNSTARTED Super child (2026-12-10, super-sonuc-kaybi): a delegated child whose conversation has no
+ * transcript yet ({@link Parkable.unstarted}) is kept by the pressure sweep and the done-child
+ * backstop. On a Mac at load 70 with 150 MB free, two new Super children sat ~3 min with
+ * `turns:0` and no transcript; their idle clock was only their spawn, the park ended them, and
+ * with no transcript nothing could resume or send to them (`no_transcript`): the job was lost
+ * while the Super read the child as finished. `super end` (an explicit end) is not held by it.
+ */
 
 /** A delegated Super Agent child idle this long after its turn ended is parked (D13). */
 export const DONE_CHILD_IDLE_MS = 10 * 60_000;
@@ -465,8 +486,9 @@ async function parkDoneChildren(now: number, activity: SweepDeps['activity']): P
   for (const p of [...parkables.values()]) {
     if (p.kind !== 'chat' || !isDelegatedSuperChild(p.id)) continue;
     if (keepReason(candidateOf(p), DONE_CHILD_IDLE_MS, now, parkFocusGraceMs(), NO_PRESSURE_CONTEXT)) continue;
-    // The same last guard as the pressure path: a transcript (or a sub-agent's) written inside
-    // the idle window means something still works, whatever the background count says.
+    // The same last guards as the pressure path: not started yet (see the note above), or a
+    // transcript (or a sub-agent's) written inside the idle window.
+    if (p.unstarted?.()) continue;
     if (now - activity(p).at < DONE_CHILD_IDLE_MS) continue;
     const outcome = await parkChat(p.id, 'super-done', {}, NO_PRESSURE_CONTEXT).catch((): ParkOutcome => 'refused');
     if (outcome === 'parked' || outcome === 'drained') out.push(p.id);
@@ -504,6 +526,9 @@ export async function sweepOnce(deps: SweepDeps = sweepDeps ?? defaultSweepDeps(
     const clear = new Set(picked.filter((id) => {
       const p = parkables.get(id);
       if (!p) return false;
+      // Not started yet: kept (the never-park-unstarted note above parkDoneChildren).
+      // A Super's child only: an empty tab the owner opened and never typed in loses nothing.
+      if (isDelegatedSuperChild(p.id) && p.unstarted?.()) return false;
       const act = deps.activity(p);
       if (p.kind === 'terminal') {
         // A terminal has no roster: unknown is kept, and so is a sub-agent touched since the

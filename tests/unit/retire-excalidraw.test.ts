@@ -24,6 +24,8 @@ vi.mock('@inquirer/prompts', () => ({ confirm: vi.fn() }));
 
 const ROOT = join(__dirname, '..', '..');
 const DRAW = join(ROOT, 'skill-draw');
+// The old pack's scripts/lib as 0.41 shipped it, frozen like its builder: today's draw lib has moved on.
+const OLD_LIB = join(ROOT, 'tests', 'fixtures', 'old-excalidraw', 'lib');
 const SKILLS = '.claude/skills';
 const OLD = `${SKILLS}/excalidraw`;
 
@@ -34,7 +36,7 @@ function plantOldPack(proj: string, m: Manifest | null, skillMd = '---\nname: ex
   const dest = join(proj, OLD);
   mkdirSync(join(dest, 'scripts', 'lib'), { recursive: true });
   mkdirSync(join(dest, 'reference'), { recursive: true });
-  cpSync(join(DRAW, 'scripts', 'lib'), join(dest, 'scripts', 'lib'), { recursive: true });
+  cpSync(OLD_LIB, join(dest, 'scripts', 'lib'), { recursive: true });
   writeFileSync(join(dest, 'scripts', 'build_excalidraw.js'), oldBuilder());
   cpSync(join(DRAW, 'package.json'), join(dest, 'package.json'));
   cpSync(join(DRAW, 'examples'), join(dest, 'examples'), { recursive: true, filter: (s) => !s.endsWith('.excalidraw.md') });
@@ -88,8 +90,8 @@ async function updateRun(proj: string, old: Manifest, o: { packsOnly?: boolean; 
 describe('the rebuilt old pack is what 0.41 shipped', () => {
   it('every rebuilt file matches the retired table', () => {
     expect(EXCALIDRAW_SHIPPED_SHAS['scripts/build_excalidraw.js']).toContain(guardedFileSha(oldBuilder()));
-    for (const f of readdirSync(join(DRAW, 'scripts', 'lib'))) {
-      expect(EXCALIDRAW_SHIPPED_SHAS[`scripts/lib/${f}`] ?? [], f).toContain(guardedFileSha(readFileSync(join(DRAW, 'scripts', 'lib', f))));
+    for (const f of readdirSync(OLD_LIB)) {
+      expect(EXCALIDRAW_SHIPPED_SHAS[`scripts/lib/${f}`] ?? [], f).toContain(guardedFileSha(readFileSync(join(OLD_LIB, f))));
     }
     expect(EXCALIDRAW_SHIPPED_SHAS['package.json']).toContain(guardedFileSha(readFileSync(join(DRAW, 'package.json'))));
     expect(EXCALIDRAW_SHIPPED_SHAS['reference/format.md']).toContain(guardedFileSha(readFileSync(join(DRAW, 'references', 'format.md'))));
@@ -239,7 +241,7 @@ describe('retireExcalidraw', () => {
       afterWalk: () => writeFileSync(staging, 'someone else\n'),
     });
     expect(readFileSync(staging, 'utf-8')).toBe('someone else\n');
-    expect(readFileSync(target)).toEqual(readFileSync(join(DRAW, 'scripts', 'lib', 'style.js')));
+    expect(readFileSync(target)).toEqual(readFileSync(join(OLD_LIB, 'style.js')));
     // The guard is the exclusive create, not a frozen folder: every other script was forwarded.
     expect(readFileSync(join(proj, OLD, 'scripts', 'lib', 'charts.js'), 'utf-8')).toBe(excalidrawShimText('scripts/lib/charts.js'));
     expect(readFileSync(join(proj, OLD, 'scripts', 'build_excalidraw.js'), 'utf-8')).toBe(excalidrawShimText('scripts/build_excalidraw.js'));

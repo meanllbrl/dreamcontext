@@ -363,6 +363,10 @@ export class TelegramTransport {
   editMessageText(chatId: number, messageId: number, html: string, extra: Record<string, unknown> = {}): Promise<unknown> {
     return this.call('editMessageText', { chat_id: chatId, message_id: messageId, text: html, parse_mode: 'HTML', ...extra });
   }
+  /** One emoji reaction by the bot on a message (replaces the bot's earlier one there). */
+  setMessageReaction(chatId: number, messageId: number, emoji: string): Promise<unknown> {
+    return this.call('setMessageReaction', { chat_id: chatId, message_id: messageId, reaction: [{ type: 'emoji', emoji }] });
+  }
   sendChatAction(chatId: number, action: 'typing' | 'upload_photo' | 'upload_document' | 'record_voice' = 'typing'): Promise<unknown> {
     return this.call('sendChatAction', { chat_id: chatId, action });
   }

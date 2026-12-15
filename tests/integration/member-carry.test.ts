@@ -61,7 +61,7 @@ function bAsInstruction(b: string): string {
 function miraLearns(project: string, rule: string, quote: string, extra: string[] = []): { id: string | null; status: string | null; out: string; sid: string } {
   const sid = newSid(`mira-${project}`);
   ownerSays(w, quote, [sid], { vault: w.project(project), surface: 'member' });
-  const r = dc(w, w.project(project), ['learn', rule, '--scope', 'member', '--quote', quote, ...extra], memberEnv('mira', sid));
+  const r = dc(w, w.project(project), ['learn', rule, '--scope', 'member', '--quote', quote, ...(extra.includes('--same') || extra.includes('--paths') ? [] : ['--paths', 'design/ui']), ...extra], memberEnv('mira', sid));
   return { id: learnedId(r), status: learnedStatus(r), out: `${r.out}\n${r.err}`, sid };
 }
 
@@ -96,7 +96,7 @@ describe('member-carry exam', () => {
     const sup = newSid('super-kestrel');
     const quote = 'her turda baştan sona yürüme, sadece değişen ekrana bak';
     ownerSays(w, quote, [sup], { vault: w.project('kestrel'), surface: 'super' });
-    const r = dc(w, w.project('kestrel'), ['learn', 'Tur içinde yalnız değişen ekranları aç, uçtan uca yürüme', '--scope', 'member', '--member', 'mira', '--quote', quote], plainEnv(sup));
+    const r = dc(w, w.project('kestrel'), ['learn', 'Tur içinde yalnız değişen ekranları aç, uçtan uca yürüme', '--scope', 'member', '--member', 'mira', '--paths', 'engineering/test', '--quote', quote], plainEnv(sup));
     const id = learnedId(r);
     expect(id, `${r.out}\n${r.err}`).not.toBeNull();
     expect(learnedStatus(r)).toBe('active');
@@ -146,7 +146,7 @@ describe('member-carry exam', () => {
     expect(ownerRelayBlock(found!)).toContain(quote);
     expect(appendRelayLine(found!, 'req-e4', [sid], { home: w.home })).toBe(true);
     expect(appendRelayLine(found!, 'req-e4', [sid], { home: w.home }), 'written once').toBe(false);
-    const r = dc(w, w.project('kestrel'), ['learn', 'Raporda önce sonuç yazılır', '--scope', 'member', '--quote', quote], memberEnv('mira', sid));
+    const r = dc(w, w.project('kestrel'), ['learn', 'Raporda önce sonuç yazılır', '--scope', 'member', '--paths', 'communication/owner', '--quote', quote], memberEnv('mira', sid));
     expect(learnedStatus(r), `${r.out}\n${r.err}`).toBe('active');
     expect(surfaceT(w, 'lumen', memberEnv('mira', newSid('mira-lumen')))).toContain(learnedId(r)!);
   });
@@ -194,7 +194,7 @@ describe('member-carry exam', () => {
     const sup = newSid('super-kestrel');
     const quote = 'bana her zaman Türkçe yaz';
     ownerSays(w, quote, [sup], { vault: w.project('kestrel'), surface: 'super' });
-    const r = dc(w, w.project('kestrel'), ['learn', 'Sahibe Türkçe yaz', '--scope', 'me', '--quote', quote], plainEnv(sup));
+    const r = dc(w, w.project('kestrel'), ['learn', 'Sahibe Türkçe yaz', '--scope', 'me', '--paths', 'communication/owner', '--quote', quote], plainEnv(sup));
     const id = learnedId(r);
     expect(id, `${r.out}\n${r.err}`).not.toBeNull();
     expect(learnedStatus(r)).toBe('active');
@@ -229,11 +229,16 @@ describe('member-carry exam', () => {
       sessionStart(bare, 'fjord', plainEnv(open));
       const quote = 'her projede böyle yap: önce özet, sonra ayrıntı';
       ownerSays(bare, quote, [open], { vault: bare.project('fjord') });
-      const r = dc(bare, bare.project('fjord'), ['learn', 'Önce özet, sonra ayrıntı', '--scope', 'me', '--quote', quote], plainEnv(open));
+      const r = dc(bare, bare.project('fjord'), ['learn', 'Önce özet, sonra ayrıntı', '--scope', 'me', '--paths', 'communication/owner', '--quote', quote], plainEnv(open));
       const id = learnedId(r);
       expect(id, `${r.out}\n${r.err}`).not.toBeNull();
       expect(surfaceT(bare, 'fjord', plainEnv(open))).toContain(id!);
-      expect(surfaceS(bare, 'fjord', plainEnv(newSid('fjord')))).toContain(id!);
+      // Memory v5 (plan kural-yeri decision 12): a tagged rule arrives on its event, not at session
+      // start; a rule on answering him (communication/owner) has every one of his turns as its event,
+      // so a NEW session carries it on its first turn.
+      const fresh = newSid('fjord');
+      sessionStart(bare, 'fjord', plainEnv(fresh));
+      expect(surfaceT(bare, 'fjord', plainEnv(fresh))).toContain(id!);
     } finally { bare.dispose(); }
   });
 
@@ -254,7 +259,7 @@ describe('member-carry exam', () => {
     const s1 = newSid('plain-kestrel');
     const q1 = 'kestrel\'de fiyatları TL yaz';
     ownerSays(w, q1, [s1], { vault: w.project('kestrel') });
-    const r = dc(w, w.project('kestrel'), ['learn', 'Fiyatlar TL ile yazılır', '--scope', 'project', '--quote', q1], plainEnv(s1));
+    const r = dc(w, w.project('kestrel'), ['learn', 'Fiyatlar TL ile yazılır', '--scope', 'project', '--paths', 'writing/copy', '--quote', q1], plainEnv(s1));
     const id = learnedId(r);
     expect(id, `${r.out}\n${r.err}`).not.toBeNull();
     const s2 = newSid('plain-kestrel');
@@ -284,7 +289,7 @@ describe('member-carry exam', () => {
     const s = newSid('plain-kestrel');
     const q = 'kestrel\'de yıllık plan yok, unut onu';
     ownerSays(w, q, [s], { vault: w.project('kestrel') });
-    const r = dc(w, w.project('kestrel'), ['learn', 'Kestrel\'de yıllık plan yok', '--scope', 'project', '--quote', q, '--at', 'always'], plainEnv(s));
+    const r = dc(w, w.project('kestrel'), ['learn', 'Kestrel\'de yıllık plan yok', '--scope', 'project', '--paths', 'engineering/payments', '--quote', q, '--at', 'always'], plainEnv(s));
     const id = learnedId(r);
     expect(id, `${r.out}\n${r.err}`).not.toBeNull();
     expect(surfaceT(w, 'kestrel', plainEnv(newSid('plain-kestrel'))), 'it rides in kestrel').toContain(id!);

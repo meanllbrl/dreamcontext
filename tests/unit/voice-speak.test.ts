@@ -20,6 +20,8 @@ function fakeDeps(over: Partial<SpeakDeps> = {}, outcome: (a: SynthArgs, i: numb
     key: () => 'sk-or-test-key',
     model: async () => ({ ok: true, id: 'test/model' }),
     voice: () => 'onyx',
+    ttsModel: () => undefined,
+    voices: () => undefined,
     gate: new VoiceGate({ concurrency: 3, perWindow: 240, windowMs: 60_000 }),
     sleep: async () => {},
     log: (e) => logs.push(e),
@@ -62,7 +64,7 @@ describe('speakSummary', () => {
     expect(calls).toHaveLength(n);
     expect(calls[0]!.prev).toBeUndefined();
     expect(calls[1]!.prev).toBe(calls[0]!.spoken);
-    expect(calls.every((c) => c.voice === 'onyx' && c.modelId === 'test/model' && c.key === 'sk-or-test-key')).toBe(true);
+    expect(calls.every((c) => c.voice === 'onyx' && c.modelId === undefined && c.direct?.[0] === 'fish-audio/s3-pro:free' && c.key === 'sk-or-test-key')).toBe(true);
     // OggS + chunk 0, chunk 1, ... in order
     const order = Array.from({ length: n }, (_, i) => r.ogg[4 + i * 4]);
     expect(order).toEqual(Array.from({ length: n }, (_, i) => i));
@@ -89,6 +91,39 @@ describe('speakSummary', () => {
     expect(gate.state.inFlight).toBe(0);
   });
 
+  it('one message, one model: chunks spoken by a model the chain later fell from are spoken again by the fallback', async () => {
+    const FISH = 'fish-audio/s3-pro:free';
+    const MAI = 'microsoft/mai-voice-2.1-flash';
+    const calls: SynthArgs[] = [];
+    const { deps, logs } = fakeDeps({
+      voices: () => ({ [MAI]: 'tr-TR-Grant:MAI-Voice-2.1-Flash' }),
+      // First pass: chunk 1 falls back to MAI, the rest are Fish. Asked with MAI alone: MAI.
+      synth: async (a) => {
+        const i = calls.push(a) - 1;
+        const model = a.direct?.length === 1 ? a.direct[0]! : (i === 1 ? MAI : FISH);
+        return { outcome: 'spoken', retried: false, model, pcm: Buffer.from([i, 0, 0, 0]) };
+      },
+    });
+    const n = summaryChunks(LONG).length;
+    const r = await speakSummary(LONG, { deps });
+    expect(r.ok).toBe(true);
+    expect(calls.slice(n).every((c) => c.direct?.length === 1 && c.direct[0] === MAI)).toBe(true);
+    expect(calls).toHaveLength(n + (n - 1));
+    expect(calls.every((c) => c.voices?.[MAI] === 'tr-TR-Grant:MAI-Voice-2.1-Flash')).toBe(true);
+    const last = logs.at(-1)!;
+    expect(last).toMatchObject({ outcome: 'summary-ok', respoken: n - 1 });
+    expect(new Set(last.models as string[])).toEqual(new Set([MAI]));
+  });
+
+  it('chunks from one model are not spoken again', async () => {
+    const { deps, calls, logs } = fakeDeps({
+      synth: async (a) => ({ outcome: 'spoken', retried: false, model: 'fish-audio/s3-pro:free', pcm: Buffer.from([calls.push(a), 0, 0, 0]) }),
+    });
+    expect((await speakSummary(LONG, { deps })).ok).toBe(true);
+    expect(calls).toHaveLength(summaryChunks(LONG).length);
+    expect(logs.at(-1)).toMatchObject({ respoken: 0 });
+  });
+
   it('any chunk not spoken fails the whole voice: nothing is encoded', async () => {
     let encoded = false;
     const { deps } = fakeDeps({ encode: async () => { encoded = true; return { ok: true, ogg: Buffer.from('OggS') }; } }, (_a, i) => (i === 1 ? 'dropped-not-read' : 'spoken'));
@@ -104,10 +139,19 @@ describe('speakSummary', () => {
     expect(gate.state.inFlight).toBe(0);
   });
 
-  it('no key → no_key; a key the provider refuses → no_key; an unreachable model → failed', async () => {
+  it('no key → no_key; on the legacy path a key the provider refuses → no_key, an unreachable model → failed', async () => {
     expect(await speakSummary('Merhaba.', { deps: fakeDeps({ key: () => null }).deps })).toEqual({ ok: false, reason: 'no_key' });
-    expect(await speakSummary('Merhaba.', { deps: fakeDeps({ model: async () => ({ ok: false, reason: 'no_key' }) }).deps })).toEqual({ ok: false, reason: 'no_key' });
-    expect(await speakSummary('Merhaba.', { deps: fakeDeps({ model: async () => ({ ok: false, reason: 'unreachable' }) }).deps })).toEqual({ ok: false, reason: 'failed' });
+    const legacy = { ttsModel: () => 'legacy' };
+    expect(await speakSummary('Merhaba.', { deps: fakeDeps({ ...legacy, model: async () => ({ ok: false, reason: 'no_key' }) }).deps })).toEqual({ ok: false, reason: 'no_key' });
+    expect(await speakSummary('Merhaba.', { deps: fakeDeps({ ...legacy, model: async () => ({ ok: false, reason: 'unreachable' }) }).deps })).toEqual({ ok: false, reason: 'failed' });
+  });
+
+  it('legacy passes the resolved chat model and no direct chain; the default path speaks even when the chat catalogue is down', async () => {
+    const l = fakeDeps({ ttsModel: () => 'legacy' });
+    expect((await speakSummary('Merhaba.', { deps: l.deps })).ok).toBe(true);
+    expect(l.calls[0]).toMatchObject({ modelId: 'test/model', direct: [] });
+    const dflt = fakeDeps({ model: async () => ({ ok: false, reason: 'unreachable' }) });
+    expect((await speakSummary('Merhaba.', { deps: dflt.deps })).ok).toBe(true);
   });
 
   it('over the cap → too_long; only a link → nothing_speakable; a missing ffmpeg → no_ffmpeg', async () => {

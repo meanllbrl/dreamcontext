@@ -66,7 +66,7 @@ describe('checkInput (C5)', () => {
 describe('cdpOf', () => {
   it('maps a click to a pressed mouse event clamped to the viewport', () => {
     expect(cdpOf({ t: 'mouse', kind: 'down', x: 900, y: -5, button: 'left', clicks: 1, mods: 0 }, { width: 800, height: 600 }))
-      .toEqual({ method: 'Input.dispatchMouseEvent', params: { type: 'mousePressed', x: 800, y: 0, button: 'left', clickCount: 1, modifiers: 0 } });
+      .toEqual({ method: 'Input.dispatchMouseEvent', params: { type: 'mousePressed', x: 800, y: 0, button: 'left', buttons: 1, clickCount: 1, modifiers: 0 } });
   });
   it('a printable key carries its text; a modified one does not', () => {
     const a = cdpOf({ t: 'key', kind: 'down', key: 'a', code: 'KeyA', mods: 0 }, null);
@@ -113,6 +113,14 @@ describe('cdpOf', () => {
     expect(down('x', 'KeyX', 4).commands).toBeUndefined();
     expect(down('r', 'KeyR', 4).commands).toBeUndefined();
     expect(cdpOf({ t: 'key', kind: 'up', key: 'a', code: 'KeyA', mods: 4 }, null).params.commands).toBeUndefined();
+  });
+  it('a mouse event names the buttons held, so a drag across text selects it', () => {
+    const m = (kind: 'down' | 'up' | 'move', button: 'left' | 'right' | 'middle' | 'none') => cdpOf({ t: 'mouse', kind, x: 10, y: 10, button, clicks: kind === 'move' ? 0 : 1, mods: 0 }, null).params;
+    expect(m('down', 'left')).toMatchObject({ type: 'mousePressed', button: 'left', buttons: 1 });
+    expect(m('move', 'left')).toMatchObject({ type: 'mouseMoved', button: 'left', buttons: 1 });
+    expect(m('move', 'none')).toMatchObject({ type: 'mouseMoved', buttons: 0 });
+    expect(m('up', 'left')).toMatchObject({ type: 'mouseReleased', buttons: 0 });
+    expect(m('down', 'right')).toMatchObject({ buttons: 2 });
   });
   it('pasted text is inserted', () => {
     expect(cdpOf({ t: 'text', text: 'merhaba' }, null)).toEqual({ method: 'Input.insertText', params: { text: 'merhaba' } });

@@ -9,6 +9,8 @@
 
 /** Reworded: the unit's opening (normalized) -> the phrase in the lean text that now carries it. */
 export const REWORDED: ReadonlyArray<readonly [string, string]> = [
+  ["browser — a playwright browser runs headless;", "your `playwright` tools drive a browser he watches live in this chat's browser tab (whether you have one, and whose logins it keeps"],
+  ["present — `dreamcontext present <files…>`", "`dreamcontext present <files|url>` shows a page, pdf, video or pictures on his right panel"],
   ["paths are project-relative (an absolute", "paths are project-relative (an absolute one costs one consent click)"],
   ["your default is markdown: sentences, a l", "a `dream-html` block only when it is clearer than the words"],
   ["a `dream-html` block has to be clearer t", "a `dream-html` block only when it is clearer than the words"],
@@ -84,14 +86,26 @@ export const REWORDED: ReadonlyArray<readonly [string, string]> = [
   ["a message with `<voice-take ref=…>` was", "a `<voice-take ref=…>` message that reads as nonsense"],
   ["nonsense, an unexpected language or a lo", "`dreamcontext voice retry <ref>` once"],
   ["act on the new text only if it reads sen", "act only on sensible text, quoting it in one line before anything irreversible"],
-  ["`me` only for how to work with him in ge", "`me` only for how to work with him in general"],
+  // Plan kural-yeri (14 Dec): the layers and the required --paths, reworded in the lean learn line.
+  ["`person` is his taste in this project (t", "`person` his taste in this project"],
+  ["`--paths` is required, from design/ engi", "`--paths` from design/ engineering/ writing/ communication/ presentation/"],
   ["never act on garbled text.", "act only on sensible text"],
-  ["a line `[picture n: <path>]` is a pictur", "a `[picture n: <path>]` line: open each path"],
-  ["open each path, and answer each picture", "answer each picture by its number"],
+  ["audio the user asks for (a spoken summary", "audio asked for: `dreamcontext voice speak`"],
+  ["`dreamcontext voice speak --file", "`dreamcontext voice speak`"],
+  ["never macos `say` or a speech api", "never `say`"],
+  ["each thing the user attached is a line o", "line: what he attached, with his note (a voice note: its words) under it"],
+  ["`[picture n: <path>]` a picture, `[video", "a `[picture n: <path>]`, `[video n: <path>]` or `[voice n: <ref>]` line"],
+  ["open each path, and answer each by its n", "open each path, answer each by its number"],
 ];
 
 /** Ledgered to the reference file, under the same heading the full text has (it IS the full text). */
 export const TO_REFERENCE: readonly string[] = [
+  // Plan kural-yeri (14 Dec): `guide <path>` rides the reference; the PreToolUse refusal names it at the moment it matters.
+  "before work on an area, `dreamcontext gu",
+  "`guide design/ui`, `guide engineering/re",
+  // Plan kural-oneri-kok D11 (4 Dec): the refine and question lines ride the reference a lean child reads.
+  "his word adds a detail to a rule you hav",
+  "a question he asks is never a rule.",
   "on telegram a link to a local picture, v",
   "use it.",
   "test: delete the block and keep the pros",
@@ -103,12 +117,11 @@ export const TO_REFERENCE: readonly string[] = [
   "`\"metadata\":{\"source\":\"swipe\"}` with 2-o",
   "every pick can carry a typed note (you g",
   "a fan-out gets the verdict across agents",
-  "browser — a playwright browser runs headless;",
-  "present — `dreamcontext present <files…>`",
   "use it for anything he should look at",
   "`dreamcontext present close",
   "whether this chat has one, and whose logins it holds,",
   "`app-install` takes a `repo` (`owner/nam",
+  "`studio` takes a studio asset's `id` (it",
   "`view`:",
   "`card` (default) or `full`; a breakdown",
   "it only reads.",

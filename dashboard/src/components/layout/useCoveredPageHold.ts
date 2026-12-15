@@ -1,6 +1,6 @@
 import { startTransition, useEffect, useRef, useState } from 'react';
 import { chatRestoreDone, onChatRestoreDone } from '../../lib/chatRestoreOpen';
-import { wasOpenedForLink } from '../../lib/windowLaunch';
+import { pageWinsOverChat } from '../../lib/windowLaunch';
 
 /** The longest the page waits for a Chat that never comes (a device that does not open one). */
 export const COVER_WAIT_MS = 5_000;
@@ -137,5 +137,5 @@ export function pageStaysHeld(cover: CoverState, startNonce: number, nonce: numb
 
 /** Whether a project mounting now starts under the window's first Chat (see the hook). */
 export function startsUnderFirstChat(shellIsNew: boolean, isActive: boolean, preparing: boolean): boolean {
-  return shellIsNew && isActive && !preparing && !chatRestoreDone() && !wasOpenedForLink();
+  return shellIsNew && isActive && !preparing && !chatRestoreDone() && !pageWinsOverChat();
 }

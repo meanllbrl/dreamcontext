@@ -50,7 +50,8 @@ function plantOldPack(proj: string, o: { shippedBuilder?: boolean } = {}): void 
   const dest = join(proj, OLD);
   mkdirSync(join(dest, 'scripts', 'lib'), { recursive: true });
   mkdirSync(join(dest, 'reference'), { recursive: true });
-  cpSync(join(DRAW, 'scripts', 'lib'), join(dest, 'scripts', 'lib'), { recursive: true });
+  // scripts/lib as 0.41 shipped it, frozen: today's draw lib has moved on (pieces, flow branches).
+  cpSync(join(__dirname, '..', 'fixtures', 'old-excalidraw', 'lib'), join(dest, 'scripts', 'lib'), { recursive: true });
   const now = readFileSync(join(DRAW, 'scripts', 'build_excalidraw.js'), 'utf-8');
   // Default: a builder the old pack never shipped, so the scripts unit is left as it is.
   // shippedBuilder: the exact 0.41 builder, so every script is forwarded.
@@ -99,7 +100,7 @@ describe.skipIf(!existsSync(CLI))('update moves the excalidraw pack to draw (int
     expect(existsSync(join(proj, OLD, 'reference', 'format.md'))).toBe(false);
     // One edited script: the whole scripts unit stays exactly as it was.
     expect(readFileSync(join(proj, OLD, 'scripts', 'build_excalidraw.js'), 'utf-8')).toContain('// local tweak');
-    expect(readFileSync(join(proj, OLD, 'scripts', 'lib', 'style.js'))).toEqual(readFileSync(join(DRAW, 'scripts', 'lib', 'style.js')));
+    expect(readFileSync(join(proj, OLD, 'scripts', 'lib', 'style.js'))).toEqual(readFileSync(join(__dirname, '..', 'fixtures', 'old-excalidraw', 'lib', 'style.js')));
     expect(first).toContain('excalidraw is now `draw`');
     const m = JSON.parse(readFileSync(join(proj, MANIFEST), 'utf-8'));
     expect(m.packs.excalidraw).toBeUndefined();

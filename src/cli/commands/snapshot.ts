@@ -17,6 +17,7 @@ import { resolveContextRoot } from '../../lib/context-path.js';
 import { resolveVaultContextRoot, VaultError } from '../../lib/vaults.js';
 import { error } from '../../lib/format.js';
 import { readFrontmatter } from '../../lib/frontmatter.js';
+import { readTaskHeadsOf } from '../../lib/task-heads.js';
 import { readJsonArray } from '../../lib/json-file.js';
 import { readSection } from '../../lib/markdown.js';
 import { readSleepState, writeSleepState, readSleepHistory } from './sleep.js';
@@ -31,6 +32,14 @@ import {
 import { resolveActivePerson } from '../../lib/people-resolve.js';
 import { preferencesBlock } from '../../lib/rules-delivery.js';
 import { sessionMember } from '../../lib/agents/session-member.js';
+import { sessionAgentKind } from '../../lib/rule-audience.js';
+import { eventsLine, stripUpdateNotice } from '../../lib/memory-detectors.js';
+import { closedGateLine, personGate, projectOwnerSlug } from '../../lib/person-gate.js';
+import { buildCore, CORE_BUDGET_TOKENS, type CoreSurface } from '../../lib/core-builder.js';
+import { hasRecordsStore, loadFold, recordsDamageLine, type Fold } from '../../lib/records-store.js';
+import { writeCoreServedIds } from '../../lib/core-served.js';
+import { soulOrMemoryBulletTexts } from '../../lib/memory-index.js';
+import { alertSurface } from '../../lib/memory-place.js';
 import { loadStatuses, loadTaskOverride, renderOverrideBriefing, hasCustomStatuses } from '../../lib/overrides.js';
 import { DEFAULT_STATUSES, isActive, isTerminal, statusKeys, statusKind, type StatusDef } from '../../lib/task-status.js';
 import { readVersionCache, isCacheFresh, buildNudge, readAutoUpgradeMarker, shouldSuppressCliNudge, compareVersions } from '../../lib/version-check.js';
@@ -43,12 +52,13 @@ import { pendingInboxCount } from '../../lib/federation-inbox.js';
 import { listPending } from '../../lib/peer-mail.js';
 import { buildRoadmapModel, type RoadmapObjective } from '../../lib/roadmap-model.js';
 import { listInsights, readCache } from '../../lib/lab/store.js';
+import { insightFreshness, type Freshness } from '../../lib/lab/freshness.js';
 import { listTheses } from '../../lib/theses/store.js';
 import type { ThesisManifest } from '../../lib/theses/types.js';
 import { readPeerSummaryCache } from '../../lib/federation-peer-summary.js';
 import { resolveLinkedRepos } from '../../lib/linked-repos.js';
 import { buildAutomationsSnapshot } from '../../lib/automations/snapshot.js';
-import { RECALL_GUIDANCE, TASK_CREATE_GUIDANCE, BRIEFING_RECOVERY_NOTE } from '../../lib/agent-guidance.js';
+import { RECALL_GUIDANCE, TASK_CREATE_GUIDANCE, BRIEFING_RECOVERY_NOTE, MEMORY_WRITE_LINE } from '../../lib/agent-guidance.js';
 import {
   applyBudget, resolveBudget, resolveBudgetForTool, resolveSubagentBriefingBudget, SUBAGENT_BRIEFING_MAX_CHARS,
   demoteMemoryBlock, demoteTaskList,
@@ -82,6 +92,8 @@ import {
   BRIEFING_TASKS_L1, BRIEFING_OBJECTIVES_L1, BRIEFING_DEMOTION_RANKS,
   type DemotableSectionId, type NeverEvictSectionId, type BriefingSectionId,
 } from '../../lib/snapshot-caps.js';
+import { e5WarningLine } from '../../lib/embeddings/health.js';
+import { embeddingCacheUsable } from '../../lib/embeddings/store.js';
 
 /**
  * Default line cap when inlining pinned knowledge into the auto-context snapshot.
@@ -485,10 +497,13 @@ function getActiveTaskEntries(root: string): ActiveTaskEntry[] {
   // custom-field VALUES inline so the agent sees them without opening the file.
   const declaredFields = loadTaskOverride(root)?.customFields ?? [];
   const statuses = loadStatuses(root);
+  // The frontmatter only: a closed task's body is never read (most of `state/` by size).
+  const heads = readTaskHeadsOf(root, taskFiles);
 
-  for (const file of taskFiles) {
+  for (const [i, file] of taskFiles.entries()) {
     try {
-      const { data } = readFrontmatter(file);
+      const data = heads[i]?.data;
+      if (!data) continue;
       const status = String(data.status ?? 'unknown');
       // Terminal by KIND: a cancelled-kind task is as closed as a completed one.
       if (isTerminal(statuses, status)) continue;
@@ -609,10 +624,12 @@ function resolveActiveTaskPath(root: string): string | null {
   type Candidate = { path: string; mtime: number };
   const candidates: Candidate[] = [];
   const statuses = loadStatuses(root);
+  const heads = readTaskHeadsOf(root, taskFiles);
 
-  for (const file of taskFiles) {
+  for (const [i, file] of taskFiles.entries()) {
     try {
-      const { data } = readFrontmatter(file);
+      const data = heads[i]?.data;
+      if (!data) continue;
       const status = String(data.status ?? '');
       if (!isActive(statuses, status)) continue;
       let mtime = 0;
@@ -1009,7 +1026,7 @@ function renderObjectivesSection(root: string): { full: string; demotions: strin
 }
 
 /** How much one insight's cache can be trusted, for the snapshot's split. */
-type InsightFreshness = 'fresh' | 'stale' | 'never';
+type InsightFreshness = Freshness;
 
 /** A demo insight ships with the template: its slug or its title says so. */
 function isDemoInsight(slug: string, title: string): boolean {
@@ -1021,15 +1038,9 @@ function insightSnapshotLine(root: string, slug: string, title: string, group: s
   const cache = readCache(root, slug);
   const latest = cache?.latest !== null && cache?.latest !== undefined ? String(cache.latest) : 'no data yet';
   const unitStr = unit ? ` ${unit}` : '';
-  let staleness = 'never synced';
-  let freshness: InsightFreshness = 'never';
-  if (cache?.fetchedAt) {
-    const ageMin = (Date.now() - Date.parse(cache.fetchedAt)) / 60_000;
-    if (Number.isFinite(ageMin)) {
-      freshness = ageMin >= ttlMinutes ? 'stale' : 'fresh';
-      staleness = freshness === 'stale' ? `stale (${Math.round(ageMin / 60)}h old)` : 'fresh';
-    }
-  }
+  // The one freshness rule the member's WHAT YOU WATCH block shares (lab/freshness.ts).
+  const { freshness, ageMin } = insightFreshness(cache, ttlMinutes);
+  const staleness = freshness === 'never' ? 'never synced' : freshness === 'stale' ? `stale (${Math.round((ageMin ?? 0) / 60)}h old)` : 'fresh';
   const errBadge = cache?.error ? ' — ⚠ last sync failed' : '';
   const groupStr = group ? ` [${group}]` : '';
   return { line: `- ${title}${groupStr}: ${latest}${unitStr} · ${staleness}${errBadge}`, freshness };
@@ -1283,6 +1294,11 @@ const EMPTY_BUDGET_RESULT: BudgetResult = Object.freeze({
 /** Options shared by `measureSnapshot` and `generateSnapshot`. */
 export interface SnapshotOptions {
   /**
+   * The session this render opens (plan hafiza-yeni-yon C8): the core records it rendered are written
+   * to `~/.dreamcontext/core-served/<session>.json` (Lane K), so per-message recall skips them.
+   */
+  sessionId?: string;
+  /**
    * This render goes out through ONE SessionStart hook: the project's settings predate the part
    * hooks (lib/hook-delivery.ts). The ladder aims at one hook's room, unless the owner set a budget.
    */
@@ -1306,6 +1322,88 @@ export interface SnapshotOptions {
    * not this vault's problem to narrate.
    */
   peer?: boolean;
+  /**
+   * `child` (plan baslangic-baglami D4, C4): a Super's delegated child, bound to its own session
+   * by the SessionStart hook. The ladder runs on the full set, then the Super's orientation
+   * sections ({@link CHILD_POINTER_LINES}) each render as one pointer line. Everything else,
+   * the budget note and the over-budget banner are the full render's, byte for byte. Absent or
+   * `full`: today's snapshot.
+   */
+  profile?: 'child' | 'full';
+}
+
+/**
+ * What a delegated child sees instead of the Super's orientation sections: one line each, naming
+ * the command that prints it. Constant text. Recall still indexes every one of them.
+ */
+export const CHILD_POINTER_LINES: Readonly<Record<string, string>> = {
+  tasks: '- Active tasks: not listed for a delegated child (your brief names your task): `dreamcontext tasks list`, `dreamcontext memory recall "<q>" --types task`.\n',
+  bookmarks: '- Bookmarks: `dreamcontext bookmark list`.\n',
+  changelog: '- Recent changelog: `dreamcontext changelog list`.\n',
+  releases: '- Upcoming and latest releases: `_dream_context/core/RELEASES.json`.\n',
+  objectives: '- Objectives: `dreamcontext roadmap`.\n',
+  lab: '- Metrics (Lab): `dreamcontext lab list`, `dreamcontext lab show <slug>`.\n',
+  'peer-mail': '- Peer mail: `dreamcontext peer inbox`.\n',
+};
+
+/** The vault's record fold when it holds anything the snapshot reads (records, replaced bullets, damage); else null. Never throws. */
+function snapshotFold(root: string): Fold | null {
+  try {
+    if (!hasRecordsStore(root)) return null;
+    const { fold, read } = loadFold(root);
+    return fold.records.size > 0 || fold.supersededBullets.size > 0 || recordsDamageLine(read) ? fold : null;
+  } catch { return null; }
+}
+
+/**
+ * Which surface this render opens (D11): a Super's child, a session the CLI's own alert rule reads
+ * as read-only (`alertSurface` in memory-place.ts: sleep, an automation, a spawned session, a member's
+ * run), or an interactive chat. Only the last may act on a person's alert.
+ */
+export function coreSurfaceOf(opts: Pick<SnapshotOptions, 'profile'>, env: NodeJS.ProcessEnv = process.env): CoreSurface {
+  if (opts.profile === 'child') return 'child';
+  return alertSurface(env).interactive ? 'interactive' : 'automation';
+}
+
+/** The core section of this render (C8): person, roster and gate read here, the choice made by `buildCore`. */
+function renderSnapshotCore(root: string, fold: Fold, opts: SnapshotOptions): { text: string; ids: string[] } {
+  try {
+    const person = personGate(root);
+    let rosterless = true;
+    try { rosterless = !hasPeopleLayout(root) || listPeople(root).length === 0; } catch { rosterless = false; }
+    const damage = recordsDamageLine(loadFold(root).read);
+    return buildCore(fold, CORE_BUDGET_TOKENS, coreSurfaceOf(opts), person, {
+      ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
+      ownerSlug: projectOwnerSlug(root),
+      rosterless,
+      closedGateHint: person || rosterless ? null : closedGateLine(root),
+      ...(damage ? { notes: [damage] } : {}),
+    });
+  } catch {
+    return { text: '', ids: [] };
+  }
+}
+
+/** `2.memory.md` with the bullets a live record replaced taken out (each bullet's first line and its indented continuation). */
+function withoutSupersededMemoryBullets(raw: string, gone: readonly string[]): string {
+  const firsts = gone.map((t) => t.split('\n', 1)[0]!.trim()).filter(Boolean);
+  if (firsts.length === 0) return raw;
+  const out: string[] = [];
+  let dropping = false;
+  for (const line of raw.split('\n')) {
+    const bullet = /^(?:[-*+]|\d+[.)])\s+(.*)$/.exec(line);
+    if (bullet) {
+      const body = bullet[1]!.trim();
+      dropping = firsts.some((f) => body.startsWith(f));
+      if (dropping) continue;
+    } else if (dropping && /^\s+\S/.test(line)) {
+      continue;
+    } else {
+      dropping = false;
+    }
+    out.push(line);
+  }
+  return out.join('\n');
 }
 
 /**
@@ -1371,6 +1469,20 @@ export function measureSnapshot(
   parts.push(...renderCodeOutsideBrainRule(linkedGlance !== null));
   flushPinned('linked-repos');
 
+  // 0b. The always-known core (plan hafiza-yeni-yon D13, C8): live records and open alerts, built to
+  // its own fixed budget so it never needs demoting and reads the same on every tool. The ladder
+  // below only ever touches the sections after it. A vault with no record store renders none (its
+  // soul, pinned right below, is the identity), so such a snapshot is byte-identical to before.
+  // Never a peer's: its records and alerts are its own.
+  const coreFold = opts.peer === true ? null : snapshotFold(root);
+  if (coreFold) {
+    const core = renderSnapshotCore(root, coreFold, opts);
+    if (core.text) sections.push({ id: 'core', text: core.text, neverEvict: true });
+    // Per-message recall skips what this session's core carries (C5). A measuring render
+    // (`doctor`, `fireTriggers: false`) writes nothing.
+    if (opts.sessionId && fireTriggers) writeCoreServedIds(opts.sessionId, core.ids);
+  }
+
   // 1. Soul file (full content) — WHO the agent is. NEVER-EVICT, no rungs.
   //
   // The soul is the agent's CONSTITUTION. A constitution rendered as a list of
@@ -1387,7 +1499,8 @@ export function measureSnapshot(
   const SOUL_HEADER = '## Soul (Agent Identity, Principles, Rules)\n';
   const soulPath = join(root, 'core', '0.soul.md');
   if (existsSync(soulPath)) {
-    const content = readFileSync(soulPath, 'utf-8').trim();
+    // The update line written for old CLIs (plan kural-yeri decision 17) is never shown by this one.
+    const content = stripUpdateNotice(readFileSync(soulPath, 'utf-8')).trim();
     parts.push(SOUL_HEADER);
     parts.push(content);
     parts.push('');
@@ -1426,8 +1539,14 @@ export function measureSnapshot(
   // compaction because the snapshot is. Never in a peer's snapshot: its rules are its own.
   const pushPreferences = (): void => {
     let block: string | null = null;
-    try { block = preferencesBlock(root, { member: sessionMember(process.env, root) }); } catch { block = null; }
+    const member = sessionMember(process.env, root);
+    try { block = preferencesBlock(root, { member, kind: sessionAgentKind(process.env, member, root) }); } catch { block = null; }
     if (block) { parts.push(block); parts.push(''); }
+    // Decision 12 (plan kural-yeri): once a record is tagged, ONE line counts the memory per event
+    // root and names `guide`. Nothing while no record is tagged.
+    let events: string | null = null;
+    try { events = eventsLine(root, personGate(root), member?.slug); } catch { events = null; }
+    if (events) { parts.push(events); parts.push(''); }
   };
   if (activePerson) {
     const constitutionPath = activePerson.slug ? personFilePath(root, activePerson.slug) : null;
@@ -1560,7 +1679,11 @@ export function measureSnapshot(
   const memoryPath = join(root, 'core', '2.memory.md');
   if (existsSync(memoryPath)) {
     const raw = readFileSync(memoryPath, 'utf-8');
-    const content = raw.trim();
+    // A bullet a live record replaced (C4, D7) is not shown beside its successor: the core carries
+    // the current value. Sleep removes the bullet from the file later.
+    const content = coreFold && coreFold.supersededBullets.size > 0
+      ? withoutSupersededMemoryBullets(raw, soulOrMemoryBulletTexts(root, personGate(root), new Set(coreFold.supersededBullets.keys()), coreFold)).trim()
+      : raw.trim();
     if (content) {
       parts.push(MEMORY_HEADER);
       parts.push(content);
@@ -1863,9 +1986,11 @@ export function measureSnapshot(
     if (existsSync(stateDir)) {
       const taskFiles = fg.sync('*.md', { cwd: stateDir, absolute: true });
       const statuses = loadStatuses(root);
-      for (const file of taskFiles) {
+      const heads = readTaskHeadsOf(root, taskFiles);
+      for (const [i, file] of taskFiles.entries()) {
         try {
-          const { data } = readFrontmatter(file);
+          const data = heads[i]?.data;
+          if (!data) continue;
           if (isTerminal(statuses, String(data.status ?? ''))) continue;
           taskNames.push(basename(file, '.md').toLowerCase());
           if (Array.isArray(data.tags)) {
@@ -1943,6 +2068,9 @@ export function measureSnapshot(
     );
   }
   parts.push('');
+  // A broken e5 is never silent (plan anlamca-arama-geri C2): one line, model first, then this vault's index.
+  const e5Line = e5WarningLine(root, undefined, embeddingCacheUsable(root));
+  if (e5Line) parts.push(e5Line, '');
   flushPinned('awareness');
 
   // dreamcontext Apps: ONE line, this project's apps by slug and name plus counts (no state), ≤300 bytes.
@@ -2514,7 +2642,15 @@ export function measureSnapshot(
   // that reads differently per tool is two brains. Only a Claude project without the part hooks
   // fits one hook.
   const singleHook = opts.singleHook === true && hookTool() !== 'codex';
-  const result = applyBudget(sections, budget, {}, { deliveryChars: snapshotFitChars(singleHook) });
+  // A child's profile replaces sections only AFTER the ladder decided on the full set (C4). Claude
+  // only: any other tool's hook (`--format codex|antigravity`) keeps today's text.
+  const childProfile = opts.profile === 'child' && hookTool() === null;
+  const overrides = childProfile
+    ? new Map(sections.filter((s) => Object.hasOwn(CHILD_POINTER_LINES, s.id)).map((s) => [s.id, CHILD_POINTER_LINES[s.id]!] as [string, string]))
+    : undefined;
+  const result = applyBudget(sections, budget, {}, { deliveryChars: snapshotFitChars(singleHook), ...(overrides ? { overrides } : {}) });
+  // The banner below is decided and drawn from the full render, so a child's matches it byte for byte.
+  const fullText = (result.fullText ?? result.text).trim();
   let text = result.text.trim();
 
   // Delivery guard, and ONLY for the band that actually loses content. The
@@ -2528,9 +2664,9 @@ export function measureSnapshot(
   // the banner: "CONTEXT IS INCOMPLETE" over a text that arrived whole is what a Codex chat repeated
   // back as "incomplete/oversized". The budget note still says the ladder ran out.
   const deliveryChars = singleHook ? HOOK_OUTPUT_MAX_CHARS : SNAPSHOT_DELIVERY_CHAR_LIMIT;
-  if (text.length > deliveryChars && hookTool() !== 'codex') {
+  if (fullText.length > deliveryChars && hookTool() !== 'codex') {
     const banner = renderOverBudgetBanner({
-      chars: text.length,
+      chars: fullText.length,
       budgetChars: budget === null ? deliveryChars : budget * 4,
       limitLabel: `${deliveryChars.toLocaleString('en-US')} chars the session hooks can carry`,
       neverEvictChars: result.neverEvictChars,
@@ -2927,7 +3063,7 @@ function pushBriefingProject(root: string, sections: BudgetSection[], clippable:
   if (existsSync(soulPath)) {
     const { data, content } = readFrontmatter(soulPath);
     const projectName = typeof data.name === 'string' ? data.name : '';
-    const summaryLine = content.split('\n').find((l) => {
+    const summaryLine = stripUpdateNotice(content).split('\n').find((l) => {
       const t = l.trim();
       return t && !t.startsWith('#') && !t.startsWith('>') && !t.startsWith('<!--') && !t.startsWith('---');
     });
@@ -3026,8 +3162,17 @@ function fullBriefingParts(root: string): BriefingParts {
       '',
     ].join('\n'),
   });
+  sections.push(memoryWriteSection());
 
   return { sections, clippable };
+}
+
+/**
+ * The live write line (plan hafiza-yeni-yon C6) every sub-agent reads: the one constant from
+ * agent-guidance.ts, never a copy. Never evicted: it is one line.
+ */
+function memoryWriteSection(): BudgetSection {
+  return { id: 'memory-write', neverEvict: true, text: `${MEMORY_WRITE_LINE}\n` };
 }
 
 /** The lean briefing's opening lines: what the brain is and how to search it. */
@@ -3094,6 +3239,7 @@ function leanBriefingParts(root: string): BriefingParts {
   }
 
   sections.push({ id: 'awareness', neverEvict: true, text: LEAN_BRIEFING_TASKS });
+  sections.push(memoryWriteSection());
   return { sections, clippable };
 }
 

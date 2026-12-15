@@ -20,7 +20,7 @@ import { _resetChatRegistry } from '../../src/lib/assistant/chat-registry.js';
 import { resetWindowControl } from '../../src/lib/window-control.js';
 import { AGENDA_REF, MAX_CONTAINERS, MEMBER_CARD_IDS, MEMBER_CARD_REFS, emptySuperState, type SuperState } from '../../src/lib/super/types.js';
 import { makeRoom, retirable } from '../../src/lib/super/room.js';
-import { SUPER_OWNER_HANDLERS, SUPER_VERB_HANDLERS, type SuperCaller } from '../../src/server/routes/super.js';
+import { applyOwnerLayout, SUPER_OWNER_HANDLERS, SUPER_VERB_HANDLERS, type SuperCaller } from '../../src/server/routes/super.js';
 
 let dir: string;
 let root: string;
@@ -77,18 +77,32 @@ afterEach(() => {
 });
 
 describe('a member stage\'s own cards', () => {
-  it('are seeded on a member record at their defaults, an off member\'s too, and never on main\'s', async () => {
+  it('are seeded on a member record at their defaults, an off member\'s too; main\'s keeps only the Super\'s Scorecard', async () => {
     makeMember({ enabled: false });
     const s = await writeSuper(root, M, () => {});
     expect(memberCards(s).map((c) => [c.id, c.ref, c.size ?? 'small', c.place])).toEqual([
       [R, 'routines', 'large', 'float'], [I, 'instructions', 'small', 'float'], [U, 'settings', 'small', 'others'], [K, 'scorecard', 'medium', 'float'],
     ]);
+    // Main's record: no write seeds a card on it.
     const main = await writeSuper(root, () => {});
     expect(memberCards(main)).toEqual([]);
-    // A hand-written one on main's record is dropped by the store.
-    writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: 'sess-main', enabled: true, containers: [{ id: R, kind: 'member', ref: 'routines', shape: 'square', place: 'float' }] }));
+    // His head chip opens the Super's own Scorecard (plan super-yildiz D8): made on that open,
+    // floating, side by side; the next write keeps it.
+    const opened = await writeSuper(root, (d) => { applyOwnerLayout(d, { cards: [{ id: K, place: 'float' }], view: { mode: 'half', card: K } }); });
+    expect(memberCards(opened).map((c) => [c.id, c.ref, c.place])).toEqual([[K, 'scorecard', 'float']]);
+    expect(opened.view).toMatchObject({ mode: 'half', card: K });
+    expect(memberCards(await writeSuper(root, () => {})).map((c) => c.ref)).toEqual(['scorecard']);
+    // A hand-written member card on main's record is dropped by the store; its Scorecard stays.
+    writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: 'sess-main', enabled: true, containers: [
+      { id: R, kind: 'member', ref: 'routines', shape: 'square', place: 'float' },
+      { id: K, kind: 'member', ref: 'scorecard', shape: 'square', size: 'medium', place: 'float' },
+    ] }));
     resetSuperIndex();
-    expect(memberCards(await readSuperState(root))).toEqual([]);
+    expect(memberCards(await readSuperState(root)).map((c) => [c.ref, c.place])).toEqual([['scorecard', 'float']]);
+    // A layout naming another member card never makes one on main.
+    writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: 'sess-main', enabled: true }));
+    resetSuperIndex();
+    expect(memberCards(await writeSuper(root, (d) => { applyOwnerLayout(d, { cards: [{ id: R, place: 'float' }] }); }))).toEqual([]);
     // An unknown sub-type is dropped on a member record.
     makeMember({ containers: [{ id: 'member-x', kind: 'member', ref: 'secrets', shape: 'square', place: 'float' }] as SuperState['containers'] });
     resetSuperIndex();
@@ -159,7 +173,9 @@ describe('a member stage\'s own cards', () => {
     full.containers = Array.from({ length: MAX_CONTAINERS }, (_, i) => ({ id: `insight-${i}`, kind: 'insight' as const, ref: `i${i}`, shape: 'square' as const, place: 'others' as const }));
     expect(ensureMemberCards(full, M)).toHaveLength(4);
     expect(full.containers.length).toBeLessThanOrEqual(MAX_CONTAINERS);
-    expect(ensureMemberCards({ ...emptySuperState() } as SuperState, 'main')).toEqual([]);
+    const mainState = { ...emptySuperState() } as SuperState;
+    expect(ensureMemberCards(mainState, 'main')).toEqual([K]);
+    expect(ensureMemberCards(mainState, 'main')).toEqual([]);
   });
 });
 

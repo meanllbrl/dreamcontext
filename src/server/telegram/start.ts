@@ -9,6 +9,7 @@ import { wireTelegramW5 } from './w5.js';
 import { wireRunCards } from './runs.js';
 import { wireManager } from './manager.js';
 import { wireTelegramRooms } from './room-agent.js';
+import { startSlackSide, stopSlackSide } from '../slack/start.js';
 import { wireRating } from './rate.js';
 import { handsfreeAdapter } from './handsfree.js';
 import { macSession } from '../routes/handsfree-mac.js';
@@ -18,6 +19,7 @@ import { transcribeVoiceNote } from '../../lib/voice/transcribe.js';
 /** Shutdown: stops every loop and releases the token locks synchronously. */
 export function stopTelegramHub(): void {
   const hub = telegramHub();
+  stopSlackSide();
   if (!hub) return;
   hub.releaseNow();
   void hub.stop();
@@ -44,7 +46,7 @@ export async function startTelegramHub(extra: Partial<HubDeps> = {}): Promise<Te
   // Run and secret cards (W4): the phone link is the live hands-free tunnel's bare origin.
   wireRunCards(hub, {
     phoneOrigin: () => { const u = macSession().status().url; try { return u ? new URL(u).origin : null; } catch { return null; } },
-    streams: (ab) => handsfree.streamsTo(ab.scope, ab.target),
+    streams: (ab) => hub.streams(ab),
   });
   wireManager(hub);
   // Permitted groups (tg-grup): each one's room agent, read-only, its changes asked privately.
@@ -53,5 +55,7 @@ export async function startTelegramHub(extra: Partial<HubDeps> = {}): Promise<Te
   wireRating(hub);
   handsfree.wire(hub);
   await hub.start();
+  // Slack (slack-uye-botlari): every agent its own app, events through the signed-only Slack host.
+  void startSlackSide(hub).catch((err) => console.warn(`[slack] failed to start: ${(err as Error).message}`));
   return hub;
 }

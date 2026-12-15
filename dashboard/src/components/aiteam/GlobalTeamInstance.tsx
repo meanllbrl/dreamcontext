@@ -4,6 +4,7 @@ import { VaultProvider } from '../../context/VaultContext';
 import { ProjectProvider } from '../../context/ProjectContext';
 import { I18nProvider, useI18n } from '../../context/I18nContext';
 import { createInstanceQueryClient, registerInstanceClient, setInstanceActive } from '../../lib/instanceQueryClient';
+import { useChangeFeed } from '../../hooks/useChangeFeed';
 import { api } from '../../api/client';
 import { GLOBAL_TEAM_VAULT, type ManageMembersDetail } from '../../lib/openAgents';
 import { AgentSurface } from '../sleepy/AgentSurface';
@@ -63,6 +64,7 @@ export function GlobalTeamInstance({ shown, nonce, onExit }: {
   }, [shown, nonce, attempt]); // eslint-disable-line react-hooks/exhaustive-deps -- once per open
 
   useEffect(() => registerInstanceClient(queryClient), [queryClient]);
+  useChangeFeed(queryClient, 'global');
   useEffect(() => { setInstanceActive(queryClient, shown && ready); }, [queryClient, shown, ready]);
 
   // The list's request: every Global team press lands again; an in-window request (New global

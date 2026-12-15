@@ -326,6 +326,35 @@ export type CardTicketPress = CardTicketMintRequest & { root: string };
 /** The refusal when the folder the owner saw is not the folder that would run. */
 export const FOLDER_CHANGED = 'folder_changed';
 
+/** A watch of a run that already finished (a fast command): the mint's refusal, or the upgrade's
+ *  close reason when the run ended after the mint. Nothing starts; the card reads the result from
+ *  its record instead of connecting again. */
+export const RUN_ENDED = 'run_ended';
+
+/** The run a card's terminal shows: the run id it knows, whether its socket ended, whether the
+ *  server's exit frame arrived, and whether the owner's own press opened it. */
+export interface WatchedRun { runId?: string; ended: boolean; exited: boolean; user: boolean }
+
+/**
+ * What a run card does when its record shows run `liveRunId` going: `tag` a connected terminal
+ * with it, `keep` one that already ended on THAT run (its exit frame named it, or a watch of it
+ * dropped once: no reconnect loop), or `attach` a new watch. A fast command's record is often read
+ * a beat after its own terminal got the exit: that run is this card's, never a second attach.
+ */
+export function watchStep(cur: WatchedRun | null, liveRunId: string): 'keep' | 'tag' | 'attach' {
+  if (cur && !cur.ended) return cur.runId ? 'keep' : 'tag';
+  if (cur && cur.runId === liveRunId && (cur.exited || !cur.user)) return 'keep';
+  return 'attach';
+}
+
+/** A card's terminal ended: the run the exit frame named stays on it. A watch told its run had
+ *  already finished (`run_ended`, at the mint or the upgrade) counts as exited: the record holds
+ *  its result. */
+export function endedWatch<T extends WatchedRun>(cur: T, r: { exited: boolean; runId?: string; reason?: string }): T {
+  const finished = r.reason === RUN_ENDED;
+  return { ...cur, ended: true, exited: r.exited || finished, ...(r.runId ? { runId: r.runId } : {}) };
+}
+
 /** Mint one single-use ticket for a run card's press, right before its terminal's socket opens.
  *  `shown` is the full command the surface drew, `root` the folder it drew. Never throws. */
 export async function mintCardTicket(api: OwnerPoster, req: CardTicketPress): Promise<CardActionResult<string>> {

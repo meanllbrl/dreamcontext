@@ -1,9 +1,9 @@
 /**
- * The Super Agent's agenda on the hands-free phone (task hands-free-telefonda-super-agent-
- * sohbeti-ajandayi…, AC3, AC5-AC7):
- *  - the sheet is the desktop's notepad: from one record, the digest the Mac sends gives the same
- *    rows in the same order as the stage's agenda, named by the Mac's job card title;
- *  - the strip counts what the sheet holds; an empty agenda says so;
+ * The phone's reading of the Super Agent's digest (task hands-free-telefonda-super-agent-
+ * sohbeti-ajandayi…, AC5-AC7; narrowed by plan pwa-liquid-glass: the agenda sheet and the jobs
+ * chip left the phone, `super/phoneDigest.ts` keeps the digest reading):
+ *  - from one record, the digest the Mac sends gives the same notepad rows in the same order as
+ *    the stage's agenda, named by the Mac's job card title;
  *  - the phone's chat folds event turns from the digest, and a later digest with a new batch or a
  *    new child name re-folds it (never frozen on the first);
  *  - a ↩ writes into the PHONE's composer; a child's name on an event line opens nothing and
@@ -21,12 +21,8 @@ vi.mock('../../dashboard/src/context/I18nContext.js', () => ({
   I18nProvider: ({ children }: { children: unknown }) => children,
 }));
 
-const { PhoneAgenda, digestToNotepadInput, phoneEventContext } = await import('../../dashboard/src/components/sleepy/super/PhoneAgenda.js');
-// The transcript pulls in the whole chat pane; the chip and its counts need none of it.
-vi.mock('../../dashboard/src/components/sleepy/super/ChildTranscript.js', () => ({ ChildTranscript: () => null, useChildHistory: () => ({}) }));
-const { PhoneSuperJobs, jobCounts, lastOutput } = await import('../../dashboard/src/components/sleepy/super/PhoneSuperJobs.js');
-const { groupSuperEventTurns, superEventText, superNotepad } = await import('../../dashboard/src/components/sleepy/super/superHandover.js');
-const { openJobRow } = await import('../../dashboard/src/components/sleepy/super/superJobsStore.js');
+const { digestToNotepadInput } = await import('../../dashboard/src/components/sleepy/super/phoneDigest.js');
+const { superNotepad } = await import('../../dashboard/src/components/sleepy/super/superHandover.js');
 const { readSuperDigest } = await import('../../dashboard/src/lib/superTypes.js');
 const { superDigest, superDigestFrame } = await import('../../src/lib/super/phone-mirror.js');
 const { emptySuperState } = await import('../../src/lib/super/types.js');
@@ -64,7 +60,6 @@ function record(over: Partial<SuperState> = {}): SuperState {
 }
 /** What the phone holds: the frame as it crossed the wire. */
 const wire = (s: SuperState) => readSuperDigest(JSON.parse(superDigestFrame(superDigest(s))))!;
-const strip = (s: SuperState | null) => renderToStaticMarkup(createElement(PhoneAgenda as never, { digest: s ? wire(s) : null, onWriteAbout: () => {}, onScreen: true } as never));
 
 const { SuperAgenda } = await import('../../dashboard/src/components/sleepy/super/SuperAgenda.js');
 const { superUnanswered, agendaAboutBlock } = await import('../../dashboard/src/components/sleepy/super/superHandover.js');
@@ -103,15 +98,9 @@ describe('Cevaplanmadı: what the Super left unanswered (task super-hicbir-konuy
     const phone = draw({ readOnly: true });
     expect(phone).toContain('data-kind="owed"');
     expect(phone).not.toContain('super-agenda-owed-drop');
-    // The phone's own agenda passes no drop door.
-    expect(read('dashboard/src/components/sleepy/super/PhoneAgenda.tsx')).not.toContain('onDropOwed');
     // The small card never reads "0 waiting" while one is unanswered.
     const tile = renderToStaticMarkup(createElement(SuperAgenda as never, { state: { queue: [], pad: [], owed }, look, size: 'small', canShowChild: () => false, onShowChild: () => {}, onShowQuestion: () => {} } as never));
     expect(tile).toContain('2 waiting on you'); // o1 nudged twice, o3 parked long ago
-    // The phone chip counts it too: one unanswered line alone is never "nothing noted".
-    const only = { ...record({ queue: [], pad: [] }), owed: [owed[0]] } as never;
-    expect(strip(only)).toMatch(/data-testid="phone-agenda-chip"[^>]*data-waiting="true"/);
-    expect(strip(only)).toMatch(/data-testid="phone-agenda-waiting"[^>]*>(<[^>]*>)*1</);
     // Nothing unanswered: no such row at all.
     expect(renderToStaticMarkup(createElement(SuperAgenda as never, { state: { queue: [], pad: [] }, look, variant: 'full', canShowChild: () => false, onShowChild: () => {}, onShowQuestion: () => {} } as never))).not.toContain('data-kind="owed"');
   });
@@ -122,7 +111,8 @@ describe('the phone agenda is the desktop notepad', () => {
     const { state, look } = digestToNotepadInput(wire(record()), 'Claude');
     expect(state.queue.find((q) => q.id === 'q-a')).toMatchObject({ kind: 'ask', state: 'escalated', ownerText: 'Which design?', sessionId: 'S' });
     expect(state.queue.find((q) => q.id === 'q-p')!.ownerText).toBeUndefined();
-    expect(look.titleFor('c1')).toBe('Pricing card · develop');
+    // The card's machine tail (` · develop`) never reaches the phone (telefon-ajanda-duzen C4).
+    expect(look.titleFor('c1')).toBe('Pricing card');
     expect(look.nameFor!('c2')).toBe('Fix the login copy');
     expect(look.nameFor!('zz')).toBe('');
     expect(look.titleFor('0123456789abcdef')).toBe('01234567');
@@ -160,67 +150,20 @@ describe('the phone agenda is the desktop notepad', () => {
     expect(phone.unconfirmed.map((r) => [r.note, !!r.stale])).toEqual([['n3', true], ['n4', true]]);
   });
 
-  it('the chip counts what waits on the owner with the pink mark, else what is going on; no digest, no chip', () => {
-    const html = strip(record());
-    expect(html).toContain('data-testid="phone-agenda-chip"');
-    expect(html).toContain('aria-haspopup="dialog"');
-    expect(html).toContain('aria-expanded="false"');
-    expect(html).toContain('data-waiting="true"');
-    expect(html).toContain('phone-chip-dot');
-    // The label names every count, so a count on the chip is never a bare number to a reader.
-    expect(html).toMatch(/aria-label="super\.phoneAgenda\.strip: super\.phoneAgenda\.waiting · super\.phoneAgenda\.now · super\.phoneAgenda\.done"/);
-    expect(html).not.toContain('phone-agenda-sheet');
-    const nowOnly = record().pad.filter((n) => n.section === 'now');
-    const quiet = strip(record({ queue: [], pad: nowOnly }));
-    expect(quiet).toContain(`data-testid="phone-agenda-now">${nowOnly.length}<`);
-    expect(quiet).not.toContain('data-waiting');
-    const empty = strip(record({ queue: [], pad: [] }));
-    expect(empty).toContain('aria-label="super.phoneAgenda.strip: super.phoneAgenda.empty"');
-    expect(strip(null)).toBe('');
-  });
 });
 
-describe('the agents chip', () => {
-  const job = (state: string, id = state) => ({ conversationId: id, title: id, state, startedAt: 1 });
-  const chip = (jobs: unknown[]) => renderToStaticMarkup(createElement(PhoneSuperJobs as never, { jobs, onScreen: true } as never));
-
-  it('counts what has a process behind it, marks what waits, and leaves when there is nothing', () => {
-    expect(jobCounts([job('working'), job('idle'), job('asking'), job('stopped'), job('done')] as never)).toEqual({ running: 3, asking: 1 });
-    const html = chip([job('asking'), job('done')]);
-    expect(html).toContain('data-testid="phone-agents-chip"');
-    expect(html).toContain('data-waiting="true"');
-    expect(html).toContain('phone-chip-dot');
-    expect(chip([job('done')])).toMatch(/data-testid="phone-agents-count">0</);
-    expect(chip([job('done')])).not.toContain('phone-chip-dot');
-    expect(chip([])).toBe('');
-  });
-
-  it('the last output is its last words, never a tool call or the owner, and a long one keeps its end', () => {
-    expect(lastOutput([])).toBeNull();
-    expect(lastOutput([{ kind: 'user', text: 'do it' }, { kind: 'tool', name: 'Bash' }] as never)).toBeNull();
-    expect(lastOutput([{ kind: 'text', text: ' first ' }, { kind: 'text', text: 'çıktı ' }, { kind: 'tool', name: 'Bash' }, { kind: 'text', text: '  ' }] as never)).toBe('çıktı');
-    const long = lastOutput([{ kind: 'text', text: `${'a'.repeat(700)} son söz` }] as never)!;
-    expect(long.startsWith('…')).toBe(true);
-    expect(long.endsWith('son söz')).toBe(true);
-    expect(long.length).toBeLessThanOrEqual(601);
-  });
-});
 
 describe('the wiring', () => {
   const surface = read('dashboard/src/components/sleepy/AgentSurface.tsx');
   const pane = read('dashboard/src/components/sleepy/ChatPane.tsx');
 
-  it('the chips mount only on the phone\'s Super mirror chat, in the header, and nothing stands under it', () => {
-    // On the Chat page, kept while the drawer covers it (the digest is not dropped on every peek).
-    expect(surface).toMatch(/if \(!macPhone \|\| !expanded \|\| !mobileActive\) return undefined;/);
-    expect(surface).toMatch(/\(s as ChatSession\)\.superMirror \? s as ChatSession : undefined/);
-    // (Wave 3: a member's mirror shows its face and name before the chips; the chips' gate is the same.)
-    expect(surface).toMatch(/data-testid="chat-head-title"[\s\S]{0,1200}\{phoneSuperChat && <PhoneAgenda digest=\{phoneDigest\} onWriteAbout=\{writePhoneAboutRow\} onThread=\{threadPhoneRow\} threadRowKey=\{phoneThreadKey\} onScreen=\{phoneSheetsOn\} \/>\}\n\s*\{phoneSuperChat && <PhoneSuperJobs jobs=\{phoneJobs\} onScreen=\{phoneSheetsOn\} \/>\}\n\s*<button\n\s*className="mchat-head-btn"/);
-    expect(surface).toMatch(/<\/div>\n\s*(?:\{macPhone && [^\n]*\n\s*)?\{body\}/);
+  it('the phone header carries no agenda or jobs chip any more (plan pwa-liquid-glass)', () => {
+    expect(surface).not.toContain('<PhoneAgenda');
+    expect(surface).not.toContain('<PhoneSuperJobs');
+    expect(surface).toContain('<PhoneNavHeader');
   });
 
-  it('a ↩ on the phone writes the About chip into the phone\'s own composer, the desktop\'s into its Super chat', () => {
-    expect(surface).toMatch(/const writePhoneAboutRow = useCallback\(\(row: AgendaRow\) => writeAboutInto\(phoneSuperChat, row\)/);
+  it('a ↩ on the desktop writes the About chip into its Super chat', () => {
     expect(surface).toMatch(/const writeAboutRow = useCallback\(\(row: AgendaRow\) => writeAboutInto\(superChatRef\.current, row\)/);
     expect(surface).toMatch(/const convId = cs\.scratchId \|\| cs\.claudeId;[\s\S]{0,400}insertRef\(convId, \{ id: nextAttachmentId\(\), kind: 'about'/);
   });

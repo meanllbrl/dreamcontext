@@ -45,6 +45,7 @@ const NON_TEXT_FILLS: Record<string, string> = {
   'components/layout/newshell/ChatDrawer.css::.ns-dr-win[data-drop-before="true"]::after, .ns-dr-win[data-drop-after="true"]::after': 'drop line',
   'components/roadmap/Priority.css::.pc-bar > span': 'bar',
   'components/roadmap/Priority.css::.pc-dot': 'dot',
+  'components/threads/threads.css::.threads-window .th-handed-dot': 'the hand-off state dot',
   'components/layout/newshell/NewShell.css::.ns-tab-dot': 'dot',
   'components/sleepy/super/ScorecardCard.css::.sc-bar': 'bar',
   'components/aiteam/ManageMembersModal.css::.is-on .tw-radio::after': 'a chosen radio dot',
@@ -55,10 +56,11 @@ const NON_TEXT_FILLS: Record<string, string> = {
   'components/roadmap/Priority.css::.pv-map-dot.is-suggested': 'dot',
   'components/sleepy/chat/model-picker/model-picker.css::.mp-tool.is-on::after': 'rail marker',
   'components/sleepy/super/SuperAgenda.css::.super-agenda-row::after': 'rail marker (the filtered row, ajanda-filtre-sade)',
-  'components/sleepy/super/PhoneAgenda.css::.phone-jobs-row[data-state="working"] .phone-jobs-dot': 'dot',
   'pages/AiTeamPage.css::.aiteam-row-dot--working': 'dot',
   'pages/StatsPage.css::.st-tr .shr i[data-sleep]': 'bar',
   'pages/StatsPage.css::.st-slp': 'hatched bar',
+  'styles/phoneGlass.css::body[data-phone-glass] .pg-nav-id-tx small i': 'dot',
+  'styles/phoneGlass.css::body[data-phone-glass] .pg-notice-bar i': 'bar',
   'pages/StatsPage.css::.st-spark i': 'sparkline bar',
   'components/agents/AgentMemberCard.css::.agent-switch--on': 'switch track',
   'components/agents/AgentsFeed.css::.agent-msg--unread::before': 'unread bar',
@@ -135,6 +137,9 @@ const NON_TEXT_FILLS: Record<string, string> = {
   'pages/onboarding/ReadinessChecklist.css::.ob-rail-fill': 'progress bar (2px rail)',
   'components/sleepy/super/PresentTabs.css::.super-page-tab-dot--new': 'status dot',
   'pages/knowledge/KnowledgeEditor.css::.kne-host .cm-kdrop': 'drop line (2px)',
+  'pages/design/studio/Studio.css::.std-progress i': 'render progress bar',
+  'pages/design/studio/Studio.css::.std-playhead': 'playhead line (2px, no text)',
+  'components/sleepy/chat/composer.css::.chat-cmp-hl-img.is-voice .chat-cmp-hl-thumb': 'voice chip disc behind a play glyph (non-text, 3:1 rule)',
 };
 
 /** Inline style objects that are non-text fills, matched by file and a distinctive snippet. */

@@ -12,13 +12,15 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import http from 'node:http';
 import net from 'node:net';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { superRemoteView, isMacOnlyHost, titleFromBrief } from '../../src/lib/super/remote-view.js';
 import { superDigest } from '../../src/lib/super/phone-mirror.js';
 import { remoteStageState } from '../../dashboard/src/components/sleepy/super/remoteStage.js';
-import { checkRemoteLayout } from '../../src/server/routes/super-remote.js';
+import { checkRemoteLayout, phoneMemberWakeAnswer, phoneWakeAnswer } from '../../src/server/routes/super-remote.js';
+import { createAgent } from '../../src/lib/agents/store.js';
+import { _setHeadlessGateForTests } from '../../src/server/headless-super.js';
 import { SUPER_VERB_HANDLERS, type SuperCaller } from '../../src/server/routes/super.js';
 import type { ServerResponse } from 'node:http';
 import { emptySuperState, type SuperState } from '../../src/lib/super/types.js';
@@ -59,6 +61,9 @@ function fullRecord(): SuperState & Record<string, unknown> {
       { id: 'web-local', kind: 'web', ref: 'https://printer.local/', shape: 'square', place: 'float' },
       { id: 'web-tunnel', kind: 'web', ref: `${ORIGIN}/chat`, shape: 'square', place: 'float' },
       { id: 'browser-1', kind: 'browser', ref: 'http://localhost:9222/', shape: 'square', place: 'float' },
+      { id: 'page-1', kind: 'web', ref: '_dream_context/tmp/plan.html', shape: 'tall', place: 'float' },
+      { id: 'page-abs', kind: 'web', ref: '/Users/someone/plan.html', shape: 'tall', place: 'float' },
+      { id: 'pdf-1', kind: 'pdf', ref: 'docs/notes.pdf', shape: 'square', place: 'float' },
     ] as SuperState['containers'],
     view: { mode: 'present', cards: ['img-1', 'task-1'], layout: 'compare', layoutBy: 'owner', auto: true } as SuperState['view'],
     children: {
@@ -130,11 +135,14 @@ describe('superRemoteView is an allowlist (AC14)', () => {
     const by = (id: string) => v.containers.find((c) => c.id === id);
     expect(by('web-ok')).toMatchObject({ ref: 'https://example.com/page' });
     expect(by('web-ok')?.blocked).toBeUndefined();
-    for (const id of ['web-lo', 'web-127', 'web-10', 'web-172', 'web-192', 'web-v6', 'web-local', 'web-tunnel', 'browser-1', 'img-abs']) {
+    for (const id of ['web-lo', 'web-127', 'web-10', 'web-172', 'web-192', 'web-v6', 'web-local', 'web-tunnel', 'browser-1', 'img-abs', 'page-abs']) {
       expect(by(id)?.blocked, id).toBe('mac_only');
       expect(by(id)?.ref, id).toBeUndefined();
     }
     expect(by('img-1')?.ref).toBe('docs/shot.png');
+    // A page and a PDF the Super presented from the project open on the phone (stage B).
+    expect(by('page-1')?.ref).toBe('_dream_context/tmp/plan.html');
+    expect(by('pdf-1')?.ref).toBe('docs/notes.pdf');
     expect(by('task-1')?.ref).toBe('my-task');
     expect(by('chat-kid')).toMatchObject({ ref: 'kid', title: 'Fix login', size: 'large', sizeBy: 'owner', pos: { x: 1, y: 2 } });
     expect(v.children.kid).toEqual({ sessionId: 'kid', row: 'working', startedAt: 10, finishedAt: 20, seenAt: 21 });
@@ -280,6 +288,74 @@ beforeEach(() => {
   setMacExposedVaults([PROJECT]);
 });
 
+describe('the phone\'s Super wake (owner 2026-12-05: "Kapalı superi açamıyor")', () => {
+  it('answers in plain outcomes: up = live, still starting = starting, refused = a reason', () => {
+    expect(phoneWakeAnswer('live')).toEqual({ status: 200, body: { state: 'live' } });
+    expect(phoneWakeAnswer('started')).toEqual({ status: 200, body: { state: 'live' } });
+    expect(phoneWakeAnswer('busy')).toEqual({ status: 202, body: { state: 'starting' } });
+    expect(phoneWakeAnswer('gate')).toMatchObject({ status: 409, body: { error: 'off' } });
+    expect(phoneWakeAnswer('start_failed')).toMatchObject({ status: 503, body: { error: 'start_failed' } });
+  });
+
+  it('is a phone route: the main listener refuses it; a project not handed over is `off`', async () => {
+    await seed({ enabled: true });
+    const h = { 'x-dreamcontext-vault': PROJECT, origin: `http://127.0.0.1:${mainPort}` };
+    expect((await request(mainPort, 'POST', '/api/agent/super-wake', h, '{}')).status).toBe(403);
+    await seed({ enabled: false });
+    const r = await phone('POST', '/api/agent/super-wake', {});
+    expect([r.status, JSON.parse(r.body).error]).toEqual([409, 'off']);
+  });
+
+  it('a handed-over Super passes the window\'s own gate: a refusal there is `off`, never a start', async () => {
+    await seed({ enabled: true });
+    _setHeadlessGateForTests(() => 403);
+    try {
+      const r = await phone('POST', '/api/agent/super-wake', {});
+      expect([r.status, JSON.parse(r.body).error]).toEqual([409, 'off']);
+    } finally { _setHeadlessGateForTests(null); }
+  });
+});
+
+describe('the phone wakes an AI Team member (owner 2026-12-07: "AI team üyesi uyanmıyor")', () => {
+  const memberFile = (slug: string) => join(root, 'state', '.super', 'members', `${slug}.json`);
+
+  it('its answer carries the member\'s session whenever it opens; its gate is its own', () => {
+    expect(phoneMemberWakeAnswer('started', 'm-s')).toEqual({ status: 200, body: { state: 'live', session: 'm-s' } });
+    expect(phoneMemberWakeAnswer('live', 'm-s')).toEqual({ status: 200, body: { state: 'live', session: 'm-s' } });
+    expect(phoneMemberWakeAnswer('busy', 'm-s')).toEqual({ status: 202, body: { state: 'starting', session: 'm-s' } });
+    expect(phoneMemberWakeAnswer('gate', 'm-s')).toMatchObject({ status: 409, body: { error: 'member_off' } });
+    expect(phoneMemberWakeAnswer('start_failed', 'm-s')).toMatchObject({ status: 503, body: { error: 'start_failed' } });
+  });
+
+  it('a member this project lacks is 404; one waiting for its card is 409 and gets no record', async () => {
+    await seed({ enabled: true });
+    const gone = await phone('POST', '/api/agent/super-wake?superId=m%3Aghost', {});
+    expect([gone.status, JSON.parse(gone.body).error]).toEqual([404, 'unknown_member']);
+    createAgent(root, { slug: 'pera', title: 'Pera', prompt: 'You price things.' });
+    const waits = await phone('POST', '/api/agent/super-wake?superId=m%3Apera', {});
+    expect([waits.status, JSON.parse(waits.body).error]).toEqual([409, 'member_unapproved']);
+    expect(existsSync(memberFile('pera'))).toBe(false);
+  });
+
+  it('an approved member never opened anywhere is born, and woken through the window\'s own gate', async () => {
+    await seed({ enabled: true });
+    createAgent(root, { slug: 'rota', title: 'Rota', prompt: 'You keep the routes on time.' }, { approve: { now: new Date() } });
+    const gated: Array<string | null | undefined> = [];
+    _setHeadlessGateForTests((o) => { gated.push(o.chatAgent); return 403; });
+    try {
+      const r = await phone('POST', '/api/agent/super-wake?superId=m%3Arota', {});
+      expect([r.status, JSON.parse(r.body).error]).toEqual([409, 'member_off']);
+    } finally { _setHeadlessGateForTests(null); }
+    // The wake asked to start THIS member's Super (never main's), on the record it just wrote.
+    expect(gated).toEqual(['rota']);
+    const rec = JSON.parse(readFileSync(memberFile('rota'), 'utf-8')) as SuperState;
+    expect(rec.enabled).toBe(true);
+    expect(typeof rec.session).toBe('string');
+    // Main's record is untouched.
+    expect(record().session).toBe('sess-1');
+  });
+});
+
 describe('the remote stage routes', () => {
   it('answer only a phone socket: the main listener is 403 for all three', async () => {
     await seed({ enabled: true });
@@ -387,9 +463,50 @@ describe('the remote stage routes', () => {
     expect(JSON.parse(r.body).state.children.kid).toEqual({ sessionId: 'kid', startedAt: 1, finishedAt: 50, seenAt: 50 });
   });
 
+  it('pad sets a line\'s status from the phone, marked for his next message; a bad body or a closed line changes nothing', async () => {
+    await seed({ enabled: true, pad: [{ id: 'n1', section: 'now', text: 'Fix the login', at: 1 }] } as never);
+    expect((await phone('POST', '/api/agent/super-stage/pad', { id: 'n1', status: 'sideways' })).status).toBe(400);
+    expect((await phone('POST', '/api/agent/super-stage/pad', { id: 'n1', status: 'done', extra: 1 })).status).toBe(400);
+    expect((await phone('POST', '/api/agent/super-stage/pad', { id: 'n9', status: 'done' })).status).toBe(404);
+    expect(record().pad?.[0].section).toBe('now');
+    const r = await phone('POST', '/api/agent/super-stage/pad', { id: 'n1', status: 'done' });
+    expect(r.status).toBe(200);
+    const line = record().pad?.find((p) => p.id === 'n1');
+    expect(line).toMatchObject({ section: 'done', by: 'owner' });
+    expect(JSON.stringify(record())).toContain('pad:n1');
+    expect(JSON.parse(r.body).state.pad.find((p: { id: string }) => p.id === 'n1').section).toBe('done');
+  });
+
+  it('pad is refused while not handed over', async () => {
+    await seed({ enabled: false, pad: [{ id: 'n1', section: 'now', text: 'Fix the login', at: 1 }] } as never);
+    expect((await phone('POST', '/api/agent/super-stage/pad', { id: 'n1', status: 'done' })).status).toBe(409);
+    expect(record().pad?.[0].section).toBe('now');
+  });
+
+  it('telefon-ajanda-duzen C6: later puts a Waiting row off from the phone and brings it back; a bad body, key or time changes nothing', async () => {
+    await seed({ enabled: true, pad: [{ id: 'n1', section: 'waiting', text: 'Install the cut', at: 1 }] } as never);
+    const until = Date.now() + 3_600_000;
+    expect((await phone('POST', '/api/agent/super-stage/later', { key: 'n:n1', until, extra: 1 })).status).toBe(400);
+    expect((await phone('POST', '/api/agent/super-stage/later', { key: 'n:n1', until: 'soon' })).status).toBe(400);
+    expect((await phone('POST', '/api/agent/super-stage/later', { key: 'not a key', until })).status).toBe(400);
+    expect((await phone('POST', '/api/agent/super-stage/later', { key: 'n:n1', until: Date.now() + 30 * 86_400_000 })).status).toBe(400);
+    expect(record().later ?? []).toEqual([]);
+    const r = await phone('POST', '/api/agent/super-stage/later', { key: 'n:n1', until });
+    expect(r.status).toBe(200);
+    expect(record().later).toEqual([expect.objectContaining({ key: 'n:n1', until })]);
+    expect((await phone('POST', '/api/agent/super-stage/later', { key: 'n:n1', clear: true })).status).toBe(200);
+    expect(record().later ?? []).toEqual([]);
+  });
+
+  it('later is refused while not handed over', async () => {
+    await seed({ enabled: false, pad: [{ id: 'n1', section: 'waiting', text: 'Install the cut', at: 1 }] } as never);
+    expect((await phone('POST', '/api/agent/super-stage/later', { key: 'n:n1', until: Date.now() + 3_600_000 })).status).toBe(409);
+    expect(record().later ?? []).toEqual([]);
+  });
+
   it('/api/super/* stays laptop-only on the phone', async () => {
     await seed({ enabled: true });
-    for (const [m, p] of [['GET', '/api/super/state'], ['POST', '/api/super/layout'], ['POST', '/api/super/seen'], ['POST', '/api/super/enable']]) {
+    for (const [m, p] of [['GET', '/api/super/state'], ['POST', '/api/super/layout'], ['POST', '/api/super/seen'], ['POST', '/api/super/enable'], ['POST', '/api/super/later']]) {
       expect((await phone(m, p, m === 'POST' ? {} : undefined)).status, p).toBe(403);
     }
   });

@@ -7,9 +7,11 @@ import { CopyButton, HandsfreeQr } from './HandsfreeParts';
  * changes (the dreamcontext.app address or the owner's own domain), "Kopyala", and, while a
  * pairing runs, the QR beside its hints. A quick address gets no chip and no "never changes" line.
  */
-export function MacAddressCard({ url, permanent, qr, qrLines, foot }: {
+export function MacAddressCard({ url, permanent, temporary, qr, qrLines, foot }: {
   url: string;
   permanent: boolean;
+  /** A run on a temporary address although the Mac has a permanent one (the fallback): said so. */
+  temporary?: boolean;
   /** The one-time pairing URL, while it is shown. */
   qr?: string | null;
   qrLines?: string[];
@@ -20,7 +22,7 @@ export function MacAddressCard({ url, permanent, qr, qrLines, foot }: {
   return (
     <div className="hf-card hf-mac-address" data-testid="hf-mac-address-card">
       <div className="hf-mac-row">
-        <p className="hf-quiet">{t('handsfree.mac.phoneAddress')}</p>
+        <p className="hf-quiet">{t(temporary ? 'handsfree.mac.tempAddress' : 'handsfree.mac.phoneAddress')}</p>
         {permanent && <span className="hf-chip" data-tone="good" data-testid="hf-mac-permanent">{t('handsfree.mac.kept')}</span>}
       </div>
       <code className="hf-mono hf-url" data-testid="hf-mac-url">{shown}</code>

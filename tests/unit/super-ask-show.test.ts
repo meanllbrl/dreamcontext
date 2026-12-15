@@ -601,7 +601,7 @@ describe('super ask presents its pictures and answers show', () => {
     expect(mine.ownerAt).toBeGreaterThanOrEqual(before);
     const r = await verb('ask', pictureAsk(['mock/a.png', 'mock/b.png']));
     expect(r.json.show).toMatchObject({ state: 'queued', queued: { at: 1, of: 1 } });
-    expect(String((r.json.show as { note?: string }).note)).toMatch(/NOT on his screen/);
+    expect(String((r.json.show as { note?: string }).note)).toMatch(/NOT on the Mac's screen/);
     expect((await readSuperState(root)).view).toEqual(mine);
   });
   it('an owner view set long ago: the question\'s pictures are presented over it', async () => {

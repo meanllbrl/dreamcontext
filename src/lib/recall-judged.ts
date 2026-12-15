@@ -19,17 +19,22 @@
  */
 import type { RecallTier } from './recall-cloud-config.js';
 import { bm25Search, docKey, type CorpusDoc, type QuestionField } from './recall.js';
+import { loadStatuses } from './overrides.js';
+import { isTerminal, type StatusDef } from './task-status.js';
+import type { E5State } from './embeddings/health.js';
 import { chunkDoc, type Chunk } from './embeddings/chunker.js';
 import { pickBestChunkLexical } from './embeddings/egress-rules.js';
 import { embedQuery } from './embeddings/embedder.js';
 import { DENSE_EXCLUDED_TYPES, HOOK_MAX_INLINE_EMBED, cloudTierReady, localReady } from './embeddings/hybrid.js';
 import { isNanoDownloaded, nanoEmbedQuery } from './embeddings/nano.js';
-import { refreshEmbeddings, type DenseIndex } from './embeddings/store.js';
+import { embeddingCacheUsable, refreshEmbeddings, type DenseIndex } from './embeddings/store.js';
 import { loadVectorIndex } from './embeddings/vector-store.js';
 import {
-  DELIVER_MIN, JUDGE_TIMEOUT_MS, decide, pickPrompt, runJudge,
-  type JudgeCandidate, type JudgeDecision, type PickLevel, type RunJudgeOpts, type WhenLinesOf,
+  DELIVER_MIN, JUDGE_TIMEOUT_MS, decide, pickPrompt, runJudge, searchPrompt,
+  type JudgeCandidate, type JudgeDecision, type LateJudgeCall, type PickLevel, type RunJudgeOpts, type WhenLinesOf,
 } from './recall-judge.js';
+import { eventsForTurn, isLineageTurn, scopeIndexOf, scopedShortlist } from './recall-scope.js';
+import { hasRecordsStore, loadFold, type Fold } from './records-store.js';
 
 /** The shortlist rule, as measured (u25p10). */
 export const LIST_MAIN = 25;
@@ -52,6 +57,77 @@ export interface ShortlistOpts {
   exclude?: (doc: CorpusDoc) => boolean;
   /** The keyword channel's question field (doc2query, behind `recall_questions`); absent = off. */
   questions?: QuestionField;
+  /**
+   * An agent's own search (`memory recall --judge`): patterns are candidates too (the turn's list leaves
+   * them to their own block, but an agent that searches is often looking for one).
+   */
+  withPatterns?: boolean;
+  /**
+   * A per-message turn: set ONLY by the turn callers (the hook in-process, the dashboard's shortlist route,
+   * the recall worker). It is the e5 gate (plan anlamca-arama-geri C1, D5): without it (an agent's judged
+   * search) or on a cloud tier, the shortlist is the keyword-only one the installed cut built since 30 Nov,
+   * with no model loaded.
+   */
+  turn?: boolean;
+  /**
+   * Plan hafiza-yeni-yon C5 (read by the event scope, Lane R): the event path served last in this session
+   * (`guide-served` `last`), and the record ids its session-start core already carried (`core-served`).
+   */
+  lastEvent?: string | null;
+  coreIds?: ReadonlySet<string>;
+}
+
+/**
+ * e5's few additions to a turn's list (plan anlamca-arama-geri D1, D7). e5 never re-orders or replaces the
+ * keyword list: union of keywords and e5 grew the judge's list from 24 to 45 and cost the second repo 4-5 pts of useful
+ * share, and capping a fused list lost needed files. Replayed offline on both repos (15 Dec), 5 additions on
+ * every turn held 2 more needed dreamcontext files and 14 more useful second-repo files than keywords alone, at +5
+ * candidates; adding only when keywords found nothing strong changed nothing (1-2 such turns in 80).
+ */
+export const E5_TURN_ADD = 5;
+
+/**
+ * e5 on the per-message turn (plan anlamca-arama-geri D9/D10): on only when the paid measurement on both
+ * repos showed it catches more needed files without costing useful share, tokens or time. Off, every
+ * `judgeShortlist` path is the installed cut's keyword-only shortlist and no model loads on a turn.
+ * Off since the 15 Dec measurement (tmp/olcum/anlamca-arama/RESULTS.md): the second repo caught more right files, but
+ * its child and member turns grew past +15 % recall tokens and dreamcontext caught no more needed files.
+ */
+export const HOOK_DENSE_E5: boolean = false;
+
+/** Test seam: the turn rule's tests run it with the gate on (it ships off). Never read from env. */
+let denseE5ForTest: boolean | null = null;
+export function setHookDenseE5ForTest(on: boolean | null): void {
+  denseE5ForTest = on;
+}
+
+/** The three raw ranked lists of one turn. */
+export interface TurnLists {
+  /** Keyword (BM25) keys over the turn. */
+  words: string[];
+  /** Keyword keys over the turn + the previous turn. */
+  wordsPrev: string[];
+  /** e5 keys over the turn (empty when e5 did not run). */
+  dense: string[];
+}
+
+/**
+ * The turn's candidate keys: the keyword lists exactly as shipped (turn top 25, then turn + previous top 10,
+ * in that order), then up to {@link E5_TURN_ADD} e5 keys neither list holds and that are not a finished
+ * task (36 finished tasks delivered, 0 needed). The keyword channel keeps finished tasks.
+ */
+export function turnCandidateKeys(l: TurnLists, isTerminalKey: (key: string) => boolean, add: number = E5_TURN_ADD): string[] {
+  const out = [...new Set([...l.words.slice(0, LIST_MAIN), ...l.wordsPrev.slice(0, LIST_PREV)])];
+  const have = new Set(out);
+  let added = 0;
+  for (const key of l.dense) {
+    if (added >= add) break;
+    if (have.has(key) || isTerminalKey(key)) continue;
+    out.push(key);
+    have.add(key);
+    added++;
+  }
+  return out;
 }
 
 /**
@@ -69,19 +145,57 @@ export interface ShortlistDoc {
   tags: string[];
   /** The body's length in UTF-16 code units (what `body.length` was). */
   bodyChars: number;
-  /** The passage the judge reads ({@link passageOf}). */
+  /** The passage the judge reads ({@link passageOf}); a record with a chain reads its chain here. */
   section: { heading: string; text: string };
+  /** A live record's confidence (0-1) and last confirmation (C5); absent on files and from an older server. */
+  confidence?: number;
+  lastConfirmedAt?: string;
+  /** A record's chain (D17), newest first, one line per link; absent when it replaced nothing. */
+  chain?: string[];
+}
+
+/** How the turn's candidates were scoped (C5): the event paths, the code's confidence, and whether they narrowed it. */
+export interface ShortlistScope {
+  paths: string[];
+  confidence: number;
+  scoped: boolean;
 }
 
 export interface Shortlist {
-  /** Candidate keys in judge order: dense turn top 25, BM25 turn top 25, dense prev top 10, BM25 prev top 10. */
+  /**
+   * Candidate keys in judge order. A turn: BM25 turn top 25, BM25 prev top 10, then e5's few additions
+   * ({@link turnCandidateKeys}). A cloud tier: dense turn top 25, BM25 turn top 25, dense prev top 10,
+   * BM25 prev top 10.
+   */
   keys: string[];
-  /** Strong candidates (each channel's top 3, turn and turn + previous). */
+  /** Strong candidates (each channel's top 3, turn and turn + previous; never an e5 addition). */
   strong: string[];
   channel: DenseChannel;
+  /** e5's state on this call (embeddings/health.ts); absent on a shortlist from an older server. */
+  e5?: E5State;
   /** Every key's doc and passage, in `keys` order (pairs, so it survives JSON with its order). */
   docs: [string, ShortlistDoc][];
   ms: number;
+  /** The event scope of a turn (C5); absent off a turn and from an older server. */
+  scope?: ShortlistScope;
+}
+
+/** The longest event path and the most core ids a shortlist request may carry (C5). */
+export const SCOPE_EVENT_MAX_CHARS = 200;
+export const SCOPE_CORE_IDS_MAX = 5_000;
+
+/**
+ * A shortlist request's scope fields (C5) as the server and the recall worker read them: a string event path
+ * and a list of string ids, each bounded. Anything else reads as absent (an older hook sends neither).
+ */
+export function scopeArgsFromWire(body: Record<string, unknown>): { lastEvent?: string; coreIds?: Set<string> } {
+  const out: { lastEvent?: string; coreIds?: Set<string> } = {};
+  if (typeof body.lastEvent === 'string' && body.lastEvent.trim() && body.lastEvent.length <= SCOPE_EVENT_MAX_CHARS) out.lastEvent = body.lastEvent;
+  if (Array.isArray(body.coreIds)) {
+    const ids = body.coreIds.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 300).slice(0, SCOPE_CORE_IDS_MAX);
+    if (ids.length > 0) out.coreIds = new Set(ids);
+  }
+  return out;
 }
 
 /** Parse a shortlist that came over the wire; null when anything is off (the caller then builds its own). */
@@ -99,12 +213,23 @@ export function shortlistFromWire(raw: unknown): Shortlist | null {
     if (!d || typeof d.type !== 'string' || typeof d.path !== 'string' || typeof d.relPath !== 'string'
       || typeof d.slug !== 'string' || typeof d.title !== 'string' || typeof d.description !== 'string'
       || !strs(d.tags) || typeof d.bodyChars !== 'number' || !sec || typeof sec.heading !== 'string' || typeof sec.text !== 'string') return null;
+    // C5's fields: a server older than them sends none, and a field of the wrong type is read as absent.
+    const confidence = typeof d.confidence === 'number' && Number.isFinite(d.confidence) ? { confidence: d.confidence } : {};
+    const lastConfirmedAt = typeof d.lastConfirmedAt === 'string' && !Number.isNaN(Date.parse(d.lastConfirmedAt)) ? { lastConfirmedAt: d.lastConfirmedAt } : {};
+    const chain = strs(d.chain) && d.chain.length > 0 ? { chain: d.chain } : {};
     docs.push([pair[0], {
       type: d.type as CorpusDoc['type'], path: d.path, relPath: d.relPath, slug: d.slug, title: d.title,
       description: d.description, tags: d.tags, bodyChars: d.bodyChars, section: { heading: sec.heading, text: sec.text },
+      ...confidence, ...lastConfirmedAt, ...chain,
     }]);
   }
-  return { keys: s.keys, strong: s.strong, channel: s.channel, docs, ms: typeof s.ms === 'number' ? s.ms : 0 };
+  // A server older than the e5 health guard sends no `e5`: left absent, the hook labels it out of date (D12).
+  const e5 = s.e5 === 'ok' || s.e5 === 'broken' || s.e5 === 'off' ? { e5: s.e5 as E5State } : {};
+  const sc = s.scope as Record<string, unknown> | undefined;
+  const scope = sc && typeof sc === 'object' && strs(sc.paths) && typeof sc.confidence === 'number' && typeof sc.scoped === 'boolean'
+    ? { scope: { paths: sc.paths, confidence: sc.confidence, scoped: sc.scoped } }
+    : {};
+  return { keys: s.keys, strong: s.strong, channel: s.channel, ...e5, docs, ms: typeof s.ms === 'number' ? s.ms : 0, ...scope };
 }
 
 /** Best-section similarity per doc over one dense index. */
@@ -127,16 +252,125 @@ export function isPattern(doc: CorpusDoc): boolean {
 }
 
 /**
- * Bookkeeping, never a recall candidate: the sleep bookmark file, the changelog, the session digests and
- * an automation's run records. On a 774-turn replay they filled the judge's list on most turns
- * (changelog 69 of 78, digests 55 of 57) and were never the file a turn needed. `memory recall` and
- * `memory search` still find them; only the turn's candidate list leaves them out.
+ * A rule record (memory v5: one corpus doc per rule, `rule#<id>`). Rules arrive through their own blocks
+ * (the session start lists every rule in force, a turn its matching ones), so on a turn's list a rule is
+ * a copy of what the context already holds: measured after the migration, the owner's personal and person
+ * rule files the judge delivered were graded 0 by the blind grader every time (16 of 16). An agent's own
+ * search ({@link ShortlistOpts.withPatterns}) still finds them.
+ */
+export function isRuleRecord(doc: CorpusDoc): boolean {
+  return doc.slug.startsWith('rule#');
+}
+
+/**
+ * Bookkeeping, never a recall candidate: the sleep bookmark file, the changelog and the session digests.
+ * On a 774-turn replay they filled the judge's list on most turns (changelog 69 of 78, digests 55 of 57)
+ * and were never the file a turn needed. `memory recall` and `memory search` still find them; only the
+ * turn's candidate list leaves them out.
+ *
+ * An automation's run output (`automations/output/<slug>/<date>.md`, `run#…`) is NOT bookkeeping: it is
+ * the run's product, the readable report an agenda line or a "what was this?" points at. Left out, the
+ * judge saw only the same run's thread log (raw JSON entries, no title) and picked nothing (memory gate,
+ * 2 Dec: zero recall on the "4 pending replies since 17 Nov" agenda turn, which 0.41.23 answered from it).
  */
 export function isRecallNoise(doc: CorpusDoc): boolean {
   const p = doc.relPath.replace(/\\/g, '/');
   return p === 'state/.sleep.json' || p === 'core/CHANGELOG.json' || doc.type === 'changelog'
-    || p.startsWith('state/.session-digests/') || doc.slug.startsWith('digest#')
-    || p.startsWith('automations/output/') || doc.slug.startsWith('run#');
+    || p.startsWith('state/.session-digests/') || doc.slug.startsWith('digest#');
+}
+
+/** What {@link judgeTurnLists} found: the turn's lists, the cloud channel's own lists, passages and e5's state. */
+export interface TurnParts {
+  lists: TurnLists;
+  /** The cloud index's ranking over the turn and over turn + previous (a cloud tier only). */
+  cloud: string[];
+  cloudPrev: string[];
+  channel: DenseChannel;
+  /** The best chunk per doc (cloud first, then e5): the passage the judge reads. */
+  seq: Map<string, number>;
+  e5: E5State;
+  /** A finished task (done- or cancelled-kind under the vault's own statuses): never an e5 addition. */
+  isTerminalKey: (key: string) => boolean;
+  /** The keyword channel's raw score per key over the turn (the event scope's relevance floor reads it). */
+  wordScores: Map<string, number>;
+}
+
+/**
+ * The raw lists of one turn. e5 runs (refresh, query embed, ranking, passages) only when the e5 gate holds:
+ * a turn caller's `turn`, {@link HOOK_DENSE_E5} and the local tier (plan anlamca-arama-geri D5). Every
+ * other call is the installed cut's keyword-only search, with no model loaded.
+ */
+export async function judgeTurnLists(query: string, prev: string | null, corpus: CorpusDoc[], root: string, o: ShortlistOpts = {}): Promise<TurnParts> {
+  const byKey = new Map(corpus.map((d) => [docKey(d), d]));
+  const ok = (d: CorpusDoc | undefined): d is CorpusDoc => !!d && (o.withPatterns || (!isPattern(d) && !isRuleRecord(d))) && !isRecallNoise(d) && !(o.exclude?.(d) ?? false);
+  const q2 = prev && prev.trim() ? `${query}\n${prev}` : null;
+  const now = o.now ?? new Date();
+
+  const search = (q: string) => bm25Search(q, corpus, BM25_DEPTH, { now, collapseFamilies: true, snippets: false, ...(o.questions ? { questions: o.questions } : {}) })
+    .filter((h) => ok(h.doc));
+  const wordHits = search(query);
+  const words = wordHits.map((h) => docKey(h.doc));
+  const wordScores = new Map<string, number>();
+  for (const h of wordHits) { const k = docKey(h.doc); if (!wordScores.has(k)) wordScores.set(k, h.score); }
+  const wordsPrev = q2 ? search(q2).map((h) => docKey(h.doc)) : [];
+
+  const excluded = new Set(DENSE_EXCLUDED_TYPES);
+  const ranked = (sims: Map<string, { sim: number; seq: number }>): string[] => [...sims]
+    .filter(([k]) => { const d = byKey.get(k); return ok(d) && !excluded.has(d.type); })
+    .sort((x, y) => y[1].sim - x[1].sim).map(([k]) => k);
+  let channel: DenseChannel = 'none';
+  let cloud: string[] = [];
+  let cloudPrev: string[] = [];
+  let dense: string[] = [];
+  const seq = new Map<string, number>();
+  const tier = o.tier ?? 'local';
+
+  // The cloud channel, as shipped.
+  if (tier !== 'local' && cloudTierReady(tier, root, false, o.home) && isNanoDownloaded(o.home)) {
+    const index = loadVectorIndex(root, 'voyage-4');
+    const qv = index ? await nanoEmbedQuery(query, { home: o.home }).catch(() => null) : null;
+    if (index && qv) {
+      const sims = denseSims(index, qv);
+      cloud = ranked(sims);
+      for (const [k, sim] of sims) seq.set(k, sim.seq);
+      if (q2) {
+        const qv2 = await nanoEmbedQuery(q2, { home: o.home }).catch(() => null);
+        if (qv2) cloudPrev = ranked(denseSims(index, qv2));
+      }
+      channel = 'voyage';
+    }
+  }
+
+  // e5, behind its gate. Its state on this call comes from this call's own result.
+  let e5: E5State = 'off';
+  if (o.turn && (denseE5ForTest ?? HOOK_DENSE_E5) && tier === 'local') {
+    if (localReady(root)) {
+      const [refreshed, qv] = await Promise.all([
+        refreshEmbeddings(root, corpus, undefined, { additive: true, waitForLock: false, maxInlineEmbed: HOOK_MAX_INLINE_EMBED }).catch(() => null),
+        embedQuery(query).catch(() => null),
+      ]);
+      e5 = refreshed && qv ? 'ok' : 'broken';
+      if (refreshed && refreshed.index.chunks.length && qv) {
+        const sims = denseSims(refreshed.index, qv);
+        dense = ranked(sims);
+        // The passage: e5's best chunk (measured: as good as voyage's).
+        for (const [k, sim] of sims) seq.set(k, sim.seq);
+        channel = 'e5';
+      }
+    } else if (embeddingCacheUsable(root)) {
+      // An index and no usable model: the model files are missing or damaged.
+      e5 = 'broken';
+    }
+  }
+
+  let defs: StatusDef[] | null = null;
+  const isTerminalKey = (key: string): boolean => {
+    const d = byKey.get(key);
+    if (!d || d.type !== 'task') return false;
+    defs ??= loadStatuses(root);
+    return isTerminal(defs, d.status);
+  };
+  return { lists: { words, wordsPrev, dense }, cloud, cloudPrev, channel, seq, e5, isTerminalKey, wordScores };
 }
 
 /**
@@ -145,73 +379,57 @@ export function isRecallNoise(doc: CorpusDoc): boolean {
  */
 export async function judgeShortlist(query: string, prev: string | null, corpus: CorpusDoc[], root: string, o: ShortlistOpts = {}): Promise<Shortlist> {
   const t0 = Date.now();
+  const p = await judgeTurnLists(query, prev, corpus, root, o);
+  const { words, wordsPrev } = p.lists;
+  const top = (lists: string[][]): string[] => [...new Set(lists.flatMap((l) => l.slice(0, STRONG_PER_CHANNEL)))];
+  let keys: string[];
+  let strong: string[];
+  if (p.channel === 'voyage') {
+    keys = [...new Set([...p.cloud.slice(0, LIST_MAIN), ...words.slice(0, LIST_MAIN), ...p.cloudPrev.slice(0, LIST_PREV), ...wordsPrev.slice(0, LIST_PREV)])];
+    strong = top([p.cloud, words, p.cloudPrev, wordsPrev]);
+  } else {
+    // The keyword lists as shipped, then e5's few additions (never "strong": the skip rule stays the keywords').
+    keys = p.channel === 'e5' && o.turn
+      ? turnCandidateKeys(p.lists, p.isTerminalKey)
+      : [...new Set([...words.slice(0, LIST_MAIN), ...wordsPrev.slice(0, LIST_PREV)])];
+    strong = top([words, wordsPrev]);
+  }
   const byKey = new Map(corpus.map((d) => [docKey(d), d]));
-  const ok = (d: CorpusDoc | undefined): d is CorpusDoc => !!d && !isPattern(d) && !isRecallNoise(d) && !(o.exclude?.(d) ?? false);
-  const q2 = prev && prev.trim() ? `${query}\n${prev}` : null;
-  const now = o.now ?? new Date();
-
-  const words = (q: string): string[] => bm25Search(q, corpus, BM25_DEPTH, { now, collapseFamilies: true, snippets: false, ...(o.questions ? { questions: o.questions } : {}) })
-    .filter((h) => ok(h.doc)).map((h) => docKey(h.doc));
-  const bm25 = words(query);
-  const bm25p = q2 ? words(q2) : [];
-
-  // The dense channel: the cloud index when the vault's tier can answer locally, else e5.
-  const excluded = new Set(DENSE_EXCLUDED_TYPES);
-  const ranked = (sims: Map<string, { sim: number; seq: number }>): string[] => [...sims]
-    .filter(([k]) => { const d = byKey.get(k); return ok(d) && !excluded.has(d.type); })
-    .sort((a, b) => b[1].sim - a[1].sim).map(([k]) => k);
-  let channel: DenseChannel = 'none';
-  let dense: string[] = [];
-  let densep: string[] = [];
-  const seq = new Map<string, number>();
-  let e5Index: DenseIndex | null = null;
-  let e5Sims: Map<string, { sim: number; seq: number }> | null = null;
-  if (localReady(root)) {
-    const [refreshed, qv] = await Promise.all([
-      refreshEmbeddings(root, corpus, undefined, { additive: true, waitForLock: false, maxInlineEmbed: HOOK_MAX_INLINE_EMBED }).catch(() => null),
-      embedQuery(query).catch(() => null),
-    ]);
-    if (refreshed && refreshed.index.chunks.length && qv) { e5Index = refreshed.index; e5Sims = denseSims(e5Index, qv); }
+  // Plan hafiza-yeni-yon C5: a turn's candidates are scoped by its event paths (all three turn callers come
+  // through here); with no confident scope they are the list above minus superseded and core ids.
+  let chains = new Map<string, string[]>();
+  let scope: ShortlistScope | undefined;
+  if (o.turn) {
+    let fold: Fold | null = null;
+    try { fold = hasRecordsStore(root) ? loadFold(root).fold : null; } catch { fold = null; }
+    const turnScope = eventsForTurn(query, o.lastEvent ?? null, scopeIndexOf(corpus));
+    const s = scopedShortlist({
+      base: { keys, strong }, scores: p.wordScores, docs: byKey, scope: turnScope, fold,
+      coreIds: o.coreIds ?? new Set<string>(), lineage: isLineageTurn(query), now: o.now ?? new Date(),
+    });
+    keys = s.keys;
+    strong = s.strong;
+    chains = s.chains;
+    // Only a turn that found a path says so: a vault with no tagged record sends the base list's exact wire.
+    if (turnScope.paths.length > 0) scope = { paths: turnScope.paths, confidence: turnScope.confidence, scoped: s.scoped };
   }
-  const tier = o.tier ?? 'local';
-  if (tier !== 'local' && cloudTierReady(tier, root, false, o.home) && isNanoDownloaded(o.home)) {
-    const index = loadVectorIndex(root, 'voyage-4');
-    const qv = index ? await nanoEmbedQuery(query, { home: o.home }).catch(() => null) : null;
-    if (index && qv) {
-      const sims = denseSims(index, qv);
-      dense = ranked(sims);
-      for (const [k, s] of sims) seq.set(k, s.seq);
-      if (q2) {
-        const qv2 = await nanoEmbedQuery(q2, { home: o.home }).catch(() => null);
-        if (qv2) densep = ranked(denseSims(index, qv2));
-      }
-      channel = 'voyage';
-    }
-  }
-  if (channel === 'none' && e5Index && e5Sims) {
-    dense = ranked(e5Sims);
-    if (q2) {
-      const qv2 = await embedQuery(q2).catch(() => null);
-      if (qv2) densep = ranked(denseSims(e5Index, qv2));
-    }
-    channel = 'e5';
-  }
-  // The passage: e5's best chunk when it has one (measured: as good as voyage's), else the channel's.
-  if (e5Sims) for (const [k, s] of e5Sims) seq.set(k, s.seq);
-
-  const keys = [...new Set([...dense.slice(0, LIST_MAIN), ...bm25.slice(0, LIST_MAIN), ...densep.slice(0, LIST_PREV), ...bm25p.slice(0, LIST_PREV)])];
-  const strong = [...new Set([dense, bm25, densep, bm25p].flatMap((l) => l.slice(0, STRONG_PER_CHANNEL)))];
   const docs: [string, ShortlistDoc][] = [];
   for (const k of keys) {
     const d = byKey.get(k);
     if (!d) continue;
+    const chain = chains.get(k);
+    const m = d.memory;
     docs.push([k, {
       type: d.type, path: d.path, relPath: d.relPath, slug: d.slug, title: d.title,
       description: d.description ?? '', tags: d.tags, bodyChars: d.body.length,
-      section: passageOf(d, query, seq.get(k) ?? null),
+      // A record with a chain is read as its chain (D17): the current value, then what it replaced and why.
+      section: chain ? { heading: '', text: chain.join('\n').slice(0, PASSAGE_CHARS) } : passageOf(d, query, p.seq.get(k) ?? null),
+      ...(typeof m?.confidence === 'number' ? { confidence: m.confidence } : {}),
+      ...(m?.lastConfirmedAt ? { lastConfirmedAt: m.lastConfirmedAt } : {}),
+      ...(chain ? { chain } : {}),
     }]);
   }
-  return { keys, strong, channel, docs, ms: Date.now() - t0 };
+  return { keys, strong, channel: p.channel, e5: p.e5, docs, ms: Date.now() - t0, ...(scope ? { scope } : {}) };
 }
 
 /** The search text of a turn: his words, then the subject the turn points at (judgedRecall's rule). */
@@ -259,12 +477,19 @@ export interface JudgedRecall {
   /** The keys the judge was shown (empty when it was not called). */
   shown: string[];
   channel: DenseChannel;
+  /** e5's state on this search (the shortlist's; absent = an older server built it). */
+  e5?: E5State;
   /** The skip rule held (with `forceJudge` the judge ran anyway). */
   wouldSkip: boolean;
   usd: number;
   searchMs: number;
   judgeMs: number;
   cause?: string;
+  /**
+   * `judge_late`: the judge still running past the hand-off, and the candidates it was shown, in its
+   * prompt's order (its `c<i>` ids name them), so a later hook can read its answer (recall-late.ts).
+   */
+  late?: { call: LateJudgeCall; cands: [string, ShortlistDoc][] };
 }
 
 export interface JudgedRecallOpts extends ShortlistOpts {
@@ -276,6 +501,11 @@ export interface JudgedRecallOpts extends ShortlistOpts {
   whenLines?: WhenLinesOf;
   /** Epoch ms the judge must finish by; default now + {@link JUDGE_TIMEOUT_MS}. */
   deadlineAt?: number;
+  /**
+   * Stop waiting for the judge this long after it starts and leave it running to its deadline, its answer
+   * written to files in `dir` (POSIX; the outcome is then `judge_late`). Unset: wait to the deadline.
+   */
+  handOff?: { afterMs: number; dir: string };
   /** The judge runner (tests; the Codex judge). */
   judge?: RunJudgeOpts & { run?: typeof runJudge };
   /** Run the judge even when the skip rule holds (the eval measures what a skip would lose). */
@@ -284,6 +514,10 @@ export interface JudgedRecallOpts extends ShortlistOpts {
   about?: string | null;
   /** The shortlist of this search, already built (by the dashboard server): `corpus` is then not read. */
   shortlist?: Shortlist;
+  /** The query is an agent's own search, judged with {@link searchPrompt} (no previous turn, no subject). */
+  search?: boolean;
+  /** Lowest pick level returned in `hits`; default {@link DELIVER_MIN} (an agent search also lists the 0.5 picks). */
+  deliverMin?: PickLevel;
 }
 
 /**
@@ -303,7 +537,7 @@ export async function judgedRecall(query: string, prev: string | null, corpus: C
   const { search, about } = judgedSearchOf(query, o.about);
   // A shortlist the dashboard server built for this very search (the hook's warm path), else our own.
   const sl = o.shortlist ?? await judgeShortlist(search, prev, corpus, root, o);
-  const base = { channel: sl.channel, usd: 0, searchMs: sl.ms, judgeMs: 0 };
+  const base = { channel: sl.channel, ...(sl.e5 ? { e5: sl.e5 } : {}), usd: 0, searchMs: sl.ms, judgeMs: 0 };
   const wouldSkip = nothingNew(sl.strong, inContext, passedOver);
   const keys = sl.keys.filter((k) => !inContext.has(k));
   if (keys.length === 0) return { ...base, outcome: sl.keys.length ? 'nothing_new' : 'no_candidates', hits: [], shown: [], wouldSkip: sl.keys.length > 0 };
@@ -314,17 +548,33 @@ export async function judgedRecall(query: string, prev: string | null, corpus: C
   for (const k of keys) {
     const doc = byKey.get(k);
     if (!doc) continue;
-    cands.push({ key: k, relPath: doc.relPath, title: doc.title, description: doc.description, section: doc.section });
+    cands.push({
+      key: k, relPath: doc.relPath, title: doc.title, description: doc.description, section: doc.section,
+      ...(typeof doc.confidence === 'number' ? { confidence: doc.confidence } : {}),
+      ...(doc.lastConfirmedAt ? { lastConfirmedAt: doc.lastConfirmedAt } : {}),
+    });
   }
-  const prompt = pickPrompt({ text: query, prev, about }, cands, o.whenLines ?? (() => null));
-  const d = await decide(prompt, cands, o.deadlineAt ?? Date.now() + JUDGE_TIMEOUT_MS, o.judge ?? {});
+  const prompt = o.search
+    ? searchPrompt(query, cands, o.whenLines ?? (() => null))
+    : pickPrompt({ text: query, prev, about }, cands, o.whenLines ?? (() => null));
+  const startedAt = Date.now();
+  const d = await decide(prompt, cands, o.deadlineAt ?? startedAt + JUDGE_TIMEOUT_MS, {
+    ...(o.judge ?? {}),
+    ...(o.handOff ? { handOff: { at: startedAt + o.handOff.afterMs, dir: o.handOff.dir } } : {}),
+  });
   const order = new Map(cands.map((c, i) => [c.key, i]));
   const hits: JudgedHit[] = Object.entries(d.picks)
-    .filter(([, v]) => v >= DELIVER_MIN)
+    .filter(([, v]) => v >= (o.deliverMin ?? DELIVER_MIN))
     .sort((a, b) => (b[1] - a[1]) || (order.get(a[0])! - order.get(b[0])!))
     .map(([k, level]) => {
       const c = cands[order.get(k)!]!;
       return { key: k, doc: byKey.get(k)!, level, reason: d.reasons[k] ?? '', section: c.section };
     });
-  return { ...base, outcome: d.outcome, hits, shown: cands.map((c) => c.key), wouldSkip, usd: d.usd, judgeMs: d.ms, ...(d.cause ? { cause: d.cause } : {}) };
+  const late = d.outcome === 'judge_late' && d.late
+    ? { call: d.late, cands: cands.map((c): [string, ShortlistDoc] => [c.key, byKey.get(c.key)!]) }
+    : null;
+  return {
+    ...base, outcome: d.outcome, hits, shown: cands.map((c) => c.key), wouldSkip, usd: d.usd, judgeMs: d.ms,
+    ...(d.cause ? { cause: d.cause } : {}), ...(late ? { late } : {}),
+  };
 }

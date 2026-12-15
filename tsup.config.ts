@@ -1,10 +1,13 @@
 import { defineConfig } from 'tsup';
 import { chmodSync, cpSync, existsSync, readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { t3EsbuildPlugin } from './scripts/t3-aliases.mjs';
 import { writeBuildStamp } from './scripts/build-stamp.mjs';
 import { corpusSourceStamp } from './scripts/corpus-source.mjs';
+import { buildFirstReadPlugin } from './scripts/build-first-read-plugin.mjs';
+import { distInputsHash, writeDistInputsStamp } from './scripts/dist-inputs.mjs';
 
 /**
  * The version to stamp INTO the bundle, read from package.json at build time.
@@ -45,6 +48,25 @@ function versionToStamp(): string {
  */
 const BUILD_ID = randomBytes(8).toString('hex');
 
+/** The short commit this bundle was built from, shown in Settings next to the version. Empty when git is unavailable. */
+function commitToStamp(): string {
+  try {
+    return execFileSync('git', ['rev-parse', '--short=9', 'HEAD'], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return '';
+  }
+}
+
+/** Read as EACH build starts (`--watch` evaluates this file once): an edit made while it builds
+ *  leaves that dist/ reading as stale. */
+let distInputs = '';
+const distInputsPlugin = {
+  name: 'dist-inputs',
+  setup(build: { onStart(cb: () => void): void }) {
+    build.onStart(() => { distInputs = distInputsHash(); });
+  },
+};
+
 export default defineConfig({
   // The CLI, and the T3 bridge child (Effect + the vendored provider layer), which only
   // `dreamcontext t3-chat` loads, so the CLI every hook starts stays as small as before. The
@@ -53,7 +75,9 @@ export default defineConfig({
   // cache, then imports `cli`, the CLI itself (src/cli/bin.ts says why it must come first).
   // `recall-worker`: the dashboard server's recall child (models, sharp, warm recall data), forked on
   // the first recall call and gone when idle (src/server/recall-worker/main.ts).
-  entry: { index: 'src/cli/bin.ts', cli: 'src/cli/index.ts', 't3-bridge':'src/lib/t3-bridge/main.ts', 't3-bridge-claude': 'src/lib/t3-bridge/main-claude.ts', 'recall-worker': 'src/server/recall-worker/main.ts' },
+  // `gate`: the PreToolUse gate alone (src/cli/gate.ts), which bin.ts loads instead of `cli` for
+  // `hook pre-tool-use`: it runs before every tool call, so it must not parse the whole CLI.
+  entry: { index: 'src/cli/bin.ts', cli: 'src/cli/index.ts', 't3-bridge':'src/lib/t3-bridge/main.ts', 't3-bridge-claude': 'src/lib/t3-bridge/main-claude.ts', 'recall-worker': 'src/server/recall-worker/main.ts', gate: 'src/cli/gate.ts' },
   format: ['esm'],
   target: 'node22',
   // Keep `node:` on builtins: `node:sea` (T3's HostProcess) has no bare-name form.
@@ -68,6 +92,7 @@ export default defineConfig({
   define: {
     'process.env.DREAMCONTEXT_BUILD_VERSION': JSON.stringify(versionToStamp()),
     'process.env.DREAMCONTEXT_BUILD_ID': JSON.stringify(BUILD_ID),
+    'process.env.DREAMCONTEXT_BUILD_COMMIT': JSON.stringify(commitToStamp()),
     // One hash of the corpus builder's source files, the same in every bundle (scripts/corpus-source.mjs).
     'process.env.DREAMCONTEXT_CORPUS_SOURCE': JSON.stringify(corpusSourceStamp()),
   },
@@ -116,7 +141,7 @@ export default defineConfig({
     /^micromark/,
   ],
   // `@t3tools/*` and `effect-codex-app-server/*` resolve into src/vendor/t3 (scripts/t3-aliases.mjs).
-  esbuildPlugins: [t3EsbuildPlugin],
+  esbuildPlugins: [t3EsbuildPlugin, distInputsPlugin],
   // node-pty is a NATIVE module — it cannot be bundled. It's an optionalDependency,
   // loaded via dynamic import() with graceful degradation (the agent terminal falls
   // back to "Open in Terminal"). Kept external so tsup never tries to inline the .node.
@@ -126,6 +151,9 @@ export default defineConfig({
   onSuccess: async () => {
     cpSync('src/templates', 'dist/templates', { recursive: true });
     cpSync('agents', 'dist/agents', { recursive: true });
+    // The project's first read runs with ONLY this plugin (`--setting-sources ''` + `--plugin-dir`):
+    // the initializer and its workers come from the app, never from the folder being read.
+    buildFirstReadPlugin({ outDir: 'dist/first-read-plugin', version: versionToStamp() });
     // The draw skill's builder is code `whiteboard draw --spec` runs (spec-draw.ts kitDir): the
     // copy beside the bundle is the one it loads, never a folder further up. Generated example
     // boards are left out.
@@ -138,6 +166,9 @@ export default defineConfig({
     // The dreamcontext App SDK is served as a file (`/__dc/sdk.js`) and copied into new apps
     // (`lib/dc.mjs`), never bundled: src/server/apps/gateway-w3.ts resolves dist/apps/dc.mjs.
     cpSync('src/lib/apps/sdk/dc.mjs', 'dist/apps/dc.mjs');
+    // The page kit (`/__dc/kit.js`, `/__dc/kit.css`) is served the same way, never copied into an app.
+    cpSync('src/lib/apps/sdk/kit.mjs', 'dist/apps/kit.mjs');
+    cpSync('src/lib/apps/sdk/kit.css', 'dist/apps/kit.css');
     // cpSync preserves the SOURCE mode — enforce the executable bit instead of
     // inheriting it. git execs GIT_ASKPASS directly; a non-executable helper
     // fails every authenticated fetch/push with a bare "Permission denied".
@@ -151,5 +182,7 @@ export default defineConfig({
     }
     // Which commit this dist came from (kesim-geri-donus K6): install:cut and `super returns` read it.
     writeBuildStamp('dist');
+    // What this dist was built from: a test run compares it and builds first when it differs.
+    writeDistInputsStamp('dist', distInputs);
   },
 });

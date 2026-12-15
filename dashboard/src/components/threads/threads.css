@@ -1,0 +1,487 @@
+/*
+ * Threads (plan threads, W2). Ported from the approved drawings' source (mockups-v2.html, which
+ * itself used the installed app's compiled tokens) onto tokens.css: no colour is written here,
+ * every size sits on the 4px grid, and both themes come from the tokens.
+ */
+
+/* ── The drawer row's count: warning-tinted only while a Priority post is unread ─────────── */
+.ns-dr-count.ns-dr-count--hot {
+  min-width: 20px; height: 20px; padding: 0 6px; border-radius: var(--radius-full);
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--color-warning-subtle); color: var(--color-warning-ink); font-weight: var(--font-weight-bold);
+}
+
+/* ── The window ──────────────────────────────────────────────────────────────────────────── */
+.threads-instance { position: relative; min-width: 0; min-height: 0; }
+.threads-instance:not([hidden]) { display: flex; flex: 1; }
+.threads-instance--phone:not([hidden]) { position: fixed; left: 0; right: 0; top: var(--app-top, 0px); height: var(--app-h, 100dvh); z-index: 40; background: var(--color-bg); }
+
+.threads-window {
+  flex: 1; min-width: 0; min-height: 0; display: flex; position: relative;
+  background: var(--color-bg); color: var(--color-text); font-size: var(--font-size-base);
+}
+.threads-window button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; text-align: left; }
+.threads-window .th-sp { flex: 1; }
+.threads-window .th-car { font-size: var(--font-size-xs); color: var(--color-text-tertiary); }
+.threads-window .th-muted { color: var(--color-text-tertiary); }
+
+/* ── Channel column (Slack's sidebar) ────────────────────────────────────────────────────── */
+.threads-window .th-chan {
+  width: 260px; flex: none; border-right: 1px solid var(--color-border); padding: 12px 8px;
+  display: flex; flex-direction: column; background: var(--color-bg); min-height: 0; overflow-y: auto;
+}
+.threads-window .th-ch {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 12px; border-radius: var(--radius-sm);
+  font-size: var(--font-size-base); color: var(--color-text-secondary);
+}
+.threads-window .th-ch:hover { background: color-mix(in srgb, var(--color-text) 5%, transparent); }
+.threads-window .th-ch:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.threads-window .th-ch-h { width: 16px; display: inline-flex; justify-content: center; color: var(--color-text-tertiary); font-size: var(--font-size-base); flex: none; }
+.threads-window .th-ch-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.threads-window .th-ch.is-unread { color: var(--color-text); font-weight: var(--font-weight-bold); }
+.threads-window .th-ch.is-unread .th-ch-h { color: var(--color-text); }
+.threads-window .th-ch.is-sel { background: var(--color-accent-soft); color: var(--color-text); }
+.threads-window .th-ch--all { font-weight: var(--font-weight-semibold); color: var(--color-text); }
+.threads-window .th-ch.is-archived { color: var(--color-text-tertiary); }
+.threads-window .th-plus {
+  width: 20px; height: 20px; border-radius: var(--radius-sm); background: var(--color-bg-tertiary);
+  display: inline-flex; align-items: center; justify-content: center; flex: none; color: var(--color-text-secondary);
+}
+.threads-window .th-chsec {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 16px 12px 4px;
+  font-size: var(--font-size-sm); color: var(--color-text-secondary); font-weight: var(--font-weight-medium);
+}
+.threads-window .th-chempty { margin: 4px 12px 8px; font-size: var(--font-size-sm); line-height: 1.45; color: var(--color-text-tertiary); }
+.threads-window .th-chempty--error { color: var(--color-error-ink); }
+.threads-window .th-chul { list-style: none; margin: 0; padding: 0; }
+.threads-window .th-chul > li { display: block; }
+.threads-window .th-chan-bottom { margin-top: auto; padding-top: 8px; }
+.threads-window .th-count { font-size: var(--font-size-xs); color: var(--color-text-tertiary); font-variant-numeric: tabular-nums; }
+.threads-window .th-badge {
+  min-width: 20px; height: 20px; padding: 0 8px; border-radius: var(--radius-full);
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  font-size: var(--font-size-xs); font-weight: var(--font-weight-bold); font-variant-numeric: tabular-nums;
+  background: var(--color-bg-tertiary); color: var(--color-text);
+}
+.threads-window .th-badge.is-hot { background: var(--color-warning-subtle); color: var(--color-warning-ink); }
+
+/* ── The feed ────────────────────────────────────────────────────────────────────────────── */
+.threads-window .th-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--color-border); }
+/* The bar never clips: the From and Project menus open below its 52px. */
+.threads-window .th-head {
+  height: 52px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 20px;
+  border-bottom: 1px solid var(--color-border); min-width: 0;
+}
+.threads-window .th-head-name {
+  white-space: nowrap; flex: none; display: inline-flex; align-items: center; gap: 8px;
+  font-weight: 800; font-size: var(--font-size-lg); padding: 4px 8px; margin-left: -8px; border-radius: var(--radius-sm);
+}
+button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%, transparent); }
+.threads-window .th-head-topic { color: var(--color-text-tertiary); font-size: var(--font-size-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.threads-window .th-chip-archived {
+  font-size: var(--font-size-xs); font-weight: var(--font-weight-bold); padding: 0 8px; height: 20px; display: inline-flex; align-items: center;
+  border-radius: var(--radius-sm); background: var(--color-bg-tertiary); color: var(--color-text-secondary);
+}
+.threads-window .th-filters { display: flex; align-items: center; gap: 8px; flex: none; }
+.threads-window .th-fbtn {
+  display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px;
+  border: 1px solid var(--color-border); border-radius: var(--radius-md); font-size: var(--font-size-sm); color: var(--color-text); white-space: nowrap;
+}
+.threads-window .th-fbtn:hover { border-color: var(--color-border-hover); }
+.threads-window .th-fbtn.is-on { background: var(--color-accent-soft); border-color: transparent; }
+.threads-window .th-tog { width: 32px; height: 20px; border-radius: var(--radius-full); background: var(--color-bg-tertiary); position: relative; display: inline-block; flex: none; }
+.threads-window .th-tog::after {
+  content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: var(--radius-full);
+  background: var(--color-bg-elevated); box-shadow: var(--shadow-sm); transition: left 120ms ease;
+}
+.threads-window .th-tog.is-on { background: var(--color-accent-strong, var(--color-accent)); }
+.threads-window .th-tog.is-on::after { left: 14px; }
+.threads-window .th-fmenu { position: relative; }
+.threads-window .th-fmenu-list { position: absolute; right: 0; top: calc(100% + 4px); width: 240px; max-height: 320px; overflow-y: auto; }
+
+.threads-window .th-main-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.threads-window .th-stream { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+.threads-window .th-stream-inner { margin-top: auto; padding-bottom: 8px; }
+.threads-window .th-empty { margin: 24px 20px; color: var(--color-text-tertiary); font-size: var(--font-size-base); }
+.threads-window .th-failed {
+  display: flex; align-items: center; gap: 8px; margin: 12px 20px 0; padding: 8px 12px; border-radius: var(--radius-md);
+  background: var(--color-error-subtle); color: var(--color-error-ink); font-size: var(--font-size-sm);
+}
+.threads-window .th-link { color: var(--color-accent-ink); font-weight: var(--font-weight-semibold); }
+.threads-window .th-day { position: relative; display: flex; justify-content: center; margin: 16px 0 4px; }
+.threads-window .th-day::before { content: ''; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid var(--color-border); }
+.threads-window .th-day span {
+  position: relative; height: 28px; padding: 0 16px; display: inline-flex; align-items: center;
+  border: 1px solid var(--color-border); border-radius: var(--radius-full); background: var(--color-bg); font-size: var(--font-size-sm); font-weight: var(--font-weight-bold);
+}
+.threads-window .th-new { position: relative; height: 0; margin: 12px 0; border-top: 1px solid var(--color-error); }
+.threads-window .th-new span {
+  position: absolute; right: 20px; top: -9px; background: var(--color-bg); color: var(--color-error-ink);
+  font-size: var(--font-size-xs); font-weight: var(--font-weight-bold); padding: 0 8px;
+}
+.threads-window .th-intro { padding: 24px 20px 16px; }
+.threads-window .th-intro-big { font-size: var(--font-size-lg); font-weight: 800; }
+.threads-window .th-intro p { margin: 8px 0 0; color: var(--color-text-secondary); font-size: var(--font-size-base); line-height: 1.5; }
+.threads-window .th-intro b { color: var(--color-text); }
+.threads-window .th-intro-acts { display: flex; gap: 8px; margin-top: 12px; }
+.threads-window .th-bar {
+  flex: none; margin: 8px 20px 16px; padding: 12px 16px; border-radius: var(--radius-lg); background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border); font-size: var(--font-size-sm); color: var(--color-text-secondary); text-align: center;
+}
+.threads-window .th-bar b { color: var(--color-text); }
+
+/* ── A message (post, reply, the owner's words) ──────────────────────────────────────────── */
+.threads-window .th-msg { display: flex; gap: 12px; padding: 8px 20px; position: relative; }
+.threads-window .th-msg.is-openable { cursor: pointer; }
+.threads-window .th-msg.is-openable:hover { background: color-mix(in srgb, var(--color-text) 4%, transparent); }
+.threads-window .th-msg.is-sel { background: color-mix(in srgb, var(--color-accent) 8%, transparent); }
+.threads-window .th-msg:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.threads-window .th-msg.is-priority {
+  background: color-mix(in srgb, var(--color-warning) 9%, transparent);
+  box-shadow: inset 3px 0 0 var(--color-warning);
+}
+.threads-window .th-av {
+  width: 36px; height: 36px; border-radius: var(--radius-md); flex: none; display: inline-flex; align-items: center; justify-content: center;
+  font-weight: var(--font-weight-bold); font-size: var(--font-size-base); color: var(--color-text-on-brand);
+}
+.threads-window .th-av--xs { width: 20px; height: 20px; border-radius: var(--radius-sm); font-size: var(--font-size-xs); }
+.threads-window .th-av--gem { background: var(--color-accent-soft); color: var(--color-accent-ink); }
+/* The Team face (AgentAvatar draws its own photo or figure) and the Super's project logo. */
+.threads-window .th-av--face { background: none; overflow: hidden; }
+.threads-window .th-av--logo { position: relative; background: var(--color-surface-2, var(--color-bg)); }
+.threads-window .th-av--logo img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; display: block; }
+.threads-window .th-av-badge {
+  position: absolute; right: -3px; bottom: -3px; width: 16px; height: 16px; border-radius: var(--radius-full);
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--color-accent-soft); color: var(--color-accent-ink); box-shadow: 0 0 0 2px var(--color-bg);
+}
+.threads-window .th-av--owner { background: var(--color-graphite); color: var(--color-snow); }
+.threads-window .th-tint-0, .threads-window .th-mface.th-tint-0 { background: var(--agent-tint-0); }
+.threads-window .th-tint-1 { background: var(--agent-tint-1); }
+.threads-window .th-tint-2 { background: var(--agent-tint-2); }
+.threads-window .th-tint-3 { background: var(--agent-tint-3); }
+.threads-window .th-tint-4 { background: var(--agent-tint-4); }
+.threads-window .th-tint-5 { background: var(--agent-tint-5); }
+.threads-window .th-tint-6 { background: var(--agent-tint-6); }
+.threads-window .th-tint-7 { background: var(--agent-tint-7); }
+.threads-window .th-mb { flex: 1; min-width: 0; }
+.threads-window .th-who { display: flex; align-items: baseline; gap: 8px; font-size: var(--font-size-base); flex-wrap: wrap; }
+.threads-window .th-who b { font-weight: 800; }
+.threads-window .th-from { color: var(--color-text-secondary); font-size: var(--font-size-sm); }
+.threads-window .th-tag {
+  font-size: var(--font-size-xs); font-weight: var(--font-weight-bold); letter-spacing: .3px; padding: 0 4px; border-radius: var(--radius-sm);
+  background: var(--color-bg-tertiary); color: var(--color-text-secondary);
+}
+.threads-window .th-time { color: var(--color-text-tertiary); font-size: var(--font-size-xs); }
+.threads-window .th-title { font-weight: var(--font-weight-bold); font-size: var(--font-size-base); line-height: 1.5; margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.threads-window .th-text { font-size: var(--font-size-base); line-height: 1.5; color: var(--color-text); overflow-wrap: anywhere; }
+.threads-window .th-text p { margin: 0; }
+.threads-window .th-files { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.threads-window .th-file {
+  display: inline-flex; align-items: center; gap: 12px; width: min(380px, 100%); padding: 8px 12px;
+  border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-bg);
+  font: inherit; color: inherit; text-align: left; cursor: pointer;
+}
+.threads-window .th-file:hover { border-color: var(--color-border-strong, var(--color-text-tertiary)); background: var(--color-bg-secondary); }
+.threads-window .th-file:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.threads-window .th-file-ic {
+  width: 36px; height: 36px; border-radius: var(--radius-md); background: var(--color-bg-tertiary); flex: none;
+  display: inline-flex; align-items: center; justify-content: center; color: var(--color-text-secondary);
+}
+.threads-window .th-file-txt { display: flex; flex-direction: column; min-width: 0; }
+.threads-window .th-fn { font-weight: var(--font-weight-semibold); font-size: var(--font-size-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.threads-window .th-ft { font-size: var(--font-size-xs); color: var(--color-text-tertiary); margin-top: 2px; }
+.threads-window .th-ctx { display: flex; align-items: center; gap: 4px; margin-top: 8px; font-size: var(--font-size-xs); color: var(--color-text-tertiary); flex-wrap: wrap; }
+.threads-window .th-pri { color: var(--color-warning-ink); font-weight: var(--font-weight-bold); }
+.threads-window .th-rep { display: inline-flex; align-items: center; gap: 8px; margin: 4px 0 0 -8px; padding: 4px 8px; border-radius: var(--radius-sm); font-size: var(--font-size-sm); }
+.threads-window .th-rep:hover { background: var(--color-bg); box-shadow: inset 0 0 0 1px var(--color-border); }
+.threads-window .th-rep-n { color: var(--color-accent-ink); font-weight: var(--font-weight-bold); }
+.threads-window .th-rep-l { color: var(--color-text-tertiary); }
+
+/* ── The thread panel (Slack's right pane) ───────────────────────────────────────────────── */
+.threads-window .th-thread { width: 560px; flex: none; display: flex; flex-direction: column; background: var(--color-bg); min-height: 0; }
+.threads-window .th-head--thread b { font-weight: 800; font-size: var(--font-size-lg); }
+.threads-window .th-x {
+  margin-left: auto; width: 32px; height: 32px; border-radius: var(--radius-md); display: inline-flex; align-items: center; justify-content: center;
+  color: var(--color-text-secondary);
+}
+.threads-window .th-x:hover { background: var(--color-bg-tertiary); color: var(--color-text); }
+.threads-window .th-tbody { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 0; }
+.threads-window .th-tbody .th-msg { padding-left: 16px; padding-right: 16px; }
+.threads-window .th-rcount { display: flex; align-items: center; gap: 12px; padding: 8px 16px; font-size: var(--font-size-sm); color: var(--color-text-tertiary); }
+.threads-window .th-rcount::after { content: ''; flex: 1; border-top: 1px solid var(--color-border); }
+.threads-window .th-handed {
+  display: flex; align-items: center; gap: 8px; margin: 4px 16px 4px 64px; font-size: var(--font-size-sm); color: var(--color-text-secondary);
+}
+.threads-window .th-handed-dot { width: 8px; height: 8px; border-radius: var(--radius-sm); transform: rotate(45deg); background: var(--color-accent); flex: none; }
+.threads-window .th-handed.is-answered .th-handed-dot { background: var(--color-success); }
+.threads-window .th-handed.is-refused { color: var(--color-error-ink); }
+.threads-window .th-handed.is-refused .th-handed-dot { background: var(--color-error); }
+.threads-window .th-msg .th-went { margin-left: 0; }
+.threads-window .th-hiddenline { margin: 4px 16px 4px 64px; font-size: var(--font-size-sm); font-style: italic; color: var(--color-text-tertiary); }
+
+/* `.chat-pane` only for its tokens (the composer's rules read them); never its absolute fill. */
+.threads-window .th-cmpwrap.chat-pane:not([data-phone-cmp]) { position: relative; inset: auto; display: block; padding: 0 16px 16px; flex: none; background: var(--color-bg); }
+.threads-window .th-cmpwrap:not([data-phone-cmp]) .chat-cmp { position: relative; padding: 0; border-top: 0; background: none; }
+.threads-window .th-cmpwrap .chat-cmp-mention { position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); }
+/* One @ row (Slack's menu): face, name, its project quieter, "off" only when it cannot take it. */
+.th-mrow { display: flex; align-items: center; gap: 8px; min-width: 0; width: 100%; }
+.th-mrow .th-mrow-name { font-weight: var(--font-weight-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.th-mrow .th-mrow-where { color: var(--color-text-secondary, var(--color-text-muted)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.th-mrow .th-mrow-off { margin-left: auto; font-size: var(--font-size-xs); color: var(--color-text-muted); flex: none; }
+.th-mrow[data-unavailable] .th-mface-wrap { opacity: 0.5; }
+.th-mface-wrap { display: inline-flex; flex: none; }
+.threads-window .th-cmpwrap:not([data-phone-cmp]) .chat-cmp-send { margin-right: 24px; }
+.threads-window .th-sendcar {
+  position: absolute; right: 24px; bottom: 28px; width: 24px; height: 32px; border-radius: var(--radius-md);
+  display: inline-flex; align-items: center; justify-content: center; font-size: var(--font-size-xs); color: var(--color-text-secondary);
+}
+.threads-window .th-sendcar:hover, .threads-window .th-sendcar.is-open { background: var(--color-bg-tertiary); color: var(--color-text); }
+.threads-window .th-note { margin: 8px 4px 0; font-size: var(--font-size-xs); color: var(--color-text-tertiary); }
+.threads-window .th-note.is-error { color: var(--color-error-ink); }
+
+/* ── Popovers (the Send ▾ menu, the filter menus) ────────────────────────────────────────── */
+.threads-window .th-popover {
+  padding: 4px; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-bg-elevated);
+  box-shadow: var(--shadow-md); z-index: 5;
+}
+.threads-window .th-sendmenu { position: absolute; right: 16px; bottom: calc(100% + 4px); width: 340px; }
+.threads-window .th-mi { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 8px 12px; border-radius: var(--radius-md); font-size: var(--font-size-base); }
+.threads-window .th-mi:hover, .threads-window .th-mi.is-on { background: var(--color-accent-soft); }
+.threads-window .th-mi-txt { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.threads-window .th-mi-a { font-weight: var(--font-weight-semibold); font-size: var(--font-size-base); }
+.threads-window .th-mi-b { font-size: var(--font-size-xs); color: var(--color-text-secondary); margin-top: 2px; line-height: 1.4; }
+.threads-window .th-mi-k { margin-left: auto; font-size: var(--font-size-xs); color: var(--color-text-tertiary); padding-top: 2px; white-space: nowrap; }
+
+/* ── The `@` picker faces (the Composer draws the rows) ──────────────────────────────────── */
+.th-mface {
+  width: 20px; height: 20px; border-radius: var(--radius-sm); display: inline-flex; align-items: center; justify-content: center;
+  font-size: var(--font-size-xs); font-weight: var(--font-weight-bold); color: var(--color-text-on-brand);
+}
+.th-mface--gem { background: var(--color-accent-soft); color: var(--color-accent-ink); }
+.th-mface[data-unavailable] { opacity: .5; }
+.th-mface.th-tint-0 { background: var(--agent-tint-0); }
+.th-mface.th-tint-1 { background: var(--agent-tint-1); }
+.th-mface.th-tint-2 { background: var(--agent-tint-2); }
+.th-mface.th-tint-3 { background: var(--agent-tint-3); }
+.th-mface.th-tint-4 { background: var(--agent-tint-4); }
+.th-mface.th-tint-5 { background: var(--agent-tint-5); }
+.th-mface.th-tint-6 { background: var(--agent-tint-6); }
+.th-mface.th-tint-7 { background: var(--agent-tint-7); }
+
+/* ── Dialogs (Create a channel, channel details) ─────────────────────────────────────────── */
+.threads-window .th-scrim {
+  position: absolute; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; padding: 16px;
+  background: color-mix(in srgb, var(--color-obsidian) 50%, transparent);
+}
+.threads-window .th-modal {
+  width: min(560px, 100%); max-height: calc(100% - 32px); overflow-y: auto; border-radius: var(--radius-xl);
+  background: var(--color-bg-elevated); border: 1px solid var(--color-border); box-shadow: var(--shadow-xl);
+}
+.threads-window .th-modal:focus { outline: none; }
+.threads-window .th-mh { display: flex; align-items: center; padding: 24px 28px 8px; }
+.threads-window .th-mh h2 { margin: 0; font-size: var(--font-size-lg); font-weight: 800; }
+.threads-window .th-modal .th-mb { padding: 8px 28px 24px; }
+.threads-window .th-mf { display: flex; justify-content: flex-end; gap: 8px; padding-top: 16px; }
+.threads-window .th-lbl { display: flex; justify-content: space-between; font-weight: var(--font-weight-bold); font-size: var(--font-size-base); margin: 16px 0 8px; }
+.threads-window .th-lbl span { font-weight: var(--font-weight-normal); color: var(--color-text-tertiary); font-size: var(--font-size-sm); }
+.threads-window .th-input {
+  display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px;
+  border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg); font-size: var(--font-size-base);
+}
+.threads-window .th-input:focus-within { border-color: var(--color-border-focus); box-shadow: 0 0 0 3px var(--color-accent-soft); }
+.threads-window .th-input.is-invalid { border-color: var(--color-error); }
+.threads-window .th-input input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--color-text); font: inherit; }
+.threads-window .th-input-pre { color: var(--color-text-tertiary); }
+.threads-window .th-input-cnt { color: var(--color-text-tertiary); font-size: var(--font-size-sm); font-variant-numeric: tabular-nums; }
+.threads-window .th-help { font-size: var(--font-size-sm); color: var(--color-text-tertiary); margin: 8px 0 0; line-height: 1.45; }
+.threads-window .th-help--error { color: var(--color-error-ink); }
+.threads-window .th-btn {
+  height: 36px; padding: 0 16px; border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-bg);
+  font-weight: var(--font-weight-bold); font-size: var(--font-size-base); display: inline-flex; align-items: center; gap: 8px; color: var(--color-text);
+}
+.threads-window .th-btn:hover { border-color: var(--color-border-hover); }
+.threads-window .th-btn--pri { background: var(--color-accent-strong, var(--color-accent)); border-color: transparent; color: var(--color-accent-text); }
+.threads-window .th-btn:disabled { opacity: .5; cursor: default; }
+.threads-window .th-tabs { display: flex; gap: 20px; padding: 0 28px; border-bottom: 1px solid var(--color-border); }
+.threads-window .th-tabs button { padding: 12px 0; font-size: var(--font-size-base); font-weight: var(--font-weight-semibold); color: var(--color-text-secondary); }
+.threads-window .th-tabs button.is-on { color: var(--color-text); box-shadow: inset 0 -2px 0 var(--color-accent); }
+.threads-window .th-box { border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-bg); margin-top: 16px; overflow: hidden; }
+.threads-window .th-boxrow { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 16px; border-bottom: 1px solid var(--color-border); }
+.threads-window .th-boxrow:last-child { border-bottom: 0; }
+.threads-window .th-boxrow-main { flex: 1; min-width: 0; }
+.threads-window .th-k { font-weight: var(--font-weight-bold); font-size: var(--font-size-base); }
+.threads-window .th-v { font-size: var(--font-size-base); color: var(--color-text-secondary); margin-top: 4px; overflow-wrap: anywhere; }
+.threads-window .th-e { margin-left: auto; color: var(--color-accent-ink); font-weight: var(--font-weight-semibold); font-size: var(--font-size-sm); }
+.threads-window .th-boxrow--danger .th-k { color: var(--color-error-ink); }
+.threads-window button.th-boxrow--danger:hover { background: var(--color-error-subtle); }
+.threads-window .th-inline-edit { margin-top: 8px; }
+.threads-window .th-inline-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+
+/* ── Phone (390 px, telefon A): the feed with its channel chips, then a thread ──────────────
+   The header is the phone's own glass header (`PhoneNavHeader`, 44 px back), the channels the
+   phone home's own chip strip (`PhoneStrip`); both bring their safe-area and glass from
+   phoneGlass.css, so the window adds no top inset. Every target here is at least 44 px. */
+.threads-window[data-phone] { padding-bottom: env(safe-area-inset-bottom); }
+.threads-window[data-phone] .th-main { border-right: 0; }
+.threads-window[data-phone] .th-thread { width: 100%; }
+.threads-window[data-phone] .pg-nav-header { flex: none; padding-bottom: 4px; }
+.threads-window[data-phone] .pg-nav-back { min-width: 44px; justify-content: center; }
+.threads-window[data-phone] .th-bell.is-on { background: var(--pg-glass-sel); color: var(--color-accent-ink); }
+.threads-window[data-phone] .th-phonestrip { flex: none; padding: 2px 16px 8px; }
+.threads-window[data-phone] .th-phonestrip .pg-strip { height: 52px; }
+.threads-window[data-phone] .th-phonestrip .pg-filter-chip { height: 44px; min-width: 44px; justify-content: center; }
+.threads-window[data-phone] .th-msg { padding: 8px 16px; }
+.threads-window[data-phone] .th-bar { margin: 8px 12px 12px; }
+.threads-window[data-phone] .th-sendmenu { left: 12px; right: 12px; width: auto; }
+/* In the feed a post is two lines (its thread has the whole text): no file cards, no AGENT tag. */
+/* The cut is made on the first block (a paragraph ends in "…"), the rest of the body waits in the
+   thread; a list or anything else is held to the same two lines by the box's own height. */
+.threads-window[data-phone] .th-stream .th-text .markdown-body { max-height: 2lh; overflow: hidden; }
+.threads-window[data-phone] .th-stream .th-text .markdown-body > :not(:first-child) { display: none; }
+.threads-window[data-phone] .th-stream .th-text .markdown-body > p:first-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.threads-window[data-phone] .th-stream .th-tag { display: none; }
+.threads-window[data-phone] .th-stream .th-title { font-size: var(--font-size-base); line-height: 1.3; }
+/* The "Needs your yes" card (C's card): the post waiting on him, Yes / No / Open as strip chips. */
+.threads-window[data-phone] .th-yes {
+  flex: none; margin: 0 16px 8px; padding: 12px 14px; border-radius: var(--radius-xl);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 45%, transparent); background: var(--color-warning-subtle);
+}
+.threads-window[data-phone] .th-yes-k { display: block; margin-bottom: 4px; font-size: var(--font-size-xs); font-weight: var(--font-weight-bold); color: var(--color-warning-ink); }
+.threads-window[data-phone] .th-yes-t { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-bottom: 10px; font-size: var(--font-size-base); line-height: 1.3; color: var(--color-text); }
+.threads-window[data-phone] .th-yes-row { display: flex; gap: 8px; }
+.threads-window[data-phone] .th-yes-row .pg-filter-chip { flex: 1; height: 44px; justify-content: center; font-size: var(--font-size-base); }
+.threads-window[data-phone] .th-yes-row .pg-filter-chip:disabled { opacity: .5; cursor: default; }
+.threads-window[data-phone] .th-yes.is-sent { border-color: var(--color-border); background: var(--color-bg-secondary); }
+.threads-window[data-phone] .th-yes.is-sent .th-yes-k { color: var(--color-success-ink); }
+.threads-window[data-phone] .th-yes-err { margin: 8px 0 0; font-size: var(--font-size-sm); color: var(--color-error-ink); }
+/* The phone's box is the phone chat's box (`data-phone-cmp`, phoneChat.css): docked at the bottom,
+   it clears the home indicator itself, so the window adds no bottom inset under it. */
+.threads-window[data-phone]:has(.th-cmpwrap) { padding-bottom: 0; }
+.threads-window .th-cmpwrap.chat-pane[data-phone-cmp] { position: relative; inset: auto; display: block; padding: 0; flex: none; background: transparent; }
+.threads-window .th-cmpwrap[data-phone-cmp] .chat-cmp-mention { left: 10px; right: 10px; bottom: calc(100% + 4px); }
+.threads-window .th-cmpwrap[data-phone-cmp] .th-sendmenu { bottom: calc(100% + 4px); }
+.threads-window .th-cmpwrap[data-phone-cmp] .th-note { margin: 0 16px 8px; }
+/* The @ list rows are finger-sized on the phone (they were 22 px). */
+.threads-window .th-cmpwrap[data-phone-cmp] .chat-cmp-mention-row { min-height: 44px; }
+
+/* ── Phone, a tab of the home (owner 12 Dec, Slack's way) ─────────────────────────────────────
+   The window fills the home's Threads page; the home's bar floats over its foot, so the feed
+   leaves the bar's height free and its box sits just above it (the box's own home-indicator inset
+   is the bar's now). With the keyboard up the bar steps away and the box rides the keyboard as in
+   a chat. A thread comes in from the right over the feed, which stays mounted under it (scroll
+   kept); back, or a finger from the left edge (usePhoneEdgeBack, `--pg-pull`), brings the feed
+   back over it the way the chat list comes back over a chat. iOS's sheet curve, transforms only. */
+.threads-instance--tab { position: absolute; inset: 0; display: flex; background: var(--color-bg); }
+.threads-window[data-tab] { --th-nav-ease: var(--pg-ease-spring); overflow: hidden; padding-bottom: 0; }
+.threads-window[data-tab] .th-layer { position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0; background: var(--color-bg); }
+.threads-window[data-tab] .th-layer > * { flex: 1; min-height: 0; }
+.threads-window[data-tab] .th-layer--feed {
+  z-index: 2;
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 70px);
+  transition: transform var(--pg-dur-slow) var(--th-nav-ease), opacity var(--pg-dur-slow) var(--th-nav-ease), visibility 0s linear 0s;
+}
+.threads-window[data-tab] .th-layer--feed [data-phone-cmp] .chat-cmp { padding-bottom: 6px; }
+.window-chrome[data-keyboard='true'] .threads-window[data-tab] .th-layer--feed { padding-bottom: 0; }
+.threads-window[data-tab] .th-layer--feed[data-shown='false'] {
+  z-index: 0;
+  transform: translate3d(-30%, 0, 0);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: transform var(--pg-dur-slow) var(--th-nav-ease), opacity var(--pg-dur-bar) var(--th-nav-ease), visibility 0s linear var(--pg-dur-slow);
+}
+.threads-window[data-tab] .th-layer--feed[data-pull] {
+  z-index: 2;
+  visibility: visible;
+  transform: translate3d(calc(-30% * (1 - var(--pg-pull, 0))), 0, 0);
+  opacity: var(--pg-pull, 0);
+}
+.threads-window[data-tab] .th-layer--feed[data-pull='drag'] { transition: none; }
+.threads-window[data-tab] .th-layer--feed[data-pull='settle'] { transition: transform var(--pg-dur-settle) var(--th-nav-ease), opacity var(--pg-dur-settle) var(--th-nav-ease), visibility 0s; }
+.threads-window[data-tab] .th-layer--thread { z-index: 1; animation: th-push-in var(--pg-dur-slow) var(--th-nav-ease) both; }
+@keyframes th-push-in { from { transform: translate3d(100%, 0, 0); } to { transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .threads-window[data-tab] .th-layer--feed,
+  .threads-window[data-tab] .th-layer--feed[data-shown='false'] { transition: none; }
+  .threads-window[data-tab] .th-layer--thread { animation: none; }
+}
+
+/* ── Phone Threads as a chat list (threads-sohbet-listesi D8, D9; mockups 3-5) ───────────────
+   The list is the Chats list's own rows (PhoneChatRow); a conversation comes in from the right
+   over it, and a thread over the conversation, the way a chat comes in over the chat list. */
+.threads-window[data-tab] .th-plist { display: flex; flex-direction: column; min-height: 0; }
+.threads-window[data-tab] .th-plist-top { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 0 16px 4px; }
+.threads-window[data-tab] .th-plist-top .th-phonestrip { padding: 0; }
+.threads-window[data-tab] .th-plist-rows { flex: 1; min-height: 0; overflow-y: auto; }
+.threads-window[data-tab] .th-pline b { font-weight: var(--font-weight-semibold); color: var(--color-text); }
+.threads-window[data-tab] .th-pline-file { display: inline-flex; vertical-align: -2px; margin-right: 4px; color: var(--color-text-tertiary); }
+.threads-window[data-tab] .th-layer--chat { z-index: 1; animation: th-push-in var(--pg-dur-slow) var(--th-nav-ease) both; }
+.threads-window[data-tab] .th-layer--chat[data-shown='false'] {
+  z-index: 0; transform: translate3d(-30%, 0, 0); opacity: 0; visibility: hidden; pointer-events: none;
+  transition: transform var(--pg-dur-slow) var(--th-nav-ease), opacity var(--pg-dur-bar) var(--th-nav-ease), visibility 0s linear var(--pg-dur-slow);
+}
+.threads-window[data-tab] .th-layer--chat[data-pull] {
+  z-index: 2; visibility: visible; transform: translate3d(calc(-30% * (1 - var(--pg-pull, 0))), 0, 0); opacity: var(--pg-pull, 0);
+}
+.threads-window[data-tab] .th-layer--chat[data-pull='drag'] { transition: none; }
+.threads-window[data-tab] .th-layer--chat ~ .th-layer--thread { z-index: 1; }
+.threads-window[data-tab] .th-pchat { display: flex; flex-direction: column; min-height: 0; }
+.threads-window[data-tab] .th-pchat-stream { flex: 1; min-height: 0; overflow-y: auto; }
+.threads-window[data-tab] .th-pchat-inner { display: flex; flex-direction: column; gap: 8px; padding: 8px 16px 16px; }
+.threads-window[data-tab] .th-pday { display: flex; justify-content: center; margin: 8px 0 4px; }
+.threads-window[data-tab] .th-pday span {
+  height: 28px; padding: 0 12px; display: inline-flex; align-items: center; border-radius: var(--radius-full);
+  background: var(--pg-surface, var(--color-bg-secondary)); color: var(--color-text-secondary); font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold);
+}
+.threads-window[data-tab] .th-punread { display: flex; align-items: center; gap: 12px; margin: 4px 0; color: var(--color-accent-ink); font-size: var(--font-size-sm); font-weight: var(--font-weight-bold); }
+.threads-window[data-tab] .th-punread::before,
+.threads-window[data-tab] .th-punread::after { content: ''; flex: 1; border-top: 1px solid color-mix(in srgb, var(--color-accent) 60%, transparent); }
+.threads-window[data-tab] .th-pcard {
+  align-self: flex-start; max-width: 88%; min-width: 0; padding: 12px 14px; border-radius: var(--radius-xl);
+  border: 1px solid var(--color-border); background: var(--color-bg-secondary); overflow-wrap: anywhere;
+}
+.threads-window[data-tab] .th-pcard.is-unread { border-left: 3px solid var(--color-accent); }
+.threads-window[data-tab] .th-pcard.is-priority { border-left: 3px solid var(--color-warning); }
+.threads-window[data-tab] .th-pcard-title { font-weight: var(--font-weight-bold); font-size: var(--font-size-base); line-height: 1.3; margin-bottom: 4px; }
+.threads-window[data-tab] .th-pcard .th-file { margin-top: 8px; width: 100%; box-sizing: border-box; }
+.threads-window[data-tab] .th-pcard-foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; min-height: 24px; }
+.threads-window[data-tab] .th-pkind {
+  padding: 2px 8px; border-radius: var(--radius-sm); background: var(--color-bg-tertiary);
+  font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); color: var(--color-text-secondary);
+}
+.threads-window[data-tab] .th-prep { min-height: 44px; margin: -10px 0; color: var(--color-accent-ink); font-size: var(--font-size-sm); font-weight: var(--font-weight-bold); }
+.threads-window[data-tab] .th-ptime { margin-left: auto; font-size: var(--font-size-xs); color: var(--color-text-tertiary); white-space: nowrap; }
+.threads-window[data-tab] .th-pbubble { max-width: 80%; padding: 8px 12px; border-radius: var(--radius-xl); overflow-wrap: anywhere; display: flex; flex-direction: column; }
+.threads-window[data-tab] .th-pbubble .th-ptime { align-self: flex-end; margin-top: 2px; }
+.threads-window[data-tab] .th-pbubble--mine { align-self: flex-end; background: var(--color-accent-subtle, color-mix(in srgb, var(--color-accent) 22%, transparent)); border-bottom-right-radius: var(--radius-sm); }
+.threads-window[data-tab] .th-pbubble--agent { align-self: flex-start; background: var(--color-bg-secondary); border: 1px solid var(--color-border); border-bottom-left-radius: var(--radius-sm); }
+.threads-window[data-tab] .th-pwho { font-size: var(--font-size-xs); color: var(--color-accent-ink); margin-bottom: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .threads-window[data-tab] .th-layer--chat,
+  .threads-window[data-tab] .th-layer--chat[data-shown='false'] { animation: none; transition: none; }
+}
+
+/* Narrow desktop: the thread takes the feed's place rather than squeezing it. */
+@media (max-width: 1100px) {
+  .threads-window:not([data-phone]) .th-thread { width: 440px; }
+}
+@media (max-width: 900px) {
+  .threads-window:not([data-phone]) .th-chan { width: 220px; }
+  .threads-window:not([data-phone]) .th-thread { position: absolute; top: 0; right: 0; bottom: 0; width: min(440px, 100%); box-shadow: var(--shadow-lg); z-index: 4; }
+}
+/* A desktop window as narrow as a phone: the channel column gives the feed the room. */
+@media (max-width: 600px) {
+  .threads-window:not([data-phone]) .th-chan { width: 132px; }
+}
+
+/* A mention in a posted message (drawing 3): "@Super Agent · Tilki" as a chip. */
+.threads-window .th-mention {
+  color: var(--color-accent-ink); background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  border-radius: var(--radius-sm); padding: 0 4px; font-weight: var(--font-weight-medium); white-space: nowrap;
+}
+
+/* His voice notes sent first (PendingVoiceBubbles): his own bubbles, right-aligned above the box,
+   at the end of the thread or channel; nothing is drawn while there are none. */
+.threads-window .th-pending { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; padding: 0 16px 8px; max-height: 40vh; overflow-y: auto; }
+.threads-window .th-pending:empty { display: none; }

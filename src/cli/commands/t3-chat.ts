@@ -130,8 +130,10 @@ export function registerT3ChatCommand(program: Command): void {
       }
       if (o.mcpProbe) process.exit(await bridge.runAntigravityMcpProbe({ cwd: o.cwd ?? process.cwd(), ...(o.account ? { account: o.account } : {}) }));
       const cwd = o.cwd ?? process.cwd();
-      // Only a tool whose agent asks the bridge for everything takes the policy (Gemini, D10).
-      const surface = o.tool === 'antigravity' ? await chatSurfacePolicy(o.surfaceSpec, cwd) : undefined;
+      // Only a tool whose agent asks the bridge for everything takes the policy (Gemini, D10), and
+      // Codex on the surfaces that name their spec (plan codex-her-yerde D1, S-C5): a spec that
+      // does not parse is the short policy, never "no policy".
+      const surface = o.tool === 'antigravity' || (o.tool === 'codex' && o.surfaceSpec !== undefined) ? await chatSurfacePolicy(o.surfaceSpec, cwd) : undefined;
       const { surfaceSpec: _spec, ...rest } = o;
       process.exit(await bridge.runT3Chat({ ...rest, tool: o.tool, cwd, ...(surface ? { surface } : {}) }));
     });

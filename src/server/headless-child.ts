@@ -43,6 +43,8 @@ export interface HeadlessChildOpts {
   mcp: string[];
   /** The project's first read (`delegateJob`'s `extra.firstRead`). A resumed one is known from its record. */
   firstRead?: boolean;
+  /** A `delegate --job sleep` child (the job's, or its record's on a resume). */
+  sleep?: boolean;
   tool?: string;
   /** The member whose Super's child this is (tied exactly); null = main's. */
   member: string | null;
@@ -105,6 +107,7 @@ export async function startChildHeadless(o: HeadlessChildOpts): Promise<Headless
       account: '', initialPrompt: o.prompt ?? '', deferPrompt: false, vault: o.vault,
       leanMcp: firstRead ? [] : o.mcp,
       ...(firstRead ? { firstRead: true } : {}),
+      ...(o.sleep ? { sleep: true } : {}),
       ...(o.member ? { memberCrew: o.member, memberCrewCap: [o.member] } : {}),
     });
   } catch (err) {

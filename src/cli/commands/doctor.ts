@@ -1,6 +1,7 @@
 import { Command } from 'commander';
 import { churnSentence, indexStopSentence, recallCloudStatus } from '../../lib/recall-cloud-config.js';
 import { cloudIndexReady } from '../../lib/embeddings/vector-store.js';
+import { checkE5 } from '../../lib/embeddings/e5-check.js';
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import chalk from 'chalk';
@@ -54,6 +55,11 @@ import { resolveBudget, HOOK_OUTPUT_MAX_CHARS, SNAPSHOT_DELIVERY_CHAR_LIMIT, HAR
 import { sessionStartPartsInstalled } from '../../lib/hook-delivery.js';
 import { scanContextDelivery } from '../../lib/context-delivery-audit.js';
 import type { NeverEvictSectionId } from '../../lib/snapshot-caps.js';
+import { listWhiteboards, readWhiteboard } from '../../lib/whiteboards/store.js';
+import { boardDuplicates, duplicateLines, hasDuplicates } from '../../lib/whiteboards/design-duplicates.js';
+import { buildMemoryIndex } from '../../lib/memory-index.js';
+import { readMemoryTags, MEMORY_TAGS_REL } from '../../lib/memory-tags.js';
+import { closedGateLine, personGate } from '../../lib/person-gate.js';
 
 /**
  * Remove content that represents documented mentions of placeholder syntax
@@ -1688,6 +1694,35 @@ function checkTaskFeatureLinks(root: string): CheckResult[] {
 }
 
 /**
+ * Design boards whose masters repeat one part (master-tekrar): one warning per board, naming the
+ * groups, the theme-named masters and the unused ones, with the merge preview to run. No design
+ * board: no line.
+ */
+export function checkDesignDuplicates(root: string): CheckResult[] {
+  let rows;
+  try { rows = listWhiteboards(root).filter((r) => r.kind === 'design' && !r.corrupt); } catch { return []; }
+  if (!rows.length) return [];
+  const out: CheckResult[] = [];
+  for (const row of rows) {
+    let report;
+    try { report = boardDuplicates(root, row.slug, readWhiteboard(root, row.slug).board); } catch { continue; }
+    if (!hasDuplicates(report)) continue;
+    const masters = report.groups.reduce((n, g) => n + g.masters.length, 0);
+    out.push({
+      name: `Design duplicates: ${row.slug}`,
+      status: 'warn',
+      code: 'doctor/design-duplicates',
+      message: `${row.slug}: ${report.groups.length} possible duplicate group(s) over ${masters} masters, ${report.themeNamed.length} with a theme in the name, ${report.unused.length} unused. One real part is one master.\n    ${duplicateLines(report).join('\n    ')}`,
+      subject: { board: row.slug },
+      evidence: { groups: report.groups, themeNamed: report.themeNamed, unused: report.unused },
+      supportedFixes: [`dreamcontext whiteboard design list ${row.slug}`, ...report.groups.slice(0, 3).map((g) => g.merge)],
+    });
+  }
+  if (!out.length) out.push({ name: 'Design duplicates', status: 'ok', code: 'doctor/design-duplicates', message: `${rows.length} design board(s): no repeated masters` });
+  return out;
+}
+
+/**
  * The machine report as doctor checks (machine scope only): ok stays ok, a required check
  * that is not done is an error, anything else not done is a warning. Codes are
  * `doctor/machine-<id>`; a manual fix travels as the supported fix.
@@ -1756,6 +1791,60 @@ export async function runDoctorMachine(
   else if (warnings > 0) deps.print(`  ${chalk.green('Ready')}, ${chalk.yellow(`${warnings} recommended item${warnings > 1 ? 's' : ''} to add`)}`);
   else deps.print(`  ${chalk.green('Ready')}`);
   return machine.ready ? 0 : 1;
+}
+
+/**
+ * Memory v5 index health (plan decision 3, C1, C3): malformed or unknown tag values and unknown
+ * event paths (kept, never delivered by event), orphan sidecar tags (an id no record has: a bullet
+ * edited so its id changed; sleep re-attaches it), and one line when this person's rule store
+ * exists but the person gate is closed. Orphans are listed only for files this machine indexes
+ * under the gate: another person's file entries are never read, listed or touched. Silent (no
+ * result) when there is nothing to say, so an untagged vault's report is unchanged.
+ */
+export function checkMemoryIndex(root: string, home?: string): CheckResult[] {
+  const NAME = 'Memory index';
+  const results: CheckResult[] = [];
+  let gate: string | null = null;
+  try { gate = personGate(root, home); } catch { gate = null; }
+  try {
+    const line = closedGateLine(root, home);
+    if (line) results.push({ name: NAME, status: 'warn', message: line, code: 'doctor/memory-person-gate-closed' });
+  } catch { /* no line */ }
+  let ids = new Set<string>();
+  try {
+    const { records, notes } = buildMemoryIndex(root, { gate, ...(home ? { home } : {}) });
+    ids = new Set(records.map((r) => r.id));
+    if (notes.length > 0) {
+      results.push({
+        name: NAME,
+        status: 'warn',
+        message: `${notes.length} index note${notes.length > 1 ? 's' : ''}: ${notes.slice(0, 5).join('; ')}${notes.length > 5 ? `; … ${notes.length - 5} more (dreamcontext memory index --json)` : ''}`,
+        code: 'doctor/memory-index-notes',
+        evidence: { notes },
+        supportedFixes: ['dreamcontext memory index --json', 'the next sleep re-tags the records named here'],
+      });
+    }
+  } catch (e) {
+    results.push({ name: NAME, status: 'warn', message: `the memory index could not be built: ${errorText(e)}`, code: 'doctor/memory-index-notes' });
+    return results;
+  }
+  try {
+    const orphans = [...readMemoryTags(root, gate).entries()]
+      .filter(([id, tag]) => !tag.removed && !ids.has(id))
+      .map(([id, tag]) => `${id} (${tag.file})`);
+    if (orphans.length > 0) {
+      results.push({
+        name: NAME,
+        status: 'warn',
+        message: `${orphans.length} tag${orphans.length > 1 ? 's' : ''} in ${MEMORY_TAGS_REL} name${orphans.length > 1 ? '' : 's'} no bullet (its text changed): ${orphans.slice(0, 5).join(', ')}${orphans.length > 5 ? ', …' : ''}`,
+        code: 'doctor/memory-orphan-tags',
+        subject: { file: MEMORY_TAGS_REL },
+        evidence: { orphans },
+        supportedFixes: ['the next sleep re-attaches them (dreamcontext memory tag <id> --paths …)'],
+      });
+    }
+  } catch { /* an unreadable sidecar is one index note already */ }
+  return results;
 }
 
 export function registerDoctorCommand(program: Command): void {
@@ -1852,6 +1941,8 @@ export function registerDoctorCommand(program: Command): void {
         ...checkTmpSize(root),
         checkNodeVersion(),
         ...checkTaskSyncQueue(root),
+        ...checkDesignDuplicates(root),
+        ...checkMemoryIndex(root),
 
         // Taxonomy vocabulary (non-fatal: absent means DEFAULT_VOCABULARY used)
         ...(!existsSync(join(root, 'core', 'taxonomy.json'))
@@ -1873,6 +1964,16 @@ export function registerDoctorCommand(program: Command): void {
           ? [checkJson(root, 'state/.platforms.json', 'Platform defaults', 'object')]
           : []),
       ];
+
+      // e5, the semantic half of memory (plan anlamca-arama-geri C2): broken fails, off is a fact.
+      const e5 = await checkE5(root).catch((err: unknown) => ({ state: 'broken' as const, message: `The check itself failed: ${err instanceof Error ? err.message : String(err)}` }));
+      results.push({
+        name: 'Semantic memory (e5)',
+        code: 'doctor/e5',
+        status: e5.state === 'broken' ? 'error' : e5.state === 'off' ? 'info' : 'ok',
+        message: e5.message,
+        evidence: { state: e5.state, ...('backlog' in e5 && e5.backlog !== undefined ? { backlog: e5.backlog } : {}) },
+      });
 
       // Sleep SETTINGS checks — a setting that is silently ignored is worse than
       // no setting at all, so both ways that can happen are reported here.

@@ -1,0 +1,7 @@
+[
+  { "file": "core/0.soul.md", "title": "Never push on Friday", "paths": ["engineering/release"] },
+  { "file": "core/0.soul.md", "title": "Screens stay calm", "paths": ["design/ui"] },
+  { "file": "core/2.memory.md", "title": "Payments go through the fictional PSP", "paths": ["engineering/payments"] },
+  { "file": "core/2.memory.md", "title": "Reports lead with the number", "paths": ["presentation/report"] },
+  { "file": "people/fixture-owner.md", "title": "Talk to me in short lines", "paths": ["communication/owner"] }
+]

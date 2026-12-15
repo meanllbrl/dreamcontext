@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Settings → Dependencies → "Beta program" (plan npmsiz-beta, W1 criterion 5), on the dev server
+ * Settings → System → Version label + "Beta program" (plan npmsiz-beta, W1 criterion 5), on the dev server
  * against a scratch vault:
  *
  *   dreamcontext builder heavy -- node scripts/verify/beta-channel-row.mjs
@@ -15,9 +15,9 @@ import { openApp } from './lib/app.mjs';
 const app = await openApp({ suite: 'beta-channel-row' });
 const ROUTE = '**/api/launcher/update-channel';
 const VIEWS = {
-  off: null,
-  on: { channel: 'beta', appVersion: '0.42.3', stableVersion: null, staysUntilStable: false, desktop: true },
-  stays: { channel: 'stable', appVersion: '0.42.3', stableVersion: '0.42.1', staysUntilStable: true, desktop: true },
+  off: { channel: 'stable', appVersion: '0.42.3', version: '0.42.3', build: '4701c8692', stableVersion: '0.42.3', staysUntilStable: false, desktop: true },
+  on: { channel: 'beta', appVersion: '0.42.3', version: '0.42.3', build: '4701c8692', stableVersion: null, staysUntilStable: false, desktop: true },
+  stays: { channel: 'stable', appVersion: '0.42.3', version: '0.42.3', build: '4701c8692', stableVersion: '0.42.1', staysUntilStable: true, desktop: true },
 };
 const LINES = {
   off: 'Off: the app updates from stable releases.',
@@ -30,7 +30,7 @@ try {
     for (const [state, view] of Object.entries(VIEWS)) {
       await app.look('/?vault=proj&page=settings', async (page, w) => {
         const where = `${state}-${theme}@${w.name}`;
-        if (view) {
+        {
           await page.route(ROUTE, (r) => (r.request().method() === 'GET'
             ? r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(view) })
             : r.continue()));
@@ -46,6 +46,13 @@ try {
         await row.scrollIntoViewIfNeeded();
         const status = page.getByTestId('update-channel-status');
         await status.waitFor({ timeout: 10_000 });
+        const lab = page.getByTestId('version-label');
+        await lab.waitFor({ timeout: 10_000 });
+        const labText = (await lab.innerText()).trim();
+        const wantLab = `dreamcontext 0.42.3 · ${state === 'on' ? 'Beta' : 'Stable'} · 4701c8692`;
+        if (labText !== wantLab) app.findings.push(`${where}: label reads "${labText}", expected "${wantLab}"`);
+        const noNpm = await page.locator('.settings-self-update').getByText(/Update dreamcontext automatically|npm/i).count();
+        if (noNpm) app.findings.push(`${where}: an npm/auto-update line is still on screen`);
         const line = (await status.innerText()).trim();
         if (line !== LINES[state]) app.findings.push(`${where}: line reads "${line}", expected "${LINES[state]}"`);
         const sw = row.getByRole('switch');

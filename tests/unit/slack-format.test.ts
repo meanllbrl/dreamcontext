@@ -1,0 +1,104 @@
+import { describe, expect, it } from 'vitest';
+import { markdownToSlack, slackText, splitSlack } from '../../src/lib/slack/format.js';
+import { roomSystemPrompt, SLACK_FORMAT_RULE } from '../../src/lib/telegram/room-prompt.js';
+
+const ZW = '​';
+const md = (s: string) => markdownToSlack(s);
+
+describe('markdownToSlack (slack-bicim)', () => {
+  it('bold, italic, strike', () => {
+    expect(md('**kalın** ve *italik* ve _italik_ ve ~~çizik~~')).toBe('*kalın* ve _italik_ ve _italik_ ve ~çizik~');
+    expect(md('__kalın__')).toBe('*kalın*');
+    expect(md('***ikisi***')).toBe('*_ikisi_*');
+  });
+  it('a mark touching a Turkish suffix keeps its boundary', () => {
+    expect(md("**DAU**'da")).toBe("*DAU*'da");
+    expect(md('**DAU**lar')).toBe(`*DAU*${ZW}lar`);
+    expect(md('*önemli*dir')).toBe(`_önemli_${ZW}dir`);
+  });
+  it('a heading keeps a # that is part of a word', () => {
+    expect(md('## Neden C#')).toBe('*Neden C#*');
+    expect(md('## Başlık ##')).toBe('*Başlık*');
+  });
+  it('blank lines inside a code block are kept', () => {
+    expect(md('```py\na = 1\n\n\ndef f():\n    pass\n```')).toBe('```\na = 1\n\n\ndef f():\n    pass\n```');
+  });
+  it('snake_case, 2*3*4 and a lone star stay as written', () => {
+    expect(md('user_id ve snake_case_name')).toBe('user_id ve snake_case_name');
+    expect(md('2*3*4 = 24')).toBe('2*3*4 = 24');
+    expect(md('a * b')).toBe('a * b');
+  });
+  it('inline code is escaped, never read as marks', () => {
+    expect(md('`**a** <b> & c`')).toBe('`**a** &lt;b&gt; &amp; c`');
+    expect(md('çalıştır: `npm run build` sonra')).toBe('çalıştır: `npm run build` sonra');
+  });
+  it('a code block keeps its lines and spacing, drops the language and escapes', () => {
+    const out = md('Önce:\n\n```ts\nif (a < b && c) {\n    **not bold**\n}\n```\n\nSonra.');
+    expect(out).toBe('Önce:\n\n```\nif (a &lt; b &amp;&amp; c) {\n    **not bold**\n}\n```\n\nSonra.');
+  });
+  it('an unclosed code block is closed', () => {
+    expect(md('```\nx')).toBe('```\nx\n```');
+  });
+  it('lists: bullets, nesting, numbers, tasks', () => {
+    expect(md('- bir\n- **iki**\n  - alt\n* üç\n1. ilk\n2) ikinci\n- [ ] yap\n- [x] yapıldı'))
+      .toBe('• bir\n• *iki*\n    ◦ alt\n• üç\n1. ilk\n2. ikinci\n• ☐ yap\n• ☑ yapıldı');
+  });
+  it('a quote stays a quote, its inside formatted', () => {
+    expect(md('> **not:** dikkat\n> - madde')).toBe('> *not:* dikkat\n> • madde');
+  });
+  it('links: http(s) become Slack links, others stay as written', () => {
+    expect(md('[rapor](https://x.example/r?a=1&b=2) ve <https://y.example>'))
+      .toBe('<https://x.example/r?a=1&amp;b=2|rapor> ve <https://y.example>');
+    expect(md('[kötü](javascript:alert(1))')).toBe('[kötü](javascript:alert(1))');
+    expect(md('![grafik](https://x.example/g.png)')).toBe('<https://x.example/g.png|grafik>');
+  });
+  it('headings become bold lines, a rule a line', () => {
+    expect(md('# Başlık\n\n## Alt **başlık**\n\n---\n\nmetin')).toBe('*Başlık*\n\n*Alt başlık*\n\n──────────\n\nmetin');
+  });
+  it('paragraph spacing survives, extra blank lines fold to one', () => {
+    expect(md('bir\n\n\n\niki\nüç')).toBe('bir\n\niki\nüç');
+  });
+  it('a table becomes a code block', () => {
+    expect(md('| Ad | Sayı |\n|---|---:|\n| Çağrı | 3 |\n\nson')).toBe('```\n| Ad | Sayı |\n| Çağrı | 3 |\n```\n\nson');
+  });
+  it('nothing becomes a mention or a broadcast', () => {
+    const out = md('<!channel> <@U123> <https://x|y> & **<!here>**');
+    expect(out).not.toMatch(/<[!@]/);
+    expect(out).toContain('&lt;!channel&gt;');
+    expect(out).toContain('*&lt;!here&gt;*');
+  });
+  it('Turkish characters survive', () => {
+    const t = 'Çağrı, şöyle güzel: ı İ ğ Ğ ü Ü ş Ş ö Ö ç Ç';
+    expect(md(`**${t}**`)).toBe(`*${t}*`);
+  });
+  it('slackText still scrubs the home folder and secrets first', () => {
+    expect(slackText('**yol:** /Users/someone/x', { home: '/Users/someone' })).toBe('*yol:* ~/x');
+  });
+});
+
+describe('splitSlack keeps a code block whole on both sides', () => {
+  it('a cut inside a code block closes and reopens it', () => {
+    const code = Array.from({ length: 300 }, (_, i) => `satır ${i} ğüşiöç`).join('\n');
+    const parts = splitSlack(md(`Kod:\n\n\`\`\`\n${code}\n\`\`\``), 1000);
+    expect(parts.length).toBeGreaterThan(1);
+    for (const p of parts) {
+      expect(p.length).toBeLessThanOrEqual(1000);
+      expect((p.match(/^```/gm) ?? []).length % 2).toBe(0);
+    }
+    const lines = parts.join('\n').split('\n').filter((l) => l.startsWith('satır'));
+    expect(lines).toHaveLength(300);
+  });
+  it('prefers a paragraph break', () => {
+    const a = 'a'.repeat(600);
+    const parts = splitSlack(`${a}\n\n${'b'.repeat(300)}\n${'c'.repeat(300)}`, 1000);
+    expect(parts[0]).toBe(a);
+  });
+});
+
+describe('the Slack room agent is told to write Markdown', () => {
+  const base = { botName: 'Proje', roleLine: '', roomTitle: '#genel', brainReal: '/b' };
+  it('only on Slack', () => {
+    expect(roomSystemPrompt({ ...base, slack: true })).toContain(SLACK_FORMAT_RULE);
+    expect(roomSystemPrompt(base)).not.toContain(SLACK_FORMAT_RULE);
+  });
+});

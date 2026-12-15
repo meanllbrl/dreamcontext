@@ -51,7 +51,7 @@ describe('the ledger through the commands', () => {
     const out: string[] = [];
     const deps: BuilderDeps = {
       cwd: () => repo, print: (l) => out.push(l), printErr: () => {}, ps: () => '', kill: () => {},
-      heavySlotDir: () => join(repo, 'slots'), heavyLimit: async () => 2, machineBusy: () => false,
+      heavySlotDir: () => join(repo, 'slots'), heavyLimit: async () => 2,
     };
     const path = ledgerPath(repo);
     markPhase(repo, 'build', 'task', Date.now());
@@ -80,6 +80,8 @@ describe('every check is in the ledger, and every wait says why', () => {
   it('splits the wait into the checkout lock, full slots and the slot line', () => {
     const line = waitWhy({ ...base, lockMs: 200_000, slotFullMs: 90_000, slotLineMs: 10_000, limit: 2 });
     expect(line).toContain("waited 5m00s: 3m20s behind this checkout's lock, 1m30s all 2 slots full, 10s behind others in the slot line, gave up, nothing ran");
+    // The cause, when the row kept one (2026-12-05); an older row reads exactly as before (above).
+    expect(waitWhy({ ...base, lockMs: 0, slotFullMs: 90_000, slotLineMs: 0, limit: 1, limitWhy: 'saturated' })).toContain('1m30s all 1 slots full (saturated)');
   });
 
   it('a row from before the reasons says so, and a check that ran does not read as given up', () => {

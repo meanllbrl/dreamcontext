@@ -1,4 +1,5 @@
 import { api } from '../api/client';
+import { isPhoneSurface } from './phoneSurface';
 
 /**
  * He wrote something himself, now (owner 2026-11-09: "writing anything yourself in any dreamcontext
@@ -13,10 +14,13 @@ import { api } from '../api/client';
  * The page only says "now"; the SERVER decides whether it counts (`server/mac-owner.ts`
  * `noteMacOwnerInput`: the app's own page on this Mac, never the phone link or a tailnet device),
  * so the phone link's copy of this page calling it changes nothing. Fire-and-forget: a failed call
- * leaves the automatic part on, the side it has always failed toward.
+ * leaves the automatic part on, the side it has always failed toward. The phone link never asks:
+ * the route is on its deny list, so the call would only be refused locally (and the server would
+ * not count it anyway).
  */
 export function noteOwnerWrote(text?: string): void {
   if (text !== undefined && !isOwnerText(text)) return;
+  if (isPhoneSurface()) return;
   void api.post('/mac-owner/input', {}).catch(() => { /* best-effort */ });
 }
 

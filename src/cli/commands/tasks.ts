@@ -2438,7 +2438,7 @@ export function registerTasksCommand(program: Command): void {
         // session-start advisory — a sync that actually RAN (not lock-skipped)
         // clears the persisted flag so running exactly what the advisory says
         // resolves the nag instead of re-surfacing it every session.
-        if (report.skipped !== 'locked') {
+        if (!report.skipped) {
           writeBrainLocal(dirname(root), { needsTaskSync: false });
         }
         if (opts.json) {
@@ -2447,6 +2447,10 @@ export function registerTasksCommand(program: Command): void {
         }
         if (report.skipped === 'locked') {
           console.log(chalk.dim('Another sync is already running for this project — skipped. Try again in a moment.'));
+          return;
+        }
+        if (report.skipped === 'held') {
+          console.log(chalk.yellow(`Task sync: skipped, ${report.heldReason}.`));
           return;
         }
         if (report.noop) {

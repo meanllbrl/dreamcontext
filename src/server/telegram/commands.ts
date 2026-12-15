@@ -36,6 +36,7 @@ import { cleanTitle } from '../../lib/telegram/urls.js';
 import { sendHubCommand, superTokenOfSession, tokenOfSession } from '../../lib/window-control.js';
 import { LINES, type ActiveBinding, type TelegramHub } from './hub.js';
 import { NextTextCapture } from './capture.js';
+import { ownerBrief } from '../../lib/super/owner-brief.js';
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : null);
@@ -299,7 +300,7 @@ export function statusText(s: SuperState, contextRoot: string): string {
     const live = getChat(c.sessionId);
     const state: StatusState = live?.pendingQuestion?.isPermission ? 'waiting' : c.row === 'working' ? 'running' : c.row === 'asking' ? 'asking'
       : c.row === 'done' ? 'done' : c.row === 'stuck' ? 'stuck' : c.row === 'gone' ? 'gone' : c.row === 'waiting' ? 'waiting' : 'running';
-    rows.push(statusLineHtml(state, cleanTitle(c.brief || 'iş', 60)));
+    rows.push(statusLineHtml(state, cleanTitle(ownerBrief(c.brief || '') || 'iş', 60)));
   }
   for (const j of s.team.slice(0, 10)) {
     let st = 'running';

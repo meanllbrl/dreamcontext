@@ -61,9 +61,12 @@ async function openPage({ width, height, dark, lastPage, phone }) {
 }
 
 async function toKnowledge(page, phone) {
-  const tab = page.locator('[data-testid="ns-tab-knowledge"]').first();
-  if (phone && await tab.isVisible().catch(() => false)) { await tab.click(); return; }
-  if (!phone) { await page.locator('[data-testid="ns-tab-knowledge"]').first().click({ timeout: 15_000 }); return; }
+  // Knowledge lives in the title bar's More menu on desktop (it left the bar).
+  if (!phone) {
+    await page.locator('[data-testid="ns-tab-more"]').first().click({ timeout: 15_000 });
+    await page.locator('[data-testid="ns-more-knowledge"]').click({ timeout: 10_000 });
+    return;
+  }
   // The phone's bottom bar: ⋯ opens More, Knowledge is a row in it.
   await page.locator('[data-testid="ns-rail-more"]').click({ timeout: 15_000 });
   const row = page.locator('[data-testid="ns-more-knowledge"]');

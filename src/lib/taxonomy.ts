@@ -585,6 +585,22 @@ export interface AuditBuckets {
 }
 
 /**
+ * Corpus types whose `tags` recall SYNTHESIZES from other fields, never frontmatter anyone
+ * can retag, so they are search keywords, not vocabulary:
+ * - `app`: a tool's search keywords plus the app slug (~185 false orphans, 8 Dec).
+ * - `changelog`: each entry's `type`, free-text `scope` (old entries hold file paths) and
+ *   `authors` (34 false orphans such as `mehmet-nuraydin` and `src/cli/commands/hook.ts`, 9 Dec).
+ * - `memory`: a bookmark's task slug; memory sections carry none.
+ * - `automation`: a run's automation slug.
+ */
+const SYNTHETIC_TAG_TYPES: ReadonlySet<string> = new Set(['app', 'changelog', 'memory', 'automation']);
+
+/** The corpus docs whose tags the owner governs: every type but the synthetic-tag ones above. */
+export function taxonomyAuditable<T extends { type: string }>(corpus: T[]): T[] {
+  return corpus.filter((d) => !SYNTHETIC_TAG_TYPES.has(d.type));
+}
+
+/**
  * Audit the corpus (array of {slug, tags[]}) against the vocabulary.
  * Report-only: NEVER mutates docs or vocab.
  */

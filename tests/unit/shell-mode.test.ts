@@ -120,6 +120,14 @@ describe('shell gate', () => {
   it('the provider draws nothing while pending, so no window paints one shell then swaps', () => {
     expect(renderToStaticMarkup(createElement(ux.ShellModeProvider, null, createElement('b', null, 'x')))).toBe('');
   });
+
+  it('on a device shell the provider draws the app in its first render (no empty frame, no server read)', () => {
+    env.stored = { shell: 'classic' };
+    env.macPhone = true;
+    const Probe = () => createElement('i', null, ux.useShellMode());
+    expect(renderToStaticMarkup(createElement(ux.ShellModeProvider, null, createElement(Probe)))).toBe('<i>new</i>');
+    expect(env.gets).toBe(0);
+  });
 });
 
 describe('the Settings switch and the layout writes', () => {
@@ -158,5 +166,41 @@ describe('the Settings switch and the layout writes', () => {
     expect(env.gets).toBe(0);
     expect(prefs.readLayoutPrefs()).toMatchObject({ lastVault: 'acme', drawerExpanded: ['acme'], drawerWidth: 300 });
     if (hadNavigator) Object.defineProperty(globalThis, 'navigator', hadNavigator); else delete (globalThis as any).navigator;
+  });
+});
+
+// masaustu-proje-hiz: a window opened on a busy server settles on the kept answer at once
+// (never the 3 s fall-back to classic), and the kept copy never goes stale.
+describe('the kept launcher answer', () => {
+  function memStorage() {
+    const m = new Map<string, string>();
+    return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); } };
+  }
+
+  it('a reload settles on the kept shell and layout, then the live answer fills what it did not write', async () => {
+    (globalThis as any).localStorage = memStorage();
+    env.stored = { shell: 'new', hiddenProjects: ['a'], drawerWidth: 200 };
+    await prefs.initLauncherPrefsFromServer();
+    // A second window (a reload): the kept copy settles it; this window drags the drawer first.
+    prefs.resetLauncherPrefsForTests(); ux.resetShellModeForTests();
+    env.stored = { shell: 'new', hiddenProjects: ['a', 'b'], drawerWidth: 200 };
+    expect(await ux.settleShellMode()).toBe('new');
+    prefs.writeLayoutPrefs({ drawerWidth: 320 });
+    await Promise.resolve(); await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(prefs.readLayoutPrefs()).toMatchObject({ hiddenProjects: ['a', 'b'], drawerWidth: 320 });
+  });
+
+  it('a layout write reaches the kept copy, so the next window opens on it', async () => {
+    (globalThis as any).localStorage = memStorage();
+    env.stored = { shell: 'new', hiddenProjects: [] };
+    await prefs.initLauncherPrefsFromServer();
+    prefs.resetLauncherPrefsForTests();
+    await prefs.initLauncherPrefsFromServer();
+    prefs.writeLayoutPrefs({ hiddenProjects: ['x'] });
+    prefs.resetLauncherPrefsForTests();
+    env.failGet = true;
+    await prefs.initLauncherPrefsFromServer();
+    expect(prefs.readLayoutPrefs().hiddenProjects).toEqual(['x']);
   });
 });

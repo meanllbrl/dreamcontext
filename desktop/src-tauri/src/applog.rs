@@ -40,6 +40,20 @@ pub(crate) fn log(line: &str) {
     }
 }
 
+/// `<home>/.dreamcontext/logs/desktop-server.log`, opened for append (rotated past 5 MiB).
+/// The server's stdout/stderr go here on every platform: a Finder-started app (macOS) or a
+/// console-less one (Windows) has nowhere else to put them, and a hands-free run that failed
+/// (a lease that never came up, a dead tunnel) left no trail to read (7 Dec).
+pub(crate) fn server_log(home: &Path) -> Option<std::fs::File> {
+    let dir = home.join(".dreamcontext").join("logs");
+    std::fs::create_dir_all(&dir).ok()?;
+    let file = dir.join("desktop-server.log");
+    if std::fs::metadata(&file).map(|m| m.len() > 5 * 1024 * 1024).unwrap_or(false) {
+        let _ = std::fs::rename(&file, dir.join("desktop-server.log.1"));
+    }
+    std::fs::OpenOptions::new().create(true).append(true).open(file).ok()
+}
+
 /// `2026-10-27T09:05:03Z` from Unix seconds (no date crate in the shell).
 pub(crate) fn utc_stamp(secs: u64) -> String {
     let days = (secs / 86_400) as i64;

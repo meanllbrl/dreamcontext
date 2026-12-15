@@ -4,7 +4,9 @@ description: >-
   Universal design rules for any UI an agent builds: hierarchy, height as a budget, colour only
   for action, every state designed, tokens on a 4px grid, contrast in both themes, done means
   measured on the rendered screen. Sub-skills: product-ui, frontend-principles, design-web,
-  design-mobile, onboarding-design.
+  design-mobile, onboarding-design, design-board (a design asked for before code, with a theme
+  or components whose copies follow one edit: a Figma-like whiteboard, `whiteboard design`),
+  studio (any image or video: made, found, commented and versioned in Studio, `studio.md`).
 alwaysApply: true
 ruleType: "Design System"
 version: "2.0"
@@ -19,7 +21,8 @@ version: "2.0"
 | Design websites, landing pages, responsive web layout, promo or print output | `design-web.md` |
 | Design mobile apps (iOS/Android), keyboard and safe-area layout, haptics, transitions, widgets, store screenshots | `design-mobile.md` |
 | Design onboarding flows, paywalls, signup funnels, first-run UX, rating prompts | `onboarding-design.md` |
-| Work on a design board (themes, masters, copies that follow them; "like Figma") | `design-board.md` |
+| Design screens or a component set before code (a theme, light and dark, components whose every copy follows one edit; "like Figma", "tasarım hazırla"), or work on a design board | `design-board.md` |
+| Add, render, fix or propose a generation for an image or a video in Studio, or answer the owner's comments on one | `studio.md` |
 
 ---
 
@@ -39,6 +42,7 @@ You are the **Creative Director & UI Architect**. You define what the user sees 
 5. **The screen tells the truth**: labels, previews, counts and numbers match what the system actually does and holds.
 6. **Contrast is measured, not assumed**: WCAG AA in both themes, by script.
 7. **Done means looked at**: a UI change is closed only after the rendered screen was measured at its widths.
+8. **A drawn screen that scrolls is ONE tall frame**: on a board or in a mockup, a phone or desktop screen whose content is taller than the device keeps the device width and grows to its content height, bars at its top and bottom; never clipped, never split into a "continued" piece (design boards do it for you: `design-board.md`).
 </compliance_rules>
 
 ---

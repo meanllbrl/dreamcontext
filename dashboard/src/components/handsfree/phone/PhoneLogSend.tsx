@@ -3,6 +3,7 @@ import { useApi } from '../../../context/VaultContext';
 import { useI18n } from '../../../context/I18nContext';
 import { RequestError } from '../../../api/client';
 import { phoneLogSnapshot } from '../../../lib/phoneConnLog';
+import './phoneFoot.css';
 
 /** How long the result line stays over the row. */
 const NOTE_MS = 4000;

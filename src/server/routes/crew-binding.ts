@@ -145,6 +145,32 @@ function realOr(p: string): string {
  * Open the seat of a crew process at spawn: write its binding (pid, start time, pin, project,
  * crew, member). Null when the process is no crew.
  */
+/** The turns the server wrote into one process itself (an Allow's turn, an owner receipt), so
+ *  each is never read as the owner's words. A crew seat keeps one; a chat with no seat (one the
+ *  Super adopted while it ran) keeps its own, so its crew handle works the same way. */
+export interface ServerTurnNotes {
+  noteServerTurn(text: string): void;
+  takeServerTurn(text: string): boolean;
+}
+
+export function serverTurnNotes(): ServerTurnNotes {
+  const serverTurns: string[] = [];
+  return {
+    noteServerTurn(text) {
+      const t = text.trim();
+      if (!t) return;
+      serverTurns.push(t);
+      if (serverTurns.length > 8) serverTurns.shift();
+    },
+    takeServerTurn(text) {
+      const at = serverTurns.indexOf(text.trim());
+      if (at < 0) return false;
+      serverTurns.splice(at, 1);
+      return true;
+    },
+  };
+}
+
 export function openCrewSeat(f: CrewSpawnFacts, given: CrewDeps = {}): CrewSeat | null {
   const deps: CrewDeps = { ...(testDeps ?? {}), ...given };
   const kind = crewKindOf(f);
@@ -176,7 +202,7 @@ export function openCrewSeat(f: CrewSpawnFacts, given: CrewDeps = {}): CrewSeat 
       .then((p) => { if (!gone) loginPath = p; })
       .catch(() => { /* unknown: the server's own PATH is used, as before */ });
   }
-  const serverTurns: string[] = [];
+  const turns = serverTurnNotes();
   const seat: CrewSeat = {
     pid, pin: f.pin, crew: kind.crew, ...(kind.member ? { member: kind.member } : {}), project,
     get mode() { return mode; },
@@ -194,18 +220,8 @@ export function openCrewSeat(f: CrewSpawnFacts, given: CrewDeps = {}): CrewSeat 
       mode = next;
       setChatPermissionMode(f.pin, next);
     },
-    noteServerTurn(text) {
-      const t = text.trim();
-      if (!t) return;
-      serverTurns.push(t);
-      if (serverTurns.length > 8) serverTurns.shift();
-    },
-    takeServerTurn(text) {
-      const at = serverTurns.indexOf(text.trim());
-      if (at < 0) return false;
-      serverTurns.splice(at, 1);
-      return true;
-    },
+    noteServerTurn: turns.noteServerTurn,
+    takeServerTurn: turns.takeServerTurn,
     exited() {
       if (gone) return;
       gone = true;

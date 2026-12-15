@@ -53,7 +53,8 @@ const MIRROR_AUTOMATIONS_MD = mirrorOf('references/automations.md');
 const MIRROR_CLI_REFERENCE_MD = mirrorOf('references/cli-reference.md');
 const MIRROR_INTEGRATIONS_MD = mirrorOf('references/integrations.md');
 const SLEEP_MD = readFileSync(join(ROOT, 'skill', 'references', 'sleep.md'), 'utf-8');
-const SLEEP_PRODUCT_MD = readFileSync(join(ROOT, 'agents', 'sleep-product.md'), 'utf-8');
+// hafiza-yeni-yon D10: the one sleep coordinator took over sleep-product's automation-output contract.
+const SLEEP_PRODUCT_MD = readFileSync(join(ROOT, 'agents', 'sleep-coordinator.md'), 'utf-8');
 
 // The DASHBOARD approval-review surface. Added after `effort` shipped into the
 // manifest and the approval hash but into neither the detail route, the dashboard
@@ -163,7 +164,7 @@ describe('skill/references/sleep.md — the three-part rule (execute / own / rea
 
   it('states plainly that sleep never OWNS an automation\'s files', () => {
     expect(content).toContain('Sleep never OWNS an automation\'s files');
-    expect(content).toMatch(/No specialist creates, edits, or retires.*automations/i);
+    expect(content).toMatch(/No sleep agent creates, edits, or retires.*automations/i);
   });
 
   it('states that sleep DOES read automation output — the new, third part of the rule', () => {
@@ -286,14 +287,14 @@ describe('skill/references/cli-reference.md — share/unshare verbs and the six-
   });
 });
 
-describe('agents/sleep-product.md — automation-output consumption contract', () => {
+describe('agents/sleep-coordinator.md: automation-output consumption contract', () => {
   // SL-14: B7 runs only when the sleep packet says output is pending, so its text lives in the
   // reference the prompt points at; the contract is the two read together.
   const content = SLEEP_PRODUCT_MD + readFileSync(join(ROOT, 'skill', 'references', 'sleep-conditional.md'), 'utf-8');
 
   it('the prompt points B7 at its reference and the packet fact that switches it on', () => {
     expect(SLEEP_PRODUCT_MD).toContain('sleep-conditional.md');
-    expect(SLEEP_PRODUCT_MD).toContain('`sleep-product runs B7`');
+    expect(SLEEP_PRODUCT_MD).toContain('`Product runs B7`');
   });
 
   it('fires on the automationOutputs signal', () => {
@@ -369,6 +370,8 @@ describe('approval surface — seventeen hashed fields, everywhere it is claimed
       // The condition script and its wake switch (kosullu-otomasyon). LAST, omitted when none.
       'condition',
       'conditionWake',
+      // Where the ok summary is also posted (slack-izin-profili C5). LAST, omitted when empty.
+      'post',
     ]);
   });
 
@@ -615,7 +618,7 @@ describe('sleep docs — automations/hitl/ and its machine-local siblings are ex
     expect(SLEEP_MD).toContain('~/.dreamcontext/automations/<slug>.sessions.json');
   });
 
-  it('agents/sleep-product.md domain table names hitl/ questions and the machine-local Telegram/session state', () => {
+  it('agents/sleep-coordinator.md Product section names hitl/ questions and the machine-local Telegram/session state', () => {
     expect(SLEEP_PRODUCT_MD).toMatch(/manifest\/cache\/output\/`hitl\/` questions/);
     expect(SLEEP_PRODUCT_MD).toContain('~/.dreamcontext/telegram/**');
     expect(SLEEP_PRODUCT_MD).toContain('~/.dreamcontext/automations/*.sessions.json');

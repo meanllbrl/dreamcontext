@@ -22,18 +22,22 @@ export function VaultLogo({ name, hasLogo, stamp, size = 20, className }: {
   size?: number;
   className?: string;
 }) {
-  const [failed, setFailed] = useState(false);
-  if (!hasLogo || failed) return null;
+  // Which image failed, not whether one did: the same mark switched to another project tries again.
+  const [failed, setFailed] = useState<string | null>(null);
   const src = stamp ? `${launcherLogoUrl(name)}&ts=${stamp}` : launcherLogoUrl(name);
+  if (!hasLogo || failed === src) return null;
   return (
+    // A new element per image: a changed `src` on the same one keeps painting the old picture
+    // until the new one loads, so the project just left showed beside the arriving one's name.
     <img
+      key={src}
       className={`vault-logo${className ? ` ${className}` : ''}`}
       src={src}
       width={size}
       height={size}
       alt=""
       aria-hidden="true"
-      onError={() => setFailed(true)}
+      onError={() => setFailed(src)}
     />
   );
 }

@@ -72,7 +72,7 @@ const LANE_STEP = `Then read the lane off the diff:
 It prints \`fast: <why>\`, \`light: <why>\` or \`full: <why>\`; log the line, you never override it. FAST
 (only in a worktree the Super opened with \`--fast\`, and only when the diff is look or copy with no money in it):
 ONE \`reviewer\`, model sonnet, effort low, the diff only, one round (a second only after a Critical, then
-light takes over); \`builder test --related\` and the type-checks; a before and an after screenshot (one \`shots\` run each, the heavy lock still in turn) of the changed screen on the
+light takes over); \`builder test --related\` and the type-checks; a before and an after screenshot (one \`shots\` run each, taken only when a slot is free now: else PROOF DEFERRED, below) of the changed screen on the
 LOCAL dev server or a preview (staging shows the old build) with \`dreamcontext shots <url>\`, or
 \`shots <url> --script <path>\` when the ops card names a shots_script; a flow neither can do gets ONE
 \`scripts/shots.mjs\` in the repo, committed and recorded with \`dreamcontext ops set shots_script
@@ -80,7 +80,16 @@ scripts/shots.mjs\`, never a script in /tmp; no project QA member, no payment ma
 with the line \`builder lane\` prints. Light: ONE
 \`reviewer\`, who reads the security too, no router and no \`review-pick\`, a browser only when it says something visible
 changed or a criterion is about what the owner sees (\`--because\` names that criterion), and no
-verify script of your own. Full: the pick below.
+verify script of your own. A SIMPLE job (\`builder lane\` adds a line: light with at most 3 files,
+tests aside, and 150 lines; fast keeps its before and after): ONE browser run this run, one
+screenshot set after the code PASS (a red browser run earns one more), and its build and browser run
+never wait in line: no free slot now = exit 77 PROOF DEFERRED, so it ends on its green tests, says
+done and that the screen is seen in the next install, never a retry; the tests of its diff and the
+type-checks, never the full suite (\`builder heavy\` refuses both past that, whatever code changed);
+its end loop (\`builder review open\`) takes only \`--lenses reviewer\`; a FAIL after the review and
+ONE fix round means it was not simple: no card, the normal loop goes on, never capped. Money,
+security and migration paths are never simple; a cut or merge branch keeps its one full suite.
+Full: the pick below.
 
 CI: never \`gh run watch\`, \`gh pr checks --watch\` or a polling loop (refused). Wait with
 \`dreamcontext ci wait <run-id>\` (or \`--branch <b>\`: every run of HEAD): it stops before the shell tool's
@@ -163,7 +172,7 @@ next packet refuses without it. A Major counts only with a concrete harm written
 without is recorded as Minor and opens no round. A class in its 2nd counted round asks for a
 redesign (a \`redesign:\` line); in its 3rd the loop stops and \`builder review status\` prints
 the owner's stop card: ask it as an owner card (a Super Agent never answers it), then record
-his pick with \`builder review decide\`. Rounds are never capped.`;
+his pick with \`builder review decide\`. Rounds are never capped. A simple job's loop neither: past its review and one fix round it is a normal loop.`;
 
 /**
  * After a judge (2026-10-31): 13 minutes an hour went to re-running everything, more than the
@@ -320,6 +329,12 @@ independent: the Super runs them as separate sessions at once. Tests are written
 a test wave. "also run": test files that read a changed file by path (fixtures, manifests,
 docs checks), which a related-tests run cannot find.
 
+A wave's check is its type-check and its tests, nothing heavier. A brief or plan that asks for a
+pixel or visual gate, an e2e suite, a screenshot set, a cross-branch merge check or a reviewer
+every wave runs it ONCE, in section 3, and your log says so (risk work and the owner's own
+words keep theirs). Measured on Tilki's calendar redesign (2026-12-06): those per-wave steps
+took 52% of 14.5 active hours.
+
 ${WAVE_SUBTASKS}
 
 ## 2. Each wave N
@@ -340,7 +355,9 @@ ${WAVE_SUBTASKS}
    75 = a check did not run, and your place in line is KEPT: read who is ahead, do other work,
    then run the same command (\`builder queue\` shows the line). A red that is a timeout under load is the machine:
    record the load line and re-run it before you change code. A key marked \`FAILED 2x\` after
-   a second fix = STOP and put it to the owner.
+   a second fix = STOP and put it to the owner. A check you no longer need (waiting or running):
+   \`dreamcontext builder heavy --cancel <id|mine>\` stops its process tree and frees its slot;
+   never kill a check's processes by hand.
 3. Tick that wave's criteria (only what is demonstrably true) and log it:
 
   dreamcontext tasks log "$S" "wN green: <what landed>; <the check's summary line>"

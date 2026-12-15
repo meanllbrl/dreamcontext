@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { machineStepLimit } from '../../src/lib/builder-tools.js';
-import { HEAT_HOT, clampLimit, heavyLimitFor, readBagMode, lightStepsAllowed, readHeatLevel, readMemoryCritical } from '../../src/lib/heat.js';
+import { machineHeavySlots, machineStepLimit } from '../../src/lib/builder-tools.js';
+import { HEAT_HOT, clampLimit, heavyLimitFor, heavyLimitReading, readBagMode, lightStepsAllowed, readHeatLevel, readMemoryCritical } from '../../src/lib/heat.js';
 
-// Heat and the machine's heavy steps (AC1): very hot = one step machine-wide, else two.
+// Heat and the machine's heavy steps (AC1): very hot = one step machine-wide, else the machine's room.
 
 describe('readMemoryCritical', () => {
   it('only the kernel\'s critical level counts; warn, junk and a failed probe do not', async () => {
@@ -18,25 +18,39 @@ describe('readMemoryCritical', () => {
   });
 });
 
-describe('heavyLimitFor / clampLimit', () => {
-  it('serious and critical are very hot (1); nominal, fair and unread are 2', () => {
+describe('heavyLimitFor / heavyLimitReading / clampLimit', () => {
+  it('serious and critical are very hot (1, heat); calm follows the slots it is given', () => {
     expect(HEAT_HOT).toEqual(['serious', 'critical']);
     expect(heavyLimitFor('serious')).toBe(1);
     expect(heavyLimitFor('critical')).toBe(1);
-    expect(heavyLimitFor('fair', false, 6)).toBe(2);
-    expect(heavyLimitFor('nominal', false, 6)).toBe(2);
+    expect(heavyLimitFor('fair', false, 6)).toBe(6);
+    expect(heavyLimitFor('nominal', false, 2)).toBe(2);
     expect(heavyLimitFor('nominal', true, 6)).toBe(1);
     expect(heavyLimitFor('serious', false, 6)).toBe(1);
-    expect(heavyLimitFor(null, false, 6)).toBe(2);
+    expect(heavyLimitFor(null, false, 4)).toBe(4);
   });
 
-  it('clamps into [1, 2]; NaN, 0, negatives and non-numbers read as 2', () => {
+  it('the table: calm, busy, saturated, heat, memory, each with its cause', () => {
+    const busy = { busy: true, saturated: false };
+    const sat = { busy: true, saturated: true };
+    expect(heavyLimitReading('nominal', false, 4)).toEqual({ limit: 4, why: 'calm' });
+    expect(heavyLimitReading('nominal', false, 4, busy)).toEqual({ limit: 2, why: 'busy' });
+    expect(heavyLimitReading('nominal', false, 1, busy)).toEqual({ limit: 1, why: 'busy' });
+    expect(heavyLimitReading('nominal', false, 4, sat)).toEqual({ limit: 1, why: 'saturated' });
+    expect(heavyLimitReading('serious', false, 4)).toEqual({ limit: 1, why: 'heat' });
+    expect(heavyLimitReading('critical', true, 4, sat)).toEqual({ limit: 1, why: 'heat' });
+    expect(heavyLimitReading('nominal', true, 4, sat)).toEqual({ limit: 1, why: 'memory' });
+    expect(heavyLimitReading(null, false, 99)).toEqual({ limit: 16, why: 'calm' });
+  });
+
+  it('clamps into [1, 16]; NaN, 0, negatives and non-numbers read as the static room', () => {
     expect(clampLimit(1)).toBe(1);
     expect(clampLimit(2)).toBe(2);
-    expect(clampLimit(5)).toBe(2);
-    expect(clampLimit(99)).toBe(2);
+    expect(clampLimit(5)).toBe(5);
+    expect(clampLimit(99)).toBe(16);
     expect(clampLimit(1.7)).toBe(1);
     for (const junk of [Number.NaN, 0, -1, Infinity, '1', null, undefined]) expect(clampLimit(junk)).toBe(machineStepLimit());
+    expect(machineStepLimit()).toBe(machineHeavySlots());
   });
 });
 

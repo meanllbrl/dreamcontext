@@ -169,12 +169,16 @@ describe('a member on another tool in the Give to agent menu', () => {
   });
 
   it('a member on a tool without a task-step mode is blocked; default-tool members never are', () => {
-    expect(taskToolBlocked({ tool: 'codex' }, tools)).toBe('codex');
+    // Every shipped tool runs a task step now (Codex since codex-her-yerde): the block is shown
+    // on a tool whose task-step cell says no.
+    const noStep = [...tools, { id: 'mute', label: 'Mute', ready: true, capabilities: { 'task-step': { state: 'no' as const } }, accounts: [], models: [] }];
+    expect(taskToolBlocked({ tool: 'mute' }, noStep)).toBe('mute');
+    expect(taskToolBlocked({ tool: 'codex' }, tools)).toBeNull();
     expect(taskToolBlocked({ tool: 'antigravity' }, tools)).toBeNull();
     expect(taskToolBlocked({ tool: 'claude' }, tools)).toBeNull();
     expect(taskToolBlocked({}, tools)).toBeNull();
     // Before the list arrives nothing is blocked here: the server refuses with its reason.
-    expect(taskToolBlocked({ tool: 'codex' }, [])).toBeNull();
+    expect(taskToolBlocked({ tool: 'mute' }, [])).toBeNull();
   });
 
   it('the server\'s tool_unsupported refusal is a typed refusal that keeps the server\'s reason', () => {

@@ -110,6 +110,20 @@ describe('approvalCardFacts', () => {
     expect(f.nextFireAt).toBeNull();
   });
 
+  it('carries where the result goes (the hashed reply and post) so the card can name it', () => {
+    const quiet = approvalCardFacts(projectRoot, make(), { mcp: () => [] });
+    expect(quiet.reply).toBeNull();
+    expect(quiet.post).toEqual([]);
+    const m = make('posting', { reply: 'auto', post: ['tg-group:-1001234567890', 'slack:C0123456789'] });
+    const f = approvalCardFacts(projectRoot, m, { mcp: () => [] });
+    expect(f.reply).toBe('auto');
+    expect(f.post).toEqual(['tg-group:-1001234567890', 'slack:C0123456789']);
+    // The chat card draws the row from these facts, never the raw key.
+    const card = readFileSync(new URL('../../dashboard/src/components/sleepy/chat/AutomationApprovalCard.tsx', import.meta.url), 'utf-8');
+    expect(card).toContain('data-autocard-goes');
+    expect(card).toContain('(f.post ?? []).map((entry) => postPlaceName(');
+  });
+
   it('quotes the prompt, never the scaffold placeholder or a comment', () => {
     expect(doesLine('(What should this automation do? Write the prompt the scheduled run will send.)')).toBe('');
     expect(doesLine('<!-- note -->\n# Title\n- Check the build')).toBe('Check the build');

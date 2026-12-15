@@ -7,8 +7,11 @@ import { useSyncExternalStore } from 'react';
  * change on the left or a remount never sends him back to Overview; a link inside one tab (an
  * "All N ›") opens another through `setMemberTab`.
  */
-export type MemberTab = 'overview' | 'tasks' | 'routines' | 'learned' | 'profile';
+/** `files` is Overview's "Files and media" full view (plan uye-medya-gecmisi C4): never a tab of the bar. */
+export type MemberTab = 'overview' | 'tasks' | 'routines' | 'learned' | 'profile' | 'files';
 export const MEMBER_TABS: readonly MemberTab[] = ['overview', 'tasks', 'routines', 'learned', 'profile'];
+/** Pages behind a link, shown in place of the tabs (every place has them). */
+export const MEMBER_SUBPAGES: readonly MemberTab[] = ['files'];
 
 /** Where the member's stage is: a project, or the Global team's general chat (no project). */
 export type MemberPlace = 'project' | 'global';

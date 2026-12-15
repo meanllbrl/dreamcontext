@@ -13,7 +13,7 @@ const GUARDED: Record<string, RegExp> = {
   'src/lib/builder-spawn.ts': /assertNotAppChat/,
   'src/lib/automations/verdict.ts': /assertNotAppChat/,
   'src/lib/automations/runner.ts': /assertNotAppChat/,
-  'src/server/telegram/room-agent.ts': /appChatRefusal/,
+  'src/server/rooms/runner.ts': /appChatRefusal/,
   'src/lib/agent-runtime/adapters/claude/spawn.ts': /assertNotAppChat/,
   'src/lib/agent-runtime/adapters/claude/surface-argv.ts': /assertNotAppChat\(session\)/,
 };

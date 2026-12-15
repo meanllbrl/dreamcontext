@@ -22,6 +22,9 @@
  * "On the Mac's stage" strip (the stage itself shows the pictures); the full brief beyond the
  * name never reaches the remote page; no console error.
  * Screenshots: $OUT/<label>-mac-1440.png, <label>-remote-1440.png, <label>-remote-1440-live.png.
+ *
+ * REAL TUNNEL: the scratch HOME opens none unless run with DREAMCONTEXT_VERIFY_REAL_TUNNEL=1.
+ * The scratch project is reachable from the internet while it runs.
  */
 
 import { spawn, spawnSync } from 'node:child_process';

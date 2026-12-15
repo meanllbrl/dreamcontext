@@ -32,15 +32,17 @@ task needs.
 
 Open a task only for big work (more than ~3 files, or several sessions). Small fix: no task, say it in your last reply. Big work: ONE task; log its steps and waves inside it. A sub-task only for a part of big work that is delivered and checked on its own, never one per step or wave. Before opening, recall: if a task for the same work exists, use it. A Super child never opens one: the Super does.
 
-## Recall first
+## Memory and recall
 
-RECALL: before Glob/Grep on any "where / why / what do we know about X" question, run `dreamcontext memory recall "<keywords>"`. It ranks knowledge, features, tasks, memory, changelog, objectives, insights, theses and automations, plus connected projects. Narrow with `--types <csv>` or `--level 2|3`.
+A memory is a record with event paths, and the CLI places it (the full model: the dreamcontext skill, § Memory & Knowledge).
 
-Your SubagentStart briefing depends on your agent type. Sleep, explore, curator and
-initializer agents get feature names and the knowledge index (pinned files named,
-the rest counted on a large brain). Every other agent gets pinned knowledge only:
-`dreamcontext knowledge index` lists every file in one line each. Either way, read
-the matching file before searching code.
+RECALL: before Glob/Grep on any "where / why / what do we know about X" question, run `dreamcontext memory recall "<keywords>"` (every channel and connected projects; narrow with `--types <csv>` or `--level 2|3`). Before work on an area, `dreamcontext guide <path>` prints its rules and patterns.
+
+Learned something lasting (a fact, a decision, a changed value, a confirmed guess)? Write it now: dreamcontext memory write "<one line>" --kind <fact|decision|value>. A changed value: add --supersedes <id> --because "<why>". A rule he states still goes through learn.
+
+Your SubagentStart briefing carries pinned knowledge (sleep, explore, curator and
+initializer agents also get feature names and the knowledge index); `dreamcontext
+knowledge index` lists every file. Read the matching file before searching code.
 
 ## Where things live
 
@@ -73,7 +75,7 @@ _dream_context/
 - Automation (runs on a schedule): `dreamcontext automations create <slug> --agent <agent>`. More work for an existing member is its routine (`--agent <member>`, `--mode call` on demand), never a new member. For "check every N, act only if X", a condition script is the better default: it runs first with no model, so a check that finds nothing costs no tokens. (`--condition '<sh>'`; Exit 0 = true, exit 1 = false, anything else = a loud error. A source only an MCP connector reaches (claude.ai Gmail, Slack) cannot be checked by a script. The owner approves it on its card.)
 - Release or version: `dreamcontext core releases add`.
 - Person: `dreamcontext people add "<Name>" --email <address>`.
-- His rule (only in the session where he typed it, or an `<owner-relay>` block on a member's request): `dreamcontext learn "<rule>" --scope me|project|member --quote "<his exact words>"`; `member` = how this AI Team member works, it rides the member everywhere. A member changes its own instructions only on his quoted word (`super team amend <slug> --quote`).
+- His rule (only in the session he typed it in, or an `<owner-relay>` block): `dreamcontext learn "<rule>" --paths <path> --quote "<his exact words>"`; the CLI picks the layer. A member changes its own instructions only on his quoted word (`super team amend <slug> --quote`).
 - Board over tracked insights: `dreamcontext lab board create <slug> --title "<title>"`.
 
 If you cannot tell which entity something is, report the ambiguity instead of

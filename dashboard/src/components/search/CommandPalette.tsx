@@ -13,7 +13,7 @@ import { recallNavTarget } from '../../lib/recallNav';
 import { useOverlayId } from '../../lib/useOverlayId';
 import { CommandModal, useListKeyboardNav } from './CommandModal';
 import type { Page } from '../layout/Sidebar';
-import { useCreateKnowledge, useKnowledgeList } from '../../hooks/useKnowledge';
+import { useCreateKnowledge, useKnowledgeFullText, useKnowledgeList } from '../../hooks/useKnowledge';
 import { searchKnowledge } from '../../pages/knowledge/knowledgeSearch';
 import './CommandPalette.css';
 
@@ -168,9 +168,12 @@ export function CommandPalette({ open, onClose, onNavigate }: CommandPaletteProp
   // Knowledge pages match at once on this device (C12: title before tags before text, a typo forgiven),
   // above the brain's ranked hits; a page found both ways shows once.
   const knowledge = useKnowledgeList();
+  // The list carries no bodies (C3): their text comes once a search is typed.
+  const fullText = useKnowledgeFullText(open && !intelligent && trimmed.length > 0);
+  const searchable = fullText.data ?? knowledge.data;
   const pageRows = useMemo<PaletteRow[]>(() => {
-    if (!open || intelligent || !trimmed || !knowledge.data) return [];
-    return searchKnowledge(knowledge.data, trimmed).map(({ page, snippet }) => ({
+    if (!open || intelligent || !trimmed || !searchable) return [];
+    return searchKnowledge(searchable, trimmed).map(({ page, snippet }) => ({
       vault: null,
       page: true,
       hit: {
@@ -179,7 +182,7 @@ export function CommandPalette({ open, onClose, onNavigate }: CommandPaletteProp
         body: '', level: 1, score: 0, rankScore: 0,
       },
     }));
-  }, [open, intelligent, trimmed, knowledge.data]);
+  }, [open, intelligent, trimmed, searchable]);
   const rows = useMemo<PaletteRow[]>(() => [
     ...pageRows,
     ...hits.filter((hit) => !(hit.type === 'knowledge' && pageRows.some((r) => r.hit.slug === hit.slug))).map((hit) => ({ hit, vault: null })),

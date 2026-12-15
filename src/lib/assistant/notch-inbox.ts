@@ -9,6 +9,7 @@ import { isSuperChild, superOfSession } from '../super/store.js';
 import { isHandedOverSuperSession, isMainWork, memberTurnOrigin, setOwnerWatchProbe, takeSuperEscalation } from '../super/inbox.js';
 import { memberOfSuperId } from '../super/store.js';
 import { getAgent } from '../agents/store.js';
+import { agentDisplayName } from '../agent-identity.js';
 import { NOTIFY_SOUND_OK } from '../automations/notifier.js';
 import { buildAppLink } from '../app-link.js';
 import { accountSwitchBanner, notchShowsNews } from '../notch-importance.js';
@@ -177,6 +178,19 @@ function clearFinishTimer(sessionId: string): void {
   finishTimers.delete(sessionId);
 }
 
+/**
+ * Is this chat's finished turn the owner's news at all? THE one rule, read by the notch below and
+ * by the phone's notifications (`handsfree/mac/push-notifier.ts` `turnIsNews`; owner 2026-12-11:
+ * the phone gets only notch-level events). Never news: the Assistant's own runs, a hand-off it
+ * ran (its end reaches him as the hand-off), and any Super's child (plan-r7 D16: a child's turn
+ * ends reach its Super, never the owner), whichever id the registry carries for it.
+ */
+export function finishIsOwnerNews(e: Pick<ChatEntry, 'sessionId' | 'conversationId' | 'origin'>): boolean {
+  if (e.origin === 'assistant' || isDelegatedSession(e.sessionId)) return false;
+  if (isSuperChild(e.sessionId) || (!!e.conversationId && isSuperChild(e.conversationId))) return false;
+  return true;
+}
+
 function onChange({ entry, from }: ChatChange): void {
   const id = entry.sessionId;
   if (entry.status === 'working' || entry.status === 'starting' || entry.status === 'asking') {
@@ -192,9 +206,7 @@ function onChange({ entry, from }: ChatChange): void {
   if (entry.status === 'gone') { clearFinishTimer(id); takeSuperEscalation(id); return; }
   // idle: a turn ended. Only a turn that was running is a finish (not a restored tab settling).
   if (entry.status !== 'idle' || from !== 'working') return;
-  if (entry.origin === 'assistant' || isDelegatedSession(id)) return;
-  // Handed over (plan-r7 D16): a child's turn ends reach the Super Agent, never the owner.
-  if (isSuperChild(id)) return;
+  if (!finishIsOwnerNews(entry)) return;
   clearFinishTimer(id);
   if (isHandedOverSuperSession(id)) {
     // A member's Super finishing a turn of main Super's work (`main:*`, plan-r10 1) is not his news.
@@ -215,7 +227,7 @@ function onChange({ entry, from }: ChatChange): void {
   const t = setTimeout(() => {
     finishTimers.delete(id);
     const now = getChat(id);
-    if (!now || now.status !== 'idle' || isDelegatedSession(id) || isSuperChild(id)) return;
+    if (!now || now.status !== 'idle' || !finishIsOwnerNews(now)) return;
     if (lookingAtSession() === id) return;
     recordFinished(now);
   }, FINISH_DEBOUNCE_MS);
@@ -250,7 +262,8 @@ function bannerParts(ev: FinishedEvent): { link: string | null; body: string } {
 function postSuperFinish(ev: FinishedEvent): void {
   if (!finishBanner) return;
   const { link, body } = bannerParts(ev);
-  try { finishBanner(`Super Agent · ${ev.vault}`, body || 'Replied.', link, undefined, notchShowsNews({ kind: 'super-reply' })); } catch { /* the notch row still stands */ }
+  // The project's main agent IS the project (agent-identity.ts): its name, never "Super Agent".
+  try { finishBanner(agentDisplayName({ target: 'super', projectName: ev.vault }), body || 'Replied.', link, undefined, notchShowsNews({ kind: 'super-reply' })); } catch { /* the notch row still stands */ }
 }
 
 /** A member Super's reply to him: titled with the member, with sound (plan r4 D6). */

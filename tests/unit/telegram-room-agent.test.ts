@@ -14,6 +14,7 @@ import fg from 'fast-glob';
 import { parseRoomOutput, roomAgentArgs, roomRecallBlock } from '../../src/server/telegram/room-agent.js';
 import { QUICK_DOT_DENY_GLOBS, QUICK_READABLE_GLOBS, quickReadable } from '../../src/lib/whiteboards/quick-readable.js';
 import { QUICK_SECRET_FILES } from '../../src/lib/whiteboards/quick-memory.js';
+import { roomDirs } from '../../src/lib/telegram/config.js';
 
 const MARK = 'ZEBERCET-GIZLI-ISARET';
 let tmp: string;
@@ -80,6 +81,29 @@ describe('the room envelope (G5)', () => {
     expect(args.join(' ')).not.toContain('dreamcontext super');
     expect(roomAgentArgs({ system: 'S', user: 'U', brainReal: '/v', resume: null })).not.toContain('--resume');
   });
+
+  it('nothing ticked: no --mcp-config, no MCP tool; ticked tools ride inside the ONE --allowedTools list with their config (slack-izin-profili G5)', () => {
+    const allowedOf = (args: string[]) => args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--disallowedTools'));
+    // Nothing ticked (or a tool list without its config): exactly the room envelope above.
+    for (const o of [{}, { tools: [] as string[], mcpConfig: '/h/rooms/x/mcp.json' }, { tools: ['mcp__neonbi__get_app_metrics'], mcpConfig: null }]) {
+      const args = roomAgentArgs({ system: 'S', user: 'U', brainReal: '/v', resume: null, ...o });
+      expect(args).not.toContain('--mcp-config');
+      expect(args.some((a) => a.startsWith('mcp__'))).toBe(false);
+    }
+    const args = roomAgentArgs({
+      system: 'S', user: 'U', brainReal: '/v', resume: null, mcpConfig: '/h/rooms/x/mcp.json',
+      tools: ['mcp__neonbi__get_app_metrics', 'mcp__neonbi__*', 'mcp__neonbi', 'Write', 'Bash(rm:*)'],
+    });
+    expect(args[args.indexOf('--mcp-config') + 1]).toBe('/h/rooms/x/mcp.json');
+    expect(args).toContain('--strict-mcp-config');
+    expect(args.filter((a) => a === '--allowedTools')).toHaveLength(1);
+    const allowed = allowedOf(args);
+    // Only the ticked tool by its full name: never a server wildcard, never Write/Edit, never more Bash.
+    expect(allowed.filter((a) => a.startsWith('mcp__'))).toEqual(['mcp__neonbi__get_app_metrics']);
+    expect(allowed.some((a) => /^(Write|Edit|NotebookEdit)\b/.test(a))).toBe(false);
+    expect(allowed.filter((a) => a.startsWith('Bash('))).toEqual(['Bash(dreamcontext memory recall:*)']);
+    expect(args[args.indexOf('--tools') + 1]).toBe('Read,Grep,Glob,Bash');
+  });
 });
 
 describe('what a room can read (G6, the leak fixture)', () => {
@@ -98,6 +122,27 @@ describe('what a room can read (G6, the leak fixture)', () => {
       expect(quickReadable(p), p).toBe(false);
     }
     expect(open.some((p) => p.includes('..'))).toBe(false);
+  });
+
+  it('the people profiles and the generated mcp.json are outside every allow rule and outside the room\'s cwd (slack-izin-profili G3)', () => {
+    const home = join(tmp, 'home');
+    const scope = '0123456789abcdef';
+    // The planted markers: the access store, its cards, and a room's generated MCP config.
+    const people = join(home, '.dreamcontext', 'access', scope, 'people.json');
+    mkdirSync(join(people, '..'), { recursive: true });
+    writeFileSync(people, JSON.stringify({ note: MARK }));
+    writeFileSync(join(people, '..', 'cards.json'), JSON.stringify({ note: MARK }));
+    const dirs = roomDirs(scope, 'super', -1001234567, home);
+    const mcp = join(dirs.base, 'mcp.json');
+    writeFileSync(mcp, JSON.stringify({ mcpServers: { neonbi: { env: { KEY: MARK } } } }));
+    // The cwd (open to Read/Grep/Glob under dontAsk) holds neither, and neither is under it.
+    for (const p of [people, mcp]) expect(relative(dirs.cwd, p).startsWith('..'), p).toBe(true);
+    // Every path an allow rule names is inside the brain; home's .dreamcontext is not.
+    const args = roomAgentArgs({ system: 'S', user: 'U', brainReal, resume: null, home, tools: ['mcp__neonbi__get_app_metrics'], mcpConfig: mcp });
+    const allowed = args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--disallowedTools'));
+    for (const a of allowed.filter((x) => /^(Read|Grep|Glob)\(/.test(x))) expect(a.includes(brainReal), a).toBe(true);
+    expect(allowed.some((a) => a.includes('.dreamcontext'))).toBe(false);
+    expect(relative(brainReal, people).startsWith('..')).toBe(true);
   });
 
   it('a knowledge page and a task file are open', () => {

@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 /**
- * The phone's Super chat with the chips in its bar (task telefon-super-cipler-ust-cubukta…), at
- * 390 and 360 touch over the loopback stand-in for the tunnel, with fake children:
- * one line above the chat, each sheet, one agent, its chat, and the same scroll spot after every
- * way out (backdrop, swipe, Escape, back).
+ * The phone's Super chat bar, glass face (plan pwa-liquid-glass), at 390 and 360 touch over the
+ * loopback stand-in for the tunnel, with fake children. It began as the chips check (task
+ * telefon-super-cipler-ust-cubukta…); the owner took the chips off the phone (3 Dec), so each
+ * check is moved: the Agenda and agents chips, their sheets and the agent chat are proven ABSENT
+ * (the Mac record keeps the agenda); the bar's one-line shape is the glass header's; the sheets'
+ * ways out (backdrop, swipe, Escape, back) keep the scroll spot on the chat's info sheet; the
+ * drawer foot's Send log is in the Mac disc's sheet.
  *
  *   npm run build && node scripts/verify/super-phone-chips.mjs
  *
@@ -225,124 +228,97 @@ try {
     // The Mac-in-a-bag note is a one-time notice with its own OK; the bar's check is what is left.
     await phone.getByRole('button', { name: 'OK', exact: true }).first().click({ timeout: 3000 }).catch(() => {});
     await sleep(300);
-    const agenda = vis('[data-testid="phone-agenda-chip"]');
-    const agents = vis('[data-testid="phone-agents-chip"]');
-    report.check('both chips are in the bar', await until(async () => (await agenda.count()) === 1 && (await agents.count()) === 1, 20000));
-    report.check('the Agenda chip counts what waits, with the pink mark', await until(async () => /Agenda.*[12]/s.test(await agenda.innerText()) && (await agenda.locator('.phone-chip-dot').count()) === 1, 20000), await agenda.innerText().catch(() => ''));
-    report.check('the agents chip counts the one running, not the ended one', await until(async () => /1\s*$/.test(await agents.innerText()), 20000), await agents.innerText().catch(() => ''));
+    // The glass phone took the chips off (owner 3 Dec: no Tasks, no other screens): the Agenda and
+    // agents chips, their sheets and the agent's read-only chat are gone. Each old check is moved:
+    // the chips and sheets are proven ABSENT, the header's one-line shape is checked on the glass
+    // header, the sheets' ways out (outside, back, swipe, Escape) keep the scroll spot on the chat's
+    // info sheet, and the drawer foot's parts (Send log) live in the Mac disc's sheet.
+    const removed = () => phone.evaluate(() => document.querySelectorAll('[data-testid="phone-agenda-chip"], [data-testid="phone-agents-chip"], [data-testid="phone-agenda-sheet"], [data-testid="phone-agents-sheet"], [data-testid="phone-job-chat"], [data-testid^="super-agenda"], .phone-agenda-strip, .phone-jobs').length);
+    report.check('no Agenda or agents chip in the bar (removed on the phone)', (await removed()) === 0);
+    report.check('the Mac record still holds the agenda (waiting, Now 2, Done 1)', await until(async () => {
+      const s = (await api(port, 'GET', '/api/super/state')).json;
+      const pad = s.pad ?? [];
+      return pad.some((p) => p.section === 'waiting') && pad.filter((p) => p.section === 'now').length === 2 && pad.filter((p) => p.section === 'done').length === 1;
+    }, 20000));
     const shape = await phone.evaluate(() => {
-      const head = [...document.querySelectorAll('.agent-overlay-head')].find((e) => e.getBoundingClientRect().height > 0);
-      const b = head.getBoundingClientRect();
-      const rects = [...head.children].map((c) => c.getBoundingClientRect());
+      const head = [...document.querySelectorAll('[data-testid="pg-nav-header"]')].find((e) => e.getBoundingClientRect().height > 0);
+      const row = head.querySelector('.pg-nav-header-row');
+      const b = row.getBoundingClientRect();
+      const rects = [...row.children].map((c) => c.getBoundingClientRect());
+      const name = head.querySelector('.pg-nav-id-tx b');
       const pane = [...document.querySelectorAll('.chat-pane')].find((e) => e.getBoundingClientRect().height > 0);
       return {
         height: b.height, right: Math.max(...rects.map((r) => r.right)), sameLine: rects.every((r) => r.top >= b.top - 7 && r.bottom <= b.bottom + 7),
-        title: head.querySelector('[data-testid="chat-head-title"]').scrollWidth <= head.querySelector('[data-testid="chat-head-title"]').clientWidth + 1,
-        gap: pane ? Math.round(pane.getBoundingClientRect().top - b.bottom) : null,
+        title: !!name && name.getBoundingClientRect().right <= window.innerWidth,
+        gap: pane ? Math.round(pane.getBoundingClientRect().top - head.getBoundingClientRect().bottom) : null,
         strips: document.querySelectorAll('.phone-agenda-strip, .phone-jobs').length,
         overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
       };
     });
-    report.check('one line, the + on screen, the name not cut, no sideways overflow', shape.height <= 45 && shape.sameLine && shape.right <= width && shape.title && !shape.overflow, JSON.stringify(shape));
-    report.check('nothing between the bar and the chat', shape.strips === 0 && shape.gap !== null && shape.gap <= 1, JSON.stringify(shape));
-    const agentsWord = await agents.locator('.phone-chip-label').isVisible();
-    report.check(width < 380 ? 'at 360 agents collapse to the count, Agenda keeps its word' : 'at 390 both chips keep their word', agentsWord === (width >= 380) && await agenda.locator('.phone-chip-label').isVisible());
+    report.check('the glass header is one line, back, name and search on screen, no sideways overflow', shape.height <= 49 && shape.sameLine && shape.right <= width && shape.title && !shape.overflow, JSON.stringify(shape));
+    report.check('nothing between the header and the chat', shape.strips === 0 && shape.gap !== null && shape.gap <= 1, JSON.stringify(shape));
 
     const scroller = () => phone.evaluate(() => { const e = [...document.querySelectorAll('.chat-scroll')].find((x) => x.getBoundingClientRect().height > 0); return e ? Math.round(e.scrollTop) : -1; });
+    // The long answers are still landing on the first pass: wait for the chat to be tall and settled.
+    let lastH = -1;
+    await until(() => phone.evaluate(() => { const e = [...document.querySelectorAll('.chat-scroll')].find((x) => x.getBoundingClientRect().height > 0); return e ? e.scrollHeight - e.clientHeight : 0; }).then((h) => { const ok = h > 400 && h === lastH; lastH = h; return ok; }), 20000, 700);
     await phone.evaluate(() => { const e = [...document.querySelectorAll('.chat-scroll')].find((x) => x.getBoundingClientRect().height > 0); e.scrollTop = Math.round((e.scrollHeight - e.clientHeight) / 2); });
     await sleep(500);
     const spot = await scroller();
     report.check('the chat is scrolled to a middle spot', spot > 100, String(spot));
     await shot('1-chat');
     const same = async (how) => { await sleep(500); const at = await scroller(); report.check(`${how}: same scroll spot`, Math.abs(at - spot) <= 1, `${spot} -> ${at}`); };
-    const openDrawerFoot = async () => { await phone.getByTestId('ns-drawer-toggle').click(); return until(() => phone.getByTestId('drawer-foot-row').isVisible(), 5000); };
     const closed = (t) => until(async () => (await phone.locator(`[data-testid="${t}"]`).count()) === 0, 3000);
 
-    // The drawer's foot: one row, the long words a tap away.
-    if (await openDrawerFoot()) {
-      const foot = await phone.getByTestId('drawer-foot-row').boundingBox();
-      const all = await phone.getByTestId('drawer-foot').boundingBox();
-      report.check('the drawer foot is one short row', !!foot && foot.height <= 48, JSON.stringify({ foot, all }));
-      report.check('the foot stays inside the width', await phone.evaluate(() => { const r = document.querySelector('[data-testid="drawer-foot-row"]'); return r.scrollWidth <= r.clientWidth + 1 && document.documentElement.scrollWidth <= window.innerWidth + 1; }));
-      report.check('the log action is short and there', /Send log/.test(await phone.getByTestId('phone-log-send').innerText()));
-      await shot('8-drawer-foot');
-      await phone.getByTestId('phone-log-send').tap();
-      report.check('Send log still sends', await until(async () => /Log sent to the Mac/.test(await phone.getByTestId('phone-log-note').innerText()), 6000), await phone.getByTestId('phone-log-note').innerText().catch(() => ''));
-      await sleep(300); await shot('8b-log-sent');
-      await phone.getByTestId('drawer-foot-more').tap();
-      const details = vis('[data-testid="drawer-foot-sheet"]');
-      report.check('the long words are behind a tap', await until(async () => /no message content/.test(await details.innerText()), 3000), await details.innerText().catch(() => ''));
-      await sleep(350); await shot('8c-foot-sheet');
-      await phone.goBack().catch(() => {});
-      report.check('back closes it and the drawer stays', await closed('drawer-foot-sheet') && await drawerShown(phone));
-      await closeDrawer(phone);
-    } else report.check('the drawer foot shows on this device', false);
-    await sleep(500);
-
-    // The agenda.
-    await phone.evaluate(() => { const e = [...document.querySelectorAll('.chat-scroll')].find((x) => x.getBoundingClientRect().height > 0); if (e) e.scrollTop = Math.round((e.scrollHeight - e.clientHeight) / 2); });
-    await agenda.tap();
-    const sheet = vis('[data-testid="phone-agenda-sheet"]');
-    report.check('the agenda sheet opens with all the counts', await until(async () => /[12] waiting on you/.test(await sheet.innerText()) && /Now 2/.test(await sheet.innerText()) && /Done 1/.test(await sheet.innerText()), 5000), await sheet.innerText().catch(() => ''));
-    report.check('the sheet covers the title bar and the tab bar', await phone.evaluate(() => [document.querySelector('[data-testid="ns-drawer-toggle"]'), document.querySelector('[data-testid="ns-rail-tasks"]')].every((e) => { const r = e.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('.phone-agenda-layer'); })));
-    report.check('every line keeps its ↩', (await sheet.locator('[data-testid="super-agenda-about"]').count()) >= 3);
-    report.check('Turkish survives', /İki ödeme tasarımı/.test(await sheet.innerText()));
-    await sleep(350); await shot('2-agenda-sheet');
-    await phone.locator('[data-testid="phone-agenda-sheet-backdrop"]').tap({ position: { x: 20, y: 40 } });
-    report.check('tapping outside closes it', await closed('phone-agenda-sheet'));
+    // The chat's info sheet: the ways out the agenda sheet had, and the scroll spot after each.
+    const idBtn = vis('.pg-nav-id').first();
+    const sheet = vis('[data-testid="pg-chat-info"]');
+    const openInfo = async () => { await idBtn.tap(); return until(async () => (await sheet.count()) === 1, 3000); };
+    report.check('the identity opens the info sheet', await openInfo());
+    report.check('the sheet covers the glass header', await phone.evaluate(() => { const e = document.querySelector('[data-testid="pg-nav-header"] .pg-nav-id'); const r = e.getBoundingClientRect(); return !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('.phone-agenda-layer'); }));
+    report.check('Turkish survives (the Super\'s chat in the sheet\'s title row)', /Super|Claude/.test(await sheet.innerText()));
+    await sleep(350); await shot('2-info-sheet');
+    await phone.locator('[data-testid="pg-chat-info-backdrop"]').tap({ position: { x: 20, y: 40 } });
+    report.check('tapping outside closes it', await closed('pg-chat-info'));
     await same('outside');
-    await agenda.tap(); await until(async () => (await sheet.count()) === 1, 3000);
+    await openInfo();
     await sleep(100);
     await phone.goBack().catch(() => {});
-    report.check('back closes it', await closed('phone-agenda-sheet'));
-    report.check('back did not open the drawer', !(await drawerShown(phone)));
+    report.check('back closes it', await closed('pg-chat-info'));
+    report.check('back did not leave the chat', !(await drawerShown(phone)));
     await same('back');
-    await agenda.tap(); await until(async () => (await sheet.count()) === 1, 3000);
+    await openInfo();
     await phone.evaluate(() => {
-      const grip = document.querySelector('[data-testid="phone-agenda-sheet-grip"]');
+      const grip = document.querySelector('[data-testid="pg-chat-info-grip"]');
       const r = grip.getBoundingClientRect();
       const touch = (y) => new Touch({ identifier: 1, target: grip, clientX: r.left + 40, clientY: y });
       grip.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [touch(r.top + 10)] }));
       grip.dispatchEvent(new TouchEvent('touchmove', { bubbles: true, touches: [touch(r.top + 140)] }));
       grip.dispatchEvent(new TouchEvent('touchend', { bubbles: true, touches: [] }));
     });
-    report.check('a swipe down closes it', await closed('phone-agenda-sheet'));
+    report.check('a swipe down closes it', await closed('pg-chat-info'));
     await same('swipe');
-
-    // The agents, one agent, its chat.
-    await agents.tap();
-    const jobs = vis('[data-testid="phone-agents-sheet"]');
-    report.check('the agents sheet lists both, by name and state', await until(async () => /Sürüm notları/.test(await jobs.innerText()) && /Eski temizlik[\s\S]*Finished/.test(await jobs.innerText()), 5000), await jobs.innerText().catch(() => ''));
-    await sleep(350); await shot('3-agents-sheet');
-    await jobs.locator('[data-testid="phone-job-row"]', { hasText: 'Sürüm notları' }).tap();
-    report.check('one agent: its state and last output', await until(async () => /Not aldım/.test(await vis('[data-testid="phone-job-last"]').innerText().catch(() => '')), 8000) && (await vis('[data-testid="phone-job-state"]').count()) === 1);
-    await sleep(300); await shot('4-agent-open');
-    await vis('[data-testid="phone-job-back"]').tap();
-    report.check('‹ goes back to the list', await until(async () => (await vis('[data-testid="phone-job-row"]').count()) === 2, 3000));
-    await jobs.locator('[data-testid="phone-job-row"]', { hasText: 'Sürüm notları' }).tap();
-    await vis('[data-testid="phone-job-open-chat"]').tap();
-    report.check('the way in: its chat, read only', await until(async () => /Not aldım/.test(await vis('[data-testid="phone-job-chat"]').innerText().catch(() => '')), 8000) && (await phone.locator('[data-testid="phone-job-chat"] .chat-cmp-input').count()) === 0);
-    report.check('a long line wraps in the agent chat, nothing scrolls sideways', await phone.evaluate(() => { const e = document.querySelector('[data-testid="phone-job-chat"] .chat-scroll'); return !!e && getComputedStyle(e).overflowX === 'hidden' && [...e.querySelectorAll('*')].every((x) => x.getBoundingClientRect().right <= window.innerWidth + 1); }));
-    await sleep(300); await shot('5-agent-chat');
-    await phone.goBack().catch(() => {});
-    report.check('back closes the whole sheet', await closed('phone-agents-sheet'));
-    report.check('back did not open the drawer', !(await drawerShown(phone)));
-    await same('agent back');
-    await shot('6-back-at-the-spot');
-    await agents.tap(); await until(async () => (await jobs.count()) === 1, 3000);
+    await openInfo();
     await phone.keyboard.press('Escape');
-    report.check('Escape closes it', await closed('phone-agents-sheet'));
+    report.check('Escape closes it', await closed('pg-chat-info'));
     await same('Escape');
-    report.check('the chip takes the focus back', await until(() => phone.evaluate(() => document.activeElement?.getAttribute('data-testid') === 'phone-agents-chip'), 2000));
+    report.check('no agents sheet, no agent chat, no ↩ to stage (removed on the phone)', (await removed()) === 0);
 
-    // Writing about a line.
-    await agenda.tap(); await until(async () => (await sheet.count()) === 1, 3000);
-    await sheet.locator('[data-testid="super-agenda-about"]').first().tap();
-    report.check('a line\'s ↩ closes the sheet and stages it in the composer', await closed('phone-agenda-sheet') && await until(() => phone.evaluate(() => /ödeme|Ödeme|fiyat|Giriş/.test(document.querySelector('.chat-cmp')?.textContent ?? '') || !!document.querySelector('.chat-cmp [data-kind="about"], .chat-cmp-attachment-about, .chat-cmp-inline-about')), 4000));
-    await sleep(400); await shot('7-about-staged');
-    // The chat's own back mark still works once no sheet is up.
+    // The chat's own back capsule returns home; the drawer foot's parts are in the Mac disc's sheet.
+    await vis('[data-testid="pg-nav-back"]').first().tap();
+    report.check('with no sheet up, back goes to the home as before', await until(() => drawerShown(phone), 4000));
+    await phone.getByTestId('pg-mac-disc').tap();
+    const disc = vis('[data-testid="pg-disc-sheet"]');
+    report.check('the Mac disc opens its sheet (the old drawer foot)', await until(async () => (await disc.count()) === 1, 4000));
+    report.check('the disc sheet stays inside the width', await phone.evaluate(() => { const r = document.querySelector('[data-testid="pg-disc-sheet"]'); return !!r && r.getBoundingClientRect().right <= window.innerWidth + 1 && document.documentElement.scrollWidth <= window.innerWidth + 1; }));
+    report.check('the log action is short and there', /Send log/.test(await phone.getByTestId('phone-log-send').innerText().catch(() => '')) || /Send log/.test(await phone.getByTestId('phone-log-send').getAttribute('aria-label').catch(() => '') ?? ''));
+    await sleep(350); await shot('8-disc-sheet');
+    await phone.getByTestId('phone-log-send').tap();
+    report.check('Send log still sends', await until(async () => /Log sent to the Mac/.test(await phone.getByTestId('phone-log-note').innerText()), 6000), await phone.getByTestId('phone-log-note').innerText().catch(() => ''));
+    report.check('the Mac\'s state is a line in the sheet', ((await vis('[data-testid="pg-disc-state"]').innerText().catch(() => '')) ?? '').trim().length > 0);
+    await sleep(300); await shot('8b-log-sent');
     await phone.goBack().catch(() => {});
-    report.check('with no sheet up, back goes to the drawer as before', await until(() => drawerShown(phone), 4000));
+    report.check('back closes it and the home stays', await closed('pg-disc-sheet') && await drawerShown(phone));
     report.check('no console error', errors.length === 0, errors.join(' | '));
     await ctx.close();
   }

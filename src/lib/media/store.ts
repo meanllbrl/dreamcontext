@@ -63,6 +63,33 @@ export interface MediaRecord {
   caption: string;
   /** The owner's (or agent's) words around the picture where it was seen. */
   context: string;
+  /** A Studio asset's index picture (plan studio-video C6): which asset, kind and version it stands for. */
+  asset?: MediaAsset;
+  /** The prompt a generated version came from (cut to {@link MAX_CONTEXT_CHARS}). */
+  prompt?: string;
+  /** The asset's tags (at most {@link MAX_TAGS}, each a subject's canonical form). */
+  tags?: string[];
+  /** A video's length. */
+  durationMs?: number;
+}
+
+export interface MediaAsset { slug: string; kind: 'image' | 'video'; version: number }
+export const MAX_TAGS = 20;
+const ASSET_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,99}$/;
+
+function readAssetField(v: unknown): MediaAsset | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const a = v as Record<string, unknown>;
+  if (typeof a.slug !== 'string' || !ASSET_SLUG_RE.test(a.slug)) return undefined;
+  if (a.kind !== 'image' && a.kind !== 'video') return undefined;
+  if (typeof a.version !== 'number' || !Number.isInteger(a.version) || a.version < 1) return undefined;
+  return { slug: a.slug, kind: a.kind, version: a.version };
+}
+
+export function cleanRecordTags(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out = [...new Set(v.filter((t): t is string => typeof t === 'string').map(normalizeSubject).filter(Boolean))].slice(0, MAX_TAGS);
+  return out.length ? out : undefined;
 }
 
 const ID_RE = /^[0-9a-f]{12}$/;
@@ -152,6 +179,10 @@ function parseRecord(id: string, raw: string): MediaRecord | null {
     captionUsd: typeof d.caption_usd === 'number' ? d.caption_usd : undefined,
     caption: section('Caption'),
     context: section('Words'),
+    ...(readAssetField(d.asset) ? { asset: readAssetField(d.asset) } : {}),
+    ...(str(d.prompt) ? { prompt: str(d.prompt)!.slice(0, MAX_CONTEXT_CHARS) } : {}),
+    ...(cleanRecordTags(d.tags) ? { tags: cleanRecordTags(d.tags) } : {}),
+    ...(typeof d.duration_ms === 'number' && Number.isFinite(d.duration_ms) && d.duration_ms >= 0 ? { durationMs: Math.round(d.duration_ms) } : {}),
   };
 }
 
@@ -172,6 +203,10 @@ function serialize(r: MediaRecord): string {
     ...(r.kept ? { kept: r.kept } : {}),
     ...(r.captionBy ? { caption_by: r.captionBy } : {}),
     ...(r.captionUsd !== undefined ? { caption_usd: r.captionUsd } : {}),
+    ...(r.asset ? { asset: { slug: r.asset.slug, kind: r.asset.kind, version: r.asset.version } } : {}),
+    ...(r.prompt ? { prompt: r.prompt.slice(0, MAX_CONTEXT_CHARS) } : {}),
+    ...(r.tags && r.tags.length ? { tags: r.tags.slice(0, MAX_TAGS) } : {}),
+    ...(r.durationMs !== undefined ? { duration_ms: r.durationMs } : {}),
   };
   // A line of the text that starts like a section heading would cut the section on read.
   const safe = (t: string): string => t.trim().replace(/^##(?=\s)/gm, '#\u200b#');

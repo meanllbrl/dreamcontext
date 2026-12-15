@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { sanitizeModel } from '../claude-args.js';
 import { MAX_BRIEF, MAX_TITLE, SUPER_SLUG_RE, TASK_SLUG_RE, type SuperChildTool } from './types.js';
 import { parseMcpNames } from './lean-mcp.js';
+import { ownerBrief } from './owner-brief.js';
 
 /**
  * One job as `super delegate`, `super pool add` and `delegate --from` take it (plan r4 D9): ONE
@@ -89,7 +90,8 @@ export function parseJob(b: Record<string, unknown>): { job: Job } | { error: st
   const jobKind = str(b.job);
   if (jobKind && jobKind !== 'sleep') return { error: 'job must be sleep' };
   const sleep = jobKind === 'sleep' || b.sleep === true;
-  const brief = oneLine(str(b.brief) ?? '').slice(0, MAX_BRIEF);
+  // The brief is his title for the job: never the mode, model or effort (owner-brief.ts, C4).
+  const brief = ownerBrief(oneLine(str(b.brief) ?? '')).slice(0, MAX_BRIEF);
   const title = (brief || firstLine(prompt, 60)).slice(0, MAX_TITLE);
   return {
     job: {

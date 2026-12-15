@@ -1,6 +1,5 @@
 import { syncRoutineNeeds } from '../../lib/super/inbox.js';
 import { isCodexAccountId } from '../../lib/t3-bridge/accounts.js';
-import { defaultToolId, getAdapter } from '../../lib/agent-runtime/index.js';
 import { telegramHub } from '../telegram/hub.js';
 import { deleteRoutine } from '../member-delete.js';
 import { IncomingMessage, ServerResponse } from 'node:http';
@@ -39,7 +38,7 @@ import {
   automationPath,
   getRunTarget,
   pathOccupied,
-  readManifestParts, runAccountIdOk, approveMadeHere } from '../../lib/automations/store.js';
+  readManifestParts, readToolChoice, approveMadeHere } from '../../lib/automations/store.js';
 import { getAgent, removeAgent } from '../../lib/agents/store.js';
 import { ownerEdit } from '../../lib/agents/amendments.js';
 import { agentKeyOf, readManifestFrontmatter } from '../../lib/agents/slot.js';
@@ -50,7 +49,7 @@ import { runLeavesNoSession, wouldStickToSession } from '../../lib/automations/l
 import { listRunSidecars } from '../../lib/automations/store.js';
 import type { AppRunBrief } from '../../lib/apps/brief.js';
 import { resolveRunSession, readSessionDigest } from '../../lib/automations/session.js';
-import { foreignRunEvidence } from '../../lib/automations/session-registry.js';
+import { foreignRunEvidence, readAutomationSession } from '../../lib/automations/session-registry.js';
 import {
   approvalFields,
   changedApprovalFields,
@@ -138,7 +137,9 @@ import {
   type ThreadEntry,
   type Weekday,
   THREAD_TEXT_MAX_CHARS,
+  postOf,
 } from '../../lib/automations/types.js';
+import { fromOwnerPage } from './assistant.js';
 
 /** Does `slug` name a board that exists in this brain? Only through
  *  `resolveWhiteboardPath`, which refuses an invalid slug, a symlink and an
@@ -510,6 +511,9 @@ export async function handleAutomationsShow(
         // Hashed when set, LAST (super-rutin): a turn of the Super itself, and where the result goes.
         target: manifest.target ?? '',
         reply: manifest.reply ?? '',
+        // Hashed when non-empty, LAST (slack-izin-profili C5): the groups and channels the ok summary
+        // is also posted to. A reviewer must see a group or channel appear.
+        post: manifest.post ?? [],
         // Hashed when set, LAST (kosullu-otomasyon): the script a scheduled fire runs before any
         // agent wakes, and which verdict wakes it. The reviewer reads the whole script here.
         condition: manifest.condition ?? null,
@@ -579,7 +583,7 @@ export async function handleAutomationsSession(
       sendError(res, 400, 'bad_run', 'run must be a positive integer (1 = most recent).');
       return;
     }
-    const resolved = resolveRunSession(readAutomationCache(contextRoot, manifest.slug), { runNumber });
+    const resolved = resolveRunSession(readAutomationCache(contextRoot, manifest.slug), { runNumber, slug: manifest.slug, projectRoot: dirname(contextRoot) });
     if (!resolved) {
       sendJson(res, 200, { session: null });
       return;
@@ -588,7 +592,8 @@ export async function handleAutomationsSession(
     // only once a session has produced a turn, and a run that never reached a
     // session has no id at all. The client renders the difference.
     // The cache is synced: its id opens a transcript only when this machine bound it to this slug.
-    const sessionId = offerableSession(manifest.slug, resolved.sessionId);
+    const sessionId = resolved.transcriptPath && resolved.sessionId
+      ? readAutomationSession(manifest.slug, resolved.sessionId) : null;
     const transcriptPath = sessionId ? resolved.transcriptPath : null;
     const digest = transcriptPath ? readSessionDigest(transcriptPath) : null;
     const phone = isPhoneSocket(req);
@@ -1101,23 +1106,6 @@ function readMode(v: unknown): AutomationMode | undefined {
   throw new AutomationError(`Invalid mode — must be one of: ${AUTOMATION_MODES.join(', ')}.`);
 }
 
-/** The tool and account a save asks for. Absent stays; `''` or null is Claude / no pin. */
-function readToolChoice(body: Record<string, unknown>): { tool: string | null | undefined; account: string | null | undefined } {
-  const t = body.tool;
-  // Any registered tool (plan gemini-esitlik D2): the default one (Claude) saves as null, every other
-  // one by its stored id (`gemini` as `antigravity`).
-  const adapter = typeof t === 'string' && t ? getAdapter(t) : null;
-  if (t !== undefined && t !== null && t !== '' && !adapter) throw new AutomationError('Invalid tool: Claude, Codex or Antigravity.');
-  const stored = adapter && adapter.id !== defaultToolId() ? adapter.storedIds[0] ?? adapter.id : null;
-  const a = body.account;
-  // No tool (or Claude): a pinned account is read as a Codex account id, as before.
-  const accountTool = stored ?? 'codex';
-  if (a !== undefined && a !== null && a !== '' && !(typeof a === 'string' && runAccountIdOk(accountTool, a))) throw new AutomationError('Invalid account.');
-  return {
-    tool: t === undefined ? undefined : stored,
-    account: a === undefined ? undefined : (a as string) || null,
-  };
-}
 
 function readEffort(v: unknown): EffortLevel | null | undefined {
   if (v === undefined) return undefined;
@@ -1146,6 +1134,21 @@ function readSlots(v: unknown): ScheduleSlot[] | undefined {
   if (!Array.isArray(v)) throw new AutomationError('Invalid slots — expected a list.');
   if (v.length === 0) throw new AutomationError('Add at least one time, or switch the agent to on-call.');
   return v as ScheduleSlot[];
+}
+
+/**
+ * "Where should the result go?" (slack-izin-profili C5): absent leaves it, an array replaces it
+ * ([] clears it). Unknown entries are dropped by the store's own reader.
+ */
+function readPost(v: unknown): string[] | undefined {
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v)) throw new AutomationError('Invalid post: expected a list of groups and channels.');
+  return postOf(v);
+}
+
+/** A save that adds a group or channel the result was not posted to before (more leaves the Mac). */
+function postWidens(before: readonly string[] | undefined, next: readonly string[] | undefined): boolean {
+  return !!next && next.some((p) => !(before ?? []).includes(p));
 }
 
 function readTimeout(v: unknown): number | undefined {
@@ -1415,6 +1418,13 @@ export async function handleAutomationsUpdate(
         'This save would replace the prompt with its first 600 characters. Reopen the agent so the full prompt loads, then save again.');
       return;
     }
+    // A new group or channel for the result needs the owner's own click (the key only his windows
+    // hold); dropping one does not. Checked before anything is written.
+    const post = readPost(body.post);
+    if (postWidens(current.post, post) && !fromOwnerPage(req)) {
+      sendError(res, 403, 'owner_key_required', 'Only the owner\'s own click in the app sends a routine\'s result to a group or channel.');
+      return;
+    }
     const model = body.model === undefined ? undefined : (str(body.model) ?? null);
     const effort = readEffort(body.effort);
     const { tool, account } = readToolChoice(body);
@@ -1459,6 +1469,8 @@ export async function handleAutomationsUpdate(
       job,
       // The dialog's "Telegram'a da gelsin" tick / "Cevap nereye" (super-rutin).
       reply: str(body.reply) as UpdateAutomationInput['reply'],
+      // "Where should the result go?" (slack-izin-profili C5).
+      post,
     });
     const stamped = approveUnlessUnseenSoul(contextRoot, before, manifest);
     sendJson(res, 200, {
@@ -1506,10 +1518,16 @@ function updateSplitTarget(
   if (current.runKind === 'agent' && identityIn.job !== undefined) {
     throw new AutomationError('A job belongs to an automation that picks an agent. This one has no job of its own.');
   }
+  // A routine with its own model or effort (a cheap model for one job) keeps the dialog's edit of
+  // it as its own: it never becomes the member's for every other routine.
+  const parts = current.runKind === 'automation' ? (() => { try { return readManifestParts(current.path); } catch { return null; } })() : null;
+  const ownJob = parts?.kind === 'bound' ? parts.job : null;
+  const ownModel = ownJob?.model && identityIn.model !== undefined ? identityIn.model : undefined;
+  const ownEffort = ownJob?.effort && identityIn.effort !== undefined ? identityIn.effort : undefined;
   const identity: AgentIdentityPatch = {};
   if (identityIn.prompt !== undefined) identity.prompt = identityIn.prompt;
-  if (identityIn.model !== undefined) identity.model = identityIn.model;
-  if (identityIn.effort !== undefined) identity.effort = identityIn.effort;
+  if (identityIn.model !== undefined && ownModel === undefined) identity.model = identityIn.model;
+  if (identityIn.effort !== undefined && ownEffort === undefined) identity.effort = identityIn.effort;
   if (identityIn.tool !== undefined) identity.tool = identityIn.tool;
   if (identityIn.account !== undefined) identity.account = identityIn.account;
   if (current.runKind === 'agent' && str(body.title) !== undefined) identity.title = str(body.title);
@@ -1532,6 +1550,9 @@ function updateSplitTarget(
     enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
     review: str(body.review) as UpdateAutomationInput['review'],
     job: identityIn.job,
+    post: readPost(body.post),
+    ...(ownModel !== undefined ? { ownModel } : {}),
+    ...(ownEffort !== undefined ? { ownEffort } : {}),
   });
   return { manifest, stamped: approveUnlessUnseenSoul(contextRoot, before, manifest) };
 }
@@ -2094,6 +2115,27 @@ export async function handleAutomationsThreads(
     // "which run did this server start" the run-now poll needs.
     const working = agentActivities(contextRoot);
     sendJson(res, 200, { ...buildFeed(contextRoot, { limit }), runSlots, working });
+  } catch {
+    sendError(res, 500, 'feed_failed', 'Failed to read the agents channel.');
+  }
+}
+
+/**
+ * GET /api/automations/threads/unread → `{ unread, working }`: the rail's badge without the feed's
+ * messages (plan yeniden-indirme-kok C3). `working`: a run holds a slot or an agent is mid-turn,
+ * which is when the badge polls fast.
+ */
+export async function handleAutomationsThreadsUnread(
+  req: IncomingMessage,
+  res: ServerResponse,
+  _params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  try {
+    await reconcileReplyThreads(contextRoot);
+    const feed = buildFeed(contextRoot, { limit: 1 });
+    const working = runningAutomationJobs(contextRoot).length > 0 || Object.keys(agentActivities(contextRoot)).length > 0;
+    sendJson(res, 200, { unread: feed.unreadTotal, working }, req);
   } catch {
     sendError(res, 500, 'feed_failed', 'Failed to read the agents channel.');
   }

@@ -159,3 +159,7 @@
 
 /* A member's question: the chat's own question card, who asks and Open on its head line. */
 .chat-memberask { display: flex; flex-direction: column; gap: var(--space-2); width: 100%; min-width: 0; }
+
+/* Under the open Super question card: what waits right after it (bekleyen-soru-gorunur). The
+   bar's "more waiting" look (.super-queue-more): tertiary text, extra-small. */
+.super-question-behind { font-size: var(--font-size-xs); color: var(--color-text-tertiary); padding: 6px 4px 0; overflow-wrap: anywhere; }

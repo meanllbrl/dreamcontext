@@ -72,7 +72,7 @@ describe('installCoreForPlatform — fails closed without agents/', () => {
     const manifest = emptyManifest();
     await installCoreForPlatform('claude', project, manifest);
     const keys = Object.keys(manifest.files);
-    expect(keys).toContain('.claude/agents/sleep-tasks.md');
+    expect(keys).toContain('.claude/agents/sleep-coordinator.md');
     expect(keys).toContain('.claude/agents/dreamcontext-explore.md');
     // No key may be an absolute path or carry a backslash: such a key is outside the safe
     // prefixes, so uninstall and stale-file handling cannot see it.

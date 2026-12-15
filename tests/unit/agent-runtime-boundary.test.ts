@@ -59,6 +59,7 @@ function judgedFiles(): string[] {
 
 /** file → why it may still name a tool (D17). Seeded from the build base; only ever shrinks. */
 export const ALLOWLIST: Readonly<Record<string, string>> = {
+  'src/lib/agents/watch-block.ts': "which permission modes of each engine can run `lab sync`: read to word the member's insight block, launches nothing",
   'src/lib/media/caption.ts': "union member of the judge's model argv, not a tool choice: a picture is described by Haiku through the recall judge's launcher",
   'src/lib/model-catalog.ts': "per-account model lists of each vendor's own CLI (Settings > Models): which CLI to ask, not a tool choice inside a feature",
   'src/server/routes/agent-spawn-shared.ts': "effort words per vendor model list (`asCatalogTool`): which vendor's list to read, not a tool choice inside a feature",
@@ -77,6 +78,7 @@ export const ALLOWLIST: Readonly<Record<string, string>> = {
   'dashboard/src/pages/onboarding/Onboarding.tsx': 'onboarding: setup checks and fixes per installed tool (D17)',
   'src/cli/commands/builder-sessions.ts': 'Claude launch site held by CLAUDE_LAUNCH_SITES (D8)',
   'src/cli/commands/hook.ts': "the hook's own wire formats (`hook … --format codex|antigravity`, `hookTool()`) and the recall judge's tool (tool-less judge); the hook must stay light, so it cannot load the registry",
+  'src/cli/hooks/pre-tool-use.ts': "the PreToolUse gate moved out of hook.ts unchanged (its own bundle, dist/gate.js): the hook's wire formats (`--format codex|antigravity`, `hookTool()`); it must stay light, so it cannot load the registry",
   'src/cli/commands/install-tool.ts': 'install platform ids: which tool to install, not a tool choice inside a feature',
   'src/cli/commands/sleep-eval.ts': 'tool-less eval: sleep eval candidate extraction stays on Claude (C7 out of scope)',
   'src/cli/commands/sleep.ts': 'tool-less judge: the recall "needed when" writer runs only in a Claude session (C7 out of scope)',

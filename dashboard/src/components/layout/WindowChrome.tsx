@@ -1,4 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { PageCoveredContext, isCovered } from '../../lib/pageCovered';
+import { isSuperMirrorId } from '../sleepy/superMirrorIds';
 import { useServerHealth } from '../../hooks/useServerHealth';
 import { useI18n } from '../../context/I18nContext';
 import { SelectionBar } from '../sleepy/chat/SelectionBar';
@@ -30,8 +32,8 @@ import { ASSISTANT_WAKE_EVENT } from '../../lib/assistantBridge';
 import { APP_LINK_OPEN_EVENT, isProjectAppLink, parseAppLink } from '../../lib/appLink';
 import type { ProjectRollup } from '../sleepy/agentStatus';
 import { ProjectInstance, type PendingAppLink, type PendingStartIntent } from '../../ProjectInstance';
-import { GlobalTeamInstance } from '../aiteam/GlobalTeamInstance';
-import { ProjectSwitcher } from '../search/ProjectSwitcher';
+import { Part, partNow } from '../../lib/parts';
+import { threadsTargetFromHash, type ThreadsTarget } from '../threads/threadsModel';
 import { markProjectSwitch } from '../../lib/projectSwitchPage';
 import { UpgradeRelaunchBanner } from './UpgradeRelaunchBanner';
 import { HandsfreeButton } from '../handsfree/HandsfreeButton';
@@ -39,24 +41,31 @@ import { isMacPhoneSurface } from '../../lib/phoneSurface';
 import { COARSE_POINTER_QUERY, readIsMobile, useIsMobile, useRemoteDesktop } from '../../hooks/useIsMobile';
 import { PhoneDrawerFoot } from '../handsfree/phone/PhoneDrawerFoot';
 import { PendingSend } from '../handsfree/phone/PendingSend';
+import { phoneGlassAttr, usePhoneLayout } from '../../hooks/usePhoneLayout';
+import { PhoneHome } from '../phone/PhoneHome';
+import { PhoneChatOpening, type PhoneOpeningFace } from '../phone/glass/PhoneChatOpening';
+import { usePhoneEdgeBack } from '../phone/usePhoneEdgeBack';
+import { PhoneNotice } from '../phone/glass/PhoneNotice';
+import { PhoneInAppBanner } from '../phone/glass/PhoneInAppBanner';
+import { PhonePushAsk } from '../phone/glass/PhonePushAsk';
+import { installPushKeeper } from '../handsfree/phone/PushOptIn';
+import { installAwayBeacon, installFrontBeat, installTapLanding, noticeLink, type NoticeTap } from '../handsfree/phone/inAppNotices';
 import { wasOpenedForLink } from '../../lib/windowLaunch';
 import { useKeyboardUp } from '../../hooks/useKeyboardUp';
+import { useAppViewport } from '../../hooks/useAppViewport';
 import { ChromeSlotsProvider, type ChromeSlots } from './chromeSlots';
 import { ProjectTabs, type ProjectChip } from './ProjectTabs';
 import { drawerTogglePanel, readDeviceShell, useIsNewShell, type NewProjectLanding } from '../../lib/uxMode';
-import { drawerWidthOf, readLayoutPrefs, writeLayoutPrefs } from '../../lib/launcherPrefs';
+import { drawerWidthOf, initDeviceProjectOrder, onDeviceProjectOrderFailed, readLayoutPrefs, writeLayoutPrefs } from '../../lib/launcherPrefs';
 import { useShellProjects } from '../../hooks/useShellProjects';
 import { useUnregisterVault } from '../../hooks/useLauncher';
 import { confirmRemoveProject, nextProjectAfterRemove } from '../../lib/removeProject';
-import { TitleBar } from './newshell/TitleBar';
 import type { PickerRow } from './newshell/ProjectPicker';
 import { mergeProjectOrder } from './newshell/projectOrder';
 import { ceilingKeep, chill, liveInstanceCount, oldestEvictable } from './instanceCeiling';
-import { createRevealGate, isBareModifier, isMovePress, type Prepare, type PrepareReport, type PrepareTarget, type RevealGate } from '../../lib/revealGate';
-import { ChatDrawer } from './newshell/ChatDrawer';
+import { createRevealGate, PHONE_PREPARE_COLD_MS, isBareModifier, isMovePress, type Prepare, type PrepareReport, type PrepareTarget, type RevealGate } from '../../lib/revealGate';
 import { softMotionOff } from '../../lib/softMotion';
 import { useInstanceHold } from './useInstanceHold';
-import { NewProjectFlow } from './newshell/NewProjectFlow';
 import {
   buildDrawerRows, deviceChatsOf, deviceWaitingCount, DRAWER_INTENT_TTL_MS, dropInOrder, effectiveHidden, intentLands, moveAmong, NO_DEVICE_CHATS,
   sidebarMode, openProjects, type DeviceChats, type DrawerFacts, type SidebarMode,
@@ -68,16 +77,16 @@ import { setMemberEnabled } from '../aiteam/teamModel';
 import { readManageMembersDetail, requestManageMembers, type ManageMembersDetail } from '../../lib/openAgents';
 import { useDrawerChats } from '../../hooks/useDrawerChats';
 import { recentlyClosed } from '../sleepy/phoneClosed';
-import type { HomeRow } from '../sleepy/phoneHome';
+import { chatTailOf, type HomeRow } from '../sleepy/phoneHome';
 import { useIsNarrowWindow } from '../../hooks/useIsNarrowWindow';
-import { ChatHistoryPicker } from '../sleepy/ChatHistoryPicker';
-import { landsOnChat, type DrawerIntent, type PendingDrawerIntent } from '../../lib/drawerIntents';
+import { landsOnChat, tappedChatOnScreen, type DrawerIntent, type PendingDrawerIntent } from '../../lib/drawerIntents';
 import { createPlaceHistory, localPlaceStorage, type Place, type PlaceHistory } from '../../lib/placeHistory';
 import { createNavRecorder, targetOf, type MoveTarget, type NavRecorder } from './navRecorder';
 import { readShownSurface } from '../../lib/projectSwitchPage';
 import { PAGE_LABEL_KEY } from '../../lib/pageLabels';
 import { DEVICE_HIDDEN_PAGES } from './newshell/railModel';
 import type { Page } from './Sidebar';
+import { prefetchMemberTails, prefetchSupers } from '../sleepy/super/superKept';
 import './newshell/NewShell.css';
 import './ProjectTabs.css';
 import './Header.css';
@@ -109,6 +118,9 @@ const DRAWER_LEAVE_MS = 200;
  * ceiling rather than a UI preference.
  */
 export const MAX_LIVE_INSTANCES = 6;
+
+/** How long after the drawer's projects settle their Super records are read ahead. */
+const SUPER_PREFETCH_DELAY_MS = 1_500;
 
 /** How long a refusal stays on screen before it stops being an answer and starts being noise. */
 const NOTICE_MS = 6_000;
@@ -183,6 +195,9 @@ export interface ChromeApi {
   switchTo(vault: string): void;
   /** The active project's Shell says what it shows (C3). */
   reportShown(vault: string, shown: ShownReport): void;
+  /** The phone's chat surface of `vault` shows what a tap asked for, on screen: the tapped chat's
+   *  opening layer (PhoneChatOpening) goes. */
+  phoneLanded(vault: string): void;
   history: ChromeHistory;
   /** The rail's projects, in order: `projectOrder` minus the hidden ones (badge N is ⌘N). */
   projects: string[];
@@ -228,6 +243,7 @@ const DETACHED_CHROME: ChromeApi = {
   goToPlace: () => {},
   switchTo: () => {},
   reportShown: () => {},
+  phoneLanded: () => {},
   history: { canBack: false, canForward: false, back: () => {}, forward: () => {}, backLabel: null, forwardLabel: null },
   projects: [],
   registered: [],
@@ -246,6 +262,10 @@ export function useChrome(): ChromeApi {
 }
 
 /* ─────────────────────────────── window-level chrome bits ─────────────────────────────── */
+
+/** The longest a tapped chat's opening layer stands (a surface that never reports): after it,
+ *  whatever has landed shows. The surface's own intent wait (LINKED_SESSION_WAIT_MS) is shorter. */
+const PHONE_OPENING_MAX_MS = 12_000;
 
 const ZOOM_STORAGE_KEY = 'dreamcontext-zoom';
 
@@ -380,6 +400,15 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   // never a navigation of its own.
   const narrowTouch = useIsMobile();
   const isMobile = newShell && narrowTouch;
+  // The phone's liquid-glass face (plan pwa-liquid-glass C1, D2): `phone` and `tablet-portrait`
+  // draw the glass home instead of the title bar, the drawer and the bottom bar; the desktop
+  // (a mouse, a tablet held sideways) is untouched.
+  const phoneLayout = usePhoneLayout();
+  const glass = deviceShell && phoneLayout !== 'desktop';
+  /** The phone's home floats over the chat (an upright tablet docks it beside the chat instead). */
+  const floatingHomeRef = useRef(false);
+  floatingHomeRef.current = glass && phoneLayout === 'phone';
+  const homeDocked = glass && phoneLayout === 'tablet-portrait';
   const newShellRef = useRef(newShell);
   // The new shell's one switch wrapper (navigation B), set once it is built below.
   const switchToRef = useRef<(vault: string) => void>(() => {});
@@ -406,11 +435,12 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const [tabsSlot, setTabsSlot] = useState<HTMLElement | null>(null);
   const [boardsSlot, setBoardsSlot] = useState<HTMLElement | null>(null);
   const [boardsFootSlot, setBoardsFootSlot] = useState<HTMLElement | null>(null);
+  const [boardsLandingSlot, setBoardsLandingSlot] = useState<HTMLElement | null>(null);
   const chromeSlots = useMemo<ChromeSlots>(
     () => (newShell
-      ? { left: leftSlot, right: rightSlot, rail: railSlot, tabs: tabsSlot, boards: boardsSlot, boardsFoot: boardsFootSlot }
+      ? { left: leftSlot, right: rightSlot, rail: railSlot, tabs: tabsSlot, boards: boardsSlot, boardsFoot: boardsFootSlot, boardsLanding: boardsLandingSlot }
       : { left: leftSlot, right: rightSlot }),
-    [leftSlot, rightSlot, railSlot, tabsSlot, boardsSlot, boardsFootSlot, newShell],
+    [leftSlot, rightSlot, railSlot, tabsSlot, boardsSlot, boardsFootSlot, boardsLandingSlot, newShell],
   );
 
   /*
@@ -456,6 +486,8 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const [preparing, setPreparing] = useState<Prepare | null>(null);
   /** What ending a prepare does beyond the gate (drop its intent, end its move): set below. */
   const prepareEndRef = useRef<(p: Prepare, why: 'cancel' | 'replaced') => void>(() => {});
+  /** The phone's tapped chat did not land (refused, cancelled): its opening layer goes, the list comes back. */
+  const giveBackPhoneOpeningRef = useRef<(vault: string) => void>(() => {});
   const gateRef = useRef<RevealGate | null>(null);
   /** Set by the gate's activation: where focus lands if A going inert drops it (see below). */
   const landFocusRef = useRef<{ vault: string; chat: boolean } | null>(null);
@@ -1137,6 +1169,15 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   }, [launcherStatus, open, orderRev]);
   const projectOrderRef = useRef(projectOrder);
   projectOrderRef.current = projectOrder;
+  // A device shell reads the Mac's one project order (the phone's chip strip keeps it).
+  useEffect(() => {
+    if (!deviceShell) return;
+    let live = true;
+    void initDeviceProjectOrder().then((got) => { if (got && live) setOrderRev((n) => n + 1); });
+    // A save the Mac refused is said in one line; the new order stays on screen to try again.
+    onDeviceProjectOrderFailed(() => { if (live) notify(t('phone.strip.saveFailed')); });
+    return () => { live = false; onDeviceProjectOrderFailed(null); };
+  }, [deviceShell, notify, t]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
 
@@ -1152,6 +1193,8 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
 
   // What each mounted project publishes; dropped when its instance unmounts.
   const [drawerFacts, setDrawerFacts] = useState<Record<string, DrawerFacts>>({});
+  const drawerFactsRef = useRef(drawerFacts);
+  drawerFactsRef.current = drawerFacts;
   const handleDrawerFacts = useCallback((vault: string, facts: DrawerFacts) => {
     setDrawerFacts((prev) => ({ ...prev, [vault]: facts }));
   }, []);
@@ -1216,7 +1259,10 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   }, [activeOnChat, activeVault, isMobile, closeOverlay]);
   // The local new shell (tek-kenar C3): ONE sidebar docked on every page, floating only ≤900. A
   // device shell keeps dev's rule: docked beside Chat, floating over any other page.
-  const drawerFloats = narrow || (deviceShell && !activeOnChat);
+  // The glass face never docks the desktop drawer (r1 B): on `phone` the home always floats over the
+  // chat (a row tap closes it, back reopens it), even sideways on a Plus or Pro Max wider than 900;
+  // on `tablet-portrait` the home is drawn beside the chat by `homeDocked`, never over it.
+  const drawerFloats = narrow || (deviceShell && !activeOnChat) || glass;
   const docked = !drawerFloats && drawerOpen;
   const drawerVisible = newShell && (docked || (drawerFloats && floatingOpen) || peek);
   const drawerFloating = !docked;
@@ -1280,8 +1326,21 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     document.body.dataset.phone = 'true';
     return () => { delete document.body.dataset.phone; };
   }, [isMobile]);
+  // The glass face's page-wide switch (C1): the same one writer, removed at the desktop, so no
+  // `pg-*` rule can match there.
+  const glassAttr = glass ? phoneGlassAttr(phoneLayout) : null;
+  useLayoutEffect(() => {
+    if (!glassAttr) return undefined;
+    document.body.dataset.phoneGlass = glassAttr;
+    return () => { delete document.body.dataset.phoneGlass; };
+  }, [glassAttr]);
+  // An upright tablet docks the home beside the chat: nothing floats over the page there.
+  useEffect(() => { if (homeDocked) setFloatingOpen(false); }, [homeDocked]);
   // The on-screen keyboard is up: a phone's bottom bar steps aside so the composer sits on it.
   const keyboardUp = useKeyboardUp(isMobile);
+  // The phone window is the MEASURED visible area (--app-h/--app-top), not a CSS guess: it ends on
+  // the screen edge and, with the keyboard up, right on the keyboard (owner 2026-12-06).
+  useAppViewport(isMobile);
   // Esc closes a floating or peeking drawer (its menus own their Esc first).
   useEffect(() => {
     if (!floatingOpen && !peek) return undefined;
@@ -1418,13 +1477,13 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     newShell && !deviceShell && !navMode ? sidebarOpen : [], mountedNames, drawerVisible,
     newShell && !deviceShell ? (navMode ? projectOrder : drawerFolded) : [], drawerHidden);
   // The Mac's running chats, for the chat rows of projects this window has not mounted.
-  const { live: liveChats, answered: liveAnswered } = useDrawerChats({ activeVault, drawerVisible, enabled: newShell });
+  const { live: liveChats, answered: liveAnswered } = useDrawerChats({ activeVault, drawerVisible: drawerVisible || homeDocked, enabled: newShell });
   // A device shell's one published fact: memoized on the read and the tabs, a constant elsewhere.
   const deviceChats = useMemo<DeviceChats>(() => {
     if (!deviceShell) return NO_DEVICE_CHATS;
     const tabsByVault: Record<string, DrawerFacts['chats']> = {};
     for (const [v, f] of Object.entries(drawerFacts)) tabsByVault[v] = f.chats;
-    return deviceChatsOf({ activeVault, projects: projectOrder, tabsByVault, live: liveChats, tunnel, liveAnswered, closed: recentlyClosed() });
+    return deviceChatsOf({ activeVault, projects: projectOrder, tabsByVault, live: liveChats, tunnel, liveAnswered, closed: recentlyClosed(), isMirror: isSuperMirrorId });
   }, [deviceShell, activeVault, projectOrder, drawerFacts, liveChats, tunnel, liveAnswered]);
   const drawerProjects = useMemo(() => {
     if (!newShell) return [];
@@ -1454,6 +1513,32 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
       ...(deviceShell ? { device: deviceChats } : {}),
     });
   }, [newShell, drawerProjects, activeVault, sidebarOpen, drawerFacts, fanout, deviceShell, deviceChats]);
+  // A click on a project's Super Agent row draws its stage and conversation at once (masaustu-
+  // super-anlik): the projects this window has not opened get their Super read into the kept
+  // store once, one at a time, a moment after the window settles (super/superKept.ts).
+  const prefetchKey = newShell && !deviceShell
+    ? drawerProjects.filter((p) => !p.mounted && !drawerHidden.includes(p.name)).map((p) => p.name).join('\n')
+    : '';
+  useEffect(() => {
+    if (!prefetchKey) return undefined;
+    const timer = window.setTimeout(() => { void prefetchSupers(prefetchKey.split('\n')); }, SUPER_PREFETCH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [prefetchKey]);
+  // The phone: each AI Team member's conversation tail is read into the kept store as soon as
+  // the home lists it, so a first tap on a member draws its lines at once (superKept.ts).
+  // The chat rows too (telefon-premium-cita F2: a chat the phone had never opened waited 320-480 ms
+  // on the Mac for its first lines; one it had opened drew them in the first frame). The list's
+  // rows first, in its order: they are what he taps.
+  const memberTailKey = deviceShell
+    ? [
+      ...deviceChats.rows.map(chatTailOf),
+      ...(deviceChats.members ?? []).flatMap((e) => e.members.map((m) => (m.session ? `${e.vault}\t${m.session}` : ''))),
+    ].filter(Boolean).join('\n')
+    : '';
+  useEffect(() => {
+    if (!memberTailKey) return;
+    void prefetchMemberTails(memberTailKey.split('\n').map((l) => { const [vault, session] = l.split('\t'); return { vault, members: [{ session }] }; }));
+  }, [memberTailKey]);
   /** The projects and boards modes' rows: every project folded, the active one too (C3). */
   const navRows = useMemo(() => {
     if (!navMode) return [];
@@ -1479,12 +1564,80 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const globalShownRef = useRef(false);
   globalShownRef.current = globalShown;
   const [globalNonce, setGlobalNonce] = useState(0);
+  /** The Threads window (plan threads, W2): the Global team window's pattern, cross-project and
+   *  never the `activeVault`; mounted at its first open and kept, in front while `threadsShown`.
+   *  The two windows exclude each other, and every move to a project brings that project back. */
+  const [threadsShown, setThreadsShownState] = useState(false);
+  const threadsShownRef = useRef(false);
+  threadsShownRef.current = threadsShown;
+  const [threadsNonce, setThreadsNonce] = useState(0);
   const openGlobalTeam = useCallback(() => {
     setFloatingOpen(false);
+    setThreadsShownState(false);
     setGlobalNonce((n) => n + 1);
     setGlobalShown(true);
   }, []);
   const leaveGlobalTeam = useCallback(() => setGlobalShown(false), []);
+  /** What the next Threads press opens (threads-widget T5): a widget's post or Unreads; null = plain. */
+  const [threadsTarget, setThreadsTarget] = useState<ThreadsTarget | null>(null);
+  /** On a phone Threads is a page of the home (owner 12 Dec, Slack's way: "navigasyon barı durabilir
+   *  threads kısmında"): every open brings the home forward and asks it for its Threads tab, so the
+   *  bar never goes; `threadsTabOn` is that tab being the one on screen. */
+  const [threadsAsk, setThreadsAsk] = useState(0);
+  const [threadsTabOn, setThreadsTabOn] = useState(false);
+  const [threadsInside, setThreadsInside] = useState(false);
+  const openThreadsAt = useCallback((target: ThreadsTarget | null) => {
+    setGlobalShown(false);
+    setThreadsTarget(target);
+    setThreadsNonce((n) => n + 1);
+    if (floatingHomeRef.current) {
+      setFloatingOpen(true);
+      setThreadsAsk((n) => n + 1);
+      return;
+    }
+    setFloatingOpen(false);
+    setThreadsShownState(true);
+  }, []);
+  const openThreads = useCallback(() => openThreadsAt(null), [openThreadsAt]);
+  // An upright iPad turning into the phone layout (Split View) leaves no Threads window to close:
+  // its Threads is the home's tab now, so the window's flag must not keep every project inactive.
+  const phoneTabs = glass && phoneLayout === 'phone';
+  useEffect(() => { if (phoneTabs) setThreadsShownState(false); }, [phoneTabs]);
+  /** A tapped notice, the in-app banner's or an iOS notification's (the service worker hands it
+   *  here, no reload): its chat lands as a tap on its row does; a Threads notice opens Threads;
+   *  one without a chat opens its project. */
+  const openInAppNotice = useCallback((e: NoticeTap) => {
+    if (e.kind === 'thread') { openThreads(); return; }
+    const link = noticeLink(e.url);
+    if (link) { void landLinkRef.current(link); return; }
+    if (e.vault) switchToRef.current(e.vault);
+  }, [openThreads]);
+  const openNoticeRef = useRef(openInAppNotice);
+  openNoticeRef.current = openInAppNotice;
+  useEffect(() => {
+    if (!tunnel) return;
+    installAwayBeacon();
+    // The app-in-front beat of its own, whatever the change hub is doing (owner 2026-12-12).
+    installFrontBeat((q) => new ApiClient(null).get(`/changes?${q}`));
+    installTapLanding((tap) => openNoticeRef.current(tap));
+    // The Mac holds this phone's push subscription again after any new sign-in, silently (owner 2026-12-12).
+    installPushKeeper();
+  }, [tunnel]);
+  // A Home Screen widget's tap lands here with `#threads/post/<ref>` or `#threads/unread` (it
+  // survived the sign-in page): read once at load, then dropped from the address.
+  useEffect(() => {
+    const target = threadsTargetFromHash(window.location.hash);
+    if (!target) return;
+    try { window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search); } catch { /* keep going */ }
+    openThreadsAt(target);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, at load
+  }, []);
+  // Leaving the Threads window: an upright tablet's door, where the home stays docked beside it.
+  // A phone's Threads is a tab of the home (openThreadsAt) and leaves by the bar, so it never
+  // lands on a chat that sat under the home (owner 2026-12-09: "olmadığım chat sayfasına geri atıyor beni").
+  const leaveThreads = useCallback(() => {
+    setThreadsShownState(false);
+  }, []);
   /** "Üyeleri yönet" for a project not on screen: queued per project (like a drawer intent) and
    *  taken by that project's instance once it is mounted and active, never by a timer. */
   const [pendingManage, setPendingManage] = useState<Record<string, ManageMembersDetail & { nonce: number }>>({});
@@ -1501,10 +1654,12 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const manageMembers = useCallback((vault: string | null, opts?: ManageMembersDetail) => {
     // The Global team is its own window (plan ekip-penceresi-v2, C6), in front of every project.
     if (opts?.section === 'global') { openGlobalTeam(); return; }
-    // With the Global window in front, the project instance is not active yet: a direct request
-    // would reach the Global window's bridge. It waits in the queue for the project instead.
-    const fromGlobal = globalShownRef.current;
+    // With the Global or the Threads window in front, the project instance is not active yet (it
+    // detaches its listener while inactive): a direct request would be lost. It waits in the
+    // queue for the project instead.
+    const fromGlobal = globalShownRef.current || threadsShownRef.current;
     setGlobalShown(false);
+    setThreadsShownState(false);
     const target = vault ?? activeRef.current;
     if (!target) return;
     setFloatingOpen(false);
@@ -1607,8 +1762,9 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const queueDrawerIntent = useCallback(async (vault: string, intent: DrawerIntent | null, onQueued?: (nonce: number) => void,
     opts?: { prepare?: boolean; moveId?: number | null }): Promise<AddTabResult> => {
     // C2: a window move to ANOTHER project prepares it out of sight; inside the project on screen,
-    // and on every device shell, a move lands as before.
-    if (opts?.prepare && newShellRef.current && !deviceShell && vault !== activeRef.current) {
+    // and on the old device shell, a move lands as before. The glass phone prepares too (owner
+    // 2026-12-06: a Super row fell through "Loading project…" and an empty Chat page first).
+    if (opts?.prepare && newShellRef.current && (!deviceShell || glass) && vault !== activeRef.current) {
       const target: PrepareTarget = !intent ? { kind: 'any' }
         : intent.kind === 'page'
           ? (intent.page === 'chat' ? { kind: 'chat' } : { kind: 'page', page: intent.page, id: matchableItem(intent.page, intent.id) })
@@ -1634,7 +1790,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
       const showsTarget = !!shown && (target.kind === 'any' ? !shown.chatOpen
         : target.kind === 'chat' ? shown.chatOpen
           : !shown.chatOpen && shown.page === target.page && (!target.id || shown.item?.id === target.id));
-      gate.start(vault, target, { cold: mountedNow || !showsTarget, nonce, moveId: opts.moveId ?? null });
+      gate.start(vault, target, { cold: mountedNow || !showsTarget, nonce, moveId: opts.moveId ?? null, ...(glass ? { coldMs: PHONE_PREPARE_COLD_MS } : {}) });
       return result;
     }
     // Queued BEFORE the project comes forward, in the same commit: it is what the project's first
@@ -1666,7 +1822,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
       return next;
     });
     return result;
-  }, [activate, addTab, deviceShell, gate, mountForPrepare]);
+  }, [activate, addTab, deviceShell, glass, gate, mountForPrepare]);
 
   /* ── Navigation B (C1-C3): the window owns back/forward, recent places and last items ── */
 
@@ -1707,6 +1863,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
    *  arrival clear, and a cancel by input (no newer move) ends the recorder's move for it. A
    *  newer move ends that move itself (`recorder.move` records what had settled). */
   prepareEndRef.current = (p, why) => {
+    if (why === 'cancel') giveBackPhoneOpeningRef.current(p.vault);
     if (p.nonce !== null && !p.consumed) dropDrawerIntent(p.vault, p.nonce);
     setArrivingVault((v) => (v === p.vault ? null : v));
     if (why === 'cancel' && p.moveId !== null) recorder.refused(p.moveId);
@@ -1726,12 +1883,14 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   );
   const goToPlace = useCallback((place: Place) => {
     setGlobalShown(false);
+    setThreadsShownState(false);
     stampInput();
     const id = recorder.move(targetOf(place));
     void queueDrawerIntent(place.vault, placeIntent(place), undefined, { prepare: true, moveId: id }).then((r) => settleMove(id, place.vault, r));
   }, [recorder, queueDrawerIntent, settleMove, stampInput]);
   const stepTo = useCallback((direction: -1 | 1) => {
     setGlobalShown(false);
+    setThreadsShownState(false);
     stampInput();
     let queued: { vault: string; nonce: number } | null = null;
     // The step first (it ends the previous move and walks on from it), the prepare after: a fast
@@ -1749,6 +1908,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const switchTo = useCallback((vault: string) => {
     if (!vault) return;
     setGlobalShown(false);
+    setThreadsShownState(false);
     // A move to the project on screen: nothing to land, a prepare elsewhere ends.
     if (vault === activeRef.current) { gate.cancel(); return; }
     stampInput();
@@ -1788,7 +1948,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   };
   /** A drawer row (and every other caller of the queue): a chat intent is a move to that
    *  project's Chat, a page intent a move to that page; a rename, close or drag is none. */
-  const trackedIntent = useCallback((vault: string, intent: DrawerIntent | null): Promise<AddTabResult> => {
+  const trackedIntent = useCallback((vault: string, intent: DrawerIntent | null, opts?: { prepare?: boolean }): Promise<AddTabResult> => {
     if (!intent) return queueDrawerIntent(vault, null);
     const target: MoveTarget | null = intent.kind === 'page'
       ? (intent.page === 'chat' ? targetOf({ vault, kind: 'chat' }) : targetOf({ vault, kind: 'page', page: intent.page, id: intent.id ?? null, label: null }))
@@ -1796,11 +1956,12 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     if (!target) return queueDrawerIntent(vault, intent);
     // A move to a place of a project: the Global team window steps back for it.
     setGlobalShown(false);
+    setThreadsShownState(false);
     stampInput();
     const id = recorder.move(target);
     // A row of the project a move is landing in (the accordion shows its rows at once): the press
     // retargets that prepare, so the project still comes forward whole, on the row's place.
-    const prepare = vault !== activeRef.current && gate.current()?.vault === vault;
+    const prepare = vault !== activeRef.current && (!!opts?.prepare || gate.current()?.vault === vault);
     return queueDrawerIntent(vault, intent, undefined, prepare ? { prepare: true, moveId: id } : undefined)
       .then((r) => { settleMove(id, vault, r); return r; });
   }, [recorder, queueDrawerIntent, settleMove, stampInput, gate]);
@@ -1844,6 +2005,63 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const openChatRow = useCallback((vault: string, row: HomeRow) => {
     void trackedIntent(vault, { kind: 'open-chat', row });
   }, [trackedIntent]);
+  /** The tapped chat while it lands (PhoneChatOpening): drawn from the tap, gone when the
+   *  surface reports it on screen (`phoneLanded`), when the move is refused or cancelled (the list
+   *  comes back), or at its bound (whatever has landed shows). */
+  const [phoneOpening, setPhoneOpening] = useState<{ vault: string; face: PhoneOpeningFace; at: number } | null>(null);
+  const phoneLanded = useCallback((vault: string) => {
+    setPhoneOpening((o) => (o && o.vault === vault ? null : o));
+  }, []);
+  const phoneOpeningRef = useRef(phoneOpening);
+  phoneOpeningRef.current = phoneOpening;
+  giveBackPhoneOpeningRef.current = (vault: string) => {
+    if (phoneOpeningRef.current?.vault !== vault) return;
+    setPhoneOpening(null);
+    setFloatingOpen(true);
+  };
+  useEffect(() => {
+    if (!phoneOpening) return undefined;
+    const timer = window.setTimeout(() => setPhoneOpening(null), PHONE_OPENING_MAX_MS);
+    return () => window.clearTimeout(timer);
+  }, [phoneOpening]);
+  /** The glass home's intents: the same queue the drawer uses; on a phone a pick lands the chat
+   *  and the home steps away (a row's Close keeps it). */
+  const phoneIntent = useCallback((vault: string, intent: DrawerIntent, face?: PhoneOpeningFace) => {
+    if (intent.kind === 'close-chat') { void trackedIntent(vault, intent); return; }
+    // Another project is prepared out of sight and comes forward whole, on the chat (owner
+    // 2026-12-06: "Super agent'ı seçiyorum super agent'ı direkt yüklemesi gerekirken bu tip bir ara
+    // ekrana düşüyor"). On a phone the tap itself moves on (owner 2026-12-13, "Hala tıkladığında
+    // böyle takılıyor bir süre"): the list steps away at once and the tapped chat's own header and
+    // skeleton stand in for it (PhoneChatOpening) until that chat is on screen, in this project or
+    // another; a refused move brings the list back with its notice.
+    const elsewhere = vault !== activeRef.current;
+    // The chat already drawn under the home (a re-open): the home steps away and that chat is
+    // simply there, never a skeleton over it (sohbet-anlik-acilis, flow 14).
+    const onScreen = !elsewhere && tappedChatOnScreen(intent, drawerFactsRef.current[vault]);
+    const opens = !!face && !homeDocked && !onScreen;
+    if (opens) {
+      const next = { vault, face, at: Date.now() };
+      // Read by a refusal that may answer before the next render.
+      phoneOpeningRef.current = next;
+      setPhoneOpening(next);
+    }
+    void trackedIntent(vault, intent, { prepare: elsewhere }).then((r) => {
+      const tab = openRef.current.find((o) => o.vault === vault);
+      if (opens && !intentLands(r, !!tab && !tab.cold)) giveBackPhoneOpeningRef.current(vault);
+    }, (err) => {
+      // A mount that threw lands nothing: the list comes back at once, never a skeleton to its bound.
+      console.warn('[phone] could not open the chat:', err);
+      if (opens) giveBackPhoneOpeningRef.current(vault);
+    });
+    if (!homeDocked && (!elsewhere || opens)) closeOverlay();
+  }, [trackedIntent, homeDocked, closeOverlay]);
+  /** Members' names from the mounted projects' rosters, for the phone's member rows. */
+  const memberNames = useMemo(() => {
+    if (!glass) return undefined;
+    const out: Record<string, string> = {};
+    for (const [v, f] of Object.entries(drawerFacts)) for (const id of f.identities ?? []) out[`${v}/${id.slug}`] = id.title;
+    return out;
+  }, [glass, drawerFacts]);
 
   const [historyOpen, setHistoryOpen] = useState(false);
   const openHistory = useCallback(() => {
@@ -1859,7 +2077,23 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   useEffect(() => {
     if (isMobile && window.history.state?.phoneChat) window.history.replaceState(null, '');
   }, [isMobile]);
-  const backMarkOn = isMobile && activeOnChat && !drawerVisible && !historyOpen;
+  // An upright tablet has no way back to take: its home stays beside the chat.
+  const backMarkOn = isMobile && activeOnChat && !drawerVisible && !historyOpen && !homeDocked;
+  // The glass home: on screen beside the chat (upright tablet) or over it (phone, when opened).
+  const homeShown = glass && (homeDocked || drawerVisible);
+  // A Home Screen insight link (insight-widget D13) opens the home over an open chat.
+  const showHomeForLink = useCallback(() => { if (drawerFloatsRef.current) setFloatingOpen(true); }, []);
+  // The list back over a tapped chat still landing (the edge swipe, the iPhone's back): the owner
+  // left it, so the move ends with the layer, as the layer's own Back does.
+  useEffect(() => {
+    if (!homeShown || !phoneOpeningRef.current) return;
+    gate.cancel();
+    setPhoneOpening(null);
+  }, [homeShown, gate]);
+  const homeHostRef = useRef<HTMLDivElement>(null);
+  // From the chat, a finger from the left edge pulls the list back (usePhoneEdgeBack.ts); the step
+  // back is the same history step the iPhone's own back takes, so the mark below unwinds as ever.
+  usePhoneEdgeBack({ enabled: glass && phoneLayout === 'phone' && backMarkOn, hostRef: homeHostRef, onBack: () => window.history.back() });
   useEffect(() => {
     if (!backMarkOn) return undefined;
     const mark = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -1871,27 +2105,32 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     return () => {
       window.removeEventListener('popstate', onPop);
       const top = window.history.state;
-      if (top?.phoneChat === mark) window.history.back();
-      // A phone sheet going in the same commit is still on top. Its step back is on its way, and
-      // WebKit drops a second one taken before the first lands: this mark's step waits for it.
-      else if (top?.phoneSheet) {
-        window.addEventListener('popstate', () => {
-          if (window.history.state?.phoneChat === mark) window.history.back();
-        }, { once: true });
-      }
+      const layerOnTop = (s: { phoneSheet?: unknown; phoneViewer?: unknown } | null) => !!(s?.phoneSheet || s?.phoneViewer);
+      // A phone layer (a sheet, a viewer over it) going in the same commit is still on top; its
+      // entry carries this mark under it. Its step back is on its way, and WebKit drops a second one
+      // taken before the first lands: this mark's step waits until the chat's own entry is on top.
+      if (layerOnTop(top)) {
+        const settle = () => {
+          const s = window.history.state;
+          if (s?.phoneChat === mark && layerOnTop(s)) return;
+          window.removeEventListener('popstate', settle);
+          if (s?.phoneChat === mark) window.history.back();
+        };
+        window.addEventListener('popstate', settle);
+      } else if (top?.phoneChat === mark) window.history.back();
     };
   }, [backMarkOn]);
   const chrome = useMemo<ChromeApi>(
     () => ({
       open, activeVault, addTab, activate, closeTab, detachToWindow, zoom, setZoom: setZoomLevel, openChatRow, deviceChats, openHistory, dismissDrawer: dismissFloating,
       queueDrawerIntent: (vault: string, intent: DrawerIntent) => { void trackedIntent(vault, intent); },
-      goToPlace, switchTo, reportShown, history, projects: railProjects, registered: projectOrder, places, placeLabel,
+      goToPlace, switchTo, reportShown, phoneLanded, history, projects: railProjects, registered: projectOrder, places, placeLabel,
       preparingVault: preparing?.vault ?? null,
       sidebarQuery: boardQuery,
       seedBoards,
     }),
     [open, activeVault, addTab, activate, closeTab, detachToWindow, zoom, setZoomLevel, openChatRow, deviceChats, openHistory, dismissFloating, trackedIntent,
-      goToPlace, switchTo, reportShown, history, railProjects, projectOrder, places, placeLabel, preparing?.vault, boardQuery, seedBoards],
+      goToPlace, switchTo, reportShown, phoneLanded, history, railProjects, projectOrder, places, placeLabel, preparing?.vault, boardQuery, seedBoards],
   );
   const consumeDrawerIntent = useCallback((vault: string, nonce: number) => {
     gate.consumed(vault, nonce);
@@ -2067,9 +2306,12 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
             <UpgradeRelaunchBanner />
             <StaleServerBanner />
           </div>
-          <TitleBar
+          {/* The glass face draws no title bar (D2): its jobs live in the glass headers. */}
+          {/* Desk chrome is a part (lib/parts.ts): the phone's glass face never draws it. */}
+          {!glass && <Part of="deskChrome" render={({ TitleBar }) => <TitleBar
             activeVault={activeVault}
             globalShown={globalShown}
+            threadsShown={threadsShown}
             rows={pickerRows}
             pickerOpen={pickerOpen}
             onNewProject={() => { setPickerOpen(false); setNewProjectOpen(true); }}
@@ -2089,20 +2331,70 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
             setRightSlot={setRightSlot}
             setTabsSlot={setTabsSlot}
             {...(deviceShell ? { device: { tunnel, remote } } : {})}
-          />
-          {newProjectOpen && <NewProjectFlow onClose={() => setNewProjectOpen(false)} onLand={landNewProject} />}
+          />} />}
+          {/* The window's refusal over an open chat (the home carries it under its header). */}
+          {glass && notice && !(homeDocked || drawerVisible) && (
+            <div className="pg-shell-notice"><PhoneNotice tone="error" icon="close" title={notice} /></div>
+          )}
+          {newProjectOpen && <Part of="deskChrome" render={({ NewProjectFlow }) => <NewProjectFlow onClose={() => setNewProjectOpen(false)} onLand={landNewProject} />} />}
+          {/* A notice while the app is in front: drawn here instead of an iOS notification (owner 2026-12-11). */}
+          {tunnel && glass && <PhoneInAppBanner onOpen={openInAppNotice} logos={deviceChats.logos} />}
+          {/* Notifications off on this phone and never asked: the one tap that turns them on. */}
+          {tunnel && glass && !notice && <PhonePushAsk />}
           {/* The phone's pending send (C5): mounted outside the drawer, which unmounts while closed. */}
           {tunnel && <PendingSend queue={trackedIntent} exposed={launcherStatus ? (launcherStatus.vaults ?? []).filter((v) => v.exists).map((v) => v.name) : null} onScreen={activeVault ?? null} />}
           {/* [rail][drawer (W2)][instances]: each instance starts right of the drawer, so the
               chat overlay bounded to it (D4) never covers the rail or the drawer. */}
           <div className="ns-body" data-drawer={drawerVisible ? 'open' : 'closed'}>
             {/* The local new shell has no rail: its pages are the title bar's tabs (tek-kenar C7). */}
-            {deviceShell && <div className="ns-rail-slot" ref={setRailSlot} />}
-            {drawerVisible && drawerFloating && !peekOnly && (
+            {/* The glass face has no rail and no bottom bar: its tab bar is the home's (D2). */}
+            {deviceShell && !glass && <div className="ns-rail-slot" ref={setRailSlot} />}
+            {/* Kept mounted under the chat (Telegram keeps its list): pages, scroll and pictures stay,
+                and it slides away and back instead of being rebuilt on every back. */}
+            {glass && phoneOpening && !homeShown && (
+              <PhoneChatOpening
+                face={phoneOpening.face}
+                onBack={() => { gate.cancel(); giveBackPhoneOpeningRef.current(phoneOpening.vault); }}
+                labels={{ back: t('phone.nav.back'), search: t('phone.nav.search'), closeSearch: t('phone.nav.closeSearch'), info: t('phone.nav.info'), opening: t('shell.windows.opening') }}
+              />
+            )}
+            {glass && (
+              <div className="pg-home-host" data-layout={phoneLayout} data-shown={homeShown ? 'true' : 'false'}
+                ref={homeHostRef} inert={!homeShown || undefined} aria-hidden={!homeShown || undefined}>
+                <PageCoveredContext.Provider value={isCovered({ surface: 'phone-home', homeShown })}>
+                <PhoneHome
+                  shown={homeShown}
+                  chats={deviceChats}
+                  live={liveChats}
+                  projects={projectOrder.length ? projectOrder : (activeVault ? [activeVault] : [])}
+                  layout={phoneLayout}
+                  readVault={activeVault}
+                  memberNames={memberNames}
+                  shellNotice={notice}
+                  onIntent={phoneIntent}
+                  onReorder={reorder}
+                  onThreads={openThreads}
+                  onThreadsAt={openThreadsAt}
+                  onDeepLink={showHomeForLink}
+                  {...(phoneLayout === 'phone' ? {
+                    threads: {
+                      page: threadsNonce > 0
+                        ? <Part of="threads" render={({ ThreadsInstance }) => <ThreadsInstance tab shown={homeShown && threadsTabOn} nonce={threadsNonce} onExit={leaveThreads} phone target={threadsTarget} onInside={setThreadsInside} project={activeVault ?? null} />} />
+                        : null,
+                      ask: threadsAsk,
+                      inside: threadsInside,
+                      onOn: setThreadsTabOn,
+                    },
+                  } : {})}
+                />
+                </PageCoveredContext.Provider>
+              </div>
+            )}
+            {!glass && drawerVisible && drawerFloating && !peekOnly && (
               <div className="ns-drawer-scrim" data-sidebar-toggle="true" onClick={closeOverlay} aria-hidden="true" />
             )}
-            {(drawerVisible || drawerGhost) && (
-              <ChatDrawer
+            {!glass && (drawerVisible || drawerGhost) && (
+              <Part of="deskChrome" render={({ ChatDrawer }) => <ChatDrawer
                 rows={drawerRows}
                 width={drawerWidth}
                 floating={drawerVisible && drawerFloating}
@@ -2143,6 +2435,8 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
                 onSwitchMember={switchMember}
                 onManage={manageMembers}
                 globalOn={globalShown}
+                onThreads={openThreads}
+                threadsOn={threadsShown}
                 {...(deviceShell ? { device: true } : {})}
                 {...(tunnel ? { foot: <PhoneDrawerFoot /> } : {})}
                 {...(deviceShell ? {} : {
@@ -2159,9 +2453,10 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
                     onSettings: () => { if (activeVault) void queueDrawerIntent(activeVault, { kind: 'page', page: 'settings' }); },
                     setBoardsSlot,
                     setBoardsFootSlot,
+                    setBoardsLandingSlot,
                   },
                 })}
-              />
+              />} />
             )}
             <div className="window-chrome-body">
               {open.filter((p) => !p.cold).map((p) => (
@@ -2169,7 +2464,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
                   key={p.instanceId}
                   vault={p.vault}
                   instanceId={p.instanceId}
-                  isActive={p.vault === activeVault && !globalShown}
+                  isActive={p.vault === activeVault && !globalShown && !threadsShown}
                   sidebarCollapsed={sidebarCollapsed}
                   onToggleSidebar={toggleSidebar}
                   onRollup={handleRollup}
@@ -2192,11 +2487,15 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
                 />
               ))}
               {/* The Global team window (C6): desktop only, mounted from its first open on. */}
-              {!deviceShell && globalNonce > 0 && <GlobalTeamInstance shown={globalShown} nonce={globalNonce} onExit={leaveGlobalTeam} />}
+              {!deviceShell && globalNonce > 0 && <Part of="deskChrome" render={({ GlobalTeamInstance }) => <GlobalTeamInstance shown={globalShown} nonce={globalNonce} onExit={leaveGlobalTeam} />} />}
+              {/* The Threads window (plan threads, W2): mounted from its first open on; on a phone
+                  it covers the screen, one column at a time. */}
+              {threadsNonce > 0 && !(glass && phoneLayout === 'phone') && <Part of="threads" render={({ ThreadsInstance }) => <ThreadsInstance shown={threadsShown} nonce={threadsNonce} onExit={leaveThreads} phone={glass} target={threadsTarget} project={activeVault ?? null} />} />}
             </div>
           </div>
-          {/* History across projects (D7): a pick reopens the chat in ITS OWN project. */}
-          <ChatHistoryPicker
+          {/* History across projects (D7): a pick reopens the chat in ITS OWN project. A desk-chrome
+              part: mounted once open (or once the part is here), so the phone loads it on the tap. */}
+          {(historyOpen || partNow('deskChrome')) && <Part of="deskChrome" render={({ ChatHistoryPicker }) => <ChatHistoryPicker
             open={historyOpen}
             onClose={() => setHistoryOpen(false)}
             onPick={() => setHistoryOpen(false)}
@@ -2208,7 +2507,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
               setHistoryOpen(false);
               void trackedIntent(vault, { kind: 'open-session', sessionId: s.id });
             }}
-          />
+          />} />}
         </div>
         </ChromeSlotsProvider>
       </ChromeContext.Provider>
@@ -2300,7 +2599,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
         </div>
 
         {/* One switcher for the window, not one per project. */}
-        <ProjectSwitcher />
+        <Part of="deskChrome" render={({ ProjectSwitcher }) => <ProjectSwitcher />} />
       </div>
       </ChromeSlotsProvider>
     </ChromeContext.Provider>

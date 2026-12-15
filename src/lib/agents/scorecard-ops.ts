@@ -10,10 +10,11 @@ import { rateAskAnchor } from '../automations/super-quiet.js';
 import { isDeliveryNoteEntries, listAgentHistory, recentRunFacts, requestFacts, superJobSession, type HistorySession, type ListHistoryOptions } from './history.js';
 import { amendmentRisks } from './amendments.js';
 import {
-  NO_WRITE, SCORECARD_LIMITS, ScorecardRefused, TERMINAL_RUN_STATUSES, activeCriteria, askState, foldNote, isLiveRunning,
-  newId, projectKeyOfRun, readScorecard, subjectOfKey, resolveScorecard, runKeyFor, sessionKeyOf, splitSessionKey, withScorecard,
-  type Check, type Correction, type Incident, type Goal, type Lesson, type MemberCard, type ProjectRef, type RatedBy, type Rating, type ScorecardScope,
+  NO_WRITE, SCORECARD_LIMITS, ScorecardRefused, TERMINAL_RUN_STATUSES, activeCriteria, askState, foldNote, isLiveRunning, isProjectKey, isWatchSlug,
+  isSuperSubject, newId, projectKeyOfRun, readScorecard, safeLabel, settleWatch, subjectOfKey, resolveScorecard, runKeyFor, sessionKeyOf, splitSessionKey, watchKey, withScorecard,
+  type Check, type Correction, type Incident, type Goal, type Lesson, type MemberCard, type ProjectRef, type RatedBy, type Rating, type ScorecardScope, type Watch,
 } from './scorecard.js';
+import { insightFreshness, type Freshness } from '../lab/freshness.js';
 import { projectKey } from '../local-store.js';
 import { findChatReply, type ChatReply } from './scorecard-subjects.js';
 
@@ -66,6 +67,8 @@ export interface RunsPage {
 
 /** One page of the member's runs (`runsOnly`: no talks, no job the main Super gave it), rateable ones only. */
 export function rateableRuns(projectRoot: string, member: string, opts: { before?: string | null; maxSessions?: number; home?: string; live?: Pick<ListHistoryOptions, 'isRunActive' | 'isRunHeld' | 'isLive' | 'isHeld'> } = {}): RunsPage {
+  // The Super has no runs of its own (plan super-yildiz D2): its replies and General are what he rates.
+  if (isSuperSubject(member)) return { runs: [], nextBefore: null };
   const contextRoot = contextRootOf(projectRoot);
   const page = listAgentHistory(contextRoot, member, {
     ...(opts.live ?? {}),
@@ -95,6 +98,7 @@ export function findRun(projectRoot: string, member: string, sessionKey: string,
 /** W3 C9: how many of this member's runs ask to be rated right now ("N to rate"): every run whose
  *  run id falls in the last 4 days, judged by `askState` against the card. No count cap. */
 export function openRequestCount(projectRoot: string, member: string, nowMs: number = Date.now(), home?: string): number {
+  if (isSuperSubject(member)) return 0;
   const { card, scope } = readScorecard(projectRoot, member, home);
   return recentRunFacts(contextRootOf(projectRoot), member, nowMs, 4, home)
     .filter((r) => askState(r.facts, card.ratings[runKeyFor(scope, r.key)], nowMs) === 'open').length;
@@ -239,6 +243,14 @@ export function rateRun(projectRoot: string, member: string, input: RateInput): 
   if (stars !== null && (!Number.isInteger(stars) || stars < 1 || stars > 5)) throw new ScorecardRefused('invalid_args', 400, 'Stars are 1 to 5.');
   // The member first: an unknown one is `unknown_member`, never "no run".
   resolveScorecard(projectRoot, member, input.home);
+  if (isSuperSubject(member)) {
+    // D5: the Super never grades itself; his number or nothing. D2: its work reaches him as replies,
+    // so a rating names a reply of its chat or the Super in general, never a run.
+    if (input.judged) throw new ScorecardRefused('invalid_args', 400, 'The Super never grades itself: record only the number he gives (ask him for it).');
+    if (input.last || (input.run && subjectOfKey(sessionKeyOf(input.run)) === 'run')) {
+      throw new ScorecardRefused('invalid_args', 400, 'Rate one of the Super\'s replies (--chat this, or --chat <session>#<ms>) or the Super as a whole (--general).');
+    }
+  }
   const quote = input.quote ? input.quote.replace(/\s+/g, ' ').trim().slice(0, 500) : undefined;
   // E13: only he clears a rating (his stars, his note, every correction and its lesson); an agent
   // records his words, it never takes them away.
@@ -482,6 +494,7 @@ export function moveRating(projectRoot: string, member: string, fromIn: string, 
   const subject = subjectOfKey(to);
   if (!subject) throw new ScorecardRefused('invalid_args', 400, 'Move it to general, a chat reply (chat:<session>#<ms>) or a run (<source>::<runId>).');
   if (to === from) throw new ScorecardRefused('invalid_args', 400, 'It is already there.');
+  if (subject === 'run' && isSuperSubject(member)) throw new ScorecardRefused('invalid_args', 400, 'Move it to general or to one of the Super\'s replies.');
   const now = opts.now ?? new Date();
   // What the new place is, read before the lock (a run's history, a chat's transcript).
   let snap: { title: string; runAt: string; status: string; viaSuper?: true };
@@ -530,7 +543,17 @@ function snapshotStatus(s: HistorySession): string {
 
 // ─── Criteria, verdicts, lessons, goal ────────────────────────────────────────────
 
+/**
+ * Plan super-yildiz D8: the Super's card has ratings and lessons only. His lasting rules about the
+ * Super already live in `dreamcontext learn`; "what good looks like" lines, checks, a goal or a
+ * watch list there would be a second home for them.
+ */
+export function refuseSuperExtra(member: string, what: string): void {
+  if (isSuperSubject(member)) throw new ScorecardRefused('invalid_args', 400, `The Super's scorecard has no ${what}: your lasting rules for it are \`dreamcontext learn\` rules.`);
+}
+
 export function addCriterion(projectRoot: string, member: string, text: string, home?: string, now: Date = new Date()): string {
+  refuseSuperExtra(member, 'lines');
   const clean = text.replace(/\s+/g, ' ').trim();
   if (!clean) throw new ScorecardRefused('invalid_args', 400, 'Write the line.');
   if (clean.length > SCORECARD_LIMITS.criterionChars) throw new ScorecardRefused('invalid_args', 400, `A line is at most ${SCORECARD_LIMITS.criterionChars} characters.`);
@@ -552,6 +575,7 @@ export function removeCriterion(projectRoot: string, member: string, id: string,
 
 /** His verdict on one check line: met, not met, or unset (null). A later check never overwrites it. */
 export function setVerdict(projectRoot: string, member: string, sessionKey: string, id: string, met: boolean | null, home?: string): void {
+  refuseSuperExtra(member, 'checks');
   withScorecard(projectRoot, member, (card, scope) => {
     const runKey = runKeyFor(scope, sessionKeyOf(sessionKey));
     const check = card.checks[runKey];
@@ -608,28 +632,208 @@ export function goalSeries(projectRoot: string, insight: string): { title: strin
   return { title: manifest.title, latest: cache.latest, points, unit: cache.unit ?? null };
 }
 
-/** The current project's insights a goal can link: a numeric latest and a dated binding series. */
-export function goalCandidates(projectRoot: string): Array<{ slug: string; title: string; latest: number; unit: string | null }> {
-  let all: { slug: string }[] = [];
-  try { all = listInsights(contextRootOf(projectRoot)); } catch { all = []; }
-  const out: Array<{ slug: string; title: string; latest: number; unit: string | null }> = [];
+export interface GoalCandidate {
+  slug: string;
+  title: string;
+  /** Its cached latest number, or null (never synced, or no single number). */
+  latest: number | null;
+  unit: string | null;
+  /** It can be the main goal: a numeric latest and a dated binding series (`goalSeries`). */
+  numeric: boolean;
+}
+
+/** Every insight of this project, for the one picker (D16): `numeric` marks the ones a goal can
+ *  link; the goal form keeps only those, "Watch" takes any. */
+export function goalCandidates(projectRoot: string): GoalCandidate[] {
+  const contextRoot = contextRootOf(projectRoot);
+  let all: Array<{ slug: string; title: string; unit: string | null }> = [];
+  try { all = listInsights(contextRoot); } catch { all = []; }
+  const out: GoalCandidate[] = [];
   for (const i of all) {
     const g = goalSeries(projectRoot, i.slug);
-    if (g) out.push({ slug: i.slug, title: g.title, latest: g.latest, unit: g.unit });
+    if (g) { out.push({ slug: i.slug, title: g.title, latest: g.latest, unit: g.unit, numeric: true }); continue; }
+    let cache;
+    try { cache = readCache(contextRoot, i.slug); } catch { cache = null; }
+    const latest = cache && typeof cache.latest === 'number' && Number.isFinite(cache.latest) ? cache.latest : null;
+    out.push({ slug: i.slug, title: i.title, latest, unit: cache?.unit ?? i.unit ?? null, numeric: false });
   }
   return out;
 }
 
+/** The title of an insight of THIS project, sanitised (D10), or '' when it is not here. */
+function titleHere(projectRoot: string, insight: string): string {
+  try { return safeLabel(listInsights(contextRootOf(projectRoot)).find((i) => i.slug === insight)?.title ?? ''); } catch { return ''; }
+}
+
 export function setGoal(projectRoot: string, member: string, input: GoalInput, home?: string, now: Date = new Date()): Goal {
+  refuseSuperExtra(member, 'goal');
   const g = goalSeries(projectRoot, input.insight);
   if (!g) throw new ScorecardRefused('invalid_args', 400, 'That Lab card has no number to follow here.');
   const baseline = input.baseline ?? g.latest;
   const target = input.target;
   if (!Number.isFinite(baseline) || !Number.isFinite(target)) throw new ScorecardRefused('invalid_args', 400, 'The baseline and the target are numbers.');
   if (baseline === target) throw new ScorecardRefused('invalid_args', 400, 'The target must differ from the baseline.');
-  const goal: Goal = { insight: input.insight, project: projectRefOf(projectRoot, home), baseline, target, linkedAt: now.toISOString() };
-  withScorecard(projectRoot, member, (card) => { card.goal = goal; return true; }, { home });
+  const project = projectRefOf(projectRoot, home);
+  const goal: Goal = { insight: input.insight, project, baseline, target, linkedAt: now.toISOString() };
+  withScorecard(projectRoot, member, (card) => {
+    // D3: the previous goal is not lost, it moves into what the member watches (the owner bound it).
+    const prev = card.goal;
+    if (prev && isWatchSlug(prev.insight) && prev.project && isProjectKey(prev.project.key) && watchKey(prev) !== watchKey(goal)
+      && !card.watch.some((w) => watchKey(w) === watchKey(prev))) {
+      const title = prev.project.key === project.key ? titleHere(projectRoot, prev.insight) : '';
+      card.watch.push({ insight: prev.insight, project: prev.project, title, by: 'owner', at: now.toISOString() });
+    }
+    card.goal = goal;
+    settleWatch(card);
+    return true;
+  }, { home });
   return goal;
+}
+
+// ─── What the member watches (plan uye-insight-izleme C2) ─────────────────────────
+
+export interface WatchResult {
+  watch: Watch | null;
+  /** It is the main goal here: nothing was written. */
+  alreadyGoal?: true;
+  /** Nothing changed (it was already watched, by whoever). */
+  unchanged?: true;
+}
+
+/**
+ * Watch one of this project's insights. Idempotent: re-adding writes nothing, except the owner
+ * re-adding a member-added entry, which makes it his (`by: 'owner'`), so the member can no longer
+ * remove what he asked for. The insight's existence is checked before the lock; the goal and the
+ * uniqueness inside it.
+ */
+export function watchInsight(projectRoot: string, member: string, insight: string, by: 'owner' | 'member', home?: string, now: Date = new Date()): WatchResult {
+  refuseSuperExtra(member, 'watched insights');
+  if (!isWatchSlug(insight)) throw new ScorecardRefused('invalid_args', 400, `"${insight}" is not an insight slug.`);
+  let manifest: { title: string } | undefined;
+  try { manifest = listInsights(contextRootOf(projectRoot)).find((i) => i.slug === insight); } catch { manifest = undefined; }
+  if (!manifest) throw new ScorecardRefused('unknown_insight', 404, `No Lab insight "${insight}" in this project: create it with \`dreamcontext lab create\` first.`);
+  const project = projectRefOf(projectRoot, home);
+  const entry: Watch = { insight, project, title: safeLabel(manifest.title), by, at: now.toISOString() };
+  const key = watchKey(entry);
+  let out: WatchResult = { watch: null };
+  withScorecard(projectRoot, member, (card) => {
+    if (card.goal && card.goal.project?.key === project.key && card.goal.insight === insight) { out = { watch: null, alreadyGoal: true }; return NO_WRITE; }
+    const have = card.watch.find((w) => watchKey(w) === key);
+    if (have) {
+      if (by === 'owner' && have.by === 'member') { have.by = 'owner'; out = { watch: { ...have } }; return true; }
+      out = { watch: { ...have }, unchanged: true };
+      return NO_WRITE;
+    }
+    card.watch.push(entry);
+    settleWatch(card);
+    out = { watch: entry };
+    return true;
+  }, { home });
+  return out;
+}
+
+/**
+ * Stop watching one binding, by its key (D15): no existence check of the insight or the project,
+ * so a binding whose project moved or whose insight was deleted is always removable. Absent: a
+ * no-op success. A member removes only what it added (`watch_not_yours` else).
+ */
+export function unwatchInsight(projectRoot: string, member: string, insight: string, actor: 'owner' | 'member', projectKeyIn?: string | null, home?: string): { removed: boolean } {
+  if (!isWatchSlug(insight)) throw new ScorecardRefused('invalid_args', 400, `"${insight}" is not an insight slug.`);
+  const pk = projectKeyIn ?? projectKey(projectRoot);
+  if (!isProjectKey(pk)) throw new ScorecardRefused('invalid_args', 400, 'A project key is 16 hex characters.');
+  const key = `${pk}/${insight}`;
+  let removed = false;
+  withScorecard(projectRoot, member, (card) => {
+    const at = card.watch.findIndex((w) => watchKey(w) === key);
+    if (at < 0) {
+      if (actor === 'member' && card.goal && watchKey(card.goal) === key) {
+        throw new ScorecardRefused('watch_not_yours', 403, 'That is your main goal: only the owner changes it, on your Overview.');
+      }
+      return NO_WRITE;
+    }
+    if (actor === 'member' && card.watch[at].by !== 'member') {
+      throw new ScorecardRefused('watch_not_yours', 403, 'The owner added that one: only he removes it, on your Overview.');
+    }
+    card.watch.splice(at, 1);
+    removed = true;
+    return true;
+  }, { home });
+  return { removed };
+}
+
+/** One watched insight (or the goal) as surfaces show it, read from the Lab cache only (D4). */
+export interface WatchFacts {
+  here: true;
+  /** No longer in this project's Lab. */
+  gone: boolean;
+  title: string;
+  /** A single number to show (`latest` is it). */
+  numeric: boolean;
+  latest: number | null;
+  unit: string | null;
+  /** Last successful sync, or null (never synced). */
+  fetchedAt: string | null;
+  freshness: Freshness;
+  ttlMinutes: number;
+  /** The last failed sync's message and time, when it failed. */
+  error: string | null;
+  errorAt: string | null;
+  /** The binding series (numeric only), for a small line. */
+  points: SeriesPoint[];
+}
+
+export type WatchRow =
+  | (Watch & WatchFacts)
+  | (Watch & { here: false });
+
+export type GoalRow =
+  | (Goal & WatchFacts)
+  | (Goal & { here: false; title: string });
+
+/** The cached facts of one insight of this project (never a fetch). */
+export function insightFacts(projectRoot: string, insight: string, fallbackTitle: string, now: number = Date.now()): WatchFacts {
+  const contextRoot = contextRootOf(projectRoot);
+  let manifest;
+  try { manifest = listInsights(contextRoot).find((i) => i.slug === insight); } catch { manifest = undefined; }
+  const none: WatchFacts = { here: true, gone: true, title: fallbackTitle, numeric: false, latest: null, unit: null, fetchedAt: null, freshness: 'never', ttlMinutes: 0, error: null, errorAt: null, points: [] };
+  if (!manifest) return none;
+  let cache;
+  try { cache = readCache(contextRoot, insight); } catch { cache = null; }
+  const ttl = Number.isFinite(manifest.refresh?.ttl_minutes) ? manifest.refresh.ttl_minutes : 0;
+  const { freshness } = insightFreshness(cache, ttl, now);
+  const latest = cache && typeof cache.latest === 'number' && Number.isFinite(cache.latest) ? cache.latest : null;
+  let points: SeriesPoint[] = [];
+  if (latest !== null) {
+    const series = bindingSeriesOf(Array.isArray(cache?.series) ? cache!.series : [], manifest.binding ?? null);
+    points = (series?.points ?? []).filter((p) => typeof p.v === 'number' && Number.isFinite(p.v));
+  }
+  return {
+    here: true, gone: false, title: safeLabel(manifest.title) || fallbackTitle,
+    numeric: latest !== null, latest, unit: cache?.unit ?? manifest.unit ?? null,
+    fetchedAt: cache?.fetchedAt && Number.isFinite(Date.parse(cache.fetchedAt)) ? cache.fetchedAt : null,
+    freshness, ttlMinutes: ttl,
+    error: cache?.error ? String(cache.error) : null,
+    errorAt: cache?.error && cache.errorAt ? cache.errorAt : null,
+    points,
+  };
+}
+
+/**
+ * The goal row and the watch rows for the page and the prompt block. Only this project's are read
+ * (D9): a binding of another project is named, never valued. Rows keep the order they were bound.
+ */
+export function watchView(projectRoot: string, card: Pick<MemberCard, 'goal' | 'watch'>, now: number = Date.now()): { goal: GoalRow | null; watch: WatchRow[] } {
+  const here = projectKey(projectRoot);
+  let goal: GoalRow | null = null;
+  if (card.goal && isWatchSlug(card.goal.insight) && card.goal.project) {
+    goal = card.goal.project.key === here
+      ? { ...card.goal, ...insightFacts(projectRoot, card.goal.insight, card.goal.insight, now) }
+      : { ...card.goal, here: false, title: '' };
+  }
+  const watch: WatchRow[] = (card.watch ?? []).map((w) => (w.project.key === here
+    ? { ...w, ...insightFacts(projectRoot, w.insight, w.title || w.insight, now) }
+    : { ...w, here: false as const }));
+  return { goal, watch };
 }
 
 export function clearGoal(projectRoot: string, member: string, home?: string): void {
@@ -697,9 +901,14 @@ export function incidentLine(i: Incident): string {
 }
 
 /** D5 + D7 in one: the run's previous lesson replaced, the new one active or held. */
-export function commitLesson(card: MemberCard, runKey: string, text: string, noteFold: string, now: Date, slot?: string, incident?: Incident): Lesson {
+/**
+ * `ruleFlags` (the Super's draft, plan super-yildiz D7): `rule:<id>` a lesson that contradicts or
+ * narrows one of his rules, `dup:<id>` one that only repeats it. Either holds the lesson out of
+ * the prompt, like a risk flag: it never touches the rule.
+ */
+export function commitLesson(card: MemberCard, runKey: string, text: string, noteFold: string, now: Date, slot?: string, incident?: Incident, ruleFlags: readonly string[] = []): Lesson {
   retireRunLessons(card, runKey, slot);
-  const flags = amendmentRisks('', text);
+  const flags = [...ruleFlags, ...amendmentRisks('', text)];
   const lesson: Lesson = {
     id: newId('le'), text, run: runKey, noteFold, at: now.toISOString(),
     status: flags.length ? 'held' : 'active', ...(flags.length ? { flags } : {}), ...(slot ? { slot } : {}),

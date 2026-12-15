@@ -5,9 +5,11 @@
 // (the explicit download door) it still can.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { writeFakeModel } from '../helpers/fake-model.js';
+import { E5_MODEL_FILES } from '../../src/lib/embeddings/model-files.js';
 
 const tf = vi.hoisted(() => ({
   env: { allowRemoteModels: true as boolean, cacheDir: '' },
@@ -49,11 +51,7 @@ afterEach(() => {
 });
 
 function placeModelFiles(): void {
-  const root = join(home, '.dreamcontext', 'models', 'Xenova', 'multilingual-e5-small');
-  mkdirSync(join(root, 'onnx'), { recursive: true });
-  writeFileSync(join(root, 'onnx', 'model_quantized.onnx'), 'x');
-  writeFileSync(join(root, 'config.json'), '{}');
-  writeFileSync(join(root, 'tokenizer.json'), '{}');
+  writeFakeModel(join(home, '.dreamcontext', 'models', 'Xenova', 'multilingual-e5-small'), E5_MODEL_FILES);
 }
 
 describe('getExtractor offline flag', () => {
@@ -64,6 +62,22 @@ describe('getExtractor offline flag', () => {
     expect(await e.embedQuery('hello')).not.toBeNull();
     expect(tf.remoteAtLoad).toEqual([false]);
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('a damaged copy is not loaded offline: the download door drops its bad files and fetches again', async () => {
+    const root = join(home, '.dreamcontext', 'models', 'Xenova', 'multilingual-e5-small');
+    placeModelFiles();
+    const e = await loadEmbedder();
+    expect(await e.embedQuery('hello')).not.toBeNull(); // ready, in memory
+    writeFileSync(join(root, 'config.json'), '{}'); // damaged on disk afterwards
+    writeFileSync(join(root, 'tokenizer.json'), '{}');
+    expect(e.isEmbedModelDownloaded()).toBe(false);
+    expect(e.getEmbedModelStatus().state).toBe('error'); // the card says the disk copy is damaged
+    e.startEmbedModelDownload();
+    expect(existsSync(join(root, 'config.json'))).toBe(false);
+    expect(existsSync(join(root, 'tokenizer.json'))).toBe(false);
+    expect(existsSync(join(root, 'onnx', 'model_quantized.onnx'))).toBe(true); // a good file stays
+    await vi.waitFor(() => expect(tf.remoteAtLoad).toEqual([false, true]));
   });
 
   it('with the model absent (the explicit download door), remote models stay allowed', async () => {

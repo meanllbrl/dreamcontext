@@ -1,0 +1,17 @@
+{
+  "idle_textarea": {
+    "userSelect": "text"
+  },
+  "idle_mic": {
+    "userSelect": "none"
+  },
+  "rec_textarea": {
+    "userSelect": "none"
+  },
+  "rec_overlay": {
+    "userSelect": "none"
+  },
+  "rec_mic": {
+    "userSelect": "none"
+  }
+}

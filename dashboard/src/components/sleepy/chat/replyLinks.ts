@@ -51,6 +51,7 @@ export function ownerPartRefsOf(it: Pick<ChatUserItem, 'text' | 'ref'>): string[
 }
 import type { ChatItem, ChatUserItem } from '../chatSession';
 import { splitAbout, splitAboutParts, superEventOf, type AgendaAbout, type MessageAbout } from '../super/superHandover';
+import { replyQuote, type QuoteMedia } from './replyQuote';
 
 /** An owner message: a user item that is not an injected super event turn, live (`superEvent`)
  *  or replayed (its `[super …]` prefix). A question card's answer is his words too. */
@@ -226,6 +227,9 @@ export interface ReplyHead {
   parts?: number[];
   /** What each of those parts is about, in the same order. */
   partAbouts?: MessageAbout[];
+  /** The first thing the ONE message it answers carried (a picture, a clip, a voice note): the
+   *  quote's preview. Absent on a head naming several messages. */
+  media?: QuoteMedia | null;
 }
 
 /** One part of an owner message as a head or strip reads it: what it is about and his words
@@ -235,7 +239,8 @@ export function messagePart(it: ChatItem | undefined, part: number): { about: Me
   const parts = splitAboutParts(splitPageContext(it.text).text).parts;
   if (parts.length < 2 || part < 1 || part > parts.length) return null;
   let words = '';
-  for (let j = part - 1; j < parts.length && !words; j += 1) words = parts[j].words;
+  // His words without the attachments' lines (owner 2026-12-13: never a path or a ref).
+  for (let j = part - 1; j < parts.length && !words; j += 1) words = replyQuote(parts[j].words).words;
   return { about: parts[part - 1].about, words };
 }
 
@@ -251,6 +256,7 @@ export function sectionHeads(
   sections: ReadonlyArray<{ at: number; targets: string[]; parts?: number[] }>,
   items: ReadonlyMap<string, ChatItem>,
   quoteOf: (id: string, max: number) => string,
+  mediaOf?: (id: string) => QuoteMedia | null,
 ): ReplyHead[] {
   return sections.flatMap((s): ReplyHead[] => {
     if (!s.targets.length) return [];
@@ -270,12 +276,13 @@ export function sectionHeads(
     return [{
       at: s.at, kind: agenda ? 'about' as const : 'reply' as const, ...(agenda ? { about: agenda } : {}),
       count: s.targets.length, quotes: s.targets.slice(0, 3).map((id) => quoteOf(id, many ? 40 : 80)), targetId: s.targets[0],
+      ...(!many && mediaOf ? { media: mediaOf(s.targets[0]) } : {}),
     }];
   });
 }
 
 const headsKey = (heads: readonly ReplyHead[]) => heads.map((h) => (
-  `${h.at}:${h.kind}:${h.count}:${h.targetId}:${h.quotes.join('\u0001')}:${h.about ? `${h.about.kind}/${h.about.id}/${h.about.line ?? ''}` : ''}:${h.parts?.join(',') ?? ''}`
+  `${h.at}:${h.kind}:${h.count}:${h.targetId}:${h.quotes.join('\u0001')}:${h.about ? `${h.about.kind}/${h.about.id}/${h.about.line ?? ''}` : ''}:${h.parts?.join(',') ?? ''}:${h.media ? `${h.media.kind}/${h.media.path ?? ''}` : ''}`
 )).join('|');
 
 /**
@@ -288,11 +295,12 @@ export function replyHeadsById(
   items: ReadonlyMap<string, ChatItem>,
   quoteOf: (id: string, max: number) => string,
   cache: ReadonlyMap<string, ReplyHead[]> = new Map(),
+  mediaOf?: (id: string) => QuoteMedia | null,
 ): Map<string, ReplyHead[]> {
   const out = new Map<string, ReplyHead[]>();
   for (const [id, g] of replyMap) {
     if (!g.sections) continue;
-    const heads = sectionHeads(g.sections, items, quoteOf);
+    const heads = sectionHeads(g.sections, items, quoteOf, mediaOf);
     const prev = cache.get(id);
     out.set(id, prev && headsKey(prev) === headsKey(heads) ? prev : heads);
   }

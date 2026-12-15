@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach, afterAll, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { sdkSource } from '../../src/server/apps/gateway-w3.js';
+import { kitModule, kitSource, sdkSource } from '../../src/server/apps/gateway-w3.js';
 import { describeChange, mcpHash, reviewMcpDefinition } from '../../src/lib/apps/mcp-review.js';
 import { McpBridgeError, callMcpTool, closeMcpClients, expandVars, mcpPinnedForInstalled, prepareMcp, resolveMcpDefinition, writePin } from '../../src/lib/apps/mcp-bridge.js';
 import { registerApp, updateApp } from '../../src/lib/apps/registry.js';
@@ -76,6 +76,27 @@ describe('SDK', () => {
     await dc.api('GET', '/objectives');
     vi.unstubAllGlobals();
     expect(seen).toEqual(['/__dc/api/tasks', '/__dc/api/agents', '/__dc/api/roadmap', '/__dc/api/objectives']);
+  });
+});
+
+describe('the page kit (app-kiti K4)', () => {
+  it('serves kit.mjs and kit.css from the install, the App id first; two Apps get two ids', async () => {
+    expect(kitSource('kit.mjs')).toBe(readFileSync(resolve('src/lib/apps/sdk/kit.mjs'), 'utf-8'));
+    expect(kitSource('kit.css')).toBe(readFileSync(resolve('src/lib/apps/sdk/kit.css'), 'utf-8'));
+    const a = kitModule('aaa111');
+    const b = kitModule('bbb222');
+    expect(a.split('\n')[0]).toBe('const KIT_APP = "aaa111";');
+    expect(a).not.toBe(b);
+    const file = join(tmp('dc-kit-mod-'), 'kit.mjs');
+    writeFileSync(file, a);
+    const mod = await import(file);
+    expect(mod.KIT_VERSION).toBe(1);
+    for (const name of ['api', 'query', 'pages', 'mutate', 'view', 'list', 'toast', 'h', 'fmt', 'KitError']) expect(mod, name).toHaveProperty(name);
+  });
+  it('the kit and tsup ship together: dist/apps gets kit.mjs and kit.css', () => {
+    const cfg = readFileSync(resolve('tsup.config.ts'), 'utf-8');
+    expect(cfg).toContain("'dist/apps/kit.mjs'");
+    expect(cfg).toContain("'dist/apps/kit.css'");
   });
 });
 

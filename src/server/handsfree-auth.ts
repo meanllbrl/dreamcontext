@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'n
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { isPhoneSocket } from './phone-origin.js';
+import { isPhoneSocket, macOnFixedHost } from './phone-origin.js';
 import { MAC_LOGIN_TOKEN_TTL_MS } from '../lib/handsfree/mac/contract.js';
 import { parseJsonBody, sendJson } from './middleware.js';
 
@@ -188,9 +188,41 @@ function notifyWakeKeysChanged(): void {
   }
 }
 
+/**
+ * The set of kept devices changed (one paired as kept, or a kept one signed out): the owner's App
+ * sessions on fixed hosts are bound to kept devices (app-sabit-pwa D6, C2), so the App host set is
+ * decided again and their sockets checked.
+ */
+const keptListeners = new Set<() => void>();
+export function onKeptDevicesChanged(listener: () => void): () => void {
+  keptListeners.add(listener);
+  return () => { keptListeners.delete(listener); };
+}
+function notifyKeptDevicesChanged(): void {
+  for (const l of keptListeners) {
+    try { l(); } catch (err) { console.warn(`[handsfree-auth] kept-device listener failed: ${(err as Error).message}`); }
+  }
+}
+
 export interface AuthStoreOptions {
   dir: string;
   now?: () => number;
+}
+
+/**
+ * G6 (plan telefon-handsfree-ayir): a session (non-kept) device exists only during a full
+ * hands-free run. The Mac session injects whether its run holds the phone link; the default (no
+ * session wired, every test that does not set it) keeps today's behaviour.
+ */
+let macRunHeld: () => boolean = () => true;
+
+/** The Mac session's "a full run holds the phone link" (G6). Null restores the default. */
+export function setMacRunHeld(fn: (() => boolean) | null): void {
+  macRunHeld = fn ?? (() => true);
+}
+
+function runHeldNow(): boolean {
+  try { return macRunHeld(); } catch { return false; }
 }
 
 export class HandsfreeAuthStore {
@@ -325,6 +357,7 @@ export class HandsfreeAuthStore {
       if (evicted.some((d) => d.wakeKey)) notifyWakeKeysChanged();
       notifyDeviceSessionsChanged(); // the oldest device was signed out
     }
+    if (o.kept === true || evicted.some((d) => d.kept === true)) notifyKeptDevicesChanged();
     return id;
   }
 
@@ -338,6 +371,12 @@ export class HandsfreeAuthStore {
       if (timingSafeEqual(h, Buffer.from(d.idSha256, 'hex'))) found = d;
     }
     return found;
+  }
+
+  /** The sha256 of every known, kept, unexpired device (app-sabit-pwa: the owner's App sessions bind to these). */
+  keptDeviceHashes(): Set<string> {
+    const now = this.now();
+    return new Set(this.state.devices.filter((d) => d.kept === true && this.live(d, now)).map((d) => d.idSha256));
   }
 
   /** Is this device kept (D5)? False for an unknown or expired one. */
@@ -376,6 +415,11 @@ export class HandsfreeAuthStore {
     return 'ok';
   }
 
+  /** Does this (unexpired) device hold a wake key? The phone asks so it can post its own once. */
+  hasWakeKey(idSha256: string | null | undefined): boolean {
+    return typeof idSha256 === 'string' && !!this.findByHash(idSha256)?.wakeKey;
+  }
+
   /** The unexpired kept devices' wake keys (what the Mac publishes to the edge). */
   wakeKeys(): WakeKey[] {
     const now = this.now();
@@ -389,9 +433,29 @@ export class HandsfreeAuthStore {
     return d ? { jwk: d.wakeKey!.jwk, label: d.label ?? 'device' } : null;
   }
 
+  /**
+   * THE cookie check (`hasValidDeviceSession`, every phone door: the HTTP gate, the chat upgrade,
+   * the read-only callers). A session (non-kept) device is a valid session only while a full run
+   * holds the phone link (G6 d): a leftover from a crash or a quit is never admitted by a link that
+   * stays up for a paired phone. {@link isValidDeviceHash} stays run-blind (push prune, file
+   * grants and the live-socket recheck read it).
+   */
   isValidDevice(id: string | null | undefined): boolean {
     if (!id || id.length > 128) return false;
-    return this.isValidDeviceHash(sha256Hex(id));
+    const d = this.findByHash(sha256Hex(id));
+    return d !== null && (d.kept === true || runHeldNow());
+  }
+
+  /** The soonest expiry (epoch ms) of a live kept device, or null: the phone link's `paired`
+   *  ends then and no store event says so (D2). */
+  nextKeptExpiry(): number | null {
+    const now = this.now();
+    let at: number | null = null;
+    for (const d of this.state.devices) {
+      if (d.kept !== true || !this.live(d, now)) continue;
+      if (at === null || d.expiresAt < at) at = d.expiresAt;
+    }
+    return at;
   }
 
   /** The same check by the id's sha256 (what a live socket keeps; never the raw cookie). */
@@ -424,6 +488,7 @@ export class HandsfreeAuthStore {
     notifyDeviceSessionsChanged();
     notifyDeviceRevoked(h);
     if (gone.wakeKey) notifyWakeKeysChanged();
+    if (gone.kept === true) notifyKeptDevicesChanged();
   }
 
   deviceCount(): number {
@@ -584,7 +649,7 @@ class Semaphore {
 
 export type LoginOutcome =
   | { ok: true; deviceId: string }
-  | { ok: false; status: 401 | 429 | 503; error: 'invalid_passphrase' | 'invalid_token' | 'rate_limited' | 'busy' | 'not_configured'; retryAfterMs?: number };
+  | { ok: false; status: 401 | 403 | 429 | 503; error: 'invalid_passphrase' | 'invalid_token' | 'rate_limited' | 'busy' | 'not_configured' | 'mac_not_on'; retryAfterMs?: number };
 
 export interface HandsfreeAuthOptions extends AuthStoreOptions {
   sleep?: (ms: number) => Promise<void>;
@@ -628,8 +693,10 @@ export class HandsfreeAuth {
     return !!this.loginToken && this.loginToken.expiresAt > this.now();
   }
 
-  /** Forget the outstanding token (Return, revoke-all). */
-  clearLoginToken(): void {
+  /** Forget the outstanding token (revoke-all, a cancelled pairing). `keepOwnerMinted` (Return):
+   *  an owner's "Telefon ekle" QR survives; a run's own QR goes with the run. */
+  clearLoginToken(o: { keepOwnerMinted?: boolean } = {}): void {
+    if (o.keepOwnerMinted && this.loginToken?.ownerMinted) return;
     this.loginToken = null;
   }
 
@@ -660,6 +727,13 @@ export class HandsfreeAuth {
   loginWithToken(token: string, clientKey: string, label?: string): LoginOutcome {
     const verdict = this.limiter.check(clientKey);
     if (!verdict.allowed) return { ok: false, status: 429, error: 'rate_limited', retryAfterMs: verdict.retryAfterMs };
+    // G6 a: a session device is made only during a run. Refused BEFORE the token is looked at, so
+    // a run's QR is not spent by the refusal; counted like a wrong token.
+    const cur = this.loginToken;
+    if (!runHeldNow() && !(cur?.ownerMinted && cur.expiresAt > this.now())) {
+      this.limiter.recordFailure(clientKey);
+      return { ok: false, status: 403, error: 'mac_not_on' };
+    }
     const r = this.consumeLoginTokenFor(token);
     if (r.outcome !== 'ok') {
       this.limiter.recordFailure(clientKey);
@@ -674,6 +748,12 @@ export class HandsfreeAuth {
     if (!verifier) return { ok: false, status: 503, error: 'not_configured' };
     const verdict = this.limiter.check(clientKey);
     if (!verdict.allowed) return { ok: false, status: 429, error: 'rate_limited', retryAfterMs: verdict.retryAfterMs };
+    // G6 a: a passphrase that is not the owner's own makes a session device, only during a run.
+    // Refused BEFORE the scrypt verify (a 403 never tells a guesser the passphrase was right).
+    if (!runHeldNow() && !this.store.passphraseOwnerMinted) {
+      this.limiter.recordFailure(clientKey);
+      return { ok: false, status: 403, error: 'mac_not_on' };
+    }
     if (verdict.delayMs > 0) await this.sleep(verdict.delayMs);
     const release = await this.scryptGate.acquire();
     if (!release) return { ok: false, status: 429, error: 'busy', retryAfterMs: 1000 };
@@ -687,6 +767,8 @@ export class HandsfreeAuth {
       this.limiter.recordFailure(clientKey);
       return { ok: false, status: 401, error: 'invalid_passphrase' };
     }
+    // The run may have ended during the scrypt wait: read it again before a session device exists.
+    if (!runHeldNow() && !this.store.passphraseOwnerMinted) return { ok: false, status: 403, error: 'mac_not_on' };
     this.limiter.recordSuccess(clientKey);
     return { ok: true, deviceId: this.store.createDevice(label, { kept: this.store.passphraseOwnerMinted, pairedVia: 'passphrase' }) };
   }
@@ -779,9 +861,29 @@ export function hasValidDeviceSession(req: IncomingMessage): boolean {
   return isPhoneSocket(req) && macHandsfreeAuth().store.isValidDevice(deviceCookieValue(req));
 }
 
+/** The owner's phone (widget-ekleme-2 G0): a Mac-mode phone socket with a live device session. */
+export function fromOwnerPhone(req: IncomingMessage): boolean {
+  return hasValidDeviceSession(req);
+}
+
+/** The owner's KEPT phone (widget-ekleme-2 G1): the installed, paired app, not a browser session. */
+export function fromKeptPhone(req: IncomingMessage): boolean {
+  return fromOwnerPhone(req) && macHandsfreeAuth().store.isKeptDeviceHash(deviceIdHash(req));
+}
+
 // ─── Route handlers ─────────────────────────────────────────────────────────
 
-/** POST /api/handsfree/login {passphrase}. The body is never logged. */
+/**
+ * POST /api/handsfree/login {passphrase} | {token}, each with an optional `wakeKey: {kid, jwk}`.
+ * The body is never logged.
+ *
+ * The wake key rides the sign-in itself (D7): on an address that never changes, the page makes
+ * the device's key BEFORE it signs in and the Mac sets it on the device this request creates, in
+ * the same step. Posted afterwards from the app instead, it lost a race: a pairing run closes as
+ * soon as the token is spent and the owner wrote on the Mac, often before the app had loaded, and
+ * the phone was left paired but unable to open the Mac. The key is set only as the device-key
+ * route would set it (a kept device, once; `setWakeKey`); a refused key never refuses the sign-in.
+ */
 export async function handleHandsfreeLogin(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const auth = authFor(req);
   if (!auth) { sendJson(res, 404, { error: 'not_found', message: 'No route: POST /api/handsfree/login' }); return; }
@@ -795,9 +897,14 @@ export async function handleHandsfreeLogin(req: IncomingMessage, res: ServerResp
     ? auth.loginWithToken(token, loginClientKey(req), label)
     : await auth.attemptLogin(passphrase, loginClientKey(req), label);
   if (outcome.ok) {
+    // The device exists and the token is spent: a key that cannot be saved never costs the cookie.
+    let wake = false;
+    if (mac && macOnFixedHost() && body && body.wakeKey !== undefined) {
+      try { wake = auth.store.setWakeKey(sha256Hex(outcome.deviceId), body.wakeKey) === 'ok'; } catch { wake = false; }
+    }
     if (mac) notifyMacSignIn(label ?? 'device');
     res.setHeader('Set-Cookie', deviceCookieHeader(outcome.deviceId));
-    sendJson(res, 200, { ok: true });
+    sendJson(res, 200, { ok: true, wake });
     return;
   }
   if (outcome.retryAfterMs) res.setHeader('Retry-After', String(Math.ceil(outcome.retryAfterMs / 1000)));

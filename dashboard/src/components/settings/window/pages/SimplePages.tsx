@@ -18,6 +18,8 @@ import { LoopbackPorts } from '../../LoopbackPorts';
 import { LinkedRepos } from '../../../brain/LinkedRepos';
 import { HandsfreeSettingsCard } from '../../../handsfree/HandsfreeSettingsCard';
 import { TelegramSettings } from '../../TelegramSettings';
+import { PeopleAccess } from '../../../access/PeopleAccess';
+import { SlackSettings } from '../../../slack/SlackSettings';
 import { isDesktop } from '../../../../lib/desktop';
 import { useTheses, useSetLearningEnabled } from '../../../../hooks/useTheses';
 import { useLightMode } from '../../../../lib/lightMode';
@@ -95,6 +97,7 @@ export function GeneralPage({ searching }: PageProps) {
           </span>
         </div>
       )}
+      <AutoUpdateSetting top />
       <SettingGroup title={t('shell.sw.general.appearance')}>
         <SettingRow
           id="theme"
@@ -309,8 +312,19 @@ export function HandsfreePage() {
 }
 
 /** Settings → Telegram: the device's manager bot (plan X2). The page itself says when it is Mac-only. */
+// ─── People & permissions ───────────────────────────────────────────────────
+
+export function PeoplePage() {
+  return (<><Head id="people" /><PeopleAccess /></>);
+}
+
 export function TelegramPage() {
   return (<><Head id="telegram" /><TelegramSettings /></>);
+}
+
+/** Settings › Slack: the project's one Slack app (slack-izin-profili C3). Mac-only, as Telegram. */
+export function SlackPage() {
+  return (<><Head id="slack" /><SlackSettings /></>);
 }
 
 // ─── System ─────────────────────────────────────────────────────────────────
@@ -322,7 +336,6 @@ export function SystemPage() {
       <Head id="system" />
       <SettingGroup title={t('shell.sw.system.software')}><div className="sw-wide"><SystemDependencies /></div></SettingGroup>
       <SettingGroup title={t('settings.system.optionalTools')} note={t('settings.system.optionalTools.note')}><div className="sw-wide"><OptionalTools /></div></SettingGroup>
-      <AutoUpdateSetting />
     </>
   );
 }

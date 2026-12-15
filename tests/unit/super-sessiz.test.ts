@@ -518,7 +518,7 @@ describe('criterion 11: the briefing\'s time rule', () => {
     expect(SUPER_BRIEF_TEXT).toContain('ONLY from a real\nmeasurement');
     expect(SUPER_BRIEF_TEXT).toContain('no measurement means no time');
     expect(SUPER_BRIEF_TEXT).toContain('cost or risk in money, never time');
-    expect(SUPER_BRIEF_TEXT).toContain('something watches that deploy');
+    expect(SUPER_BRIEF_TEXT).toContain('the child that pushed watches it');
     expect(SUPER_BRIEF_TEXT).toContain('`background`');
   });
 });

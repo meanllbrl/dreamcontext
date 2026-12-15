@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 import '../handsfree.css';
 import { usePhoneLink } from './phoneState';
+import { usePhoneGlass } from '../../../hooks/usePhoneLayout';
+import { PhoneNotice } from '../../phone/glass/PhoneNotice';
 
 /**
  * The phone's Bag note: once per hands-free run while Bag mode is on, under the header (the chat
@@ -57,7 +59,26 @@ export function PhoneBagNote() {
   const { t } = useI18n();
   const { state } = usePhoneLink();
   const [, bump] = useState(0);
+  const glass = usePhoneGlass();
   if (!state?.bagMode || bagNoteDismissed(state.startedAt)) return null;
+  const ok = () => { dismissBagNote(state.startedAt); bump((n) => n + 1); };
+  // The glass phone draws it as its notice strip (pwa-01 `notice`), same words, same OK: the first
+  // sentence is the strip's title, the rest its small line.
+  if (glass) {
+    const words = t('handsfree.mac.phoneBagNote');
+    const cut = words.indexOf('. ');
+    return (
+      <div className="pg-bag-note" data-testid="phone-bag-note" role="note">
+        <PhoneNotice
+          tone="info"
+          title={cut > 0 ? words.slice(0, cut + 1) : words}
+          body={cut > 0 ? words.slice(cut + 2) : undefined}
+          action={t('handsfree.mac.ok')}
+          onAction={ok}
+        />
+      </div>
+    );
+  }
   return (
     <div className="hf-phone-bag-note" role="note" data-testid="phone-bag-note">
       <p>{t('handsfree.mac.phoneBagNote')}</p>

@@ -6,7 +6,7 @@ import { dispatcherPlistPath } from './launchd.js';
 import { cadenceLabel, readAutomationCache } from './store.js';
 import { upcomingFire } from './schedule.js';
 import { storeServers } from '../mcp-store.js';
-import type { AutomationCache, AutomationManifest, ReviewMode } from './types.js';
+import { storedReply, type AutomationCache, type AutomationManifest, type ReviewMode } from './types.js';
 import { capability, defaultToolId, type SurfaceCap } from '../agent-runtime/index.js';
 
 /**
@@ -41,6 +41,8 @@ export interface ApprovalCardFacts {
   title: string;
   /** The agent it runs as, when that is not the automation itself. */
   agentTitle: string | null;
+  /** That agent's slug (null: it runs as itself, the Super's bot and Slack app). Its channels name the post places. */
+  agent: string | null;
   /** The opening words of what the run is told to do ('' when nothing is written yet). */
   does: string;
   /** `cadenceLabel`: the same words `list`, `show` and the AI Team card use. */
@@ -71,6 +73,12 @@ export interface ApprovalCardFacts {
   conditionWake: boolean;
   /** Why the condition cannot run, when it cannot: the card offers no approve then. */
   conditionError: string | null;
+  /** Where the result also goes besides the Mac (`reply:`, hashed, owner consent): `telegram`,
+   *  `auto` (Telegram while he is away, else the Mac) or null (the Mac only). */
+  reply: 'telegram' | 'auto' | null;
+  /** The groups and channels the ok summary is ALSO posted to (`post:`, hashed, owner consent),
+   *  as stored: `tg-group:<chat id>` / `slack:<channel id>`. Every approving surface names them. */
+  post: string[];
   /** The hash of the manifest these facts were read from: an approve sends it back, and the
    *  server stamps only when it is still the disk's (409 otherwise). */
   manifestHash: string;
@@ -116,6 +124,18 @@ export function nextFireIso(
   return upcomingFire(m.schedule, lastFireAt, now, m.catchupHours, m.mode, approved)?.toISOString() ?? null;
 }
 
+function replyOf(m: AutomationManifest): ApprovalCardFacts['reply'] {
+  const r = storedReply(m);
+  return r === 'telegram' || r === 'auto' ? r : null;
+}
+
+/** A `post:` entry named for a person: its kind and id (the dashboard swaps in the live name). */
+export function postPlace(entry: string): { kind: 'group' | 'channel' | 'other'; id: string } {
+  if (entry.startsWith('tg-group:')) return { kind: 'group', id: entry.slice('tg-group:'.length) };
+  if (entry.startsWith('slack:')) return { kind: 'channel', id: entry.slice('slack:'.length) };
+  return { kind: 'other', id: entry };
+}
+
 export function approvalCardFacts(
   projectRoot: string,
   m: AutomationManifest,
@@ -131,6 +151,7 @@ export function approvalCardFacts(
     slug: m.slug,
     title: m.title,
     agentTitle: bound ? (m.agentTitle || m.agent) : null,
+    agent: bound ? m.agent : null,
     // A job bound to an agent says what THIS automation asks; the agent's own prompt is who it is.
     does: doesLine(bound && m.job.trim() ? m.job : m.prompt),
     cadence: cadenceLabel(m),
@@ -149,6 +170,8 @@ export function approvalCardFacts(
     condition: m.condition ?? null,
     conditionWake: m.conditionWake !== false,
     conditionError: m.conditionError ?? null,
+    reply: replyOf(m),
+    post: [...(m.post ?? [])],
     manifestHash: manifestHash(m),
   };
 }

@@ -23,6 +23,11 @@ import { realPath } from './real-path.js';
  * disk, whichever way that CLI arrived and however long the machine was off. A project already
  * current costs one config read and never a process.
  *
+ * A version is not the whole identity: every local cut carries the same number, so the build
+ * (the install's `build-commit.json`) counts too. Which build each project was last brought up
+ * to is kept here on this Mac (`builds` in the record); a project at the version but on another
+ * build is behind as well, so installing any other build refreshes every project on its own.
+ *
  * Each rule on its own:
  * - runs the plain `dreamcontext update --yes`, so whatever `update` protects stays protected;
  * - one run at a time across processes: an O_EXCL lock that `upgrade`'s own fan-out takes too;
@@ -49,6 +54,9 @@ export interface ProjectUpdatesRecord {
   target: string;
   /** Keyed by resolved project path. */
   issues: Record<string, ProjectIssue>;
+  /** The build each project was last brought up to here, keyed by resolved path. Kept on this
+   *  Mac (not in the shared `.config.json`): a teammate on another build must not re-trigger it. */
+  builds?: Record<string, string>;
 }
 
 export interface CatchUpResult {
@@ -67,6 +75,9 @@ export interface CatchUpCli {
   entry: string;
   /** That install's version, read from disk now. */
   version: string;
+  /** That install's build (its `build-commit.json`), or null when it has none. Two local cuts
+   *  share a version number, so a new build is a change of its own. */
+  build?: string | null;
 }
 
 export interface CatchUpDeps {
@@ -126,7 +137,11 @@ export function readProjectUpdatesRecord(home: string = homedir()): ProjectUpdat
   try {
     const raw = JSON.parse(readFileSync(projectUpdatesStatePath(home), 'utf-8')) as Partial<ProjectUpdatesRecord>;
     if (!raw || typeof raw !== 'object' || !raw.issues || typeof raw.issues !== 'object') return null;
-    return { at: Number(raw.at) || 0, target: String(raw.target ?? ''), issues: raw.issues };
+    const builds: Record<string, string> = {};
+    if (raw.builds && typeof raw.builds === 'object') {
+      for (const [k, b] of Object.entries(raw.builds)) if (typeof b === 'string') builds[k] = b;
+    }
+    return { at: Number(raw.at) || 0, target: String(raw.target ?? ''), issues: raw.issues, builds };
   } catch {
     return null;
   }
@@ -256,7 +271,26 @@ export function defaultCatchUpCli(env: NodeJS.ProcessEnv = process.env, argv1: s
     ? { entry: global, version: globalVersion }
     : running ? { entry: running, version: runningVersion } : null;
   // Asked here, on every check: `npm link` under a running app changes what the global points at.
-  return picked && !devOrCachedCli(picked.entry) ? picked : null;
+  if (!picked || devOrCachedCli(picked.entry)) return null;
+  const build = cliBuildId(picked.entry);
+  return build ? { ...picked, build } : picked;
+}
+
+/**
+ * The build of the install `entry` belongs to: its `build-commit.json` (scripts/build-stamp.mjs,
+ * written beside the bundle by every build), as `<sha>@<builtAt>`. Read from disk on every check,
+ * so installing another cut of the same version is seen. Null when the install has no stamp.
+ */
+export function cliBuildId(entry: string): string | null {
+  let dir = dirname(entry);
+  try { dir = dirname(realPath(entry)); } catch { /* read as written */ }
+  try {
+    const s = JSON.parse(readFileSync(join(dir, 'build-commit.json'), 'utf-8')) as { sha?: unknown; builtAt?: unknown };
+    if (typeof s.builtAt !== 'string' || !s.builtAt) return null;
+    return `${typeof s.sha === 'string' ? s.sha.slice(0, 12) : 'nogit'}@${s.builtAt}`;
+  } catch {
+    return null;
+  }
 }
 
 function defaultRunUpdate(projectRoot: string, cli: CatchUpCli): Promise<void> {
@@ -302,7 +336,8 @@ export function runProjectCatchUp(deps: CatchUpDeps = {}): Promise<CatchUpResult
   return promise;
 }
 
-interface Project { name: string; path: string }
+/** `versionBehind` false: at the version, behind only on the build. */
+interface Project { name: string; path: string; versionBehind: boolean }
 
 function projectVersion(path: string): string {
   try {
@@ -325,6 +360,10 @@ async function catchUp(deps: CatchUpDeps): Promise<CatchUpResult> {
     const target = cli.version;
     result.target = target;
 
+    const build = cli.build ?? null;
+    const prior = readProjectUpdatesRecord(home);
+    const builds: Record<string, string> = {};
+
     // A folder that is gone never enters the list, so it costs nothing and reports nothing.
     const seen = new Set<string>();
     const behind: Project[] = [];
@@ -335,7 +374,15 @@ async function catchUp(deps: CatchUpDeps): Promise<CatchUpResult> {
       seen.add(path);
       const version = projectVersion(path);
       all.push({ path, version });
-      if (compareVersions(version, target) < 0) behind.push({ name: v.name, path });
+      const had = prior?.builds?.[path];
+      if (had) builds[path] = had;
+      const cmp = compareVersions(version, target);
+      if (cmp < 0) behind.push({ name: v.name, path, versionBehind: true });
+      // Same version, another build (a local cut): its skills, agents and hooks may differ. A
+      // project with no agent platform has nothing to refresh, so it is not behind on a build.
+      else if (cmp === 0 && build && had !== build && detectInstalledPlatforms(path).length > 0) {
+        behind.push({ name: v.name, path, versionBehind: false });
+      }
     }
     // Every tool's kit, not only Claude's: no Codex or Antigravity chat waits to open for it. The
     // stamp holds each project's version, so a project this run updates is refreshed next check.
@@ -343,17 +390,17 @@ async function catchUp(deps: CatchUpDeps): Promise<CatchUpResult> {
       (deps.refreshKits ?? ((version, projects) => {
         const r = refreshToolKits(version, projects, { home });
         if (r.ran && r.failures.length) log(`tool kits: ${r.failures[0]}`);
-      }))(target, all);
+      }))(build ? `${target}+${build}` : target, all);
     } catch { /* a kit is extra; the projects still update */ }
 
     // An issue lives only while its project is behind: this is what ends a failure a person
     // fixed by hand, a project removed from the list, a folder deleted.
-    const prior = readProjectUpdatesRecord(home);
     const issues: Record<string, ProjectIssue> = {};
     for (const p of behind) {
       if (prior?.issues[p.path]) issues[p.path] = prior.issues[p.path];
     }
-    const due = behind.filter((p) => triedThisStart.get(p.path) !== target);
+    const tryKey = build ? `${target}+${build}` : target;
+    const due = behind.filter((p) => triedThisStart.get(p.path) !== tryKey);
     const staleRecord = Object.keys(prior?.issues ?? {}).length !== Object.keys(issues).length;
     if (due.length === 0 && !staleRecord) return end('Nothing to update.');
     if (deps.blocked?.()) return end('An upgrade is running.');
@@ -361,7 +408,7 @@ async function catchUp(deps: CatchUpDeps): Promise<CatchUpResult> {
     if (!acquireProjectUpdatesLock(home, now())) return end('Another run is updating projects.');
     try {
       result.ran = true;
-      const save = () => writeRecord(home, { at: now(), target, issues });
+      const save = () => writeRecord(home, { at: now(), target, issues, builds });
       const note = (p: Project, state: ProjectIssueState, reason: string) => {
         const before = issues[p.path];
         issues[p.path] = { name: p.name, state, target, reason, at: now() };
@@ -386,7 +433,7 @@ async function catchUp(deps: CatchUpDeps): Promise<CatchUpResult> {
         }
         // `update` would refuse: nothing a retry could change until someone installs a platform.
         if (detectInstalledPlatforms(p.path).length === 0) {
-          triedThisStart.set(p.path, target);
+          triedThisStart.set(p.path, tryKey);
           result.skipped.push(p.name);
           note(p, 'skipped', 'no agent platform is installed in this project');
           continue;
@@ -399,16 +446,18 @@ async function catchUp(deps: CatchUpDeps): Promise<CatchUpResult> {
           error = err instanceof Error ? err.message : 'update failed';
         }
         // `setupVersion` only advances on a clean run, so it is the evidence, not the exit code.
-        if (compareVersions(projectVersion(p.path), target) >= 0) {
+        // A project only a build behind was already at the version: there the exit code decides.
+        if (compareVersions(projectVersion(p.path), target) >= 0 && (p.versionBehind || error === null)) {
           delete issues[p.path];
+          if (build) builds[p.path] = build;
           triedThisStart.delete(p.path);
           result.updated.push(p.name);
           save();
           try { deps.onUpdated?.(p.path); } catch { /* the hook's own failure never stops the run */ }
-          log(`updated: ${p.name} to ${target}${error ? ` (the run still reported: ${error.split('\n')[0]})` : ''}`);
+          log(`updated: ${p.name} to ${target}${p.versionBehind || !build ? '' : ` (build ${build})`}${error ? ` (the run still reported: ${error.split('\n')[0]})` : ''}`);
           continue;
         }
-        triedThisStart.set(p.path, target);
+        triedThisStart.set(p.path, tryKey);
         result.failed.push(p.name);
         note(p, 'failed', error ?? `update ran but the project is still behind ${target}: a migration did not finish`);
       }

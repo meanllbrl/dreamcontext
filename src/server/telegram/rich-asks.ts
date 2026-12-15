@@ -378,7 +378,7 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
     // pictures only in a live Telegram turn or streaming (N3); its option drawings always (they
     // are part of the question); nothing while a secret is pending.
     const secret = secretPending(opts.sessionId);
-    const live = !!(hub.telegramTurnOf(opts.sessionId) || hub.deps.handsfree?.streamsTo(ab.scope, ab.target)) && !secret;
+    const live = !!(hub.telegramTurnOf(opts.sessionId) || hub.streams(ab)) && !secret;
     const misses: string[] = [];
     const fail = (err: unknown) => { misses.push(`pictures failed: ${redactSecrets(String((err as Error)?.message ?? err)).slice(0, 120)}`); };
     let shown = { reportReached: 0, reportMissed: 0 };

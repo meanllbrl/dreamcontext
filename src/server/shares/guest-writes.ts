@@ -13,6 +13,8 @@
  *                                     round's undo record (written before the board), 5 MB cap
  *   POST /__share/comments            a comment (G9, Comment and Edit), author stamped by the server
  *   POST /__share/comments/:id        reply, resolve or reopen (never delete)
+ *   POST /__share/files/:id  bytes    an Edit-level picture (a picture's Content-Type, 10 MB, 100 MB
+ *                                     per link), stored in this board's `files/` folder
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { guestFilter, GuestEditRefusal } from '../../lib/whiteboards/guest-edit.js';
@@ -21,7 +23,9 @@ import { guestScene } from '../../lib/whiteboards/guest-view.js';
 import { actOnGuestComment, addGuestComment, GuestCommentRefusal, type GuestCommentInput } from '../../lib/whiteboards/guest-comments.js';
 import { mergeElements } from '../../lib/whiteboards/merge.js';
 import { elementRecallText, GUEST_TEXT_KEY, readGuestMarks, recallTextHash } from '../../lib/whiteboards/recall-text.js';
-import { mutateWhiteboard } from '../../lib/whiteboards/store.js';
+import { mutateWhiteboard, whiteboardRev } from '../../lib/whiteboards/store.js';
+import { readFileSync, statSync } from 'node:fs';
+import { IMAGE_TYPES, isValidFileId, locateBoardFile, writeBoardFile } from '../../lib/whiteboards/files.js';
 import {
   WhiteboardCorruptError, WhiteboardLockError, WhiteboardNotFoundError, WhiteboardTooLargeError, WhiteboardValidationError,
 } from '../../lib/whiteboards/errors.js';
@@ -70,13 +74,13 @@ function limitersOf(share: Share): WriteLimiters {
 export interface GuestPass { key: string; session: GuestSession; ip: string }
 
 /** G2: the one gate, before any body byte is read. Throws {@link GuestRefusal}. */
-export function guestWriteGate(share: Share, req: IncomingMessage, need: GuestNeed, opts: { nameRoute?: boolean } = {}): GuestPass {
+export function guestWriteGate(share: Share, req: IncomingMessage, need: GuestNeed, opts: { nameRoute?: boolean; types?: readonly string[] } = {}): GuestPass {
   if (share.state !== 'open') throw new GuestRefusal(410, 'share_closed');
   const live = sessionOf(share, req);
   if (!live) throw new GuestRefusal(401, 'share_unavailable');
   if (!share.origin || req.headers.origin !== share.origin) throw new GuestRefusal(403, 'bad_origin');
   const type = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
-  if (type !== 'application/json') throw new GuestRefusal(415, 'json_only');
+  if (opts.types ? !opts.types.includes(type) : type !== 'application/json') throw new GuestRefusal(415, opts.types ? 'type_refused' : 'json_only');
   if (!accessAllows(share.access, need)) throw new GuestRefusal(403, share.access === 'view' ? 'read_only' : 'access_changed');
   if (!opts.nameRoute && !live.session.name) throw new GuestRefusal(409, 'name_required');
   const ip = clientIp(req);
@@ -109,7 +113,13 @@ export function recheck(share: Share, key: string, need: GuestNeed): void {
  * The body as JSON, capped; a body over the cap is 413 (read and thrown away up to 4x the cap, so
  * the browser reads the answer, then the socket is cut), a broken one 400.
  */
-export function readGuestJson(req: IncomingMessage, max: number): Promise<unknown> {
+export async function readGuestJson(req: IncomingMessage, max: number): Promise<unknown> {
+  const raw = await readGuestBody(req, max);
+  try { return JSON.parse(raw.toString('utf8')); } catch { throw new GuestRefusal(400, 'bad_body'); }
+}
+
+/** The raw body, capped as {@link readGuestJson} caps it. */
+export function readGuestBody(req: IncomingMessage, max: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let n = 0;
@@ -128,7 +138,7 @@ export function readGuestJson(req: IncomingMessage, max: number): Promise<unknow
       if (done) return;
       done = true;
       if (over) { reject(new GuestRefusal(413, 'too_large')); return; }
-      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { reject(new GuestRefusal(400, 'bad_body')); }
+      resolve(Buffer.concat(chunks));
     });
     req.on('error', () => { if (!done) { done = true; reject(new GuestRefusal(400, 'bad_body')); } });
   });
@@ -249,6 +259,65 @@ export async function handleGuestCommentAction(share: Share, req: IncomingMessag
   } catch (e) { sendCommentRefusal(res, e); }
 }
 
+// ─── pictures (owner, 2 Dec: an Edit guest pastes, drops and inserts pictures) ──
+
+/** One picture a guest sends (Excalidraw itself refuses a file over 4 MB before it gets here). */
+export const GUEST_FILE_MAX_BYTES = 10 * 1024 * 1024;
+/** What all of one link's guests may store, together, over its life. */
+export const GUEST_FILES_PER_SHARE_BYTES = 100 * 1024 * 1024;
+/** The Content-Types the upload route takes; the bytes decide the type again (files.ts). */
+export const GUEST_FILE_TYPES: readonly string[] = Object.keys(IMAGE_TYPES);
+
+interface GuestUploads { ids: Set<string>; bytes: number }
+const uploads = new WeakMap<Share, GuestUploads>();
+function uploadsOf(share: Share): GuestUploads {
+  let u = uploads.get(share);
+  if (!u) { u = { ids: new Set(), bytes: 0 }; uploads.set(share, u); }
+  return u;
+}
+
+/** The picture ids this link's guests stored: a new image naming one of them may land (guestFilter). */
+export function guestUploadedIds(share: Share): ReadonlySet<string> {
+  return uploadsOf(share).ids;
+}
+
+/**
+ * POST /__share/files/:id, the picture's raw bytes (Edit only) → `{id, mimeType}`. Behind the same
+ * gate as every guest write, with a picture's Content-Type instead of JSON. Stored in THIS board's
+ * `files/` folder by files.ts (type read from the bytes, never SVG, no symlinked folder or file,
+ * the id a bare file id: the guest names no path). An id already stored is accepted only when the
+ * bytes are the same picture, so a guest never reaches a picture the board hides by naming its id.
+ */
+export async function handleGuestFilePost(share: Share, req: IncomingMessage, res: ServerResponse, root: string, id: string): Promise<void> {
+  let pass: GuestPass;
+  try { pass = guestWriteGate(share, req, 'edit', { types: GUEST_FILE_TYPES }); } catch (e) { req.resume(); sendRefusal(res, e); return; }
+  try {
+    if (!isValidFileId(id)) throw new GuestRefusal(400, 'bad_picture');
+    const bytes = await readGuestBody(req, GUEST_FILE_MAX_BYTES);
+    recheck(share, pass.key, 'edit');
+    const mine = uploadsOf(share);
+    whiteboardRev(root, share.slug);
+    let stored: { file: string; mimeType: string } | null = null;
+    try { stored = locateBoardFile(root, share.slug, id); } catch (e) { if (!(e instanceof WhiteboardNotFoundError)) throw e; }
+    if (stored) {
+      // The size first: a guest naming a big picture with a small body never makes the Mac read it.
+      if (statSync(stored.file).size !== bytes.byteLength || !readFileSync(stored.file).equals(bytes)) throw new GuestRefusal(400, 'bad_picture');
+      mine.ids.add(id);
+      sendGuestJson(res, 200, { id, mimeType: stored.mimeType });
+      return;
+    }
+    if (mine.bytes + bytes.byteLength > GUEST_FILES_PER_SHARE_BYTES) throw new GuestRefusal(413, 'too_large');
+    const out = writeBoardFile(root, share.slug, id, bytes);
+    mine.bytes += bytes.byteLength;
+    mine.ids.add(id);
+    sendGuestJson(res, 200, { id, mimeType: out.mimeType });
+  } catch (e) {
+    // Not a picture by its bytes, an empty one, a symlinked `files/` folder: refused, never followed.
+    if (e instanceof WhiteboardValidationError) { sendGuestJson(res, 400, { error: 'bad_picture' }); return; }
+    sendRefusal(res, e);
+  }
+}
+
 /** PUT /__share/board (G3, G5, G10). `root` is the board's context root. */
 export async function handleGuestBoardPut(share: Share, req: IncomingMessage, res: ServerResponse, root: string): Promise<void> {
   let pass: GuestPass;
@@ -264,7 +333,7 @@ export async function handleGuestBoardPut(share: Share, req: IncomingMessage, re
     const result = await mutateWhiteboard(root, share.slug, (board) => {
       recheck(share, pass.key, 'edit');
       const disk = board.elements;
-      const outcome = guestFilter(disk, incoming, { selfHosts: selfHosts() });
+      const outcome = guestFilter(disk, incoming, { selfHosts: selfHosts(), guestFiles: guestUploadedIds(share) });
       dropped = outcome.dropped;
       if (outcome.accepted.length === 0) return;
       const diskBefore = new Map(disk.map((e) => [e.id, e]));

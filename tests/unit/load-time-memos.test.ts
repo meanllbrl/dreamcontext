@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { readFrontmatterText, readTaskHead, readTaskHeads, resetTaskHeadsForTests } from '../../src/lib/task-heads.js';
+import { readFrontmatterText, readTaskHead, readTaskHeads, readTaskHeadsOf, resetTaskHeadsForTests } from '../../src/lib/task-heads.js';
+import { readFrontmatter } from '../../src/lib/frontmatter.js';
 import { SyncLedger, MEMBERS_LIVE_MS, membersStale } from '../../src/lib/task-backend/sync-state.js';
 import { getTaskSyncStatus } from '../../src/lib/task-backend/index.js';
 
@@ -126,5 +127,29 @@ describe('a scan never reads through a symlinked task folder', () => {
     rmSync(join(ctx, 'state'), { recursive: true });
     symlinkSync(outside, join(ctx, 'state'));
     expect(readTaskHeads(ctx)).toEqual([]);
+  });
+});
+
+// Task: dreamcontext slowness audit (2026-12-05), Unit 3. The session-start snapshot and the roadmap
+// read every task file whole to take its frontmatter; they now read the head only.
+describe('readTaskHeadsOf: the heads of a listing, as the whole-file reader saw them', () => {
+  it('keeps the given order and files, and the data a whole-file read gives', () => {
+    const s = join(ctx, 'state');
+    writeFileSync(join(s, 'b-task.md'), `---\nname: B\nstatus: todo\nobjectives:\n  - x\n---\n## Why\nb\n${'log\n'.repeat(50_000)}`);
+    writeFileSync(join(s, 'Odd_Name.md'), '---\nname: Odd\nstatus: completed\n---\nbody\n');
+    writeFileSync(join(s, 'a-task.md'), '---\nname: A\nstatus: in_progress\ntags: [p]\n---\nbody\n');
+    const files = [join(s, 'b-task.md'), join(s, 'Odd_Name.md'), join(s, 'a-task.md')];
+    const heads = readTaskHeadsOf(ctx, files);
+    expect(heads.map((h) => h?.slug)).toEqual(['b-task', 'Odd_Name', 'a-task']);
+    for (const [i, f] of files.entries()) expect(heads[i]?.data).toEqual(readFrontmatter(f).data);
+  });
+
+  it('broken YAML, a symlink and a vanished file are null (the old reader skipped them too)', () => {
+    const s = join(ctx, 'state');
+    writeFileSync(join(s, 'broken.md'), '---\nname: [unclosed\n---\nbody\n');
+    const outside = join(root, 'outside.md');
+    writeFileSync(outside, '---\nname: Thief\nstatus: todo\n---\n');
+    symlinkSync(outside, join(s, 'link.md'));
+    expect(readTaskHeadsOf(ctx, [join(s, 'broken.md'), join(s, 'link.md'), join(s, 'gone.md')])).toEqual([null, null, null]);
   });
 });

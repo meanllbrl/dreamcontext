@@ -14,7 +14,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { BOARD_AGENT_DISALLOWED_TOOLS, boardScopeArgs } from '../../src/lib/automations/board-scope.js';
 import { chatDeniedToolArgs } from '../../src/server/routes/agent-chat.js';
@@ -283,7 +283,7 @@ describe('prepareAgentChat', () => {
     if (!prep.ok) return;
     expect(prep.permissionArgs).toBeNull();
     expect(prep.env).toEqual({ [AGENT_CHAT_ENV]: 'board-pilot' });
-    expect(prep.briefing.startsWith(agentChatBriefing(m, null))).toBe(true);
+    expect(prep.briefing.startsWith(agentChatBriefing(m, null, '', null, { projectRoot: dirname(contextRoot), member: 'board-pilot', home }, '', prep.watchCaps))).toBe(true);
     expect(prep.briefing).toContain('dreamcontext agents history board-pilot --search <words>');
     expect(prep.briefing).toContain('You are "Board pilot" (the dreamcontext agent `board-pilot`), talking with the owner in a dreamcontext Chat tab.');
     expect(prep.briefing).toContain('Keep the board tidy.');
@@ -293,7 +293,7 @@ describe('prepareAgentChat', () => {
     // He may rate it in words here (serbest-puan): HIS number, this reply or the member in general.
     expect(prep.briefing).toContain('dreamcontext agents rate board-pilot --chat this --stars <his number> --quote "<his exact words>"');
     expect(prep.briefing).toContain('`--general`');
-    expect(prep.briefing).toContain('Never rate yourself');
+    expect(prep.briefing).toContain('Never pick a number he did not say');
   });
 
   it('the briefing carries the member\'s own active rules (YOUR RULES) and the --scope member directive; an undone rule is absent', () => {

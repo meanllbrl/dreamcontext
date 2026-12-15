@@ -155,8 +155,8 @@ describe('the composer and the server use it', () => {
   const chat = read('src/server/routes/agent-chat.ts');
 
   it('the composer sends composeOutgoing\'s message; the chip alone never enables Send', () => {
-    expect(composer).toMatch(/composeOutgoing\(text, readScratch\(convId\)\.attachments, liveQuote, quotePath, \{ superView \}\)/);
-    expect(composer).toMatch(/if \(!quoted\.trim\(\)\) return;/);
+    expect(composer).toMatch(/composeOutgoing\(text, scratch, liveQuote, quotePath, \{ superView \}\)/);
+    expect(composer).toMatch(/if \(!quoted\.trim\(\)\) return done\(false\);/);
     expect(composer).toMatch(/const sendableAttachments = attachments\.filter\(countsAsContent\);/);
     // Sign-in and MCP are judged on what he typed, not on the folded message, and without the
     // chips in it (owner 2026-10-24, plan R3-4: `words` is the draft with its tokens stripped).
@@ -173,7 +173,7 @@ describe('the composer and the server use it', () => {
   it('a submit refused while another waits on its upload leaves that spoken take armed', () => {
     // The refusal comes first (nothing touched); a box with a picture that is not attached is
     // refused next with the reason (resim-ulasmadi), still leaving the take armed.
-    expect(composer).toMatch(/if \(sendingRef\.current\) return;\n(?:\s*\/\/[^\n]*\n)*\s*if \(canCompose && unattachedInText\([^\n]*\{ unattachedGate\(\); return; \}\n\s*if \(!canCompose \|\| !hasSendableContent\) \{ spokenRef\.current = false; return; \}/);
+    expect(composer).toMatch(/if \(sendingRef\.current\) return;\n(?:\s*\/\/[^\n]*\n)*\s*if \(canCompose && unattachedInText\([^\n]*\{ unattachedGate\(\); return; \}\n\s*if \(!canWrite \|\| !hasSendableContent\) \{ spokenRef\.current = false; return; \}/);
   });
 
   it('a spoken take is armed with the message as sent, block included, so it is still read aloud', () => {
@@ -190,7 +190,8 @@ describe('the composer and the server use it', () => {
     // …and whether the turn is his own words (a member's chat: only they close its card, 2026-11-15).
     expect(chat).toMatch(/superAnswerDigest\(chatRegistryId, Date\.now\(\), abouts, ownWords\)/);
     expect(chat).toMatch(/superOwnerSpoke\(chatRegistryId, Date\.now\(\), held\?\.items \?\? \[\], abouts, midTurn, ownWords, text\)/);
-    expect(chat).toMatch(/superAskStillOpen\(chatRegistryId, abouts, ownWords\)/);
+    // …and whether those words are proven his (715f794c6: child text stays fenced).
+    expect(chat).toMatch(/superAskStillOpen\(chatRegistryId, abouts, ownWords, words !== null\)/);
     // `midTurn` is read before his own turn is counted, or every message would look mid-turn
     // and keep the 15 s lease (verify run 2026-10-27).
     const writer = chat.slice(chat.indexOf('const writeOwnerTurn = '));

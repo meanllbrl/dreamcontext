@@ -86,9 +86,9 @@ export const CLAUDE_LAUNCH_SITES: readonly ClaudeLaunchSite[] = [
     base: ['src/cli/commands/builder-sessions.ts#launchDetached'],
   },
   {
-    file: 'src/server/telegram/room-agent.ts', within: 'spawn', kinds: ['flag'],
-    builder: 'src/server/telegram/room-agent.ts#roomAgentArgs',
-    observation: { surface: 'a Telegram room agent turn' },
+    file: 'src/server/rooms/runner.ts', within: 'spawn', kinds: ['flag'],
+    builder: 'src/server/rooms/runner.ts#roomAgentArgs',
+    observation: { surface: 'a Telegram or Slack room agent turn' },
     base: ['src/server/telegram/room-agent.ts#spawn'],
   },
   {
@@ -99,6 +99,12 @@ export const CLAUDE_LAUNCH_SITES: readonly ClaudeLaunchSite[] = [
   },
 
   // ─── Background runs and probes (nothing on a screen) ────────────────────
+  {
+    file: 'src/server/access/judge-run.ts', within: 'runJudge', kinds: ['flag'],
+    builder: 'src/lib/access/judge.ts#judgeArgs',
+    observation: { noScreen: 'the access judges: only their verdict reaches a card' },
+    base: [],
+  },
   {
     // Non-Claude starts moved into the adapters (agent-runtime, plan gemini-esitlik D12): Claude only here.
     file: 'src/lib/automations/runner.ts', within: 'runAutomationInner', kinds: ['flag'],

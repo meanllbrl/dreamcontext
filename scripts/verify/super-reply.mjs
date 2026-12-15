@@ -618,11 +618,12 @@ async function main() {
     await page.waitForTimeout(400);
     await shot(page, '03c-sections-1440-light.png');
     const oneLine = async (w) => page.evaluate((vw) => [...document.querySelectorAll('[data-super-slot="centre"] .chat-reply-strip, [data-super-slot="centre"] [data-testid="chat-msg-reply"], [data-super-slot="centre"] [data-testid="chat-reply-head"]')]
-      .map((el) => { const r = el.getBoundingClientRect(); return { h: Math.round(r.height), right: Math.round(r.right), w: Math.round(r.width) }; })
+      .map((el) => { const r = el.getBoundingClientRect(); return { box: el.classList.contains('chat-reply-quote') || !!el.querySelector('.chat-reply-quote'), h: Math.round(r.height), right: Math.round(r.right), w: Math.round(r.width) }; })
       .filter((r) => r.w > 0)
-      .map((r) => ({ ...r, ok: r.h <= 26 && r.right <= vw + 0.5 })), w);
+      // A quote of ONE message is the two-line quote box (owner 2026-12-13); every other strip one line.
+      .map((r) => ({ ...r, ok: r.h <= (r.box ? 64 : 26) && r.right <= vw + 0.5 })), w);
     const s1440 = await oneLine(W);
-    ok('1440: every strip and head one line, inside the window', s1440.length > 0 && s1440.every((r) => r.ok), JSON.stringify(s1440));
+    ok('1440: every strip and head one line (a quote box two), inside the window', s1440.length > 0 && s1440.every((r) => r.ok), JSON.stringify(s1440));
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(1500);
@@ -636,7 +637,7 @@ async function main() {
     await page.waitForTimeout(500);
     await shot(page, '03d-sections-390.png');
     const s390 = await oneLine(390);
-    ok('390: every strip and head one line, inside the screen', s390.length > 0 && s390.every((r) => r.ok) && (await centre(page).locator('[data-testid="chat-reply-head"]').count()) >= 3, JSON.stringify(s390));
+    ok('390: every strip and head one line (a quote box two), inside the screen', s390.length > 0 && s390.every((r) => r.ok) && (await centre(page).locator('[data-testid="chat-reply-head"]').count()) >= 3, JSON.stringify(s390));
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     ok('390: no horizontal overflow', overflow <= 1, `over by ${overflow}`);
     for (const theme of ['dark']) {

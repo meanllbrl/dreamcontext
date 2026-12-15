@@ -24,28 +24,28 @@
     "disposition": "corrected-stale-fact",
     "reason": "The snapshot has no sleep-state section; it renders a Sleep Pending Analysis section and debt reaches the agent as hook directives (snapshot.ts:1732).",
     "home": "skill/SKILL.md",
-    "anchor": "Pending Analysis` section when sessions await scoring"
+    "anchor": "features, pending sleep and the knowledge index"
   },
   {
     "match": "Features summary — all features with status",
     "disposition": "corrected-stale-fact",
-    "reason": "Features render as name, status and path, demoting to a named roster on a mature brain.",
+    "reason": "Features render as name, status and path, demoting to a named roster on a mature brain; SKILL.md lists features among the injected sections.",
     "home": "skill/SKILL.md",
-    "anchor": "**Features**: name, status and path"
+    "anchor": "automations, features, pending sleep"
   },
   {
     "match": "Knowledge index — all knowledge files with descriptions, tags, staleness",
     "disposition": "corrected-stale-fact",
     "reason": "Only pinned files and patterns are listed; other knowledge is counted, not listed (snapshot.ts:2086-2092).",
     "home": "skill/SKILL.md",
-    "anchor": "other knowledge is counted, not listed"
+    "anchor": "the knowledge index (pinned files with path, every pattern by name)"
   },
   {
     "match": "Warm knowledge — recently accessed / task-relevant files with a preview",
     "disposition": "corrected-stale-fact",
     "reason": "Warm Knowledge previews were removed from the snapshot (snapshot.ts:2056); the corrected list names what is injected instead.",
     "home": "skill/SKILL.md",
-    "anchor": "Pinned bodies are NOT inlined"
+    "anchor": "pinned files with path, every pattern by name"
   },
   {
     "match": "The `_dream_context/` directory is your persistent brain — it remembers what you cannot.",

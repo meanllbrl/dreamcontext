@@ -15,6 +15,7 @@ import {
 import { DELETE_ARM_MS, deleteAction } from '../../lib/agentDraft';
 import { AgentAvatar } from './AgentAvatar';
 import { TelegramMemberSection } from '../telegram/TelegramMemberSection';
+import { SlackMemberSection } from '../slack/SlackMemberSection';
 import { APPROVAL_STATE_KEY, approvalChips, stateHasDot, tx } from './AgentRosterCard';
 import './AgentProfilePanel.css';
 
@@ -315,6 +316,7 @@ export function AgentProfilePanel({
 
       {/* Its own Telegram bot, right under the job (plan U). Device-only; a teammate's member has none here. */}
       {!readOnly && <TelegramMemberSection slug={slug} name={name} />}
+      {!readOnly && <SlackMemberSection slug={slug} name={name} />}
 
       {/* Read-only: what it learned from its own runs. Notes, never instructions. */}
       <section className="agp-section" aria-label={t('agents.profile.pattern')} data-section="pattern" data-pattern-state={view ?? undefined}>

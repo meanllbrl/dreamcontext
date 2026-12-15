@@ -34,7 +34,18 @@ const CHILD = norm(`${LEAN}\n${SUPER_CHILD_BRIEFING}`);
 
 describe('size: the point of the lean text', () => {
   it('is under half of the full text it replaces, and names the reference', () => {
-    expect(LEAN.length).toBeLessThan(7100);
+    // 7100 → 7400 (2026-12-02, yetenek-ogretimi): the browser + present line came back from the
+    // reference after a probe showed a child reaching for Claude in Chrome instead of its own browser.
+    // 7400 → 7650 (2026-12-08, studio-ajan-farkindalik): the Studio line (STUDIO_CHAT_LINE): probes
+    // asked for an image, a video or an old video reached Studio 0 of 3 times without it.
+    // 7650 → 7900 (2026-12-13, kirmizi-12aralik-g): two owner-asked lines grew it: the Studio line
+    // now says how to make and file (692f9a882, owner 9 Dec: no built-in generator, "yap" in chat
+    // approves) and the attachment line names videos and voice notes (3defe35d6/b8a1fc05e). Actual 7,854.
+    // 7900 → 8050 (2026-12-14, studio-yapi): the Studio line says an app screen is a screen of its
+    // design, never a Studio image, +120 in both texts.
+    // → 8250 (2026-12-14, kural-yeri, actual 8,190): the learn line names the layers (person, person-global)
+    // and the required --paths roots; `learn` refuses a new rule without them.
+    expect(LEAN.length).toBeLessThan(8250);
     expect(LEAN.length).toBeLessThan(CHAT_SURFACE_BRIEFING.length / 2);
     expect(LEAN).toContain(REF);
   });
@@ -160,7 +171,7 @@ describe('the spawn: only a Super child gets the lean text', () => {
 
   it('a lean child gets the lean text when the reference was written, the full text when not', () => {
     expect(SRC).toMatch(/const childReference = !app && opts\.leanMcp \? writeChatSurfaceReference\(\) : null;/);
-    expect(SRC).toMatch(/opts\.leanMcp \? `\$\{childReference \? superChildSurfaceBriefing\(childReference\) : CHAT_SURFACE_BRIEFING\}\\n\$\{SUPER_CHILD_BRIEFING\}\$\{leanMcpOffer/);
+    expect(SRC).toMatch(/opts\.leanMcp \? `\$\{childReference \? superChildSurfaceBriefing\(childReference\) : CHAT_SURFACE_BRIEFING\}\\n\$\{spawnProfile === 'child' \? SUPER_CHILD_BRIEFING_LEAN : SUPER_CHILD_BRIEFING\}\$\{leanMcpOffer/);
     // An owner's own chat and an app window keep the full text.
     expect(SRC).toMatch(/: CHAT_SURFACE_BRIEFING;/);
   });

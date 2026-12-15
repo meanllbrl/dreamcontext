@@ -21,8 +21,12 @@ import {
   whiteboardSlugs,
   whiteboardBytes,
   whiteboardRev,
+  trashedEntryOf,
   GUEST_SHARE_ID_RE,
 } from '../../lib/whiteboards/store.js';
+import { boardDesignOf, definitionRefs, designElementsOf, designRoleOf, libraryRefs, themeFromOf } from '../../lib/whiteboards/design.js';
+import { libraryUsers } from '../../lib/whiteboards/design-libraries.js';
+import { WhiteboardCorruptError, WhiteboardNotFoundError } from '../../lib/whiteboards/errors.js';
 import { mergeElements } from '../../lib/whiteboards/merge.js';
 import {
   ELEMENT_ID_RE, latestUndoable, rebaseAfterUndo, QUICK_SCOPE_MAX, QUICK_TEXT_MAX, QUICK_THREAD_CHARS, readArea, readThread, readJournal, undoQuickEdit, writeJournal,
@@ -37,7 +41,7 @@ import { readSmallCopy, smallCopyFor } from '../../lib/whiteboards/picture-copie
 import { assertPicturesHeld } from '../../lib/whiteboards/ops.js';
 import { searchPages } from '../../lib/whiteboards/pages.js';
 import type { PageKind } from '../../lib/whiteboards/widgets.js';
-import { parseGroupInput, readGroup } from '../../lib/whiteboards/validate.js';
+import { isValidWhiteboardSlug, parseGroupInput, readGroup } from '../../lib/whiteboards/validate.js';
 import { editEmptyFolders, readGroupsFile, writeGroupOrder } from '../../lib/whiteboards/group-order.js';
 import { closeBoardShares } from '../shares/board-kind.js';
 import { getShare } from '../shares/registry.js';
@@ -62,7 +66,7 @@ import {
 // body cap and the dashboard's own origin (D7).
 
 /** Typed store errors carry their own status; anything else is a real 500. */
-function sendWhiteboardError(res: ServerResponse, err: unknown): void {
+export function sendWhiteboardError(res: ServerResponse, err: unknown): void {
   if (!(err instanceof WhiteboardError)) throw err;
   if (err instanceof WhiteboardConflictError) { sendError(res, 409, err.code, err.message); return; }
   const code = err.status === 404 ? 'not_found'
@@ -179,7 +183,10 @@ export async function handleWhiteboardsCreate(
   }
 }
 
-/** GET /api/whiteboards/:slug → `{slug, name, description, elements, rev}`; 422 when the file does not parse (D12). */
+/**
+ * GET /api/whiteboards/:slug → `{slug, name, description, elements, rev, themeFrom?}`; 422 when the
+ * file does not parse (D12). `themeFrom`: the board its themes come from (frontmatter, atomik zincir).
+ */
 export async function handleWhiteboardGet(
   _req: IncomingMessage,
   res: ServerResponse,
@@ -190,7 +197,8 @@ export async function handleWhiteboardGet(
     const { slug, board, rev } = readWhiteboard(contextRoot, params.slug);
     const description = typeof board.frontmatter.description === 'string' ? board.frontmatter.description : '';
     // Tombstones included: the client needs them so a stale local copy cannot resurrect a delete.
-    sendJson(res, 200, { slug, name: boardName(board, slug), description, elements: board.elements, rev, bytes: whiteboardBytes(contextRoot, slug) });
+    const themeFrom = themeFromOf(board.frontmatter);
+    sendJson(res, 200, { slug, name: boardName(board, slug), description, elements: board.elements, rev, bytes: whiteboardBytes(contextRoot, slug), ...(themeFrom ? { themeFrom } : {}) });
   } catch (err) {
     sendWhiteboardError(res, err);
   }
@@ -242,7 +250,119 @@ export async function handleWhiteboardRev(
   contextRoot: string,
 ): Promise<void> {
   try {
-    sendJson(res, 200, { rev: whiteboardRev(contextRoot, params.slug), bytes: whiteboardBytes(contextRoot, params.slug), boards: whiteboardSlugs(contextRoot), commentsRev: commentsRev(contextRoot, params.slug) });
+    const rev = whiteboardRev(contextRoot, params.slug);
+    const body: Record<string, unknown> = { rev, bytes: whiteboardBytes(contextRoot, params.slug), boards: whiteboardSlugs(contextRoot), commentsRev: commentsRev(contextRoot, params.slug) };
+    const libs = libraryRevs(contextRoot, params.slug, rev);
+    if (libs) body.libs = libs;
+    sendJson(res, 200, body);
+  } catch (err) {
+    sendWhiteboardError(res, err);
+  }
+}
+
+/** At most this many libraries ride one poll (a board can hold more refs only by hand). */
+const MAX_POLL_LIBS = 64;
+
+/** Per board slug: the library slugs it reaches by itself, keyed by the board's rev (parsed once per change). */
+const libraryRefCache = new Map<string, { rev: string; refs: string[]; asLibrary: string[] }>();
+
+/** A board's own library refs (as a page: instances too) and as a library (theme and master cards only). */
+function refsAt(root: string, slug: string, rev: string): { refs: string[]; asLibrary: string[] } {
+  let hit = libraryRefCache.get(slug);
+  if (!hit || hit.rev !== rev) {
+    let refs: string[] = [];
+    let asLibrary: string[] = [];
+    try {
+      const { board } = readWhiteboard(root, slug);
+      const elements = designElementsOf(board);
+      refs = [...libraryRefs(elements, slug)].sort();
+      asLibrary = [...definitionRefs(elements, slug)].sort();
+    } catch (err) {
+      if (!(err instanceof WhiteboardError)) throw err;
+    }
+    hit = { rev, refs, asLibrary };
+    libraryRefCache.set(slug, hit);
+  }
+  return hit;
+}
+
+/**
+ * L5/D7: the rev of each library the board reaches, at ANY depth (atomik zincir: an atom edited on
+ * the Atoms board moves the rev a screen's poll sees), or `missing` / `trashed`. The list is the
+ * SERVER's, derived from the boards themselves (never from the request), so a poll can never be
+ * used to probe arbitrary slugs. Null when the board reaches no library.
+ */
+function libraryRevs(root: string, slug: string, rev: string): Record<string, string> | null {
+  const out: Record<string, string> = {};
+  const todo = [...refsAt(root, slug, rev).refs];
+  while (todo.length && Object.keys(out).length < MAX_POLL_LIBS) {
+    const lib = todo.shift()!;
+    if (lib === slug || lib in out) continue;
+    try {
+      out[lib] = whiteboardRev(root, lib);
+      todo.push(...refsAt(root, lib, out[lib]).asLibrary);
+    } catch (err) {
+      if (!(err instanceof WhiteboardNotFoundError)) throw err;
+      out[lib] = trashedEntryOf(root, lib) ? 'trashed' : 'missing';
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/**
+ * GET /api/whiteboards/:slug/design → `{slug, name, rev, elements}` (L5): ONLY the board's live
+ * theme and master cards, each reduced to `id`, `index`, `isDeleted`, `customData.dc`: what a board
+ * using it as a library draws from. Never another element, geometry or text. A library that cannot
+ * be drawn answers 404 `{state: 'trashed', trashId}` or `{state: 'missing', reason}` (a board that
+ * does not parse is missing, with its reason). Owner routes only.
+ */
+export async function handleWhiteboardDesign(
+  _req: IncomingMessage,
+  res: ServerResponse,
+  params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  try {
+    const { slug, board, rev } = readWhiteboard(contextRoot, params.slug);
+    // The frontmatter theme source rides along as its (virtual) source card: a board using this one
+    // follows its theme chain (atomik zincir).
+    const elements = designElementsOf(board)
+      .filter((el) => el.isDeleted !== true)
+      .filter((el) => { const r = designRoleOf(el); return r === 'theme' || r === 'master'; })
+      .map((el) => ({ id: el.id, index: el.index ?? null, isDeleted: false, customData: { dc: (el.customData as { dc: unknown }).dc } }));
+    sendJson(res, 200, { slug, name: boardName(board, slug), rev, elements });
+  } catch (err) {
+    if (err instanceof WhiteboardNotFoundError) {
+      const trashId = isValidWhiteboardSlug(params.slug) ? trashedEntryOf(contextRoot, params.slug) : null;
+      sendJson(res, 404, trashId
+        ? { error: 'not_found', state: 'trashed', trashId, message: `whiteboard '${params.slug}' is in the trash` }
+        : { error: 'not_found', state: 'missing', reason: err.message, message: err.message });
+      return;
+    }
+    if (err instanceof WhiteboardCorruptError) {
+      // `corrupt` and the file's rev: the app's poll then refetches only when the file changes.
+      let rev: string | undefined;
+      try { rev = whiteboardRev(contextRoot, params.slug); } catch { rev = undefined; }
+      sendJson(res, 404, { error: 'not_found', state: 'missing', corrupt: true, ...(rev ? { rev } : {}), reason: `does not parse: ${err.message}`, message: err.message });
+      return;
+    }
+    sendWhiteboardError(res, err);
+  }
+}
+
+/**
+ * GET /api/whiteboards/:slug/design-users → `{masters: {[name]: [{slug, name, cards}]}, boards}`
+ * (L5, D14): who draws this board's masters, from the list's rev-keyed summary cache.
+ */
+export async function handleWhiteboardDesignUsers(
+  _req: IncomingMessage,
+  res: ServerResponse,
+  params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  try {
+    const { board } = readWhiteboard(contextRoot, params.slug);
+    sendJson(res, 200, libraryUsers(contextRoot, params.slug, boardDesignOf(board.elements, null, params.slug)));
   } catch (err) {
     sendWhiteboardError(res, err);
   }
@@ -597,7 +717,8 @@ export async function handleWhiteboardCommentAdd(
   if (!body) { sendError(res, 400, 'invalid', 'Send {text, x, y} or {text, elementId}.'); return; }
   try {
     const comment = await addComment(contextRoot, params.slug, {
-      text: body.text, x: body.x, y: body.y, elementId: body.elementId, ox: body.ox, oy: body.oy,
+      text: body.text, x: body.x, y: body.y, elementId: body.elementId, ox: body.ox, oy: body.oy, size: body.size,
+      w: body.w, h: body.h, t: body.t, version: body.version, layer: body.layer, scheme: body.scheme, token: body.token,
       author: ownerName(contextRoot), by: 'owner',
     });
     sendJson(res, 201, { comment });

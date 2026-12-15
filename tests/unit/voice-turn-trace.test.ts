@@ -156,7 +156,7 @@ describe('turnTrace', () => {
   });
 
   it('TRACED_VAULT mirrors the notch\'s ASSISTANT_VAULT', () => {
-    const notch = readFileSync(new URL('../../dashboard/src/components/assistant/Notch.tsx', import.meta.url), 'utf-8');
+    const notch = readFileSync(new URL('../../dashboard/src/components/assistant/assistantVault.ts', import.meta.url), 'utf-8');
     expect(notch).toMatch(new RegExp(`export const ASSISTANT_VAULT = '${TRACED_VAULT}'`));
   });
 });

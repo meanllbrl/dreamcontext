@@ -24,6 +24,7 @@ import { lightRunArgs } from '../../src/lib/automations/light-run.js';
 import { codexRunArgs } from '../../src/lib/t3-bridge/headless-envelope.js';
 import { builderArgv } from '../../src/lib/builder-spawn.js';
 import { roomAgentArgs } from '../../src/server/telegram/room-agent.js';
+import { judgeArgs } from '../../src/lib/access/judge.js';
 import { autoSleepClaudeArgs } from '../../src/lib/auto-sleep-runner.js';
 import { claudeArgs as sleepEvalArgs } from '../../src/lib/sleep-eval/runner.js';
 import { sleepEvalCandidateArgs } from '../../src/cli/commands/sleep-eval.js';
@@ -235,7 +236,8 @@ const CASES: Record<string, Argvs> = {
       () => builderArgv('P', { kind: 'resume', sessionId: 'b1' }, { model: 'opus', effort: 'medium' }),
     ],
   },
-  'src/server/telegram/room-agent.ts#spawn': {
+  'src/server/access/judge-run.ts#runJudge': { flag: [() => judgeArgs({ system: 'S', user: 'U', schema: {} })] },
+  'src/server/rooms/runner.ts#spawn': {
     flag: [() => roomAgentArgs({ system: 'S', user: 'U', brainReal: join(home, 'brain'), resume: null, home }), () => roomAgentArgs({ system: 'S', user: 'U', brainReal: join(home, 'brain'), resume: 'r1', home })],
   },
   'src/cli/onboarding-tty.ts#handOffToClaude': { flag: [() => ['Set up my project.']] },

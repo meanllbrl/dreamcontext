@@ -94,6 +94,11 @@ const CARD_HOW = 'Run it yourself (an address in single quotes): from a chat it 
  * and the model says why in one sentence before it sends that card.
  */
 const PANEL_LOGIN = "open its login page yourself with `browser_navigate` (his Browser tab in this chat's panel opens on it) and tell him in one line to log in there: he clicks and types in that tab. Never open a Chrome window for it, never type, ask for or read back his password or code (no snapshot or evaluate of the form while he types), and go on once he says he is in.";
+/**
+ * The owner can bring a login from his own Chrome (plan chrome-cookie-aktar D11): the agent only
+ * points to the button; it has no verb, tool or route to start an import itself.
+ */
+const FROM_CHROME = 'If he is already signed in to that site in his own Chrome, he can bring that login in with "Girişleri al" in the Browser tab (the page reloads signed in): tell him so in the same line. You cannot start that yourself.';
 /** The phrase only a note with the current login step carries (see `heldBrowserVariant`). */
 const CURRENT_LOGIN = 'Never open a Chrome window for it';
 
@@ -118,13 +123,14 @@ export function browserNote(variant: BrowserVariant, identity: BrowserIdentity |
       `${BLOCK_HEAD}panel>`,
       "Browser (this replaces any earlier browser note): the owner's Browser tab in your panel is your Playwright browser: a page he opens there is the one browser_snapshot reads. Never close it. His logins live in it: never buy, send, post or delete on a site without asking him first.",
       USE_IT,
+      `- A site asks you to log in that he has not logged into here: ${FROM_CHROME}`,
       '</dc-browser>',
     ].join('\n');
   }
   const { whose } = names(identity);
   const login = `\`${browserVerbCommand('login', identity, projectRoot, { placeholder: "'<url>'" })}\``;
   const on = `\`${browserVerbCommand('on', identity, projectRoot)}\``;
-  const loginLine = `- A site asks you to log in: ${PANEL_LOGIN} ${outsideLogin(login)}`;
+  const loginLine = `- A site asks you to log in: ${PANEL_LOGIN} ${FROM_CHROME} ${outsideLogin(login)}`;
   if (variant === 'has') {
     return [
       `${BLOCK_HEAD}has>`,

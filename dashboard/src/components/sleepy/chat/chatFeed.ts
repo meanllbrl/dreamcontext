@@ -134,6 +134,32 @@ export function firstKnownTs(...lists: ReadonlyArray<ReadonlyArray<object>>): nu
   return null;
 }
 
+/** How long a conversation must have been quiet before a new message of his reads as a return to
+ *  it ("earlier conversation ↑ · resumed"). Shorter pauses are the same conversation going on. */
+export const RESUME_BREAK_MS = 30 * 60 * 1000;
+
+/**
+ * Whether the "earlier conversation ↑ · resumed" divider belongs between the history and the live
+ * turns. The split between the two is a socket's, not the conversation's: every reconnect, app
+ * reopen or handoff re-reads the transcript into the history and leaves only the unflushed tail
+ * live, so the split usually falls inside one running exchange (owner 2026-12-11: the divider sat
+ * between his message and the reply to it). The divider marks a real return instead: the first
+ * live row is a new message of his, sent after the history had been quiet for
+ * {@link RESUME_BREAK_MS}. Nothing live yet, a reply, or a time unknown on either side: one
+ * continuous conversation, no divider.
+ */
+export function resumeBreakShown(history: ReadonlyArray<object>, items: ReadonlyArray<object>): boolean {
+  const first = items[0] as { kind?: unknown; superEvent?: unknown; stageMedia?: unknown; serverPrompt?: unknown } | undefined;
+  if (!first || first.kind !== 'user' || first.superEvent || first.stageMedia || first.serverPrompt) return false;
+  const liveAt = itemTimeMs(first);
+  let lastAt = 0;
+  for (let i = history.length - 1; i >= 0 && lastAt === 0; i--) {
+    const r = history[i] as { endedAt?: unknown };
+    lastAt = typeof r.endedAt === 'number' && r.endedAt > 0 ? r.endedAt : itemTimeMs(history[i]);
+  }
+  return liveAt > 0 && lastAt > 0 && liveAt - lastAt >= RESUME_BREAK_MS;
+}
+
 /**
  * An interleaved feed split at the conversation's start: whole sessions older than it stay at the
  * head (in the window's index space, paged as before); the rest are drawn inside the conversation.

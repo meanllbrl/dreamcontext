@@ -6,8 +6,10 @@ import { validateSuperWebUrl } from '../lib/super/web-url.js';
 import { isWebRef, panelKindOf, type PanelCardKind } from '../lib/panel-ref.js';
 import { ownedLoopbackPorts } from './owned-ports.js';
 import type { BrowserMirror } from './browser-mirror.js';
+import type { BrowserIdentity } from '../lib/browser-profiles.js';
 import { captureOf, cdpOf, checkInput, panelHref, panelScale } from './panel-browser.js';
 import { inspectOnPage } from './browser-inspect.js';
+import { clipboardOnPage } from './browser-clipboard.js';
 
 /**
  * A normal chat's right panel (task normal-sohbet-super-in-sag-panelini-paylasir, plan D2, C1).
@@ -237,13 +239,26 @@ interface BrowserEntry {
   /** Input batches reach Chrome in the order they came (a click, then the keys typed). */
   chain: Promise<unknown>;
   fastTimer: ReturnType<typeof setTimeout> | null;
+  /** Whose browser this is and where its profile lives (plan chrome-cookie-aktar C3); absent = not importable. */
+  who?: ChatBrowserWho;
+}
+
+/**
+ * The session's browser identity, its override mode and its kept profile folder. Only a
+ * `profile`-mode browser with a profile folder takes imported logins: an isolated or temp one
+ * (its profile was busy, or the identity is off) would lose them, so the import says so.
+ */
+export interface ChatBrowserWho {
+  identity: BrowserIdentity;
+  mode: 'profile' | 'shared';
+  profile: string | null;
 }
 
 const browsers = new Map<string, BrowserEntry>();
 
 /** A chat process with a mirrored browser registers it; the returned function unregisters. */
-export function registerChatBrowser(pinId: string, mirror: BrowserMirror, busy: () => boolean): () => void {
-  const entry: BrowserEntry = { mirror, busy, closeWanted: false, viewport: null, sizedTab: null, chain: Promise.resolve(), fastTimer: null };
+export function registerChatBrowser(pinId: string, mirror: BrowserMirror, busy: () => boolean, who?: ChatBrowserWho): () => void {
+  const entry: BrowserEntry = { mirror, busy, closeWanted: false, viewport: null, sizedTab: null, chain: Promise.resolve(), fastTimer: null, ...(who ? { who } : {}) };
   browsers.set(pinId, entry);
   return () => { if (browsers.get(pinId) === entry) browsers.delete(pinId); };
 }
@@ -313,6 +328,25 @@ async function pageReady(m: BrowserMirror): Promise<boolean> {
   return !!m.shownPage();
 }
 
+/**
+ * The chat's browser as the import target (plan chrome-cookie-aktar C3): its mirror and `who`,
+ * live the way the Browser tab decides it (`pageReady`). `not_live`: no registered browser, or
+ * its Chrome idle-closed; `temp_browser`: not on the identity's kept profile.
+ */
+export async function chatBrowserTarget(pinId: string, wantLive = true): Promise<{ ok: true; mirror: BrowserMirror; who: ChatBrowserWho } | { ok: false; reason: 'not_live' | 'temp_browser' }> {
+  const b = browsers.get(pinId);
+  if (!b) return { ok: false, reason: 'not_live' };
+  if (wantLive && !(await pageReady(b.mirror))) return { ok: false, reason: 'not_live' };
+  if (!b.who || b.who.mode !== 'profile' || !b.who.profile) return { ok: false, reason: 'temp_browser' };
+  return { ok: true, mirror: b.mirror, who: b.who };
+}
+
+/** The registered entry's `who`, without attaching (the sheet's header and the button's state). */
+export function chatBrowserWho(pinId: string): { registered: boolean; who: ChatBrowserWho | null } {
+  const b = browsers.get(pinId);
+  return { registered: !!b, who: b?.who ?? null };
+}
+
 /** Navigate the chat's browser to `url`; false when it has no running browser. */
 export async function navigateChatBrowser(pinId: string, url: string): Promise<boolean> {
   const b = browsers.get(pinId);
@@ -369,6 +403,16 @@ export async function chatBrowserOp(pinId: string, b: Record<string, unknown>): 
     // Inspect: the owner picks an element on the page to talk about (browser-inspect.ts).
     case 'inspect':
       return inspectOnPage(m.command, b);
+    // ⌘C/⌘X: the selection goes to his Mac clipboard through the window (browser-clipboard.ts);
+    // a cut's delete runs in the input chain, after the keys he already typed.
+    case 'copy':
+    case 'cut':
+      return clipboardOnPage(m.command, async (events) => {
+        const run = async () => { for (const e of events) { const x = cdpOf(e, entry.viewport); await m.command(x.method, x.params); } };
+        entry.chain = entry.chain.then(run, run);
+        await entry.chain;
+        return true;
+      }, b);
     // The Super panel's frame pace and smooth mode: a chat's mirror keeps its own pace.
     case 'watch':
     case 'fluid':

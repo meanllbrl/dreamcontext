@@ -86,11 +86,11 @@ describe('ApiClient request deadline', () => {
 
   it("the server's held routes get no deadline; every other route does", () => {
     for (const p of ['/apps/requests/abc?wait=110', '/apps/x/launch', '/apps/x/call', '/apps/install', '/assistant/watch?session=a', '/agent/accounts/codex/refresh',
-      '/handsfree/mac/setup', '/handsfree/mac/start', '/handsfree/mac/tunnel/fixed', '/handsfree/mac/uninstall']) {
+      '/handsfree/mac/setup', '/handsfree/mac/start', '/handsfree/mac/tunnel/fixed', '/handsfree/mac/uninstall', '/lab/sync']) {
       expect(requestDeadlineMs(p), p).toBe(0);
     }
     for (const p of ['/agents', '/super/member', '/super/state', '/agent/capabilities', '/agent/sessions', '/automations/x/thread',
-      '/handsfree/mac/status', '/handsfree/mac/stop', '/handsfree/mac/qr', '/handsfree/mac/devices', '/handsfree/mac/startx']) {
+      '/handsfree/mac/status', '/handsfree/mac/stop', '/handsfree/mac/qr', '/handsfree/mac/devices', '/handsfree/mac/startx', '/lab', '/lab/sync-jobs', '/lab/x']) {
       expect(requestDeadlineMs(p), p).toBe(REQUEST_DEADLINE_MS);
     }
   });
@@ -99,7 +99,7 @@ describe('ApiClient request deadline', () => {
     // A route the server keeps open longer (holdOpen, or a socket time of its own) and the
     // dashboard calls must be exempt in HELD_ROUTE, or its long work reports a false timeout.
     // super.ts's delegate socket is the CLI's (`super delegate`), never the dashboard's.
-    const known = ['agent-tool-accounts.ts', 'apps-requests.ts', 'apps-share.ts', 'apps.ts', 'assistant.ts', 'handsfree-mac.ts', 'super.ts'];
+    const known = ['agent-tool-accounts.ts', 'apps-requests.ts', 'apps-share.ts', 'apps.ts', 'assistant.ts', 'handsfree-mac.ts', 'lab.ts', 'super.ts'];
     const dir = resolve(__dirname, '../../src/server/routes');
     const lifts = readdirSync(dir).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))
       .filter((f) => /\bholdOpen\(req\)|\b(req|res)\.setTimeout\(/.test(readFileSync(join(dir, f), 'utf-8')))

@@ -1,0 +1,55 @@
+# Byte ceiling of the orchestration guide (skill/references/super-orchestration.md), read by
+# tests/unit/super-orchestration-guide.test.ts.
+# One line per change: `<amount> <key>`, a note after `#`. Merged with git's union driver
+# (.gitattributes): add YOUR line (e.g. `+200` as `200 guide/<branch>`), never edit another
+# branch's line. A key twice = two branches edited one line; the test names both.
+
+# +750 (2026-11-06, super-borc-defteri: §1b the owed ledger, measured 25,394).
+# +50 (2026-11-07, test-makbuzu: a check green on the same code prints its receipt; measured 25,475).
+# +1,360 (2026-11-08, planlama-dongusu: a plan's stop card is the owner's, a Plan unit carries the premise answer,
+# Environment, out of scope and decisions; measured 25,860, cap = measured + 1,000 per the plan).
+# +300 (2026-11-08, super-model-secimi: decide the model per job, the briefing carries the map; measured 25,785).
+# +250 (2026-11-08, owner correction: haiku only for read-only research; measured 26,015).
+# +700 (2026-11-11, sahip-karti-yerinde: a child's card is the owner's on his bar and in the Super chat;
+# the `parked` and `owner-result` events; `gone` no longer closes a card; measured 28,503).
+# +250 (2026-11-12, gece-duzeltme B7: lookup-only header, the Super files every task, the heavy lock's real
+# per-checkout and slot rule; measured 28,745).
+# +100 (2026-12-04 yerel-4aralik-f cut: Slack, finding-before-card on event turns and merged guide
+# rows together; measured 44,193). +650 (2026-12-03 yerel-3aralik-e cut: merged guide rows, the
+# finding-before-card text; measured 44,037). +200 (2026-11-29 kurulum-uygulama-kapatma: a child never
+# quits the app it runs in, the restart is the owner's; measured 43,320). +200 (2026-11-27
+# limit-sonrasi-devam: a check the Super promises is `--in 30`; measured 43,025). +900 (2026-11-25 cut
+# yerel-25kas: plan-soru-darlama guide rows on a plan card that mixes calls not his, tg-dosya-linki,
+# izin-takilma; measured 42,605). // +500 (2026-11-23 yerel-23kas: kesim-geri-donus
+# returns/Cut-fit/--base/install:cut guide lines, merged onto yerel-22kas-b; to be re-measured). +500
+# (2026-11-23 cut 1123, token-tasarruf: §3 one row per kind, the --keep line and the HANDOFF: reply).
+# +2,000 (2026-11-22, iyilesme-360: haiku lookup, PR merge and staging rule, ready-proof, [usage]
+# line; measured 38,158 alone). +2,100 (2026-11-22 yerel-22kas-b: uye-karnesi C8 + W3 C18 guide rows;
+# to be re-measured). +150 (2026-11-22, pencere-kapali-uye: a member answers with the window closed;
+# measured 36,408). +400 (2026-11-22 local cut yerel-21kas-b: the 21 Nov merge of super-sessiz-kalmaz
+# and telegram-sade guide rows; measured 36,258). +500 (2026-11-20 local cut yerel-20kas:
+# hafiza-konu-skill names the project skill in a brief, ajanda-mesaj-bagi adds `super note link`;
+# measured 35,845). +250 (measured 35,353; 2026-11-19 merge: uye-supere-yazar, super team tell /
+# event=member-note). +2,250 (2026-11-18, soru-azaltma: the ask rules by kind open §2, no start card
+# for asked work, a child's question is the Super's first; measured 35,109). Before: +100 (2026-11-15,
+# telegram-cevaplayan: a shown=owner question waits on his Mac bar only, never Telegram; measured
+# 32,590). +900 (2026-11-15 local cut: the merged branches' guide lines together; measured 32,436).
+# +700 (2026-11-15, kosullu-otomasyon: a timed job's --condition script, its exit rule, wake switch,
+# MCP limit and witness). +100 (2026-11-14, claudeai-mcp: the MCP map names the claude.ai connectors'
+# short names). +200 (2026-11-14, sunum-sirasi: a present over his presentation answers `queued` and
+# waits its turn). +400 (2026-11-14, 0.41.21 cut: devir-kimlik's `window` answer of a screen verb;
+# measured 30,504). +600 (2026-11-12, super-push-red: a push, PR or deploy his own message named goes
+# to the child with --outward, a brief over a line is a file; measured 30,196). +300 (2026-11-12,
+# plan-soru-ozet: a plan child's question carries its plan, the escalation shows it as a report card;
+# measured 29,542). +500 (2026-11-12, 0.41.17 cut: the merged overnight jobs and the owner's
+# task-filing standard; measured 29,230). +250 (2026-11-09, mcp-giris: a server in `mcpSignIn` waits
+# on the owner, never a second delegate; measured 27,823). +190 over the 0.41.12 cap (2026-11-09,
+# 0.41.13 cut: super-rutin's `super schedule` section; measured 27,585)
+44200 guide
+200 guide/hiz-cakisma # the integrator's test is `builder test --merge <base>..HEAD`: the merges' own files and the cut's own commits (measured 44,353)
+100 guide/uye-bekleme-haber # a promised child result takes team answer --after (2026-12-05, measured 44,249 alone)
+150 guide/hiz-teslim-zinciri # a deploy is watched by the child that pushed it (2026-12-05, measured 44,319 alone)
+100 guide/dalga-sisme # a brief adds no per-wave review, gate, e2e or screenshots and no more waves than a dependency forces (2026-12-06, measured 44,738)
+250 guide/super-yildiz # he rates the Super itself: `agents rate super --chat this`, never --judged on itself (2026-12-13, measured 44,973)
+450 guide/yavaslik-kok # ship each finished branch at once as its own cut, install:cut builds itself (2026-12-13, measured 45,382)
+260 guide/brief-tartisma # weigh paragraph and the open-direction talk merged into one (2026-12-13, measured 45,707)

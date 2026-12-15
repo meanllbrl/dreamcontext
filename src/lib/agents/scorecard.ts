@@ -181,12 +181,28 @@ export interface Goal {
   linkedAt: string;
 }
 
+/**
+ * A secondary Lab insight the member watches (plan uye-insight-izleme D2, C1): keyed by
+ * `(project.key, insight)`, so a binding can always be removed, whether or not its project or its
+ * insight still exists (D15). `title` is a snapshot taken at bind time ('' when none could be read
+ * here), so no surface reads another project's manifest (D9).
+ */
+export interface Watch {
+  insight: string;
+  project: ProjectRef;
+  title: string;
+  by: 'owner' | 'member';
+  at: string;
+}
+
 export interface MemberCard {
   criteria: Criterion[];
   ratings: Record<string, Rating>;
   checks: Record<string, Check>;
   lessons: Lesson[];
   goal: Goal | null;
+  /** Secondary insights it watches, in the order they were bound. No count cap (D12). */
+  watch: Watch[];
   usedQuoteTurns: string[];
   /** W3 C10: run key -> its Telegram request. */
   telegramAsks: Record<string, TgAsk>;
@@ -199,7 +215,8 @@ interface ScorecardFile {
 
 export type ScorecardRefusalCode =
   | 'unknown_member' | 'unknown_run' | 'run_not_rateable' | 'rate_needs_owner_words' | 'rate_needs_incident' | 'quote_used'
-  | 'check_running' | 'scorecard_unreadable' | 'invalid_args' | 'unknown_lesson' | 'unknown_criterion';
+  | 'check_running' | 'scorecard_unreadable' | 'invalid_args' | 'unknown_lesson' | 'unknown_criterion'
+  | 'unknown_insight' | 'watch_not_yours';
 
 /** A named refusal; nothing was written. */
 export class ScorecardRefused extends AutomationError {
@@ -209,7 +226,7 @@ export class ScorecardRefused extends AutomationError {
 }
 
 export function emptyCard(): MemberCard {
-  return { criteria: [], ratings: {}, checks: {}, lessons: [], goal: null, usedQuoteTurns: [], telegramAsks: {} };
+  return { criteria: [], ratings: {}, checks: {}, lessons: [], goal: null, watch: [], usedQuoteTurns: [], telegramAsks: {} };
 }
 
 // ─── Scope ─────────────────────────────────────────────────────────────────────
@@ -231,8 +248,20 @@ function contextRootOf(projectRoot: string): string {
   return join(projectRoot, '_dream_context');
 }
 
-/** The member and where its card lives, or `unknown_member`. */
-export function resolveScorecard(projectRoot: string, member: string, home?: string): { manifest: AgentManifest; scope: ScorecardScope } {
+/**
+ * The project's Super Agent as a scorecard subject (plan super-yildiz D1): ONE more card of the
+ * project's own file, keyed `super`, with no manifest. No AI Team member can take the name
+ * (`createAgent` and rename refuse it), so the key never names two things.
+ */
+export const SUPER_SUBJECT = 'super';
+
+export function isSuperSubject(member: string): boolean {
+  return member === SUPER_SUBJECT;
+}
+
+/** The member and where its card lives, or `unknown_member`. The Super has no manifest (null). */
+export function resolveScorecard(projectRoot: string, member: string, home?: string): { manifest: AgentManifest | null; scope: ScorecardScope } {
+  if (isSuperSubject(member)) return { manifest: null, scope: scopeFor(projectRoot, SUPER_SUBJECT, 'project', home) };
   if (!isSafeAutomationSlug(member)) throw new ScorecardRefused('unknown_member', 404, `No member "${member}".`);
   let manifest: AgentManifest | null = null;
   try { manifest = getAgent(contextRootOf(projectRoot), member, home); } catch { manifest = null; }
@@ -349,13 +378,84 @@ export function normalizeCard(raw: unknown): MemberCard {
     checks: obj<Check>(c.checks),
     lessons: Array.isArray(c.lessons) ? c.lessons.filter((x) => x && typeof x.id === 'string' && typeof x.text === 'string') : [],
     goal: c.goal && typeof c.goal === 'object' ? c.goal : null,
+    watch: cleanWatch(c.watch),
     usedQuoteTurns: Array.isArray(c.usedQuoteTurns) ? c.usedQuoteTurns.filter((x) => typeof x === 'string') : [],
     telegramAsks: cleanAsks(obj<unknown>(c.telegramAsks)),
   };
   for (const r of Object.values(card.ratings)) cleanRating(r);
   for (const l of card.lessons) if (l.slot !== undefined && !(isStr(l.slot) && /^c:[a-z]{2}_[0-9a-f]{8}$/.test(l.slot))) delete l.slot;
   for (const l of card.lessons) cleanIncidentOf(l);
+  settleWatch(card);
   return card;
+}
+
+const PROJECT_KEY_RE = /^[0-9a-f]{16}$/;
+
+/** Is this a project key (16 hex digits)? */
+export function isProjectKey(v: unknown): v is string {
+  return typeof v === 'string' && PROJECT_KEY_RE.test(v);
+}
+
+/**
+ * Insight-authored text as data (plan uye-insight-izleme D10): one line, every frame-marker
+ * lookalike (`---`, a `<watch-block>` tag) stripped, cut to 80 characters. Every title, unit and project name a watch
+ * surface interpolates goes through it.
+ */
+export function safeLabel(v: unknown, max = 80): string {
+  if (typeof v !== 'string') return '';
+  const flat = v.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/-{3,}|[\u2014\u2015\u2500]{2,}/g, ' ')
+    // The chat carries the block inside a <watch-block> tag: a title never opens or closes one.
+    .replace(/<\s*\/?\s*watch-block/gi, 'watch-block')
+    .replace(/\s+/g, ' ').trim();
+  return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
+}
+
+/** A Lab insight slug, as the Lab writes them (`isSafeInsightSlug`, held here so the store does
+ *  not import the Lab). */
+export function isWatchSlug(slug: unknown): slug is string {
+  return typeof slug === 'string' && /^[a-z0-9][a-z0-9-]*$/.test(slug) && !slug.includes('--') && !slug.endsWith('-') && slug.length <= 120;
+}
+
+/** The binding's key: `(project.key, insight)`. */
+export function watchKey(w: Pick<Watch, 'insight'> & { project: Pick<ProjectRef, 'key'> }): string {
+  return `${w.project.key}/${w.insight}`;
+}
+
+/** Well-formed entries only, each key once (the first kept). An empty title is kept (C1). */
+function cleanWatch(raw: unknown): Watch[] {
+  if (!Array.isArray(raw)) return [];
+  const out: Watch[] = [];
+  const seen = new Set<string>();
+  for (const x of raw as Array<Partial<Watch> | null>) {
+    if (!x || typeof x !== 'object' || !isWatchSlug(x.insight)) continue;
+    const p = x.project as Partial<ProjectRef> | undefined;
+    if (!p || typeof p !== 'object' || !isStr(p.key) || !PROJECT_KEY_RE.test(p.key)) continue;
+    if (x.by !== 'owner' && x.by !== 'member') continue;
+    const w: Watch = {
+      insight: x.insight,
+      project: { key: p.key, vault: isStr(p.vault) ? p.vault : '', name: isStr(p.name) ? p.name : '' },
+      title: isStr(x.title) ? x.title : '',
+      by: x.by,
+      at: isStr(x.at) ? x.at : '',
+    };
+    const k = watchKey(w);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(w);
+  }
+  return out;
+}
+
+/**
+ * Invariant G1, in one place: an insight that is the goal in project P is never also watched in
+ * P. Every writer that touches `goal` or `watch` ends with it (`normalizeCard` too).
+ */
+export function settleWatch(card: MemberCard): void {
+  if (!Array.isArray(card.watch)) { card.watch = []; return; }
+  const g = card.goal;
+  if (!g || typeof g.insight !== 'string' || !g.project || typeof g.project.key !== 'string') return;
+  const goalKey = watchKey({ insight: g.insight, project: { key: g.project.key } });
+  card.watch = card.watch.filter((w) => watchKey(w) !== goalKey);
 }
 
 const isStr = (v: unknown): v is string => typeof v === 'string';
@@ -506,7 +606,8 @@ export function withScorecard<T>(
   opts: WithScorecardOpts = {},
 ): T | undefined {
   const { manifest, scope } = resolveScorecard(projectRoot, member, opts.home);
-  assertOwned(manifest, manifest.title || member);
+  // The Super is this Mac's own (its card is machine-local): no manifest names another owner.
+  if (manifest) assertOwned(manifest, manifest.title || member);
   return withScorecardAt(scope, mutate);
 }
 
@@ -534,7 +635,7 @@ export function withScorecardAt<T>(scope: ScorecardScope, mutate: (card: MemberC
 /** Move a damaged (or any) file aside so the card starts fresh. The owner's tap only. */
 export function startFresh(projectRoot: string, member: string, home?: string, now: Date = new Date()): { movedTo: string | null } {
   const { manifest, scope } = resolveScorecard(projectRoot, member, home);
-  assertOwned(manifest, manifest.title || member);
+  if (manifest) assertOwned(manifest, manifest.title || member);
   if (!exists(scope.file)) return { movedTo: null };
   const release = lockFile(scope);
   try {
@@ -594,16 +695,26 @@ function rekeyCard(card: MemberCard, from: string, to: string): boolean {
   return changed;
 }
 
-function mergeCards(into: MemberCard, from: MemberCard): MemberCard {
-  return {
+export function mergeCards(into: MemberCard, from: MemberCard): MemberCard {
+  // The watch lists' union by key, `into` winning a clash. Two different goals: `from`'s moves
+  // into the watch list (the owner bound it, as a goal swap does, D3), so nothing he chose is lost.
+  const watch = [...into.watch, ...from.watch.filter((w) => !into.watch.some((x) => watchKey(x) === watchKey(w)))];
+  const goal = into.goal ?? from.goal;
+  if (into.goal && from.goal && watchKey(into.goal) !== watchKey(from.goal) && !watch.some((x) => watchKey(x) === watchKey(from.goal!))) {
+    watch.push({ insight: from.goal.insight, project: from.goal.project, title: '', by: 'owner', at: from.goal.linkedAt });
+  }
+  const merged: MemberCard = {
     criteria: [...into.criteria, ...from.criteria.filter((c) => !into.criteria.some((x) => x.id === c.id))],
     ratings: { ...from.ratings, ...into.ratings },
     checks: { ...from.checks, ...into.checks },
     lessons: [...into.lessons, ...from.lessons.filter((l) => !into.lessons.some((x) => x.id === l.id))],
-    goal: into.goal ?? from.goal,
+    goal,
+    watch,
     usedQuoteTurns: [...new Set([...into.usedQuoteTurns, ...from.usedQuoteTurns])],
     telegramAsks: { ...from.telegramAsks, ...into.telegramAsks },
   };
+  settleWatch(merged);
+  return merged;
 }
 
 /**

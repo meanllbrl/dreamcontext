@@ -118,7 +118,7 @@ export function QueuedRow({
   }
 
   return (
-    <li className="chat-queue-row">
+    <li className="chat-queue-row" data-queued-text={text}>
       <span className="chat-queue-num" aria-hidden>{index + 1}</span>
       {/* The whole text IS the edit affordance — a pencil icon beside a click target that
           does nothing else is just a smaller version of the same button. */}

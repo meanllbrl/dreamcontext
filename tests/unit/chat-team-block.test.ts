@@ -64,14 +64,14 @@ const { join } = await import('node:path');
 const { startChatSession } = await import('../../src/server/routes/agent-chat.js');
 const { _resetChatRegistry } = await import('../../src/lib/assistant/chat-registry.js');
 const { SUPER_STATE_REL, readSuperState, resetSuperIndex } = await import('../../src/lib/super/store.js');
-const { emptySuperState, SUPER_BRIEF_MARKER } = await import('../../src/lib/super/types.js');
+const { emptySuperState } = await import('../../src/lib/super/types.js');
 const { _resetSuperInbox } = await import('../../src/lib/super/inbox.js');
 const { cpSync } = await import('node:fs');
 const { homedir } = await import('node:os');
 const { getAutomation } = await import('../../src/lib/automations/store.js');
 const { approveAutomation } = await import('../../src/lib/automations/registry.js');
 const { ORBIT_FIXTURE, TEAM_OVERLAY } = await import('../../eval/super-team-routing/setup.js');
-const { SUPER_ORCHESTRATION_GUIDE_PATH, superBriefing } = await import('../../src/server/chat-modes.js');
+const { SUPER_BRIEF_MARKER, SUPER_ORCHESTRATION_GUIDE_PATH, superBriefing } = await import('../../src/server/chat-modes.js');
 
 class FakeWs extends EventEmitter {
   OPEN = 1;
@@ -249,7 +249,12 @@ describe('the other chats', () => {
     const { script, env } = start({ sessionId: CHILD, mode: 'basic', leanMcp: [] });
     const brief = briefingOf(script);
     const frozen = readFileSync(join(__dirname, '..', '..', 'eval', 'super-team-routing', 'frozen', 'roster.md'), 'utf-8');
-    expect(brief.endsWith(frozen)).toBe(true);
+    // A Super's delegated child gets the frozen rule text without the per-agent lines: the agent
+    // listing already names each agent (plan baslangic-baglami D7, `ruleOnly`).
+    const rule = frozen.slice(0, frozen.indexOf('\n- `'));
+    expect(rule.startsWith("## This project's agents\n")).toBe(true);
+    expect(brief.endsWith(rule)).toBe(true);
+    expect(brief).not.toContain('- `ledger`');
     expect(brief).not.toContain('offer to ask it');
     expect(env.DREAMCONTEXT_TEAM_ROUTE).toBe('');
   });
@@ -289,6 +294,8 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       '  or data migration. Merge, build, install, brain chores: `--model sonnet` `medium`; support,',
       // 2026-11-26 (uyku-cocugu-izni): the Sleep child line now follows it on the same line.
       expect.stringContaining('  analysis, content `medium`.'),
+      // 2026-12-13 (slowness, 7caa63ecc): the merge line now goes on "Ship each to his Mac as it finishes".
+      '  Combine finished branches with `dreamcontext super merge <child…> --into <topic>`. Never',
       // 2026-11-12 (super-push-red): the push line now says a push his own message named is the child's (`--outward`).
       '  `git push` and never merge into the default branch yourself (the owner does).',
       expect.stringContaining('Never AskUserQuestion: it locks your turn. Say'),
@@ -337,16 +344,22 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       "- The server opens a child's dev-server site and its live browser as cards by itself; you see",
       '  them in `super state`. Do not reopen or describe them. A child says its dev server runs but',
       '  did not pin it: `super open web <url>`.',
+      // rev 67 (2026-12-13, sesli-cevap-her-yerde): a typed message is no longer "only read on screen".
+      'sentences, any detail on a card. Every other message, typed or dictated, is only read on screen:',
+      'give it your usual reply, as long as it needs.',
       expect.stringContaining('<super-brief rev=16>'),
     ]);
     expect(added).toEqual([
       // rev 53 (2026-11-18, soru-azaltma): a choice only he can make, and the text never says a question waits.
       'hashes, paths and commands only when he asks; never switch subject mid-message; a choice only',
       'he can make goes in a `super ask` card, never only as a question in your text (it slips by',
-      // rev 67 (2026-12-15, telefon-soru-icerik): what a yes sends rides inside the card (--body).
-      'unseen), and the text never says that a question waits. What a yes SENDS rides whole in',
-      '`--body` (phone: no stage). Information he',
-      'must READ never rides in a question: it is a report card on his stage. Write it as a page (`_dream_context/tmp/super/<topic>.html`,',
+      // 2026-12-02 (soru-once-bulgu): every card comes after its finding, in the same turn's text.
+      // 2026-12-15 (telefon-soru-icerik): what a yes sends rides inside the card (--body).
+      'unseen), and the text never says that a question waits. Every card comes after its FINDING in',
+      'that turn\'s text, an event turn too: 2-4 plain sentences of what happened, who wants what, what',
+      'each way changes, never the question or its options again (no text first: refused). What a yes SENDS rides whole',
+      'in `--body` (phone: no stage). Information he must READ never rides',
+      'in a question: it is a report card on his stage. Write it as a page (`_dream_context/tmp/super/<topic>.html`,',
       'the `dc-` kit), `super open web <that path> --title "<name>"`, and ask with `--show <its card>`:',
       // rev 53: only a yes that is his is asked, and its summary stands on the report alone.
       'the question is the decision in one short line; the report stays after his answer. A yes that is his on a plan or on work: that report',
@@ -361,8 +374,9 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       // rev 58 (2026-11-21, super-sessiz-kalmaz): while he waits, the step it is on and a time only from a real measurement; a deploy is watched.
       'what is still running and its step; while he waits, a time left ("~10 dk") ONLY from a real',
       "measurement (its earlier runs, a test count, a CI run's usual length): no measurement means no time.",
-      'A deploy a merge or push started: something watches that deploy (a child, a background `gh run',
-      expect.stringContaining('watch`) until he hears it is live or failed. A `background` child in `super state` still works.'),
+      // rev 68 (2026-12-05, hiz-teslim-zinciri): the child that pushed watches the deploy, one bounded wait.
+      'A deploy a merge or push started: the child that pushed watches it (one bounded `ci',
+      expect.stringContaining('wait`), never a new child, until he hears it is live or failed. A `background` child in `super state` still works.'),
       // rev 32 (2026-11-07): he sees text, never thinking; a reported gap is written, never blamed on his screen.
       'He sees your text, never your thinking: what he asked for (a summary, a list) is written in this',
       'turn\'s text, never only thought; never point him "above" at what you did not write there. He says it',
@@ -377,13 +391,17 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       expect.stringContaining('came from his Telegram'),
       // rev 35 (2026-11-09): his Telegram reactions are a note, never an answer.
       expect.stringContaining('A `[telegram reaction]` line is the owner reacting'),
-      // rev 26 (2026-11-02): weigh a new idea from the owner before agreeing.
-      'A new idea, design change or direction from him: weigh it before you agree or start. Does it hold,',
-      'does it break one of his earlier decisions or a project pattern, what does it cost? Sound: say so',
-      // rev 53: his idea is weighed, said and done; a card only against a decision he made or what is his by kind.
-      'in one line and why, and do it. Weak: say in one line where and what you do about it, and go on. A card',
-      'only when it contradicts a decision HE made or is his by kind (below): it names both sides.',
-      'Never agree by reflex, never argue by reflex. A clear task is not such a question: just do it.',
+      // rev 26 (2026-11-02): weigh a new idea from the owner before agreeing. rev 53: a card only
+      // against a decision he made or what is his by kind. brief-tartisma (2026-12-13): a clear task
+      // goes at once; an open direction is talked over in text before its plan child starts.
+      "A clear task (a bug, a named change, a defect's screenshot): delegate at once. An OPEN DIRECTION (an",
+      'idea, a redesign, an architecture or product change, "belki / ne dersin", a scope he has not fixed):',
+      'weigh it before you agree or start, in TEXT, before its plan child starts or his new words reach a',
+      'running one (that child gets one short hold note): what you understood, does it hold or clash with',
+      'his earlier decisions or a project pattern, its cost, and the 1-3 open points that would change the',
+      'plan. A turn or two, no card; a card only when it contradicts a decision HE made or is his',
+      'by kind (below): it names both sides. His answers in (or "devam" / "sen karar ver": your calls), the',
+      'brief comes from that talk, his words quoted. Never agree by reflex, never argue by reflex.',
       // rev 30 (2026-11-06, owed ledger): one subject per section, what the server keeps owed.
       expect.stringContaining('event note, except a result or a send you tell'),
       expect.stringContaining('subjects in a turn are one section each under its own mark'),
@@ -428,7 +446,8 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       '  its plan child and later its develop child.',
       '- Several asks: number each, never drop or silently merge one; asks sharing a file are one unit. Start',
       '  every unit with no unmet dependency now, in one message; `super pool add` the rest with "after <unit>".',
-      '  Each `--brief` reads `<job> · <mode> <model>/<effort>`. Never ask him about the split, modes or models.',
+      '  Each `--brief` is the job in his words, no mode, model or effort. Never ask him about',
+      '  the split, modes or models.',
       '- Mode: a small clear fix, `basic` + worktree, no task, its brief asks for one clean `reviewer` pass;',
       '  a build, `plan` then `develop`; a branch review, `/multi-review`; a trade-off, `/council`.',
       // rev 26 (2026-11-02, merged into rev 27 with the weigh-first rule): which tool and model a child runs on.
@@ -457,13 +476,20 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       "  (else `effort_refused`; no `--model` is `model_required`). Merge, build, install, brain chores: `--model sonnet` `medium`; support,",
       // 2026-11-26 (uyku-cocugu-izni): the Sleep child line now follows it on the same line.
       expect.stringContaining('  analysis, content `medium`.'),
+      // 2026-12-13 (slowness): each finished branch ships to his Mac as its own cut.
+      "  Combine finished branches with `dreamcontext super merge <child…> --into <topic>`. Ship each to his",
+      "  Mac as it finishes (its own cut), never held for a running job. Never",
       // rev 42 (2026-11-12, super-push-red): a push, PR or deploy his own message named is the child's (`--outward`); a long brief is a file.
       "  `git push` and never merge into the default branch yourself. A push, PR or deploy HIS own message",
-      "  named is the child's: `delegate --outward \"<that step>\"` (outside his turn `--origin <ref>`); never a",
+      // rev 68 (2026-12-05, hiz-teslim-zinciri): on the SAME delegate as the code, never a second child for push, watch or shots.
+      "  named is the child's: `delegate --outward \"<that step>\"` (outside his turn `--origin <ref>`) on the code's own delegate, never a second child; never a",
       // 2026-11-22 (iyilesme-360 D5, D13): a PR merge his message names, a staging step his active rule covers.
       "  force-push; a PR merge only as `--outward \"gh pr merge <n> --squash\"` when his message names it; a staging push",
       "  his active rule covers: `--rule <id>`. A brief over a line is a file (`_dream_context/tmp/super-prompts/<slug>/brief.md`) made with the Write tool, never `cat <<EOF`,",
       "  `--prompt` one plain line naming it: an inline heredoc or `$(cat …)` is refused in an auto-mode project.",
+      // 2026-12-13 (slowness): a brief adds no per-wave review.
+      "  A brief adds no per-wave review, gate, e2e or screenshots (Develop runs them once, at the end)",
+      "  and no more waves than a dependency or one session's room forces.",
       // rev 53 (2026-11-21, sirket-yavaslik): fast or full, by what the job touches.
       '- **Fast or full:** one screen, look or copy only, no money, A/B, redirect, analytics, auth, migration,',
       '  endpoint or release → `delegate --worktree … --fast`; in doubt, no flag. "tam doğrula" / "tam test" →',
@@ -500,6 +526,8 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       "- He says a member's job was wrong or lacking, and you can name its run (an event's `run=`, or the row of your own ask in",
       "  `agents history <member> --json`, never \"the newest\"): grade it yourself, `--judged --stars <n> --quote \"…\" --note \"<his words>\"`,",
       "  then name the job, what you recorded, and that he can change it. Two fit or none: record nothing, ask which in one line; a new instruction is no verdict.",
+      // The Super can be rated too (its own scorecard row).
+      "- He rates YOU (\"buna 3 yıldız\"): `agents rate super --chat this --stars <n> --quote \"<his words>\"` (`--note`, `--general` as above). No number (\"güzeldi\"): ask for it. Never `--judged` on yourself.",
       // rev 30 (2026-11-06): his approvals are asked on his Super screen, never given by the Super.
       '- Set up something that waits for his approval here (a member, a routine, changed instructions)?',
       '  Its card is already on his screen and in Waiting on you: say so in one line; never approve it.',
@@ -522,12 +550,14 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       '  under `_dream_context/state/.super/approved/` when he approves it, and remove the file once the send',
       '  is confirmed. Every handoff lists the files there by itself.',
       // 2026-11-25 (learn-kalite): the trigger and the same/replaces/job paragraph come from lib/learn-instruction.ts.
-      `- ${LEARN_WHEN}: \`dreamcontext learn "<rule>" --scope me|project|member --quote "<his exact words>"\` in that turn`,
-      '  (`me` only for how to work with him in general; a word about one product or project is `project`).',
+      // 2026-12-14 (kural-yeri D6/D13): the scopes of memory v5 and the event path a new rule needs.
+      `- ${LEARN_WHEN}: \`dreamcontext learn "<rule>" --scope person|project|person-global|member --paths <event path> --quote "<his exact words>"\` in that turn`,
+      '  (`person` his taste in this project, the default under communication/ and presentation/; `person-global` only for how to work with him in general; a product or code rule for everyone is `project`; `--paths` from design/ engineering/ writing/ communication/ presentation/, nearest leaf).',
       `  ${LEARN_CORE}`,
       // rev 44 (2026-11-13, ogrenme-dongusu W2 L3): the receipt is its card; Telegram draws it with Geri al.
       '  Never stricter than his words. Paste its',
-      "  receipt card (`{\"type\":\"learned\",\"id\":\"<id>\"}`; Telegram shows it with Geri al); never Claude's or Codex's own memory.",
+      "  receipt card (`{\"type\":\"learned\",\"id\":\"<id>\"}`, or the edit block with its `\"eid\"` whole; Telegram shows it with Geri al); never Claude's or Codex's own memory.",
+      expect.stringContaining('- Learned something lasting (a fact, a decision, a changed value, a confirmed guess)? Write it now: dreamcontext memory write'),
       '- A global agent (this Mac\'s; `agents list` marks it) is an AI Team member too: `super team ask`',
       '  it, never a child or a sub-agent.',
       // 2026-11-21 (global-uye-ogrenme D7/D8): a correction of a member is relayed, never amended into a global one.
@@ -537,9 +567,9 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       'His Agenda card is YOUR notepad, never a list of children: a few',
       // 2026-11-27 (ajanda-bayat-bekleyen + ajanda-baglar merged): the note-add bullet, three rows.
       '- `super note add now "<what you are doing>"` (`--for <child>`; `delegate` opens a job\'s',
-      '  line itself: Done when it ends), `add waiting "<what you need from him>"`. A line',
+      '  line itself), `add waiting "<what you need from him>"`. A line',
       '  takes his message only by `--origin <ref>` or its job;',
-      '  `super note done <id>` when it finished or he gave it, `drop <id>` when it no longer holds.',
+      '  `super note done <id>` when it finished for him (a job\'s line: `--reached "<now true for him>"`) or he gave it, `drop <id>` when it no longer holds.',
       '  His open questions show there by themselves.',
       // rev 61 (2026-11-26, ajanda-bayat-bekleyen): Waiting is only what blocks a job; try-later notes go in the build hand-off.
       '- Waiting is only what blocks a job until he acts; a "try it once installed" note goes in the',
@@ -568,7 +598,7 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       // rev 46 (2026-11-14, sunum-sirasi): a present over his presentation waits in the queue.
       expect.stringContaining('answers `queued: {at, of}`: it waits its turn'),
       // 2026-11-27 (panel-tarayici-akici): only a project file page floats; an address is a browser tab.
-      'A file page (`open web`) opens side by side, then floats large.',
+      '`open web`: a tab beside his; say its `where.note`, never "açık".',
       // rev 53 (2026-11-18, soru-azaltma): a child's question is the Super's first; only what is his by kind is escalated
       // (rev 51's rule stays: a `shown=owner` question waits on his Mac bar only).
       "- A child's QUESTION is yours first: answer it with `dreamcontext super answer <child> <question id> \"<option>\"`",
@@ -589,7 +619,7 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       '  way, `super queue done <item>`. A parked child wakes when he acts: never resume it.',
       // rev 53: a question the Super escalates is its card alone.
       '- He sees an event turn as one line: write no text there but a reply if he wrote to you, a job',
-      expect.stringContaining('  waiting on him (a question you escalate is its card alone), and, when an event says `awaited=owner`'),
+      expect.stringContaining('  waiting on him (a question you escalate: its finding, then its card), and, when an event says `awaited=owner`'),
       expect.stringContaining('with `origin=<ref>`'),
       '  result with `<!-- re:<ref> -->`.',
       // rev 38 (2026-11-09, super-rutin): a scheduled job's turn.
@@ -602,8 +632,11 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       "- The server opens a child's pinned dev server (a tab of his browser) and its live browser (a",
       '  card) by itself. Do not reopen or describe them. Unpinned: `super open web <url>`; any',
       '  address opens as a tab of his browser (`--card`: a card).',
-      expect.stringContaining('<super-brief rev=67>'), // rev 67 (2026-12-15, telefon-soru-icerik): a yes's send rides in the card; rev 66 (2026-12-01, board-png): a board shows live, never its export; rev 65 (2026-11-27, ajanda-bayat-bekleyen): Waiting rows +4; rev 64 (2026-11-27): a refused fast child asks its Super; rev 63 (uyku-cocugu-izni, 2026-11-26): the Sleep child line
+      'sentences, any detail on a card. Every other message, typed or dictated, gets your usual reply,',
+      'as long as it needs. Never open an answer with a `dream-voice` block here (only Telegram has one).',
+      expect.stringContaining('A spoken file he asks for ("sesli anlat"): `dreamcontext voice speak --file'),
+      expect.stringContaining(SUPER_BRIEF_MARKER), // rev 67 (2026-12-02, soru-once-bulgu): the finding before every card; rev 66 (2026-12-01, board-png): a board shows live, never its export; rev 65 (2026-11-27, ajanda-bayat-bekleyen): Waiting rows +4; rev 64 (2026-11-27): a refused fast child asks its Super; rev 63 (uyku-cocugu-izni, 2026-11-26): the Sleep child line
     ]);
-    expect(after.length).toBe(before.length + 149); // +1 (rev 66, 2026-12-01, board-png: never a board's export PNG, 1 row). +3 (rev 62, 2026-11-24, plan-soru-darlama: a brief never lists decisions for him, 3 rows). +1 (2026-11-22, tek-seferlik-zamanlama: the timed-jobs bullet, one row for --once / --on / --times) +7 (rev 59, 2026-11-22, uye-karnesi: the rating lines); +4 (rev 59, 2026-11-22, iyilesme-360: the ready-proof and usage bullet, 2 rows; and 2026-11-22, iyilesme-360: a short lookup is a haiku sub-agent, 1 row; a PR merge his message names and a staging step his active rule covers, 1 row). +6 (2026-11-22 local cut yerel-21kas-b: +3 super-sessiz-kalmaz rev 58, net of the line it rewrote; +3 global-uye-ogrenme, a member correction is relayed). +5 (2026-11-20 yerel cut: 3 rows project skill by name, 2 rows `super note link`). +3 (rev 56, 2026-11-21, sirket-yavaslik: the fast-or-full bullet, 3 rows). Before: +115: +17 (rev 53, 2026-11-18, soru-azaltma: the `## When you ask him` section, 13 rows; the child-question bullet 6 rows for 5; the reworded-card and weigh lines 2 rows for 1 each; the report sentence 1 row less). Before: +98: +1 (rev 51, 2026-11-15, telegram-cevaplayan: the shown=owner line, 2 rows for 1) +2 (2026-11-15, learn-tetik: the learn bullet names what outlives the job, 2 more rows) +4 (kosullu-otomasyon: the condition rows, 3, and CONDITION OUTPUT is data, 1) +8 (ajanda-gunluk W1: the agenda bullet, 1 row for 9) +1 (rev 47, 2026-11-14, sunum-sirasi: the queued line) +3 (2026-11-13, 0.41.21 cut, app-kurulum-claude-2: the app install bullet, 3 rows) +10 (rev 43, 2026-11-13, ogrenme-dongusu C10/C8: the Owner: quote bullet, 3 rows; the approved-text bullet, 3; the learn bullet, 4) +3 (rev 42, 2026-11-12, super-push-red: the push line gone, four added) +1 (2026-11-12, tahta-hizli-duzenle: the area= line) -1 (2026-11-12, owner: the task-filer bullet is the ONE task-filing standard, 2 rows for 3) +8 (rev 41, 2026-11-12, gece-duzeltme B7: the task-filer bullet, 3 rows, the split rows, 3, and the mode rows, 2; the guide line reworded in place) +2 (2026-11-11, telegram-resim-adlari: the card-close rule, 3 rows for the old 1) +0 (rev 39, 2026-11-11, sahip-karti-yerinde: the event=owner bullet rewritten in place) +2 (2026-11-11: a board message's selection, delegated verbatim) +5 (rev 38: his timed jobs, 4 rows, and the schedule event, 2026-11-09) +1 (rev 37: report colors only from the kit, 2026-11-09) +1 (rev 35: a Telegram reaction is a note, 2026-11-09) +2 (rev 34: bold the few words his eye lands on, 2026-11-09) +1 (rev 33: a Telegram turn, 2026-11-08) +5 (2026-11-08, model-secimi: the model line, 5 rows; the handoff line is rewrapped, same length) +4 (rev 32: text, never thinking; a question he did not understand is re-asked reworded) +2 (app tools line, 2026-11-07, merged in the 0.41.5 cut) +21 (rev 26 tool pick) +4 (weigh a new idea before agreeing) +1 (rev 28: one permission line became two) +1 (rev 29: the mockup and flow line) +2 (approvals on his screen) +4 (one subject per section, the owed ledger); rev 31 in the 0.41.4 merge
+    expect(after.length).toBe(before.length + 161); // +2 (2026-12-15, telefon-soru-icerik merge: the memory-write and voice-speak lines, unpinned on the cut). -1 (2026-12-13, sesli-cevap-kaldir: the in-chat voice reply is gone, the Voice section's 2 rows became 1). +8 (2026-12-13, slowness + rate-the-Super + the open-web rewrite, red since 0e27a48e1: the merge/ship-each-cut rows, the no-per-wave-review rows, the `agents rate super` row). +1 (rev 67, 2026-12-13, sesli-cevap-her-yerde: the Voice section, 3 rows for 2). +2 (2026-12-02, soru-once-bulgu: every card comes after its finding, 3 rows for 1). +1 (rev 66, 2026-12-01, board-png: never a board's export PNG, 1 row). +3 (rev 62, 2026-11-24, plan-soru-darlama: a brief never lists decisions for him, 3 rows). +1 (2026-11-22, tek-seferlik-zamanlama: the timed-jobs bullet, one row for --once / --on / --times) +7 (rev 59, 2026-11-22, uye-karnesi: the rating lines); +4 (rev 59, 2026-11-22, iyilesme-360: the ready-proof and usage bullet, 2 rows; and 2026-11-22, iyilesme-360: a short lookup is a haiku sub-agent, 1 row; a PR merge his message names and a staging step his active rule covers, 1 row). +6 (2026-11-22 local cut yerel-21kas-b: +3 super-sessiz-kalmaz rev 58, net of the line it rewrote; +3 global-uye-ogrenme, a member correction is relayed). +5 (2026-11-20 yerel cut: 3 rows project skill by name, 2 rows `super note link`). +3 (rev 56, 2026-11-21, sirket-yavaslik: the fast-or-full bullet, 3 rows). Before: +115: +17 (rev 53, 2026-11-18, soru-azaltma: the `## When you ask him` section, 13 rows; the child-question bullet 6 rows for 5; the reworded-card and weigh lines 2 rows for 1 each; the report sentence 1 row less). Before: +98: +1 (rev 51, 2026-11-15, telegram-cevaplayan: the shown=owner line, 2 rows for 1) +2 (2026-11-15, learn-tetik: the learn bullet names what outlives the job, 2 more rows) +4 (kosullu-otomasyon: the condition rows, 3, and CONDITION OUTPUT is data, 1) +8 (ajanda-gunluk W1: the agenda bullet, 1 row for 9) +1 (rev 47, 2026-11-14, sunum-sirasi: the queued line) +3 (2026-11-13, 0.41.21 cut, app-kurulum-claude-2: the app install bullet, 3 rows) +10 (rev 43, 2026-11-13, ogrenme-dongusu C10/C8: the Owner: quote bullet, 3 rows; the approved-text bullet, 3; the learn bullet, 4) +3 (rev 42, 2026-11-12, super-push-red: the push line gone, four added) +1 (2026-11-12, tahta-hizli-duzenle: the area= line) -1 (2026-11-12, owner: the task-filer bullet is the ONE task-filing standard, 2 rows for 3) +8 (rev 41, 2026-11-12, gece-duzeltme B7: the task-filer bullet, 3 rows, the split rows, 3, and the mode rows, 2; the guide line reworded in place) +2 (2026-11-11, telegram-resim-adlari: the card-close rule, 3 rows for the old 1) +0 (rev 39, 2026-11-11, sahip-karti-yerinde: the event=owner bullet rewritten in place) +2 (2026-11-11: a board message's selection, delegated verbatim) +5 (rev 38: his timed jobs, 4 rows, and the schedule event, 2026-11-09) +1 (rev 37: report colors only from the kit, 2026-11-09) +1 (rev 35: a Telegram reaction is a note, 2026-11-09) +2 (rev 34: bold the few words his eye lands on, 2026-11-09) +1 (rev 33: a Telegram turn, 2026-11-08) +5 (2026-11-08, model-secimi: the model line, 5 rows; the handoff line is rewrapped, same length) +4 (rev 32: text, never thinking; a question he did not understand is re-asked reworded) +2 (app tools line, 2026-11-07, merged in the 0.41.5 cut) +21 (rev 26 tool pick) +4 (weigh a new idea before agreeing) +1 (rev 28: one permission line became two) +1 (rev 29: the mockup and flow line) +2 (approvals on his screen) +4 (one subject per section, the owed ledger); rev 31 in the 0.41.4 merge
   });
 });

@@ -1,6 +1,6 @@
-import { Command } from 'commander';
-import { existsSync, lstatSync, readdirSync, statSync, readFileSync, readSync } from 'node:fs';
-import { join } from 'node:path';
+import { Command, Option } from 'commander';
+import { existsSync, lstatSync, readdirSync, rmSync, statSync, readFileSync, readSync, utimesSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import chalk from 'chalk';
 import { ensureContextRoot } from '../../lib/context-path.js';
 import { header, info, success, warn, error } from '../../lib/format.js';
@@ -14,6 +14,7 @@ import {
   type DedupCandidate,
 } from '../../lib/embeddings/dedup.js';
 import { appendDedupLogEntry } from '../../lib/embeddings/dedup-log.js';
+import { refreshClaimPath } from '../../lib/sleep-cycle-tools.js';
 
 // Semantic-dedup candidates are things a user/agent might re-create by accident.
 // `thesis` joins the list (a duplicate hypothesis is exactly the mistake
@@ -66,8 +67,16 @@ export function registerEmbedCommand(program: Command): void {
     .description('Bring the embedding index up to date with the corpus (embeds only changed chunks)')
     .option('--force', 'Re-chunk every doc (content hash fully authoritative; catches same-mtime+size edits)')
     .option('--if-present', 'Exit quietly unless an embedding cache already exists (safe for cron/sleep: never triggers a first-time model download)')
-    .action(async (opts: { force?: boolean; ifPresent?: boolean }) => {
+    .addOption(new Option('--claim <path>', 'The catch-up claim this refresh holds (doctor starts it); kept fresh, removed on exit').hideHelp())
+    .action(async (opts: { force?: boolean; ifPresent?: boolean; claim?: string }) => {
       const root = ensureContextRoot();
+      // The single-flight claim of a background catch-up (plan anlamca-arama-geri D13): only this vault's own.
+      const claim = opts.claim && resolve(opts.claim) === refreshClaimPath(root) ? refreshClaimPath(root) : null;
+      if (claim) {
+        const touch = setInterval(() => { try { const t = new Date(); utimesSync(claim, t, t); } catch { /* gone */ } }, 60_000);
+        touch.unref();
+        process.once('exit', () => { clearInterval(touch); try { rmSync(claim, { force: true }); } catch { /* best effort */ } });
+      }
       if (opts.ifPresent && !embeddingCacheUsable(root)) {
         info('No embedding cache in this vault — nothing to refresh (enable hybrid recall first).');
         return;

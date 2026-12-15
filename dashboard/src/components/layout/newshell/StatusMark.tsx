@@ -5,7 +5,7 @@ import './StatusMark.css';
  * A drawer row's ONE end mark (option A, owner 2026-11-09), in the order of what the owner must
  * do: something waits on the owner (a question, an approval) = a filled red count, and the row
  * itself takes the asking look (`askRow`); work running = a small grey spinner; a reply not read
- * yet = a grey count; idle = nothing. The words live on the row (its title and aria-label), so the
+ * yet = a filled violet count (owner 2026-12-12); idle = nothing. The words live on the row (its title and aria-label), so the
  * mark itself is hidden from a reader.
  */
 export type MarkState = RowMark;
@@ -15,8 +15,19 @@ export const NO_MARK: MarkState = { asking: 0, working: false, unread: 0 };
 export function StatusMark({ asking, working, unread }: MarkState) {
   if (asking > 0) return <span className="ns-mark ns-mark--ask" data-testid="mark-asking" aria-hidden="true">{asking}</span>;
   if (working) return <span className="ns-mark-spin" data-testid="mark-working" aria-hidden="true" />;
-  if (unread > 0) return <span className="ns-mark ns-mark--unread" data-testid="mark-unread" aria-hidden="true">{unread}</span>;
+  if (unread > 0) return <UnreadBadge count={unread} />;
   return null;
+}
+
+/** The ONE drawing of "not read yet", wherever the side menu says it: a filled violet count, or a
+ *  filled dot where there is no number (one chat). The row's name goes semibold with it
+ *  (StatusMark.css), so no row wires that itself. */
+export function UnreadBadge({ count, testid = 'mark-unread' }: { count?: number; testid?: string }) {
+  return (
+    <span className={`ns-mark ns-mark--unread${count === undefined ? ' ns-mark--dot' : ''}`} data-testid={testid} aria-hidden="true">
+      {count}
+    </span>
+  );
 }
 
 /** The attribute that gives a row the asking look (V2: soft red wash, red bar, semibold name). */

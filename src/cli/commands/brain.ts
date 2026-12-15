@@ -15,6 +15,7 @@ import {
 } from '../../lib/git-sync/brain-repo.js';
 import { scrubStagedFiles, summarizeScrub } from '../../lib/git-sync/scrub.js';
 import { strictWarns } from '../../lib/agents/agent-sync.js';
+import { adoptBrainAnchor } from '../../lib/outward-sync-gate.js';
 import { classifySyncError } from '../../lib/git-sync/failure.js';
 import { isPerProjectToken } from '../../lib/git-sync/token-fallback.js';
 import * as git from '../../lib/git-sync/git.js';
@@ -49,6 +50,14 @@ export function registerBrainCommand(program: Command): void {
       info(`Merge in progress: ${git.isGitRepo(projectRoot) && git.hasMergeHead(projectRoot) ? 'yes' : 'no'}`);
       info(`Pending team-merge handoff: ${local.pendingAgentMerge ? 'yes' : 'no'}`);
       if (local.pulledUpdates) info(`Last pull merged ${local.pulledUpdates} update(s).`);
+    });
+
+  brain
+    .command('adopt')
+    .description('Make THIS folder the brain\'s home for outward syncs (after you moved the project on purpose; a copy never syncs on its own)')
+    .action(() => {
+      const projectRoot = dirname(ensureContextRoot());
+      success(`Outward syncs (brain repo, task board) now run from ${adoptBrainAnchor(projectRoot)}.`);
     });
 
   brain

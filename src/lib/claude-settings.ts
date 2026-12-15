@@ -35,6 +35,12 @@ export function applyClaudeAutoMemory(projectRoot: string, disable: boolean): bo
 export const HANDSFREE_DENY_RULES = [
   'Read(~/.dreamcontext/handsfree-mac/**)',
   'Edit(~/.dreamcontext/handsfree-mac/**)',
+  // The shell names the store too (app-sabit-pwa C3: the App host store's tokens and verifiers
+  // live there). Narrowed to the store's path, so `src/**/handsfree-mac.ts` stays nameable.
+  'Bash(*.dreamcontext/handsfree-mac*)',
+  // Phone widget keys (telefon-widget D5): the hash of each App's phone key.
+  'Read(~/.dreamcontext/widgets/**)',
+  'Edit(~/.dreamcontext/widgets/**)',
 ] as const;
 
 export type DenyRulesResult = 'added' | 'unchanged' | 'unparseable';

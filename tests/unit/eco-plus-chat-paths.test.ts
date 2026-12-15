@@ -25,7 +25,7 @@ const SPAWN_PATHS: Record<string, { kind: Kind; why: string }> = {
   'pickedClaudeId(model)|model': { kind: 'pick', why: 'a board Delegate composer model changed on purpose' },
   'pickedClaudeId(o.model)|o.model': { kind: 'pick', why: '`dreamcontext window new --model`' },
   'session|model': { kind: 'saved', why: 'member Super: the server forces saved' },
-  'session|superModel': { kind: 'saved', why: 'main Super: the server forces saved' },
+  'session|start.model': { kind: 'saved', why: 'main Super (superStartRule): the server forces saved' },
   'childId|d.model': { kind: 'pick', why: 'a delegation\'s explicit --model (escalation to opus)' },
   'child|r.model': { kind: 'pick', why: 'a delegation resume\'s explicit --model' },
   "child|c.model ?? ''": { kind: 'saved', why: 'adopting a child the server started headless: its recorded model, only used if the live process cannot be adopted' },

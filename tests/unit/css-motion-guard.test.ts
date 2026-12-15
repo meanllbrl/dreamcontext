@@ -294,9 +294,15 @@ describe('CSS motion contract', () => {
   it('(vi) every window steps its endless animations at 15-20 fps, never on the display link', () => {
     // The contract's variables decide WHETHER an animation runs; lib/motionClock.ts decides how
     // often it moves (task: durum animasyonları WindowServer'ı yormaz, AC4). Every window boots
-    // through main.tsx -> App.tsx, so the clock is started there, at module scope, unconditionally.
+    // through main.tsx -> an entry -> boot.tsx -> App.tsx (telefon-kucuk-paket C1), so the clock is
+    // started there, at module scope, unconditionally.
     const main = readFileSync(join(SRC, 'main.tsx'), 'utf8');
-    expect(main).toMatch(/import \{ App \} from '\.\/App';/);
+    expect(main).toContain("import('./entries/phone')");
+    expect(main).toContain("import('./entries/desk')");
+    for (const e of ['phone', 'desk']) {
+      expect(readFileSync(join(SRC, 'entries', `${e}.tsx`), 'utf8')).toMatch(/import \{ boot \} from '\.\.\/boot';/);
+    }
+    expect(readFileSync(join(SRC, 'boot.tsx'), 'utf8')).toMatch(/import \{ App \} from '\.\/App';/);
     const app = readFileSync(join(SRC, 'App.tsx'), 'utf8');
     expect(app).toMatch(/^import \{ initMotionClock \} from '\.\/lib\/motionClock';$/m);
     expect(app).toMatch(/^initMotionClock\(\);$/m);

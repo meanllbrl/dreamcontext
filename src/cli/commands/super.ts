@@ -1,5 +1,6 @@
 import { Command } from 'commander';
 import { SUPER_CONDITION_HELP } from '../../lib/automations/condition.js';
+import { sandboxRefusalHint } from '../../lib/sandbox-hint.js';
 import { closeSync, lstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isLayoutRender, layoutRenderWarning } from '../../lib/whiteboards/render-mark.js';
@@ -81,7 +82,7 @@ export function droppedOrUnreachable(err: Error & { code?: string }): Record<str
   if (err.code === 'ECONNRESET' || /socket hang up/i.test(err.message)) {
     return { error: 'no_answer', message: `the app closed the connection before answering (${err.message}); it may have acted. Check \`dreamcontext super state\` (and \`super worktree list\`) before trying again` };
   }
-  return { error: 'unreachable', message: `the app is not reachable: ${err.message}` };
+  return { error: 'unreachable', message: `the app is not reachable: ${err.message}${sandboxRefusalHint(err)}` };
 }
 
 export function callSuper(verb: string, body: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): Promise<CallResult> {
@@ -114,15 +115,29 @@ export function callSuper(verb: string, body: Record<string, unknown>, env: Node
   });
 }
 
+/**
+ * The verbs that put cards in front of the owner. Their answer is printed on ONE line: the chat
+ * reads the turn's own tool output to draw a chip under the answer (dashboard turnCards.ts), and
+ * the answer says whether the card is on his screen. A Super that pipes it through `grep`,
+ * `head` or `tail` (field 2026-12-06: `| grep -E '"state"|note|error|queued|container'` kept
+ * only `"container": {`) then keeps the whole answer or none of it, never a fragment.
+ */
+export const ONE_LINE_VERBS: ReadonlySet<string> = new Set(['open', 'present', 'half', 'ask', 'queue-ask']);
+
+/** A successful answer as printed: one line for the verbs that show cards, else indented. */
+export function formatResult(verb: string | undefined, result: unknown): string {
+  return verb && ONE_LINE_VERBS.has(verb) ? JSON.stringify(result) : JSON.stringify(result, null, 2);
+}
+
 /** JSON is the contract. A refusal exits 1 with the reason on stderr. */
-function print(r: CallResult): void {
+function print(r: CallResult, verb?: string): void {
   if (r.status >= 400 || r.status === 0 || r.body.ok === false) {
     process.stderr.write(`${JSON.stringify(r.body, null, 2)}\n`);
     process.exitCode = 1;
     return;
   }
   const result = (r.body.result ?? r.body) as Record<string, unknown>;
-  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  process.stdout.write(`${formatResult(verb, result)}\n`);
   // The child runs but has no card: said on stderr too, so it cannot pass unseen. Exit 0: the
   // verb itself worked, and a retry would start the job twice.
   if (result && result.card === 'not_opened') {
@@ -131,6 +146,15 @@ function print(r: CallResult): void {
   }
   // `super end` that ended nothing, or not all: said on stderr, a refusal inside an ok answer is easy to miss.
   if (result && typeof result.warning === 'string' && result.notEnded === true) process.stderr.write(`END REFUSED: ${result.warning}\n`);
+  // `room say` of a member's request whose result left their profile: held for the owner, not posted.
+  if (result && result.pendingReview === true) process.stderr.write('NOT POSTED: the result goes beyond what the owner lets this person see; it waits on his draft card (he sends or drops it). Never say it again.\n');
+  // `room say` that left a part out: each part and why, on stderr too (never a bare notSent).
+  if (result && Array.isArray(result.notSent) && result.notSent.length) {
+    const why = (result.why ?? {}) as Record<string, unknown>;
+    const parts = (result.notSent as unknown[]).map((n) => `${String(n)}: ${String(why[String(n)] ?? 'no reason given')}`);
+    const sent = Array.isArray(result.sent) && result.sent.length ? result.sent.join(', ') : 'nothing';
+    process.stderr.write(`NOT SENT: ${parts.join('; ')}. Sent now: ${sent}. A new say of this request posts only what did not go.\n`);
+  }
   // A start still waiting for the window is NOT started, and not failed either: said as such.
   if (result && result.started === false && result.pending === true) process.stderr.write(`CHILD NOT STARTED YET: waiting for the window to open it (by ${typeof result.until === 'number' ? new Date(result.until).toLocaleTimeString() : 'its deadline'}); never tell the owner it started\n`);
   else if (result && result.started === false) process.stderr.write(`CHILD DID NOT START: ${String(result.startError)}\n`);
@@ -145,7 +169,7 @@ function briefCallResult(r: CallResult): CallResult {
   return { ...r, body: { ...r.body, result: briefState(result) } };
 }
 
-const run = (verb: string, body: Record<string, unknown>) => callSuper(verb, body).then(print);
+const run = (verb: string, body: Record<string, unknown>) => callSuper(verb, body).then((r) => print(r, verb));
 
 /**
  * Is the picture about to open a `whiteboard render` layout check? Read from the file's own
@@ -211,6 +235,8 @@ export const OPEN_REF_HELP = [
   '  web         an https URL or a dev server on localhost (opens as a tab of the owner\'s browser;',
   '              --card for a separate card), or a project file (a card)',
   '  image, pdf, video  a project-relative file path',
+  '  studio      a Studio asset slug (`dreamcontext studio list`): its viewer (play, comment at a second,',
+  '              versions) with "Studio\'da aç" and "Yan panelde aç"; the way to show him a video or image he asked for',
   '  agenda      no ref: brings back the owner\'s agenda card (Waiting on you, Now, Done, Up next)',
 ].join('\n');
 const usage = (message: string) => print({ status: 400, body: { error: 'invalid_args', message } });
@@ -226,7 +252,7 @@ const ORIGIN_HELP = 'The owner message this job answers (its <owner-msg ref>); o
 const RULE_HELP = 'With --outward: the id of his ACTIVE standing rule that reads "staging\'e kendin push et" (instead of --origin); it covers only one plain `git push <remote> <ref>:staging`: no flag, no `&&`/`;`/`|`, redirection, quotes or substitution; a PR, a deploy or anything else is refused (outward_out_of_scope)';
 const OUTWARD_HELP = 'The push, PR or deploy the owner\'s OWN message named, in one line (e.g. "push release/x to origin, open a PR to development"); the child may run exactly that, never a force-push or a default-branch merge. Needs his message: his turn, or --origin <ref>. Kept with the job: its pool row and a --succeeds successor carry it';
 
-const KINDS = 'chat | insight | task | knowledge | whiteboard | board | web | image | pdf | video | browser | team | agenda';
+const KINDS = 'chat | insight | task | knowledge | whiteboard | board | web | image | pdf | video | studio | browser | team | agenda';
 
 export function registerSuperCommand(program: Command): void {
   const s = program
@@ -254,7 +280,7 @@ export function registerSuperCommand(program: Command): void {
     .option('--base <ref>', 'The commit the worktree starts from (default: the repo\'s HEAD)')
     .option('--task <slug>', 'Link its row to this task (state/<slug>.md)')
     .option('--mcp <names>', 'The MCP servers the job depends on, comma-separated (`super state` lists them), checked to exist and to be signed in; every child starts with the project\'s whole MCP set anyway')
-    .option('--tool <tool>', 'The tool the child runs on: claude (default), codex or antigravity')
+    .option('--tool <tool>', 'The tool the child runs on: claude, codex or antigravity. Defaults to codex in a Codex chat, otherwise claude')
     .option('--job <kind>', 'sleep: the brain-sleep child; the only delegated child that may run `sleep start`')
     .option('--fast', 'With --worktree: a one-screen look or copy job with nothing on the never-list (price, shown amount, payment, paywall, trial, A/B, redirect, analytics, auth, data, endpoint, store): one short read and a before and an after screenshot. The diff still decides; money never takes it. The fast lane takes at most TWO browser runs (before and after) and refuses more: a brief that asks for /verify, a browser script or a recording must use --full, not --fast. A fast child the lane refuses ends its turn naming the step; answer with `super update <child> --full`')
     .option('--full', 'With --worktree: the owner asked for full verification (tam doğrula); the whole chain whatever the diff');
@@ -265,15 +291,15 @@ export function registerSuperCommand(program: Command): void {
     if ((o.fast || o.full) && !o.worktree) return { error: '--fast and --full need --worktree: the lane lives in the worktree' };
     return o.fast ? { laneIntent: 'fast' } : o.full ? { laneIntent: 'full' } : {};
   };
-  const jobBody = (o: JobOpts) => { const lane = laneOf(o); return { prompt: o.prompt, brief: o.brief, mode: o.mode, model: o.model, effort: o.effort, ...(o.risk !== undefined ? { risk: o.risk } : {}), ...(o.ownerWords !== undefined ? { ownerWords: o.ownerWords } : {}), worktree: o.worktree, slug: o.slug, base: o.base, task: o.task, mcp: o.mcp, tool: o.tool, ...(o.job !== undefined ? { job: o.job } : {}), ...('laneIntent' in lane ? lane : {}) }; };
+  const jobBody = (o: JobOpts) => { const lane = laneOf(o); return { prompt: o.prompt, brief: o.brief, mode: o.mode, model: o.model, effort: o.effort, ...(o.risk !== undefined ? { risk: o.risk } : {}), ...(o.ownerWords !== undefined ? { ownerWords: o.ownerWords } : {}), worktree: o.worktree, slug: o.slug, base: o.base, task: o.task, mcp: o.mcp, tool: o.tool ?? (process.env.DREAMCONTEXT_AGENT_TOOL === 'codex' ? 'codex' : undefined), ...(o.job !== undefined ? { job: o.job } : {}), ...('laneIntent' in lane ? lane : {}) }; };
 
   job(s.command('delegate')
     .description(`Start a child chat in THIS project and open its card; returns its session id. At the cap (${MAX_LIVE_CHILDREN} live children, the only limit), the job is kept in the pool (\`held\`). With --worktree/--slug, refused (\`worktree_busy\`, naming the child) while a live child already works in that worktree`)
     .option('--prompt <text>', 'The child\'s first message, complete and self-contained; a longer brief is a file you write with the Write tool, named here in one line')
     .option('--from <pool id>', 'Start a job the pool kept (`super pool list`), exactly as it was kept')
-    .option('--force', 'With --from: start a job whose earlier start went unconfirmed')
+    .option('--force', 'Run the same job twice on purpose (a live child already runs it: `already_running`); with --from, also start a job whose earlier start went unconfirmed')
     .option('--succeeds <child>', 'It takes this child\'s work over (a context handoff): the card, brief and task pass to it, and the old child is ended (told to stop first if busy)')
-    .option('--note <line>', 'Its Now line on the owner\'s agenda, linked to this child: it moves to Done by itself when the job is done, ended or gone')
+    .option('--note <line>', 'Its Now line on the owner\'s agenda, linked to this child: when the job ends the line stays in Now, marked, until you close (note done) or keep it')
     .option('--origin <ref>', ORIGIN_HELP)
     .option('--outward <step>', OUTWARD_HELP)
     .option('--rule <id>', RULE_HELP)
@@ -295,7 +321,7 @@ export function registerSuperCommand(program: Command): void {
       if (!o.prompt) return usage('give --prompt, or --from <pool id>');
       const lane = laneOf(o);
       if ('error' in lane) return usage(lane.error);
-      return run('delegate', { ...jobBody(o), succeeds: o.succeeds, ...note, ...origin, ...outward, ...forWho });
+      return run('delegate', { ...jobBody(o), succeeds: o.succeeds, ...(o.force === true ? { force: true } : {}), ...note, ...origin, ...outward, ...forWho });
     });
 
   s.command('open <kind> [refs...]')
@@ -380,20 +406,20 @@ export function registerSuperCommand(program: Command): void {
     .action((child: string, o: { bytes?: string }) => run('read', { child, bytes: o.bytes ? Number(o.bytes) : undefined }));
 
   s.command('answer <child> <requestId> [choice...]')
-    .description('Answer a child\'s QUESTION (never a permission) with its option label(s) or --text')
+    .description('Answer a child\'s QUESTION (never a permission) with its option label(s) or --text. <requestId> is either id of its event line: question=… or item=q-…')
     .option('--text <text>', 'A free-text answer instead of an option')
     .action((child: string, requestId: string, choice: string[], o: { text?: string }) =>
       run('answer', { child, requestId, choices: choice, text: o.text }));
 
   s.command('allow <child> <requestId>')
-    .description('Answer a permission request of a child the owner runs in Bypass (a [super events] permission line): allow it, or --deny it. Inside its own worktree or the project and covered by its brief: allow. Outside, push, publish, merge or unsure: `super queue ask <item> "<why>"` hands it to the owner. A child not in Bypass: the owner\'s alone. An allow is refused (unsafe_command) for an rm of a home folder, a folder directly under it, or root, a heredoc holding a forced or recursive rm or its own end line, or a command cut short: deny it or ask the owner')
+    .description('Answer a permission request of a child the owner runs in Bypass (a [super events] permission line): allow it, or --deny it. <requestId> is the line\'s request=… or its item=q-…. Inside its own worktree or the project and covered by its brief: allow. Outside, push, publish, merge or unsure: `super queue ask <item> "<why>"` hands it to the owner. A child not in Bypass: the owner\'s alone. An allow is refused (unsafe_command) for an rm of a home folder, a folder directly under it, or root, a heredoc holding a forced or recursive rm or its own end line, or a command cut short: deny it or ask the owner')
     .option('--deny', 'Deny the request instead of allowing it')
     .option('--why <text>', 'With --deny: one line the child reads as the reason')
     .action((child: string, requestId: string, o: { deny?: boolean; why?: string }) =>
       run('allow', { child, requestId, deny: o.deny === true, why: o.why }));
 
   s.command('end [children...]')
-    .description('End idle children for good: the process exits, the tab and card go, the transcript stays (`super resume` reopens it). Refused while one works, asks or runs background tasks: the answer then carries `refused: true` (several children: `notEnded` and a `warning`), and nothing was ended')
+    .description('End idle children for good: the process exits, the tab and card go, the transcript stays (`super resume` reopens it). Background shells it left open are closed with it and listed under `closedShells` (command + pid). Refused while one works, asks or runs a background agent: the answer then carries `refused: true` (several children: `notEnded` and a `warning`), and nothing was ended')
     .option('--idle', 'List the idle children you started; add --yes to end them all')
     .option('--yes', 'With --idle: end every listed child')
     .option('--force', 'ONLY when the owner asked: kill it even while it works, asks or runs background tasks, or when it is his own chat. Answers ended only once its process is gone')
@@ -416,7 +442,7 @@ export function registerSuperCommand(program: Command): void {
       run('resume', { child, mode: o.mode, model: o.model, effort: o.effort, ...(o.risk !== undefined ? { risk: o.risk } : {}), ...(o.ownerWords !== undefined ? { ownerWords: o.ownerWords } : {}), force: o.force === true, ...(o.full ? { full: true } : {}), ...(o.origin !== undefined ? { origin: o.origin } : {}) }));
 
   s.command('update <child>')
-    .description('Change a RUNNING child\'s mode, model or effort (the window\'s own switches; a mode change restarts it on the same conversation once its turn ends); recorded for `super resume`')
+    .description('Change a RUNNING child\'s mode, model or effort (the window\'s own switches; a mode change restarts it on the same conversation once its turn and its background sub-agents end); recorded for `super resume`')
     .option('--mode <mode>', 'basic | plan | develop')
     .option('--model <id>', 'Model id or alias, from its next turn (the list: dreamcontext models)')
     .option('--effort <level>', 'low | medium | high | xhigh | max')
@@ -476,7 +502,8 @@ export function registerSuperCommand(program: Command): void {
 
   team.command('answer <item> <text>')
     .description('The project\'s Super Agent only: answer a member\'s question about a job you gave it (an item in your queue). The answer reaches the member\'s Super as an event, never as the owner\'s words. When you cannot answer it, ask the owner with your own `super ask`. Refused from a member\'s Super (`main_only`)')
-    .action((item: string, text: string) => run('team-answer', { item, text }));
+    .option('--after <child>', 'A child of yours whose result this answer promises ("a child of mine is doing it, you get the result"): when that child ends, the server sends its last reply to the member\'s job by itself, and the member is never nudged while it works. Refused when it already finished (put its result in the answer) or is promised to another job')
+    .action((item: string, text: string, o: { after?: string }) => run('team-answer', { item, text, ...(o.after !== undefined ? { after: o.after } : {}) }));
 
   team.command('amend <member>')
     .description('Correct a member\'s instructions after a mistake or the owner\'s feedback: only its prompt, soul or a routine\'s job. The project\'s Super Agent corrects any member; a member\'s own Super corrects itself only (`own_member_only` for another). It stays approved, no card goes to the owner, and he reads the change and can undo it on its AI Team page; text the risk filter flags (an address, a command, a secret path, a hidden character) still lands, and its trace row names the flag. On his word (--quote with his words typed in this chat, about the lines it changes) no daily ceiling counts it, and the reply\'s first field is `AMENDED <id>`: repeat it to him. A global member (every project) changes only from its OWN Super, on his word; a project\'s Super relays to it with `team ask` instead. Refused: `amend_limit` (a daily ceiling, 1 for a member that runs unattended), `amend_unreviewed_change`, `owner_reverted` (he took this text back), `amend_global` (a global member, not on its own word from him)')
@@ -504,6 +531,16 @@ export function registerSuperCommand(program: Command): void {
       return run('team-amend', body);
     });
 
+  s.command('project <project> <job>')
+    .description('A global member\'s own chat in the Global team only: run the owner\'s job in one of his projects (its name in the side menu, or its folder) without him moving. It starts at once there, as you, as that project\'s AI Team member, with its brain, tools and helpers; its result comes back to this chat by itself (event=project-result). Refused anywhere else (`global_only`), for a project this Mac does not have (`unknown_project`, listing them) and when you wait for your approval there (`member_unapproved`)')
+    .option('--model <alias>', 'This job only: the model it runs on')
+    .option('--effort <level>', 'This job only: low | medium | high | xhigh | max')
+    .action((project: string, job: string, o: { model?: string; effort?: string }) => run('project-ask', {
+      project, text: job,
+      ...(o.model !== undefined ? { model: o.model } : {}),
+      ...(o.effort !== undefined ? { effort: o.effort } : {}),
+    }));
+
   const q = s.command('queue').description('The one question queue');
   q.command('list')
     .description('Every queue item: what it is, whose, its state')
@@ -516,6 +553,12 @@ export function registerSuperCommand(program: Command): void {
   q.command('done <item>')
     .description('Mark an item handled (never a permission: answer one with `super allow`)')
     .action((item: string) => run('queue-done', { item }));
+  q.command('answer <item> <text>')
+    .description('His written message answers one of his open questions (`<super-ask-still-open>` lists them): give his answer in his own words. Your own `super ask` closes everywhere (card, agenda, bar, Telegram); a child\'s question gets his words as its answer, then closes')
+    .action((item: string, text: string) => run('queue-answer', { item, text }));
+  q.command('keep <item>')
+    .description('His message was about something else: that open question stays open and waits on him; your answer to his message counts as given')
+    .action((item: string) => run('queue-keep', { item }));
 
   q.command('allow <item>')
     .description('Pass ONE of the owner\'s own permissions (a permission, a refused call or a member\'s, waiting on him) on a message he wrote you whose whole text is a plain yes (or, with --deny, a plain no). The server checks the ref against what it can prove he wrote (his Telegram or phone; a line typed on the Mac is refused `mac_words`: he taps the card there), after the card was born, used once; when several of his wait, his message must name which (the member\'s name). Refused: `not_owner_message`, `ref_used`, `before_card`, `not_consent`, `several_pending` (ask him which), `outward` (a push, publish, deploy, network or MCP tool, or code the card does not show: only his tap)')
@@ -548,7 +591,7 @@ export function registerSuperCommand(program: Command): void {
 
   const room = s.command('room').description('A Telegram group the owner bound to your bot');
   room.command('say <request> [text]')
-    .description('Post the result of a group request the owner approved (its id is in the turn that brought it) to that group, once; the owner gets a copy. Others read it: no private details. A `dream-voice` block in the text goes as a voice message, a `![name](path)` picture as a photo. Refused: `not_your_request` (it went to another Super), `not_approved`, `already_said`, `group_gone`, `bad_file`')
+    .description('Post the result of a group request the owner approved (its id is in the turn that brought it) to that group; again later for a follow-up (3 days); the owner gets a copy. Others read it: no private details. A `dream-voice` block in the text goes as a voice message, a `![name](path)` picture as a photo. Refused: `not_your_request` (it went to another Super), `not_approved`, `already_said` (one is posting now), `group_gone`, `bad_file`')
     .option('--file <path>', 'A picture or file to post with it (the files his private chat may get: inside the project, or a picture, clip or PDF from a worktree, a linked repo or the temp folder; repeat --file for more, up to 10)', (v: string, acc: string[] = []) => [...acc, v])
     .action((request: string, text: string | undefined, o: { file?: string[] }) => run('room-say', { request, text: text ?? '', ...(o.file?.length ? { files: o.file.map((f) => resolve(f)) } : {}) }));
 
@@ -590,15 +633,17 @@ export function registerSuperCommand(program: Command): void {
   const n = s.command('note').description('The owner\'s agenda: your notepad of what you do now, what you wait on him for, and what is done (plain words, high level)');
   n.command('add <section> <text...>')
     .description('Write one line: now (what you are doing) | waiting (only what the owner must do now and what blocks work; never a try-it-later note) | done (what finished); returns its id (n1, n2, ...)')
-    .option('--for <child>', 'A line about one running job. now: it moves to Done by itself when that child is done, ended or gone (and back while it works again). waiting: what the owner does once that job ends; it sits with the job (never waiting on him) until it ends, then moves to Waiting by itself')
+    .option('--for <child>', 'A line about one running job. now: when that child ends the line stays in Now, marked, until you close (note done) or keep it. waiting: what the owner does once that job ends; it sits with the job (never waiting on him) until it ends, then moves to Waiting by itself')
     .option('--origin <ref>', 'The owner message this line is about (never linked by itself, even in his turn; a --for line takes its job\'s message): pressing the line shows its messages')
     .action((section: string, text: string[], o: { for?: string; origin?: string }) => run('note-add', { section, text: text.join(' '), ...(o.for ? { for: o.for } : {}), ...(o.origin ? { origin: o.origin } : {}) }));
   n.command('done <id>')
-    .description('Move a line to Done (it finished, or the owner gave what you waited for)')
-    .action((id: string) => run('note-done', { id }));
+    .description('Move a line to Done (what it says is now true for him, or the owner gave what you waited for). A line tied to a job needs --reached: its job ending is not his outcome')
+    .option('--reached <line>', 'What is now true for him, checked where he would see it (required for a line tied to a job; kept on the line)')
+    .action((id: string, o: { reached?: string }) => run('note-done', { id, ...(o.reached !== undefined ? { reached: o.reached } : {}) }));
   n.command('status <id> <status>')
-    .description('Set a line\'s status: not-started | in-progress | almost-done | waiting | done (the owner\'s own lines too, when it helps him)')
-    .action((id: string, status: string) => run('note-status', { id, status }));
+    .description('Set a line\'s status: not-started | in-progress | almost-done | waiting | done (the owner\'s own lines too, when it helps him); done on a line tied to a job needs --reached')
+    .option('--reached <line>', 'With done: what is now true for him')
+    .action((id: string, status: string, o: { reached?: string }) => run('note-status', { id, status, ...(o.reached !== undefined ? { reached: o.reached } : {}) }));
   n.command('link <id> <refs...>')
     .description('Tie messages of his to a line (by their <owner-msg ref>): ones you judge are about it though no flag linked them, like a follow-up with a second example. Pressing the line then shows them and your answers to them')
     .action((id: string, refs: string[]) => run('note-link', { id, refs }));
@@ -656,7 +701,7 @@ export function registerSuperCommand(program: Command): void {
     .action((o: { topic: string; repo?: string }) => run('returns-ask', { topic: o.topic, ...(o.repo !== undefined ? { repo: o.repo } : {}) }));
 
   s.command('clean')
-    .description('Give disk back from ~/.claude-worktrees. A DRY RUN by default: JSON of what would go (ended children\'s clean worktrees on a branch, release worktrees idle 2+ days, any worktree idle 7+ days, git-ignored node_modules, dist and Rust target of worktrees idle 1+ day, this repo\'s old test temp), totals per category, and what stays with the reason (in use by a process, the global CLI\'s target, a live or asking child, uncommitted changes, commits on no other branch or remote, recent). Deletes only with --apply; ask the owner first. Branches are always kept')
+    .description('Give disk back from ~/.claude-worktrees. A DRY RUN by default: JSON of what would go (ended children\'s clean worktrees on a branch, release worktrees idle 2+ days, any worktree idle 7+ days, git-ignored node_modules, dist and Rust target of worktrees idle 1+ day, this repo\'s old test temp: the suite\'s marked temp roots and older folders only a test could have made; a name the product makes too is counted as unsure and kept), totals per category, and what stays with the reason (in use by a process, the global CLI\'s target, a live or asking child, uncommitted changes, commits on no other branch or remote, recent). Deletes only with --apply; ask the owner first. Branches are always kept')
     .option('--apply', 'Really remove what the dry run lists (each row re-checked first)')
     .option('--dry-run', 'Only list (the default; kept for older callers)')
     .action((o: { apply?: boolean; dryRun?: boolean }) => {

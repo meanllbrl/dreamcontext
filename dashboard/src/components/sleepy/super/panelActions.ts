@@ -20,8 +20,9 @@ export interface PanelActions {
 }
 
 /** The page a card opens in, for the kinds that have one. */
-export function pageOf(c: Container): 'tasks' | 'knowledge' | 'whiteboards' | null {
+export function pageOf(c: Container): 'tasks' | 'knowledge' | 'whiteboards' | 'design' | null {
   if (c.kind === 'task') return 'tasks';
+  if (c.kind === 'studio') return 'design';
   if (c.kind === 'knowledge') return 'knowledge';
   if (c.kind === 'whiteboard') return 'whiteboards';
   return null;
@@ -36,4 +37,21 @@ export function panelActionsOf(c: Container, opts: { remote: boolean; canFull: b
   if (c.kind === 'chat' && !opts.remote) menu.push('endSession');
   if (c.kind === 'team' && opts.team && !opts.remote) menu.push('openStage');
   return { ask: true, full: opts.canFull, menu, readOnly: c.kind === 'chat' };
+}
+
+/** The project file behind a card's ref, else null: a URL (any scheme) and an empty ref have none.
+ *  A drive letter is one character before its colon, so it is no scheme. */
+export function fileRefOf(ref: string): string | null {
+  return ref && !/^[a-z][a-z0-9+.-]+:/i.test(ref) ? ref : null;
+}
+
+/** The kinds opened from a project file by their ref (a whiteboard's ref is its slug: its host
+ *  builds the path). A task or a note is read as its own page, never as a file. */
+export function cardFileOf(c: Pick<Container, 'kind' | 'ref'>): string | null {
+  return c.kind === 'image' || c.kind === 'web' || c.kind === 'pdf' || c.kind === 'video' || c.kind === 'board' ? fileRefOf(c.ref) : null;
+}
+
+/** The i18n key of "show this file in the OS file manager" on this machine. */
+export function revealKey(): 'super.card.reveal' | 'super.card.revealExplorer' {
+  return typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent) ? 'super.card.revealExplorer' : 'super.card.reveal';
 }

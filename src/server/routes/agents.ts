@@ -52,7 +52,9 @@ import { findTaskHead, readTaskJobs } from '../../lib/agents/task-jobs.js';
 import { latestStageSession, readStageHomeSession } from '../../lib/local-store.js';
 import { lastTalkAt } from '../../lib/agents/history.js';
 import { listAgentHistory } from '../../lib/agents/history.js';
-import { sanitizeUuid } from './agent-spawn-shared.js';
+import { projectRootOf, sanitizeUuid } from './agent-spawn-shared.js';
+import { resolveServablePath } from './agent-chat.js';
+import { collectMemberMedia } from '../../lib/agents/member-media.js';
 import { faceOf, parseFace, type AgentFace } from '../../lib/agents/figure.js';
 import { agentActivity, runIsActive, type AgentActivity } from '../automation-job.js';
 import { isAgentRequest } from '../desktop.js';
@@ -1228,5 +1230,48 @@ export async function handleAgentsHistory(
   } catch (err) {
     console.error('[agents] history failed', err);
     sendError(res, 500, 'history_failed', 'Failed to read the agent\'s history.');
+  }
+}
+
+/**
+ * The one list gate (plan uye-medya-gecmisi C2, S2): a path is listed only when the file route
+ * would serve it with NO grant, NO worktree and NO app data, and it is a regular file right now
+ * (never a symlink, a directory or a deleted file).
+ */
+export function mediaListable(contextRoot: string): (p: string) => { abs: string; size: number } | null {
+  return (p) => {
+    const r = resolveServablePath(contextRoot, p, { grants: false, worktree: null, appRoots: [] });
+    if (!('abs' in r) || 'deny' in r || !r.abs) return null;
+    try {
+      const st = lstatSync(r.abs);
+      return st.isFile() ? { abs: r.abs, size: st.size } : null;
+    } catch {
+      return null;
+    }
+  };
+}
+
+/** GET /api/agents/:slug/media — what one member made: names, kinds, times, origins; never contents. */
+export async function handleAgentsMedia(
+  req: IncomingMessage,
+  res: ServerResponse,
+  params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  if (!isAgentRequest(req)) {
+    sendError(res, 403, 'forbidden', 'An agent\'s files are available in the desktop app only.');
+    return;
+  }
+  if (!agentTarget(contextRoot, params.slug)) {
+    sendError(res, 404, 'not_found', `Agent not found: ${params.slug}`);
+    return;
+  }
+  try {
+    const media = collectMemberMedia({ projectRoot: projectRootOf(contextRoot), contextRoot }, params.slug, { listable: mediaListable(contextRoot) });
+    res.setHeader('Cache-Control', 'no-store');
+    sendJson(res, 200, media);
+  } catch (err) {
+    console.error('[agents] media failed', err);
+    sendError(res, 500, 'media_failed', 'Failed to read the agent\'s files.');
   }
 }

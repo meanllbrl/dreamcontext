@@ -10,15 +10,19 @@ import {
   TASK_ID_RE,
   classifyBuilderResult,
   findOrphanChecks,
+  findOrphanServers,
   formatLoad,
   heavyLockPath,
   heavyRepoDir,
   heavySlotDir,
   heavySpawnPlan,
+  listProcessGroups,
   listProcesses,
   machineLoad,
   repoToplevel,
+  type LimitReading,
   type OrphanCheck,
+  type OrphanServer,
 } from '../../lib/builder-tools.js';
 import { acquireHeavyReporting, queueReport } from '../../lib/heavy-acquire.js';
 import { ensureDepsBeforeHeavy } from '../../lib/worktree-deps.js';
@@ -27,13 +31,15 @@ import {
   CEILING_STREAK_LIMIT, branchOf, buildCommand, buildInputsChanged, configOf, distCheck, distGateApplies, distProof, distProofHeld, judgeSuiteRun, parseVitestLog, pinTree,
   readSuiteRecord, recordToplevel, suiteLogPath, suiteRecordId, suiteRecordPath, writeSuiteRecord, type DistProof, type SuiteRecord,
 } from '../../lib/suite-record.js';
-import { countRelatedTests, jobKey, queueOf, safeLabel } from '../../lib/heavy-queue.js';
+import { declaredCeiling } from '../../lib/heavy-ceiling.js';
+import { CHECK_ID, HEAVY_CANCELLED_EXIT, asForegroundJob, cancelHeavy, checksDir, isCancelRequested, liveJobs, newCheckId, readCheckState, writeCheckState } from '../../lib/heavy-jobs.js';
+import { checkoutId, countRelatedTests, jobKey, queueOf, safeLabel } from '../../lib/heavy-queue.js';
 import { RouterPlanError, parseRouterPlan, pickEndReview } from '../../lib/review-route.js';
 import {
-  BUDGET_LIMITS, FAST_BROWSER_TARGET, FAST_REFUSED_NEXT, HEAVY_OVER_BUDGET_EXIT, becauseSpent, fastBrowserScope, intentScope, budgetPath, currentScope, heavyStep, markPhase, packageScripts, readBudget,
-  HARNESS_FREE_RUNS, VERIFY_HARNESS_EXIT, VERIFY_OLD_BUILD_ON_PURPOSE, drivesDist, recordHarness, recordRed, recordStart, refusal, shellQuote, staleDistFor, shellSegments, suiteInCommand, suiteScriptUnread, validReason, type BudgetKind, type BudgetScope,
+  BUDGET_LIMITS, FAST_BROWSER_TARGET, FAST_REFUSED_NEXT, HEAVY_OVER_BUDGET_EXIT, PROOF_DEFERRED_NEXT, SIMPLE_PROOF_WAIT_S, simpleProofNoWait, OWNER_RUN_ENV, OWNER_RUN_REASON, SIMPLE_BROWSER_LIMIT, becauseSpent, browserBudgetScope, intentScope, isCutOrIntegration, recordedRunBase, ownerRunCard, budgetPath, currentScope, heavyStep, markPhase, packageScripts, readBudget,
+  HARNESS_FREE_RUNS, VERIFY_HARNESS_EXIT, VERIFY_OLD_BUILD_ON_PURPOSE, drivesDist, recordCancelled, recordHarness, recordRed, recordStart, refusal, shellQuote, staleDistFor, shellSegments, suiteInCommand, suiteScriptUnread, validReason, type BudgetKind, type BudgetScope,
 } from '../../lib/run-budget.js';
-import { FAST_DONE_LINE, FAST_LANE_MAX_LINES, LIGHT_LANE_MAX_LINES } from '../../lib/run-lane.js';
+import { FAST_DONE_LINE, FAST_LANE_MAX_LINES, LIGHT_LANE_MAX_LINES, SIMPLE_MAX_FILES, SIMPLE_MAX_LINES } from '../../lib/run-lane.js';
 import { laneHere } from '../../lib/lane-intent.js';
 import { acquireBrowserSlot } from '../../lib/builder-tools.js';
 import { appendLedger, ledgerLine, ledgerPath, readLedger, recordCheck, recordStart as recordLedgerStart, summarize, waitRows, waitWhy, type LedgerMark } from '../../lib/run-ledger.js';
@@ -47,7 +53,8 @@ import { registerReviewLoopCommands } from './review-loop.js';
  * mean something and callers branch on them.
  *
  *   load [--reap]   one line: cores, 1-min load, busy|quiet; then any orphaned checker of this
- *                   repo (killed with --reap). Always exits 0: it informs, it never blocks.
+ *                   repo and any orphaned verify-harness server of the machine (2 h+, parent
+ *                   gone), both killed with --reap. Always exits 0: it informs, it never blocks.
  *   heavy -- <cmd>  runs <cmd> in its line (lib/heavy-queue.ts): a short check through a fast
  *                   slot, the rest holding the repo's heavy lock, smaller first. Exits with
  *                   <cmd>'s code, or 75 when the wait ran out, nothing ran and the place is kept.
@@ -78,10 +85,12 @@ export interface BuilderDeps {
   kill: (pid: number) => void;
   /** The machine-wide heavy slots' folder (tests pass a scratch one). */
   heavySlotDir?: () => string;
-  /** How many heavy steps the machine runs at once now (default: the heat limit, lib/heat.ts). */
-  heavyLimit?: () => Promise<number>;
-  /** Is the machine past its cores (default: the load average)? Fewer fast slots while it is. */
-  machineBusy?: () => boolean;
+  /** How many heavy steps the machine runs at once now (default: the heat and load limit with its cause, lib/heat.ts). */
+  heavyLimit?: () => Promise<number | LimitReading>;
+  /** The process table with process groups, for orphan verify servers (default: `ps`). */
+  psGroups?: () => string;
+  /** How long `load --reap` waits before it looks for survivors (default 1500 ms). */
+  reapPauseMs?: number;
   /** How `--detach` starts this CLI again (default: this node, this entry file). */
   selfArgv?: () => string[];
   /** Is a detached runner alive (default: signal 0)? */
@@ -98,14 +107,13 @@ const DEFAULT_DEPS: BuilderDeps = {
   kill: (pid) => process.kill(pid, 'SIGTERM'),
 };
 
-export function builderLoad(deps: BuilderDeps, opts: { reap?: boolean }): void {
+export async function builderLoad(deps: BuilderDeps, opts: { reap?: boolean }): Promise<void> {
   deps.print(formatLoad(machineLoad()));
   let orphans: OrphanCheck[] = [];
   try {
     orphans = findOrphanChecks(deps.ps(), repoToplevel(deps.cwd()));
   } catch (err) {
     deps.printErr(`orphans: not checked (${err instanceof Error ? err.message : String(err)})`);
-    return;
   }
   for (const o of orphans) {
     if (!opts.reap) {
@@ -119,6 +127,41 @@ export function builderLoad(deps: BuilderDeps, opts: { reap?: boolean }): void {
       deps.print(`orphan pid ${o.pid} up ${o.etime} ${o.command} (not reaped: ${(err as NodeJS.ErrnoException).code ?? 'error'})`);
     }
   }
+  await loadServers(deps, opts);
+}
+
+/**
+ * Verify-harness servers whose script is gone, machine-wide: listed, and with --reap ended by
+ * process group (a leader's whole tree: npm exec, tsx, node). Checked independently of the
+ * checkers above: one failing read never hides the other. Never automatic (plan hiz-agir-sira D6).
+ */
+async function loadServers(deps: BuilderDeps, opts: { reap?: boolean }): Promise<void> {
+  const read = deps.psGroups ?? listProcessGroups;
+  let servers: OrphanServer[];
+  try {
+    servers = findOrphanServers(read());
+  } catch (err) {
+    deps.printErr(`servers: not checked (${err instanceof Error ? err.message : String(err)})`);
+    return;
+  }
+  const sent: OrphanServer[] = [];
+  for (const o of servers) {
+    const row = `server pid ${o.pid} up ${o.etime} ${o.command.slice(0, 160)}`;
+    if (!opts.reap) { deps.print(`orphan ${row}`); continue; }
+    try {
+      deps.kill(o.pgid === o.pid ? -o.pid : o.pid);
+      sent.push(o);
+      deps.print(`reaped ${row}`);
+    } catch (err) {
+      deps.print(`orphan ${row} (not reaped: ${(err as NodeJS.ErrnoException).code ?? 'error'})`);
+    }
+  }
+  if (sent.length === 0) return;
+  await new Promise((r) => { setTimeout(r, deps.reapPauseMs ?? 1500); });
+  let after: string;
+  try { after = read(); } catch { return; }
+  const live = new Set(after.split('\n').map((l) => Number(/^\s*(\d+)\s/.exec(l)?.[1])).filter((n) => n > 0));
+  for (const o of sent) if (live.has(o.pid)) deps.print(`still alive: server pid ${o.pid} (SIGTERM sent; check it again or end it by hand)`);
 }
 
 export function builderReport(deps: BuilderDeps, file: string, taskId: string): number {
@@ -157,6 +200,15 @@ export function builderReviewPick(deps: BuilderDeps, file: string): number {
   }
 }
 
+/** Is this checkout a cut or integration branch (`super/yerel-*`, or HEAD a merge commit)? Unreadable = no. */
+function cutOrIntegrationHere(cwd: string): boolean {
+  const top = gitToplevel(cwd);
+  if (!top) return false;
+  const r = spawnSync('git', ['rev-list', '--parents', '-n', '1', 'HEAD'], { cwd: top, encoding: 'utf-8' });
+  const parents = r.status === 0 ? Math.max(0, r.stdout.trim().split(/\s+/).length - 1) : 0;
+  return isCutOrIntegration(branchOf(top), parents);
+}
+
 /** `lane`: prints `fast: <why>`, `light: <why>` or `full: <why>`, plus what follows from it. Always exits 0. */
 export function builderLane(deps: BuilderDeps, opts: { from?: string; to?: string }): void {
   // A worktree with a recorded intent reads its own range (lane-intent.ts laneHere, contract C9).
@@ -172,6 +224,7 @@ export function builderLane(deps: BuilderDeps, opts: { from?: string; to?: strin
   deps.print(pick.lane === 'light'
     ? `one reviewer (it reads the security too), no router; browser: ${pick.visible ? 'yes, something visible changed' : 'no, nothing visible changed'}; no verify script of its own`
     : 'review-router, then builder review-pick');
+  if (pick.simple) deps.print(`a simple job (at most ${SIMPLE_MAX_FILES} files and ${SIMPLE_MAX_LINES} lines, no guarded path): ONE reviewer, its review and one fix round (a FAIL after that: not simple, the normal loop goes on); ${pick.visible ? `${SIMPLE_BROWSER_LIMIT} browser run this run (one screenshot set, after the code PASS)` : 'no browser'}; the tests of its diff and the type-checks; no full suite (builder heavy refuses it)`);
 }
 
 /** `why`: this repo's last waits, one line each, every run and no run alike. */
@@ -213,6 +266,29 @@ export function builderLedger(deps: BuilderDeps, slug: string | undefined, opts:
   }
   if (opts.close) appendLedger(ledgerPath(deps.cwd()), { type: 'mark', run, what: 'close', at: Date.now() });
   return printLedger(deps, run) ? 0 : 3;
+}
+
+/**
+ * The base `builder open` records. The base never moves past the run's own committed work: a run
+ * that recorded one keeps it, however long it paused, while HEAD descends from it; a rewritten
+ * history (or a base gone missing) gives '' (no base: the lane is read from the default branch, as
+ * before); '' stays ''. Only a run that never recorded one takes HEAD.
+ */
+export function runBase(cwd: string, slug: string): string | null {
+  const had = recordedRunBase(cwd, slug);
+  if (had === '') return '';
+  if (had) {
+    const r = spawnSync('git', ['merge-base', '--is-ancestor', had, 'HEAD'], { cwd, stdio: 'ignore' });
+    return r.status === 0 ? had : '';
+  }
+  return headCommit(cwd);
+}
+
+/** HEAD's commit here, or null (not a repo, no commit yet). */
+function headCommit(cwd: string): string | null {
+  const r = spawnSync('git', ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { cwd, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const sha = r.status === 0 ? (r.stdout ?? '').trim() : '';
+  return /^[0-9a-f]{40,64}$/.test(sha) ? sha : null;
 }
 
 const MARKS: readonly string[] = ['review-start', 'review-end'];
@@ -258,6 +334,10 @@ export interface HeavyOptions {
   maxRun?: string;
   /** Internal: the id a detached runner was started under. */
   runId?: string;
+  /** Stop a waiting or running job by its id, or every job of this checkout (`mine`). */
+  cancel?: string;
+  /** Internal: has a cancel been asked for this very call? (its job record, lib/heavy-jobs.ts) */
+  isCancelled?: () => boolean;
 }
 
 /** A check that runs past this many minutes is killed, process group and all (plan C5, F8: one ran 504 min). */
@@ -282,27 +362,8 @@ export const HEAVY_HANDED_OVER_EXIT = 78;
 export const HEAVY_DETACHED_WAIT_S = 1500;
 export const HEAVY_WAIT_SLICE_S = 100;
 
-/** Where detached checks keep their state and log: the repo's common git dir. */
-export const checksDir = (cwd: string): string => join(heavyRepoDir(cwd), 'dc-checks');
-const CHECK_ID = /^h[0-9a-z]{6,24}$/;
-
-interface CheckState { id: string; pid: number; state: 'started' | 'done'; command: string; log: string; at: string; exit?: number }
-
-function writeCheckState(cwd: string, s: CheckState): void {
-  try {
-    mkdirSync(checksDir(cwd), { recursive: true });
-    const p = join(checksDir(cwd), `${s.id}.json`);
-    writeFileSync(`${p}.${process.pid}.tmp`, `${JSON.stringify(s)}\n`);
-    renameSync(`${p}.${process.pid}.tmp`, p);
-  } catch { /* the caller reads a missing state as "not started" */ }
-}
-
-function readCheckState(cwd: string, id: string): CheckState | null {
-  try {
-    const s = JSON.parse(readFileSync(join(checksDir(cwd), `${id}.json`), 'utf-8')) as CheckState;
-    return s?.id === id && Number.isInteger(s.pid) ? s : null;
-  } catch { return null; }
-}
+/** Where detached checks keep their state and log: the repo's common git dir (lib/heavy-jobs.ts). */
+export { checksDir, HEAVY_CANCELLED_EXIT };
 
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch (err) { return (err as NodeJS.ErrnoException)?.code === 'EPERM'; } };
 
@@ -346,7 +407,7 @@ function suiteCtxOf(cwd: string, target: string): SuiteCtx | null {
  * owner's); `--because` overrides a red once. A repo whose suite runs the built CLI must have a
  * fresh build first (5). Null = the run may start.
  */
-function suiteGate(deps: BuilderDeps, ctx: SuiteCtx, opts: HeavyOptions, command: string): number | null {
+function suiteGate(deps: BuilderDeps, ctx: SuiteCtx, opts: HeavyOptions, command: string, owner = false): number | null {
   const { record, warning } = readSuiteRecord(ctx.top, ctx.branch, ctx.target);
   if (warning) deps.printErr(`builder heavy: ${warning}`);
   if (record?.state === 'running') {
@@ -354,7 +415,7 @@ function suiteGate(deps: BuilderDeps, ctx: SuiteCtx, opts: HeavyOptions, command
     deps.printErr(record.checkId ? `  Follow it: dreamcontext builder heavy --wait ${record.checkId}` : '  Wait for it to end, then read its record.');
     return HEAVY_LOCK_BUSY_EXIT;
   }
-  if (record?.state === 'red') {
+  if (record?.state === 'red' && !owner) {
     if (opts.because === undefined || record.because) {
       deps.printErr(`builder heavy: REFUSED, ${ctx.target} is RED on this worktree and branch (${record.files.length} file(s): ${record.files.slice(0, 5).join(', ')}${record.files.length > 5 ? ', …' : ''}).${record.because ? ' This red already spent its one --because.' : ''} NOTHING ran.`);
       deps.printErr('  Fix those files, then rerun only them plus what your fix touched (the tool reads the diff):');
@@ -363,7 +424,7 @@ function suiteGate(deps: BuilderDeps, ctx: SuiteCtx, opts: HeavyOptions, command
       return HEAVY_OVER_BUDGET_EXIT;
     }
   }
-  if (record?.state === 'incomplete' && (record.ceilingStreak ?? 0) >= CEILING_STREAK_LIMIT && opts.because === undefined) {
+  if (record?.state === 'incomplete' && (record.ceilingStreak ?? 0) >= CEILING_STREAK_LIMIT && opts.because === undefined && !owner) {
     deps.printErr(`builder heavy: REFUSED, the last ${record.ceilingStreak} full runs of ${ctx.target} hit the ${HEAVY_MAX_RUN_MIN}-min ceiling. NOTHING ran. This goes to the owner (or --because "<why>").`);
     return HEAVY_OVER_BUDGET_EXIT;
   }
@@ -436,7 +497,7 @@ function printRed(deps: BuilderDeps, log: string, code: number, killed: string |
 
 /** `--detach`: start the check as its own process, print its id once it exists, return. */
 async function heavyDetach(deps: BuilderDeps, argv: string[], opts: HeavyOptions): Promise<number> {
-  const id = `h${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  const id = newCheckId();
   const dir = checksDir(deps.cwd());
   mkdirSync(dir, { recursive: true });
   const log = join(dir, `${id}.log`);
@@ -482,6 +543,10 @@ async function heavyWait(deps: BuilderDeps, id: string, opts: HeavyOptions): Pro
     if (s.state === 'done') {
       const lines = logTail(s.log, Number.isInteger(tail) && tail > 0 ? tail : 15);
       if (lines) deps.print(lines);
+      if (s.cancelled) {
+        deps.printErr(`builder heavy --wait: ${id} was CANCELLED (builder heavy --cancel): it proves nothing and was not counted; run it again if it is still needed.`);
+        return HEAVY_CANCELLED_EXIT;
+      }
       if (s.exit === HEAVY_LOCK_BUSY_EXIT) {
         // 75 means "still running, call again" here: a runner that gave up in line gets its own code.
         deps.printErr(`builder heavy --wait: ${id} ended WITHOUT running: its wait in line ran out (or a gate refused it). Read the lines above, then run the command again.`);
@@ -492,6 +557,12 @@ async function heavyWait(deps: BuilderDeps, id: string, opts: HeavyOptions): Pro
     }
     // Read again before calling it dead: the runner may have written its end and exited in between.
     if (!(deps.alive ?? alive)(s.pid) && readCheckState(deps.cwd(), id)?.state !== 'done') {
+      // Stopped by `--cancel` while it stood in line: no result, and none was wanted.
+      if (readCheckState(deps.cwd(), id)?.cancelRequested) {
+        writeCheckState(deps.cwd(), { ...s, state: 'done', exit: HEAVY_CANCELLED_EXIT, cancelled: true });
+        deps.printErr(`builder heavy --wait: ${id} was CANCELLED (builder heavy --cancel): it proves nothing and was not counted; run it again if it is still needed.`);
+        return HEAVY_CANCELLED_EXIT;
+      }
       // Nothing will write its end: a running suite record of that runner is incomplete now.
       const ctxStep = heavyStep(s.command, runScripts(s.command, deps.cwd()));
       const ctx = ctxStep?.kind === 'suite' ? suiteCtxOf(suiteRunDir(s.command, deps.cwd()) ?? deps.cwd(), ctxStep.target) : null;
@@ -528,15 +599,42 @@ function chainRefused(deps: BuilderDeps, command: string): boolean {
   return true;
 }
 
+/** What a job record carries to be found again: its checkout's lock, its place in the lines, its label (never the command). */
+function jobFields(deps: BuilderDeps, argv: string[]): { lock: string; ticket: string; label: string } {
+  const command = argv.join(' ');
+  return { lock: heavyLockPath(deps.cwd()), ticket: jobKey(deps.cwd(), command), label: safeLabel(command, runScripts(command, deps.cwd())) };
+}
+
+/** `--cancel <id|mine>`: stop the job's process tree, free its slot and lock, and drop its places. */
+async function heavyCancel(deps: BuilderDeps, target: string): Promise<number> {
+  const r = await cancelHeavy(deps.cwd(), target, { ps: deps.ps, slotDir: deps.heavySlotDir?.() ?? heavySlotDir(), ...(deps.alive ? { alive: deps.alive } : {}) });
+  if (r.error) { deps.printErr(`builder heavy --cancel: ${r.error}. "dreamcontext builder queue" lists the jobs and their ids.`); return 2; }
+  for (const j of r.stopped) deps.print(`builder heavy --cancel: ${j.id} (${j.label}) stopped, ${j.processes} process(es); its slot and lock are free and its place is dropped`);
+  if (r.parked.length > 0) deps.print(`builder heavy --cancel: ${r.parked.length} kept place(s) of this checkout dropped (${r.parked.map((t) => t.label).join('; ')})`);
+  if (r.stopped.length === 0 && r.parked.length === 0) deps.print('builder heavy --cancel: nothing of this checkout is waiting or running');
+  return 0;
+}
+
 export async function builderHeavy(deps: BuilderDeps, argv: string[], opts: HeavyOptions): Promise<number> {
+  if (opts.cancel !== undefined) {
+    if (argv.length > 0) { deps.printErr('builder heavy --cancel <id|mine> takes no command: NOTHING ran and nothing was stopped'); return 2; }
+    return heavyCancel(deps, opts.cancel);
+  }
   if (opts.wait !== undefined) return heavyWait(deps, opts.wait, opts);
   if (opts.runId !== undefined) {
     if (!CHECK_ID.test(opts.runId)) { deps.printErr('builder heavy: --run-id is internal'); return 2; }
     const log = join(checksDir(deps.cwd()), `${opts.runId}.log`);
     const command = argv.join(' ');
-    writeCheckState(deps.cwd(), { id: opts.runId, pid: process.pid, state: 'started', command, log, at: new Date().toISOString() });
+    const job = jobFields(deps, argv);
+    writeCheckState(deps.cwd(), { id: opts.runId, pid: process.pid, state: 'started', command, log, at: new Date().toISOString(), ...job });
     let code = 1;
-    try { code = await heavyRun(deps, argv, opts); } finally { writeCheckState(deps.cwd(), { id: opts.runId, pid: process.pid, state: 'done', command, log, at: new Date().toISOString(), exit: code }); }
+    const runId = opts.runId;
+    const cancelled = () => isCancelRequested(deps.cwd(), runId);
+    try { code = await heavyRun(deps, argv, { ...opts, isCancelled: cancelled }); } finally {
+      // A cancel marks the job before its signal: its end is written as cancelled, never as the exit the signal caused.
+      const stopped = code !== 0 && cancelled(); // a check that ended green before the signal stays green
+      writeCheckState(deps.cwd(), { id: runId, pid: process.pid, state: 'done', command, log, at: new Date().toISOString(), exit: stopped ? HEAVY_CANCELLED_EXIT : code, ...job, ...(stopped ? { cancelled: true } : {}) });
+    }
     return code;
   }
   if (opts.detach) {
@@ -550,9 +648,11 @@ export async function builderHeavy(deps: BuilderDeps, argv: string[], opts: Heav
   // be killed by the tool timeout. An explicit short --max-wait is the caller's own choice.
   const asked = opts.maxWait == null ? null : Number(opts.maxWait);
   const first = deps.firstWaitS ?? HEAVY_DEFAULT_WAIT_S;
-  if (asked !== null && (!Number.isFinite(asked) || asked <= first)) return heavyRun(deps, argv, opts);
+  // While it waits or runs, this call is a job of the repo: listed by `builder queue`, stopped by `--cancel`.
+  const fg = { command: argv.join(' '), ...jobFields(deps, argv) };
+  if (asked !== null && (!Number.isFinite(asked) || asked <= first)) return asForegroundJob(deps.cwd(), fg, (isCancelled) => heavyRun(deps, argv, { ...opts, isCancelled }));
   const handover: HandOver = { startedAt: Date.now(), budgetS: first, waited: false };
-  const code = await heavyRun(deps, argv, { ...opts, maxWait: String(first) }, handover);
+  const code = await asForegroundJob(deps.cwd(), fg, (isCancelled) => heavyRun(deps, argv, { ...opts, maxWait: String(first), isCancelled }, handover));
   // Only a wait in line that ran out hands over: a gate (a suite already running, which prints its own --wait line) is the answer as it is.
   if (code !== HEAVY_LOCK_BUSY_EXIT || !handover.waited) return code;
   deps.printErr(`builder heavy: still in line after ${first}s: it goes on by itself in the background (its place is kept), nothing for you to retry.`);
@@ -584,13 +684,19 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
     deps.printErr(`builder heavy: --tail must be a whole number of lines, got "${opts.tail}"`);
     return 2;
   }
-  const maxRunMin = opts.maxRun == null ? HEAVY_MAX_RUN_MIN : Number(opts.maxRun);
+  let maxRunMin = opts.maxRun == null ? HEAVY_MAX_RUN_MIN : Number(opts.maxRun);
   if (!Number.isFinite(maxRunMin) || maxRunMin <= 0 || maxRunMin > 24 * 60) {
     deps.printErr(`builder heavy: --max-run must be minutes, at most ${24 * 60}, got "${opts.maxRun}"`);
     return 2;
   }
-  const maxRunMs = Math.round(maxRunMin * 60_000);
   const command = argv.join(' ');
+  // A script that declares a longer ceiling in its head gets it; --max-run still wins.
+  const declared = opts.maxRun == null ? declaredCeiling(command, /\b(cd|pushd)\s/.test(command) ? suiteRunDir(command, deps.cwd()) ?? deps.cwd() : deps.cwd()) : null;
+  if (declared && declared.minutes > maxRunMin) {
+    maxRunMin = Math.min(declared.minutes, 24 * 60);
+    deps.printErr(`builder heavy: ceiling ${maxRunMin} min, declared by ${declared.script}`);
+  }
+  const maxRunMs = Math.round(maxRunMin * 60_000);
   // The scripts of the folder the command runs in (its own cds followed), never the caller's.
   const scripts = runScripts(command, deps.cwd());
   const step = heavyStep(command, scripts, deps.cwd());
@@ -612,26 +718,34 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
     ?? (suite.runDir !== suite.top ? `run in ${relative(suite.top, suite.runDir)}, not the repo root` : null)
     ?? (suiteScriptUnread(command, scripts) ? `its "${suiteScriptUnread(command, scripts)}" script cannot be read in ${suite.runDir}` : null);
   const recordable = suite !== null && !notWhole;
+  // The owner's own tap on a run card: the line still holds, the run limits do not (run-budget.ts ownerRunCard).
+  const owner = ownerRunCard(process.env);
+  if (owner) deps.printErr(`builder heavy: started from the owner's run card: his tap is his decision, so the run limits do not refuse it (it still waits its turn in line)`);
   if (suite && notWhole) deps.printErr(`builder heavy: not provably the whole suite (${notWhole}): it keeps no suite record, and cannot close one`);
   if (suite) {
-    const refused = suiteGate(deps, suite, opts, command);
+    const refused = suiteGate(deps, suite, opts, command, owner);
     if (refused !== null) return refused;
   }
   const kind: BudgetKind | null = !step || step.kind === 'check' ? null : step.kind;
   const open = kind ? currentScope(deps.cwd()) : null;
   // A worktree with a recorded intent (super delegate --fast|--full) is its own scope: the limit
   // holds even when no `builder open` ran there (plan sirket-yavaslik D4c).
-  const laned = kind ? laneHere(deps.cwd()) : null;
+  // An open run reads its lane from where `builder open` stood, never from the default branch.
+  const lanedRaw = kind ? laneHere(deps.cwd(), open?.base) : null;
+  // A cut or integration branch keeps its one full suite (run-budget.ts isCutOrIntegration).
+  const laned = lanedRaw && kind === 'suite' && lanedRaw.pick.simple && cutOrIntegrationHere(deps.cwd())
+    ? { ...lanedRaw, pick: { ...lanedRaw.pick, simple: false } }
+    : lanedRaw;
   const intentBase = laned?.intent?.base ?? null;
   // Repeats are counted per code tree (run-budget.ts, audit OR-8): changed code is new proof.
   const codeTop = open || intentBase ? gitToplevel(deps.cwd()) : null;
   const tree = codeTop ? contentTree(recordToplevel(codeTop)) : null;
-  // A fast change's browser runs share ONE bucket, whatever they aim at and on whatever tree.
-  const fastBrowser = kind === 'browser' && laned?.pick.lane === 'fast' && intentBase !== null && codeTop !== null;
-  const scope: BudgetScope | null = fastBrowser ? fastBrowserScope(codeTop!, intentBase!)
-    : open ? { ...open, tree }
-      : intentBase && codeTop ? intentScope(codeTop, intentBase, tree) : null;
-  const target = fastBrowser ? FAST_BROWSER_TARGET : step?.target ?? '';
+  // A fast change's browser runs share ONE bucket, and so do a simple job's, whatever they aim at
+  // and on whatever tree (run-budget.ts browserBudgetScope).
+  const counted: { scope: BudgetScope | null; target: string } = kind === 'browser' && laned
+    ? browserBudgetScope({ pick: laned.pick, intentBase, top: codeTop, open, tree, target: step?.target ?? '' })
+    : { scope: open ? { ...open, tree } : intentBase && codeTop ? intentScope(codeTop, intentBase, tree) : null, target: step?.target ?? '' };
+  const { scope, target } = counted;
   const pick = queueOf(command, scripts, (files) => countRelatedTests(deps.cwd(), files));
   const label = safeLabel(command, scripts);
   const budget = budgetPath(deps.cwd());
@@ -653,15 +767,19 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
   }
   // Asked before the wait for the lock, so a refused run costs no queueing.
   const over = kind && scope && !newBuild
-    ? refusal(readBudget(budget), scope, kind, target, Date.now(), kind === 'browser' ? laned?.pick : undefined)
+    ? refusal(readBudget(budget), scope, kind, target, Date.now(), kind === 'browser' || kind === 'suite' ? laned?.pick : undefined, step?.target)
     : null;
-  if (over && opts.because === undefined) {
+  if (over && !owner && opts.because === undefined) {
     deps.printErr(`builder heavy: REFUSED, ${over}. NOTHING ran: the same check on the same code gives the same answer.`);
-    deps.printErr('  Read the result you have (its log), never re-run to see more. Change the code and it runs again, no flag needed.');
+    // A fast or simple job's browser bucket and a simple job's suite do not reopen on changed code.
+    const perRun = target === FAST_BROWSER_TARGET || (kind === 'suite' && laned?.pick.simple === true);
+    deps.printErr(perRun
+      ? '  Read the result you have (its log), never re-run to see more. This limit is per run, so changed code does not reopen it.'
+      : '  Read the result you have (its log), never re-run to see more. Change the code and it runs again, no flag needed.');
     deps.printErr(`  A flaky run (machine load, the harness) truly needs one more? builder heavy --because "<why>" -- ${shellQuote(command)}  (kept in "builder budget")`);
     return HEAVY_OVER_BUDGET_EXIT;
   }
-  if (over && kind && scope && becauseSpent(readBudget(budget), scope, target)) {
+  if (over && !owner && kind && scope && becauseSpent(readBudget(budget), scope, target)) {
     deps.printErr(`builder heavy: REFUSED, ${over}, and this run already spent its one --because on ${target}. NOTHING ran.`);
     if (kind === 'browser' && laned?.pick.lane === 'fast') {
       deps.printErr(`  This stops here: use the proof you have. ${FAST_REFUSED_NEXT}`);
@@ -672,17 +790,28 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
     return HEAVY_OVER_BUDGET_EXIT;
   }
   const started = Date.now();
+  // A simple job's screenshot proof (its build and its browser run) never stands in the heavy line
+  // (owner 2026-12-13: "her şeyi kanıtlamak zorunda değil, yaptım da diyebilsin"). Measured that
+  // day: a one-screen job's proof waited 75 min in line for 10 min of running. It runs when a slot
+  // is free now; otherwise nothing runs and the job ends on its green tests (PROOF_DEFERRED_NEXT).
+  const proofNoWait = simpleProofNoWait(kind, laned?.pick, owner, opts.because);
   // Everything this call did before the line (reading the tests, hashing the tree) is part of its budget.
-  const lineWaitS = handover ? Math.max(0, handover.budgetS - (started - handover.startedAt) / 1000) : maxWaitS;
+  const lineWaitS = proofNoWait ? SIMPLE_PROOF_WAIT_S : handover ? Math.max(0, handover.budgetS - (started - handover.startedAt) / 1000) : maxWaitS;
   const { held, busy, line, waits } = await acquireHeavyReporting({
     cwd: deps.cwd(), lockPath: heavyLockPath(deps.cwd()), slotDir: deps.heavySlotDir?.() ?? heavySlotDir(),
-    maxWaitS: lineWaitS, heavyLimit: deps.heavyLimit, ps: deps.ps, machineBusy: deps.machineBusy,
+    maxWaitS: lineWaitS, heavyLimit: deps.heavyLimit, ps: deps.ps,
     job: { key: jobKey(deps.cwd(), command), size: pick.size, label, line: pick.line, shared: pick.shared, ...(kind === 'browser' ? { ready: () => browserSlotsFree(deps.heavySlotDir?.() ?? heavySlotDir()) > 0 } : {}) },
     note: (l) => deps.printErr(`builder heavy: ${l}`),
+    cancelled: opts.isCancelled,
   });
   if (!held) {
     const gaveUp = Date.now();
     recordCheck(deps.cwd(), { label, line: line ?? pick.line, asked: started, ran: gaveUp, ended: gaveUp, exit: null, waits });
+    if (proofNoWait) {
+      deps.printErr(`builder heavy: PROOF DEFERRED, this is a simple job and the machine has no free slot for its ${kind} now. NOTHING ran, and it does not wait in line.`);
+      deps.printErr(`  ${PROOF_DEFERRED_NEXT}`);
+      return HEAVY_OVER_BUDGET_EXIT;
+    }
     if (handover) handover.waited = true;
     // On a hand-over the runner takes the kept place back: no "run the same command again" advice.
     deps.printErr(`builder heavy: ${handover ? (busy ?? '').replace(/ Your place is KEPT.*$/, '') : busy}`);
@@ -694,6 +823,11 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
     const freeBrowser = await acquireBrowserSlot({ slotDir: deps.heavySlotDir?.() ?? heavySlotDir(), waitMs: (lineWaitS ?? HEAVY_DEFAULT_WAIT_S) * 1000 });
     if (!freeBrowser) {
       held.release();
+      if (proofNoWait) {
+        deps.printErr(`builder heavy: PROOF DEFERRED, this is a simple job and both browser slots are busy. NOTHING ran, and it does not wait in line.`);
+        deps.printErr(`  ${PROOF_DEFERRED_NEXT}`);
+        return HEAVY_OVER_BUDGET_EXIT;
+      }
       if (handover) handover.waited = true;
       deps.printErr(`builder heavy: both of the machine's browser slots stayed busy for ${Math.round(lineWaitS ?? HEAVY_DEFAULT_WAIT_S)}s; NOTHING ran.${handover ? '' : ' Run the same command again.'}`);
       return HEAVY_LOCK_BUSY_EXIT;
@@ -705,7 +839,7 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
   if (receiptPlan && !opts.fresh && printReceipt(deps, receiptPlan, tail)) { held.release(); return 0; }
   // Queued: another session may have started (or turned red) the same suite meanwhile.
   if (suite) {
-    const refused = suiteGate(deps, suite, opts, command);
+    const refused = suiteGate(deps, suite, opts, command, owner);
     if (refused !== null) { held.release(); return refused; }
   }
   // An agent worktree's npm deps (root, dashboard/, desktop/) match their lockfiles before the
@@ -714,12 +848,15 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
   const before = receiptPlan ? receiptState(receiptPlan) : null;
   const ran = Date.now();
   const red = recordable ? readSuiteRecord(suite.top, suite.branch, suite.target).record : null;
-  const because = suite && red?.state === 'red' ? opts.because : undefined;
+  const because = suite && red?.state === 'red' ? opts.because ?? (owner ? OWNER_RUN_REASON : undefined) : undefined;
   recordLedgerStart(deps.cwd(), { label, line: line ?? pick.line, asked: started, ran, waits, ...(because ? { because } : {}) });
   deps.printErr(`builder heavy: ${line} line (${pick.why}), waited ${Math.round((ran - started) / 1000)}s`);
+  // When this run was counted: a cancel gives back exactly that count and its --because.
+  const budgetAt = Date.now();
   if (kind && scope) {
-    if (over) deps.printErr(`builder heavy: over the limit (${over}), run on purpose: ${opts.because}`);
-    recordStart(budget, scope, kind, target, Date.now(), over || because ? { command, reason: opts.because! } : undefined);
+    const reason = opts.because ?? OWNER_RUN_REASON;
+    if (over) deps.printErr(`builder heavy: over the limit (${over}), run on purpose: ${reason}`);
+    recordStart(budget, scope, kind, target, budgetAt, over || because ? { command, reason } : undefined);
   }
   if (because) deps.printErr(`builder heavy: a second full run on a RED record, run on purpose: ${because}`);
   // The suite's tree and its `running` record go down before it starts.
@@ -754,7 +891,10 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
   // Its own process group (POSIX), so the ceiling and a signal end the check and every worker it started.
   const ownGroup = process.platform !== 'win32';
   return new Promise<number>((resolveExit) => {
-    const child = spawn(plan.file, plan.args, { cwd: deps.cwd(), stdio: ['ignore', 'pipe', 'pipe'], shell: plan.shell, windowsVerbatimArguments: plan.windowsVerbatimArguments, detached: ownGroup });
+    // The owner's flag was read above and stops here: the check itself (a suite's own `builder heavy`
+    // tests) must answer the same whoever started it.
+    const { [OWNER_RUN_ENV]: _owner, ...childEnv } = process.env;
+    const child = spawn(plan.file, plan.args, { cwd: deps.cwd(), stdio: ['ignore', 'pipe', 'pipe'], shell: plan.shell, windowsVerbatimArguments: plan.windowsVerbatimArguments, detached: ownGroup, env: childEnv });
     const killGroup = (sig: NodeJS.Signals) => {
       try {
         if (ownGroup && child.pid) process.kill(-child.pid, sig);
@@ -799,9 +939,15 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
         deps.printErr(r ? `builder heavy: green, receipt kept: the same check on the same code will not run again${opts.fresh ? ' (--fresh run recorded)' : ''}` : 'builder heavy: green, but no receipt (the code changed while it ran, or the receipt could not be written)');
       }
       if ((code !== 0 || killed) && receiptPlan && before) dropReceipt(receiptPlan, before);
-      if (recordable) settleSuite(deps, suite, { exit: killed ? null : code, killed, command, log: logPath, startTree, prev: red, because, dist: proof });
+      // Stopped by `builder heavy --cancel`: no red, no repeat spent, nothing proven.
+      let cancelled = false;
+      try { cancelled = killed !== undefined && killed !== 'ceiling' && (opts.isCancelled?.() ?? false); } catch { cancelled = false; }
+      // A cancelled run spent no --because: the red record keeps the one it had.
+      if (recordable) settleSuite(deps, suite, { exit: killed ? null : code, killed, command, log: logPath, startTree, prev: red, because: cancelled ? undefined : because, dist: proof });
       else if (logPath && code === 0 && !killed) rmSync(logPath, { force: true });
+      else if (cancelled) deps.printErr(`builder heavy: CANCELLED (builder heavy --cancel): it was stopped, proves nothing and is not counted${logPath ? `; its output so far: ${logPath}` : ''}`);
       else if (logPath) printRed(deps, logPath, code, killed);
+      if (cancelled && kind && scope) recordCancelled(budget, scope, target, budgetAt, Date.now());
       // A verify script that stopped in its own setup tested nothing: its run is given back (audit OR-5).
       const harness = code === VERIFY_HARNESS_EXIT && kind === 'browser' && !killed;
       const given = harness && scope ? recordHarness(budget, scope, target, Date.now()) : null;
@@ -810,10 +956,10 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
           ? `builder heavy: HARNESS: the check stopped in its own setup and tested nothing of the product; this run is not counted (${given} of ${HARNESS_FREE_RUNS} on this code). Fix the setup or the script.`
           : `builder heavy: HARNESS: the check stopped in its own setup${scope ? `, and the ${HARNESS_FREE_RUNS} uncounted HARNESS runs on this code are spent: this one counts` : ''}. Fix the setup or the script.`);
       }
-      if (code !== 0 && kind && scope && given === null) recordRed(budget, scope, target, Date.now(), recordable ? null : logPath);
+      if (code !== 0 && !cancelled && kind && scope && given === null) recordRed(budget, scope, target, Date.now(), recordable ? null : logPath);
       recordCheck(deps.cwd(), { label, line: line ?? pick.line, asked: started, ran, ended: Date.now(), exit: killed === 'ceiling' ? null : code, waits, ...(killed === 'ceiling' ? { reason: 'ceiling' } : {}) });
       held.release();
-      resolveExit(code);
+      resolveExit(cancelled ? HEAVY_CANCELLED_EXIT : code);
     };
     child.on('error', (err) => {
       deps.printErr(`builder heavy: could not start "${plan.file}": ${err.message}`);
@@ -837,9 +983,9 @@ export function registerBuilderCommand(program: Command, deps: BuilderDeps = DEF
 
   cmd
     .command('load')
-    .option('--reap', 'Kill (SIGTERM) the orphaned type-checkers and test runners of this repo it lists')
-    .description('Print cores, the 1-min load average and busy|quiet, plus orphaned checkers of this repo (always exits 0)')
-    .action((opts: { reap?: boolean }) => builderLoad(deps, opts));
+    .option('--reap', 'Kill (SIGTERM) what it lists: the orphaned type-checkers and test runners of this repo, and the orphaned verify-harness servers of the machine (by process group)')
+    .description('Print cores, the 1-min load average and busy|quiet, plus orphaned checkers of this repo and orphaned verify-harness servers (parent gone, 2 h+) of the machine (always exits 0)')
+    .action(async (opts: { reap?: boolean }) => { await builderLoad(deps, opts); });
 
   cmd
     .command('heavy')
@@ -850,9 +996,10 @@ export function registerBuilderCommand(program: Command, deps: BuilderDeps = DEF
     .option('--tail <lines>', 'Show only the last N lines of its output (instead of piping to tail, which hides the exit code)')
     .option('--detach', 'Start the check as its own process (it outlives this session) and print its id at once; follow it with --wait <id>. A full test suite starts this way')
     .option('--wait <id>', `Block on a detached check (at most ${HEAVY_WAIT_SLICE_S / 60} min a call; call again) and exit with its exit (${HEAVY_DIED_EXIT} = it died with no result, ${HEAVY_NOT_RUN_EXIT} = it ended without running: its wait in line ran out)`)
-    .option('--max-run <minutes>', `Kill the check and its whole process group after this many minutes of running (default ${HEAVY_MAX_RUN_MIN})`)
+    .option('--max-run <minutes>', `Kill the check and its whole process group after this many minutes of running (default ${HEAVY_MAX_RUN_MIN}, or the longer one the run script declares in its head)`)
+    .option('--cancel <id>', `Stop a waiting or running check by its job id ("builder queue" lists them; a detached one's --wait id), or "mine": every check of this checkout. Its whole process tree ends, its machine slot and checkout lock are free and its place in line is dropped (--wait then exits ${HEAVY_CANCELLED_EXIT})`)
     .addOption(new Option('--run-id <id>').hideHelp())
-    .description(`Run a type-check, build, test run or browser verify script in its line: a short check through a fast slot, anything else holding this checkout's heavy lock (each worktree has its own) and one of the machine's steps (every repo together, the fast line counted in: at most 2 at once, fewer when its cores or memory are short, 1 at serious or critical heat, critical memory pressure or a load past the cores), smaller first; a check that already passed on the same code prints its receipt instead of running (exit: the command's, ${HEAVY_LOCK_BUSY_EXIT} = the wait ran out, nothing ran, the place is kept, ${HEAVY_HANDED_OVER_EXIT} = the line was still full after the wait, so the check goes on in the background: NOT passed yet, run the --wait <id> line it printed, or ${HEAVY_OVER_BUDGET_EXIT} = past the repeat limit or a RED full-suite record (rerun its files: builder test --failed), nothing ran, ${HEAVY_BUILD_FIRST_EXIT} = a full suite, or a browser check of the built app, needs a fresh build first; a verify script's ${VERIFY_HARNESS_EXIT} = HARNESS, it stopped in its own setup, and the run is not counted). A whole-suite run keeps a record of its red files`)
+    .description(`Run a type-check, build, test run or browser verify script in its line: a short check through a fast slot, anything else holding this checkout's heavy lock (each worktree has its own) and one of the machine's heavy slots (every repo together: as many as its cores and free memory allow, at most 2 while the load is past the cores, 1 past twice the cores; short checks have their own 2 fast slots; serious or critical heat or critical memory pressure: one step for the whole machine, short checks included), smaller first; a check that already passed on the same code prints its receipt instead of running (exit: the command's, ${HEAVY_LOCK_BUSY_EXIT} = the wait ran out, nothing ran, the place is kept, ${HEAVY_HANDED_OVER_EXIT} = the line was still full after the wait, so the check goes on in the background: NOT passed yet, run the --wait <id> line it printed, or ${HEAVY_OVER_BUDGET_EXIT} = past the repeat limit or a RED full-suite record (rerun its files: builder test --failed), nothing ran, ${HEAVY_BUILD_FIRST_EXIT} = a full suite, or a browser check of the built app, needs a fresh build first; a verify script's ${VERIFY_HARNESS_EXIT} = HARNESS, it stopped in its own setup, and the run is not counted). A whole-suite run keeps a record of its red files`)
     .action(async (command: string[], opts: HeavyOptions) => {
       process.exitCode = await builderHeavy(deps, command, opts);
     });
@@ -880,7 +1027,10 @@ export function registerBuilderCommand(program: Command, deps: BuilderDeps = DEF
     .option('--phase <name>', 'The phase this run enters', 'build')
     .description('A run starts on this branch: `heavy` counts repeats from here on, per code tree (changed code runs again)')
     .action((slug: string, opts: { phase: string }) => {
-      markPhase(deps.cwd(), opts.phase, slug, Date.now());
+      // The run's base: a simple job's lane is read from here, not from the default branch. A
+      // re-open of the same run (a hand-off, `--phase end`) keeps it, so work committed since
+      // still counts; only a new run, or a base HEAD no longer descends from, takes HEAD now.
+      markPhase(deps.cwd(), opts.phase, slug, Date.now(), runBase(deps.cwd(), slug) ?? undefined);
       appendLedger(ledgerPath(deps.cwd()), { type: 'mark', run: slug, what: 'open', at: Date.now() });
       deps.print(`${slug}: phase ${opts.phase}, repeat limit on (builder budget)`);
     });
@@ -902,6 +1052,10 @@ export function registerBuilderCommand(program: Command, deps: BuilderDeps = DEF
     .description("Who holds this checkout's heavy lock and the machine's slots, and who waits in each line, in the order they will run")
     .action(() => {
       for (const l of queueReport(heavyLockPath(deps.cwd()), deps.heavySlotDir?.() ?? heavySlotDir(), deps.ps)) deps.print(l);
+      const jobs = liveJobs(deps.cwd(), deps.alive);
+      const mine = checkoutId(heavyLockPath(deps.cwd()));
+      deps.print(`jobs of this repo: ${jobs.length === 0 ? 'none' : `${jobs.length} waiting or running (stop one: dreamcontext builder heavy --cancel <id>, or --cancel mine)`}`);
+      for (const j of jobs) deps.print(`  ${j.id} ${j.label ?? 'a check'}, ${j.lock && checkoutId(j.lock) === mine ? 'this checkout' : 'another checkout'}, pid ${j.pid}, since ${Math.round((Date.now() - Date.parse(j.at)) / 60_000)} min`);
     });
 
   cmd

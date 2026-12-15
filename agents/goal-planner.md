@@ -146,6 +146,21 @@ accessibility; its design-web or design-mobile part) before planning.
   config, CSS names and exact markup go to Build notes: non-blocking, a compiler catches them.
 - **Split independent capabilities** into separate plans before drafting, along the
   dependency arrow only (the base first).
+- **Split only where it pays.** A new wave only where a real dependency forces an order; a
+  new child (a session of its own) only where one session cannot hold the work, or where parts
+  run at the same time on a pinned contract. Work one session can build stays ONE wave and ONE
+  child, whatever areas (UI, server, lib, CLI) and screens it crosses. A part the owner wants to
+  try between steps is a commit and a running demo, never a wave of its own.
+- **Light checks per wave, heavy ones once.** A wave closes on its type-check and its own
+  tests. Whole-screen and regression gates (pixel or visual equality, e2e suites, screenshot
+  sets, cross-branch merge checks) and the reviewer run ONCE, at the end of the build; no
+  criterion says "every wave". Risk work (money, auth and security, secrets, data migrations,
+  outbound messages) keeps its own heavy path: its gate and its second review lens stay.
+- **One critic round, then you decide** (a risk plan: the pair and three rounds). Past the last
+  round no lens reviews again: decide each Major still open yourself (fix it in the plan, cut the part carrying it, or keep the
+  plan and say why; an open Critical stops for the owner instead), one `settled: <id> | <decision>` line each
+  under `## Settled after review`, then `dreamcontext plan settle <plan>`. Never ask the
+  owner for another round.
 - **Revise by class, not by finding.** Take each finding's class (the invariant), sweep every
   place it applies, and fix it at the one layer that covers them all. A reviewer's Suggestion
   is a hypothesis: verify it against the code before adopting it. Read every file the

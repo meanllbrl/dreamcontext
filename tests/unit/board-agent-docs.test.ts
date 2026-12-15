@@ -85,10 +85,10 @@ describe('skill-draw/references/whiteboards.md: the agent card', () => {
 });
 
 describe('skill/references/automations.md: the whiteboard field and its approval', () => {
-  it('counts the approval-hashed fields as twenty-two, matching APPROVAL_DIFF_FIELDS', () => {
-    expect(APPROVAL_DIFF_FIELDS).toHaveLength(22);
-    expect(APPROVAL_DIFF_FIELDS[APPROVAL_DIFF_FIELDS.length - 1]).toBe('conditionWake');
-    expect(AUTOMATIONS_MD).toContain('across all twenty-two of those fields');
+  it('counts the approval-hashed fields as twenty-three, matching APPROVAL_DIFF_FIELDS', () => {
+    expect(APPROVAL_DIFF_FIELDS).toHaveLength(23);
+    expect(APPROVAL_DIFF_FIELDS[APPROVAL_DIFF_FIELDS.length - 1]).toBe('post');
+    expect(AUTOMATIONS_MD).toContain('across all twenty-three of those fields');
     expect(AUTOMATIONS_MD).not.toMatch(/all (nine|ten|eleven|twelve|thirteen|fourteen|sixteen|seventeen|eighteen)\b|those (nine|ten|eleven|twelve|thirteen|fourteen|sixteen|seventeen|eighteen) fields/);
   });
 

@@ -230,8 +230,8 @@ describe('fitPromptContext', () => {
     expect(second.text.length).toBeLessThanOrEqual(HOOK_OUTPUT_MAX_CHARS);
   });
 
-  it('never clips a hit path line, however long (MM-4)', () => {
-    const path = `  [task] state/${'a-very-long-task-slug-'.repeat(9)}.md  (24k chars)`;
+  it.each(['task', 'task · must'])('never clips a hit path line, however long: [%s] (MM-4)', (tag) => {
+    const path = `  [${tag}] state/${'a-very-long-task-slug-'.repeat(9)}.md  (24k chars)`;
     const block: PromptBlock = { kind: 'recall', text: Array.from({ length: 6 }, () => `${path}\n    Why: ${'ş'.repeat(4_000)}`).join('\n') };
     const { text } = fitPromptContext([must('rule'), block, gate]);
     expect(path.length).toBeGreaterThan(180);

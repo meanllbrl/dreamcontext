@@ -6,16 +6,18 @@ import { promises as fsp } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import { parseJsonBody, sendError, sendJson } from '../middleware.js';
 import { openAgentTab, panelBrowserOp } from '../panel-browser.js';
-import { isCrossSiteRequest, isLoopback, isSameOriginStrict, requireLocalDesktop } from './agent-spawn-shared.js';
+import { claudeConversationExists, isCrossSiteRequest, isLoopback, isSameOriginStrict, requireLocalDesktop } from './agent-spawn-shared.js';
+import { superConversationTool } from '../../lib/super/start-tool.js';
 import {
   WINDOW_TOKEN_HEADER, channelFor, identityOf, pushFrame, sendSuperCommand, sendWindowCommand, superTokenOfSession, windowDeadline, windowGone, type WindowIdentity, type WindowResult,
 } from '../../lib/window-control.js';
 import { PhoneHeldError, SuperStoreRefused, isReservedId, keyOfRef, memberOfSuperId, memberTeamCardId, okMember, parseSuperId, parseSuperKey, phoneHeld, readSuperState, superIdOfMember, superKey, superRecordPath, superOfChild, superOfEnded, superOfSession, superWorktreeRoot } from '../../lib/super/store.js';
 import { registerOwnerCardWaker, type OwnerReceiptTarget } from '../owner-receipts.js';
-import { JOB_RISKS, type JobContext, type JobRisk, type OwnerWakeOutcome } from '../../lib/super/types.js';
+import { JOB_RISKS, MAIN_MEMBER_CARD_REF, type JobContext, type JobRisk, type OwnerWakeOutcome } from '../../lib/super/types.js';
 import { askedWords, asksForEffort, childPolicy, quoteWithin, FABLE_WORD_RE, type PolicyAllowedBy, type PolicyVerdict } from '../../lib/model-facts.js';
 import { ownerPictureOk } from '../../lib/t3-bridge/pictures.js';
-import { setCutChildResumer } from '../../lib/super/inbox.js';
+import { ownerCardLiveEdge, setBootChildReopener, setCutChildResumer, setSuperToolResolver } from '../../lib/super/inbox.js';
+import { ownerBrief } from '../../lib/super/owner-brief.js';
 import { batchHasFirstReadDone, closeMemberRequestDraft, isCardItem, moveCardReceipts, ownerCardItemsLeft } from '../../lib/super/inbox.js';
 import { firstReadLockHeld, mintCrewTicket, mintFirstReadTicket, noteDelegating, releaseFirstReadLock, takeFirstReadLock, vaultDelegating } from '../../lib/super/delegating.js';
 import { crewToolRefusal, narrowestMode } from '../../lib/super/member-crew.js';
@@ -25,7 +27,7 @@ import {
   MAX_TITLE, MIN_GROUP_CARDS, MSG_REF_RE, msgRef, SUPER_SLUG_RE, OWED_ID_RE, MAX_REQUEST_RESULT, MAX_REQUEST_TEXT, MAX_OPEN_REQUESTS, QUEUE_ID_RE, parseWorkOrigin, SESSION_ID_RE, SUPER_VERBS, TASK_SLUG_RE, TEAM_JOB_ID_RE, applyGroupOp, askLine, askPointsAway, askSpecFromLegacy, askSummary, cleanAskOptions, cleanAskSpec, cleanGroupName,
   AGENDA_REF, MAX_PAD, PAD_ID_RE, PAD_SECTIONS, PAD_STATUSES, cleanPadText, nextPadId, atLeastSize, defaultShape, defaultSizeFor, dissolveGroups, floatCount, isMediaKind, isPageKind, leaveGroups, minSizeFor, viewWithout,
   MAX_ASK_PICTURES, MAX_ASK_READS, MAX_FILMSTRIP, PRESENT_LAYOUTS, isReadKind, applyOwnerViewFields, layoutFits, layoutRule, readOwnerViewFields, sameCardSet, type PresentLayout,
-  PRESENT_ITEM_ID_RE, QUEUE_STEP_OPS, notePresentLayout, ownerQueueStep, passOwnerShown, withdrawPresent, type QueueStepOp,
+  PRESENT_ITEM_ID_RE, QUEUE_STEP_OPS, notePresentLayout, ownerQueueStep, passOwnerShown, queueCards, viewCards, withdrawPresent, type QueueStepOp, type SuperView,
   type AskShow, type ContainerKind, type ContainerShape, type PreviewImage, type ContainerSize, type PadSection, type PadStatus, type PadRef, type SuperAskSpec, type SuperChild, type SuperPadItem, type SuperPoolItem, type SuperQueueItem, type SuperId, type SuperState, type SuperWorkOrigin, type SuperStateView, type SuperTeamJob, type SuperVerb, type TeamJobConclusion,
 } from '../../lib/super/types.js';
 import { armTeamJobWatches, askOwnerToApprove, cancelTeamJob, chainPreamble, chainTurns, closeSettledApprovals, memberRoot, newTeamJobId, waitingFollowUps, noteTeamJobEnd, noteTeamJobPosts, recordTeamFollowUp, recordTeamJob, setTeamFollowUpNote, setTeamJobWatcher, setTeamLiveSource, settleTeamJob, teamJobAnswer, teamJobEnding, teamJobOwed, teamJobStatus, teamJobTrailing, teamJobUnsaid, teamPostsDue, teamProgressRead, type RequestChildFact, type LiveSayJob, type TeamFollowUpNote } from '../../lib/super/team.js';
@@ -33,6 +35,8 @@ import { collectTeam, memberCallState, teamFit, type TeamMember } from '../../li
 import { modelHost } from '../../lib/embeddings/embedder.js';
 import { callRecallWorker } from '../recall-worker/client.js';
 import { ensureMemberSuper } from '../../lib/super/member-birth.js';
+import { isReservedVaultName, listVaults, vaultAtPath } from '../../lib/vaults.js';
+import { isGlobalHomePath } from '../../lib/global-team/home.js';
 import { agentModelChoices, parseModelOverride } from '../../lib/agents/model-choices.js';
 import { LIGHT_DEFAULT_EFFORT, LIGHT_DEFAULT_MODEL, wouldStickToSession } from '../../lib/automations/light-run.js';
 import { spawnModel } from '../../lib/automations/runner.js';
@@ -42,7 +46,7 @@ import { runChatSession } from '../../lib/automations/run-chat.js';
 import { pendingQuestion, pendingQuestionOfRun } from '../../lib/automations/hitl.js';
 import { agentActivity, automationJobById, currentReplyJob, runIsActive, whenReplySettles, whenRunSettles } from '../automation-job.js';
 import { getAutomation } from '../../lib/automations/store.js';
-import { memberScope } from '../../lib/agents/scope.js';
+import { isGlobalAgentHere, memberScope } from '../../lib/agents/scope.js';
 import { AmendmentRefused, amendMember, approvedTargets } from '../../lib/agents/amendments.js';
 import { quoteTypedHere } from '../../lib/owner-quote.js';
 import { findRelayedTurn } from '../../lib/super/owner-relay.js';
@@ -57,28 +61,28 @@ import { startChildHeadless } from '../headless-child.js';
 import { claimDelegatedChild, claimJob, expectDelegatedChild, jobKeyOf, releaseJob } from '../../lib/super/start-claim.js';
 import { HEADLESS_START_MS } from '../headless-super.js';
 import {
-  agendaMissing, backgroundBusy, containerIdFor, ensureAgendaCard, ensureChatContainer, minimiseAgendaCard, showAgendaCard, newQueueId, noteOwnerActivity, noteOwnerBatch, noteResuming, pumpSuper, setRow, startFailedDraft, superOpenBatch, takeStartError, expectChild,
-  ownerHead, superQueueHead, superSanitizeOpts, superVaultName, superView, writeSuper, noteSuperEscalation, permissionGoesToSuper, permissionToOwner,
+  agendaMissing, openShellCount, containerIdFor, ensureAgendaCard, ensureMemberCards, ensureChatContainer, minimiseAgendaCard, showAgendaCard, newQueueId, noteOwnerActivity, noteOwnerBatch, noteResuming, pumpSuper, setRow, startFailedDraft, superOpenBatch, takeStartError, expectChild,
+  ownerHead, sendPromisedResult, type PromisedResult, superQueueHead, superSanitizeOpts, superVaultName, superView, writeSuper, noteSuperEscalation, permissionGoesToSuper, permissionToOwner,
 } from '../../lib/super/inbox.js';
 import { ownerQuestionReach, settleOwnerReach } from '../../lib/super/owner-question.js';
 import { memberAskReach, pinnedMemberCard, planQuestion, superAnsweredFirst } from '../../lib/super/inbox.js';
-import { answerOwnerItem, memberMirrorTarget, ownerItemCall } from '../../lib/super/answer.js';
+import { answerByServer, answerOwnerItem, memberMirrorTarget, ownerItemCall, serverDelivers } from '../../lib/super/answer.js';
 import { allowByOwnerWords } from '../../lib/super/owner-consent.js';
 import { getAgent } from '../../lib/agents/store.js';
 import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
 import type { OwnerAnswerRequest, OwnerAnswerResult } from '../../lib/super/types.js';
 import { superPushMark, superPushedSince } from '../../lib/super/inbox.js';
 import { dropOwed, freshInFlight, isMainWork, isSuperEventTurn, noteMemberOff, memberTurnOrigin, noteMemberToMain, noteRequestDone, openRequests, retireMemberSuper, setMemberTitleSource, superOwnerMsgAt, superOwnerMsgEntry, superOwnerMsgRef, superOwnerMsgWords, superTurnOrigin, sweepOrphanFresh } from '../../lib/super/inbox.js';
-import { owedClock, ownerMessageGist } from '../../lib/super/owed.js';
+import { owedClock, ownerMessageGist, settleAsks } from '../../lib/super/owed.js';
 import { MAX_OUTWARD, RULE_GONE_LINE, RULE_ID_RE, isRuleGrant, messageCovers, outwardLine, ruleCovers, type OutwardGrant } from '../../lib/super/outward.js';
 import { locateRule } from './learned.js';
 import { isRotating } from '../../lib/super/fresh-session.js';
 import { clearReadMarks } from '../../lib/super/read-marks.js';
-import { linkLineRef, ownerLine, padJobOver, padRolledOff, padStale, padStatus, withPadStatus, withoutTwins } from '../../lib/super/pad.js';
+import { linkLineRef, ownerLine, padDoneNeedsReached, padJobOver, unlinkIfJobOver, padRolledOff, padStale, padStatus, withPadStatus, withoutTwins } from '../../lib/super/pad.js';
 import { tryOwnerMark } from '../../lib/super/owner-marks.js';
 import { agendaDays, agendaDoneOn, okDay, localDay } from '../../lib/super/pad-archive.js';
 import { hasOwnerKey } from '../owner-key.js';
-import { clearPending, FIRST_READ_PROMPT, firstReadEligible, serverCanStartClaude, writeFirstReadClaim } from '../../lib/first-read.js';
+import { brainHasLink, clearPending, FIRST_READ_PROMPT, firstReadEligible, firstReadPluginDir, serverCanStartClaude, writeFirstReadClaim } from '../../lib/first-read.js';
 import { pickedAgents } from '../../lib/agent-pick.js';
 import { getReadiness } from '../../lib/onboarding/readiness.js';
 import { serverProbeContext } from '../install-runs.js';
@@ -87,12 +91,12 @@ import { resolveConfigDir } from '../../lib/claude-accounts.js';
 import { childDefaultEffort } from '../../lib/model-facts.js';
 import { JOB_EFFORTS as EFFORTS, JOB_MODES as MODES, firstLine, oneLine, parseJob, promptHash, type Job } from '../../lib/super/jobs.js';
 import { checkMigrationDue, clearMigrationStarting, isMigrationStarting, migrationChildBrief, migrationChildPrompt, noteMigrationStarting, openMigrationWork, readDueMigrations } from '../../lib/super/migration-event.js';
-import { adoptChat, adoptableChats, disableSuper, enableSuper } from '../../lib/super/handover.js';
-import { findLiveChat, stopLiveChat } from './agent-chat-live.js';
+import { adoptChat, adoptableChats, disableSuper, enableSuper, ownFormerChild, reclaimFormerChild } from '../../lib/super/handover.js';
+import { findLiveChat, holdChatEnding, stopLiveChat } from './agent-chat-live.js';
 import { stageMediaFrame } from '../../lib/super/phone-mirror.js';
 import { imageAspects, setAspect } from '../../lib/super/image-aspect.js';
 import { askShowState, recordAskShow } from '../../lib/super/ask-show.js';
-import { askWarning, planReportRefusal } from '../../lib/super/ask-summary.js';
+import { askWarning, findingFirstRefusal, planReportRefusal } from '../../lib/super/ask-summary.js';
 import { offCardReferences, offCardRefusal } from '../../lib/card-standalone.js';
 import { NODE_SRC_FS, openImageCards, resolvePreviewImages, type SrcFs } from '../../lib/super/ask-show-src.js';
 import {
@@ -123,9 +127,9 @@ import { DEFAULT_WHITEBOARD, ensureDefaultWhiteboard, listWhiteboards, resolveWh
 import { noteDismissed } from '../../lib/super/proactive.js';
 import { RECORD_FULL_MESSAGE, cardCounts, cardOutcome, makeRoom, noCardWarnings, roomPossible } from '../../lib/super/room.js';
 import { childIsLive, foldLiveForRoom, isLiveChatCard, liveFoldRoom } from '../../lib/super/live.js';
-import { PERMISSION_FULL_CAP, activityOf, crewHandle, dropOwnerWait, getChat, onChatChange, pendingRequest, pendingRequestIds } from '../../lib/assistant/chat-registry.js';
+import { PERMISSION_FULL_CAP, activityOf, crewHandle, dropOwnerWait, getChat, onChatChange, pendingRequest, pendingRequestIds, earlierTextHead, thoughtInTurn, wroteInTurn } from '../../lib/assistant/chat-registry.js';
 import { superAllowRefusal } from '../../lib/shell-wipe-guard.js';
-import { permissionResponse, questionResponse, superAnswerPicks, type OpenRequest, type RequestResponse } from '../../lib/super/request-answer.js';
+import { permissionResponse, questionResponse, superAnswerPicks } from '../../lib/super/request-answer.js';
 import { noteSuperSend } from '../../lib/super/owner-wait.js';
 import { wrapUntrusted } from '../../lib/assistant/autonomy.js';
 import { liveTranscriptPath } from '../../lib/transcript-locate.js';
@@ -134,10 +138,11 @@ import { newWorkLead } from '../../lib/super/send-rotation.js';
 import { sanitizeModel } from '../../lib/claude-args.js';
 import { asCatalogTool, modelRefusal } from '../../lib/model-catalog.js';
 import { END_PARK_CONTEXT, findParkable, parkChat, parkedSince, type ParkOutcome } from '../chat-park.js';
+import { findChildShells, signalShells, type ClosedShell, type FoundShells } from '../child-shells.js';
 import { readLimitSignal } from '../../lib/claude-limit-signal.js';
 import { SUCCESSOR_STOP_TEXT, ownershipWarnings, succeedChild } from '../../lib/super/succession.js';
 import { addToOutbox, keepFirstPrompt } from '../../lib/super/outbox.js';
-import { cachedLeftovers, defaultPlaces, diskUsage, forgetLeftovers, oldTestTmp } from '../../lib/super/disk-leftovers.js';
+import { cachedLeftovers, defaultPlaces, diskUsage, forgetLeftovers, scanTestTmp } from '../../lib/super/disk-leftovers.js';
 import { applySweep, holdForResume, machineGuards, noteWorkBranch, planSweep, publicPlan, removingWorktrees, sweepEnded } from '../../lib/super/worktree-sweep.js';
 import { readMachineFacts } from './machine.js';
 import { homedir, tmpdir } from 'node:os';
@@ -148,6 +153,9 @@ import { ledgerPath, readLedger, testMinutesToday, type LedgerRow, type TestMinu
 import { noteStageVerb, STAGE_VERBS, type StageVerbEvent } from '../../lib/super/stage-events.js';
 import { padMove } from '../../lib/super/pad-move.js';
 import { realPath } from '../../lib/real-path.js';
+import { briefText, briefingBlock } from '../../lib/rules-delivery.js';
+import { threadPostVerb, threadReplyVerb } from '../../lib/threads/handoff.js';
+import { readAsset } from '../../lib/studio/asset.js';
 
 /**
  * The Super Agent's routes (task chat-gets-a-super-agent-mode…, plan-r7 D4).
@@ -285,6 +293,10 @@ export function vaultNameOf(contextRoot: string): string {
   return superVaultName(contextRoot);
 }
 
+// D12 (plan codex-her-yerde): the tool a Super's conversation lives in, on every view (REST and push).
+setSuperToolResolver((root, session) => superConversationTool(root, session, claudeConversationExists, homedir()));
+
+/** The view the window gets: `superView`, which carries the conversation's tool (D12). */
 export function superStateView(contextRoot: string, state: SuperState): SuperStateView {
   return superView(contextRoot, state);
 }
@@ -312,6 +324,12 @@ const refuse = (res: ServerResponse, status: number, error: string, message: str
  *  takes it back to the Mac ("Buraya al"). */
 function refusePhoneHeld(res: ServerResponse): void {
   refuse(res, 409, 'phone_held', 'Uzaktaki ekranda açık: Mac\'te Buraya al, sonra devret (a remote screen holds this chat; the owner takes it back to the Mac first)');
+}
+
+/** 409 needs_reached: a line tied to a job is closed only with what is now true for him
+ *  (pad.ts padDoneNeedsReached). The job's state is named so the super reads it before it says. */
+function refuseNeedsReached(res: ServerResponse, p: SuperPadItem): void {
+  refuse(res, 409, 'needs_reached', `"${p.text}" is tied to a job (child=${p.for}): its job ending is not his outcome. Read what the job brought; only if what the line says is now really true for him, close it with \`super note done ${p.id} --reached "<what is true for him now>"\`. It could not be done, or it goes on? \`super note keep ${p.id}\` (or \`drop\` and say so in your answer).`, { note: p.id });
 }
 
 /** The live children's chat cards among these cards and these groups' cards (live.ts). */
@@ -407,6 +425,73 @@ function heldByAnotherSuper(c: { superId?: SuperId; who: { contextRoot: string }
 export interface OpenDoor {
   full(res: ServerResponse, s: Pick<SuperState, 'containers' | 'groups'>, limit: 'stage' | 'record'): void;
   done(res: ServerResponse, result: unknown, state: SuperState): void;
+}
+
+/** The request ids a child holds open of one kind, safe to name outside a fence. */
+function openRequestIds(child: string, permission: boolean): string[] {
+  const chat = getChat(child);
+  return pendingRequestIds(chat).filter((id) => {
+    const p = pendingRequest(chat, id);
+    return !!p && p.isPermission === permission && /^[A-Za-z0-9_.:-]{1,120}$/.test(id);
+  });
+}
+
+const openRequestsNote = (noun: string, ids: string[]): string =>
+  ids.length ? `its open ${noun}${ids.length > 1 ? 's are' : ' is'} ${ids.join(', ')}` : `it has no open ${noun}`;
+
+/**
+ * The request a Super named by either id its event line carries: the request id (`question=` /
+ * `request=`) or the queue item's (`item=q-…`), which resolves to that item's request. An id that
+ * is neither of this child's is refused by name, never as stale (field 2026-12-14: a queue id read
+ * "not asking any more" while the child was asking, and a release sat blocked 50 minutes).
+ */
+function namedRequest(c: SuperCaller, child: string, given: string, permission: boolean, res: ServerResponse): string | null {
+  const item = c.state.queue.find((q) => q.id === given && q.sessionId === child && (q.kind === 'question' || q.kind === 'permission'));
+  if (item?.requestId) return item.requestId;
+  if (pendingRequest(getChat(child), given) || c.state.queue.some((q) => q.sessionId === child && q.requestId === given)) return given;
+  const noun = permission ? 'permission request' : 'question';
+  refuse(res, 404, permission ? 'unknown_request' : 'unknown_question', `not a ${noun} id of this child; ${openRequestsNote(noun, openRequestIds(child, permission))}`);
+  return null;
+}
+
+/**
+ * Answer a child's AskUserQuestion with option labels and/or free text, as the window's card
+ * does (the window first, the server itself when no window answers), then close every queue item
+ * on that request. Refuses on `res` and returns null when it cannot; the caller says ok.
+ */
+async function answerChild(c: SuperCaller, child: string, requestId: string, choices: string[], text: string | undefined, res: ServerResponse): Promise<{ byServer: boolean } | null> {
+  if (phoneHeld(child)) { refusePhoneHeld(res); return null; }
+  const pq = pendingRequest(getChat(child), requestId);
+  const asking = getChat(child)?.status === 'asking';
+  // FAIL CLOSED (D7): only the plain question the registry names right now. A permission is
+  // the owner's alone, whoever asks; anything else is stale.
+  if (pq && pq.requestId === requestId && pq.isPermission) {
+    refuse(res, 403, 'permission_refused', 'a permission request is not a question: a Bypass child\'s permission is answered with `dreamcontext super allow <child> <request> [--deny --why <text>]`; any other permission is the owner\'s alone');
+    return null;
+  }
+  if (!asking || !pq || pq.requestId !== requestId || pq.isPermission || pq.toolName !== 'AskUserQuestion') {
+    const open = openRequestIds(child, false).filter((id) => id !== requestId);
+    refuse(res, 409, 'stale_request', `that child is not asking this question any more${open.length ? `; ${openRequestsNote('question', open)}` : ''}`);
+    return null;
+  }
+  // A label the card does not offer is refused HERE, by name, before any window or the server's
+  // fallback (field 2026-11-22: "Devam" for "Devam (önerilen)" came back as `no_window`, so the
+  // Super read a delivery failure and went on to `super send`).
+  const picks = pq.questions ? superAnswerPicks(pq.questions, choices, text) : null;
+  if (picks && !picks.ok) {
+    const labels = pq.questions!.map((q, i) => `${pq.questions!.length > 1 ? `question ${i + 1}: ` : ''}${q.options.map((o) => `"${o.label}"`).join(' | ')}`).join('; ');
+    // The labels are the child's own text: fenced (D10), cut BEFORE the fence so it stays whole.
+    refuse(res, 400, picks.error, `that answer does not fit the card; give the option label exactly as it reads, or --text for words of your own. The card's options: ${wrapUntrusted(vaultNameOf(c.who.contextRoot), labels.slice(0, 1500))}`);
+    return null;
+  }
+  const r = await sendSuperCommand(c.token, 'answer', { child, requestId, choices, ...(text ? { text } : {}), deadline: windowDeadline() });
+  // No window answered: the server answers the card itself, built as the window builds it.
+  const byServer = serverDelivers(r, () => answerByServer(vaultNameOf(c.who.contextRoot), child, requestId, (req) => questionResponse(req, choices, text)));
+  if (!r.ok && !byServer) { refuse(res, r.error === 'no_window' ? 409 : 200, r.error, 'the window did not answer the child'); return null; }
+  await writeSuper(c.who.contextRoot, callerSuper(c), (s) => {
+    for (const q of s.queue) if (q.sessionId === child && q.requestId === requestId && q.kind === 'question') q.state = 'done';
+  });
+  return { byServer };
 }
 
 export type SuperVerbHandler = (caller: SuperCaller, body: Record<string, unknown>, res: ServerResponse) => Promise<void>;
@@ -570,6 +655,9 @@ function refFor(c: Pick<SuperCaller, 'state'>, kind: ContainerKind, raw: unknown
         return { error: 'a board container names a board file, project-relative (no ".." steps)' };
       }
       return BOARD_EXT_RE.test(ref) ? { ref } : { error: 'a board is a .excalidraw.md file (a dreamcontext whiteboard opens with `super open whiteboard <slug>`)' };
+    case 'studio':
+      // A Studio asset's slug (an image or a video in Studio): the card is its viewer.
+      return /^[a-z0-9][a-z0-9-]{0,160}$/.test(ref) ? { ref } : { error: 'a studio card names a Studio asset slug (`dreamcontext studio list`)' };
     case 'task':
       // Any slug `tasks create` can write (task-slug.ts), not the generic 200-character ref.
       return TASK_SLUG_RE.test(ref) ? { ref } : { error: 'a task container names its slug (lowercase letters, digits and dashes)' };
@@ -666,6 +754,11 @@ const ownerDoor = (contextRoot: string): OpenDoor => ({
   full: ownerTooMany,
   done: (res, result, state) => sendJson(res, 200, { ok: true, result, state: superStateView(contextRoot, state) }),
 });
+
+/** A Studio asset the vault really has (`super open studio <slug>`, owner 9 Dec #4). */
+function studioAssetExists(contextRoot: string, slug: string): boolean {
+  try { return !!readAsset(contextRoot, slug); } catch { return false; }
+}
 
 /** An insight the vault really has (a card naming none would draw an empty tile). */
 function insightExists(contextRoot: string, slug: string): boolean {
@@ -1030,14 +1123,38 @@ export const OWNER_KEPT_NOTE = 'NOT on his screen: the owner arranged his stage 
 export const OWNER_LAYOUT_NOTE = 'Shown, in the layout the owner picked for these same cards (his layout stays).';
 /** A presentation that joined the queue behind the one the owner is looking at (task
  *  super-sahnesinde-sunum-sirasi, AC1): it is NOT on his screen yet. */
-export function queuedNote(at: number, of: number): string {
-  return `In the presentation queue (${at}/${of}), NOT on his screen: he is looking at another presentation, which stays. Do not say it is on screen; say it is waiting in the queue and opens when he moves on.`;
+export function queuedNote(at: number, of: number, phone = false): string {
+  // The owner reads this chat on his phone right now (owner 2026-12-12, "mobilde panonun açık
+  // olmadığını unutmamak lazım"): the Mac's queue means nothing to him there, so it is not named.
+  if (phone) return 'He is reading this chat on his phone now: the pictures show under your answer there as real previews, one tap opens them full screen. Say they are under this answer (e.g. "cevabın altında, dokununca tam ekran açılır"). Never mention a queue, waiting, or the Mac\'s screen.';
+  return `In the Mac stage's presentation queue (${at}/${of}): the Mac keeps the presentation he is looking at, so it is NOT on the Mac's screen yet. Under your answer its pictures already show (on his phone as real previews, one tap opens them full screen). Say they are under this answer; on the Mac they come up when he moves on. Never say they are on screen.`;
 }
+/**
+ * Where a page `super open` put is for the owner, and what the Super may say about it (owner
+ * 2026-12-06: the Super said "rapor ekranında açık" while his panel still showed the tab he had
+ * opened). His window keeps a tab he picked himself, so even a page put side by side may wait
+ * beside it, with a dot: the server never knows it is in front of him, and never says so.
+ */
+export function pageWhere(view: SuperView, card: string, waits: { at: number; of: number } | null, phone = false): Record<string, unknown> {
+  // On his phone the page is a card under the answer, whatever the Mac's panel shows.
+  if (phone) return { tab: viewCards(view).includes(card) ? 'side' : 'waiting', note: 'He is reading this chat on his phone now: the page is a card under your answer there, one tap opens it. Say that (e.g. "cevabın altında, dokununca açılır"). Never mention a tab, a queue or the Mac\'s screen.' };
+  if (viewCards(view).includes(card)) {
+    return { tab: 'side', note: 'Opened as its own tab on his side panel. If he is on a tab he picked himself, it waits beside it with a dot; one click opens it, and so does the chip under your answer. Say it is in a tab beside his (e.g. "yanda kendi sekmesinde, bir tıkla açılır"), never that it is open in front of him.' };
+  }
+  return { tab: 'waiting', ...(waits ? { at: waits.at, of: waits.of } : {}), note: 'NOT on his screen: what he looks at stays. It waits as its own tab beside his, with a dot; one click opens it, and so does the chip under your answer. Say exactly that, never that it is open.' };
+}
+
 /** The reply's `presented` part for a present that waits (`queued`), or nothing when shown.
  *  `cards`: what waits, named, since the reply's view is the presentation still on screen (the
  *  chat's turn record reads them, dashboard turnCards.ts, to scroll to this answer on its step). */
-function queuedPart(r: { shown: boolean; at: number; of: number }, cards?: readonly string[]): Record<string, unknown> {
-  return r.shown ? {} : { queued: { at: r.at, of: r.of, ...(cards?.length ? { cards: [...cards] } : {}), note: queuedNote(r.at, r.of) } };
+function queuedPart(r: { shown: boolean; at: number; of: number }, cards?: readonly string[], phone = false): Record<string, unknown> {
+  return r.shown ? {} : { queued: { at: r.at, of: r.of, ...(cards?.length ? { cards: [...cards] } : {}), note: queuedNote(r.at, r.of, phone) } };
+}
+
+/** A phone (or another remote screen) watches this Super Agent's chat right now: its mirrors. */
+function phoneWatching(state: SuperState): boolean {
+  if (!state.session) return false;
+  return (findLiveChat(state.session)?.mirrorCount?.() ?? 0) > 0;
 }
 
 /** Every top-level key a `super present` reply may carry: its view, the owner's kept layout and
@@ -1051,7 +1168,7 @@ function queuedAskPart(state: SuperState, item: string): Record<string, unknown>
   const q = state.presentQueue;
   const i = (q?.items ?? []).findIndex((x) => x.ask === item);
   if (!q || i < 0) return {};
-  return { queued: { at: q.seen + i + 1, of: q.seen + q.items.length }, note: queuedNote(q.seen + i + 1, q.seen + q.items.length) };
+  return { queued: { at: q.seen + i + 1, of: q.seen + q.items.length }, note: queuedNote(q.seen + i + 1, q.seen + q.items.length, phoneWatching(state)) };
 }
 
 /** After the write: the picture chain, the phone's strip, and what the agent is told (D9). */
@@ -1461,9 +1578,17 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
     // D8, D9: his reference pictures, copied for this child (S3 checked again at the copy).
     const refs = extra.context?.pictures.length ? copyRefPictures(root, job.slug && /^[a-z0-9][a-z0-9-]{0,60}$/.test(job.slug) ? job.slug : fromRow?.id ?? sid0, extra.context.pictures) : null;
     firstPrompt = `${wt ? `${worktreePreamble(wt, outward)}\n\n` : ''}${outward ? `${outwardLine(outward)}\n\n` : ruleGone ? `${RULE_GONE_LINE}\n\n` : ''}${refs ? referenceLines(refs) : ''}${DEV_SERVER_LINE}\n\n${childFacts(root, wt?.path, job.laneIntent)}${job.prompt}`;
+    // His rules for this job ride at the end of the first prompt (plan hiz-kural-cocuklara D2): his
+    // general rules, the member's own, and every project rule the brief is about. Any error: none.
+    try {
+      const slug = memberOfSuperId(c.superId);
+      const scope = slug ? memberScope(root, slug) : null;
+      const block = briefingBlock(root, briefText(root, job.prompt), { member: slug && scope ? { slug, scope } : null });
+      if (block) firstPrompt = `${firstPrompt}\n\n${block}`;
+    } catch { /* the prompt as it was */ }
     // From here exactly one of the window's spawn and the server's own start takes `childId`
     // (start-claim.ts), until past the last moment the server could still start it itself.
-    expectDelegatedChild(childId, deadline + 3 * delegateGraceMs + delegateMarginMs + HEADLESS_START_MS);
+    expectDelegatedChild(childId, deadline + 3 * delegateGraceMs + delegateMarginMs + HEADLESS_START_MS, Date.now(), { sleep: job.sleep === true });
     const r = await sendSuperCommand(c.token, 'delegate', {
       prompt: firstPrompt,
       mode: job.mode, model: job.model ?? '', effort: job.effort ?? '', brief: job.brief, title: job.title, deadline, childId,
@@ -1494,7 +1619,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
         ok(res, rec.started === false ? rec : { ...rec, ...(await liveCheck(childId)) });
         return;
       }
-      const h = await startChildHeadless({ contextRoot: root, sessionId: childId, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId) });
+      const h = await startChildHeadless({ contextRoot: root, sessionId: childId, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId), sleep: job.sleep === true });
       appendOpenLog('delegate_headless', { superId: c.superId, quick: true, waitedMs: Date.now() - sentAt, ok: h.ok, ...(h.ok ? { child: h.sessionId } : { why: h.why }) });
       if (h.ok && SESSION_ID_RE.test(h.sessionId)) {
         handedOver = true;
@@ -1556,7 +1681,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
     // child keeps the work until a window is there.
     // Only a window that is really gone: one reconnecting opens the tab itself (AC14).
     if (!r.ok && r.error === 'no_window' && r.sent === false && !succeeds && windowGone(c.token) && claimDelegatedChild(childId, 'headless')) {
-      const h = await startChildHeadless({ contextRoot: root, sessionId: childId, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId), ...(extra.firstRead ? { firstRead: true } : {}) });
+      const h = await startChildHeadless({ contextRoot: root, sessionId: childId, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId), sleep: job.sleep === true, ...(extra.firstRead ? { firstRead: true } : {}) });
       appendOpenLog('delegate_headless', { superId: c.superId, ok: h.ok, ...(h.ok ? { child: h.sessionId } : { why: h.why }) });
       if (h.ok && SESSION_ID_RE.test(h.sessionId)) { const rec = await recordStart(h.sessionId); ok(res, { ...rec, ...(rec.started === false ? {} : { started: true }), headless: true }); return; }
     }
@@ -1736,7 +1861,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
           if (p) { p.until = Date.now() + HEADLESS_START_MS + delegateGraceMs; p.holdUntil = Math.max(p.holdUntil, p.until); }
           if (p && job.migration?.length) noteMigrationStarting(root, p.holdUntil);
           triedHeadless = true;
-          const h = await startChildHeadless({ contextRoot: root, sessionId: childId, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId) });
+          const h = await startChildHeadless({ contextRoot: root, sessionId: childId, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId), sleep: job.sleep === true });
           appendOpenLog('delegate_late_headless', { superId: c.superId, ok: h.ok, ...(h.ok ? { child: h.sessionId } : { why: h.why }) });
           if (h.ok && SESSION_ID_RE.test(h.sessionId)) { await recordStart(h.sessionId); return; }
         }
@@ -2056,7 +2181,7 @@ function putPadNote(s: SuperState, asked: PadSection, text: string, forChild?: s
     if (!forChild || (same.for === forChild && (!later || same.then === 'waiting'))) return same;
     // The same Waiting line given its job now: it sits with that job again until it ends.
     const { by: _b, why: _w, toldAt: _t, ...rest } = same;
-    const linked: SuperPadItem = later ? { ...rest, section: 'now', for: forChild, then: 'waiting', at: Date.now() } : { ...same, for: forChild };
+    const linked: SuperPadItem = later ? { ...rest, section: 'now', for: forChild, then: 'waiting', at: Date.now() } : { ...(same.by === 'auto' ? rest : same), for: forChild };
     s.pad = pad.map((p) => (p.id === same.id ? linked : p));
     return linked;
   }
@@ -2204,6 +2329,7 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
   for (const [i, raw] of rawRefs.entries()) {
     const r = refFor(c, kind as ContainerKind, raw);
     if ('error' in r) { refuse(res, 400, 'invalid_ref', r.error); return; }
+    if (kind === 'studio' && !studioAssetExists(c.who.contextRoot, r.ref)) { refuse(res, 404, 'unknown_studio_asset', `no Studio asset named ${r.ref} (\`dreamcontext studio list\`)`); return; }
     if (kind === 'insight' && !insightExists(c.who.contextRoot, r.ref)) { refuse(res, 404, 'unknown_insight', `no insight named ${r.ref} (\`dreamcontext insight list\`)`); return; }
     // The default board is made on first ask, as the whiteboards page makes it.
     if (kind === 'whiteboard' && r.ref === DEFAULT_WHITEBOARD.slug) await ensureDefaultWhiteboard(c.who.contextRoot).catch(() => {});
@@ -2304,6 +2430,8 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
   // is on his screen or waits in the queue (presentCards).
   let layoutKept = false;
   let presented: { shown: boolean; at: number; of: number } = { shown: true, at: 1, of: 1 };
+  // A page that could not take his panel: where it waits (queueCards).
+  let pageWaits: { at: number; of: number } | null = null;
   // Touched before the write too, so a tidy pass racing it never moves what is being opened.
   touchCards(root, ids.filter((id) => c.state.containers.some((k) => k.id === id)));
   // A picture's shape, read from its header before the write (image-aspect.ts): re-read every
@@ -2358,11 +2486,20 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
     // A page the agent opens is shown side by side at once (owner 2026-10-22: "if it adds a
     // web page as a card it should show it side by side, directly"): the first one named,
     // never inside a group, never over a presentation, and over a half page only when that
-    // shows another page (a chat or a picture he looks at stays).
+    // shows another page the agent put there (a chat, a picture, or a page HE put side by side
+    // stays: owner 2026-12-06, "benim önceden açtığım rapor var hala").
     const shownNow = s.view.mode === 'half' ? s.containers.find((k) => k.id === s.view.card) : undefined;
     if (!groupId && isPageKind(kind as ContainerKind)
-      && (s.view.mode === 'float' || (s.view.mode === 'half' && (!shownNow || isPageKind(shownNow.kind))))) {
+      && (s.view.mode === 'float' || (s.view.mode === 'half' && s.view.by !== 'owner' && (!shownNow || isPageKind(shownNow.kind))))) {
       s.view = { mode: 'half', card: ids[0] };
+      // Its waiting tab from an earlier open passes: never two tabs of the same page.
+      if (s.presentQueue) s.presentQueue.items = s.presentQueue.items.filter((x) => !(x.cards.length === 1 && x.cards[0] === ids[0]));
+    }
+    // A page that could not take his panel (his chat or picture stays side by side, a
+    // presentation is on) never just floats out of sight: it waits as its own tab beside his,
+    // with a dot, one click opens it (owner 2026-12-06).
+    if (!groupId && !presentNow && isPageKind(kind as ContainerKind) && !viewCards(s.view).includes(ids[0])) {
+      pageWaits = queueCards(s, [ids[0]], now);
     }
     // The cards design's own group mutation: a card leaves any other group (a group left
     // with one card dissolves when the record is settled).
@@ -2402,7 +2539,8 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
   }
   door.done(res, { container: made[0], containers: made, ...(group ? { group } : {}), ...(group && autoGrouped ? { autoGroup: true } : {}), ...(kept.length ? { kept } : {}), view: state.view,
     ...(presentNow && presented.shown && state.view.mode === 'present' ? { presented: { cards: state.view.cards, ...(state.view.layout ? { layout: state.view.layout } : {}), ...(layoutKept ? { kept: 'owner_layout', note: OWNER_LAYOUT_NOTE } : {}) } } : {}),
-    ...(presentNow ? queuedPart(presented) : {}),
+    ...(presentNow ? queuedPart(presented, ids, phoneWatching(state)) : {}),
+    ...(isPageKind(kind as ContainerKind) && !groupId && !presentNow ? { where: pageWhere(state.view, ids[0], pageWaits, phoneWatching(state)) } : {}),
     ...(note ? { kind, note } : {}) }, state);
 }
 
@@ -2497,7 +2635,7 @@ async function teamAskRequest(
   const sameText = foldCard(text);
   await writeSuper(root, memberId, (s) => {
     // D6: the same job to the same member, still open, is that job: never a second one.
-    const twin = s.queue.find((q) => q.kind === 'request' && q.state !== 'done' && typeof q.text === 'string' && foldCard(q.text) === sameText);
+    const twin = s.queue.find((q) => q.kind === 'request' && q.global !== true && q.state !== 'done' && typeof q.text === 'string' && foldCard(q.text) === sameText);
     if (twin) { repeatedReq = twin.id; return; }
     if (!s.session || openRequests(s) >= MAX_OPEN_REQUESTS) return;
     s.queue.push({
@@ -2572,7 +2710,7 @@ async function askMainSuper(c: SuperCaller, res: ServerResponse, spec: SuperAskS
  * word keeps waiting for it on his card). A child's question, a permission or a card only he can
  * act on is his: refused with where it waits.
  */
-async function answerMemberMirror(c: SuperCaller, res: ServerResponse, mirror: SuperQueueItem, text: string): Promise<void> {
+async function answerMemberMirror(c: SuperCaller, res: ServerResponse, mirror: SuperQueueItem, text: string, after: string | null): Promise<void> {
   if (mirror.state === 'done') { refuse(res, 409, 'already_done', 'that question is already answered'); return; }
   if (mirror.of !== 'ask' || !mirror.member || !mirror.answers) {
     refuse(res, 409, 'owner_only', 'only the owner answers this one (a child\'s question, a permission or a card only he can act on): it waits on his bar (a permission or a card only he can act on is also on Telegram while he is away; the question of a job never is). Tell him in one line which member waits and why');
@@ -2580,6 +2718,21 @@ async function answerMemberMirror(c: SuperCaller, res: ServerResponse, mirror: S
   }
   const root = c.who.contextRoot;
   const memberId = superIdOfMember(mirror.member);
+  // `--after` needs the job of the member's ask: its request from main, and main's team job of it.
+  let link: { child: string; team: string; request: string } | null = null;
+  if (after !== null) {
+    let request = '';
+    try {
+      const ms = await readSuperState(root, memberId, superSanitizeOpts());
+      const ask = ms.queue.find((q) => q.id === mirror.answers && q.kind === 'ask');
+      request = ask?.workOrigin?.startsWith('main:') ? ask.workOrigin.slice('main:'.length) : '';
+    } catch { request = ''; }
+    const job = request ? c.state.team.find((j) => j.member === mirror.member && j.request === request) : undefined;
+    if (!job) { refuse(res, 409, 'not_your_job', '--after links a child to a job you gave this member; this question is not about one. Answer without --after and tell it the result yourself when it comes'); return; }
+    const child = afterChildRefusal(c, res, after);
+    if (!child) return;
+    link = { child, team: job.id, request };
+  }
   let replied = false;
   await writeSuper(root, memberId, (s) => {
     const ask = s.queue.find((q) => q.id === mirror.answers && q.kind === 'ask' && q.state !== 'done');
@@ -2588,15 +2741,131 @@ async function answerMemberMirror(c: SuperCaller, res: ServerResponse, mirror: S
     s.queue.push({
       id: newQueueId(), sessionId: s.session, kind: 'reply', state: 'pending', createdAt: Date.now(),
       text: text.slice(0, MAX_REQUEST_TEXT), answers: ask.id, ...(ask.workOrigin && ask.workOrigin !== 'owner' ? { workOrigin: ask.workOrigin } : {}),
+      ...(link ? { promise: 'after' as const } : {}),
     });
+    if (link) markAwaitsMain(s, link.request);
     replied = true;
   });
   if (!replied) { refuse(res, 409, 'already_done', 'the member\'s question is already closed'); return; }
   // Answered inside its window: it never rings on any surface (K9).
   superAnsweredFirst(mirror.id, mirror.answers);
-  await writeSuper(root, c.superId, (s) => { const q = s.queue.find((x) => x.id === mirror.id); if (q) q.state = 'done'; });
+  await writeSuper(root, c.superId, (s) => {
+    const q = s.queue.find((x) => x.id === mirror.id); if (q) q.state = 'done';
+    if (link) linkChildReport(s, link.child, { member: mirror.member as string, request: link.request, team: link.team, at: Date.now() });
+  });
   void pumpSuper(root, memberId);
-  ok(res, { item: mirror.id, answered: true, member: mirror.member });
+  ok(res, { item: mirror.id, answered: true, member: mirror.member, ...(link ? { after: link.child } : {}) });
+}
+
+/**
+ * `team answer --after <child>` (uye-bekleme-haber, owner 2026-12-05): the child whose result the
+ * answer promises. One of main's own children that still runs, and not already promised to
+ * another job; else refused (the answer is not sent), and null.
+ */
+function afterChildRefusal(c: SuperCaller, res: ServerResponse, after: string): string | null {
+  const ch = after ? c.state.children[after] : undefined;
+  if (!after || !ch || after === c.state.session) { refuse(res, 404, 'unknown_child', `--after names one of your children (\`dreamcontext super state\`); nothing was sent`); return null; }
+  if (ch.endedAt !== undefined || ch.row === 'done' || ch.row === 'stuck') {
+    refuse(res, 409, 'child_finished', 'that child already finished: put its result in the answer itself (`super read <child>`), without --after; nothing was sent');
+    return null;
+  }
+  if (ch.reportTo) { refuse(res, 409, 'already_linked', `that child's result is already promised to ${ch.reportTo.member}'s job; nothing was sent`); return null; }
+  return after;
+}
+
+/** The member's request waits on main's child from now (its turn ending is no stall). */
+function markAwaitsMain(s: SuperState, request: string): void {
+  const req = s.queue.find((q) => q.id === request && q.kind === 'request' && q.state !== 'done');
+  if (req) req.awaitsMain = Date.now();
+}
+
+function linkChildReport(s: SuperState, child: string, to: { member: string; request: string; team: string; at: number }): void {
+  const ch = s.children[child];
+  if (ch && !ch.reportTo) ch.reportTo = to;
+}
+
+/** The project a `super project` call names: its registered name, or its folder (`~/` allowed). */
+function projectOfArg(arg: string, home: string = homedir()): { name: string; contextRoot: string } | null {
+  const vaults = listVaults(home);
+  const named = vaults.find((v) => v.name === arg) ?? vaults.find((v) => v.name.toLowerCase() === arg.toLowerCase());
+  const path = arg === '~' ? home : arg.startsWith('~/') ? join(home, arg.slice(2)) : arg;
+  const v = named ?? (isAbsolute(path) ? vaultAtPath(path, vaults) : undefined);
+  if (!v || isReservedVaultName(v.name) || isGlobalHomePath(v.path, home)) return null;
+  const contextRoot = join(v.path, '_dream_context');
+  return existsSync(contextRoot) ? { name: v.name, contextRoot } : null;
+}
+
+/**
+ * `super project <project> <job>` (owner 14 Dec: "global team'deki agent neden iş yapamıyor veya
+ * paslayamıyor"): a global member's OWN chat in the Global team runs the owner's job in a project
+ * without him moving. The job is a `request` in the member's own Super IN THAT PROJECT (born like a
+ * `team ask` does it), so it runs with that project's brain, tools and helpers, woken with no
+ * window; its `team done` comes back to the Global chat as a `project-result` event. Nothing to
+ * approve beyond what the member already needs in that project.
+ */
+async function projectAskVerb(c: SuperCaller, b: Record<string, unknown>, res: ServerResponse): Promise<void> {
+  const slug = memberOfSuperId(c.superId);
+  if (!slug || !isGlobalHomePath(dirname(c.who.contextRoot))) {
+    refuse(res, 403, 'global_only', 'only a global member\'s own chat in the Global team starts a job in a project this way; inside a project, do the work here (`super delegate`)');
+    return;
+  }
+  const arg = typeof b.project === 'string' ? b.project.trim() : '';
+  const text = typeof b.text === 'string' ? b.text : '';
+  if (!arg) { refuse(res, 400, 'invalid_args', 'name the project (its name in the side menu, or its folder)'); return; }
+  if (!text.trim()) { refuse(res, 400, 'invalid_args', 'write the job'); return; }
+  if (text.length > MAX_REQUEST_TEXT) {
+    refuse(res, 400, 'text_too_long', `the job is ${text.length} characters; at most ${MAX_REQUEST_TEXT} reach the project, so nothing was sent. Shorten it to what the job needs`);
+    return;
+  }
+  const project = projectOfArg(arg);
+  if (!project) {
+    const names = listVaults().filter((v) => !isReservedVaultName(v.name)).map((v) => v.name);
+    refuse(res, 404, 'unknown_project', `no project "${arg.slice(0, 80)}" on this Mac. Its projects: ${names.join(', ') || '(none)'}`);
+    return;
+  }
+  const root = project.contextRoot;
+  // A project agent (or automation) with this slug shadows the global member there: the job would
+  // run as that other agent and its result would come back here as this member's.
+  if (!isGlobalAgentHere(root, slug)) {
+    refuse(res, 409, 'slug_taken', `${project.name} has its own agent named "${slug}", so you cannot run there as yourself; nothing was started. Tell the owner in one sentence`);
+    return;
+  }
+  const born = await ensureMemberSuper(root, slug, undefined, { stopSuper: stopMemberSuper });
+  if (!born.ok) {
+    const why = born.error === 'member_unapproved'
+      ? `you wait for your approval card in ${project.name} (its Team page): tell the owner in one sentence, nothing was started`
+      : born.error === 'member_off' ? `you are turned off in ${project.name}: tell the owner, nothing was started` : born.message;
+    refuse(res, born.status, born.error, why);
+    return;
+  }
+  const memberId = born.superId;
+  const picked = parseModelOverride(b, agentModelChoices());
+  if (!picked.ok) { refuse(res, 400, 'invalid_args', picked.message); return; }
+  const requestId = newQueueId();
+  const sameText = foldCard(text);
+  let queued = false;
+  let repeated: string | null = null;
+  let full = false;
+  await writeSuper(root, memberId, (s) => {
+    // The same job, still open there, is that job: never a second one.
+    const twin = s.queue.find((q) => q.kind === 'request' && q.global === true && q.state !== 'done' && typeof q.text === 'string' && foldCard(q.text) === sameText);
+    if (twin) { repeated = twin.id; return; }
+    if (!s.session) return;
+    if (openRequests(s) >= MAX_OPEN_REQUESTS) { full = true; return; }
+    s.queue.push({
+      id: requestId, sessionId: s.session, kind: 'request', state: 'pending', createdAt: Date.now(), text, global: true,
+      ...(picked.override?.model ? { model: picked.override.model } : {}), ...(picked.override?.effort ? { effort: picked.override.effort } : {}),
+    });
+    queued = true;
+  });
+  if (repeated) { ok(res, { project: project.name, member: slug, request: repeated, repeated: true, note: 'that job is already open there: nothing was sent again; its result comes to this chat' }); return; }
+  if (full) { refuse(res, 429, 'member_queue_full', `you already have ${MAX_OPEN_REQUESTS} open jobs in ${project.name}; wait until one closes`); return; }
+  if (!queued) { refuse(res, 409, 'member_unborn', `your chat in ${project.name} could not be started`); return; }
+  void pumpSuper(root, memberId);
+  ok(res, {
+    project: project.name, member: slug, request: requestId, status: 'started',
+    note: `it runs now in ${project.name}, as you, with that project's brain, tools and helpers. Tell the owner in one sentence that it started there; its result comes back to this chat by itself (event=project-result)`,
+  });
 }
 
 /** Verbs only the project's own Super may run, and verbs only a member's Super may run. */
@@ -2610,6 +2879,7 @@ const MAIN_ONLY_VERBS: Partial<Record<SuperVerb, { error: string; message: strin
 const MEMBER_ONLY_VERBS: Partial<Record<SuperVerb, { error: string; message: string }>> = {
   'team-done': { error: 'member_only', message: 'only a member\'s Super closes the request it was given' },
   'team-tell': { error: 'member_only', message: 'only an AI Team member tells the Super Agent something this way; you are the Super Agent' },
+  'project-ask': { error: 'global_only', message: 'only a global member\'s own chat in the Global team starts a job in a project this way; here, do the work yourself (`super delegate`) or give it to a member (`super team ask`)' },
 };
 
 /** Why `superId` may not run `verb` (403), or null. */
@@ -2618,6 +2888,15 @@ export function superVerbRefusal(superId: SuperId, verb: SuperVerb): { error: st
 }
 
 export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
+  // Threads (plan threads C3): a Super posts, and answers under a post, into ITS OWN vault only.
+  'thread-post': async (c, b, res) => {
+    const out = await threadPostVerb(c, b);
+    if (out.ok) ok(res, out.result); else refuse(res, out.status, out.error, out.message);
+  },
+  'thread-reply': async (c, b, res) => {
+    const out = await threadReplyVerb(c, b);
+    if (out.ok) ok(res, out.result); else refuse(res, out.status, out.error, out.message);
+  },
   'team-done': async (c, b, res) => {
     // A member's Super closes a `request` main Super gave it (plan-r10 1): `done` + its result, once.
     // Main's one event line about it is Wave 2 step A2.
@@ -2663,6 +2942,9 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     if (told === 'unknown_item') { refuse(res, 404, 'unknown_item', 'the Super Agent no longer holds that job; leave --for out'); return; }
     ok(res, { told: true, ...(forItem ? { for: forItem } : {}), ...(ownerAsked ? { ownerAsked: true } : {}) });
   },
+  'project-ask': async (c, b, res) => {
+    await projectAskVerb(c, b, res);
+  },
   'team-answer': async (c, b, res) => {
     // Main Super answers a member's question about a job it gave (plan-r10 1): the question lands in
     // main's queue and the answer goes back as a `reply` item. Both halves are Wave 2 step A2; until
@@ -2679,28 +2961,38 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     }
     // A member's question to the OWNER, mirrored into this queue (owner 2026-11-10): the Super may
     // answer it like a child's, as its own words; what only he decides stays his.
+    // `--after <child>`: the child of yours whose result this answer promises (uye-bekleme-haber).
+    const after = b.after === undefined || b.after === null || b.after === '' ? null : (str(b.after) ?? '');
     const mirror = c.state.queue.find((q) => q.id === id && q.kind === 'member');
-    if (mirror) { await answerMemberMirror(c, res, mirror, text); return; }
+    if (mirror) { await answerMemberMirror(c, res, mirror, text, after); return; }
     const item = c.state.queue.find((q) => q.id === id && q.kind === 'question' && !!q.team && !!q.answers);
     const job = item ? c.state.team.find((j) => j.id === item.team && !!j.request) : undefined;
     if (!item || !job) { refuse(res, 404, 'unknown_item', 'no member question with that id waits in your queue'); return; }
     if (item.state === 'done') { refuse(res, 409, 'already_done', 'that question is already answered'); return; }
+    const child = after === null ? null : afterChildRefusal(c, res, after);
+    if (after !== null && !child) return;
     const root = c.who.contextRoot;
     const memberId = superIdOfMember(job.member);
+    const request = job.request as string;
     let replied = false;
     // The reply goes to the MEMBER's queue (never a user message there); main's question closes.
     await writeSuper(root, memberId, (s) => {
       if (!s.session) return;
       s.queue.push({
         id: newQueueId(), sessionId: s.session, kind: 'reply', state: 'pending', createdAt: Date.now(),
-        text: text.slice(0, MAX_REQUEST_TEXT), answers: item.answers as string, workOrigin: `main:${job.request}`,
+        text: text.slice(0, MAX_REQUEST_TEXT), answers: item.answers as string, workOrigin: `main:${request}`,
+        ...(child ? { promise: 'after' as const } : {}),
       });
+      if (child) markAwaitsMain(s, request);
       replied = true;
     });
     if (!replied) { refuse(res, 409, 'member_gone', 'that member has no Super record any more'); return; }
-    await writeSuper(root, c.superId, (s) => { const q = s.queue.find((x) => x.id === id); if (q) q.state = 'done'; });
+    await writeSuper(root, c.superId, (s) => {
+      const q = s.queue.find((x) => x.id === id); if (q) q.state = 'done';
+      if (child) linkChildReport(s, child, { member: job.member, request, team: job.id, at: Date.now() });
+    });
     void pumpSuper(root, memberId);
-    ok(res, { item: id, answered: true, member: job.member });
+    ok(res, { item: id, answered: true, member: job.member, ...(child ? { after: child } : {}) });
   },
   state: async (c, _b, res) => {
     const root = c.who.contextRoot;
@@ -2711,14 +3003,17 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     const testsOf = childTestMinutes(now);
     for (const [sid, ch] of Object.entries(c.state.children)) {
       const e = getChat(sid);
-      const bg = !!e && backgroundBusy(e, now);
-      const live = liveChildStatus(ch, e ? activityOf(e, now) : null, parkedSince(sid) !== null, bg);
+      // Open background shells (stopped, silent and server ones never count): `background` while
+      // its row has not settled; once its done went, the status is the plain activity and the
+      // count stays on the line (owner 2026-12-03: a finished child read `background` for good).
+      const bgCount = openShellCount(e, now);
+      const live = liveChildStatus(ch, e ? activityOf(e, now) : null, parkedSince(sid) !== null, bgCount > 0 && ch.row !== 'done');
       const { line: last, limit } = childLastLine(e?.lastAssistantText ?? [], live);
-      const bgSince = live === 'background' && e?.lastTurn ? Date.parse(e.lastTurn.endedAt) : Number.NaN;
+      const bgSince = bgCount > 0 && e?.lastTurn ? Date.parse(e.lastTurn.endedAt) : Number.NaN;
       const row = {
         status: live,
         // Its turn ended, its background work did not (super-sessiz-kalmaz D3a): how many and since when.
-        ...(live === 'background' ? { background: { count: e?.backgroundTasks ?? 0, ...(Number.isFinite(bgSince) ? { since: owedClock(bgSince) } : {}) } } : {}),
+        ...(bgCount > 0 && live !== 'gone' && live !== 'ended' && live !== 'parked' ? { background: { count: bgCount, ...(Number.isFinite(bgSince) ? { since: owedClock(bgSince) } : {}) } } : {}),
         // What it runs on: the tool (absent in the record = Claude) and the model its own
         // `system/init` reported, else the one it was started with (`default`: not known yet).
         tool: ch.tool ?? defaultToolId(),
@@ -2830,6 +3125,11 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       refuse(res, 409, 'adopted', 'that is the owner\'s own chat; it hands its work on only when he says so');
       return;
     }
+    // The project's first read runs isolated from the folder's own settings; a successor would not.
+    if (succeeds !== undefined && c.state.children[succeeds].firstRead === true) {
+      refuse(res, 409, 'first_read', 'the project\'s first read hands its work to no one; let it finish, or stop it and delegate anew');
+      return;
+    }
     // `--note "<line>"`: its Now line on the agenda, linked to the child it starts (pad.ts).
     let note = b.note === undefined ? undefined : cleanPadText(b.note);
     if (note === '') { refuse(res, 400, 'invalid_args', '--note is one line of text'); return; }
@@ -2873,7 +3173,10 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
         // written before the pending entry is dropped, and that entry outlasts the late answer's
         // handling, so one of the two always shows it).
         const fresh = await readSuperState(root, c.superId, superSanitizeOpts());
-        const twin = Object.entries(fresh.children).find(([sid, ch]) => sid !== succeeds && (ch.jobKey ?? (ch.sleep ? 'sleep' : undefined)) === jobKey && (isLiveChat(sid) || childIsLive(fresh, sid)));
+        // An ended child holds no job: a process running it again is the owner's own chat
+        // (ownersChat), never the Super's worker (field 2026-12-02: a forced end that came back
+        // refused every delegate of its job, --force too).
+        const twin = Object.entries(fresh.children).find(([sid, ch]) => sid !== succeeds && ch.endedAt === undefined && (ch.jobKey ?? (ch.sleep ? 'sleep' : undefined)) === jobKey && (isLiveChat(sid) || childIsLive(fresh, sid)));
         if (twin) {
           refuse(res, 409, 'already_running', `child ${twin[0]} already runs this job${job.sleep ? ' (one sleep at a time)' : ''}: message it with \`dreamcontext super send ${twin[0]} "<text>"\`, or wait for it; pass --force only to run the same job twice on purpose`, { child: twin[0] });
           return;
@@ -2949,13 +3252,18 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     const id = containerArg(c, b, res);
     if (!id) return;
     if (refusePinned(c, [id], res)) return;
+    // A side by side the OWNER set himself stays (owner 2026-12-06): the card waits as its own
+    // tab beside his, with a dot (queueCards), and the answer says so.
+    let waits: { at: number; of: number } | null = null;
     const state = await writeSuper(c.who.contextRoot, callerSuper(c), (s) => {
       const k = s.containers.find((x) => x.id === id);
       if (!k) return;
       k.place = 'float';
+      if (s.view.mode === 'half' && s.view.by === 'owner') { if (s.view.card !== id) waits = queueCards(s, [id]); return; }
       s.view = { mode: 'half', card: id };
+      if (s.presentQueue) s.presentQueue.items = s.presentQueue.items.filter((x) => !(x.cards.length === 1 && x.cards[0] === id));
     });
-    ok(res, { view: state.view });
+    ok(res, { view: state.view, ...(state.containers.some((k) => k.id === id) ? { where: pageWhere(state.view, id, waits, phoneWatching(state)) } : {}) });
   },
 
   present: async (c, b, res) => {
@@ -3010,7 +3318,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       kept = r.kept;
       presented = r;
     });
-    ok(res, { view: state.view, ...(kept ? { kept: 'owner_layout', note: OWNER_LAYOUT_NOTE } : {}), ...queuedPart(presented, ids) });
+    ok(res, { view: state.view, ...(kept ? { kept: 'owner_layout', note: OWNER_LAYOUT_NOTE } : {}), ...queuedPart(presented, ids, phoneWatching(state)) });
   },
 
   stack: async (c, b, res) => {
@@ -3138,7 +3446,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
   brief: async (c, b, res) => {
     const child = childArg(c, b, res);
     if (!child) return;
-    const line = oneLine(typeof b.line === 'string' ? b.line : '').slice(0, MAX_BRIEF);
+    const line = ownerBrief(oneLine(typeof b.line === 'string' ? b.line : '')).slice(0, MAX_BRIEF);
     if (!line) { refuse(res, 400, 'invalid_args', 'the reminder line is empty'); return; }
     // `--task <slug>` links the row to a task (it never replaces the task).
     const task = str(b.task);
@@ -3235,44 +3543,68 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     if (!requireHandedOver(c, res)) return;
     const child = childArg(c, b, res);
     if (!child) return;
-    const requestId = str(b.requestId);
-    if (!requestId || requestId.length > 200) { refuse(res, 400, 'invalid_args', 'name the question id'); return; }
-    if (phoneHeld(child)) { refusePhoneHeld(res); return; }
-    const pq = pendingRequest(getChat(child), requestId);
-    const asking = getChat(child)?.status === 'asking';
-    // FAIL CLOSED (D7): only the plain question the registry names right now. A permission is
-    // the owner's alone, whoever asks; anything else is stale.
-    if (pq && pq.requestId === requestId && pq.isPermission) {
-      refuse(res, 403, 'permission_refused', 'a permission request is not a question: a Bypass child\'s permission is answered with `dreamcontext super allow <child> <request> [--deny --why <text>]`; any other permission is the owner\'s alone');
-      return;
-    }
-    if (!asking || !pq || pq.requestId !== requestId || pq.isPermission || pq.toolName !== 'AskUserQuestion') {
-      refuse(res, 409, 'stale_request', 'that child is not asking this question any more');
-      return;
-    }
+    const given = str(b.requestId);
+    if (!given || given.length > 200) { refuse(res, 400, 'invalid_args', 'name the question id'); return; }
     const choices = Array.isArray(b.choices)
       ? (b.choices as unknown[]).filter((x): x is string => typeof x === 'string' && !!x.trim() && x.length <= 500).slice(0, 8)
       : [];
     const text = typeof b.text === 'string' && b.text.trim() ? b.text.slice(0, MAX_OWNER_TEXT) : undefined;
     if (!choices.length && !text) { refuse(res, 400, 'invalid_args', 'give an option label or --text'); return; }
-    // A label the card does not offer is refused HERE, by name, before any window or the server's
-    // fallback (field 2026-11-22: "Devam" for "Devam (önerilen)" came back as `no_window`, so the
-    // Super read a delivery failure and went on to `super send`).
-    const picks = pq.questions ? superAnswerPicks(pq.questions, choices, text) : null;
-    if (picks && !picks.ok) {
-      const labels = pq.questions!.map((q, i) => `${pq.questions!.length > 1 ? `question ${i + 1}: ` : ''}${q.options.map((o) => `"${o.label}"`).join(' | ')}`).join('; ');
-      // The labels are the child's own text: fenced (D10), cut BEFORE the fence so it stays whole.
-      refuse(res, 400, picks.error, `that answer does not fit the card; give the option label exactly as it reads, or --text for words of your own. The card's options: ${wrapUntrusted(vaultNameOf(c.who.contextRoot), labels.slice(0, 1500))}`);
+    const requestId = namedRequest(c, child, given, false, res);
+    if (!requestId) return;
+    const r = await answerChild(c, child, requestId, choices, text, res);
+    if (r) ok(res, { child, requestId, answered: true, ...(r.byServer ? { via: 'server' } : {}) });
+  },
+
+  // His written answer to one of his open questions (owner 2026-12-09: "yazılı cevap veriyorum,
+  // super o sorunun cevaplandığını anlayıp soruyu kapatsın"): the Super read his message against
+  // the question beside it (`<super-ask-still-open>`) and judged that it answers it. Its own `ask`
+  // closes everywhere; a child's question gets his words as its answer, then closes. Never a
+  // permission, a member's item or anything else: those have their own verbs.
+  'queue-answer': async (c, b, res) => {
+    if (!requireHandedOver(c, res)) return;
+    const id = str(b.item);
+    const item = id ? c.state.queue.find((q) => q.id === id) : undefined;
+    if (!item || !id) { refuse(res, 404, 'unknown_item', 'no such queue item (`dreamcontext super queue list`)'); return; }
+    const text = typeof b.text === 'string' ? b.text.trim().slice(0, MAX_OWNER_TEXT) : '';
+    if (!text) { refuse(res, 400, 'invalid_args', 'give his answer, in his own words'); return; }
+    if (item.kind !== 'ask' && item.kind !== 'question') {
+      refuse(res, 403, 'not_a_question', item.kind === 'member'
+        ? 'a member\'s question is answered with `super team answer <item> "<answer>"`'
+        : 'only a question to him (your own `super ask`, a child\'s question) is answered with his words; a permission is his alone, anything else closes with `super queue done`');
       return;
     }
-    const r = await sendSuperCommand(c.token, 'answer', { child, requestId, choices, ...(text ? { text } : {}), deadline: windowDeadline() });
-    // No window answered: the server answers the card itself, built as the window builds it.
-    const byServer = serverDelivers(r, () => answerByServer(child, requestId, (req) => questionResponse(req, choices, text)));
-    if (!r.ok && !byServer) { refuse(res, r.error === 'no_window' ? 409 : 200, r.error, 'the window did not answer the child'); return; }
+    if (item.state === 'done') { refuse(res, 409, 'already_closed', 'that question is closed already: nothing waits on it'); return; }
+    if (item.kind === 'question') {
+      if (!item.requestId) { refuse(res, 409, 'stale_request', 'that child is not asking this question any more'); return; }
+      if (!hasChild(c.state, item.sessionId)) { refuse(res, 403, 'not_your_child', 'only a question of one of your own children'); return; }
+      const r = await answerChild(c, item.sessionId, item.requestId, [], text, res);
+      if (!r) return;
+      await writeSuper(c.who.contextRoot, callerSuper(c), (s) => { settleAsks(s, [id]); });
+      void pumpSuper(c.who.contextRoot, callerSuper(c));
+      ok(res, { item: id, answered: true, child: item.sessionId, ...(r.byServer ? { via: 'server' } : {}) });
+      return;
+    }
     await writeSuper(c.who.contextRoot, callerSuper(c), (s) => {
-      for (const q of s.queue) if (q.sessionId === child && q.requestId === requestId && q.kind === 'question') q.state = 'done';
+      const q = s.queue.find((x) => x.id === id);
+      if (!q || q.kind !== 'ask' || q.state === 'done') return;
+      for (const r of Object.values(s.returnsAsked ?? {})) if (r.askId === id && r.answer === undefined) r.answer = 'done';
+      q.state = 'done';
+      settleAsks(s, [id]);
     });
-    ok(res, { child, requestId, answered: true, ...(byServer ? { via: 'server' } : {}) });
+    void pumpSuper(c.who.contextRoot, callerSuper(c));
+    ok(res, { item: id, answered: true });
+  },
+
+  // His message was about something else: the question beside it stays open, decided (it no
+  // longer holds his message's debt). Nothing else changes; the card still waits on him.
+  'queue-keep': async (c, b, res) => {
+    if (!requireHandedOver(c, res)) return;
+    const id = str(b.item);
+    const item = id ? c.state.queue.find((q) => q.id === id) : undefined;
+    if (!item || !id) { refuse(res, 404, 'unknown_item', 'no such queue item (`dreamcontext super queue list`)'); return; }
+    await writeSuper(c.who.contextRoot, callerSuper(c), (s) => { settleAsks(s, [id]); });
+    ok(res, { item: id, kept: item.state !== 'done' });
   },
 
   // A Bypass child's residual permission, answered by its Super (task super-bypass-taki…). The
@@ -3285,16 +3617,18 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       refuse(res, 403, 'not_your_child', 'only a permission of one of your own children (`dreamcontext super state` lists them)');
       return;
     }
-    const requestId = str(b.requestId);
-    if (!requestId || requestId.length > 200) { refuse(res, 400, 'invalid_args', 'name the permission request id'); return; }
+    const given = str(b.requestId);
+    if (!given || given.length > 200) { refuse(res, 400, 'invalid_args', 'name the permission request id'); return; }
     if (phoneHeld(child)) { refusePhoneHeld(res); return; }
     const chat = getChat(child);
-    const pq = pendingRequest(chat, requestId);
     // The live chat must be this project's too (the record alone is a same-user file).
     if (chat && chat.vault !== vaultNameOf(c.who.contextRoot)) {
       refuse(res, 403, 'not_your_child', 'only a permission of one of your own children (`dreamcontext super state` lists them)');
       return;
     }
+    const requestId = namedRequest(c, child, given, true, res);
+    if (!requestId) return;
+    const pq = pendingRequest(chat, requestId);
     if (!chat || !pq || !pq.isPermission) {
       refuse(res, 409, 'stale_request', 'that child is not asking this permission any more');
       return;
@@ -3324,7 +3658,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     });
     // No window answered (an app in the background, field 2026-11-13): the server answers the
     // request the child still holds open itself (`serverDelivers`).
-    const byServer = serverDelivers(r, () => answerByServer(child, requestId, (req) => permissionResponse(req, behavior, message)));
+    const byServer = serverDelivers(r, () => answerByServer(vaultNameOf(c.who.contextRoot), child, requestId, (req) => permissionResponse(req, behavior, message)));
     if (!r.ok && !byServer) { refuse(res, r.error === 'no_window' ? 409 : 200, r.error, 'the window did not answer the child'); return; }
     // The caller's own record (a member's Super closes its own child's item, never main's).
     await writeSuper(c.who.contextRoot, callerSuper(c), (s) => {
@@ -3480,6 +3814,9 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       : (b.show as unknown[]).filter((id) => c.state.containers.some((k) => k.id === id && isReadKind(k.kind))).length;
     const noReport = planReportRefusal(childMode, readShown);
     if (noReport) { refuse(res, 400, 'plan_report_missing', noReport); return; }
+    // The finding first (owner 2026-12-02): his card never comes before what it rests on.
+    const noFinding = c.state.session ? findingGate(c.state.session) : null;
+    if (noFinding) { refuse(res, 400, 'finding_missing', noFinding); return; }
     const prep = await prepareAskShow(c, b, res, images, c.state.children[child]?.worktree ?? dirname(c.who.contextRoot), child);
     if (!prep) return;
     // Asked inside an event turn: that turn renders in full for the owner (D8).
@@ -3491,6 +3828,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       if (q && q.kind === 'question' && q.state !== 'done') {
         q.state = 'escalated';
         q.superAsked = true;
+        q.superAskedAt = now;
         q.ownerText = text;
         if (batch) { q.batch = batch; noteOwnerBatch(s, batch); }
         shown = applyAskShow(s, q.id, prep, c.who.contextRoot, now, s.children[child] ? child : undefined);
@@ -3619,7 +3957,13 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     if (!rooms) { refuse(res, 503, 'telegram_unavailable', 'Telegram works only in the Mac app'); return; }
     const r = await rooms.say({ root: resolve(c.who.contextRoot), superId: c.superId }, request, text, files as string[]);
     if (!r.ok) { refuse(res, r.status, r.error, r.message); return; }
-    ok(res, { group: r.group, ...(r.notSent ? { notSent: r.notSent } : {}) });
+    // A member's result the egress judge did not pass (slack-izin-profili G1b): nothing reached
+    // the room; the owner holds it as a draft card.
+    // The runner's whole answer (RoomSayResult, owner-facing only): what went, what an earlier say
+    // already put there, and each part that did not go with its reason. Passed whole, so a field
+    // the runner adds never stops here again (owner 2026-12-14: a bare notSent with no reason).
+    const { ok: _ok, ...said } = r;
+    ok(res, said);
   },
   schedule: async (c, b, res) => {
     if (c.superId !== 'main') { refuse(res, 403, 'main_only', 'only the project\'s Super Agent sets the owner\'s scheduled jobs'); return; }
@@ -3721,7 +4065,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
         // Kept by the Super: a line the server moved is its own now (like `note done`), so the
         // "moved by itself" notice is never told again; the owner's hand mark stays.
         const { toldAt: _t, by, why: _w, ...rest } = p;
-        note = { ...rest, ...(by === 'owner' ? { by } : {}), at: Date.now() };
+        note = { ...unlinkIfJobOver(s, rest), ...(by === 'owner' ? { by } : {}), at: Date.now() };
         return note;
       });
     });
@@ -3731,16 +4075,23 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
   'note-done': async (c, b, res) => {
     const id = str(b.id);
     if (!id || !(c.state.pad ?? []).some((p) => p.id === id)) { refuse(res, 404, 'unknown_note', 'no such note (`dreamcontext super state` lists the pad)'); return; }
+    const reached = b.reached === undefined ? '' : cleanPadText(b.reached);
+    if (b.reached !== undefined && !reached) { refuse(res, 400, 'invalid_args', '--reached is one line: what is now true for him'); return; }
     let note: SuperPadItem | null = null;
+    let needs: SuperPadItem | null = null;
     await writeSuper(c.who.contextRoot, callerSuper(c), (s) => {
       const have = (s.pad ?? []).find((p) => p.id === id);
       if (!have) return;
+      // Checked inside the write, on the line as it stands now (a concurrent write may have moved it).
+      if (!reached && padDoneNeedsReached(have)) { needs = have; return; }
       // Done goes to the end of the pad (the newest finished line), stamped now. The super moved
       // it itself: no longer the server's or the owner's move.
-      const { by: _b, why: _w, toldAt: _t, ...mine } = have;
-      note = have.section === 'done' ? { ...mine } : { ...mine, section: 'done', at: Date.now() };
+      const { by: _b, why: _w, toldAt: _t, reached: had, ...mine } = have;
+      const said = reached || (have.section === 'done' ? had : undefined);
+      note = { ...mine, ...(have.section === 'done' ? {} : { section: 'done' as const, at: Date.now() }), ...(said ? { reached: said } : {}) };
       s.pad = [...(s.pad ?? []).filter((p) => p.id !== id), note];
     });
+    if (needs) { refuseNeedsReached(res, needs); return; }
     if (!note) { refuse(res, 404, 'unknown_note', 'no such note (`dreamcontext super state` lists the pad)'); return; }
     ok(res, { note });
   },
@@ -3758,15 +4109,22 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     const status = str(b.status);
     if (!status || !(PAD_STATUSES as readonly string[]).includes(status)) { refuse(res, 400, 'invalid_args', `status must be one of ${PAD_STATUSES.join(' | ')}`); return; }
     if (!id || !(c.state.pad ?? []).some((p) => p.id === id)) { refuse(res, 404, 'unknown_note', 'no such note (`dreamcontext super state` lists the pad)'); return; }
+    const reached = status === 'done' && b.reached !== undefined ? cleanPadText(b.reached) : '';
+    if (b.reached !== undefined && !reached) { refuse(res, 400, 'invalid_args', status === 'done' ? '--reached is one line: what is now true for him' : '--reached goes with done only'); return; }
     let note: SuperPadItem | null = null;
+    let needs: SuperPadItem | null = null;
     await writeSuper(c.who.contextRoot, callerSuper(c), (s) => {
       const have = (s.pad ?? []).find((p) => p.id === id);
       if (!have) return;
+      if (status === 'done' && !reached && padDoneNeedsReached(have)) { needs = have; return; }
       // The super set it itself: no longer the server's move. His own line keeps `by: 'owner'`.
-      const { why: _w, toldAt: _t, by, ...mine } = have;
-      note = { ...withPadStatus(mine, status as PadStatus, Date.now()), ...(ownerLine(have) && by ? { by } : {}) };
+      // A line already Done keeps the words it was closed with; one leaving Done drops them.
+      const { why: _w, toldAt: _t, by, reached: had, ...mine } = have;
+      const said = reached || (status === 'done' && have.section === 'done' ? had : undefined);
+      note = { ...unlinkIfJobOver(s, withPadStatus(mine, status as PadStatus, Date.now())), ...(ownerLine(have) && by ? { by } : {}), ...(said ? { reached: said } : {}) };
       s.pad = [...(s.pad ?? []).filter((p) => p.id !== id), note];
     });
+    if (needs) { refuseNeedsReached(res, needs); return; }
     if (!note) { refuse(res, 404, 'unknown_note', 'no such note (`dreamcontext super state` lists the pad)'); return; }
     ok(res, { note });
   },
@@ -3855,7 +4213,8 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     }
     const take = async () => machineGuards(wtRoot, root, homedir(), live);
     const { guards, warnings, root: realRoot } = await take();
-    const plan = await planSweep({ root: realRoot, guards, testTmp: await oldTestTmp(tmpdir()), warnings });
+    const testTmp = await scanTestTmp(tmpdir());
+    const plan = await planSweep({ root: realRoot, guards, testTmp: testTmp.remove, testTmpUnsure: testTmp.unsure, warnings });
     if (!apply) { ok(res, { dryRun: true, ...publicPlan(plan) }); return; }
     const fresh = (await take()).guards;
     // Each removal is re-checked right before it acts and written into its child's OWN record
@@ -3939,6 +4298,15 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
   resume: async (c, b, res) => {
     if (!requireHandedOver(c, res)) return;
     if (!requireMemberReady(c, res)) return;
+    // A child of its own the record pruned into history (a hand-over while a relaunch had cut it):
+    // back first, still its own (never the owner's): a running one as a running child, a stopped one
+    // as an ended child the usual resume reopens (field 2026-12-08).
+    const asked = str(b.child);
+    if (asked && SESSION_ID_RE.test(asked) && ownFormerChild(c.state, asked)) {
+      const running = isLiveChat(asked);
+      if (running && phoneHeld(asked)) { refusePhoneHeld(res); return; }
+      c.state = await writeSuper(c.who.contextRoot, c.superId, (s) => { reclaimFormerChild(s, asked, running); });
+    }
     const child = childArg(c, b, res);
     if (!child) return;
     if (b.full === true) {
@@ -4041,12 +4409,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
         await seedChildDeps(co.repo.path, co.worktree, co.branch);
       }
     }
-    let r = await sendSuperCommand(c.token, 'resume', { child, mode, model: model ?? '', effort: effort ?? '', title: ch.brief });
-    // No window at all: the server reopens its own recorded child itself (plan sirket-yavaslik D12).
-    if (!r.ok && r.error === 'no_window' && r.sent === false && ch.endedAt === undefined && windowGone(c.token)) {
-      const h = await startChildHeadless({ contextRoot: root, resumeId: child, mode, model, effort, mcp: ch.mcp ?? [], tool: ch.tool, member: memberOfSuperId(c.superId) });
-      if (h.ok) r = { ok: true, result: undefined };
-    }
+    const r = await reopenChild(c.token, { root, superId: c.superId, child, mode, model, effort, brief: ch.brief, mcp: ch.mcp ?? [], tool: ch.tool, sleep: ch.sleep === true });
       if (!r.ok) { refuse(res, r.error === 'no_window' ? 409 : 502, r.error, 'the window could not reopen the child'); return; }
       // What the window ACTUALLY started it with: a parked tab comes back as it was parked, so
       // the record holds that, never a request the window did not apply. An older window that
@@ -4199,8 +4562,11 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       refuse(res, 404, 'unknown_chat', 'not an open chat of this project (an Assistant, a Super Agent or a closed chat is never adopted)');
       return;
     }
+    // A child this Super started that was pruned into its history (never the owner's adopted
+    // chat): its own, taken back without his word (field 2026-12-08).
+    const own = ownFormerChild(c.state, sid);
     // Not a running child of yours: a chat you never started, or an ended child he reopened.
-    if (b.force !== true) {
+    if (b.force !== true && !own) {
       refuse(res, 409, 'owners_chat', 'that is the owner\'s own chat; adopt it only when he asks, with --force');
       return;
     }
@@ -4210,10 +4576,12 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     let container: string | null = null;
     const after = await writeSuper(root, c.superId, (s) => {
       if (phoneHeld(sid)) throw new PhoneHeldError(sid);
-      container = adoptChat(s, sid, brief);
+      container = adoptChat(s, sid, brief, Date.now(), own);
     });
     void pumpSuper(root, c.superId);
-    ok(res, { child: sid, adopted: true, ...cardOutcome(container, sid, after) });
+    // Its live edge now (K6): its crew handle has been up since its spawn, so what is held goes in.
+    void ownerCardLiveEdge(sid).catch(() => undefined);
+    ok(res, { child: sid, adopted: true, ...(own ? { own: true } : {}), ...cardOutcome(container, sid, after) });
   },
 
   'team-amend': async (c, b, res) => {
@@ -4270,7 +4638,11 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       return;
     }
     let cancelled = false;
-    await writeSuper(root, c.superId, (s) => { if (cancelTeamJob(s, j.id)) cancelled = true; });
+    await writeSuper(root, c.superId, (s) => {
+      if (cancelTeamJob(s, j.id)) cancelled = true;
+      // A child result promised to this job (`team answer --after`) is owed to nobody now.
+      if (cancelled) for (const ch of Object.values(s.children)) if (ch.reportTo?.team === j.id) delete ch.reportTo;
+    });
     if (!cancelled) { refuse(res, 409, 'already_closed', 'that job already ended: its done or stuck was told'); return; }
     // The member's own request closes too (with what waits on it). A member already working on it
     // hears the cancel as its own event, so it stops; what it already did it tells main itself.
@@ -4758,25 +5130,6 @@ export function sendLeadFor(contextRoot: string, child: string, ch: { tool?: str
   }
 }
 
-/**
- * THE fallback of every Super verb that writes into a child through the window (`super allow`,
- * `super answer`, `super send`; field 2026-11-13: with the app in the background the window
- * answered none of them for minutes). Only when the window delivered nothing: it never answered
- * (`no_window`), or it woke past the verb's `deadline` (`windowDeadline`) and refused it
- * (`expired`). Every one of these verbs carries that deadline, so a window waking later refuses
- * too and the server's delivery is the only one. `deliver`: the server's own, true when it went in.
- */
-function serverDelivers(r: WindowResult, deliver: () => boolean): boolean {
-  return !r.ok && (r.error === 'no_window' || r.error === 'expired') && deliver();
-}
-
-/** A request the child's own process still holds open, answered by the server (`respond` builds
- *  the answer from it as the window's card would, request-answer.ts, or refuses it). */
-function answerByServer(child: string, requestId: string, respond: (req: OpenRequest) => RequestResponse | null): boolean {
-  if (!pendingRequest(getChat(child), requestId)) return false;
-  return crewHandle(child)?.answerRequest?.(requestId, respond) === true;
-}
-
 /** A child's open request as `super state` shows it: the newest one its process waits on, with
  *  a question's words and option labels (fenced: a child's strings, D10). */
 function askingRow(e: ReturnType<typeof getChat>, vault: string): Record<string, unknown> | null {
@@ -4840,13 +5193,16 @@ const END_EXIT_GRACE_MS = 2000;
 /** `end`'s answer for several children: a refusal is never silent, `refused` lists them and `notEnded` + `warning` say so. */
 function endAnswer(results: EndResult[]): Record<string, unknown> {
   const refused = results.filter((x) => !x.ended);
+  // The background shells an end closed, each by its command and the pid it signalled.
+  const closed = results.filter((x) => x.ended && x.closedShells?.length).map((x) => ({ child: x.child, shells: x.closedShells }));
   return {
     ended: results.filter((x) => x.ended).map((x) => x.child), refused,
+    ...(closed.length ? { closedShells: closed } : {}),
     ...(refused.length ? { notEnded: true, warning: `${refused.length} child${refused.length === 1 ? ' was' : 'ren were'} NOT ended (${refused.map((x) => `${x.child}: ${x.reason ?? 'refused'}`).join('; ')}): they still run` } : {}),
   };
 }
 
-interface EndResult { child: string; ended: boolean; reason?: string; message?: string; background?: number; noProcess?: boolean }
+interface EndResult { child: string; ended: boolean; reason?: string; message?: string; background?: number; noProcess?: boolean; closedShells?: ClosedShell[] }
 
 /**
  * End one recorded child: park it with `end` (the window closes the tab, so no relaunch brings it
@@ -4854,11 +5210,19 @@ interface EndResult { child: string; ended: boolean; reason?: string; message?: 
  * ended: its card goes, its open queue items close, a done `ended` item records who, when and its
  * last brief. Closing the tab alone only drains: a running turn goes on for up to
  * CLOSE_LINGER_MS (field 2026-10-31: "ended" twice while the child kept editing its worktree).
- * A forced end also stops a child whose window never answered (its tab stays, showing the
- * exit). A child with no process is only recorded (a dormant tab of it is closed by the window when the
+ * A child whose window never answers (a socket the page abandoned, field 2026-12-04) is ended
+ * without it when it is idle, or forced: the chat process drains itself (agent-chat.ts
+ * `endUnanswered`) and its tab, if any, stays showing the exit. A child with no process is only recorded (a dormant tab of it is closed by the window when the
  * record arrives).
  */
 async function endChild(c: SuperCaller, sid: string, force: boolean): Promise<EndResult> {
+  // Held as ending from before the park until the record says ended (holdChatEnding): the closed
+  // tab is never reopened by the window in between.
+  const release = holdChatEnding(sid);
+  try { return await endChildHeld(c, sid, force); } finally { release(); }
+}
+
+async function endChildHeld(c: SuperCaller, sid: string, force: boolean): Promise<EndResult> {
   const ch = c.state.children[sid];
   if (!ch || sid === c.state.session) return { child: sid, ended: false, reason: 'unknown_child', message: 'not one of your children' };
   if (ch.endedAt !== undefined && !isLiveChat(sid)) return { child: sid, ended: true, reason: 'already' };
@@ -4866,28 +5230,42 @@ async function endChild(c: SuperCaller, sid: string, force: boolean): Promise<En
     return { child: sid, ended: false, reason: 'adopted', message: 'that is the owner\'s own chat; end it only when he asks, with --force' };
   }
   let noProcess = false;
+  let found: FoundShells = { closed: [], targets: [] };
   if (isLiveChat(sid)) {
+    // Its background shells (owner 2026-12-03): found in ITS process tree now, before the park
+    // (an exited `claude` orphans them out of that tree), closed once the end goes through. Every
+    // one it did not stop itself, silent or a server too: nothing it started outlives it.
+    if (!force) {
+      const shells = (getChat(sid)?.backgroundShells ?? []).filter((x) => !x.stopped);
+      found = findChildShells(findParkable(sid)?.pid, shells);
+    }
     const outcome = await parkChat(sid, 'super-end', { end: true, force }, END_PARK_CONTEXT).catch((): ParkOutcome => 'refused');
     if (outcome === 'background') {
-      // The process's roster, else the window's: it also sees agents the CLI does not track.
-      const n = findParkable(sid)?.backgroundTasks() ?? 0;
+      // Only a background AGENT refuses an end now (the process's roster, else the window's: it
+      // also sees agents the CLI does not track); its shells are closed by the end itself.
+      const n = findParkable(sid)?.backgroundAgents?.() ?? 0;
       return {
         child: sid, ended: false, reason: 'background', ...(n ? { background: n } : {}),
-        message: `${n ? `${n} background task${n === 1 ? '' : 's'} (a shell, a dev server or a sub-agent) still run` : 'an agent it started (a headless teammate) still runs'} in it and would die; wait for it, or pass --force only if the owner asked`,
+        message: `${n ? `${n} background agent${n === 1 ? '' : 's'} still run` : 'an agent it started (a headless teammate) still runs'} in it and would die; wait for it, or pass --force only if the owner asked`,
       };
     }
     const closing = outcome === 'parked' || outcome === 'drained' || outcome === 'already';
     if (!closing && !(force && outcome === 'no_answer')) {
       return { child: sid, ended: false, reason: outcome, message: END_REFUSALS[outcome] ?? 'the child was not ended' };
     }
+    // A shell whose process was no longer the same one is not signalled: it is listed without a pid
+    // (it ends with the child), never as closed by a signal it did not get.
+    const signalled = await signalShells(found.targets, { expect: found.args });
+    found = { ...found, closed: found.closed.map((x) => (x.pid !== null && !signalled.has(x.pid) ? { ...x, pid: null } : x)) };
     if (!await stopLiveChat(sid, { graceMs: force ? 0 : END_EXIT_GRACE_MS })) {
-      return { child: sid, ended: false, reason: 'still_running', message: 'its process survived the kill and it was not recorded as ended; check `dreamcontext super state` and try once more' };
+      // Its shells were already closed: say which, even though the child itself was not ended.
+      return { child: sid, ended: false, reason: 'still_running', message: 'its process survived the kill and it was not recorded as ended; check `dreamcontext super state` and try once more', ...(found.closed.length ? { closedShells: found.closed } : {}) };
     }
   } else {
     noProcess = true;
   }
   await recordEnded(superKey(c.who.contextRoot, c.superId), sid);
-  return { child: sid, ended: true, ...(noProcess ? { noProcess } : {}) };
+  return { child: sid, ended: true, ...(noProcess ? { noProcess } : {}), ...(found.closed.length ? { closedShells: found.closed } : {}) };
 }
 
 /**
@@ -4924,10 +5302,13 @@ export async function endSucceededChild(contextRoot: string, sid: string): Promi
   const s = await readSuperState(contextRoot, superSanitizeOpts());
   const ch = s.children[sid];
   if (!ch?.succeededBy || ch.endedAt !== undefined || ch.adopted) return false;
-  const outcome = await parkChat(sid, 'super-end', { end: true }, END_PARK_CONTEXT).catch((): ParkOutcome => 'refused');
-  if (outcome !== 'parked' && outcome !== 'drained' && outcome !== 'already') return false;
-  await recordEnded(contextRoot, sid);
-  return true;
+  const release = holdChatEnding(sid);
+  try {
+    const outcome = await parkChat(sid, 'super-end', { end: true }, END_PARK_CONTEXT).catch((): ParkOutcome => 'refused');
+    if (outcome !== 'parked' && outcome !== 'drained' && outcome !== 'already') return false;
+    await recordEnded(contextRoot, sid);
+    return true;
+  } finally { release(); }
 }
 
 /** Tests only. */
@@ -4955,15 +5336,24 @@ export async function retireChildren(contextRoot: string, sids: readonly string[
   for (const sid of sids) {
     if (!due(await readSuperState(contextRoot, superSanitizeOpts()), sid)) continue;
     if (isLiveChat(sid)) {
-      const outcome = await parkChat(sid, 'super-retire', { end: true }, END_PARK_CONTEXT).catch((): ParkOutcome => 'refused');
-      if (outcome !== 'parked' && outcome !== 'drained' && outcome !== 'already') continue;
-      // Its tab is closed now: recorded like `super end`, never left half ended.
-      if (await recordEnded(contextRoot, sid)) ended.push(sid);
+      const release = holdChatEnding(sid);
+      try {
+        const outcome = await parkChat(sid, 'super-retire', { end: true }, END_PARK_CONTEXT).catch((): ParkOutcome => 'refused');
+        if (outcome !== 'parked' && outcome !== 'drained' && outcome !== 'already') continue;
+        // Its tab is closed now: recorded like `super end`, never left half ended.
+        if (await recordEnded(contextRoot, sid)) ended.push(sid);
+      } finally { release(); }
       continue;
     }
     if (await recordEnded(contextRoot, sid, (s) => due(s, sid))) ended.push(sid);
   }
   return ended;
+}
+
+/** The finding-first refusal for a Super's question to the owner, naming which way it failed
+ *  (thinking only, text of an earlier turn, or none), else null. */
+function findingGate(session: string): string | null {
+  return findingFirstRefusal(wroteInTurn(session), thoughtInTurn(session), earlierTextHead(session));
 }
 
 /**
@@ -4972,7 +5362,7 @@ export async function retireChildren(contextRoot: string, sids: readonly string[
  * ask` (K8) both go through it: `o.onQueued` runs once the ask is really queued (never on a
  * refusal), `o.extra` rides on the answer.
  */
-async function askOwner(c: SuperCaller, b: Record<string, unknown>, res: ServerResponse, o: { onQueued?: (id: string) => Promise<void>; extra?: (id: string) => Record<string, unknown> } = {}): Promise<void> {
+async function askOwner(c: SuperCaller, b: Record<string, unknown>, res: ServerResponse, o: { onQueued?: (id: string) => Promise<void>; extra?: (id: string) => Record<string, unknown>; serverReport?: true } = {}): Promise<void> {
   if (!requireHandedOver(c, res)) return;
   const session = c.state.session as string;
   // A member's Super names whose work the question is about (`--for <item|owner>`, plan-r10 1);
@@ -5036,6 +5426,12 @@ async function askOwner(c: SuperCaller, b: Record<string, unknown>, res: ServerR
   // gibi diyor"); only an explicit --show of the cards it means stands in for that.
   const offCard = offCardReferences(spec, { shows: Array.isArray(b.show) && b.show.length > 0 && b.noShow !== true });
   if (offCard.length) { refuse(res, 400, 'off_card', offCardRefusal(offCard)); return; }
+  // The finding first (owner 2026-12-02): a card to HIM never comes before what it rests on. A
+  // question to the Super Agent is not his; a server-written card carries its own report.
+  if (!toMain && !o.serverReport && !sameOpen) {
+    const noFinding = findingGate(session);
+    if (noFinding) { refuse(res, 400, 'finding_missing', noFinding); return; }
+  }
   const { ownerText: raw, options } = askSummary(spec);
   if (toMain) { await askMainSuper(c, res, spec, raw, audience as `main:${string}`); return; }
   // Its pictures (task a-picture-question…): `--show`, else the option previews; nothing else.
@@ -5175,7 +5571,9 @@ async function returnsAsk(c: SuperCaller, b: Record<string, unknown>, res: Serve
   };
   const fresh: SuperCaller = { ...c, state: await readSuperState(root, callerSuper(c), superSanitizeOpts()) };
   const key = report.key;
+  // Its finding is the server's own (the card's description and its report): no turn text needed.
   await askOwner(fresh, { ask: spec, show: [opened] }, res, {
+    serverReport: true,
     onQueued: async (askId) => {
       await writeSuper(root, callerSuper(c), (s) => { s.returnsAsked = { ...(s.returnsAsked ?? {}), [topic]: { key, at: Date.now(), askId } }; });
     },
@@ -5192,11 +5590,18 @@ async function recordEnded(contextRoot: string, sid: string, guard?: (s: SuperSt
   /** The card items the end closes (sahip-karti-yerinde K2): their held results go to the Super. */
   let endedCards: SuperQueueItem[] = [];
   let worktree: string | undefined;
+  let promised: PromisedResult | null = null;
   await writeSuper(contextRoot, (s) => {
     const x = s.children[sid];
     if (!x || (guard && !guard(s))) return;
     done = true;
     worktree = x.worktree;
+    // A result it owed a member (`team answer --after`) is kept now: no done of it will come.
+    if (x.reportTo) {
+      const e = getChat(sid);
+      promised = { member: x.reportTo.member, request: x.reportTo.request, child: sid, event: x.row === 'done' ? 'done' : 'gone', text: (e?.lastAssistantText[e.lastAssistantText.length - 1] ?? '').trim() };
+      delete x.reportTo;
+    }
     x.endedAt = now;
     // Its job-list row rests in done (Bitti), never stuck or gone.
     setRow(x, 'done', undefined, now);
@@ -5220,6 +5625,8 @@ async function recordEnded(contextRoot: string, sid: string, guard?: (s: SuperSt
   // its kept form only; the receipts and their full forms leave with the item.
   // `contextRoot` is the record's own key here (a root names main, a member's key its record).
   if (endedCards.length) await ownerCardItemsLeft(contextRoot, endedCards).catch(() => undefined);
+  const kept = promised as PromisedResult | null;
+  if (kept) await sendPromisedResult(parseSuperKey(contextRoot).root, kept).catch(() => false);
   // K5: its clean worktree goes now (the branch stays); never awaited, never thrown to the end.
   if (done && worktree) void sweepEnded({ root: superWorktreeRoot(), contextRoot: parseSuperKey(contextRoot).root, only: worktree, trigger: 'end' });
   return done;
@@ -5400,6 +5807,11 @@ export function applyOwnerLayout(s: SuperState, body: Record<string, unknown>): 
     }
   };
   if (leave.length) { leaveGroups(s, leave); hold(leave, false); }
+  // Main's Scorecard (plan super-yildiz D8): his head chip names it; made here on his open, like
+  // the agenda, never seeded on main's record by any other write. A member's is always there.
+  const scorecardId = containerIdFor('member', MAIN_MEMBER_CARD_REF);
+  if (!s.member && !s.containers.some((x) => x.id === scorecardId)
+    && (cards as unknown[]).some((raw) => !!raw && typeof raw === 'object' && (raw as { id?: unknown }).id === scorecardId)) ensureMemberCards(s, 'main');
   for (const raw of cards as unknown[]) {
     const p = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
     const k = p && typeof p.id === 'string' ? (s.containers.find((x) => x.id === p.id) ?? s.groups.find((x) => x.id === p.id)) : undefined;
@@ -5965,7 +6377,7 @@ export const handleSuperOwedDrop = ownerRoute('owed');
 // ─── The first read (plan ilk-acilis C15) ─────────────────────────────────────────
 
 /** Why a first read did not start, as the window says it (C17). */
-export type FirstReadRefusal = 'not_eligible' | 'claude_not_ready' | 'super_off' | 'limited' | 'cap_full' | 'in_flight' | 'no_window' | 'failed';
+export type FirstReadRefusal = 'not_eligible' | 'claude_not_ready' | 'super_off' | 'limited' | 'cap_full' | 'in_flight' | 'no_window' | 'failed' | 'not_isolated';
 
 /** The 1 h ceiling past which a usage reading is too old to refuse on. */
 const USAGE_READ_CEILING_MS = 60 * 60_000;
@@ -5983,6 +6395,11 @@ export interface FirstReadDeps {
   claudeReady: () => Promise<boolean>;
   usage: () => Pick<UsageLimitsResponse, 'limits' | 'fetchedAtMs'>;
   now: () => number;
+  /** Can the read run isolated here (the app's plugin, no link inside the brain)? */
+  isolated: (root: string) => boolean;
+  /** How long a landing start waits for the Super's chat to come up, and how often it looks. */
+  landingWaitMs: number;
+  landingPollMs: number;
 }
 
 const defaultFirstReadDeps: FirstReadDeps = {
@@ -5995,6 +6412,10 @@ const defaultFirstReadDeps: FirstReadDeps = {
   },
   usage: () => readUsageLimits(resolveConfigDir(null)),
   now: Date.now,
+  isolated: (root) => firstReadPluginDir() !== null && !brainHasLink(root),
+  // Under the window's own request deadline (25 s), with room for the delegate's answer.
+  landingWaitMs: 12_000,
+  landingPollMs: 500,
 };
 let firstReadDeps: FirstReadDeps = defaultFirstReadDeps;
 /** Tests only. */
@@ -6024,8 +6445,9 @@ function requireFirstReadOwner(req: IncomingMessage, res: ServerResponse): boole
 
 /**
  * GET /api/super/first-read: `{ pending }` only (is the offer up for this project?), never the
- * marker's path. POST: start the read (C15), from the Start reading click only. No body field is
- * read. Main's Super only; vault-scoped.
+ * marker's path. POST: start the read (C15), from the Start reading click or the onboarding
+ * landing's one start; the only body field read is `trigger: "landing"`. Main's Super only;
+ * vault-scoped.
  */
 export async function handleSuperFirstReadGet(req: IncomingMessage, res: ServerResponse, _params: Params, contextRoot: string): Promise<void> {
   if (!requireFirstReadOwner(req, res)) return;
@@ -6040,7 +6462,12 @@ export async function handleSuperFirstReadGet(req: IncomingMessage, res: ServerR
 
 export async function handleSuperFirstReadPost(req: IncomingMessage, res: ServerResponse, _params: Params, contextRoot: string): Promise<void> {
   if (!requireFirstReadOwner(req, res)) return;
-  const r = await startFirstRead(contextRoot);
+  // `trigger: "landing"` (Next work K4): the onboarding landing's one start, the same route and
+  // checks as the click; it only waits for the Super's chat, which the landing has just started.
+  // Any other value, or none, is the click.
+  let body: Record<string, unknown> = {};
+  try { body = ((await parseJsonBody(req)) ?? {}) as Record<string, unknown>; } catch { body = {}; }
+  const r = await startFirstRead(contextRoot, body.trigger === 'landing' ? 'landing' : 'click');
   sendJson(res, r.ok ? 200 : 409, r);
 }
 
@@ -6057,29 +6484,46 @@ const FIRST_READ_WORDS: Record<FirstReadRefusal, string> = {
   in_flight: 'A first read is already running.',
   no_window: 'The app window did not open the reading.',
   failed: 'The reading could not start.',
+  not_isolated: 'The reading cannot run apart from this folder\'s own settings here.',
 };
 
 const refusal = (error: FirstReadRefusal): FirstReadStart => ({ ok: false, error, message: FIRST_READ_WORDS[error] });
 
 /** C15, in order: every refusal writes nothing; the claim is written where the start is recorded. */
-export async function startFirstRead(contextRoot: string): Promise<FirstReadStart> {
+export async function startFirstRead(contextRoot: string, trigger: 'click' | 'landing' = 'click'): Promise<FirstReadStart> {
   const root = dirname(contextRoot);
   const d = firstReadDeps;
   // 1. Refusals, each writing nothing.
   let eligible = false;
   try { eligible = d.eligible(root); } catch { eligible = false; }
   if (!eligible) return refusal('not_eligible');
+  // Every first read runs isolated (N1); one that cannot does not start, and the offer stays.
+  let isolated = false;
+  try { isolated = d.isolated(root); } catch { isolated = false; }
+  if (!isolated) return refusal('not_isolated');
   if (!(await d.claudeReady().catch(() => false))) return refusal('claude_not_ready');
-  let state: SuperState;
-  try { state = await readSuperState(contextRoot, 'main', superSanitizeOpts()); } catch { return refusal('super_off'); }
-  const token = state.enabled && state.session ? superTokenOfSession(state.session) : null;
-  const who = token ? identityOf(token) : null;
-  if (!token || !who) return refusal('super_off');
+  // The Super's chat token is minted by its spawn, after the landing's quiet hand-over resolved:
+  // a landing start waits for it (bounded); a click finds it there.
+  const superUp = async (): Promise<{ state: SuperState; token: string; who: NonNullable<ReturnType<typeof identityOf>> } | null> => {
+    let st: SuperState;
+    try { st = await readSuperState(contextRoot, 'main', superSanitizeOpts()); } catch { return null; }
+    const tk = st.enabled && st.session ? superTokenOfSession(st.session) : null;
+    const id = tk ? identityOf(tk) : null;
+    return tk && id ? { state: st, token: tk, who: id } : null;
+  };
+  let up = await superUp();
+  for (const until = d.now() + (trigger === 'landing' ? d.landingWaitMs : 0); !up && d.now() < until;) {
+    await new Promise((r) => setTimeout(r, d.landingPollMs));
+    up = await superUp();
+  }
+  if (!up) return refusal('super_off');
+  const { state, token, who } = up;
   if (usageLimitedNow(d.usage(), d.now())) return refusal('limited');
   const live = Object.values(state.children).some((ch) => ch.firstRead === true && ch.endedAt === undefined && ch.row !== 'done' && ch.row !== 'gone' && ch.row !== 'stuck');
   if (live || firstReadLockHeld(contextRoot)) return refusal('in_flight');
   // 2. The in-process lock.
   if (!takeFirstReadLock(contextRoot, firstReadLockMs())) return refusal('in_flight');
+  appendOpenLog('first_read_start', { trigger });
   // 3. The delegate core, captured (no HTTP reply of its own), never pooled.
   let status = 0;
   let json: Record<string, unknown> = {};
@@ -6154,6 +6598,42 @@ export function resumeChildAtReset(key: string, child: string): Promise<'ok' | '
   return reopenRecordedChild(key, child, { members: true });
 }
 
+/**
+ * THE reopen of a recorded child's conversation (`super resume` and the server's own reopens):
+ * the window's `resume` command, else the server's own start without a window.
+ *
+ * Field 2026-12-04: `super resume` on two headless children answered `no_window` ("the window
+ * could not reopen the child") while the app was open. Its window was HIDDEN: WebKit suspends the
+ * page, the frame is written (`sent: true`) and read minutes later, and only a window with NO
+ * socket (`sent: false`) fell back to the server's start. Like a delegate (`quick`), a resume the
+ * server can start itself now waits a few seconds for the window, then starts it; the frame
+ * carries a deadline, so a window that wakes past it opens nothing (`expired`).
+ * A `--tool` child rides only on the window's spawn: it keeps the long wait.
+ */
+async function reopenChild(token: string | null, o: {
+  root: string; superId: SuperId; child: string; mode: string; model?: string; effort?: string; brief: string; mcp: string[]; tool?: string; sleep?: boolean;
+}): Promise<WindowResult> {
+  const quick = delegateQuickOn && !o.tool;
+  const answerMs = Math.min(delegateQuickMs, delegateAnswerMs);
+  const sentAt = Date.now();
+  const r: WindowResult = token
+    ? await sendSuperCommand(token, 'resume', {
+      child: o.child, mode: o.mode, model: o.model ?? '', effort: o.effort ?? '', title: o.brief,
+      ...(quick ? { deadline: sentAt + answerMs } : {}),
+    }, quick ? { timeoutMs: answerMs + Math.min(delegateQuickGraceMs, delegateGraceMs) } : {})
+    : { ok: false, error: 'no_window', sent: false };
+  if (r.ok) return r;
+  // No window at all (plan sirket-yavaslik D12), or one asleep past the quick wait.
+  const noWindow = r.error === 'no_window' && r.sent === false && (!token || windowGone(token));
+  const asleep = quick && ((r.error === 'no_window' && r.sent === true) || r.error === 'expired');
+  if (!noWindow && !asleep) return r;
+  // The window began reopening it just before its deadline: that process is the child.
+  if (isLiveChat(o.child)) return { ok: true, result: undefined };
+  const h = await startChildHeadless({ contextRoot: o.root, resumeId: o.child, mode: o.mode, model: o.model, effort: o.effort, mcp: o.mcp, tool: o.tool, member: memberOfSuperId(o.superId), sleep: o.sleep === true });
+  appendOpenLog('resume_headless', { superId: o.superId, child: o.child.slice(0, 8), waitedMs: Date.now() - sentAt, window: r.error, sent: r.sent ?? null, ok: h.ok, ...(h.ok ? {} : { why: h.why }) });
+  return h.ok ? { ok: true, result: undefined } : r;
+}
+
 async function reopenRecordedChild(key: string, child: string, opts: { members: boolean }): Promise<'ok' | 'retry' | 'drop'> {
   if (isLiveChat(child)) return 'ok';
   const { root, superId } = parseSuperKey(key);
@@ -6172,13 +6652,7 @@ async function reopenRecordedChild(key: string, child: string, opts: { members: 
   const mode = ch.mode ?? 'basic';
   noteResuming(child, true);
   try {
-    let r: WindowResult = token
-      ? await sendSuperCommand(token, 'resume', { child, mode, model: ch.model ?? '', effort: ch.effort ?? '', title: ch.brief })
-      : { ok: false, error: 'no_window', sent: false } as WindowResult;
-    if (!r.ok && r.error === 'no_window' && r.sent === false && (!token || windowGone(token))) {
-      const h = await startChildHeadless({ contextRoot: root, resumeId: child, mode, model: ch.model, effort: ch.effort, mcp: ch.mcp ?? [], tool: ch.tool, member: memberOfSuperId(superId) });
-      if (h.ok) r = { ok: true, result: undefined } as WindowResult;
-    }
+    const r = await reopenChild(token, { root, superId, child, mode, model: ch.model, effort: ch.effort, brief: ch.brief, mcp: ch.mcp ?? [], tool: ch.tool, sleep: ch.sleep === true });
     if (!r.ok) return 'retry';
     if (superId === 'main' && !isLiveChat(child)) expectChild(root, child);
     return 'ok';
@@ -6189,6 +6663,7 @@ async function reopenRecordedChild(key: string, child: string, opts: { members: 
   }
 }
 setCutChildResumer(resumeCutChild);
+setBootChildReopener(resumeChildAtReset);
 
 /**
  * POST /api/super/browser (super-sag-panel C6, G1): the owner drives the Super panel's browser.

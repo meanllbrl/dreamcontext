@@ -42,9 +42,10 @@ import { trackChild } from '../lifecycle.js';
 import { claimOwnedPort } from '../owned-ports.js';
 import { launchTokenMatches, shellBundleId } from '../desktop-server-file.js';
 import { closeGateway, existingGateway, gatewayFor, runningWindowCount } from '../apps/gateway.js';
+import { forgetWidget } from '../apps/widget-service.js';
 import { readLauncherTheme } from './launcher.js';
 import { APP_ID_HEADER, APP_ID_RE, appRef, callerProjectRoot, getApp, getAppById, listApps, projectOfRecord, real, unregisterApp, updateApp, type AppRecord } from '../../lib/apps/registry.js';
-import { existingRuntime, forgetRuntime, runtimeFor, type AppRuntime, GATEWAY_SECRET_HEADER } from '../../lib/apps/supervisor.js';
+import { bumpAppsListRevision, existingRuntime, forgetRuntime, noteOwnerStop, runtimeFor, type AppRuntime, GATEWAY_SECRET_HEADER } from '../../lib/apps/supervisor.js';
 import { readManifest, ACTION_METHODS, effectOf, toolTimeoutSec, type AppAction, type ToolEffect } from '../../lib/apps/manifest.js';
 import { decodeClaim, RUN_HEADER, type CallClaim } from '../../lib/apps/call-claim.js';
 import { handedOverChildRoot, isSuperChild, isSuperSessionId, superOfSession } from '../../lib/super/store.js';
@@ -52,6 +53,7 @@ import { isSuperEventTurn } from '../../lib/super/inbox.js';
 import { getAutomation } from '../../lib/automations/store.js';
 import { jobStartedByOwner, runStartedByApp } from '../automation-job.js';
 import { safeAppPath } from '../../lib/apps/safe-path.js';
+import { WIDGET_LIMITS } from '../../lib/apps/widget/doc.js';
 import { appBundlePath, appHash, bundleIsStale, bundlePid, bundleRunState, ensureAppBundle, mayBuildBundle, mayRetireRunner, removeAppBundle, runnerBundleId, shellRunnerPath, shouldRefreshIdleBundle, type BundleInput } from '../../lib/apps/bundle.js';
 import { removeShots, pruneShots } from '../../lib/apps/shots.js';
 import { notifierIconPath, notifyViaBundle } from '../../lib/automations/notifier.js';
@@ -60,6 +62,7 @@ import { unpublishedCached, unpublishedChanges } from '../../lib/apps/share/publ
 import { shareStatus } from './apps-share.js';
 import { iconIssue, isDefaultIconCached, servableIcon } from '../../lib/apps/icon.js';
 import { appLogoPath, appLogoStamp, clearAppLogo } from '../../lib/apps/app-logo.js';
+import { appIconSource } from '../../lib/apps/icon-source.js';
 import { icnsToPng } from '../../lib/apps/icns-raster.js';
 import { sendPhotoFile } from './automations.js';
 import { configureGatewayW3 } from '../apps/gateway-w3.js';
@@ -139,6 +142,11 @@ function runtime(rec: AppRecord): AppRuntime {
     claimPort: (port) => claimOwnedPort(port),
     onPullHeld: (projectRoot) => retryAppPullRecovery(projectRoot),
   });
+}
+
+/** This module's runtime of an app (its home, login path and port claims): the widget service holds it awake. */
+export function appRuntimeOf(rec: AppRecord): AppRuntime {
+  return runtime(rec);
 }
 
 // Live links of an app (tunel-paylasim C6, C9): this module's home and runtime factory.
@@ -365,10 +373,33 @@ function memberState(rec: AppRecord, member: string): 'ready' | 'needs_approval'
 /** Who talks in this app, for the card and the frame. */
 export const findAppFor = (contextRoot: string, slug: string, res: ServerResponse): AppRecord | null => findApp(contextRoot, slug, res);
 
+// ─── App hosts (app-sabit-pwa): index.ts wires the App host store ───────────
+
+export interface AppHostHooks {
+  /** This Mac can open an App on its permanent address (C5 `phone.canOpen`). */
+  canOpen(rec: AppRecord): boolean;
+  /** The App was removed: its host store goes, its sockets are cut (C3, the two removal sites only). */
+  removed(hash: string): void;
+}
+
+let appHostHooks: AppHostHooks | null = null;
+
+export function configureAppHostHooks(next: AppHostHooks | null): void {
+  appHostHooks = next;
+}
+
+function forgetAppHost(hash: string): void {
+  try { appHostHooks?.removed(hash); } catch (e) { console.warn(`[apps] the App host of ${hash} was not removed: ${(e as Error).message}`); }
+}
+
 /** Stop everything an app runs before its folder moves (uninstall). The record stays. */
 export async function retireAppRuntime(rec: AppRecord): Promise<void> {
-  // First: its live links close, so no guest request can start the backend of an app going away.
+  // First: its live links close and its phone widget goes, so no guest request and no widget
+  // refresh can start the backend of an app going away (a restored app asks the owner again).
   void closeSharesFor(appShareKey(rec.hash), 'removed');
+  // Its permanent host and every session on it go (a restore from the trash gets a new key, D5).
+  forgetAppHost(rec.hash);
+  await forgetWidget(rec.hash, home);
   for (const id of stampAppRemoved(rec.hash, home)) void stopLiveChat(id).catch(() => { /* already gone */ });
   // Its folder (and with "delete data", its data folder) moves next: the backend's last save
   // lands first. Best effort: a backend that will not go is killed by stop()'s SIGKILL anyway.
@@ -442,6 +473,10 @@ function publicStatus(rec: AppRecord): Record<string, unknown> {
     tools: m.ok ? { count: m.manifest.actions.length, change: m.manifest.actions.filter((a) => effectOf(a) === 'change').length, audit: st?.tools?.state ?? 'unknown', missing: st?.tools?.missing ?? [] } : null,
     schedules: m.ok ? scheduleViews(home, rec) : [],
     mcp: m.ok ? mcpStates(rec, m.manifest.mcp) : [],
+    // It declares a phone widget (telefon-widget D7): the page shows its "Phone widget" button.
+    widget: m.ok && !!m.manifest.widgets?.length,
+    // How many (the card's button says "Telefon widget'ları (5)"; widget-coklu-gorsel W3).
+    widgets: m.ok ? m.manifest.widgets?.length ?? 0 : 0,
     ...shareStatus(rec),
   };
 }
@@ -771,7 +806,8 @@ export async function shootAppWindow(projectRoot: string, slug: string): Promise
 
 /**
  * "A newer local version is not published yet" (D11). Read from the cache only, so the list stays
- * fast; a miss is computed after the reply (one app at a time) and the page's next poll shows it,
+ * fast; a miss is computed after the reply (one app at a time) and bumps the `apps` change
+ * number, so the page's next read (the change hub) shows it,
  * the last answer for the same publish standing until then.
  * Never an error on the list: a failure reads as nothing to publish.
  */
@@ -787,13 +823,18 @@ function unpublishedField(rec: AppRecord): { unpublished?: boolean } {
   }
   return value ? { unpublished: true } : {};
 }
+let unpublishedMoved = false;
 function drainUnpublished(): void {
   const rec = unpublishedQueue[0];
   if (!rec) return;
-  try { unpublishedChanges(home, rec); } catch { /* the list reads nothing */ }
+  const before = unpublishedCached(rec).value;
+  let now = before;
+  try { now = unpublishedChanges(home, rec); } catch { /* the list reads nothing */ }
+  if (now !== before) unpublishedMoved = true;
   unpublishedPending.delete(rec.hash);
   unpublishedQueue.shift();
-  if (unpublishedQueue.length) setImmediate(drainUnpublished);
+  if (unpublishedQueue.length) { setImmediate(drainUnpublished); return; }
+  if (unpublishedMoved) { unpublishedMoved = false; bumpAppsListRevision(); }
 }
 
 export async function handleAppsList(req: IncomingMessage, res: ServerResponse, _p: Params, contextRoot: string): Promise<void> {
@@ -802,7 +843,8 @@ export async function handleAppsList(req: IncomingMessage, res: ServerResponse, 
     // of projects the owner exposed to it, by the project's name NOW (apps-tek-yer C2, G1, D10).
     const apps = listApps(home).filter((a) => isMacExposed(projectOfRecord(home, a)?.vault)).map((a) => {
       const s = publicStatus(a);
-      return { slug: s.slug, name: s.name, state: s.state, agent: s.agent, hasIcon: s.hasIcon, hash: s.hash, vault: s.vault, projectName: s.projectName };
+      // C5: "Telefonda aç" only where this Mac can put the App on its permanent address (no host, no key).
+      return { slug: s.slug, name: s.name, state: s.state, agent: s.agent, hasIcon: s.hasIcon, hash: s.hash, vault: s.vault, projectName: s.projectName, phone: { canOpen: appHostHooks?.canOpen(a) ?? false } };
     });
     sendJson(res, 200, { apps, macOnly: true });
     return;
@@ -1001,6 +1043,8 @@ export async function handleAppStop(req: IncomingMessage, res: ServerResponse, p
   const next = updateApp(home, rec.projectRoot, rec.slug, { stoppedByOwner: true }) ?? rec;
   const rt = existingRuntime(rec.hash);
   if (rt) { rt.setRecord(next); rt.stop(); }
+  // With no runtime the Stop is still an event: its App host leaves the set and its sockets are cut (C2, C5).
+  noteOwnerStop(next);
   await closeMcpClients(rec.hash);
   sendJson(res, 200, { ok: true, state: 'stopped' });
 }
@@ -1323,6 +1367,97 @@ type BackendCall =
   | { ok: true; status: number; type: string; text: string; ms: number }
   | { ok: false; http: number; code: string; message: string };
 
+/**
+ * Run one of an app's READ tools from the server itself (a phone widget's refresh, telefon-widget
+ * D2): the same checks as {@link handleAppCall} after its HTTP layer (`project_gone`,
+ * `app_stopped`, the tool listed and reading, the gate with the app's own project as caller) and
+ * the same {@link callBackend} with its call lease. A change tool is refused, never run.
+ * `params` (widget-coklu-gorsel D5): the App author's, from the manifest, sent as the GET query
+ * exactly as `apps do` sends a GET's input.
+ */
+export async function runAppReadTool(rec: AppRecord, toolId: string, params?: Readonly<Record<string, string | number | boolean>>): Promise<BackendCall> {
+  if (!projectOfRecord(home, rec)) return { ok: false, http: 409, code: 'project_gone', message: "The app's project is not on this Mac any more." };
+  if (rec.stoppedByOwner) return { ok: false, http: 409, code: 'app_stopped', message: 'The owner stopped this app.' };
+  const m = readManifest(rec.root);
+  if (!m.ok) return { ok: false, http: 409, code: 'bad_manifest', message: 'The app manifest has errors.' };
+  const action = m.manifest.actions.find((a) => a.id === toolId);
+  if (!action) return { ok: false, http: 404, code: 'unknown_action', message: `No tool "${toolId}".` };
+  let path = action.path;
+  const qs = params ? new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString() : '';
+  if (qs) path += (path.includes('?') ? '&' : '?') + qs;
+  const p = safeAppPath(path);
+  if (!p.ok) return { ok: false, http: 400, code: 'bad_path', message: p.reason };
+  const verdict = gateAppCall(join(rec.projectRoot, '_dream_context'), rec, m.manifest.actions, {
+    method: action.method, path: p.path, tool: action.id, confirm: false, claim: { class: 'spawned' } satisfies CallClaim, sessions: [], schedule: false,
+  }, { home });
+  if (!verdict.ok || verdict.effect !== 'read') return { ok: false, http: 403, code: 'not_a_read', message: 'A widget runs only a tool that reads.' };
+  return callBackend(rec, action.method, p.path, undefined, verdict.timeoutMs);
+}
+
+/** A widget image the Mac fetches: at most this many bytes, counted while streaming (D13). */
+export const WIDGET_IMAGE_MAX_BYTES = WIDGET_LIMITS.image.sourceMb * 1024 * 1024;
+const WIDGET_IMAGE_TIMEOUT_MS = 15_000;
+const WIDGET_IMAGE_TYPES = /^image\/(png|jpeg|webp|heic)$/i;
+
+export type BinaryRead = { ok: true; bytes: Buffer; type: string } | { ok: false; code: string };
+
+/**
+ * A widget doc's image (widget-coklu-gorsel D13, G5): a GET of the App's own backend through the
+ * gate, whose verdict must be a READ (an unlisted GET reads; a listed change tool on that route is
+ * refused, never run). Raw bytes, not {@link callBackend}'s text: an image content type only,
+ * at most 5 MB counted while streaming, 15 s (or the gate's shorter timeout), no redirect followed.
+ */
+export async function runAppReadBinary(rec: AppRecord, rawPath: string): Promise<BinaryRead> {
+  if (!projectOfRecord(home, rec)) return { ok: false, code: 'project_gone' };
+  if (rec.stoppedByOwner) return { ok: false, code: 'app_stopped' };
+  const m = readManifest(rec.root);
+  if (!m.ok) return { ok: false, code: 'bad_manifest' };
+  const p = safeAppPath(rawPath);
+  if (!p.ok) return { ok: false, code: 'bad_path' };
+  const verdict = gateAppCall(join(rec.projectRoot, '_dream_context'), rec, m.manifest.actions, {
+    method: 'GET', path: p.path, confirm: false, claim: { class: 'spawned' } satisfies CallClaim, sessions: [], schedule: false,
+  }, { home });
+  if (!verdict.ok || verdict.effect !== 'read') return { ok: false, code: 'not_a_read' };
+  const timeoutMs = Math.min(WIDGET_IMAGE_TIMEOUT_MS, verdict.timeoutMs);
+  const rt = runtime(rec);
+  await gatewayFor(rt);
+  const release = rt.acquireCall();
+  try {
+    await rt.ensureRunning();
+    const b = rt.backend;
+    if (!rt.manifest?.backend || !b) return { ok: false, code: 'backend_down' };
+    return await new Promise<BinaryRead>((resolve) => {
+      let done = false;
+      const end = (r: BinaryRead): void => { if (!done) { done = true; resolve(r); } };
+      const up = http.request({
+        host: '127.0.0.1', port: b.port, method: 'GET', path: p.path, agent: false, timeout: timeoutMs,
+        headers: { host: `127.0.0.1:${b.port}`, [GATEWAY_SECRET_HEADER]: rt.gatewaySecret, accept: 'image/*' },
+      }, (ur) => {
+        const type = String(ur.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+        // A redirect is not followed; anything but 200 with an image type is no image.
+        if (ur.statusCode !== 200 || !WIDGET_IMAGE_TYPES.test(type)) { ur.resume(); up.destroy(); end({ ok: false, code: ur.statusCode !== 200 ? `http_${ur.statusCode ?? 0}` : 'not_an_image' }); return; }
+        const chunks: Buffer[] = [];
+        let n = 0;
+        ur.on('data', (c: Buffer) => {
+          n += c.length;
+          if (n > WIDGET_IMAGE_MAX_BYTES) { up.destroy(); end({ ok: false, code: 'too_big' }); return; }
+          chunks.push(c);
+        });
+        ur.on('end', () => end({ ok: true, bytes: Buffer.concat(chunks), type }));
+        ur.on('error', () => end({ ok: false, code: 'backend_error' }));
+      });
+      const kill = setTimeout(() => { up.destroy(); end({ ok: false, code: 'call_timeout' }); }, timeoutMs);
+      kill.unref?.();
+      up.on('timeout', () => { up.destroy(); end({ ok: false, code: 'call_timeout' }); });
+      up.on('error', () => end({ ok: false, code: 'backend_error' }));
+      up.on('close', () => clearTimeout(kill));
+      up.end();
+    });
+  } finally {
+    release();
+  }
+}
+
 /** One request to an app's backend under a call lease: `apps call`, `apps do`, the Assistant's `app-do`. */
 async function callBackend(rec: AppRecord, method: string, path: string, value: unknown, timeoutMs: number): Promise<BackendCall> {
   const p = { path };
@@ -1377,8 +1512,12 @@ export async function handleAppDelete(req: IncomingMessage, res: ServerResponse,
   if (!rec) return;
   // An installed app leaves through Uninstall (to the trash, restorable), never half-removed.
   if (rec.origin === 'installed') { sendError(res, 409, 'use_uninstall', 'This app was installed from someone else: remove it with Uninstall on its card (it goes to the trash).'); return; }
-  // First: its live links close (before the stamp, the stop and forgetRuntime).
+  // First: its live links close and its phone widget goes (before the stamp, the stop and
+  // forgetRuntime), so nothing starts its backend again; a re-registered app asks the owner again.
   void closeSharesFor(appShareKey(rec.hash), 'removed');
+  // Its permanent host and every session on it go (a restore from the trash gets a new key, D5).
+  forgetAppHost(rec.hash);
+  await forgetWidget(rec.hash, home);
   // Its conversations read from now on and spawn nothing; the ones running end here.
   for (const id of stampAppRemoved(rec.hash, home)) void stopLiveChat(id).catch(() => { /* already gone */ });
   forgetRuntime(rec.hash);
@@ -1399,16 +1538,20 @@ export async function handleAppDelete(req: IncomingMessage, res: ServerResponse,
 export function appIconPath(contextRoot: string, slug: string, opts: { own?: boolean } = {}): string | null {
   const rec = getApp(home, projectRootOf(contextRoot), slug);
   if (!rec) return null;
-  // `own`: the app's own icon under the owner's logo (the Settings preview of "reset").
-  const logo = opts.own ? null : appLogoPath(home, rec.configId);
-  if (logo) return logo;
-  const m = readManifest(rec.root);
-  return m.ok ? servableIcon(m.manifest.icon) : null;
+  // The same source the phone's home-screen icon uses (icon-source.ts); an ICNS gets rasterised by the caller.
+  return servableIcon(appIconSource(home, rec, opts));
 }
 
 
 /** GET /api/apps/:slug/icon: the app's raster icon (allow-listed types, nosniff). */
 export async function handleAppIcon(req: IncomingMessage, res: ServerResponse, params: Params, contextRoot: string): Promise<void> {
+  if (isPhoneSocket(req)) {
+    // The phone's Apps tab draws the same icon, only for an App of a project exposed to it (as the list).
+    const rec = getApp(home, projectRootOf(contextRoot), params.slug);
+    if (!rec || !isMacExposed(projectOfRecord(home, rec)?.vault)) { sendError(res, 404, 'no_photo', 'This app has no icon.'); return; }
+    sendPhotoFile(res, appIconPath(contextRoot, params.slug, { own: false }) ?? await appIcnsRaster(contextRoot, params.slug), req);
+    return;
+  }
   if (!requireLocalDesktop(req, res)) return;
   const own = new URL(req.url ?? '/', 'http://x').searchParams.get('own') === '1';
   sendPhotoFile(res, appIconPath(contextRoot, params.slug, { own }) ?? await appIcnsRaster(contextRoot, params.slug), req);
