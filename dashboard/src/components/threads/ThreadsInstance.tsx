@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createInstanceQueryClient, registerInstanceClient, setInstanceActive } from '../../lib/instanceQueryClient';
 import { useChangeFeed } from '../../hooks/useChangeFeed';
 import { useI18n } from '../../context/I18nContext';
-import { useRetryThreadsFeed, useRetryThreadsUnread, useThreadSay, useThreadsFeed, useThreadsUnreadQuery } from '../../hooks/useThreads';
+import { useMarkThreadsSeen, useRetryThreadsFeed, useRetryThreadsUnread, useThreadSay, useThreadsFeed, useThreadsUnreadQuery } from '../../hooks/useThreads';
 import { ThreadsFeed } from './ThreadsFeed';
 import { ThreadsThreadPanel } from './ThreadPanel';
 import { ChannelComposer } from './ChannelComposer';
@@ -115,6 +115,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   }, [nonce]);
 
   const unreadQ = useThreadsUnreadQuery();
+  const markSeen = useMarkThreadsSeen();
   const retryUnread = useRetryThreadsUnread();
   const summary = unreadQ.data;
   const channels = useMemo(() => summary?.channels ?? [], [summary]);
@@ -246,6 +247,8 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
         loading={feedQ.isPending}
         error={feedQ.isError}
         intro={channel ? <ChannelIntro channel={channel} onEdit={() => setDialog({ kind: 'details', edit: 'purpose' })} /> : undefined}
+        holdSeen={effective.unreadOnly}
+        onSeen={markSeen.mutateAsync}
         empty={effective.unreadOnly ? t('threads.feed.noUnread') : t('threads.feed.empty')}
         composer={channel?.archived ? undefined : <ChannelComposer key={channel?.id ?? 'all'} channel={channel ? { id: channel.id, name: channel.name } : null} short={phone} />}
       />

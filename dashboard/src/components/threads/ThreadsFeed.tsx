@@ -1,9 +1,10 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import { useSeenPosts, type SeenItem } from '../../hooks/useSeenPosts';
 import { useI18n } from '../../context/I18nContext';
 import { ThreadFace, ThreadPostMessage, type ThreadRowAuthor } from './ThreadMessage';
 import {
   channelDisplay, fileCard, handedLine, hhmm, initials, isHidden, kindLabel, lastReplyLabel, ownerAuthor, postChannel, replyFoot, rowAuthor,
-  streamItems, tintSlot, type ChannelSummary, type FeedAuthor, type FeedPost, type FeedReply,
+  firstUnreadRef, streamItems, tintSlot, unreadSignature, withSeenHeld, type ChannelSummary, type FeedAuthor, type FeedPost, type FeedReply,
 } from './threadsModel';
 import { followBottom, gliding } from '../../hooks/useChatScroller';
 
@@ -86,7 +87,7 @@ const AT_BOTTOM_PX = 48;
  * criterion 14); empty. A new post moves the view to the bottom only when the owner was already
  * there: reading older posts, he stays where he is.
  */
-export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRetry, loading, error = false, intro, empty, composer }: {
+export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRetry, loading, error = false, intro, empty, composer, holdSeen = false, onSeen }: {
   posts: readonly FeedPost[];
   channels: readonly ChannelSummary[];
   selectedRef: string | null;
@@ -100,10 +101,33 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   empty: string;
   /** The channel's own message box (`ChannelComposer`); absent (an archived channel): the note bar. */
   composer?: ReactNode;
+  /** An Unreads-only list: rows he saw here stay (read) until he leaves the view. */
+  holdSeen?: boolean;
+  /** Rows seen on screen long enough (`useSeenPosts`), in one batch: the caller marks them read.
+   *  Absent: nothing is watched. */
+  onSeen?(items: SeenItem[]): Promise<unknown> | void;
 }) {
   const { t, locale } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const items = useMemo(() => streamItems(posts, new Date(), t, locale), [posts, t, locale]);
+  // Seen on screen = read (no click): the unread rows in view long enough go read in one batch.
+  const seenRefs = useRef(new Set<string>());
+  useSeenPosts(scrollRef, onSeen ? unreadSignature(posts) : '', (batch: SeenItem[]) => {
+    for (const i of batch) seenRefs.current.add(i.ref);
+    return onSeen?.(batch);
+  });
+  const held = useRef(new Map<string, FeedPost>());
+  const shown = useMemo(() => {
+    if (!holdSeen) { held.current.clear(); return posts; }
+    const out = withSeenHeld(posts, held.current, seenRefs.current);
+    for (const p of posts) held.current.set(p.ref, p);
+    return out;
+  }, [posts, holdSeen]);
+  // The "New" line stays where it was when the view opened (rows going read never move it);
+  // a view that opened with nothing unread takes the first unread post that arrives.
+  const newRef = useRef<string | null>(null);
+  if (newRef.current === null) newRef.current = firstUnreadRef(shown);
+  const anchor = newRef.current;
+  const items = useMemo(() => streamItems(shown, new Date(), t, locale, anchor), [shown, t, locale, anchor]);
   // Was the view at the bottom before this render's posts landed? Read on every scroll, so the
   // answer is the owner's, not the new content's.
   const atBottom = useRef(true);
@@ -139,8 +163,8 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
             </div>
           ))}
           {intro}
-          {loading && posts.length === 0 && <p className="th-empty" role="status">{t('threads.loading')}</p>}
-          {!loading && !error && posts.length === 0 && <p className="th-empty" data-testid="threads-feed-empty">{empty}</p>}
+          {loading && shown.length === 0 && <p className="th-empty" role="status">{t('threads.loading')}</p>}
+          {!loading && !error && shown.length === 0 && <p className="th-empty" data-testid="threads-feed-empty">{empty}</p>}
           {items.map((it) => {
             if (it.kind === 'day') return <div key={it.key} className="th-day"><span>{it.label}</span></div>;
             if (it.kind === 'new') return <div key={it.key} className="th-new" data-testid="threads-new-line"><span>{t('threads.new')}</span></div>;
@@ -157,6 +181,7 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
                 files={files}
                 priority={post.priority === 'priority'}
                 unread={post.unread}
+                seen={{ ref: post.ref, lastId: post.lastId }}
                 selected={post.ref === selectedRef}
                 onOpen={() => onOpen(post.ref)}
                 footer={<PostFooter post={post} channels={channels} onOpen={() => onOpen(post.ref)} />}
