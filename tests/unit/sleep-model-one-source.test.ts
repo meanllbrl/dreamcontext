@@ -73,8 +73,10 @@ describe('Settings › Sleep waits for the machine setting', () => {
     expect(classic).toMatch(/const saveTrigger = \(\) => \{\n\s+if \(!loaded\) return;/);
   });
 
-  it('an unreadable setting says why next to the switch', () => {
-    expect(classic).toContain("why={auto?.unreadable ? t('settings.sleep.auto_unreadable') : undefined}");
+  it('an unreadable setting says why next to the switch, as a warning on a switch that still works (not passive)', () => {
+    expect(classic).toContain("hint={auto?.unreadable ? t('settings.sleep.auto_unreadable') : t('settings.sleep.auto_toggle_hint')}");
+    expect(classic).toContain("tone={auto?.unreadable ? 'warn' : 'default'}");
+    expect(classic).not.toContain('why={auto?.unreadable');
     expect(i18n).toContain("'settings.sleep.auto_unreadable':");
   });
 

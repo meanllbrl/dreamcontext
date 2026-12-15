@@ -175,7 +175,8 @@ function AutoSleepBlock(): JSX.Element {
     <SettingGroup title={t('settings.sleep.auto')} note={t('settings.sleep.auto_note')}>
       <SettingRow
         title={t('settings.sleep.auto_toggle')}
-        hint={t('settings.sleep.auto_toggle_hint')}
+        hint={auto?.unreadable ? t('settings.sleep.auto_unreadable') : t('settings.sleep.auto_toggle_hint')}
+        tone={auto?.unreadable ? 'warn' : 'default'}
         more={t('settings.sleep.auto_more')}
         control={
           // Until the setting is read, the screen shows the defaults: a toggle then would write
@@ -186,7 +187,6 @@ function AutoSleepBlock(): JSX.Element {
             onChange={(next) => set({ enabled: next, trigger })}
           />
         }
-        why={auto?.unreadable ? t('settings.sleep.auto_unreadable') : undefined}
         status={<SaveMark state={save.state} />}
       />
 
