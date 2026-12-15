@@ -211,6 +211,34 @@ describe('reviewedEventSet: every mark counts, not only the latest (C4)', () => 
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
+  it('diverged Macs with the SAME name, and a later mark carrying the other Mac\'s commit: every tip counts (r2)', () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'w2s-tips-')));
+    try {
+      const git = (...a: string[]) => execFileSync('git', a, { cwd: root, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] });
+      git('init', '-q');
+      git('config', 'user.email', 't@t'); git('config', 'user.name', 't');
+      mkdirSync(join(root, 'core'));
+      writeFileSync(join(root, 'core', 'records.jsonl'), '');
+      git('add', '-A'); git('commit', '-qm', 'base');
+      const base = git('rev-parse', 'HEAD').trim();
+      const eA = ev({ at: '2026-12-15T10:00:00Z' });
+      writeFileSync(join(root, 'core', 'records.jsonl'), `${JSON.stringify(eA)}\n`);
+      git('add', '-A'); git('commit', '-qm', 'Mac A has eA');
+      const cA = git('rev-parse', 'HEAD').trim();
+      git('checkout', '-q', base);
+      const eB = ev({ at: '2026-12-15T10:05:00Z' });
+      writeFileSync(join(root, 'core', 'records.jsonl'), `${JSON.stringify(eB)}\n`);
+      git('add', '-A'); git('commit', '-qm', 'Mac B has eB, never pulled cA');
+      const cB = git('rev-parse', 'HEAD').trim();
+      const mark = (at: string, commit: string) => ({ ...ev({ at, by: 'sleep' }), id: 'review', ev: 'reviewed', commit, reviewedEids: [], coordinator: { mac: 'MacBook-Pro' } } as unknown as RecordEvent);
+      // A sleeps on cA, B (same name) on cB, then A's capped sleep keeps the latest mark's commit, cB.
+      const fold = foldRecords([eA, eB, mark('2026-12-15T11:00:00Z', cA), mark('2026-12-15T11:30:00Z', cB), mark('2026-12-15T12:00:00Z', cB)]);
+      const set = reviewedEventSet(root, fold)!;
+      expect(set.has(eA.eid)).toBe(true);
+      expect(set.has(eB.eid)).toBe(true);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   it('no mark yet: null (the score falls back to this Mac\'s last sleep)', () => {
     expect(reviewedEventSet('/nonexistent/_dream_context', foldRecords([ev({})]))).toBeNull();
   });

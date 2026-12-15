@@ -558,42 +558,55 @@ export function brainDiffLinesSince(contextRoot: string, commit: string): number
 }
 
 /**
- * Every event any review mark covers (C4, end review: a mark from another Mac must not undo
- * one from this Mac): the union over all marks of the ids each names, plus the events held at the
- * commit of each Mac's newest mark (a Mac's older commits are ancestors of its newer one, so
- * their events are already in it; one `git show` per Mac, not per sleep). A mark from before the
- * id lists, whose commit git cannot read, covers the events up to its own time. Null when no
+ * Every event any review mark covers (C4, end review r1+r2: no mark may undo another, whatever
+ * Mac wrote it, however the Macs are named): the union over all marks of the ids each names, plus
+ * the events held at EVERY mark's commit. Commits one of the others already contains add nothing,
+ * so only the tips (`git merge-base --independent`, one call) are read: one `git show` per
+ * diverged tip, not per sleep. Grouping by Mac is never trusted (two Macs can share a name, and a
+ * capped packet's mark can carry another Mac's commit). A mark whose commit git cannot read and
+ * that names no ids (from before the id lists) covers the events up to its own time. Null when no
  * sleep has run yet.
  */
 export function reviewedEventSet(contextRoot: string, fold: Fold): Set<string> | null {
   if (fold.reviews.length === 0) return null;
-  const macOf = new Map<string, string>();
-  for (const e of fold.events) {
-    if (e.ev !== 'reviewed') continue;
-    macOf.set(e.eid, (e as RecordEvent & { coordinator?: { mac?: string | null } }).coordinator?.mac ?? '');
-  }
   const out = new Set<string>();
-  const newest = new Map<string, ReviewMark>();
+  const commits = new Set<string>();
   for (const r of fold.reviews) {
     out.add(r.eid);
     for (const x of r.reviewedEids ?? []) out.add(x);
-    newest.set(macOf.get(r.eid) ?? '', r); // oldest first: the last one of a Mac wins
+    if (/^[0-9a-f]{7,64}$/i.test(r.commit)) commits.add(r.commit);
   }
-  const legacyCut = (r: ReviewMark): void => {
+  const read = new Map<string, Set<string> | null>();
+  const tips = independentCommits(contextRoot, [...commits]);
+  for (const c of tips) read.set(c, eidsAtCommit(contextRoot, c));
+  for (const c of tips) { const at = read.get(c); if (at) for (const e of at) out.add(e); }
+  // A mark from before the id lists, whose commit is unreadable: its time is the only bound left.
+  for (const r of fold.reviews) {
+    if (r.reviewedEids) continue;
+    // A commit no tip was read for is contained in one (only commits git knows can drop out).
+    const readable = commits.has(r.commit) && (tips.includes(r.commit) ? read.get(r.commit) !== null : true);
+    if (readable) continue;
     const at = Date.parse(r.at);
     for (const e of fold.events) if (Date.parse(e.at) <= at) out.add(e.eid);
-  };
-  for (const r of newest.values()) {
-    const atCommit = eidsAtCommit(contextRoot, r.commit);
-    if (atCommit) for (const e of atCommit) out.add(e);
-    else if (!r.reviewedEids) legacyCut(r);
-  }
-  // A legacy mark (no id list) that is not its Mac's newest still covers what it covered.
-  for (const r of fold.reviews) if (!r.reviewedEids && !([...newest.values()].includes(r))) {
-    const atCommit = eidsAtCommit(contextRoot, r.commit);
-    if (atCommit) for (const e of atCommit) out.add(e); else legacyCut(r);
   }
   return out;
+}
+
+/**
+ * The commits of `list` that no other commit of `list` contains (their events hold every other's).
+ * When git cannot say (no repo, an unknown commit), every commit is its own tip, so nothing is lost.
+ */
+function independentCommits(contextRoot: string, list: string[]): string[] {
+  if (list.length <= 1) return list;
+  const known = list.filter((c) => gitOut(contextRoot, ['cat-file', '-e', `${c}^{commit}`]) !== null);
+  const unknown = list.filter((c) => !known.includes(c));
+  if (known.length <= 1) return [...known, ...unknown];
+  const tips = gitOut(contextRoot, ['merge-base', '--independent', ...known]);
+  const parsed = tips ? tips.split('\n').map((x) => x.trim()).filter(Boolean) : null;
+  if (!parsed || parsed.length === 0) return list;
+  // merge-base prints full ids; map them back to the marks' spelling.
+  const back = parsed.map((full) => known.find((c) => full.startsWith(c.toLowerCase()) || full === c) ?? full);
+  return [...back, ...unknown];
 }
 
 /**
