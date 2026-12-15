@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { ApiClient, RequestError, agentFileUrl, projectLogoUrl } from '../../api/client';
+import { ApiClient, RequestError, projectLogoUrl } from '../../api/client';
 import { useI18n } from '../../context/I18nContext';
 import { haptic } from '../../lib/haptics';
 import { PHONE_HOLD_CLASS, noContextMenu, swallowNextClick } from '../../lib/phoneHold';
@@ -487,7 +487,7 @@ function WidgetMenu({ m, out, homeScreen, asleep, now, readAt, logos, busy, err,
               <button type="button" role="menuitem" className="pg-info-row pg-msg-row pg-wd-home" disabled={noFixed || hidden || busy !== null || it.state === 'stopped'} onClick={onHome} data-testid="pg-wd-home">
                 <span className="pg-wd-row-tx">
                   <span className="pg-info-row-l">{busy === 'home' ? t('phone.widgets.menu.preparing') : withParam || (it.lab && it.installed) ? t('phone.widgets.menu.reinstall') : t('phone.widgets.menu.home')}</span>
-                  {noFixed ? <small>{t('phone.widgets.menu.noFixed')}</small> : it.oldCopy && homeScreen.dc === 'ok' ? <small data-testid="pg-wd-old-copy">{t('phone.widgets.menu.oldCopy')}</small> : null}
+                  {noFixed ? <small>{t('phone.widgets.menu.noFixed')}</small> : it.oldCopy && homeScreen.dc === 'ok' ? <small data-testid="pg-wd-old-copy">{t(it.agents ? 'phone.widgets.menu.oldAgents' : 'phone.widgets.menu.oldCopy')}</small> : null}
                 </span>
                 <PgIcon name="phone" size={20} />
               </button>

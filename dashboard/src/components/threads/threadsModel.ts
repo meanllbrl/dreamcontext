@@ -49,6 +49,8 @@ export interface FeedAuthor {
   name: string;
   /** A run's agent slug (the agent its automation calls); absent otherwise and from an older server. */
   agent?: string;
+  /** A run's agent is a global agent (its own posts are kind `global`); absent: a member, or an older server. */
+  agentGlobal?: true;
   /** Its face, the one the Team page draws (absent for the Super, and from an older server). */
   face?: AgentFace;
   /** Its photo: the agent slug `/api/agents/:slug/photo` serves and the file's stamp. */

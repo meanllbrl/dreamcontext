@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  conversationItems, conversationOf, filterRows, replyTarget, snippetOf, threadsByAgent, unreadMark, SNIPPET_MAX,
+  conversationItems, conversationOf, filterRows, isOtherSpeaker, replyTarget, snippetOf, threadsByAgent, unreadMark, SNIPPET_MAX,
 } from '../../dashboard/src/components/threads/phoneThreadsModel.js';
 import type { FeedAuthor, FeedPost } from '../../dashboard/src/components/threads/threadsModel.js';
 
@@ -108,5 +108,61 @@ describe('conversationItems (D9)', () => {
   it('the composer answers the newest agent post', () => {
     const mine = post(OWNER, '2026-12-15T09:00:00Z');
     expect(replyTarget([a, c, mine])?.ref).toBe(c.ref);
+  });
+});
+
+describe('review r1 fixes', () => {
+  const ADA: FeedAuthor = { kind: 'member', slug: 'ada', name: 'Ada' };
+  const BOB: FeedAuthor = { kind: 'member', slug: 'bob', name: 'Bob' };
+  const handed = (target: string) => [{ id: 'h', target, intent: 'job' as const, at: '2026-12-15T09:00:00Z', state: 'answered' as const, events: [] }];
+
+  it('one-agent-one-conversation-key: a global agent and a run that calls it are ONE row', () => {
+    const runAtlas: FeedAuthor = { kind: 'run', slug: 'atlas-weekly', name: 'Atlas', agent: 'atlas', agentGlobal: true };
+    const oldServerRun: FeedAuthor = { kind: 'run', slug: 'atlas-daily', name: 'Atlas', agent: 'atlas' };
+    const { rows } = threadsByAgent([post(GLOBAL, '2026-12-14T10:00:00Z'), post(runAtlas, '2026-12-15T03:00:00Z', { unread: true }), post(oldServerRun, '2026-12-15T04:00:00Z')]);
+    expect(rows.map((r) => r.id)).toEqual(['global:atlas']);
+    expect(rows[0]).toMatchObject({ unread: 1, kind: 'global' });
+    expect(rows[0].posts).toHaveLength(3);
+    // A member run stays the member's.
+    expect(conversationOf(post(RUN_DOC, '2026-12-15T03:00:00Z'))?.id).toBe('member:darwin@orchard');
+  });
+
+  it('phone-read-path: his unread post (tagged an agent, it answered) has ONE marking bubble and the divider counts it', () => {
+    const mine = post(OWNER, '2026-12-15T09:00:00Z', {
+      handed: handed('member:orchard/ada'), unread: true,
+      replies: [{ ref: 'ry', project: 'orchard', author: ADA, id: 'e9', at: '2026-12-15T09:30:00Z', text: 'On it.', entries: [] }],
+    });
+    const older = post(ADA, '2026-12-15T08:00:00Z');
+    const { rows } = threadsByAgent([older, mine]);
+    expect(rows[0]).toMatchObject({ id: 'member:ada@orchard', unread: 1 });
+    const items = conversationItems(rows[0].posts);
+    const marked = items.filter((i) => (i.kind === 'mine' || i.kind === 'reply') && i.seen);
+    expect(marked).toHaveLength(1);
+    expect(marked[0]).toMatchObject({ kind: 'reply', text: 'On it.', seen: { ref: mine.ref, last: mine.lastId } });
+    // The divider sits right above the answer, and counts the same set as the row's pill.
+    const at = items.findIndex((i) => i.kind === 'unread');
+    expect(items[at]).toMatchObject({ count: 1 });
+    expect(items[at + 1]).toBe(marked[0]);
+    // His post opens its thread from his bubble.
+    expect(items.find((i) => i.kind === 'mine' && i.post)).toMatchObject({ ref: mine.ref });
+  });
+
+  it('phone-read-path: a refused hand-off (nothing drawn under it) marks read on his own bubble', () => {
+    const mine = post(OWNER, '2026-12-15T09:00:00Z', { handed: handed('member:orchard/ada'), unread: true });
+    const items = conversationItems([mine]);
+    expect(items.filter((i) => (i.kind === 'mine' || i.kind === 'reply') && i.seen)).toMatchObject([{ kind: 'mine', ref: mine.ref, seen: { ref: mine.ref } }]);
+    expect(unreadMark([mine])).toEqual({ ref: mine.ref, count: 1 });
+  });
+
+  it('speaker-attribution: another agent of the same kind wears its name; the row agent and its run do not', () => {
+    const adaRow = { id: 'member:ada@orchard' };
+    expect(isOtherSpeaker(adaRow, BOB, 'orchard')).toBe(true);
+    expect(isOtherSpeaker(adaRow, ADA, 'orchard')).toBe(false);
+    expect(isOtherSpeaker(adaRow, { kind: 'run', slug: 'ada-nightly', name: 'Ada', agent: 'ada' }, 'orchard')).toBe(false);
+    expect(isOtherSpeaker({ id: 'super@orchard' }, SUPER, 'tilki')).toBe(true);
+    expect(isOtherSpeaker({ id: 'super@orchard' }, SUPER, 'orchard')).toBe(false);
+    // His own reply under an agent post is his bubble, never a left one.
+    const p = post(ADA, '2026-12-15T08:00:00Z', { replies: [{ ref: 'rz', project: 'orchard', author: OWNER, id: 'e2', at: '2026-12-15T08:05:00Z', text: 'Thanks', entries: [] }] });
+    expect(conversationItems([p]).filter((i) => i.kind !== 'day').map((i) => i.kind)).toEqual(['post', 'mine']);
   });
 });

@@ -37,17 +37,33 @@ export interface ThreadsAgentRow {
 
 export const SNIPPET_MAX = 140;
 
-/** Which conversation a post belongs to; null: none (his message that reached no one). */
-export function conversationOf(post: FeedPost): { id: string; kind: ThreadsAgentKind; vault: string; slug: string | null } | null {
-  const a = post.author;
-  if (a.kind === 'super') return { id: `super@${post.project}`, kind: 'super', vault: post.project, slug: null };
-  if (a.kind === 'global') return { id: `global:${a.slug}`, kind: 'global', vault: post.project, slug: a.slug };
-  if (a.kind === 'member') return { id: `member:${a.slug}@${post.project}`, kind: 'member', vault: post.project, slug: a.slug };
+export interface ConversationKey { id: string; kind: ThreadsAgentKind; vault: string; slug: string | null }
+
+/**
+ * The ONE place an agent becomes a conversation key (D7): its posts, a run that calls it, a reply it
+ * writes and a hand-off to it all land here, so one agent is one row. A global agent keys by slug
+ * across projects; a run's agent is global when the feed says so (`agentGlobal`) or when the same
+ * feed holds that agent's own global posts (`globals`, an older server). null: his own words.
+ */
+export function authorKey(a: FeedAuthor, project: string, globals?: ReadonlySet<string>): ConversationKey | null {
+  const agentKey = (slug: string, global: boolean): ConversationKey => (global
+    ? { id: `global:${slug}`, kind: 'global', vault: project, slug }
+    : { id: `member:${slug}@${project}`, kind: 'member', vault: project, slug });
+  if (a.kind === 'super') return { id: `super@${project}`, kind: 'super', vault: project, slug: null };
+  if (a.kind === 'global') return agentKey(a.slug, true);
+  if (a.kind === 'member') return agentKey(a.slug, false);
   if (a.kind === 'run') {
     return a.agent
-      ? { id: `member:${a.agent}@${post.project}`, kind: 'member', vault: post.project, slug: a.agent }
-      : { id: `super@${post.project}`, kind: 'super', vault: post.project, slug: null };
+      ? agentKey(a.agent, !!a.agentGlobal || !!globals?.has(a.agent))
+      : { id: `super@${project}`, kind: 'super', vault: project, slug: null };
   }
+  return null;
+}
+
+/** Which conversation a post belongs to; null: none (his message that reached no one). */
+export function conversationOf(post: FeedPost, globals?: ReadonlySet<string>): ConversationKey | null {
+  const own = authorKey(post.author, post.project, globals);
+  if (own) return own;
   // His own message: the first agent he handed it to (target ids: super:<p>, member:<p>/<slug>, global:<slug>).
   for (const h of post.handed) {
     if (isHidden(h)) continue;
@@ -115,16 +131,27 @@ function faceOf(kind: ThreadsAgentKind, agentPosts: readonly FeedPost[], newest:
   return newest.author.kind === 'owner' ? { kind, slug: kind === 'super' ? '_super' : fallback, name: fallback } : newest.author;
 }
 
+/** The slugs this feed knows as GLOBAL agents (their own posts, or a run the server marked). */
+export function globalSlugs(posts: readonly FeedPost[]): Set<string> {
+  const out = new Set<string>();
+  for (const p of posts) {
+    if (p.author.kind === 'global') out.add(p.author.slug);
+    else if (p.author.kind === 'run' && p.author.agent && p.author.agentGlobal) out.add(p.author.agent);
+  }
+  return out;
+}
+
 /**
  * The phone list (D7, D8): one row per agent; a row waiting on his yes first, then the newest
  * activity. `total` is the unread posts on the same feed, the Threads tab's own count.
  */
 export function threadsByAgent(posts: readonly FeedPost[]): { rows: ThreadsAgentRow[]; total: number } {
-  const groups = new Map<string, { key: NonNullable<ReturnType<typeof conversationOf>>; posts: FeedPost[] }>();
+  const groups = new Map<string, { key: ConversationKey; posts: FeedPost[] }>();
+  const globals = globalSlugs(posts);
   let total = 0;
   for (const p of posts) {
     if (p.unread) total += 1;
-    const key = conversationOf(p);
+    const key = conversationOf(p, globals);
     if (!key) continue;
     const g = groups.get(key.id);
     if (g) g.posts.push(p);
@@ -172,20 +199,31 @@ export type ConversationItem =
   | { kind: 'day'; key: string; at: string }
   | { kind: 'unread'; key: string; count: number }
   | { kind: 'post'; key: string; post: FeedPost }
-  | { kind: 'mine'; key: string; at: string; text: string; ref: string }
-  | { kind: 'reply'; key: string; at: string; text: string; author: FeedAuthor; ref: string };
+  /** `post`: his own post (its first bubble, which opens its thread); `seen`: this bubble is where
+   *  that unread post goes read on screen. */
+  | { kind: 'mine'; key: string; at: string; text: string; ref: string; post?: FeedPost; seen?: SeenMark }
+  /** `project`: where the reply was written (who spoke is told by `authorKey`). */
+  | { kind: 'reply'; key: string; at: string; text: string; author: FeedAuthor; project: string; ref: string; seen?: SeenMark };
+
+/** The post a bubble marks read when it is on screen (the card's `data-seen-*` pair). */
+export interface SeenMark { ref: string; last: string }
 
 const dayOf = (iso: string): string => {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso.slice(0, 10) : `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 };
 
-/** Where the "N unread" divider goes and what it says: the oldest unread post and the count. */
+/** When an unread post's news shows: an agent's post at its card, his own post at the newest thing
+ *  said under it (the answer is the news, not his words). */
+const newsAt = (p: FeedPost): string => (p.author.kind === 'owner' ? postActivity(p) : p.at);
+
+/** Where the "N unread" divider goes and what it says: the unread post whose news shows first,
+ *  and the count of EVERY unread post here (the row's own pill counts the same set). */
 export interface UnreadMark { ref: string; count: number }
 export function unreadMark(posts: readonly FeedPost[]): UnreadMark | null {
-  const unread = posts.filter((p) => p.unread && p.author.kind !== 'owner');
+  const unread = posts.filter((p) => p.unread);
   if (!unread.length) return null;
-  const first = unread.reduce((m, p) => (p.at < m.at ? p : m));
+  const first = unread.reduce((m, p) => (newsAt(p) < newsAt(m) ? p : m));
   return { ref: first.ref, count: unread.length };
 }
 
@@ -194,42 +232,61 @@ export function unreadMark(posts: readonly FeedPost[]): UnreadMark | null {
  * divider above the first unread post (`unreadFrom` pins it where it was when he opened it, so
  * posts going read never move it); the agent's posts as cards, his own words as his bubbles, and
  * the agent's replies under its posts as its bubbles, each at its own time.
+ *
+ * Every unread post has exactly ONE item that marks it read on screen (AC8): an agent's post its
+ * card; his own post the newest bubble under it (the answer), else his own bubble (a refused or
+ * silent hand-off still goes read). The divider sits above the anchor post's marking item.
  */
 export function conversationItems(posts: readonly FeedPost[], unreadFrom?: UnreadMark | null): ConversationItem[] {
   type Ev = { at: string; item: ConversationItem };
   const evs: Ev[] = [];
   for (const p of posts) {
+    const own: Ev[] = [];
     if (p.author.kind === 'owner') {
       const text = (p.titleInBody ? p.body : [p.title, p.body].filter(Boolean).join('\n\n')).trim();
-      evs.push({ at: p.at, item: { kind: 'mine', key: `mine:${p.ref}`, at: p.at, text, ref: p.ref } });
+      own.push({ at: p.at, item: { kind: 'mine', key: `mine:${p.ref}`, at: p.at, text, ref: p.ref, post: p } });
     } else {
-      evs.push({ at: p.at, item: { kind: 'post', key: p.ref, post: p } });
+      own.push({ at: p.at, item: { kind: 'post', key: p.ref, post: p } });
     }
     (p.said ?? []).forEach((s, i) => {
       const text = s.text?.trim();
       if (!text) return;
-      if (s.kind === 'owner') evs.push({ at: s.at, item: { kind: 'mine', key: `said:${p.ref}:${i}`, at: s.at, text, ref: p.ref } });
-      else evs.push({ at: s.at, item: { kind: 'reply', key: `said:${p.ref}:${i}`, at: s.at, text, author: p.author, ref: p.ref } });
+      if (s.kind === 'owner') own.push({ at: s.at, item: { kind: 'mine', key: `said:${p.ref}:${i}`, at: s.at, text, ref: p.ref } });
+      else own.push({ at: s.at, item: { kind: 'reply', key: `said:${p.ref}:${i}`, at: s.at, text, author: p.author, project: p.project, ref: p.ref } });
     });
     for (const r of p.replies) {
       if (isHidden(r) || !r.text.trim()) continue;
       const reply = r as FeedReply;
-      evs.push({ at: reply.at, item: { kind: 'reply', key: `reply:${reply.ref}:${reply.id}`, at: reply.at, text: reply.text.trim(), author: reply.author, ref: p.ref } });
+      if (reply.author.kind === 'owner') { own.push({ at: reply.at, item: { kind: 'mine', key: `reply:${reply.ref}:${reply.id}`, at: reply.at, text: reply.text.trim(), ref: p.ref } }); continue; }
+      own.push({ at: reply.at, item: { kind: 'reply', key: `reply:${reply.ref}:${reply.id}`, at: reply.at, text: reply.text.trim(), author: reply.author, project: reply.project, ref: p.ref } });
     }
+    if (p.unread && p.author.kind === 'owner') {
+      const newest = own.reduce((m, e) => (e.at >= m.at ? e : m));
+      if (newest.item.kind === 'mine' || newest.item.kind === 'reply') newest.item.seen = { ref: p.ref, last: p.lastId };
+    }
+    evs.push(...own);
   }
   evs.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   const pin = unreadFrom === undefined ? unreadMark(posts) : unreadFrom;
   const anchor = pin?.ref ?? null;
   const unreadCount = pin?.count ?? 0;
+  const marks = (it: ConversationItem): string | null => (it.kind === 'post' ? it.post.ref : it.kind === 'mine' || it.kind === 'reply' ? it.seen?.ref ?? null : null);
   const out: ConversationItem[] = [];
   let lastDay = '';
+  let divided = false;
   for (const ev of evs) {
     const day = dayOf(ev.at);
     if (day !== lastDay) { out.push({ kind: 'day', key: `day:${day}`, at: ev.at }); lastDay = day; }
-    if (anchor && ev.item.kind === 'post' && ev.item.post.ref === anchor) out.push({ kind: 'unread', key: 'unread', count: Math.max(1, unreadCount) });
+    if (anchor && !divided && marks(ev.item) === anchor) { out.push({ kind: 'unread', key: 'unread', count: Math.max(1, unreadCount) }); divided = true; }
     out.push(ev.item);
   }
   return out;
+}
+
+/** Whether a reply bubble's author is someone other than the row's own agent (then it wears a name). */
+export function isOtherSpeaker(row: Pick<ThreadsAgentRow, 'id'>, author: FeedAuthor, project: string, globals?: ReadonlySet<string>): boolean {
+  const k = authorKey(author, project, globals);
+  return !k || k.id !== row.id;
 }
 
 /** The post a reply from the composer answers: the conversation's newest agent post. */
