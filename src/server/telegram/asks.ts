@@ -541,6 +541,15 @@ async function plain(hub: TelegramHub, ab: ActiveBinding, htmls: string[]): Prom
   return out;
 }
 
+/** An ask's body (the draft a yes sends, the finding) goes whole right above its card, once per
+ *  card: what he decides on is in front of him, never only on the Mac (owner 2026-12-15). */
+async function sendBody(hub: TelegramHub, ab: ActiveBinding, id: string, body: string | undefined): Promise<void> {
+  if (!body || bodySent.has(id)) return;
+  await hub.send(ab, markdownToTelegramHtml(redactSecrets(body)));
+  bodySent.add(id);
+  if (bodySent.size > COPIES_CAP) bodySent.delete(bodySent.values().next().value as string);
+}
+
 /**
  * Sends one queue item, if it is still open. Throws (or answers `ok: false`) when Telegram did
  * not take it; `skipped` when it closed before it went (owner 2026-11-09: a card arrived a minute
@@ -552,13 +561,7 @@ async function sendItem(hub: TelegramHub, ab: ActiveBinding, superSession: strin
   if (kindOf.size > COPIES_CAP) kindOf.delete(kindOf.keys().next().value as string);
   if (item.kind === 'ask') {
     const spec = item.ask ?? askSpecFromLegacy(item.ownerText ?? '', item.options ?? []);
-    // Its body (the draft a yes sends, the finding) goes whole right above the card, once per
-    // card: what he decides on is in front of him, never only on the Mac (owner 2026-12-15).
-    if (spec.body && !bodySent.has(item.id)) {
-      await hub.send(ab, markdownToTelegramHtml(redactSecrets(spec.body)));
-      bodySent.add(item.id);
-      if (bodySent.size > COPIES_CAP) bodySent.delete(bodySent.values().next().value as string);
-    }
+    await sendBody(hub, ab, item.id, spec.body);
     const card = simpleCard(spec, { hasShowReport: await hasShowReport(ab, item.id) });
     if (card) {
       const m = await buttons(hub, ab, formatAskQuestionHtml(macDrawn(hub, item.id, [card.card])[0], { title: spec.title, project: ab.projectName, finding }), card.labels,
@@ -658,6 +661,7 @@ async function sendMemberItem(hub: TelegramHub, ab: ActiveBinding, superSession:
   let title: string | undefined;
   if (item.of === 'ask') {
     const spec = item.ask ?? askSpecFromLegacy(item.ownerText ?? '', []);
+    await sendBody(hub, ab, item.id, spec.body);
     questions = spec.questions;
     title = spec.title;
   } else if (item.of === 'question') {

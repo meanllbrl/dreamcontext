@@ -2656,8 +2656,19 @@ export function cleanAskSpec(raw: unknown): { ok: true; spec: SuperAskSpec } | {
   return { ok: true, spec: { ...(title.v ? { title: title.v } : {}), questions, ...(source ? { source } : {}), ...(body ? { body } : {}) } };
 }
 
-/** A card's text that points at content outside it ("the draft is right above", "in the tab"). */
-const POINTS_AWAY_RE = /\babove\b(?!\s*[\d%$])|\bin the (?:tab|report|stage)\b|yukar[ıi]d|[üu]st[üu]nde|[üu]stte|a[şs]a[ğg][ıi]d|sekmede|sekmesinde|sahnede/i;
+/** A card's text that points at CONTENT outside it ("the draft is right above this card", "the
+ *  preview in the tab"), never a layout or a comparison word ("the logo above the tabs"): a
+ *  pointer word must sit next to the card itself or to the content it names. */
+const CONTENT_WORD = String.raw`(?:tasla[kğ]\p{L}*|draft\p{L}*|önizleme\p{L}*|preview\p{L}*)`;
+const POINTER_WORD = String.raw`(?:yukar[ıi]d\p{L}*|[üu]st[üu]nde\p{L}*|[üu]stte\p{L}*|a[şs]a[ğg][ıi]d\p{L}*|sekme(?:si)?n?de\p{L}*|sahne(?:si)?n?de\p{L}*|above|below|in the (?:tab|stage))`;
+const POINTS_AWAY_RES = [
+  // "bu kartın hemen üstünde", "the card above", "above this card"
+  new RegExp(String.raw`kart\p{L}*\s+(?:hemen\s+)?(?:[üu]st[üu]nde|yukar[ıi]s[ıi]nda|alt[ıi]nda|a[şs]a[ğg][ıi]s[ıi]nda)|(?:above|below)\s+(?:this|the)\s+card`, 'iu'),
+  // "Taslak yukarıda", "the draft is above", "the preview in the tab"
+  new RegExp(String.raw`${CONTENT_WORD}[^.!?\n]{0,40}?${POINTER_WORD}`, 'iu'),
+  // "yukarıdaki taslak", "sekmesindeki önizleme", "above draft"
+  new RegExp(String.raw`${POINTER_WORD}[^.!?\n]{0,40}?${CONTENT_WORD}`, 'iu'),
+];
 
 /**
  * Owner 2026-12-15 (4 times in one day): a card that sends something says the draft is "right
@@ -2668,7 +2679,7 @@ const POINTS_AWAY_RE = /\babove\b(?!\s*[\d%$])|\bin the (?:tab|report|stage)\b|y
 export function askPointsAway(spec: SuperAskSpec): string | null {
   if (spec.body) return null;
   const texts = [spec.title ?? '', ...spec.questions.flatMap((q) => [q.question, q.description ?? ''])];
-  if (!texts.some((t) => POINTS_AWAY_RE.test(t))) return null;
+  if (!texts.some((t) => POINTS_AWAY_RES.some((re) => re.test(t)))) return null;
   return 'the card points at content outside itself ("above", "in the tab"), but he answers it cold on his phone and in Telegram, where nothing is above it and there is no stage: put what he decides on (the draft a send would send, word for word, or the finding) into the card with --body "<markdown>" (or "body" in --json), and say nothing about where it is';
 }
 

@@ -91,6 +91,12 @@ describe('super ask --body: the card carries what it asks about', () => {
     expect(askPointsAway({ ...spec('Taslak bu kartın hemen üstünde.'), body: DRAFT })).toBeNull();
     expect(askPointsAway(spec('Gönderilince gerçek hocaya gider.'))).toBeNull();
     expect(askPointsAway(spec('Costs above 10% are flagged.'))).toBeNull();
+    // Layout and comparison words are never a pointer (review: a design product asks where things go).
+    for (const q of ['Arama çubuğu sekmelerin üstünde mi olsun?', 'Logo en üstte mi kalsın?', 'Kaydet düğmesi aşağıda mı dursun?',
+      'Ayarlar sekmesinde yeni bir alan açayım mı?', 'Teklif bütçenin üstünde, kabul edelim mi?', 'Bu iş üstünde çalışayım mı?',
+      'Should the search bar sit above the tabs?', 'Include the churn numbers in the report?', 'Musttekiler listesi kalsın mı?', 'Önizleme sekmesi eklensin mi?']) {
+      expect(askPointsAway({ questions: [{ question: q, options: [{ label: 'Evet' }] }] }), q).toBeNull();
+    }
   });
 
   it('the CLI puts --body into the card, with flags and with --json', () => {
