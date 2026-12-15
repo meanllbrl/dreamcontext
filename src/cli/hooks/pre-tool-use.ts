@@ -697,9 +697,12 @@ export function runPreToolUse(): void {
   }
 
   // Not a gate (2026-12-15): a simulator this agent boots is recorded, so the app's sweep can
-  // shut it down once the agent is gone (lib/agent-simulators.ts). Never blocks the call.
+  // shut it down once the agent is gone (lib/agent-simulators.ts). Never blocks the call. Only
+  // Claude's session id is one the sweep can see live; any other tool's (a Codex thread) is
+  // recorded as unknown, which keeps the simulator while the tab lives.
   if (toolName === 'Bash' && typeof toolInput.command === 'string' && toolInput.command.includes('simctl')) {
-    noteSimulatorBoot(toolInput.command, process.env, typeof input.session_id === 'string' ? input.session_id : null);
+    const claudeSession = !hookTool() && !agy && typeof input.session_id === 'string' ? input.session_id : null;
+    noteSimulatorBoot(toolInput.command, process.env, claudeSession, !hookTool() && !agy);
   }
 
   // Gate 1d: a heavy step goes through the lock and the repeat limit. Measured 2026-10-31:

@@ -63,12 +63,16 @@ export interface SimRecord {
 /**
  * PreToolUse side: note the simulators this command boots, for the chat tab that runs it. Only
  * a dreamcontext chat tab's agent (DREAMCONTEXT_TAB_SESSION) is recorded: anything else is the
- * owner's and is never swept. Never throws.
+ * owner's and is never swept. `claude` = the caller is Claude Code: only then is a session id
+ * recorded, because only a Claude session id is one the sweep's liveness can see (a Codex
+ * thread id would read as "another conversation" and shut down a live agent's simulator); an
+ * unknown session keeps while the tab lives. Never throws.
  */
 export function noteSimulatorBoot(
   command: string,
   env: NodeJS.ProcessEnv,
   sessionId: string | null,
+  claude: boolean,
   home: string = homedir(),
   now: number = Date.now(),
 ): number {
@@ -77,7 +81,9 @@ export function noteSimulatorBoot(
     if (targets.length === 0) return 0;
     const tabId = (env.DREAMCONTEXT_TAB_SESSION ?? '').trim();
     if (!UUID_RE.test(tabId)) return 0;
-    const sid = sessionId && UUID_RE.test(sessionId) ? sessionId : (UUID_RE.test(env.CLAUDE_CODE_SESSION_ID ?? '') ? env.CLAUDE_CODE_SESSION_ID! : null);
+    const sid = !claude ? null
+      : sessionId && UUID_RE.test(sessionId) ? sessionId
+        : UUID_RE.test(env.CLAUDE_CODE_SESSION_ID ?? '') ? env.CLAUDE_CODE_SESSION_ID! : null;
     const dir = simulatorRecordDir(home);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     for (const target of targets) {

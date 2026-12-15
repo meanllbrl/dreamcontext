@@ -75,15 +75,21 @@ describe('the simulator sweep', () => {
   const boot = (udid = UDID, name = 'iPhone 17', at = T0 + 13_000) => { booted = [...(booted ?? []), { udid, name, bootedAt: at }]; };
 
   it('records a boot only for a chat tab agent', () => {
-    expect(noteSimulatorBoot('xcrun simctl boot "iPhone 17"', {}, SESSION, home, T0)).toBe(0);
+    expect(noteSimulatorBoot('xcrun simctl boot "iPhone 17"', {}, SESSION, true, home, T0)).toBe(0);
     expect(records()).toEqual([]);
-    expect(noteSimulatorBoot('xcrun simctl boot "iPhone 17"', { DREAMCONTEXT_TAB_SESSION: TAB }, SESSION, home, T0)).toBe(1);
+    expect(noteSimulatorBoot('xcrun simctl boot "iPhone 17"', { DREAMCONTEXT_TAB_SESSION: TAB }, SESSION, true, home, T0)).toBe(1);
     const [file] = records();
     expect(JSON.parse(readFileSync(join(simulatorRecordDir(home), file), 'utf8'))).toEqual({ target: 'iPhone 17', tabId: TAB, sessionId: SESSION, at: T0 });
   });
 
+  it('records no session for a non-Claude agent (a Codex thread id the sweep cannot see live)', () => {
+    expect(noteSimulatorBoot('xcrun simctl boot "iPhone 17"', { DREAMCONTEXT_TAB_SESSION: TAB, CLAUDE_CODE_SESSION_ID: SESSION }, SESSION, false, home, T0)).toBe(1);
+    const [file] = records();
+    expect(JSON.parse(readFileSync(join(simulatorRecordDir(home), file), 'utf8')).sessionId).toBeNull();
+  });
+
   it("shuts down the agent's simulator once its owner has been gone for the grace", async () => {
-    noteSimulatorBoot('xcrun simctl boot "iPhone 17"', { DREAMCONTEXT_TAB_SESSION: TAB }, SESSION, home, T0);
+    noteSimulatorBoot('xcrun simctl boot "iPhone 17"', { DREAMCONTEXT_TAB_SESSION: TAB }, SESSION, true, home, T0);
     boot();
     const s = sweeper();
     await s.tick(liveness, 0);
@@ -98,7 +104,7 @@ describe('the simulator sweep', () => {
   });
 
   it("never touches a simulator nobody recorded (the owner's own)", async () => {
-    noteSimulatorBoot('xcrun simctl boot "iPhone 17"', { DREAMCONTEXT_TAB_SESSION: TAB }, SESSION, home, T0);
+    noteSimulatorBoot('xcrun simctl boot "iPhone 17"', { DREAMCONTEXT_TAB_SESSION: TAB }, SESSION, true, home, T0);
     boot(UDID);
     boot(OWNER_UDID, 'iPad Pro', T0 - 3_600_000);
     gone.add(TAB);
@@ -108,7 +114,7 @@ describe('the simulator sweep', () => {
   });
 
   it('drops a record whose device was already booted before the command', async () => {
-    noteSimulatorBoot('xcrun simctl boot "iPhone 17"', { DREAMCONTEXT_TAB_SESSION: TAB }, SESSION, home, T0);
+    noteSimulatorBoot('xcrun simctl boot "iPhone 17"', { DREAMCONTEXT_TAB_SESSION: TAB }, SESSION, true, home, T0);
     boot(UDID, 'iPhone 17', T0 - 3_600_000);
     gone.add(TAB);
     const s = sweeper();
@@ -121,7 +127,7 @@ describe('the simulator sweep', () => {
   });
 
   it('drops the record when the device was shut down or booted again by someone else', async () => {
-    noteSimulatorBoot(`xcrun simctl boot ${UDID}`, { DREAMCONTEXT_TAB_SESSION: TAB }, SESSION, home, T0);
+    noteSimulatorBoot(`xcrun simctl boot ${UDID}`, { DREAMCONTEXT_TAB_SESSION: TAB }, SESSION, true, home, T0);
     boot();
     const s = sweeper();
     await s.tick(liveness, 0);
@@ -133,8 +139,8 @@ describe('the simulator sweep', () => {
   });
 
   it('keeps it while any agent that booted it is still there', async () => {
-    noteSimulatorBoot('xcrun simctl boot "iPhone 17"', { DREAMCONTEXT_TAB_SESSION: TAB }, SESSION, home, T0);
-    noteSimulatorBoot('xcrun simctl boot "iPhone 17"', { DREAMCONTEXT_TAB_SESSION: OTHER_TAB }, null, home, T0 + 2_000);
+    noteSimulatorBoot('xcrun simctl boot "iPhone 17"', { DREAMCONTEXT_TAB_SESSION: TAB }, SESSION, true, home, T0);
+    noteSimulatorBoot('xcrun simctl boot "iPhone 17"', { DREAMCONTEXT_TAB_SESSION: OTHER_TAB }, null, true, home, T0 + 2_000);
     boot();
     gone.add(TAB);
     const s = sweeper();
@@ -143,7 +149,7 @@ describe('the simulator sweep', () => {
   });
 
   it('changes nothing when the booted list cannot be read', async () => {
-    noteSimulatorBoot('xcrun simctl boot "iPhone 17"', { DREAMCONTEXT_TAB_SESSION: TAB }, SESSION, home, T0);
+    noteSimulatorBoot('xcrun simctl boot "iPhone 17"', { DREAMCONTEXT_TAB_SESSION: TAB }, SESSION, true, home, T0);
     booted = null;
     gone.add(TAB);
     wall = T0 + SIM_BOOT_WINDOW_MS * 10;
@@ -153,7 +159,7 @@ describe('the simulator sweep', () => {
   });
 
   it('a name matching two booted devices is never guessed', async () => {
-    noteSimulatorBoot('xcrun simctl boot "iPhone 17"', { DREAMCONTEXT_TAB_SESSION: TAB }, SESSION, home, T0);
+    noteSimulatorBoot('xcrun simctl boot "iPhone 17"', { DREAMCONTEXT_TAB_SESSION: TAB }, SESSION, true, home, T0);
     boot(UDID);
     boot(OWNER_UDID, 'iPhone 17', T0 + 20_000);
     gone.add(TAB);
