@@ -6,6 +6,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LEARN_CORE, LEARN_WHEN } from './learn-instruction.js';
+import { MEMORY_WRITE_LINE } from './agent-guidance.js';
 
 export const AGENTS_MD_START = '<!-- dreamcontext:start (managed by `dreamcontext install --tool codex`; edits inside are replaced) -->';
 export const AGENTS_MD_END = '<!-- dreamcontext:end -->';
@@ -19,6 +20,8 @@ export const AGENTS_MD_BODY = [
   '- Log progress and decisions to the task you are working on: `dreamcontext tasks log <task> "<what changed and why>"`.',
   `- ${LEARN_WHEN}: run \`dreamcontext learn "<rule>" --scope person|project|person-global|member --paths <event path> --quote "<his exact words>"\` in that turn. ${LEARN_CORE} (\`person\`: his taste in this project; \`person-global\`: how to work with him in general; \`project\`: a product or code rule for everyone; \`member\`: a member's own job). Never stricter than his words.` +
   ' Repeat the receipt\'s second line verbatim, on every surface. Never write it into Codex\'s or Claude\'s own memory files.',
+  // Plan hafiza-yeni-yon C6: the static write door line, never the session-start core.
+  `- ${MEMORY_WRITE_LINE}`,
   '- Never write `_dream_context/marketing/.env`; never hand-edit files under `_dream_context/` that the CLI manages (tasks, knowledge index, sleep state).',
 ].join('\n');
 

@@ -21,6 +21,12 @@ export const TASK_CREATE_GUIDANCE =
   + '-w "<why it matters>" -p <priority>`. The why is mandatory; log progress with '
   + '`dreamcontext tasks log <slug> "<what was done>"`.';
 
+/** The live write door's one line (plan hafiza-yeni-yon C6): every surface renders this constant. */
+export const MEMORY_WRITE_LINE =
+  'Learned something lasting (a fact, a decision, a changed value, a confirmed guess)? Write it now: '
+  + 'dreamcontext memory write "<one line>" --kind <fact|decision|value>. A changed value: add '
+  + '--supersedes <id> --because "<why>". A rule he states still goes through learn.';
+
 /**
  * The briefing's budget-note recovery sentence. Unlike the snapshot's, it does
  * not claim every demoted item keeps its path: at the floor, features and

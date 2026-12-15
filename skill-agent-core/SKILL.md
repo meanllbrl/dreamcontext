@@ -38,6 +38,8 @@ A memory is a record with event paths, and the CLI places it (the full model: th
 
 RECALL: before Glob/Grep on any "where / why / what do we know about X" question, run `dreamcontext memory recall "<keywords>"` (every channel and connected projects; narrow with `--types <csv>` or `--level 2|3`). Before work on an area, `dreamcontext guide <path>` prints its rules and patterns.
 
+Learned something lasting (a fact, a decision, a changed value, a confirmed guess)? Write it now: dreamcontext memory write "<one line>" --kind <fact|decision|value>. A changed value: add --supersedes <id> --because "<why>". A rule he states still goes through learn.
+
 Your SubagentStart briefing carries pinned knowledge (sleep, explore, curator and
 initializer agents also get feature names and the knowledge index); `dreamcontext
 knowledge index` lists every file. Read the matching file before searching code.

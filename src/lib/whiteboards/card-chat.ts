@@ -1,5 +1,6 @@
 import { dirname } from 'node:path';
 import { buildMemberRulesBlock } from '../member-rules-block.js';
+import { MEMORY_WRITE_LINE } from '../agent-guidance.js';
 import { RATE_ALWAYS_RULE } from '../agents/rate-instruction.js';
 import { approvedTarget } from '../automations/registry.js';
 import { getRunTarget, isSafeAutomationSlug } from '../automations/store.js';
@@ -254,6 +255,8 @@ export function agentChatBriefing(m: AutomationManifest, scope: BoardScope | nul
   const owned = ownerBriefingSection(buildOwnerBlock(owner, null));
   const watched = owner ? watchBriefingSection(buildWatchBlock(owner, { caps: watchCaps ?? NO_CAPS, nonce: null })) : '';
   const learning = buildTurnLearningDirective(m);
+  // The live write door's line (plan hafiza-yeni-yon C6): once, whether or not the rules block carries it.
+  const rulesAndWrite = rules.includes(MEMORY_WRITE_LINE) ? rules : [rules, MEMORY_WRITE_LINE].filter(Boolean).join('\n\n');
   return [
     'AGENT CONVERSATION',
     `You are "${m.title}" (the dreamcontext agent \`${m.slug}\`), talking with the owner in a dreamcontext Chat tab.`,
@@ -288,7 +291,8 @@ export function agentChatBriefing(m: AutomationManifest, scope: BoardScope | nul
     '',
     ownerRatingLine(m.agent || m.slug),
     // His corrections of how this member works (D4): rules in force, never among the notes.
-    ...(rules ? ['', rules] : []),
+    '',
+    rulesAndWrite,
     ...(pattern ? ['', pattern] : []),
     ...(owned ? ['', owned] : []),
     ...(watched ? ['', watched] : []),
