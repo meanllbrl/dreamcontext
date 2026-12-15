@@ -142,7 +142,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
           </>
         )}
       </div>
-      <ThreadSendBox place={{ ref: threadRef }} project={post?.project || project} scratchId={`threads:${threadRef}`} title={post?.author.name ?? ''}
+      <ThreadSendBox place={{ ref: threadRef }} project={post ? post.project || project : null} scratchId={`threads:${threadRef}`} title={post?.author.name ?? ''}
         mentions={mentions} loaded={targetsQ.isSuccess} who={who} placeholder={t(phone ? 'threads.panel.placeholderShort' : 'threads.panel.placeholder')}
         onRecent={() => setRecentKey((k) => k + 1)} testId="threads-composer">
         {targetsQ.isError && (

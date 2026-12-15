@@ -51,6 +51,11 @@ export function ThreadSendBox({ place, project = null, scratchId, title, mention
   const { t } = useI18n();
   const say = useThreadSay();
   const { vault: outerVault } = useVaultId();
+  // The box's project is pinned for its life (the first one it is given): its draft is kept by
+  // (project, box), so a project that changed under it (another tab, another chat on the phone)
+  // would keep a second copy of the draft and bring a sent message back when it changed again.
+  const [boxVault, setBoxVault] = useState<string | null>(() => project ?? outerVault);
+  useEffect(() => { if (boxVault == null && (project ?? outerVault)) setBoxVault(project ?? outerVault); }, [boxVault, project, outerVault]);
   // The intent the Send ▾ menu chose, bound to the message it was chosen for (see bindIntent).
   const pendingRef = useRef<PendingIntent | null>(null);
   const live = useRef({ rows: mentions.rows, loaded, place });
@@ -236,7 +241,7 @@ export function ThreadSendBox({ place, project = null, scratchId, title, mention
           when they could not be): the chat draws them at its end (ChatPane), so the box that
           sends them draws them here, right above itself, at the end of the thread or channel. */}
       <div className="th-pending" data-testid="threads-pending-voice"><PendingVoiceBubbles session={composer.host} /></div>
-      <AppApiScope vault={project ?? outerVault}>{composerEl}</AppApiScope>
+      <AppApiScope vault={boxVault}>{composerEl}</AppApiScope>
       {!glass && <button type="button" className={`th-sendcar${menuOpen ? ' is-open' : ''}`} aria-haspopup="menu" aria-expanded={menuOpen}
         aria-label={t('threads.send.menu')} title={t('threads.send.menu')} onClick={() => setMenuOpen((o) => !o)} data-testid="threads-send-caret">▾</button>}
       {composer.note && <p className={`th-note is-${composer.note.kind}`} role={composer.note.kind === 'error' ? 'alert' : undefined} data-testid="threads-composer-note">{composer.note.text}</p>}

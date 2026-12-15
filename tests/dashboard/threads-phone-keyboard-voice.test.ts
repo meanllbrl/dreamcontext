@@ -52,8 +52,11 @@ describe('the Threads box sends voice notes under a project and shows them', () 
   const box = src('components/threads/ThreadSendBox.tsx');
 
   it('its Composer runs under the post\'s or the screen\'s project', () => {
-    expect(box).toMatch(/<AppApiScope vault=\{project \?\? outerVault\}>\{composerEl\}<\/AppApiScope>/);
-    expect(src('components/threads/ThreadPanel.tsx')).toMatch(/project=\{post\?\.project \|\| project\}/);
+    expect(box).toMatch(/<AppApiScope vault=\{boxVault\}>\{composerEl\}<\/AppApiScope>/);
+    // Pinned for the box's life: a project changing under it never splits its draft in two.
+    expect(box).toMatch(/useState<string \| null>\(\(\) => project \?\? outerVault\)/);
+    expect(box).toMatch(/if \(boxVault == null && /);
+    expect(src('components/threads/ThreadPanel.tsx')).toMatch(/project=\{post \? post\.project \|\| project : null\}/);
     expect(src('components/threads/ChannelComposer.tsx')).toMatch(/project=\{project\}/);
     expect(src('components/layout/WindowChrome.tsx').match(/<ThreadsInstance [^>]*project=\{activeVault \?\? null\}/g)).toHaveLength(2);
   });
