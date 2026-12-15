@@ -2629,8 +2629,11 @@ export interface SuperAskQuestion {
   /** None = a question answered in words (the card's text box). */
   options: SuperAskOption[];
 }
-/** AskUserQuestion's input: `title`, `questions[]`, `metadata.source` (stored as `source`). */
-export interface SuperAskSpec { title?: string; questions: SuperAskQuestion[]; source?: string }
+/** AskUserQuestion's input: `title`, `questions[]`, `metadata.source` (stored as `source`), and
+ *  `body`: what the answer is about (a draft a send would send, word for word; the finding),
+ *  markdown drawn INSIDE the card on every surface (owner 2026-12-15: a card said "the draft is
+ *  right above" with nothing above it on his phone). */
+export interface SuperAskSpec { title?: string; questions: SuperAskQuestion[]; source?: string; body?: string }
 
 /** A picture an option preview points at: its raw `src` and the option's label. */
 export interface PreviewImage { src: string; label: string }
@@ -2680,6 +2683,8 @@ export const MAX_ASK_TITLE = 160;
 export const MAX_ASK_DESCRIPTION = 600;
 export const MAX_ASK_PREVIEW = 16_384;
 export const MAX_ASK_PREVIEWS = 32_768;
+/** A card's `body` (a draft of a few messages, a finding): it fits one Telegram message. */
+export const MAX_ASK_BODY = 3_000;
 
 const askObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -2750,7 +2755,31 @@ export function cleanAskSpec(raw: unknown): { ok: true; spec: SuperAskSpec } | {
   const meta = askObj(raw.metadata) ? raw.metadata : {};
   const rawSource = typeof raw.source === 'string' ? raw.source : meta.source;
   const source = typeof rawSource === 'string' && /^[a-z][a-z0-9-]{0,23}$/.test(rawSource) ? rawSource : undefined;
-  return { ok: true, spec: { ...(title.v ? { title: title.v } : {}), questions, ...(source ? { source } : {}) } };
+  // The body keeps its lines (a draft of several messages); only the ends are trimmed.
+  let body: string | undefined;
+  if (raw.body !== undefined && raw.body !== null) {
+    if (typeof raw.body !== 'string') return { ok: false, error: 'body is markdown text' };
+    const v = raw.body.replace(/\r\n?/g, '\n').trim();
+    if ([...v].length > MAX_ASK_BODY) return { ok: false, error: `body is at most ${MAX_ASK_BODY} characters (never cut): put a longer one in a report and give its gist here` };
+    if (v) body = v;
+  }
+  return { ok: true, spec: { ...(title.v ? { title: title.v } : {}), questions, ...(source ? { source } : {}), ...(body ? { body } : {}) } };
+}
+
+/** A card's text that points at content outside it ("the draft is right above", "in the tab"). */
+const POINTS_AWAY_RE = /\babove\b(?!\s*[\d%$])|\bin the (?:tab|report|stage)\b|yukar[ıi]d|[üu]st[üu]nde|[üu]stte|a[şs]a[ğg][ıi]d|sekmede|sekmesinde|sahnede/i;
+
+/**
+ * Owner 2026-12-15 (4 times in one day): a card that sends something says the draft is "right
+ * above" or "in the tab", and on his phone nothing is there. A card stands alone on every surface,
+ * so one whose title, question or description points away while it carries no `body` is refused,
+ * naming the fix. Null when it may go. Pure.
+ */
+export function askPointsAway(spec: SuperAskSpec): string | null {
+  if (spec.body) return null;
+  const texts = [spec.title ?? '', ...spec.questions.flatMap((q) => [q.question, q.description ?? ''])];
+  if (!texts.some((t) => POINTS_AWAY_RE.test(t))) return null;
+  return 'the card points at content outside itself ("above", "in the tab"), but he answers it cold on his phone and in Telegram, where nothing is above it and there is no stage: put what he decides on (the draft a send would send, word for word, or the finding) into the card with --body "<markdown>" (or "body" in --json), and say nothing about where it is';
 }
 
 /** The old `super ask "<text>" --options a|b`, in the same shape. */

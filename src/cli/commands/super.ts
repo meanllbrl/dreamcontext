@@ -669,7 +669,8 @@ export function registerSuperCommand(program: Command): void {
     .option('--multi', 'He may pick several options')
     .option('--option <label::description>', 'One option (repeatable), its description after ::', collectOption)
     .option('--options <a|b>', 'Short answers separated by | (the old form; each at most 24 characters)')
-    .option('--show <cards...>', 'The cards the stage presents with the question (default: the pictures its option previews\' <img src> point at; nothing else is guessed, so name a picture you opened before with --show); the server presents them and puts them back after his answer')
+    .option('--body <markdown>', 'What the answer is about, drawn INSIDE the card on every surface (his phone, the Mac, Telegram): a draft a yes would send, word for word, message by message, or the finding it rests on. Inline, @file or - (stdin); at most 3,000 characters. A card that points "above" or "in the tab" without a body is refused: the phone has no stage and a card is read cold')
+    .option('--show <cards...>', 'The cards the Mac stage presents with the question (default: the pictures its option previews\' <img src> point at; nothing else is guessed, so name a picture you opened before with --show); the server presents them and puts them back after his answer. The phone app has no stage: what he must read to answer goes in --body too')
     .option('--no-show', 'Present no cards with the question')
     .option('--for <item|owner>', FOR_HELP)
     .action((text: string | undefined, o: AskCliOpts & { for?: string }) => {

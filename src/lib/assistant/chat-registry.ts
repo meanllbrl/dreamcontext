@@ -42,6 +42,7 @@ import { closeCardsById, noteAssistantCards } from '../cards/records.js';
 import { answeredBy, isOwnerCardKind, MAX_OWNER_WAITS, ownerCardsIn, refusalsOfCommand, refusalsSettledByRun, refusalWait, refusalWaitId, runReceiptCommand, supersedesCard, takeSuperSend, type OwnerCardKind, type OwnerWait, type OwnerWaitKind } from '../super/owner-wait.js';
 import { imagesInPreviews, NO_VERDICT_RE, SAFETY_CHECK_RE, stripReplyMark, type PreviewImage, type RefusalFact } from '../super/types.js';
 import { canonicalInput } from '../grants/canonical.js';
+import { narrationText, visibleBlockText } from '../narration.js';
 import { heredocOnlyWrite, heredocWriteTurnText, inProjectTmp, sameWrittenFile } from '../heredoc-write.js';
 import type { OpenRequest, RequestResponse } from '../super/request-answer.js';
 import {
@@ -836,9 +837,8 @@ const isThinkingBlock = (b: unknown): b is ThinkingBlock =>
  * way and the finding gate refused four cards as "thinking only" (and on 2026-12-04 the same).
  */
 export function isNarrationBlock(b: unknown): boolean {
-  if (!isThinkingBlock(b) || !b.thinking.trim() || typeof b.signature !== 'string') return false;
-  // The kind sits in the signature's protobuf head, as a plain string field.
-  try { return Buffer.from(b.signature.slice(0, 96), 'base64').toString('latin1').includes('narration'); } catch { return false; }
+  // One reading of the signature for every surface (narration.ts): the live gate and the replay agree.
+  return narrationText(b) !== null;
 }
 
 /** The thinking an `assistant` frame carries (its `thinking` blocks, never a narration one),
@@ -858,10 +858,9 @@ export function assistantThinking(frame: Record<string, unknown>): string {
 export function assistantText(frame: Record<string, unknown>): string {
   const msg = frame.message as { content?: unknown } | undefined;
   if (!msg || !Array.isArray(msg.content)) return '';
+  // A narration (words to him in a `thinking` block, narration.ts) is said like any text.
   return msg.content
-    .map((b) => (!!b && typeof b === 'object' && (b as { type?: unknown }).type === 'text' && typeof (b as { text?: unknown }).text === 'string')
-      ? (b as { text: string }).text
-      : isNarrationBlock(b) ? (b as ThinkingBlock).thinking.trim() : null)
+    .map((b) => visibleBlockText(b))
     .filter((t): t is string => t !== null)
     .join('\n')
     .trim();
