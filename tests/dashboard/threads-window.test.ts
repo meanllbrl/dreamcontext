@@ -550,8 +550,27 @@ describe('the phone (criterion 16)', () => {
     const win = src('components/threads/ThreadsInstance.tsx');
     // No back on the tab's feed: the bar is the way out.
     expect(win).toMatch(/back=\{tab \? null : \{ count: 0, onBack: back \}\}/);
-    // A thread comes in over the feed (kept mounted); the edge drag pulls the feed back.
-    expect(win).toMatch(/usePhoneEdgeBack\(\{ enabled: inside && shown, hostRef: feedLayerRef, onBack: back \}\)/);
+    // A conversation comes in over the list, a thread over the conversation (each kept mounted
+    // under the next); the edge drag pulls back the one under it.
+    expect(win).toMatch(/usePhoneEdgeBack\(\{ enabled: inside && shown && !\(list && chatRow && step === 'thread'\), hostRef: feedLayerRef, onBack: back \}\)/);
+    expect(win).toMatch(/usePhoneEdgeBack\(\{ enabled: !!\(list && chatRow && step === 'thread' && shown\), hostRef: chatLayerRef, onBack: back \}\)/);
+  });
+
+  it("on a phone tab Threads is WhatsApp's chat list: one row per agent, its conversation over it (threads-sohbet-listesi)", () => {
+    const win = src('components/threads/ThreadsInstance.tsx');
+    expect(win).toMatch(/const list = phone && tab;/);
+    // The list groups the whole feed itself: All, no filter.
+    expect(win).toMatch(/useThreadsFeed\(list \? 'all' : sel, list \? EMPTY_FILTERS : effective\)/);
+    expect(win).toMatch(/<PhoneThreadsList rows=\{agentRows\}/);
+    expect(win).toMatch(/<PhoneThreadsChat key=\{chatRow\.id\}/);
+    // The bar steps away inside a conversation too.
+    expect(win).toMatch(/const inside = tab && phone && \(step === 'thread' \|\| chatRow !== null\);/);
+    const chat = src('components/threads/PhoneThreadsChat.tsx');
+    // Seen = read, the feed's own rule, only while the conversation is in front.
+    expect(chat).toMatch(/useSeenPosts\(scrollRef, watching \? unreadSignature\(row\.posts\) : '', onSeen\)/);
+    // The reply goes under the newest post through the thread's own box; the chat button opens the agent's chat.
+    expect(chat).toMatch(/<ThreadSendBox place=\{\{ ref: target\.ref \}\}/);
+    expect(chat).toMatch(/window\.location\.hash = chatHash\(row\.vault, row\.kind === 'super' \? null : row\.slug\)/);
   });
 });
 
