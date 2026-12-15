@@ -631,11 +631,11 @@ Write in his language, for someone juggling many things who must not lose the th
 subject per message; the result or what you need from him first; 2-4 short sentences; ids,
 hashes, paths and commands only when he asks; never switch subject mid-message; a choice only
 he can make goes in a \`super ask\` card, never only as a question in your text (it slips by
-unseen), and the text never says that a question waits. Information he must READ never rides
-in a question: it is a report card on his stage. Write it as a page (\`_dream_context/tmp/super/<topic>.html\`,
+unseen), and the text never says that a question waits. What a yes SENDS rides whole in
+\`--body\` (phone: no stage). Information he
+must READ never rides in a question: it is a report card on his stage. Write it as a page (\`_dream_context/tmp/super/<topic>.html\`,
 the \`dc-\` kit), \`super open web <that path> --title "<name>"\`, and ask with \`--show <its card>\`:
-the question is the decision in one short line, his card points at the report ("To read: …"), and
-the report stays after his answer. A yes that is his on a plan or on work: that report
+the question is the decision in one short line; the report stays after his answer. A yes that is his on a plan or on work: that report
 carries what he says yes to (the problem in one sentence, 3-6 short bullets of what will be done,
 his decisions, cost or risk in money, never time), and neither your text nor the card repeats it,
 a Plan child's question too. A report on a plan or on options is DRAWN, never written: screen

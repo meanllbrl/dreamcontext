@@ -19,6 +19,13 @@ export interface AskCliOpts {
   option?: string[];
   /** `--show <cards…>` (an array), or `--no-show` (false). */
   show?: string[] | false;
+  /** `--body <markdown|@file|->`: what the answer is about, drawn inside the card. */
+  body?: string;
+}
+
+/** `--body`'s text: inline, `@file`, or `-` (stdin). */
+function readBodyArg(arg: string, readStdin: () => string): string {
+  return arg === '-' ? readStdin() : arg.startsWith('@') ? readFileSync(arg.slice(1), 'utf-8') : arg;
 }
 
 /**
@@ -54,10 +61,14 @@ export function buildAskBody(
     if (text || o.options || o.title || o.description || o.header || o.multi || o.option?.length) {
       throw new Error('--json carries the whole question: give no text or other flags with it');
     }
-    return { ask: readJsonArg(o.json, readStdin), ...showBody(o.show) };
+    if (o.json === '-' && o.body === '-') throw new Error('--json - and --body - cannot both read stdin');
+    const ask = readJsonArg(o.json, readStdin);
+    const body = o.body !== undefined ? readBodyArg(o.body, readStdin) : undefined;
+    return { ask: body !== undefined && ask && typeof ask === 'object' && !Array.isArray(ask) ? { ...(ask as Record<string, unknown>), body } : ask, ...showBody(o.show) };
   }
   if (!text) throw new Error('write the question, or give it whole with --json');
-  const rich = o.title !== undefined || o.description !== undefined || o.header !== undefined || o.multi || (o.option?.length ?? 0) > 0;
+  const body = o.body !== undefined ? readBodyArg(o.body, readStdin) : undefined;
+  const rich = body !== undefined || o.title !== undefined || o.description !== undefined || o.header !== undefined || o.multi || (o.option?.length ?? 0) > 0;
   if (!rich) return { text, ...(o.options ? { options: o.options.split('|').map((x) => x.trim()) } : {}), ...showBody(o.show) };
   if (o.options && o.option?.length) throw new Error('use --option (repeatable) or --options "a|b", not both');
   const labels = o.option?.length
@@ -69,6 +80,7 @@ export function buildAskBody(
   return {
     ask: {
       ...(o.title ? { title: o.title } : {}),
+      ...(body !== undefined ? { body } : {}),
       questions: [{
         question: text,
         ...(o.header ? { header: o.header } : {}),

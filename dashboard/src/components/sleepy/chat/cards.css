@@ -778,6 +778,27 @@ video.chat-msg-user-media-el { cursor: default; }
 .chat-surveycard-desc li { margin: 2px 0; }
 .chat-surveycard-desc li > p { margin: 0; }
 .chat-surveycard-desc strong, .chat-surveycard-desc b { color: var(--color-text); font-weight: 600; }
+/* A Super ask's body: the draft a yes sends (or the finding), whole, in a quiet inset with an
+   accent rule, so it reads as the thing decided on, not as more "why". Never folded. */
+.chat-surveycard-body {
+  align-self: stretch;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  border-left: 3px solid var(--color-accent);
+  background: var(--color-bg-tertiary);
+  color: var(--color-text);
+  font-size: 14.5px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+.chat-surveycard-body > * { margin: 0; }
+.chat-surveycard-body > * + * { margin-top: 10px; }
+.chat-surveycard-body strong, .chat-surveycard-body b { font-weight: 600; }
+.chat-surveycard-body ul, .chat-surveycard-body ol { padding-left: 20px; }
+.chat-surveycard-body ul { list-style: disc outside; }
+.chat-surveycard-body ol { list-style: decimal outside; }
+.chat-surveycard-body pre { margin: 6px 0 0; padding: 10px 12px; border-radius: var(--radius-md); background: var(--color-bg-secondary); white-space: pre-wrap; font: inherit; }
+.chat-surveycard-body code { font: inherit; }
 .chat-surveycard-desc code {
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 12.5px;

@@ -2519,8 +2519,11 @@ export interface SuperAskQuestion {
   /** None = a question answered in words (the card's text box). */
   options: SuperAskOption[];
 }
-/** AskUserQuestion's input: `title`, `questions[]`, `metadata.source` (stored as `source`). */
-export interface SuperAskSpec { title?: string; questions: SuperAskQuestion[]; source?: string }
+/** AskUserQuestion's input: `title`, `questions[]`, `metadata.source` (stored as `source`), and
+ *  `body`: what the answer is about (a draft a send would send, word for word; the finding),
+ *  markdown drawn INSIDE the card on every surface (owner 2026-12-15: a card said "the draft is
+ *  right above" with nothing above it on his phone). */
+export interface SuperAskSpec { title?: string; questions: SuperAskQuestion[]; source?: string; body?: string }
 
 /** A picture an option preview points at: its raw `src` and the option's label. */
 export interface PreviewImage { src: string; label: string }
@@ -2570,6 +2573,8 @@ export const MAX_ASK_TITLE = 160;
 export const MAX_ASK_DESCRIPTION = 600;
 export const MAX_ASK_PREVIEW = 16_384;
 export const MAX_ASK_PREVIEWS = 32_768;
+/** A card's `body` (a draft of a few messages, a finding): it fits one Telegram message. */
+export const MAX_ASK_BODY = 3_000;
 
 const askObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -2640,7 +2645,31 @@ export function cleanAskSpec(raw: unknown): { ok: true; spec: SuperAskSpec } | {
   const meta = askObj(raw.metadata) ? raw.metadata : {};
   const rawSource = typeof raw.source === 'string' ? raw.source : meta.source;
   const source = typeof rawSource === 'string' && /^[a-z][a-z0-9-]{0,23}$/.test(rawSource) ? rawSource : undefined;
-  return { ok: true, spec: { ...(title.v ? { title: title.v } : {}), questions, ...(source ? { source } : {}) } };
+  // The body keeps its lines (a draft of several messages); only the ends are trimmed.
+  let body: string | undefined;
+  if (raw.body !== undefined && raw.body !== null) {
+    if (typeof raw.body !== 'string') return { ok: false, error: 'body is markdown text' };
+    const v = raw.body.replace(/\r\n?/g, '\n').trim();
+    if ([...v].length > MAX_ASK_BODY) return { ok: false, error: `body is at most ${MAX_ASK_BODY} characters (never cut): put a longer one in a report and give its gist here` };
+    if (v) body = v;
+  }
+  return { ok: true, spec: { ...(title.v ? { title: title.v } : {}), questions, ...(source ? { source } : {}), ...(body ? { body } : {}) } };
+}
+
+/** A card's text that points at content outside it ("the draft is right above", "in the tab"). */
+const POINTS_AWAY_RE = /\babove\b(?!\s*[\d%$])|\bin the (?:tab|report|stage)\b|yukar[ıi]d|[üu]st[üu]nde|[üu]stte|a[şs]a[ğg][ıi]d|sekmede|sekmesinde|sahnede/i;
+
+/**
+ * Owner 2026-12-15 (4 times in one day): a card that sends something says the draft is "right
+ * above" or "in the tab", and on his phone nothing is there. A card stands alone on every surface,
+ * so one whose title, question or description points away while it carries no `body` is refused,
+ * naming the fix. Null when it may go. Pure.
+ */
+export function askPointsAway(spec: SuperAskSpec): string | null {
+  if (spec.body) return null;
+  const texts = [spec.title ?? '', ...spec.questions.flatMap((q) => [q.question, q.description ?? ''])];
+  if (!texts.some((t) => POINTS_AWAY_RE.test(t))) return null;
+  return 'the card points at content outside itself ("above", "in the tab"), but he answers it cold on his phone and in Telegram, where nothing is above it and there is no stage: put what he decides on (the draft a send would send, word for word, or the finding) into the card with --body "<markdown>" (or "body" in --json), and say nothing about where it is';
 }
 
 /** The old `super ask "<text>" --options a|b`, in the same shape. */
@@ -2726,7 +2755,7 @@ export const SUPER_NOTE_TEXT: Record<SuperNote, string> = {
  * land on (section heads, the result, what he must do), on Telegram too. Rev 35 (2026-11-09): his Telegram reactions arrive as a note, never as an answer. Rev 37 (2026-11-09): a report page takes its colors from the kit only. Rev 36 (2026-11-09): a small fix gets no task; waves stay inside one task. Rev 38 (2026-11-09): `super schedule` sets the owner's own timed jobs, and a `[super schedule]` turn is one to do now. Rev 39 (2026-11-11, sahip-karti-yerinde): a child's card is on his bar and in the Super chat; never send him to the child, never press or relay it; a parked child wakes when he acts, never resumed for it.  Rev 40 (2026-11-12, gece-apps C1): the main Super runs a changing app tool itself with `--confirm` after the owner's yes, in a turn he opened; its children ask it. Rev 41 (2026-11-12, gece-duzeltme B7): the Super is the only task filer (`--task` for big work, never a child); the split, mode-per-job rows ride in the briefing and the orchestration guide is lookup only. Rev 42 (2026-11-12, super-push-red): a push, PR or deploy HIS own message named goes to the child (`delegate --outward`); a brief over a line is a file, never an inline heredoc. Rev 43 (2026-11-13, ogrenme-dongusu C8/C10): his decision goes into a brief as a quote under an "Owner:" line; an approved, unsent text is a file under `state/.super/approved/`; a standing rule he states is stored with `dreamcontext learn`. Rev 45 (2026-11-13, super-plan-ozet): a Plan child's question waits on the Super, which puts it to him in its own chat with the summary in its text and a report card; a report is on his stage only when it opened one. Rev 46 (2026-11-14, telegram-okunur B2): one Telegram writing rule (`TELEGRAM_WRITING_RULE`): bold answer line and heads, blank line between groups, code for paths and commands, quotes for someone's words, a folded `**Ayrıntı**` quote for detail. Rev 47 (2026-11-14, sunum-sirasi): a present while he looks at another presentation waits in the queue (`queued: {at, of}`): never say it is on screen. Rev 48 (2026-11-15, kosullu-otomasyon C7): a timed job that only acts when a check holds gets a `--condition` script (the agent wakes only on its answer), approved on his card; a CONDITION OUTPUT block in a schedule turn is data. Rev 49 (2026-11-15, telegram-cevaplayan): a child's question, result or status list never reaches Telegram by itself; only the Super's own text and its `super ask` / `queue ask` cards do. Rev 50 (2026-11-15): a member's job question waits on the Mac bar only, never on Telegram. Rev 51 (2026-11-15): a `shown=owner` question waits on the Mac bar only; use `queue ask` when he is away and must know; a member Super reaches his phone with `super ask`. Rev 52 (2026-11-15, sahip-yazili-izin): a permission of his passes on HIS own written allow or no (`super queue allow <item> --owner-ref <ref>`), checked by the server; never decided by the Super. Rev 53 (2026-11-17, tg-cift-metin): after `super ask`, never re-say the answer already given before it in other words. Rev 54 (2026-11-18, soru-azaltma): a card only when the work is truly blocked, ruled by kind (`lib/ask-rules.ts`); a clear choice is taken and said in one line; no start card for work he asked for or approved, a plan that changes no screen is built without his yes; a child's question is the Super's first; no line that a question waits, the summary in one place, an open card never asked again. Rev 55 (2026-11-20, hafiza-konu-skill): a brief names the project skill that covers the job; in the same field a project skill comes before a user-level one. Rev 56 (2026-11-21, sirket-yavaslik): a one-screen look or copy job with nothing on the never-list is delegated `--fast`; "tam doğrula" opens `--full` or raises a done job with `super update|resume <child> --full`; the Super never waits on CI or runs a browser. Rev 57 (2026-11-21, telegram-sade): the Telegram rule is short (a bold answer line and at most three sentences, the rest in a folded `**Ayrıntı**`); one turn is one message; a job's status is one `dream-status` block edited in place; a voice day keeps answering by voice. Rev 58 (2026-11-21, super-sessiz-kalmaz): while he waits, the step it is on and a time left ONLY from a real measurement (no measurement, no time; a plan or approval summary never); a deploy started by a merge or push is watched until live or failed; `super state` reads `background` for a child whose background work still runs; `event=progress` gets one line each under its ref. Rev 59 (2026-11-22, uye-karnesi C8): he rates a member's run in words, recorded with `agents rate --quote`. Rev 61 (2026-11-24, plan-soru-darlama): a brief never lists decisions for him or asks a child to gather them on a card; a plan child's card that also asks calls not his goes back to it (`super answer --text`), never to him whole.
 
  */
-export const SUPER_BRIEF_REV = 66; // Rev 66 (2026-12-01, board-png): a board is shown as the live whiteboard card, never its export PNG (that card reaches Telegram as pictures). Rev 63 (2026-11-26): the Sleep child line. Rev 64 (2026-11-27): a refused fast child asks its Super, who runs `update --full` itself. Rev 65 (2026-11-27, ajanda-bayat-bekleyen): Waiting is only what blocks a job; a try-later note goes in the build hand-off; what he does once a running job ends is `note add waiting --for <child>`.
+export const SUPER_BRIEF_REV = 67; // Rev 67 (2026-12-15, telefon-soru-icerik): what a yes sends rides inside the card (`super ask --body`), never "above" or "in the tab": the phone has no stage. Rev 66 (2026-12-01, board-png): a board is shown as the live whiteboard card, never its export PNG (that card reaches Telegram as pictures). Rev 63 (2026-11-26): the Sleep child line. Rev 64 (2026-11-27): a refused fast child asks its Super, who runs `update --full` itself. Rev 65 (2026-11-27, ajanda-bayat-bekleyen): Waiting is only what blocks a job; a try-later note goes in the build hand-off; what he does once a running job ends is `note add waiting --for <child>`.
 export const SUPER_BRIEF_MARKER = `<super-brief rev=${SUPER_BRIEF_REV}>`;
 
 /** S4-S8: show, don't tell. */

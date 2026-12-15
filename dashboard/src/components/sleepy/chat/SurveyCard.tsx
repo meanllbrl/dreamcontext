@@ -446,6 +446,7 @@ export function SurveyCard({ item, session, draftKey, connected, reads, asker }:
                 } : undefined}
               >{q.question}</p>
               {q.description && <SurveyDescription text={q.description} />}
+              {i === 0 && item.body && <SurveyBody text={item.body} />}
               <QuestionBody
                 q={q}
                 picks={picks}
@@ -852,6 +853,24 @@ function FreeField({ q, value, role, other, pickedLabel, onChange, row = false, 
         onChange={(e) => onChange(e.target.value)}
       />
     </div>
+  );
+}
+
+/**
+ * A Super `ask`'s body: what the answer is about (the draft a yes sends, word for word; the
+ * finding), drawn whole inside the card (owner 2026-12-15: "Taslak bu kartın hemen üstünde" with
+ * nothing above it on his phone; a card is read cold, on a surface with no stage). Never folded:
+ * he decides on exactly this text. Light markdown, like the description.
+ */
+function SurveyBody({ text }: { text: string }) {
+  const html = useMemo(() => descriptionHtml(text), [text]);
+  return (
+    <div
+      className="chat-surveycard-body"
+      data-testid="survey-body"
+      // Sanitized by descriptionHtml (light markdown's tags only).
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
   );
 }
 

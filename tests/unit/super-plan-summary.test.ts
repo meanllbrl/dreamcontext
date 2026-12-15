@@ -88,7 +88,9 @@ describe('the rule rides where the Super reads it', () => {
   it(`the briefing (rev ${SUPER_BRIEF_REV}) puts the information on a report card, the decision in the question, the summary in ONE place`, () => {
     expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(19);
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
-      expect(t).toContain('Information he must READ never rides\nin a question: it is a report card on his stage.');
+      expect(t).toContain('must READ never rides in a question: it is a report card on his stage.');
+      // Rev 67 (2026-12-15): what a yes sends rides inside the card, the phone has no stage.
+      expect(t).toContain('What a yes SENDS rides whole in\n`--body` (phone: no stage)');
       expect(t).toContain('`super open web <that path> --title "<name>"`, and ask with `--show <its card>`');
       expect(t).toContain('the question is the decision in one short line');
       expect(t).toContain('the report stays after his answer');

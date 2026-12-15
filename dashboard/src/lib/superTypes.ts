@@ -681,7 +681,8 @@ export type OwnerWaitKind = typeof OWNER_WAIT_KINDS[number];
 /** `super ask` in AskUserQuestion's shape (MIRROR of src/lib/super/types.ts). */
 export interface SuperAskOption { label: string; description?: string; preview?: string }
 export interface SuperAskQuestion { question: string; header?: string; description?: string; multiSelect?: boolean; options: SuperAskOption[] }
-export interface SuperAskSpec { title?: string; questions: SuperAskQuestion[]; source?: string }
+/** `body`: what the answer is about (a draft a yes would send, the finding), drawn inside the card. */
+export interface SuperAskSpec { title?: string; questions: SuperAskQuestion[]; source?: string; body?: string }
 
 /** One event that arrived while a question was open with the owner, held for the super agent
  *  and told with his answer (MIRROR of src/lib/super/types.ts `SuperHeldEvent`). The ajanda's

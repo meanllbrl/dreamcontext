@@ -222,6 +222,8 @@ export interface PendingQuestion {
   title?: string;
   /** `metadata.source` — `"swipe"` draws the card as a swipe deck. */
   source?: string;
+  /** A Super `ask`'s body: what the answer is about (a draft a yes sends), drawn in the card. */
+  body?: string;
   /** The request verbatim, echoed back on answer (see `buildQuestionAnswer`). */
   input?: unknown;
 }
@@ -1887,6 +1889,20 @@ export function createChatSession(
         // change what the transcript renders for a reason this work has not established.
         if (ev.kind === 'assistant-text' && ev.parentToolUseId) return;
         if (!(ev.kind === 'assistant-text' && ev.synthetic)) session.busy = true;
+        // A narration (words to the owner the CLI streamed as a thinking block, lib/narration.ts):
+        // the still-open thinking item it streamed into becomes this text, never a second copy.
+        if (ev.kind === 'assistant-text' && ev.narration) {
+          const at = conv.items.length - 1 - [...conv.items].reverse().findIndex((it) => it.kind === 'thinking' && (!it.done || it.text.trim() === ev.text));
+          if (at < conv.items.length) {
+            const cur = conv.items[at] as ChatThinkingItem;
+            const items = conv.items.slice();
+            const made = withReplyTo({ kind: 'text', id: cur.id, index: cur.index, text: cueBody(cur.id, ev.text), done: true, ts: cur.ts } as ChatTextItem);
+            items[at] = made;
+            conv = { ...conv, items };
+            speakTail(made.id, made.text); speech?.endBlock(); presentBlock(made.id, made.text);
+            return;
+          }
+        }
         let pos = -1;
         for (let i = conv.items.length - 1; i >= 0; i--) {
           const it = conv.items[i];

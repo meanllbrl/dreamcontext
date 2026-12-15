@@ -14,6 +14,7 @@
  * Pure: no I/O, no fs, no http. That is what lets the CLI use it without
  * pulling the server in.
  */
+import { narrationText } from './narration.js';
 
 /** One replayed transcript item — the wire shape of `chat-history`'s `items`, mirroring the
  *  client's ChatItem vocabulary (chatSession.ts) minus live-only bookkeeping. */
@@ -344,8 +345,12 @@ export function stepHistory(f: HistoryFold, row: unknown): void {
     for (const block of content) {
       if (!block || typeof block !== 'object') continue;
       const b = block as { type?: unknown; text?: unknown; thinking?: unknown; id?: unknown; name?: unknown; input?: unknown };
+      // A narration is words to him kept as `thinking` on disk (narration.ts): it replays as text.
+      const narration = narrationText(b);
       if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
         push(f, { kind: 'text', text: b.text, ...when });
+      } else if (narration) {
+        push(f, { kind: 'text', text: narration, ...when });
       } else if (b.type === 'thinking' && typeof b.thinking === 'string' && b.thinking.trim()) {
         push(f, { kind: 'thinking', text: b.thinking, ...when });
       } else if (b.type === 'tool_use' && typeof b.id === 'string' && typeof b.name === 'string') {
