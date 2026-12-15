@@ -34,7 +34,12 @@ import { preferencesBlock } from '../../lib/rules-delivery.js';
 import { sessionMember } from '../../lib/agents/session-member.js';
 import { sessionAgentKind } from '../../lib/rule-audience.js';
 import { eventsLine, stripUpdateNotice } from '../../lib/memory-detectors.js';
-import { personGate } from '../../lib/person-gate.js';
+import { closedGateLine, personGate, projectOwnerSlug } from '../../lib/person-gate.js';
+import { buildCore, CORE_BUDGET_TOKENS, type CoreSurface } from '../../lib/core-builder.js';
+import { hasRecordsStore, loadFold, recordsDamageLine, type Fold } from '../../lib/records-store.js';
+import { writeCoreServedIds } from '../../lib/core-served.js';
+import { soulOrMemoryBulletTexts } from '../../lib/memory-index.js';
+import { spawnMarkerFromEnv } from '../../lib/session-origin.js';
 import { loadStatuses, loadTaskOverride, renderOverrideBriefing, hasCustomStatuses } from '../../lib/overrides.js';
 import { DEFAULT_STATUSES, isActive, isTerminal, statusKeys, statusKind, type StatusDef } from '../../lib/task-status.js';
 import { readVersionCache, isCacheFresh, buildNudge, readAutoUpgradeMarker, shouldSuppressCliNudge, compareVersions } from '../../lib/version-check.js';
@@ -53,7 +58,7 @@ import type { ThesisManifest } from '../../lib/theses/types.js';
 import { readPeerSummaryCache } from '../../lib/federation-peer-summary.js';
 import { resolveLinkedRepos } from '../../lib/linked-repos.js';
 import { buildAutomationsSnapshot } from '../../lib/automations/snapshot.js';
-import { RECALL_GUIDANCE, TASK_CREATE_GUIDANCE, BRIEFING_RECOVERY_NOTE } from '../../lib/agent-guidance.js';
+import { RECALL_GUIDANCE, TASK_CREATE_GUIDANCE, BRIEFING_RECOVERY_NOTE, MEMORY_WRITE_LINE } from '../../lib/agent-guidance.js';
 import {
   applyBudget, resolveBudget, resolveBudgetForTool, resolveSubagentBriefingBudget, SUBAGENT_BRIEFING_MAX_CHARS,
   demoteMemoryBlock, demoteTaskList,
@@ -1341,6 +1346,68 @@ export const CHILD_POINTER_LINES: Readonly<Record<string, string>> = {
   'peer-mail': '- Peer mail: `dreamcontext peer inbox`.\n',
 };
 
+/** The vault's record fold when it holds anything the snapshot reads (records, replaced bullets, damage); else null. Never throws. */
+function snapshotFold(root: string): Fold | null {
+  try {
+    if (!hasRecordsStore(root)) return null;
+    const { fold, read } = loadFold(root);
+    return fold.records.size > 0 || fold.supersededBullets.size > 0 || recordsDamageLine(read) ? fold : null;
+  } catch { return null; }
+}
+
+/**
+ * Which surface this render opens (D11): a Super's child, a spawned run (an automation, a builder, a
+ * background sleep), an AI Team member's session, or an interactive chat. Only the last may act on a
+ * person's alert.
+ */
+export function coreSurfaceOf(root: string, opts: Pick<SnapshotOptions, 'profile'>, env: NodeJS.ProcessEnv = process.env): CoreSurface {
+  if (opts.profile === 'child') return 'child';
+  if (spawnMarkerFromEnv(env) || (env.DREAMCONTEXT_AUTOMATION_SLUG ?? '').trim()) return 'automation';
+  try { if (sessionMember(env, root)) return 'member'; } catch { /* no member */ }
+  return 'interactive';
+}
+
+/** The core section of this render (C8): person, roster and gate read here, the choice made by `buildCore`. */
+function renderSnapshotCore(root: string, fold: Fold, opts: SnapshotOptions): { text: string; ids: string[] } {
+  try {
+    const person = personGate(root);
+    let rosterless = true;
+    try { rosterless = !hasPeopleLayout(root) || listPeople(root).length === 0; } catch { rosterless = false; }
+    const damage = recordsDamageLine(loadFold(root).read);
+    return buildCore(fold, CORE_BUDGET_TOKENS, coreSurfaceOf(root, opts), person, {
+      ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
+      ownerSlug: projectOwnerSlug(root),
+      rosterless,
+      closedGateHint: person || rosterless ? null : closedGateLine(root) ?? 'This Mac has no person bound, so alerts for a person are shown here read only: `dreamcontext people whoami --set <your slug>`.',
+      ...(damage ? { notes: [damage] } : {}),
+    });
+  } catch {
+    return { text: '', ids: [] };
+  }
+}
+
+/** `2.memory.md` with the bullets a live record replaced taken out (each bullet's first line and its indented continuation). */
+function withoutSupersededMemoryBullets(raw: string, gone: readonly string[]): string {
+  const firsts = gone.map((t) => t.split('\n', 1)[0]!.trim()).filter(Boolean);
+  if (firsts.length === 0) return raw;
+  const out: string[] = [];
+  let dropping = false;
+  for (const line of raw.split('\n')) {
+    const bullet = /^(?:[-*+]|\d+[.)])\s+(.*)$/.exec(line);
+    if (bullet) {
+      const body = bullet[1]!.trim();
+      dropping = firsts.some((f) => body.startsWith(f));
+      if (dropping) continue;
+    } else if (dropping && /^\s+\S/.test(line)) {
+      continue;
+    } else {
+      dropping = false;
+    }
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
 /**
  * Render the context snapshot and report how the budget ladder resolved it.
  *
@@ -1403,6 +1470,20 @@ export function measureSnapshot(
   if (linkedGlance) parts.push(...linkedGlance);
   parts.push(...renderCodeOutsideBrainRule(linkedGlance !== null));
   flushPinned('linked-repos');
+
+  // 0b. The always-known core (plan hafiza-yeni-yon D13, C8): live records and open alerts, built to
+  // its own fixed budget so it never needs demoting and reads the same on every tool. The ladder
+  // below only ever touches the sections after it. A vault with no record store renders none (its
+  // soul, pinned right below, is the identity), so such a snapshot is byte-identical to before.
+  // Never a peer's: its records and alerts are its own.
+  const coreFold = opts.peer === true ? null : snapshotFold(root);
+  if (coreFold) {
+    const core = renderSnapshotCore(root, coreFold, opts);
+    if (core.text) sections.push({ id: 'core', text: core.text, neverEvict: true });
+    // Per-message recall skips what this session's core carries (C5). A measuring render
+    // (`doctor`, `fireTriggers: false`) writes nothing.
+    if (opts.sessionId && fireTriggers) writeCoreServedIds(opts.sessionId, core.ids);
+  }
 
   // 1. Soul file (full content) — WHO the agent is. NEVER-EVICT, no rungs.
   //
@@ -1600,7 +1681,11 @@ export function measureSnapshot(
   const memoryPath = join(root, 'core', '2.memory.md');
   if (existsSync(memoryPath)) {
     const raw = readFileSync(memoryPath, 'utf-8');
-    const content = raw.trim();
+    // A bullet a live record replaced (C4, D7) is not shown beside its successor: the core carries
+    // the current value. Sleep removes the bullet from the file later.
+    const content = coreFold && coreFold.supersededBullets.size > 0
+      ? withoutSupersededMemoryBullets(raw, soulOrMemoryBulletTexts(root, personGate(root), new Set(coreFold.supersededBullets.keys()))).trim()
+      : raw.trim();
     if (content) {
       parts.push(MEMORY_HEADER);
       parts.push(content);
@@ -3079,8 +3164,17 @@ function fullBriefingParts(root: string): BriefingParts {
       '',
     ].join('\n'),
   });
+  sections.push(memoryWriteSection());
 
   return { sections, clippable };
+}
+
+/**
+ * The live write line (plan hafiza-yeni-yon C6) every sub-agent reads: the one constant from
+ * agent-guidance.ts, never a copy. Never evicted: it is one line.
+ */
+function memoryWriteSection(): BudgetSection {
+  return { id: 'memory-write', neverEvict: true, text: `${MEMORY_WRITE_LINE}\n` };
 }
 
 /** The lean briefing's opening lines: what the brain is and how to search it. */
@@ -3147,6 +3241,7 @@ function leanBriefingParts(root: string): BriefingParts {
   }
 
   sections.push({ id: 'awareness', neverEvict: true, text: LEAN_BRIEFING_TASKS });
+  sections.push(memoryWriteSection());
   return { sections, clippable };
 }
 
