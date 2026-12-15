@@ -2379,7 +2379,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
                   {...(phoneLayout === 'phone' ? {
                     threads: {
                       page: threadsNonce > 0
-                        ? <Part of="threads" render={({ ThreadsInstance }) => <ThreadsInstance tab shown={homeShown && threadsTabOn} nonce={threadsNonce} onExit={leaveThreads} phone target={threadsTarget} onInside={setThreadsInside} />} />
+                        ? <Part of="threads" render={({ ThreadsInstance }) => <ThreadsInstance tab shown={homeShown && threadsTabOn} nonce={threadsNonce} onExit={leaveThreads} phone target={threadsTarget} onInside={setThreadsInside} project={activeVault ?? null} />} />
                         : null,
                       ask: threadsAsk,
                       inside: threadsInside,
@@ -2490,7 +2490,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
               {!deviceShell && globalNonce > 0 && <Part of="deskChrome" render={({ GlobalTeamInstance }) => <GlobalTeamInstance shown={globalShown} nonce={globalNonce} onExit={leaveGlobalTeam} />} />}
               {/* The Threads window (plan threads, W2): mounted from its first open on; on a phone
                   it covers the screen, one column at a time. */}
-              {threadsNonce > 0 && !(glass && phoneLayout === 'phone') && <Part of="threads" render={({ ThreadsInstance }) => <ThreadsInstance shown={threadsShown} nonce={threadsNonce} onExit={leaveThreads} phone={glass} target={threadsTarget} />} />}
+              {threadsNonce > 0 && !(glass && phoneLayout === 'phone') && <Part of="threads" render={({ ThreadsInstance }) => <ThreadsInstance shown={threadsShown} nonce={threadsNonce} onExit={leaveThreads} phone={glass} target={threadsTarget} project={activeVault ?? null} />} />}
             </div>
           </div>
           {/* History across projects (D7): a pick reopens the chat in ITS OWN project. A desk-chrome

@@ -445,7 +445,7 @@ body[data-phone-glass] .pg-swipe-reply {
 body[data-phone-glass] [data-pg-msg][data-swiping] > .pg-swipe-reply { display: flex; }
 /* The long press's menu: the sheet's own backdrop, darker, no live blur (the phone draws none, owner
    2026-12-07 "frame rate"), the message's words where the message was, the menu under them. */
-body[data-phone-glass] .pg-msg-menu-layer { position: fixed; inset: 0; top: var(--app-top, 0px); bottom: var(--app-bottom, 0px); z-index: 60; }
+body[data-phone-glass] .pg-msg-menu-layer { position: fixed; left: 0; right: 0; top: var(--app-top, 0px); height: var(--app-h, 100dvh); z-index: 60; }
 body[data-phone-glass] .pg-msg-menu-scrim { -webkit-backdrop-filter: var(--pg-glass-filter); backdrop-filter: var(--pg-glass-filter); background: color-mix(in srgb, var(--color-ink) 68%, transparent); animation-duration: var(--pg-dur-base); }
 body[data-phone-glass] .pg-msg-menu-stack {
   position: absolute;
@@ -581,8 +581,10 @@ body[data-phone-glass] .chat-present-row[data-glass] .chat-present-show { height
 /* ─── Full-screen viewer (D17) ─── */
 body[data-phone-glass] .pg-present {
   position: fixed;
-  inset: 0;
-  bottom: var(--app-bottom, 0px);
+  left: 0;
+  right: 0;
+  top: var(--app-top, 0px);
+  height: var(--app-h, 100dvh);
   z-index: 60;
   display: flex;
   flex-direction: column;

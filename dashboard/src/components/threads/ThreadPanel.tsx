@@ -25,8 +25,10 @@ import {
  * no one here, or any `@word` while the targets are not loaded, stops the send with a note and
  * keeps the draft: a name never falls through to the author.
  */
-export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false }: {
+export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false, project = null }: {
   threadRef: string;
+  /** The project on screen, for a post that names none. */
+  project?: string | null;
   channels: readonly ChannelSummary[];
   onClose(): void;
   phone?: boolean;
@@ -140,7 +142,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
           </>
         )}
       </div>
-      <ThreadSendBox place={{ ref: threadRef }} scratchId={`threads:${threadRef}`} title={post?.author.name ?? ''}
+      <ThreadSendBox place={{ ref: threadRef }} project={post ? post.project || project : null} scratchId={`threads:${threadRef}`} title={post?.author.name ?? ''}
         mentions={mentions} loaded={targetsQ.isSuccess} who={who} placeholder={t(phone ? 'threads.panel.placeholderShort' : 'threads.panel.placeholder')}
         onRecent={() => setRecentKey((k) => k + 1)} testId="threads-composer">
         {targetsQ.isError && (
