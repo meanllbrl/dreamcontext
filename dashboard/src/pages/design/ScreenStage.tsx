@@ -19,6 +19,7 @@ import { EditBarHandle, ViewerChromeButtons, useViewerChrome } from './studio/Ga
 import { CommentOverlay, isRegion, type Pt } from './studio/CommentOverlay';
 import { CommentGlyph, CommentsPanel, useSendComments } from './studio/CommentsPanel';
 import { useCardPage } from './useDesign';
+import { useEscCancel } from './studio/useEscCancel';
 import {
   DEVICE_SIZES, cardFor, commentSize, drawWidth, layoutAt, fmt, followGo, frameChrome, frameOf, pinToPoint, playOrder, pointToPin,
   screenOf, screenTitle, sizeOfWidth, type DesignStateDto, type DesignView, type DeviceSize, type ProtoMessage,
@@ -108,6 +109,7 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   // The scroll top resets with the screen; a size switch keeps the same document, so its scroll stays.
   useEffect(() => { setDraft(null); setScrollY(0); }, [flow, screenKey]);
   useEffect(() => { setDraft(null); }, [size]);
+  useEscCancel(!!draft, () => setDraft(null));
   // The mode reaches the frame on a toggle and on every new document (its `dc-proto-ready`).
   const postMode = () => frame.current?.post({ type: 'dc-proto-mode', mode: commenting ? 'comment' : 'nav' });
   useEffect(() => { postMode(); }, [commenting]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -294,7 +296,7 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
             <div className="dsn-draft-row">
               <input name="t" autoFocus placeholder={t('studio.addComment')} aria-label={t('studio.comment')} value={draft.text} disabled={draft.busy}
                 onChange={(e) => { const v = e.target.value; setDraft((d) => (d ? { ...d, text: v } : d)); }}
-                onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setDraft(null); } }} />
+                />
               <button type="submit" aria-label={t('studio.post')} disabled={draft.busy}><SendGlyph /></button>
             </div>
             {draft.error && <p className="dsn-draft-error" role="alert" title={draft.error}>{t('studio.notSent')}</p>}
