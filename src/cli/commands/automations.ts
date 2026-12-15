@@ -33,6 +33,7 @@ import {
   THREAD_SUMMARY_MAX_ROWS,
   createNeedsOwner,
   needsOwnerConsent,
+  ROUTINE_POST_RE,
 } from '../../lib/automations/types.js';
 import {
   listAutomations,
@@ -42,6 +43,8 @@ import {
   readRunSidecar,
   createAutomation,
   approveMadeHere,
+  approvedAsItStands,
+  readManifestParts,
   getRunTarget,
   setAutomationEnabled,
   setAutomationShared,
@@ -78,6 +81,7 @@ import { logAssignmentResult } from '../../lib/agents/task-assignment.js';
 import { getAgent, setAgentShared, setAppTools, widenViewOf } from '../../lib/agents/store.js';
 import { createRisks, traceMemberCreate } from '../../lib/agents/amendments.js';
 import { localWriteStamps, memberActorFromEnv, widensAuthority } from '../../lib/agents/instruction-fields.js';
+import { assertOwnMember } from '../../lib/agents/amendments.js';
 import {
   allPendingQuestions,
   claimQuestion,
@@ -183,6 +187,23 @@ function handleAutomationsError(err: unknown): void {
  *  it is the one every writer goes through. */
 function collectFile(value: string, previous: string[]): string[] {
   return [...previous, value];
+}
+
+/** The `--post` help, one text for `create` and `edit`. */
+const POST_FLAG_HELP = 'Where the ok result is ALSO posted, through the routine member\'s OWN bot (never your Slack account): slack:<channel id> (a channel its Slack app is in) or tg-group:<chat id>; repeatable; `none` clears it. The routine waits for the owner\'s approval card in the app before it posts anywhere';
+
+/** `--post` values as stored, or a refusal naming the right shape. `none` alone = clear ([]). */
+export function parsePostFlags(values: readonly string[]): string[] {
+  const list = values.map((v) => v.trim()).filter(Boolean);
+  if (list.length === 1 && list[0]!.toLowerCase() === 'none') return [];
+  const out: string[] = [];
+  for (const v of list) {
+    if (!ROUTINE_POST_RE.test(v)) {
+      throw new AutomationError(`--post ${v}: give slack:<channel id> (like slack:C0123ABCD, not the #name) or tg-group:<chat id>, or none.`);
+    }
+    if (!out.includes(v)) out.push(v);
+  }
+  return out;
 }
 
 /**
@@ -352,7 +373,7 @@ function createBoundFromFlags(
   stamp: boolean,
   opts: { title: string; slot: string[]; days?: string; at?: string; mode?: string; timeout?: string; catchup?: string;
     disabled?: boolean; shared?: boolean; notify?: boolean; review?: string; agent?: string; job?: string; app?: string; appTools?: string;
-    condition?: string | false; wakeWhen?: string },
+    condition?: string | false; wakeWhen?: string; model?: string; effort?: string; post?: string[] },
 ): AutomationManifest | null {
   try {
     const agentSlug = (opts.agent ?? '').trim();
@@ -377,6 +398,12 @@ function createBoundFromFlags(
     // Made on this Mac, so approved as written (`localWriteStamps`, owner 2026-11-07): only a risky
     // job from a process that never talks to the owner (an agent run, the Super Agent's crew) waits.
     const risks = stamp ? [] : jobRisks(opts.job ?? '');
+    // The routine's own model and effort (a cheap model for one small job): stored and used on every
+    // run, never dropped. Checked before anything is written.
+    const effort = parseEffortFlag(opts.effort);
+    const model = opts.model?.trim() || null;
+    if (model?.toLowerCase() === 'member') throw new AutomationError('--model member: leave --model out and the routine runs on its member\'s model.');
+    const post = parsePostFlags(opts.post ?? []);
     const actor = memberActorFromEnv().actor === 'agent' ? 'agent' as const : 'session' as const;
     const approveNow = stamp || localWriteStamps(actor, risks);
     registerProject(projectRoot);
@@ -395,6 +422,9 @@ function createBoundFromFlags(
       shared: !!opts.shared,
       notify: opts.notify,
       review: opts.review as ReviewMode | undefined,
+      model,
+      effort,
+      ...(post.length ? { post } : {}),
       ...appOption(root, opts.app),
       ...appToolsOption(opts.appTools),
       ...createConditionInput(opts),
@@ -409,8 +439,9 @@ function createBoundFromFlags(
         member: agentSlug, routine: manifest.slug, by: actor, risks, widened: onCall ? (opts.shared ? ['shared'] : []) : opts.shared ? ['mode', 'shared'] : ['mode'], waits: !approveNow,
       });
     }
+    if (manifest.model || manifest.effort) console.log(chalk.dim(`  Runs on ${manifest.model ?? 'its member\'s model'}${manifest.effort ? ` (${manifest.effort})` : ''}.`));
     if (!approveNow) printOwnerApprovalCard(manifest.slug, risks);
-    else if (!stampedNow) printConditionState(root, manifest);
+    else if (!stampedNow) printPostWait(root, manifest) || printConditionState(root, manifest);
     if (opts.shared) printPublishedPaths(manifest.slug, shareWithAgent(root, manifest.slug, agentSlug));
     return manifest;
   } catch (err) {
@@ -449,6 +480,52 @@ function editCondition(root: string, slug: string, cond: { condition?: string | 
     : `"${slug}" has no condition now: every scheduled fire wakes its agent${approvedNow ? ' (approved on this machine)' : ''}.`);
   if (!approvedNow) {
     warn('  The change waits for the owner: he approves it on its card. Until then its schedule does not fire; Run now still runs its last approved version.');
+    console.log(approvalCardBlock(slug));
+  }
+}
+
+/**
+ * `edit --model|--effort|--post`: a routine's own model and effort, and where its result is ALSO
+ * posted (through its member's own bot). Written in place, never by delete and recreate. Re-stamped
+ * only when it was approved before, nothing but this patch moved, and it posts nowhere new: a post
+ * place waits for the owner's own approval in the app (`needsOwnerConsent`), as the app's own save.
+ */
+function editEnvelope(root: string, slug: string, opts: { model?: string; effort?: string; post?: string[] }): void {
+  const projectRoot = projectRootFor(root);
+  const before = getAutomation(root, slug);
+  if (!before) throw new AutomationError(`No such automation: ${slug}`);
+  if (before.runKind === 'agent') {
+    throw new AutomationError(`"${slug}" is a member, not a routine: change its model with \`dreamcontext agents edit ${slug} --model …\`.`);
+  }
+  // A member's routine (its own file names the member) keeps its own model; a legacy file is its own member.
+  const parts = readManifestParts(before.path);
+  const member = parts.kind === 'bound' ? getAgent(root, parts.job.agent) : null;
+  // A process of one member edits that member's routines only, as `agents edit`.
+  assertOwnMember(memberActorFromEnv().self, member?.slug ?? before.agent ?? slug);
+  const toMember = (v: string | undefined): boolean => v !== undefined && v.trim().toLowerCase() === 'member';
+  if (!member && (toMember(opts.model) || toMember(opts.effort))) {
+    throw new AutomationError(`"${slug}" is its own member: "member" means nothing here. Give a model, or "" for the default.`);
+  }
+  const model = opts.model === undefined ? undefined : toMember(opts.model) ? null : opts.model.trim() || null;
+  const effort = opts.effort === undefined ? undefined : toMember(opts.effort) || !opts.effort.trim() ? null : parseEffortFlag(opts.effort);
+  const post = opts.post?.length ? parsePostFlags(opts.post) : undefined;
+  const wasApproved = checkApproval(projectRoot, before, undefined, 'run').approved;
+  const expected: AutomationManifest = {
+    ...before,
+    ...(model !== undefined ? { model: model ?? member?.model ?? null } : {}),
+    ...(effort !== undefined ? { effort: effort ?? member?.effort ?? null } : {}),
+    ...(post !== undefined ? { post: post.length ? post : undefined } : {}),
+  };
+  const after = updateAutomation(root, slug, member
+    ? { ...(model !== undefined ? { ownModel: model } : {}), ...(effort !== undefined ? { ownEffort: effort } : {}), ...(post !== undefined ? { post } : {}) }
+    : { ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(post !== undefined ? { post } : {}) });
+  const restamp = wasApproved && !needsOwnerConsent(after) && manifestHash(expected) === manifestHash(after);
+  if (restamp) approveMadeHere(root, after, new Date());
+  const approvedNow = checkApproval(projectRoot, after, undefined, 'run').approved;
+  const runsOn = `${after.model ?? 'the default model'}${after.effort ? ` (${after.effort})` : ''}`;
+  success(`"${slug}" runs on ${runsOn}${after.post?.length ? `, and posts its result to ${after.post.join(', ')}` : ''}${approvedNow ? ' (approved on this machine)' : ''}.`);
+  if (!approvedNow && !printPostWait(root, after)) {
+    warn('  The change waits for the owner: he approves it on its card. Until then its schedule does not fire.');
     console.log(approvalCardBlock(slug));
   }
 }
@@ -799,6 +876,19 @@ function terminalWitness(): ConditionWitness | undefined {
 }
 
 /** What a write says about a condition: approved here, or waiting for the owner's card. */
+/**
+ * A routine that posts its result to a group or channel (`post`) waits for the owner's own approval
+ * in the app (`needsOwnerConsent`): said plainly, with his card, so nobody thinks it already posts.
+ * True when it printed.
+ */
+function printPostWait(root: string, m: AutomationManifest): boolean {
+  if (!m.post?.length) return false;
+  if (checkApproval(projectRootFor(root), m, undefined, 'run').approved) return false;
+  warn(`  It posts its result to ${m.post.join(', ')} through ${m.agent ? `the member's own bot` : 'its own bot'} once the owner approves it on its card (AI Team page). Until then it does not run on its schedule.`);
+  console.log(approvalCardBlock(m.slug));
+  return true;
+}
+
 function printConditionState(root: string, m: AutomationManifest): void {
   if (!m.condition) return;
   if (checkApproval(projectRootFor(root), m, undefined, 'run').approved) return;
@@ -1168,8 +1258,9 @@ export function registerAutomationsCommand(program: Command): void {
     .option('--photo <path>', `Agent photo, brain-relative under ${AUTOMATION_PHOTOS_DIR}/ (default: initials)`)
     .option('--tool <tool>', 'For a new agent: claude, codex or gemini. Defaults to Codex in Codex chats, otherwise Claude.')
     .option('--account <id>', 'Pin the selected tool to an account instead of choosing at run time')
-    .option('--model <model>', 'Model override (see dreamcontext models)')
-    .option('--effort <level>', `Reasoning effort: ${EFFORT_LEVELS.join('|')}`)
+    .option('--model <model>', 'Model override (see dreamcontext models); with --agent, this routine\'s own model (its member keeps its own)')
+    .option('--effort <level>', `Reasoning effort: ${EFFORT_LEVELS.join('|')}; with --agent, this routine's own`)
+    .option('--post <place>', POST_FLAG_HELP, collectFile, [])
     .option('--timeout <minutes>', `Timeout in minutes, 1-${MAX_TIMEOUT_MINUTES} (default ${DEFAULT_TIMEOUT_MINUTES})`)
     .option('--catchup <hours>', `Catch-up window in hours, 1-${MAX_CATCHUP_HOURS} (default ${DEFAULT_CATCHUP_HOURS})`)
     .option('--prompt-file <path>', 'Read the ## Prompt body from this file instead of the scaffold stub')
@@ -1200,7 +1291,7 @@ export function registerAutomationsCommand(program: Command): void {
       effort?: string; timeout?: string;
       catchup?: string; promptFile?: string; disabled?: boolean; shared?: boolean; notify?: boolean;
       learning?: boolean; review?: string; whiteboard?: string; boardOnly?: boolean; agent?: string; job?: string; answer?: string; app?: string; appTools?: string;
-      condition?: string | false; wakeWhen?: string; newMember?: boolean;
+      condition?: string | false; wakeWhen?: string; newMember?: boolean; post?: string[];
     }) => {
       const root = ensureContextRoot();
       if (opts.agent === undefined && refuseUnmeantMember(root, slug, opts)) return;
@@ -1217,7 +1308,7 @@ export function registerAutomationsCommand(program: Command): void {
       // `jobRisks`): made on this Mac, so it stamps unless a background process wrote risky text.
       const stamp = !createNeedsOwner() || gate.question !== null;
       if (opts.agent !== undefined && (opts.tool !== undefined || opts.account !== undefined)) {
-        error('A routine uses its existing agent’s tool and account. Drop --tool and --account.');
+        error('A routine uses its existing agent’s tool and account (its own --model and --effort are fine). Drop --tool and --account.');
         process.exitCode = 1;
         return;
       }
@@ -1255,6 +1346,7 @@ export function registerAutomationsCommand(program: Command): void {
         const slots = mode !== 'call' && slotSpecs.length > 0 ? parseSlotFlags(slotSpecs, new Date()) : undefined;
         const days = parseDaysFlag(opts.days ?? 'daily');
         const effort = parseEffortFlag(opts.effort);
+        const post = parsePostFlags(opts.post ?? []);
         let prompt: string | undefined;
         if (opts.promptFile) {
           if (!existsSync(opts.promptFile)) {
@@ -1296,6 +1388,7 @@ export function registerAutomationsCommand(program: Command): void {
           ...(opts.boardOnly ? { boardOnly: true } : {}),
           ...appOption(root, opts.app),
           ...appToolsOption(opts.appTools),
+          ...(post.length ? { post } : {}),
           ...createConditionInput(opts),
         });
 
@@ -1318,11 +1411,13 @@ export function registerAutomationsCommand(program: Command): void {
         const judged = stamp || !createNeedsOwner() ? null : judgeAgentCreate(projectRoot, manifest);
         const wantsStamp = stamp || (judged?.ok ?? false);
         // A condition stamps only with the owner's own terminal as its witness (C2); else it waits.
-        const stamped = wantsStamp && approveMadeHere(root, manifest, new Date(), undefined, undefined, terminalWitness());
+        // What the registry now holds: a routine that posts (consent) or a condition nobody witnessed waits.
+        const stamped = wantsStamp && approveMadeHere(root, manifest, new Date(), undefined, undefined, terminalWitness())
+          && approvedAsItStands(root, manifest);
 
         success(`Automation created: automations/${manifest.slug}.md${stamped ? ' (approved on this machine)' : ''}.`);
         if (!wantsStamp) printOwnerApprovalCard(manifest.slug, judged?.risks ?? []);
-        else if (!stamped) printConditionState(root, manifest);
+        else if (!stamped) printPostWait(root, manifest) || printConditionState(root, manifest);
         if (manifest.whiteboard) {
           console.log(chalk.dim(`  Home board: ${manifest.whiteboard}. Every run is scoped to that board.`));
         }
@@ -2399,20 +2494,25 @@ export function registerAutomationsCommand(program: Command): void {
     .option('--agent <member>', 'Make this automation a routine of an existing member, in place: schedule, history and thread stay; its prompt becomes the job. It waits for the owner\'s card unless he approved it before and this is his own chat or terminal')
     .option('--no-agent', 'Detach a routine from its member: it becomes its own AI Team member (an agent session adds --new-member)')
     .option('--new-member', 'With --no-agent: yes, it becomes a new AI Team member')
-    .action((slug: string, opts: { appTools?: string; condition?: string | false; wakeWhen?: string; agent?: string | false; newMember?: boolean }) => {
+    .option('--model <model>', 'A routine\'s own model (a cheap one for a small job); "member" runs it on its member\'s model again. Edit in place: never delete and recreate a routine to change it')
+    .option('--effort <level>', `A routine's own reasoning effort: ${EFFORT_LEVELS.join('|')}, or "member"`)
+    .option('--post <place>', POST_FLAG_HELP, collectFile, [])
+    .action((slug: string, opts: { appTools?: string; condition?: string | false; wakeWhen?: string; agent?: string | false; newMember?: boolean; model?: string; effort?: string; post?: string[] }) => {
       const root = ensureContextRoot();
       try {
         const cond = conditionFlags(opts);
+        const envelope = opts.model !== undefined || opts.effort !== undefined || (opts.post?.length ?? 0) > 0;
         if (opts.agent !== undefined) {
-          if (opts.appTools !== undefined || cond.condition !== undefined || cond.conditionWake !== undefined) {
-            throw new AutomationError('--agent / --no-agent is an edit of its own: change the condition or app tools in a second edit.');
+          if (opts.appTools !== undefined || cond.condition !== undefined || cond.conditionWake !== undefined || envelope) {
+            throw new AutomationError('--agent / --no-agent is an edit of its own: change the rest in a second edit.');
           }
           editMember(root, slug, opts.agent, !!opts.newMember);
           return;
         }
-        if (opts.appTools === undefined && cond.condition === undefined && cond.conditionWake === undefined) {
-          throw new AutomationError('Nothing to change: pass --agent, --no-agent, --app-tools, --condition, --no-condition or --wake-when.');
+        if (opts.appTools === undefined && cond.condition === undefined && cond.conditionWake === undefined && !envelope) {
+          throw new AutomationError('Nothing to change: pass --model, --effort, --post, --agent, --no-agent, --app-tools, --condition, --no-condition or --wake-when.');
         }
+        if (envelope) editEnvelope(root, slug, opts);
         if (opts.appTools !== undefined) {
           const list = String(opts.appTools ?? '').split(',').map((x) => x.trim()).filter(Boolean);
           const out = setAppTools(root, slug, list);

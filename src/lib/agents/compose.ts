@@ -193,6 +193,10 @@ export function composeRun(
       ...(job.app ? { app: job.app } : {}),
       ...(job.appTools?.length ? { appTools: job.appTools } : {}),
       ...identity,
+      // The routine's own model and effort win over its member's (absent = the member's), so a
+      // target without them stays field for field what it was.
+      ...(job.model ? { model: job.model } : {}),
+      ...(job.effort ? { effort: job.effort } : {}),
       ...(job.condition ? { condition: job.condition } : {}),
       ...(job.condition && job.conditionWake === false ? { conditionWake: false as const } : {}),
       ...(job.conditionError ? { conditionError: job.conditionError } : {}),

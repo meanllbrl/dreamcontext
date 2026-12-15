@@ -1416,13 +1416,14 @@ function cleanOwn(v: unknown): string | null {
  *   confirmed by the honoured ref in `writeOwnerTurn` ({@link settleOwnerTurnSource}).
  */
 export function classifyOwnerFrame(o: { origin: OwnerFrameOrigin; msg: unknown; deviceSocket?: boolean }): OwnerTurnSource | null {
-  const m = o.msg as { type?: unknown; text?: unknown; typed?: unknown; own?: unknown } | null;
+  const m = o.msg as { type?: unknown; text?: unknown; typed?: unknown; own?: unknown; ownVia?: unknown } | null;
   if (!m || typeof m !== 'object' || Array.isArray(m) || m.type !== 'user' || typeof m.text !== 'string' || !m.text) return null;
   if (o.origin === 'crew-server-turn') return silentOwnerTurn('crew-server-turn');
   if (o.origin === 'owner-receipt') return silentOwnerTurn('owner-receipt');
   const own = cleanOwn(m.own);
   // A card tap, a rich ask's note, a member pick, a run report or a schedule: injected with no `own`.
-  if (o.origin === 'telegram-injector') return own ? { writes: true, via: 'telegram', own } : silentOwnerTurn('telegram-card');
+  // His own Slack channel message rides the same injector (`ownVia`), set only by server code.
+  if (o.origin === 'telegram-injector') return own ? { writes: true, via: m.ownVia === 'slack' ? 'slack' : 'telegram', own } : silentOwnerTurn('telegram-card');
   const marked = m.typed === true && own !== null;
   if (o.origin === 'phone-mirror') return marked ? { writes: true, via: 'phone', own: own as string } : silentOwnerTurn('phone-unmarked');
   if (!marked) return silentOwnerTurn('unmarked');
@@ -1443,7 +1444,10 @@ export function settleOwnerTurnSource(
   if (turn.serverText) return silentOwnerTurn('server-continue');
   if (turn.text.trimStart().startsWith('/')) return silentOwnerTurn('slash-command');
   if (turn.telegram === 'run-report' || turn.telegram === 'schedule') return silentOwnerTurn(turn.telegram);
-  if (source.via === 'telegram' ? turn.telegram !== 'telegram-text' : turn.telegram !== undefined) return silentOwnerTurn('telegram-unconfirmed');
+  // A hub turn counts only as his text message or his OWN room message (`own` rides only an own
+  // request, proved by the carrier); anything else the hub wrote is not his.
+  const injected = source.via === 'telegram' || source.via === 'slack';
+  if (injected ? turn.telegram !== 'telegram-text' && turn.telegram !== 'room-request' : turn.telegram !== undefined) return silentOwnerTurn('telegram-unconfirmed');
   return source;
 }
 
@@ -1459,6 +1463,8 @@ export function superOwnerWordsOf(
   turn: { text: string; serverText: boolean; serverWritten: boolean; telegram?: InjectedSource; tgRef: string | null },
 ): { ref: string; parts: string[]; text: string; via: OwnerTurnVia } | null {
   if (turn.serverWritten || turn.text.startsWith('/')) return null;
+  // A room message counts as his word for an edit (the ledger), never as a permission's consent here.
+  if (turn.telegram === 'room-request') return null;
   const proof = settleOwnerTurnSource(source, { text: turn.text, serverText: turn.serverText, ledgerChat: true, ...(turn.telegram ? { telegram: turn.telegram } : {}) });
   if (!proof.writes) return null;
   return { ref: turn.tgRef ?? msgRef(turn.text), parts: partRefs(turn.text, turn.tgRef ?? undefined), text: proof.own, via: proof.via };
@@ -3916,7 +3922,7 @@ export function startChatSession(
         // `own` is what he typed or said on Telegram, as the hub cleaned it (C3); a card tap or a
         // run report carries none, so it writes no ledger line.
         const own = typeof meta.own === 'string' && meta.own.trim() ? meta.own : undefined;
-        onWsMessage(serverBuiltFrame({ type: 'user', text, ...(own ? { own } : {}) }, 'telegram-injector'));
+        onWsMessage(serverBuiltFrame({ type: 'user', text, ...(own ? { own, ...(meta.ownVia === 'slack' ? { ownVia: 'slack' } : {}) } : {}) }, 'telegram-injector'));
         return { ok: true };
       },
       interrupt: () => { if (alive) onWsMessage(JSON.stringify({ type: 'interrupt' })); },

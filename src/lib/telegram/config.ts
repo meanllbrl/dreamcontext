@@ -255,6 +255,11 @@ export interface RoomRequest {
    *  key (slack-uye-botlari C2); honoured only when `at` is after this
    *  process started and the record's hash is the one this process wrote. */
   pressed?: { via: 'telegram' | 'mac'; at: number };
+  /** An own request only: ONLY what he typed or said (no forward, quote, replied-to or shared
+   *  message, no file line), for the owner-words ledger; gone once delivered. */
+  ownWords?: string;
+  /** sha256 of the last say's parts (text, voice, file names): the same say again is refused. */
+  saidHash?: string;
   /** A Slack request's thread (`thread_ts ?? ts`): its answer lands there. */
   thread?: string;
   /** The owner's own message id (Telegram `message_id`, Slack `ts`): the working reaction goes on it. */
@@ -327,6 +332,8 @@ function isRoomFile(v: unknown, chatId: RoomKey): v is RoomFile & { roomHash?: s
         && (x.personId === undefined || (typeof x.personId === 'string' && PERSON_ID_SHAPE.test(x.personId)))
         && (x.thread === undefined || (typeof x.thread === 'string' && /^\d{1,12}\.\d{1,8}$/.test(x.thread)))
         && (x.context === undefined || typeof x.context === 'string')
+        && (x.ownWords === undefined || typeof x.ownWords === 'string')
+        && (x.saidHash === undefined || (typeof x.saidHash === 'string' && /^[0-9a-f]{64}$/.test(x.saidHash)))
         && (pressed === undefined || (!!pressed && typeof pressed === 'object' && (pressed.via === 'telegram' || pressed.via === 'mac') && typeof pressed.at === 'number' && Object.keys(pressed).length === 2));
     });
 }

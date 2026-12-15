@@ -970,7 +970,7 @@
     },
     {
       "path": "automations",
-      "desc": "Scheduled headless claude runs — user-authored, ships fully disabled until installed and approved",
+      "desc": "Scheduled and on-call agent runs",
       "args": [],
       "group": true
     },
@@ -1009,8 +1009,11 @@
         "--at",
         "--mode",
         "--photo",
+        "--tool",
+        "--account",
         "--model",
         "--effort",
+        "--post",
         "--timeout",
         "--catchup",
         "--prompt-file",
@@ -1042,7 +1045,10 @@
         "--app-tools",
         "--condition",
         "--wake-when",
-        "--agent"
+        "--agent",
+        "--model",
+        "--effort",
+        "--post"
       ]
     },
     {
@@ -1185,7 +1191,7 @@
     },
     {
       "path": "automations session",
-      "desc": "Show the claude session a run actually had — its turns, tool calls, and errors",
+      "desc": "Show the session for a run, including turns, tool calls and errors",
       "args": [
         "<slug>"
       ],
@@ -2400,7 +2406,10 @@
     {
       "path": "embed refresh",
       "desc": "Bring the embedding index up to date with the corpus (embeds only changed chunks)",
-      "args": []
+      "args": [],
+      "valueFlags": [
+        "--claim"
+      ]
     },
     {
       "path": "embed status",
@@ -5071,7 +5080,7 @@
     },
     {
       "path": "super allow",
-      "desc": "Answer a permission request of a child the owner runs in Bypass (a [super events] permission line): allow it, or --deny it. Inside its own worktree or the project and covered by its brief: allow. Outside, push, publish, merge or unsure: `super queue ask <item> \"<why>\"` hands it to the owner. A child not in Bypass: the owner's alone. An allow is refused (unsafe_command) for an rm of a home folder, a folder directly under it, or root, a heredoc holding a forced or recursive rm or its own end line, or a command cut short: deny it or ask the owner",
+      "desc": "Answer a permission request of a child the owner runs in Bypass (a [super events] permission line): allow it, or --deny it. <requestId> is the line's request=… or its item=q-…. Inside its own worktree or the project and covered by its brief: allow. Outside, push, publish, merge or unsure: `super queue ask <item> \"<why>\"` hands it to the owner. A child not in Bypass: the owner's alone. An allow is refused (unsafe_command) for an rm of a home folder, a folder directly under it, or root, a heredoc holding a forced or recursive rm or its own end line, or a command cut short: deny it or ask the owner",
       "args": [
         "<child>",
         "<requestId>"
@@ -5082,7 +5091,7 @@
     },
     {
       "path": "super answer",
-      "desc": "Answer a child's QUESTION (never a permission) with its option label(s) or --text",
+      "desc": "Answer a child's QUESTION (never a permission) with its option label(s) or --text. <requestId> is either id of its event line: question=… or item=q-…",
       "args": [
         "<child>",
         "<requestId>",
@@ -5486,7 +5495,7 @@
     },
     {
       "path": "super room say",
-      "desc": "Post the result of a group request the owner approved (its id is in the turn that brought it) to that group, once; the owner gets a copy. Others read it: no private details. A `dream-voice` block in the text goes as a voice message, a `![name](path)` picture as a photo. Refused: `not_your_request` (it went to another Super), `not_approved`, `already_said`, `group_gone`, `bad_file`",
+      "desc": "Post the result of a group request the owner approved (its id is in the turn that brought it) to that group; again later for a follow-up (3 days); the owner gets a copy. Others read it: no private details. A `dream-voice` block in the text goes as a voice message, a `![name](path)` picture as a photo. Refused: `not_your_request` (it went to another Super), `not_approved`, `already_said` (one is posting now), `group_gone`, `bad_file`",
       "args": [
         "<request>",
         "[text]"

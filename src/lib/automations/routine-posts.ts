@@ -52,6 +52,31 @@ function botOf(input: RoutinePostInput, home: string): { scope: string; target: 
   return { scope: project, target: 'super' };
 }
 
+/**
+ * The run's SLACK block, for a member that has its own Slack app: a Slack MCP tool (the owner's
+ * connector) posts as the OWNER, in his name, so the run is told that before it reaches for one, and
+ * where its result goes through its OWN bot instead (`post`). '' for a member with no Slack app.
+ */
+export function slackIdentityBlock(input: { contextRoot: string; slug: string; agent: string | null; post: readonly string[]; home?: string }): string {
+  if (!input.agent) return '';
+  const home = input.home ?? homedir();
+  let app: { name: string } | null = null;
+  try {
+    const where = memberScope(input.contextRoot, input.agent, home);
+    const scope = where === 'global' ? 'global' : scopeOfContextRoot(input.contextRoot);
+    const own = readSlackApps(scope, home).apps?.agents[input.agent];
+    if (own?.state === 'installed') app = { name: own.name };
+  } catch { return ''; }
+  if (!app) return '';
+  const places = input.post.filter((p) => p.startsWith('slack:'));
+  return [
+    `SLACK: you have your own Slack app, "${app.name}". A Slack MCP tool posts under the OWNER's own Slack account, in his name, never yours: do not use one to post this routine's result or to speak as yourself (only when the owner asked for a message sent as him).`,
+    places.length
+      ? `Your result reaches ${places.join(', ')} through your own app by itself when the run ends: just write it.`
+      : `This routine posts to no Slack channel yet. To send its result through your own app, set it with \`dreamcontext automations edit ${input.slug} --post slack:<channel id>\` (the owner approves it on its card once); never post it with a Slack MCP tool meanwhile.`,
+  ].join(' ');
+}
+
 /** "<routine> sonucu artık <yere> gitmiyor": once per routine and target, in his private chat. */
 async function tellOnce(t: TelegramTransport | null, binding: BotBinding | null, where: { scope: string; target: string }, slug: string, entry: string, line: string, home: string): Promise<void> {
   if (!t || !binding) return;
