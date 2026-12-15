@@ -35,7 +35,11 @@
    (the tab bar and composer hung off the screen, owner 2026-12-06); and no CSS unit follows the
    keyboard, so the composer floated above it. Pinned to the visual viewport, the window ends on
    the screen edge, and on the keyboard when it is up. `100dvh` only until the first measure.
-   A fixed full-screen layer ends at `var(--app-bottom, 0px)` and starts at `var(--app-top, 0px)`. */
+   EVERY fixed full-screen phone layer is pinned the same way: `top: var(--app-top)` and
+   `height: var(--app-h)`, never by its bottom edge (owner 2026-12-15, Threads: "klavye açılışında
+   kompozör takibi bozuluyor"). `--app-bottom` is measured against `innerHeight`, which a Home
+   Screen app reports out of step with the box fixed layers are laid out in while the keyboard
+   comes up, so a layer pinned by `bottom` ran under the keyboard and hid its composer. */
 body[data-phone] .window-chrome {
   position: fixed;
   left: 0;
