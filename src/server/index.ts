@@ -102,6 +102,7 @@ import {
   handleLauncherSelfUpdateGet,
   handleLauncherUpdateChannelGet,
   handleLauncherUpdateChannelPost,
+  handleLauncherAppUpdateCheckPost,
   handleLauncherSelfUpdatePost,
   handleLauncherRelaunch,
   handleLauncherFederationGraph,
@@ -856,6 +857,7 @@ export function buildRouter(): Router {
   router.post('/api/launcher/self-update', handleLauncherSelfUpdatePost);
   router.get('/api/launcher/update-channel', handleLauncherUpdateChannelGet);
   router.post('/api/launcher/update-channel', handleLauncherUpdateChannelPost);
+  router.post('/api/launcher/app-update-check', handleLauncherAppUpdateCheckPost);
   router.post('/api/launcher/relaunch', handleLauncherRelaunch);
   router.get('/api/launcher/federation-graph', handleLauncherFederationGraph);
   router.post('/api/launcher/connection', handleLauncherConnectionCreate);

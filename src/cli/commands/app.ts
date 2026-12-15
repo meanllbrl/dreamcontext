@@ -19,6 +19,7 @@ import { compareVersions } from '../../lib/version-check.js';
 import { acquireFileLock, releaseFileLock } from '../../lib/file-lock.js';
 import { verifyMinisign } from '../../lib/minisign-pubkey.js';
 import { appendSelfUpdateLog } from '../../lib/self-update.js';
+import { writeAppUpdateCheck, type AppUpdateCheckState } from '../../lib/app-update-check.js';
 import { effectiveUpdateChannel, hasUpdateChannelRecord, isUpdateChannel, readUpdateChannel, setUpdateChannel, updateChannelPath, type UpdateChannel } from '../../lib/update-channel.js';
 import {
   clearAppUpdateAvailable, downloadStagingRoot, downloadWindowsSetup, isWindowsAppRunning, pendingAppUpdate, readWindowsInstall,
@@ -783,7 +784,7 @@ export function setAppAutoUpdate(enabled: boolean, home: string = homedir()): bo
 
 export type AppUpdateSpawner = () => void;
 
-function defaultAppUpdateSpawner(): void {
+export function defaultAppUpdateSpawner(): void {
   // Re-invoke this CLI's `app update` detached so the hot path never blocks. Windows passes
   // --background: an open app is never ended by the installer, the update is offered instead.
   const args = [process.argv[1], 'app', 'update', ...(process.platform === 'win32' ? ['--background'] : [])];
@@ -923,30 +924,45 @@ async function doUpdate(from: string | undefined, dir: string | undefined, backg
     if (background || !process.stdout.isTTY) appendSelfUpdateLog(homedir(), `app: ${line}`);
   };
   const { channel, release } = await resolveUpdateRelease(current);
+  // What Settings › Software update shows: the outcome of this run, whoever started it.
+  const record = (state: AppUpdateCheckState, published: string | null, message?: string) =>
+    writeAppUpdateCheck({ checkedAt: Date.now(), running: current, published, channel, state, ...(message ? { message } : {}) });
   if (!release) {
     say(`no published ${channel} release could be read; ${current} (${installed.source}) stays`);
+    record('error', null, `The ${channel} update feed could not be read. Check your connection and try again.`);
     return;
   }
   const published = versionFromTag(release.tag_name);
   if (compareVersions(current, published) >= 0) {
     say(`up to date: ${current} (${installed.source} build) is at or past ${channel} ${published}`);
+    record('current', published);
     return;
   }
+  record('installing', published);
   let dl: { archivePath: string; version: string } | null = null;
   try {
     dl = await downloadLatestArtifact(APP_RELEASE_REPO, fetch, { release });
   } catch (e) {
     say(`update to ${channel} ${published} aborted: ${(e as Error).message}`);
+    record('error', published, `${published} could not be downloaded and verified. Try again later.`);
     return;
   }
   if (!dl) {
     say(`${channel} ${published} has no build for this Mac`);
+    record('error', published, `${published} has no build for this Mac.`);
     return;
   }
   // Own the downloaded temp dir for the whole update; always clean it up.
   try {
-    const res = installAppBundle(dl.archivePath, { installDir: installDirFor(dir), sourceLabel: 'github' });
+    let res: ReturnType<typeof installAppBundle>;
+    try {
+      res = installAppBundle(dl.archivePath, { installDir: installDirFor(dir), sourceLabel: 'github' });
+    } catch (e) {
+      record('error', published, `${published} could not be installed: ${(e as Error).message}`);
+      throw e;
+    }
     say(`updated dreamcontext-beta ${current} (${installed.source}) → ${channel} ${res.version ?? dl.version}`);
+    record('installed', res.version ?? dl.version);
     if (res.wasRunning) console.log(chalk.yellow('Restart the app to apply the update.'));
   } finally {
     rmSync(dirname(dl.archivePath), { recursive: true, force: true });
