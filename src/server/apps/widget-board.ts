@@ -47,7 +47,7 @@ import { listApps, projectOfRecord, type AppRecord } from '../../lib/apps/regist
 import { WIDGET_SIZES, type WidgetDoc, type WidgetSize } from '../../lib/apps/widget/doc.js';
 import {
   boardSlots, dcEntryForKey, dcLabOf, dcSeeded, dcSourceKey, dcVaultOf, dcVaultRoot, DC_WIDGET_SIZES, isDcWidgetId, isThreadsDc, LAB_WIDGET_ID, labSourceKey,
-  isOldCopy, markDcSeeded, markThreadsSeeded, materializeWidgetMap, newWidgetKey, placeDcWidget, readWidgetStore, reorderNamed, setDcKey, setWidgetSize, threadsSeeded, THREADS_ID,
+  AGENTS_SCRIPT_V, isOldCopy, markDcSeeded, markThreadsSeeded, materializeWidgetMap, newWidgetKey, placeDcWidget, readWidgetStore, reorderNamed, setDcKey, setWidgetSize, threadsSeeded, THREADS_ID,
   THREADS_SIZES, THREADS_SOURCE, unplaceByKey, unplaceDcWidget, type DcWidgetId, type ScriptV, type WidgetEntry, type WidgetStore,
 } from '../../lib/apps/widget/store.js';
 import type { FaceLook } from '../../lib/threads/widget-rows.js';
@@ -328,7 +328,7 @@ function threadsItem(slotSize: BoardItem['size'] | undefined, entry: WidgetEntry
     fetchedAt: model ? new Date(deps.now()).toISOString() : null,
     error: model ? null : { code: 'read_failed', text: THREADS_WORDS.failed },
     count: model ? model.faces.reduce((n, f) => n + f.n, 0) : 0, agents: model,
-    installed: !!entry.keySha256, oldCopy: isOldCopy(entry), every: DC_EVERY,
+    installed: !!entry.keySha256, oldCopy: isOldCopy(entry, AGENTS_SCRIPT_V), every: DC_EVERY,
   };
 }
 

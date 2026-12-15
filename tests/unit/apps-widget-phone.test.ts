@@ -502,6 +502,27 @@ describe('threads-sohbet-listesi C4: agents faces in the Scriptable copy', () =>
     }
   });
 
+  it('review r1 (widget-content-fits-family-box): every grid, cached or live, fits the smallest height of its family', () => {
+    const src = phoneScript(tin);
+    const from = src.indexOf('const AGENTS_MIN_H');
+    const to = src.indexOf('/** The agents widget: small 2x2');
+    expect(from).toBeGreaterThan(0);
+    const agentsBox = new Function(`${src.slice(from, to)}\nreturn agentsBox;`)() as (f: string, rows: number, cached: boolean) => { S: number; c: number; H: number; used: number };
+    const rowsOf: Record<string, number> = { small: 2, medium: 2, large: 4 };
+    const minH: Record<string, number> = { small: 155, medium: 155, large: 345 };
+    for (const family of ['small', 'medium', 'large']) {
+      for (let rows = 1; rows <= rowsOf[family]; rows++) {
+        for (const cached of [false, true]) {
+          const b = agentsBox(family, rows, cached);
+          expect(b.H, family).toBe(minH[family]);
+          expect(b.used, `${family} ${rows} ${cached}`).toBeLessThanOrEqual(b.H);
+          expect(b.S - b.c, 'room for the badge').toBeGreaterThanOrEqual(8);
+          expect(b.c, 'a face stays readable').toBeGreaterThanOrEqual(40);
+        }
+      }
+    }
+  });
+
   it('small: 2x2 faces and one link for the whole widget (the Chats list)', async () => {
     const s = shim({ answer: { code: 200, json: five }, family: 'small', now: T0 });
     await run(phoneScript(tin), s);
@@ -744,7 +765,7 @@ describe('a Home Screen widget tap opens dreamcontext, never Scriptable (owner 2
 
 describe('the version an install records (review r2: a copy without the tap link counts as old)', () => {
   it('3 only when the script got a tap link', () => {
-    expect(scriptVersionFor('https://dc.example.com')).toBe(3);
+    expect(scriptVersionFor('https://dc.example.com')).toBe(4);
     for (const tap of [null, undefined, '', 'http://dc.example.com', 'https://dc.example.com/x']) expect(scriptVersionFor(tap), String(tap)).toBe(2);
   });
 });

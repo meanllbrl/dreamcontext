@@ -45,8 +45,9 @@ export interface PhoneScriptInput {
 }
 
 /** The script's version: the install page records it (D14). 3 = the copy sets its own tap link
- *  (`tap`, owner 2026-12-12); an older copy opens Scriptable on a tap and must be added again. */
-export const PHONE_SCRIPT_VERSION = 3 as const;
+ *  (`tap`, owner 2026-12-12); an older copy opens Scriptable on a tap and must be added again.
+ *  4 = the agents widget (names, round photos, a tap opens that agent's chat). */
+export const PHONE_SCRIPT_VERSION = 4 as const;
 
 /** A tap origin the script takes (else the copy sets no link of its own). */
 const tapTaken = (tap: string | null | undefined): tap is string => typeof tap === 'string' && /^https:\/\/[a-z0-9.-]+(:\d+)?$/.test(tap);
@@ -56,7 +57,7 @@ const tapTaken = (tap: string | null | undefined): tap is string => typeof tap =
  * the tap link. A copy made on a temporary address has none, so it records 2 and the board tells
  * the owner to add it again once the fixed address is back (review r2).
  */
-export const scriptVersionFor = (tap: string | null | undefined): 2 | 3 => (tapTaken(tap) ? PHONE_SCRIPT_VERSION : 2);
+export const scriptVersionFor = (tap: string | null | undefined): 2 | typeof PHONE_SCRIPT_VERSION => (tapTaken(tap) ? PHONE_SCRIPT_VERSION : 2);
 
 /** The script's name in Scriptable, as the install page tells the owner to save it. */
 export function phoneScriptName(name: string): string {
@@ -651,6 +652,25 @@ function moreImg(S, c, text) {
   return dc.getImage();
 }
 
+/** The SMALLEST height iOS gives each family (12/13 mini: small and medium 155 pt, large 345). */
+const AGENTS_MIN_H = { small: 155, medium: 155, large: 345 };
+const AGENTS_NAME_H = 14, AGENTS_FOOT_H = 13;
+
+/**
+ * The ONE place the agents grid is sized: rows of (picture + name), the gaps, the padding and the
+ * "Mac uykuda" footer always add up to no more than the family's smallest height, so no name or
+ * badge is ever clipped. The picture square S keeps room above the face for its badge (c = S - 8).
+ */
+function agentsBox(family, rows, cached) {
+  const H = AGENTS_MIN_H[family] || AGENTS_MIN_H.small;
+  const n = Math.max(1, rows);
+  const padTop = 8, padBottom = cached ? 4 : 8, gap = family === 'large' ? 8 : 4;
+  const foot = cached ? AGENTS_FOOT_H : 0;
+  const room = H - padTop - padBottom - foot - gap * (n - 1);
+  const S = Math.max(24, Math.min(62, Math.floor(room / n - AGENTS_NAME_H)));
+  return { S: S, c: Math.min(52, S - 8), padTop: padTop, padBottom: padBottom, gap: gap, foot: foot, H: H, used: padTop + padBottom + foot + gap * (n - 1) + n * (S + AGENTS_NAME_H) };
+}
+
 /** The agents widget: small 2x2, medium 4x2, large 4x4; only real faces, "+N" past the slots (D4). */
 function agentsLayout(res, family) {
   const snap = res.snap;
@@ -679,13 +699,13 @@ function agentsLayout(res, family) {
   const shown = total > slots ? faces.slice(0, slots - 1) : faces.slice(0, slots);
   const cells = shown.map(function (f) { return { f: f }; });
   if (total > slots) cells.push({ plus: total - (slots - 1) });
-  const c = family === 'small' ? 50 : 52;
-  const S = c + 10;
+  const box = agentsBox(family, Math.ceil(cells.length / cols), cached);
+  const c = box.c, S = box.S;
   const cellW = family === 'small' ? 64 : 74;
-  w.setPadding(family === 'small' ? 10 : 12, 8, cached ? 4 : 10, 8);
+  w.setPadding(box.padTop, 8, box.padBottom, 8);
   w.addSpacer();
   for (let r = 0; r * cols < cells.length; r++) {
-    if (r > 0) w.addSpacer(family === 'large' ? 10 : 4);
+    if (r > 0) w.addSpacer(box.gap);
     const row = w.addStack(); row.layoutHorizontally(); row.topAlignContent();
     row.addSpacer();
     cells.slice(r * cols, r * cols + cols).forEach(function (cell, i) {

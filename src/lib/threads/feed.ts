@@ -73,6 +73,9 @@ export interface FeedAuthor {
   /** A run's agent: the slug of the agent its automation calls (`agent: darwin`). Absent for every
    *  other kind, and for an automation that calls no agent. */
   agent?: string;
+  /** A run's agent is one of the GLOBAL agents of this project (its own posts carry kind `global`),
+   *  so the phone puts the run in that agent's one conversation. Absent: a member, or no agent. */
+  agentGlobal?: true;
   /** Its face, the one the Team page draws (absent for the Super). */
   face?: AgentFace;
   /** Its photo, as `GET /api/agents/:slug/photo` serves it: the agent's slug (a run's agent) and
@@ -349,8 +352,12 @@ class Names {
     const hit = this.faces.get(key);
     if (hit) return hit;
     let agent: string | undefined;
-    if (kind === 'run') { try { agent = getAutomation(root, slug, this.home)?.agent || undefined; } catch { agent = undefined; } }
-    const out: FeedAuthor = { kind, slug, name: this.of(root, slug, kind), ...(agent ? { agent } : {}), ...appFaceOf(root, slug, kind, this.home) };
+    let agentGlobal = false;
+    if (kind === 'run') {
+      try { agent = getAutomation(root, slug, this.home)?.agent || undefined; } catch { agent = undefined; }
+      if (agent) { try { agentGlobal = isGlobalAgentHere(root, agent, this.home); } catch { agentGlobal = false; } }
+    }
+    const out: FeedAuthor = { kind, slug, name: this.of(root, slug, kind), ...(agent ? { agent } : {}), ...(agentGlobal ? { agentGlobal: true as const } : {}), ...appFaceOf(root, slug, kind, this.home) };
     this.faces.set(key, out);
     return out;
   }

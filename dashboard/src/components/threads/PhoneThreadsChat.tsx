@@ -11,7 +11,7 @@ import { ThreadSendBox } from './ThreadSendBox';
 import { NeedsYesCard, type YesWord } from './NeedsYesCard';
 import { threadsBody } from './threadsBody';
 import { dayLabel, fileCard, hhmm, kindLabel, replyFoot, unreadSignature, type ChannelSummary, type FeedPost } from './threadsModel';
-import { conversationItems, replyTarget, unreadMark, type ThreadsAgentRow, type UnreadMark } from './phoneThreadsModel';
+import { conversationItems, globalSlugs, isOtherSpeaker, replyTarget, unreadMark, type ThreadsAgentRow, type UnreadMark } from './phoneThreadsModel';
 import { threadsRowAvatar } from './PhoneThreadsList';
 
 function Body({ md }: { md: string }) {
@@ -51,6 +51,7 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
   // The divider stays where it was when he opened the conversation (posts going read never move it).
   const [pin] = useState<UnreadMark | null>(() => unreadMark(row.posts));
   const items = useMemo(() => conversationItems(row.posts, pin), [row.posts, pin]);
+  const globals = useMemo(() => globalSlugs(row.posts), [row.posts]);
   useSeenPosts(scrollRef, watching ? unreadSignature(row.posts) : '', onSeen);
 
   // Open at the divider, else at the bottom; later, a new post follows only if he was at the bottom.
@@ -109,17 +110,25 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
                 );
               }
               if (it.kind === 'mine') {
+                const foot = it.post ? replyFoot(it.post) : null;
                 return (
-                  <div key={it.key} className="th-pbubble th-pbubble--mine" data-testid="threads-chat-mine">
+                  <div key={it.key} className="th-pbubble th-pbubble--mine" data-testid="threads-chat-mine"
+                    data-seen-ref={it.seen?.ref} data-seen-last={it.seen?.last}>
                     <Body md={it.text} />
+                    {foot && foot.count > 0 && (
+                      <button type="button" className="th-prep" onClick={() => onThread(it.ref)} data-testid="threads-chat-replies">
+                        {t(foot.count === 1 ? 'threads.replies.one' : 'threads.replies.many').replace('{n}', String(foot.count))} ›
+                      </button>
+                    )}
                     <span className="th-ptime">{hhmm(it.at)}</span>
                   </div>
                 );
               }
               if (it.kind === 'reply') {
-                const other = it.author.name !== row.name && it.author.kind !== row.kind;
+                const other = isOtherSpeaker(row, it.author, it.project, globals);
                 return (
-                  <div key={it.key} className="th-pbubble th-pbubble--agent" data-testid="threads-chat-reply">
+                  <div key={it.key} className="th-pbubble th-pbubble--agent" data-testid="threads-chat-reply"
+                    data-seen-ref={it.seen?.ref} data-seen-last={it.seen?.last}>
                     {other && <b className="th-pwho">{it.author.name}</b>}
                     <Body md={it.text} />
                     <span className="th-ptime">{hhmm(it.at)}</span>
