@@ -42,8 +42,11 @@ export interface Denylist {
   patterns: RegExp[];
 }
 
-/** A Turkish mobile number with its country or trunk prefix: +90 5xx xxx xx xx, 05xxxxxxxxx, 0090 … */
-export const TR_MOBILE = /(?<!\d)(?:\+90|0090|90|0)[\s.-]?\(?5\d{2}\)?[\s.-]?\d{3}[\s.-]?\d{2}[\s.-]?\d{2}(?!\d)/g;
+/**
+ * A Turkish mobile number with its country or trunk prefix: +90 5xx xxx xx xx, 05xxxxxxxxx, 0090 …
+ * Never inside a hex run (a sha or hash holds digit runs like `05206882783` that are no number).
+ */
+export const TR_MOBILE = /(?<![0-9A-Fa-f])(?:\+90|0090|90|0)[\s.-]?\(?5\d{2}\)?[\s.-]?\d{3}[\s.-]?\d{2}[\s.-]?\d{2}(?![0-9A-Fa-f])/g;
 
 /** Names shorter than this are too common to scan for (and no vault or person is named so). */
 const MIN_WORD = 4;
@@ -311,6 +314,12 @@ describe('SG1 scanner proof', () => {
     commit('tidy the clean note');
     const r = scanLeaks({ repo, base: b, range: `${b}..HEAD`, deny });
     expect(r).toEqual({ gains: [], messages: [] });
+  });
+
+  it('a phone number counts, a digit run inside a sha does not', () => {
+    expect('call 0532 123 45 67 today'.match(TR_MOBILE)).toHaveLength(1);
+    expect('+90 532 123 45 67'.match(TR_MOBILE)).toHaveLength(1);
+    expect("'e7641fb6b05206882783f265f4ead04a'".match(TR_MOBILE)).toBeNull();
   });
 
   it('fails on a planted name in a file, committed or only in the working tree', () => {
