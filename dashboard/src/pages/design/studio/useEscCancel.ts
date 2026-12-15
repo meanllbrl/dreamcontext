@@ -6,15 +6,19 @@ export function isEscKey(e: Pick<KeyboardEvent, 'key' | 'code' | 'keyCode'>): bo
   return e.key === 'Escape' || e.key === 'Esc' || e.code === 'Escape' || e.keyCode === 27;
 }
 
+const LAYERS = '[aria-modal="true"], [role="dialog"], [role="menu"], [data-sw-modal], .sw, .ns-drawer-menu';
+
+/** The minimum of the page the rule reads (the real `document`, or a stub in a test). */
+export interface EscScene { querySelectorAll(sel: string): ArrayLike<{ querySelector(sel: string): unknown; closest(sel: string): unknown }> }
+
 /**
- * Whether Esc belongs to the composer: focus is on the page itself or inside a composer. When it is in
- * a window, menu or overlay opened above (Settings, a dialog), that layer owns Esc, not the composer.
+ * Whether Esc belongs to the composer: no window, menu or dialog is open above it. A layer that
+ * HOLDS the composer (the full-screen viewer) is no obstacle; any other open layer owns Esc, wherever
+ * the focus sits (the page body included). Layers in a hidden or inert project do not count.
  */
-export function escIsForComposer(target: EventTarget | null): boolean {
-  const el = target as HTMLElement | null;
-  if (!el || !el.tagName || el.tagName === 'BODY' || el.tagName === 'HTML') return true;
-  if (el.closest?.('.dsn-draft')) return true;
-  return !el.closest?.('[aria-modal="true"], [role="dialog"], [role="menu"], [data-sw-modal], .sw, .ns-drawer-menu');
+export function escIsForComposer(scene: EscScene): boolean {
+  const layers = Array.from(scene.querySelectorAll(LAYERS));
+  return layers.every((l) => !!l.querySelector('.dsn-draft') || !!l.closest('[inert], [hidden]') || !!l.closest('.dsn-draft'));
 }
 
 /**
@@ -31,7 +35,7 @@ export function useEscCancel(active: boolean, onCancel: () => void): void {
     // A project in the background never takes a key.
     if (!active || !isActive) return undefined;
     const on = (e: KeyboardEvent) => {
-      if (!isEscKey(e) || e.isComposing || !escIsForComposer(e.target)) return;
+      if (!isEscKey(e) || e.isComposing || !escIsForComposer(document)) return;
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();
