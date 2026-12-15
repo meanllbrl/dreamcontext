@@ -441,6 +441,9 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
     expect(block).toMatch(/data-phone-cmp=\{glass \? 'true' : undefined\}/);
     expect(block).toMatch(/\{!glass && <button type="button" className=\{`th-sendcar/);
     expect(block).toMatch(/setTimeout\(\(\) => \{\s*swallowRef\.current = true;\s*setMenuOpen\(true\);/);
+    // The disc sends on pointerup, so the lift of a long press is stopped before it reaches it.
+    expect(block).toMatch(/root\.addEventListener\('pointerup', lift, true\)/);
+    expect(block).toMatch(/swallowRef\.current && disc\(e\)\) e\.stopPropagation\(\)/);
     const phoneCss = src('components/phone/phoneChat.css');
     expect(phoneCss).toMatch(/body\[data-phone-glass\] \[data-phone-cmp\] \.chat-cmp \{|body\[data-phone-glass\] \[data-phone-cmp\] \.chat-cmp,/);
     // Opening it marks the post read, and the count is refetched without a reload.
