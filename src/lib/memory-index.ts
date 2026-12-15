@@ -31,7 +31,7 @@ import {
 } from './memory-record.js';
 import { readRuleRecords } from './memory-rules-channel.js';
 import { readMemoryTags, MEMORY_TAGS_REL, type MemoryTag } from './memory-tags.js';
-import { loadFold, RECORDS_REL, recordsDamageLine, type Fold, type LiveRecord } from './records-store.js';
+import { bulletSuperseded, loadFold, RECORDS_REL, recordsDamageLine, type Fold, type LiveRecord } from './records-store.js';
 import { isSafePersonSlug } from './people-store.js';
 import { personGate } from './person-gate.js';
 
@@ -190,7 +190,7 @@ function bulletRecords(
     const t = tag ? checkTagging(id, tag, notes) : { paths: [], unknownPaths: [], links: [] } as Tagging;
     const type: MemoryType = kind === 'memory' ? 'decision' : kind === 'person' ? 'identity' : soulBulletType(b.heading, b.text);
     // A bullet a live record replaced (C4, D7): its status comes from the store's fold, never the sidecar.
-    const sup = fold?.supersededBullets.get(id);
+    const sup = bulletSuperseded(fold, id, b.text) ? fold!.supersededBullets.get(id) : undefined;
     out.push(makeRecord({
       id,
       title: bulletTitle(b.text),
@@ -359,14 +359,14 @@ export function soulBulletRecords(contextRoot: string, gate: string | null): Mem
 }
 
 /** The texts of the `2.memory.md` bullets whose ids are in `ids` (the ones a live record replaced). Never throws. */
-export function soulOrMemoryBulletTexts(contextRoot: string, _gate: string | null, ids: ReadonlySet<string>): string[] {
+export function soulOrMemoryBulletTexts(contextRoot: string, _gate: string | null, ids: ReadonlySet<string>, fold?: Fold | null): string[] {
   try {
     const realRoot = realRootOf(contextRoot);
     if (!realRoot || ids.size === 0) return [];
     const { text } = readVaultFile(contextRoot, MEMORY_REL, realRoot);
     if (text === null) return [];
     return splitBullets(text)
-      .filter((b) => ids.has(bulletId(MEMORY_REL, b.heading, b.lead, b.ordinal)))
+      .filter((b) => { const id = bulletId(MEMORY_REL, b.heading, b.lead, b.ordinal); return ids.has(id) && (!fold || bulletSuperseded(fold, id, b.text)); })
       .map((b) => b.text);
   } catch { return []; }
 }

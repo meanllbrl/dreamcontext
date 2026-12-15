@@ -15,7 +15,7 @@
  */
 import { createHash, randomBytes } from 'node:crypto';
 import {
-  appendFileSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync,
+  closeSync, constants as fsConstants, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
@@ -67,12 +67,18 @@ export interface RecordEvent {
   alert?: AlertTarget;
   /** `supersede`: the record that replaces the target, when there is one. */
   successor?: string;
+  /** A write or `supersede` whose target is a prose bullet: that bullet's text when it was replaced, so a later bullet that reuses its id is not hidden. */
+  targetText?: string;
+  /** `reviewed`: the events the sleep's packet showed that the commit does not hold. */
+  reviewedEids?: string[];
 }
 
 export type RecordStatus = 'live' | 'superseded' | 'open' | 'resolved';
 
 export interface LiveRecord {
   id: string;
+  /** The superseded prose bullet's text, when `supersedes` names a bullet. */
+  supersedesText?: string;
   kind: RecordKind;
   text: string;
   key: string;
@@ -108,15 +114,17 @@ export interface LiveRecord {
 /** A pair the fold settled by itself (same key, or two successors of one record): the next sleep reviews it. */
 export interface FoldPair { kept: string; dropped: string; why: 'same-key' | 'fork'; keptAt: string; droppedAt: string }
 
-export interface ReviewMark { commit: string; at: string; eid: string; by: string; run?: string }
+export interface ReviewMark { commit: string; at: string; eid: string; by: string; run?: string; reviewedEids?: string[] }
 
 export interface Fold {
   records: Map<string, LiveRecord>;
   /** Prose bullet ids (and other non-record ids) a surviving `supersede` targets → the successor. */
-  supersededBullets: Map<string, { by?: string; because?: string; at: string }>;
+  supersededBullets: Map<string, { by?: string; because?: string; at: string; text?: string }>;
   pairs: FoldPair[];
   /** The latest `reviewed` event: the synced review mark (D8). */
   reviewed: ReviewMark | null;
+  /** Every `reviewed` event, oldest first: what any Mac's sleep reviewed is the union of all of them (C4). */
+  reviews: ReviewMark[];
   /** Every event, sorted (`at`, `eid`). */
   events: RecordEvent[];
 }
@@ -132,19 +140,25 @@ function words(s: string): string[] {
   return foldAscii(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').split(' ').filter((w) => w && !STOP.has(w));
 }
 
+/** Content words a key keeps for a kind that states a whole thing (fact, decision, check, alert). */
+const KEY_WORDS = 16;
+
 /**
- * The record's key, derived by code from its text (never typed by the agent, C4): for a value or a
- * fact the subject before its first `:`, ` = `, ` is ` or `→` (so "Sleep trigger: 100" and "sleep
- * trigger is 60" share a key), else the first five content words; prefixed by the kind.
+ * The record's key, derived by code from its text (never typed by the agent, C4). Only a `value` has
+ * one live value per subject: its key is the subject before its first `:`, ` = `, ` is ` or `→` (so
+ * "Sleep trigger: 100" and "sleep trigger is 60" share a key). A fact, decision, check or alert keys
+ * on its whole first line's content words, so two different statements about one subject ("The
+ * dashboard is built with Vite", "The dashboard is served on port 4173") never share a key, while
+ * the same statement written on two clones still does. Prefixed by the kind.
  */
 export function recordKey(kind: RecordKind, text: string): string {
   const first = text.split('\n', 1)[0]!.replace(/\*\*/g, '');
-  let subject = first;
-  if (kind === 'value' || kind === 'fact') {
+  if (kind === 'value') {
     const m = /^(.{3,80}?)(?:\s*[:=→]\s+|\s+(?:is|are|=|olarak|artik)\s+)/i.exec(first);
-    if (m) subject = m[1]!;
+    const w = words(m ? m[1]! : first).slice(0, 5);
+    return `${kind}:${w.join('-') || 'untitled'}`;
   }
-  const w = words(subject).slice(0, 5);
+  const w = words(first).slice(0, KEY_WORDS);
   return `${kind}:${w.join('-') || 'untitled'}`;
 }
 
@@ -290,8 +304,9 @@ export function foldRecords(input: readonly RecordEvent[]): Fold {
   const records = new Map<string, LiveRecord>();
   const confirmSources = new Map<string, Set<string>>();
   const resolved = new Map<string, LiveRecord['resolvedBy']>();
-  const supersedeEv = new Map<string, { by?: string; because?: string; at: string }>();
+  const supersedeEv = new Map<string, { by?: string; because?: string; at: string; text?: string }>();
   let reviewed: ReviewMark | null = null;
+  const reviews: ReviewMark[] = [];
 
   for (const e of events) {
     switch (e.ev) {
@@ -312,6 +327,7 @@ export function foldRecords(input: readonly RecordEvent[]): Fold {
           by: e.by,
           ...(e.source ? { source: e.source } : {}),
           ...(e.supersedes ? { supersedes: e.supersedes } : prev?.supersedes ? { supersedes: prev.supersedes } : {}),
+          ...(e.supersedes && e.targetText ? { supersedesText: e.targetText } : !e.supersedes && prev?.supersedesText ? { supersedesText: prev.supersedesText } : {}),
           ...(e.because ? { because: e.because } : prev?.because ? { because: prev.because } : {}),
           ...(e.every ? { every: e.every } : prev?.every ? { every: prev.every } : {}),
           ...(prev?.lastCheckedAt ? { lastCheckedAt: prev.lastCheckedAt } : {}),
@@ -336,7 +352,7 @@ export function foldRecords(input: readonly RecordEvent[]): Fold {
         break;
       }
       case 'supersede':
-        supersedeEv.set(e.id, { ...(e.successor ? { by: e.successor } : {}), ...(e.because ? { because: e.because } : {}), at: e.at });
+        supersedeEv.set(e.id, { ...(e.successor ? { by: e.successor } : {}), ...(e.because ? { because: e.because } : {}), at: e.at, ...(e.targetText ? { text: e.targetText } : {}) });
         break;
       case 'resolve':
         if (!resolved.has(e.id)) resolved.set(e.id, { ...(e.session ? { session: e.session } : {}), ...(e.turn ? { turn: e.turn } : {}), at: e.at, by: e.by });
@@ -352,7 +368,10 @@ export function foldRecords(input: readonly RecordEvent[]): Fold {
         break;
       }
       case 'reviewed':
-        if (e.commit) reviewed = { commit: e.commit, at: e.at, eid: e.eid, by: e.by, ...(e.run ? { run: e.run } : {}) };
+        if (e.commit) {
+          reviewed = { commit: e.commit, at: e.at, eid: e.eid, by: e.by, ...(e.run ? { run: e.run } : {}), ...(Array.isArray(e.reviewedEids) ? { reviewedEids: e.reviewedEids.filter((x) => typeof x === 'string') } : {}) };
+          reviews.push(reviewed);
+        }
         break;
     }
   }
@@ -365,8 +384,8 @@ export function foldRecords(input: readonly RecordEvent[]): Fold {
   }
 
   const pairs: FoldPair[] = [];
-  const supersededBullets = new Map<string, { by?: string; because?: string; at: string }>();
-  const markSuperseded = (target: string, by: string | undefined, because: string | undefined, at: string): void => {
+  const supersededBullets = new Map<string, { by?: string; because?: string; at: string; text?: string }>();
+  const markSuperseded = (target: string, by: string | undefined, because: string | undefined, at: string, text?: string): void => {
     const t = records.get(target);
     if (t) {
       if (t.status === 'superseded') return;
@@ -375,7 +394,7 @@ export function foldRecords(input: readonly RecordEvent[]): Fold {
       if (because) t.supersededBecause = because;
       delete t.raised;
     } else if (!supersededBullets.has(target)) {
-      supersededBullets.set(target, { ...(by ? { by } : {}), ...(because ? { because } : {}), at });
+      supersededBullets.set(target, { ...(by ? { by } : {}), ...(because ? { because } : {}), at, ...(text ? { text } : {}) });
     }
   };
 
@@ -399,9 +418,9 @@ export function foldRecords(input: readonly RecordEvent[]): Fold {
 
   // Explicit supersedes: each written successor replaces its target (bullets included).
   for (const r of [...records.values()].sort((a, b) => cmpEvent({ at: a.writtenAt, eid: a.id } as RecordEvent, { at: b.writtenAt, eid: b.id } as RecordEvent))) {
-    if (r.supersedes && r.supersedes !== r.id) markSuperseded(r.supersedes, r.id, r.because, r.writtenAt);
+    if (r.supersedes && r.supersedes !== r.id) markSuperseded(r.supersedes, r.id, r.because, r.writtenAt, r.supersedesText);
   }
-  for (const [target, s] of [...supersedeEv.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) markSuperseded(target, s.by, s.because, s.at);
+  for (const [target, s] of [...supersedeEv.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) markSuperseded(target, s.by, s.because, s.at, s.text);
 
   // Two live records with one key (written on two clones): the newer stays, the other is superseded by the fold.
   const byKey = new Map<string, LiveRecord[]>();
@@ -422,7 +441,24 @@ export function foldRecords(input: readonly RecordEvent[]): Fold {
     }
   }
 
-  return { records, supersededBullets, pairs, reviewed, events };
+  return { records, supersededBullets, pairs, reviewed, reviews, events };
+}
+
+function bulletNorm(s: string): string {
+  return words(s.replace(/\*\*/g, '')).join(' ');
+}
+
+/**
+ * Is the prose bullet with this id, reading `currentText` now, the one a supersede replaced? A
+ * supersede that recorded the bullet's text applies only while the bullet still says that; a
+ * rewritten bullet that reuses the id (same heading, lead and place) is live again. A legacy
+ * supersede with no text, or a caller with no text, matches by id.
+ */
+export function bulletSuperseded(fold: Fold | null | undefined, id: string, currentText?: string): boolean {
+  const hit = fold?.supersededBullets.get(id);
+  if (!hit) return false;
+  if (!hit.text || currentText === undefined) return true;
+  return bulletNorm(hit.text) === bulletNorm(currentText);
 }
 
 /** Records currently in force (live facts/decisions/values/checks, open alerts). */
@@ -518,6 +554,12 @@ export function ensureRecordsAttributes(root: string): void {
 
 export class RecordsStoreError extends Error {}
 
+/** Append to a vault file without ever following a link at its last component (O_NOFOLLOW). */
+function appendNoFollow(file: string, data: string, sync = false): void {
+  const fd = openSync(file, fsConstants.O_WRONLY | fsConstants.O_APPEND | fsConstants.O_CREAT | fsConstants.O_NOFOLLOW, 0o644);
+  try { writeFileSync(fd, data); if (sync) { try { fsyncSync(fd); } catch { /* best effort */ } } } finally { closeSync(fd); }
+}
+
 /** How long a writer waits for an in-flight last line to complete before moving it aside. */
 const TORN_WAIT_MS = 300;
 
@@ -561,14 +603,17 @@ export function appendRecordEvents(root: string, evs: readonly RecordEvent[], op
         if (isLast) { if (l.trim()) moved.push(l); continue; }
         if (badSet.has(i + 1)) moved.push(l); else if (l.trim()) keep.push(l);
       }
-      if (moved.length > 0) appendFileSync(join(root, RECORDS_BAD_REL), moved.map((l) => `${l}\n`).join(''), 'utf-8');
+      if (moved.length > 0) {
+        try { appendNoFollow(join(root, RECORDS_BAD_REL), moved.map((l) => `${l}\n`).join('')); }
+        catch (e) { if ((e as NodeJS.ErrnoException).code === 'ELOOP') throw new RecordsStoreError(`${RECORDS_BAD_REL} is a symlink: refusing to write`); throw e; }
+      }
       const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
       writeFileSync(tmp, keep.map((l) => `${l}\n`).join(''), 'utf-8');
       renameSync(tmp, file);
     }
     const payload = evs.map((e) => `${JSON.stringify(e)}\n`).join('');
-    const fd = openSync(file, 'a');
-    try { writeFileSync(fd, payload); try { fsyncSync(fd); } catch { /* best effort */ } } finally { closeSync(fd); }
+    try { appendNoFollow(file, payload, true); }
+    catch (e) { if ((e as NodeJS.ErrnoException).code === 'ELOOP') throw new RecordsStoreError(`${RECORDS_REL} is a symlink: refusing to write`); throw e; }
     try { ensureRecordsAttributes(root); } catch { /* the merge still works by text */ }
   }, { waitMs: 5_000 });
   foldMemo.delete(root);
@@ -588,6 +633,8 @@ export interface WriteInput {
   scope?: string;
   confidence?: number;
   supersedes?: string;
+  /** The superseded prose bullet's text, when `supersedes` names a bullet (see {@link bulletSuperseded}). */
+  targetText?: string;
   because?: string;
   every?: string;
   alert?: AlertTarget;
@@ -670,7 +717,7 @@ export function writeRecord(root: string, input: WriteInput, opts: { home?: stri
     // Superseding a record already replaced: the new value replaces the current head instead.
     const replaces = head && head.id !== explicit && head.status === 'live' ? head.id : explicit;
     const id = input.id ?? randomRecordId();
-    appendRecordEvent(root, { eid: newEid(), id, ev: 'write', kind: input.kind, text, key, ...base, ...fields(input, scope), supersedes: replaces, ...(input.because ? { because: input.because } : {}) }, opts);
+    appendRecordEvent(root, { eid: newEid(), id, ev: 'write', kind: input.kind, text, key, ...base, ...fields(input, scope), supersedes: replaces, ...(!target && input.targetText ? { targetText: input.targetText } : {}), ...(input.because ? { because: input.because } : {}) }, opts);
     return { action: 'supersede', id, target: replaces, line: `superseded ${replaces} with ${id}` };
   }
 

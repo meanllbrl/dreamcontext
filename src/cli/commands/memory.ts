@@ -772,11 +772,15 @@ export function runMemoryWrite(rawText: string, opts: MemoryWriteOpts, ctx: Memo
 
   const supersedes = opts.supersedes?.trim();
   const because = opts.because?.replace(/\s+/g, ' ').trim();
+  let targetText: string | undefined;
   if (supersedes) {
     if (!because) return refuse('a changed value says why: add --because "<why>"');
     const { fold } = loadFold(ctx.root);
-    if (!fold.records.has(supersedes) && !proseBulletExists(ctx.root, supersedes, gateOf(ctx))) {
-      return refuse(`no record ${supersedes} here: copy the id shown beside it (\`dreamcontext memory index\`)`);
+    if (!fold.records.has(supersedes)) {
+      const bullet = proseBullet(ctx.root, supersedes, gateOf(ctx));
+      if (bullet === null) return refuse(`no record ${supersedes} here: copy the id shown beside it (\`dreamcontext memory index\`)`);
+      // The bullet's text binds the supersede to this bullet, not to its id (a rewritten bullet reusing the id stays live).
+      targetText = bullet;
     }
   }
 
@@ -794,6 +798,7 @@ export function runMemoryWrite(rawText: string, opts: MemoryWriteOpts, ctx: Memo
       text, kind, by: writerOf(ctx, env), scope,
       ...(known.length > 0 ? { paths: known } : {}),
       ...(supersedes ? { supersedes } : {}),
+      ...(targetText ? { targetText } : {}),
       ...(because ? { because } : {}),
       ...(every ? { every } : {}),
       ...(alertFor ? { alert: { for: alertFor } } : {}),
@@ -810,9 +815,10 @@ export function runMemoryWrite(rawText: string, opts: MemoryWriteOpts, ctx: Memo
 }
 
 /** True when `id` is a bullet of a core prose file the index knows (a value written before the store). */
-function proseBulletExists(root: string, id: string, gate: string | null): boolean {
-  if (!id.startsWith('b-')) return false;
-  try { return buildMemoryIndex(root, { gate }).records.some((r) => r.id === id); } catch { return false; }
+/** The text of the prose bullet with this id, or null when the index has no such bullet. */
+function proseBullet(root: string, id: string, gate: string | null): string | null {
+  if (!id.startsWith('b-')) return null;
+  try { return buildMemoryIndex(root, { gate }).records.find((r) => r.id === id)?.text ?? null; } catch { return null; }
 }
 
 /** The alert `id` names, or the refusal. */

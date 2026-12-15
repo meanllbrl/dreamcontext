@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   appendRecordEvent, chainHead, chainOf, deterministicId, foldRecords, leaseHeld, loadFold, parseRecords, readRecords,
-  recordKey, recordsDamageLine, resetRecordsMemo, writeRecord, RECORDS_ATTRS_LINE, RECORDS_REL, RECORDS_BAD_REL,
+  bulletSuperseded, recordKey, recordsDamageLine, resetRecordsMemo, writeRecord, RECORDS_ATTRS_LINE, RECORDS_REL, RECORDS_BAD_REL,
   type RecordEvent,
 } from '../../src/lib/records-store.js';
 
@@ -196,5 +196,62 @@ describe('records store on disk', () => {
     expect(p.bad).toEqual([2]);
     expect(existsSync(join(root, RECORDS_REL))).toBe(false);
     appendFileSync; // keep import used in older node typings
+  });
+});
+
+describe('review round 1 fixes (hafiza-yeni-yon end review)', () => {
+  let root: string;
+  let home: string;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'records-r1-'));
+    home = mkdtempSync(join(tmpdir(), 'records-r1-home-'));
+    mkdirSync(join(root, 'core'), { recursive: true });
+    resetRecordsMemo();
+  });
+  afterEach(() => { rmSync(root, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true }); });
+
+  it('two different facts about one subject both stay live; a value keeps one live value per subject', () => {
+    expect(recordKey('fact', 'The dashboard is built with Vite')).not.toBe(recordKey('fact', 'The dashboard is served on port 4173'));
+    expect(recordKey('fact', 'Release: from main only')).not.toBe(recordKey('fact', 'Release: signed DMG'));
+    expect(recordKey('value', 'Sleep trigger: 100')).toBe(recordKey('value', 'sleep trigger is 60'));
+    const a = writeRecord(root, { text: 'The dashboard is built with Vite', kind: 'fact', by: 'agent', session: 's1' }, { home });
+    const b = writeRecord(root, { text: 'The dashboard is served on port 4173', kind: 'fact', by: 'agent', session: 's2' }, { home });
+    expect(b.action).toBe('write');
+    const { fold } = loadFold(root);
+    expect(fold.records.get(a.id)!.status).toBe('live');
+    expect(fold.records.get(b.id)!.status).toBe('live');
+    writeRecord(root, { text: 'Sleep trigger: 60', kind: 'value', by: 'agent', session: 's3' }, { home });
+    const v2 = writeRecord(root, { text: 'Sleep trigger: 100', kind: 'value', by: 'agent', session: 's4' }, { home });
+    expect(v2.action).toBe('supersede');
+  });
+
+  it('a bullet supersede binds to the bullet text: a rewritten bullet reusing the id is live again', () => {
+    const sup: RecordEvent = { eid: 'e-s', id: 'r-new', ev: 'write', at: T(1), by: 'agent', kind: 'value', text: 'Sleep trigger: 100', supersedes: 'b-x', targetText: '**Sleep trigger**: 60' };
+    const fold = foldRecords([sup]);
+    expect(bulletSuperseded(fold, 'b-x', '**Sleep trigger**: 60')).toBe(true);
+    expect(bulletSuperseded(fold, 'b-x', '**Sleep trigger**: 80')).toBe(false);
+    expect(bulletSuperseded(fold, 'b-x')).toBe(true);
+    // A legacy supersede with no text still matches by id.
+    const legacy = foldRecords([{ eid: 'e-l', id: 'b-y', ev: 'supersede', at: T(1), by: 'agent' }]);
+    expect(bulletSuperseded(legacy, 'b-y', 'anything')).toBe(true);
+  });
+
+  it('every review mark is kept, with the events it listed, in order', () => {
+    const fold = foldRecords([
+      { eid: 'e-r1', id: 'review', ev: 'reviewed', at: T(1), by: 'sleep', commit: 'aaaaaaa', reviewedEids: ['e-1'] },
+      { eid: 'e-r2', id: 'review', ev: 'reviewed', at: T(2), by: 'sleep', commit: 'bbbbbbb', reviewedEids: ['e-2'] },
+    ]);
+    expect(fold.reviews.map((r) => r.commit)).toEqual(['aaaaaaa', 'bbbbbbb']);
+    expect(fold.reviews.map((r) => r.reviewedEids)).toEqual([['e-1'], ['e-2']]);
+    expect(fold.reviewed!.commit).toBe('bbbbbbb');
+  });
+
+  it('never appends through a symlinked records.jsonl.bad', () => {
+    const outside = join(home, 'outside.txt');
+    writeFileSync(outside, '');
+    writeFileSync(join(root, RECORDS_REL), `not json\n${JSON.stringify(w('a', 'A fact', T(1)))}\n`);
+    symlinkSync(outside, join(root, RECORDS_BAD_REL));
+    expect(() => appendRecordEvent(root, w('b', 'B fact', T(2)), { home })).toThrow(/symlink/);
+    expect(readFileSync(outside, 'utf-8')).toBe('');
   });
 });

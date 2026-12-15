@@ -1563,7 +1563,7 @@ function applyMemoryLayer(contextRoot: string, docs: CorpusDoc[], types: Readonl
       }
       // A 2.memory.md bullet a record replaced leaves its section's doc (its bullet text, not the section).
       if (fold.supersededBullets.size > 0 && types.has('memory')) {
-        const gone = soulOrMemoryBulletTexts(contextRoot, gate(), new Set(fold.supersededBullets.keys()));
+        const gone = soulOrMemoryBulletTexts(contextRoot, gate(), new Set(fold.supersededBullets.keys()), fold);
         if (gone.length > 0) {
           for (let i = out.length - 1; i >= 0; i--) {
             const d = out[i]!;

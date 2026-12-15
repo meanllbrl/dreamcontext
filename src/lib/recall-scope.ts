@@ -18,7 +18,7 @@
 import { foldAscii } from './fold-ascii.js';
 import { MEMORY_TREE, normalizePath, pathCovers } from './memory-paths.js';
 import { docMemory, tokenize, type CorpusDoc } from './recall.js';
-import { chainOf, type Fold, type LiveRecord } from './records-store.js';
+import { bulletSuperseded, chainOf, type Fold, type LiveRecord } from './records-store.js';
 
 // ─── Event paths of a turn ──────────────────────────────────────────────────
 
@@ -237,7 +237,7 @@ export function excludedDoc(doc: CorpusDoc, fold: Fold | null, coreIds: Readonly
   if (id && fold) {
     const r = fold.records.get(id);
     if (r && r.status === 'superseded') return true;
-    if (fold.supersededBullets.has(id)) return true;
+    if (bulletSuperseded(fold, id, doc.body)) return true;
   }
   if (coreIds.size > 0 && idsOf(doc).some((x) => coreIds.has(x))) return true;
   return false;
