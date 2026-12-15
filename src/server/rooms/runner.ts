@@ -1314,6 +1314,10 @@ export class RoomRunner {
     const say = redactPaths(rest, paths).trim();
     const spoken = voice ? { title: redactSecrets(redactPaths(voice.title, paths)).trim(), text: redactSecrets(redactPaths(voice.text, paths)).trim() } : null;
     if (!say && !spoken?.text && !files.files.length) return { ok: false, status: 400, error: 'invalid_args', message: 'nothing left to post once private details are out' };
+    // The same say again (a retried command whose first run landed or opened a draft): refused
+    // BEFORE the egress judge, so a retry never posts twice nor opens a second draft card.
+    const sayHash = createHash('sha256').update(JSON.stringify([say, spoken?.text ?? '', files.files.map((f) => f.file.name)])).digest('hex');
+    if (followUp && req.saidHash === sayHash) return { ok: false, status: 409, error: 'already_said', message: 'this exact result is already in the group' };
     // G1b: the owner's Onayla approved the request, not this answer. A non-owner's result goes only
     // inside that person's lines (the egress judge), and a file only from a draft card's Gönder.
     if (!req.own) {
@@ -1333,7 +1337,7 @@ export class RoomRunner {
           });
           const now = readRoom(ab.scope, ab.target, c.key, this.hub.home);
           const cur = now.requests.find((q) => q.id === requestId);
-          if (cur) { cur.status = 'done'; cur.words = ''; delete cur.context; writeRoom(ab.scope, ab.target, now, this.hub.home); }
+          if (cur) { cur.status = 'done'; cur.words = ''; delete cur.context; cur.saidHash = sayHash; writeRoom(ab.scope, ab.target, now, this.hub.home); }
           return { ok: true, group: title, pendingReview: true };
         }
       } finally { this.saying.delete(requestId); }
@@ -1347,9 +1351,6 @@ export class RoomRunner {
     // Parts an earlier say of this request already put in the room: never posted twice (a retry
     // after a refused file sends only that file).
     const before = new Set(followUp ? [] : req.said ?? []);
-    // The same say again (a retried command whose first run landed): refused, never posted twice.
-    const sayHash = createHash('sha256').update(JSON.stringify([say, spoken?.text ?? '', files.files.map((f) => f.file.name)])).digest('hex');
-    if (followUp && req.saidHash === sayHash) { this.saying.delete(requestId); return { ok: false, status: 409, error: 'already_said', message: 'this exact result is already in the group' }; }
     const skipped: string[] = [];
     const sent: string[] = [];
     try {

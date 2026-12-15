@@ -362,6 +362,29 @@ describe('G0 and G1b: a member\'s request (criteria 4, 5)', () => {
     expect(groupTexts()).not.toContain('Bitti, rapor kanalda.');
   });
 
+  it('the same follow-up retried is refused before the egress judge: no second post, no draft card', async () => {
+    const sent = superListens();
+    const id = await approvedRequest(sent);
+    expect(await rooms.say({ root, superId: 'main' }, id, 'Rapor hazır.')).toMatchObject({ ok: true });
+    expect(await rooms.say({ root, superId: 'main' }, id, 'Bitti, kanala koydum.')).toMatchObject({ ok: true });
+    // The retry: the judge would now fail (the request's words are gone), but it is never asked.
+    egressSays = () => { throw new Error('the judge must not run for a retried say'); };
+    expect(await rooms.say({ root, superId: 'main' }, id, 'Bitti, kanala koydum.')).toMatchObject({ ok: false, error: 'already_said' });
+    expect(openCards(scope, home, { card: 'draft' })).toHaveLength(0);
+    expect(groupTexts().filter((t) => t === 'Bitti, kanala koydum.')).toHaveLength(1);
+  });
+
+  it('a say that opened a draft, retried, opens no second draft', async () => {
+    const sent = superListens();
+    const id = await approvedRequest(sent);
+    egressSays = revenueFails;
+    expect(await rooms.say({ root, superId: 'main' }, id, `Rapor hazır. ${REVENUE}`)).toMatchObject({ ok: true, pendingReview: true });
+    press(lastCard(), 'Gönder');
+    await vi.waitFor(() => expect(groupTexts()).toContain(`Rapor hazır. ${REVENUE}`), { timeout: 5000 });
+    expect(await rooms.say({ root, superId: 'main' }, id, `Rapor hazır. ${REVENUE}`)).toMatchObject({ ok: false, error: 'already_said' });
+    expect(openCards(scope, home, { card: 'draft' })).toHaveLength(0);
+  });
+
   it('a file on a non-own request always opens a draft, even when the text passes', async () => {
     const sent = superListens();
     const id = await approvedRequest(sent);
