@@ -34,6 +34,7 @@ import { isMarketingEnvPath } from '../../lib/marketing/path-guards.js';
 import { codexProjectOptedIn } from '../../lib/t3-bridge/codex-user-gate.js';
 import { memberFileRefusal, memberFileWriteTarget, ownerStoreRefusal, ownerStoreWriteTarget, shareEdgeRefusal, shareEdgeTarget, shellWriteTarget } from '../../lib/agents/member-file-guard.js';
 import { shellWipeRefusal } from '../../lib/shell-wipe-guard.js';
+import { noteSimulatorBoot } from '../../lib/agent-simulators.js';
 import { hostAppQuitRefusal } from '../../lib/host-app-quit-guard.js';
 import { cwdInRoots, realProcSys, whoAmI, type ProcSys } from '../../lib/grants/binding.js';
 import { match } from '../../lib/grants/match.js';
@@ -693,6 +694,12 @@ export function runPreToolUse(): void {
       const reason = configLinkRefusal(typeof toolInput.command === 'string' ? toolInput.command : '');
       if (reason) { deny(reason); return; }
     } catch { /* fail open */ }
+  }
+
+  // Not a gate (2026-12-15): a simulator this agent boots is recorded, so the app's sweep can
+  // shut it down once the agent is gone (lib/agent-simulators.ts). Never blocks the call.
+  if (toolName === 'Bash' && typeof toolInput.command === 'string' && toolInput.command.includes('simctl')) {
+    noteSimulatorBoot(toolInput.command, process.env, typeof input.session_id === 'string' ? input.session_id : null);
   }
 
   // Gate 1d: a heavy step goes through the lock and the repeat limit. Measured 2026-10-31:

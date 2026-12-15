@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process';
 import { promises as fsp } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, normalize } from 'node:path';
+import { dirname, join, normalize } from 'node:path';
 import { resolveLinkedRepos } from '../linked-repos.js';
 import { worktreeIsolationAllowed } from '../worktree-gate.js';
 import { safeChildPath } from '../../server/safe-path.js';
 import { seedWorktreeDeps } from '../worktree-deps.js';
+import { keepSpotlightOff } from '../worktree-noindex.js';
 import { acceptableWorktree, superWorktreeRoot } from './store.js';
 import { SUPER_BRANCH_RE, SUPER_SLUG_RE, validBase } from './types.js';
 import type { SuperChild } from './types.js';
@@ -248,6 +249,8 @@ export async function seedChildDeps(repoPath: string, worktreePath: string, bran
 }
 
 async function seedQuietly(sourcePath: string, worktreePath: string, sha: string): Promise<void> {
+  // Spotlight never indexes a worktree (or its node_modules): ignored by git, never committed.
+  await keepSpotlightOff(worktreePath, dirname(worktreePath));
   try {
     const rows = await seedWorktreeDeps(sourcePath, worktreePath, sha);
     if (rows.length) process.stderr.write(`[super] node_modules for ${worktreePath}: ${rows.map((r) => `${r.dir || '.'} ${r.state === 'cloned' ? 'cloned' : `not cloned (${r.why})`}`).join('; ')}\n`);
