@@ -234,6 +234,9 @@ describe('press controls tick on the lift (owner 2026-12-15: mic hold, voice sen
     // turning into a press control re-arms it
     expect(src).toMatch(/attributeFilter: \[[^\]]*'data-haptic-press'/);
   });
+  it('a disabled control is never armed, a data-haptic one included (the mic off must not record)', () => {
+    expect(src).toMatch(/export function armableControl[\s\S]{0,700}if \(el\.matches\(':disabled, \[aria-disabled="true"\]'\)\) return false;/);
+  });
   it('the switch\'s click is logged as the system tick and holds the dedupe', () => {
     expect(src).toMatch(/target\?\.matches\('label\[data-haptic-engine="tap"\], input\[data-haptic-engine="press"\]'\)/);
   });

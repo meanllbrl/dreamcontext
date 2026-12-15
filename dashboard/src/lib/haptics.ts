@@ -223,6 +223,11 @@ const INNER_TAPPABLE = 'button, a[href], input, select, textarea, label:not([dat
 /** Whether a tap overlay may be laid over `el` (pure over the DOM, for the tests). */
 export function armableControl(el: Element): boolean {
   if (el.closest('[data-haptic-engine]')) return false;
+  // A disabled control is never covered, however it earns its kind (`data-haptic` answers before
+  // the disabled check in `hapticKindFor`): the engine is not disabled, so a press through it would
+  // reach the disabled button's pointer handlers (React blocks only its clicks), and the mic off
+  // for a dropped connection would start a take (reviewer, 2026-12-15).
+  if (el.matches(':disabled, [aria-disabled="true"]')) return false;
   if (el.matches(NOT_ARMABLE) || el.parentElement?.closest('label, a[href]')) return false;
   const btn = el as HTMLButtonElement;
   if (el.tagName === 'BUTTON' && btn.form && btn.type !== 'button') return false;
