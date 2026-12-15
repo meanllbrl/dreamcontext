@@ -36,6 +36,9 @@ export interface JudgeCandidate {
   title: string;
   description: string;
   section: { heading: string; text: string };
+  /** A live record's confidence (0-1) and last confirmation (plan hafiza-yeni-yon C5): one more line when set. */
+  confidence?: number;
+  lastConfirmedAt?: string;
 }
 
 // ── prompt ───────────────────────────────────────────────────────────────────
@@ -103,7 +106,18 @@ export function pickPrompt(turn: JudgeTurn, cands: readonly JudgeCandidate[], wh
 
 function candidateBlock(c: JudgeCandidate, i: number, when: WhenLinesOf): string {
   const ls = (when(c.key) ?? []).map((l) => `- ${l}`).join('\n');
-  return `<candidate id="c${i}">\npath: ${c.relPath}\ntitle: ${c.title}\ndescription: ${c.description.slice(0, 200)}\nsection: ${c.section.heading}\n${c.section.text.slice(0, 500)}\nneeded when:\n${ls}\n</candidate>`;
+  return `<candidate id="c${i}">\npath: ${c.relPath}\ntitle: ${c.title}\n${memoryLine(c)}description: ${c.description.slice(0, 200)}\nsection: ${c.section.heading}\n${c.section.text.slice(0, 500)}\nneeded when:\n${ls}\n</candidate>`;
+}
+
+/**
+ * A live record's two fields as one line (plan hafiza-yeni-yon C5), with its newline; '' for a candidate that
+ * carries neither, so a prompt with no live record is byte for byte the one before them.
+ */
+export function memoryLine(c: Pick<JudgeCandidate, 'confidence' | 'lastConfirmedAt'>): string {
+  const parts: string[] = [];
+  if (typeof c.confidence === 'number' && Number.isFinite(c.confidence)) parts.push(`confidence ${Math.min(1, Math.max(0, c.confidence)).toFixed(2)}`);
+  if (c.lastConfirmedAt && !Number.isNaN(Date.parse(c.lastConfirmedAt))) parts.push(`last confirmed ${c.lastConfirmedAt.slice(0, 10)}`);
+  return parts.length ? `memory: ${parts.join(', ')}\n` : '';
 }
 
 /**

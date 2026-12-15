@@ -6,7 +6,7 @@ import { hybridPromptRecall, toWirePromptHit } from '../../cli/commands/hook.js'
 import { hybridVaultSearch, toWireQueryHit } from '../../cli/commands/memory.js';
 import { withAppChat } from '../../lib/apps/tools.js';
 import { buildCorpusCached } from '../../lib/recall-corpus-cache.js';
-import { judgeShortlist } from '../../lib/recall-judged.js';
+import { judgeShortlist, scopeArgsFromWire } from '../../lib/recall-judged.js';
 import { teamFit, teamHitsOf, FIT_QUERY_CHARS } from '../../lib/agents/team-roster.js';
 import { embedPassages, embedQuery, getEmbedModelStatus, startEmbedModelDownload } from '../../lib/embeddings/embedder.js';
 import { nanoEmbedQuery } from '../../lib/embeddings/nano.js';
@@ -104,7 +104,8 @@ export async function runRecallOp(op: RecallWorkerOp, rawArgs: unknown, ctx: OpC
       const teamQueryRaw = optStr(a, 'teamQuery');
       const teamQuery = teamQueryRaw && teamQueryRaw.trim() ? teamQueryRaw.slice(0, FIT_QUERY_CHARS) : null;
       const corpus = buildCorpusCached(root);
-      const shortlist = await judgeShortlist(search, prev, corpus, root, { tier, now, turn: true });
+      // Plan hafiza-yeni-yon C5: the hook's last guided event and its core's record ids, as the route passed them.
+      const shortlist = await judgeShortlist(search, prev, corpus, root, { tier, now, turn: true, ...scopeArgsFromWire(a) });
       const teamHits = teamQuery ? teamHitsOf(teamQuery, corpus, now) : undefined;
       return { kind: 'shortlist', tier, shortlist, ...(teamHits ? { teamHits } : {}) };
     }

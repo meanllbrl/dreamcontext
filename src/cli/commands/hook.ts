@@ -746,6 +746,9 @@ export interface ShortlistRequest {
   now: Date;
   /** The owner's words for the AI Team line (`teamFitQuery`), when this chat shows one. */
   teamQuery?: string | null;
+  /** Plan hafiza-yeni-yon C5: the event served last in this session and its core's record ids. */
+  lastEvent?: string | null;
+  coreIds?: ReadonlySet<string>;
 }
 
 /**
@@ -768,6 +771,8 @@ export function shortlistViaDashboard(
   const body = JSON.stringify({
     kind: 'shortlist', search: r.search, prev: r.prev, root: r.root, tier: r.tier, now: r.now.toISOString(),
     ...(r.teamQuery ? { teamQuery: r.teamQuery } : {}),
+    ...(r.lastEvent ? { lastEvent: r.lastEvent } : {}),
+    ...(r.coreIds && r.coreIds.size > 0 ? { coreIds: [...r.coreIds] } : {}),
   });
   return new Promise((done0) => {
     let settled = false;
@@ -833,7 +838,11 @@ export async function judgedPromptRecall(
   let remote: { shortlist: Shortlist; teamHits?: TeamHit[] } | null = null;
   if (o.viaDashboard !== null && env.DREAMCONTEXT_RECALL_VIA_SERVER !== '0') {
     const { search } = judgedSearchOf(prompt, o.about);
-    remote = await (o.viaDashboard ?? shortlistViaDashboard)({ search, prev, root, tier, now, teamQuery: o.teamQuery ?? null }, { home: o.home }).catch(() => null);
+    remote = await (o.viaDashboard ?? shortlistViaDashboard)({
+      search, prev, root, tier, now, teamQuery: o.teamQuery ?? null,
+      ...(o.lastEvent ? { lastEvent: o.lastEvent } : {}),
+      ...(o.coreIds && o.coreIds.size > 0 ? { coreIds: o.coreIds } : {}),
+    }, { home: o.home }).catch(() => null);
   }
   const corpus = remote ? [] : buildCorpusCached(root);
   let judgeOpts: RunJudgeOpts = {};
