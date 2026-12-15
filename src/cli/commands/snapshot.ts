@@ -1289,6 +1289,11 @@ const EMPTY_BUDGET_RESULT: BudgetResult = Object.freeze({
 /** Options shared by `measureSnapshot` and `generateSnapshot`. */
 export interface SnapshotOptions {
   /**
+   * The session this render opens (plan hafiza-yeni-yon C8): the core records it rendered are written
+   * to `~/.dreamcontext/core-served/<session>.json` (Lane K), so per-message recall skips them.
+   */
+  sessionId?: string;
+  /**
    * This render goes out through ONE SessionStart hook: the project's settings predate the part
    * hooks (lib/hook-delivery.ts). The ladder aims at one hook's room, unless the owner set a budget.
    */

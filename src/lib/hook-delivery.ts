@@ -629,7 +629,8 @@ export function hookAgentId(input: Record<string, unknown> | null | undefined): 
   return id || MAIN_AGENT;
 }
 
-interface ServedChain { paths: string[]; acts: string[] }
+/** `last`: the path served most recently (plan hafiza-yeni-yon C5: the turn's `lastEvent`). */
+interface ServedChain { paths: string[]; acts: string[]; last?: string }
 interface ServedFile { v: 1; chains: Record<string, ServedChain> }
 
 function servedDir(home: string): string {
@@ -667,7 +668,8 @@ function readServed(file: string, home: string): ServedFile {
       if (!c || typeof c !== 'object') continue;
       const paths = Array.isArray(c.paths) ? c.paths.filter((p): p is string => typeof p === 'string') : [];
       const acts = Array.isArray(c.acts) ? c.acts.filter((a): a is string => typeof a === 'string') : [];
-      chains[k] = { paths, acts };
+      const last = typeof (c as Partial<ServedChain>).last === 'string' ? (c as Partial<ServedChain>).last : undefined;
+      chains[k] = { paths, acts, ...(last ? { last } : {}) };
     }
     return { v: 1, chains };
   } catch { return empty; }
@@ -719,8 +721,16 @@ function addToChain(data: ServedFile, key: string, act: string | null, paths: re
   const chain = data.chains[key] ?? { paths: [], acts: [] };
   if (act && !chain.acts.includes(act)) chain.acts.push(act);
   for (const p of paths) if (!chain.paths.includes(p)) chain.paths.push(p);
+  if (paths.length > 0) chain.last = paths[paths.length - 1];
   data.chains[key] = chain;
   return true;
+}
+
+/** The event path served last to this agent in this session and vault (C5 `lastEvent`), or null. */
+export function lastServedPath(contextRoot: string, sessionId: string, agent: string, home: string = homedir()): string | null {
+  const file = servedFile(sessionId, home);
+  if (!file) return null;
+  return readServed(file, home).chains[chainKey(contextRoot, agent)]?.last ?? null;
 }
 
 /** Mark paths served for this agent. False when nothing could be written (no session id, a link, a full disk). */

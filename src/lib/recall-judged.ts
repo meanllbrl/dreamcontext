@@ -67,6 +67,12 @@ export interface ShortlistOpts {
    * with no model loaded.
    */
   turn?: boolean;
+  /**
+   * Plan hafiza-yeni-yon C5 (read by the event scope, Lane R): the event path served last in this session
+   * (`guide-served` `last`), and the record ids its session-start core already carried (`core-served`).
+   */
+  lastEvent?: string | null;
+  coreIds?: ReadonlySet<string>;
 }
 
 /**

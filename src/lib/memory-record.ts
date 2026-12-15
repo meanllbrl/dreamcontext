@@ -12,7 +12,8 @@
 import { createHash } from 'node:crypto';
 import { foldAscii } from './fold-ascii.js';
 
-export type MemoryType = 'identity' | 'rule' | 'decision' | 'pattern' | 'reference';
+/** `check`: a live record's check or alert (plan hafiza-yeni-yon C4): never a recall candidate; checks feed sleep, alerts the core. */
+export type MemoryType = 'identity' | 'rule' | 'decision' | 'pattern' | 'reference' | 'check';
 export type MemoryScope = 'project' | `person:${string}` | 'person-global' | 'member';
 export type MemorySeverity = 'critical' | 'high' | 'normal' | 'low';
 export type MemoryStatus = 'active' | 'superseded' | 'archived';
@@ -36,10 +37,17 @@ export interface MemoryRecord {
   status: MemoryStatus;
   text: string;          // full body: rule text / bullet text / file body (guide cuts it)
   eventLoaded: boolean;  // paths.length > 0  (C1: event-loaded iff >=1 known path)
+  // ── Live records (plan hafiza-yeni-yon C4): set for a `core/records.jsonl` record, absent elsewhere ──
+  /** 0-1, from its written start and its distinct confirmations. */
+  confidence?: number;
+  /** ISO time of its newest write or confirm. */
+  lastConfirmedAt?: string;
+  /** The record that replaced it (a superseded record or bullet). */
+  supersededBy?: string;
 }
 
 export const MEMORY_SEVERITIES: readonly MemorySeverity[] = ['critical', 'high', 'normal', 'low'];
-export const MEMORY_TYPES: readonly MemoryType[] = ['identity', 'rule', 'decision', 'pattern', 'reference'];
+export const MEMORY_TYPES: readonly MemoryType[] = ['identity', 'rule', 'decision', 'pattern', 'reference', 'check'];
 export const MEMORY_LINK_KINDS: readonly MemoryLinkKind[] = ['same', 'contradicts', 'supersedes'];
 
 export function isMemorySeverity(v: unknown): v is MemorySeverity {
@@ -93,7 +101,7 @@ export function severityRank(s: MemorySeverity): number {
 }
 
 /** Type order of a guide answer (decision 10): rule, decision, pattern, reference, identity. */
-const TYPE_ORDER: Record<MemoryType, number> = { rule: 0, decision: 1, pattern: 2, reference: 3, identity: 4 };
+const TYPE_ORDER: Record<MemoryType, number> = { rule: 0, decision: 1, pattern: 2, reference: 3, identity: 4, check: 5 };
 export function typeRank(t: MemoryType): number {
   return TYPE_ORDER[t] ?? 5;
 }
