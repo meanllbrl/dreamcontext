@@ -1040,7 +1040,9 @@ function doStatus(): void {
   console.log(`  running:   ${isAppRunning(installed.path) ? 'yes' : 'no'}`);
   const team = onDisk ? developerIdTeam(installed.path) : null;
   const signing = team
-    ? `Developer ID (${team})${team === APP_RELEASE_TEAM_ID ? ' — notarized release, updates itself' : ''}`
+    // A local build signed with the same Developer ID is no release: it was never notarized and
+    // has no in-app updater (`app update` from the CLI keeps it current instead).
+    ? `Developer ID (${team})${team === APP_RELEASE_TEAM_ID ? (installed.source === 'local' ? ' — local build, updated by `dreamcontext app update`' : ' — notarized release, updates itself') : ''}`
     : findLocalSigningIdentity()
       ? `stable (${LOCAL_SIGNING_IDENTITY})`
       : 'ad-hoc — run `dreamcontext app sign-setup`';
