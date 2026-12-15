@@ -87,7 +87,7 @@ const AT_BOTTOM_PX = 48;
  * criterion 14); empty. A new post moves the view to the bottom only when the owner was already
  * there: reading older posts, he stays where he is.
  */
-export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRetry, loading, error = false, intro, empty, composer, holdSeen = false, onSeen, watching = true }: {
+export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRetry, loading, error = false, intro, empty, composer, holdSeen = false, onSeen, watching = true, viewEpoch = 0 }: {
   posts: readonly FeedPost[];
   channels: readonly ChannelSummary[];
   selectedRef: string | null;
@@ -109,25 +109,37 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   /** The feed is in front of him (false: Threads in the background, or a phone thread laid over
    *  the feed, which stays in the DOM there): nothing counts as seen. */
   watching?: boolean;
+  /** Bumped each time Threads is opened again: this view's own state starts fresh. */
+  viewEpoch?: number;
 }) {
   const { t, locale } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  // Seen on screen = read (no click): the unread rows in view long enough go read in one batch.
+  // One view = one opening of Threads on one channel (`key={sel}` remounts per channel; Threads
+  // itself stays mounted, so each opening bumps `viewEpoch`). Its own state starts fresh then:
+  // the rows seen, the Unreads-only rows held, and where the "New" line goes.
   const seenRefs = useRef(new Set<string>());
+  const held = useRef(new Map<string, FeedPost>());
+  const newRef = useRef<string | null>(null);
+  const epochRef = useRef(viewEpoch);
+  if (epochRef.current !== viewEpoch) {
+    epochRef.current = viewEpoch;
+    seenRefs.current.clear();
+    held.current.clear();
+    newRef.current = null;
+  }
+  // Seen on screen = read (no click): the unread rows in view long enough go read in one batch.
   useSeenPosts(scrollRef, onSeen && watching ? unreadSignature(posts) : '', (batch: SeenItem[]) => {
     for (const i of batch) seenRefs.current.add(i.ref);
     return onSeen?.(batch);
   });
-  const held = useRef(new Map<string, FeedPost>());
   const shown = useMemo(() => {
     if (!holdSeen) { held.current.clear(); return posts; }
     const out = withSeenHeld(posts, held.current, seenRefs.current);
     for (const p of posts) held.current.set(p.ref, p);
     return out;
-  }, [posts, holdSeen]);
+  }, [posts, holdSeen, viewEpoch]);
   // The "New" line stays where it was when the view opened (rows going read never move it);
   // a view that opened with nothing unread takes the first unread post that arrives.
-  const newRef = useRef<string | null>(null);
   if (newRef.current === null) newRef.current = firstUnreadRef(shown);
   const anchor = newRef.current;
   const items = useMemo(() => streamItems(shown, new Date(), t, locale, anchor), [shown, t, locale, anchor]);

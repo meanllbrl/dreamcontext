@@ -897,3 +897,9 @@ export function feedInFront(v: { shown: boolean; phone: boolean; step: string; o
   if (v.phone) return v.step === 'feed';
   return !(v.openRef && v.narrow);
 }
+
+/** Does this render open a new Threads view (pure)? Threads came to the front, or he pressed it
+ *  again while it was there (`nonce`): the feed's "New" line and held rows start fresh. */
+export function isNewView(prev: { shown: boolean; nonce: number }, now: { shown: boolean; nonce: number }): boolean {
+  return now.shown && (!prev.shown || prev.nonce !== now.nonce);
+}
