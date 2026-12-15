@@ -118,6 +118,13 @@ export function ThreadSendBox({ place, project = null, scratchId, title, mention
       }, LONG_PRESS_MS);
     };
     const stop = () => window.clearTimeout(timer);
+    // The send disc sends on pointerup (Composer's onPointerUp), not on click: the lift that ends a
+    // long press must never reach it, or the message goes AND the menu is open. Captured here, above
+    // React's own listener, so only the menu's choice acts.
+    const lift = (e: PointerEvent) => {
+      stop();
+      if (swallowRef.current && disc(e)) e.stopPropagation();
+    };
     const click = (e: MouseEvent) => {
       if (!swallowRef.current || !disc(e)) return;
       swallowRef.current = false;
@@ -126,14 +133,14 @@ export function ThreadSendBox({ place, project = null, scratchId, title, mention
     };
     const menu = (e: Event) => { if (disc(e)) e.preventDefault(); };
     root.addEventListener('pointerdown', down, true);
-    root.addEventListener('pointerup', stop, true);
+    root.addEventListener('pointerup', lift, true);
     root.addEventListener('pointercancel', stop, true);
     root.addEventListener('click', click, true);
     root.addEventListener('contextmenu', menu, true);
     return () => {
       window.clearTimeout(timer);
       root.removeEventListener('pointerdown', down, true);
-      root.removeEventListener('pointerup', stop, true);
+      root.removeEventListener('pointerup', lift, true);
       root.removeEventListener('pointercancel', stop, true);
       root.removeEventListener('click', click, true);
       root.removeEventListener('contextmenu', menu, true);
