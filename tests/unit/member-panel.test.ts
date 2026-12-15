@@ -307,7 +307,7 @@ describe('the member page wiring', () => {
     const col = agenda.slice(agenda.indexOf("if (size === 'column')"), agenda.indexOf("if (size === 'small')"));
     // No head row in the column (owner 27 Nov): the panel's tab row carries the title, the day and "+".
     expect(col).not.toContain('{head ?? (');
-    expect(col).toContain('{filterOn && !browsing && (');
+    expect(col).toContain('{(filterOn || !!scoreTab) && !browsing && (');
     expect(col).toContain("{doneOn && shows('rest') && free.done.length > 0 && section('done'");
     const i = (s: string) => col.indexOf(s);
     expect(i("section('waiting'")).toBeLessThan(i("section('working'"));
