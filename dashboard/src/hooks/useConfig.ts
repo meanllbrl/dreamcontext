@@ -18,9 +18,9 @@ export interface GitHubConfig {
   changelogTarget?: 'comments';
 }
 
-/** The four sleep specialists whose model/effort are tunable (mirrors SLEEP_SPECIALISTS). */
+/** The one sleep agent whose model/effort is tunable (mirrors SLEEP_SPECIALISTS). */
 export const SLEEP_SPECIALISTS = [
-  'sleep-tasks', 'sleep-state', 'sleep-product', 'sleep-learn',
+  'sleep-coordinator',
 ] as const;
 export type SleepSpecialist = (typeof SLEEP_SPECIALISTS)[number];
 

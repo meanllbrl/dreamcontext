@@ -1588,16 +1588,14 @@ export function buildSleepPrompt(depth: ConsolidationDepth): string {
       `candidates, FLAG them in your report instead of acting on them.`;
   return (
     `Think hard. Run a dreamcontext memory consolidation ("sleep") for THIS project ` +
-    `now, fully autonomously — do NOT ask any questions. Follow the project's ` +
-    `dreamcontext sleep/consolidation flow: pin the epoch with \`dreamcontext sleep ` +
-    `start\`, reconcile the task/changelog/knowledge/feature files to current truth ` +
-    `as warranted (prefer updating existing entities over creating new ones), then ` +
-    `close the cycle with \`dreamcontext sleep done "<one-paragraph summary>"\` ` +
-    `(add --product-ran when sleep-product ran) to ` +
-    `reset the debt. ${depthLine} I am explicitly requesting the sub-agent fan-out: ` +
-    `dispatch the sleep specialists as PARALLEL sub-agents via the Agent tool ` +
-    `(${SLEEP_ROSTER_CLAUSE}), each on the model \`sleep start\` prints for it — ` +
-    `do NOT run those passes inline in your own context. When finished, reply with a ` +
+    `now, fully autonomously: never ask a question; anything a person must decide ` +
+    `becomes an alert record for them. Run \`dreamcontext sleep start --json\` ` +
+    `(add --deep on a deep consolidation), then dispatch via the Agent tool ` +
+    `${SLEEP_ROSTER_CLAUSE}, on the model \`sleep start\` prints for it and with the ` +
+    `packet path it prints. ${depthLine} I am explicitly requesting that one sub-agent: ` +
+    `do NOT run its review inline in your own context. Then close the cycle with ` +
+    `\`dreamcontext sleep done "<one-paragraph summary>"\` plus the \`--checked\` and ` +
+    `\`--alert\` lines the coordinator returns. When finished, reply with a ` +
     `SHORT GitHub-flavored Markdown summary (a few bullets) of what was consolidated. ` +
     `Keep it concise.`
   );

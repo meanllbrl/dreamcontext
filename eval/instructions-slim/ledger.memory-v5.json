@@ -137,10 +137,9 @@
   {
     "file": "skill/SKILL.md",
     "match": "A ★★★ bookmark or 12+ sessions since last sleep also triggers an advisory",
-    "disposition": "corrected-stale-fact",
-    "home": "skill/SKILL.md",
-    "anchor": "a salience-3 bookmark or 12+ sessions since the last sleep also raise an advisory",
-    "reason": "★ marks replaced by the salience number (D-I2)."
+    "disposition": "obsolete",
+    "decision": "D8",
+    "reason": "Sleep runs on its own when the sleep score reaches the trigger; no advisory asks for one (hafiza-yeni-yon D8, D11)."
   },
   {
     "file": "skill/SKILL.md",

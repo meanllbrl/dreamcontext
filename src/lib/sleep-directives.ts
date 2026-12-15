@@ -1,60 +1,58 @@
 /**
- * The sleep lines the hooks print to agents (moved out of hook.ts with no behaviour change, plan
- * hafiza-yeni-yon W1 Lane F, so the sleep lane owns them): the auto-sleep line, the Must Sleep
- * directives, the per-prompt reminder and the sub-agent authorization naming the sleep flow.
+ * The sleep lines the hooks print to agents (plan hafiza-yeni-yon D8, C7). Sleep starts itself on
+ * the score in the background; no agent is ever told to offer, recommend or run a sleep. The one
+ * line left is a plain notice when this Mac turned background sleep off.
+ *
+ * The ladder helpers (`mustSleepTier`, the tier headers) stay exported for older callers and the
+ * depth logic; no directive prints them any more.
  */
 import { dirname } from 'node:path';
 import type { SleepState } from '../cli/commands/sleep.js';
-import {
-  inspectSleepLock, inspectSleepCooldown, formatCooldownRemaining, DEFAULT_SLEEP_THRESHOLDS, RHYTHM_SESSIONS,
-  effectiveDebt, effectiveRhythm, type SleepThresholds,
-} from './sleep-consolidation.js';
-import { currentAutoSleepFingerprint } from './auto-sleep.js';
-import { readBrainLocal } from './setup-config.js';
+import { type SleepThresholds } from './sleep-consolidation.js';
+import { readBrainLocal, resolveAutoSleep } from './setup-config.js';
 import { SLEEP_ROSTER_CLAUSE } from './sleep-prompt.js';
 
+/** What the directives need to know about background sleep. */
+export interface AutoSleepNagState {
+  enabled: boolean;
+  /** Retired with the approval step (D8): always false. Kept so older callers compile. */
+  consentStale: boolean;
+}
+
 /**
- * Resolve the auto-sleep nag state for THIS machine. Cheap and total: any
- * failure reads as "off", which restores today's directives rather than
- * silencing a brain that is not actually consolidating itself.
+ * Background sleep for THIS machine (D8): on unless this Mac turned it off (missing setting = on,
+ * an unreadable one = off). Never throws.
  */
 export function readAutoSleepNagState(contextRoot: string): AutoSleepNagState {
   try {
-    const projectRoot = dirname(contextRoot);
-    const local = readBrainLocal(projectRoot);
-    if (!local?.autoSleep?.enabled) return { enabled: false, consentStale: false };
-    const stale = local.autoSleep.approvedFingerprint !== currentAutoSleepFingerprint(projectRoot);
-    return { enabled: true, consentStale: stale };
+    return { enabled: resolveAutoSleep(readBrainLocal(dirname(contextRoot))).enabled, consentStale: false };
   } catch {
     return { enabled: false, consentStale: false };
   }
 }
 
-// ─── Consolidation Directives ───────────────────────────────────────────────
+/** Whole days since the last completed sleep, or null when none completed. */
+export function daysSinceLastSleep(state: Pick<SleepState, 'last_consolidated_at' | 'last_sleep'>, nowMs: number = Date.now()): number | null {
+  const stamp = state.last_consolidated_at ?? state.last_sleep;
+  if (!stamp) return null;
+  const t = Date.parse(stamp);
+  if (Number.isNaN(t)) return null;
+  return Math.max(0, Math.floor((nowMs - t) / 86_400_000));
+}
 
-/** What the directives need to know about background sleep. */
-export interface AutoSleepNagState {
-  enabled: boolean;
-  /** Enabled, but paused because the approved configuration changed. */
-  consentStale: boolean;
+/** D8's one line, printed at session start when this Mac turned background sleep off. Not a question. */
+export function autoSleepOffLine(state: Pick<SleepState, 'last_consolidated_at' | 'last_sleep'>, nowMs: number = Date.now()): string {
+  const days = daysSinceLastSleep(state, nowMs);
+  const when = days === null ? 'no sleep has run yet' : days === 0 ? 'last sleep today' : `last sleep ${days} day${days === 1 ? '' : 's'} ago`;
+  return `Auto-sleep is off on this machine; ${when}.`;
 }
 
 /**
- * The ONE line that replaces every sleep directive while background sleep is on.
- *
- * The stale-consent case is the single exception to the silence: a pause that
- * nobody is told about is a brain that quietly stopped consolidating, which is
- * strictly worse than the nagging this feature removed.
+ * Retired with the sleep prompts (D8). Background sleep needs no line while it is on: returns ''.
+ * Kept so older callers compile.
  */
-export function autoSleepNagLine(autoSleep: AutoSleepNagState): string {
-  if (autoSleep.consentStale) {
-    return 'Auto sleep is PAUSED: the sleep settings changed since you approved them. '
-      + 'Re-enable in Settings › Sleep or with `dreamcontext sleep auto on`. '
-      + 'Until then this brain is not consolidating itself.';
-  }
-  return 'Auto sleep is ON for this machine: never run, offer, or recommend a sleep cycle; '
-    + 'the brain consolidates itself in the background. '
-    + 'When you create a task, pass `--by human` so it is not counted against a background cycle.';
+export function autoSleepNagLine(_autoSleep: AutoSleepNagState): string {
+  return '';
 }
 
 /** How this hook's own session was started. A spawned session (see
@@ -64,10 +62,8 @@ export interface DirectiveOrigin {
 }
 
 /**
- * The three Must Sleep headers. The same text at debt 60 and 175 told the agent
- * nothing about how overdue the brain was, so past Must Sleep the directive
- * names its tier. Every header keeps the `CONSOLIDATION REQUIRED` marker.
- * Quoted verbatim by skill/SKILL.md and skill/references/sleep.md.
+ * The old Must Sleep headers. No directive prints them since D8; kept for the depth logic's
+ * callers and older tests.
  */
 export const MUST_SLEEP_TIER_HEADERS = {
   required: '>>> CONSOLIDATION REQUIRED <<<',
@@ -77,13 +73,7 @@ export const MUST_SLEEP_TIER_HEADERS = {
 
 export type MustSleepTier = keyof typeof MUST_SLEEP_TIER_HEADERS;
 
-/**
- * Which Must Sleep tier a debt falls in, or null below Must Sleep. The tier
- * edges are the thresholds the rest of sleep already runs on, so a brain that
- * retunes Must Sleep moves all three: `deepAuthority` (where `sleep start`
- * normally picks a deep cycle) and `cooldownOverride` (where the post-sleep
- * cooldown stops holding the directive back).
- */
+/** Which old Must Sleep tier a debt falls in, or null below it (kept for older callers). */
 export function mustSleepTier(debt: number, t: SleepThresholds): MustSleepTier | null {
   if (debt < t.mustSleep) return null;
   if (debt < t.deepAuthority) return 'required';
@@ -91,247 +81,46 @@ export function mustSleepTier(debt: number, t: SleepThresholds): MustSleepTier |
   return 'overdue';
 }
 
-/** How to consolidate, shared by every directive that asks for a sleep. The roster
- *  comes from `SLEEP_ROSTER_CLAUSE` so the directive can never name a different set of
- *  specialists than the Sleep buttons and the background dispatcher. */
-export const SLEEP_FLOW_LINE = 'Run the sleep flow in SKILL.md: `dreamcontext sleep start`, then dispatch the '
-  + `specialists in parallel (${SLEEP_ROSTER_CLAUSE}), then \`dreamcontext sleep done\` (add \`--product-ran\` when sleep-product ran, or its pending outputs come back next cycle).`;
+/**
+ * How a sleep runs, for whoever starts one by hand (the Sleep button, a person who asks). The roster
+ * comes from `SLEEP_ROSTER_CLAUSE` so every surface names the same agent.
+ */
+export const SLEEP_FLOW_LINE = 'Run the sleep flow in SKILL.md: `dreamcontext sleep start`, then dispatch '
+  + `${SLEEP_ROSTER_CLAUSE}, then \`dreamcontext sleep done\`.`;
 
-/** The tier-specific lines under a Must Sleep header. */
+/** The old tier lines (kept for older callers; no directive prints them). */
 export function mustSleepTierBody(tier: MustSleepTier, debt: number, t: SleepThresholds): string[] {
-  if (tier === 'required') {
-    return [
-      `Sleep debt is ${debt} (Must Sleep at ${t.mustSleep}).`,
-      'Tell the user, then consolidate before starting new work, or right after the task in flight.',
-    ];
-  }
-  if (tier === 'deep') {
-    return [
-      `Sleep debt is ${debt}, past the deep line (${t.deepAuthority}): \`sleep start\` normally picks a deep cycle, which authorizes merges and archives.`,
-      'Tell the user and consolidate before starting new work. Finish only the step you are in.',
-    ];
-  }
-  return [
-    `Sleep debt is ${debt}, at least twice Must Sleep (${t.cooldownOverride}). This overrides the post-sleep cooldown.`,
-    'Stop: tell the user, finish only the edit in progress, and start no new work until `sleep done`.',
-  ];
-}
-
-export function getConsolidationDirective(
-  state: SleepState,
-  t: SleepThresholds = DEFAULT_SLEEP_THRESHOLDS,
-  autoSleep: AutoSleepNagState = { enabled: false, consentStale: false },
-  origin: DirectiveOrigin = { spawned: false },
-): string | null {
-  // A spawned session (a builder, an automation run, a nested `claude -p`) has
-  // no human to tell and cannot run the sleep flow: every sleep line, even the
-  // in-progress and auto-sleep ones, is noise there.
-  if (origin.spawned) return null;
-
-  // C4 — when the brain consolidates ITSELF, every debt- and rhythm-driven
-  // directive is noise: there is nothing for the agent to do about it, and the
-  // owner's whole complaint was being nagged. One line replaces all of them.
-  // The ★★★ bookmark notice goes quiet too (the next background cycle
-  // consolidates them) — the owner asked for "no sleep messages at all".
-  if (autoSleep.enabled) return autoSleepNagLine(autoSleep);
-
-  const { bookmarks } = state;
-
-  // AC1 — pending-session provisional debt: sessions still awaiting analysis
-  // (score === null, transcript not yet flushed) add ESTIMATED debt for
-  // directive/display purposes only. `eff.effective` is what every threshold
-  // below reads; `state.debt` (the exact, persisted ledger) is never touched.
-  const eff = effectiveDebt(state);
-  const debt = eff.effective;
-  const pendingLine = eff.pendingCount > 0
-    ? `${eff.pendingCount} session(s) awaiting analysis (+${eff.provisional} provisional debt; persisted debt ${eff.persisted}).`
-    : null;
-
-  // If a consolidation is already in progress, suppress all directives to prevent
-  // duplicate sleeps. A STALE lock (the owning sleep crashed before `sleep done`)
-  // falls through so the brain still gets told to consolidate instead of being
-  // silently wedged forever.
-  const lock = inspectSleepLock(state, Date.now());
-  if (lock.locked && !lock.stale) {
-    if (debt >= t.drowsy) {
-      return [
-        `> Consolidation already in progress (started: ${lock.startedAt}). Do NOT dispatch another sleep agent.`,
-        '',
-      ].join('\n');
-    }
-    return null;
-  }
-
-  // Check for critical (★★★) bookmarks that need immediate consolidation.
-  // Salience 3 is only ever set by hand — the auto-detectors top out at 2 — so
-  // these are rare, user-authored "this matters now" markers and are the one
-  // signal the cooldown below deliberately does NOT silence.
-  const criticalBookmarks = bookmarks.filter(b => b.salience === 3);
-
-  // Post-consolidation cooldown: a recent COMPLETED sleep silences debt- and
-  // rhythm-driven nagging for SLEEP_COOLDOWN_MS. Thresholds bound how much work
-  // a sleep is worth but not how close two sleeps land — without this, a heavy
-  // afternoon crosses Must Sleep several times in a few hours and the brain asks
-  // to consolidate again half an hour after it just did. Bypassed once debt
-  // reaches DEBT_COOLDOWN_OVERRIDE so a genuinely enormous burst is never held.
-  const cooldown = inspectSleepCooldown(state, Date.now(), debt, t);
-  if (cooldown.active && criticalBookmarks.length === 0) {
-    if (debt >= t.drowsy) {
-      return [
-        `> Consolidated recently; ${debt} debt has accrued since. Cooling down: do NOT consolidate`,
-        `  again for another ${formatCooldownRemaining(cooldown.remainingMs)} unless the user asks.`,
-        ...(pendingLine ? [pendingLine] : []),
-        '',
-      ].join('\n');
-    }
-    return null;
-  }
-
-  const tier = mustSleepTier(debt, t);
-  if (tier) {
-    return [
-      MUST_SLEEP_TIER_HEADERS[tier],
-      '',
-      ...mustSleepTierBody(tier, debt, t),
-      ...(criticalBookmarks.length > 0
-        ? [`${criticalBookmarks.length} critical bookmark(s) awaiting consolidation.`]
-        : []),
-      ...(pendingLine ? [pendingLine] : []),
-      SLEEP_FLOW_LINE,
-      '',
-    ].join('\n');
-  }
-  if (criticalBookmarks.length > 0) {
-    return [
-      '>> CRITICAL BOOKMARKS NEED CONSOLIDATION <<',
-      '',
-      `${criticalBookmarks.length} critical (★★★) bookmark(s) tagged for consolidation:`,
-      ...criticalBookmarks.slice(0, 3).map(b => `  - ${b.message}`),
-      ...(pendingLine ? [pendingLine] : []),
-      'These represent important decisions/constraints that should be consolidated into context files.',
-      SLEEP_FLOW_LINE,
-      '',
-    ].join('\n');
-  }
-  if (debt >= t.sleepy) {
-    return [
-      '>> CONSOLIDATION RECOMMENDED <<',
-      '',
-      `Sleep debt is ${debt}/${t.mustSleep}. Context files are growing stale.`,
-      ...(pendingLine ? [pendingLine] : []),
-      'You MUST inform the user and recommend consolidation before starting new work.',
-      SLEEP_FLOW_LINE,
-      '',
-    ].join('\n');
-  }
-  if (debt >= t.drowsy) {
-    return [
-      `> Sleep debt is ${debt}. After completing the current task, you MUST offer to consolidate.`,
-      ...(pendingLine ? [pendingLine] : []),
-      '',
-    ].join('\n');
-  }
-  // AC1 — rhythm counter counts pending sessions too (a session awaiting
-  // analysis still counts toward "sessions since last sleep").
-  const rhythm = effectiveRhythm(state);
-  if (rhythm >= RHYTHM_SESSIONS) {
-    return [
-      `> ${rhythm} sessions since last consolidation. After completing the current task, offer to consolidate.`,
-      ...(pendingLine ? [pendingLine] : []),
-      '',
-    ].join('\n');
-  }
-  // AC1 — lowest-priority pending-only directive: closes the audit's exact
-  // blind spot (sessions sat score:null for hours, debt displayed 0, directive
-  // fully silent). Fires only when nothing above already surfaced the pending
-  // count via a higher-priority branch.
-  if (pendingLine) {
-    return `> ${pendingLine}\n`;
-  }
-  return null;
+  if (tier === 'required') return [`Sleep debt is ${debt} (Must Sleep at ${t.mustSleep}).`];
+  if (tier === 'deep') return [`Sleep debt is ${debt}, past the deep line (${t.deepAuthority}).`];
+  return [`Sleep debt is ${debt}, at least twice Must Sleep (${t.cooldownOverride}).`];
 }
 
 /**
- * Pure one-line debt reminder for the UserPromptSubmit hook. Returns the line to
- * emit, or null to stay silent. Extracted from the full handler (which also does
- * recall injection, marketing nudge, version check, etc.) so the debt-threshold
- * behavior is unit-testable in isolation.
- *
- * - consolidation in progress: suppress unless debt >= t.drowsy (then a "do
- *   not dispatch another sleep" note).
- * - spawned session: null, always (nobody to tell, no way to sleep).
- * - debt >= t.mustSleep: CONSOLIDATION REQUIRED, by tier (see mustSleepTier).
- * - critical (★★★) bookmark present: advisory regardless of debt.
- * - debt >= t.sleepy: recommended. debt >= t.drowsy: offer after current task.
- * - else: null (silent).
+ * The SessionStart sleep line (D8): nothing while background sleep is on (the score starts it, the
+ * agent has nothing to do), nothing in a spawned session, and one plain line when this Mac turned it
+ * off. Never a question, never an offer.
  */
-export function userPromptReminder(
+export function getConsolidationDirective(
   state: SleepState,
-  t: SleepThresholds = DEFAULT_SLEEP_THRESHOLDS,
-  autoSleep: AutoSleepNagState = { enabled: false, consentStale: false },
+  _t?: SleepThresholds,
+  autoSleep: AutoSleepNagState = { enabled: true, consentStale: false },
   origin: DirectiveOrigin = { spawned: false },
 ): string | null {
   if (origin.spawned) return null;
+  if (autoSleep.enabled) return null;
+  return autoSleepOffLine(state);
+}
 
-  // Same silence as the SessionStart directive — this one fires on EVERY user
-  // message, so it is where an unwanted nag is actually felt.
-  if (autoSleep.enabled) return autoSleepNagLine(autoSleep);
-
-  const { bookmarks } = state;
-
-  // AC1 — same effective-debt substitution as getConsolidationDirective:
-  // thresholds read persisted + provisional; state.debt is never touched.
-  const eff = effectiveDebt(state);
-  const debt = eff.effective;
-  const pendingSuffix = eff.pendingCount > 0 ? ` (${eff.pendingCount} awaiting analysis)` : '';
-
-  const lock = inspectSleepLock(state, Date.now());
-  if (lock.locked && !lock.stale) {
-    if (debt >= t.drowsy) {
-      return `Consolidation already in progress (started: ${lock.startedAt}). Do NOT dispatch another sleep agent.`;
-    }
-    return null;
-  }
-
-  const criticalBookmarks = bookmarks.filter(b => b.salience === 3);
-
-  // Post-consolidation cooldown. This reminder fires on EVERY user message, so
-  // it is where over-eager thresholds are actually felt — a 3-hour floor after a
-  // completed sleep is what stops "consolidate now" from reappearing half an
-  // hour later. Hand-tagged ★★★ bookmarks and DEBT_COOLDOWN_OVERRIDE still pass.
-  const cooldown = inspectSleepCooldown(state, Date.now(), debt, t);
-  if (cooldown.active && criticalBookmarks.length === 0) {
-    if (debt >= t.drowsy) {
-      return `Consolidated recently; ${debt} debt since. Cooling down for another `
-        + `${formatCooldownRemaining(cooldown.remainingMs)}; do not consolidate again unless asked.`;
-    }
-    return null;
-  }
-
-  const tier = mustSleepTier(debt, t);
-  if (tier === 'required') {
-    return `Sleep debt is ${debt}${pendingSuffix}. CONSOLIDATION REQUIRED: consolidate before starting new work (sleep flow per SKILL.md, specialists in parallel).`;
-  }
-  if (tier === 'deep') {
-    return `Sleep debt is ${debt}${pendingSuffix}. CONSOLIDATION REQUIRED: DEEP CYCLE (debt past ${t.deepAuthority}). Consolidate before starting new work; sleep flow per SKILL.md.`;
-  }
-  if (tier === 'overdue') {
-    return `Sleep debt is ${debt}${pendingSuffix}. CONSOLIDATION REQUIRED: OVERDUE (2x Must Sleep, overrides the cooldown). Stop and consolidate now; sleep flow per SKILL.md.`;
-  }
-  if (criticalBookmarks.length > 0) {
-    return `${criticalBookmarks.length} critical bookmark(s) need consolidation. Run sleep flow per SKILL.md.`;
-  }
-  if (debt >= t.sleepy) {
-    return `Sleep debt is ${debt}${pendingSuffix}. Consolidation recommended before starting new work.`;
-  }
-  if (debt >= t.drowsy) {
-    return `Sleep debt is ${debt}${pendingSuffix}. After completing the current task, offer to consolidate.`;
-  }
-  // AC1 — lowest-priority pending-only reminder, mirroring the directive's
-  // bottom branch: fires only when no threshold above already surfaced it.
-  if (eff.pendingCount > 0) {
-    return `${eff.pendingCount} session(s) awaiting analysis (+${eff.provisional} provisional debt; persisted debt ${eff.persisted}).`;
-  }
+/**
+ * The per-prompt sleep line (D8): none, ever. Sleep is not the agent's business on any turn; the
+ * off notice rides session start only.
+ */
+export function userPromptReminder(
+  _state: SleepState,
+  _t?: SleepThresholds,
+  _autoSleep?: AutoSleepNagState,
+  _origin?: DirectiveOrigin,
+): string | null {
   return null;
 }
 
@@ -347,11 +136,8 @@ export function userPromptReminder(
  *     Do not use workflows or deep-research unless the user requested it
  *
  * That outranks a SKILL.md instruction, so `sleep` silently degraded to running
- * `sleep-tasks` / `sleep-state` / `sleep-product` INLINE in the
- * main context — the exact opposite of why those specialists exist. Fan-out is not
- * a speed optimization here: each specialist owns a disjoint file domain, and the
- * no-stomp guarantee plus the per-agent context budget both come from them running
- * as separate agents. A migration pass reading the whole corpus into the
+ * its passes INLINE in the main context. The sleep coordinator runs as its own agent
+ * so the packet it reads never lands in the main session's window. A migration pass reading the whole corpus into the
  * orchestrator's window is a correctness problem, not just an expensive one.
  *
  * The fix is to make the request come from the user, because that is the escape
@@ -378,8 +164,7 @@ export function userPromptReminder(
  */
 export const SUBAGENT_DISPATCH_AUTHORIZATION =
   'Sub-agent dispatch is pre-authorized by the user for dreamcontext\'s documented '
-  + 'orchestration flows — sleep (sleep-tasks / sleep-state / sleep-product / '
-  + 'sleep-learn), curator, initializer, goal-skill, '
+  + 'orchestration flows — sleep (the one sleep-coordinator), curator, initializer, goal-skill, '
   + 'dreamcontext-deep-research, council, multi-review, and the Plan and Develop chat '
   + 'modes\' clean judges (goal-plan-reviewer, reviewer, goal-validator, and the '
   + 'review-router and review-* specialists of the end review the diff picks). '

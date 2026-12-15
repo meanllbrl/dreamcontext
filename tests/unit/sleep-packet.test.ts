@@ -216,16 +216,16 @@ describe('rendering and writing', () => {
 
   it('the facts switch whole prompt sections off (SL-14)', () => {
     const lines = factSwitches(packet().facts).join('\n');
-    expect(lines).toContain('sleep-tasks skips §2.5');
-    expect(lines).toContain('sleep-state skips Pass B.5');
-    expect(lines).toContain('sleep-product skips B7');
-    expect(lines).toContain('sleep-product skips B8');
+    expect(lines).toContain('Tasks skips §2.5');
+    expect(lines).toContain('State skips Pass B.5');
+    expect(lines).toContain('Product skips B7');
+    expect(lines).toContain('Product skips B8');
     expect(lines).toContain('skips grooming (d)');
     const multi = factSwitches({ ...packet().facts, people: 3, single_person: false, automation_outputs: 2, app_findings: 1, objectives: true }).join('\n');
-    expect(multi).toContain('sleep-tasks runs §2.5');
-    expect(multi).toContain('sleep-state runs Pass B.5');
+    expect(multi).toContain('Tasks runs §2.5');
+    expect(multi).toContain('State runs Pass B.5');
     // One person on the roster but a second git author: detection still runs.
-    expect(factSwitches({ ...packet().facts, git_authors: 2 }).join('\n')).toContain('sleep-state runs Pass B.5');
+    expect(factSwitches({ ...packet().facts, git_authors: 2 }).join('\n')).toContain('State runs Pass B.5');
     expect(multi).toContain('runs B7');
     expect(multi).toContain('runs B8');
   });

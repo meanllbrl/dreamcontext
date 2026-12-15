@@ -48,7 +48,8 @@ describe('static gates (chars / 4 = tokens)', () => {
   // 9,000 / 1,250 need non-memory cuts, outside this plan).
   it.each([
     ['skill/SKILL.md', 12_386],
-    ['skill-agent-core/SKILL.md', 1_625],
+    // +70 (hafiza-yeni-yon Lane L, 2026-12-15): the live write door line, MEMORY_WRITE_LINE (267 chars).
+    ['skill-agent-core/SKILL.md', 1_695],
     ['skill/references/knowledge-and-recall.md', 14_160],
   ])('%s stays at or under %i tokens', (file, tokens) => {
     expect(chars(read(file)) / 4).toBeLessThanOrEqual(tokens);
@@ -57,8 +58,10 @@ describe('static gates (chars / 4 = tokens)', () => {
   // At most their size at B1 (only memory lines change).
   it('CLAUDE.md template, AGENTS.md block and agent-guidance stay at or under their B1 size', () => {
     expect(chars(CLAUDE)).toBeLessThanOrEqual(7_632);
-    expect(chars(read('src/lib/install-agents-md.ts'))).toBeLessThanOrEqual(3_225);
-    expect(chars(read('src/lib/agent-guidance.ts'))).toBeLessThanOrEqual(1_626);
+    // hafiza-yeni-yon Lane L (2026-12-15): MEMORY_WRITE_LINE lives in agent-guidance (+~420 with its
+    // comment) and the AGENTS.md block renders it (+~175 for the import and the bullet).
+    expect(chars(read('src/lib/install-agents-md.ts'))).toBeLessThanOrEqual(3_400);
+    expect(chars(read('src/lib/agent-guidance.ts'))).toBeLessThanOrEqual(2_050);
   });
 });
 
@@ -122,14 +125,18 @@ describe('what goes (D-I2) and voice (D-I4)', () => {
     expect(AGENTS_MD_BODY).not.toMatch(/the default under communication\/ and presentation\//);
   });
 
-  it('the sleep section is the D-S4 flow: no hand-built brief, no separate reflect step', () => {
+  // hafiza-yeni-yon D10 (Lane S, 2026-12-15): the flow dispatches the one sleep coordinator; the
+  // four-specialist roster line is gone from SKILL.md and src/templates/CLAUDE.md.
+  it('the sleep section is the coordinator flow: no hand-built brief, no separate reflect step', () => {
     const sleep = section(SKILL, '## Sleep / Consolidation');
     expect(sleep).not.toContain('Build a brief inline');
     expect(sleep).not.toContain('dreamcontext reflect');
-    expect(sleep).toMatch(/^4\. Dispatch specialists/m);
-    expect(sleep).toContain('sleep-tasks + sleep-state always; sleep-product when `sleep start` lists it (or when it prints no fire list); sleep-learn only when learning is enabled and a thesis is due');
-    expect(sleep).toContain('mode: legacy');
-    expect(CLAUDE).toContain('sleep-tasks + sleep-state always; sleep-product when `sleep start` lists it (or when it prints no fire list); sleep-learn only when learning is enabled and a thesis is due');
+    expect(sleep).toMatch(/^3\. Dispatch exactly one sub-agent, sleep-coordinator/m);
+    for (const name of ['sleep-tasks', 'sleep-state', 'sleep-product', 'sleep-learn']) {
+      expect(sleep).not.toContain(name);
+      expect(CLAUDE).not.toContain(name);
+    }
+    expect(CLAUDE).toContain('dispatch exactly one sub-agent, sleep-coordinator');
   });
 
   it('no em dash in the new memory sections of SKILL.md and knowledge-and-recall.md', () => {
