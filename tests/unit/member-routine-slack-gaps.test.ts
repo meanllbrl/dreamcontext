@@ -103,6 +103,13 @@ describe('3: a member routine keeps its own model and effort', () => {
     expect(approved('ada-hello')).toBe(true);
   });
 
+  it('create --model member is refused; a detached routine keeps its own model and its post places', async () => {
+    expect((await run(['automations', 'create', 'ada-x', '--agent', 'ada', '--title', 'X', '--days', 'daily', '--at', '09:00', '--model', 'member'])).code).toBe(1);
+    await run(['automations', 'create', 'ada-hello', '--agent', 'ada', '--title', 'Hello', '--days', 'daily', '--at', '13:17', '--model', 'haiku', '--effort', 'low', '--post', 'slack:C0ACME123']);
+    expect((await run(['automations', 'edit', 'ada-hello', '--no-agent', '--new-member'])).code).toBe(0);
+    expect(frontmatter('ada-hello')).toMatchObject({ model: 'haiku', effort: 'low', post: ['slack:C0ACME123'] });
+  });
+
   it('a save of the routine\'s model (the app path) stays the routine\'s, never the member\'s', async () => {
     await run(['automations', 'create', 'ada-hello', '--agent', 'ada', '--title', 'Hello', '--days', 'daily', '--at', '13:17', '--model', 'haiku']);
     updateAutomation(contextRoot, 'ada-hello', { model: 'sonnet' });

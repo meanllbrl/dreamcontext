@@ -81,6 +81,7 @@ import { logAssignmentResult } from '../../lib/agents/task-assignment.js';
 import { getAgent, setAgentShared, setAppTools, widenViewOf } from '../../lib/agents/store.js';
 import { createRisks, traceMemberCreate } from '../../lib/agents/amendments.js';
 import { localWriteStamps, memberActorFromEnv, widensAuthority } from '../../lib/agents/instruction-fields.js';
+import { assertOwnMember } from '../../lib/agents/amendments.js';
 import {
   allPendingQuestions,
   claimQuestion,
@@ -401,6 +402,7 @@ function createBoundFromFlags(
     // run, never dropped. Checked before anything is written.
     const effort = parseEffortFlag(opts.effort);
     const model = opts.model?.trim() || null;
+    if (model?.toLowerCase() === 'member') throw new AutomationError('--model member: leave --model out and the routine runs on its member\'s model.');
     const post = parsePostFlags(opts.post ?? []);
     const actor = memberActorFromEnv().actor === 'agent' ? 'agent' as const : 'session' as const;
     const approveNow = stamp || localWriteStamps(actor, risks);
@@ -498,6 +500,8 @@ function editEnvelope(root: string, slug: string, opts: { model?: string; effort
   // A member's routine (its own file names the member) keeps its own model; a legacy file is its own member.
   const parts = readManifestParts(before.path);
   const member = parts.kind === 'bound' ? getAgent(root, parts.job.agent) : null;
+  // A process of one member edits that member's routines only, as `agents edit`.
+  assertOwnMember(memberActorFromEnv().self, member?.slug ?? before.agent ?? slug);
   const toMember = (v: string | undefined): boolean => v !== undefined && v.trim().toLowerCase() === 'member';
   if (!member && (toMember(opts.model) || toMember(opts.effort))) {
     throw new AutomationError(`"${slug}" is its own member: "member" means nothing here. Give a model, or "" for the default.`);

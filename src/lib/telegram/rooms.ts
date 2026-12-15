@@ -227,6 +227,9 @@ export interface RoomLine {
   msgId?: string;
   /** The thread so far before this message (Slack): data the turn carries, outside his words. */
   context?: string;
+  /** ONLY what the writer typed or said (no forward, quote, replied-to or shared message, no file
+   *  line): what the owner-words ledger may keep when the writer is the owner. */
+  own?: string;
 }
 
 /** The most a folded batch carries (a quality bound, never a count, owner rule). */

@@ -3422,7 +3422,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
       }),
       // A member with its own Slack app: a Slack MCP tool is the owner's voice, its result goes
       // through its own app (`post`).
-      (manifest as AutomationManifest).target !== 'super'
+      !opts.ask && !opts.app && !opts.task && !opts.board && !opts.override?.light && !taskStep && (manifest as AutomationManifest).target !== 'super'
         ? slackIdentityBlock({ contextRoot, slug, agent: manifest.agent || null, post: (manifest as AutomationManifest).post ?? [], ...(home ? { home } : {}) })
         : '',
     );

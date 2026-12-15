@@ -61,7 +61,7 @@ import {
 import { TG_UPLOAD_MAX_BYTES, type ButtonRecord } from '../../lib/telegram/contract.js';
 import { identityFor } from '../telegram/identity.js';
 import { appChatRefusal } from '../../lib/apps/chat-store.js';
-import type { ActiveBinding, TelegramHub } from '../telegram/hub.js';
+import { telegramOwnText, type ActiveBinding, type TelegramHub } from '../telegram/hub.js';
 import type { SuperId } from '../../lib/super/types.js';
 import { knownMcpServers } from '../../lib/super/lean-mcp.js';
 import { ACCESS_SCOPE_RE, personOf, readAccess, writeAccess, type AccessLine } from '../../lib/access/profiles.js';
@@ -389,11 +389,11 @@ export class RoomRunner {
    * One addressed message of any carrier (the Slack hub's way in). The owner's own message goes
    * to his Super as written; anyone else's waits in the room's queue as that person's.
    */
-  onRoomMessage(c: RoomCarrier, m: { personId: string; author: string; text: string; thread?: string; authorId?: number; msgId?: string; context?: string }): void {
+  onRoomMessage(c: RoomCarrier, m: { personId: string; author: string; text: string; thread?: string; authorId?: number; msgId?: string; context?: string; own?: string }): void {
     const text = m.text.trim();
     if (!text) return;
     const context = m.context?.trim() ? { context: m.context.trim() } : {};
-    if (c.isOwner(m.personId)) { this.ownText(c, { authorId: m.authorId ?? 0, author: m.author, text, personId: m.personId, ...(m.thread ? { thread: m.thread } : {}), ...(m.msgId ? { msgId: m.msgId } : {}), ...context }); return; }
+    if (c.isOwner(m.personId)) { this.ownText(c, { authorId: m.authorId ?? 0, author: m.author, text, personId: m.personId, ...(m.thread ? { thread: m.thread } : {}), ...(m.msgId ? { msgId: m.msgId } : {}), ...(m.own?.trim() ? { own: m.own.trim() } : {}), ...context }); return; }
     this.queue(c, { authorId: m.authorId ?? 0, author: m.author, personId: m.personId, text, ...(m.thread ? { thread: m.thread } : {}), ...context });
   }
 
@@ -432,7 +432,8 @@ export class RoomRunner {
       if (!text.trim()) { await c.line(ROOM_LINES.cannotAnswer); return; }
       if (!c.live()) return;
       const mid = typeof msg.message_id === 'number' ? { msgId: String(msg.message_id) } : {};
-      await this.newRequest(c, [{ authorId: from.id, author: authorLabel(from), text, personId: tgPerson(from.id), ...mid }], '', arrivedAt);
+      const ownTyped = telegramOwnText(msg, spoken);
+      await this.newRequest(c, [{ authorId: from.id, author: authorLabel(from), text, personId: tgPerson(from.id), ...mid, ...(ownTyped ? { own: ownTyped } : {}) }], '', arrivedAt);
     }).catch(() => c.line(ROOM_LINES.cannotAnswer).then(() => undefined));
     this.ownLine.set(key, next);
     void next.finally(() => { if (this.ownLine.get(key) === next) this.ownLine.delete(key); });
@@ -999,6 +1000,9 @@ export class RoomRunner {
       at: arrivedAt ?? this.hub.now(),
     };
     if (own) req.own = true;
+    // His own typed or said words only (never a quote, a forward or a shared message): his word.
+    const ownWords = own ? batch.map((l) => l.own?.trim() ?? '').filter(Boolean).join('\n\n') : '';
+    if (ownWords) req.ownWords = ownWords;
     if (last.personId) req.personId = last.personId;
     if (thread) req.thread = thread;
     if (own && last.msgId) req.msgId = last.msgId;
@@ -1225,13 +1229,13 @@ export class RoomRunner {
     // His own message waits for a closed Super as his private message does (on `ab.chain`, the one
     // caller allowed to hold); a member's approved request keeps the button path's fail-fast.
     // His own words go with it: they count as his word in that chat, as his private message does.
-    const ok = session ? await ab.deliver(session, text, req.id, req.own ? { arrivedAt: req.at } : null, req.own ? req.words : undefined) : false;
+    const ok = session ? await ab.deliver(session, text, req.id, req.own ? { arrivedAt: req.at } : null, req.own ? req.ownWords : undefined) : false;
     const now = readRoom(ab.scope, ab.target, c.key, this.hub.home);
     const cur = now.requests.find((q) => q.id === requestId);
     if (!cur || cur.status !== 'open') return;
     if (!ok && cur.own) {
       // His own request never becomes a card for him: it is dropped, and he writes again.
-      cur.status = 'refused'; cur.words = ''; delete cur.context;
+      cur.status = 'refused'; cur.words = ''; delete cur.context; delete cur.ownWords;
       writeRoom(ab.scope, ab.target, now, this.hub.home);
       await c.line(ROOM_LINES.ownNotDelivered, cur.thread);
       return;
@@ -1247,7 +1251,7 @@ export class RoomRunner {
     }
     cur.status = 'approved';
     // His words are in his Super's turn now; the room keeps no copy of them.
-    if (cur.own) cur.words = ''; delete cur.context;
+    if (cur.own) cur.words = ''; delete cur.context; delete cur.ownWords;
     // His first own message in this group: the group hears ONCE that his answers here are public
     // to it (a notice, never a lock: his tools and MCP stay open). Marked before it is said.
     const notice = cur.own && now.ownNoticed !== true;
@@ -1288,6 +1292,11 @@ export class RoomRunner {
     // result): the same thread, the same checks, the owner's copy again.
     const followUp = req.status === 'done';
     if (!followUp && req.status !== 'approved') return { ok: false, status: 409, error: 'not_approved', message: 'the owner has not approved this request' };
+    if (followUp && this.hub.now() - req.at > FOLLOW_UP_KEEP_MS) return { ok: false, status: 404, error: 'unknown_request', message: 'no such group request (older than 3 days)' };
+    // A member's result still waiting on the owner's draft card: no follow-up gets around it.
+    if (followUp && !req.own && openCards(ab.scope, this.hub.home, { card: 'draft', requestId }).length > 0) {
+      return { ok: false, status: 409, error: 'already_said', message: 'its result waits on the owner\'s draft card' };
+    }
     if (!c.live()) return { ok: false, status: 410, error: 'group_gone', message: 'that group is no longer connected' };
     const root = ab.root() ?? caller.root;
     const brainReal = (this.deps.brain ?? quickBrainRoot)(root) ?? root;
@@ -1338,6 +1347,9 @@ export class RoomRunner {
     // Parts an earlier say of this request already put in the room: never posted twice (a retry
     // after a refused file sends only that file).
     const before = new Set(followUp ? [] : req.said ?? []);
+    // The same say again (a retried command whose first run landed): refused, never posted twice.
+    const sayHash = createHash('sha256').update(JSON.stringify([say, spoken?.text ?? '', files.files.map((f) => f.file.name)])).digest('hex');
+    if (followUp && req.saidHash === sayHash) { this.saying.delete(requestId); return { ok: false, status: 409, error: 'already_said', message: 'this exact result is already in the group' }; }
     const skipped: string[] = [];
     const sent: string[] = [];
     try {
@@ -1363,9 +1375,10 @@ export class RoomRunner {
       // What landed is kept on the request; done only once every part landed (now or before).
       const now = readRoom(ab.scope, ab.target, c.key, this.hub.home);
       const cur = now.requests.find((q) => q.id === requestId);
-      // A follow-up changes nothing on its request: it stays answered (each follow-up is its own say).
+      // A follow-up stays answered; only what it said is remembered (the same say again is refused).
+      if (cur && followUp && sent.length) { cur.saidHash = sayHash; writeRoom(ab.scope, ab.target, now, this.hub.home); }
       if (cur && !followUp && (sent.length || !notSent.length)) {
-        if (!notSent.length && (sent.length || skipped.length)) { cur.status = 'done'; cur.words = ''; delete cur.context; delete cur.said; }
+        if (!notSent.length && (sent.length || skipped.length)) { cur.status = 'done'; cur.words = ''; delete cur.context; delete cur.said; cur.saidHash = sayHash; }
         else cur.said = [...new Set([...(cur.said ?? []), ...sent])];
         writeRoom(ab.scope, ab.target, now, this.hub.home);
       }

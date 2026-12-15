@@ -66,10 +66,14 @@ function allow(user: string, label: string, lines: string[]): void {
   for (const l of lines) expect(writeAccess(scope, { op: 'add-line', person, kind: 'grant', text: l }, { owner: true, via: 'page' }, home).ok).toBe(true);
 }
 
+/** What each turn carried beside its text (`own`, `ownVia`): the owner-words ledger's input. */
+let metas: Array<{ own?: string; ownVia?: string }> = [];
+
 function superListens(): string[] {
   const sent: string[] = [];
+  metas = [];
   reg.registerChat({ sessionId: SID, conversationId: null, vault: 'acme', mode: 'super' });
-  reg.registerChatInjector(SID, { sessionId: SID, chatRegistryId: SID, sendOwnerText: vi.fn(async (t: string) => { sent.push(t); return { ok: true as const }; }), interrupt: vi.fn() });
+  reg.registerChatInjector(SID, { sessionId: SID, chatRegistryId: SID, sendOwnerText: vi.fn(async (t: string, m: { own?: string; ownVia?: string }) => { sent.push(t); metas.push({ own: m.own, ownVia: m.ownVia }); return { ok: true as const }; }), interrupt: vi.fn() });
   return sent;
 }
 
@@ -270,6 +274,11 @@ describe('a Slack room request is Slack\'s own (slack-oda-gorunum)', () => {
     expect(body).toContain('Fatih: bu ekran');
     const drops = (body.match(/\/tmp\/agent-drops\/slack-[^\s]+\.png/g) ?? []);
     expect(drops).toHaveLength(2);
+    // His word for the ledger is only what he typed: never the shared message or a file line.
+    expect(metas[0]?.ownVia).toBe('slack');
+    expect(metas[0]?.own).toContain('ne görüyorsun burada');
+    expect(metas[0]?.own).not.toContain('bu ekran');
+    expect(metas[0]?.own).not.toContain('agent-drops');
   });
 
   it('an untagged thread message starts nothing; the next tag carries the thread so far (its files too) as context outside his words', async () => {

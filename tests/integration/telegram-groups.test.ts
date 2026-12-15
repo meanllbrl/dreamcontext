@@ -541,6 +541,9 @@ describe('a room request (D6, D7, criterion 5)', () => {
     // "I'll tell you when it is done", then the result: the same request, the same group.
     expect(await rooms.say({ root, superId: 'main' }, id, 'Sonuç: hepsi tamam.')).toEqual({ ok: true, group: 'Ürün ekibi', sent: ['text'] });
     expect(groupTexts()).toContain('Sonuç: hepsi tamam.');
+    // A retried command whose first run landed is never posted twice.
+    expect(await rooms.say({ root, superId: 'main' }, id, 'Sonuç: hepsi tamam.')).toMatchObject({ ok: false, error: 'already_said' });
+    expect(groupTexts().filter((t) => t === 'Sonuç: hepsi tamam.')).toHaveLength(1);
     expect(readRoom(scopeOfContextRoot(root), 'super', GROUP, home).requests[0]).toMatchObject({ status: 'done', words: '' });
   });
 
