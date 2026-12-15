@@ -217,6 +217,45 @@ describe('iOS 26.5+: only the user\'s own tap ticks (owner 2026-12-11 "bu da yok
   });
 });
 
+describe('press controls tick on the lift (owner 2026-12-15: mic hold, voice send, message send)', () => {
+  // iOS 26.5 Simulator (iPhone 17e): a label over a control got NO click after a 1.5 s hold, and none
+  // when the pointerup handler blurred the field and moved the control (the send disc). A switch laid
+  // over the control got one trusted click on itself 1-2 ms after every lift (tap, 1.5 s hold, drag),
+  // with the keyboard kept up. WebKit ticks a switch on a trusted toggle (CheckboxSwitch.cpp).
+  const src = readFileSync(join(__dirname, '../../dashboard/src/lib/haptics.ts'), 'utf8');
+  const ui = (p: string) => readFileSync(join(__dirname, '../../dashboard/src', p), 'utf8');
+  it('a [data-haptic-press] control wears the switch itself, a tap control the label', () => {
+    expect(src).toMatch(/const PRESS = '\[data-haptic-press\]'/);
+    expect(src).toMatch(/sw\.setAttribute\('data-haptic-engine', 'press'\)/);
+    expect(src).toMatch(/html\.appendChild\(press \? makePressSwitch\(\) : makeOverlay\(\)\)/);
+    // opacity 0, never hidden: a hidden element takes no touch.
+    expect(src).toMatch(/PRESS_CSS = '[^']*opacity:0/);
+    expect(src).not.toMatch(/PRESS_CSS = '[^']*visibility:hidden/);
+    // turning into a press control re-arms it
+    expect(src).toMatch(/attributeFilter: \[[^\]]*'data-haptic-press'/);
+  });
+  it('the switch\'s click is logged as the system tick and holds the dedupe', () => {
+    expect(src).toMatch(/target\?\.matches\('label\[data-haptic-engine="tap"\], input\[data-haptic-engine="press"\]'\)/);
+  });
+  it('a cancelled or slid-off lift never reaches the control (Send never sends from it)', async () => {
+    expect(src).toMatch(/addEventListener\('touchcancel', \(\) => \{ notOurs = true; \}/);
+    expect(src).toMatch(/liftOutside\(t\.clientX, t\.clientY, sw\.getBoundingClientRect\(\)\)\) notOurs = true/);
+    expect(src).toMatch(/if \(!notOurs\) return;\s*notOurs = false;\s*e\.stopPropagation\(\);/);
+    const { liftOutside } = await import('../../dashboard/src/lib/haptics.js');
+    const r = { left: 300, right: 344, top: 700, bottom: 744 };
+    expect(liftOutside(320, 720, r)).toBe(false);
+    expect(liftOutside(300, 744, r)).toBe(false);
+    expect(liftOutside(250, 720, r)).toBe(true);
+    expect(liftOutside(320, 600, r)).toBe(true);
+  });
+  it('the mic, the send disc and the recorder\'s send are press controls', () => {
+    const composer = ui('components/sleepy/chat/Composer.tsx');
+    expect(composer).toMatch(/onPointerDown=\{glass \? glassMicDown : startTake\}[\s\S]{0,900}data-haptic-press=""/);
+    expect(composer).toMatch(/className=\{`chat-cmp-send\$\{[\s\S]{0,700}data-haptic-press=""\s*onPointerUp=/);
+    expect(ui('components/phone/PhoneRecorder.tsx')).toMatch(/pg-rec-send" data-haptic-press=""/);
+  });
+});
+
 describe('the wiring: one module, every shared control', () => {
   const src = (p: string) => readFileSync(join(__dirname, '../../dashboard/src', p), 'utf8');
   it('the app installs the delegate once at boot', () => {

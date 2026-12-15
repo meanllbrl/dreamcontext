@@ -162,7 +162,7 @@ export function PhoneRecorder({ face, elapsed, maxS, subscribeLevel, preview, on
                 <MicIcon /><span>{t('phone.rec.more')}</span>
               </button>
             )}
-            <button type="button" className="chat-cmp-send is-enabled pg-rec-send" aria-label={sendLabel ?? t('phone.chat.send')} onClick={onSend} data-testid="pg-rec-send"><span aria-hidden>↑</span></button>
+            <button type="button" className="chat-cmp-send is-enabled pg-rec-send" data-haptic-press="" aria-label={sendLabel ?? t('phone.chat.send')} onClick={onSend} data-testid="pg-rec-send"><span aria-hidden>↑</span></button>
           </>
         )}
       </div>

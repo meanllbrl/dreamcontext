@@ -3851,6 +3851,10 @@ export function Composer({
                 // A real gesture is required for autoplay, and a context menu on a long press
                 // would swallow the pointerup that ends the take.
                 onContextMenu={(e) => e.preventDefault()}
+                // A press control (lib/haptics.ts): on iOS the switch laid over it ticks when the
+                // finger lifts, after a hold too (the take is sent), which a tap's label cannot.
+                data-haptic="medium"
+                data-haptic-press=""
                 // Never disabled under a running take: a disabled button hears no release, and a
                 // connection blip mid-hold left the recorder open with nothing to end it (2026-12-13).
                 disabled={(!canCompose && voice.state !== 'recording') || voice.state === 'transcribing'}
@@ -3909,6 +3913,9 @@ export function Composer({
             // Held (not dropped) while a pasted image finishes attaching — `submit` is
             // already waiting on it, so a second press would only be a double-send.
             disabled={(!canWrite || !hasSendableContent || awaitingUpload) && sendTapAt === null}
+            // A press control (lib/haptics.ts): it sends on pointerup and the box moves at once, so
+            // iOS never delivers the tap's click to a label; the switch's own click still comes.
+            data-haptic-press=""
             onPointerUp={(e) => {
               if (e.pointerType !== 'touch' || sendTapAt !== null) return;
               if (!canWrite || !hasSendableContent || awaitingUpload) return;
@@ -3918,7 +3925,7 @@ export function Composer({
               submit('auto');
               // The keyboard closes after a touch Send (owner 2026-12-11), and useAppViewport glides
               // the window down with it. The tap itself no longer moves the focus: it lands on the
-              // armed haptic label laid over this button, so the field is let go here (W4 Simulator:
+              // haptic switch laid over this button, so the field is let go here (W4 Simulator:
               // the keys stayed up until an answer's tick stole the focus ~1 s later).
               taRef.current?.blur();
             }}
