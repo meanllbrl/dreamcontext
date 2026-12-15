@@ -43,6 +43,7 @@ import { PAGE_LABEL_KEY } from '../../../lib/pageLabels';
 import type { Page } from '../../layout/Sidebar';
 import { useI18n } from '../../../context/I18nContext';
 import { usePhoneGlass } from '../../../hooks/usePhoneLayout';
+import { InlineAudioPortals } from './AgentAudio';
 import { PhoneBubbleMeta, PhoneVoiceBubble, useTakeAudio } from '../../phone/PhoneVoiceBubble';
 import type { AgentRoleId } from '../../../lib/agentRoles';
 import { usePacedText } from '../../../hooks/usePacedText';
@@ -486,7 +487,7 @@ export function ProseSegment({ text, parts, superSid = null, onReplyTarget, onOp
   const bodyRef = useRef<HTMLDivElement | null>(null);
 
   useCopyableCodeBlocks(bodyRef);
-  useInlineMedia(bodyRef, { onOpen: onOpenFile, onReveal: (path) => revealPath(api, path, 'auto', session?.claudeId), onGrant: (path) => grantFile(api, path), session: session?.claudeId });
+  const audioSlots = useInlineMedia(bodyRef, { onOpen: onOpenFile, onReveal: (path) => revealPath(api, path, 'auto', session?.claudeId), onGrant: (path) => grantFile(api, path), session: session?.claudeId });
   useClickablePaths(bodyRef, (path) => onOpenFile?.(path));
 
   return (
@@ -500,6 +501,7 @@ export function ProseSegment({ text, parts, superSid = null, onReplyTarget, onOp
         ))
         : <MarkdownPreview content={text} />}
       {caret && <span className="chat-msg-caret" aria-hidden />}
+      <InlineAudioPortals slots={audioSlots} />
     </div>
   );
 }
