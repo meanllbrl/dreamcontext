@@ -524,7 +524,7 @@ describe('a room request (D6, D7, criterion 5)', () => {
     expect(String(lastCard().params.text)).toContain('İkinci iş.');
   });
 
-  it('room say: only the approved request\'s own Super, once, echoed privately (G8)', async () => {
+  it('room say: only the approved request\'s own Super, echoed privately; a later say is a follow-up (G8)', async () => {
     reg.registerChat({ sessionId: SID, conversationId: null, vault: 'acme', mode: 'super' });
     reg.registerChatInjector(SID, { sessionId: SID, chatRegistryId: SID, sendOwnerText: vi.fn(async () => ({ ok: true as const })), interrupt: vi.fn() });
     await asked();
@@ -538,8 +538,10 @@ describe('a room request (D6, D7, criterion 5)', () => {
     expect(await rooms.say({ root, superId: 'main' }, id, `Bitti, ${root}/state/x.md güncellendi.`)).toEqual({ ok: true, group: 'Ürün ekibi', sent: ['text'] });
     expect(groupTexts()).toContain('Bitti, state/x.md güncellendi.');
     expect(privateTexts().some((t) => t.includes('«Ürün ekibi» grubuna yazıldı'))).toBe(true);
-    expect(await rooms.say({ root, superId: 'main' }, id, 'Bir daha.')).toMatchObject({ ok: false, error: 'already_said' });
-    expect(readRoom(scopeOfContextRoot(root), 'super', GROUP, home).requests[0].words).toBe('');
+    // "I'll tell you when it is done", then the result: the same request, the same group.
+    expect(await rooms.say({ root, superId: 'main' }, id, 'Sonuç: hepsi tamam.')).toEqual({ ok: true, group: 'Ürün ekibi', sent: ['text'] });
+    expect(groupTexts()).toContain('Sonuç: hepsi tamam.');
+    expect(readRoom(scopeOfContextRoot(root), 'super', GROUP, home).requests[0]).toMatchObject({ status: 'done', words: '' });
   });
 
   function superListens(): string[] {
@@ -639,7 +641,9 @@ describe('a room request (D6, D7, criterion 5)', () => {
     expect(echoes()).toBe(0);
     expect(await rooms.say({ root, superId: 'main' }, id, 'Bitti.')).toEqual({ ok: true, group: 'Ürün ekibi', sent: ['text'] });
     expect(echoes()).toBe(1);
-    expect(await rooms.say({ root, superId: 'main' }, id, 'Bir daha.')).toMatchObject({ ok: false, error: 'already_said' });
+    // A follow-up after the retry posts its own text (the earlier parts never block it).
+    expect(await rooms.say({ root, superId: 'main' }, id, 'Bir daha.')).toEqual({ ok: true, group: 'Ürün ekibi', sent: ['text'] });
+    expect(echoes()).toBe(2);
   });
 
     it('room say to a group no longer bound is refused', async () => {

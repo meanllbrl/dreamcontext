@@ -49,7 +49,7 @@ import {
 import { inspectSleepLock } from '../sleep-consolidation.js';
 import { readSleepState } from '../../cli/commands/sleep.js';
 import { approvalFields, approvedTarget, conditionNeedsWitness, getApproval, manifestConditionSha, manifestHash, renderApprovalReview, type ApprovalEntry } from './registry.js';
-import { buildRoutinePosts } from './routine-posts.js';
+import { buildRoutinePosts, slackIdentityBlock } from './routine-posts.js';
 import { boundConditionData, CONDITION_ERROR_PREFIX, conditionEnv, conditionWakes, killCondition, runCondition } from './condition.js';
 import { agentNotPickedMessage, jobAgentPicked, pickedAgents } from '../agent-pick.js';
 import { claimPendingNotice } from '../agents/pending-change.js';
@@ -815,6 +815,9 @@ export function composePrompt(
   /** What this run's envelope can run of the WHAT YOU WATCH block's commands (plan
    *  uye-insight-izleme D8). Absent: none, so the block names no command. */
   watchCaps?: SessionCaps | null,
+  /** The member's Slack identity line (`slackIdentityBlock`): a Slack MCP tool posts as the owner,
+   *  its result goes through its own app. Absent or '' ⇒ the prompt is exactly what it was. */
+  slack?: string | null,
 ): string {
   const parts = [
     buildPreamble(m, projectRoot, fireAt, outputPath, board?.scope ?? null, board?.scope ? null : board?.home ?? null), '', m.prompt.trim(),
@@ -864,6 +867,7 @@ export function composePrompt(
   if (learning) parts.push('', learning);
   if (light) parts.push('', LIGHT_JOB_BLOCK);
   if (phone) parts.push('', `TELEGRAM: what you post and your result also reach the owner's phone through Telegram. ${TELEGRAM_WRITING_RULE}`);
+  if (slack) parts.push('', slack);
   // The assigned task: DATA under its own fresh nonce, after every approved block
   // and before the owner's live note.
   if (task) parts.push('', buildTaskAssignmentBlock(task, newTurnNonce()));
@@ -3416,6 +3420,11 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
         childEnv: { ...process.env, ...(runMember ? { [RUN_MEMBER_ENV]: runMember } : {}), ...scopeVars, ...(taskStep ? taskStep.env : {}) },
         contextRoot, member: manifest.agent || slug, home: opts.home,
       }),
+      // A member with its own Slack app: a Slack MCP tool is the owner's voice, its result goes
+      // through its own app (`post`).
+      (manifest as AutomationManifest).target !== 'super'
+        ? slackIdentityBlock({ contextRoot, slug, agent: manifest.agent || null, post: (manifest as AutomationManifest).post ?? [], ...(home ? { home } : {}) })
+        : '',
     );
 
     // Steps 7–12 — spawn (detached, own process group), wire the host, collect,

@@ -357,8 +357,9 @@ describe('G0 and G1b: a member\'s request (criteria 4, 5)', () => {
     expect(await rooms.say({ root, superId: 'main' }, id, `Rapor hazır. ${REVENUE}`)).toEqual({ ok: true, group: 'Ürün ekibi', pendingReview: true });
     for (const t of groupTexts()) expect(t).not.toContain('12.400');
     expect(openCards(scope, home, { card: 'draft' })[0]).toMatchObject({ requestId: id, draft: `Rapor hazır. ${REVENUE}` });
-    // Said once: the request is closed.
-    expect(await rooms.say({ root, superId: 'main' }, id, 'tekrar')).toMatchObject({ ok: false, error: 'already_said' });
+    // Answered: a later say is a follow-up in the same place, judged again against Can's lines.
+    expect(await rooms.say({ root, superId: 'main' }, id, 'Bitti, rapor kanalda.')).toMatchObject({ ok: true, group: 'Ürün ekibi' });
+    expect(groupTexts()).toContain('Bitti, rapor kanalda.');
   });
 
   it('a file on a non-own request always opens a draft, even when the text passes', async () => {

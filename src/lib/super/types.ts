@@ -1201,7 +1201,7 @@ export interface SuperQueueItem {
   /** A `request` that answers one of his messages (plan global-uye-ogrenme C5): that message as the
    *  ASKING Super's conversation recorded it in the ledger (server-filled, never the Super's text).
    *  Shown to the member in an `<owner-relay>` block; one relay ledger line is written at delivery. */
-  owner?: { ref: string; turn: string; via: 'composer' | 'phone' | 'telegram'; own: string; at: string; vault: string; session: string };
+  owner?: { ref: string; turn: string; via: 'composer' | 'phone' | 'telegram' | 'slack'; own: string; at: string; vault: string; session: string };
   text?: string;
   /** A `request`'s per-job model, effort and light flag (`team ask --model/--effort/--light`):
    *  for the child the member opens for it, never the member's own. */

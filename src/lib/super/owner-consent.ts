@@ -21,7 +21,7 @@
 import { outwardAction } from './owed.js';
 import { MEMBER_SUPER_PREFIX, MSG_REF_RE, type OwnerAnswer, type OwnerAnswerRequest, type OwnerAnswerResult, type SuperId, type SuperQueueItem } from './types.js';
 
-export type OwnerWordsVia = 'composer' | 'phone' | 'telegram';
+export type OwnerWordsVia = 'composer' | 'phone' | 'telegram' | 'slack';
 
 /** One of his permissions waiting when he wrote (its member, to tell two apart by name). */
 export interface WaitingCard { id: string; member?: string }

@@ -84,6 +84,8 @@ export const ROOM_MODEL = 'opus';
 export const ROOM_EFFORT = 'medium';
 /** How long one room turn may take. */
 export const ROOM_TIMEOUT_MS = 120_000;
+/** How long an answered request still takes a follow-up `room say` (its later result). */
+export const FOLLOW_UP_KEEP_MS = 3 * 24 * 3_600_000;
 /** How long the room's recall block may take before the turn goes on without it. */
 export const ROOM_RECALL_DEADLINE_MS = 2_500;
 /** Telegram's typing indicator lasts ~5 s. */
@@ -1002,7 +1004,10 @@ export class RoomRunner {
     if (own && last.msgId) req.msgId = last.msgId;
     if (last.context) req.context = last.context;
     // An own request left open by a restart mid-delivery has nobody to close it: it goes too.
-    record.requests = [...record.requests.filter((q) => q.status !== 'done' && q.status !== 'refused' && !(q.own && q.status === 'open' && !this.inFlight.has(q.id))), req];
+    // An answered request stays FOLLOW_UP_KEEP_MS (its words are already gone): a later result of
+    // the same job ("I'll tell you when it is done") still lands in its thread.
+    const keepFrom = this.hub.now() - FOLLOW_UP_KEEP_MS;
+    record.requests = [...record.requests.filter((q) => (q.status !== 'done' || q.at >= keepFrom) && q.status !== 'refused' && !(q.own && q.status === 'open' && !this.inFlight.has(q.id))), req];
     writeRoom(ab.scope, ab.target, record, this.hub.home);
     if (own) {
       // In flight from here: no re-offer sends a card for it while it is delivered.
@@ -1214,12 +1219,13 @@ export class RoomRunner {
     const lines = !req.own && personId ? (await this.personNow(c, personId)).lines : null;
     const text = approvedTurnText({
       group: title, author: req.authorLabel, owner, requestId: req.id, words: req.words, summary: req.summary, own: req.own === true,
-      ...(lines ? { lines: judgeLines(lines) } : {}), ...(c.kind === 'slack' ? { slack: true } : {}),
+      ...(lines ? { lines: judgeLines(lines) } : {}), ...(c.kind === 'slack' ? { slack: true, channel: String(c.key).slice('slack-'.length) } : {}),
       ...(req.context ? { context: req.context } : {}),
     });
     // His own message waits for a closed Super as his private message does (on `ab.chain`, the one
     // caller allowed to hold); a member's approved request keeps the button path's fail-fast.
-    const ok = session ? await ab.deliver(session, text, req.id, req.own ? { arrivedAt: req.at } : null) : false;
+    // His own words go with it: they count as his word in that chat, as his private message does.
+    const ok = session ? await ab.deliver(session, text, req.id, req.own ? { arrivedAt: req.at } : null, req.own ? req.words : undefined) : false;
     const now = readRoom(ab.scope, ab.target, c.key, this.hub.home);
     const cur = now.requests.find((q) => q.id === requestId);
     if (!cur || cur.status !== 'open') return;
@@ -1276,8 +1282,12 @@ export class RoomRunner {
     const req = found.req;
     const title = c.title() ?? '';
     if (req.superId !== caller.superId) return { ok: false, status: 403, error: 'not_your_request', message: 'this group request went to another Super' };
-    if (req.status === 'done' || this.saying.has(requestId)) return { ok: false, status: 409, error: 'already_said', message: 'the result of this request is already in the group' };
-    if (req.status !== 'approved') return { ok: false, status: 409, error: 'not_approved', message: 'the owner has not approved this request' };
+    // Being posted right now by another say: the second waits for nothing, it is refused.
+    if (this.saying.has(requestId)) return { ok: false, status: 409, error: 'already_said', message: 'a result of this request is being posted right now' };
+    // A request already answered takes a FOLLOW-UP ("I'll tell you when it is done", then the
+    // result): the same thread, the same checks, the owner's copy again.
+    const followUp = req.status === 'done';
+    if (!followUp && req.status !== 'approved') return { ok: false, status: 409, error: 'not_approved', message: 'the owner has not approved this request' };
     if (!c.live()) return { ok: false, status: 410, error: 'group_gone', message: 'that group is no longer connected' };
     const root = ab.root() ?? caller.root;
     const brainReal = (this.deps.brain ?? quickBrainRoot)(root) ?? root;
@@ -1327,7 +1337,7 @@ export class RoomRunner {
     const why: Record<string, string> = {};
     // Parts an earlier say of this request already put in the room: never posted twice (a retry
     // after a refused file sends only that file).
-    const before = new Set(req.said ?? []);
+    const before = new Set(followUp ? [] : req.said ?? []);
     const skipped: string[] = [];
     const sent: string[] = [];
     try {
@@ -1353,7 +1363,8 @@ export class RoomRunner {
       // What landed is kept on the request; done only once every part landed (now or before).
       const now = readRoom(ab.scope, ab.target, c.key, this.hub.home);
       const cur = now.requests.find((q) => q.id === requestId);
-      if (cur && (sent.length || !notSent.length)) {
+      // A follow-up changes nothing on its request: it stays answered (each follow-up is its own say).
+      if (cur && !followUp && (sent.length || !notSent.length)) {
         if (!notSent.length && (sent.length || skipped.length)) { cur.status = 'done'; cur.words = ''; delete cur.context; delete cur.said; }
         else cur.said = [...new Set([...(cur.said ?? []), ...sent])];
         writeRoom(ab.scope, ab.target, now, this.hub.home);

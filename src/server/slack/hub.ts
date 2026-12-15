@@ -238,13 +238,13 @@ export class SlackHubs {
       cardOpened: () => { hub.notice(SLACK_NOTICES.card, 'access'); },
       sendPrivateFile: async () => false,
       echo: async () => { /* Slack has no private chat with the owner */ },
-      deliver: async (session, text, requestId, hold) => {
+      deliver: async (session, text, requestId, hold, own) => {
         const p = project();
         const ok = await deliverRoomTurn({
           injector: (window) => hub.tg.injectorFor({ root: p?.root ?? null, scope, target, projectName: p?.name }, session, { window }),
           now: hub.now,
           ...(hub.deps.holdMs !== undefined ? { holdMs: hub.deps.holdMs, retryMs: Math.max(1, Math.floor(hub.deps.holdMs / 4)) } : {}),
-        }, session, text, requestId, hold);
+        }, session, text, requestId, hold, own);
         if (!ok) hub.notice(SLACK_NOTICES.notDelivered, 'warn');
         return ok;
       },
