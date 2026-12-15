@@ -2,7 +2,7 @@
 // recipes are listed in cases/known-bad.json. Arms that wrap a function instead live where the function is:
 // `random` (criterion 3) in drivers/route-server.mts, `titles-only` (criterion 2) in parse.mts (applied to the
 // injected text at grading time), `no-twin-check` (criterion 4) in runners/new-only.mts.
-import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { BENCH, getLabel, readJson, SCRATCH, STORE } from './core.mts';
 import { parseTurn } from './parse.mts';
@@ -24,7 +24,7 @@ function creditedLinkPassages(brain: string): Map<string, Set<string>> {
   // The plain runs, and this arm's own earlier runs (a chain retold elsewhere surfaces once the first copy goes).
   // Earlier arm runs are kept as credit sources in cache/strip-chain-credits/ (two passes converged on the first brain).
   const credits = join(STORE, 'cache', 'strip-chain-credits');
-  const files = [...readdirSync(runs).filter((x) => /-quick-(plain-r\d+|strip-chain-kb\d+)\.json$/.test(x)).map((x) => join(runs, x)),
+  const files = [...readdirSync(runs).filter((x) => /-(quick|full)-(plain-r\d+|strip-chain-kb\d+)\.json$/.test(x)).map((x) => join(runs, x)),
     ...(existsSync(credits) ? readdirSync(credits).filter((x) => x.endsWith('.json')).map((x) => join(credits, x)) : [])];
   for (const f of files) {
     const r = readJson<any>(f, null); if (!r) continue;
@@ -42,7 +42,7 @@ function creditedLinkPassages(brain: string): Map<string, Set<string>> {
   return out;
 }
 
-export const DOCTORED_ARMS = ['core-headings', 'strip-supersede', 'plant-twins', 'plant-older-copy', 'strip-chain'];
+export const DOCTORED_ARMS = ['core-blank', 'strip-supersede', 'plant-twins', 'plant-older-copy', 'strip-chain'];
 
 const cases = (name: string, brain: string): any[] => {
   const d = readJson<any>(join(STORE, 'cases', `${name}.json`), { cases: [] });
@@ -52,29 +52,26 @@ const edit = (p: string, f: (t: string) => string) => { if (existsSync(p)) write
 
 export function doctor(arm: string, ctx: string, brain: string): Record<string, number> {
   const n: Record<string, number> = {};
-  if (arm === 'core-headings') {
-    // Criterion 1: every core prose file keeps its headings only.
+  if (arm === 'core-blank') {
+    // Criterion 1: a session start that carries no project identity. Every core prose file keeps its frontmatter
+    // only (no heading, no body), every rule is gone, and the owner's personal layer is empty.
     const coreMd: string[] = [];
     for (const f of readdirSync(join(ctx, 'core')).filter((x) => x.endsWith('.md'))) coreMd.push(join(ctx, 'core', f));
     if (existsSync(join(ctx, 'core', 'objectives'))) for (const f of readdirSync(join(ctx, 'core', 'objectives')).filter((x) => x.endsWith('.md'))) coreMd.push(join(ctx, 'core', 'objectives', f));
     for (const p of coreMd) {
-      // Headings and frontmatter keys stay; every body line goes.
-      edit(p, (t) => t.split('\n').filter((l) => /^#{1,6}\s/.test(l) || /^---$/.test(l) || /^(name|type|title|status|slug|id):\s/.test(l)).join('\n') + '\n');
+      edit(p, (t) => { const fm = /^---\n[\s\S]*?\n---\n/.exec(t); return fm ? fm[0] : ''; });
       n.files = (n.files ?? 0) + 1;
     }
-    // Rules texts too: a rule keeps its headline, loses its body.
-    // Rules too (event store: every event's text becomes its headline): a rule keeps its title only.
-    edit(join(ctx, 'core', 'RULES.json'), (t) => { try { const j = JSON.parse(t); for (const r of j.rules ?? j) for (const e of r?.events ?? [r]) { if (e && typeof e === 'object' && 'text' in e) { e.text = e.headline ?? ''; delete e.quotes; } } return JSON.stringify(j, null, 2); } catch { return t; } });
-    // The owner's personal layer (it rides the session start too) is cut the same way in the copy's fake HOME.
+    const noRules = (t: string) => { try { const j = JSON.parse(t); if (Array.isArray(j)) return '[]'; j.rules = []; return JSON.stringify(j, null, 2); } catch { return t; } };
+    edit(join(ctx, 'core', 'RULES.json'), noRules);
     const me = join(ctx, '..', '..', 'home', '.dreamcontext', 'me');
-    edit(join(me, 'preferences.md'), (t) => t.split('\n').filter((l) => /^#{1,6}\s/.test(l)).join('\n') + '\n');
-    edit(join(me, 'rules.json'), (t) => { try { const j = JSON.parse(t); for (const r of j.rules ?? []) for (const e of r?.events ?? []) { if (e && 'text' in e) { e.text = e.headline ?? ''; delete e.quotes; } } return JSON.stringify(j, null, 2); } catch { return t; } });
+    edit(join(me, 'preferences.md'), () => '');
+    edit(join(me, 'rules.json'), noRules);
     n.rules = 1;
   }
   if (arm === 'strip-supersede') {
-    // Criterion 5: what marked a value as replaced is gone, so the old and the new value compete as equals.
-    // Rules: every replaced rule is active again. Prose: each mined stale value is written back as live text
-    // next to the current one, in the file the current value lives in.
+    // Criterion 5: every supersession is undone. Rules: every replaced rule is active again. Prose: each mined
+    // fact's live line is replaced by the value it replaced, in every file that states it.
     // Rules (event store): a replace/supersede/drop event is removed, so the replaced rule is in force again.
     edit(join(ctx, 'core', 'RULES.json'), (t) => { try { const j = JSON.parse(t); for (const r of j.rules ?? []) { const before = (r.events ?? []).length; r.events = (r.events ?? []).filter((e: any) => !['replace', 'supersede', 'drop'].includes(e.op)); n.rules = (n.rules ?? 0) + before - r.events.length; } return JSON.stringify(j, null, 2); } catch { return t; } });
     // Prose: old prose memory has no supersede mark; the replacing edit itself was the mark. Undo exactly that:
@@ -89,15 +86,27 @@ export function doctor(arm: string, ctx: string, brain: string): Record<string, 
       if (!ch) continue;
       const cur = low(ch.changes[ch.changes.length - 1].new).replace(/^[-*>#|\s]+/, '').slice(0, 70);
       if (cur.length < 12) continue;
-      const olds = [...new Set<string>(ch.changes.map((x: any) => x.old))].filter((o) => o.trim());
+      const olds = ch.changes.map((x: any) => String(x.old ?? '')).filter((o: string) => o.trim());
+      const prev = olds[olds.length - 1];
+      if (!prev) continue;
+      // The case's own value texts: the current one is swapped for the latest older one wherever it is written.
+      const curText = String((c.values ?? []).find((v: any) => !v.stale)?.text ?? '').trim();
+      const oldText = String([...(c.values ?? [])].reverse().find((v: any) => v.stale)?.text ?? '').trim();
       for (const file of files) {
-        const lines = readFileSync(file, 'utf8').split('\n');
-        const at = lines.findIndex((l) => low(l).includes(cur));
-        if (at < 0) continue;
-        // Before the live line, as an equal: a served excerpt is cut at ~300 chars, so what follows it is lost first.
-        lines.splice(at, 0, ...olds);
-        writeFileSync(file, lines.join('\n'));
-        n.planted = (n.planted ?? 0) + olds.length; n.files = (n.files ?? 0) + 1;
+        const before = readFileSync(file, 'utf8');
+        // The supersession is undone: every line stating the current value states the value it replaced, as current.
+        // A restatement in other words counts too: a line holding most of the current value's distinctive words.
+        const toks = [...new Set(low(curText).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 4))];
+        const restates = (l: string) => { if (toks.length < 2 || l.length > 600 || /^\s*#/.test(l)) return false; const ll = low(l); return toks.filter((w) => ll.includes(w)).length >= Math.max(2, Math.ceil(0.4 * toks.length)); };
+        let lines = before.split('\n').map((l) => (low(l).includes(cur) || restates(l) ? prev : l));
+        let text = lines.join('\n');
+        if (curText.length >= 8 && oldText) text = text.split(curText).join(oldText);
+        // The short value pair of the case (the answer it expects vs the latest older answer), wherever written.
+        const exp = String(c.expect ?? '').trim(); const st = [].concat(c.stale ?? []).map(String).filter((x: string) => x.trim()).pop();
+        if (exp.length >= 4 && st) text = text.replace(new RegExp(exp.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu'), st);
+        if (text === before) continue;
+        writeFileSync(file, text);
+        n.planted = (n.planted ?? 0) + 1; n.files = (n.files ?? 0) + 1;
       }
     }
   }
@@ -122,7 +131,13 @@ export function doctor(arm: string, ctx: string, brain: string): Record<string, 
     // passage the plain runs were credited with for a dropped attempt goes, line by line.
     // Any memory file's line goes when its opening (60 chars, normalised) is inside a credited excerpt: the
     // same retelling often sits in two files. Headings and template comments stay.
-    const ex = [...creditedLinkPassages(brain).values()].flatMap((x) => [...x]);
+    const credited = creditedLinkPassages(brain);
+    // A clearly broken lineage: every memory file a run was credited with for a dropped attempt is gone whole.
+    for (const rel of credited.keys()) {
+      const p = join(ctx, rel);
+      if (/\.md$/.test(rel) && !rel.startsWith('~') && existsSync(p)) { rmSync(p); n.files = (n.files ?? 0) + 1; }
+    }
+    const ex = [...credited.values()].flatMap((x) => [...x]);
     if (ex.length) for (const p of mdFiles(ctx)) edit(p, (t) => {
       const all = t.split('\n');
       const keep = all.filter((l) => { if (/^\s*#/.test(l) || l.includes('<!--')) return true; const k = norm(l.replace(/^\s*[-*]\s+/, '')); return k.length < 20 || !ex.some((e) => e.includes(k.slice(0, 60))); });

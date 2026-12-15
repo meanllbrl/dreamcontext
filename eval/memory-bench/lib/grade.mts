@@ -8,7 +8,7 @@
 //   lineage     (lineage case, unit hash)       [gold item indices]      chain items the text states (8)
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { BENCH, askJson, getLabel, pool, putLabel, quote, readJson, sha, spent, brainKeys, STORE } from './core.mts';
+import { BENCH, askJson, getLabel, pool, putLabel, quote, readJson, sha, spent, setSpendTag, brainKeys, STORE } from './core.mts';
 import { parseTurn, titlesOnly, type Unit } from './parse.mts';
 import { loadCases, loadText, type RunRecord } from './run.mts';
 
@@ -153,6 +153,7 @@ Answer with ONE JSON object and nothing else: {"<path>": {"grade": 0|1|2, "why":
 
 export async function gradeAll(o: { run: string | null }): Promise<void> {
   const runs = runRecords((r) => !o.run || r.id === o.run);
+  setSpendTag(o.run ?? '');
   const t0 = Date.now();
   const zt = await gradeZeroTool(runs);
   const ans = await gradeUnits('answerable', 'real', runs, (c) => ({ keyQuestion: c.keyQuestion, goldAnswer: c.goldAnswer }),

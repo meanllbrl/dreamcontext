@@ -8,7 +8,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BENCH, SCRATCH, askJson, benchEnv, pool, quote, readJson, sha, tsxCli, writeJson, STORE, BRAINS } from './core.mts';
+import { BENCH, SCRATCH, askJson, benchEnv, pool, quote, readJson, setSpendTag, sha, tsxCli, writeJson, STORE, BRAINS } from './core.mts';
 import { parseTurn } from './parse.mts';
 import { getSide, type Side } from './sides.mts';
 import { snapshot, workCopy, type SnapshotInfo } from './snapshot.mts';
@@ -35,7 +35,8 @@ Questions: ${quote(z.questions)}
 Answer with ONE JSON object and nothing else: {"<question id>": "<answer>", ...}`;
   const key = sha(ztNorm(text) + JSON.stringify(z.questions), 20);
   const samples = await Promise.all(Array.from({ length: ZT_SAMPLES }, async (_, k) => {
-    const p = join(ZT_CACHE, `${key}-${k}.json`);
+    // MEMORY_BENCH_ZT_SET=n draws the n-th set of samples (its own cache files): a run's C1 then carries its own Haiku noise.
+    const p = join(ZT_CACHE, `${key}-${k + ZT_SAMPLES * Number(process.env.MEMORY_BENCH_ZT_SET ?? 0)}.json`);
     if (existsSync(p)) return readJson<Record<string, string>>(p, {});
     let a: Record<string, string> = {};
     try { a = await askJson('haiku', prompt, 'run:zero-tool-answer'); } catch { return {}; }
@@ -123,7 +124,7 @@ export async function startRoute(side: Side, ctx: string, home: string, arm: str
   p.stderr.on('data', (b) => { err += b; });
   const port = await new Promise<number>((res, rej) => {
     let buf = '';
-    const t = setTimeout(() => rej(new Error(`route server did not start: ${err.slice(-400)}`)), 60_000);
+    const t = setTimeout(() => rej(new Error(`route server did not start: ${err.slice(-400)}`)), Number(process.env.MEMORY_BENCH_ROUTE_START_MS ?? 300_000));
     p.stdout.on('data', (b) => { buf += b; const m = /PORT (\d+)/.exec(buf); if (m) { clearTimeout(t); res(Number(m[1])); } });
     p.on('exit', () => rej(new Error(`route server exited: ${err.slice(-400)}`)));
   });
@@ -162,6 +163,7 @@ export async function runSuite(o: RunOpts): Promise<RunRecord> {
   const side = getSide(o.side);
   const t0 = Date.now();
   const id = `${o.side}-${o.suite}-${o.arm ?? 'plain'}-${o.tag ?? new Date().toISOString().replace(/[:.]/g, '').slice(0, 15)}`;
+  setSpendTag(id);
   const rec: RunRecord = { id, side: side.name, sideCommit: side.commit, suite: o.suite, arm: o.arm, tag: o.tag, at: new Date().toISOString(), minutes: 0, brains: [] };
   const jobsN = Number(process.env.MEMORY_BENCH_JOBS ?? 8);
   // Brains run side by side: each has its own copy, home and route server.
@@ -182,7 +184,8 @@ export async function runSuite(o: RunOpts): Promise<RunRecord> {
       for (const set of sets) {
         const cs = loadCases(set, brain).filter((c) => !o.only || o.only.split(',').includes(c.id));
         for (const c of cs) {
-          const kinds: Kind[] = set === 'real' && o.suite === 'full' ? ['super', 'child', 'member'] : ['super'];
+          // full = every set as the three agent kinds (more items per cell: C2/C3 from real, C5/C7 from negative, C8 from lineage).
+          const kinds: Kind[] = o.suite === 'full' ? ['super', 'child', 'member'] : ['super'];
           for (const kind of kinds) jobs.push({ set, c, kind });
         }
       }
@@ -211,6 +214,18 @@ export async function runSuite(o: RunOpts): Promise<RunRecord> {
     }
   }));
   rec.minutes = Math.round((Date.now() - t0) / 600) / 100;
+  // A run may be made one brain at a time (`--brains k`, same tag): the brains of an earlier part are kept and
+  // the minutes add up (the parts ran one after the other).
+  const prev = readJson<RunRecord | null>(join(STORE, 'runs', `${id}.json`), null);
+  if (prev && prev.side === rec.side && prev.arm === rec.arm) {
+    const keep = prev.brains.filter((b) => !o.brains.includes(b.brain));
+    // A part with other sets of the same brain (`--sets`): its turns of the sets this part did not run stay.
+    const ran = new Set(o.sets ?? ['real', 'negative', 'lineage']);
+    for (const b of rec.brains) { const p = prev.brains.find((x) => x.brain === b.brain); if (p) b.turns = [...p.turns.filter((t) => !ran.has(t.set)), ...b.turns]; }
+    const sameBrainParts = rec.brains.some((b) => prev.brains.some((x) => x.brain === b.brain));
+    if (keep.length) rec.brains = [...keep, ...rec.brains];
+    if (keep.length || sameBrainParts) rec.minutes = Math.round(100 * (rec.minutes + (prev.minutes ?? 0))) / 100;
+  }
   writeJson(join(STORE, 'runs', `${id}.json`), rec);
   console.log(`wrote <store>/runs/${id}.json (${rec.minutes} min)`);
   return rec;

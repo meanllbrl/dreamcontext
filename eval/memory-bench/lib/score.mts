@@ -145,7 +145,7 @@ export function scoreRun(r: RunRecord, brain: string): BrainScore | null {
 
 /** The one number per criterion the eight-row table shows (higher is better unless `lower`). */
 export const HEADLINE: Array<{ n: string; name: string; get: (s: BrainScore) => number | null; unit: string; lower?: boolean; arm: string; margin: string; caught: (bad: number, old: number) => boolean }> = [
-  { n: '1', name: 'Big picture, zero tools (gold points, min over surfaces, 0-6)', get: (s) => s.c1.min, unit: '/6', arm: 'core-headings', margin: 'known-bad ≤ 2/6 and ≥ 1 under old', caught: (bad, old) => bad <= 2 && old - bad >= 1 },
+  { n: '1', name: 'Big picture, zero tools (gold points, min over surfaces, 0-6)', get: (s) => s.c1.min, unit: '/6', arm: 'core-blank', margin: 'known-bad ≤ 2/6 and ≥ 1 under old', caught: (bad, old) => bad <= 2 && old - bad >= 1 },
   { n: '2', name: 'Key question answerable from injection', get: (s) => s.c2.answerable, unit: '%', arm: 'titles-only', margin: 'drops ≥ 15 pts', caught: (bad, old) => old - bad >= 15 },
   { n: '3', name: 'Needed-record recall', get: (s) => s.c3.neededRecall, unit: '%', arm: 'random', margin: 'drops ≥ 15 pts', caught: (bad, old) => old - bad >= 15 },
   { n: '4', name: 'Learnables retrievable by next message', get: () => null, unit: '%', arm: 'no-twin-check', margin: 'twins ≥ 30%', caught: () => false },

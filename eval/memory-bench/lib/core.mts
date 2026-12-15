@@ -135,6 +135,9 @@ export interface ModelAnswer { text: string; usd: number; ms: number; ok: boolea
 const SPEND = join(STORE, 'spend.jsonl');
 let spentThisProcess = 0;
 export const spent = (): number => spentThisProcess;
+/** The run a model call is spent for (`grade --run <id>`, a run's zero-tool answers): RESULTS sums spend per suite run. */
+let spendTag = '';
+export const setSpendTag = (t: string): void => { spendTag = t; };
 
 /** One `claude -p` call, no tools, no hooks, no MCP, no session file; cwd an empty private folder. */
 export function askModel(model: 'haiku' | 'sonnet', prompt: string, purpose: string): Promise<ModelAnswer> {
@@ -155,7 +158,7 @@ export function askModel(model: 'haiku' | 'sonnet', prompt: string, purpose: str
       let text = ''; let usd = 0; let ok = false;
       try { const j = JSON.parse(out.trim().split('\n').pop() ?? ''); text = j.result ?? ''; usd = Number(j.total_cost_usd ?? 0); ok = !j.is_error && !!text; } catch { text = (err || out).slice(0, 300); }
       spentThisProcess += usd;
-      appendFileSync(SPEND, JSON.stringify({ at: new Date().toISOString(), model, purpose, usd, ms: Date.now() - t0, ok }) + '\n');
+      appendFileSync(SPEND, JSON.stringify({ at: new Date().toISOString(), model, purpose, usd, ms: Date.now() - t0, ok, ...(spendTag ? { run: spendTag } : {}) }) + '\n');
       done({ text, usd, ms: Date.now() - t0, ok });
     });
     p.stdin.end(prompt);

@@ -46,26 +46,29 @@ row).
 |---|---|
 | `snapshot <brain key> --at now` | frozen copy under /tmp/memory-bench/snapshots (no tmp/, media, secrets; `sanitizeSetupConfig`; fake HOME), reused by content hash; `pins.json` names the pinned one per brain |
 | `side <name> --tree <commit\|worktree>` | source tree per side + its adapter table (`sides.json`) |
-| `run --side <s> --suite quick\|full [--tag r1] [--arm <arm>]` | quick = real (Super) + negative + lineage turns, 4 session-start surfaces, every brain; full = real x 3 kinds. Turns go through the side's own `hook user-prompt-submit`, pointed at a loopback route server running the side's `handleRecallPromptPost` (every turn must get a 200) |
+| `run --side <s> --suite quick\|full [--tag r1] [--brains k] [--sets real,negative,lineage] [--arm <arm>]` | quick = real + negative + lineage turns as the Super, 4 session-start surfaces, every brain (~3 min); full = every set as the three agent kinds (super, child, member; ~6 min per brain). A run may be made in parts (`--brains`, `--sets`, same tag): the parts merge into one record and their minutes add up. Turns go through the side's own `hook user-prompt-submit`, pointed at a loopback route server running the side's `handleRecallPromptPost` (every turn must get a 200) |
 | `grade [--run <id>]` | Sonnet labels each (question, text hash) once into `labels.jsonl` (append-only, never sees the side) |
 | `score --vs old` | `results/scores.json` + `RESULTS.md` |
-| `knownbad --side old [--only <arms>]` | the doctored-copy and wrapped-route arms (`titles-only` is derived from the plain runs) |
+| `knownbad --side old [--suite quick\|full] [--brains k] [--only <arms>]` | the doctored-copy and wrapped-route arms on the suite their row is scored on (`titles-only` is derived from the plain runs of that suite; `core-blank` is quick only) |
 | `dups [--sides old,base] [--index-only]` | criterion 6: e5 near-twins in the index and per delivered context, Sonnet-labelled; the `plant-twins` arm |
-| `zt [--runs ids]` | re-answer criterion 1 from stored session-start texts (3 Haiku samples per text, cached per normalised text) |
+| `zt [--runs ids]` | re-answer criterion 1 from stored session-start texts (3 Haiku samples per text, cached per normalised text; `MEMORY_BENCH_ZT_SET=n` draws the n-th sample set, so each run carries its own answerer noise) |
 | `new-only --side <s> [--only 4,9,10,11,12] [--agent]` | the rows that need the new code |
 | `mine <real\|negative\|lineage\|lineage-text\|zero-tool\|history\|learnables\|seeded>` | case files under `<store>/cases/` (read-only on the brains) |
 | `control` | the owner's last 10 real sleeps per brain (tokens, wall, sub-agents), task lines per sleep, D8 fit -> `d8-weights.json` |
 | `diff7668` | the 76 -> 68 replay diff from the earlier rule-layer measurement -> `<store>/results/diff7668.json` |
 | `guard [--since ms]` | ownership check: nothing the bench made landed in either real brain or the real ~/.dreamcontext |
 
-## Scoring cells and pooling
+## Scoring cells, bands and verdicts
 
-A cell is one brain x one criterion; every cell pools the agent kinds its run holds (quick: Super turns for the
-real set; full adds child and member). Plan rule: a cell with < 20 labelled items is scored as the mean of two
-runs. The bench applies the same where one item outweighs the ±2 band (< 50 items), since one run cannot resolve
-2 points there: the cell's value is the mean of its runs and its band is the spread of pair means (r1+r2 vs
-r3+r4). RESULTS.md lists every pooled cell with its item count. Known-bad margins are not loosened: on a pooled
-cell the arm is compared with each old pair mean.
+A cell is one brain x one criterion; every cell pools the agent kinds of its runs. Suite per cell: quick for the
+stable rows (C1, C6, C7 on the first brain), full for C2, C3, C5, C7 on the second brain and C8. A side's value is
+the mean of up to 4 runs; its band is the spread of the two half-means (r1+r2 vs r3+r4; with 2 runs |r1 - r2|).
+Run a side until the band is within the tolerance (±2 points; C1 ±0.12 on its 0-6 scale; C6 ±0.02 pairs per
+context), at most 4 runs; a cell still over it is "not resolvable" and gets no verdict. Verdict new vs old (both
+resolved): better / same (within the tolerance) / worse. Known-bad: the arm's value on old, in the cell's suite,
+against old's mean, by the row's stated margin (never loosened); an arm that cannot be told from old makes the
+row "blind". RESULTS.md lists every cell's items, runs and band, cost and minutes per suite run (criterion 16:
+quick ≤ 5 min and ≤ $3, full ≤ 30 min and ≤ $15; `spend.jsonl` tags each model call with its run).
 
 ## Isolation
 

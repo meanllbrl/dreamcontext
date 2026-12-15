@@ -2,7 +2,7 @@
 //   node <tsx> eval/memory-bench/bench.mts snapshot <brain key> --at <commit|now>   (brain keys: <store>/brains.json)
 //   node <tsx> eval/memory-bench/bench.mts add <name> --tree <commit> [--agent]   (ONE command: side + quick x2 + grade + dups + new-only + score)
 //   node <tsx> eval/memory-bench/bench.mts side <name> --tree <commit|worktree>
-//   node <tsx> eval/memory-bench/bench.mts run --side <name> --suite quick|full [--brains k1,k2] [--arm <known-bad>] [--tag r1]
+//   node <tsx> eval/memory-bench/bench.mts run --side <name> --suite quick|full [--brains k1,k2] [--sets real,negative,lineage] [--arm <known-bad>] [--tag r1]
 //   node <tsx> eval/memory-bench/bench.mts grade [--run <id>]
 //   node <tsx> eval/memory-bench/bench.mts score --vs old
 //   node <tsx> eval/memory-bench/bench.mts knownbad [--side old] [--brains k1,k2]
@@ -29,7 +29,7 @@ switch (cmd) {
   }
   case 'run': {
     const { runSuite } = await import('./lib/run.mts');
-    await runSuite({ side: arg('--side'), suite: (arg('--suite', 'quick') as 'quick' | 'full'), brains: arg('--brains', defaultBrains()).split(','), arm: arg('--arm') || null, tag: arg('--tag') || null, only: arg('--only') || null });
+    await runSuite({ side: arg('--side'), suite: (arg('--suite', 'quick') as 'quick' | 'full'), brains: arg('--brains', defaultBrains()).split(','), arm: arg('--arm') || null, tag: arg('--tag') || null, only: arg('--only') || null, ...(arg('--sets') ? { sets: arg('--sets').split(',') } : {}) });
     break;
   }
   case 'grade': {
@@ -44,7 +44,7 @@ switch (cmd) {
   }
   case 'knownbad': {
     const { runKnownBad } = await import('./lib/knownbad.mts');
-    await runKnownBad({ side: arg('--side', 'old'), brains: arg('--brains', defaultBrains()).split(','), only: arg('--only') || null });
+    await runKnownBad({ side: arg('--side', 'old'), brains: arg('--brains', defaultBrains()).split(','), only: arg('--only') || null, suite: (arg('--suite', 'quick') as 'quick' | 'full') });
     break;
   }
   case 'mine': {
