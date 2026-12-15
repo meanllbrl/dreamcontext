@@ -308,7 +308,10 @@ export function foldRecords(input: readonly RecordEvent[]): Fold {
   let reviewed: ReviewMark | null = null;
   const reviews: ReviewMark[] = [];
 
-  for (const e of events) {
+  // Writes first, then every other event in (`at`, `eid`) order: a confirm, raise or check whose
+  // clock reads earlier than its record's write (a slow clock on another Mac) still lands on it.
+  const ordered = [...events.filter((e) => e.ev === 'write'), ...events.filter((e) => e.ev !== 'write')];
+  for (const e of ordered) {
     switch (e.ev) {
       case 'write': {
         const prev = records.get(e.id);

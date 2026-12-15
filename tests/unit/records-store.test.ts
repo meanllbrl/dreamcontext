@@ -255,3 +255,18 @@ describe('review round 1 fixes (hafiza-yeni-yon end review)', () => {
     expect(readFileSync(outside, 'utf-8')).toBe('');
   });
 });
+
+describe('the fold does not depend on clocks agreeing (end review r1)', () => {
+  it('a confirm or check stamped before its record was written still counts', () => {
+    const write: RecordEvent = { eid: 'e-w', id: 'r-a', ev: 'write', at: T(10), by: 'agent', kind: 'fact', text: 'The queue is Redis' };
+    const early: RecordEvent[] = [
+      { eid: 'e-c', id: 'r-a', ev: 'confirm', at: T(5), by: 'agent', source: 'session:b' },
+      { eid: 'e-k', id: 'r-a', ev: 'checked', at: T(6), by: 'sleep' },
+    ];
+    for (const order of [[write, ...early], [...early, write]]) {
+      const fold = foldRecords(order);
+      expect(fold.records.get('r-a')!.confirms).toBe(1);
+      expect(fold.records.get('r-a')!.lastCheckedAt).toBe(T(6));
+    }
+  });
+});
