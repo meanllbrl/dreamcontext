@@ -338,3 +338,53 @@ describe('read marks (C6, lastId)', () => {
     expect(bad.status).toBe(400);
   });
 });
+
+describe('seen in the feed (batch read, no click)', () => {
+  it('marks every seen post in one call, drops the count, bounds each mark, skips what it cannot see', async () => {
+    const a = post(alpha, 'orchard', 'First');
+    const b = post(alpha, 'orchard', 'Second');
+    const c = post(beta, 'lantern', 'Third');
+    const before = res();
+    await THREADS_HANDLERS.unread(deskReq(OWNER, '/api/threads/unread'), before);
+    expect(before.json.count).toBe(3);
+
+    const feed = res();
+    await THREADS_HANDLERS.feed(deskReq(OWNER, '/api/threads'), feed);
+    const posts = feed.json.posts as Array<{ ref: string; lastId: string }>;
+    const lastOf = (ref: string) => posts.find((p) => p.ref === ref)!.lastId;
+
+    const r = res();
+    await THREADS_HANDLERS.read(deskReq(OWNER), r, {
+      items: [
+        { ref: a, lastId: lastOf(a) },
+        { ref: b, lastId: 'zzzzzzzzz_zzzzzz' },
+        { ref: 'orchard:_super:2020-01-01T00:00:00.000Z', lastId: lastOf(a) },
+        { ref: c, lastId: '../etc' },
+      ],
+    });
+    expect(r.status).toBe(200);
+    expect(postReadMark(a)).toBe(lastOf(a));
+    expect(postReadMark(b)).toBe(lastOf(b));
+    expect(postReadMark(c)).toBeNull();
+
+    const after = res();
+    await THREADS_HANDLERS.unread(deskReq(OWNER, '/api/threads/unread'), after);
+    expect(after.json.count).toBe(1);
+  });
+
+  it('an empty or junk batch is 400 and writes nothing; no owner proof is 403', async () => {
+    const a = post(alpha, 'orchard', 'Seen');
+    const feed = res();
+    await THREADS_HANDLERS.feed(deskReq(OWNER, '/api/threads'), feed);
+    const items = (feed.json.posts as Array<{ ref: string; lastId: string }>).map((p) => ({ ref: p.ref, lastId: p.lastId }));
+
+    const junk = res();
+    await THREADS_HANDLERS.read(deskReq(OWNER), junk, { items: [{ ref: 7 }] });
+    expect(junk.status).toBe(400);
+
+    const noOwner = res();
+    await THREADS_HANDLERS.read(deskReq(PAGE), noOwner, { items });
+    expect(noOwner.status).toBe(403);
+    expect(postReadMark(a)).toBeNull();
+  });
+});

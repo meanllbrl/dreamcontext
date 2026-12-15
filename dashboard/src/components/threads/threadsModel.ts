@@ -323,8 +323,12 @@ export type StreamItem =
  * The feed as Slack draws a channel: oldest at the top and newest at the bottom (format
  * decision, 5 Dec), a day divider at each new day, and ONE red "New" line above the first unread
  * post. The server answers newest first, so this reverses.
+ *
+ * `newRef` pins the "New" line above that post (the feed holds it where it was when he opened
+ * Threads, so rows going read as he sees them never move it under him); undefined: above the
+ * first unread post; null: no line.
  */
-export function streamItems(posts: readonly FeedPost[], now: Date, t: Translate, locale = 'en'): StreamItem[] {
+export function streamItems(posts: readonly FeedPost[], now: Date, t: Translate, locale = 'en', newRef?: string | null): StreamItem[] {
   const ordered = [...posts].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   const out: StreamItem[] = [];
   let lastDay = '';
@@ -335,13 +339,38 @@ export function streamItems(posts: readonly FeedPost[], now: Date, t: Translate,
       out.push({ kind: 'day', key: `day:${day}`, label: dayLabel(post.at, now, t, locale) });
       lastDay = day;
     }
-    if (post.unread && !newDrawn) {
+    if (!newDrawn && (newRef === undefined ? post.unread : post.ref === newRef)) {
       out.push({ kind: 'new', key: 'new' });
       newDrawn = true;
     }
     out.push({ kind: 'post', key: post.ref, post });
   }
   return out;
+}
+
+/** The oldest unread post's ref (where the "New" line goes), or null. */
+export function firstUnreadRef(posts: readonly FeedPost[]): string | null {
+  let best: FeedPost | null = null;
+  for (const p of posts) if (p.unread && (!best || p.at < best.at)) best = p;
+  return best ? best.ref : null;
+}
+
+/** What the feed's seen-tracker watches: every unread row's ref and newest entry, in one string
+ *  that changes exactly when that set does. */
+export function unreadSignature(posts: readonly FeedPost[]): string {
+  return posts.filter((p) => p.unread).map((p) => `${p.ref}@${p.lastId}`).sort().join('|');
+}
+
+/**
+ * An Unreads-only list keeps the rows he already saw in this view (now read) until he leaves
+ * it, so a post never vanishes from under his eyes when its read mark lands (pure). `held` is
+ * every post this view has drawn; `seen` the refs it counted as seen.
+ */
+export function withSeenHeld(posts: readonly FeedPost[], held: ReadonlyMap<string, FeedPost>, seen: ReadonlySet<string>): FeedPost[] {
+  const have = new Set(posts.map((p) => p.ref));
+  const extra: FeedPost[] = [];
+  for (const [ref, p] of held) if (!have.has(ref) && seen.has(ref)) extra.push({ ...p, unread: false });
+  return extra.length > 0 ? [...posts, ...extra] : [...posts];
 }
 
 // ─── Replies under a post (the feed's footer) ───────────────────────────────
@@ -857,4 +886,14 @@ export function ownerWentState(went: OwnerWent): 'refused' | 'answered' | 'queue
  *  line or a hidden one. */
 export function threadsReplyCount(lines: readonly ThreadsLine[]): number {
   return lines.filter((l) => l.kind === 'owner' || l.kind === 'agent' || l.kind === 'reply').length;
+}
+
+/** Is the feed in front of him, so a row on screen counts as seen (pure)? Not while Threads is in
+ *  the background, a phone thread is laid over the feed, or a desktop window at most
+ *  {@link THREAD_OVERLAY_PX} wide shows the open thread over it (threads.css). */
+export const THREAD_OVERLAY_PX = 900;
+export function feedInFront(v: { shown: boolean; phone: boolean; step: string; openRef: string | null; narrow: boolean }): boolean {
+  if (!v.shown) return false;
+  if (v.phone) return v.step === 'feed';
+  return !(v.openRef && v.narrow);
 }

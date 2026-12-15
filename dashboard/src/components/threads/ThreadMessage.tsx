@@ -58,7 +58,7 @@ export function ThreadFace({ author, size = 36 }: { author: ThreadRowAuthor; siz
  * the replies line). A Priority post carries the warning left border and tint.
  */
 export function ThreadPostMessage({
-  author, at, title, body, mentions = NO_ROWS, files, footer, priority = false, unread = false, selected = false, onOpen, testId, children,
+  author, at, title, body, mentions = NO_ROWS, files, footer, priority = false, unread = false, selected = false, seen, onOpen, testId, children,
 }: {
   author: ThreadRowAuthor;
   /** hh:mm, already formatted. */
@@ -73,6 +73,9 @@ export function ThreadPostMessage({
   priority?: boolean;
   unread?: boolean;
   selected?: boolean;
+  /** An unread feed row: its post ref and the newest entry shown, so the feed can count it
+   *  read once it stays on screen (`useSeenPosts`). */
+  seen?: { ref: string; lastId: string };
   /** The row opens its thread (the feed); absent in the thread panel. */
   onOpen?: () => void;
   testId?: string;
@@ -86,6 +89,8 @@ export function ThreadPostMessage({
       data-testid={testId}
       data-priority={priority ? 'true' : undefined}
       data-unread={unread ? 'true' : undefined}
+      data-seen-ref={unread && seen ? seen.ref : undefined}
+      data-seen-last={unread && seen ? seen.lastId : undefined}
       onClick={onOpen ? (e) => {
         // A link or a file card inside the body keeps its own press.
         if ((e.target as HTMLElement).closest('a, button')) return;

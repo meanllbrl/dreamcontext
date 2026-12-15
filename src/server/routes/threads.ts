@@ -5,7 +5,7 @@ import { isMacExposed, isMacOriginAllowed, isPhoneSocket, macExposedVaults } fro
 import { hasValidDeviceSession } from '../handsfree-auth.js';
 import { buildThreadsFeed, readThreadDetail, threadsViewOpts, unreadSummary, type FeedFilters } from '../../lib/threads/feed.js';
 import { parseRef } from '../../lib/threads/ref.js';
-import { markPostRead } from '../../lib/threads/read.js';
+import { markPostRead, markPostsRead } from '../../lib/threads/read.js';
 import { writeChannel, type ChannelArgs, type ChannelOp } from '../../lib/threads/channels.js';
 import { listThreadTargets, recordHandoffEvent, sayToChannel, sayToThread, type Outcome, type SayDeps } from '../../lib/threads/handoff.js';
 import { setThreadJobEventSink } from '../../lib/super/inbox.js';
@@ -20,7 +20,7 @@ import { stopMemberSuper } from './super.js';
  *   GET  /api/threads/unread     {count, priority, channels}
  *   GET  /api/threads/targets    the mention picker's rows
  *   GET  /api/threads/:ref       one post with its entries, replies and hand-offs
- *   POST /api/threads/read       {ref}
+ *   POST /api/threads/read       {ref, lastId?}, or {items: [{ref, lastId}]} (posts seen in the feed)
  *   POST /api/threads/say        {ref, text, files?, mentions?} → 202 {handoffs}
  *                                {channel, text, mentions?} (no ref): his own channel message → 202 {ref, handoffs}
  *   POST /api/threads/channels   {op, id?, name?, purpose?}
@@ -106,6 +106,35 @@ export const sayDeps: SayDeps = {
   replyToRun: (contextRoot, input) => replyToAgent(contextRoot, { ...input, via: 'dashboard' }),
 };
 
+/**
+ * The feed's batch: posts he SAW on screen (not opened), each up to the newest entry the feed
+ * showed him. One feed pass answers every item (the caller's view: a phone only reaches its own
+ * projects), each mark is bounded by that post's newest visible entry, and the marks file is
+ * written once. An item naming no post he can see is skipped, never an error for the rest.
+ */
+function readSeen(req: IncomingMessage, res: ServerResponse, raw: unknown[]): void {
+  const wanted = new Map<string, string>();
+  for (const it of raw) {
+    if (!it || typeof it !== 'object') continue;
+    const { ref, lastId } = it as Record<string, unknown>;
+    if (typeof ref !== 'string' || !ref.trim() || typeof lastId !== 'string' || !ENTRY_ID_RE.test(lastId)) continue;
+    const cur = wanted.get(ref.trim());
+    if (cur === undefined || lastId > cur) wanted.set(ref.trim(), lastId);
+  }
+  if (wanted.size === 0) { refuse(res, 400, 'invalid_args', 'items need a ref and an entry id each'); return; }
+  let posts: { ref: string; lastId: string }[];
+  try { posts = buildThreadsFeed(phoneOpts(req)).posts; } catch { refuse(res, 500, 'threads_unreadable', 'Threads could not be read.'); return; }
+  const byRef = new Map(posts.map((p) => [p.ref, p.lastId]));
+  const marks: { ref: string; lastId: string }[] = [];
+  for (const [ref, lastId] of wanted) {
+    const newest = byRef.get(ref);
+    if (!newest) continue;
+    marks.push({ ref, lastId: lastId < newest ? lastId : newest });
+  }
+  markPostsRead(marks);
+  sendJson(res, 200, { ok: true, read: marks.map((m) => ({ ref: m.ref, read: m.lastId })) });
+}
+
 /** The handlers on an already parsed body: the routes below and the tests call these. */
 export const THREADS_HANDLERS = {
   async feed(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -134,6 +163,7 @@ export const THREADS_HANDLERS = {
   },
   async read(req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>): Promise<void> {
     if (!threadsOwnerProof(req)) { refuseOwner(req, res); return; }
+    if (Array.isArray(body.items)) { readSeen(req, res, body.items); return; }
     const ref = typeof body.ref === 'string' ? body.ref.trim() : '';
     const parsed = ref ? parseRef(ref) : null;
     if (!parsed) { refuse(res, 404, 'unknown_post', 'no such post'); return; }

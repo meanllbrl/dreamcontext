@@ -702,7 +702,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/threads/unread': filtered('read: the Threads unread count and channel counts over the exposed projects only; side-effect free'),
   'GET /api/threads/targets': filtered('read: the mention picker over the exposed projects, never a global agent on a phone; side-effect free'),
   'GET /api/threads/:ref': filtered('read: one post of an exposed project (the handler checks the ref\'s project with isMacExposed); side-effect free'),
-  'POST /api/threads/read': filtered('marks one post of an exposed project read on this Mac (the ref\'s project checked with isMacExposed)'),
+  'POST /api/threads/read': filtered('marks one post (or a batch seen in the feed) of an exposed project read on this Mac (one ref checked with isMacExposed; a batch only reaches posts of the phone view)'),
   'POST /api/threads/say': filtered(`${CHAT}: the owner's reply and hand-offs under a post; the post's project and every target's are checked with isMacExposed, global agents refused`),
   'POST /api/threads/channels': agnostic('the owner opens, renames or archives a Threads channel (a machine-level list of names, no project data)'),
   'GET /api/automations/reply-job/:id': allow(READ),
