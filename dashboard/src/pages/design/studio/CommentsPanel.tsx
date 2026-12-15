@@ -15,6 +15,7 @@ import { studioCommentsMessage, type StudioCommentsKind } from '../../../compone
 import { commentSig, readSent, recordFor, keepSent, unsentComments, withSent, readSentTarget, keepSentTarget, sendButtonLabel, TARGET_NAME, type SendTarget, type SentRecord } from '../../../components/whiteboard/commentsSentLogic';
 import { commentsLive, commentsTrackKey, parseCommentsTrack, presenceFor, type CommentsTrack } from '../../../components/whiteboard/commentsAskLogic';
 import '../../../components/whiteboard/BoardComments.css';
+import { useEscCancel } from './useEscCancel';
 import { fmt } from '../designModel';
 
 /** The one comment icon of every Studio page (neutral, the text colour). */
@@ -170,12 +171,13 @@ export interface DraftText { text: string; busy: boolean; error: string | null }
  */
 export function CommentDraft({ draft, onText, onPost, onCancel, style, testId = 'dsn-draft' }: { draft: DraftText; onText: (v: string) => void; onPost: () => void; onCancel: () => void; style?: CSSProperties; testId?: string }) {
   const { t } = useI18n();
+  useEscCancel(true, onCancel);
   return (
     <form className="dsn-draft" style={style} data-testid={testId} data-error={draft.error ? '' : undefined} onSubmit={(e) => { e.preventDefault(); onPost(); }}>
       <div className="dsn-draft-row">
         <input name="t" autoFocus placeholder={t('studio.addComment')} aria-label={t('studio.comment')} value={draft.text} disabled={draft.busy}
           onChange={(e) => onText(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onCancel(); } }} />
+          />
         <button type="submit" aria-label={t('studio.post')} disabled={draft.busy}>↑</button>
       </div>
       {draft.error && <p className="dsn-draft-error" role="alert" title={draft.error}>{t('studio.notSent')}</p>}
