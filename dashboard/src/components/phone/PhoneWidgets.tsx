@@ -10,7 +10,7 @@ import { BrandMark } from '../brand/BrandMark';
 import { openAppOnPhone } from '../apps/AppCard';
 import { WidgetFace, type WidgetDocView, type WidgetSize } from '../apps/widget/WidgetFace';
 import { menuTop } from '../../lib/menuTop';
-import { deepLinkStep, takeRefreshLink, widgetLinkStep, type PhoneDeepLink } from '../../lib/phoneDeepLink';
+import { deepLinkStep, takeRefreshLink, widgetLinkStep, type WidgetsDeepLink } from '../../lib/phoneDeepLink';
 import { PgIcon } from './glass/icons';
 import { AgentAvatar } from '../agents/AgentAvatar';
 import { initials, type ThreadsTarget } from '../threads/threadsModel';
@@ -579,7 +579,7 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, onOpen
   onOpenThreads?: (target: ThreadsTarget) => void;
   /** A Home Screen link to open: an insight's sheet (D13, refreshing once with `/yenile`), or a
    *  widget's own tap (`#widgets/w/...`: what the same widget opens here). */
-  deepLink?: PhoneDeepLink | null;
+  deepLink?: WidgetsDeepLink | null;
   /** The link was read (opened or not): the caller forgets it. */
   onDeepLinkDone?: () => void;
   /** Project logo stamps (the chat list's): an insight face draws its project's logo. */
