@@ -560,12 +560,16 @@ export function brainDiffLinesSince(contextRoot: string, commit: string): number
 /**
  * Every event any review mark covers (C4, end review r1+r2: no mark may undo another, whatever
  * Mac wrote it, however the Macs are named): the union over all marks of the ids each names, plus
- * the events held at EVERY mark's commit. Commits one of the others already contains add nothing,
- * so only the tips (`git merge-base --independent`, one call) are read: one `git show` per
- * diverged tip, not per sleep. Grouping by Mac is never trusted (two Macs can share a name, and a
- * capped packet's mark can carry another Mac's commit). A mark whose commit git cannot read and
- * that names no ids (from before the id lists) covers the events up to its own time. Null when no
- * sleep has run yet.
+ * the events held at EVERY mark's commit. Grouping by Mac is never trusted (two Macs can share a
+ * name, and a capped packet's mark can carry another Mac's commit).
+ *
+ * Cost (end review r3): the git calls do not grow with the number of sleeps. One
+ * `cat-file --batch-check` resolves every mark's commit, one `merge-base --independent` keeps
+ * only the tips (a commit another one contains adds nothing), then one `git show` per diverged
+ * tip, which is about one per Mac that has not pulled the others.
+ *
+ * A mark whose commit git does not know and that names no ids (from before the id lists) covers
+ * the events up to its own time. Null when no sleep has run yet.
  */
 export function reviewedEventSet(contextRoot: string, fold: Fold): Set<string> | null {
   if (fold.reviews.length === 0) return null;
@@ -576,16 +580,19 @@ export function reviewedEventSet(contextRoot: string, fold: Fold): Set<string> |
     for (const x of r.reviewedEids ?? []) out.add(x);
     if (/^[0-9a-f]{7,64}$/i.test(r.commit)) commits.add(r.commit);
   }
+  const { full, tips } = commitTips(contextRoot, [...commits]);
   const read = new Map<string, Set<string> | null>();
-  const tips = independentCommits(contextRoot, [...commits]);
-  for (const c of tips) read.set(c, eidsAtCommit(contextRoot, c));
-  for (const c of tips) { const at = read.get(c); if (at) for (const e of at) out.add(e); }
-  // A mark from before the id lists, whose commit is unreadable: its time is the only bound left.
+  for (const c of tips) {
+    const at = eidsAtCommit(contextRoot, c);
+    read.set(c, at);
+    if (at) for (const e of at) out.add(e);
+  }
+  // A mark from before the id lists, whose commit git does not know: its time is the only bound left.
   for (const r of fold.reviews) {
     if (r.reviewedEids) continue;
-    // A commit no tip was read for is contained in one (only commits git knows can drop out).
-    const readable = commits.has(r.commit) && (tips.includes(r.commit) ? read.get(r.commit) !== null : true);
-    if (readable) continue;
+    const f = full.get(r.commit);
+    // A known commit that is no tip is contained in one that was read.
+    if (f && (read.has(f) ? read.get(f) !== null : true)) continue;
     const at = Date.parse(r.at);
     for (const e of fold.events) if (Date.parse(e.at) <= at) out.add(e.eid);
   }
@@ -593,20 +600,32 @@ export function reviewedEventSet(contextRoot: string, fold: Fold): Set<string> |
 }
 
 /**
- * The commits of `list` that no other commit of `list` contains (their events hold every other's).
- * When git cannot say (no repo, an unknown commit), every commit is its own tip, so nothing is lost.
+ * Every commit of `list` git knows, by its full id (`full`: the mark's spelling to the full id),
+ * and the ones no other of them contains (`tips`, full ids). Two git calls whatever the list's
+ * length; when the tip step fails, every known commit is its own tip, so nothing is lost.
  */
-function independentCommits(contextRoot: string, list: string[]): string[] {
-  if (list.length <= 1) return list;
-  const known = list.filter((c) => gitOut(contextRoot, ['cat-file', '-e', `${c}^{commit}`]) !== null);
-  const unknown = list.filter((c) => !known.includes(c));
-  if (known.length <= 1) return [...known, ...unknown];
+function commitTips(contextRoot: string, list: string[]): { full: Map<string, string>; tips: string[] } {
+  const full = new Map<string, string>();
+  if (list.length === 0) return { full, tips: [] };
+  const answer = gitIn(contextRoot, ['cat-file', '--batch-check=%(objectname) %(objecttype)'], list.map((c) => `${c}^{commit}`).join('\n') + '\n');
+  if (answer === null) return { full, tips: [] };
+  const lines = answer.split('\n');
+  list.forEach((c, i) => {
+    const m = /^([0-9a-f]{40,64}) commit$/.exec((lines[i] ?? '').trim());
+    if (m) full.set(c, m[1]!);
+  });
+  const known = [...new Set(full.values())];
+  if (known.length <= 1) return { full, tips: known };
   const tips = gitOut(contextRoot, ['merge-base', '--independent', ...known]);
-  const parsed = tips ? tips.split('\n').map((x) => x.trim()).filter(Boolean) : null;
-  if (!parsed || parsed.length === 0) return list;
-  // merge-base prints full ids; map them back to the marks' spelling.
-  const back = parsed.map((full) => known.find((c) => full.startsWith(c.toLowerCase()) || full === c) ?? full);
-  return [...back, ...unknown];
+  const parsed = tips ? tips.split('\n').map((x) => x.trim()).filter((x) => known.includes(x)) : [];
+  return { full, tips: parsed.length > 0 ? parsed : known };
+}
+
+/** `git` with `input` on stdin; null when it fails. */
+function gitIn(cwd: string, args: string[], input: string): string | null {
+  try {
+    return execFileSync('git', args, { cwd, input, encoding: 'utf-8', timeout: 3_000, stdio: ['pipe', 'pipe', 'ignore'], maxBuffer: 16 * 1024 * 1024 });
+  } catch { return null; }
 }
 
 /**
