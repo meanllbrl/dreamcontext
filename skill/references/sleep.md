@@ -88,6 +88,8 @@ A due automation checks the sleep lock (`inspectSleepLock`) and defers to the ne
 
 **Apps: sleep writes the lessons, never the data.** What an app learned reaches the Product section, which writes `knowledge/apps/<slug>.md`. Sleep never moves, edits or summarizes an app's data.
 
+**Peer mail is not sleep's.** `state/.peer-mail/` is correspondence between projects, not a digest: the coordinator never drains, consolidates or deletes it.
+
 ## Epoch safety
 
 `sleep start` pins a timestamp epoch; `sleep done` clears only sessions, changes and bookmarks from before it, so sessions that finish during the cycle wait for the next one. Always `sleep start` before dispatching and `sleep done` after.

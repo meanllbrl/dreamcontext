@@ -63,7 +63,7 @@ export const DEFAULT_CHAT_MODE: ChatMode = 'basic';
  * version fails there, and it pins this map to `CHAT_MODE_ROWS[].version` on the client.
  */
 export const MODE_VERSIONS: Record<Exclude<ChatMode, typeof NON_PICKER_MODES[number]>, string> = {
-  basic: '1.0', plan: '2.5', develop: '2.0', train: '0.1',
+  basic: '1.0', plan: '2.6', develop: '2.1', train: '0.2',
 };
 
 /**
