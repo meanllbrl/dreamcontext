@@ -2656,18 +2656,12 @@ export function cleanAskSpec(raw: unknown): { ok: true; spec: SuperAskSpec } | {
   return { ok: true, spec: { ...(title.v ? { title: title.v } : {}), questions, ...(source ? { source } : {}), ...(body ? { body } : {}) } };
 }
 
-/** A card's text that points at CONTENT outside it ("the draft is right above this card", "the
- *  preview in the tab"), never a layout or a comparison word ("the logo above the tabs"): a
- *  pointer word must sit next to the card itself or to the content it names. */
-const CONTENT_WORD = String.raw`(?:tasla[kğ]\p{L}*|draft\p{L}*|önizleme\p{L}*|preview\p{L}*)`;
-const POINTER_WORD = String.raw`(?:yukar[ıi]d\p{L}*|[üu]st[üu]nde\p{L}*|[üu]stte\p{L}*|a[şs]a[ğg][ıi]d\p{L}*|sekme(?:si)?n?de\p{L}*|sahne(?:si)?n?de\p{L}*|above|below|in the (?:tab|stage))`;
+/** A card's text that points at ITSELF as where the content is ("Taslak bu kartın hemen üstünde",
+ *  "the draft is right above this card"): only "this card", never a layout question about cards,
+ *  drafts or previews ("Kartın altında bir not alanı olsun mu?", "the preview above the editor"). */
 const POINTS_AWAY_RES = [
-  // "bu kartın hemen üstünde", "the card above", "above this card"
-  new RegExp(String.raw`kart\p{L}*\s+(?:hemen\s+)?(?:[üu]st[üu]nde|yukar[ıi]s[ıi]nda|alt[ıi]nda|a[şs]a[ğg][ıi]s[ıi]nda)|(?:above|below)\s+(?:this|the)\s+card`, 'iu'),
-  // "Taslak yukarıda", "the draft is above", "the preview in the tab"
-  new RegExp(String.raw`${CONTENT_WORD}[^.!?\n]{0,40}?${POINTER_WORD}`, 'iu'),
-  // "yukarıdaki taslak", "sekmesindeki önizleme", "above draft"
-  new RegExp(String.raw`${POINTER_WORD}[^.!?\n]{0,40}?${CONTENT_WORD}`, 'iu'),
+  /\bbu\s+kart(?:ın|in)\s+(?:hemen\s+)?(?:[üu]st[üu]nde|yukar[ıi]s[ıi]nda|alt[ıi]nda|a[şs]a[ğg][ıi]s[ıi]nda)(?!\p{L})/iu,
+  /\b(?:right\s+|just\s+)?(?:above|below)\s+this\s+(?:card|question)\b/i,
 ];
 
 /**

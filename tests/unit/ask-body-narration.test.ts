@@ -85,7 +85,7 @@ describe('super ask --body: the card carries what it asks about', () => {
 
   it('refuses a card that points above or at a tab without a body, naming --body', () => {
     const spec = (description: string) => ({ questions: [{ question: 'Hocaya 3 mesajlık cevap gönderilsin mi?', description, options: [{ label: 'Gönder' }] }] });
-    for (const d of ['Taslak bu kartın hemen üstünde.', 'Taslak yukarıda.', "To read: 'Cevap' sekmesindeki önizleme.", 'The draft is right above.']) {
+    for (const d of ['Taslak bu kartın hemen üstünde.', 'Taslak bu kartın üstünde duruyor.', 'The draft is right above this card.']) {
       expect(askPointsAway(spec(d))).toContain('--body');
     }
     expect(askPointsAway({ ...spec('Taslak bu kartın hemen üstünde.'), body: DRAFT })).toBeNull();
@@ -94,7 +94,11 @@ describe('super ask --body: the card carries what it asks about', () => {
     // Layout and comparison words are never a pointer (review: a design product asks where things go).
     for (const q of ['Arama çubuğu sekmelerin üstünde mi olsun?', 'Logo en üstte mi kalsın?', 'Kaydet düğmesi aşağıda mı dursun?',
       'Ayarlar sekmesinde yeni bir alan açayım mı?', 'Teklif bütçenin üstünde, kabul edelim mi?', 'Bu iş üstünde çalışayım mı?',
-      'Should the search bar sit above the tabs?', 'Include the churn numbers in the report?', 'Musttekiler listesi kalsın mı?', 'Önizleme sekmesi eklensin mi?']) {
+      'Should the search bar sit above the tabs?', 'Include the churn numbers in the report?', 'Musttekiler listesi kalsın mı?', 'Önizleme sekmesi eklensin mi?',
+      'Hata mesajı kartın altında mı görünsün?', 'Kartın altında bir Gönder düğmesi olsun mu?', 'Kredi kartının üstündeki isim alanı zorunlu olsun mu?',
+      'Önizleme paneli editörün üstünde mi olsun?', 'Should the preview sit above the editor?', 'Taslakta başlık üstte mi olsun?',
+      'Önizlemeyi yeni sekmede mi açalım?', 'Taslakları listede en üstte mi gösterelim?', 'Drafts folder above Inbox in the sidebar?',
+      'Taslak kaydedilince yukarıda bir bildirim çıksın mı?', 'Bu kartın üstündeki ikon kalsın mı?']) {
       expect(askPointsAway({ questions: [{ question: q, options: [{ label: 'Evet' }] }] }), q).toBeNull();
     }
   });
