@@ -11,7 +11,14 @@ import './access.css';
  * Super's Waiting on you. The same card sits in the owner's Telegram: the first answer wins and
  * closes the other. Answering goes with the owner key; nothing else (phone page, queue, dismiss)
  * answers it. A person's words and a draft are shown as text, never as markup.
+ *
+ * An access card grants or refuses DOMAINS (plan izin-domain D7, D8): its labels and descriptions
+ * are built here in the app's language from the card's `domains` ids, never from the server's
+ * Telegram (Turkish) labels.
  */
+/** "Prices, funnel metrics" → "prices, funnel metrics" (acronyms such as LTV stay as written). */
+const lowerFirst = (s: string): string => s.charAt(0).toLocaleLowerCase() + s.slice(1);
+
 export function AccessCards({ cards }: { cards: readonly AccessCardView[] }) {
   if (!cards.length) return null;
   return (
@@ -47,9 +54,28 @@ function AccessCard({ card }: { card: AccessCardView }) {
     }
   };
   const submitTyped = (e: FormEvent) => { e.preventDefault(); if (text.trim()) void answer('typed', text.trim()); };
+  const ids = (card.domains ?? []).map((d) => d.id);
+  const names = ids.map((id) => t(`access.domain.${id}.name`)).join(' + ');
+  const join = (key: 'what' | 'short') => ids.map((id) => t(`access.domain.${id}.${key}`)).join(' + ');
+  const access = card.card === 'access';
+  const label = (c: { choice: CardChoice; label: string }): string => {
+    if (!access) return c.label;
+    if (c.choice === 'always') return t('access.choice.always').replace('{domain}', names);
+    if (c.choice === 'deny') return card.isNew ? t('access.choice.deny.new') : ids.length ? t('access.choice.deny.known').replace('{domain}', names) : t('access.choice.deny.plain');
+    if (c.choice === 'once' || c.choice === 'typed') return t(`access.choice.${c.choice}`);
+    return c.label;
+  };
   const desc = (c: CardChoice): string => {
-    if (c === 'deny') return t(card.isNew ? 'access.card.deny.new' : card.topic ? 'access.card.deny.known' : 'access.card.deny.plain').replace('{name}', first).replace('{topic}', card.topic);
-    return t(`access.card.${c}`).replace('{name}', first).replace('{topic}', card.topic);
+    if (c === 'deny') {
+      if (card.isNew) return t('access.card.deny.new').replace('{name}', first);
+      return ids.length ? t('access.card.deny.domain').replace('{name}', first).replace('{what}', join('short')) : t('access.card.deny.plain');
+    }
+    if (c === 'always') {
+      // A Data grant leaves its sub-domains asking unless the card grants them too (D2).
+      const subs = ids.includes('data') && !ids.includes('data.revenue') && !ids.includes('data.spend') ? ` ${t('access.card.always.subs')}` : '';
+      return t('access.card.always.domain').replace('{name}', first).replace('{what}', join('what')) + subs;
+    }
+    return t(`access.card.${c}`).replace('{name}', first);
   };
 
   return (
@@ -59,7 +85,12 @@ function AccessCard({ card }: { card: AccessCardView }) {
         <span>{` · ${where}${card.isNew && card.card === 'access' ? ` · ${t('access.card.firstTime')}` : ''}`}</span>
       </p>
       {card.words.length > 0 && <p className="acc-card-words">{card.words.join('\n')}</p>}
-      {card.card === 'access' && card.topic && <p className="acc-card-topic">{t('access.card.topic').replace('{topic}', card.topic)}</p>}
+      {access && ids.length > 0 && (
+        <p className="acc-card-topic" data-testid="acc-card-domain">
+          {t('access.card.domain')} <b className="acc-card-domain">{names}</b>
+          {` · ${ids.map((id) => lowerFirst(t(`access.domain.${id}.desc`))).join(' · ')}`}
+        </p>
+      )}
       {card.card === 'request' && card.summary && <p className="acc-card-draft" data-testid="acc-card-summary">{card.summary}</p>}
       {card.card === 'draft' && (
         <>
@@ -83,7 +114,7 @@ function AccessCard({ card }: { card: AccessCardView }) {
           {card.choices.map((c) => (
             <button key={c.choice} type="button" className="acc-choice" disabled={busy}
               onClick={() => (c.choice === 'typed' ? setTyping(true) : void answer(c.choice))} data-testid={`acc-choice-${c.choice}`}>
-              <span className="acc-choice-label">{c.label}</span>
+              <span className="acc-choice-label">{label(c)}</span>
               <span className="acc-choice-desc">{desc(c.choice)}</span>
             </button>
           ))}

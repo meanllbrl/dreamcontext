@@ -140,7 +140,7 @@ beforeEach(async () => {
   tg = new FakeTelegram();
   tg.addBot(TOKEN, BOT);
   answers = []; calls = []; gate = null;
-  scopeSays = { kind: 'info', topic: 'ürün işleri', verdict: 'inside' };
+  scopeSays = { kind: 'info', topic: 'ürün işleri', verdict: 'inside', domains: ['product'] };
   egressSays = { pass: true, why: '' };
   judgeAsks = [];
   _resetAccessMemory();
@@ -277,7 +277,7 @@ describe('a room turn (D4, D5, criterion 3)', () => {
     expect(Number(card.params.chat_id)).toBe(OWNER);
     expect(String(card.params.text)).toContain('yeni ekran ne durumda?');
     const labels = (card.params.reply_markup as { inline_keyboard: { text: string }[][] }).inline_keyboard.flat().map((b) => b.text);
-    expect(labels.some((l) => l.startsWith('Bu konuda hep cevap ver'))).toBe(true);
+    expect(labels).toContain('Hep cevap ver: Ürün ve belgeler');
     expect(labels).toEqual(expect.arrayContaining(['Yalnız bu soruya', 'Kendim yazayım', 'Cevap verme']));
     expect(readRoom(scopeOfContextRoot(root), 'super', GROUP, home).sessions).toBeUndefined();
   });
