@@ -91,7 +91,8 @@ export class SeenBatcher {
 /**
  * Watch the unread rows inside `rootRef` and report the seen ones in batches. `signature` changes
  * whenever the set of unread rows changes (their refs and last ids), so new rows are watched.
- * Only while the page is visible: a window in the background sees nothing.
+ * Only while the page is visible: a window in the background sees nothing. An empty signature
+ * (the caller's feed is not in front) watches nothing.
  */
 export function useSeenPosts(
   rootRef: RefObject<HTMLElement | null>,
@@ -119,7 +120,9 @@ export function useSeenPosts(
   useEffect(() => {
     const root = rootRef.current;
     const b = batcherRef.current;
-    if (!root || !b || !signature || typeof IntersectionObserver === 'undefined') return;
+    // No signature: nothing unread, or the feed is not in front of him; a running dwell stops.
+    if (!signature) { b?.hideAll(); return; }
+    if (!root || !b || typeof IntersectionObserver === 'undefined') return;
     const visibleNow = (): boolean => typeof document === 'undefined' || document.visibilityState !== 'hidden';
     const inView = new Map<string, string>();
     const io = new IntersectionObserver((entries) => {

@@ -77,15 +77,24 @@ export function allPostReadMarks(home: string = homedir()): Record<string, strin
  * Returns whether the mark moved. Never throws on a bad ref (nothing is written).
  */
 export function markPostRead(ref: string, lastEntryId: string, home: string = homedir(), nowMs: number = Date.now()): boolean {
-  return markPostsRead([{ ref, lastId: lastEntryId }], home, nowMs).includes(ref);
+  return markPostsRead([{ ref, lastId: lastEntryId }], home, nowMs, { legacyWatermark: true }).includes(ref);
 }
 
 /**
  * Mark many posts read at once (the feed's "seen on screen" batch): the same rule as
  * {@link markPostRead} for each, the marks file written ONCE. A bad ref or id is skipped, never
  * thrown. Returns the refs whose mark moved.
+ *
+ * `legacyWatermark` (opening a post only): also advance a run's agent watermark. A batch of rows
+ * SEEN in the feed never does: that watermark is per agent, so moving it would read every older,
+ * unseen run of the same agent too (they have no mark of their own and fall back to it).
  */
-export function markPostsRead(items: readonly { ref: string; lastId: string }[], home: string = homedir(), nowMs: number = Date.now()): string[] {
+export function markPostsRead(
+  items: readonly { ref: string; lastId: string }[],
+  home: string = homedir(),
+  nowMs: number = Date.now(),
+  opts: { legacyWatermark?: boolean } = {},
+): string[] {
   const marks = readMarks(home);
   const moved: string[] = [];
   for (const { ref, lastId } of items) {
@@ -97,7 +106,7 @@ export function markPostsRead(items: readonly { ref: string; lastId: string }[],
       marks[ref] = lastId;
       if (!moved.includes(ref)) moved.push(ref);
     }
-    if (where.source === 'run') {
+    if (opts.legacyWatermark && where.source === 'run') {
       try {
         const own = readThread(where.root, where.author, { runId: where.postId })
           .filter((e) => e.id <= lastId)

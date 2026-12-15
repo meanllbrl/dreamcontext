@@ -249,6 +249,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
         intro={channel ? <ChannelIntro channel={channel} onEdit={() => setDialog({ kind: 'details', edit: 'purpose' })} /> : undefined}
         holdSeen={effective.unreadOnly}
         onSeen={markSeen.mutateAsync}
+        watching={shown && (!phone || step === 'feed')}
         empty={effective.unreadOnly ? t('threads.feed.noUnread') : t('threads.feed.empty')}
         composer={channel?.archived ? undefined : <ChannelComposer key={channel?.id ?? 'all'} channel={channel ? { id: channel.id, name: channel.name } : null} short={phone} />}
       />

@@ -87,7 +87,7 @@ const AT_BOTTOM_PX = 48;
  * criterion 14); empty. A new post moves the view to the bottom only when the owner was already
  * there: reading older posts, he stays where he is.
  */
-export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRetry, loading, error = false, intro, empty, composer, holdSeen = false, onSeen }: {
+export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRetry, loading, error = false, intro, empty, composer, holdSeen = false, onSeen, watching = true }: {
   posts: readonly FeedPost[];
   channels: readonly ChannelSummary[];
   selectedRef: string | null;
@@ -106,12 +106,15 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   /** Rows seen on screen long enough (`useSeenPosts`), in one batch: the caller marks them read.
    *  Absent: nothing is watched. */
   onSeen?(items: SeenItem[]): Promise<unknown> | void;
+  /** The feed is in front of him (false: Threads in the background, or a phone thread laid over
+   *  the feed, which stays in the DOM there): nothing counts as seen. */
+  watching?: boolean;
 }) {
   const { t, locale } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   // Seen on screen = read (no click): the unread rows in view long enough go read in one batch.
   const seenRefs = useRef(new Set<string>());
-  useSeenPosts(scrollRef, onSeen ? unreadSignature(posts) : '', (batch: SeenItem[]) => {
+  useSeenPosts(scrollRef, onSeen && watching ? unreadSignature(posts) : '', (batch: SeenItem[]) => {
     for (const i of batch) seenRefs.current.add(i.ref);
     return onSeen?.(batch);
   });
