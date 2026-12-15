@@ -8,7 +8,7 @@ import { getAutomation, listAutomations, readAutomationCache } from '../automati
 import { readMachineIdentity } from '../machine-id.js';
 import { isThreadDayFile, parseDayFile, threadDateStamp, threadReadWatermark, threadSlugDir } from '../automations/threads.js';
 import {
-  feedCutoffDay, openQuestionsByRun, readRunHead, runDocumentPath, runInUnreadWindow, runWindowUnread, toBrainRelative,
+  feedCutoffDay, openQuestionsByRun, readRunHead, runDocumentFile, runInUnreadWindow, runWindowUnread, toBrainRelative,
 } from '../automations/feed.js';
 import { pendingQuestionOfRun } from '../automations/hitl.js';
 import { ownerQuietReader, superJobReader } from '../automations/super-quiet.js';
@@ -76,7 +76,7 @@ export interface HistorySession {
   durationMs: number | null;
   newestId: string | null;
   unread: boolean;
-  /** A run with a published document here (`runDocumentPath`), posted or not. */
+  /** A run with a published document here that says more than its answer (`runDocumentFile`), posted or not. */
   hasDocument?: boolean;
   /** That document, as a tile: brain-relative path, name, and its opening sentence. */
   document?: { path: string; name: string; head?: string };
@@ -526,7 +526,8 @@ function collect(contextRoot: string, slug: string, opts: ListHistoryOptions): C
             if (body) rows.splice(after < 0 ? rows.length : after, 0, body);
           }
           const chat = opts.audience === 'owner' ? runChatSession(contextRoot, source, runId, home) : null;
-          const docPath = runDocumentPath(contextRoot, run);
+          // Only a document that says more than the answer row above is a file (a one-line answer is a message).
+          const docPath = runDocumentFile(contextRoot, run);
           const docHead = docPath ? readRunHead(contextRoot, run) : null;
           const first = runEntries.find((e) => e.kind === 'system' && e.event === 'started') ?? runEntries[0];
           const request = requestFactsOf(contextRoot, source, runEntries, fileOf, home, superJobOf);

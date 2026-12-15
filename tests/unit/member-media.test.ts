@@ -226,7 +226,7 @@ describe('collectMemberMedia with the real list gate', () => {
     const out = 'automations/output/morning-note';
     const names = ['a.png', 'b.png', 'c.pdf', 'd.md', 'e.html', 'f.csv'];
     for (const n of names) file(`_dream_context/${out}/${n}`);
-    const doc = file(`_dream_context/${out}/run.md`, '# Report\n\nQuiet.\n');
+    const doc = file(`_dream_context/${out}/run.md`, '# Report\n\nQuiet.\n\n## Detail\n\n- nothing moved\n');
     appendThreadEntry(contextRoot, 'morning-note', { runId: RUN, kind: 'system', event: 'started', text: '', via: 'runner', now: new Date(RUN) });
     appendThreadEntry(contextRoot, 'morning-note', { runId: RUN, kind: 'agent', text: 'one', via: 'runner', now: new Date('2026-10-01T08:31:00.000Z'), files: names.slice(0, 3).map((n) => `${out}/${n}`) });
     appendThreadEntry(contextRoot, 'morning-note', { runId: RUN, kind: 'agent', text: 'two', via: 'runner', now: new Date('2026-10-01T08:32:00.000Z'), files: names.slice(3).map((n) => `${out}/${n}`) });
