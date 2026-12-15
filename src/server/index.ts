@@ -416,6 +416,7 @@ import { startClaudeUpdateJob } from './claude-update-job.js';
 import { readyVersionOnDisk, startSelfUpdateJob } from './self-update-job.js';
 import { startCodexEnsureJob } from './codex-ensure-job.js';
 import { warmLoginPath } from '../lib/tool-finder.js';
+import { warmBridgeNodeProbes } from '../lib/t3-bridge/node-floor.js';
 import { startProjectCatchUpJob } from './project-catch-up-job.js';
 import { startBrainAutoSyncJob } from './brain-auto-sync-job.js';
 import { configureMacListener, configurePhoneAppOpen, macSession, registerHandsfreeMacRoutes, verifyAppHostProbeSeam, writeMacServerHint } from './routes/handsfree-mac.js';
@@ -2071,6 +2072,9 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
       startCodexEnsureJob();
       // Asked now, in the background, so no request has to wait for a login shell.
       void warmLoginPath();
+      // A bridge Node's `--version` per candidate, asked now off the request thread (it was the
+      // first tools poll's 300+ ms stall when the server's own Node is under the floor).
+      void warmBridgeNodeProbes().catch(() => undefined);
       // Every registered project follows the CLI on disk, however that CLI got there.
       stopProjectCatchUp = startProjectCatchUpJob();
       // A project whose sleep does not come still reaches the team: a full brain sync once it is a

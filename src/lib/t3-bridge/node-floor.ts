@@ -7,7 +7,7 @@
  *
  * Mirrors the desktop shell's search (`desktop/src-tauri/src/node_runtime.rs`).
  */
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -84,14 +84,31 @@ function probeVersion(path: string): string | null {
   return answer;
 }
 
-/** A Node at the floor for a bridge child, or null. The running Node wins: no second search. */
-export function findBridgeNode(o: NodeSearch = {}): string | null {
-  const execPath = o.execPath ?? process.execPath;
+/**
+ * {@link probeVersion}'s memory filled without blocking the event loop: the server asks this once
+ * at start, so the first `/api/agent/tools` or capabilities poll finds every candidate's answer
+ * and the synchronous start never runs on the request thread.
+ */
+export async function warmBridgeNodeProbes(o: Pick<NodeSearch, 'home' | 'env' | 'version'> = {}): Promise<void> {
   const running = parseNodeVersion(o.version ?? process.version);
-  if (running && meetsBridgeFloor(running)) return execPath;
-  const home = o.home ?? homedir();
-  const env = o.env ?? process.env;
-  const candidates = [
+  if (running && meetsBridgeFloor(running)) return;
+  for (const path of bridgeNodeCandidates(o.home ?? homedir(), o.env ?? process.env)) {
+    let stamp = '';
+    try { const st = statSync(path); stamp = `${st.size}:${st.mtimeMs}`; } catch { continue; }
+    if (probed.get(path)?.stamp === stamp) continue;
+    const answer = await new Promise<string | null>((resolve) => {
+      execFile(path, ['--version'], { encoding: 'utf-8', timeout: 10_000 }, (err, stdout) => resolve(err ? null : String(stdout)));
+    });
+    if (answer === null) continue;
+    if (probed.size > 64) probed.clear();
+    probed.set(path, { stamp, answer });
+    const version = parseNodeVersion(answer);
+    if (version && meetsBridgeFloor(version)) return;
+  }
+}
+
+function bridgeNodeCandidates(home: string, env: NodeJS.ProcessEnv): string[] {
+  return [
     env.DREAMCONTEXT_NODE ?? '',
     join(home, '.dreamcontext', 'node', 'current', 'bin', 'node'),
     ...versionManagerNodes(home, env.NVM_DIR),
@@ -100,7 +117,17 @@ export function findBridgeNode(o: NodeSearch = {}): string | null {
     '/opt/homebrew/opt/node@22/bin/node',
     '/opt/homebrew/bin/node',
     '/usr/local/bin/node',
-  ];
+  ].filter(Boolean);
+}
+
+/** A Node at the floor for a bridge child, or null. The running Node wins: no second search. */
+export function findBridgeNode(o: NodeSearch = {}): string | null {
+  const execPath = o.execPath ?? process.execPath;
+  const running = parseNodeVersion(o.version ?? process.version);
+  if (running && meetsBridgeFloor(running)) return execPath;
+  const home = o.home ?? homedir();
+  const env = o.env ?? process.env;
+  const candidates = bridgeNodeCandidates(home, env);
   const probe = o.probe ?? probeVersion;
   for (const path of candidates) {
     if (!path || !existsSync(path)) continue;

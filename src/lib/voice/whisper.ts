@@ -30,7 +30,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir, cpus } from 'node:os';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { resolveOnPath } from '../git-sync/git.js';
 import { claimOwnedPort } from '../../server/owned-ports.js';
 import { normalizeLanguage } from './languageContext.js';
 import type { WhisperSegment } from './garble.js';
@@ -79,12 +79,9 @@ export interface WhisperInstall {
 /** `which`, without a shell, against the CALLER's environment — so a test can say "this
  *  machine has no whisper" and be believed. Returns null rather than throwing. */
 function which(bin: string, env: NodeJS.ProcessEnv): string | null {
-  try {
-    const out = execFileSync('/usr/bin/which', [bin], { encoding: 'utf-8', env }).trim();
-    return out && existsSync(out) ? out : null;
-  } catch {
-    return null;
-  }
+  // A PATH walk with stat, not `/usr/bin/which`: the capabilities poll reads this, and a child
+  // start per poll held the server's only thread under load.
+  return resolveOnPath(bin, env.PATH ?? '');
 }
 
 /**
