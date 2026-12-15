@@ -2969,6 +2969,16 @@ export function useInlineMedia(
   // player (AgentAudio), mounted by the caller as a portal into the host this pass leaves.
   const [audioSlots, setAudioSlots] = useState<InlineAudioSlot[]>([]);
   const audioMeta = useRef<Map<HTMLElement, { url: string; title: string }>>(new Map());
+  // The audio hosts now on the page, handed to the caller. State only when the set changed (the
+  // layout effect runs every render). Also called after a card is swapped back for a player
+  // (Allow / Show / Try again), which happens outside any render.
+  const syncAudioSlots = (): void => {
+    const now: InlineAudioSlot[] = [];
+    audioMeta.current.forEach((m, host) => { if (host.isConnected) now.push({ host, ...m }); });
+    setAudioSlots((prev) => (prev.length === now.length && prev.every((x, j) => x.host === now[j].host && x.url === now[j].url && x.title === now[j].title) ? prev : now));
+  };
+  const syncRef = useRef(syncAudioSlots);
+  syncRef.current = syncAudioSlots;
   // Listeners on a REUSED element were bound on an earlier render, so they must not close over
   // that render's handlers.
   const live = useRef(handlers);
@@ -3159,6 +3169,8 @@ export function useInlineMedia(
         probe.preload = 'metadata';
         probe.addEventListener('error', () => { audioMeta.current.delete(host); onMediaFailed(host); }, { once: true });
         probe.src = rawUrl(vault, path, live.current.session);
+        // The host is placed by the caller right after this returns; look again then.
+        queueMicrotask(() => syncRef.current());
         return host;
       }
       const el = kind === 'video' ? document.createElement('video') : document.createElement('img');
@@ -3257,11 +3269,7 @@ export function useInlineMedia(
         live.current.onOpen?.(href);
       });
     });
-    // The audio hosts now on the page, handed to the caller. State only when the set changed:
-    // this effect runs every render.
-    const now: InlineAudioSlot[] = [];
-    audioMeta.current.forEach((m, host) => { if (host.isConnected) now.push({ host, ...m }); });
-    setAudioSlots((prev) => (prev.length === now.length && prev.every((x, j) => x.host === now[j].host && x.url === now[j].url && x.title === now[j].title) ? prev : now));
+    syncAudioSlots();
   }); // every render — see this section's header
   return audioSlots;
 }
