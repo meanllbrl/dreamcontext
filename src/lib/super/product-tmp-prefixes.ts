@@ -36,6 +36,7 @@ export const PRODUCT_MKDTEMP_PREFIXES: readonly string[] = [
   'dc-publish-idx-',
   'dc-quick-',
   'dc-room-voice-',
+  'dc-voice-',
   'dc-sign-',
   'dc-slack-icon-',
   'dc-studio-',
