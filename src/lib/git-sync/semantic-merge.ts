@@ -45,6 +45,7 @@ import {
   writeStore,
 } from '../rules-store.js';
 import { MEMORY_TAGS_REL, mergeMemoryTags } from '../memory-tags.js';
+import { RECORDS_REL, parseRecords, type RecordEvent } from '../records-store.js';
 
 /**
  * Deterministic merge engine for the brain-repo sync engine — see
@@ -94,6 +95,8 @@ export type MergeClass =
   | 'person-rules-view'
   /** `core/memory-tags.json`: the tags sidecar, merged per id, newest `at` wins (tombstones included). */
   | 'memory-tags-json'
+  /** `core/records.jsonl` (plan hafiza-yeni-yon D12): the live record events, a union by `eid` (mergeRecordsJsonl). */
+  | 'records-jsonl'
   /**
    * An app's data file under the brain's `apps/` (app-veri-ortak K5): never text-merged. The
    * team's copy goes into the index AND the disk (one side, never a blend), so a push can never
@@ -131,6 +134,7 @@ export function classifyPath(relPath: string): MergeClass {
   if (/^people\/[a-z0-9][a-z0-9-]{0,63}\/rules\.json$/.test(norm)) return 'person-rules-json';
   if (/^people\/[a-z0-9][a-z0-9-]{0,63}\/rules\.md$/.test(norm)) return 'person-rules-view';
   if (norm === MEMORY_TAGS_REL) return 'memory-tags-json';
+  if (norm === RECORDS_REL) return 'records-jsonl';
   if (norm === 'state/.task-objections.json') return 'task-objections-json';
   if (/^state\/[^/]+\.md$/.test(norm)) return 'task-md';
   if (/^knowledge\/features\//.test(norm)) return 'feature-md';
@@ -760,6 +764,36 @@ export function mergeRulesJson(_base: string, ours: string, theirs: string, work
   return { merged: merged ? JSON.stringify(merged) : null };
 }
 
+/** The text between git's conflict markers is a side's line; the markers themselves are not. */
+const CONFLICT_MARKER_RE = /^(?:<{7}|={7}|>{7}|\|{7})(?:\s|$)/;
+
+/**
+ * The live record store (plan hafiza-yeni-yon D12, C4): the union of every side's events by `eid`,
+ * as `mergeRulesStores` unions rule events. Nothing is chosen, so nothing is lost: the fold decides
+ * what is live from the set, whatever the line order. Each side is read whole (a side's last line
+ * is complete in git, so no line counts as an append in flight); conflict markers and lines that are
+ * not an event are left out and counted. Output: one event per line, sorted by (`at`, `eid`).
+ */
+export function mergeRecordsJsonl(_base: string, ours: string, theirs: string, working = ''): { merged: string; dropped: number } {
+  const byEid = new Map<string, RecordEvent>();
+  let dropped = 0;
+  for (const side of [ours, theirs, working]) {
+    if (!side) continue;
+    const lines = side.split('\n').filter((l) => !CONFLICT_MARKER_RE.test(l));
+    const body = lines.join('\n');
+    const parsed = parseRecords(body.endsWith('\n') ? body : `${body}\n`);
+    dropped += parsed.bad.length;
+    for (const e of parsed.events) if (!byEid.has(e.eid)) byEid.set(e.eid, e);
+  }
+  const events = [...byEid.values()].sort((a, b) => {
+    const ta = Date.parse(a.at);
+    const tb = Date.parse(b.at);
+    if (ta !== tb) return ta - tb;
+    return a.eid < b.eid ? -1 : a.eid > b.eid ? 1 : 0;
+  });
+  return { merged: events.map((e) => `${JSON.stringify(e)}\n`).join(''), dropped };
+}
+
 /** The `_dream_context/`-or-not prefix a rules path carries, so its sibling view resolves the same way. */
 function rulesPrefix(relPath: string, rel: string): string {
   const norm = relPath.replace(/\\/g, '/');
@@ -1151,6 +1185,14 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
         if (merged === null) { deferredToHuman.push({ path: relPath, class: cls }); continue; }
         mergedContent = merged;
         notes.push(`${relPath}: memory tags merged per record, the newest write winning.`);
+        break;
+      }
+      case 'records-jsonl': {
+        let working = '';
+        try { working = readFileSync(join(cwd, relPath), 'utf-8'); } catch { working = ''; }
+        const r = mergeRecordsJsonl(base, ours, theirs, working);
+        mergedContent = r.merged;
+        notes.push(`${relPath}: memory records merged by event${r.dropped > 0 ? ` (${r.dropped} unreadable line${r.dropped === 1 ? '' : 's'} left out)` : ''}.`);
         break;
       }
       case 'rules-json':

@@ -311,7 +311,19 @@ export function renderRepeatedErrors(rows: readonly RepeatedError[]): string[] {
 
 // ─── sleep done ─────────────────────────────────────────────────────────────
 
-/** `sleep done`'s list of what this sleep learned, proposed, repeated and escalated, with ids. */
+/**
+ * The ids of the rules still proposed (not active). A sleep never asks about them (hafiza-yeni-yon
+ * D11): `sleep done` holds them in the one `alert:held-rules` alert instead. Never throws.
+ */
+export function heldRuleIds(contextRoot: string, opts: { home?: string } = {}): string[] {
+  try {
+    return storeViews(contextRoot, opts.home ?? homedir(), []).views.filter((v) => v.status === 'proposed').map((v) => v.id);
+  } catch {
+    return [];
+  }
+}
+
+/** `sleep done`'s list of what this sleep learned, proposed, repeated and escalated, with ids. No line asks anything. */
 export function learnedThisSleep(contextRoot: string, epoch: string | null, opts: { home?: string; now?: Date } = {}): string[] {
   const home = opts.home ?? homedir();
   const now = opts.now ?? new Date();
@@ -348,12 +360,11 @@ export function learnedThisSleep(contextRoot: string, epoch: string | null, opts
     return ['Learned this sleep: nothing.'];
   }
   L.push('Learned this sleep:');
-  for (const [label, rows] of [['learned (active)', learned], ['proposed (waits for his word)', proposed], ['changed (show each as its card)', changed], ['repeated', repeated], ['escalated', escalated], ['old text still says the opposite', flags]] as const) {
+  for (const [label, rows] of [['learned (active)', learned], ['proposed (held in one alert for the owner)', proposed], ['changed (show each as its card)', changed], ['repeated', repeated], ['escalated', escalated], ['old text still says the opposite', flags]] as const) {
     if (rows.length === 0) continue;
     L.push(`  ${label}:`);
     for (const r of rows) L.push(`    - ${r}`);
   }
-  if (waiting.length > 0) L.push(`  Waiting for his word: ${waiting.join(', ')}. Show each as its card in the app's chat ({"type":"learned","id":"<id>"}).`);
   if (week) L.push(`  This week he said a stored rule again ${week.sayings} time(s) (${week.repeats} on another occasion): \`dreamcontext learn stats\`.`);
   L.push(...notes.map((n) => `  ${n}`));
   return L;

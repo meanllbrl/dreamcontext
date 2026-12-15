@@ -2,14 +2,18 @@ import { IncomingMessage, ServerResponse } from 'node:http';
 import { dirname } from 'node:path';
 import { readSleepState, writeSleepState } from '../../cli/commands/sleep.js';
 import { withSleepStateLock } from '../../lib/sleep-state-lock.js';
-import { effectiveDebt, resolveSleepThresholds } from '../../lib/sleep-consolidation.js';
+import { effectiveDebt } from '../../lib/sleep-consolidation.js';
 import type { SleepState, SleepThresholds } from '../../lib/sleep-consolidation.js';
-import { readSetupConfig, readBrainLocal, writeBrainLocal, SLEEP_SPECIALISTS } from '../../lib/setup-config.js';
+import {
+  readBrainLocal, writeBrainLocal, SLEEP_SPECIALISTS, resolveAutoSleep, autoSleepOffBlock, triggerNumber,
+} from '../../lib/setup-config.js';
 import { readInstalledSpecialistDefaults } from '../../lib/sleep-settings.js';
 import {
-  currentAutoSleepFingerprint,
   readAutoSleepSidecar,
   liveAutoSleepJob,
+  currentSleepScore,
+  sleepBands,
+  type SleepScore,
 } from '../../lib/auto-sleep.js';
 import { cancelAutoSleep } from '../../lib/auto-sleep-runner.js';
 import { parseJsonBody, sendJson, sendError } from '../middleware.js';
@@ -20,41 +24,46 @@ import type { FieldChange } from '../change-tracker.js';
 const RECALL_MODES = ['haiku', 'raw', 'hybrid', 'off'] as const;
 type RecallMode = typeof RECALL_MODES[number];
 
-/** The persisted state plus the derived effective-debt trio the UI levels on. */
+/** The persisted state plus the sleep score (D8) the UI levels on. */
 export interface SleepStatePayload extends SleepState {
-  /** persisted + provisional — the value directives and the UI threshold on. */
+  /** The sleep score (D8): what the header bar and the Sleep page show. Same value as `score`. */
   effective_debt: number;
+  score: number;
+  score_parts: SleepScore['parts'];
+  /** The score that starts a sleep on this machine: the bar's maximum. */
+  trigger: number;
+  /** Background sleep on this machine. */
+  auto_enabled: boolean;
+  /** The session ledger alone (what `sleep done` resets), kept for the history views. */
+  ledger_debt: number;
   /** Estimated debt for sessions still awaiting analysis (score === null). */
   provisional_debt: number;
   /** How many sessions that estimate covers. */
   pending_sessions: number;
-  /**
-   * The brain's RESOLVED debt ladder. Shipped so the dashboard levels on the
-   * same numbers the hook does instead of its own copy of the constants — that
-   * copy drifted twice before `sleep.thresholds` became tunable at all.
-   */
+  /** Display bands: 40%, 67% and 100% of the trigger (D20). */
   thresholds: SleepThresholds;
 }
 
 /**
- * Decorate the persisted state with the DERIVED effective debt that
- * `getConsolidationDirective` already thresholds on, so the dashboard and the
- * terminal cannot disagree. Claude Code flushes transcripts lazily: until a
- * session's transcript lands, its score is `null` and it contributes ZERO to
- * the persisted ledger, so a raw `debt` under-reads real work for hours.
- *
- * `debt` stays the exact persisted ledger — it is what PATCH writes and what
- * `sleep done` resets. The provisional estimate is display-only and never
- * written to disk (see effectiveDebt in src/lib/sleep-consolidation.ts).
+ * Decorate the persisted state with the sleep score the auto-sleep decision uses, so the
+ * dashboard and the terminal cannot disagree. `debt` stays the exact persisted ledger: it is
+ * what PATCH writes and what `sleep done` resets.
  */
 function withEffectiveDebt(state: SleepState, contextRoot: string): SleepStatePayload {
   const eff = effectiveDebt(state);
+  const auto = resolveAutoSleep(readBrainLocal(dirname(contextRoot)));
+  const score = currentSleepScore(contextRoot, state);
   return {
     ...state,
-    effective_debt: eff.effective,
+    effective_debt: score.score,
+    score: score.score,
+    score_parts: score.parts,
+    trigger: auto.trigger,
+    auto_enabled: auto.enabled,
+    ledger_debt: eff.effective,
     provisional_debt: eff.provisional,
     pending_sessions: eff.pendingCount,
-    thresholds: resolveSleepThresholds(readSetupConfig(dirname(contextRoot))?.sleep),
+    thresholds: sleepBands(auto.trigger),
   };
 }
 
@@ -135,11 +144,7 @@ export async function handleSleepUpdate(
 
 /**
  * GET /api/sleep/auto — this machine's background-sleep setting plus any job.
- *
- * Deliberately reports `consentStale` as a first-class field rather than just
- * `enabled`: a paused brain looks identical to an armed one from the setting
- * alone, and "it says ON but nothing ever runs" is the worst possible state to
- * be silent about.
+ * On by default (D8): no setting means on at the default trigger; an unreadable one reads as off.
  */
 export async function handleSleepAutoGet(
   _req: IncomingMessage,
@@ -149,19 +154,18 @@ export async function handleSleepAutoGet(
 ): Promise<void> {
   const projectRoot = dirname(contextRoot);
   const local = readBrainLocal(projectRoot);
-  const cfg = local?.autoSleep ?? null;
-  const consentStale = !!cfg?.enabled && cfg.approvedFingerprint !== currentAutoSleepFingerprint(projectRoot);
+  const auto = resolveAutoSleep(local);
   sendJson(res, 200, {
-    enabled: !!cfg?.enabled,
-    trigger: cfg?.trigger ?? 'must-sleep',
-    approvedAt: cfg?.approvedAt ?? null,
-    consentStale,
+    enabled: auto.enabled,
+    trigger: auto.trigger,
+    unreadable: !!local?.autoSleep?.unreadable,
+    consentStale: false,
     job: readAutoSleepSidecar(contextRoot),
     jobLive: !!liveAutoSleepJob(contextRoot),
   });
 }
 
-/** PUT /api/sleep/auto — enable/disable, or change the trigger (re-approves). */
+/** PUT /api/sleep/auto — turn it on or off, or change the trigger score. */
 export async function handleSleepAutoPut(
   req: IncomingMessage,
   res: ServerResponse,
@@ -177,36 +181,22 @@ export async function handleSleepAutoPut(
     sendError(res, 400, 'invalid_value', 'enabled must be a boolean.');
     return;
   }
-  const trigger = body.trigger === undefined ? 'must-sleep' : body.trigger;
-  if (trigger !== 'must-sleep' && trigger !== 'sleepy') {
-    sendError(res, 400, 'invalid_value', 'trigger must be "must-sleep" or "sleepy".');
-    return;
-  }
-
   const projectRoot = dirname(contextRoot);
   const local = readBrainLocal(projectRoot) ?? {};
+  const current = resolveAutoSleep(local);
+  const trigger = body.trigger === undefined ? current.trigger : triggerNumber(body.trigger);
+  if (trigger === null) {
+    sendError(res, 400, 'invalid_value', 'trigger must be a whole number from 1 to 1000.');
+    return;
+  }
   if (!body.enabled) {
-    writeBrainLocal(projectRoot, {
-      ...local,
-      ...(local.autoSleep ? { autoSleep: { ...local.autoSleep, enabled: false } } : {}),
-    });
+    // Every off writer writes {enabled:false}: no block would read as on.
+    writeBrainLocal(projectRoot, { ...local, autoSleep: { ...autoSleepOffBlock(local), trigger } });
     sendJson(res, 200, { enabled: false, trigger, consentStale: false });
     return;
   }
-
-  // Store the trigger BEFORE fingerprinting — the fingerprint covers it, so
-  // computing it first would bake in the previous value and read as stale.
-  writeBrainLocal(projectRoot, {
-    ...local,
-    autoSleep: { enabled: true, trigger, approvedAt: new Date().toISOString(), approvedFingerprint: 'pending' },
-  });
-  const fingerprint = currentAutoSleepFingerprint(projectRoot);
-  const approvedAt = new Date().toISOString();
-  writeBrainLocal(projectRoot, {
-    ...(readBrainLocal(projectRoot) ?? {}),
-    autoSleep: { enabled: true, trigger, approvedAt, approvedFingerprint: fingerprint },
-  });
-  sendJson(res, 200, { enabled: true, trigger, approvedAt, consentStale: false });
+  writeBrainLocal(projectRoot, { ...local, autoSleep: { enabled: true, trigger } });
+  sendJson(res, 200, { enabled: true, trigger, consentStale: false });
 }
 
 /**
@@ -236,11 +226,11 @@ export async function handleSleepAutoCancel(
 
 
 /**
- * GET /api/sleep/specialists — what each INSTALLED sleep agent currently declares.
+ * GET /api/sleep/specialists — what the INSTALLED sleep coordinator currently declares.
  *
  * The Settings dropdowns offer "Package default" as the empty option, and a
- * default nobody can see is a setting nobody can reason about: six rows all
- * reading "Package default" tell you the brain is unconfigured, not what it will
+ * default nobody can see is a setting nobody can reason about: a row reading
+ * "Package default" tells you the brain is unconfigured, not what it will
  * actually run. This reports the real frontmatter values so the UI can say
  * "Package default (claude-opus-5)" — the same thing `dreamcontext sleep config`
  * prints in the terminal, from the same source.

@@ -7,9 +7,10 @@ import { relPosix } from './paths.js';
 import fg from './glob.js';
 import { frontmatterList, readFrontmatter } from './frontmatter.js';
 import { splitPaths } from './memory-paths.js';
+import { hasRecordsStore, loadFold, RECORDS_REL } from './records-store.js';
 import { isMemorySeverity, type MemoryRecord, type MemoryScope, type MemorySeverity, type MemoryType } from './memory-record.js';
 import {
-  corpusGate, frontmatterHasTaggedRecord, isGeneratedViewRel, soulBulletRecords, storeHasTaggedRecord, SOUL_REL,
+  alertWhoOf, corpusGate, frontmatterHasTaggedRecord, isGeneratedViewRel, liveIndexRecords, soulBulletRecords, soulOrMemoryBulletTexts, storeHasTaggedRecord, SOUL_REL,
 } from './memory-index.js';
 import { readRuleRecords } from './memory-rules-channel.js';
 import { AGENT_CORE_SKILL } from './catalog.js';
@@ -138,6 +139,9 @@ export interface DocMemory {
   scope: MemoryScope;
   paths: string[];
   severity: MemorySeverity;
+  /** A live record's confidence and last confirmation (plan hafiza-yeni-yon C4/C5); absent elsewhere. */
+  confidence?: number;
+  lastConfirmedAt?: string;
 }
 
 /**
@@ -1473,6 +1477,8 @@ export function buildCorpusWith(
  */
 function memoryLayerOn(contextRoot: string, docs: readonly CorpusDoc[], types: ReadonlySet<CorpusType>, gate: () => string | null): boolean {
   if (docs.some((d) => d.memPaths && splitPaths(d.memPaths).known.length > 0)) return true;
+  // A vault with live records (plan hafiza-yeni-yon C4) runs the layer: its records are docs of their own.
+  if (hasRecordsStore(contextRoot) && loadFold(contextRoot).fold.records.size > 0) return true;
   if (storeHasTaggedRecord(contextRoot, { gate: gate() })) return true;
   if (types.has('knowledge') && types.has('core')) return false;
   return frontmatterHasTaggedRecord(contextRoot);
@@ -1496,7 +1502,29 @@ function recordDoc(r: MemoryRecord, type: CorpusType, path: string, relPath: str
     level: starLevel(`${r.title} ${r.text}`) ?? (r.severity === 'critical' ? 3 : DEFAULT_DOC_LEVEL),
     // A person's own rule (or one from this Mac's personal store) never leaves the machine.
     ...(r.scope !== 'project' ? { cloudOptOut: true } : {}),
-    memory: { id: r.id, type: r.type, scope: r.scope, paths: r.paths, severity: r.severity },
+    memory: {
+      id: r.id, type: r.type, scope: r.scope, paths: r.paths, severity: r.severity,
+      ...(typeof r.confidence === 'number' ? { confidence: r.confidence } : {}),
+      ...(r.lastConfirmedAt ? { lastConfirmedAt: r.lastConfirmedAt } : {}),
+    },
+  };
+}
+
+/** A `2.memory.md` section doc with the bullets a live record superseded taken out (C4); null when nothing is left. */
+function withoutSupersededBullets(doc: CorpusDoc, gone: readonly string[]): CorpusDoc | null {
+  let body = doc.body;
+  for (const t of gone) {
+    const first = t.split('\n', 1)[0]!.trim();
+    if (!first) continue;
+    body = body.split('\n').filter((l) => !l.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').trim().startsWith(first)).join('\n');
+  }
+  if (body === doc.body) return doc;
+  if (!body.trim()) return null;
+  const fields = buildFields({ title: doc.title, description: doc.description, tags: doc.tags, body });
+  return {
+    ...doc, body,
+    tokens: fields.tokens, tokenSet: new Set(fields.tokens), termFreq: fields.termFreq, fieldFreq: fields.fieldFreq,
+    fieldLen: fields.fieldLen, links: fields.links, identityTokens: fields.identityTokens,
   };
 }
 
@@ -1521,7 +1549,30 @@ function applyMemoryLayer(contextRoot: string, docs: CorpusDoc[], types: Readonl
     });
     const soul = join(contextRoot, SOUL_REL);
     for (const r of bullets) {
+      if (r.status !== 'active') continue;
       out.push(recordDoc(r, 'core', soul, SOUL_REL, `0.soul#${r.id}`, r.source.anchor ?? ''));
+    }
+    // Live records (C4): every live fact, value and decision of this vault is one doc; a superseded
+    // one, a check and an alert never are (checks feed sleep, alerts the core).
+    if (types.has('knowledge') && hasRecordsStore(contextRoot)) {
+      const { fold } = loadFold(contextRoot);
+      const recFile = join(contextRoot, RECORDS_REL);
+      for (const r of liveIndexRecords(fold, gate(), alertWhoOf(contextRoot))) {
+        if (r.status !== 'active' || r.type === 'check') continue;
+        out.push(recordDoc(r, 'knowledge', recFile, RECORDS_REL, `record#${r.id}`, ''));
+      }
+      // A 2.memory.md bullet a record replaced leaves its section's doc (its bullet text, not the section).
+      if (fold.supersededBullets.size > 0 && types.has('memory')) {
+        const gone = soulOrMemoryBulletTexts(contextRoot, gate(), new Set(fold.supersededBullets.keys()), fold);
+        if (gone.length > 0) {
+          for (let i = out.length - 1; i >= 0; i--) {
+            const d = out[i]!;
+            if (d.type !== 'memory' || d.relPath.replace(/\\/g, '/') !== 'core/2.memory.md') continue;
+            const next = withoutSupersededBullets(d, gone);
+            if (next === null) out.splice(i, 1); else out[i] = next;
+          }
+        }
+      }
     }
     if (types.has('knowledge')) {
       for (const r of readRuleRecords(contextRoot, gate())) {

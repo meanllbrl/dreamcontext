@@ -37,6 +37,7 @@ import { CONDITION_EXIT_RULE, CONDITION_MCP_LIMIT, CONDITION_RECIPE } from '../l
 import { REACTION_MEANING } from '../lib/telegram/reactions.js';
 import { TELEGRAM_WRITING_RULE } from '../lib/telegram/writing.js';
 import { LEARN_CORE, LEARN_WHEN } from '../lib/learn-instruction.js';
+import { MEMORY_WRITE_LINE } from '../lib/agent-guidance.js';
 
 export const CHAT_MODES = ['basic', 'plan', 'develop', 'train', 'assistant', 'super'] as const;
 export type ChatMode = typeof CHAT_MODES[number];
@@ -62,7 +63,7 @@ export const DEFAULT_CHAT_MODE: ChatMode = 'basic';
  * version fails there, and it pins this map to `CHAT_MODE_ROWS[].version` on the client.
  */
 export const MODE_VERSIONS: Record<Exclude<ChatMode, typeof NON_PICKER_MODES[number]>, string> = {
-  basic: '1.0', plan: '2.5', develop: '2.0', train: '0.1',
+  basic: '1.0', plan: '2.6', develop: '2.1', train: '0.2',
 };
 
 /**
@@ -468,6 +469,9 @@ so a second checkout would fork the brain. Work in the main checkout.
 ${WORKTREE_DECLARE}
 `;
 
+/** The live write door's line (plan hafiza-yeni-yon C6), rendered from its one constant, never copied. */
+const MEMORY_WRITE_BLOCK = `\n${MEMORY_WRITE_LINE}\n`;
+
 /**
  * The system-prompt append for `mode`, or `''` for a mode that adds nothing.
  *
@@ -496,12 +500,12 @@ export function modeBriefing(
   const worktree = opts.worktreeAllowed ? WORKTREE_ALLOWED : WORKTREE_FORBIDDEN;
   switch (mode) {
     case 'plan':
-      return PLAN_BRIEFING;
+      return PLAN_BRIEFING + MEMORY_WRITE_BLOCK;
     case 'develop':
-      return DEVELOP_BRIEFING + worktree;
+      return DEVELOP_BRIEFING + MEMORY_WRITE_BLOCK + worktree;
     case 'train':
       // It carries the same tools as basic, so it carries the same brain-protecting rule.
-      return TRAIN_BRIEFING + worktree;
+      return TRAIN_BRIEFING + MEMORY_WRITE_BLOCK + worktree;
     case 'basic':
       return worktree;
     case 'assistant':
@@ -824,6 +828,7 @@ ${member ? '' : `- A text he approved that has not gone out yet (a message, a po
   ${LEARN_CORE}
   Never stricter than his words. Paste its
   receipt card (\`{"type":"learned","id":"<id>"}\`, or the edit block with its \`"eid"\` whole; Telegram shows it with Geri al); never Claude's or Codex's own memory.
+- ${MEMORY_WRITE_LINE}
 ${member ? '' : `- A global agent (this Mac's; \`agents list\` marks it) is an AI Team member too: \`super team ask\`
   it, never a child or a sub-agent.
 - His correction of how a member works is its own rule: relay it in his words (\`super team ask <member> "…"\`;

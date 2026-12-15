@@ -2345,6 +2345,9 @@ export function useCopyableCodeBlocks(ref: RefObject<HTMLElement | null>): void 
   }); // every render — see this section's header
 }
 
+/** One audio file in the text: the element this pass left, and what the player needs. */
+export interface InlineAudioSlot { host: HTMLElement; url: string; title: string }
+
 // ─── Clickable file paths in an answer ───────────────────────────────────────────────
 
 /**
@@ -2939,7 +2942,7 @@ export function useInlineMedia(
     /** The chat session these references were written in (its worktree resolves them). */
     session?: string | null;
   } = {},
-): void {
+): InlineAudioSlot[] {
   // Which project's files these references name. Read here, in the hook, and threaded into the
   // module-level `rawUrl` below — the effect it feeds runs on every render, so it always builds
   // its `src` against the project whose transcript is on screen.
@@ -2962,6 +2965,20 @@ export function useInlineMedia(
   // finished clip at all; this covers the ones that do — a reference in the paragraph still
   // being typed, or a block whose markdown genuinely changed.
   const cache = useRef<Map<string, HTMLElement>>(new Map());
+  // An audio file is not an `<audio controls>`: its host is drawn by the shared voice-message
+  // player (AgentAudio), mounted by the caller as a portal into the host this pass leaves.
+  const [audioSlots, setAudioSlots] = useState<InlineAudioSlot[]>([]);
+  const audioMeta = useRef<Map<HTMLElement, { url: string; title: string }>>(new Map());
+  // The audio hosts now on the page, handed to the caller. State only when the set changed (the
+  // layout effect runs every render). Also called after a card is swapped back for a player
+  // (Allow / Show / Try again), which happens outside any render.
+  const syncAudioSlots = (): void => {
+    const now: InlineAudioSlot[] = [];
+    audioMeta.current.forEach((m, host) => { if (host.isConnected) now.push({ host, ...m }); });
+    setAudioSlots((prev) => (prev.length === now.length && prev.every((x, j) => x.host === now[j].host && x.url === now[j].url && x.title === now[j].title) ? prev : now));
+  };
+  const syncRef = useRef(syncAudioSlots);
+  syncRef.current = syncAudioSlots;
   // Listeners on a REUSED element were bound on an earlier render, so they must not close over
   // that render's handlers.
   const live = useRef(handlers);
@@ -3098,43 +3115,15 @@ export function useInlineMedia(
     };
 
     /** The element a path deserves, wired to fall back to the card if it can't load. */
-    const buildMedia = (path: string): HTMLElement => {
+    const buildMedia = (path: string, title = ''): HTMLElement => {
       // Already built one for this path and it is off the page? Put THAT one back — same
       // resource, same buffer, same playhead, no request. A still-connected one means the
       // answer references the file twice, which needs a second element of its own.
       const kept = cache.current.get(path);
       if (kept && !kept.isConnected) return kept;
 
-      const kind = inlineMediaKind(path);
-      const el = kind === 'video' ? document.createElement('video')
-        : kind === 'audio' ? document.createElement('audio')
-          : document.createElement('img');
-      el.className = `chat-md-media chat-md-${kind ?? 'image'}`;
-      el.setAttribute('data-chat-media', '1');
-      if (el instanceof HTMLVideoElement || el instanceof HTMLAudioElement) {
-        el.controls = true;
-        el.preload = 'metadata';
-      } else {
-        // An answer can reference a dozen screenshots, and a transcript scrolled away from
-        // holds every one of them decoded in memory. `lazy` defers the fetch until the image
-        // is near the viewport; `async` keeps the decode off the main thread so a large PNG
-        // landing mid-stream doesn't drop the frame the token was being painted in.
-        el.loading = 'lazy';
-        el.decoding = 'async';
-        // Reserve the box BEFORE the bits arrive, so a revealed block does not grow under a
-        // reader who has scrolled up (see `mediaBoxes`). The attributes only supply an aspect
-        // ratio here — `.chat-md-image` keeps `width/height: auto` under its two caps, so the
-        // used size is still decided by the column and `max-height`, exactly as before.
-        const box = knownMediaBox(vault, path);
-        if (box) { el.width = box.w; el.height = box.h; }
-        // First sight of this image (or a file that changed shape) teaches THIS project's
-        // cache, so the next transcript that mounts it reserves the right box from the start.
-        el.addEventListener('load', () => {
-          rememberMediaBox(vault, path, el.naturalWidth, el.naturalHeight);
-        });
-        el.addEventListener('click', () => live.current.onOpen?.(path));
-      }
-      el.addEventListener('error', () => {
+      /** A media element failed: ask the endpoint WHY and swap `el` for the matching card. */
+      const onMediaFailed = (el: HTMLElement): void => {
         // Never hand a failed element back out of the cache: its error listener is `once`, so
         // a reused one would sit there broken instead of offering Allow/Open again.
         if (cache.current.get(path) === el) cache.current.delete(path);
@@ -3165,7 +3154,52 @@ export function useInlineMedia(
           .then(({ reason, grantPath }) => {
             if (el.isConnected) el.replaceWith(buildFallback(path, reason, grantPath));
           });
-      }, { once: true });
+      };
+      const kind = inlineMediaKind(path);
+      if (kind === 'audio') {
+        const host = document.createElement('div');
+        host.className = 'chat-md-audio-host';
+        host.setAttribute('data-chat-media', '1');
+        audioMeta.current.set(host, { url: rawUrl(vault, path, live.current.session), title: title.trim() || basenameOf(path) });
+        if (cache.current.size >= MEDIA_KEEP_MAX) cache.current.delete(cache.current.keys().next().value as string);
+        cache.current.set(path, host);
+        // A file the page cannot load (consent, gone, unreachable) gets the same Allow / Open
+        // card as any media: a detached probe reports it, the host is swapped for the card.
+        const probe = new Audio();
+        probe.preload = 'metadata';
+        probe.addEventListener('error', () => { audioMeta.current.delete(host); onMediaFailed(host); }, { once: true });
+        probe.src = rawUrl(vault, path, live.current.session);
+        // The host is placed by the caller right after this returns; look again then.
+        queueMicrotask(() => syncRef.current());
+        return host;
+      }
+      const el = kind === 'video' ? document.createElement('video') : document.createElement('img');
+      el.className = `chat-md-media chat-md-${kind ?? 'image'}`;
+      el.setAttribute('data-chat-media', '1');
+      if (el instanceof HTMLVideoElement || el instanceof HTMLAudioElement) {
+        el.controls = true;
+        el.preload = 'metadata';
+      } else {
+        // An answer can reference a dozen screenshots, and a transcript scrolled away from
+        // holds every one of them decoded in memory. `lazy` defers the fetch until the image
+        // is near the viewport; `async` keeps the decode off the main thread so a large PNG
+        // landing mid-stream doesn't drop the frame the token was being painted in.
+        el.loading = 'lazy';
+        el.decoding = 'async';
+        // Reserve the box BEFORE the bits arrive, so a revealed block does not grow under a
+        // reader who has scrolled up (see `mediaBoxes`). The attributes only supply an aspect
+        // ratio here — `.chat-md-image` keeps `width/height: auto` under its two caps, so the
+        // used size is still decided by the column and `max-height`, exactly as before.
+        const box = knownMediaBox(vault, path);
+        if (box) { el.width = box.w; el.height = box.h; }
+        // First sight of this image (or a file that changed shape) teaches THIS project's
+        // cache, so the next transcript that mounts it reserves the right box from the start.
+        el.addEventListener('load', () => {
+          rememberMediaBox(vault, path, el.naturalWidth, el.naturalHeight);
+        });
+        el.addEventListener('click', () => live.current.onOpen?.(path));
+      }
+      el.addEventListener('error', () => onMediaFailed(el), { once: true });
       el.src = rawUrl(vault, path, live.current.session);
       // Cap what a single message can keep alive: a detached clip still holds its buffer, and
       // an answer with two dozen screenshots should not pin all of them off-screen. Oldest out.
@@ -3224,7 +3258,7 @@ export function useInlineMedia(
     root.querySelectorAll<HTMLAnchorElement>('a:not([data-chat-media])').forEach((a) => {
       const href = normalizeDrivePath(a.getAttribute('href') ?? '');
       if (!isLocalRef(href)) return;
-      if (inlineMediaKind(href)) { a.replaceWith(buildMedia(href)); return; }
+      if (inlineMediaKind(href)) { a.replaceWith(buildMedia(href, a.textContent ?? '')); return; }
       // Kept in place (rather than swapped for `buildPathChip`) so the author's own link text
       // survives — `[the handbook](handbook.pdf)` should still read "the handbook".
       a.setAttribute('data-chat-media', '1');
@@ -3235,5 +3269,7 @@ export function useInlineMedia(
         live.current.onOpen?.(href);
       });
     });
+    syncAudioSlots();
   }); // every render — see this section's header
+  return audioSlots;
 }

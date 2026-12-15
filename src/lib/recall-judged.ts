@@ -33,6 +33,8 @@ import {
   DELIVER_MIN, JUDGE_TIMEOUT_MS, decide, pickPrompt, runJudge, searchPrompt,
   type JudgeCandidate, type JudgeDecision, type LateJudgeCall, type PickLevel, type RunJudgeOpts, type WhenLinesOf,
 } from './recall-judge.js';
+import { eventsForTurn, isLineageTurn, scopeIndexOf, scopedShortlist } from './recall-scope.js';
+import { hasRecordsStore, loadFold, type Fold } from './records-store.js';
 
 /** The shortlist rule, as measured (u25p10). */
 export const LIST_MAIN = 25;
@@ -67,6 +69,12 @@ export interface ShortlistOpts {
    * with no model loaded.
    */
   turn?: boolean;
+  /**
+   * Plan hafiza-yeni-yon C5 (read by the event scope, Lane R): the event path served last in this session
+   * (`guide-served` `last`), and the record ids its session-start core already carried (`core-served`).
+   */
+  lastEvent?: string | null;
+  coreIds?: ReadonlySet<string>;
 }
 
 /**
@@ -137,8 +145,20 @@ export interface ShortlistDoc {
   tags: string[];
   /** The body's length in UTF-16 code units (what `body.length` was). */
   bodyChars: number;
-  /** The passage the judge reads ({@link passageOf}). */
+  /** The passage the judge reads ({@link passageOf}); a record with a chain reads its chain here. */
   section: { heading: string; text: string };
+  /** A live record's confidence (0-1) and last confirmation (C5); absent on files and from an older server. */
+  confidence?: number;
+  lastConfirmedAt?: string;
+  /** A record's chain (D17), newest first, one line per link; absent when it replaced nothing. */
+  chain?: string[];
+}
+
+/** How the turn's candidates were scoped (C5): the event paths, the code's confidence, and whether they narrowed it. */
+export interface ShortlistScope {
+  paths: string[];
+  confidence: number;
+  scoped: boolean;
 }
 
 export interface Shortlist {
@@ -156,6 +176,26 @@ export interface Shortlist {
   /** Every key's doc and passage, in `keys` order (pairs, so it survives JSON with its order). */
   docs: [string, ShortlistDoc][];
   ms: number;
+  /** The event scope of a turn (C5); absent off a turn and from an older server. */
+  scope?: ShortlistScope;
+}
+
+/** The longest event path and the most core ids a shortlist request may carry (C5). */
+export const SCOPE_EVENT_MAX_CHARS = 200;
+export const SCOPE_CORE_IDS_MAX = 5_000;
+
+/**
+ * A shortlist request's scope fields (C5) as the server and the recall worker read them: a string event path
+ * and a list of string ids, each bounded. Anything else reads as absent (an older hook sends neither).
+ */
+export function scopeArgsFromWire(body: Record<string, unknown>): { lastEvent?: string; coreIds?: Set<string> } {
+  const out: { lastEvent?: string; coreIds?: Set<string> } = {};
+  if (typeof body.lastEvent === 'string' && body.lastEvent.trim() && body.lastEvent.length <= SCOPE_EVENT_MAX_CHARS) out.lastEvent = body.lastEvent;
+  if (Array.isArray(body.coreIds)) {
+    const ids = body.coreIds.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 300).slice(0, SCOPE_CORE_IDS_MAX);
+    if (ids.length > 0) out.coreIds = new Set(ids);
+  }
+  return out;
 }
 
 /** Parse a shortlist that came over the wire; null when anything is off (the caller then builds its own). */
@@ -173,14 +213,23 @@ export function shortlistFromWire(raw: unknown): Shortlist | null {
     if (!d || typeof d.type !== 'string' || typeof d.path !== 'string' || typeof d.relPath !== 'string'
       || typeof d.slug !== 'string' || typeof d.title !== 'string' || typeof d.description !== 'string'
       || !strs(d.tags) || typeof d.bodyChars !== 'number' || !sec || typeof sec.heading !== 'string' || typeof sec.text !== 'string') return null;
+    // C5's fields: a server older than them sends none, and a field of the wrong type is read as absent.
+    const confidence = typeof d.confidence === 'number' && Number.isFinite(d.confidence) ? { confidence: d.confidence } : {};
+    const lastConfirmedAt = typeof d.lastConfirmedAt === 'string' && !Number.isNaN(Date.parse(d.lastConfirmedAt)) ? { lastConfirmedAt: d.lastConfirmedAt } : {};
+    const chain = strs(d.chain) && d.chain.length > 0 ? { chain: d.chain } : {};
     docs.push([pair[0], {
       type: d.type as CorpusDoc['type'], path: d.path, relPath: d.relPath, slug: d.slug, title: d.title,
       description: d.description, tags: d.tags, bodyChars: d.bodyChars, section: { heading: sec.heading, text: sec.text },
+      ...confidence, ...lastConfirmedAt, ...chain,
     }]);
   }
   // A server older than the e5 health guard sends no `e5`: left absent, the hook labels it out of date (D12).
   const e5 = s.e5 === 'ok' || s.e5 === 'broken' || s.e5 === 'off' ? { e5: s.e5 as E5State } : {};
-  return { keys: s.keys, strong: s.strong, channel: s.channel, ...e5, docs, ms: typeof s.ms === 'number' ? s.ms : 0 };
+  const sc = s.scope as Record<string, unknown> | undefined;
+  const scope = sc && typeof sc === 'object' && strs(sc.paths) && typeof sc.confidence === 'number' && typeof sc.scoped === 'boolean'
+    ? { scope: { paths: sc.paths, confidence: sc.confidence, scoped: sc.scoped } }
+    : {};
+  return { keys: s.keys, strong: s.strong, channel: s.channel, ...e5, docs, ms: typeof s.ms === 'number' ? s.ms : 0, ...scope };
 }
 
 /** Best-section similarity per doc over one dense index. */
@@ -242,6 +291,8 @@ export interface TurnParts {
   e5: E5State;
   /** A finished task (done- or cancelled-kind under the vault's own statuses): never an e5 addition. */
   isTerminalKey: (key: string) => boolean;
+  /** The keyword channel's raw score per key over the turn (the event scope's relevance floor reads it). */
+  wordScores: Map<string, number>;
 }
 
 /**
@@ -257,7 +308,10 @@ export async function judgeTurnLists(query: string, prev: string | null, corpus:
 
   const search = (q: string) => bm25Search(q, corpus, BM25_DEPTH, { now, collapseFamilies: true, snippets: false, ...(o.questions ? { questions: o.questions } : {}) })
     .filter((h) => ok(h.doc));
-  const words = search(query).map((h) => docKey(h.doc));
+  const wordHits = search(query);
+  const words = wordHits.map((h) => docKey(h.doc));
+  const wordScores = new Map<string, number>();
+  for (const h of wordHits) { const k = docKey(h.doc); if (!wordScores.has(k)) wordScores.set(k, h.score); }
   const wordsPrev = q2 ? search(q2).map((h) => docKey(h.doc)) : [];
 
   const excluded = new Set(DENSE_EXCLUDED_TYPES);
@@ -316,7 +370,7 @@ export async function judgeTurnLists(query: string, prev: string | null, corpus:
     defs ??= loadStatuses(root);
     return isTerminal(defs, d.status);
   };
-  return { lists: { words, wordsPrev, dense }, cloud, cloudPrev, channel, seq, e5, isTerminalKey };
+  return { lists: { words, wordsPrev, dense }, cloud, cloudPrev, channel, seq, e5, isTerminalKey, wordScores };
 }
 
 /**
@@ -341,17 +395,41 @@ export async function judgeShortlist(query: string, prev: string | null, corpus:
     strong = top([words, wordsPrev]);
   }
   const byKey = new Map(corpus.map((d) => [docKey(d), d]));
+  // Plan hafiza-yeni-yon C5: a turn's candidates are scoped by its event paths (all three turn callers come
+  // through here); with no confident scope they are the list above minus superseded and core ids.
+  let chains = new Map<string, string[]>();
+  let scope: ShortlistScope | undefined;
+  if (o.turn) {
+    let fold: Fold | null = null;
+    try { fold = hasRecordsStore(root) ? loadFold(root).fold : null; } catch { fold = null; }
+    const turnScope = eventsForTurn(query, o.lastEvent ?? null, scopeIndexOf(corpus));
+    const s = scopedShortlist({
+      base: { keys, strong }, scores: p.wordScores, docs: byKey, scope: turnScope, fold,
+      coreIds: o.coreIds ?? new Set<string>(), lineage: isLineageTurn(query), now: o.now ?? new Date(),
+    });
+    keys = s.keys;
+    strong = s.strong;
+    chains = s.chains;
+    // Only a turn that found a path says so: a vault with no tagged record sends the base list's exact wire.
+    if (turnScope.paths.length > 0) scope = { paths: turnScope.paths, confidence: turnScope.confidence, scoped: s.scoped };
+  }
   const docs: [string, ShortlistDoc][] = [];
   for (const k of keys) {
     const d = byKey.get(k);
     if (!d) continue;
+    const chain = chains.get(k);
+    const m = d.memory;
     docs.push([k, {
       type: d.type, path: d.path, relPath: d.relPath, slug: d.slug, title: d.title,
       description: d.description ?? '', tags: d.tags, bodyChars: d.body.length,
-      section: passageOf(d, query, p.seq.get(k) ?? null),
+      // A record with a chain is read as its chain (D17): the current value, then what it replaced and why.
+      section: chain ? { heading: '', text: chain.join('\n').slice(0, PASSAGE_CHARS) } : passageOf(d, query, p.seq.get(k) ?? null),
+      ...(typeof m?.confidence === 'number' ? { confidence: m.confidence } : {}),
+      ...(m?.lastConfirmedAt ? { lastConfirmedAt: m.lastConfirmedAt } : {}),
+      ...(chain ? { chain } : {}),
     }]);
   }
-  return { keys, strong, channel: p.channel, e5: p.e5, docs, ms: Date.now() - t0 };
+  return { keys, strong, channel: p.channel, e5: p.e5, docs, ms: Date.now() - t0, ...(scope ? { scope } : {}) };
 }
 
 /** The search text of a turn: his words, then the subject the turn points at (judgedRecall's rule). */
@@ -470,7 +548,11 @@ export async function judgedRecall(query: string, prev: string | null, corpus: C
   for (const k of keys) {
     const doc = byKey.get(k);
     if (!doc) continue;
-    cands.push({ key: k, relPath: doc.relPath, title: doc.title, description: doc.description, section: doc.section });
+    cands.push({
+      key: k, relPath: doc.relPath, title: doc.title, description: doc.description, section: doc.section,
+      ...(typeof doc.confidence === 'number' ? { confidence: doc.confidence } : {}),
+      ...(doc.lastConfirmedAt ? { lastConfirmedAt: doc.lastConfirmedAt } : {}),
+    });
   }
   const prompt = o.search
     ? searchPrompt(query, cands, o.whenLines ?? (() => null))
