@@ -66,7 +66,10 @@ export async function speakToFile(
   try {
     writeFileSync(wav, r.wav);
     const run = spawnSync(ffmpeg!, ['-hide_banner', '-loglevel', 'error', '-y', '-i', wav, ...FILE_FORMATS[ext]!, path], { stdio: 'ignore', timeout: FFMPEG_TIMEOUT_MS * 4 });
-    if (run.status !== 0) return fail('failed');
+    if (run.status !== 0) {
+      try { unlinkSync(path); } catch { /* never written */ }
+      return fail('failed');
+    }
   } finally {
     try { unlinkSync(wav); } catch { /* gone */ }
     try { rmdirSync(dir); } catch { /* gone */ }
