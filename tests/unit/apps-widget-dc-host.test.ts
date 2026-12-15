@@ -15,7 +15,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { addVault, listVaults } from '../../src/lib/vaults.js';
 import { dcSourceKey, placeDcWidget, readWidgetStore, setDcKey, unplaceDcWidget } from '../../src/lib/apps/widget/store.js';
 import { phoneWidgetRows, setBoardDepsForTests, THREADS_PAYLOAD_MAX } from '../../src/server/apps/widget-board.js';
-import type { FeedPost } from '../../src/lib/threads/feed.js';
+import type { PhoneAgentRow } from '../../src/lib/super/phone-agents.js';
 import { phoneGate } from '../../src/server/middleware.js';
 import { emptySuperState } from '../../src/lib/super/types.js';
 
@@ -201,79 +201,68 @@ describe('G6: dreamcontext widgets on the phone host', () => {
   });
 });
 
-// ─── threads-widget T4: the Threads source on the phone host ────────────────
+// ─── threads-sohbet-listesi C2: the agents widget on the phone host (the old Threads key) ───
 
 const KEY_T = 'T'.repeat(43);
-const REF_OK = 'alpha:darwin:2026-12-12T11:00:00.000Z';
+const fig = { shape: 2, color: 3 } as const;
 
-function post(o: Partial<FeedPost> & { ref: string; project: string; who: string; slug: string }): FeedPost {
-  return {
-    ref: o.ref, project: o.project, author: { kind: 'member', slug: o.slug, name: o.who, ...(o.author ?? {}) } as FeedPost['author'],
-    source: 'post', title: o.title ?? 'A title', body: o.body ?? 'Body text', files: o.files, priority: o.priority ?? 'normal',
-    postKind: null, channel: null, channelArchived: false, at: o.at ?? '2026-12-12T11:00:00.000Z', unread: true,
-    replies: [], handed: [], said: [], last: o.last ?? o.at ?? '2026-12-12T11:00:00.000Z', lastId: 'x',
-  } as FeedPost;
+function agentRow(o: Partial<PhoneAgentRow> & Pick<PhoneAgentRow, 'name' | 'vault'>): PhoneAgentRow {
+  return { kind: 'member', slug: o.name.toLowerCase(), unread: 0, asking: false, at: 0, ...o };
 }
 
-describe('threads-widget T4: the Threads source on the phone host', () => {
-  let scans: number;
+describe('threads-sohbet-listesi C2: the agents answer on the phone host', () => {
+  let reads: string[][];
   let imageJobs: number;
-  let unread: FeedPost[];
+  let rows: PhoneAgentRow[];
 
   beforeEach(() => {
-    scans = 0;
+    reads = [];
     imageJobs = 0;
-    unread = [
-      post({ ref: REF_OK, project: 'alpha', who: 'Darwin', slug: 'darwin', priority: 'priority', title: 'Picture ready', body: '**Look** at `this` and [the link](https://x.example/secret)\n' + 'word '.repeat(80), files: ['state/assets/shot.png'], author: { photo: { slug: 'darwin', stamp: 1 } } as never }),
-      post({ ref: 'beta:conor:2026-12-12T10:00:00.000Z', project: 'beta', who: 'Conor', slug: 'conor', files: ['knowledge/brief-secret-name.pdf'] }),
-      post({ ref: 'not a ref', project: 'beta', who: 'Atlas', slug: 'atlas', at: '2026-12-12T09:00:00.000Z' }),
+    rows = [
+      agentRow({ name: 'alpha', vault: 'alpha', kind: 'super', slug: 'super', asking: true, at: 5, logo: 3 }),
+      agentRow({ name: 'Darwin', vault: 'alpha', unread: 2, at: 9, photo: 4, face: fig }),
+      agentRow({ name: 'Conor', vault: 'beta', at: 7, face: fig }),
+      agentRow({ name: 'Plain', vault: 'beta', at: 1 }),
     ];
     setBoardDepsForTests({
       home: () => home, apps: () => [], vaults: () => listVaults(home), exposed: (n) => exposed.has(n),
       fixedHost: () => fixed, phoneOrigin: () => 'https://phone.example.dreamcontext.app',
       readSuper: async () => ({ ...emptySuperState(), session: 'S', enabled: true }) as never, superMtime: () => 1, now: () => clock,
-      threadsUnread: () => { scans++; return unread; },
-      threadImage: async (src) => { imageJobs++; return src.kind === 'photo' ? 'data:image/jpeg;base64,AAAA' : src.kind === 'attach' ? 'data:image/png;base64,BBBB' : null; },
-      refOk: (r) => r.startsWith('alpha:') || r.startsWith('beta:'),
+      agentRows: async (vs) => { reads.push(vs.map((v) => v.name)); return rows.filter((r) => vs.some((v) => v.name === r.vault)); },
+      faceImage: async (src) => { imageJobs++; return src.kind === 'photo' ? 'data:image/png;base64,UE5H' : `/Users/someone/${'secret'}.png`; },
     });
     placeDcWidget(home, 'threads', 'threads', 'medium');
     setDcKey(home, 'threads', KEY_T);
   });
 
-  it('threads.json: count, faces and posts; no path, file name or body past the snippet; refs only when they parse', async () => {
+  it('AC2: his existing key answers the agents model (v1, so his copy reads it); names and counts only, no path', async () => {
     const r = await hit('/__widget/threads.json', { key: KEY_T });
     expect(r.status).toBe(200);
-    expect(r.body).toMatchObject({ v: 1, app: { name: 'dreamcontext' }, widget: { id: 'threads' }, threads: { count: 3, priority: true, more: 0 } });
-    const t = r.body.threads as { faces: Array<Record<string, unknown>>; posts: Array<Record<string, unknown>> };
-    expect(t.faces.map((f) => f.who)).toEqual(['Darwin', 'Conor', 'Atlas']);
-    expect(t.faces[0]).toMatchObject({ n: 1, priority: true, open: REF_OK, attach: { kind: 'image' }, look: { img: expect.any(String) } });
-    expect(t.faces[1]).toMatchObject({ attach: { kind: 'file', ext: 'pdf' } });
-    // A ref that does not parse is dropped; the script then opens Unreads.
-    expect(t.faces[2].open).toBeUndefined();
-    expect(t.posts[2].ref).toBeUndefined();
-    expect(String(t.posts[0].snippet).length).toBeLessThanOrEqual(140);
-    expect(r.text).not.toMatch(/state\/assets|shot\.png|brief-secret-name|https:\/\/x\.example|\*\*Look/);
-    // Only JPEG data URIs are sent: the attach picture (png) is dropped, the photo kept.
-    const imgs = r.body.imgs as Record<string, string>;
-    expect(Object.values(imgs)).toEqual(['data:image/jpeg;base64,AAAA']);
-    expect((t.faces[0].attach as { img?: string }).img).toBeDefined();
-    expect(imgs[(t.faces[0].attach as { img: string }).img]).toBeUndefined();
-    expect((await hit('/__widget/summary.json', { key: KEY_T })).body).toMatchObject({ widget: { id: 'threads' }, threads: { count: 3 } });
+    expect(r.body).toMatchObject({ v: 1, kind: 'agents', app: { name: 'dreamcontext' }, widget: { id: 'threads', title: 'Agents' } });
+    const a = r.body.agents as { faces: Array<Record<string, unknown>>; more: number };
+    expect(a.faces.map((f) => f.name)).toEqual(['alpha', 'Darwin', 'Conor', 'Plain']);
+    expect(a.faces[0]).toMatchObject({ kind: 'super', asking: true, n: 0, open: '#chat/alpha/super' });
+    expect(a.faces[1]).toMatchObject({ kind: 'member', n: 2, open: '#chat/alpha/member/darwin', look: { img: expect.any(String), figure: fig } });
+    expect(a.faces[2].look).toMatchObject({ figure: fig });
+    // Only round PNGs are sent: the logo answer that was not one leaves no key behind.
+    expect(Object.values(r.body.imgs as object)).toEqual(['data:image/png;base64,UE5H']);
+    expect((a.faces[0].look as { img?: string }).img).toBeUndefined();
+    expect(r.text).not.toMatch(/\/Users\/|secret/);
+    // The copy already on his phone draws the same agents from `threads`: initials only, no posts.
+    expect(r.body.threads).toMatchObject({ count: 4, priority: true, more: 0, posts: [] });
+    expect((r.body.threads as { faces: Array<{ look: object }> }).faces.every((f) => Object.keys(f.look).sort().join() === 'initials,tone')).toBe(true);
+    expect((await hit('/__widget/summary.json', { key: KEY_T })).body).toMatchObject({ widget: { id: 'threads' }, kind: 'agents' });
   });
 
-  it('the phone host scans exposed projects only', async () => {
-    let view: readonly string[] | null | undefined;
-    setBoardDepsForTests({
-      home: () => home, apps: () => [], vaults: () => listVaults(home), exposed: (n) => exposed.has(n),
-      fixedHost: () => true, phoneOrigin: () => 'https://phone.example.dreamcontext.app', now: () => clock,
-      threadsUnread: (v) => { view = v; return []; }, threadImage: async () => null, refOk: () => true,
-    });
+  it('AC1: the phone host reads exposed projects only', async () => {
     exposed = new Set(['beta']);
-    expect((await hit('/__widget/threads.json', { key: KEY_T })).body).toMatchObject({ threads: { count: 0, faces: [] } });
-    expect(view).toEqual(['beta']);
+    const r = await hit('/__widget/threads.json', { key: KEY_T });
+    expect((r.body.agents as { faces: Array<{ name: string }> }).faces.map((f) => f.name)).toEqual(['Conor', 'Plain']);
+    expect(reads).toEqual([['beta']]);
+    expect(r.text).not.toContain('Darwin');
   });
 
-  it('one identical 404 for every other mix, and no scan or image work behind it', async () => {
+  it('AC2: one identical 404 for every other mix (wrong key, removed widget, temporary host), and no read or image work behind it', async () => {
     const cases: Array<[string, string]> = [
       ['/__widget/threads.json', 'Z'.repeat(43)],
       ['/__widget/threads.json', KEY_A],
@@ -289,35 +278,40 @@ describe('threads-widget T4: the Threads source on the phone host', () => {
     exposed = new Set(['alpha', 'beta']);
     unplaceDcWidget(home, 'threads', 'threads');
     expect(same(await hit('/__widget/threads.json', { key: KEY_T }))).toEqual(NOT_FOUND);
-    expect([scans, imageJobs]).toEqual([0, 0]);
+    expect([reads.length, imageJobs]).toEqual([0, 0]);
   });
 
   it('a wrong key counts in the fail window', async () => {
     for (let i = 0; i < 30; i++) await hit('/__widget/threads.json', { key: 'Z'.repeat(43), ip: '198.51.100.9' });
     expect((await hit('/__widget/threads.json', { key: KEY_T, ip: '198.51.100.9' })).status).toBe(429);
-    expect(scans).toBe(0);
+    expect(reads).toEqual([]);
   });
 
-  it('a failed Threads read answers no threads, so the copy keeps its last one', async () => {
+  it('a failed read answers no faces, so the copy keeps its last one', async () => {
     setBoardDepsForTests({
       home: () => home, apps: () => [], vaults: () => listVaults(home), exposed: (n) => exposed.has(n),
       fixedHost: () => true, phoneOrigin: () => 'https://phone.example.dreamcontext.app', now: () => clock,
-      threadsUnread: () => { throw new Error('locked'); },
+      agentRows: async () => { throw new Error('locked'); },
     });
-    expect((await hit('/__widget/threads.json', { key: KEY_T })).body).toMatchObject({ threads: null, error: { code: 'read_failed' } });
+    expect((await hit('/__widget/threads.json', { key: KEY_T })).body).toMatchObject({ agents: null, threads: null, error: { code: 'read_failed' } });
   });
 
-  it('the payload stays under 256 KB: pictures are dropped until it fits', async () => {
-    unread = Array.from({ length: 12 }, (_, i) => post({ ref: `alpha:a${i}:2026-12-12T1${i % 10}:00:00.000Z`, project: 'alpha', who: `Agent ${i}`, slug: `a${i}`, author: { photo: { slug: `a${i}`, stamp: 1 } } as never }));
+  it('the payload stays under its ceiling: round pictures are dropped, last face first, and their keys with them', async () => {
+    rows = Array.from({ length: 16 }, (_, i) => agentRow({ name: `Agent ${i}`, vault: 'alpha', slug: `a${i}`, photo: 1, at: 100 - i }));
     setBoardDepsForTests({
       home: () => home, apps: () => [], vaults: () => listVaults(home), exposed: (n) => exposed.has(n),
       fixedHost: () => true, phoneOrigin: () => 'https://phone.example.dreamcontext.app', now: () => clock,
-      threadsUnread: () => unread, threadImage: async () => `data:image/jpeg;base64,${'A'.repeat(60_000)}`, refOk: () => true,
+      agentRows: async () => rows, faceImage: async () => `data:image/png;base64,${'A'.repeat(60_000)}`,
     });
     const r = await hit('/__widget/threads.json', { key: KEY_T });
     expect(r.status).toBe(200);
     expect(Buffer.byteLength(r.text)).toBeLessThanOrEqual(THREADS_PAYLOAD_MAX);
-    expect(Object.keys(r.body.imgs as object).length).toBeGreaterThan(0);
+    const imgs = r.body.imgs as Record<string, string>;
+    const faces = (r.body.agents as { faces: Array<{ look: { img?: string } }> }).faces;
+    expect(Object.keys(imgs).length).toBeGreaterThan(0);
+    expect(faces[0].look.img).toBeDefined();
+    expect(faces[15].look.img).toBeUndefined();
+    for (const f of faces) if (f.look.img) expect(imgs[f.look.img]).toBeDefined();
   });
 
   it('the Threads ticket is one use, rotates the Threads key, and never mints a vault key (and the reverse)', async () => {

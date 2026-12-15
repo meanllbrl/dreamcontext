@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { isMacPhoneSurface } from '../../lib/phoneSurface';
 import { useQueryClient } from '@tanstack/react-query';
 import { agentFileUrl, graphContentUrl } from '../../api/client';
-import { useApi, useVault } from '../../context/VaultContext';
+import { useApi, useVaultId } from '../../context/VaultContext';
 import { useI18n } from '../../context/I18nContext';
 import { useTheme } from '../../context/ThemeContext';
 import { revealPath } from '../../lib/reveal';
@@ -166,7 +166,7 @@ export function DocumentReader({
   variant = 'default', allowAbsolute = false, zoomBridge = false, fill = false, desktop = false, onPageFit, thumb,
 }: DocumentReaderProps) {
   const api = useApi();
-  const { vault } = useVault();
+  const { vault } = useVaultId();
   const queryClient = useQueryClient();
   const tx = useText();
   const [notice, setNotice] = useState<string | null>(null);
@@ -244,7 +244,7 @@ export function DocumentReader({
 
 /** A picture, clip or recording opened on its own. */
 function ViewerMedia({ path, kind, vaultReads, thumb }: { path: string; kind: 'image' | 'video' | 'audio'; vaultReads: boolean; thumb?: number }) {
-  const { vault } = useVault();
+  const { vault } = useVaultId();
   const [failed, setFailed] = useState(false);
   // Consent changes what the server answers, so a granted file is requested again.
   const [reload, setReload] = useState(0);
@@ -385,7 +385,7 @@ async function inTurn<T>(jobs: (() => Promise<T>)[], limit: number): Promise<T[]
  */
 export function useProjectHtml(path: string, vaultReads = false, watch = false) {
   const api = useApi();
-  const { vault } = useVault();
+  const { vault } = useVaultId();
   const state = useFileContent(path, vaultReads, watch);
   const raw = state.data && state.data.type !== 'dir' && typeof state.data.content === 'string'
     ? state.data.content : null;

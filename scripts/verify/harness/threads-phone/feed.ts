@@ -51,6 +51,21 @@ export const posts = [
     body: '- 12 new signups overnight\n- 2 refunds, both annual',
     priority: 'normal', postKind: 'routine', channel: 'growth', at: day(0, 20, 39), unread: true, last: day(0, 20, 39), lastId: 'e4',
   },
+  // threads-sohbet-listesi: his own post that tagged Scout and got an answer (unread: the answer
+  // is the news), then a new Scout report, so Scout's conversation opens at an "N unread" divider.
+  {
+    ...base, ref: 'orchard:p-ask', author: { kind: 'owner', slug: '_owner', name: 'Kerem Çınar' },
+    title: '', titleInBody: true, body: '@scout can you check step 4 again after the fix?',
+    handed: [{ id: 'h1', target: 'member:orchard/scout', intent: 'job', at: day(0, 8, 40), state: 'answered', events: [] }],
+    replies: [{ ref: 'orchard:p-ask', project: 'orchard', author: { kind: 'member', slug: 'scout', name: 'Scout', face: { shape: 5, tone: 'coral' } }, id: 'r1', at: day(0, 9, 2), text: 'On it. Numbers by noon.', entries: [] }],
+    priority: 'normal', postKind: null, channel: 'design', at: day(0, 8, 40), unread: true, last: day(0, 9, 2), lastId: 'r1',
+  },
+  {
+    ...base, ref: 'orchard:p-step4', author: { kind: 'member', slug: 'scout', name: 'Scout', face: { shape: 5, tone: 'coral' } },
+    title: 'Step 4 now holds 81% of people',
+    body: 'Up from 64% before the permissions fix. Step 2 is the biggest drop now (29%).',
+    priority: 'normal', postKind: 'report', channel: 'design', at: day(0, 12, 4), unread: true, last: day(0, 12, 4), lastId: 'e6',
+  },
 ];
 
 export function feedFor(search: URLSearchParams) {

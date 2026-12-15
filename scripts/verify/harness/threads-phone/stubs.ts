@@ -31,7 +31,7 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (path.startsWith('/api/threads/say')) { said.push(JSON.parse(String(init?.body ?? 'null'))); return json({ ok: true, handoffs: [] }, 202); }
   // `?view=window` (telefon A): the whole Threads window over a sample feed.
   if (path.startsWith('/api/threads/unread')) return json(unread);
-  if (path.startsWith('/api/threads/read')) return json({ ok: true });
+  if (path.startsWith('/api/threads/read')) { ((window as unknown as { __seen?: string[] }).__seen ??= []).push(String(init?.body ?? '')); return json({ ok: true }); }
   if (path === '/api/threads' || path.startsWith('/api/threads?')) return json(feedFor(new URL(url, location.href).searchParams));
   if (path.startsWith('/api/threads/')) {
     const ref = decodeURIComponent(path.slice('/api/threads/'.length).split('?')[0]);

@@ -23,6 +23,29 @@
 .acc-chip--good { background: var(--color-success-subtle); color: var(--color-success-ink); }
 .acc-chip--wait { background: var(--color-warning-subtle); color: var(--color-warning-ink); }
 
+/* A person's domains (plan izin-domain C7): one segmented Ask me / Always / Never per row. */
+.acc-sub-h { margin: var(--space-1) 0 0; font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); color: var(--color-text-secondary); }
+.acc-domains { list-style: none; margin: 0; padding: 0; border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.acc-domain { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3); }
+.acc-domain + .acc-domain { border-top: 1px solid var(--color-border); }
+.acc-domain--sub { padding-left: calc(var(--space-3) + var(--space-4)); }
+.acc-domain--sub .acc-domain-name::before { content: '↳ ' / ''; color: var(--color-text-tertiary); }
+.acc-domain-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.acc-domain-name { font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); color: var(--color-text); }
+.acc-domain-desc { font-size: var(--font-size-xs); line-height: var(--line-height-relaxed); color: var(--color-text-secondary); }
+.acc-domain-meta { font-size: var(--font-size-xs); color: var(--color-text-tertiary); }
+.acc-domain .acc-seg { flex: none; align-self: center; }
+.acc-seg-btn:disabled { cursor: default; }
+.acc-seg-btn.is-grant[aria-checked='true'] { background: var(--color-success-subtle); color: var(--color-success-ink); }
+.acc-seg-btn.is-refusal[aria-checked='true'] { background: var(--color-error-subtle); color: var(--color-error-ink); }
+.acc-card-domain { font-weight: var(--font-weight-semibold); color: var(--color-text); }
+@media (max-width: 560px) {
+  /* Narrow: the words take the whole row, the choice sits under them (never a squeezed column). */
+  .acc-domain { flex-wrap: wrap; row-gap: var(--space-2); }
+  .acc-domain-text { flex-basis: 100%; }
+  .acc-domain .acc-seg { margin-left: 0; }
+}
+
 .acc-lines { gap: var(--space-2); }
 .acc-line { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--color-bg-tertiary); }
 .acc-line-text { flex: 1; min-width: 0; font-size: var(--font-size-sm); line-height: 1.5; color: var(--color-text); overflow-wrap: anywhere; }

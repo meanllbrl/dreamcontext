@@ -333,6 +333,14 @@ body[data-phone-glass] .pg-th-badge {
 }
 /* Priority is orange (the drawing): the app's warning fill with its dark text token in both themes. */
 body[data-phone-glass] .pg-th-badge[data-priority] { background: var(--color-warning); color: var(--color-on-warning); }
+/* The agents widget (threads-sohbet-listesi D1-D4, mockups 1-2): each face its picture with the
+   name under it; red count = unread replies, orange "!" = waiting on him. Only real faces. */
+body[data-phone-glass] .pg-th-grid .pg-th-face { width: auto; height: auto; display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; max-width: 100%; border-radius: 0; cursor: pointer; }
+body[data-phone-glass] .pg-th-pic { position: relative; display: grid; place-items: center; }
+body[data-phone-glass] .pg-th-grid .pg-th-plus { display: grid; place-items: center; border-radius: var(--radius-full); font: 700 17px/1 var(--font-family-text); color: var(--pg-ink); }
+body[data-phone-glass] .pg-th-name { max-width: 72px; font: 500 11px/14px var(--font-family-text); color: var(--pg-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body[data-phone-glass] .pg-th-badge[data-asking] { background: var(--color-warning); color: var(--color-on-warning); }
+body[data-phone-glass] .pg-th-card[data-foot] .pg-th-grid .pg-th-face { width: auto; height: auto; }
 body[data-phone-glass] .pg-th-chip {
   position: absolute;
   right: -4px;

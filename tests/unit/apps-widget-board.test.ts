@@ -119,15 +119,14 @@ beforeEach(() => {
     readSuper: async (cr) => ({ ...emptySuperState(), ...(superOf.get(cr) ?? { session: null, enabled: false }) }) as never,
     superMtime: (cr) => (cr.includes('beta') ? 2 : 1),
     appFace: () => ({ fetchedAt: null, doc: null, error: null, image: null }),
-    threadsUnread: (view) => { threadScans.push(view); return []; },
-    threadImage: async () => null,
-    refOk: () => true,
+    agentRows: async (vs) => { threadScans.push(vs.map((v) => v.name)); return []; },
+    faceImage: async () => null,
   });
   threadScans = [];
 });
 
-/** Each Threads scan's view: null = every project (the Mac), else the exposed project names. */
-let threadScans: Array<readonly string[] | null>;
+/** Each agents read's projects: every registered one on the Mac, the exposed ones on the phone. */
+let threadScans: string[][];
 
 afterEach(() => {
   setBoardDepsForTests(null);
@@ -176,11 +175,11 @@ describe('the Widgets board (widget-ekleme-2)', () => {
     expect(threadScans).toEqual([]);
   });
 
-  it('threads-widget T3: the item carries the model of ONE scan in the caller\'s view; the phone scans exposed projects only', async () => {
+  it('threads-sohbet-listesi C1: the item carries the agents of the caller\'s projects; the phone reads exposed projects only', async () => {
     const phone = await call(handleWidgetBoardGet, 'session');
     const item = (phone.body.items as Array<Record<string, unknown>>)[0];
     expect(item).toMatchObject({ source: 'dc', key: THREADS_SOURCE, scope: 'threads', id: 'threads', sizes: ['small', 'medium', 'large'], count: 0, error: null });
-    expect(item.threads).toEqual({ count: 0, priority: false, more: 0, faces: [], posts: [] });
+    expect(item.agents).toEqual({ faces: [], more: 0 });
     expect(threadScans).toEqual([['alpha', 'beta']]);
     exposed = new Set(['beta']);
     threadScans = [];
@@ -188,7 +187,7 @@ describe('the Widgets board (widget-ekleme-2)', () => {
     expect(threadScans).toEqual([['beta']]);
     threadScans = [];
     await call(handleWidgetBoardGet, 'desktop');
-    expect(threadScans).toEqual([null]);
+    expect(threadScans).toEqual([['alpha', 'beta']]);
   });
 
   it('threads-widget T3: a failed Threads read keeps the widget with an error, never a false "all read"', async () => {
@@ -197,10 +196,10 @@ describe('the Widgets board (widget-ekleme-2)', () => {
       phoneOrigin: () => 'https://phone.example.dreamcontext.app',
       readSuper: async () => ({ ...emptySuperState(), session: null, enabled: false }) as never, superMtime: () => 1,
       appFace: () => ({ fetchedAt: null, doc: null, error: null, image: null }),
-      threadsUnread: () => { throw new Error('boom'); },
+      agentRows: async () => { throw new Error('boom'); },
     });
     const item = (await call(handleWidgetBoardGet, 'session')).body.items as Array<Record<string, unknown>>;
-    expect(item[0]).toMatchObject({ scope: 'threads', threads: null, error: { code: 'read_failed' } });
+    expect(item[0]).toMatchObject({ scope: 'threads', agents: null, error: { code: 'read_failed' } });
   });
 
   it('threads-widget T3/D9: gallery sends Threads once, first, static; /dc {scope} adds and removes; sizes and order work on it', async () => {

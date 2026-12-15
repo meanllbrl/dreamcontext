@@ -15,13 +15,15 @@
  * figure or initials, the chip to the file glyph.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 import { getAgent } from '../../lib/agents/store.js';
 import { resolveMemberPhoto } from '../../lib/automations/store.js';
 import { findContainedVaultLogo } from '../../lib/vault-logo.js';
+import { execFile } from 'node:child_process';
 import { imageKind, sipsConvert, sipsDims } from './widget-image.js';
+import { roundPngFromBmp } from './round-png.js';
 
 export const THREADS_IMG_PX = 120;
 /** A source past this many pixels on a side is refused before conversion (as App widget images). */
@@ -43,6 +45,17 @@ export interface ThreadsImageDeps {
   servable: (contextRoot: string, path: string) => Promise<string | null>;
   dims: (input: string) => Promise<{ w: number; h: number } | null>;
   convert: (input: string, output: string, quality: number, px: number) => Promise<boolean>;
+  /** The source as an uncompressed BMP whose SHORTER side is `px` (the round face's square). */
+  toBmp: (input: string, output: string, px: number, dims: { w: number; h: number }) => Promise<boolean>;
+}
+
+/** `sips` to a BMP, resampled so the shorter side is `px` (the centre square is cut in JS). */
+export function sipsBmp(input: string, output: string, px: number, dims: { w: number; h: number }): Promise<boolean> {
+  const side = String(Math.max(16, Math.min(512, Math.round(px))));
+  const args = ['-s', 'format', 'bmp', dims.w >= dims.h ? '--resampleHeight' : '--resampleWidth', side, input, '--out', output];
+  return new Promise((resolve) => {
+    execFile('/usr/bin/sips', args, { timeout: 10_000, killSignal: 'SIGKILL', maxBuffer: 256 * 1024 }, (err) => resolve(!err));
+  });
 }
 
 const realDeps: ThreadsImageDeps = {
@@ -56,6 +69,7 @@ const realDeps: ThreadsImageDeps = {
   },
   dims: sipsDims,
   convert: sipsConvert,
+  toBmp: sipsBmp,
 };
 
 let deps: ThreadsImageDeps = realDeps;
@@ -106,7 +120,7 @@ function head(path: string, n: number): Buffer {
 /** Keep the newest {@link KEEP} pictures (by mtime); the rest go. */
 function prune(dir: string): void {
   try {
-    const files = readdirSync(dir).filter((f) => /^[0-9a-f]{64}\.jpg$/.test(f))
+    const files = readdirSync(dir).filter((f) => /^[0-9a-f]{64}\.(jpg|png)$/.test(f))
       .map((f) => { try { return { f, t: lstatSync(join(dir, f)).mtimeMs }; } catch { return null; } })
       .filter((x): x is { f: string; t: number } => !!x)
       .sort((a, b) => b.t - a.t);
@@ -152,6 +166,61 @@ export async function threadsWidgetImage(src: ThreadsImageSrc): Promise<string |
     const bytes = readFileSync(realOut);
     if (imageKind(bytes) !== 'jpeg' || bytes.length > MAX_OUT_BYTES) return null;
     return `data:image/jpeg;base64,${bytes.toString('base64')}`;
+  } catch {
+    return null;
+  }
+}
+
+/** The round face's side in pixels (a 52 pt face at 2x). */
+export const FACE_PX = 104;
+/** A round face past this size is not sent. */
+const MAX_FACE_BYTES = 40 * 1024;
+
+/**
+ * A face as a ROUND picture (plan threads-sohbet-listesi C3, D6): `data:image/png;base64,…`, square,
+ * its corners real transparency, a logo laid on white. The source is found and checked exactly as
+ * {@link threadsWidgetImage} does (the app's own resolvers, magic bytes, size, contained real path);
+ * then `sips` writes a BMP and the circle is cut here. Cached beside the JPEGs as `<sha>.png`.
+ * An SVG, a failure or anything odd is null: the script draws the figure or initials.
+ */
+export async function roundFaceImage(src: Extract<ThreadsImageSrc, { kind: 'photo' | 'logo' }>): Promise<string | null> {
+  try {
+    const found = await resolveSource(src);
+    if (!found) return null;
+    const real = realpathSync(found);
+    const st = statSync(real);
+    if (!st.isFile() || st.size <= 0 || st.size > MAX_SOURCE_BYTES) return null;
+    if (!imageKind(head(real, 16))) return null;
+    const home = deps.home();
+    const dir = ensureDir(home);
+    const name = `${createHash('sha256').update(`round\0${FACE_PX}\0${real}\0${st.mtimeMs}\0${st.size}`).digest('hex')}.png`;
+    const out = join(dir, name);
+    let have = false;
+    try { const o = lstatSync(out); have = o.isFile() && !o.isSymbolicLink(); } catch { have = false; }
+    if (!have) {
+      const d = await deps.dims(real);
+      if (!d || d.w <= 0 || d.h <= 0 || d.w > MAX_SIDE || d.h > MAX_SIDE) return null;
+      const bmp = join(dir, `.bmp-${randomBytes(8).toString('hex')}.bmp`);
+      const tmp = join(dir, `.out-${randomBytes(8).toString('hex')}.png`);
+      try {
+        if (!(await deps.toBmp(real, bmp, FACE_PX, d))) return null;
+        const b = lstatSync(bmp);
+        if (!b.isFile() || b.size <= 0 || b.size > 4 * 1024 * 1024) return null;
+        const png = roundPngFromBmp(readFileSync(bmp));
+        if (!png || png.length > MAX_FACE_BYTES) return null;
+        writeFileSync(tmp, png, { mode: 0o600, flag: 'wx' });
+        renameSync(tmp, out);
+      } finally {
+        rmSync(bmp, { force: true });
+        rmSync(tmp, { force: true });
+      }
+      prune(dir);
+    }
+    const realOut = realpathSync(out);
+    if (!realOut.startsWith(realpathSync(dir) + sep)) return null;
+    const bytes = readFileSync(realOut);
+    if (imageKind(bytes) !== 'png' || bytes.length > MAX_FACE_BYTES) return null;
+    return `data:image/png;base64,${bytes.toString('base64')}`;
   } catch {
     return null;
   }

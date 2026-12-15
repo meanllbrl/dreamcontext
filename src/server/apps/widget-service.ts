@@ -123,7 +123,7 @@ export interface WidgetStatus {
   on: boolean;
   widgets: WidgetRowStatus[];
   /** The script version the phone holds: null = no phone installed. */
-  scriptV: 1 | 2 | 3 | null;
+  scriptV: 1 | 2 | 3 | 4 | null;
   /** D14: the phone holds a v1 script and this App has more than one widget or sends blocks. */
   needsReinstall: boolean;
   /** A phone received a key (an install page was opened). */

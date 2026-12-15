@@ -46,6 +46,13 @@ export function serveMedia(
   cacheControl = 'no-store',
   etag?: string,
 ): void {
+  // A PDF is shown in a frame of the app's OWN page (PdfViewer): on the phone listener, which
+  // stamps every response `frame-ancestors 'none'`, that frame was refused and no PDF opened on
+  // the phone. Its own origin may frame it; any other site still may not.
+  if (contentType === 'application/pdf' && /frame-ancestors 'none'/.test(String(res.getHeader?.('Content-Security-Policy') ?? ''))) {
+    res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  }
   const common = { 'Content-Type': contentType, 'Accept-Ranges': 'bytes', 'Cache-Control': cacheControl, ...(etag ? { ETag: etag } : {}) };
   // A revalidation of bytes the browser already holds: no body (RFC 9110 13.1.2 evaluates
   // If-None-Match before Range, so a seeking clip revalidates the same way).
