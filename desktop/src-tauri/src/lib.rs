@@ -30,6 +30,7 @@ mod browser_import;
 mod app_manifest;
 #[cfg(target_os = "macos")]
 mod move_to_apps;
+mod app_menu;
 mod applog;
 #[cfg(target_os = "macos")]
 mod assistant;
@@ -240,6 +241,9 @@ pub fn run() {
             // After app.json names this launch, so "am I the installed copy" reads it fresh.
             #[cfg(target_os = "macos")]
             one_app::forget_strays(app.config().identifier.clone());
+            // macOS: "Check for Updates…" under About in the app menu (src/app_menu.rs).
+            #[cfg(target_os = "macos")]
+            app_menu::install(&handle);
             updater::start(&handle);
             // The opening screen plays while the server boots. A Login Item launch that
             // only seats the notch opens no Launcher, so it gets no splash either.

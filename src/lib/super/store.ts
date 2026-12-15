@@ -2047,7 +2047,7 @@ function cleanRelayedOwner(raw: unknown): { owner?: NonNullable<SuperQueueItem['
   const turn = s(o.turn, 128);
   const own = s(o.own, MAX_REQUEST_TEXT);
   const at = s(o.at, 40);
-  const via = o.via === 'composer' || o.via === 'phone' || o.via === 'telegram' ? o.via : null;
+  const via = o.via === 'composer' || o.via === 'phone' || o.via === 'telegram' || o.via === 'slack' ? o.via : null;
   if (!ref || !/^[0-9a-z]{6}$/.test(ref) || !turn || !own || !at || Number.isNaN(Date.parse(at)) || !via) return {};
   return { owner: { ref, turn, via, own, at, vault: s(o.vault, 4096) ?? '', session: s(o.session, 256) ?? '' } };
 }

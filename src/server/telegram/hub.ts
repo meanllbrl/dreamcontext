@@ -1739,7 +1739,8 @@ export class TelegramHub implements TelegramHubApi {
     else if (!as && asksForVoice(own)) this.voiceDays.set(ab.key, dayOf(this.now()));
     this.beginTurn(ab, ref, sessionId, !as && (asksForVoice(own) || this.voiceDayOn(ab))); // his own words only, never a card's question
     // `own` only for a message he wrote (`deliver`); a card tap, a run report or a schedule has none.
-    const r = await inj.sendOwnerText(withTelegramRef(ref, text), { ref, source: as ? as.kind : 'telegram-text', ...(!as && own.trim() ? { own } : {}) });
+    // His own room message (an own request) carries his words too: they count as his word there.
+    const r = await inj.sendOwnerText(withTelegramRef(ref, text), { ref, source: as ? as.kind : 'telegram-text', ...((!as || as.kind === 'room-request') && own.trim() ? { own } : {}) });
     if (!r.ok) {
       telegramRefs.forget(inj.chatRegistryId, ref);
       this.endTurn(ref);

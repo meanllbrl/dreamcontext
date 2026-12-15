@@ -238,13 +238,13 @@ export class SlackHubs {
       cardOpened: () => { hub.notice(SLACK_NOTICES.card, 'access'); },
       sendPrivateFile: async () => false,
       echo: async () => { /* Slack has no private chat with the owner */ },
-      deliver: async (session, text, requestId, hold) => {
+      deliver: async (session, text, requestId, hold, own) => {
         const p = project();
         const ok = await deliverRoomTurn({
           injector: (window) => hub.tg.injectorFor({ root: p?.root ?? null, scope, target, projectName: p?.name }, session, { window }),
           now: hub.now,
           ...(hub.deps.holdMs !== undefined ? { holdMs: hub.deps.holdMs, retryMs: Math.max(1, Math.floor(hub.deps.holdMs / 4)) } : {}),
-        }, session, text, requestId, hold);
+        }, session, text, requestId, hold, own);
         if (!ok) hub.notice(SLACK_NOTICES.notDelivered, 'warn');
         return ok;
       },
@@ -395,7 +395,8 @@ export class SlackHubs {
     const author = await this.label(app, a.user, a.team, a.otherTeam);
     const { text, context } = await this.gather(scope, target, app, a, c);
     if (!text.trim()) return;
-    runner.onRoomMessage(c, { personId: a.personId, author, text, thread: a.thread, msgId: a.ts, ...(context ? { context } : {}) });
+    // `own`: only what he typed (never the shared message or a file line), for the owner-words ledger.
+    runner.onRoomMessage(c, { personId: a.personId, author, text, thread: a.thread, msgId: a.ts, ...(context ? { context } : {}), ...(a.text?.trim() ? { own: a.text } : {}) });
   }
 
   /**

@@ -30,6 +30,7 @@ import { LiveMix, type MixState } from './liveMix';
 import { ZoomControl } from './ZoomControl';
 import { revealLabel } from '../../../lib/reveal';
 import { usePanZoom, type View } from '../../../components/layout/usePanZoom';
+import { useEscCancel } from './useEscCancel';
 
 const FIT: View = { scale: 1, x: 0, y: 0 };
 const ZOOM_MIN = 0.5;
@@ -83,6 +84,7 @@ function AssetBody({ a, barSlot, narrow, openAt }: { a: AssetState; barSlot: HTM
   const [mode, setMode] = useState<'watch' | 'layers'>('watch');
   const [commenting, setCommenting] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
+  useEscCancel(!!draft, () => setDraft(null));
   const [focusId, setFocusId] = useState<string | null>(null);
   const [filter, setFilter] = useState<'open' | 'resolved'>('open');
   const [error, setError] = useState<string | null>(null);
@@ -376,7 +378,7 @@ function AssetBody({ a, barSlot, narrow, openAt }: { a: AssetState; barSlot: HTM
                 {typeof draft.t === 'number' && <span className="dsn-meta">{timeLabel(draft.t, true)}</span>}
                 <input autoFocus placeholder={draft.box ? t('std.regionComment') : t('studio.addComment')} aria-label={t('studio.comment')} value={draft.text} disabled={draft.busy}
                   onChange={(e) => { const v = e.target.value; setDraft((d) => (d ? { ...d, text: v } : d)); }}
-                  onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setDraft(null); } }} />
+                  />
                 <button type="submit" aria-label={t('studio.post')} disabled={draft.busy}><SendGlyph /></button>
               </div>
               {draft.error && <p className="dsn-draft-error" role="alert" title={draft.error}>{t('std.notSent')}</p>}

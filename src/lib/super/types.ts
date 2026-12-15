@@ -1201,7 +1201,7 @@ export interface SuperQueueItem {
   /** A `request` that answers one of his messages (plan global-uye-ogrenme C5): that message as the
    *  ASKING Super's conversation recorded it in the ledger (server-filled, never the Super's text).
    *  Shown to the member in an `<owner-relay>` block; one relay ledger line is written at delivery. */
-  owner?: { ref: string; turn: string; via: 'composer' | 'phone' | 'telegram'; own: string; at: string; vault: string; session: string };
+  owner?: { ref: string; turn: string; via: 'composer' | 'phone' | 'telegram' | 'slack'; own: string; at: string; vault: string; session: string };
   text?: string;
   /** A `request`'s per-job model, effort and light flag (`team ask --model/--effort/--light`):
    *  for the child the member opens for it, never the member's own. */
@@ -2886,6 +2886,7 @@ export const SUPER_VOICE_SECTION = `## Voice
 Only a message carrying an \`<owner-voice>\` block is read aloud: answer it in one or two short
 sentences, any detail on a card. Every other message, typed or dictated, gets your usual reply,
 as long as it needs. Never open an answer with a \`dream-voice\` block here (only Telegram has one).
+A spoken file he asks for ("sesli anlat"): \`dreamcontext voice speak --file <text.md> --out <name>.mp3\`, never macOS \`say\`.
 A dictated \`<voice-take ref=…>\` message is nonsense: \`dreamcontext voice retry <ref>\`
 once (\`--language <code>\`), act only on sensible text, else ask him to say it again.`;
 

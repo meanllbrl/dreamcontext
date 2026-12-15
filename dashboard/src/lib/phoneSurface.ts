@@ -123,6 +123,7 @@ export const MAC_DENIED_API_ROUTES: readonly string[] = [
   'POST /api/launcher/self-update',
   'GET /api/launcher/update-channel',
   'POST /api/launcher/update-channel',
+  'POST /api/launcher/app-update-check',
   'POST /api/launcher/relaunch',
   'GET /api/launcher/federation-graph',
   'POST /api/launcher/connection',

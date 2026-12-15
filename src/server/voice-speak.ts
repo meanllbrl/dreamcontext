@@ -15,6 +15,7 @@
  * No `isDesktop()` gate of its own: the Telegram hub that calls this runs only in the desktop
  * server. The key is read here and never returned or logged.
  */
+import { setMaxListeners } from 'node:events';
 import { voiceApiKey, readVoiceConfig, DEFAULT_VOICE } from '../lib/voice/config.js';
 import { resolveModel, directChain } from '../lib/voice/openrouter.js';
 import { ttsGate, type VoiceGate } from '../lib/voice/limits.js';
@@ -79,7 +80,7 @@ export function summaryChunks(text: string, max: number = SUMMARY_CHUNK_CHARS): 
   return out;
 }
 
-export async function speakSummary(text: string, opts: { signal?: AbortSignal; home?: string; deps?: SpeakDeps; format?: 'ogg' | 'wav' } = {}): Promise<SpeakSummaryResult> {
+export async function speakSummary(text: string, opts: { signal?: AbortSignal; home?: string; deps?: SpeakDeps; format?: 'ogg' | 'wav'; maxChars?: number } = {}): Promise<SpeakSummaryResult> {
   const d = opts.deps ?? {};
   const home = opts.home;
   const log = d.log ?? ((e: Record<string, unknown>) => logVoiceEvent(e, home));
@@ -91,7 +92,7 @@ export async function speakSummary(text: string, opts: { signal?: AbortSignal; h
     log({ kind: 'tts', outcome: `summary-${r.ok ? 'ok' : r.reason}`, chars: clean.length, genMs: Date.now() - startedAt, ...(r.ok ? { seconds: Number(r.seconds.toFixed(1)) } : {}), ...extra });
     return r;
   };
-  if (clean.length > MAX_SUMMARY_CHARS) return done({ ok: false, reason: 'too_long' });
+  if (clean.length > (opts.maxChars ?? MAX_SUMMARY_CHARS)) return done({ ok: false, reason: 'too_long' });
   const spoken = speakable(clean);
   if (!spoken.trim()) return done({ ok: false, reason: 'nothing_speakable' });
   const key = (d.key ?? (() => voiceApiKey(home)))();
@@ -113,6 +114,8 @@ export async function speakSummary(text: string, opts: { signal?: AbortSignal; h
 
   const chunks = summaryChunks(spoken);
   const gone = new AbortController();
+  // Every chunk's synthesis listens on it: a long summary is many chunks, not a leak.
+  setMaxListeners(0, gone.signal);
   const onAbort = (): void => gone.abort();
   opts.signal?.addEventListener('abort', onAbort, { once: true });
   if (opts.signal?.aborted) gone.abort();

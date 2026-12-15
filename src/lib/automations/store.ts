@@ -769,6 +769,9 @@ export function readManifestParts(filePath: string): ManifestParts {
       ...(legacy.appTools?.length ? { appTools: legacy.appTools } : {}),
       ...conditionFieldsOf(content, data),
       ...(legacy.post?.length ? { post: legacy.post } : {}),
+      // The routine's own model and effort (a cheap model for one small job); absent = the member's.
+      ...(legacy.model ? { model: legacy.model } : {}),
+      ...(legacy.effort ? { effort: legacy.effort } : {}),
       owner: parseOwner(data.owner),
       updated: typeof data.updated === 'string' && data.updated.trim() ? data.updated.trim() : null,
       path: legacy.path,
@@ -1949,8 +1952,12 @@ function createBoundAutomation(contextRoot: string, slug: string, path: string, 
     shared: i.shared ?? false,
     notify: i.notify ?? true,
     review: i.review ?? 'off',
+    // Only when given: the routine runs on this model instead of its member's (never dropped).
+    ...(i.model ? { model: i.model } : {}),
+    ...(i.effort ? { effort: i.effort } : {}),
     ...(i.app ? { app: i.app } : {}),
     ...(i.appTools?.length ? { app_tools: i.appTools } : {}),
+    ...(i.post?.length ? { post: postOf(i.post) } : {}),
     ...(i.condition !== undefined && i.conditionWake === false ? { condition_wake: false } : {}),
   };
   const job = i.job?.trim();
@@ -2094,6 +2101,11 @@ export interface UpdateAutomationInput {
   condition?: string | null;
   /** `false`: wake when the script is NOT true; `true`: the default (removes the key). */
   conditionWake?: boolean;
+  /** A member's routine only: its OWN model and effort (a cheap model for one small job); `null`
+   *  removes it, so the routine runs on its member's again. `model`/`effort` on a routine that
+   *  already has its own land here too; on one that has none they stay the member's (identity). */
+  ownModel?: string | null;
+  ownEffort?: EffortLevel | null;
 }
 
 /** Refuse a condition patch before anything is written (`current`: the condition on disk). */
@@ -2340,14 +2352,20 @@ function updateBoundAutomation(
   });
   checkConditionPatch(patch, { mode, boardOnly: getAgent(contextRoot, job.agent)?.boardOnly === true, condition: job.condition });
 
+  // A routine with its own model or effort keeps an edit of it as its own; one without passes the
+  // edit to its member (identity), as before.
+  const ownModel = patch.ownModel !== undefined ? patch.ownModel : job.model && patch.model !== undefined ? patch.model : undefined;
+  const ownEffort = patch.ownEffort !== undefined ? patch.ownEffort : job.effort && patch.effort !== undefined ? patch.effort : undefined;
   const identity: AgentIdentityPatchInput = {};
-  if (patch.model !== undefined) identity.model = patch.model;
-  if (patch.effort !== undefined) identity.effort = patch.effort;
+  if (patch.model !== undefined && ownModel === undefined) identity.model = patch.model;
+  if (patch.effort !== undefined && ownEffort === undefined) identity.effort = patch.effort;
   if (patch.photo !== undefined) identity.photo = patch.photo;
   if (patch.prompt !== undefined) identity.prompt = patch.prompt;
   if (Object.keys(identity).length > 0) updateAgent(contextRoot, job.agent, identity);
 
   const fields: Record<string, unknown> = { title, mode };
+  if (ownModel !== undefined) fields.model = ownModel?.trim() || null;
+  if (ownEffort !== undefined) fields.effort = ownEffort ?? null;
   if (nextSchedule !== undefined) fields.schedule = serializeSchedule(nextSchedule);
   if (patch.timeoutMinutes !== undefined) {
     fields.timeout_minutes = numberOrDefault(patch.timeoutMinutes, DEFAULT_TIMEOUT_MINUTES, 1, MAX_TIMEOUT_MINUTES);

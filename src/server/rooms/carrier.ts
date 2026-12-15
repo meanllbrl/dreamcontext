@@ -48,9 +48,10 @@ export interface AgentLink {
   echo(html: string): Promise<void>;
   /**
    * THE one way a room turn reaches the agent's Super (`deliverRoomTurn`): `hold` = his own message,
-   * which may wait for a closed Super. False = it did not reach it.
+   * which may wait for a closed Super. `own` = his own words (an own request only): they count as
+   * his word there, as in his private chat (the owner-words ledger). False = it did not reach it.
    */
-  deliver(session: string, text: string, requestId: string, hold: { arrivedAt: number } | null): Promise<boolean>;
+  deliver(session: string, text: string, requestId: string, hold: { arrivedAt: number } | null, own?: string): Promise<boolean>;
   /** Runs `fn` after every earlier link of this agent's chain (one order per agent). */
   enqueue(fn: () => Promise<void>): Promise<void>;
   /** The agent may still act (Telegram: not disabled). */

@@ -1518,10 +1518,16 @@ function updateSplitTarget(
   if (current.runKind === 'agent' && identityIn.job !== undefined) {
     throw new AutomationError('A job belongs to an automation that picks an agent. This one has no job of its own.');
   }
+  // A routine with its own model or effort (a cheap model for one job) keeps the dialog's edit of
+  // it as its own: it never becomes the member's for every other routine.
+  const parts = current.runKind === 'automation' ? (() => { try { return readManifestParts(current.path); } catch { return null; } })() : null;
+  const ownJob = parts?.kind === 'bound' ? parts.job : null;
+  const ownModel = ownJob?.model && identityIn.model !== undefined ? identityIn.model : undefined;
+  const ownEffort = ownJob?.effort && identityIn.effort !== undefined ? identityIn.effort : undefined;
   const identity: AgentIdentityPatch = {};
   if (identityIn.prompt !== undefined) identity.prompt = identityIn.prompt;
-  if (identityIn.model !== undefined) identity.model = identityIn.model;
-  if (identityIn.effort !== undefined) identity.effort = identityIn.effort;
+  if (identityIn.model !== undefined && ownModel === undefined) identity.model = identityIn.model;
+  if (identityIn.effort !== undefined && ownEffort === undefined) identity.effort = identityIn.effort;
   if (identityIn.tool !== undefined) identity.tool = identityIn.tool;
   if (identityIn.account !== undefined) identity.account = identityIn.account;
   if (current.runKind === 'agent' && str(body.title) !== undefined) identity.title = str(body.title);
@@ -1545,6 +1551,8 @@ function updateSplitTarget(
     review: str(body.review) as UpdateAutomationInput['review'],
     job: identityIn.job,
     post: readPost(body.post),
+    ...(ownModel !== undefined ? { ownModel } : {}),
+    ...(ownEffort !== undefined ? { ownEffort } : {}),
   });
   return { manifest, stamped: approveUnlessUnseenSoul(contextRoot, before, manifest) };
 }

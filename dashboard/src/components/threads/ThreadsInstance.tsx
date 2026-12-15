@@ -45,7 +45,7 @@ type Dialog = null | { kind: 'create' } | { kind: 'details'; edit: null | 'name'
  * needs-yes post waiting on him rides on top as a Yes / No / Open card (C's card). The server
  * answers the phone view, so a phone only ever sees exposed projects.
  */
-export function ThreadsInstance({ shown, nonce, onExit, phone = false, target = null, tab = false, onInside }: {
+export function ThreadsInstance({ shown, nonce, onExit, phone = false, target = null, tab = false, onInside, project = null }: {
   shown: boolean;
   nonce: number;
   /** The window's way back (the phone's back from the channel list, Esc with nothing open). */
@@ -58,6 +58,9 @@ export function ThreadsInstance({ shown, nonce, onExit, phone = false, target = 
   tab?: boolean;
   /** A thread is open over the feed (a phone tab): the home's bar steps away, Slack's way. */
   onInside?(inside: boolean): void;
+  /** The project on screen: the box's project where a post names none (a channel). Its voice
+   *  notes are recorded on the Mac under a project, and a phone naming none is refused. */
+  project?: string | null;
 }) {
   const clientRef = useRef<QueryClient | null>(null);
   if (clientRef.current === null) clientRef.current = createInstanceQueryClient();
@@ -70,13 +73,13 @@ export function ThreadsInstance({ shown, nonce, onExit, phone = false, target = 
     <div className={`project-instance threads-instance${phone ? (tab ? ' threads-instance--tab' : ' threads-instance--phone') : ''}`} data-instance="threads"
       data-shell="new" data-active={shown ? 'true' : undefined} hidden={tab ? undefined : !shown} inert={tab ? undefined : !shown} data-testid="threads-instance">
       <QueryClientProvider client={queryClient}>
-        <ThreadsWindow shown={shown} nonce={nonce} onExit={onExit} phone={phone} target={target} tab={tab} onInside={onInside} />
+        <ThreadsWindow shown={shown} nonce={nonce} onExit={onExit} phone={phone} target={target} tab={tab} onInside={onInside} project={project} />
       </QueryClientProvider>
     </div>
   );
 }
 
-function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onInside }: { shown: boolean; nonce: number; onExit(): void; phone: boolean; target: ThreadsTarget | null; tab?: boolean; onInside?(inside: boolean): void }) {
+function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onInside, project }: { shown: boolean; nonce: number; onExit(): void; phone: boolean; target: ThreadsTarget | null; tab?: boolean; onInside?(inside: boolean): void; project: string | null }) {
   const { t } = useI18n();
   const [sel, setSel] = useState<ChannelSel>('all');
   const [filters, setFilters] = useState<FeedFilterState>(EMPTY_FILTERS);
@@ -282,12 +285,12 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
         watching={feedInFront({ shown, phone, step, openRef, narrow: overlayNarrow })}
         viewEpoch={viewEpoch}
         empty={effective.unreadOnly ? t('threads.feed.noUnread') : t('threads.feed.empty')}
-        composer={channel?.archived ? undefined : <ChannelComposer key={channel?.id ?? 'all'} channel={channel ? { id: channel.id, name: channel.name } : null} short={phone} />}
+        composer={channel?.archived ? undefined : <ChannelComposer key={channel?.id ?? 'all'} channel={channel ? { id: channel.id, name: channel.name } : null} short={phone} project={project} />}
       />
     </section>
   );
   const thread = openRef ? (
-    <ThreadsThreadPanel key={openRef} threadRef={openRef} channels={channels} phone={phone}
+    <ThreadsThreadPanel key={openRef} threadRef={openRef} channels={channels} phone={phone} project={project}
       onClose={() => { if (phone) back(); else setOpenRef(null); }} />
   ) : null;
 
