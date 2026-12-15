@@ -8,7 +8,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
-import { buildCore, alertAccess, CORE_BUDGET_TOKENS, CORE_HEADER } from '../../src/lib/core-builder.js';
+import { buildCore, alertAccess, moreAlertsLine, CORE_ALERT_SHARE, CORE_BUDGET_TOKENS, CORE_HEADER } from '../../src/lib/core-builder.js';
+import { mayActOnAlert } from '../../src/lib/memory-place.js';
 import { foldRecords, resetRecordsMemo, type RecordEvent, type RecordKind } from '../../src/lib/records-store.js';
 import { estimateTokens } from '../../src/lib/snapshot-budget.js';
 import { measureSnapshot } from '../../src/cli/commands/snapshot.js';
@@ -128,18 +129,18 @@ describe('buildCore: person scope and alerts', () => {
 
   it('the owner\'s interactive session may act; his child only reads', () => {
     const own = buildCore(fold(), CORE_BUDGET_TOKENS, 'interactive', 'ada', { ownerSlug: 'ada' });
-    expect(own.text).toContain('memory resolve alert:held-closes');
+    expect(own.text).toContain('dreamcontext memory resolve <id>');
+    expect(own.text).toMatch(/`alert:held-closes` Three tasks wait for your close\n/);
     const child = buildCore(fold(), CORE_BUDGET_TOKENS, 'child', 'ada', { ownerSlug: 'ada' });
     expect(child.ids).toContain('alert:held-closes');
-    expect(child.text).not.toContain('memory resolve alert:held-closes');
-    expect(child.text).toContain('read only');
+    expect(child.text).toContain('`alert:held-closes` Three tasks wait for your close (read only here)');
   });
 
   it('a closed gate shows the owner\'s alert read only, with the hint', () => {
     const { text, ids } = buildCore(fold(), CORE_BUDGET_TOKENS, 'interactive', null, { ownerSlug: 'ada', closedGateHint: 'Bind this Mac: `dreamcontext people whoami --set <slug>`.' });
     expect(ids).toContain('alert:held-closes');
     expect(ids).not.toContain('alert:bob1');
-    expect(text).not.toContain('memory resolve alert:held-closes');
+    expect(text).toContain('`alert:held-closes` Three tasks wait for your close (read only here)');
     expect(text).toContain('Bind this Mac');
   });
 
@@ -167,6 +168,83 @@ describe('buildCore: person scope and alerts', () => {
       { eid: 'e-zz-res', id: 'alert:r', ev: 'resolve', at: '2026-12-14T00:00:00.000Z', by: 'agent' } as RecordEvent,
     ];
     expect(buildCore(foldRecords(evs), CORE_BUDGET_TOKENS, 'interactive', null).ids).not.toContain('alert:r');
+  });
+});
+
+describe('class owner-alert-addressing: person:owner is the roster\'s owner, as mayActOnAlert reads it', () => {
+  // Written while the brain had no roster (alertAddressee gives person:owner), read after one appeared.
+  const fold = () => foldRecords([
+    write('alert:held-closes', 'alert', 'Three tasks wait for your close', { alert: { for: 'person:owner' } }),
+    write('r-p', 'fact', 'The project ships from main'),
+  ]);
+
+  it('the owner\'s own session sees it and may act once a roster names him', () => {
+    expect(alertAccess({ alert: { for: 'person:owner' } }, 'interactive', 'mehmet', { ownerSlug: 'mehmet' })).toBe('act');
+    const { text, ids } = buildCore(fold(), CORE_BUDGET_TOKENS, 'interactive', 'mehmet', { ownerSlug: 'mehmet' });
+    expect(ids).toContain('alert:held-closes');
+    expect(text).not.toContain('(read only here)');
+  });
+  it('his child reads it; a teammate never sees it', () => {
+    expect(alertAccess({ alert: { for: 'person:owner' } }, 'child', 'mehmet', { ownerSlug: 'mehmet' })).toBe('read');
+    expect(alertAccess({ alert: { for: 'person:owner' } }, 'interactive', 'zeynep', { ownerSlug: 'mehmet' })).toBe('none');
+    expect(buildCore(fold(), CORE_BUDGET_TOKENS, 'interactive', 'zeynep', { ownerSlug: 'mehmet' }).ids).not.toContain('alert:held-closes');
+  });
+  it('a closed gate reads it with the hint; no single owner lets any gated person answer (mayActOnAlert)', () => {
+    expect(alertAccess({ alert: { for: 'person:owner' } }, 'interactive', null, { ownerSlug: 'mehmet' })).toBe('read');
+    const closed = buildCore(fold(), CORE_BUDGET_TOKENS, 'interactive', null, { ownerSlug: 'mehmet' });
+    expect(closed.ids).toContain('alert:held-closes');
+    expect(closed.text).toContain('people whoami --set');
+    expect(alertAccess({ alert: { for: 'person:owner' } }, 'interactive', 'zeynep', { ownerSlug: null })).toBe('act');
+  });
+  it('agrees with mayActOnAlert on every case it decides', () => {
+    const cases: Array<[string, string | null, string | null, boolean]> = [
+      ['person:owner', 'mehmet', 'mehmet', false], ['person:owner', 'zeynep', 'mehmet', false], ['person:mehmet', 'mehmet', 'mehmet', false],
+      ['person:owner', null, null, true], ['person:bob', null, null, true], ['agents', 'zeynep', 'mehmet', false],
+    ];
+    for (const [target, gate, owner, rosterless] of cases) {
+      for (const interactive of [true, false]) {
+        const ok = mayActOnAlert(target, { interactive, why: 'x' }, { roster: !rosterless, gate, ownerSlug: owner, closedHint: null }).ok;
+        const access = alertAccess({ alert: { for: target } }, interactive ? 'interactive' : 'automation', gate, { ownerSlug: owner, rosterless });
+        expect(access === 'act', `${target} ${gate} ${owner} ${rosterless} ${interactive}`).toBe(ok);
+      }
+    }
+  });
+});
+
+describe('class alerts-starve-core: alerts keep a bounded share, records keep theirs', () => {
+  const fold = (alerts: number, records: number) => {
+    const evs: RecordEvent[] = [];
+    for (let i = 0; i < records; i++) evs.push(write(`r-k${i}`, 'fact', `Fact number ${i} that the core should keep: ${'detail '.repeat(20)}`));
+    for (let i = 0; i < alerts; i++) {
+      evs.push(write(`alert:ready:${String(i).padStart(3, '0')}`, 'alert', `Ready to close: task ${i}. ${'evidence of done work '.repeat(12)}`, { alert: { for: 'person:owner' }, at: new Date(Date.UTC(2026, 11, 1) + i * 60_000).toISOString() }));
+    }
+    return foldRecords(evs);
+  };
+
+  for (const count of [12, 200]) {
+    it(`${count} open alerts leave records in the core and count the rest`, () => {
+      const { text, ids } = buildCore(fold(count, 40), CORE_BUDGET_TOKENS, 'interactive', null, { rosterless: true });
+      expect(estimateTokens(text)).toBeLessThanOrEqual(CORE_BUDGET_TOKENS);
+      const shownAlerts = ids.filter((id) => id.startsWith('alert:'));
+      const shownRecords = ids.filter((id) => id.startsWith('r-'));
+      expect(shownRecords.length).toBeGreaterThan(0);
+      expect(shownAlerts.length).toBeGreaterThan(0);
+      expect(shownAlerts.length).toBeLessThan(count);
+      expect(text).toContain(moreAlertsLine(count - shownAlerts.length));
+      // Every alert line together stays inside the share.
+      const alertChars = text.split('\n').filter((l) => l.startsWith('- `alert:') || l.includes('more open alert') || l.startsWith('Open alerts')).reduce((n, l) => n + l.length + 1, 0);
+      expect(alertChars).toBeLessThanOrEqual(Math.floor(CORE_BUDGET_TOKENS * 4 * CORE_ALERT_SHARE));
+      // Oldest first: the first ones written are the ones shown.
+      expect(shownAlerts[0]).toBe('alert:ready:000');
+      // An alert past the share is counted, never named, and not in the ids recall skips.
+      expect(ids).not.toContain(`alert:ready:${String(count - 1).padStart(3, '0')}`);
+    });
+  }
+
+  it('a few alerts are all shown, with no count line', () => {
+    const { text, ids } = buildCore(fold(2, 5), CORE_BUDGET_TOKENS, 'interactive', null, { rosterless: true });
+    expect(ids.filter((id) => id.startsWith('alert:'))).toHaveLength(2);
+    expect(text).not.toContain('more open alert');
   });
 });
 
@@ -249,8 +327,7 @@ describe('the snapshot renders the core first and writes what it carried', () =>
     writeFileSync(join(ctx, 'core', 'records.jsonl'), `${JSON.stringify(write('alert:p', 'alert', 'Owner, please answer', { alert: { for: 'person:owner' } }))}\n`);
     process.env.DREAMCONTEXT_AUTOMATION_RUN = 'run-1';
     const core = coreOf(measureSnapshot(ctx, { sessionId: 'sess-auto' }).text);
-    expect(core).toContain('alert:p');
-    expect(core).not.toContain('memory resolve alert:p');
+    expect(core).toContain('`alert:p` Owner, please answer (read only here)');
   });
 
   it('a 2.memory.md bullet a record replaced is not rendered beside its successor', () => {

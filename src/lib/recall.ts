@@ -10,7 +10,7 @@ import { splitPaths } from './memory-paths.js';
 import { hasRecordsStore, loadFold, RECORDS_REL } from './records-store.js';
 import { isMemorySeverity, type MemoryRecord, type MemoryScope, type MemorySeverity, type MemoryType } from './memory-record.js';
 import {
-  corpusGate, frontmatterHasTaggedRecord, isGeneratedViewRel, liveIndexRecords, soulBulletRecords, soulOrMemoryBulletTexts, storeHasTaggedRecord, SOUL_REL,
+  alertWhoOf, corpusGate, frontmatterHasTaggedRecord, isGeneratedViewRel, liveIndexRecords, soulBulletRecords, soulOrMemoryBulletTexts, storeHasTaggedRecord, SOUL_REL,
 } from './memory-index.js';
 import { readRuleRecords } from './memory-rules-channel.js';
 import { AGENT_CORE_SKILL } from './catalog.js';
@@ -1557,7 +1557,7 @@ function applyMemoryLayer(contextRoot: string, docs: CorpusDoc[], types: Readonl
     if (types.has('knowledge') && hasRecordsStore(contextRoot)) {
       const { fold } = loadFold(contextRoot);
       const recFile = join(contextRoot, RECORDS_REL);
-      for (const r of liveIndexRecords(fold, gate())) {
+      for (const r of liveIndexRecords(fold, gate(), alertWhoOf(contextRoot))) {
         if (r.status !== 'active' || r.type === 'check') continue;
         out.push(recordDoc(r, 'knowledge', recFile, RECORDS_REL, `record#${r.id}`, ''));
       }

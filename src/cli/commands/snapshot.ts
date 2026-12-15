@@ -39,7 +39,7 @@ import { buildCore, CORE_BUDGET_TOKENS, type CoreSurface } from '../../lib/core-
 import { hasRecordsStore, loadFold, recordsDamageLine, type Fold } from '../../lib/records-store.js';
 import { writeCoreServedIds } from '../../lib/core-served.js';
 import { soulOrMemoryBulletTexts } from '../../lib/memory-index.js';
-import { spawnMarkerFromEnv } from '../../lib/session-origin.js';
+import { alertSurface } from '../../lib/memory-place.js';
 import { loadStatuses, loadTaskOverride, renderOverrideBriefing, hasCustomStatuses } from '../../lib/overrides.js';
 import { DEFAULT_STATUSES, isActive, isTerminal, statusKeys, statusKind, type StatusDef } from '../../lib/task-status.js';
 import { readVersionCache, isCacheFresh, buildNudge, readAutoUpgradeMarker, shouldSuppressCliNudge, compareVersions } from '../../lib/version-check.js';
@@ -1356,15 +1356,13 @@ function snapshotFold(root: string): Fold | null {
 }
 
 /**
- * Which surface this render opens (D11): a Super's child, a spawned run (an automation, a builder, a
- * background sleep), an AI Team member's session, or an interactive chat. Only the last may act on a
- * person's alert.
+ * Which surface this render opens (D11): a Super's child, a session the CLI's own alert rule reads
+ * as read-only (`alertSurface` in memory-place.ts: sleep, an automation, a spawned session, a member's
+ * run), or an interactive chat. Only the last may act on a person's alert.
  */
-export function coreSurfaceOf(root: string, opts: Pick<SnapshotOptions, 'profile'>, env: NodeJS.ProcessEnv = process.env): CoreSurface {
+export function coreSurfaceOf(opts: Pick<SnapshotOptions, 'profile'>, env: NodeJS.ProcessEnv = process.env): CoreSurface {
   if (opts.profile === 'child') return 'child';
-  if (spawnMarkerFromEnv(env) || (env.DREAMCONTEXT_AUTOMATION_SLUG ?? '').trim()) return 'automation';
-  try { if (sessionMember(env, root)) return 'member'; } catch { /* no member */ }
-  return 'interactive';
+  return alertSurface(env).interactive ? 'interactive' : 'automation';
 }
 
 /** The core section of this render (C8): person, roster and gate read here, the choice made by `buildCore`. */
@@ -1374,11 +1372,11 @@ function renderSnapshotCore(root: string, fold: Fold, opts: SnapshotOptions): { 
     let rosterless = true;
     try { rosterless = !hasPeopleLayout(root) || listPeople(root).length === 0; } catch { rosterless = false; }
     const damage = recordsDamageLine(loadFold(root).read);
-    return buildCore(fold, CORE_BUDGET_TOKENS, coreSurfaceOf(root, opts), person, {
+    return buildCore(fold, CORE_BUDGET_TOKENS, coreSurfaceOf(opts), person, {
       ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
       ownerSlug: projectOwnerSlug(root),
       rosterless,
-      closedGateHint: person || rosterless ? null : closedGateLine(root) ?? 'This Mac has no person bound, so alerts for a person are shown here read only: `dreamcontext people whoami --set <your slug>`.',
+      closedGateHint: person || rosterless ? null : closedGateLine(root),
       ...(damage ? { notes: [damage] } : {}),
     });
   } catch {
@@ -1684,7 +1682,7 @@ export function measureSnapshot(
     // A bullet a live record replaced (C4, D7) is not shown beside its successor: the core carries
     // the current value. Sleep removes the bullet from the file later.
     const content = coreFold && coreFold.supersededBullets.size > 0
-      ? withoutSupersededMemoryBullets(raw, soulOrMemoryBulletTexts(root, personGate(root), new Set(coreFold.supersededBullets.keys()))).trim()
+      ? withoutSupersededMemoryBullets(raw, soulOrMemoryBulletTexts(root, personGate(root), new Set(coreFold.supersededBullets.keys()), coreFold)).trim()
       : raw.trim();
     if (content) {
       parts.push(MEMORY_HEADER);

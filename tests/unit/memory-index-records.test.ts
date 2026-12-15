@@ -21,6 +21,9 @@ describe('memory index reads the records fold (C4 readers)', () => {
     home = mkdtempSync(join(tmpdir(), 'mi-home-'));
     mkdirSync(join(root, 'core'), { recursive: true });
     mkdirSync(join(root, 'knowledge'), { recursive: true });
+    // A roster: two people, so a person gate is real (an alert for one never reaches the other).
+    mkdirSync(join(root, 'people'), { recursive: true });
+    writeFileSync(join(root, 'people', 'people.json'), JSON.stringify({ people: { ada: { name: 'Ada', emails: [] }, ali: { name: 'Ali', emails: [] } } }));
     writeFileSync(join(root, 'core', '0.soul.md'), `---\nname: x\n---\n## Core Principles\n\n- ${soulBullet}\n`);
     writeFileSync(join(root, 'core', '2.memory.md'), `---\nname: m\n---\n## Technical Decisions\n\n- ${memoryBullet}\n- **Branch model**: dev, beta, main.\n`);
     const memId = bulletId('core/2.memory.md', 'Technical Decisions', bulletLead(`- ${memoryBullet}`), 0);
@@ -79,5 +82,18 @@ describe('memory index reads the records fold (C4 readers)', () => {
     const mem = docs.filter((d) => d.relPath === 'core/2.memory.md');
     expect(mem.some((d) => d.body.includes('npm is being exited'))).toBe(false);
     expect(mem.some((d) => d.body.includes('Branch model'))).toBe(true);
+  });
+});
+
+describe('owner alerts reach the owner on every brain shape (end review r1, owner-alert-addressing)', () => {
+  it('person:owner is the roster owner, every session on a rosterless brain, and never a teammate', async () => {
+    const { liveIndexRecords } = await import('../../src/lib/memory-index.js');
+    const { foldRecords } = await import('../../src/lib/records-store.js');
+    const fold = foldRecords([{ eid: 'e1', id: 'alert:held-closes', ev: 'write', at: T(1), by: 'sleep', kind: 'alert', text: 'Two tasks wait for your close', alert: { for: 'person:owner' } }]);
+    const has = (gate: string | null, who: { roster: boolean; ownerSlug: string | null }): boolean => liveIndexRecords(fold, gate, who).some((r) => r.id === 'alert:held-closes');
+    expect(has(null, { roster: false, ownerSlug: null })).toBe(true);
+    expect(has('ada', { roster: true, ownerSlug: 'ada' })).toBe(true);
+    expect(has('ali', { roster: true, ownerSlug: 'ada' })).toBe(false);
+    expect(has(null, { roster: true, ownerSlug: 'ada' })).toBe(false);
   });
 });

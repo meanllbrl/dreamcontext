@@ -32,8 +32,9 @@ import {
 import { readRuleRecords } from './memory-rules-channel.js';
 import { readMemoryTags, MEMORY_TAGS_REL, type MemoryTag } from './memory-tags.js';
 import { bulletSuperseded, loadFold, RECORDS_REL, recordsDamageLine, type Fold, type LiveRecord } from './records-store.js';
-import { isSafePersonSlug } from './people-store.js';
-import { personGate } from './person-gate.js';
+import { hasPeopleLayout, isSafePersonSlug, listPeople } from './people-store.js';
+import { personGate, projectOwnerSlug } from './person-gate.js';
+import { mayActOnAlert } from './memory-place.js';
 
 export interface MemoryIndexOpts { gate: string | null; home?: string; now?: Date }
 
@@ -219,7 +220,18 @@ function liveType(r: LiveRecord): MemoryType {
 }
 
 /** The fold's records as index records, gated: a person's record only for that person (C4 readers). */
-export function liveIndexRecords(fold: Fold, gate: string | null): MemoryRecord[] {
+/** Who a person alert reaches on this brain (D11): the roster and its owner, read the way `mayActOnAlert` reads them. */
+export interface AlertWho { roster: boolean; ownerSlug: string | null }
+
+export function alertWhoOf(contextRoot: string): AlertWho {
+  let roster = true;
+  try { roster = hasPeopleLayout(contextRoot) && listPeople(contextRoot).length > 0; } catch { roster = true; }
+  let ownerSlug: string | null = null;
+  try { ownerSlug = projectOwnerSlug(contextRoot); } catch { ownerSlug = null; }
+  return { roster, ownerSlug };
+}
+
+export function liveIndexRecords(fold: Fold, gate: string | null, who: AlertWho = { roster: true, ownerSlug: null }): MemoryRecord[] {
   const out: MemoryRecord[] = [];
   for (const r of fold.records.values()) {
     let scope: MemoryScope = 'project';
@@ -229,7 +241,9 @@ export function liveIndexRecords(fold: Fold, gate: string | null): MemoryRecord[
       scope = `person:${slug}`;
     } else if (r.scope !== 'project') continue;
     // An alert for one person reaches only that person's index.
-    if (r.kind === 'alert' && r.alert?.for.startsWith('person:') && r.alert.for !== `person:${gate ?? ''}`) continue;
+    // The same rule as `memory raise|resolve` and the core: `person:owner` is the roster's owner, a rosterless brain's every session.
+    if (r.kind === 'alert' && r.alert?.for.startsWith('person:')
+      && !mayActOnAlert(r.alert.for, { interactive: true, why: 'the index' }, { roster: who.roster, gate, ownerSlug: who.ownerSlug, closedHint: null }).ok) continue;
     const { known, unknown } = splitPaths(r.paths);
     out.push(makeRecord({
       id: r.id,
@@ -325,7 +339,7 @@ export function buildMemoryIndex(contextRoot: string, opts: MemoryIndexOpts): { 
   } catch (e) {
     notes.push(`the rule stores could not be read (${(e as Error).message}): rules are not indexed`);
   }
-  if (fold) records.push(...liveIndexRecords(fold, gate));
+  if (fold) records.push(...liveIndexRecords(fold, gate, alertWhoOf(contextRoot)));
   for (const rel of fileRels(contextRoot)) {
     try {
       const r = fileRecord(contextRoot, rel, realRoot, notes);
