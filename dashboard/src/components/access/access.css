@@ -40,8 +40,10 @@
 .acc-seg-btn.is-refusal[aria-checked='true'] { background: var(--color-error-subtle); color: var(--color-error-ink); }
 .acc-card-domain { font-weight: var(--font-weight-semibold); color: var(--color-text); }
 @media (max-width: 560px) {
-  .acc-domain { flex-wrap: wrap; }
-  .acc-domain .acc-seg { margin-left: auto; }
+  /* Narrow: the words take the whole row, the choice sits under them (never a squeezed column). */
+  .acc-domain { flex-wrap: wrap; row-gap: var(--space-2); }
+  .acc-domain-text { flex-basis: 100%; }
+  .acc-domain .acc-seg { margin-left: 0; }
 }
 
 .acc-lines { gap: var(--space-2); }
