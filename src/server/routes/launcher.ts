@@ -76,7 +76,7 @@ import { ApiError } from '../../lib/task-backend/api-adapter.js';
 import { readSleepState } from '../../cli/commands/sleep.js';
 import { SLEEP_ROSTER_CLAUSE } from '../../lib/sleep-prompt.js';
 import { fetchLatestRelease, readAppManifest, versionFromTag } from '../../cli/commands/app.js';
-import { isUpdateChannel, readUpdateChannel, setUpdateChannel } from '../../lib/update-channel.js';
+import { effectiveUpdateChannel, hasUpdateChannelRecord, isUpdateChannel, readUpdateChannel, setUpdateChannel } from '../../lib/update-channel.js';
 import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
 import { requireLocalDesktop, requireOwnerWindow } from './agent-spawn-shared.js';
 import { getUpgradeRun, startUpgradeRun } from '../upgrade-job.js';
@@ -2164,13 +2164,15 @@ export async function updateChannelView(opts: {
   home?: string; env?: NodeJS.ProcessEnv; fetchRelease?: () => Promise<{ tag_name: string } | null>;
 } = {}): Promise<Record<string, unknown>> {
   const env = opts.env ?? process.env;
-  const channel = readUpdateChannel(opts.home);
+  const recorded = hasUpdateChannelRecord(opts.home) ? readUpdateChannel(opts.home) : null;
   const appVersion = runningAppVersion(env, opts.home);
-  // Only off Beta does the stable version matter: it says why nothing installs yet.
-  const stableVersion = channel === 'stable' && appVersion
+  // Only off Beta does the stable version matter: it says why nothing installs yet, and with no
+  // record it decides the channel (an app ahead of stable follows beta, as the updater does).
+  const stableVersion = recorded !== 'beta' && appVersion
     ? await latestStableVersion(opts.fetchRelease ?? (() => fetchLatestRelease()))
     : null;
-  const staysUntilStable = !!(appVersion && stableVersion && compareVersions(appVersion, stableVersion) > 0);
+  const channel = effectiveUpdateChannel(recorded, appVersion, stableVersion, compareVersions);
+  const staysUntilStable = channel === 'stable' && !!(appVersion && stableVersion && compareVersions(appVersion, stableVersion) > 0);
   // `version` is what the label names: the app's own, else this CLI's (a browser or terminal dashboard).
   const version = appVersion ?? dreamcontextVersion();
   return { channel, appVersion, version, build: runningBuild(), stableVersion, staysUntilStable, desktop: env.DREAMCONTEXT_DESKTOP === '1' };
