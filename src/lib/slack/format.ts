@@ -59,7 +59,7 @@ function inline(raw: string): string {
   s = s.replace(/\*\*\*(?=\S)([^*\n]*?\S)\*\*\*/g, `${BOLD}${ITAL}$1${ITAL}${BOLD}`);
   s = s.replace(/\*\*(?=\S)([^\n]*?\S)\*\*/g, `${BOLD}$1${BOLD}`);
   s = s.replace(/(^|[^\p{L}\p{N}_])__(?=\S)([^\n]*?\S)__(?![\p{L}\p{N}_])/gu, `$1${BOLD}$2${BOLD}`);
-  s = s.replace(/(^|[^\p{L}\p{N}*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?![\p{L}\p{N}*])/gu, `$1${ITAL}$2${ITAL}`);
+  s = s.replace(/(^|[^\p{L}\p{N}*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?!\*)/gu, `$1${ITAL}$2${ITAL}`);
   s = s.replace(/(^|[^\p{L}\p{N}_])_(?=\S)([^_\n]*?\S)_(?![\p{L}\p{N}_])/gu, `$1${ITAL}$2${ITAL}`);
   s = s.replace(/~~(?=\S)([^~\n]*?\S)~~/g, `${STRK}$1${STRK}`);
   s = closeMark(s, BOLD, '*');
@@ -70,7 +70,7 @@ function inline(raw: string): string {
 }
 
 const FENCE_RE = /^\s{0,3}(`{3,}|~{3,})\s*([^`\s]*)\s*$/;
-const HEADING_RE = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/;
+const HEADING_RE = /^\s{0,3}#{1,6}\s+(.*?)(?:\s+#+)?\s*$/;
 const RULE_RE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const QUOTE_RE = /^\s{0,3}>\s?(.*)$/;
 const BULLET_RE = /^(\s*)[-*+]\s+(.*)$/;
@@ -125,10 +125,12 @@ export function markdownToSlack(md: string): string {
       out.push('```');
       continue;
     }
-    out.push(block(line));
+    const shown = block(line).trimEnd();
+    // Blank lines fold to one, outside code blocks only.
+    if (shown || out[out.length - 1] !== '') out.push(shown);
   }
   if (fence !== null) out.push('```');
-  return out.join('\n').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
+  return out.join('\n').replace(/^\n+|\s+$/g, '');
 }
 
 /** An answer as Slack shows it: secrets and the home folder removed, then the Markdown converted. */

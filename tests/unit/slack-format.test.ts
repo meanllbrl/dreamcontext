@@ -14,6 +14,14 @@ describe('markdownToSlack (slack-bicim)', () => {
   it('a mark touching a Turkish suffix keeps its boundary', () => {
     expect(md("**DAU**'da")).toBe("*DAU*'da");
     expect(md('**DAU**lar')).toBe(`*DAU*${ZW}lar`);
+    expect(md('*önemli*dir')).toBe(`_önemli_${ZW}dir`);
+  });
+  it('a heading keeps a # that is part of a word', () => {
+    expect(md('## Neden C#')).toBe('*Neden C#*');
+    expect(md('## Başlık ##')).toBe('*Başlık*');
+  });
+  it('blank lines inside a code block are kept', () => {
+    expect(md('```py\na = 1\n\n\ndef f():\n    pass\n```')).toBe('```\na = 1\n\n\ndef f():\n    pass\n```');
   });
   it('snake_case, 2*3*4 and a lone star stay as written', () => {
     expect(md('user_id ve snake_case_name')).toBe('user_id ve snake_case_name');
