@@ -1,9 +1,13 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { MarkdownPreview } from '../core/MarkdownPreview';
 import { AgentAvatar } from '../agents/AgentAvatar';
 import { projectLogoUrl } from '../../api/client';
 import { useI18n } from '../../context/I18nContext';
 import { threadsBody } from './threadsBody';
+import { threadFilePath } from './threadsModel';
+import { useClickablePaths } from '../sleepy/chat/chatEntities';
+import { ProjectFileViewer } from '../agents/BrainFileViewer';
+import '../sleepy/chat/cards.css';
 import type { MentionRow, RowAuthor } from './threadsModel';
 
 const NO_ROWS: readonly MentionRow[] = [];
@@ -83,7 +87,15 @@ export function ThreadPostMessage({
 }) {
   const { t } = useI18n();
   const shown = useMemo(() => threadsBody(body, mentions), [body, mentions]);
+  // A file this row names opens HERE, in the chat's own viewers, read from the project the post
+  // came from (a post of another project names its files relative to that one).
+  const [openFile, setOpenFile] = useState<string | null>(null);
+  const textRef = useRef<HTMLDivElement | null>(null);
+  // A backticked path in the body becomes the chat's file chip (`setOpenFile` is stable, which
+  // the hook's once-per-node listener relies on).
+  useClickablePaths(textRef, (p) => setOpenFile(threadFilePath(p, true)));
   return (
+    <>
     <article
       className={`th-msg${priority ? ' is-priority' : ''}${unread ? ' is-unread' : ''}${selected ? ' is-sel' : ''}${onOpen ? ' is-openable' : ''}`}
       data-testid={testId}
@@ -92,8 +104,8 @@ export function ThreadPostMessage({
       data-seen-ref={unread && seen ? seen.ref : undefined}
       data-seen-last={unread && seen ? seen.lastId : undefined}
       onClick={onOpen ? (e) => {
-        // A link or a file card inside the body keeps its own press.
-        if ((e.target as HTMLElement).closest('a, button')) return;
+        // A link, a file card or a path chip inside the body keeps its own press.
+        if ((e.target as HTMLElement).closest('a, button, [role="button"]')) return;
         onOpen();
       } : undefined}
       onKeyDown={onOpen ? (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onOpen(); } : undefined}
@@ -109,14 +121,15 @@ export function ThreadPostMessage({
         </div>
         {title && <div className="th-title" data-testid="threads-post-title">{title}</div>}
         {shown && (
-          <div className="th-text agent-msg-md">
+          <div className="th-text agent-msg-md" ref={textRef}>
             <MarkdownPreview content={shown} />
           </div>
         )}
         {files && files.length > 0 && (
           <div className="th-files">
             {files.map((f) => (
-              <div key={f.path} className="th-file" title={f.path}>
+              <button key={f.path} type="button" className="th-file" title={f.path} data-testid="threads-file"
+                onClick={() => setOpenFile(threadFilePath(f.path))}>
                 <span className="th-file-ic" aria-hidden="true">
                   <svg viewBox="0 0 16 16" width={16} height={16} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"><path d="M4 1.8h5l3 3v9.4H4z" /><path d="M9 1.8v3h3" /></svg>
                 </span>
@@ -124,7 +137,7 @@ export function ThreadPostMessage({
                   <span className="th-fn">{f.name}</span>
                   <span className="th-ft">{f.type}</span>
                 </span>
-              </div>
+              </button>
             ))}
           </div>
         )}
@@ -132,5 +145,7 @@ export function ThreadPostMessage({
         {children}
       </div>
     </article>
+    {openFile && <ProjectFileViewer project={author.project ?? null} path={openFile} onClose={() => setOpenFile(null)} />}
+    </>
   );
 }
