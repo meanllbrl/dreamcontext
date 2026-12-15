@@ -22,6 +22,10 @@ import { runDuration, useNow } from './agentRunState';
 import {
   useAutomation, useAutomationSession, useReplyToAgentThread, type FeedMessage, type FeedStatus,
 } from '../../hooks/useAutomations';
+// The file cards' rules (`.agent-msg-file*`) live here: `AgentFiles` is drawn outside the Agents
+// feed too (a run's document tile in a member's chat), where nothing else loaded them and the card
+// fell apart into "MD2026-12-15.md" glued to its text.
+import './AgentsFeed.css';
 
 /**
  * ONE RUN, AS ONE MESSAGE — the shape this whole step exists to get approved.
