@@ -17,7 +17,10 @@ import { keyboardOrientation, keyboardShown, readKeyboard } from './useKeyboardU
  *                  height, plus the top safe area iOS left out (never past the screen);
  *   `--app-top`    where the visible area starts (iOS pans the page when the keyboard opens);
  *   `--app-bottom` how far the visible area's bottom sits above the layout viewport's (negative
- *                  in the short-viewport case), for a fixed layer drawn with `inset: 0`.
+ *                  in the short-viewport case). Kept for reading only: no layer is pinned by
+ *                  it. Every fixed full-screen layer is `top: --app-top; height: --app-h`
+ *                  (ProjectTabs.css), since `innerHeight` lags the keyboard on a Home Screen app
+ *                  and a layer pinned by its bottom ran under the keyboard (Threads, 2026-12-15).
  *
  * THE DOCUMENT NEVER SCROLLS (owner, 2026-12-07 23:18, klavye.mp4: "klavye sorunu devam ediyor";
  * on a tap in the composer the whole window slid up past the top of the screen and left a black

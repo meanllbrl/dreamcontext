@@ -8,9 +8,10 @@
 /* ─── The host: the whole screen on a phone, a 360 px column on an upright tablet ─── */
 body[data-phone-glass] .pg-home-host {
   position: fixed;
-  inset: 0;
+  left: 0;
+  right: 0;
   top: var(--app-top, 0px);
-  bottom: var(--app-bottom, 0px);
+  height: var(--app-h, 100dvh);
   z-index: 35;
   display: flex;
 }
@@ -45,6 +46,7 @@ body[data-phone-glass='phone'] .pg-home-host[data-pull='settle'] {
 body[data-phone-glass='tablet'] .pg-home-host {
   position: relative;
   inset: auto;
+  height: auto;
   z-index: 2;
   flex: 0 0 360px;
   width: 360px;
@@ -218,9 +220,10 @@ body[data-phone-glass] .pg-app-skel { animation: var(--dc-motion-status-name, pg
    skeleton under it and the composer's place, in the chat's own frame, under the home. */
 body[data-phone-glass] .pg-opening {
   position: fixed;
-  inset: 0;
+  left: 0;
+  right: 0;
   top: var(--app-top, 0px);
-  bottom: var(--app-bottom, 0px);
+  height: var(--app-h, 100dvh);
   z-index: 34;
   display: flex;
   flex-direction: column;

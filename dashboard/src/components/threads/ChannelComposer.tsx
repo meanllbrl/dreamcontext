@@ -10,10 +10,12 @@ import { useChannelTargets } from '../../hooks/useThreads';
  * lands in this channel (All: in All) as his own post; each `@` gets it as a job (or FYI), and the
  * answers come under it. With no `@` it stays here and goes to no one.
  */
-export function ChannelComposer({ channel, short = false }: {
+export function ChannelComposer({ channel, short = false, project = null }: {
   channel: { id: string; name: string } | null;
   /** The phone: the box is one row until typed in, so the hint is the short one. */
   short?: boolean;
+  /** The project its voice notes are recorded under (the one on screen). */
+  project?: string | null;
 }) {
   const { t } = useI18n();
   const targetsQ = useChannelTargets();
@@ -24,6 +26,6 @@ export function ChannelComposer({ channel, short = false }: {
     <ThreadSendBox place={{ channel: channel?.id ?? null }} scratchId={`threads-channel:${channel?.id ?? 'all'}`} title={where}
       mentions={mentions} loaded={targetsQ.isSuccess} who={t('threads.channel.who')}
       placeholder={t(short ? 'threads.channel.placeholderShort' : 'threads.channel.placeholder').replace('{where}', where)}
-      onRecent={() => setRecentKey((k) => k + 1)} testId="threads-channel-composer" />
+      onRecent={() => setRecentKey((k) => k + 1)} project={project} testId="threads-channel-composer" />
   );
 }
