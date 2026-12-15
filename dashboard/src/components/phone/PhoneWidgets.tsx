@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { ApiClient, RequestError, agentFileUrl, projectLogoUrl } from '../../api/client';
+import { ApiClient, RequestError, projectLogoUrl } from '../../api/client';
 import { useI18n } from '../../context/I18nContext';
 import { haptic } from '../../lib/haptics';
 import { PHONE_HOLD_CLASS, noContextMenu, swallowNextClick } from '../../lib/phoneHold';
@@ -10,7 +10,7 @@ import { BrandMark } from '../brand/BrandMark';
 import { openAppOnPhone } from '../apps/AppCard';
 import { WidgetFace, type WidgetDocView, type WidgetSize } from '../apps/widget/WidgetFace';
 import { menuTop } from '../../lib/menuTop';
-import { deepLinkStep, takeRefreshLink, widgetLinkStep, type PhoneDeepLink } from '../../lib/phoneDeepLink';
+import { deepLinkStep, parseDeepLink, takeRefreshLink, widgetLinkStep, type WidgetsDeepLink } from '../../lib/phoneDeepLink';
 import { PgIcon } from './glass/icons';
 import { AgentAvatar } from '../agents/AgentAvatar';
 import { initials, type ThreadsTarget } from '../threads/threadsModel';
@@ -43,9 +43,9 @@ export interface BoardItemView {
   /** Its Home Screen copy predates the tap link (a tap opens Scriptable): add it again. */
   oldCopy?: boolean;
   every: number;
-  /** The Threads widget (threads-widget T3): one over every project, its faces and posts. */
+  /** The agents widget (threads-sohbet-listesi D1, the Threads widget's slot): every agent, a tap opens its chat. */
   scope?: 'threads';
-  threads?: ThreadsModelView | null;
+  agents?: AgentsModelView | null;
   /** An insight widget (insight-widget I3): its headline; `gone` = deleted; `hidden` = its
    *  project is not open to this phone (no name, slug, title or number). */
   lab?: LabItemView;
@@ -88,42 +88,37 @@ function writeBoard(qc: BoardCache, b: BoardView): BoardView {
   return b;
 }
 
-// ─── The Threads widget's model (src/lib/threads/widget-rows.ts `ThreadsWidgetModel`) ────────
+// ─── The agents widget's model (src/lib/super/phone-agents.ts `AgentsWidgetModel`) ──────────
 
 export type FaceLookView =
   | { photo: { slug: string; stamp: number }; figure?: AgentFace }
   | { figure: AgentFace }
   | { logo: { project: string; stamp: number } }
   | { initials: string; tone: number };
-export type AttachView = { kind: 'image'; vault: string; path: string } | { kind: 'file'; ext: string };
-export interface ThreadsFaceView { id: string; who: string; project: string; n: number; priority: boolean; look: FaceLookView; attach?: AttachView; open: string }
-export interface ThreadsPostView { ref: string; who: string; project: string; at: string; title: string; snippet: string; priority: boolean; look: FaceLookView; attach?: AttachView }
-export interface ThreadsModelView { count: number; priority: boolean; more: number; faces: ThreadsFaceView[]; posts: ThreadsPostView[] }
+/** One agent (threads-sohbet-listesi D1-D2): `n` replies he has not read in its chat, `asking` it
+ *  waits on him; `open` the phone link of its chat. */
+export interface AgentsFaceView { id: string; kind: 'super' | 'member' | 'global'; vault: string; slug: string; name: string; n: number; asking: boolean; look: FaceLookView; open: string }
+export interface AgentsModelView { faces: AgentsFaceView[]; more: number }
 
-/** Faces per size (D3): small 2x2, medium 4x2, large one row of 4 above the posts. */
-export const THREADS_FACES_AT: Readonly<Record<WidgetSize, number>> = { small: 4, medium: 8, large: 4 };
+/** Faces per size (D4): small 2x2, medium 4x2, large 4x4. */
+export const AGENT_FACES_AT: Readonly<Record<WidgetSize, number>> = { small: 4, medium: 8, large: 16 };
 
-export type ThreadsCell = { face: ThreadsFaceView } | { plus: number } | { empty: true };
+export type AgentsCell = { face: AgentsFaceView } | { plus: number };
 
-/** The cells a size draws (pure, the server's `faceSlots`): faces, then "+N" when more, then empty circles. */
-export function threadsCells(model: Pick<ThreadsModelView, 'faces' | 'more'>, size: WidgetSize): ThreadsCell[] {
-  const slots = THREADS_FACES_AT[size];
+/** The cells a size draws (pure, D4): only real faces, never an empty circle; more agents than
+ *  slots: the last slot is "+N" (it opens Chats). */
+export function agentsCells(model: Pick<AgentsModelView, 'faces' | 'more'>, size: WidgetSize): AgentsCell[] {
+  const slots = AGENT_FACES_AT[size];
   const total = model.faces.length + Math.max(0, model.more);
-  const cells: ThreadsCell[] = [];
-  if (total <= slots) {
-    for (const f of model.faces.slice(0, slots)) cells.push({ face: f });
-  } else {
-    for (const f of model.faces.slice(0, slots - 1)) cells.push({ face: f });
-    cells.push({ plus: total - (slots - 1) });
-  }
-  while (cells.length < slots) cells.push({ empty: true });
-  return cells;
+  if (total <= slots) return model.faces.slice(0, slots).map((f) => ({ face: f }));
+  return [...model.faces.slice(0, slots - 1).map((f) => ({ face: f })), { plus: total - (slots - 1) }];
 }
 
-/** Where a tap on the Threads widget goes (pure, T5): a face or post row with a ref opens it; the
- *  small size, "+N", an empty circle or the card's own edge open Threads with Unreads on. */
-export function threadsTapTarget(size: WidgetSize, ref: string | null | undefined): ThreadsTarget {
-  return size !== 'small' && ref ? { kind: 'post', ref } : { kind: 'unread' };
+/** Where a tap on the agents widget goes (pure, C5): a face's own chat when its link is one,
+ *  else (the "+N", the card's edge, a bad link) the Chats list. */
+export function agentsTapHash(open: string | null | undefined): string {
+  const link = typeof open === 'string' ? parseDeepLink(open) : null;
+  return link && link.kind === 'chat' ? open! : '#chats';
 }
 
 export const BOARD_KEY = ['phone-widgets', 'board'] as const;
@@ -208,9 +203,9 @@ export function menuBox(rect: { left: number; width: number }, vw: number): { ca
   return { cardLeft, cardWidth, menuLeft, menuWidth };
 }
 
-/** A Threads face's picture (D6): the agent's Team face (photo, else figure), a Super's project
- *  logo, else initials on the author's tone. Round, React text only. */
-function ThreadsAvatar({ look, who, project, size }: { look: FaceLookView; who: string; project: string; size: number }) {
+/** An agent's picture (D1): its Team face (photo, else figure), a Super's project logo, else
+ *  initials on its tone. Round, React text only. */
+function AgentPicture({ look, who, project, size }: { look: FaceLookView; who: string; project: string; size: number }) {
   const [logoFailed, setLogoFailed] = useState(false);
   if ('photo' in look || 'figure' in look) {
     const photo = 'photo' in look ? look.photo : undefined;
@@ -233,86 +228,42 @@ function ThreadsAvatar({ look, who, project, size }: { look: FaceLookView; who: 
   return <span className="pg-th-av pg-th-av--initials" data-tone={tone % 8} aria-hidden="true">{letters}</span>;
 }
 
-/** A face's attachment chip: the picture small through the guarded agent-file route, else (and on
- *  any refusal) the document glyph. */
-function AttachChip({ attach, box }: { attach: AttachView; box?: boolean }) {
-  const [failed, setFailed] = useState(false);
-  const cls = box ? 'pg-th-file' : 'pg-th-chip';
-  if (attach.kind === 'image' && !failed) {
-    return <span className={cls} data-kind="image" aria-hidden="true"><img src={agentFileUrl(attach.vault, attach.path, { raw: true, thumb: 256 })} alt="" onError={() => setFailed(true)} /></span>;
-  }
-  const ext = attach.kind === 'file' ? attach.ext.toUpperCase().slice(0, 5) : '';
-  return (
-    <span className={cls} data-kind="file" aria-hidden="true">
-      <DocGlyph />
-      {box && ext ? <b>{ext}</b> : null}
-    </span>
-  );
-}
-
-const DocGlyph = () => (
-  <svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true" className="pg-th-glyph">
-    <path d="M7 3h7l4 4v14H7z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
-    <path d="M9.5 12.5h6M9.5 16h6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-  </svg>
-);
-
-function ThreadsFaceCell({ cell }: { cell: ThreadsCell }) {
+function AgentsFaceCell({ cell, size }: { cell: AgentsCell; size: number }) {
   const { t } = useI18n();
-  if ('plus' in cell) return <span className="pg-th-face pg-th-plus" data-thcell="plus" aria-label={t('phone.widgets.threads.more').replace('{n}', String(cell.plus))}>+{cell.plus}</span>;
-  if ('empty' in cell) return <span className="pg-th-face pg-th-empty" data-thcell="empty" aria-hidden="true" />;
-  const f = cell.face;
-  return (
-    <span className="pg-th-face" data-thref={f.open} data-thcell="face" role="img"
-      aria-label={`${f.who} · ${t('phone.widgets.threads.unread').replace('{n}', String(f.n))}`}>
-      <ThreadsAvatar look={f.look} who={f.who} project={f.project} size={58} />
-      <b className="pg-th-badge" data-priority={f.priority || undefined}>{f.n > 99 ? '99+' : f.n}</b>
-      {f.attach ? <AttachChip attach={f.attach} /> : null}
-    </span>
-  );
-}
-
-/** The Threads widget (threads-widget T3, drawing mockup-v2-5): agent faces like the owner's
- *  Telegram widget; large adds the three newest posts. */
-function ThreadsFace({ item, now }: { item: BoardItemView; now: number }) {
-  const { t } = useI18n();
-  const m = item.threads;
-  // A failed read with nothing kept: the foot says so once (WidgetCard), the face stays empty.
-  if (!m) return <p className="pg-wd-quiet">{item.error ? null : t('phone.widgets.error')}</p>;
-  if (m.count === 0 || m.faces.length === 0) {
+  if ('plus' in cell) {
     return (
-      <div className="pg-th-done" data-testid="pg-th-done">
-        <span className="pg-th-check" aria-hidden="true"><PgIcon name="check" size={18} /></span>
-        <b>{t('phone.widgets.threads.empty')}</b>
-        {item.size !== 'small' ? <span>{t('phone.widgets.threads.emptyBody')}</span> : null}
-      </div>
+      <span className="pg-th-face" data-thcell="plus" data-thopen="#chats" aria-label={t('phone.widgets.threads.more').replace('{n}', String(cell.plus))}>
+        <span className="pg-th-plus" style={{ width: size, height: size }}>+{cell.plus}</span>
+      </span>
     );
   }
-  const cells = threadsCells(m, item.size);
+  const f = cell.face;
+  const mark = f.asking ? '!' : f.n > 0 ? (f.n > 99 ? '99+' : String(f.n)) : null;
+  const said = f.asking ? t('phone.row.asking') : f.n > 0 ? t('phone.widgets.threads.unread').replace('{n}', String(f.n)) : '';
   return (
-    <>
-      <div className="pg-th-grid" data-size={item.size}>
-        {cells.map((c, i) => <ThreadsFaceCell key={'face' in c ? c.face.id : `s${i}`} cell={c} />)}
-      </div>
-      {item.size === 'large' && m.posts.length ? (
-        <ul className="pg-th-posts">
-          {m.posts.slice(0, 3).map((p) => (
-            <li key={p.ref} className="pg-th-post" data-thref={p.ref}>
-              <ThreadsAvatar look={p.look} who={p.who} project={p.project} size={30} />
-              <span className="pg-th-post-tx">
-                <small>{[p.who, p.project, agoText(p.at, now, t)].filter(Boolean).join(' · ')}</small>
-                <span className="pg-th-post-title">
-                  {p.priority ? <i className="pg-th-prio">{t('phone.widgets.threads.priority')}</i> : null}
-                  <b>{p.title}</b>
-                </span>
-                {p.snippet ? <span className="pg-th-snip">{p.snippet}</span> : null}
-              </span>
-              {p.attach ? <AttachChip attach={p.attach} box /> : null}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </>
+    <span className="pg-th-face" data-thopen={f.open} data-thcell="face" role="img" aria-label={said ? `${f.name} · ${said}` : f.name}>
+      <span className="pg-th-pic" style={{ width: size, height: size }}>
+        <AgentPicture look={f.look} who={f.name} project={f.vault} size={size} />
+        {mark ? <b className="pg-th-badge" data-asking={f.asking || undefined}>{mark}</b> : null}
+      </span>
+      <span className="pg-th-name">{f.name}</span>
+    </span>
+  );
+}
+
+/** The agents widget (threads-sohbet-listesi D1-D4, mockups 1 and 2): every agent with its real
+ *  picture and its name under it; a tap opens its chat. No empty circle, ever. */
+function AgentsFace({ item }: { item: BoardItemView }) {
+  const { t } = useI18n();
+  const m = item.agents;
+  // A failed read with nothing kept: the foot says so once (WidgetCard), the face stays empty.
+  if (!m) return <p className="pg-wd-quiet">{item.error ? null : t('phone.widgets.error')}</p>;
+  if (m.faces.length === 0) return <p className="pg-wd-quiet" data-testid="pg-th-none">{t('phone.widgets.agents.none')}</p>;
+  const size = item.size === 'small' ? 54 : 52;
+  return (
+    <div className="pg-th-grid" data-size={item.size}>
+      {agentsCells(m, item.size).map((c, i) => <AgentsFaceCell key={'face' in c ? c.face.id : `plus${i}`} cell={c} size={size} />)}
+    </div>
   );
 }
 
@@ -350,7 +301,7 @@ function WidgetCard({ item, asleep, now, readAt, logos, onSettled }: { item: Boa
     return (
       <>
         <div className="pg-wd-card pg-th-card" data-size={item.size} data-source="threads" data-dim={dim || undefined} data-foot={foot ? true : undefined}>
-          <ThreadsFace item={item} now={now} />
+          <AgentsFace item={item} />
           {foot ? <div className="pg-wd-foot">{foot}</div> : null}
         </div>
         <span className="pg-wd-caption">{t('phone.widgets.threads.title')}</span>
@@ -536,7 +487,7 @@ function WidgetMenu({ m, out, homeScreen, asleep, now, readAt, logos, busy, err,
               <button type="button" role="menuitem" className="pg-info-row pg-msg-row pg-wd-home" disabled={noFixed || hidden || busy !== null || it.state === 'stopped'} onClick={onHome} data-testid="pg-wd-home">
                 <span className="pg-wd-row-tx">
                   <span className="pg-info-row-l">{busy === 'home' ? t('phone.widgets.menu.preparing') : withParam || (it.lab && it.installed) ? t('phone.widgets.menu.reinstall') : t('phone.widgets.menu.home')}</span>
-                  {noFixed ? <small>{t('phone.widgets.menu.noFixed')}</small> : it.oldCopy && homeScreen.dc === 'ok' ? <small data-testid="pg-wd-old-copy">{t('phone.widgets.menu.oldCopy')}</small> : null}
+                  {noFixed ? <small>{t('phone.widgets.menu.noFixed')}</small> : it.oldCopy && homeScreen.dc === 'ok' ? <small data-testid="pg-wd-old-copy">{t(it.agents ? 'phone.widgets.menu.oldAgents' : 'phone.widgets.menu.oldCopy')}</small> : null}
                 </span>
                 <PgIcon name="phone" size={20} />
               </button>
@@ -568,7 +519,7 @@ const errWords = (e: unknown, t: (k: string) => string): string => {
  * widget is about (C7); a long press lifts it with its menu (size, iPhone Home Screen, remove) and
  * keeps holding and dragging moves it. No timer: the change hub re-reads the board on `widgets`.
  */
-export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, onOpenThreads, deepLink, onDeepLinkDone, logos, now: nowProp }: {
+export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, deepLink, onDeepLinkDone, logos, now: nowProp }: {
   asleep: boolean;
   onWake: () => void;
   /** dreamcontext's own widget: the `main` Super's Agenda of that project (at Now for `now`). */
@@ -579,7 +530,7 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, onOpen
   onOpenThreads?: (target: ThreadsTarget) => void;
   /** A Home Screen link to open: an insight's sheet (D13, refreshing once with `/yenile`), or a
    *  widget's own tap (`#widgets/w/...`: what the same widget opens here). */
-  deepLink?: PhoneDeepLink | null;
+  deepLink?: WidgetsDeepLink | null;
   /** The link was read (opened or not): the caller forgets it. */
   onDeepLinkDone?: () => void;
   /** Project logo stamps (the chat list's): an insight face draws its project's logo. */
@@ -771,8 +722,8 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, onOpen
     if (asleep) { onWake(); return; }
     setNote(null);
     if (it.scope === 'threads') {
-      const ref = target instanceof Element ? target.closest<HTMLElement>('[data-thref]')?.dataset.thref : undefined;
-      onOpenThreads?.(threadsTapTarget(it.size, ref));
+      const open = target instanceof Element ? target.closest<HTMLElement>('[data-thopen]')?.dataset.thopen : undefined;
+      window.location.hash = agentsTapHash(open);
       return;
     }
     if (it.source === 'dc') {

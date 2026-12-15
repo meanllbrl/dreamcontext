@@ -3,7 +3,7 @@ import { useApi } from '../context/VaultContext';
 import { isDesktop } from '../lib/desktop';
 import { pollMs } from '../lib/windowActivity';
 import { widens } from '../lib/accessRules';
-import type { PersonStatus, LineSource, AccessScope, AccessLine, AccessPerson, AccessPeople, ListedTool, ServerTools, CardChoice, AccessCardView, AccessChange } from '../lib/accessRules';
+import type { PersonStatus, LineSource, AccessScope, AccessLine, AccessPerson, AccessPeople, ListedTool, ServerTools, CardChoice, AccessCardView, AccessChange, DomainId, DomainState, DomainEntry } from '../lib/accessRules';
 
 /**
  * People & permissions (slack-izin-profili C2, C4): every route the window calls, in ONE place.
@@ -14,7 +14,7 @@ import type { PersonStatus, LineSource, AccessScope, AccessLine, AccessPerson, A
  */
 
 export { widens };
-export type { PersonStatus, LineSource, AccessScope, AccessLine, AccessPerson, AccessPeople, ListedTool, ServerTools, CardChoice, AccessCardView, AccessChange };
+export type { PersonStatus, LineSource, AccessScope, AccessLine, AccessPerson, AccessPeople, ListedTool, ServerTools, CardChoice, AccessCardView, AccessChange, DomainId, DomainState, DomainEntry };
 
 const q = (scope: AccessScope) => (scope === 'global' ? '?scope=global' : '');
 

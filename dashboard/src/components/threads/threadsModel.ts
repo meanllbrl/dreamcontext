@@ -49,6 +49,8 @@ export interface FeedAuthor {
   name: string;
   /** A run's agent slug (the agent its automation calls); absent otherwise and from an older server. */
   agent?: string;
+  /** A run's agent is a global agent (its own posts are kind `global`); absent: a member, or an older server. */
+  agentGlobal?: true;
   /** Its face, the one the Team page draws (absent for the Super, and from an older server). */
   face?: AgentFace;
   /** Its photo: the agent slug `/api/agents/:slug/photo` serves and the file's stamp. */
@@ -102,7 +104,7 @@ export interface FeedPost {
   replies: (FeedReply | FeedHidden)[];
   handed: (FeedHanded | FeedHidden)[];
   /** His own words and a run's later agent entries under the post (counted with replies). */
-  said?: { kind: 'owner' | 'agent'; at: string }[];
+  said?: { kind: 'owner' | 'agent'; at: string; text?: string }[];
   last: string;
   lastId: string;
   run?: { slug: string; runId: string };
@@ -666,6 +668,20 @@ export function fileCard(path: string): { name: string; type: string } {
   const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
   const known: Record<string, string> = { md: 'Markdown', html: 'HTML', htm: 'HTML', pdf: 'PDF', png: 'PNG', jpg: 'JPEG', jpeg: 'JPEG', csv: 'CSV', json: 'JSON', txt: 'Text', mp4: 'Video', mov: 'Video' };
   return { name, type: known[ext] ?? (ext ? ext.toUpperCase() : 'File') };
+}
+
+/**
+ * A file a post names, as the path its OWN project's viewers read (project-root relative, the
+ * notation chat chips use). A post's attachment is stored brain-relative (`handoff.cleanFiles`:
+ * `automations/output/x.mp4`) or already with `_dream_context/` in front; a path in the body is
+ * written project-relative like in chat. `fromBody` says which: an attachment always lives in
+ * the brain, a body path only when it says so. Containment is the server's: the file routes read
+ * inside that project's folder only (lexical + realpath, no symlink out).
+ */
+export function threadFilePath(path: string, fromBody = false): string {
+  const p = path.trim().replace(/^\.\//, '');
+  if (fromBody || p.startsWith('_dream_context/') || p.startsWith('/') || p.startsWith('~')) return p;
+  return `_dream_context/${p}`;
 }
 
 /** Where the Threads widget sends a tap (threads-widget T5): one post, or the feed with Unreads on. */

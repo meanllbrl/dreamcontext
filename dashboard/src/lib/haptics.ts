@@ -15,6 +15,18 @@
  * the system's. Only a tap can tick on iOS 26.5+: a long press, a swipe or an outcome that arrives
  * after an `await` has no click of its own, and no web page can buzz for it.
  *
+ * PRESS CONTROLS (owner 2026-12-15: no tick on the mic hold, the voice send, the message send). The
+ * label only ticks when iOS turns a short, still tap into a click, and iOS 26.5 Simulator showed
+ * it does not for (1) a hold (the mic: the lift that sends a voice take makes no click) and (2) a
+ * tap whose pointerup handler moves the page (the send disc sends on pointerup, blurs the field
+ * and the box shrinks: the click never comes). A control that acts on the press itself
+ * (`data-haptic-press`) is armed with the hidden switch ITSELF laid over it instead of a label:
+ * WebKit's switch turns the finger's own lift into a trusted click on itself (CheckboxSwitch
+ * `handleTouchEvent` -> `dispatchSimulatedClick` inside touchend), however long the hold and
+ * whatever the handler moved, so the lift ticks. The press still reaches the control (pointer
+ * events bubble from the switch) and the click bubbles like the label's did. Nothing ticks the
+ * moment a finger goes down: WebKit plays the switch's tick only on its toggle, never on touchstart.
+ *
  * Two pieces, both here:
  *  - `haptic(kind)`: one call, the right buzz for the device. Android: `navigator.vibrate` with
  *    the kind's pattern; iOS: the old script click (still ticks on iOS 17.4 to 26.4, silent from
@@ -211,6 +223,11 @@ const INNER_TAPPABLE = 'button, a[href], input, select, textarea, label:not([dat
 /** Whether a tap overlay may be laid over `el` (pure over the DOM, for the tests). */
 export function armableControl(el: Element): boolean {
   if (el.closest('[data-haptic-engine]')) return false;
+  // A disabled control is never covered, however it earns its kind (`data-haptic` answers before
+  // the disabled check in `hapticKindFor`): the engine is not disabled, so a press through it would
+  // reach the disabled button's pointer handlers (React blocks only its clicks), and the mic off
+  // for a dropped connection would start a take (reviewer, 2026-12-15).
+  if (el.matches(':disabled, [aria-disabled="true"]')) return false;
   if (el.matches(NOT_ARMABLE) || el.parentElement?.closest('label, a[href]')) return false;
   const btn = el as HTMLButtonElement;
   if (el.tagName === 'BUTTON' && btn.form && btn.type !== 'button') return false;
@@ -225,9 +242,56 @@ const OVERLAY_CSS = 'position:absolute;inset:0;margin:0;padding:0;border:0;backg
   + 'touch-action:manipulation;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;cursor:inherit;';
 const SWITCH_CSS = 'position:absolute;width:1px;height:1px;margin:0;padding:0;visibility:hidden;pointer-events:none;';
 
-function overlayOf(el: Element): HTMLLabelElement | null {
-  for (const c of Array.from(el.children)) if (c.tagName === 'LABEL' && c.hasAttribute('data-haptic-engine')) return c as HTMLLabelElement;
+/** A control that acts on the press (pointerdown / pointerup), not on its click: hold-to-talk, the
+ *  send disc. Armed with a switch, not a label (see the header). */
+const PRESS = '[data-haptic-press]';
+/** The press switch: opacity 0, not hidden (a hidden element takes no touch), the size of its control. */
+const PRESS_CSS = 'position:absolute;left:0;top:0;width:100%;height:100%;margin:0;padding:0;border:0;opacity:0;display:block;'
+  + 'touch-action:none;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;cursor:inherit;';
+
+/** The engine laid over `el`: a label (tap) or a switch (press). */
+function overlayOf(el: Element): HTMLElement | null {
+  for (const c of Array.from(el.children)) if ((c.tagName === 'LABEL' || c.tagName === 'INPUT') && c.hasAttribute('data-haptic-engine')) return c as HTMLElement;
   return null;
+}
+
+/** Whether a lift at (x, y) is off the box: a click there is not a click on the control (pure). */
+export function liftOutside(x: number, y: number, r: { left: number; right: number; top: number; bottom: number }): boolean {
+  return x < r.left || x > r.right || y < r.top || y > r.bottom;
+}
+
+/** The switch a press control wears. Its click is the lift's own (trusted; the tick plays as the
+ *  switch toggles, before the click is dispatched) and bubbles to the control as the label's did;
+ *  its change/input belong to the engine alone. The switch clicks on EVERY lift, where a native tap
+ *  would not, so two lifts never reach the control: one the system took away (touchcancel) and one
+ *  off the control (the finger slid away). A cancelled or slid-off touch on Send never sends. */
+function makePressSwitch(): HTMLInputElement {
+  const sw = document.createElement('input');
+  sw.type = 'checkbox';
+  sw.setAttribute('switch', '');
+  sw.setAttribute('data-haptic-engine', 'press');
+  sw.setAttribute('aria-hidden', 'true');
+  sw.tabIndex = -1;
+  sw.style.cssText = PRESS_CSS;
+  // Touch events, not pointer events: the control may hold the pointer capture (the mic does), and
+  // a captured pointer's events go to the control; a touch's events always reach the switch, and
+  // its listeners run before the switch turns the lift into a click.
+  let notOurs = false;
+  sw.addEventListener('touchstart', () => { notOurs = false; }, { passive: true });
+  sw.addEventListener('touchcancel', () => { notOurs = true; }, { passive: true });
+  sw.addEventListener('touchend', (e) => {
+    const t = e.changedTouches[0];
+    if (t && liftOutside(t.clientX, t.clientY, sw.getBoundingClientRect())) notOurs = true;
+  }, { passive: true });
+  sw.addEventListener('click', (e) => {
+    if (!notOurs) return;
+    notOurs = false;
+    e.stopPropagation();
+  });
+  const stop = (e: Event) => e.stopPropagation();
+  sw.addEventListener('change', stop);
+  sw.addEventListener('input', stop);
+  return sw;
 }
 
 function makeOverlay(): HTMLLabelElement {
@@ -253,12 +317,16 @@ function makeOverlay(): HTMLLabelElement {
 function syncControl(el: Element): void {
   const existing = overlayOf(el);
   if (!armableControl(el)) { existing?.remove(); return; }
-  if (existing) return;
+  const press = el.matches(PRESS);
+  // The right engine already there; a control that became (or stopped being) a press control
+  // swaps it.
+  if (existing && (existing.tagName === 'INPUT') === press) return;
+  existing?.remove();
   const html = el as HTMLElement;
   const cs = window.getComputedStyle(html);
   if (cs.display === 'contents' || cs.display === 'none') return;
   if (cs.position === 'static') html.style.position = 'relative';
-  html.appendChild(makeOverlay());
+  html.appendChild(press ? makePressSwitch() : makeOverlay());
 }
 
 /** Arm every control in `root` (and `root` itself). Returns how many are armed in the document. */
@@ -271,7 +339,7 @@ export function armHapticControls(root: ParentNode = document): number {
 /** How many controls carry a tap overlay right now (the test sheet shows it). */
 export function armedCount(): number {
   if (typeof document === 'undefined') return 0;
-  return document.querySelectorAll('label[data-haptic-engine="tap"]').length;
+  return document.querySelectorAll('label[data-haptic-engine="tap"], input[data-haptic-engine="press"]').length;
 }
 
 let armObserver: MutationObserver | null = null;
@@ -314,7 +382,7 @@ function startArming(): void {
     subtree: true,
     childList: true,
     attributes: true,
-    attributeFilter: ['class', 'role', 'disabled', 'aria-disabled', 'aria-pressed', 'aria-selected', 'data-haptic', 'type'],
+    attributeFilter: ['class', 'role', 'disabled', 'aria-disabled', 'aria-pressed', 'aria-selected', 'data-haptic', 'data-haptic-press', 'type'],
   });
   armHapticControls(document);
 }
@@ -330,7 +398,8 @@ export function installHapticDelegate(): void {
     // A tap on an armed control: the system ticks by itself (the label forwards this trusted click
     // to its switch). Log it and hold the dedupe, so the control's own `haptic()` call in this
     // same tap does not add the script tick on top.
-    if (target?.matches('label[data-haptic-engine="tap"]')) {
+    // A press control's switch: the lift's own click, the same system tick.
+    if (target?.matches('label[data-haptic-engine="tap"], input[data-haptic-engine="press"]')) {
       const kind = target.parentElement ? hapticKindFor(target.parentElement) : null;
       if (kind) {
         lastAt = Date.now();

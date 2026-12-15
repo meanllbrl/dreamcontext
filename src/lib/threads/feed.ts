@@ -73,6 +73,9 @@ export interface FeedAuthor {
   /** A run's agent: the slug of the agent its automation calls (`agent: darwin`). Absent for every
    *  other kind, and for an automation that calls no agent. */
   agent?: string;
+  /** A run's agent is one of the GLOBAL agents of this project (its own posts carry kind `global`),
+   *  so the phone puts the run in that agent's one conversation. Absent: a member, or no agent. */
+  agentGlobal?: true;
   /** Its face, the one the Team page draws (absent for the Super). */
   face?: AgentFace;
   /** Its photo, as `GET /api/agents/:slug/photo` serves it: the agent's slug (a run's agent) and
@@ -124,7 +127,12 @@ export interface FeedHanded {
 export interface FeedSaid {
   kind: 'owner' | 'agent';
   at: string;
+  /** What was said, cut to {@link SAID_TEXT_MAX} (the phone's conversation draws it as a bubble). */
+  text?: string;
 }
+
+/** The longest `said` text the feed carries (the thread holds the rest). */
+export const SAID_TEXT_MAX = 2000;
 
 export interface FeedPost {
   ref: string;
@@ -344,8 +352,12 @@ class Names {
     const hit = this.faces.get(key);
     if (hit) return hit;
     let agent: string | undefined;
-    if (kind === 'run') { try { agent = getAutomation(root, slug, this.home)?.agent || undefined; } catch { agent = undefined; } }
-    const out: FeedAuthor = { kind, slug, name: this.of(root, slug, kind), ...(agent ? { agent } : {}), ...appFaceOf(root, slug, kind, this.home) };
+    let agentGlobal = false;
+    if (kind === 'run') {
+      try { agent = getAutomation(root, slug, this.home)?.agent || undefined; } catch { agent = undefined; }
+      if (agent) { try { agentGlobal = isGlobalAgentHere(root, agent, this.home); } catch { agentGlobal = false; } }
+    }
+    const out: FeedAuthor = { kind, slug, name: this.of(root, slug, kind), ...(agent ? { agent } : {}), ...(agentGlobal ? { agentGlobal: true as const } : {}), ...appFaceOf(root, slug, kind, this.home) };
     this.faces.set(key, out);
     return out;
   }
@@ -592,7 +604,7 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
         handed,
         said: b.own
           .filter((e) => e !== b.first && ((e.kind === 'user' && e.text.trim() !== '') || (b.source === 'run' && e.kind === 'agent')))
-          .map((e): FeedSaid => ({ kind: e.kind === 'user' ? 'owner' : 'agent', at: e.at })),
+          .map((e): FeedSaid => ({ kind: e.kind === 'user' ? 'owner' : 'agent', at: e.at, text: e.text.slice(0, SAID_TEXT_MAX) })),
         last: lastVisible.at,
         lastId: lastVisible.id,
         ...(b.run ? { run: b.run } : {}),

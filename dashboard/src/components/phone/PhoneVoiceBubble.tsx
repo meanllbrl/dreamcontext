@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../../context/I18nContext';
+import './agentVoice.css';
 import { getByRef, getByChat } from './phoneVoiceStore';
 import { bubbleTime } from './phoneDays';
 import { useVaultId } from '../../context/VaultContext';

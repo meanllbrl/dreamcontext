@@ -132,7 +132,7 @@ beforeEach(async () => {
   tg = new FakeTelegram();
   tg.addBot(TOKEN, BOT);
   answers = []; calls = []; banners = [];
-  scopeSays = () => ({ kind: 'info', topic: 'uygulama metrikleri', verdict: 'inside' });
+  scopeSays = () => ({ kind: 'info', topic: 'uygulama metrikleri', verdict: 'inside', domains: ['data'] });
   egressSays = () => ({ pass: true, why: '' });
   hub = new TelegramHub({ home, fetchImpl: tg.fetch, pollTimeoutS: 0, sleep: async () => {}, vaults: () => [{ name: 'acme', contextRoot: root }], openLink: () => {}, injectorWaitMs: 300 });
   rooms = wireTelegramRooms(hub, { exec: fakeExec, brain: (r) => realpathSync(r), memory: async () => '', env: () => ({}), cli: { execPath: process.execPath, entry: join(project, 'cli.js') }, judge, fileRoots: () => [project], isGitIgnored: () => false, mcpServers: () => new Map() });

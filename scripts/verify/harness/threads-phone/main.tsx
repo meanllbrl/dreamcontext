@@ -33,6 +33,7 @@ import { ThreadsInstance } from '../../../../dashboard/src/components/threads/Th
 import { PhoneNavHeader } from '../../../../dashboard/src/components/phone/glass/PhoneNavHeader';
 
 const params = new URLSearchParams(location.search);
+const rawView = params.get('view');
 const view = params.get('view') === 'channel' ? 'channel' : params.get('view') === 'window' ? 'window' : 'thread';
 
 const owner = { name: 'Kerem Çınar', tint: 2, initials: 'KÇ' };
@@ -83,6 +84,17 @@ function ChannelView() {
 }
 
 function Harness() {
+  // `?view=tab`: the phone's Threads TAB as WindowChrome mounts it (threads-sohbet-listesi: the chat
+  // list -> one agent's conversation -> a thread). `?view=mac`: the Mac's Threads window (unchanged).
+  if (rawView === 'tab' || rawView === 'mac') {
+    return (
+      <div className="window-chrome" data-shell="new" data-touch={rawView === 'tab' ? 'true' : undefined} style={{ position: 'fixed', inset: 0 }}>
+        {rawView === 'tab'
+          ? <ThreadsInstance tab shown nonce={1} onExit={() => {}} phone />
+          : <ThreadsInstance shown nonce={1} onExit={() => {}} />}
+      </div>
+    );
+  }
   if (view === 'window') {
     // The real Threads window (telefon A), exactly as WindowChrome mounts it on the phone.
     return (

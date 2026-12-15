@@ -422,133 +422,168 @@ describe('AC3: the frozen v1 script on v2 summaries', () => {
   });
 });
 
-// ─── threads-widget T7: the Threads faces on the Home Screen ────────────────
+// ─── threads-sohbet-listesi C4: the agents widget on the Home Screen ────────
 
-describe('threads-widget T7: Threads faces in the Scriptable copy', () => {
+describe('threads-sohbet-listesi C4: agents faces in the Scriptable copy', () => {
   const ORIGIN = 'https://phone.example.dreamcontext.app';
   const tin = { origin: ORIGIN, fixed: true, key: 'k'.repeat(43), every: 15, name: 'dreamcontext Threads', appKey: 'fedcba9876543210', first: 'threads' };
-  const REF1 = 'Orbit Garden:darwin:2026-12-12T11:00:00.000Z';
-  const REF2 = 'Orbit Garden:_super:2026-12-12T10:00:00.000Z';
-  const JPG = 'data:image/jpeg;base64,QUJD';
-  const face = (who: string, o: Record<string, unknown> = {}) => ({ who, project: 'Orbit Garden', n: 1, priority: false, look: { initials: who.slice(0, 2).toUpperCase(), tone: 1 }, ...o });
-  const answer = (threads: Record<string, unknown>, imgs: Record<string, string> = {}) => ({
-    v: 1, app: { name: 'dreamcontext' }, widget: { id: 'threads', title: 'Threads', sizes: ['small', 'medium', 'large'], every: 15 }, every: 15,
-    fetchedAt: new Date(T0 - 60_000).toISOString(), threads, imgs,
+  const PNG = 'data:image/png;base64,UE5H';
+  const agent = (name: string, o: Record<string, unknown> = {}) => ({ name, kind: 'member', n: 0, asking: false, look: { initials: name.slice(0, 1).toUpperCase(), tone: 1 }, open: `#chat/Orbit%20Garden/member/${name.toLowerCase()}`, ...o });
+  const answer = (agents: Record<string, unknown> | null, imgs: Record<string, string> = {}) => ({
+    v: 1, kind: 'agents', app: { name: 'dreamcontext' }, widget: { id: 'threads', title: 'Agents', sizes: ['small', 'medium', 'large'], every: 15 }, every: 15,
+    fetchedAt: new Date(T0 - 60_000).toISOString(), agents, threads: { count: 1, priority: false, more: 0, faces: [], posts: [] }, imgs,
   });
-  const three = answer({
-    count: 4, priority: true, more: 0,
+  const five = answer({
+    more: 0,
     faces: [
-      face('Darwin', { n: 2, priority: true, open: REF1, look: { img: 'i0', figure: { shape: 3, color: 2 }, initials: 'D', tone: 0 }, attach: { kind: 'image', img: 'i1' } }),
-      face('Super', { open: REF2, look: { figure: { shape: 1, color: 5 }, initials: 'S', tone: 2 }, attach: { kind: 'file', ext: 'pdf' } }),
-      face('Atlas', { open: 'Orbit Garden:atlas:not-a-stamp' }),
+      agent('Orbit Garden', { kind: 'super', asking: true, open: '#chat/Orbit%20Garden/super', look: { img: 'i0', initials: 'OG', tone: 2 } }),
+      agent('Darwin', { n: 2, look: { img: 'i1', figure: { shape: 3, color: 2 }, initials: 'D', tone: 0 } }),
+      agent('Atlas', { look: { figure: { shape: 1, color: 5 }, initials: 'A', tone: 3 } }),
+      agent('Pam', { n: 120 }),
+      agent('Evil', { open: 'https://evil.example/x', url: 'https://evil.example/y' }),
     ],
-    posts: [
-      { who: 'Darwin', project: 'Orbit Garden', at: new Date(T0 - 5 * 60_000).toISOString(), title: 'Picture ready', snippet: 'Look at this', priority: true, look: { img: 'i0', initials: 'D', tone: 0 }, attach: { kind: 'image', img: 'i1' }, ref: REF1 },
-      { who: 'Super', project: 'Orbit Garden', at: new Date(T0 - 60 * 60_000).toISOString(), title: 'Report', snippet: '', priority: false, look: { initials: 'S', tone: 2 }, attach: { kind: 'file', ext: 'pdf' }, ref: REF2 },
-      { who: 'Atlas', project: 'Orbit Garden', at: new Date(T0 - 90 * 60_000).toISOString(), title: 'Odd', snippet: 's', priority: false, look: { initials: 'A', tone: 3 } },
-    ],
-  }, { i0: JPG, i1: 'data:image/png;base64,WFla' });
-  const stacksWithUrl = (n: Node) => flat(n).filter((k) => k.kind === 'stack' && k.obj?.url).map((k) => String(k.obj!.url));
-  const faceStacks = (n: Node) => flat(n).filter((k) => k.kind === 'stack' && k.obj?.backgroundImage);
-  const unread = `${ORIGIN}/#threads/unread`;
-  const postLink = (r: string) => `${ORIGIN}/#threads/post/${encodeURIComponent(r)}`;
+  }, { i0: PNG, i1: 'data:image/jpeg;base64,SlBH' });
+  const urls = (n: Node) => flat(n).filter((k) => k.kind === 'stack' && k.obj?.url).map((k) => String(k.obj!.url));
+  const faceImgs = (n: Node) => flat(n).filter((k) => k.kind === 'image');
+  const chats = `${ORIGIN}/#chats`;
 
-  it('medium: 4x2 faces, each a link built from its own origin and a checked ref; a bad ref opens Unreads', async () => {
-    const s = shim({ answer: { code: 200, json: three }, now: T0 });
+  it('AC4 medium: only the real faces (5 agents = 5 faces, no empty circle), names under them, each a checked chat link', async () => {
+    const s = shim({ answer: { code: 200, json: five }, now: T0 });
     await run(phoneScript(tin), s);
     expect(s.requests[0].url).toBe(`${ORIGIN}/__widget/threads.json`);
-    expect(faceStacks(s.tree[0])).toHaveLength(8);
-    expect(stacksWithUrl(s.tree[0])).toEqual([postLink(REF1), postLink(REF2), unread]);
-    expect((s.widget() as unknown as { url: string }).url).toBe(unread);
-    // The photo is decoded; the PNG chip is never (only JPEG data URIs are drawn).
-    expect(s.decoded).toEqual(['QUJD']);
-    // Darwin's badge is orange (Priority), the Super's red.
+    expect(faceImgs(s.tree[0])).toHaveLength(5);
+    expect(texts(s.tree[0])).toEqual(['Orbit Garden', 'Darwin', 'Atlas', 'Pam', 'Evil']);
+    expect(urls(s.tree[0])).toEqual([
+      `${ORIGIN}/#chat/Orbit%20Garden/super`, `${ORIGIN}/#chat/Orbit%20Garden/member/darwin`, `${ORIGIN}/#chat/Orbit%20Garden/member/atlas`,
+      `${ORIGIN}/#chat/Orbit%20Garden/member/pam`, chats,
+    ]);
+    expect(JSON.stringify(urls(s.tree[0]))).not.toContain('evil.example');
+    expect((s.widget() as unknown as { url: string }).url).toBe(chats);
+  });
+
+  it('AC4: only a round PNG is drawn (a JPEG key is not); no picture paints a corner or a theme colour', async () => {
+    const s = shim({ answer: { code: 200, json: five }, now: T0, dark: true });
+    await run(phoneScript(tin), s);
+    expect(s.decoded).toEqual(['UE5H']);
     const ops = s.draws.flat();
-    expect(ops).toContainEqual(['fill', '#ff9500', 1]);
+    // No background-coloured fill anywhere (the old corner paint), dark or light. A figure's
+    // features (its eyes) are white on its tone by design: that draw is the figure's, inside
+    // its circle, so white is allowed there only.
+    const isFigure = (d: Array<[string, ...unknown[]]>) => d.some((op) => op[0] === 'fill' && op[2] === 0.28);
+    for (const d of s.draws) {
+      const bgs = isFigure(d) ? ['#1c1c1e', '#e5e5ea', '#3a3a3c'] : ['#1c1c1e', '#ffffff', '#e5e5ea', '#3a3a3c'];
+      for (const bg of bgs) expect(d.filter((op) => op[0] === 'fill' && String(op[1]).toLowerCase() === bg)).toHaveLength(0);
+    }
+    // The white in a figure only ever fills its features (a path), never a disc or the square.
+    for (const d of s.draws.filter(isFigure)) {
+      const at = d.findIndex((op) => op[0] === 'fill' && String(op[1]).toLowerCase() === '#ffffff');
+      if (at < 0) continue;
+      const rest = d.slice(at + 1);
+      const next = rest.findIndex((op) => op[0] === 'fill');
+      expect((next < 0 ? rest : rest.slice(0, next)).some((op) => op[0] === 'ellipse')).toBe(false);
+    }
+    // The badges: orange "!" in dark ink for the one waiting, red counts for unread.
+    expect(ops).toContainEqual(['fill', '#ff9f0a', 1]);
+    expect(ops).toContainEqual(['text', '!']);
     expect(ops).toContainEqual(['fill', '#ff3b30', 1]);
     expect(ops).toContainEqual(['text', '2']);
+    expect(ops).toContainEqual(['text', '99+']);
+    const orange = s.draws.filter((d) => d.some((op) => op[0] === 'fill' && op[1] === '#ff9f0a'));
+    for (const d of orange) expect(d.filter((op) => op[0] === 'textColor').map((op) => op[1])).toContain('#202023');
   });
 
-  it('a link never comes from the answer: a url field in it is ignored', async () => {
-    const evil = answer({ count: 1, priority: false, more: 0, faces: [face('X', { open: REF1, url: 'https://evil.example/x' })], posts: [] });
-    const s = shim({ answer: { code: 200, json: evil }, now: T0 });
+  it('AC4: the agents path never asks the phone for its theme', () => {
+    const src = phoneScript(tin);
+    const body = src.slice(src.indexOf('function agentsLayout'), src.indexOf('// ─── Insight widgets'));
+    const helpers = src.slice(src.indexOf('// ─── The agents widget'), src.indexOf('function agentsLayout'));
+    for (const part of [body, helpers]) {
+      expect(part).not.toMatch(/\bdark\b/);
+      expect(part).not.toContain('isUsingDarkAppearance');
+    }
+  });
+
+  it('review r1 (widget-content-fits-family-box): every grid, cached or live, fits the smallest height of its family', () => {
+    const src = phoneScript(tin);
+    const from = src.indexOf('const AGENTS_MIN_H');
+    const to = src.indexOf('/** The agents widget: small 2x2');
+    expect(from).toBeGreaterThan(0);
+    const agentsBox = new Function(`${src.slice(from, to)}\nreturn agentsBox;`)() as (f: string, rows: number, cached: boolean) => { S: number; c: number; H: number; used: number };
+    const rowsOf: Record<string, number> = { small: 2, medium: 2, large: 4 };
+    const minH: Record<string, number> = { small: 155, medium: 155, large: 345 };
+    for (const family of ['small', 'medium', 'large']) {
+      for (let rows = 1; rows <= rowsOf[family]; rows++) {
+        for (const cached of [false, true]) {
+          const b = agentsBox(family, rows, cached);
+          expect(b.H, family).toBe(minH[family]);
+          expect(b.used, `${family} ${rows} ${cached}`).toBeLessThanOrEqual(b.H);
+          expect(b.S - b.c, 'room for the badge').toBeGreaterThanOrEqual(8);
+          expect(b.c, 'a face stays readable').toBeGreaterThanOrEqual(40);
+        }
+      }
+    }
+  });
+
+  it('small: 2x2 faces and one link for the whole widget (the Chats list)', async () => {
+    const s = shim({ answer: { code: 200, json: five }, family: 'small', now: T0 });
     await run(phoneScript(tin), s);
-    expect(JSON.stringify(stacksWithUrl(s.tree[0]))).not.toContain('evil.example');
-    expect(stacksWithUrl(s.tree[0])).toEqual([postLink(REF1)]);
+    expect(faceImgs(s.tree[0])).toHaveLength(4);
+    expect(urls(s.tree[0])).toEqual([]);
+    expect((s.widget() as unknown as { url: string }).url).toBe(chats);
   });
 
-  it('small: 2x2 faces and one link for the whole widget', async () => {
-    const s = shim({ answer: { code: 200, json: three }, family: 'small', now: T0 });
-    await run(phoneScript(tin), s);
-    expect(faceStacks(s.tree[0])).toHaveLength(4);
-    expect(stacksWithUrl(s.tree[0])).toEqual([]);
-    expect((s.widget() as unknown as { url: string }).url).toBe(unread);
-  });
-
-  it('medium with more faces than slots: seven faces and "+N"', async () => {
-    const many = answer({ count: 12, priority: false, more: 2, faces: Array.from({ length: 8 }, (_, i) => face(`A${i}`, { open: REF1 })), posts: [] });
+  it('more agents than slots: seven faces and "+N" (which opens Chats); large holds 16', async () => {
+    const many = answer({ more: 3, faces: Array.from({ length: 16 }, (_, i) => agent(`A${i}`)) });
     const s = shim({ answer: { code: 200, json: many }, now: T0 });
     await run(phoneScript(tin), s);
-    expect(faceStacks(s.tree[0])).toHaveLength(8);
-    expect(stacksWithUrl(s.tree[0])).toHaveLength(7);
-    expect(s.draws.flat()).toContainEqual(['text', '+3']);
+    expect(faceImgs(s.tree[0])).toHaveLength(8);
+    expect(s.draws.flat()).toContainEqual(['text', '+12']);
+    expect(urls(s.tree[0]).at(-1)).toBe(chats);
+    const big = shim({ answer: { code: 200, json: many }, family: 'large', now: T0 });
+    await run(phoneScript(tin), big);
+    expect(faceImgs(big.tree[0])).toHaveLength(16);
+    expect(big.draws.flat()).toContainEqual(['text', '+4']);
   });
 
-  it('large: four faces and the three posts, each post a link; Priority chip; a file box with its extension', async () => {
-    const s = shim({ answer: { code: 200, json: three }, family: 'large', now: T0 });
+  it('no agents: a calm line, no faces', async () => {
+    const s = shim({ answer: { code: 200, json: answer({ more: 0, faces: [] }) }, now: T0 });
     await run(phoneScript(tin), s);
-    expect(faceStacks(s.tree[0])).toHaveLength(4);
-    expect(stacksWithUrl(s.tree[0])).toEqual([postLink(REF1), postLink(REF2), unread, postLink(REF1), postLink(REF2), unread]);
-    const t = texts(s.tree[0]);
-    expect(t).toEqual(expect.arrayContaining(['Picture ready', 'Look at this', 'Öncelikli', 'Report', 'PDF', 'Darwin · Orbit Garden · 5 dk']));
+    expect(texts(s.tree[0])).toContain('No agents yet');
+    expect(faceImgs(s.tree[0])).toHaveLength(0);
   });
 
-  it('all read: a calm line, no faces', async () => {
-    const s = shim({ answer: { code: 200, json: answer({ count: 0, priority: false, more: 0, faces: [], posts: [] }) }, now: T0 });
-    await run(phoneScript(tin), s);
-    expect(texts(s.tree[0])).toEqual(expect.arrayContaining(['Hepsi okundu', "Threads'te yeni bir şey yok"]));
-    expect(faceStacks(s.tree[0])).toHaveLength(0);
-  });
-
-  it('keeps a Threads answer in its cache; the Mac asleep draws it dimmed with the last look time', async () => {
-    const live = shim({ answer: { code: 200, json: three }, now: T0 });
+  it('keeps the answer; the Mac asleep draws it dimmed with the last look time; a failed read keeps the last copy', async () => {
+    const live = shim({ answer: { code: 200, json: five }, now: T0 });
     await run(phoneScript(tin), live);
     const cacheName = 'dc-widget-fedcba9876543210-threads.json';
-    const kept = live.files.get(`/docs/${cacheName}`);
-    expect(JSON.parse(kept!)).toMatchObject({ threads: { count: 4 } });
-    const asleep = shim({ answer: 'throw', cache: { [cacheName]: kept! }, now: T0 + 3 * 3600_000 });
+    const kept = live.files.get(`/docs/${cacheName}`)!;
+    expect(JSON.parse(kept)).toMatchObject({ agents: { faces: expect.any(Array) } });
+    const asleep = shim({ answer: 'throw', cache: { [cacheName]: kept }, now: T0 + 3 * 3600_000 });
     await run(phoneScript(tin), asleep);
     const d = new Date(T0 - 60_000);
     const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
     expect(texts(asleep.tree[0])).toContain(`Mac uykuda · son bakış ${hm}`);
-    expect(faceStacks(asleep.tree[0])).toHaveLength(8);
-    // Dimmed: a half-strength background circle over each face.
-    expect(asleep.draws.flat().filter((op) => op[0] === 'fill' && op[2] === 0.5).length).toBeGreaterThanOrEqual(3);
+    expect(faceImgs(asleep.tree[0])).toHaveLength(5);
+    expect(asleep.draws.flat().filter((op) => op[0] === 'fill' && op[1] === '#000000').length).toBe(5);
+    const failed = shim({ answer: { code: 200, json: { ...answer(null), threads: null, error: { code: 'read_failed' } } }, cache: { [cacheName]: kept }, now: T0 });
+    await run(phoneScript(tin), failed);
+    expect(faceImgs(failed.tree[0])).toHaveLength(5);
+    expect(texts(failed.tree[0]).some((x) => x.startsWith('Okunamadı'))).toBe(true);
   });
 
-  it('a failed Threads read keeps the last good copy', async () => {
-    const live = shim({ answer: { code: 200, json: three }, now: T0 });
-    await run(phoneScript(tin), live);
+  it('an old Threads answer kept from before (no agents) is never drawn as faces', async () => {
     const cacheName = 'dc-widget-fedcba9876543210-threads.json';
-    const s = shim({ answer: { code: 200, json: { ...answer({}), threads: null, error: { code: 'read_failed' } } }, cache: { [cacheName]: live.files.get(`/docs/${cacheName}`)! }, now: T0 });
+    const old = JSON.stringify({ v: 1, widget: { id: 'threads' }, fetchedAt: new Date(T0).toISOString(), threads: { count: 2, faces: [{ who: 'X', n: 2, look: { initials: 'X', tone: 0 } }], posts: [] } });
+    const s = shim({ answer: 'throw', cache: { [cacheName]: old }, now: T0 });
     await run(phoneScript(tin), s);
-    expect(faceStacks(s.tree[0])).toHaveLength(8);
-    expect(JSON.parse(s.files.get(`/docs/${cacheName}`)!)).toMatchObject({ threads: { count: 4 } });
-    // Never drawn as if fresh: dimmed, and the foot says it could not refresh.
-    expect(texts(s.tree[0]).some((x) => x.startsWith('Okunamadı'))).toBe(true);
-    expect(s.draws.flat().filter((op) => op[0] === 'fill' && op[2] === 0.5).length).toBeGreaterThanOrEqual(3);
+    expect(faceImgs(s.tree[0])).toHaveLength(0);
   });
 
-  it('initials sit on the app\'s agent tints (white reads on them); a Priority count is dark on the orange', async () => {
+  it('initials sit on the app\'s agent tints (white reads on them)', async () => {
     const { AGENT_TINT_HEX } = await import('../../src/lib/agents/figure-draw.js');
-    const s = shim({ answer: { code: 200, json: three }, now: T0 });
+    const s = shim({ answer: { code: 200, json: five }, now: T0 });
     await run(phoneScript(tin), s);
-    const ops = s.draws.flat();
-    const fills = ops.filter((op) => op[0] === 'fill').map((op) => String(op[1]).toLowerCase());
-    expect(fills.some((h) => (AGENT_TINT_HEX.light as readonly string[]).includes(h) || (AGENT_TINT_HEX.dark as readonly string[]).includes(h))).toBe(true);
-    const orangeDraws = s.draws.filter((d) => d.some((op) => op[0] === 'fill' && String(op[1]).toLowerCase() === '#ff9500'));
-    expect(orangeDraws.length).toBeGreaterThan(0);
-    for (const d of orangeDraws) expect(d.filter((op) => op[0] === 'textColor').map((op) => String(op[1]).toLowerCase())).toContain('#202023');
+    const fills = s.draws.flat().filter((op) => op[0] === 'fill').map((op) => String(op[1]).toLowerCase());
+    expect(fills.some((h) => (AGENT_TINT_HEX.light as readonly string[]).includes(h))).toBe(true);
   });
 
   it('the Home Screen tints equal the app\'s --agent-tint tokens (each base mixed half with onyx)', async () => {
@@ -730,7 +765,7 @@ describe('a Home Screen widget tap opens dreamcontext, never Scriptable (owner 2
 
 describe('the version an install records (review r2: a copy without the tap link counts as old)', () => {
   it('3 only when the script got a tap link', () => {
-    expect(scriptVersionFor('https://dc.example.com')).toBe(3);
+    expect(scriptVersionFor('https://dc.example.com')).toBe(4);
     for (const tap of [null, undefined, '', 'http://dc.example.com', 'https://dc.example.com/x']) expect(scriptVersionFor(tap), String(tap)).toBe(2);
   });
 });

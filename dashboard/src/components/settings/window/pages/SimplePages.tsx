@@ -97,6 +97,7 @@ export function GeneralPage({ searching }: PageProps) {
           </span>
         </div>
       )}
+      <AutoUpdateSetting top />
       <SettingGroup title={t('shell.sw.general.appearance')}>
         <SettingRow
           id="theme"
@@ -335,7 +336,6 @@ export function SystemPage() {
       <Head id="system" />
       <SettingGroup title={t('shell.sw.system.software')}><div className="sw-wide"><SystemDependencies /></div></SettingGroup>
       <SettingGroup title={t('settings.system.optionalTools')} note={t('settings.system.optionalTools.note')}><div className="sw-wide"><OptionalTools /></div></SettingGroup>
-      <AutoUpdateSetting />
     </>
   );
 }

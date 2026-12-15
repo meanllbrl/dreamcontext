@@ -77,6 +77,15 @@ fn read_channel(home: &Path) -> Channel {
     }
 }
 
+/// True when the owner wrote a channel record (a plain file in a plain `~/.dreamcontext`). With
+/// none, an app ahead of stable follows beta (see [`check_and_install`]); same rule as
+/// `effectiveUpdateChannel` in src/lib/update-channel.ts.
+fn has_channel_record(home: &Path) -> bool {
+    let dir = home.join(".dreamcontext");
+    matches!(std::fs::symlink_metadata(&dir), Ok(m) if m.is_dir())
+        && matches!(std::fs::symlink_metadata(dir.join("update-channel.json")), Ok(m) if m.is_file())
+}
+
 fn home_dir() -> Option<PathBuf> {
     // Windows names the home folder USERPROFILE; HOME is only set by shells like Git Bash.
     #[cfg(windows)]
@@ -177,7 +186,8 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
             // Once a new bundle is on disk, checking again would fetch it a second time:
             // this process still reports the old version until it is reopened.
             let channel = home.as_deref().map_or(Channel::Stable, read_channel);
-            if allowed && check_and_install(&app, channel).await {
+            let recorded = home.as_deref().is_some_and(has_channel_record);
+            if allowed && check_and_install(&app, channel, recorded).await {
                 return;
             }
             tokio::time::sleep(EVERY).await;
@@ -201,25 +211,56 @@ fn updater_for<R: Runtime>(app: &AppHandle<R>, channel: Channel) -> Result<tauri
     }
 }
 
+/// Stable's feed with the plugin's own rule (strictly higher installs), noting whether the running
+/// app is AHEAD of stable: with no channel record that makes it a beta app (see below).
+fn stable_probe<R: Runtime>(
+    app: &AppHandle<R>,
+    ahead: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<tauri_plugin_updater::Updater, String> {
+    app.updater_builder()
+        .version_comparator(move |current, remote| {
+            ahead.store(current > remote.version, std::sync::atomic::Ordering::SeqCst);
+            remote.version > current
+        })
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+/// One feed's answer: Some(update) when a strictly higher version is published there.
+async fn check_feed(updater: Result<tauri_plugin_updater::Updater, String>) -> Result<Option<tauri_plugin_updater::Update>, String> {
+    updater?.check().await.map_err(|e| e.to_string())
+}
+
 /// True when a newer version was downloaded and installed over the bundle on disk.
-async fn check_and_install<R: Runtime>(app: &AppHandle<R>, channel: Channel) -> bool {
-    if channel == Channel::Beta {
+///
+/// `recorded`: the owner chose a channel. With no record, an app ahead of stable (a beta from the
+/// DMG) used to read only stable's feed and wait for stable to pass it, so a newer beta never came
+/// (2026-12-15, beta 0.50.3 on a Mac with no record). Now such an app reads the beta feed too.
+async fn check_and_install<R: Runtime>(app: &AppHandle<R>, channel: Channel, recorded: bool) -> bool {
+    let current = app.package_info().version.to_string();
+    let found = if channel == Channel::Beta {
         crate::applog::log("[updater] channel: beta");
-    }
-    let update = match updater_for(app, channel) {
-        Ok(updater) => match updater.check().await {
-            Ok(Some(update)) => update,
-            Ok(None) => {
-                crate::applog::log(&format!("[updater] checked: {} is the latest", app.package_info().version));
-                return false;
+        check_feed(updater_for(app, Channel::Beta)).await
+    } else if recorded {
+        check_feed(updater_for(app, Channel::Stable)).await
+    } else {
+        let ahead = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        match check_feed(stable_probe(app, ahead.clone())).await {
+            Ok(None) if ahead.load(std::sync::atomic::Ordering::SeqCst) => {
+                crate::applog::log(&format!("[updater] channel: beta ({current} is ahead of stable and no channel was chosen)"));
+                check_feed(updater_for(app, Channel::Beta)).await
             }
-            Err(e) => {
-                crate::applog::log(&format!("[updater] check failed: {e}"));
-                return false;
-            }
-        },
+            other => other,
+        }
+    };
+    let update = match found {
+        Ok(Some(update)) => update,
+        Ok(None) => {
+            crate::applog::log(&format!("[updater] checked: {current} is the latest"));
+            return false;
+        }
         Err(e) => {
-            crate::applog::log(&format!("[updater] unavailable: {e}"));
+            crate::applog::log(&format!("[updater] check failed: {e}"));
             return false;
         }
     };
@@ -430,6 +471,17 @@ mod tests {
         std::fs::write(real.join("update-channel.json"), r#"{"channel":"beta"}"#).unwrap();
         std::os::unix::fs::symlink(&real, h2.join(".dreamcontext")).unwrap();
         assert_eq!(read_channel(&h2), Channel::Stable, "a symlinked ~/.dreamcontext");
+    }
+
+    #[test]
+    fn only_a_plain_record_file_counts_as_a_chosen_channel() {
+        let h = home("record");
+        assert!(!has_channel_record(&h));
+        channel_file(&h, r#"{"channel":"stable"}"#);
+        assert!(has_channel_record(&h));
+        let h = home("record-dir");
+        std::fs::create_dir_all(h.join(".dreamcontext").join("update-channel.json")).unwrap();
+        assert!(!has_channel_record(&h));
     }
 
     #[test]

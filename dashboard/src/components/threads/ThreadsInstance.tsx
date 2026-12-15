@@ -18,6 +18,9 @@ import { PhoneStrip } from '../phone/glass/PhoneStrip';
 import { GlassButton } from '../phone/glass/GlassButton';
 import { usePhoneEdgeBack } from '../phone/usePhoneEdgeBack';
 import { useIsNarrowWindow } from '../../hooks/useIsNarrowWindow';
+import { PhoneThreadsList } from './PhoneThreadsList';
+import { PhoneThreadsChat } from './PhoneThreadsChat';
+import { threadsByAgent, type ThreadsAgentRow } from './phoneThreadsModel';
 import {
   EMPTY_FILTERS, THREAD_OVERLAY_PX, feedInFront, isNewView, localDay, pendingYes, phoneBack, phoneChannelChips, sayErrorKey, selectionGone,
   type ChannelSel, type FeedFilterState, type FeedPost, type PhoneStep, type ThreadsTarget,
@@ -84,6 +87,10 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   const [dialog, setDialog] = useState<Dialog>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [step, setStep] = useState<PhoneStep>('feed');
+  // A phone tab (threads-sohbet-listesi D7-D9): WhatsApp's chats screen, one conversation per
+  // agent; the conversation open over it (null: the list). The Mac keeps its Slack window.
+  const list = phone && tab;
+  const [chatId, setChatId] = useState<string | null>(null);
   // The Yes / No card's answer lives HERE, not in the card: a card unmounted by a thread or a
   // channel never forgets what was sent, and its send's error is never lost. `answered`: posts he
   // answered from the card (hidden before the feed catches up); `held`: the one just answered,
@@ -101,6 +108,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
     setSel('all');
     setDialog(null);
     setHeld(null);
+    setChatId(null);
     if (target?.kind === 'post') {
       setOpenRef(target.ref);
       setStep(phone ? 'thread' : 'feed');
@@ -144,10 +152,16 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
 
   // In a channel only the toggle shows (drawing 3); Priority, From and Project are All's.
   const effective: FeedFilterState = channel ? { ...EMPTY_FILTERS, unreadOnly: filters.unreadOnly } : filters;
-  const feedQ = useThreadsFeed(sel, effective);
+  // The phone list reads the whole feed (All, no filter): it groups and filters it itself.
+  const feedQ = useThreadsFeed(list ? 'all' : sel, list ? EMPTY_FILTERS : effective);
   const retryFeed = useRetryThreadsFeed();
-  const posts = feedQ.data?.posts ?? [];
+  const posts = useMemo(() => feedQ.data?.posts ?? [], [feedQ.data]);
   const failed = feedQ.data?.failed ?? [];
+  const agentRows = useMemo(() => (list ? threadsByAgent(posts).rows : []), [list, posts]);
+  // The open conversation; kept as last seen when a refresh no longer lists it (never torn away).
+  const lastChat = useRef<ThreadsAgentRow | null>(null);
+  const chatRow = chatId ? agentRows.find((r) => r.id === chatId) ?? (lastChat.current?.id === chatId ? lastChat.current : null) : null;
+  lastChat.current = chatRow;
 
   // "N posts today" in the details counts the channel's whole feed, whatever the Unread toggle
   // shows (the same query as the feed when the toggle is off, so no second request then).
@@ -186,6 +200,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   };
   const back = () => {
     const prev = phoneBack(step);
+    if (prev === null && list && chatId) { setChatId(null); return; }
     if (prev === null) { onExit(); return; }
     if (prev === 'feed') setOpenRef(null);
     setStep(prev);
@@ -193,12 +208,17 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   // A phone tab (owner 12 Dec, Slack's way): a thread comes in over the feed, which stays mounted
   // under it with its scroll, and the home's bar steps away; back, or a finger from the left edge
   // (the chat's own gesture, usePhoneEdgeBack), pulls the feed back and the bar returns.
-  const inside = tab && phone && step === 'thread';
+  const inside = tab && phone && (step === 'thread' || chatRow !== null);
+  const listFront = !chatRow && step === 'feed';
   const insideRef = useRef(onInside);
   insideRef.current = onInside;
   useEffect(() => { insideRef.current?.(inside); }, [inside]);
   const feedLayerRef = useRef<HTMLDivElement>(null);
-  usePhoneEdgeBack({ enabled: inside && shown, hostRef: feedLayerRef, onBack: back });
+  const chatLayerRef = useRef<HTMLDivElement>(null);
+  // The finger from the left edge goes back one screen: the thread to its conversation (the
+  // conversation layer stays under it), the conversation to the list.
+  usePhoneEdgeBack({ enabled: inside && shown && !(list && chatRow && step === 'thread'), hostRef: feedLayerRef, onBack: back });
+  usePhoneEdgeBack({ enabled: !!(list && chatRow && step === 'thread' && shown), hostRef: chatLayerRef, onBack: back });
 
   const column = (
     <ChannelList summary={summary} failed={unreadQ.isError && !summary} onRetry={retryUnread} sel={sel} onSelect={select}
@@ -276,12 +296,28 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
 
   return (
     <div className="threads-window" data-phone={phone ? 'true' : undefined} data-step={phone ? step : undefined} data-tab={tab ? 'true' : undefined} data-testid="threads-window">
-      {phone && tab ? (
+      {list ? (
         <>
-          <div className="th-layer th-layer--feed" ref={feedLayerRef} data-shown={step === 'feed' ? 'true' : 'false'}
-            inert={step !== 'feed' || undefined} aria-hidden={step !== 'feed' || undefined}>
-            {feed}
+          <div className="th-layer th-layer--feed" ref={feedLayerRef} data-shown={listFront ? 'true' : 'false'}
+            inert={!listFront || undefined} aria-hidden={!listFront || undefined}>
+            <PhoneThreadsList rows={agentRows} loading={feedQ.isPending} error={feedQ.isError} failed={failed} onRetry={retryFeed}
+              onOpen={(r) => { setChatId(r.id); setStep('feed'); setOpenRef(null); }} now={Date.now()} />
           </div>
+          {chatRow && (
+            <div className="th-layer th-layer--chat" ref={chatLayerRef} data-shown={step === 'feed' ? 'true' : 'false'}
+              inert={step !== 'feed' || undefined} aria-hidden={step !== 'feed' || undefined}>
+              <PhoneThreadsChat key={chatRow.id} row={chatRow} channels={channels} onBack={back} onThread={open}
+                onSeen={markSeen.mutateAsync} watching={shown && step === 'feed'}
+                yes={{
+                  post: held?.post ?? pendingYes(chatRow.posts, answered),
+                  sent: held ? held.word : null,
+                  pending: yesSay.isPending,
+                  error: yesError && yesError.ref === (held?.post ?? pendingYes(chatRow.posts, answered))?.ref ? yesError.text : null,
+                  onAnswer: answerYes,
+                  onDone: () => setHeld(null),
+                }} />
+            </div>
+          )}
           {step === 'thread' && <div className="th-layer th-layer--thread">{thread}</div>}
         </>
       ) : phone ? (

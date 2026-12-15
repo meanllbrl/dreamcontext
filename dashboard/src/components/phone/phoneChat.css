@@ -559,7 +559,7 @@ body[data-phone-glass] .pg-present-preview[data-count='1'] :is(img, video) { obj
    breathes, the picture laid over it unseen until it is drawn. */
 body[data-phone-glass] .pg-present-preview-skeleton { display: block; width: 100%; aspect-ratio: 4 / 3; background: var(--pg-fill); animation: pg-preview-breathe 1.4s ease-in-out infinite; }
 body[data-phone-glass] .pg-present-preview-cell img[data-state='loading'] { position: absolute; inset: 0; opacity: 0; }
-body[data-phone-glass] .pg-present-preview-cell img[data-state='ready'] { animation: pg-preview-in 180ms ease-out; }
+body[data-phone-glass] .pg-present-preview-cell img[data-state='ready'] { animation: pg-preview-in var(--pg-dur-fade) ease-out; }
 @keyframes pg-preview-breathe { 50% { opacity: 0.55; } }
 @keyframes pg-preview-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {

@@ -21,6 +21,8 @@ import { CHAT_MOVE_MAX_MS } from './navRecorder';
 import { useChrome } from './WindowChrome';
 import { readDeviceShell, useIsNewShell } from '../../lib/uxMode';
 import { DEVICE_HIDDEN_PAGES } from './newshell/railModel';
+import { isDesktop } from '../../lib/desktop';
+import { MENU_CHECK_UPDATES_EVENT, requestUpdateCheck } from '../../lib/updateCheckRequest';
 import { NewShellControls } from './newshell/NewShellControls';
 import type { SettingsWindowFocus } from '../settings/window/SettingsWindow';
 import { lazyWithReload } from '../../lib/lazyWithReload';
@@ -286,6 +288,29 @@ export function Shell({ children, sidebarCollapsed, onToggleSidebar, preparing =
     if (isOpen) stopChatRetries();
   });
   useInstanceEvent('dreamcontext-navigate', stopChatRetries);
+  // The app menu's "Check for Updates…" (desktop/src-tauri/src/app_menu.rs): the project on
+  // screen in this window opens Settings › General, where the Software update card runs the check.
+  const activeRef = useRef(isActive);
+  activeRef.current = isActive;
+  useEffect(() => {
+    if (!isDesktop()) return;
+    let off: (() => void) | null = null;
+    let gone = false;
+    void (async () => {
+      try {
+        const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+        const fn = await getCurrentWebviewWindow().listen(MENU_CHECK_UPDATES_EVENT, () => {
+          if (!activeRef.current) return;
+          requestUpdateCheck();
+          navigate('settings', 'general');
+        });
+        if (gone) fn(); else off = fn;
+      } catch {
+        // No shell to listen to (a browser tab): the menu item does not exist there either.
+      }
+    })();
+    return () => { gone = true; off?.(); };
+  }, [navigate]);
   // A window move landing on this project's Chat (C5): the chat expands as it stands.
   useInstanceEvent<{ page?: unknown }>(DRAWER_PAGE_EVENT, (detail) => {
     if (detail?.page === 'chat') startChatLadder();

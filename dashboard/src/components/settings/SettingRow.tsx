@@ -68,8 +68,8 @@ export function SettingGroup({ title, note, children, collapsible, defaultOpen, 
 
 interface SettingRowProps {
   title: string;
-  /** ONE line — the sentence that decides the setting. */
-  hint?: string;
+  /** ONE line — the sentence that decides the setting (a node when part of it is a live status). */
+  hint?: ReactNode;
   /**
    * The rest of the explanation, folded. These settings genuinely have deep
    * behaviour worth documenting (what a running session keeps, what a dirty tree

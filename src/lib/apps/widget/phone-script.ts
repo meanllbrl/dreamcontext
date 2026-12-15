@@ -45,8 +45,9 @@ export interface PhoneScriptInput {
 }
 
 /** The script's version: the install page records it (D14). 3 = the copy sets its own tap link
- *  (`tap`, owner 2026-12-12); an older copy opens Scriptable on a tap and must be added again. */
-export const PHONE_SCRIPT_VERSION = 3 as const;
+ *  (`tap`, owner 2026-12-12); an older copy opens Scriptable on a tap and must be added again.
+ *  4 = the agents widget (names, round photos, a tap opens that agent's chat). */
+export const PHONE_SCRIPT_VERSION = 4 as const;
 
 /** A tap origin the script takes (else the copy sets no link of its own). */
 const tapTaken = (tap: string | null | undefined): tap is string => typeof tap === 'string' && /^https:\/\/[a-z0-9.-]+(:\d+)?$/.test(tap);
@@ -56,7 +57,7 @@ const tapTaken = (tap: string | null | undefined): tap is string => typeof tap =
  * the tap link. A copy made on a temporary address has none, so it records 2 and the board tells
  * the owner to add it again once the fixed address is back (review r2).
  */
-export const scriptVersionFor = (tap: string | null | undefined): 2 | 3 => (tapTaken(tap) ? PHONE_SCRIPT_VERSION : 2);
+export const scriptVersionFor = (tap: string | null | undefined): 2 | typeof PHONE_SCRIPT_VERSION => (tapTaken(tap) ? PHONE_SCRIPT_VERSION : 2);
 
 /** The script's name in Scriptable, as the install page tells the owner to save it. */
 export function phoneScriptName(name: string): string {
@@ -124,12 +125,12 @@ async function load() {
     if (code === 200 && j && j.v === 1) {
       // Only an answer with a summary replaces the kept copy: a "not read yet" or a failed read
       // is drawn over the last good one, never instead of it.
-      if (j.doc || j.threads) {
+      if (j.doc || j.agents) {
         fm.writeString(cachePath, JSON.stringify(j));
         return { snap: j, live: true, code: code };
       }
       const kept = readCache();
-      if (kept && (kept.doc || kept.threads)) return { snap: kept, live: true, code: code, error: j.error || null };
+      if (kept && (kept.doc || kept.agents)) return { snap: kept, live: true, code: code, error: j.error || null };
       return { snap: j, live: true, code: code, error: j.error || null };
     }
     return { snap: readCache(), live: false, code: code };
@@ -521,35 +522,11 @@ function drawBlocks(res, family, P, imgs) {
   return w;
 }
 
-// ─── The Threads widget (threads-widget T7): agent faces like a Telegram avatar widget ───
+// ─── Shared drawing for the agents widget ───
 
-const REF_POST = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
-const REF_AUTHOR = /^(_super|_owner|[a-z0-9](?:[a-z0-9]|-(?!-))*)$/;
-/** The ref's shape (src/lib/threads/ref-shape.ts splitRef): <project>:<author>:<ISO stamp>. */
-function refOk(r) {
-  if (typeof r !== 'string' || r.length > 400 || /[\n\r\0]/.test(r)) return false;
-  const a = r.indexOf(':');
-  if (a <= 0) return false;
-  const b = r.indexOf(':', a + 1);
-  if (b <= a + 1) return false;
-  const vault = r.slice(0, a), author = r.slice(a + 1, b), id = r.slice(b + 1);
-  if (vault !== vault.trim() || !REF_AUTHOR.test(author) || author.slice(-1) === '-' || !REF_POST.test(id) || isNaN(Date.parse(id))) return false;
-  return true;
-}
 const ORIGIN = (/^https:\/\/[a-z0-9.-]+(:\d+)?/.exec(CFG.base) || [''])[0];
-/** A tap's link, built here from this script's own address: never a URL taken from the answer. */
-function linkOf(ref) {
-  return refOk(ref) ? ORIGIN + '/#threads/post/' + encodeURIComponent(ref) : ORIGIN + '/#threads/unread';
-}
-
-const BG = dark ? '#1c1c1e' : '#ffffff';
-const RED = '#ff3b30', ORANGE = '#ff9500', WHITE = '#ffffff', ONYX = '#202023', ORANGE_INK_LIGHT = '#a35200';
-
-function imgOf(imgs, key) {
-  const uri = key && imgs ? imgs[key] : null;
-  if (typeof uri !== 'string' || uri.indexOf('data:image/jpeg;base64,') !== 0) return null;
-  try { return Image.fromData(Data.fromBase64String(uri.slice(23))); } catch (e) { return null; }
-}
+// A badge's count on red; the "waits on you" mark on orange in onyx ink (white on it is 2.2:1).
+const RED = '#ff3b30', ORANGE = '#ff9f0a', WHITE = '#ffffff', ONYX = '#202023';
 
 /** A circle as a polygon, clockwise (cw) or not: a hole when drawn the other way round a rect. */
 function circlePts(p, cx, cy, r, cw) {
@@ -560,14 +537,6 @@ function circlePts(p, cx, cy, r, cw) {
     if (i === 0) p.move(pt); else p.addLine(pt);
   }
   p.closeSubpath();
-}
-
-/** Paint everything of a square but its circle in the widget's background: a round picture. */
-function roundCorners(dc, x, y, s, color) {
-  const p = new Path();
-  p.move(new Point(x - 1, y - 1)); p.addLine(new Point(x + s + 1, y - 1)); p.addLine(new Point(x + s + 1, y + s + 1)); p.addLine(new Point(x - 1, y + s + 1)); p.closeSubpath();
-  circlePts(p, x + s / 2, y + s / 2, s / 2, false);
-  dc.addPath(p); dc.setFillColor(new Color(color)); dc.fillPath();
 }
 
 function svgPath(d, map) {
@@ -589,22 +558,48 @@ function svgPath(d, map) {
   return p;
 }
 
-/** One agent figure (shape + tone) in a circle of side s at (x, y). */
-function figureIn(dc, fig, x, y, s) {
-  const tones = dark ? FIG.tones.dark : FIG.tones.light;
+function hhmm(iso) {
+  const d = new Date(Date.parse(iso));
+  if (isNaN(d.getTime())) return '';
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+
+
+// ─── The agents widget (threads-sohbet-listesi C4): quick access to every agent ───
+// No picture here carries a theme colour: a face is a ROUND PNG made on the Mac (its corners real
+// transparency), or initials / a figure on a transparent drawing; text is Color.dynamic.
+
+/** The phone link a face may open (C5's grammar), else the Chats tab. */
+const OPEN_RE = /^#chat\/(global|[A-Za-z0-9._%-]{1,240})\/(super|member\/[a-z0-9-]{1,80})$/;
+function chatLinkOf(open) {
+  return typeof open === 'string' && OPEN_RE.test(open) ? ORIGIN + '/' + open : ORIGIN + '/#chats';
+}
+
+function pngOf(imgs, key) {
+  const uri = key && imgs ? imgs[key] : null;
+  if (typeof uri !== 'string' || uri.indexOf('data:image/png;base64,') !== 0) return null;
+  try { return Image.fromData(Data.fromBase64String(uri.slice(22))); } catch (e) { return null; }
+}
+
+const TINT = FIG.tints.light;
+
+/** A figure on its tone, inside its circle, nothing painted outside it (a bite is a hole). */
+function figureRound(dc, fig, x, y, s) {
+  const tones = FIG.tones.light;
   const shape = FIG.draw[Math.abs(Number(fig.shape) || 0) % FIG.draw.length];
   const tone = tones[Math.abs(Number(fig.color) || 0) % tones.length];
-  dc.setFillColor(new Color(tone, dark ? 0.3 : 0.18)); dc.fillEllipse(new Rect(x, y, s, s));
-  const inner = s * 0.74, k = inner / FIG.frame[2], ox = x + (s - inner) / 2, oy = y + (s - inner) / 2;
+  dc.setFillColor(new Color(tone, 0.28)); dc.fillEllipse(new Rect(x, y, s, s));
+  const inner = s * 0.62, k = inner / FIG.frame[2], ox = x + (s - inner) / 2, oy = y + (s - inner) / 2;
   const map = function (px, py) { return new Point(ox + (px - FIG.frame[0]) * k, oy + (py - FIG.frame[1]) * k); };
   const b = shape.b;
   dc.setFillColor(new Color(tone)); dc.setStrokeColor(new Color(tone));
   if (b.d) { const p = svgPath(b.d, map); dc.addPath(p); dc.fillPath(); dc.addPath(p); dc.setLineWidth(b.w * k); dc.strokePath(); }
   else if (b.c) {
-    const c = map(b.c[0], b.c[1]); dc.fillEllipse(new Rect(c.x - b.c[2] * k, c.y - b.c[2] * k, 2 * b.c[2] * k, 2 * b.c[2] * k));
-    const bt = map(b.bite[0], b.bite[1]); dc.setFillColor(new Color(BG)); dc.fillEllipse(new Rect(bt.x - b.bite[2] * k, bt.y - b.bite[2] * k, 2 * b.bite[2] * k, 2 * b.bite[2] * k));
-    dc.setFillColor(new Color(tone, dark ? 0.3 : 0.18)); dc.fillEllipse(new Rect(bt.x - b.bite[2] * k, bt.y - b.bite[2] * k, 2 * b.bite[2] * k, 2 * b.bite[2] * k));
-    dc.setFillColor(new Color(tone));
+    const c = map(b.c[0], b.c[1]), bt = map(b.bite[0], b.bite[1]);
+    const p = new Path();
+    circlePts(p, c.x, c.y, b.c[2] * k, true);
+    circlePts(p, bt.x, bt.y, b.bite[2] * k, false);
+    dc.addPath(p); dc.fillPath();
   } else if (b.e) {
     const p = new Path(), rot = b.e[4] * Math.PI / 180;
     for (let i = 0; i <= 48; i++) {
@@ -619,182 +614,120 @@ function figureIn(dc, fig, x, y, s) {
     if (e.r) { const p = new Path(); const o = map(e.r[0], e.r[1]); p.addRoundedRect(new Rect(o.x, o.y, e.r[2] * k, e.r[3] * k), e.r[4] * k, e.r[4] * k); dc.addPath(p); dc.fillPath(); }
     else { dc.addPath(svgPath(e.d, map)); dc.setLineWidth(e.w * k); dc.strokePath(); }
   }
-  roundCorners(dc, x, y, s, BG);
 }
 
-/** The document glyph: a page with a folded corner and two lines. */
-function docGlyph(dc, x, y, s, color) {
-  const w = s * 0.62, h = s * 0.78, ox = x + (s - w) / 2, oy = y + (s - h) / 2, f = w * 0.34;
-  const p = new Path();
-  p.move(new Point(ox, oy)); p.addLine(new Point(ox + w - f, oy)); p.addLine(new Point(ox + w, oy + f)); p.addLine(new Point(ox + w, oy + h)); p.addLine(new Point(ox, oy + h)); p.closeSubpath();
-  dc.addPath(p); dc.setStrokeColor(new Color(color)); dc.setLineWidth(Math.max(1.2, s * 0.08)); dc.strokePath();
-  for (const t of [0.55, 0.75]) {
-    const l = new Path(); l.move(new Point(ox + w * 0.22, oy + h * t)); l.addLine(new Point(ox + w * 0.78, oy + h * t));
-    dc.addPath(l); dc.strokePath();
-  }
-}
-
-/** A face's look: its picture (photo or logo on white), else its figure, else initials on its tone. */
-function lookIn(dc, look, imgs, x, y, s) {
-  const pic = look ? imgOf(imgs, look.img) : null;
-  if (pic) {
-    dc.setFillColor(new Color(WHITE)); dc.fillEllipse(new Rect(x, y, s, s));
-    dc.drawImageInRect(pic, new Rect(x, y, s, s));
-    roundCorners(dc, x, y, s, BG);
-    return;
-  }
-  if (look && look.figure && typeof look.figure === 'object') { figureIn(dc, look.figure, x, y, s); return; }
-  // Initials on the app's agent tint (mixed for white text), the same colour as in Threads.
-  const tints = dark ? FIG.tints.dark : FIG.tints.light;
-  dc.setFillColor(new Color(tints[Math.abs(Number(look && look.tone) || 0) % tints.length])); dc.fillEllipse(new Rect(x, y, s, s));
-  dc.setTextColor(new Color(WHITE)); dc.setFont(Font.boldRoundedSystemFont(s * 0.36)); dc.setTextAlignedCenter();
-  dc.drawTextInRect(String((look && look.initials) || '?').slice(0, 2), new Rect(x, y + s * 0.29, s, s * 0.5));
-}
-
-/** One face: a square image with the round look, its badge (top right) and its attachment chip (bottom right). */
-function faceImg(face, imgs, S, dim) {
+/** One agent's face: its round picture, else its figure, else initials; its badge top right. */
+function agentImg(a, imgs, S, c, dim) {
   const dc = new DrawContext(); dc.size = new Size(S, S); dc.opaque = false; dc.respectScreenScale = true;
-  const c = S * 0.84, x0 = S * 0.04, y0 = S * 0.12;
-  lookIn(dc, face.look, imgs, x0, y0, c);
-  const ring = S * 0.035;
-  if (face.attach && (face.attach.kind === 'image' || face.attach.kind === 'file')) {
-    const ch = S * 0.36, cx = x0 + c - ch * 0.8, cy = y0 + c - ch * 0.8;
-    dc.setFillColor(new Color(BG)); dc.fillEllipse(new Rect(cx - ring, cy - ring, ch + 2 * ring, ch + 2 * ring));
-    const pic = face.attach.kind === 'image' ? imgOf(imgs, face.attach.img) : null;
-    if (pic) { dc.drawImageInRect(pic, new Rect(cx, cy, ch, ch)); roundCorners(dc, cx, cy, ch, BG); }
-    else { dc.setFillColor(new Color(WHITE)); dc.fillEllipse(new Rect(cx, cy, ch, ch)); docGlyph(dc, cx + ch * 0.2, cy + ch * 0.2, ch * 0.6, '#3a3a3c'); }
+  const x0 = (S - c) / 2, y0 = S - c;
+  const look = a.look || {};
+  const pic = pngOf(imgs, look.img);
+  if (pic) dc.drawImageInRect(pic, new Rect(x0, y0, c, c));
+  else if (look.figure && typeof look.figure === 'object') figureRound(dc, look.figure, x0, y0, c);
+  else {
+    dc.setFillColor(new Color(TINT[Math.abs(Number(look.tone) || 0) % TINT.length])); dc.fillEllipse(new Rect(x0, y0, c, c));
+    dc.setTextColor(new Color(WHITE)); dc.setFont(Font.boldRoundedSystemFont(c * 0.4)); dc.setTextAlignedCenter();
+    dc.drawTextInRect(String(look.initials || '?').slice(0, 2), new Rect(x0, y0 + c * 0.27, c, c * 0.5));
   }
-  if (face.n > 0) {
-    const bd = S * 0.34, bx = x0 + c - bd * 0.75, by = y0 - bd * 0.3;
-    dc.setFillColor(new Color(BG)); dc.fillEllipse(new Rect(bx - ring, by - ring, bd + 2 * ring, bd + 2 * ring));
-    dc.setFillColor(new Color(face.priority ? ORANGE : RED)); dc.fillEllipse(new Rect(bx, by, bd, bd));
-    // A Priority count is dark on the orange (white on it is 2.2:1).
-    dc.setTextColor(new Color(face.priority ? ONYX : WHITE)); dc.setFont(Font.boldRoundedSystemFont(bd * (face.n > 99 ? 0.42 : 0.6))); dc.setTextAlignedCenter();
-    dc.drawTextInRect(face.n > 99 ? '99+' : String(face.n), new Rect(bx, by + bd * (face.n > 99 ? 0.24 : 0.14), bd, bd * 0.8));
-  }
-  if (dim) { dc.setFillColor(new Color(BG, 0.5)); dc.fillEllipse(new Rect(x0 - 1, y0 - 1, c + 2, c + 2)); }
-  return dc.getImage();
-}
-
-/** "+N" or an empty dim circle. */
-function slotImg(S, text) {
-  const dc = new DrawContext(); dc.size = new Size(S, S); dc.opaque = false; dc.respectScreenScale = true;
-  const c = S * 0.84, x0 = S * 0.04, y0 = S * 0.12;
-  dc.setFillColor(new Color(dark ? '#3a3a3c' : '#e5e5ea', text ? 1 : 0.6)); dc.fillEllipse(new Rect(x0, y0, c, c));
-  if (text) {
-    dc.setTextColor(new Color(dark ? WHITE : '#111111')); dc.setFont(Font.boldRoundedSystemFont(c * 0.32)); dc.setTextAlignedCenter();
-    dc.drawTextInRect(text, new Rect(x0, y0 + c * 0.3, c, c * 0.5));
+  if (dim) { dc.setFillColor(new Color('#000000', 0.45)); dc.fillEllipse(new Rect(x0, y0, c, c)); }
+  const n = Math.max(0, Math.floor(Number(a.n) || 0));
+  if (a.asking || n > 0) {
+    const bd = Math.round(c * 0.42), bx = x0 + c - bd * 0.7, by = y0 - bd * 0.3;
+    dc.setFillColor(new Color(a.asking ? ORANGE : RED)); dc.fillEllipse(new Rect(bx, by, bd, bd));
+    const label = a.asking ? '!' : n > 99 ? '99+' : String(n);
+    // The "!" is onyx on the orange (white on it is 2.2:1).
+    dc.setTextColor(new Color(a.asking ? ONYX : WHITE)); dc.setFont(Font.boldRoundedSystemFont(bd * (label.length > 2 ? 0.42 : 0.62))); dc.setTextAlignedCenter();
+    dc.drawTextInRect(label, new Rect(bx, by + bd * (label.length > 2 ? 0.24 : 0.12), bd, bd * 0.8));
   }
   return dc.getImage();
 }
 
-function hhmm(iso) {
-  const d = new Date(Date.parse(iso));
-  if (isNaN(d.getTime())) return '';
-  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+/** "+N": the rest of the agents, a link to the Chats list. */
+function moreImg(S, c, text) {
+  const dc = new DrawContext(); dc.size = new Size(S, S); dc.opaque = false; dc.respectScreenScale = true;
+  const x0 = (S - c) / 2, y0 = S - c;
+  dc.setFillColor(new Color('#8e8e93', 0.35)); dc.fillEllipse(new Rect(x0, y0, c, c));
+  dc.setTextColor(new Color(WHITE)); dc.setFont(Font.boldRoundedSystemFont(c * 0.32)); dc.setTextAlignedCenter();
+  dc.drawTextInRect(text, new Rect(x0, y0 + c * 0.3, c, c * 0.5));
+  return dc.getImage();
 }
 
-function shortAgo(iso) {
-  const at = Date.parse(iso);
-  if (isNaN(at)) return '';
-  const m = Math.max(0, Math.round((Date.now() - at) / 60000));
-  if (m < 1) return 'şimdi';
-  if (m < 60) return m + ' dk';
-  const h = Math.round(m / 60);
-  return h < 48 ? h + ' sa' : Math.round(h / 24) + ' gün';
+/** The SMALLEST height iOS gives each family (12/13 mini: small and medium 155 pt, large 345). */
+const AGENTS_MIN_H = { small: 155, medium: 155, large: 345 };
+const AGENTS_NAME_H = 14, AGENTS_FOOT_H = 13;
+
+/**
+ * The ONE place the agents grid is sized: rows of (picture + name), the gaps, the padding and the
+ * "Mac uykuda" footer always add up to no more than the family's smallest height, so no name or
+ * badge is ever clipped. The picture square S keeps room above the face for its badge (c = S - 8).
+ */
+function agentsBox(family, rows, cached) {
+  const H = AGENTS_MIN_H[family] || AGENTS_MIN_H.small;
+  const n = Math.max(1, rows);
+  const padTop = 8, padBottom = cached ? 4 : 8, gap = family === 'large' ? 8 : 4;
+  const foot = cached ? AGENTS_FOOT_H : 0;
+  const room = H - padTop - padBottom - foot - gap * (n - 1);
+  const S = Math.max(24, Math.min(62, Math.floor(room / n - AGENTS_NAME_H)));
+  return { S: S, c: Math.min(52, S - 8), padTop: padTop, padBottom: padBottom, gap: gap, foot: foot, H: H, used: padTop + padBottom + foot + gap * (n - 1) + n * (S + AGENTS_NAME_H) };
 }
 
-/** The Threads widget: small 2x2 faces (one link), medium 4x2, large 4 faces and the 3 newest posts. */
-function facesLayout(res, family, P) {
+/** The agents widget: small 2x2, medium 4x2, large 4x4; only real faces, "+N" past the slots (D4). */
+function agentsLayout(res, family) {
   const snap = res.snap;
-  const T = snap.threads;
+  const A = snap.agents;
   const imgs = snap.imgs && typeof snap.imgs === 'object' ? snap.imgs : {};
   const every = everyOf(snap);
-  // The last copy when the Mac is asleep, or when it answered but could not read Threads.
   const cached = !res.live || !!res.error;
+  const fg = Color.dynamic(new Color('#111111'), new Color('#f2f2f7'));
+  const muted = Color.dynamic(new Color('#6e6e73'), new Color('#98989d'));
   const w = new ListWidget();
-  P.paint(w);
-  w.url = linkOf(null);
-  const faces = Array.isArray(T.faces) ? T.faces : [];
-  const posts = Array.isArray(T.posts) ? T.posts : [];
-  if (!(Number(T.count) > 0) || !faces.length) {
+  w.backgroundColor = Color.dynamic(new Color('#ffffff'), new Color('#1c1c1e'));
+  w.url = ORIGIN + '/#chats';
+  const faces = (Array.isArray(A.faces) ? A.faces : []).filter(function (f) { return f && typeof f === 'object'; });
+  if (!faces.length) {
     w.setPadding(14, 14, 14, 14);
     w.addSpacer();
-    const r = w.addStack(); r.layoutHorizontally(); r.addSpacer();
-    let ok = null;
-    try { ok = SFSymbol.named('checkmark.circle.fill'); } catch (e) { ok = null; }
-    if (ok && ok.image) { const im = r.addImage(ok.image); im.imageSize = new Size(30, 30); im.tintColor = P.c('ok'); }
-    r.addSpacer();
-    w.addSpacer(6);
-    centered(w, 'Hepsi okundu', Font.semiboldSystemFont(family === 'small' ? 14 : 16), P.fg);
-    centered(w, "Threads'te yeni bir şey yok", Font.systemFont(family === 'small' ? 11 : 12), P.c('muted'));
+    centered(w, 'No agents yet', Font.semiboldSystemFont(family === 'small' ? 14 : 16), fg);
+    centered(w, 'Hand a project to its agent on your Mac', Font.systemFont(family === 'small' ? 11 : 12), muted);
     w.addSpacer();
-    if (cached) footer(w, res, P, every);
     w.refreshAfterDate = new Date(Date.now() + every * 60000);
     return w;
   }
-  const slots = family === 'medium' ? 8 : 4;
-  const total = faces.length + (Number(T.more) || 0);
-  const shown = total > slots ? faces.slice(0, slots - 1) : faces.slice(0, slots);
-  const plus = total > slots ? total - (slots - 1) : 0;
-  const cells = shown.map(function (f) { return { f: f }; });
-  if (plus) cells.push({ plus: plus });
-  while (cells.length < slots) cells.push({ empty: true });
   const cols = family === 'small' ? 2 : 4;
-  const S = family === 'small' ? 62 : 70;
-  w.setPadding(family === 'small' ? 8 : 10, 10, family === 'large' ? 12 : 8, 10);
+  const slots = family === 'small' ? 4 : family === 'medium' ? 8 : 16;
+  const total = faces.length + Math.max(0, Number(A.more) || 0);
+  const shown = total > slots ? faces.slice(0, slots - 1) : faces.slice(0, slots);
+  const cells = shown.map(function (f) { return { f: f }; });
+  if (total > slots) cells.push({ plus: total - (slots - 1) });
+  const box = agentsBox(family, Math.ceil(cells.length / cols), cached);
+  const c = box.c, S = box.S;
+  const cellW = family === 'small' ? 64 : 74;
+  w.setPadding(box.padTop, 8, box.padBottom, 8);
+  w.addSpacer();
   for (let r = 0; r * cols < cells.length; r++) {
-    const row = w.addStack(); row.layoutHorizontally(); row.centerAlignContent();
+    if (r > 0) w.addSpacer(box.gap);
+    const row = w.addStack(); row.layoutHorizontally(); row.topAlignContent();
     row.addSpacer();
     cells.slice(r * cols, r * cols + cols).forEach(function (cell, i) {
-      if (i > 0) row.addSpacer();
-      const st = row.addStack(); st.size = new Size(S, S);
-      st.backgroundImage = cell.f ? faceImg(cell.f, imgs, S, cached) : slotImg(S, cell.plus ? '+' + cell.plus : '');
-      if (family !== 'small' && cell.f) st.url = linkOf(cell.f.open);
+      if (i > 0) row.addSpacer(family === 'small' ? 4 : 6);
+      const col = row.addStack(); col.layoutVertically(); col.size = new Size(cellW, 0);
+      const ir = col.addStack(); ir.layoutHorizontally(); ir.addSpacer();
+      const im = ir.addImage(cell.f ? agentImg(cell.f, imgs, S, c, cached) : moreImg(S, c, '+' + cell.plus));
+      im.imageSize = new Size(S, S);
+      ir.addSpacer();
+      const nr = col.addStack(); nr.layoutHorizontally(); nr.addSpacer();
+      const name = nr.addText(cell.f ? String(cell.f.name || '') : 'More');
+      name.font = Font.systemFont(11); name.textColor = cached ? muted : fg; name.lineLimit = 1; name.minimumScaleFactor = 0.8;
+      nr.addSpacer();
+      if (family !== 'small') col.url = cell.f ? chatLinkOf(cell.f.open) : ORIGIN + '/#chats';
     });
     row.addSpacer();
-  }
-  if (family === 'large' && posts.length) {
-    w.addSpacer(8);
-    posts.slice(0, 3).forEach(function (p, i) {
-      if (i > 0) w.addSpacer(8);
-      const row = w.addStack(); row.layoutHorizontally(); row.topAlignContent(); row.url = linkOf(p.ref);
-      const fdc = new DrawContext(); fdc.size = new Size(30, 30); fdc.opaque = false; fdc.respectScreenScale = true;
-      lookIn(fdc, p.look, imgs, 0, 0, 30);
-      const fi = row.addImage(fdc.getImage()); fi.imageSize = new Size(30, 30);
-      row.addSpacer(10);
-      const col = row.addStack(); col.layoutVertically();
-      const meta = col.addText([p.who, p.project, shortAgo(p.at)].filter(Boolean).join(' · '));
-      meta.font = Font.systemFont(11); meta.textColor = P.c('muted'); meta.lineLimit = 1;
-      const tl = col.addStack(); tl.layoutHorizontally(); tl.centerAlignContent();
-      if (p.priority) {
-        const chip = tl.addStack(); chip.setPadding(1, 5, 1, 5); chip.cornerRadius = 5; chip.backgroundColor = new Color(ORANGE, 0.2);
-        const ct = chip.addText('Öncelikli'); ct.font = Font.semiboldSystemFont(11); ct.textColor = new Color(dark ? ORANGE : ORANGE_INK_LIGHT); ct.lineLimit = 1;
-        tl.addSpacer(5);
-      }
-      const tt = tl.addText(String(p.title || '')); tt.font = Font.semiboldSystemFont(13); tt.textColor = P.fg; tt.lineLimit = 1;
-      if (p.snippet) { const sn = col.addText(String(p.snippet)); sn.font = Font.systemFont(12); sn.textColor = P.c('muted'); sn.lineLimit = 2; }
-      if (p.attach && (p.attach.kind === 'image' || p.attach.kind === 'file')) {
-        row.addSpacer(8);
-        const pic = p.attach.kind === 'image' ? imgOf(imgs, p.attach.img) : null;
-        if (pic) { const im = row.addImage(pic); im.imageSize = new Size(44, 44); im.cornerRadius = 8; im.applyFillingContentMode(); }
-        else {
-          const box = row.addStack(); box.size = new Size(44, 44); box.cornerRadius = 8; box.backgroundColor = new Color(P.hex('accent'), 0.16); box.layoutVertically();
-          const gdc = new DrawContext(); gdc.size = new Size(18, 18); gdc.opaque = false; gdc.respectScreenScale = true;
-          docGlyph(gdc, 0, 0, 18, P.hex('accent'));
-          box.addSpacer(5);
-          const gr = box.addStack(); gr.addSpacer(); const gi = gr.addImage(gdc.getImage()); gi.imageSize = new Size(18, 18); gr.addSpacer();
-          const ext = String((p.attach.ext || '')).toUpperCase().slice(0, 5);
-          if (ext) centered(box, ext, Font.semiboldSystemFont(11), P.c('accent'));
-        }
-      }
-    });
   }
   w.addSpacer();
   if (cached) {
     const at = hhmm(snap.fetchedAt);
     const foot = w.addText(res.code === 404 ? "Mac'te kapalı" : (res.live ? 'Okunamadı' : 'Mac uykuda') + (at ? ' · son bakış ' + at : ''));
-    foot.font = Font.systemFont(10); foot.textColor = P.c('muted'); foot.lineLimit = 1; foot.centerAlignText();
+    foot.font = Font.systemFont(10); foot.textColor = muted; foot.lineLimit = 1; foot.centerAlignText();
   }
   w.refreshAfterDate = new Date(Date.now() + every * 60000);
   return w;
@@ -935,8 +868,9 @@ function draw(res, family, imgs) {
   const P = pal(snap && snap.headline ? null : doc);
   if (BAD_PARAM) return drawNote(P, CFG.name, 'Parametre geçersiz', 'Widget adı: a-z, rakam ve - (ör. kilo)');
   if (snap && snap.widget && snap.widget.id === 'threads') {
-    if (snap.threads && typeof snap.threads === 'object') return facesLayout(res, family, P);
-    return drawNote(P, 'Threads', res.code === 404 ? "Bu widget Mac'te kapalı" : "Mac'e ulaşılamadı", res.code === 404 ? "Mac'te Widgets'tan yeniden ekle" : 'dreamcontext açık mı?');
+    // The agents widget (C4). A kept copy from before it (unread posts, no agents) is not drawn.
+    if (snap.agents && typeof snap.agents === 'object') return agentsLayout(res, family);
+    return drawNote(P, 'Agents', res.code === 404 ? "Bu widget Mac'te kapalı" : "Mac'e ulaşılamadı", res.code === 404 ? "Mac'te Widgets'tan yeniden ekle" : 'dreamcontext açık mı?');
   }
   const sizes = snap && snap.widget && Array.isArray(snap.widget.sizes) ? snap.widget.sizes : null;
   if (snap && sizes && sizes.length && sizes.indexOf(family) < 0) {
