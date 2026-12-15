@@ -65,9 +65,10 @@ import { telegramOwnText, type ActiveBinding, type TelegramHub } from '../telegr
 import type { SuperId } from '../../lib/super/types.js';
 import { knownMcpServers } from '../../lib/super/lean-mcp.js';
 import { ACCESS_SCOPE_RE, personOf, readAccess, writeAccess, type AccessLine } from '../../lib/access/profiles.js';
+import { gateVerdict, judgeLines, missingDomains, scopeLines, type DomainMap } from '../../lib/access/domains.js';
 import { EGRESS_FAILED, SCOPE_FAILED, type ScopeResult } from '../../lib/access/judge.js';
 import {
-  CHOICE_LABELS, accessCardButtons, accessCardHtml, denyLabel, draftCardButtons, draftCardHtml, draftShowsWhole, requestCardButtons, typedPromptHtml, type AccessButtonChoice,
+  CHOICE_LABELS, accessCardButtons, accessCardHtml, accessChoiceLabel, draftCardButtons, draftCardHtml, draftShowsWhole, requestCardButtons, typedPromptHtml, type AccessButtonChoice,
 } from '../../lib/access/card-text.js';
 import { claudeJudge, judged, type AccessJudge } from '../access/judge-run.js';
 import {
@@ -323,8 +324,9 @@ export function requestHash(req: Pick<RoomRequest, 'words' | 'summary'>): string
   return createHash('sha256').update(`dreamcontext-room-request-v1\n${req.words}\n${req.summary}`).digest('hex');
 }
 
-/** A person's lines as the judges and the room agent read them. */
-const judgeLines = (lines: readonly AccessLine[]) => lines.map((l) => ({ kind: l.kind, text: l.text }));
+/** A person as the gate, the judges and the room agent read them (plan izin-domain C5): their
+ *  free-text lines and their domain states. A tampered store reads no lines and no domains. */
+interface PersonNow { status: 'asked' | 'allowed' | 'silent'; lines: AccessLine[]; domains: DomainMap }
 
 /** "Kendim yazayım" waiting on one bot (D11): one slot per bot, 10 minutes. Memory only. */
 interface CaptureSlot { cardId: string; scope: string; until: number; timer: NodeJS.Timeout | null }
@@ -548,16 +550,16 @@ export class RoomRunner {
   // ── A person's turn (slack-izin-profili D8) ──
 
   /** The person as the gate reads them; a tampered store reads everyone `asked` and tells the owner once. */
-  private async personNow(c: RoomCarrier, personId: string): Promise<{ status: 'asked' | 'allowed' | 'silent'; lines: AccessLine[] }> {
+  private async personNow(c: RoomCarrier, personId: string): Promise<PersonNow> {
     const { person, tamper } = personOf(c.agent.scope, personId, this.hub.home);
     if (tamper) {
       if (!this.tamperTold.has(c.agent.scope)) {
         this.tamperTold.add(c.agent.scope);
         await c.agent.notice('warn', ROOM_LINES.accessTamper).catch(() => undefined);
       }
-      return { status: 'asked', lines: [] };
+      return { status: 'asked', lines: [], domains: {} };
     }
-    return { status: person?.status ?? 'asked', lines: person?.lines ?? [] };
+    return { status: person?.status ?? 'asked', lines: person?.lines ?? [], domains: person?.domains ?? {} };
   }
 
   private async personTurn(c: RoomCarrier, personId: string, batch: RoomLine[], st: RoomState): Promise<void> {
@@ -580,21 +582,28 @@ export class RoomRunner {
       await c.line(ROOM_LINES.askedElsewhere(await c.agent.ownerName()), thread);
       return;
     }
-    const verdict = await judged(this.judge().scope({ person: last.author, lines: judgeLines(p.lines), words }), SCOPE_FAILED);
-    if (p.status === 'asked') { await this.openAccessCard(c, personId, last.author, [words], verdict, true, thread); return; }
-    await this.dispatch(c, personId, batch, p.lines, verdict, st);
+    const verdict = await this.scopeOf(last.author, p, words);
+    if (p.status === 'asked') { await this.openAccessCard(c, personId, last.author, [words], verdict, p, true, thread); return; }
+    await this.dispatch(c, personId, batch, p, verdict, st);
+  }
+
+  /** The scope judge on the person's scope lines (never a domain grant: D9), its verdict then
+   *  decided by the code gate (granted domains cover it, a refused one refuses it). */
+  private async scopeOf(label: string, p: PersonNow, words: string): Promise<ScopeResult> {
+    const judge = await judged(this.judge().scope({ person: label, lines: scopeLines(p), words }), SCOPE_FAILED);
+    return { ...judge, verdict: gateVerdict(judge, p) };
   }
 
   /** An allowed person's message, its verdict known: Onayla, a refusal, the owner, or an answer. */
-  private async dispatch(c: RoomCarrier, personId: string, batch: RoomLine[], lines: AccessLine[], verdict: ScopeResult, st: RoomState | null, once?: string): Promise<void> {
+  private async dispatch(c: RoomCarrier, personId: string, batch: RoomLine[], p: PersonNow, verdict: ScopeResult, st: RoomState | null, once?: string): Promise<void> {
     const last = batch[batch.length - 1];
     if (verdict.kind === 'change') { await this.newRequest(c, batch, verdict.topic); return; }
     if (verdict.verdict === 'refused') { await c.line(ROOM_LINES.cannotShare, last.thread); return; }
     if (verdict.verdict !== 'inside' && once === undefined) {
-      await this.openAccessCard(c, personId, last.author, [asShown(batchWords(batch))], verdict, false, last.thread);
+      await this.openAccessCard(c, personId, last.author, [asShown(batchWords(batch))], verdict, p, false, last.thread);
       return;
     }
-    await this.answerTurn(c, personId, batch, lines, st, once);
+    await this.answerTurn(c, personId, batch, p, st, once);
   }
 
   /** A silenced person hears the fixed line once per room, then nothing. */
@@ -625,7 +634,7 @@ export class RoomRunner {
 
   /** The room agent answers ONE person (G3a): their own session, their lines, the ticked tools;
    *  its `say` passes the egress judge (G1); its `request` becomes the Onayla card. */
-  private async answerTurn(c: RoomCarrier, personId: string, batch: RoomLine[], lines: AccessLine[], st: RoomState | null, once?: string): Promise<void> {
+  private async answerTurn(c: RoomCarrier, personId: string, batch: RoomLine[], p: PersonNow, st: RoomState | null, once?: string): Promise<void> {
     const ab = c.agent;
     const last = batch[batch.length - 1];
     const thread = last.thread;
@@ -649,7 +658,7 @@ export class RoomRunner {
         roleLine: ab.target === 'super' ? '' : ident?.shortDescription ?? '',
         roomTitle: title,
         brainReal,
-        person: { label: last.author, lines: judgeLines(lines), nonce, ...(once ? { once } : {}) },
+        person: { label: last.author, lines: judgeLines(p), nonce, ...(once ? { once } : {}) },
         ...(mcp.tools.length ? { dataTools: mcp.tools } : {}),
         ...(c.kind === 'slack' ? { slack: true } : {}),
       });
@@ -671,7 +680,7 @@ export class RoomRunner {
       }
       const say = redactPaths(run.answer.say, paths).trim();
       if (!say) { await c.line(ROOM_LINES.cannotAnswer, thread); return; }
-      await this.releaseToPerson(c, { personId, label: last.author, words: asShown(batchWords(batch)), lines, say, ...(once ? { once } : {}), ...(thread ? { thread } : {}) });
+      await this.releaseToPerson(c, { personId, label: last.author, words: asShown(batchWords(batch)), person: p, say, ...(once ? { once } : {}), ...(thread ? { thread } : {}) });
     } finally {
       clearInterval(typing);
     }
@@ -682,8 +691,8 @@ export class RoomRunner {
    * sent only when the egress judge passes it against that person's lines (plus the one-time line
    * of "Yalnız bu soruya"); anything else (a fail, a timeout, garbage) opens a draft card.
    */
-  private async releaseToPerson(c: RoomCarrier, o: { personId: string; label: string; words: string; lines: AccessLine[]; say: string; once?: string; thread?: string }): Promise<void> {
-    const v = await judged(this.judge().egress({ person: o.label, lines: judgeLines(o.lines), words: o.words, draft: o.say, ...(o.once ? { once: o.once } : {}) }), EGRESS_FAILED);
+  private async releaseToPerson(c: RoomCarrier, o: { personId: string; label: string; words: string; person: PersonNow; say: string; once?: string; thread?: string }): Promise<void> {
+    const v = await judged(this.judge().egress({ person: o.label, lines: judgeLines(o.person), words: o.words, draft: o.say, ...(o.once ? { once: o.once } : {}) }), EGRESS_FAILED);
     if (v.pass) { await this.sendLong(c, o.say, o.thread); return; }
     await this.openDraft(c, { personId: o.personId, label: o.label, words: [o.words], draft: o.say, why: v.why, ...(o.once ? { once: o.once } : {}), ...(o.thread ? { thread: o.thread } : {}) });
     await c.line(ROOM_LINES.askingOwner(await c.agent.ownerName()), o.thread);
@@ -737,7 +746,7 @@ export class RoomRunner {
 
   // ── The owner's access and draft cards (slack-izin-profili C4, D11) ──
 
-  private async openAccessCard(c: RoomCarrier, personId: string, label: string, words: string[], verdict: ScopeResult, isNew: boolean, thread?: string): Promise<void> {
+  private async openAccessCard(c: RoomCarrier, personId: string, label: string, words: string[], verdict: ScopeResult, p: PersonNow, isNew: boolean, thread?: string): Promise<void> {
     const scope = c.agent.scope;
     const title = c.title() ?? '';
     // D15: at most this many unanswered people per room; past it, new messages are dropped.
@@ -751,6 +760,7 @@ export class RoomRunner {
     const card: AccessCard = {
       id: newCardId(), card: 'access', bot: c.agent.key, target: c.agent.target, room: c.key, roomTitle: title, carrier: c.kind,
       person: personId, personLabel: label, isNew, firstInRoom: first, words, topic: verdict.topic, kind: verdict.kind,
+      domains: missingDomains(verdict.domains, p),
       ...(thread ? { thread } : {}), at: this.hub.now(),
     };
     putCard(scope, card, this.hub.home);
@@ -777,8 +787,8 @@ export class RoomRunner {
   /** The access card's Telegram copy, its message id kept on the card. */
   private async sendAccessCopy(agent: AgentLink, card: AccessCard): Promise<void> {
     const lines = card.isNew ? [] : (personOf(agent.scope, card.person, this.hub.home).person?.lines ?? []);
-    const html = accessCardHtml({ personLabel: card.personLabel, roomTitle: card.roomTitle, carrier: carrierName(card.carrier), isNew: card.isNew, firstInRoom: card.firstInRoom, words: card.words, topic: card.topic, lines });
-    const { rows, choices } = accessCardButtons({ topic: card.topic, isNew: card.isNew });
+    const html = accessCardHtml({ personLabel: card.personLabel, roomTitle: card.roomTitle, carrier: carrierName(card.carrier), isNew: card.isNew, firstInRoom: card.firstInRoom, words: card.words, domains: card.domains ?? [], lines });
+    const { rows, choices } = accessCardButtons({ domains: card.domains ?? [], isNew: card.isNew });
     await this.sendCopy(agent, card, html, rows, choices);
   }
 
@@ -837,8 +847,8 @@ export class RoomRunner {
     const fresh = getCard(scope, card.id, this.hub.home);
     if (!fresh || fresh.answered) return;
     const lines = fresh.isNew ? [] : (personOf(scope, fresh.person, this.hub.home).person?.lines ?? []);
-    const html = accessCardHtml({ personLabel: fresh.personLabel, roomTitle: fresh.roomTitle, carrier: carrierName(fresh.carrier), isNew: fresh.isNew, firstInRoom: fresh.firstInRoom, words: fresh.words, topic: fresh.topic, lines });
-    const { rows, choices } = accessCardButtons({ topic: fresh.topic, isNew: fresh.isNew });
+    const html = accessCardHtml({ personLabel: fresh.personLabel, roomTitle: fresh.roomTitle, carrier: carrierName(fresh.carrier), isNew: fresh.isNew, firstInRoom: fresh.firstInRoom, words: fresh.words, domains: fresh.domains ?? [], lines });
+    const { rows, choices } = accessCardButtons({ domains: fresh.domains ?? [], isNew: fresh.isNew });
     await this.hub.editButtons(ab, messageId, html, rows, { kind: 'access', requestId: fresh.id, singleUse: true }, { cardId: fresh.id, choices, scope }).catch(() => false);
   }
 
@@ -891,19 +901,22 @@ export class RoomRunner {
     if (!card) return { ok: false, error: 'stale' };
     // The copy's bot (presses, the close, his saved line's echo); the room by the card's agent.
     const ab = this.hub.active.get(copyBotOf(card) as never) ?? null;
-    const label = choice === 'deny' ? denyLabel(card.isNew) : CHOICE_LABELS[choice];
+    const domains = card.domains ?? [];
+    const label = card.card === 'access' ? accessChoiceLabel(choice as AccessButtonChoice, { domains, isNew: card.isNew }) : CHOICE_LABELS[choice];
     // A "Kendim yazayım" waiting on this card on Telegram ends with it.
     for (const [k, s] of [...this.captures]) if (s.cardId === card.id) { if (s.timer) clearTimeout(s.timer); this.captures.delete(k); }
     // The Mac answered: the Telegram copy closes (a Telegram press closes its own message).
     if (via === 'mac' && ab && card.tg) await this.hub.closeAnswered(ab, card.tg.messageId, closedCardHtml(`✓ ${label} (Mac)`, cardAbout(`${card.personLabel} · ${card.roomTitle}`))).catch(() => false);
     const proof = { owner: true as const, via: choice === 'typed' ? 'typed' as const : 'card' as const };
     if (card.card === 'access') {
-      if (choice === 'always') writeAccess(scope, { op: 'add-line', person: card.person, kind: 'grant', text: card.topic }, proof, this.hub.home);
+      // Plan izin-domain D5: a card grants or refuses DOMAINS, never its topic; only "Kendim
+      // yazayım" saves a line (his own words).
+      if (choice === 'always') for (const d of domains) writeAccess(scope, { op: 'domain', person: card.person, domain: d, state: 'grant' }, proof, this.hub.home);
       if (choice === 'typed') writeAccess(scope, { op: 'add-line', person: card.person, kind: 'grant', text: typed }, proof, this.hub.home);
       if (choice === 'once' || choice === 'always' || choice === 'typed') writeAccess(scope, { op: 'status', person: card.person, status: 'allowed' }, proof, this.hub.home);
       if (choice === 'deny') {
         if (card.isNew) writeAccess(scope, { op: 'status', person: card.person, status: 'silent' }, proof, this.hub.home);
-        else if (card.topic) writeAccess(scope, { op: 'add-line', person: card.person, kind: 'refusal', text: `${card.topic} verilmez` }, proof, this.hub.home);
+        else for (const d of domains) writeAccess(scope, { op: 'domain', person: card.person, domain: d, state: 'refusal' }, proof, this.hub.home);
       }
       if (choice === 'typed' && ab) {
         const saved = personOf(scope, card.person, this.hub.home).person?.lines.slice(-1)[0]?.text ?? typed;
@@ -932,12 +945,12 @@ export class RoomRunner {
       return;
     }
     const p = await this.personNow(c, card.person);
-    if (choice === 'always') { await this.dispatch(c, card.person, batch, p.lines, { kind: card.kind, topic: card.topic, verdict: 'inside' }, null); return; }
-    if (choice === 'once') { await this.dispatch(c, card.person, batch, p.lines, { kind: card.kind, topic: card.topic, verdict: 'inside' }, null, card.topic || 'bu soru'); return; }
+    const pressed: ScopeResult = { kind: card.kind, topic: card.topic, verdict: 'inside', domains: card.domains ?? [] };
+    if (choice === 'always') { await this.dispatch(c, card.person, batch, p, pressed, null); return; }
+    if (choice === 'once') { await this.dispatch(c, card.person, batch, p, pressed, null, card.topic || 'bu soru'); return; }
     // "Kendim yazayım": the question is judged again against the line he wrote.
-    const words = card.words.join('\n');
-    const verdict = await judged(this.judge().scope({ person: card.personLabel, lines: judgeLines(p.lines), words }), SCOPE_FAILED);
-    await this.dispatch(c, card.person, batch, p.lines, verdict, null);
+    const verdict = await this.scopeOf(card.personLabel, p, card.words.join('\n'));
+    await this.dispatch(c, card.person, batch, p, verdict, null);
   }
 
   /** A draft card's Gönder: exactly the text it showed, its voice and its files, then the request closes. */
@@ -1220,10 +1233,10 @@ export class RoomRunner {
     const session = await ab.session();
     // G1b: a non-owner's approved request carries that person's lines; its result stays inside them.
     const personId = req.personId ?? (c.kind === 'telegram' ? tgPerson(req.authorId) : null);
-    const lines = !req.own && personId ? (await this.personNow(c, personId)).lines : null;
+    const asker = !req.own && personId ? await this.personNow(c, personId) : null;
     const text = approvedTurnText({
       group: title, author: req.authorLabel, owner, requestId: req.id, words: req.words, summary: req.summary, own: req.own === true,
-      ...(lines ? { lines: judgeLines(lines) } : {}), ...(c.kind === 'slack' ? { slack: true, channel: String(c.key).slice('slack-'.length) } : {}),
+      ...(asker ? { lines: judgeLines(asker) } : {}), ...(c.kind === 'slack' ? { slack: true, channel: String(c.key).slice('slack-'.length) } : {}),
       ...(req.context ? { context: req.context } : {}),
     });
     // His own message waits for a closed Super as his private message does (on `ab.chain`, the one
@@ -1324,12 +1337,12 @@ export class RoomRunner {
       this.saying.add(requestId);
       try {
         const personId = req.personId ?? (c.kind === 'telegram' ? tgPerson(req.authorId) : '');
-        const p = personId ? await this.personNow(c, personId) : { status: 'asked' as const, lines: [] };
+        const p: PersonNow = personId ? await this.personNow(c, personId) : { status: 'asked', lines: [], domains: {} };
         const draft = [say, ...(spoken?.text ? [spoken.text] : [])].filter(Boolean).join('\n\n');
         const names = files.files.map((f) => f.file.name);
         const v = names.length
           ? { pass: false, why: 'dosya ya da resim var' }
-          : await judged(this.judge().egress({ person: req.authorLabel, lines: judgeLines(p.lines), words: req.words, draft }), EGRESS_FAILED);
+          : await judged(this.judge().egress({ person: req.authorLabel, lines: judgeLines(p), words: req.words, draft }), EGRESS_FAILED);
         if (!v.pass) {
           await this.openDraft(c, {
             personId: personId || 'tg:0', label: req.authorLabel, words: [req.words], draft: say, why: v.why, requestId,

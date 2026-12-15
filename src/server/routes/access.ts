@@ -21,7 +21,8 @@ import {
 import { listMcpTools } from '../../lib/access/mcp-list.js';
 import { knownMcpServers } from '../../lib/super/lean-mcp.js';
 import { CARD_ID_RE, openCards, type AccessCard, type CardChoice } from '../access/cards.js';
-import { CHOICE_LABELS, accessCardButtons, denyLabel, draftCardButtons, requestCardButtons } from '../../lib/access/card-text.js';
+import { CHOICE_LABELS, accessCardButtons, accessChoiceLabel, draftCardButtons, requestCardButtons } from '../../lib/access/card-text.js';
+import { domainOf, isDomainId } from '../../lib/access/domains.js';
 import { getAgent } from '../../lib/agents/store.js';
 import type { Router } from '../router.js';
 
@@ -93,6 +94,12 @@ export function changeOf(b: Record<string, unknown>): AccessChange | null {
       return { op: 'status', person, status: b.status as PersonStatus };
     case 'delete':
       return person ? { op: 'delete', person } : null;
+    case 'domain': {
+      // SG2: a known domain and one of the three states; any other field is refused.
+      const extra = Object.keys(b).some((k) => !['op', 'person', 'domain', 'state'].includes(k));
+      if (!person || extra || !isDomainId(b.domain) || (b.state !== 'ask' && b.state !== 'grant' && b.state !== 'refusal')) return null;
+      return { op: 'domain', person, domain: b.domain, state: b.state };
+    }
     case 'tools':
       if (!Array.isArray(b.tools) || b.tools.length > 200 || !b.tools.every((t) => typeof t === 'string' && TOOL_NAME_RE.test(t))) return null;
       return { op: 'tools', tools: b.tools as string[] };
@@ -116,19 +123,22 @@ const change: Handler = async (req, res, _p, contextRoot) => {
   sendJson(res, 200, { ok: true, ...(r.line ? { line: r.line } : {}) });
 };
 
-/** A card as the Mac shows it: the words, the topic or the draft, and its choices with their labels. */
+/** A card as the Mac shows it: the words, its domains or the draft, and its choices with their
+ *  labels (the Mac builds its own English labels from `domains`: plan izin-domain D8). */
 export function cardView(c: AccessCard): Record<string, unknown> {
-  const b = c.card === 'access' ? accessCardButtons({ topic: c.topic, isNew: c.isNew }) : c.card === 'request' ? requestCardButtons() : draftCardButtons(true);
+  const domains = c.domains ?? [];
+  const b = c.card === 'access' ? accessCardButtons({ domains, isNew: c.isNew }) : c.card === 'request' ? requestCardButtons() : draftCardButtons(true);
   return {
     id: c.id, card: c.card, target: c.target, roomTitle: c.roomTitle, carrier: c.carrier, person: c.person, personLabel: c.personLabel,
     isNew: c.isNew, firstInRoom: c.firstInRoom, words: c.words, topic: c.topic, kind: c.kind, at: c.at,
+    ...(c.card === 'access' ? { domains: domains.map((id) => ({ id, name: domainOf(id).en.name, examples: domainOf(id).en.examples })) } : {}),
     ...(c.draft !== undefined ? { draft: c.draft, why: c.why ?? '' } : {}),
     ...(c.files?.length ? { files: c.files } : {}),
     ...(c.voice?.text ? { voice: c.voice.text } : {}),
     ...(c.card === 'request' && c.summary !== undefined ? { summary: c.summary } : {}),
     // A Telegram copy rides this card (a Slack agent may have none): only then does the card say so.
     phone: c.tg !== undefined,
-    choices: b.choices.map((choice) => ({ choice, label: choice === 'deny' ? denyLabel(c.isNew) : CHOICE_LABELS[choice] })),
+    choices: b.choices.map((choice) => ({ choice, label: c.card === 'access' ? accessChoiceLabel(choice, { domains, isNew: c.isNew }) : CHOICE_LABELS[choice] })),
   };
 }
 

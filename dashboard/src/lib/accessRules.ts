@@ -10,6 +10,20 @@ export type AccessScope = 'project' | 'global';
 
 export interface AccessLine { id: string; kind: 'grant' | 'refusal'; text: string; source: LineSource; at: number }
 
+/** The permission domains (plan izin-domain D1), in display order: mirrors `DOMAINS` in
+ *  `src/lib/access/domains.ts` (pinned by tests/unit/access-ui-rules.test.ts). Names and
+ *  descriptions are i18n keys `access.domain.<id>.name|desc`. */
+export const DOMAIN_ROWS = [
+  { id: 'data' },
+  { id: 'data.revenue', parent: 'data' },
+  { id: 'data.spend', parent: 'data' },
+  { id: 'work' },
+  { id: 'product' },
+] as const;
+export type DomainId = (typeof DOMAIN_ROWS)[number]['id'];
+export type DomainState = 'ask' | 'grant' | 'refusal';
+export interface DomainEntry { state: 'grant' | 'refusal'; source: LineSource; at: number }
+
 export interface AccessPerson {
   id: string;
   label: string;
@@ -21,6 +35,8 @@ export interface AccessPerson {
   asked?: { target: string; name: string | null }[];
   since: number;
   otherTeam?: true;
+  /** Domain states; absent = ask for every domain. */
+  domains?: Partial<Record<DomainId, DomainEntry>>;
 }
 
 export interface AccessPeople { people: AccessPerson[]; tools: string[]; tamper: boolean }
@@ -45,6 +61,8 @@ export interface AccessCardView {
   /** The person's waiting messages, in order (an access card); the question (a draft card). */
   words: string[];
   topic: string;
+  /** An access card: the domains its Always grants and its Never refuses (English, from the catalog). */
+  domains?: { id: DomainId; name: string; examples: string }[];
   kind?: 'info' | 'change';
   at: number;
   draft?: string;
@@ -63,7 +81,8 @@ export type AccessChange =
   | { op: 'remove-line'; person: string; line: string }
   | { op: 'status'; person: string; status: PersonStatus }
   | { op: 'delete'; person: string }
-  | { op: 'tools'; tools: string[] };
+  | { op: 'tools'; tools: string[] }
+  | { op: 'domain'; person: string; domain: DomainId; state: DomainState };
 
 /** Whether a change lets more be shared (the server's `widens`): those go with the owner key. */
 export function widens(c: AccessChange, people: AccessPeople | undefined): boolean {
@@ -76,6 +95,13 @@ export function widens(c: AccessChange, people: AccessPeople | undefined): boole
     case 'status': return c.status === 'allowed' && people?.people.find((x) => x.id === c.person)?.status !== 'allowed';
     case 'delete': return false;
     case 'tools': return c.tools.some((t) => !(people?.tools ?? []).includes(t));
+    case 'domain': {
+      const p = people?.people.find((x) => x.id === c.person);
+      const cur = p?.domains?.[c.domain]?.state;
+      if (c.state === 'grant') return cur !== 'grant' || p?.status === 'asked';
+      if (c.state === 'ask') return cur === 'refusal';
+      return false;
+    }
   }
 }
 

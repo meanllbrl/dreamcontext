@@ -86,7 +86,7 @@ export const ROOM_LINES = {
   fileToOwner: (owner: string) => `Dosyayı ${dative(owner)} ilettim.`,
   // To the owner, in his private chat:
   accessNew: 'ilk kez yazıyor',
-  accessTopic: 'Konu',
+  accessDomain: 'Domain',
   accessPublic: 'Kanalda verilen cevabı odadaki herkes görür.',
   accessLines: (person: string) => `${possessive(person)} izni`,
   accessTyped: (person: string) => `«Kendim yazayım»a bastın. ${person} için kuralı yaz ya da söyle.`,

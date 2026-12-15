@@ -18,6 +18,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readJsonUnder, writeJsonUnder, type RoomKey } from '../../lib/telegram/config.js';
 import { ACCESS_SCOPE_RE, PERSON_ID_RE, accessBase } from '../../lib/access/profiles.js';
+import { isDomainId, type DomainId } from '../../lib/access/domains.js';
 
 export type CardKind = 'access' | 'draft' | 'request';
 /** The access card's four choices (D11, drawing A), the draft card's two and a request card's two. */
@@ -58,7 +59,11 @@ export interface AccessCard {
   firstInRoom: boolean;
   /** The person's waiting messages, in order (an access card); the question (a draft card). */
   words: string[];
+  /** A transient label of the question (never saved as a permission: plan izin-domain D5). */
   topic: string;
+  /** An access card: the domains its "Always" grants and its "Never" refuses (the message's
+   *  grantable domains not yet granted, at open). Absent on a card from before domains = none. */
+  domains?: DomainId[];
   kind: 'info' | 'change';
   /** A Slack thread the answer lands in. */
   thread?: string;
@@ -99,6 +104,8 @@ const CHOICES = new Set(['always', 'once', 'typed', 'deny', 'send', 'drop', 'app
 
 function isCard(v: unknown): v is AccessCard {
   const c = v as Record<string, unknown> | null;
+  // Only catalog domains are kept; any other shape reads as none (no Always).
+  if (c && c.domains !== undefined) c.domains = Array.isArray(c.domains) ? [...new Set((c.domains as unknown[]).filter(isDomainId))] : [];
   return !!c && isStr(c.id) && CARD_ID_RE.test(c.id) && (c.card === 'access' || c.card === 'draft' || c.card === 'request')
     && isStr(c.bot) && (c.copyBot === undefined || isStr(c.copyBot)) && isStr(c.target) && (typeof c.room === 'number' || isStr(c.room)) && isStr(c.roomTitle)
     && (c.carrier === 'telegram' || c.carrier === 'slack') && isStr(c.person) && PERSON_ID_RE.test(c.person) && isStr(c.personLabel)
@@ -167,8 +174,9 @@ export function claimCard(scope: string, id: string, choice: CardChoice, via: 't
   const fits = c.card === 'access' ? ['always', 'once', 'typed', 'deny'].includes(choice)
     : c.card === 'request' ? ['approve', 'reject'].includes(choice) : ['send', 'drop'].includes(choice);
   if (!fits) return null;
-  // "Bu konuda hep cevap ver" needs a topic to save (a judge that failed proposed none).
-  if (choice === 'always' && !c.topic) return null;
+  // "Always" grants the card's domains: a card with none (only `other`, a failed judge, or a card
+  // from before domains) has nothing to grant.
+  if (choice === 'always' && !c.domains?.length) return null;
   c.answered = { choice, at: now, via };
   delete c.capture;
   writeCards(scope, cards, home, now);
