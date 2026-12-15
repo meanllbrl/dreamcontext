@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useI18n } from '../../context/I18nContext';
 import { useApi } from '../../context/VaultContext';
@@ -50,7 +50,11 @@ export function AutoUpdateSetting({ top = false }: { top?: boolean } = {}) {
     });
   };
 
+  // One check at a time: the button and the menu's ask can arrive together.
+  const checkingRef = useRef(false);
   const check = useCallback(async () => {
+    if (checkingRef.current) return;
+    checkingRef.current = true;
     setChecking(true);
     try {
       await queryClient.cancelQueries({ queryKey: CHANNEL_KEY });
@@ -60,6 +64,7 @@ export function AutoUpdateSetting({ top = false }: { top?: boolean } = {}) {
       // The record keeps the reason when the server got that far; otherwise the line says "did not finish".
       await queryClient.invalidateQueries({ queryKey: CHANNEL_KEY });
     } finally {
+      checkingRef.current = false;
       setChecking(false);
       setNow(Date.now());
     }
