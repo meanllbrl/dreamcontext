@@ -54,7 +54,7 @@ import {
   OWNER_CARD_REMIND_TITLE, type ButtonRecord,
 } from '../../lib/telegram/contract.js';
 import { formatAskCardMessages, formatAskQuestionHtml, withDrawingNotes, type AskCardQuestion, type DrawnOption } from '../../lib/telegram/ask-format.js';
-import { escapeHtml, markdownToTelegramHtml, redactSecrets } from '../../lib/telegram/format.js';
+import { escapeHtml, redactSecrets, toTelegramMessages } from '../../lib/telegram/format.js';
 import { cardAbout, closedCardHtml } from '../../lib/telegram/system-lines.js';
 import { agendaItemBlock } from '../../lib/telegram/headers.js';
 import { LINES, NOT_SHOWN_WHOLE_LINE, editFailureOf, shownWhole, visibleCommand, type ActiveBinding, type EditFailure, type TelegramHub } from './hub.js';
@@ -545,7 +545,7 @@ async function plain(hub: TelegramHub, ab: ActiveBinding, htmls: string[]): Prom
  *  card: what he decides on is in front of him, never only on the Mac (owner 2026-12-15). */
 async function sendBody(hub: TelegramHub, ab: ActiveBinding, id: string, body: string | undefined): Promise<void> {
   if (!body || bodySent.has(id)) return;
-  await hub.send(ab, markdownToTelegramHtml(redactSecrets(body)));
+  for (const html of toTelegramMessages(body)) await hub.send(ab, html);
   bodySent.add(id);
   if (bodySent.size > COPIES_CAP) bodySent.delete(bodySent.values().next().value as string);
 }
