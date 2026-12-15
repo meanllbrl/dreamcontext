@@ -75,7 +75,8 @@ import { sanitizeModel, sanitizeEffort } from './agent-spawn-shared.js';
 import { ApiError } from '../../lib/task-backend/api-adapter.js';
 import { readSleepState } from '../../cli/commands/sleep.js';
 import { SLEEP_ROSTER_CLAUSE } from '../../lib/sleep-prompt.js';
-import { fetchLatestRelease, readAppManifest, versionFromTag } from '../../cli/commands/app.js';
+import { defaultAppUpdateSpawner, fetchLatestRelease, readAppManifest, readBundleVersion, resolveUpdateRelease, versionFromTag } from '../../cli/commands/app.js';
+import { installInFlight, readAppUpdateCheck, writeAppUpdateCheck, type AppUpdateCheck } from '../../lib/app-update-check.js';
 import { effectiveUpdateChannel, hasUpdateChannelRecord, isUpdateChannel, readUpdateChannel, setUpdateChannel } from '../../lib/update-channel.js';
 import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
 import { requireLocalDesktop, requireOwnerWindow } from './agent-spawn-shared.js';
@@ -2175,7 +2176,67 @@ export async function updateChannelView(opts: {
   const staysUntilStable = channel === 'stable' && !!(appVersion && stableVersion && compareVersions(appVersion, stableVersion) > 0);
   // `version` is what the label names: the app's own, else this CLI's (a browser or terminal dashboard).
   const version = appVersion ?? dreamcontextVersion();
-  return { channel, appVersion, version, build: runningBuild(), stableVersion, staysUntilStable, desktop: env.DREAMCONTEXT_DESKTOP === '1' };
+  // A newer bundle already on disk than the one running: an update landed, a restart finishes it.
+  const manifest = readAppManifest(opts.home);
+  const onDisk = manifest && existsSync(manifest.path) ? readBundleVersion(manifest.path) : null;
+  const restartToFinish = !!(appVersion && onDisk && SEMVER.test(onDisk) && compareVersions(onDisk, appVersion) > 0);
+  return {
+    channel, appVersion, version, build: runningBuild(), stableVersion, staysUntilStable, desktop: env.DREAMCONTEXT_DESKTOP === '1',
+    source: manifest?.source ?? null, lastCheck: readAppUpdateCheck(opts.home), restartToFinish, installedVersion: restartToFinish ? onDisk : null,
+  };
+}
+
+/**
+ * Settings › Software update's "Check for updates" and the app menu's "Check for Updates…": compare
+ * the app on disk with its channel's newest release now. Newer → the install runs in a detached
+ * `dreamcontext app update` (download, checksum, minisign, replace; never in the server's own
+ * thread), which records its outcome; the card follows the record. A second click while one
+ * install is on its way starts nothing.
+ */
+export async function runAppUpdateCheck(opts: {
+  home?: string;
+  resolve?: typeof resolveUpdateRelease;
+  spawnUpdate?: () => void;
+  now?: () => number;
+} = {}): Promise<AppUpdateCheck> {
+  const now = opts.now ?? Date.now;
+  const prev = readAppUpdateCheck(opts.home);
+  if (installInFlight(prev, now())) return prev!;
+  const manifest = readAppManifest(opts.home);
+  const running = (manifest && existsSync(manifest.path) && readBundleVersion(manifest.path)) || manifest?.version || dreamcontextVersion();
+  const { channel, release } = await (opts.resolve ?? resolveUpdateRelease)(running, { home: opts.home });
+  const published = release ? versionFromTag(release.tag_name) : null;
+  const base = { checkedAt: now(), running, published, channel };
+  let check: AppUpdateCheck;
+  if (!published || !SEMVER.test(published)) {
+    check = { ...base, published: null, state: 'error', message: `The ${channel} update feed could not be read. Check your connection and try again.` };
+  } else if (compareVersions(running, published) >= 0) {
+    check = { ...base, state: 'current' };
+  } else if (!manifest) {
+    check = { ...base, state: 'error', message: `${published} is out. This app was not installed through dreamcontext, so download it from the release page.` };
+  } else {
+    check = { ...base, state: 'installing' };
+  }
+  writeAppUpdateCheck(check, opts.home);
+  if (check.state === 'installing') (opts.spawnUpdate ?? defaultAppUpdateSpawner)();
+  return check;
+}
+
+/** POST /api/launcher/app-update-check: run the check now; answers the refreshed Settings view. */
+export async function handleLauncherAppUpdateCheckPost(
+  req: IncomingMessage,
+  res: ServerResponse,
+  _params: Record<string, string>,
+  _contextRoot: string | null,
+): Promise<void> {
+  if (!requireLocalDesktop(req, res)) return;
+  try {
+    await runAppUpdateCheck();
+  } catch (e) {
+    sendError(res, 500, 'check_failed', (e as Error).message);
+    return;
+  }
+  sendJson(res, 200, await updateChannelView());
 }
 
 /** GET /api/launcher/update-channel — the Beta switch and what it means right now. Read-only. */
