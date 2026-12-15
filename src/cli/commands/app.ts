@@ -584,6 +584,9 @@ interface GithubRelease {
   assets: GithubAsset[];
 }
 
+/** A release lookup that hangs gives up after this, so "Checking for updates…" never spins for minutes. */
+const FEED_TIMEOUT_MS = 15_000;
+
 /** Strip a leading 'v' from a release tag → bare semver. */
 export function versionFromTag(tag: string): string {
   return tag.replace(/^v/, '');
@@ -600,6 +603,7 @@ export async function fetchLatestRelease(
   try {
     const res = await fetchImpl(`https://api.github.com/repos/${repo}/releases/latest`, {
       headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'dreamcontext-cli' },
+      signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
     });
     if (!res.ok) return null;
     const json = (await res.json()) as GithubRelease;
@@ -624,12 +628,14 @@ export async function fetchBetaRelease(
   try {
     const feed = await fetchImpl(repo === APP_RELEASE_REPO ? APP_BETA_FEED : `https://github.com/${repo}/releases/download/channel-beta/beta.json`, {
       headers: { 'User-Agent': 'dreamcontext-cli' },
+      signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
     });
     if (!feed.ok) return null;
     const version = ((await feed.json()) as { version?: unknown })?.version;
     if (typeof version !== 'string' || !/^v?\d+\.\d+\.\d+$/.test(version)) return null;
     const res = await fetchImpl(`https://api.github.com/repos/${repo}/releases/tags/v${versionFromTag(version)}`, {
       headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'dreamcontext-cli' },
+      signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
     });
     if (!res.ok) return null;
     const json = (await res.json()) as GithubRelease;
