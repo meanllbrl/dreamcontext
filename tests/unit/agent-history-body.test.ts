@@ -104,6 +104,16 @@ describe('the total rule: one row for a run with no post', () => {
     expect(s.rows).toMatchObject([{ origin: 'answer', text: 'Selam! 👋 Micheal burada.' }]);
   });
 
+  it('a run that posted draws no answer row: its one-line document stays its tile, the only place its result shows', () => {
+    sys('started', 'Run started.', RUN);
+    appendThreadEntry(contextRoot, 'line-watch', { runId: RUN, kind: 'agent', text: 'Checking three sources.', via: 'cli', now: new Date('2026-10-30T09:00:30.000Z') });
+    sys('ok', 'Finished in 1m 16s.', LATER, { result: 'All three are up.' });
+    recordRun(contextRoot, 'line-watch', row({ outputPath: doc('All three are up.\n') }));
+    const s = session();
+    expect(s.rows.some((r) => r.origin === 'answer')).toBe(false);
+    expect(s.document).toMatchObject({ name: 'run.md', head: 'All three are up.' });
+  });
+
   it('ok with an empty document, or none: the terminal entry\'s own words, as a note', () => {
     sys('started', 'Run started.', RUN);
     sys('ok', 'Finished in 1m 16s.', LATER);
