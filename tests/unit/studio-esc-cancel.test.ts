@@ -12,12 +12,13 @@ describe('Esc on a comment composer', () => {
     expect(isEscKey({ key: 'Enter', code: 'Enter', keyCode: 13 })).toBe(false);
     expect(isEscKey({ key: 'a', code: 'KeyA', keyCode: 65 })).toBe(false);
   });
-  it('leaves Esc to a window or menu opened above, takes it on the page and in the field', () => {
-    const el = (tag: string, inLayer: boolean, inDraft = false) => ({ tagName: tag, closest: (sel: string) => (sel === '.dsn-draft' ? (inDraft ? {} : null) : inLayer ? {} : null) }) as unknown as EventTarget;
-    expect(escIsForComposer(null)).toBe(true);
-    expect(escIsForComposer(el('BODY', false))).toBe(true);
-    expect(escIsForComposer(el('INPUT', false, true))).toBe(true);
-    expect(escIsForComposer(el('DIV', false))).toBe(true);
-    expect(escIsForComposer(el('INPUT', true))).toBe(false);
+  it('leaves Esc to a layer above the composer, takes it when none is open or the layer holds it', () => {
+    const layer = (holdsDraft: boolean, hidden = false) => ({ querySelector: () => (holdsDraft ? {} : null), closest: (sel: string) => (hidden && sel.includes('inert') ? {} : null) });
+    const scene = (...ls: ReturnType<typeof layer>[]) => ({ querySelectorAll: () => ls });
+    expect(escIsForComposer(scene())).toBe(true);
+    expect(escIsForComposer(scene(layer(true)))).toBe(true);
+    expect(escIsForComposer(scene(layer(false)))).toBe(false);
+    expect(escIsForComposer(scene(layer(true), layer(false)))).toBe(false);
+    expect(escIsForComposer(scene(layer(false, true)))).toBe(true);
   });
 });
