@@ -5,7 +5,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { isPostUnread, markPostRead, postReadMark, threadsReadPath } from '../../src/lib/threads/read.js';
+import { isPostUnread, markPostRead, markPostsRead, postReadMark, threadsReadPath } from '../../src/lib/threads/read.js';
 import {
   appendPostEntry, appendThreadEntry, markThreadRead, newThreadEntryId, threadReadWatermark,
 } from '../../src/lib/automations/threads.js';
@@ -65,6 +65,22 @@ describe('markPostRead / postReadMark', () => {
     markPostRead(ref, newer, home);
     expect(postReadMark(ref, home)).toBe(newer);
     expect(threadReadWatermark(root, 'night-digest', home)).toBe(a.id);
+  });
+});
+
+describe('markPostsRead (rows seen in the feed)', () => {
+  it('marks each seen post, writes nothing for a bad item, and never moves the agent watermark', () => {
+    const olderRun = new Date(Date.now() - 2 * 3600_000).toISOString();
+    const newerRun = new Date(Date.now() - 3600_000).toISOString();
+    const older = appendThreadEntry(root, 'night-digest', { runId: olderRun, kind: 'agent', text: 'old news', via: 'cli' });
+    const newer = appendThreadEntry(root, 'night-digest', { runId: newerRun, kind: 'agent', text: 'news', via: 'cli' });
+    const newerRef = `Lumen Bakery:night-digest:${newerRun}`;
+    const olderRef = `Lumen Bakery:night-digest:${olderRun}`;
+    expect(markPostsRead([{ ref: newerRef, lastId: newer.id }, { ref: 'junk', lastId: newer.id }], home)).toEqual([newerRef]);
+    expect(postReadMark(newerRef, home)).toBe(newer.id);
+    expect(threadReadWatermark(root, 'night-digest', home)).toBeNull();
+    // The older run he never saw is still unread.
+    expect(isPostUnread({ ref: olderRef, newestCountedId: older.id, newestCountedAt: older.at, legacy: { root, slug: 'night-digest' } }, { home })).toBe(true);
   });
 });
 

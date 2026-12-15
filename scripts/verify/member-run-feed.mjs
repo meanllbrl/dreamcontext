@@ -40,6 +40,10 @@ const SLUG = 'desk-helper';
 const RUN = 'front-desk-news';
 const OLD = 'front-desk-weekly';
 const ANSWER = 'Desk is tidy: three parcels filed, one return logged.';
+// A routine whose whole answer is one line (owner 2026-12-15: a chat line is not a file) and one
+// that writes a real report: only the report is a document tile.
+const GREETING = 'Selam! 👋 Micheal burada.';
+const REPORT = `${ANSWER}\n\n## Detail\n\n- Parcels filed: 3\n- Returns logged: 1\n`;
 
 const STANDIN = superStandin({
   reports: REPORTS,
@@ -50,7 +54,7 @@ const STANDIN = superStandin({
   // It writes its own transcript (two tool steps, then its answer) under the session it reports,
   // so the run has steps on this machine, as a real run does.
   headless: `
-    if (prompt.includes('Weekly desk summary')) return 'Weekly: all quiet at the desk.';
+    if (prompt.includes('Weekly desk summary')) return ${JSON.stringify(GREETING)};
     const sid = randomUUID(); globalThis.__sid = sid;
     const tdir = join(process.env.HOME, '.claude', 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'));
     mkdirSync(tdir, { recursive: true });
@@ -63,7 +67,7 @@ const STANDIN = superStandin({
     await sleep(14000);
     res('tu-2', 'one return');
     w({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: ${JSON.stringify(ANSWER)} }] } });
-    return ${JSON.stringify(ANSWER)};
+    return ${JSON.stringify(REPORT)};
   `,
 });
 
@@ -115,7 +119,7 @@ async function handOver(page, base) {
 async function run(base) {
   const pw = await import('playwright');
   const browser = await pw.chromium.launch();
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   await markAnnouncementsSeen(context, base);
   const page = await context.newPage();
   const watch = watchPage(page, 'desk', { expected: [/status of 409/, /^409 POST \/api\/super\/member\b/] });
@@ -181,7 +185,13 @@ async function run(base) {
   const tile = st.locator(`[data-run-foot^="${RUN}::"] [data-run-doc]`);
   ok('(d) no "Full report" link anywhere on the page', (await st.getByText('Full report').count()) === 0 && (await st.locator('[data-feed-report]').count()) === 0);
   ok('(d) the run\'s document is a tile with its opening lines', await until(page, async () => (await tile.count()) === 1 && /Desk is tidy/.test((await tile.innerText()) ?? ''), 20000), await tile.first().innerText().catch(() => 'none'));
-  ok('(d) the run with no steps or document has nothing extra', (await st.locator(`[data-run-foot^="${OLD}::"] [data-run-doc]`).count()) <= 1);
+  // Owner 2026-12-15 ("gerçekten dosya çıktısı olmayan şeyler neden dosya çıktısı üretiyor?"): a run
+  // whose answer is one line shows that line once, with no Markdown file card under it.
+  ok('(e) a one-line answer has no document tile', (await st.locator(`[data-run-foot^="${OLD}::"] [data-run-doc]`).count()) === 0);
+  ok('(e) …and its line is drawn once, not again glued to a file name', (await st.getByText(GREETING).count()) === 1 && (await st.getByText(/\.md\s*Selam/).count()) === 0);
+  await st.locator(`[data-feed-boundary^="${OLD}::"]`).first().scrollIntoViewIfNeeded().catch(() => {});
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: join(OUT, 'result-1.png') });
   await tile.scrollIntoViewIfNeeded().catch(() => {});
   await page.screenshot({ path: join(OUT, '4-belge-sonra-1440.png') });
   await tile.locator('button').first().click();
@@ -195,7 +205,7 @@ async function run(base) {
   await page.waitForTimeout(1200);
   await runB.first().scrollIntoViewIfNeeded().catch(() => {});
   await page.screenshot({ path: join(OUT, '3-done-390.png') });
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize({ width: 1280, height: 900 });
 
   ok('no console errors', watch.errors.length === 0, watch.errors.slice(0, 6).join('\n'));
   ok('no failed requests', watch.failed.length === 0, watch.failed.slice(0, 8).join('\n'));

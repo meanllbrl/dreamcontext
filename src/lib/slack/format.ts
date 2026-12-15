@@ -1,8 +1,11 @@
 /**
- * Text going into Slack (slack-izin-profili S3, build notes): plain words, escaped so nothing can
- * become a mention (`<!channel>`, `<@U…>`) or a link the writer did not mean; then the few marks an
- * answer uses (bold, links) turned into Slack's own; secrets and this Mac's paths removed; split at
- * SLACK_TEXT_MAX.
+ * Text going into Slack (slack-izin-profili S3, slack-bicim): agents write ordinary Markdown, and
+ * this is the ONE place it becomes Slack's own `mrkdwn` (the Telegram twin is
+ * `../telegram/format.ts`). Escaped first, so nothing can become a mention (`<!channel>`, `<@U…>`)
+ * or a link the writer did not mean; then the Markdown marks are turned into Slack's: bold,
+ * italic, strike, inline code, code blocks, headings, lists, quotes, links, rules and tables.
+ * Secrets and this Mac's paths are removed; long text splits at SLACK_TEXT_MAX without breaking a
+ * code block.
  */
 import { homedir } from 'node:os';
 import { redactSecrets } from '../telegram/format.js';
@@ -19,33 +22,157 @@ function scrubHome(text: string, home: string): string {
   return text.split(home).join('~');
 }
 
+// Private-use marks that never survive into the output (any already in the text are dropped).
+const CODE = '';
+const BOLD = '';
+const ITAL = '';
+const STRK = '';
+const MARKS_RE = /[-]/g;
+const ZWSP = '​';
+
 /**
- * An answer as Slack shows it. Escaped FIRST, so `**bold**` and `[label](https://…)` are the only
- * marks that come back as markup: a link only for an http(s) URL, its label escaped.
+ * Slack draws `*x*` / `_x_` / `~x~` only when the mark does not touch a letter on its outside
+ * (`*DAU*lar` stays raw). A zero-width space keeps the boundary without changing what is read.
  */
-export function slackText(text: string, o: { home?: string } = {}): string {
-  const clean = scrubHome(redactSecrets(String(text ?? '')), o.home ?? homedir());
-  return escapeSlack(clean)
-    .replace(/\*\*([^*\n]{1,300})\*\*/g, '*$1*')
-    .replace(/\[([^\]\n]{1,200})\]\((https?:\/\/[^\s()<>|]{1,500})\)/g, (_m, label: string, url: string) => `<${url}|${label.replace(/\|/g, '/')}>`);
+function closeMark(text: string, mark: string, out: string): string {
+  const re = new RegExp(`([\\p{L}\\p{N}])?${mark}([^${mark}]+)${mark}([\\p{L}\\p{N}])?`, 'gu');
+  return text.replace(re, (_m, a: string | undefined, body: string, b: string | undefined) =>
+    `${a ? a + ZWSP : ''}${out}${body}${out}${b ? ZWSP + b : ''}`);
 }
 
-/** One Slack message per piece, at most SLACK_TEXT_MAX characters, broken at a line where it can be. */
+/** One line's inline Markdown as Slack mrkdwn (already free of block marks). */
+function inline(raw: string): string {
+  const codes: string[] = [];
+  // Inline code first: its inside is only escaped, never read as marks.
+  let s = raw.replace(/(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/g, (_m, _t: string, body: string) => {
+    codes.push(`\`${escapeSlack(body.trim() || body)}\``);
+    return `${CODE}${codes.length - 1}${CODE}`;
+  });
+  s = escapeSlack(s);
+  // Markdown autolink `<https://…>` (escaped above) is a link again.
+  s = s.replace(/&lt;(https?:\/\/[^\s<>|]{1,500}?)&gt;/g, '<$1>');
+  const link = (label: string, url: string) => `<${url}|${label.replace(/\|/g, '/')}>`;
+  // A picture on the web reads as its link; a local one stays as written.
+  s = s.replace(/!\[([^\]\n]{0,200})\]\((https?:\/\/[^\s()<>|]{1,500})\)/g, (_m, alt: string, url: string) => link(alt || url, url));
+  s = s.replace(/\[([^\]\n]{1,200})\]\((https?:\/\/[^\s()<>|]{1,500})\)/g, (_m, label: string, url: string) => link(label, url));
+  // Bold (`**x**`, `__x__`) before italic, so its stars are not read as two italics.
+  s = s.replace(/\*\*\*(?=\S)([^*\n]*?\S)\*\*\*/g, `${BOLD}${ITAL}$1${ITAL}${BOLD}`);
+  s = s.replace(/\*\*(?=\S)([^\n]*?\S)\*\*/g, `${BOLD}$1${BOLD}`);
+  s = s.replace(/(^|[^\p{L}\p{N}_])__(?=\S)([^\n]*?\S)__(?![\p{L}\p{N}_])/gu, `$1${BOLD}$2${BOLD}`);
+  s = s.replace(/(^|[^\p{L}\p{N}*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?!\*)/gu, `$1${ITAL}$2${ITAL}`);
+  s = s.replace(/(^|[^\p{L}\p{N}_])_(?=\S)([^_\n]*?\S)_(?![\p{L}\p{N}_])/gu, `$1${ITAL}$2${ITAL}`);
+  s = s.replace(/~~(?=\S)([^~\n]*?\S)~~/g, `${STRK}$1${STRK}`);
+  s = closeMark(s, BOLD, '*');
+  s = closeMark(s, ITAL, '_');
+  s = closeMark(s, STRK, '~');
+  s = s.replace(new RegExp(`${CODE}(\\d+)${CODE}`, 'g'), (_m, i: string) => codes[Number(i)] ?? '');
+  return s.replace(MARKS_RE, '');
+}
+
+const FENCE_RE = /^\s{0,3}(`{3,}|~{3,})\s*([^`\s]*)\s*$/;
+const HEADING_RE = /^\s{0,3}#{1,6}\s+(.*?)(?:\s+#+)?\s*$/;
+const RULE_RE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
+const QUOTE_RE = /^\s{0,3}>\s?(.*)$/;
+const BULLET_RE = /^(\s*)[-*+]\s+(.*)$/;
+const ORDERED_RE = /^(\s*)(\d{1,9})[.)]\s+(.*)$/;
+const TABLE_RE = /^\s*\|.*\|\s*$/;
+const TABLE_RULE_RE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+const BULLETS = ['•', '◦', '▪'];
+
+/** A list, quote or plain line (never inside a code block). */
+function block(line: string): string {
+  const h = HEADING_RE.exec(line);
+  if (h) return h[1] ? inline(`**${h[1].replace(/\*\*/g, '')}**`) : '';
+  if (RULE_RE.test(line)) return '──────────';
+  const q = QUOTE_RE.exec(line);
+  if (q) return `> ${block(q[1])}`.trimEnd();
+  const b = BULLET_RE.exec(line);
+  if (b) {
+    const level = Math.floor(b[1].replace(/\t/g, '  ').length / 2);
+    const task = /^\[([ xX])\]\s+(.*)$/.exec(b[2]);
+    const body = task ? `${task[1] === ' ' ? '☐' : '☑'} ${inline(task[2])}` : inline(b[2]);
+    return `${'    '.repeat(level)}${BULLETS[Math.min(level, BULLETS.length - 1)]} ${body}`;
+  }
+  const o = ORDERED_RE.exec(line);
+  if (o) return `${'    '.repeat(Math.floor(o[1].replace(/\t/g, '  ').length / 2))}${o[2]}. ${inline(o[3])}`;
+  return inline(line);
+}
+
+/**
+ * Markdown as Slack shows it (mrkdwn). Code blocks keep their text and spacing (the language tag
+ * is dropped: Slack has none); a table becomes a code block so its columns stay lined up.
+ */
+export function markdownToSlack(md: string): string {
+  const lines = String(md ?? '').replace(MARKS_RE, '').replace(/\r\n?/g, '\n').split('\n');
+  const out: string[] = [];
+  let fence: string | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const f = FENCE_RE.exec(line);
+    if (fence !== null) {
+      if (f && f[1][0] === fence[0] && f[1].length >= fence.length && !f[2]) { out.push('```'); fence = null; }
+      else out.push(escapeSlack(line));
+      continue;
+    }
+    if (f) { fence = f[1]; out.push('```'); continue; }
+    if (TABLE_RE.test(line) && i + 1 < lines.length && TABLE_RULE_RE.test(lines[i + 1])) {
+      out.push('```');
+      while (i < lines.length && TABLE_RE.test(lines[i])) {
+        if (!TABLE_RULE_RE.test(lines[i])) out.push(escapeSlack(lines[i].trim()));
+        i++;
+      }
+      i--;
+      out.push('```');
+      continue;
+    }
+    const shown = block(line).trimEnd();
+    // Blank lines fold to one, outside code blocks only.
+    if (shown || out[out.length - 1] !== '') out.push(shown);
+  }
+  if (fence !== null) out.push('```');
+  return out.join('\n').replace(/^\n+|\s+$/g, '');
+}
+
+/** An answer as Slack shows it: secrets and the home folder removed, then the Markdown converted. */
+export function slackText(text: string, o: { home?: string } = {}): string {
+  return markdownToSlack(scrubHome(redactSecrets(String(text ?? '')), o.home ?? homedir()));
+}
+
+/** The text ends inside an open code block (an odd number of fence lines). */
+function insideFence(text: string): boolean {
+  return ((text.match(/^```/gm) ?? []).length % 2) === 1;
+}
+
+/**
+ * One Slack message per piece, at most `max` characters: broken at a blank line, else a line, else
+ * a space. A cut inside a code block closes it and opens it again at the top of the next piece,
+ * so both halves still show as code. Never cut inside an escape (`&amp;`) or a link (`<…>`).
+ */
 export function splitSlack(text: string, max = SLACK_TEXT_MAX): string[] {
   const out: string[] = [];
   let rest = String(text ?? '');
   while (rest.length > max) {
-    let cut = rest.lastIndexOf('\n', max);
-    if (cut < max / 2) cut = rest.lastIndexOf(' ', max);
-    if (cut < max / 2) cut = max;
-    // Never cut inside an escape (`&amp;`) or a link (`<…>`).
+    // A cut inside a code block adds "\n```": leave room for it.
+    const room = insideFence(rest.slice(0, max)) ? max - 4 : max;
+    let cut = rest.lastIndexOf('\n\n', room);
+    if (cut < room / 2) cut = rest.lastIndexOf('\n', room);
+    if (cut < room / 2) cut = rest.lastIndexOf(' ', room);
+    if (cut < room / 2) cut = room;
     const amp = rest.lastIndexOf('&', cut);
     if (amp > cut - 6 && rest.indexOf(';', amp) >= cut) cut = amp;
     const lt = rest.lastIndexOf('<', cut);
     if (lt > rest.lastIndexOf('>', cut - 1) && lt > 0) cut = lt;
-    out.push(rest.slice(0, cut).trimEnd());
-    rest = rest.slice(cut).trimStart();
+    let piece = rest.slice(0, cut).trimEnd();
+    let next = rest.slice(cut);
+    if (insideFence(piece)) {
+      piece += '\n```';
+      next = `\`\`\`\n${next.replace(/^\n/, '')}`;
+    } else {
+      next = next.replace(/^[\n ]+/, '');
+    }
+    out.push(piece);
+    rest = next;
   }
-  if (rest.trim()) out.push(rest);
+  if (rest.trim() && rest.trim() !== '```\n```') out.push(rest);
   return out.filter((p) => p.length > 0);
 }

@@ -16,7 +16,7 @@ export const ROOM_SCHEMA = {
   additionalProperties: false,
   required: ['say'],
   properties: {
-    say: { type: 'string', description: 'What the group reads: the answer, in the language they wrote in. Plain text, short.' },
+    say: { type: 'string', description: 'What the group reads: the answer, in the language they wrote in. Short. Plain text, unless the rules say the room shows Markdown.' },
     request: {
       type: 'object',
       additionalProperties: false,
@@ -66,6 +66,9 @@ export interface RoomPromptInput {
   slack?: boolean;
 }
 
+/** A Slack channel shows Markdown formatted (`slackText` converts it), so the agent writes it plainly. */
+export const SLACK_FORMAT_RULE = 'Kanal Markdown\'ı biçimli gösterir: `say` içinde normal Markdown yaz (**kalın**, _italik_, `kod`, ``` kod bloğu ```, - liste, > alıntı, [bağlantı](https://…)) ve paragrafları boş satırla ayır.';
+
 /** The fixed rule text (G9). */
 export const ROOM_RULES = [
   'Bir Telegram grubunda konuşuyorsun. Grupta sahibin dışında başka insanlar da var; kim yazdıysa ona, grubun dilinde, kısa cevap ver.',
@@ -101,7 +104,8 @@ export function roomSystemPrompt(p: RoomPromptInput): string {
   const who = oneLine(p.botName, 64) || 'Super';
   const role = oneLine(p.roleLine, 120);
   const where = p.slack ? `${oneLine(p.roomTitle, 64)} Slack kanalında` : `«${oneLine(p.roomTitle, 64)}» grubunda`;
-  const rules = p.slack ? ROOM_RULES.replace('Bir Telegram grubunda konuşuyorsun. Grupta', 'Bir Slack kanalında konuşuyorsun. Kanalda') : ROOM_RULES;
+  const rules = p.slack ? ROOM_RULES.replace('Bir Telegram grubunda konuşuyorsun. Grupta', 'Bir Slack kanalında konuşuyorsun. Kanalda')
+    + '\n' + SLACK_FORMAT_RULE : ROOM_RULES;
   return [
     `Sen ${who}${role ? ` (${role})` : ''}, ${where} etiketlendiğinde cevap veren bir asistansın.`,
     '',

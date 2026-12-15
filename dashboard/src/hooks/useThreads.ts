@@ -21,6 +21,9 @@ import {
 export const threadsWrite = {
   /** `lastId` is the newest entry he was shown: an answer landing after it stays unread. */
   read: (ref: string, lastId?: string) => api.ownerPost<{ ok: boolean; ref: string; read: string }>('/threads/read', lastId ? { ref, lastId } : { ref }),
+  /** Posts he SAW in the feed, in one request: each up to the newest entry the feed showed. */
+  seen: (items: { ref: string; lastId: string }[]) =>
+    api.ownerPost<{ ok: boolean; read: { ref: string; read: string }[] }>('/threads/read', { items }),
   /** `intent` rides every say, a plain reply included: the server hands a reply with no mention
    *  to the post's author with THIS intent (Send as FYI is FYI there too). */
   /** `channel` with no `ref`: his own message in that channel (null = All). */
@@ -136,6 +139,28 @@ export function useMarkThreadRead() {
   return useMutation({
     mutationFn: (v: { ref: string; lastId?: string }) => threadsWrite.read(v.ref, v.lastId),
     onSuccess: invalidate,
+  });
+}
+
+/**
+ * Posts SEEN in the feed (on screen long enough, see `useSeenPosts`) are read without a click.
+ * The feed's own rows go read in place (their dot and bold clear, an Unreads-only list keeps
+ * them while he is reading), and every count refetches at once: the window's channel column,
+ * the drawer row and the phone's Threads row all read the same `GET /threads/unread`.
+ */
+export function useMarkThreadsSeen() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: threadsWrite.seen,
+    onSuccess: (_res, items) => {
+      const seen = new Map(items.map((i) => [i.ref, i.lastId]));
+      qc.setQueriesData<FeedResult>({ queryKey: ['threads', 'feed'] }, (f) => (f ? {
+        ...f,
+        posts: f.posts.map((p) => (p.unread && seen.has(p.ref) && p.lastId <= (seen.get(p.ref) ?? '') ? { ...p, unread: false } : p)),
+      } : f));
+      void qc.invalidateQueries({ queryKey: keys.unread });
+      announceThreadsChanged();
+    },
   });
 }
 
