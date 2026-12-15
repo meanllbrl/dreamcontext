@@ -242,7 +242,7 @@ function AgentsFaceCell({ cell, size }: { cell: AgentsCell; size: number }) {
   const said = f.asking ? t('phone.row.asking') : f.n > 0 ? t('phone.widgets.threads.unread').replace('{n}', String(f.n)) : '';
   return (
     <span className="pg-th-face" data-thopen={f.open} data-thcell="face" role="img" aria-label={said ? `${f.name} · ${said}` : f.name}>
-      <span className="pg-th-pic">
+      <span className="pg-th-pic" style={{ width: size, height: size }}>
         <AgentPicture look={f.look} who={f.name} project={f.vault} size={size} />
         {mark ? <b className="pg-th-badge" data-asking={f.asking || undefined}>{mark}</b> : null}
       </span>

@@ -11,12 +11,13 @@
  * drag and every request the phone sends are real.
  * The server side of each route is pinned by tests/unit/apps-widget-{board,dc,dc-host}.test.ts.
  *
- * threads-widget (TW-AC6..9): the real first board also seeds Threads (medium, on top) over two
- * real posts written into the scratch project (one with a picture): its face, badge and picture
- * chip, a third post showing up live, a face tap opening that post and the badge dropping after
- * it is read. Stubbed Threads boards then draw small / medium with +N / large with posts / All
- * caught up / Mac asleep at 390 dark and light; Add widget shows Threads as its first row; and a
- * cold phone (no cookie) opening /#threads/post/<ref> signs in and lands on that post.
+ * threads-sohbet-listesi (AC5): the real first board also seeds the Agents widget (medium, on top)
+ * over two real posts in the scratch project: the project's Super is a real face with its name,
+ * never an empty circle, and a tap opens its chat (#chat/proj/super) with no interim screen.
+ * Stubbed Agents boards then draw medium (9 agents: 7 faces + "+2") / small (3 faces + "+2") / no
+ * agents at 390 dark and light, each face with its name, red counts and an orange "!" for waiting;
+ * Mac asleep dims the card; Add widget shows it as its first row; and a cold phone (no cookie)
+ * opening /#threads/post/<ref> signs in and lands on that post.
  *
  *   npm run build && node scripts/verify/phone-widgets.mjs
  * Screenshots: tmp/verify/phone-widgets/*.png (+ OUT_DIR copies when set)
@@ -132,24 +133,20 @@ const SERI = appItem(EGE, 'ege', 'Ege', 'seri', 'Seri', { big: { value: '12', la
 const TOPLAM = appItem(WALLET, 'wallet', 'Wallet', 'toplam', 'Toplam', { big: { value: '412.300', sub: '+1,2% bugün', tone: undefined } }, { fetchedAt: ago(8) });
 const KALORI = appItem(EGE, 'ege', 'Ege', 'kalori', 'Kalori', { blocks: [{ type: 'ring', value: 1450, max: 2200, unit: 'kcal', tone: 'accent' }] });
 let BOARD = { items: [dc('waiting'), dc('now'), SERI, TOPLAM], homeScreen: { dc: 'ok' } };
-// The Threads widget's stub faces (threads-widget mockup-v2-1/-2/-3): initials on the author's tone.
+// The agents widget's stub faces (threads-sohbet-listesi mockup-1/-2): one face per agent, its name
+// under it, a red count of unread replies or an orange "!" when it waits on him; a tap opens its chat.
 const TH_KEY = 'cccccccccccccccc';
-const SHOT = '_dream_context/state/assets/shot.png';
-const NAMES = ['Conor', 'Atlas', 'Doc', 'Super', 'Mira', 'Kaan', 'Lale', 'Deniz', 'Ece'];
-const thFace = (i, over = {}) => ({
-  id: `f${i}`, who: NAMES[i], project: 'proj', n: [3, 1, 2, 1, 5, 1, 2, 1, 1][i], priority: i === 0,
-  look: { initials: NAMES[i].slice(0, 2).toUpperCase(), tone: i }, open: `proj:a${i}:2026-12-12T0${i}:00:00.000Z`,
-  ...(i === 0 ? { attach: { kind: 'image', vault: 'proj', path: SHOT } } : i === 2 ? { attach: { kind: 'file', ext: 'pdf' } } : {}),
+const NAMES = ['proj', 'Atlas', 'Doc', 'Conor', 'Mira', 'Kaan', 'Lale', 'Deniz', 'Ece'];
+const agFace = (i, over = {}) => ({
+  id: i === 0 ? 'super@proj' : `member:${NAMES[i].toLowerCase()}@proj`, kind: i === 0 ? 'super' : 'member', vault: 'proj',
+  slug: i === 0 ? '_super' : NAMES[i].toLowerCase(), name: NAMES[i], n: [0, 1, 2, 0, 5, 0, 120, 0, 1][i], asking: i === 0,
+  look: { initials: NAMES[i].slice(0, 2).toUpperCase(), tone: i }, open: i === 0 ? '#chat/proj/super' : `#chat/proj/member/${NAMES[i].toLowerCase()}`,
   ...over,
 });
-const thPost = (i, title, snippet, over = {}) => ({
-  ref: `proj:a${i}:2026-12-12T0${i}:00:00.000Z`, who: NAMES[i], project: 'proj', at: ago(4 + i * 7), title, snippet, priority: i === 0,
-  look: { initials: NAMES[i].slice(0, 2).toUpperCase(), tone: i }, ...over,
-});
-const thModel = (faces, more = 0, posts = []) => ({ count: faces.reduce((a, f) => a + f.n, 0) + more, priority: faces.some((f) => f.priority), more, faces, posts });
+const agModel = (faces, more = 0) => ({ faces, more });
 const threadsItem = (key, size, model, over = {}) => ({
-  source: 'dc', key, vault: '', scope: 'threads', id: 'threads', title: 'Threads', size, sizes: ['small', 'medium', 'large'],
-  state: 'on', doc: null, image: null, fetchedAt: ago(1), error: null, installed: false, every: 15, threads: model, ...over,
+  source: 'dc', key, vault: '', scope: 'threads', id: 'threads', title: 'Agents', size, sizes: ['small', 'medium', 'large'],
+  state: 'on', doc: null, image: null, fetchedAt: ago(1), error: null, installed: false, every: 15, count: model.faces.reduce((a, f) => a + f.n, 0), agents: model, ...over,
 });
 const GALLERY = () => ({
   sources: [
@@ -205,6 +202,7 @@ try {
   const json = (route, body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
   // R2-AC1: the first open reads the real server (its seed); every later step reads the stub.
   let realBoard = true;
+  let boardReads = 0;
   await page.route(/\/api\/widgets\/board(\?|$)/, async (route) => {
     const req = route.request();
     if (realBoard && req.method() === 'GET') return route.continue();
@@ -214,6 +212,7 @@ try {
       const byKey = new Map(BOARD.items.map((i) => [`${i.key}:${i.id}`, i]));
       BOARD = { ...BOARD, items: body.items.map((n) => byKey.get(`${n.key}:${n.id}`)).filter(Boolean) };
     }
+    if (req.method() === 'GET') boardReads++;
     return json(route, BOARD);
   });
   await page.route(/\/api\/widgets\/gallery(\?|$)/, (route) => json(route, GALLERY()));
@@ -228,7 +227,7 @@ try {
     posts.push({ path: '/widgets/dc', body });
     if (body.scope === 'threads') {
       BOARD = body.on
-        ? { ...BOARD, items: [threadsItem(TH_KEY, 'medium', thModel([0, 1, 2, 3].map((i) => thFace(i)))), ...BOARD.items] }
+        ? { ...BOARD, items: [threadsItem(TH_KEY, 'medium', agModel([0, 1, 2, 3].map((i) => agFace(i)))), ...BOARD.items] }
         : { ...BOARD, items: BOARD.items.filter((i) => i.scope !== 'threads') };
       return json(route, BOARD);
     }
@@ -272,48 +271,33 @@ try {
   report.check('first open: Threads (medium) on top, then Waiting on you (medium, full width), then Now (small)', first[0]?.scope === 'threads' && first[0]?.size === 'medium' && first[1]?.id === 'pg-wd-dc-waiting' && first[1]?.size === 'medium' && first[1]?.w > 330 && first[2]?.id === 'pg-wd-dc-now' && first[2]?.size === 'small', JSON.stringify(first));
   await shot(page, 'widgets-first-open-390-dark');
 
-  // ── TW-AC6/7/8 on the real server: the Super's two unread posts are one face with 2, its newest
-  // post's picture as the chip; a third post (another author) shows up live; a tap opens the post.
+  // ── threads-sohbet-listesi AC5 on the real server: the agents widget draws the project's Super
+  // as a real face with its name, never an empty circle; a tap opens the Super's chat directly.
   const TH_CELL = '[data-testid="pg-wd-board"] .pg-wd-cell[data-scope="threads"]';
-  const faceOf = (ref) => `${TH_CELL} [data-thref="${ref}"]`;
-  const badge = async (ref) => (await page.locator(`${faceOf(ref)} .pg-th-badge`).textContent().catch(() => null)) ?? null;
-  report.check('real Threads: the Super\'s face with 2 unread, Priority orange', await until(async () => (await badge(refOf('_super', newest))) === '2', 10000)
-    && (await page.locator(`${faceOf(refOf('_super', newest))} .pg-th-badge[data-priority="true"]`).count()) === 1, String(await badge(refOf('_super', newest))));
-  const chip = async () => page.evaluate((sel) => { const i = document.querySelector(`${sel} .pg-th-chip img`); return i ? { ok: i.complete && i.naturalWidth > 0, src: i.getAttribute('src') } : null; }, faceOf(refOf('_super', newest)));
-  report.check('real Threads: the picture chip loads through the guarded thumb route', await until(async () => (await chip())?.ok === true, 10000), JSON.stringify(await chip()));
-  const thNavs = [];
-  const onNav = (f) => { if (f === page.mainFrame()) thNavs.push(f.url()); };
-  page.on('framenavigated', onNav);
-  const third = post('conor', { title: 'Reel taslağı', text: 'İlk kesim hazır.' }, 1);
-  report.check('TW-AC8 live: a new post\'s face shows on the open board, no reload, no phone timer', await until(async () => (await page.locator(faceOf(refOf('conor', third))).count()) === 1, 15000) && thNavs.length === 0, JSON.stringify(thNavs));
-  page.off('framenavigated', onNav);
-  await shot(page, 'threads-real-390-dark');
-  await page.locator(faceOf(refOf('_super', newest))).click();
-  const panel = page.locator('[data-testid="threads-thread-panel"]');
-  report.check('TW-AC7: a face tap opens that author\'s newest unread post', await until(async () => (await panel.count()) === 1 && /Widget çizimi hazır/.test((await panel.textContent()) ?? ''), 15000));
-  await shot(page, 'threads-open-post-390-dark');
-  await page.locator('[data-testid="threads-thread-panel"] [data-testid="pg-nav-back"]:visible').first().click().catch(() => {});
-  await page.waitForTimeout(400);
-  await page.locator('[data-testid="threads-window"] [data-testid="pg-nav-back"]:visible').first().click().catch(() => {});
-  await until(async () => (await page.locator('[data-testid="threads-window"]:visible').count()) === 0, 6000);
-  if ((await page.locator('[data-testid="pg-tab-widgets"]').getAttribute('aria-selected').catch(() => null)) !== 'true') await page.locator('[data-testid="pg-tab-widgets"]').click().catch(() => {});
-  report.check('TW-AC7: back on the board, the Super\'s badge dropped by one', await until(async () => (await badge(refOf('_super', older))) === '1' || (await badge(refOf('_super', newest))) === '1', 15000), JSON.stringify([await badge(refOf('_super', older)), await badge(refOf('_super', newest))]));
-  await shot(page, 'threads-badge-dropped-390-dark');
-  // TW-AC7: a tap with no post (an empty circle; "+N" and the small size share threadsTapTarget's
-  // no-ref path) opens Threads with Unreads on; a later tab-bar press opens it as before (Unreads off).
-  const unreadBell = page.locator('[data-testid="threads-window"] [data-testid="threads-filter-unread"]:visible').first();
+  const superFace = `${TH_CELL} [data-thcell="face"][data-thopen="#chat/proj/super"]`;
+  report.check('real Agents: the project Super is a face with its name under it', await until(async () => (await page.locator(superFace).count()) === 1, 10000)
+    && /proj/.test((await page.locator(`${superFace} .pg-th-name`).textContent().catch(() => '')) ?? ''));
+  report.check('real Agents: no empty circle', (await page.locator(`${TH_CELL} .pg-th-empty`).count()) === 0);
+  const superPic = await page.locator(`${superFace} .pg-th-av`).boundingBox().catch(() => null);
+  report.check('real Agents: the Super\'s picture is a whole round face (44 px or more)', !!superPic && superPic.width >= 44 && Math.abs(superPic.width - superPic.height) <= 1, JSON.stringify(superPic));
+  await shot(page, 'agents-real-390-dark');
+  const hashes = [];
+  await page.exposeFunction('__noteHash', (h) => hashes.push(h)).catch(() => {});
+  // The app takes the link and clears the address at once: note the hash the change carried.
+  await page.evaluate(() => window.addEventListener('hashchange', (e) => window.__noteHash?.(new URL(e.newURL).hash)));
+  await page.locator(superFace).click();
+  report.check('AC5: a face tap asks for the Super\'s chat (#chat/proj/super), no interim screen', await until(async () => hashes.includes('#chat/proj/super'), 6000), JSON.stringify(hashes));
+  report.check('AC5: the Super\'s chat opens (its header names the project, the tab bar is gone)', await until(async () => (await page.locator('[data-testid="pg-nav-back"]:visible').count()) > 0
+    && !(await page.locator('[data-testid="pg-tab-widgets"]').isVisible().catch(() => false)), 10000));
+  await shot(page, 'agents-tap-chat-390-dark');
   const closeThreads = async () => {
-    await page.locator('[data-testid="threads-window"] [data-testid="pg-nav-back"]:visible').first().click().catch(() => {});
-    await until(async () => (await page.locator('[data-testid="threads-window"]:visible').count()) === 0, 6000);
-    if ((await page.locator('[data-testid="pg-tab-widgets"]').getAttribute('aria-selected').catch(() => null)) !== 'true') await page.locator('[data-testid="pg-tab-widgets"]').click().catch(() => {});
+    for (let i = 0; i < 3 && !(await page.locator('[data-testid="pg-tab-widgets"]').isVisible().catch(() => false)); i++) {
+      await page.locator('[data-testid="pg-nav-back"]:visible').first().click({ timeout: 3000 }).catch(() => {});
+      await page.waitForTimeout(600);
+    }
+    await page.locator('[data-testid="pg-tab-widgets"]').click().catch(() => {});
+    await until(async () => (await page.locator('[data-testid="pg-tab-widgets"]').getAttribute('aria-selected').catch(() => null)) === 'true', 6000);
   };
-  await page.locator(`${TH_CELL} .pg-th-empty`).first().click();
-  report.check('TW-AC7: an empty circle opens Threads with Unreads on', await until(async () => (await unreadBell.getAttribute('aria-pressed').catch(() => null)) === 'true', 10000), String(await unreadBell.getAttribute('aria-pressed').catch(() => null)));
-  await shot(page, 'threads-widget-unread-390-dark');
-  await closeThreads();
-  await page.locator('[data-testid="pg-tab-threads"]').click();
-  report.check('TW-AC7: a later tab-bar press opens Threads as before, Unreads off', await until(async () => (await unreadBell.getAttribute('aria-pressed').catch(() => null)) === 'false', 10000), String(await unreadBell.getAttribute('aria-pressed').catch(() => null)));
-  await shot(page, 'threads-tab-plain-390-dark');
   await closeThreads();
   // From here the board is the owner's kind of board (stubbed); wait out the read's 5 s staleTime.
   realBoard = false;
@@ -359,7 +343,8 @@ try {
   report.check('+ opens Add widget', await until(async () => (await page.locator('[data-testid="pg-wd-gallery"]').count()) === 1, 5000));
   await until(async () => (await page.locator('[data-testid="pg-wg-group-dc"]').count()) === 1, 5000);
   const groups = await page.evaluate(() => [...document.querySelectorAll('[data-testid^="pg-wg-group-"]')].map((g) => g.dataset.testid));
-  report.check('dreamcontext first, then each App', groups[0] === 'pg-wg-group-dc' && groups.slice(1).every((g) => g === 'pg-wg-group-app'), JSON.stringify(groups));
+  // Owner 2026-12-12 "App'ler üstte": each App first, then ONE dreamcontext group.
+  report.check('each App first, then one dreamcontext group', groups.at(-1) === 'pg-wg-group-dc' && groups.slice(0, -1).length > 0 && groups.slice(0, -1).every((g) => g === 'pg-wg-group-app'), JSON.stringify(groups));
   report.check('added rows read Added; Kalori offers Add', await page.locator('[data-testid="pg-wg-row-dc-waiting"] [data-testid="pg-wg-added"]').count() === 1 && await page.locator('[data-testid="pg-wg-row-app-kalori"] [data-testid="pg-wg-add"]').count() === 1);
   await page.waitForTimeout(800);
   await shot(page, 'widgets-gallery-390-dark');
@@ -479,10 +464,21 @@ try {
   // ── R2-AC6: on a temporary address the Home Screen row for dreamcontext's widget is dimmed with its reason
   // The stubbed board changes behind the app's back (no change hub on a stub): the board read is
   // fresh for 5 s (the query client's staleTime), so wait it out, then come back to the tab.
+  // The Widgets tab stays built, so a tab switch alone reads nothing: move the project's Super
+  // record (the `supers` change kind R2-AC9 proves), the hub tells the phone, the board is read.
+  const SUPER_REC = join(PROJ, '_dream_context', 'state', '.super-agent.json');
+  let touches = 0;
   const reloadBoard = async () => {
     await page.waitForTimeout(5300);
+    const before = boardReads;
+    writeFileSync(SUPER_REC, JSON.stringify({
+      v: 1, session: '11111111-2222-4333-8444-555555555555', enabled: true, containers: [], groups: [], view: { mode: 'float' }, children: {},
+      queue: [], notes: [], verifyTouch: ++touches,
+    }));
     await page.locator('[data-testid="pg-tab-chats"]').click();
     await page.locator('[data-testid="pg-tab-widgets"]').click();
+    await until(async () => boardReads > before, 10000);
+    await page.waitForTimeout(500);
   };
   BOARD = { ...BOARD, homeScreen: { dc: 'no_fixed_host' } };
   await reloadBoard();
@@ -535,28 +531,43 @@ try {
   report.check('empty: No widgets · Tap + to add one', await until(async () => (await page.locator('[data-testid="pg-wd-empty"]').count()) === 1, 6000));
   await shot(page, 'widgets-empty-390-dark');
 
-  // ── TW-AC6: the Threads faces per size beside mockup-v2-1/-2/-3 and v2-5.
-  const nine = NAMES.map((_, i) => thFace(i));
+  // ── threads-sohbet-listesi AC5: the agents faces per size beside mockup-1/-2: medium 8 slots
+  // (9 agents: 7 faces + "+2"), small 4 slots (5 agents: 3 faces + "+2"), none: one quiet line.
+  // Each face its picture and its name under it; red count = unread, orange "!" = waiting on him.
+  const nine = NAMES.map((_, i) => agFace(i));
   BOARD = {
     homeScreen: { dc: 'ok' },
     items: [
-      threadsItem('c1c1c1c1c1c1c1c1', 'medium', thModel(nine.slice(0, 8), 1)),
-      threadsItem('c2c2c2c2c2c2c2c2', 'small', thModel(nine.slice(0, 5))),
-      threadsItem('c3c3c3c3c3c3c3c3', 'small', thModel([])),
+      threadsItem('c1c1c1c1c1c1c1c1', 'medium', agModel(nine)),
+      threadsItem('c2c2c2c2c2c2c2c2', 'small', agModel(nine.slice(0, 5))),
+      threadsItem('c3c3c3c3c3c3c3c3', 'small', agModel([])),
     ],
   };
   await reloadBoard();
   await until(async () => (await page.locator('.pg-wd-cell[data-scope="threads"]').count()) === 3, 6000);
   await page.waitForTimeout(800);
-  const thFacts = () => page.evaluate(() => {
+  const agFacts = () => page.evaluate(() => {
     const cells = [...document.querySelectorAll('.pg-wd-cell[data-scope="threads"]')];
     return {
-      cells: cells.map((c) => ({ size: c.dataset.size, faces: c.querySelectorAll('[data-thcell="face"]').length, plus: c.querySelector('[data-thcell="plus"]')?.textContent ?? null, done: !!c.querySelector('[data-testid="pg-th-done"]'), w: Math.round(c.getBoundingClientRect().width), h: Math.round(c.querySelector('.pg-wd-card').getBoundingClientRect().height) })),
-      prio: document.querySelectorAll('.pg-th-badge[data-priority="true"]').length,
-      // Priority is orange (the drawing): the badge paints the app's warning colour.
-      prioOrange: (() => { const b = document.querySelector('.pg-th-badge[data-priority="true"]'); if (!b) return false; const probe = document.createElement('i'); probe.style.color = 'var(--color-warning)'; b.parentElement.appendChild(probe); const want = getComputedStyle(probe).color; probe.remove(); return getComputedStyle(b).backgroundColor === want; })(),
-      chipImg: [...document.querySelectorAll('.pg-th-chip[data-kind="image"] img')].map((i) => i.complete && i.naturalWidth > 0),
-      chipFile: document.querySelectorAll('.pg-th-chip[data-kind="file"]').length,
+      cells: cells.map((c) => ({
+        size: c.dataset.size,
+        faces: c.querySelectorAll('[data-thcell="face"]').length,
+        names: [...c.querySelectorAll('[data-thcell="face"] .pg-th-name')].map((n) => n.textContent),
+        plus: c.querySelector('[data-thcell="plus"]')?.textContent ?? null,
+        none: !!c.querySelector('[data-testid="pg-th-none"]'),
+        w: Math.round(c.getBoundingClientRect().width),
+        h: Math.round(c.querySelector('.pg-wd-card').getBoundingClientRect().height),
+        // Every face and name sits inside its card (the grid fits the family box).
+        spill: (() => { const cb = c.querySelector('.pg-wd-card').getBoundingClientRect(); return [...c.querySelectorAll('.pg-th-face')].filter((f) => { const r = f.getBoundingClientRect(); return r.bottom > cb.bottom + 0.5 || r.right > cb.right + 0.5; }).length; })(),
+      })),
+      badges: [...document.querySelectorAll('.pg-wd-cell[data-scope="threads"]')][0]?.querySelectorAll('.pg-th-badge').length ?? 0,
+      asking: [...document.querySelectorAll('.pg-wd-cell[data-scope="threads"]')][0]?.querySelectorAll('.pg-th-badge[data-asking]').length ?? 0,
+      big: [...document.querySelectorAll('.pg-th-badge')].some((b) => b.textContent === '99+'),
+      // "Waiting on you" is orange (the drawing): the badge paints the app's warning colour.
+      askOrange: (() => { const b = document.querySelector('.pg-th-badge[data-asking]'); if (!b) return false; const probe = document.createElement('i'); probe.style.color = 'var(--color-warning)'; b.parentElement.appendChild(probe); const want = getComputedStyle(probe).color; probe.remove(); return getComputedStyle(b).backgroundColor === want; })(),
+      pics: [...document.querySelectorAll('.pg-wd-cell[data-scope="threads"] .pg-th-av')].length,
+      // Every picture is a whole round face as drawn (44 px or more, square), never a sliver.
+      picSizes: [...document.querySelectorAll('.pg-wd-cell[data-scope="threads"] .pg-th-av')].map((a) => { const r = a.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; }),
       caption: [...document.querySelectorAll('.pg-wd-caption')].map((c) => c.textContent),
       overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
       badgeOut: [...document.querySelectorAll('.pg-th-badge')].filter((b) => b.getBoundingClientRect().right > window.innerWidth).length,
@@ -564,44 +575,19 @@ try {
   });
   for (const theme of ['dark', 'light']) {
     await setTheme(page, theme);
-    const f = await thFacts();
-    report.check(`${theme} Threads: medium 7 faces + "+2", small 4 faces incl. "+2", small All caught up`, f.cells[0]?.faces === 7 && f.cells[0]?.plus === '+2' && f.cells[1]?.faces === 3 && f.cells[1]?.plus === '+2' && f.cells[2]?.done, JSON.stringify(f.cells));
-    report.check(`${theme} Threads: Priority badge orange, picture chips load, a file glyph, name under each card`, f.prio >= 2 && f.prioOrange && f.chipImg.length >= 2 && f.chipImg.every(Boolean) && f.chipFile >= 2 && f.caption.filter((c) => c === 'Threads').length === 3, JSON.stringify({ prio: f.prio, prioOrange: f.prioOrange, chipImg: f.chipImg, chipFile: f.chipFile, caption: f.caption }));
-    report.check(`${theme} Threads: medium is full width, small is square; nothing runs off`, f.cells[0]?.w > 330 && Math.abs((f.cells[1]?.w ?? 0) - (f.cells[1]?.h ?? 0)) <= 3 && !f.overflow && f.badgeOut === 0, JSON.stringify({ cells: f.cells, overflow: f.overflow }));
-    await shot(page, `threads-faces-390-${theme}`);
-  }
-  await setTheme(page, 'dark');
-  BOARD = {
-    homeScreen: { dc: 'ok' },
-    items: [threadsItem('c4c4c4c4c4c4c4c4', 'large', thModel(nine.slice(0, 6), 0, [
-      thPost(0, 'Widget çizimi hazır', 'Üç boyut çizildi, onayını bekliyor.', { attach: { kind: 'image', vault: 'proj', path: SHOT } }),
-      thPost(1, 'Fiyat notu', 'Yıllık plan için iki seçenek.', { attach: { kind: 'file', ext: 'pdf' } }),
-      thPost(2, 'Hafıza ölçümü', 'Recall testleri yeşil.'),
-      thPost(3, 'Dördüncü', 'görünmemeli'),
-    ]))],
-  };
-  await reloadBoard();
-  await until(async () => (await page.locator('.pg-th-post').count()) === 3, 6000);
-  await page.waitForTimeout(800);
-  for (const theme of ['dark', 'light']) {
-    await setTheme(page, theme);
-    const l = await page.evaluate(() => ({
-      faces: document.querySelectorAll('.pg-wd-cell[data-scope="threads"] [data-thcell="face"]').length,
-      plus: document.querySelector('.pg-wd-cell[data-scope="threads"] [data-thcell="plus"]')?.textContent ?? null,
-      posts: [...document.querySelectorAll('.pg-th-post')].map((p) => p.textContent),
-      box: [...document.querySelectorAll('.pg-th-file')].map((b) => b.dataset.kind),
-      boxImg: [...document.querySelectorAll('.pg-th-file[data-kind="image"] img')].every((i) => i.complete && i.naturalWidth > 0),
-      clipped: [...document.querySelectorAll('.pg-th-post')].filter((p) => p.getBoundingClientRect().right > window.innerWidth + 1).length,
-    }));
-    report.check(`${theme} Threads large: one row (3 faces + "+3") and the 3 newest posts (who, title, snippet), a picture box and a file box`, l.faces === 3 && l.plus === '+3' && l.posts.length === 3 && /Conor/.test(l.posts[0]) && /Widget çizimi hazır/.test(l.posts[0]) && /onayını bekliyor/.test(l.posts[0]) && !l.posts.join('').includes('görünmemeli') && l.box.join() === 'image,file' && l.boxImg && l.clipped === 0, JSON.stringify(l));
-    await shot(page, `threads-large-390-${theme}`);
+    const f = await agFacts();
+    report.check(`${theme} Agents: medium 7 faces + "+2", small 3 faces + "+2", none says No agents yet`, f.cells[0]?.faces === 7 && f.cells[0]?.plus === '+2' && f.cells[1]?.faces === 3 && f.cells[1]?.plus === '+2' && f.cells[2]?.none && f.cells[2]?.faces === 0, JSON.stringify(f.cells));
+    report.check(`${theme} Agents: a name under every face, a picture for every face`, f.cells[0]?.names.join() === NAMES.slice(0, 7).join() && f.pics === 10 && f.picSizes.every(([w, h]) => w >= 44 && Math.abs(w - h) <= 1), JSON.stringify({ names: f.cells[0]?.names, pics: f.pics, picSizes: f.picSizes }));
+    report.check(`${theme} Agents: red counts and one orange "!" (99+ cap), caption Agents under each card`, f.badges === 5 && f.asking === 1 && f.askOrange && f.big && f.caption.filter((c) => c === 'Agents').length === 3, JSON.stringify({ badges: f.badges, asking: f.asking, askOrange: f.askOrange, big: f.big, caption: f.caption }));
+    report.check(`${theme} Agents: medium full width, small square, every face inside its card, nothing runs off`, f.cells[0]?.w > 330 && Math.abs((f.cells[1]?.w ?? 0) - (f.cells[1]?.h ?? 0)) <= 3 && f.cells.every((c) => c.spill === 0) && !f.overflow && f.badgeOut === 0, JSON.stringify({ cells: f.cells.map(({ size, w, h, spill }) => ({ size, w, h, spill })), overflow: f.overflow }));
+    await shot(page, `agents-faces-390-${theme}`);
   }
   await setTheme(page, 'dark');
 
   // ── R2-AC9: an open board takes a new Waiting item with no reload and no phone timer: the
   // project's Super record moves (the `supers` change kind), the hub tells the phone, the board
   // is read again.
-  BOARD = { homeScreen: { dc: 'ok' }, items: [dc('waiting'), dc('now'), TOPLAM, threadsItem(TH_KEY, 'medium', thModel(nine.slice(0, 4)))] };
+  BOARD = { homeScreen: { dc: 'ok' }, items: [dc('waiting'), dc('now'), TOPLAM, threadsItem(TH_KEY, 'medium', agModel(nine.slice(0, 4)))] };
   await reloadBoard();
   await until(async () => (await page.locator('[data-testid="pg-wd-dc-waiting"]').count()) === 1, 6000);
   const navs = [];
@@ -700,7 +686,9 @@ try {
     await cold.close();
   }
 
-  const real = errors.filter((e) => !/Failed to load resource/.test(e));
+  // The scratch HOME's Super session is a fake (the stand-in claude prints `{}`): the Super chat the
+  // agents face opened tries to reattach to it and its socket refuses. Every other error counts.
+  const real = errors.filter((e) => !/Failed to load resource/.test(e) && !/WebSocket connection to '[^']*\/api\/agent\/chat\?vault=proj[^']*' failed/.test(e));
   // Last: an App widget's tap leaves the page for the App (its install page on the App host).
   await page.route(/\/api\/handsfree\/apps\/[^/]+\/open$/, (route) => {
     posts.push({ path: new URL(route.request().url()).pathname, body: null });
