@@ -67,14 +67,14 @@ const NOT_IN_MAP: Record<string, string> = {
   ask: 'cli-reference (Other): another tool asked from a chat; the Super briefing for children on other tools',
   'goal-live': 'the Develop mode prompt and recipe', builder: 'the Develop recipe', ci: 'the Develop recipe',
   ops: 'the Develop recipe', shots: 'the Develop recipe and goal-validator',
-  window: 'the Chat surface', voice: 'the Chat surface', assistant: 'the Assistant mode prompt',
+  window: 'the Chat surface', assistant: 'the Assistant mode prompt',
   vaults: 'the Federation row', federation: 'the Federation row', links: 'the Linked repos row', unlink: 'the Linked repos row',
   connect: 'the Cloud task sync row (integrations.md)', disconnect: 'the Cloud task sync row (integrations.md)',
   connections: 'the Cloud task sync row (integrations.md)',
   handsfree: "the owner's Mac mode (hands-free.md)", eco: "the owner's switch", shares: "the owner's click; the apps skill",
 };
 /** NOT_IN_MAP's size on 2026-12-02: a new command is named in the map, never added there unasked. */
-const NOT_IN_MAP_CEILING = 34;
+const NOT_IN_MAP_CEILING = 33;
 
 describe('the matcher counts a command only where it is written as one', () => {
   it('takes a code span or a dreamcontext line, word by word, with table-cell alternatives', () => {

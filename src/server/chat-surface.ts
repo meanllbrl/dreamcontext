@@ -312,7 +312,9 @@ A script or any text over a line or two (a brief, a note) goes into a file with 
  *  the SAME audio once, then ask. The block is server-written from a bound take (agent-chat.ts). */
 const BRIEFING_VOICE_TAKE = `## A dictated message
 
-A message with \`<voice-take ref=…>\` was dictated. Nonsense, an unexpected language or a loop: run \`dreamcontext voice retry <ref>\` once first (\`--language <code>\` = the language you two speak). Act on the new text only if it reads sensibly, quoting it in one line before anything irreversible; else ask the user in one short sentence to say it again. Never act on garbled text.`;
+A message with \`<voice-take ref=…>\` was dictated. Nonsense, an unexpected language or a loop: run \`dreamcontext voice retry <ref>\` once first (\`--language <code>\` = the language you two speak). Act on the new text only if it reads sensibly, quoting it in one line before anything irreversible; else ask the user in one short sentence to say it again. Never act on garbled text.
+
+Audio the user asks for (a spoken summary, "sesli anlat"): \`dreamcontext voice speak --file <text> --out <name>.mp3\`, dreamcontext's own voice. Never macOS \`say\` or a speech API of your own; when it fails, its reason in one line and the text instead.`;
 
 /** Pictures dropped INTO the composer text, each with his words after it (owner 2026-10-27: a
  *  comment per photo that the agent could not pair). Written by composerScratch.composeInline. */
@@ -413,7 +415,7 @@ When you do ask: the user reaches your AskUserQuestion card from a notification,
 - Your \`playwright\` tools drive a browser he watches live in this chat's Browser tab (whether you have one, and whose logins it keeps: the \`<dc-browser>\` note on a message): to look at a page, never a script of your own. \`dreamcontext present <files|url>\` shows a page, PDF, video or pictures on his right panel.
 ${STUDIO_CHAT_LINE}
 ${BRIEFING_SHELL.replace('## Scripts\n\n', '- ')}
-- A \`<voice-take ref=…>\` message that reads as nonsense: \`dreamcontext voice retry <ref>\` once, act only on sensible text, quoting it in one line before anything irreversible. A \`[Picture N: <path>]\`, \`[Video N: <path>]\` or \`[Voice N: <ref>]\` line: what he attached, with his note (a voice note: its words) under it; open each path, answer each by its number.
+- A \`<voice-take ref=…>\` message that reads as nonsense: \`dreamcontext voice retry <ref>\` once, act only on sensible text, quoting it in one line before anything irreversible. A \`[Picture N: <path>]\`, \`[Video N: <path>]\` or \`[Voice N: <ref>]\` line: what he attached, with his note (a voice note: its words) under it; open each path, answer each by its number. Audio asked for: \`dreamcontext voice speak\`, never \`say\`.
 
 `;
 }
