@@ -60,6 +60,7 @@ import {
 import { bumpMemoryIndexKey } from '../../lib/memory-index.js';
 import { alertSurface, mayActOnAlert, placeRecord, recordScopeOf } from '../../lib/memory-place.js';
 import { agentSessionId, inAgentSession } from '../../lib/session-id.js';
+import { sleepCycleSource } from '../../lib/auto-sleep.js';
 import { liveTranscriptPath } from '../../lib/transcript-locate.js';
 import { isSafePersonSlug, readPeople } from '../../lib/people-store.js';
 
@@ -787,6 +788,10 @@ export function runMemoryWrite(rawText: string, opts: MemoryWriteOpts, ctx: Memo
   const sid = agentSessionId(env);
   const turn = turnOf(ctx, sid);
   const gate = gateOf(ctx);
+  // A sleep's write carries its cycle's source, the same on a rerun of a killed cycle, so the rerun
+  // writing the same thing again is a no-op and never a second confirmation (end review).
+  let cycleSource: string | null = null;
+  if (!source) { try { cycleSource = sleepCycleSource(ctx.root, loadFold(ctx.root).fold, env); } catch { cycleSource = null; } }
   // Checks and alerts are the project's; a fact, decision or value is placed like any record.
   const scope = kind === 'check' || kind === 'alert'
     ? 'project'
@@ -804,7 +809,7 @@ export function runMemoryWrite(rawText: string, opts: MemoryWriteOpts, ctx: Memo
       ...(alertFor ? { alert: { for: alertFor } } : {}),
       ...(sid ? { session: sid } : {}),
       ...(turn ? { turn } : {}),
-      ...(source ? { source } : {}),
+      ...(source ? { source } : cycleSource ? { source: cycleSource } : {}),
     }, { home, ...(ctx.now ? { now: ctx.now } : {}) });
   } catch (e) {
     return refuse(e instanceof RecordsStoreError ? e.message : `the record was not written (${(e as Error).message})`);

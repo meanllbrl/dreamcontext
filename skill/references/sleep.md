@@ -40,13 +40,13 @@ A sleep runs with nobody to answer. Everything that used to be a question is now
 | Used to be | Now |
 |---|---|
 | Tasks ready to close held for the owner, `in_review "confirm close"` | Closed with evidence, or one owner alert listing them |
-| Rules "waiting for his word" | Sleep decides: two occasions or an explicit phrase is learned, with an undo in the report; older held rules become the one alert `alert:held-rules` |
+| Rules "waiting for his word" | Sleep decides: two occasions or an explicit phrase is learned, with an undo in the report; older held rules become one open `alert:held-rules` alert |
 | A thesis gap "the user resolves next session" | An owner alert |
 | Brain sync paused on a team merge | An alert for the next agent session |
 | Feature links left for a person | The coordinator runs the safe heal; the rest is an alert |
 | A required custom field with no evidence | Left empty, plus an alert |
 
-An alert is a record (`kind: alert`) with an addressee: the owner; with no roster, the owner of every interactive session; with a roster and no single owner, the person whose session ran the sleep, else any agent (the report says which). Alerts written by sleep take fixed ids, so two Macs write one: `alert:held-closes`, `alert:held-rules` (written once, never reopened), `alert:check:<check id>:<period start>`, `alert:conflict:<path>:<commit>`. Only the person answers an alert (`memory resolve`); sleep never closes one.
+An alert is a record (`kind: alert`) with an addressee: the owner; with no roster, the owner of every interactive session; with a roster and no single owner, the person whose session ran the sleep, else any agent (the report says which). Alerts written by sleep belong to a purpose (`alert:held-closes`, `alert:held-rules`, `alert:ready-to-close`, `alert:note:<text>`, `alert:check:<check id>:<window start>`, `alert:conflict:brain-sync`), and the id is derived from the brain, so two Macs write one. While one alert of a purpose is open, a new list updates it instead of adding another. After the person answers, a later occasion gets a new alert: a held list only when it has something new, a check once per window (an `each` check once per sleep). Only the person answers an alert (`memory resolve`); sleep never closes one.
 
 ## The checklist (D9)
 

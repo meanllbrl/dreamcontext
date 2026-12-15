@@ -7,12 +7,12 @@ import { describe, it, expect } from 'vitest';
 import {
   sleepScore, sleepBands, unreviewedEvents, reviewMarkEvent, markedReviewedEids,
   previousCoordinator, macsThatSleptToday, shouldStartAutoSleep,
-  sessionCounts, brainDiffLinesSince,
+  sessionCounts, brainDiffLinesSince, reviewedEventSet, cycleSourceOf,
   SCORE_W_SESSION_NO_WRITE, SCORE_W_SESSION_WROTE, SCORE_W_OWNER_WORDS_LINE, SCORE_W_BRAIN_DIFF_KLINES,
   SCORE_W_DUE_CHECK, type SleepCheck,
 } from '../../src/lib/auto-sleep.js';
 import { foldRecords, type RecordEvent } from '../../src/lib/records-store.js';
-import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -147,12 +147,13 @@ describe('bands and trigger (D20)', () => {
 });
 
 describe('the review mark sleep done writes (D8)', () => {
-  it('names the commit and every event the commit does not hold, up to the close', () => {
+  it('names the commit, the events up to the cycle start the commit does not hold, and the cycle\'s own writes', () => {
     const inCommit = ev({ at: '2026-12-15T09:00:00Z' });
     const local = ev({ at: '2026-12-15T10:30:00Z' });
-    const coordinatorWrite = ev({ at: '2026-12-15T11:50:00Z' });
-    const later = ev({ at: '2026-12-15T13:00:00Z' });
-    const fold = foldRecords([inCommit, local, coordinatorWrite, later]);
+    const otherChat = ev({ at: '2026-12-15T11:30:00Z' }); // another chat while the sleep ran: not seen
+    const coordinatorWrite = ev({ at: '2026-12-15T11:50:00Z', source: cycleSourceOf(foldRecords([])) });
+    const later = ev({ at: '2026-12-15T13:00:00Z', by: 'sleep' }); // after the close
+    const fold = foldRecords([inCommit, local, otherChat, coordinatorWrite, later]);
     const mark = reviewMarkEvent({
       fold, commit: 'abc123', at: NOW.toISOString(), epoch: '2026-12-15T11:00:00Z', eid: 'mark-1',
       atCommit: new Set([inCommit.eid]), coordinator: { sha: 's1', model: 'claude-opus-5', mac: 'Studio' },
@@ -165,6 +166,53 @@ describe('the review mark sleep done writes (D8)', () => {
     expect([...markedReviewedEids(after)]).toEqual([local.eid, coordinatorWrite.eid]);
     expect(previousCoordinator(after)).toMatchObject({ sha: 's1', model: 'claude-opus-5' });
     expect(macsThatSleptToday(after, NOW)).toEqual(['Studio']);
+  });
+
+  it('with the packet\'s list, exactly the listed events (plus own writes) are marked', () => {
+    const a = ev({ at: '2026-12-15T09:00:00Z' });
+    const b = ev({ at: '2026-12-15T09:10:00Z' }); // beyond the packet cap: not listed
+    const own = ev({ at: '2026-12-15T11:40:00Z', by: 'sleep' });
+    const fold = foldRecords([a, b, own]);
+    const mark = reviewMarkEvent({ fold, commit: 'none', at: NOW.toISOString(), epoch: '2026-12-15T11:00:00Z', eid: 'm', atCommit: null, shown: new Set([a.eid]) });
+    expect(mark.reviewedEids).toEqual([a.eid, own.eid]);
+  });
+});
+
+describe('reviewedEventSet: every mark counts, not only the latest (C4)', () => {
+  it('a later mark from another Mac does not undo what an earlier one listed', () => {
+    const e1 = ev({}); const e2 = ev({}); const e3 = ev({});
+    const markA = { ...ev({ at: '2026-12-15T11:00:00Z', by: 'sleep' }), id: 'review', ev: 'reviewed', commit: 'none', reviewedEids: [e1.eid], coordinator: { mac: 'A' } } as unknown as RecordEvent;
+    const markB = { ...ev({ at: '2026-12-15T11:30:00Z', by: 'sleep' }), id: 'review', ev: 'reviewed', commit: 'none', reviewedEids: [e2.eid], coordinator: { mac: 'B' } } as unknown as RecordEvent;
+    const set = reviewedEventSet('/nonexistent/_dream_context', foldRecords([e1, e2, e3, markA, markB]))!;
+    expect(set.has(e1.eid)).toBe(true);
+    expect(set.has(e2.eid)).toBe(true);
+    expect(set.has(e3.eid)).toBe(false);
+  });
+
+  it('the events in Mac A\'s commit stay covered after Mac B (which never pulled it) marks later', () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'w2s-marks-'))); // git names the real path (macOS /private/var)
+    try {
+      const git = (...a: string[]) => execFileSync('git', a, { cwd: root, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] });
+      git('init', '-q');
+      git('config', 'user.email', 't@t'); git('config', 'user.name', 't');
+      mkdirSync(join(root, 'core'));
+      writeFileSync(join(root, 'core', 'records.jsonl'), '');
+      git('add', '-A'); git('commit', '-qm', 'base');
+      const cB = git('rev-parse', 'HEAD').trim(); // B's view: without E
+      const e = ev({ at: '2026-12-15T10:00:00Z' });
+      writeFileSync(join(root, 'core', 'records.jsonl'), `${JSON.stringify(e)}\n`);
+      git('add', '-A'); git('commit', '-qm', 'A has E');
+      const cA = git('rev-parse', 'HEAD').trim();
+      const markA = { ...ev({ at: '2026-12-15T11:00:00Z', by: 'sleep' }), id: 'review', ev: 'reviewed', commit: cA, reviewedEids: [], coordinator: { mac: 'A' } } as unknown as RecordEvent;
+      const markB = { ...ev({ at: '2026-12-15T11:30:00Z', by: 'sleep' }), id: 'review', ev: 'reviewed', commit: cB, reviewedEids: [], coordinator: { mac: 'B' } } as unknown as RecordEvent;
+      const fold = foldRecords([e, markA, markB]);
+      expect(fold.reviewed?.commit).toBe(cB);
+      expect(reviewedEventSet(root, fold)!.has(e.eid)).toBe(true);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('no mark yet: null (the score falls back to this Mac\'s last sleep)', () => {
+    expect(reviewedEventSet('/nonexistent/_dream_context', foldRecords([ev({})]))).toBeNull();
   });
 });
 

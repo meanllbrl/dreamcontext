@@ -6,11 +6,12 @@ import { useInstantSave, SaveMark } from './useInstantSave';
 import {
   useConfig,
   useUpdateConfig,
-  SLEEP_SPECIALISTS,
+  SLEEP_AGENT,
   SLEEP_MODEL_OPTIONS,
   SLEEP_EFFORT_OPTIONS,
+  sleepModelPatch,
+  sleepModelView,
   useSleepSpecialistDefaults,
-  type SleepSpecialist,
 } from '../../hooks/useConfig';
 import { useAutoSleep, useSetAutoSleep, useCancelAutoSleep, DEFAULT_SLEEP_TRIGGER } from '../../hooks/useAutoSleep';
 import { Toggle } from './SettingRow';
@@ -36,9 +37,10 @@ const sleepPick = (m: { id: string; resolvedId?: string | null; efforts?: string
   m.resolvedId && modelFamily(m.resolvedId) !== 'fable' ? m.resolvedId : null;
 
 /**
- * `modelRow` (the Settings window, new layout): the specialists' model is chosen with one
- * chip in Models, so the per-specialist selects give way to that row. Classic passes nothing
- * and keeps its table.
+ * `modelRow` (the Settings window, new layout): the sleep model is chosen with one chip in
+ * Models, so the selects give way to that row. Classic passes nothing and keeps its two selects.
+ * Both read and write through `sleepModelView` / `sleepModelPatch`: one source, so the two screens
+ * always show the model the sleep actually runs on.
  */
 export function SleepSettings({ modelRow }: { modelRow?: JSX.Element } = {}): JSX.Element {
   const { t } = useI18n();
@@ -59,58 +61,48 @@ export function SleepSettings({ modelRow }: { modelRow?: JSX.Element } = {}): JS
     void capSave.save(() => updateConfig.mutateAsync({ sleep: { maxNewTasksPerCycle: n } }));
   };
 
-  const setSpecialist = (name: SleepSpecialist, field: 'model' | 'effort', value: string) => {
-    void specialistSave.save(() =>
-      updateConfig.mutateAsync({
-        sleep: { specialists: { [name]: { [field]: value === '' ? null : value } } as never },
-      }),
-    );
+  const setModel = (field: 'model' | 'effort', value: string) => {
+    void specialistSave.save(() => updateConfig.mutateAsync(sleepModelPatch(field, value)));
   };
+  const cur = sleepModelView(config?.sleep);
+  // What the installed agent file declares: what "Package default" resolves to, named in the option.
+  const shipped = shippedDefaults?.[SLEEP_AGENT];
+  const defaultLabel = (v: string | null | undefined) =>
+    v ? `${t('settings.sleep.package_default')} (${v})` : t('settings.sleep.package_default');
+  const sleepLabel = t('shell.sw.models.sleep');
 
   return (
     <>
       {modelRow ?? (
       <SettingGroup title={t('settings.sleep.specialists')} note={t('settings.sleep.specialists_note')}>
         <div className="sleep-specialists">
-          {/* Column headers — two unlabelled dropdowns per row left you guessing
-              which was the model and which the effort. */}
+          {/* Column headers: two unlabelled dropdowns left you guessing which was which. */}
           <div className="sleep-specialist-row sleep-specialist-head" aria-hidden="true">
             <span />
             <span className="sleep-col-head">{t('settings.sleep.col_model')}</span>
             <span className="sleep-col-head">{t('settings.sleep.col_effort')}</span>
           </div>
-          {SLEEP_SPECIALISTS.map((name) => {
-            const o = config?.sleep?.specialists?.[name];
-            // What the installed agent file declares — what "Package default"
-            // actually resolves to. A default you cannot see is one you cannot
-            // reason about, which is why it is named in the option itself.
-            const shipped = shippedDefaults?.[name];
-            const defaultLabel = (v: string | null | undefined) =>
-              v ? `${t('settings.sleep.package_default')} (${v})` : t('settings.sleep.package_default');
-            return (
-              <div key={name} className="sleep-specialist-row">
-                <code className="sleep-specialist-name">{name}</code>
-                <select
-                  className={`settings-text-input sleep-specialist-select${o?.model ? ' sleep-specialist-select--set' : ''}`}
-                  aria-label={`${name} model`}
-                  value={o?.model ?? ''}
-                  onChange={(e) => setSpecialist(name, 'model', e.target.value)}
-                >
-                  <option value="">{defaultLabel(shipped?.model)}</option>
-                  {servedModelChoices(served, SLEEP_MODEL_OPTIONS, o?.model ?? '', sleepPick).map((m) => <option key={m} value={m}>{m}</option>)}
-                </select>
-                <select
-                  className={`settings-text-input sleep-specialist-select${o?.effort ? ' sleep-specialist-select--set' : ''}`}
-                  aria-label={`${name} effort`}
-                  value={o?.effort ?? ''}
-                  onChange={(e) => setSpecialist(name, 'effort', e.target.value)}
-                >
-                  <option value="">{defaultLabel(shipped?.effort)}</option>
-                  {SLEEP_EFFORT_OPTIONS.map((e) => <option key={e} value={e}>{e}</option>)}
-                </select>
-              </div>
-            );
-          })}
+          <div className="sleep-specialist-row">
+            <span className="sleep-specialist-name">{sleepLabel}</span>
+            <select
+              className={`settings-text-input sleep-specialist-select${cur.model ? ' sleep-specialist-select--set' : ''}`}
+              aria-label={`${sleepLabel}: ${t('settings.sleep.col_model')}`}
+              value={cur.model}
+              onChange={(e) => setModel('model', e.target.value)}
+            >
+              <option value="">{defaultLabel(shipped?.model)}</option>
+              {servedModelChoices(served, SLEEP_MODEL_OPTIONS, cur.model, sleepPick).map((m) => <option key={m} value={m}>{m}</option>)}
+            </select>
+            <select
+              className={`settings-text-input sleep-specialist-select${cur.effort ? ' sleep-specialist-select--set' : ''}`}
+              aria-label={`${sleepLabel}: ${t('settings.sleep.col_effort')}`}
+              value={cur.effort}
+              onChange={(e) => setModel('effort', e.target.value)}
+            >
+              <option value="">{defaultLabel(shipped?.effort)}</option>
+              {SLEEP_EFFORT_OPTIONS.map((e) => <option key={e} value={e}>{e}</option>)}
+            </select>
+          </div>
         </div>
         <SaveMark state={specialistSave.state} />
       </SettingGroup>
@@ -156,7 +148,7 @@ export function SleepSettings({ modelRow }: { modelRow?: JSX.Element } = {}): JS
  */
 function AutoSleepBlock(): JSX.Element {
   const { t } = useI18n();
-  const { data: auto } = useAutoSleep();
+  const { data: auto, isSuccess: loaded } = useAutoSleep();
   const setAuto = useSetAutoSleep();
   const cancel = useCancelAutoSleep();
   const save = useInstantSave();
@@ -174,6 +166,7 @@ function AutoSleepBlock(): JSX.Element {
     void save.save(() => setAuto.mutateAsync(next));
   };
   const saveTrigger = () => {
+    if (!loaded) return;
     if (bad || n === trigger) { if (!bad) setDraft(null); return; }
     void save.save(async () => { await setAuto.mutateAsync({ enabled, trigger: n }); setDraft(null); });
   };
@@ -185,12 +178,15 @@ function AutoSleepBlock(): JSX.Element {
         hint={t('settings.sleep.auto_toggle_hint')}
         more={t('settings.sleep.auto_more')}
         control={
+          // Until the setting is read, the screen shows the defaults: a toggle then would write
+          // the default trigger over a custom one, so both controls wait for the read.
           <Toggle
             checked={enabled}
-            disabled={setAuto.isPending}
+            disabled={!loaded || setAuto.isPending}
             onChange={(next) => set({ enabled: next, trigger })}
           />
         }
+        why={auto?.unreadable ? t('settings.sleep.auto_unreadable') : undefined}
         status={<SaveMark state={save.state} />}
       />
 
@@ -205,6 +201,7 @@ function AutoSleepBlock(): JSX.Element {
             min={TRIGGER_MIN}
             max={TRIGGER_MAX}
             value={shown}
+            disabled={!loaded}
             placeholder={String(DEFAULT_SLEEP_TRIGGER)}
             aria-label={t('settings.sleep.auto_trigger')}
             aria-invalid={bad}

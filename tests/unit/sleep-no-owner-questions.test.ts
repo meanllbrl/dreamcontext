@@ -86,10 +86,12 @@ describe('the owner-questions table, row by row', () => {
     expect(heldRuleIds('/nonexistent/_dream_context', { home: '/nonexistent-home' })).toEqual([]);
   });
 
-  it('held closes, held rules, check findings and the sync pause are fixed-id alerts in the CLI', () => {
+  it('held closes, held rules, check findings and the sync pause are alert families placed by one planner in the CLI', () => {
     expect(SLEEP_CLI).toContain('HELD_CLOSES_ALERT_ID');
     expect(SLEEP_CLI).toContain('HELD_RULES_ALERT_ID');
-    expect(SLEEP_CLI).toContain('alert:conflict:brain-sync:');
+    expect(SLEEP_CLI).toContain('BRAIN_SYNC_ALERT_ID');
+    expect(SLEEP_CLI).toContain('planSleepAlert');
+    expect(SLEEP_CLI).not.toContain('one occasion, one alert');
     expect(SLEEP_CLI).toContain('alertAddressee');
     expect(SLEEP_CLI).not.toContain('run /dream-sync to reconcile');
   });

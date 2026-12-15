@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { readMachineIdentity } from '../../lib/machine-id.js';
 import { readPeople } from '../../lib/people-store.js';
 import { projectOwnerSlug } from '../../lib/person-gate.js';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { resolveGitHubCredential } from '../../lib/git-sync/auth-store.js';
 import { homedir } from 'node:os';
@@ -45,12 +45,17 @@ import {
   parseCheckedSpec,
   checkedEvents,
   checkAlertId,
-  sleepAlertId,
+  alertFamilyOf,
+  planSleepAlert,
+  planCheckAdd,
+  alertWriteSource,
   reviewMarkEvent,
   previousCoordinator,
   macsThatSleptToday,
   HELD_CLOSES_ALERT_ID,
   HELD_RULES_ALERT_ID,
+  BRAIN_SYNC_ALERT_ID,
+  type AlertOccasion,
   type SleepCheck,
 } from '../../lib/auto-sleep.js';
 import {
@@ -59,7 +64,7 @@ import {
   newEid,
   recordsDamageLine,
   writeRecord,
-  deterministicId,
+  recordKey,
   type Fold,
   type RecordEvent,
 } from '../../lib/records-store.js';
@@ -124,7 +129,7 @@ import {
   moveToPersonOffers, openSleepMemoryRun, runChanges, runReportLines,
 } from './memory-tag.js';
 import { pruneOwnerWords } from '../../lib/owner-words.js';
-import { buildSleepPacket, renderSleepPacket, renderSleepBoard, writeSleepPacket, PACKET_MD_REL, PACKET_BOARD_REL, type SleepPacket } from '../../lib/sleep-packet.js';
+import { buildSleepPacket, renderSleepPacket, renderSleepBoard, writeSleepPacket, PACKET_MD_REL, PACKET_BOARD_REL, PACKET_JSON_REL, type SleepPacket } from '../../lib/sleep-packet.js';
 import { getActivePlanningVersion } from '../../lib/active-version.js';
 import { getExistingReleases } from '../../lib/release-discovery.js';
 import { resolveLinkedRepos } from '../../lib/linked-repos.js';
@@ -478,15 +483,17 @@ function pendingSignals(root: string, state: SleepState): { outputs: number; app
  * checklist split into due and not due. Never throws: a broken store leaves the packet without them.
  */
 export function coordinatorInputs(root: string, state: SleepState, now: Date = new Date()): {
-  fold?: Fold; unreviewed?: RecordEvent[]; recordsDamage?: string | null; checks?: { due: SleepCheck[]; notDue: number };
+  fold?: Fold; unreviewed?: RecordEvent[]; recordsDamage?: string | null; recordsCommit?: string | null; checks?: { due: SleepCheck[]; notDue: number };
 } {
   try {
+    // The commit first: an event written while the rest is read is then outside it, never inside unseen.
+    const recordsCommit = brainHead(root);
     const { fold, read } = loadFold(root);
     const signals = reviewSignals(root, fold, state);
     const unreviewed = unreviewedEvents(fold, state, signals.reviewed);
     const all = readSleepChecks(root, fold);
     const due = dueChecks(all, now);
-    return { fold, unreviewed, recordsDamage: recordsDamageLine(read), checks: { due, notDue: all.length - due.length } };
+    return { fold, unreviewed, recordsDamage: recordsDamageLine(read), recordsCommit, checks: { due, notDue: all.length - due.length } };
   } catch {
     return {};
   }
@@ -559,10 +566,28 @@ function brainHead(root: string): string | null {
 }
 
 /**
+ * What this cycle's packet showed the coordinator (end review: the mark covers exactly that): the
+ * commit it was built on, the event ids it listed, and whether the list was capped. Null when the
+ * packet on disk is not this cycle's (another epoch) or cannot be read.
+ */
+export function readCyclePacketView(root: string, epoch: string | null): { commit: string | null; shown: Set<string>; capped: boolean } | null {
+  try {
+    const file = join(root, PACKET_JSON_REL);
+    if (!existsSync(file) || lstatSync(file).isSymbolicLink()) return null;
+    const p = JSON.parse(readFileSync(file, 'utf-8')) as Partial<SleepPacket>;
+    if ((p.epoch ?? null) !== (epoch ?? null) || !p.records || !Array.isArray(p.records.events)) return null;
+    const shown = new Set(p.records.events.map((e) => e.eid).filter((x): x is string => typeof x === 'string'));
+    const commit = typeof p.records.commit === 'string' && p.records.commit ? p.records.commit : null;
+    return { commit, shown, capped: (p.records.more ?? 0) > 0 };
+  } catch { return null; }
+}
+
+/**
  * What `sleep done` writes to the record store (D9, D10, D11, D21), and the report lines:
  * the checked items (record checks as `checked` events, theses in their frontmatter), a finding as
- * one alert per item and period, the coordinator's alerts, the held closes and held rules as one
- * fixed-id alert each (written once, never reopened), and the review mark with the brain commit.
+ * one alert per item and window, the coordinator's alerts, the held closes and held rules, and the
+ * review mark. Every alert goes through {@link planSleepAlert}: one open alert per purpose,
+ * updated in place, and a later occasion gets a new one once he answered the last.
  */
 export async function writeSleepRecords(root: string, o: {
   epoch: string | null;
@@ -579,7 +604,6 @@ export async function writeSleepRecords(root: string, o: {
   const { fold } = loadFold(root);
   const all = readSleepChecks(root, fold);
   const byId = new Map(all.map((c) => [c.id, c]));
-  const commit = brainHead(root) ?? 'none';
   let roster = false;
   try { roster = Object.keys(readPeople(root)).length > 0; } catch { roster = false; }
   let ownerSlug: string | null = null;
@@ -588,15 +612,20 @@ export async function writeSleepRecords(root: string, o: {
   try { sleepPerson = personGate(root); } catch { sleepPerson = null; }
   const person = alertAddressee({ roster, ownerSlug, sleepPerson });
   let noted = false;
-  const personAlert = (id: string, text: string): void => {
-    const exists = fold.records.get(id);
-    if (exists) return; // one occasion, one alert: a later write never reopens it
-    writeRecord(root, { id, kind: 'alert', text, by: 'sleep', alert: { for: person.for }, ...(o.run ? { run: o.run } : {}), source: `sleep:${id}` }, { now });
-    lines.push(`Alert for ${person.for === 'agents' ? 'any agent' : person.for.replace(/^person:/, '')}: ${text.split('\n')[0]!.slice(0, 160)} (${id})`);
-    if (person.note && !noted) { lines.push(person.note); noted = true; }
+  const placeAlert = (family: string, text: string, mode: AlertOccasion, target: string): void => {
+    const t = text.trim();
+    if (!t) return;
+    const plan = planSleepAlert(loadFold(root).fold, family, t, mode);
+    if (plan.action === 'noop') return;
+    writeRecord(root, { id: plan.id, kind: 'alert', text: t, by: 'sleep', alert: { for: target }, ...(o.run ? { run: o.run } : {}), source: alertWriteSource(plan.id, t) }, { now });
+    const who = target === 'agents' ? 'any agent' : target.replace(/^person:/, '');
+    lines.push(`Alert for ${who}${plan.action === 'update' ? ' (updated)' : ''}: ${t.split('\n')[0]!.slice(0, 160)} (${plan.id})`);
+    if (target !== 'agents' && person.note && !noted) { lines.push(person.note); noted = true; }
   };
+  const personAlert = (family: string, text: string, mode: AlertOccasion): void => placeAlert(family, text, mode, person.for);
 
-  // D9: the checked items.
+  // D9: the checked items. An `each` item's occasion is this sleep run.
+  const cycle = o.run ?? o.epoch ?? at;
   const recordChecks: string[] = [];
   for (const raw of o.checked) {
     const spec = parseCheckedSpec(raw);
@@ -605,22 +634,24 @@ export async function writeSleepRecords(root: string, o: {
     if (!c) { lines.push(`--checked ${spec.id}: no such checklist item; skipped.`); continue; }
     if (c.source === 'record') recordChecks.push(c.id);
     else setThesisCheck(root, c.id.replace(/^thesis:/, ''), { lastCheckedAt: at });
-    if (spec.found) personAlert(checkAlertId(c.id, c.every, now), `${c.text}\nFound: ${spec.found}`);
+    if (spec.found) personAlert(checkAlertId(c.id, c.every, now, cycle), `${c.text}\nFound: ${spec.found}`, 'once');
   }
   if (recordChecks.length > 0) appendRecordEvents(root, checkedEvents(recordChecks, at, newEid, o.run));
   if (o.checked.length > 0) lines.push(`Checked: ${o.checked.length} item(s).`);
 
-  // D11: the coordinator's alerts.
-  for (const text of o.alerts) if (text.trim()) personAlert(sleepAlertId(text, commit), text.trim());
+  // D11: the coordinator's alerts. The same text while one is open is that alert; "Ready to close"
+  // is one alert whose list is updated, never a new one per sleep.
+  for (const text of o.alerts) {
+    const { family, mode } = alertFamilyOf(text);
+    personAlert(family, text, mode);
+  }
   for (const text of o.agentAlerts) {
-    if (!text.trim()) continue;
-    const id = sleepAlertId(text, commit);
-    if (fold.records.get(id)) continue;
-    writeRecord(root, { id, kind: 'alert', text: text.trim(), by: 'sleep', alert: { for: 'agents' }, ...(o.run ? { run: o.run } : {}), source: `sleep:${id}` }, { now });
-    lines.push(`Alert for any agent: ${text.trim().slice(0, 160)} (${id})`);
+    const { family, mode } = alertFamilyOf(text);
+    placeAlert(family, text, mode, 'agents');
   }
 
-  // D21: what older sleeps held for his word becomes one alert each, the same id on every Mac.
+  // D21: what older sleeps held for his word is one open alert per purpose; a later list with
+  // something new reaches him after he answered the last one.
   try {
     const backend = getTaskBackend(root);
     const statuses = loadStatuses(root);
@@ -632,14 +663,18 @@ export async function writeSleepRecords(root: string, o: {
       if (full && /confirm close/i.test(full.body ?? '')) held.push(basename(t.file, '.md'));
     }
     if (held.length > 0) {
-      personAlert(HELD_CLOSES_ALERT_ID, `These tasks look done and wait for you to close them: ${held.sort().join(', ')}. Close each one that is done (\`dreamcontext tasks status <slug> completed\`), or say what is left.`);
+      personAlert(HELD_CLOSES_ALERT_ID, `These tasks look done and wait for you to close them: ${held.sort().join(', ')}. Close each one that is done (\`dreamcontext tasks status <slug> completed\`), or say what is left.`, 'content');
     }
   } catch { /* the next sleep looks again */ }
   if (o.heldRules && o.heldRules.length > 0) {
-    personAlert(HELD_RULES_ALERT_ID, `Rules an earlier sleep proposed and held for you: ${[...o.heldRules].sort().join(', ')}. Keep or drop each (\`dreamcontext learn keep <id>\` or \`dreamcontext learn drop <id>\`).`);
+    personAlert(HELD_RULES_ALERT_ID, `Rules an earlier sleep proposed and held for you: ${[...o.heldRules].sort().join(', ')}. Keep or drop each (\`dreamcontext learn keep <id>\` or \`dreamcontext learn drop <id>\`).`, 'content');
   }
 
-  // D8: the review mark, with the commit this sleep reviewed.
+  // D8: the review mark. It names the commit the packet was built on and the events the packet
+  // listed; a capped packet keeps the previous commit, so what it did not list stays unreviewed.
+  const view = readCyclePacketView(root, o.epoch);
+  const head = brainHead(root) ?? 'none';
+  const commit = view ? (view.capped ? (fold.reviewed?.commit ?? 'none') : (view.commit ?? 'none')) : head;
   const projectRoot = dirname(root);
   const ident = coordinatorIdentity(projectRoot);
   let mac: string | null = null;
@@ -647,8 +682,9 @@ export async function writeSleepRecords(root: string, o: {
   const before = previousCoordinator(fold);
   const after = loadFold(root).fold;
   const atCommit = commit === 'none' ? null : eidsAtCommit(root, commit);
-  appendRecordEvents(root, [reviewMarkEvent({ fold: after, commit, at, epoch: o.epoch, eid: newEid(), ...(o.run ? { run: o.run } : {}), atCommit, coordinator: { ...ident, mac } }) as RecordEvent]);
+  appendRecordEvents(root, [reviewMarkEvent({ fold: after, commit, at, epoch: o.epoch, eid: newEid(), ...(o.run ? { run: o.run } : {}), atCommit, shown: view?.shown ?? null, coordinator: { ...ident, mac } }) as RecordEvent]);
   lines.push(`Review mark: brain commit ${commit.slice(0, 12)}.`);
+  if (view?.capped) lines.push('The packet listed only part of the unreviewed events: the rest stay for the next sleep.');
   if (before && ((before.sha && ident.sha && before.sha !== ident.sha) || (before.model && ident.model && before.model !== ident.model))) {
     lines.push(`The sleep coordinator changed since the last sleep: ${before.sha !== ident.sha ? 'its instructions' : ''}${before.sha !== ident.sha && before.model !== ident.model ? ' and ' : ''}${before.model !== ident.model ? `its model (${before.model ?? 'none'} to ${ident.model ?? 'none'})` : ''}.`);
   }
@@ -865,11 +901,14 @@ export async function runPostSleepBrainSync(root: string): Promise<void> {
     renderBrainSyncResult(result);
     if (result.action === 'awaiting-agent' || result.action === 'already-awaiting-agent') {
       // D11/D12: no person is asked to run anything; the next agent session settles it from an alert.
-      const head = brainHead(root) ?? 'none';
-      const id = `alert:conflict:brain-sync:${head.slice(0, 12)}`;
+      // One open alert for a paused merge, whatever HEAD is; a later pause after it was settled is a new one.
+      const text = 'Brain sync paused on a team merge: the next agent session runs /dream-sync to settle it.';
+      let id: string = BRAIN_SYNC_ALERT_ID;
       try {
-        if (!loadFold(root).fold.records.get(id)) {
-          writeRecord(root, { id, kind: 'alert', text: 'Brain sync paused on a team merge: the next agent session runs /dream-sync to settle it.', by: 'sleep', alert: { for: 'agents' }, source: `sleep:${id}` });
+        const plan = planSleepAlert(loadFold(root).fold, BRAIN_SYNC_ALERT_ID, text, 'generation');
+        id = plan.id;
+        if (plan.action !== 'noop') {
+          writeRecord(root, { id, kind: 'alert', text, by: 'sleep', alert: { for: 'agents' }, source: alertWriteSource(id, text) });
         }
         warn(`Brain sync paused on a team merge: an alert for the next agent session holds it (${id}).`);
       } catch {
@@ -2008,8 +2047,16 @@ export function registerSleepCommand(program: Command): void {
         process.exitCode = 1;
         return;
       }
-      const out = writeRecord(root, { id: deterministicId('check', text), kind: 'check', text, every: opts.every.trim().toLowerCase(), by: agentSessionOf(process.env) ? 'agent' : 'person:owner', source: `check:${text}` });
-      success(`${out.action === 'write' ? 'Added' : 'Already on the list'}: ${out.id} (every ${opts.every}).`);
+      const every = opts.every.trim().toLowerCase();
+      // A removed check comes back as its next generation; a new --every updates the live one.
+      const plan = planCheckAdd(loadFold(root).fold, text, every);
+      if (plan.action !== 'noop') {
+        appendRecordEvents(root, [{
+          eid: newEid(), id: plan.id, ev: 'write', kind: 'check', text, key: recordKey('check', text), scope: 'project', every,
+          at: new Date().toISOString(), by: agentSessionOf(process.env) ? 'agent' : 'person:owner', source: `check:${plan.id}:${every}`,
+        }]);
+      }
+      success(`${plan.action === 'write' ? 'Added' : plan.action === 'update' ? 'Updated' : 'Already on the list'}: ${plan.id} (every ${every}).`);
     });
   check
     .command('list')

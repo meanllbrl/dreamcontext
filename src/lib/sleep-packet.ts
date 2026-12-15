@@ -180,7 +180,9 @@ export interface PacketTwin { a: string; b: string; similarity: number; a_text: 
 export interface PacketRecords {
   /** The synced review mark: the brain commit the last sleep reviewed, or null when none ran. */
   mark: { commit: string; at: string; by: string } | null;
-  /** Unreviewed events, oldest first (capped; `more` counts the rest). */
+  /** The brain commit this packet was built on: the review mark of this cycle names it (null: no git). */
+  commit?: string | null;
+  /** Unreviewed events, oldest first (capped; `more` counts the rest, which stay unreviewed). */
   events: PacketEvent[];
   more: number;
   /** Pairs the fold settled by itself (same key, or two successors): settle each for good. */
@@ -202,7 +204,7 @@ const PACKET_TWINS_MAX = 40;
 const PACKET_EVENT_TEXT = 240;
 
 /** The record part of the packet (D10). Pure. */
-export function packetRecords(fold: Fold, unreviewed: readonly import('./records-store.js').RecordEvent[], damage: string | null = null): PacketRecords {
+export function packetRecords(fold: Fold, unreviewed: readonly import('./records-store.js').RecordEvent[], damage: string | null = null, commit: string | null = null): PacketRecords {
   const kinds = new Set(['write', 'confirm', 'supersede', 'resolve', 'checked']);
   const list = unreviewed.filter((e) => kinds.has(e.ev));
   const events: PacketEvent[] = list.slice(0, PACKET_EVENTS_MAX).map((e) => ({
@@ -228,6 +230,7 @@ export function packetRecords(fold: Fold, unreviewed: readonly import('./records
     .map((r) => ({ id: r.id, for: r.alert?.for ?? 'agents', text: r.text.slice(0, 300), raised: !!r.raised }));
   return {
     mark: fold.reviewed ? { commit: fold.reviewed.commit, at: fold.reviewed.at, by: fold.reviewed.by } : null,
+    commit,
     events,
     more: Math.max(0, list.length - events.length),
     pairs: fold.pairs,
@@ -571,6 +574,8 @@ export interface PacketInputs {
   fold?: Fold;
   unreviewed?: readonly import('./records-store.js').RecordEvent[];
   recordsDamage?: string | null;
+  /** The brain commit the inputs were read at (null: no git). */
+  recordsCommit?: string | null;
   checks?: { due: SleepCheck[]; notDue: number };
 }
 
@@ -614,7 +619,7 @@ export function buildSleepPacket(i: PacketInputs): SleepPacket {
   try { superFiles = superBlocks(i.contextRoot, since); } catch { superFiles = undefined; }
   let records: PacketRecords | undefined;
   if (i.fold) {
-    try { records = packetRecords(i.fold, i.unreviewed ?? i.fold.events, i.recordsDamage ?? null); } catch { records = undefined; }
+    try { records = packetRecords(i.fold, i.unreviewed ?? i.fold.events, i.recordsDamage ?? null, i.recordsCommit ?? null); } catch { records = undefined; }
   }
   // Built, not written (D10): a code repo moved since the last sleep and nothing was written about it.
   const wroteSomething = (records?.events ?? []).some((e) => (e.ev === 'write' || e.ev === 'supersede') && e.by !== 'sleep');
@@ -696,7 +701,7 @@ export function renderPacketRecords(p: SleepPacket): string[] {
     for (const e of r.events) {
       L.push(`- ${e.eid} · ${e.id} · ${e.ev}${e.kind ? ` ${e.kind}` : ''} · ${e.at} · ${e.by}${e.session ? ` (session ${e.session})` : ''}${e.text ? ` · ${e.text.replace(/\s+/g, ' ')}` : ''}${e.supersedes ? ` · supersedes ${e.supersedes}${e.because ? ` because ${e.because}` : ''}` : ''}`);
     }
-    if (r.more > 0) L.push(`(${r.more} more event(s): \`dreamcontext memory list --json\`)`);
+    if (r.more > 0) L.push(`(${r.more} more event(s) not listed: they stay unreviewed and the next sleep lists them)`);
     L.push('');
     L.push(`## Pairs the fold settled (${r.pairs.length}): keep one record, supersede the other for good`);
     if (r.pairs.length === 0) L.push('none');

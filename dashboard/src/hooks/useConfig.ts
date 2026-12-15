@@ -55,6 +55,34 @@ export function effectiveSpecialist(config: SleepConfig | undefined, name: Sleep
   return { ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) };
 }
 
+/** The one sleep agent (D10). */
+export const SLEEP_AGENT: SleepSpecialist = 'sleep-coordinator';
+
+/**
+ * The sleep model every screen shows (end review: two sources): what the coordinator actually
+ * runs on, its own pin first, else the Sleep line. Empty = the installed agent's default.
+ */
+export function sleepModelView(config: SleepConfig | undefined): { model: string; effort: string } {
+  const eff = effectiveSpecialist(config, SLEEP_AGENT);
+  return { model: eff?.model ?? '', effort: eff?.effort ?? '' };
+}
+
+/**
+ * The one write for the sleep model: the Sleep line, with the coordinator's own pin for that field
+ * cleared in the same patch, so no pin left by an older screen can outrank what was just picked.
+ * An empty value returns the field to the installed default.
+ */
+export function sleepModelPatch(field: 'model' | 'effort', value: string): ConfigPatch {
+  const v = value === '' ? null : value;
+  return {
+    sleep: {
+      ...(field === 'model' ? { model: v } : { effort: v as SleepConfigPatch['effort'] }),
+      // The server reads `null` on a pin field as "clear it" (sleep-settings.ts).
+      specialists: { [SLEEP_AGENT]: { [field]: null } } as never,
+    },
+  };
+}
+
 export interface SleepConfigPatch {
   thresholds?: { drowsy?: number | null; sleepy?: number | null; mustSleep?: number | null } | null;
   model?: string | null;

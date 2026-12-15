@@ -11,8 +11,10 @@ import {
 } from './sleep-consolidation.js';
 import { resolveAutoSleep, SLEEP_BAND_SHARES, type BrainLocalState } from './setup-config.js';
 import {
-  loadFold, parseRecords, RECORDS_REL, type Fold, type RecordEvent,
+  deterministicId, loadFold, parseRecords, RECORDS_REL, type Fold, type LiveRecord, type RecordEvent, type ReviewMark,
 } from './records-store.js';
+import { readSleepRuns } from './usage-records.js';
+import { agentSessionId } from './session-id.js';
 import { readOwnerTurns } from './owner-words.js';
 import fg from './glob.js';
 import { readFrontmatter } from './frontmatter.js';
@@ -289,31 +291,133 @@ export function sleepScore(state: SleepState, fold: Fold, checks: readonly Sleep
 // ─── What `sleep done` writes (D9, D10, D11, D21) ─────────────────────────────
 
 /**
- * The start of the period a check is checked in: `every` windows counted from the epoch, so two
- * Macs checking the same item in the same period name the same alert. `each` is the day.
+ * The start of the window a check is checked in, as a full ISO time: `every` windows counted from
+ * the epoch, so two Macs checking the same item in the same window name the same alert, and two
+ * windows of one day (12h, 6h) never do. `each` has no window: its occasion is the sleep run
+ * (`cycle`), so two sleeps that each find something leave two alerts.
  */
-export function checkPeriodStart(every: string, now: Date): string {
+export function checkPeriodStart(every: string, now: Date, cycle?: string | null): string {
   const ms = everyMs(every);
+  if (ms === 0) return cycle?.trim() || now.toISOString();
   const step = ms && ms > 0 ? ms : 86_400_000;
-  return new Date(Math.floor(now.getTime() / step) * step).toISOString().slice(0, 10);
+  return new Date(Math.floor(now.getTime() / step) * step).toISOString();
 }
 
-/** The fixed id of the alert a check that found something raises (D9): one per item and period. */
-export function checkAlertId(checkId: string, every: string, now: Date): string {
-  return `alert:check:${checkId}:${checkPeriodStart(every, now)}`;
+/** The id of the alert a check that found something raises (D9): one per item and window. */
+export function checkAlertId(checkId: string, every: string, now: Date, cycle?: string | null): string {
+  return `alert:check:${checkId}:${checkPeriodStart(every, now, cycle)}`;
 }
 
-/** The fixed id of a sleep's own alert (D11): the same text in the same reviewed commit is one alert. */
-export function sleepAlertId(text: string, commit: string): string {
+/** A short stable hash of an alert's text (case and spacing ignored): its content part. */
+export function alertTextHash(text: string): string {
   let h = 0x811c9dc5;
   const t = text.trim().toLowerCase().replace(/\s+/g, ' ');
   for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
-  return `alert:note:${h.toString(16).padStart(8, '0')}:${(commit || 'none').slice(0, 10)}`;
+  return h.toString(16).padStart(8, '0');
 }
 
-/** The fixed ids of the alerts that replace the owner questions (D21). */
+/** The family of a sleep's own alert (D11): the same text is one alert while it is open. */
+export function sleepAlertId(text: string): string {
+  return `alert:note:${alertTextHash(text)}`;
+}
+
+/** The families of the alerts that replace the owner questions (D21) and the other fixed purposes. */
 export const HELD_CLOSES_ALERT_ID = 'alert:held-closes';
 export const HELD_RULES_ALERT_ID = 'alert:held-rules';
+export const READY_TO_CLOSE_ALERT_ID = 'alert:ready-to-close';
+export const BRAIN_SYNC_ALERT_ID = 'alert:conflict:brain-sync';
+
+/** A coordinator alert whose purpose is the ready-to-close list: one open alert, updated in place. */
+export function alertFamilyOf(text: string): { family: string; mode: AlertOccasion } {
+  if (/^\s*ready to close\b/i.test(text)) return { family: READY_TO_CLOSE_ALERT_ID, mode: 'content' };
+  return { family: sleepAlertId(text), mode: 'generation' };
+}
+
+/**
+ * When a family comes back after he answered it:
+ * - `once`: never in that family again (a check's window: one alert per item and window);
+ * - `content`: only with different content (held rules, held closes, ready to close: the same
+ *   list he already answered is not asked again, a list with something new is);
+ * - `generation`: every later occasion is a new alert (a note, a brain-sync pause).
+ */
+export type AlertOccasion = 'once' | 'content' | 'generation';
+
+export interface AlertPlan { action: 'write' | 'update' | 'noop'; id: string }
+
+/**
+ * Where a sleep's alert goes (D11, D21; end review: single-use ids, alerts piling up). A family
+ * is an id prefix naming the alert's purpose; its members are the family id itself and every
+ * `<family>:…` or `<family>.<n>` id (older fixed ids included). While one member is open, the
+ * alert updates it (new text) or leaves it (same text): never a second open alert for one purpose.
+ * Once he answered, the occasion rule above says whether a new alert is written and under which id.
+ * Pure: the same fold gives the same id on every Mac.
+ */
+export function planSleepAlert(fold: Fold, family: string, text: string, mode: AlertOccasion): AlertPlan {
+  const t = text.trim();
+  const members: LiveRecord[] = [];
+  for (const r of fold.records.values()) {
+    if (r.kind !== 'alert') continue;
+    if (r.id === family || r.id.startsWith(`${family}:`) || r.id.startsWith(`${family}.`)) members.push(r);
+  }
+  const open = members.filter((r) => r.status === 'open').sort((a, b) => (a.writtenAt < b.writtenAt ? 1 : a.writtenAt > b.writtenAt ? -1 : a.id < b.id ? 1 : -1))[0];
+  if (open) return open.text.trim() === t ? { action: 'noop', id: open.id } : { action: 'update', id: open.id };
+  const base = mode === 'content' ? `${family}:${alertTextHash(t)}` : family;
+  if (!fold.records.has(base)) return { action: 'write', id: base };
+  if (mode !== 'generation') return { action: 'noop', id: base };
+  let n = 2;
+  while (fold.records.has(`${base}.${n}`)) n += 1;
+  return { action: 'write', id: `${base}.${n}` };
+}
+
+/** The source a sleep alert write carries: unique per id and text, so an update is never a retried no-op. */
+export function alertWriteSource(id: string, text: string): string {
+  return `sleep:${id}:${alertTextHash(text)}`;
+}
+
+/**
+ * Where `sleep check add` goes (D9; end review: a removed check must come back). The id is the
+ * text's deterministic id; a removed (superseded) one comes back as the next generation
+ * (`<id>.2`, `<id>.3`), the same on every Mac. A live one with another `every` is updated in place.
+ */
+export function planCheckAdd(fold: Fold, text: string, every: string): { action: 'write' | 'update' | 'noop'; id: string } {
+  const base = deterministicId('check', text);
+  const members = [...fold.records.values()].filter((r) => r.kind === 'check' && (r.id === base || r.id.startsWith(`${base}.`)));
+  const live = members.find((r) => r.status === 'live');
+  if (live) return live.every === every ? { action: 'noop', id: live.id } : { action: 'update', id: live.id };
+  if (!fold.records.has(base)) return { action: 'write', id: base };
+  let n = 2;
+  while (fold.records.has(`${base}.${n}`)) n += 1;
+  return { action: 'write', id: `${base}.${n}` };
+}
+
+/**
+ * The source every record write of one sleep cycle carries (end review: a rerun double-confirms).
+ * A cycle is "since the latest review mark": a sleep killed before `sleep done` leaves no mark, so
+ * its rerun has the same source, and the write door turns what the rerun writes again into a no-op
+ * (and a confirm into one the fold already counted). Null outside a sleep: a background sleep's
+ * session, or the session that opened the running sleep (the run ledger).
+ */
+export function sleepCycleSource(contextRoot: string, fold: Fold, env: NodeJS.ProcessEnv = process.env): string | null {
+  let inSleep = env.DREAMCONTEXT_AUTO_SLEEP === '1';
+  if (!inSleep) {
+    const sid = agentSessionId(env);
+    if (!sid) return null;
+    try {
+      const open = readSleepRuns(contextRoot).filter((r) => !r.endedAt).at(-1);
+      // A run left open by a killed sleep stops counting after a while: that chat is a chat again.
+      inSleep = !!open && open.session === sid && Date.now() - Date.parse(open.startedAt) < SLEEP_CYCLE_SOURCE_MS;
+    } catch { inSleep = false; }
+  }
+  return inSleep ? cycleSourceOf(fold) : null;
+}
+
+/** How long an open sleep run marks its session's writes as the cycle's (a background sleep stops at 40 minutes). */
+export const SLEEP_CYCLE_SOURCE_MS = 2 * 60 * 60 * 1000;
+
+/** The cycle source for the fold's latest review mark. */
+export function cycleSourceOf(fold: Pick<Fold, 'reviewed'>): string {
+  return `sleep-cycle:${fold.reviewed?.eid ?? 'first'}`;
+}
 
 /** A `--checked` value: `<id>` or `<id>::<what it found>`. */
 export function parseCheckedSpec(raw: string): { id: string; found: string | null } | null {
@@ -330,10 +434,15 @@ export function checkedEvents(ids: readonly string[], at: string, eid: () => str
 }
 
 /**
- * The review mark (D8): the brain commit this sleep reviewed, plus the events this Mac held that
- * the commit does not (`reviewedEids`), so the next score on any Mac skips exactly what was seen.
- * Everything this Mac held when the cycle closed counts as reviewed, the coordinator's own writes
- * included (it writes as an agent); an event stamped after the close (a clock ahead) stays unreviewed.
+ * The review mark (D8): the brain commit this sleep reviewed, plus the events it saw that the
+ * commit does not hold (`reviewedEids`), so the next score on any Mac skips exactly what was seen.
+ * "Saw" is exact (end review: a mark must never cover what the coordinator never read):
+ * - with the packet's list (`shown`), the events the packet listed; the rest of a capped list and
+ *   what other chats wrote while the sleep ran stay unreviewed for the next sleep;
+ * - with no packet, the events up to the cycle's start (`epoch`; the close when there is none);
+ * - always, this cycle's own writes up to the close: `by: sleep`, this run's, or carrying this
+ *   cycle's source ({@link cycleSourceOf} of the fold before the mark).
+ * `commit` must be the commit the packet was built on (see `writeSleepRecords`), never a later one.
  */
 export function reviewMarkEvent(o: {
   fold: Fold;
@@ -343,11 +452,18 @@ export function reviewMarkEvent(o: {
   eid: string;
   run?: string;
   atCommit: ReadonlySet<string> | null;
+  shown?: ReadonlySet<string> | null;
   coordinator?: { sha?: string | null; model?: string | null; mac?: string | null };
 }): RecordEvent & { reviewedEids: string[]; coordinator?: { sha?: string | null; model?: string | null; mac?: string | null } } {
-  const cut = Date.parse(o.at);
+  const close = Date.parse(o.at);
+  const epochMs = o.epoch ? Date.parse(o.epoch) : NaN;
+  const cut = Number.isNaN(epochMs) ? close : epochMs;
+  const cycle = cycleSourceOf(o.fold);
+  const own = (e: RecordEvent): boolean => !(Date.parse(e.at) > close)
+    && (e.by === 'sleep' || (!!o.run && e.run === o.run) || e.source === cycle);
   const reviewedEids = o.fold.events
-    .filter((e) => e.ev !== 'reviewed' && !(o.atCommit?.has(e.eid)) && (e.by === 'sleep' || !(Date.parse(e.at) > cut)))
+    .filter((e) => e.ev !== 'reviewed' && !(o.atCommit?.has(e.eid))
+      && (own(e) || (o.shown ? o.shown.has(e.eid) : !(Date.parse(e.at) > cut))))
     .map((e) => e.eid);
   return {
     eid: o.eid, id: 'review', ev: 'reviewed', at: o.at, by: 'sleep', commit: o.commit,
@@ -442,24 +558,54 @@ export function brainDiffLinesSince(contextRoot: string, commit: string): number
 }
 
 /**
- * The signals the score reads from outside the state (D8): which events the synced review mark
- * covers (the reviewed commit's store, plus the ids each mark names), the brain-diff lines not in
- * its commit tree, and the owner-words lines since it. Never throws: what cannot be read counts as nothing.
+ * Every event any review mark covers (C4, end review: a mark from another Mac must not undo
+ * one from this Mac): the union over all marks of the ids each names, plus the events held at the
+ * commit of each Mac's newest mark (a Mac's older commits are ancestors of its newer one, so
+ * their events are already in it; one `git show` per Mac, not per sleep). A mark from before the
+ * id lists, whose commit git cannot read, covers the events up to its own time. Null when no
+ * sleep has run yet.
+ */
+export function reviewedEventSet(contextRoot: string, fold: Fold): Set<string> | null {
+  if (fold.reviews.length === 0) return null;
+  const macOf = new Map<string, string>();
+  for (const e of fold.events) {
+    if (e.ev !== 'reviewed') continue;
+    macOf.set(e.eid, (e as RecordEvent & { coordinator?: { mac?: string | null } }).coordinator?.mac ?? '');
+  }
+  const out = new Set<string>();
+  const newest = new Map<string, ReviewMark>();
+  for (const r of fold.reviews) {
+    out.add(r.eid);
+    for (const x of r.reviewedEids ?? []) out.add(x);
+    newest.set(macOf.get(r.eid) ?? '', r); // oldest first: the last one of a Mac wins
+  }
+  const legacyCut = (r: ReviewMark): void => {
+    const at = Date.parse(r.at);
+    for (const e of fold.events) if (Date.parse(e.at) <= at) out.add(e.eid);
+  };
+  for (const r of newest.values()) {
+    const atCommit = eidsAtCommit(contextRoot, r.commit);
+    if (atCommit) for (const e of atCommit) out.add(e);
+    else if (!r.reviewedEids) legacyCut(r);
+  }
+  // A legacy mark (no id list) that is not its Mac's newest still covers what it covered.
+  for (const r of fold.reviews) if (!r.reviewedEids && !([...newest.values()].includes(r))) {
+    const atCommit = eidsAtCommit(contextRoot, r.commit);
+    if (atCommit) for (const e of atCommit) out.add(e); else legacyCut(r);
+  }
+  return out;
+}
+
+/**
+ * The signals the score reads from outside the state (D8): which events the review marks cover
+ * ({@link reviewedEventSet}), the brain-diff lines not in the latest mark's commit tree, and the
+ * owner-words lines since it. Never throws: what cannot be read counts as nothing.
  */
 export function reviewSignals(contextRoot: string, fold: Fold, state: Pick<SleepState, 'last_consolidated_at'>, opts: { home?: string } = {}): ScoreSignals {
   const out: ScoreSignals = {};
   const mark = fold.reviewed;
   if (mark) {
-    const reviewed = markedReviewedEids(fold);
-    const atCommit = eidsAtCommit(contextRoot, mark.commit);
-    if (atCommit) for (const e of atCommit) reviewed.add(e);
-    else {
-      // No git answer (no repo, a commit not here yet): the events up to the mark's own time count as seen.
-      const at = Date.parse(mark.at);
-      for (const e of fold.events) if (Date.parse(e.at) <= at) reviewed.add(e.eid);
-    }
-    reviewed.add(mark.eid);
-    out.reviewed = reviewed;
+    try { out.reviewed = reviewedEventSet(contextRoot, fold) ?? undefined; } catch { out.reviewed = new Set([mark.eid]); }
     try { out.brainDiffLines = brainDiffLinesSince(contextRoot, mark.commit); } catch { out.brainDiffLines = 0; }
   }
   try {
