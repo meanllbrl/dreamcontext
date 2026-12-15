@@ -90,9 +90,9 @@ describe('records fold (C4)', () => {
 
   it('a resolved one-time alert is never reopened by a later write', () => {
     const f = foldRecords([
-      w('alert:held-closes', 'Two tasks wait for your close', T(1), { kind: 'alert', alert: { for: 'person:mehmet' } }),
-      { eid: 'e-res', id: 'alert:held-closes', ev: 'resolve', at: T(2), by: 'person:mehmet', session: 's9', turn: 't3' },
-      w('alert:held-closes', 'Two tasks wait for your close', T(5), { kind: 'alert', alert: { for: 'person:mehmet' }, eid: 'e-late' } as Partial<RecordEvent>),
+      w('alert:held-closes', 'Two tasks wait for your close', T(1), { kind: 'alert', alert: { for: 'person:ada' } }),
+      { eid: 'e-res', id: 'alert:held-closes', ev: 'resolve', at: T(2), by: 'person:ada', session: 's9', turn: 't3' },
+      w('alert:held-closes', 'Two tasks wait for your close', T(5), { kind: 'alert', alert: { for: 'person:ada' }, eid: 'e-late' } as Partial<RecordEvent>),
     ]);
     const a = f.records.get('alert:held-closes')!;
     expect(a.status).toBe('resolved');

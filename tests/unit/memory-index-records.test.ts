@@ -30,7 +30,7 @@ describe('memory index reads the records fold (C4 readers)', () => {
       { eid: 'e3', id: 'r-old', ev: 'write', at: T(3), by: 'agent', kind: 'value', text: 'Sleep trigger: 60' },
       { eid: 'e4', id: 'r-new', ev: 'write', at: T(4), by: 'agent', kind: 'value', text: 'Sleep trigger: 100', supersedes: 'r-old' },
       { eid: 'e5', id: 'r-mine', ev: 'write', at: T(5), by: 'person:ali', kind: 'fact', text: 'Ali likes short replies', scope: 'person:ali' },
-      { eid: 'e6', id: 'alert:x', ev: 'write', at: T(6), by: 'sleep', kind: 'alert', text: 'Two tasks wait for your close', alert: { for: 'person:mehmet' } },
+      { eid: 'e6', id: 'alert:x', ev: 'write', at: T(6), by: 'sleep', kind: 'alert', text: 'Two tasks wait for your close', alert: { for: 'person:ada' } },
       { eid: 'e7', id: 'check:y', ev: 'write', at: T(7), by: 'sleep', kind: 'check', text: 'Look at paywall impact', every: '3d' },
     ];
     writeFileSync(join(root, RECORDS_REL), events.map(line).join(''));
@@ -40,7 +40,7 @@ describe('memory index reads the records fold (C4 readers)', () => {
   afterEach(() => { rmSync(root, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true }); });
 
   it('maps kinds to types, carries confidence, gates person records and alerts', () => {
-    const { records, notes } = buildMemoryIndex(root, { gate: 'mehmet', home });
+    const { records, notes } = buildMemoryIndex(root, { gate: 'ada', home });
     const byId = new Map(records.map((r) => [r.id, r]));
     expect(byId.get('r-fact1')!.type).toBe('reference');
     expect(byId.get('r-fact1')!.paths).toEqual(['engineering/release']);
@@ -52,7 +52,7 @@ describe('memory index reads the records fold (C4 readers)', () => {
     expect(byId.get('alert:x')!.type).toBe('check');
     expect(byId.get('check:y')!.type).toBe('check');
     expect(notes.filter((n) => n.includes('records'))).toEqual([]);
-    // Ali's own index holds his record, never Mehmet's alert.
+    // Ali's own index holds his record, never Ada's alert.
     const ali = new Map(buildMemoryIndex(root, { gate: 'ali', home }).records.map((r) => [r.id, r]));
     expect(ali.get('r-mine')!.scope).toBe('person:ali');
     expect(ali.has('alert:x')).toBe(false);
