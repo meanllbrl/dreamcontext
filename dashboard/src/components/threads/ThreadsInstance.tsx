@@ -17,8 +17,9 @@ import { PhoneNavHeader } from '../phone/glass/PhoneNavHeader';
 import { PhoneStrip } from '../phone/glass/PhoneStrip';
 import { GlassButton } from '../phone/glass/GlassButton';
 import { usePhoneEdgeBack } from '../phone/usePhoneEdgeBack';
+import { useIsNarrowWindow } from '../../hooks/useIsNarrowWindow';
 import {
-  EMPTY_FILTERS, localDay, pendingYes, phoneBack, phoneChannelChips, sayErrorKey, selectionGone,
+  EMPTY_FILTERS, THREAD_OVERLAY_PX, feedInFront, localDay, pendingYes, phoneBack, phoneChannelChips, sayErrorKey, selectionGone,
   type ChannelSel, type FeedFilterState, type FeedPost, type PhoneStep, type ThreadsTarget,
 } from './threadsModel';
 import '../sleepy/ChatPane.css';
@@ -116,6 +117,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
 
   const unreadQ = useThreadsUnreadQuery();
   const markSeen = useMarkThreadsSeen();
+  const overlayNarrow = useIsNarrowWindow(THREAD_OVERLAY_PX);
   const retryUnread = useRetryThreadsUnread();
   const summary = unreadQ.data;
   const channels = useMemo(() => summary?.channels ?? [], [summary]);
@@ -249,7 +251,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
         intro={channel ? <ChannelIntro channel={channel} onEdit={() => setDialog({ kind: 'details', edit: 'purpose' })} /> : undefined}
         holdSeen={effective.unreadOnly}
         onSeen={markSeen.mutateAsync}
-        watching={shown && (!phone || step === 'feed')}
+        watching={feedInFront({ shown, phone, step, openRef, narrow: overlayNarrow })}
         empty={effective.unreadOnly ? t('threads.feed.noUnread') : t('threads.feed.empty')}
         composer={channel?.archived ? undefined : <ChannelComposer key={channel?.id ?? 'all'} channel={channel ? { id: channel.id, name: channel.name } : null} short={phone} />}
       />

@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SEEN_DWELL_MS, SEEN_FLUSH_MS, SeenBatcher, inViewEnough } from '../../dashboard/src/hooks/useSeenPosts.js';
-import { firstUnreadRef, streamItems, unreadSignature, withSeenHeld, type FeedPost } from '../../dashboard/src/components/threads/threadsModel.js';
+import { feedInFront, firstUnreadRef, streamItems, unreadSignature, withSeenHeld, type FeedPost } from '../../dashboard/src/components/threads/threadsModel.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = (rel: string) => readFileSync(join(here, '../../dashboard/src', rel), 'utf8');
@@ -109,6 +109,20 @@ describe('the feed model', () => {
   });
 });
 
+describe('feedInFront', () => {
+  const base = { shown: true, phone: false, step: 'feed', openRef: null as string | null, narrow: false };
+  it('nothing counts while the feed is covered or in the background', () => {
+    expect(feedInFront(base)).toBe(true);
+    expect(feedInFront({ ...base, shown: false })).toBe(false);
+    // A wide desktop window shows the thread beside the feed; a narrow one lays it over the feed.
+    expect(feedInFront({ ...base, openRef: 'r1' })).toBe(true);
+    expect(feedInFront({ ...base, openRef: 'r1', narrow: true })).toBe(false);
+    expect(feedInFront({ ...base, narrow: true })).toBe(true);
+    expect(feedInFront({ ...base, phone: true, step: 'thread' })).toBe(false);
+    expect(feedInFront({ ...base, phone: true, step: 'feed', openRef: 'r1' })).toBe(true);
+  });
+});
+
 describe('the wiring', () => {
   it('the feed watches unread rows and the window marks them through one batch write', () => {
     const feed = src('components/threads/ThreadsFeed.tsx');
@@ -116,6 +130,7 @@ describe('the wiring', () => {
     expect(feed).toContain('seen={{ ref: post.ref, lastId: post.lastId }}');
     const inst = src('components/threads/ThreadsInstance.tsx');
     expect(inst).toContain('onSeen={markSeen.mutateAsync}');
+    expect(inst).toContain('watching={feedInFront({ shown, phone, step, openRef, narrow: overlayNarrow })}');
     const hooks = src('hooks/useThreads.ts');
     expect(hooks).toMatch(/seen: \(items[^]*api\.ownerPost[^]*'\/threads\/read', \{ items \}/);
   });

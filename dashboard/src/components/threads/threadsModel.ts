@@ -887,3 +887,13 @@ export function ownerWentState(went: OwnerWent): 'refused' | 'answered' | 'queue
 export function threadsReplyCount(lines: readonly ThreadsLine[]): number {
   return lines.filter((l) => l.kind === 'owner' || l.kind === 'agent' || l.kind === 'reply').length;
 }
+
+/** Is the feed in front of him, so a row on screen counts as seen (pure)? Not while Threads is in
+ *  the background, a phone thread is laid over the feed, or a desktop window at most
+ *  {@link THREAD_OVERLAY_PX} wide shows the open thread over it (threads.css). */
+export const THREAD_OVERLAY_PX = 900;
+export function feedInFront(v: { shown: boolean; phone: boolean; step: string; openRef: string | null; narrow: boolean }): boolean {
+  if (!v.shown) return false;
+  if (v.phone) return v.step === 'feed';
+  return !(v.openRef && v.narrow);
+}
