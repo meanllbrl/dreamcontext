@@ -31,5 +31,5 @@ export function AgentAudio({ url, title }: { url: string; title: string }) {
 
 /** Mounts the players for what `useInlineMedia` returned, inside the caller's own React tree. */
 export function InlineAudioPortals({ slots }: { slots: InlineAudioSlot[] }) {
-  return <>{slots.map((s) => createPortal(<AgentAudio url={s.url} title={s.title} />, s.host, s.url))}</>;
+  return <>{slots.map((s, i) => createPortal(<AgentAudio url={s.url} title={s.title} />, s.host, `${i}:${s.url}`))}</>;
 }
