@@ -126,6 +126,11 @@ switch (cmd) {
     await runAudit({ force: flag('--force'), maxUsd: Number(arg('--max-usd', '3')) });
     break;
   }
+  case 'audit-key': {
+    const { runKeyReview } = await import('./mine/key-review.mts');
+    await runKeyReview({ recallSrc: arg('--src', `${process.cwd()}/src`) });
+    break;
+  }
   case 'sleep': {
     const { runSleep } = await import('./runners/sleep.mts');
     await runSleep({ side: arg('--side', 'new'), brain: arg('--brain', brainKeys()[0]), pinN: flag('--pin-n'), maxUsd: Number(arg('--max-usd', '12')) });
@@ -166,6 +171,6 @@ switch (cmd) {
     break;
   }
   default:
-    console.error('commands: add | snapshot | side | run | grade | score | knownbad | mine | control | diff7668 | dups | guard | new-only | agent [probe] | latency | audit | sleep | basis | tgrade | funnel | report | night');
+    console.error('commands: add | snapshot | side | run | grade | score | knownbad | mine | control | diff7668 | dups | guard | new-only | agent [probe] | latency | audit | audit-key | sleep | basis | tgrade | funnel | report | night');
     process.exit(2);
 }

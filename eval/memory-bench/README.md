@@ -52,6 +52,7 @@ row).
 | `knownbad --side old [--suite quick\|full] [--brains k] [--only <arms>]` | the doctored-copy and wrapped-route arms on the suite their row is scored on (`titles-only` is derived from the plain runs of that suite; `core-blank` is quick only) |
 | `dups [--sides old,base] [--index-only]` | criterion 6: e5 near-twins in the index and per delivered context, Sonnet-labelled; the `plant-twins` arm |
 | `zt [--runs ids]` | re-answer criterion 1 from stored session-start texts (3 Haiku samples per text, cached per normalised text; `MEMORY_BENCH_ZT_SET=n` draws the n-th sample set, so each run carries its own answerer noise) |
+| `audit-key [--src <side src>]` | after `audit`: drops key questions whose answer is the live state of in-flight work (`dropped: "live"`) and re-checks every durable "not in brain" case on the section-level search's top 8 blocks (`flippedBy: "reaudit-sections"`); writes `cases/key-kind.json`, `cases/key-reaudit.json` |
 | `new-only --side <s> [--only 4,9,10,11,12] [--agent]` | the rows that need the new code |
 | `mine <real\|negative\|lineage\|lineage-text\|zero-tool\|history\|learnables\|seeded>` | case files under `<store>/cases/` (read-only on the brains) |
 | `control` | the owner's last 10 real sleeps per brain (tokens, wall, sub-agents), task lines per sleep, D8 fit -> `d8-weights.json` |

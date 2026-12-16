@@ -18,7 +18,8 @@
  * confidence prompt, deliver >= 1): 34-35/57 owner must files, 79-81% precision, silent 7-8/9.
  */
 import type { RecallTier } from './recall-cloud-config.js';
-import { bm25Search, docKey, type CorpusDoc, type QuestionField } from './recall.js';
+import { bm25Search, docKey, queryTermCount, strongRecallHit, tokenize, type CorpusDoc, type QuestionField } from './recall.js';
+import { headingPathAt } from './recall-sections.js';
 import { loadStatuses } from './overrides.js';
 import { isTerminal, type StatusDef } from './task-status.js';
 import type { E5State } from './embeddings/health.js';
@@ -178,6 +179,12 @@ export interface Shortlist {
   ms: number;
   /** The event scope of a turn (C5); absent off a turn and from an older server. */
   scope?: ShortlistScope;
+  /**
+   * A per-message turn with nothing worth a judge: no keyword hit passes the injection gate (a status or greeting
+   * turn: "devam et", "ne durumdayız", "selam"), no cloud channel and no record chain. The judge is skipped
+   * ({@link judgedRecall}). Absent off a turn and from an older server (the judge then runs, as before).
+   */
+  weak?: boolean;
 }
 
 /** The longest event path and the most core ids a shortlist request may carry (C5). */
@@ -229,7 +236,7 @@ export function shortlistFromWire(raw: unknown): Shortlist | null {
   const scope = sc && typeof sc === 'object' && strs(sc.paths) && typeof sc.confidence === 'number' && typeof sc.scoped === 'boolean'
     ? { scope: { paths: sc.paths, confidence: sc.confidence, scoped: sc.scoped } }
     : {};
-  return { keys: s.keys, strong: s.strong, channel: s.channel, ...e5, docs, ms: typeof s.ms === 'number' ? s.ms : 0, ...scope };
+  return { keys: s.keys, strong: s.strong, channel: s.channel, ...e5, docs, ms: typeof s.ms === 'number' ? s.ms : 0, ...scope, ...(s.weak === true ? { weak: true } : {}) };
 }
 
 /** Best-section similarity per doc over one dense index. */
@@ -293,6 +300,10 @@ export interface TurnParts {
   isTerminalKey: (key: string) => boolean;
   /** The keyword channel's raw score per key over the turn (the event scope's relevance floor reads it). */
   wordScores: Map<string, number>;
+  /** Section-level search: the best-matching heading block per key over the turn (a sectioned file's passage). */
+  sections: Map<string, [number, number]>;
+  /** At least one keyword hit of the turn passes the injection gate ({@link strongRecallHit}). */
+  wordStrong: boolean;
 }
 
 /**
@@ -311,8 +322,16 @@ export async function judgeTurnLists(query: string, prev: string | null, corpus:
   const wordHits = search(query);
   const words = wordHits.map((h) => docKey(h.doc));
   const wordScores = new Map<string, number>();
-  for (const h of wordHits) { const k = docKey(h.doc); if (!wordScores.has(k)) wordScores.set(k, h.score); }
+  const sections = new Map<string, [number, number]>();
+  for (const h of wordHits) {
+    const k = docKey(h.doc);
+    if (!wordScores.has(k)) wordScores.set(k, h.score);
+    if (h.section && !sections.has(k)) sections.set(k, h.section);
+  }
   const wordsPrev = q2 ? search(q2).map((h) => docKey(h.doc)) : [];
+  const qTerms = queryTermCount(query);
+  // A long file is judged by its best block too: its whole-file score is diluted by its length (section-level search).
+  const wordStrong = wordHits.some((h) => strongRecallHit({ ...h, score: Math.max(h.score, h.sectionScore ?? 0) }, qTerms));
 
   const excluded = new Set(DENSE_EXCLUDED_TYPES);
   const ranked = (sims: Map<string, { sim: number; seq: number }>): string[] => [...sims]
@@ -370,7 +389,7 @@ export async function judgeTurnLists(query: string, prev: string | null, corpus:
     defs ??= loadStatuses(root);
     return isTerminal(defs, d.status);
   };
-  return { lists: { words, wordsPrev, dense }, cloud, cloudPrev, channel, seq, e5, isTerminalKey, wordScores };
+  return { lists: { words, wordsPrev, dense }, cloud, cloudPrev, channel, seq, e5, isTerminalKey, wordScores, sections, wordStrong };
 }
 
 /**
@@ -423,13 +442,17 @@ export async function judgeShortlist(query: string, prev: string | null, corpus:
       type: d.type, path: d.path, relPath: d.relPath, slug: d.slug, title: d.title,
       description: d.description ?? '', tags: d.tags, bodyChars: d.body.length,
       // A record with a chain is read as its chain (D17): the current value, then what it replaced and why.
-      section: chain ? { heading: '', text: chain.join('\n').slice(0, PASSAGE_CHARS) } : passageOf(d, query, p.seq.get(k) ?? null),
+      section: chain ? { heading: '', text: chain.join('\n').slice(0, PASSAGE_CHARS) } : passageOf(d, query, p.seq.get(k) ?? null, p.sections.get(k) ?? null),
       ...(typeof m?.confidence === 'number' ? { confidence: m.confidence } : {}),
       ...(m?.lastConfirmedAt ? { lastConfirmedAt: m.lastConfirmedAt } : {}),
       ...(chain ? { chain } : {}),
     }]);
   }
-  return { keys, strong, channel: p.channel, e5: p.e5, docs, ms: Date.now() - t0, ...(scope ? { scope } : {}) };
+  // The judge-skip rule (plan hafiza-iyilestirme step 2): measured on 190 real owner turns of 7 days it held on 22
+  // (12%), every one a status or greeting turn, each saving the ~5 s judge call; on the bench's 244 memory
+  // questions it held on 4: the judge picked nothing on three and one file on the fourth ("devam et düzenlemelere").
+  const weak = !!o.turn && p.channel !== 'voyage' && !p.wordStrong && chains.size === 0;
+  return { keys, strong, channel: p.channel, e5: p.e5, docs, ms: Date.now() - t0, ...(scope ? { scope } : {}), ...(weak ? { weak } : {}) };
 }
 
 /** The search text of a turn: his words, then the subject the turn points at (judgedRecall's rule). */
@@ -438,8 +461,12 @@ export function judgedSearchOf(query: string, about: string | null | undefined):
   return { search: a ? (query.trim() ? `${query}\n${a}` : a) : query, about: a };
 }
 
-/** The section of `doc` the judge reads: the chunk at `seq` when given, else the query's best word match. */
-export function passageOf(doc: CorpusDoc, query: string, seq: number | null): { heading: string; text: string } {
+/**
+ * The section of `doc` the judge reads: the dense channel's chunk at `seq` when given, else the heading block the
+ * keyword search ranked it by (`section`, section-level search), else the query's best word match.
+ */
+export function passageOf(doc: CorpusDoc, query: string, seq: number | null, section: [number, number] | null = null): { heading: string; text: string } {
+  if (seq === null && section) return sectionPassage(doc, query, section);
   const chunks: Chunk[] = chunkDoc(doc.title, doc.body, doc.description);
   const chunk = (seq !== null ? chunks.find((c) => c.seq === seq) : undefined) ?? pickBestChunkLexical(chunks, query);
   let text = chunk?.text ?? doc.body;
@@ -456,6 +483,30 @@ export function passageOf(doc: CorpusDoc, query: string, seq: number | null): { 
     }
   }
   return { heading: path.filter(Boolean).join(' > '), text: text.replace(/\s+/g, ' ').trim().slice(0, PASSAGE_CHARS) };
+}
+
+/**
+ * A heading block as the judge's passage: its heading path, then its text; a block longer than the passage starts
+ * at the window of lines that holds the most query words (the answer is rarely the block's first line).
+ */
+export function sectionPassage(doc: CorpusDoc, query: string, section: [number, number]): { heading: string; text: string } {
+  const heading = headingPathAt(doc.body, section[0]);
+  const lines = doc.body.slice(section[0], section[1]).split('\n');
+  if (lines.length && /^#{1,6}\s/.test(lines[0].trim())) lines.shift();
+  let from = 0;
+  const flat = lines.join(' ').replace(/\s+/g, ' ').trim();
+  if (flat.length > PASSAGE_CHARS) {
+    const q = new Set(tokenize(query));
+    const hitsOf = lines.map((l) => tokenize(l).filter((t) => q.has(t)).length);
+    let best = -1;
+    for (let i = 0; i < lines.length; i++) {
+      let n = 0;
+      let chars = 0;
+      for (let j = i; j < lines.length && chars < PASSAGE_CHARS; j++) { n += hitsOf[j]; chars += lines[j].length + 1; }
+      if (n > best) { best = n; from = i; }
+    }
+  }
+  return { heading, text: lines.slice(from).join(' ').replace(/\s+/g, ' ').trim().slice(0, PASSAGE_CHARS) };
 }
 
 /** One delivered file. */
@@ -541,6 +592,8 @@ export async function judgedRecall(query: string, prev: string | null, corpus: C
   const wouldSkip = nothingNew(sl.strong, inContext, passedOver);
   const keys = sl.keys.filter((k) => !inContext.has(k));
   if (keys.length === 0) return { ...base, outcome: sl.keys.length ? 'nothing_new' : 'no_candidates', hits: [], shown: [], wouldSkip: sl.keys.length > 0 };
+  // A turn no keyword hit answers (a status or greeting turn): nothing to judge, no model call.
+  if (sl.weak && !o.search && !o.forceJudge) return { ...base, outcome: 'no_candidates', hits: [], shown: [], wouldSkip: false, cause: 'weak_turn' };
   if (wouldSkip && !o.forceJudge) return { ...base, outcome: 'nothing_new', hits: [], shown: [], wouldSkip };
 
   const byKey = new Map(sl.docs);

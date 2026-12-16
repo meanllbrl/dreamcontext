@@ -1,0 +1,138 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { bm25Search, buildCorpus, buildFields, docKey, sectionTermCounts, tokenize } from '../../src/lib/recall.js';
+import { buildCorpusCached, resetCorpusCacheMemo } from '../../src/lib/recall-corpus-cache.js';
+import { SECTION_DOC_MIN_TOKENS, headingPathAt, headingSpans, sectionBody } from '../../src/lib/recall-sections.js';
+import { judgeShortlist, judgedRecall, passageOf } from '../../src/lib/recall-judged.js';
+
+vi.mock('../../src/lib/embeddings/embedder.js', () => ({
+  EMBED_MODEL: 'test-model',
+  EMBED_DIMS: 4,
+  embeddingsAvailable: vi.fn(async () => false),
+  embedPassages: vi.fn(),
+  embedQuery: vi.fn(async () => null),
+  isEmbedModelDownloaded: vi.fn(() => false),
+}));
+
+/** Filler prose with no query words: `n` sentences. */
+const filler = (n: number, seed: string): string => Array.from({ length: n }, (_, i) => `${seed} paragraph ${i} covers routine notes about meetings agendas reviews summaries`).join('\n');
+
+/** A long task card: many unrelated sections and ONE that answers the query. */
+function longCard(): string {
+  const parts: string[] = [];
+  for (let i = 0; i < 12; i++) parts.push(`## Wave ${i}\n${filler(8, `wave${i}`)}`);
+  parts.splice(7, 0, '## Voice model decision\nThe speech voice moved from the Texas Pitch model to Fish with a fallback; the owner asked for a more natural first voice.');
+  return parts.join('\n\n');
+}
+
+describe('section split', () => {
+  it('splits on headings but never inside a code fence', () => {
+    const body = '# A\ntext\n```\n# not a heading\n```\n## B\nmore';
+    const spans = headingSpans(body);
+    expect(spans.map(([s, e]) => body.slice(s, e).split('\n')[0])).toEqual(['# A', '## B']);
+  });
+
+  it('a short body is one unit: no spans, the same tokens as a whole-body tokenize', () => {
+    const body = '## One\nshort words here\n## Two\nmore short words';
+    const r = sectionBody(body, tokenize);
+    expect(r.spans).toEqual([]);
+    expect(r.tokens).toEqual(tokenize(body));
+  });
+
+  it('a long body gets spans whose tokens line up with the doc tokens', () => {
+    const body = longCard();
+    const f = buildFields({ slug: 'card', title: 'Phone app card', description: 'desc', tags: ['tagword'], body });
+    expect(f.tokens.length).toBeGreaterThan(SECTION_DOC_MIN_TOKENS);
+    expect(f.sections.length % 4).toBe(0);
+    expect(f.sections.length / 4).toBeGreaterThan(2);
+    for (let i = 0; i < f.sections.length; i += 4) {
+      const [ts, te, cs, ce] = f.sections.slice(i, i + 4);
+      expect(f.tokens.slice(ts, te)).toEqual(tokenize(body.slice(cs, ce)));
+    }
+    // The prefix (title, description, tags) is outside every section.
+    expect(f.sections[0]).toBe(tokenize('Phone app card').length + tokenize('desc').length + tokenize('tagword').length);
+  });
+
+  it('names the heading path of a block', () => {
+    const body = '# Top\n## Mid\n### Leaf\ntext';
+    expect(headingPathAt(body, body.indexOf('### Leaf'))).toBe('Top > Mid > Leaf');
+  });
+});
+
+describe('section-level ranking', () => {
+  let dir: string;
+  let root: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'dc-sections-'));
+    root = join(dir, 'proj', '_dream_context');
+    mkdirSync(join(root, 'state'), { recursive: true });
+    mkdirSync(join(root, 'knowledge'), { recursive: true });
+    writeFileSync(join(root, 'state', 'phone-card.md'), `---\nname: phone-card\ndescription: phone app work\nstatus: in_progress\n---\n${longCard()}\n`);
+    // Short files that only mention the words in passing.
+    for (let i = 0; i < 6; i++) writeFileSync(join(root, 'knowledge', `note-${i}.md`), `---\nname: note-${i}\ndescription: note\n---\n## Note\nA model was mentioned once; voice settings ${i}.\n`);
+    resetCorpusCacheMemo();
+  });
+  afterEach(() => { resetCorpusCacheMemo(); rmSync(dir, { recursive: true, force: true }); });
+
+  it('ranks a long file by its answering block, and the snippet comes from that block', () => {
+    const corpus = buildCorpus(root);
+    const hits = bm25Search('Texas Pitch voice model Fish', corpus, 10);
+    expect(hits[0].doc.slug).toBe('phone-card');
+    expect(hits[0].section).toBeDefined();
+    expect(hits[0].snippet).toContain('§ Voice model decision');
+    expect(hits[0].snippet).toContain('Fish');
+  });
+
+  it('`.score` (the hook gates) stays the whole file\'s raw BM25', () => {
+    const corpus = buildCorpus(root);
+    const card = corpus.find((d) => d.slug === 'phone-card')!;
+    const withSections = bm25Search('Texas Pitch voice model Fish', corpus, 10).find((h) => h.doc === card)!;
+    const { sections: _s, ...plain } = card;
+    const without = bm25Search('Texas Pitch voice model Fish', corpus.map((d) => (d === card ? (plain as typeof card) : d)), 10).find((h) => h.doc.slug === 'phone-card')!;
+    expect(withSections.score).toBeCloseTo(without.score, 10);
+    expect(withSections.rankScore).toBeGreaterThan(without.rankScore);
+  });
+
+  it('a cache-revived doc counts section terms from its token ids exactly as a fresh one', () => {
+    const fresh = buildCorpus(root).find((d) => d.slug === 'phone-card')!;
+    buildCorpusCached(root); // writes the cache
+    resetCorpusCacheMemo();
+    const revived = buildCorpusCached(root).find((d) => d.slug === 'phone-card')!;
+    expect(typeof revived.tokenIds).toBe('function');
+    const terms = tokenize('Texas Pitch voice model Fish meetings');
+    expect(Array.from(sectionTermCounts(revived, terms)!)).toEqual(Array.from(sectionTermCounts(fresh, terms)!));
+    const a = bm25Search('Texas Pitch voice model Fish', buildCorpusCached(root), 5).map((h) => [docKey(h.doc), h.rankScore.toFixed(6), h.section]);
+    const b = bm25Search('Texas Pitch voice model Fish', buildCorpus(root), 5).map((h) => [docKey(h.doc), h.rankScore.toFixed(6), h.section]);
+    expect(a).toEqual(b);
+  });
+
+  it('the judge reads the ranked block as the passage', async () => {
+    const corpus = buildCorpus(root);
+    const sl = await judgeShortlist('Texas Pitch voice model Fish', null, corpus, root, { turn: true });
+    const card = new Map(sl.docs).get('task/phone-card')!;
+    expect(card.section.heading).toBe('Voice model decision');
+    expect(card.section.text).toContain('Fish');
+    // Without a ranked block the old rule still answers.
+    expect(passageOf(corpus.find((d) => d.slug === 'phone-card')!, 'Fish', null).text.length).toBeGreaterThan(0);
+  });
+
+  it('skips the judge on a turn no keyword hit answers, and only on a turn', async () => {
+    const corpus = buildCorpus(root);
+    // One common word: candidates exist, none passes the gate (a short turn must match two terms).
+    const weak = await judgeShortlist('meetings', null, corpus, root, { turn: true });
+    expect(weak.keys.length).toBeGreaterThan(0);
+    expect(weak.weak).toBe(true);
+    const run = vi.fn();
+    const r = await judgedRecall('meetings', null, corpus, root, { turn: true, shortlist: weak, judge: { run } as never });
+    expect(r.outcome).toBe('no_candidates');
+    expect(r.cause).toBe('weak_turn');
+    expect(run).not.toHaveBeenCalled();
+    const strong = await judgeShortlist('Texas Pitch voice model Fish', null, corpus, root, { turn: true });
+    expect(strong.weak).toBeUndefined();
+    // An agent's own search never skips.
+    const search = await judgeShortlist('meetings', null, corpus, root, {});
+    expect(search.weak).toBeUndefined();
+  });
+});
