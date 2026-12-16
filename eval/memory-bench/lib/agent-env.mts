@@ -113,7 +113,7 @@ export function bashAllowed(cmd: string): boolean {
 }
 
 export function parseAnswerLine(text: string): string | null {
-  const m = /(?:^|\n)\s*\**ANSWER\**\s*:\s*([\s\S]*?)\s*$/i.exec(text);
+  const m = /(?:^|\n)\s*\**ANSWER\**\s*:\s*\**\s*([\s\S]*?)\s*$/i.exec(text);
   return m ? m[1].trim().slice(0, 2000) : null;
 }
 
