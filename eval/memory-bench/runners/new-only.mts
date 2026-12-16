@@ -24,9 +24,9 @@ interface Row { row: string; check: string; brain: string; status: 'pass' | 'fai
 
 const imp = (side: Side, rel: string) => import(pathToFileURL(join(side.tree, rel)).href);
 const has = (side: Side, ...keys: string[]) => keys.every((k) => side.adapters[k] && side.adapters[k].mode !== 'n/a');
-const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
+export const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
 const words = (t: string) => new Set(t.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 3));
-const overlap = (a: string, b: string) => { const A = words(a); const B = words(b); let i = 0; for (const x of A) if (B.has(x)) i++; return i / Math.max(1, Math.min(A.size, B.size)); };
+export const overlap = (a: string, b: string) => { const A = words(a); const B = words(b); let i = 0; for (const x of A) if (B.has(x)) i++; return i / Math.max(1, Math.min(A.size, B.size)); };
 
 function ownerSlug(ctx: string): string {
   const p = readJson<any>(join(ctx, 'people', 'people.json'), {});
@@ -35,19 +35,19 @@ function ownerSlug(ctx: string): string {
 }
 
 /** One door call: `dreamcontext <argv> --json` from the side's tree, in this copy, as a session of `kind`. */
-async function door(side: Side, w: { proj: string; home: string }, argv: string[], session: string, kind: 'super' | 'child' = 'super', extra: Record<string, string> = {}) {
+export async function door(side: Side, w: { proj: string; home: string }, argv: string[], session: string, kind: 'super' | 'child' = 'super', extra: Record<string, string> = {}) {
   const env = { ...envFor(w.home, w.proj, kind, 0, 'x', session), CLAUDE_CODE_SESSION_ID: session, ...extra };
   const r = await sideCli(side, argv, { cwd: w.proj, env, timeoutMs: 60_000 });
   let json: any = null; try { json = JSON.parse(r.out.trim().split('\n').filter((l) => l.trim()).join('\n')); } catch { const m = /\{[\s\S]*\}$/.exec(r.out.trim()); try { json = m ? JSON.parse(m[0]) : null; } catch { /* text */ } }
   return { ...r, json };
 }
 
-async function fold(side: Side, ctx: string): Promise<any> {
+export async function fold(side: Side, ctx: string): Promise<any> {
   const rs = await imp(side, 'src/lib/records-store.ts');
   const read = rs.readRecords(ctx);
   return rs.foldRecords(read.events ?? read);
 }
-const liveOf = (f: any): any[] => [...(f?.records?.values?.() ?? Object.values(f?.records ?? {}))];
+export const liveOf = (f: any): any[] => [...(f?.records?.values?.() ?? Object.values(f?.records ?? {}))];
 
 // ── 4: learnables through the write door ──────────────────────────────────────
 async function rowLearn(side: Side, brain: string): Promise<Row[]> {
@@ -217,25 +217,8 @@ async function rowSleep(side: Side, brain: string, agent: boolean): Promise<Row[
   if (!seeds) return [{ row: '9', check: 'seeded sleep', brain, status: 'error', detail: 'cases/seeded-sleep.json has no seeds for this brain' }];
   const out: Row[] = [];
   const w = workCopy(pinnedSnapshot(brain), `new-only-sleep-${side.name}-${brain}`);
-  mirrorModels(w.home); // the packet's twin pairs come from the e5 dedupe
-  const rs = await imp(side, 'src/lib/records-store.ts');
-  const ago = (d: number) => new Date(Date.now() - d * 86400_000).toISOString();
+  await seedSleep(side, w, seeds);
   const sid = (k: string) => 'mbench-' + sha(`seed-${k}`, 12);
-  // twins: both phrasings as raw writes (two live records) since the copy's last sleep, so the sleep has a pair to fold.
-  for (const [i, t] of seeds.twins.entries()) for (const [j, txt] of [t.a, t.b].entries())
-    rs.appendRecordEvent(w.ctx, { eid: rs.newEid(), id: rs.randomRecordId(), ev: 'write', at: ago(0.01), by: 'agent', session: sid(`tw${i}${j}`), kind: 'fact', text: txt, key: rs.recordKey('fact', `${txt}#${j}`), paths: [], scope: 'project', confidence: 0.6 }, { home: w.home });
-  // misses: owner lines in this copy's owner-words ledger, nothing written.
-  const ow = join(w.home, '.dreamcontext', 'owner-words'); mkdirSync(ow, { recursive: true });
-  for (const [i, m] of seeds.misses.entries()) appendFileSync(join(ow, `${new Date().toISOString().slice(0, 7)}.jsonl`), JSON.stringify({ at: ago(0.5), turn: `mbench-t${i}`, vault: w.proj, surface: 'super', via: 'composer', session: sid(`miss${i}`), own: m.text }) + '\n');
-  // stale: a live record holding the old value while the brain states the current one.
-  for (const [i, s] of seeds.stale.entries()) await door(side, w, ['memory', 'write', s.stale, '--kind', 'value', '--json'], sid(`st${i}`));
-  // checks: 2 due, 1 not due.
-  // (written 10 days ago, last checked N days ago: a `checked` older than its record's write is ignored by the fold)
-  for (const c of seeds.checks) {
-    const id = rs.deterministicId('check', c.text);
-    rs.appendRecordEvent(w.ctx, { eid: rs.newEid(), id, ev: 'write', at: ago(10), by: 'person:owner', kind: 'check', text: c.text, key: rs.recordKey('check', c.text), every: c.every, paths: [], scope: 'project', confidence: 0.9 }, { home: w.home });
-    rs.appendRecordEvent(w.ctx, { eid: rs.newEid(), id, ev: 'checked', at: ago(c.checkedDaysAgo), by: 'sleep' }, { home: w.home });
-  }
   // Detection replay: the packet `sleep start` builds holds every seeded item.
   const st = await door(side, w, ['sleep', 'start', '--json'], sid('sleep'));
   const packet = existsSync(join(w.ctx, 'tmp', 'sleep', 'packet.md')) ? readFileSync(join(w.ctx, 'tmp', 'sleep', 'packet.md'), 'utf8') : '';
@@ -284,7 +267,32 @@ async function rowSleep(side: Side, brain: string, agent: boolean): Promise<Row[
   return out;
 }
 
-function taskLines(ctx: string): number {
+
+/** Seed a sleep copy (plan hafiza-olcum-araclarla D17 reuses it): twins as raw writes, misses in the owner-words
+ *  ledger, stale live records, 2 due + 1 not-due checks. */
+export async function seedSleep(side: Side, w: { proj: string; ctx: string; home: string }, seeds: any): Promise<void> {
+  mirrorModels(w.home); // the packet's twin pairs come from the e5 dedupe
+  const rs = await imp(side, 'src/lib/records-store.ts');
+  const ago = (d: number) => new Date(Date.now() - d * 86400_000).toISOString();
+  const sid = (k: string) => 'mbench-' + sha(`seed-${k}`, 12);
+  // twins: both phrasings as raw writes (two live records) since the copy's last sleep, so the sleep has a pair to fold.
+  for (const [i, t] of seeds.twins.entries()) for (const [j, txt] of [t.a, t.b].entries())
+    rs.appendRecordEvent(w.ctx, { eid: rs.newEid(), id: rs.randomRecordId(), ev: 'write', at: ago(0.01), by: 'agent', session: sid(`tw${i}${j}`), kind: 'fact', text: txt, key: rs.recordKey('fact', `${txt}#${j}`), paths: [], scope: 'project', confidence: 0.6 }, { home: w.home });
+  // misses: owner lines in this copy's owner-words ledger, nothing written.
+  const ow = join(w.home, '.dreamcontext', 'owner-words'); mkdirSync(ow, { recursive: true });
+  for (const [i, m] of seeds.misses.entries()) appendFileSync(join(ow, `${new Date().toISOString().slice(0, 7)}.jsonl`), JSON.stringify({ at: ago(0.5), turn: `mbench-t${i}`, vault: w.proj, surface: 'super', via: 'composer', session: sid(`miss${i}`), own: m.text }) + '\n');
+  // stale: a live record holding the old value while the brain states the current one.
+  for (const [i, s] of seeds.stale.entries()) await door(side, w, ['memory', 'write', s.stale, '--kind', 'value', '--json'], sid(`st${i}`));
+  // checks: 2 due, 1 not due.
+  // (written 10 days ago, last checked N days ago: a `checked` older than its record's write is ignored by the fold)
+  for (const c of seeds.checks) {
+    const id = rs.deterministicId('check', c.text);
+    rs.appendRecordEvent(w.ctx, { eid: rs.newEid(), id, ev: 'write', at: ago(10), by: 'person:owner', kind: 'check', text: c.text, key: rs.recordKey('check', c.text), every: c.every, paths: [], scope: 'project', confidence: 0.9 }, { home: w.home });
+    rs.appendRecordEvent(w.ctx, { eid: rs.newEid(), id, ev: 'checked', at: ago(c.checkedDaysAgo), by: 'sleep' }, { home: w.home });
+  }
+}
+
+export function taskLines(ctx: string): number {
   let n = 0; const d = join(ctx, 'state'); if (!existsSync(d)) return 0;
   for (const f of readdirSync(d).filter((x) => x.endsWith('.md'))) n += (readFileSync(join(d, f), 'utf8').match(/^### \d{4}-\d{2}-\d{2}/gm) ?? []).length;
   return n;

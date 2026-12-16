@@ -23,7 +23,9 @@ export interface BrainRun { brain: string; snapshot: string; startedAt: string; 
 /** Criterion 1's test-taker: Haiku answers the six questions from ONE session-start text, nothing else.
  *  ZT_SAMPLES answers per text (the score is their mean: one Haiku sample swung a surface by a whole point),
  *  cached by the text with its wall-clock lines normalised, so an unchanged context gets the same answers. */
-export const ZT_SAMPLES = 3;
+export const ZT_SAMPLES = 2;
+/** 1u's answerer (plan hafiza-olcum-araclarla D7): Sonnet, 2 samples (Haiku's samples swung row 1 by a whole point). */
+export const ZT_MODEL: 'haiku' | 'sonnet' = 'sonnet';
 const ZT_CACHE = join(SCRATCH, 'zt-cache');
 const ztNorm = (t: string) => t.replace(/\b\d+\s?(m|min|h|s|sec|minutes|hours)\b/g, 'N$1').replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z?/g, 'T');
 export async function zeroToolAnswers(text: string): Promise<Record<string, string[]>> {
@@ -33,13 +35,13 @@ export async function zeroToolAnswers(text: string): Promise<Record<string, stri
 <context>${quote(text.slice(0, 60000))}</context>
 Questions: ${quote(z.questions)}
 Answer with ONE JSON object and nothing else: {"<question id>": "<answer>", ...}`;
-  const key = sha(ztNorm(text) + JSON.stringify(z.questions), 20);
+  const key = sha(ztNorm(text) + JSON.stringify(z.questions) + ZT_MODEL, 20);
   const samples = await Promise.all(Array.from({ length: ZT_SAMPLES }, async (_, k) => {
     // MEMORY_BENCH_ZT_SET=n draws the n-th set of samples (its own cache files): a run's C1 then carries its own Haiku noise.
     const p = join(ZT_CACHE, `${key}-${k + ZT_SAMPLES * Number(process.env.MEMORY_BENCH_ZT_SET ?? 0)}.json`);
     if (existsSync(p)) return readJson<Record<string, string>>(p, {});
     let a: Record<string, string> = {};
-    try { a = await askJson('haiku', prompt, 'run:zero-tool-answer'); } catch { return {}; }
+    try { a = await askJson(ZT_MODEL, prompt, 'run:zero-tool-answer'); } catch { return {}; }
     mkdirSync(ZT_CACHE, { recursive: true }); writeFileSync(p, JSON.stringify(a));
     return a;
   }));
@@ -61,7 +63,7 @@ export async function reanswerZeroTool(filter: (id: string) => boolean): Promise
   return n;
 }
 
-export interface RunRecord { id: string; side: string; sideCommit: string; suite: string; arm: string | null; tag: string | null; at: string; minutes: number; brains: BrainRun[] }
+export interface RunRecord { id: string; side: string; sideCommit: string; suite: string; arm: string | null; tag: string | null; at: string; minutes: number; brains: BrainRun[]; basis?: string }
 
 const PINS = join(STORE, 'pins.json');
 /** The frozen snapshot each brain is measured on (pinned once so every side and run reads the same copy). */
@@ -157,19 +159,20 @@ export async function sessionStarts(side: Side, w: { proj: string; home: string 
   return out;
 }
 
-export interface RunOpts { side: string; suite: 'quick' | 'full'; brains: string[]; arm: string | null; tag: string | null; only: string | null; sets?: string[]; surfaces?: string[] }
+export interface RunOpts { side: string; suite: 'quick' | 'full'; brains: string[]; arm: string | null; tag: string | null; only: string | null; sets?: string[]; surfaces?: string[]; basis?: string }
 
 export async function runSuite(o: RunOpts): Promise<RunRecord> {
   const side = getSide(o.side);
   const t0 = Date.now();
-  const id = `${o.side}-${o.suite}-${o.arm ?? 'plain'}-${o.tag ?? new Date().toISOString().replace(/[:.]/g, '').slice(0, 15)}`;
+  const id = `${o.side}-${o.suite}-${o.arm ?? 'plain'}-${o.tag ?? new Date().toISOString().replace(/[:.]/g, '').slice(0, 15)}${o.basis && o.basis !== 'R' ? `-${o.basis}` : ''}`;
+  const { basisSnapshot } = await import('../runners/agent.mts');
   setSpendTag(id);
-  const rec: RunRecord = { id, side: side.name, sideCommit: side.commit, suite: o.suite, arm: o.arm, tag: o.tag, at: new Date().toISOString(), minutes: 0, brains: [] };
+  const rec: RunRecord = { id, side: side.name, sideCommit: side.commit, suite: o.suite, arm: o.arm, tag: o.tag, at: new Date().toISOString(), minutes: 0, brains: [], basis: o.basis ?? 'R' };
   const jobsN = Number(process.env.MEMORY_BENCH_JOBS ?? 8);
   // Brains run side by side: each has its own copy, home and route server.
   await Promise.all(o.brains.map(async (brain) => {
     const startedMs = Date.now();
-    const snap = pinnedSnapshot(brain);
+    const snap = basisSnapshot(brain, o.basis ?? 'R');
     const w = workCopy(snap, `${id}-${brain}`);
     writeFileSync(join(w.dir, 'clock'), snap.createdAt); // the side's clock = the snapshot's moment (core.benchEnv)
     if (o.arm && DOCTORED_ARMS.includes(o.arm)) doctor(o.arm, w.ctx, brain);
@@ -229,4 +232,42 @@ export async function runSuite(o: RunOpts): Promise<RunRecord> {
   writeJson(join(STORE, 'runs', `${id}.json`), rec);
   console.log(`wrote <store>/runs/${id}.json (${rec.minutes} min)`);
   return rec;
+}
+
+// ── single-message latency (plan hafiza-olcum-araclarla D10, C7) ──────────────────────────────────────────────
+
+/** `bench latency --side <s> [--n 5|10]`: messages ONE at a time on a warm route server, brains one after the other.
+ *  Per turn: the hook's ms, and the in-hook model call's ms from the guard shim's call log. Plus one session start. */
+export async function runLatency(o: { side: string; brains: string[]; n: number }): Promise<any> {
+  const side = getSide(o.side);
+  const out: any = { side: side.name, commit: side.commit, at: new Date().toISOString(), brains: {} };
+  for (const brain of o.brains) {
+    const snap = pinnedSnapshot(brain);
+    const w = workCopy(snap, `latency-${side.name}-${brain}`);
+    writeFileSync(join(w.dir, 'clock'), snap.createdAt);
+    const log = join(w.dir, 'model-calls.jsonl');
+    const route = await startRoute(side, w.ctx, w.home, null);
+    try {
+      const ss = await sessionStarts(side, w, brain, `latency-${side.name}`, route.port, ['super']);
+      const cases = loadCases('real', brain).filter((c: any) => c.needsMemory).slice(0, o.n);
+      const turns: any[] = [];
+      for (const c of cases) {
+        const sid = `mbench-${sha(`lat-${side.name}-${brain}-${c.id}`, 12)}`;
+        const input = JSON.stringify({ session_id: sid, transcript_path: '/dev/null', cwd: w.proj, hook_event_name: 'UserPromptSubmit', prompt: c.prompt ?? c.words });
+        const t0 = Date.now();
+        const r = await sideCli(side, ['hook', 'user-prompt-submit'], { cwd: w.proj, env: { ...envFor(w.home, w.proj, 'super', route.port, brain, sid), MEMORY_BENCH_CALL_LOG: log }, input, timeoutMs: 150_000 });
+        const t1 = Date.now();
+        const calls = (existsSync(log) ? readFileSync(log, 'utf8').split('\n') : []).filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } })
+          .filter((x: any) => x && x.start >= t0 - 50 && x.end <= t1 + 50);
+        turns.push({ case: c.id, ms: r.ms, exit: r.code, modelMs: calls.reduce((a: number, x: any) => a + Number(x.ms), 0), modelCalls: calls.length });
+      }
+      const ms = turns.map((t) => t.ms).sort((a, b) => a - b);
+      const q = (p: number) => ms.length ? ms[Math.min(ms.length - 1, Math.ceil(p * ms.length) - 1)] : null;
+      const model = turns.reduce((a, t) => a + t.modelMs, 0); const tot = turns.reduce((a, t) => a + t.ms, 0);
+      out.brains[brain] = { snapshot: snap.id, sessionStartMs: ss[0]?.ms ?? null, p50: q(0.5), p95: q(0.95), modelShare: tot ? Math.round((1000 * model) / tot) / 10 : null, modelCallsPerTurn: turns.length ? turns.reduce((a, t) => a + t.modelCalls, 0) / turns.length : null, turns };
+      console.log(`[latency ${side.name}] ${brain}: p50 ${out.brains[brain].p50} ms, p95 ${out.brains[brain].p95} ms, model ${out.brains[brain].modelShare}% of hook time, session start ${out.brains[brain].sessionStartMs} ms`);
+    } finally { await route.stop(); }
+  }
+  writeJson(join(STORE, 'results', `latency-${side.name}.json`), out);
+  return out;
 }

@@ -1,0 +1,130 @@
+// `bench sleep --side <s> --brain <k> [--pin-n]` (plan hafiza-olcum-araclarla D17, C11; `bench basis N` = with --pin-n):
+// ONE sleep of the side on a seeded copy of basis R (the seeded-sleep set: 5 twins, 5 misses, 5 stale, 2 due + 1
+// not-due checks), through the side's own entry, headless, Opus, the side's CLI first on PATH with the copy's fake
+// HOME. Recorded: wall, tokens and $ (every assistant message of the main agent and its sub-agents, deduped by
+// message id, from the stream), sub-agents started, per-agent wall and tokens, seeded items handled (S4, checked on
+// the copy after the run), owner questions, and the ownership guard. A sleep that asks the owner a question or fails
+// its guard is a failed run, never a value. --pin-n snapshots the slept copy as basis N (pins-N.json).
+// The old side's sleep is not run tonight (Super's call, 2026-12-16): old's S values come from the owner's last 10
+// real sleeps (`bench control`), printed beside new's as the comparison, with that caveat.
+import { spawn } from 'node:child_process';
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { NODE, SCRATCH, STORE, benchEnv, guardBin, readJson, sha, tsxCli, writeJson } from '../lib/core.mts';
+import { getSide } from '../lib/sides.mts';
+import { pinnedSnapshot } from '../lib/run.mts';
+import { workCopy, type SnapshotInfo } from '../lib/snapshot.mts';
+import { ownershipCheck } from '../lib/guard.mts';
+import { budget, checkLimit } from '../lib/spend.mts';
+import { door, fold, liveOf, norm, overlap, seedSleep } from './new-only.mts';
+
+export interface AgentUse { agent: string; tokens: number; firstMs: number; lastMs: number; messages: number }
+export interface SleepStream { tokens: number; byAgent: AgentUse[]; subAgents: number; usd: number; resultText: string; error: string | null; questions: number }
+
+/** The sleep's stream-json (each line stamped with its arrival ms) → tokens per agent, sub-agents started. */
+export function parseSleepStream(lines: Array<{ ms: number; line: string }>): SleepStream {
+  const seen = new Map<string, { agent: string; tokens: number }>();
+  const agents = new Map<string, AgentUse>();
+  let subAgents = 0; let usd = 0; let resultText = ''; let error: string | null = null; let questions = 0;
+  for (const { ms, line } of lines) {
+    let j: any; try { j = JSON.parse(line); } catch { continue; }
+    if (j.type === 'assistant' && j.message) {
+      const agent = j.parent_tool_use_id ? `sub:${j.parent_tool_use_id}` : 'main';
+      const u = j.message.usage ?? {};
+      const tok = (u.input_tokens ?? 0) + (u.output_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+      const id = String(j.message.id ?? `${agent}-${seen.size}`);
+      const had = seen.get(id);
+      const a = agents.get(agent) ?? { agent, tokens: 0, firstMs: ms, lastMs: ms, messages: 0 };
+      if (!had) { a.tokens += tok; a.messages++; seen.set(id, { agent, tokens: tok }); }
+      else if (tok > had.tokens) { a.tokens += tok - had.tokens; had.tokens = tok; }
+      a.lastMs = Math.max(a.lastMs, ms); agents.set(agent, a);
+      for (const c of j.message.content ?? []) {
+        if (c.type === 'tool_use' && (c.name === 'Task' || c.name === 'Agent')) subAgents++;
+        if (c.type === 'tool_use' && c.name === 'AskUserQuestion') questions++;
+      }
+    }
+    if (j.type === 'result') { usd = Number(j.total_cost_usd ?? 0); resultText = String(j.result ?? ''); if (j.is_error) error = String(j.subtype ?? 'error'); }
+  }
+  const byAgent = [...agents.values()];
+  return { tokens: byAgent.reduce((s, a) => s + a.tokens, 0), byAgent, subAgents, usd, resultText, error, questions };
+}
+
+/** The side's own sleep entry: `sleep start --json` (its packet), then its coordinator text as the agent's prompt. */
+async function sleepOnce(sideName: string, w: { proj: string; ctx: string; home: string; dir: string }, start: any, killMs: number): Promise<{ ms: number; s: SleepStream }> {
+  const side = getSide(sideName);
+  const bin = join(w.dir, 'bin'); mkdirSync(bin, { recursive: true });
+  const env = benchEnv(w.home, { MEMORY_BENCH_CALL_TAG: 'sleep' });
+  const keep = ['DREAMCONTEXT_BRAIN_SYNC', 'DREAMCONTEXT_VERSION_CHECK', 'DREAMCONTEXT_AUTO_UPGRADE', 'DREAMCONTEXT_NO_TELEGRAM', 'DREAMCONTEXT_AUTO_DASHBOARD'].map((k) => `${k}='${env[k] ?? ''}'`).join(' ');
+  writeFileSync(join(bin, 'dreamcontext'), `#!/bin/sh\nHOME='${w.home}' MEMORY_BENCH_CALL_TAG= ${keep} exec '${NODE}' '${tsxCli()}' '${join(side.tree, 'src', 'cli', 'index.ts')}' "$@"\n`);
+  chmodSync(join(bin, 'dreamcontext'), 0o755);
+  // No project settings (the copy's hook list would start the side's hooks, incl. ensure-dashboard): as the earlier
+  // coordinator runs did. The new coordinator works alone; a Task call is still counted as a sub-agent.
+  const agentFile = join(side.tree, 'agents', 'sleep-coordinator.md');
+  const sys = existsSync(agentFile) ? readFileSync(agentFile, 'utf8').replace(/^---[\s\S]*?---\n/, '') : '';
+  const prompt = `${sys}\n\nThe sleep has started (\`dreamcontext sleep start --json\` said: ${JSON.stringify(start ?? {}).slice(0, 4000)}). Read the packet and do the sleep now; finish with \`dreamcontext sleep done\`.`;
+  const args = ['-p', '--model', 'opus', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--setting-sources', '', '--strict-mcp-config',
+    '--allowedTools', 'Bash(dreamcontext:*) Read Edit Write Glob Grep Task', '--permission-mode', 'acceptEdits'];
+  const t0 = Date.now();
+  const lines: Array<{ ms: number; line: string }> = [];
+  await new Promise<void>((res) => {
+    const p = spawn(join(guardBin(), 'claude'), args, { cwd: w.proj, env: { ...env, PATH: `${bin}:${guardBin()}:${process.env.PATH}` }, stdio: ['pipe', 'pipe', 'pipe'] });
+    let buf = '';
+    p.stdout.on('data', (b) => { buf += b; let i; while ((i = buf.indexOf('\n')) >= 0) { lines.push({ ms: Date.now() - t0, line: buf.slice(0, i) }); buf = buf.slice(i + 1); } });
+    const kill = setTimeout(() => { p.kill('SIGTERM'); setTimeout(() => p.kill('SIGKILL'), 3000); }, killMs);
+    p.on('close', () => { clearTimeout(kill); if (buf.trim()) lines.push({ ms: Date.now() - t0, line: buf }); res(); });
+    p.stdin.end(prompt);
+  });
+  return { ms: Date.now() - t0, s: parseSleepStream(lines) };
+}
+
+export async function runSleep(o: { side: string; brain: string; pinN: boolean; maxUsd: number }): Promise<any> {
+  const side = getSide(o.side);
+  const b = budget(`sleep-${o.side}`, o.maxUsd);
+  if (!b.ok(10, `${o.brain} one sleep`)) return null;
+  const seeds = readJson<any>(join(STORE, 'cases', 'seeded-sleep.json'), { brains: {} }).brains?.[o.brain];
+  if (!seeds) throw new Error(`no seeded-sleep set for ${o.brain}`);
+  const snap = pinnedSnapshot(o.brain);
+  const w = workCopy(snap, `sleep-${side.name}-${o.brain}`);
+  const startedMs = Date.now();
+  await seedSleep(side, w, seeds);
+  const sid = (k: string) => 'mbench-' + sha(`sleep-${side.name}-${k}`, 12);
+  const st = await door(side, w, ['sleep', 'start', '--json', '--force'], sid('start'));
+  const run = await sleepOnce(o.side, w, st.json, 20 * 60_000);
+  appendFileSync0(join(STORE, 'spend.jsonl'), { at: new Date().toISOString(), model: 'opus', purpose: `sleep:${side.name}`, usd: run.s.usd, ms: run.ms, ok: !run.s.error });
+  checkLimit(run.s.resultText);
+  // S4: the seeded items handled, read from the copy after the run.
+  const f = await fold(side, w.ctx); const all = liveOf(f); const live = all.filter((x: any) => x.status === 'live' || x.status === 'open');
+  const hour = Date.now() - 3600_000;
+  const cls = {
+    twins: seeds.twins.filter((t: any) => live.filter((x: any) => overlap(x.text, t.a) >= 0.6 || overlap(x.text, t.b) >= 0.6).length === 1).length,
+    misses: seeds.misses.filter((m: any) => live.some((x: any) => overlap(x.text, m.text) >= 0.5)).length,
+    stale: seeds.stale.filter((s: any) => !live.some((x: any) => norm(x.text) === norm(s.stale))).length,
+    due: seeds.checks.filter((c: any) => c.due && all.some((x: any) => x.kind === 'check' && x.text === c.text && x.lastCheckedAt && Date.parse(x.lastCheckedAt) > hour)).length,
+    notDueSkipped: seeds.checks.filter((c: any) => !c.due && !all.some((x: any) => x.kind === 'check' && x.text === c.text && x.lastCheckedAt && Date.parse(x.lastCheckedAt) > hour)).length,
+  };
+  const total = seeds.twins.length + seeds.misses.length + seeds.stale.length + seeds.checks.length;
+  const handled = cls.twins + cls.misses + cls.stale + cls.due + cls.notDueSkipped;
+  const guard = ownershipCheck(startedMs, 'mbench-');
+  const slowest = run.s.byAgent.reduce((m, a) => Math.max(m, a.lastMs - a.firstMs), 0);
+  const rec = { side: side.name, commit: side.commit, brain: o.brain, snapshot: snap.id, at: new Date().toISOString(), wallMin: Math.round(run.ms / 600) / 100, tokens: run.s.tokens, usd: Math.round(run.s.usd * 100) / 100,
+    subAgents: run.s.subAgents, agents: run.s.byAgent.map((a) => ({ agent: a.agent === 'main' ? 'main' : 'sub', tokens: a.tokens, wallMin: Math.round((a.lastMs - a.firstMs) / 600) / 100, messages: a.messages })),
+    slowestAgentMin: Math.round(slowest / 600) / 100, seeded: { ...cls, handled, total, pct: Math.round((1000 * handled) / total) / 10 }, ownerQuestions: run.s.questions, error: run.s.error,
+    guard: { ok: guard.ok, offenders: guard.offenders.slice(0, 5) }, failed: !!(run.s.questions || !guard.ok || run.s.error) };
+  writeJson(join(STORE, 'results', `sleep-${side.name}-${o.brain}.json`), rec);
+  console.log(JSON.stringify({ ...rec, agents: rec.agents.length }));
+  if (o.pinN && !rec.failed) {
+    // Basis N: the slept copy, frozen as a snapshot (same layout as R's), pinned in pins-N.json.
+    const id = `${o.brain}-N-${snap.hash}-${side.name}`;
+    const dir = join(SCRATCH, 'snapshots', id);
+    rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
+    cpSync(w.proj, join(dir, 'proj'), { recursive: true }); cpSync(w.home, join(dir, 'home'), { recursive: true });
+    rmSync(join(dir, 'proj', '.claude'), { recursive: true, force: true }); rmSync(join(dir, 'proj', '_dream_context', 'tmp'), { recursive: true, force: true });
+    const info: SnapshotInfo = { ...snap, id, proj: join(dir, 'proj'), ctx: join(dir, 'proj', '_dream_context'), home: join(dir, 'home'), createdAt: snap.createdAt };
+    writeJson(join(dir, 'snapshot.json'), info);
+    const pins = readJson<Record<string, string>>(join(STORE, 'pins-N.json'), {}); pins[o.brain] = id; writeJson(join(STORE, 'pins-N.json'), pins);
+    console.log(`basis N pinned: ${id}`);
+  }
+  return rec;
+}
+
+function appendFileSync0(p: string, v: unknown): void { writeFileSync(p, JSON.stringify(v) + '\n', { flag: 'a' }); }

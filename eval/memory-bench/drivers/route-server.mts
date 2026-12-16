@@ -46,9 +46,27 @@ if (ARM === 'random') {
 
 const server = createServer(async (req, res) => {
   if (req.method === 'GET' && req.url === '/bench/stats') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(stats)); return; }
+  // Bench-only (plan hafiza-olcum-araclarla C5 S1): the side's own bm25Search at full depth on this corpus, as the
+  // turn's keyword channel runs it (collapseFamilies, judge-visible docs only). Never part of the product.
+  if (req.method === 'POST' && req.url === '/bench/rank') {
+    let raw = ''; for await (const c of req) raw += c;
+    try {
+      const { search } = JSON.parse(raw);
+      const recall = await imp('src/lib/recall.ts'); const judged = await imp('src/lib/recall-judged.ts');
+      const cache = await imp('src/lib/recall-corpus-cache.ts').catch(() => null);
+      const corpus: any[] = (cache?.buildCorpusCached ?? recall.buildCorpus)(CTX);
+      const ok = (d: any) => !judged.isPattern?.(d) && !judged.isRuleRecord?.(d) && !judged.isRecallNoise?.(d);
+      const hits = recall.bm25Search(String(search ?? ''), corpus, 450, { collapseFamilies: true, snippets: false }).filter((h: any) => ok(h.doc));
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ ranked: hits.map((h: any) => ({ key: recall.docKey(h.doc), rel: h.doc.relPath })), keyRel: Object.fromEntries(corpus.map((d: any) => [recall.docKey(d), d.relPath])), listMain: judged.LIST_MAIN ?? 25, listPrev: judged.LIST_PREV ?? 10 }));
+    } catch (e) { res.statusCode = 500; res.end(JSON.stringify({ error: String(e).slice(0, 200) })); }
+    return;
+  }
   if (req.method !== 'POST' || !req.url?.startsWith('/api/recall/prompt')) { res.statusCode = 404; res.end('{}'); stats.other++; return; }
   stats.shortlist++;
-  req.on('data', (b: Buffer) => { try { const j = JSON.parse(b.toString('utf8')); if (typeof j.search === 'string') lastSearch = j.search.slice(0, 300); } catch { /* partial */ } });
+  // This request's own search (turns run in parallel: a shared variable would log another turn's words).
+  let rawBody = ''; let mySearch = '';
+  req.on('data', (b: Buffer) => { rawBody += b.toString('utf8'); try { const j = JSON.parse(rawBody); if (typeof j.search === 'string') { mySearch = j.search.slice(0, 4000); lastSearch = mySearch; } } catch { /* partial */ } });
   // The side's handler writes into a capture; the bench forwards it (rewritten by the `random` arm) and counts
   // the status, so a run can prove every turn's shortlist came from this route (a non-200 = the hook's fallback).
   const cap = { status: 200, headers: {} as Record<string, any>, chunks: [] as Buffer[] };
@@ -67,7 +85,7 @@ const server = createServer(async (req, res) => {
   if (randomize && cap.status === 200) { try { body = JSON.stringify(randomize(JSON.parse(body))); } catch { /* not JSON */ } }
   (stats as any)[`status${cap.status}`] = ((stats as any)[`status${cap.status}`] ?? 0) + 1;
   // The candidates this turn's judge was shown (for the replay diffs): one line per shortlist, in the work dir.
-  if (LOG) { try { const j = JSON.parse(body); if (j?.shortlist?.keys) appendFileSync(LOG, JSON.stringify({ q: lastSearch, keys: j.shortlist.keys, strong: j.shortlist.strong }) + '\n'); } catch { /* skip */ } }
+  if (LOG) { try { const j = JSON.parse(body); if (j?.shortlist?.keys) appendFileSync(LOG, JSON.stringify({ q: mySearch, keys: j.shortlist.keys, strong: j.shortlist.strong }) + '\n'); } catch { /* skip */ } }
   delete cap.headers['content-length'];
   res.writeHead(cap.status, { ...cap.headers, 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) });
   res.end(body);

@@ -29,7 +29,7 @@ switch (cmd) {
   }
   case 'run': {
     const { runSuite } = await import('./lib/run.mts');
-    await runSuite({ side: arg('--side'), suite: (arg('--suite', 'quick') as 'quick' | 'full'), brains: arg('--brains', defaultBrains()).split(','), arm: arg('--arm') || null, tag: arg('--tag') || null, only: arg('--only') || null, ...(arg('--sets') ? { sets: arg('--sets').split(',') } : {}) });
+    await runSuite({ side: arg('--side'), suite: (arg('--suite', 'quick') as 'quick' | 'full'), brains: arg('--brains', defaultBrains()).split(','), arm: arg('--arm') || null, tag: arg('--tag') || null, only: arg('--only') || null, basis: arg('--basis', 'R'), ...(arg('--sets') ? { sets: arg('--sets').split(',') } : {}) });
     break;
   }
   case 'grade': {
@@ -101,7 +101,65 @@ switch (cmd) {
     await runNewOnly({ side: arg('--side', 'new'), brains: arg('--brains', defaultBrains()).split(','), only: arg('--only') || null, agent: flag('--agent') });
     break;
   }
+  case 'agent': {
+    const { runAgent, denyProbe } = await import('./runners/agent.mts');
+    if (process.argv[3] === 'probe') {
+      const r = await denyProbe(arg('--side', 'old'));
+      console.log(JSON.stringify(r, null, 2));
+      const { writeJson, STORE } = await import('./lib/core.mts');
+      writeJson(`${STORE}/results/deny-probe.json`, { at: new Date().toISOString(), ...r });
+      if (!r.ok) process.exit(1);
+      break;
+    }
+    await runAgent({ side: arg('--side', 'old'), basis: arg('--basis', 'R'), suite: (arg('--suite', 'quick') as 'quick' | 'full'), arm: arg('--arm') || null,
+      model: arg('--model', 'sonnet'), empty: flag('--empty'), tag: arg('--tag') || null, brains: arg('--brains', defaultBrains()).split(','),
+      maxUsd: Number(arg('--max-usd', '4')), ...(arg('--only') ? { only: arg('--only').split(',') } : {}) });
+    break;
+  }
+  case 'latency': {
+    const { runLatency } = await import('./lib/run.mts');
+    await runLatency({ side: arg('--side', 'old'), brains: arg('--brains', defaultBrains()).split(','), n: Number(arg('--n', '5')) });
+    break;
+  }
+  case 'audit': {
+    const { runAudit } = await import('./mine/audit.mts');
+    await runAudit({ force: flag('--force'), maxUsd: Number(arg('--max-usd', '3')) });
+    break;
+  }
+  case 'sleep': {
+    const { runSleep } = await import('./runners/sleep.mts');
+    await runSleep({ side: arg('--side', 'new'), brain: arg('--brain', brainKeys()[0]), pinN: flag('--pin-n'), maxUsd: Number(arg('--max-usd', '12')) });
+    break;
+  }
+  case 'basis': {
+    // `bench basis N --brain k`: one new-side sleep on a seeded copy of R, pinned as N (also new's S record).
+    const { runSleep } = await import('./runners/sleep.mts');
+    await runSleep({ side: arg('--side', 'new'), brain: arg('--brain', brainKeys()[0]), pinN: true, maxUsd: Number(arg('--max-usd', '12')) });
+    break;
+  }
+  case 'tgrade': {
+    const { gradeAgent, gradeCoverage } = await import('./lib/grade.mts');
+    await gradeAgent();
+    await gradeCoverage({ run: arg('--run') || null });
+    break;
+  }
+  case 'report': {
+    const { writeReport } = await import('./lib/report.mts');
+    await writeReport();
+    break;
+  }
+  case 'funnel': {
+    const { runFunnel } = await import('./lib/funnel.mts');
+    await runFunnel({ run: arg('--run') });
+    break;
+  }
+  case 'night': {
+    const { nightTotal, nightStart, spentSince, hookCallsSince } = await import('./lib/spend.mts');
+    const s = nightStart();
+    console.log(JSON.stringify({ start: s, total: nightTotal(), bench: s ? spentSince(s) : null, hookCalls: s ? hookCallsSince(s) : null }, (k, v) => (k === 'ms' ? undefined : v)));
+    break;
+  }
   default:
-    console.error('commands: add | snapshot | side | run | grade | score | knownbad | mine | control | diff7668 | dups | guard | new-only');
+    console.error('commands: add | snapshot | side | run | grade | score | knownbad | mine | control | diff7668 | dups | guard | new-only | agent [probe] | latency | audit | sleep | basis | tgrade | funnel | report | night');
     process.exit(2);
 }

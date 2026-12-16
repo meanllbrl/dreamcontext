@@ -114,11 +114,26 @@ if (!Number.isNaN(T)) {
 export function guardBin(): string {
   const bin = join(SCRATCH, 'bin');
   const claude = join(bin, 'claude');
-  if (existsSync(claude) && readFileSync(claude, 'utf8').includes('unset NODE_OPTIONS')) return bin;
+  if (existsSync(claude) && readFileSync(claude, 'utf8').includes('MEMORY_BENCH_CALL_LOG')) return bin;
   mkdirSync(bin, { recursive: true });
-  const realClaude = spawnSync('/bin/sh', ['-c', 'command -v claude'], { encoding: 'utf8', env: { ...process.env, PATH: process.env.PATH } }).stdout.trim()
-    || join(REAL_HOME, '.local', 'bin', 'claude');
-  writeFileSync(claude, `#!/bin/sh\n# memory-bench: the model call signs in with the real HOME (keychain); nothing else of the bench does.\nunset NODE_OPTIONS MEMORY_BENCH_CLOCK\nHOME='${REAL_HOME}' exec '${realClaude}' "$@"\n`);
+  const found = spawnSync('/bin/sh', ['-c', 'command -v claude'], { encoding: 'utf8', env: { ...process.env, PATH: process.env.PATH } }).stdout.trim();
+  // An older shim of ours may be first on PATH: never point the shim at itself.
+  const realClaude = found && found !== claude ? found : join(REAL_HOME, '.local', 'bin', 'claude');
+  // Every exec is logged ({start, end, ms, tag, model}) to the call log: the latency phase reads the in-hook
+  // model call's share, and the spend cap prices the product's own calls (untagged = in-hook).
+  writeFileSync(claude, `#!/bin/sh
+# memory-bench: the model call signs in with the real HOME (keychain); nothing else of the bench does.
+unset NODE_OPTIONS MEMORY_BENCH_CLOCK
+log="\${MEMORY_BENCH_CALL_LOG:-${join(STORE, 'model-calls.jsonl')}}"
+now() { perl -MTime::HiRes=time -e 'printf "%d", time*1000'; }
+t0=$(now)
+HOME='${REAL_HOME}' '${realClaude}' "$@"
+code=$?
+t1=$(now)
+m=$(printf '%s ' "$@" | sed -n 's/.*--model \\([a-z0-9.-]*\\).*/\\1/p')
+printf '{"start":%s,"end":%s,"ms":%s,"tag":"%s","model":"%s","code":%s}\\n' "$t0" "$t1" "$((t1-t0))" "\${MEMORY_BENCH_CALL_TAG:-}" "$m" "$code" >> "$log" 2>/dev/null
+exit $code
+`);
   for (const refuse of ['gh', 'curl', 'codex']) {
     writeFileSync(join(bin, refuse), `#!/bin/sh\necho "memory-bench: ${refuse} is refused inside the bench" >&2\nexit 97\n`);
   }
@@ -147,7 +162,7 @@ export function askModel(model: 'haiku' | 'sonnet', prompt: string, purpose: str
     '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence', '--tools', ''];
   return new Promise((done) => {
     const t0 = Date.now();
-    const env = benchEnv(join(SCRATCH, 'model-home'));
+    const env = benchEnv(join(SCRATCH, 'model-home'), { MEMORY_BENCH_CALL_TAG: 'bench' });
     const p = spawn(join(guardBin(), 'claude'), args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = ''; let err = '';
     p.stdout.on('data', (b) => { out += b; });
@@ -189,7 +204,7 @@ export async function askJson(model: 'haiku' | 'sonnet', prompt: string, purpose
     const a = await askModel(model, i ? `${prompt}\n\nReply with the JSON only, no prose before or after it.` : prompt, purpose);
     last = a.text;
     if (a.ok) { const j = lastJson(a.text); if (j !== undefined) return j; }
-    if (/Not logged in|usage limit|rate limit/i.test(a.text)) throw new Error(`model unavailable: ${a.text.slice(0, 160)}`);
+    if (/Not logged in|usage limit|rate limit/i.test(a.text)) { const { UsageLimit } = await import('./spend.mts'); throw new UsageLimit(`model unavailable: ${a.text.slice(0, 160)}`); }
   }
   throw new Error(`${purpose}: no JSON after ${tries} tries; last answer: ${last.slice(0, 300)}`);
 }
