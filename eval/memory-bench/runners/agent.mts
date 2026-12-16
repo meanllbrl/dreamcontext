@@ -121,7 +121,10 @@ export async function runAgent(o: { side: string; basis: string; suite: 'quick' 
   const run: TRun = { id, side: side.name, sideCommit: side.commit, basis: o.basis, suite: o.suite, arm: o.arm, model: o.model, empty: o.empty, at: new Date().toISOString(), minutes: 0, usd: 0, results: [], guard: null };
   // --resume: a run stopped part-way keeps its clean results (same side commit) and runs only the missing cases.
   const prev = o.resume ? readJson<TRun | null>(join(STORE, 'agent-runs', `${id}.json`), null) : null;
-  const kept = prev && prev.sideCommit === side.commit ? prev.results.filter((x) => !x.rec.error) : [];
+  // A kept result must also be measured on the brain's CURRENT basis snapshot: a re-pin (R or N) keeps nothing of
+  // that brain, and an old run with no snapshot ids keeps nothing at all.
+  const sameSnap = (brain: string): boolean => { try { return prev?.snapshots?.[brain] === basisSnapshot(brain, o.basis).id; } catch { return false; } };
+  const kept = prev && prev.sideCommit === side.commit ? prev.results.filter((x) => !x.rec.error && sameSnap(x.brain)) : [];
   if (kept.length) { run.results.push(...kept); console.log(`[${id}] resume: ${kept.length} cases kept`); }
   const done = new Set(kept.map((x) => x.case));
   const perCase = o.model === 'opus' ? 0.25 : 0.1;
