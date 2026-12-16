@@ -438,8 +438,12 @@ export function rateRun(projectRoot: string, member: string, input: RateInput): 
       // A new note says whose it is and what words it read; a kept one keeps both. His own restore
       // of a cleared reading (the card's Undo) puts it back as the agent's, never as his words.
       const restored = input.by === 'owner' && given !== null && input.reading ? input.reading : null;
-      const words = given !== null ? (agentNote ? quote : restored?.quote) : prev?.noteQuote;
-      const by = given !== null ? (agentNote || restored ? 'agent' : undefined) : prev?.noteBy;
+      // An agent sending the same note text again changes nothing about whose it is (E13: his note
+      // never turns into a reading an agent may later replace).
+      const unchanged = input.by !== 'owner' && given !== null && !!prev?.note && fold === prev.noteFold;
+      const fresh = given !== null && !unchanged;
+      const words = fresh ? (agentNote ? quote : restored?.quote) : prev?.noteQuote;
+      const by = fresh ? (agentNote || restored ? 'agent' : undefined) : prev?.noteBy;
       if (by) rating.noteBy = by;
       if (by && words) rating.noteQuote = words;
     }

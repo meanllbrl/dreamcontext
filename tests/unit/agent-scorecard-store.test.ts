@@ -229,6 +229,14 @@ describe('the quote gate (D16)', () => {
     expect(back.rating).toMatchObject({ note: why2, noteBy: 'agent', noteQuote: 'Kendine iki yıldız çak.' });
     const r4 = rateRun(projectRoot, 'herodot', { run: a, stars: 3, by: 'owner', note: 'Sınırı ben koymadım.', home, now: NOW });
     expect(r4.rating!.noteBy).toBeUndefined();
+    // E13: an agent re-sending HIS note with new words never turns it into a reading, so the next
+    // reading becomes a correction beside it, never its replacement.
+    turns.push(turn('Tamam buna dört yıldız olsun artık.', '2026-11-19T12:00:00.000Z', 'turn-t'));
+    const r5 = rateRun(projectRoot, 'herodot', { run: a, stars: 4, by: 'super', quote: 'Tamam buna dört yıldız olsun artık.', note: 'Sınırı ben koymadım.', home, now: NOW, env, turns });
+    expect(r5.rating!.noteBy).toBeUndefined();
+    expect(r5.rating!.noteQuote).toBeUndefined();
+    const r6 = rateRun(projectRoot, 'herodot', { run: a, stars: 4, by: 'super', quote: 'Tamam buna dört yıldız olsun artık.', note: 'Sınırı kendisi koydu, artık sormadan bitiriyor.', home, now: NOW, env, turns });
+    expect(r6.rating!.note).toBe('Sınırı ben koymadım.');
   });
 
   it('a stars-only re-rate keeps his note and its lesson; an explicit empty note clears them (r1 absent-field-means-delete)', () => {
