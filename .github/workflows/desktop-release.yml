@@ -286,6 +286,10 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('desktop/src-tauri/Cargo.lock') }}
 
       - name: Install deps + build CLI/dashboard (bundled into the .app resources)
+        # The dashboard's vite build outgrew Node's default heap on the runner (v0.50.4 run 49757943265,
+        # exit 134 twice): give it room.
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
         # No npm workspaces: root, dashboard, and desktop each need their own install.
         run: |
           npm ci
@@ -568,6 +572,8 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('desktop/src-tauri/Cargo.lock') }}
 
       - name: Install deps + build CLI/dashboard (bundled into the installer's resources)
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
         run: |
           npm ci
           npm ci --prefix dashboard
