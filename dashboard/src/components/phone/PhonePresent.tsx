@@ -14,8 +14,8 @@ import './phoneChat.css';
  * presented, on a phone that has no right panel. A glass top bar (close, "n of m", share) over the
  * files, in the presentation's own layout: spotlight (one file, swipe sideways), compare (A over
  * B) or filmstrip (one file and its strip). Each file is the Mac's own reader (`DocumentReader`:
- * picture, PDF, sandboxed HTML, live board), so nothing renders twice. A picture, a PDF and an HTML
- * report zoom with two fingers in the viewer itself (one shared piece, slideZoom.ts); the page never
+ * picture, PDF, sandboxed HTML, live board), so nothing renders twice. A picture and an HTML report
+ * zoom with two fingers in the viewer itself (a PDF keeps its plugin's own zoom) (one shared piece, slideZoom.ts); the page never
  * zooms (lib/noPagePinch.ts). A report's frame sends the pinch that starts inside it (its zoom bridge).
  *
  * The gestures feel like iOS Photos (owner 2026-12-11, "kaydırma hissiyatı berbat"): the page
@@ -125,8 +125,10 @@ const defaultSlide = (c: ChatPanelCard) => (
   <DocumentReader path={c.path} onOpen={() => undefined} onClose={() => undefined} embedded fill hostFileActions zoomBridge={c.kind === 'html'} />
 );
 
-/** The kinds the viewer zooms itself (owner 2026-12-16: a fix never takes a capability away). */
-export const ZOOMED_KINDS: ReadonlySet<string> = new Set(['image', 'pdf', 'html']);
+/** The kinds the viewer zooms itself (owner 2026-12-16: a fix never takes a capability away). A PDF
+ *  is not one: the engine's PDF plugin draws it and keeps its own scroll and zoom inside its frame,
+ *  which no script reaches, so the viewer leaves the PDF's touches to it. */
+export const ZOOMED_KINDS: ReadonlySet<string> = new Set(['image', 'html']);
 
 export interface PhonePresentProps {
   p: ChatPanelPresentation;
@@ -207,28 +209,16 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
     let busy = false;
     let timer: number | null = null;
     let scroller: HTMLElement | null = null;
-    /** A one-finger vertical drag on a PDF at fit: it scrolls the document (its frame takes no touch). */
-    let docScroll: Window | null = null;
-
     const shownSlide = () => trackRef.current?.querySelector<HTMLElement>(':scope > section:not([data-place])') ?? null;
     const shownFrame = () => shownSlide()?.querySelector<HTMLIFrameElement>('iframe') ?? null;
-    /** The shown PDF's own window (same origin), or null. */
-    const pdfWindow = (): Window | null => {
-      if (live.current.shownKind !== 'pdf') return null;
-      try { return shownFrame()?.contentWindow ?? null; } catch { return null; }
-    };
     const z = createSlideZoom({
       stage, target: shownSlide, ease: SHEET_EASE,
-      // A zoomed report or PDF at its edge: the document scrolls on (in its own px).
+      // A zoomed report at its edge: the document scrolls on (in its own px).
       onRest: (dx, dy) => {
         const s = z.view.s || 1;
         const f = shownFrame();
-        if (!f) return;
-        if (live.current.shownKind === 'html') {
-          f.contentWindow?.postMessage(scrollMessage(-dx / s, -dy / s, f.clientWidth / 2, f.clientHeight / 2), '*');
-        } else {
-          try { pdfWindow()?.scrollBy(-dx / s, -dy / s); } catch { /* the plugin keeps its scroll */ }
-        }
+        if (!f || live.current.shownKind !== 'html') return;
+        f.contentWindow?.postMessage(scrollMessage(-dx / s, -dy / s, f.clientWidth / 2, f.clientHeight / 2), '*');
       },
     });
     zoom.current = z;
@@ -286,7 +276,6 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
       // A second finger on a page already moving (a pinch begun mid-drag): the page springs back first.
       if (tracking && mode !== null) { move(0, 0, 300); fade(0, 300); }
       tracking = false;
-      docScroll = null;
       if (busy) return;
       if (e.touches.length === 2 && live.current.zoomable) {
         z.pinchStart(pt(e.touches[0]), pt(e.touches[1]));
@@ -314,13 +303,6 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
         else if (e.touches.length === 1) z.panMove(pt(e.touches[0]));
         return;
       }
-      if (docScroll && e.touches.length === 1) {
-        if (e.cancelable) e.preventDefault();
-        const tch = e.touches[0];
-        try { docScroll.scrollBy(0, ly - tch.clientY); } catch { /* left alone */ }
-        ly = tch.clientY;
-        return;
-      }
       if (!tracking) return;
       const tch = e.touches[0];
       if (!tch || e.touches.length !== 1) { tracking = false; move(0, 0, 300); fade(0, 300); return; }
@@ -329,13 +311,8 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
       if (mode === null) {
         if (Math.abs(dx) < PAGE_SLOP_PX && Math.abs(dy) < PAGE_SLOP_PX) return;
         const sideways = Math.abs(dx) > Math.abs(dy);
-        // A PDF's frame takes no touch in the viewer: up and down scroll the document, a pull at its top closes.
-        const doc = !sideways ? pdfWindow() : null;
-        let docTop = true;
-        try { docTop = !doc || doc.scrollY <= 0; } catch { /* unknown: treat as the top */ }
         if (sideways && live.current.n >= 2) mode = 'x';
-        else if (!sideways && dy > 0 && (!scroller || scroller.scrollTop <= 0) && docTop) mode = 'y';
-        else if (doc) { tracking = false; docScroll = doc; ly = tch.clientY - dy; return; }
+        else if (!sideways && dy > 0 && (!scroller || scroller.scrollTop <= 0)) mode = 'y';
         else { tracking = false; return; }
       }
       if (e.cancelable) e.preventDefault();
@@ -355,7 +332,6 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
       }
     };
     const onEnd = (e: TouchEvent) => {
-      if (docScroll) { if (e.touches.length === 0) docScroll = null; return; }
       if (z.active()) {
         // One finger lifted from a pinch: the other pans on from here.
         if (e.touches.length === 1 && z.zoomed()) { z.panStart(pt(e.touches[0])); return; }

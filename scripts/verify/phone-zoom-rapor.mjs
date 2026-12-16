@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * The phone viewer zooms an HTML report and a PDF with two fingers, like a picture (owner 16 Dec:
+ * The phone viewer zooms an HTML report with two fingers, like a picture, and leaves a PDF to its plugin's own zoom (owner 16 Dec:
  * the page no longer zooms, so the viewer must). The REAL PhonePresent over a report frame with the
  * REAL zoom bridge and a PDF stand-in (`harness/phone-zoom-rapor/`), at 390 x 844 with touch:
  *   dreamcontext builder heavy -- node scripts/verify/phone-zoom-rapor.mjs [outDir]
@@ -51,6 +51,7 @@ const check = (label, ok, detail) => { if (ok) { pass++; console.log(`  ✓ ${la
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 try {
+  // A PDF is left to its plugin's own scroll and zoom (PhonePresent ZOOMED_KINDS): only its stage is checked.
   for (const s of ['html', 'pdf']) {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
       userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' });
@@ -75,13 +76,12 @@ try {
     });
     await page.screenshot({ path: join(OUT, `${s}-1-fit.png`) });
     if (s === 'pdf') {
-      // At fit one finger up scrolls the document (its frame takes no touch in the viewer).
-      await touch('touchStart', [[195, 650]]);
-      for (let i = 1; i <= 10; i++) { await touch('touchMove', [[195, 650 - i * 30]]); await sleep(16); }
-      await touch('touchEnd', []);
-      await sleep(300);
-      const sc = await state();
-      check('pdf: at fit, one finger up scrolls the document, the viewer stays put', sc.docY > 200 && sc.s === 1 && sc.barTop === 0, JSON.stringify(sc));
+      const owner = await page.evaluate(() => document.querySelector('.pg-present-stage')?.hasAttribute('data-pinch-owner'));
+      const pe = await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="pdf-frame"]')).pointerEvents);
+      check('pdf: the viewer leaves the PDF its own touches (no viewer zoom, its frame takes the fingers)', owner === false && pe !== 'none', `${owner} ${pe}`);
+      check('pdf: no console error', errors.length === 0, errors.join(' | '));
+      await ctx.close();
+      continue;
     }
     // Two fingers spread on the report (inside its frame for html: the bridge carries them out).
     const C = { x: 195, y: 420 };
@@ -106,7 +106,6 @@ try {
     }
     const p = await state();
     check(`${s}: a drag after the zoom pans it; nothing else moves (page 1x, no scroll, bar at the top)`, p.s === z.s && p.page === 1 && p.scrollY === 0 && p.barTop === 0, JSON.stringify(p));
-    if (s === 'pdf') check('pdf: past the zoomed edge the drag scrolls the document on', p.docY > before.docY, `${before.docY} -> ${p.docY}`);
     await page.screenshot({ path: join(OUT, `${s}-3-zoomed-dragged.png`) });
     // Pinched back: it settles to fit.
     await touch('touchStart', [[C.x - 120, C.y - 120], [C.x + 120, C.y + 120]]);

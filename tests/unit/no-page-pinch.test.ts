@@ -107,12 +107,13 @@ describe('the phone viewer zooms a picture itself', () => {
     expect(read('dashboard/src/components/phone/PhonePresent.tsx')).toMatch(/data-pinch-owner=\{zoomable \? 'true' : undefined\} data-kind=\{shownKind\}/);
     const css = read('dashboard/src/components/phone/phoneChat.css');
     expect(css).toMatch(/\.pg-present-stage\[data-pinch-owner\]:not\(\[data-kind='html'\]\),\s*body\[data-phone-glass\] \.pg-present-stage\[data-zoomed\]\s*\{\s*touch-action:\s*none/);
-    // Zoomed, a frame stops eating fingers; a PDF's plugin frame never takes one in the viewer.
-    expect(css).toMatch(/\.pg-present-stage\[data-zoomed\] iframe,\s*body\[data-phone-glass\] \.pg-present-stage\[data-pinch-owner\] \.pdf-viewer-frame\s*\{\s*pointer-events:\s*none/);
+    // Zoomed, a frame stops eating fingers. A PDF's plugin frame keeps its own touches (scroll, zoom).
+    expect(css).toMatch(/\.pg-present-stage\[data-zoomed\] iframe\s*\{\s*pointer-events:\s*none/);
+    expect(css).not.toContain('.pdf-viewer-frame');
   });
 
-  it('a picture, a PDF and an HTML report zoom in the viewer (one shared piece); a video or a board does not', () => {
-    expect([...ZOOMED_KINDS].sort()).toEqual(['html', 'image', 'pdf']);
+  it('a picture and an HTML report zoom in the viewer (one shared piece); a PDF keeps its plugin\'s own scroll and zoom', () => {
+    expect([...ZOOMED_KINDS].sort()).toEqual(['html', 'image']);
     const src = read('dashboard/src/components/phone/PhonePresent.tsx');
     expect(src).toContain('createSlideZoom(');
     // A report posts the pinch that starts inside its frame.
