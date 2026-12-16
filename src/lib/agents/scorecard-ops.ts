@@ -234,7 +234,7 @@ function askedWindowTurn(
 }
 
 /** The fields that make up his note: kept together whenever an agent's write leaves it standing (E13). */
-const HIS_NOTE_FIELDS = ['note', 'noteFold', 'quote', 'quoteTurn', 'draft', 'incident'] as const satisfies readonly (keyof Rating)[];
+const HIS_NOTE_FIELDS = ['note', 'noteFold', 'noteBy', 'quote', 'quoteTurn', 'draft', 'incident'] as const satisfies readonly (keyof Rating)[];
 
 export function rateRun(projectRoot: string, member: string, input: RateInput): RateResult {
   const now = input.now ?? new Date();
@@ -352,12 +352,14 @@ export function rateRun(projectRoot: string, member: string, input: RateInput): 
   let given = input.note === undefined || input.note === null ? null : cleanNote(input.note);
   // An agent never erases his words (E13): an empty note from it keeps the stored one.
   if (input.by !== 'owner' && given === '') given = null;
-  // A note an agent passes becomes a lesson in the member's prompt "as his words": it must BE his
-  // words, from the turn the quote resolved to.
+  // A note an agent passes is its own short reading of his rating (owner 2026-12-16: what happened
+  // and why it earned those stars, so a later reader understands the reasoning); his words stay
+  // the proof, in `quote`. Words he dictated as the note ("tam olarak şunu yaz") are his words:
+  // whole words only, since a cut word can flip his meaning ("artırma" cut to "artır").
+  let agentNote = false;
   if (input.by !== 'owner' && given) {
-    // Whole words only: a cut word can flip his meaning ("artırma" cut to "artır").
     const covered = windowed ? answerFold(given) !== '' && ` ${answerFold(quoteOwn)} `.includes(` ${answerFold(given)} `) : quoteCovers(given, quoteOwn);
-    if (!covered) throw new ScorecardRefused('rate_needs_owner_words', 403, 'The note must be his own words from that message: pass them as he said them, or rate without a note.');
+    agentNote = !covered;
   }
   // The incident line is the recorder's (plan puan-olay-satiri): his note alone never says what
   // happened, so an agent that passes his words also says the job, what happened and what the
@@ -365,7 +367,9 @@ export function rateRun(projectRoot: string, member: string, input: RateInput): 
   const incident = cleanIncident(input.incident, now.toISOString());
   if (input.incident && input.by === 'owner') throw new ScorecardRefused('invalid_args', 400, 'The incident line is written by the agent that records his rating, not on his own card.');
   if (input.incident && !incident) throw new ScorecardRefused('rate_needs_incident', 400, '--incident is empty: write the job, what happened and what the member did not do.');
-  if (input.by !== 'owner' && given && !incident) {
+  // His words as the note never say what happened: the agent adds the incident. Its own reading
+  // already says it, so there the incident is optional.
+  if (input.by !== 'owner' && given && !agentNote && !incident) {
     throw new ScorecardRefused('rate_needs_incident', 400, 'His note needs the incident beside it: add --incident "<the job, what happened, what the member did not do>" (your words, shown as yours).');
   }
   if (incident && subject === 'general' && !incident.jobs?.length) {
@@ -390,13 +394,15 @@ export function rateRun(projectRoot: string, member: string, input: RateInput): 
     // correction beside it (the same turn again: that correction, nothing new); from the note's own
     // turn they are the note itself. The rating keeps the note's quote and turn either way, so a
     // resend still finds both.
-    const keepsNote = input.by !== 'owner' && !!given && !!prev?.note && foldNote(given) !== prev.noteFold;
+    // Its own earlier reading of the same words is the agent's to restate: that one is replaced.
+    const ownReading = prev?.noteBy === 'agent' && !!quoteTurn && prev.quoteTurn === quoteTurn;
+    const keepsNote = input.by !== 'owner' && !!given && !!prev?.note && foldNote(given) !== prev.noteFold && !ownReading;
     const correcting = keepsNote && prev!.quoteTurn !== quoteTurn;
     let correction: Correction | undefined;
     if (correcting && !sameCorrection) {
       const fold = foldNote(given!);
       if (!prev!.corrections?.some((c) => c.noteFold === fold)) {
-        correction = { id: newId('co'), note: given!, noteFold: fold, quoteTurn: quoteTurn!, at, ...(incident ? { incident } : {}) };
+        correction = { id: newId('co'), note: given!, noteFold: fold, ...(agentNote ? { noteBy: 'agent' as const, ...(quote ? { quote } : {}) } : {}), quoteTurn: quoteTurn!, at, ...(incident ? { incident } : {}) };
       }
     }
     // His same words sent again with a new account: that correction's incident line is the new one.
@@ -423,9 +429,19 @@ export function rateRun(projectRoot: string, member: string, input: RateInput): 
       ...(viaSuper || prev?.viaSuper ? { viaSuper: true as const } : {}),
       ...(subject !== 'run' ? { subject } : {}),
     };
-    delete rating.note; delete rating.noteFold; delete rating.corrections;
+    delete rating.note; delete rating.noteFold; delete rating.noteBy; delete rating.corrections;
     if (!keepOwner) delete rating.draft;
-    if (note) { rating.note = note; rating.noteFold = fold; }
+    if (note) {
+      rating.note = note; rating.noteFold = fold;
+      // A new note says whose it is; a kept one keeps what it was.
+      const by = given !== null ? (agentNote ? 'agent' : undefined) : prev?.noteBy;
+      if (by) rating.noteBy = by;
+      // A kept reading stays with the words it read: a stars-only re-rate on new words keeps them.
+      if (given === null && by === 'agent' && input.by !== 'owner' && prev?.quote) {
+        rating.quote = prev.quote;
+        if (prev.quoteTurn) rating.quoteTurn = prev.quoteTurn; else delete rating.quoteTurn;
+      }
+    }
     if (corrections.length) rating.corrections = corrections;
     // The note's incident line: a new one replaces it, a cleared note takes it away, else it stays.
     // Words that went to a correction leave the note's line as it is (HIS_NOTE_FIELDS below).
