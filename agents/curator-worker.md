@@ -56,6 +56,15 @@ Each row in your batch is `source → ACTION → target`. Execute it with the ri
   original is retired, not left as a duplicate.
 - **CLI for structure, native edits for prose.** Don't hand-edit JSON the CLI owns; don't shell
   out for a one-line wording fix you can make with Edit.
+- **Records and rules are sleep's.** Never edit, move, merge or retire `core/records.jsonl`,
+  `core/RULES.json`, `core/memory-tags.json` or a generated rule view. A RE-TYPE of a
+  `2.memory.md` bullet to a record: `dreamcontext memory write "<line>" --kind decision|fact|value
+  --supersedes <bullet id>`.
+- **Carry a bullet's tags.** Rewriting, compressing or merging a soul, memory or person bullet
+  changes its id. Read the old bullet's event paths (`dreamcontext memory index --json`), tag the new
+  bullet with them (`dreamcontext memory tag <new id> --paths <event paths>`) and remove the old id
+  (`dreamcontext memory tag <old id> --remove`), or `doctor` reports orphan tags. Merging two files
+  keeps the union of their frontmatter `paths`.
 - **Reality-based status only.** Don't reflexively bump every task to completed — bump only what
   the plan says is demonstrably done, with the cited evidence.
 - **Repair from the diagnosis, not from a guess.** When your assignment includes a doctor

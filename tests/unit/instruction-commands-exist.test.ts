@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { Command } from 'commander';
 import { createProgram } from '../../src/cli/program.js';
 import { buildCliManifest, type CliEndpoint } from '../../src/lib/cli-manifest.js';
 
@@ -15,8 +16,12 @@ import { buildCliManifest, type CliEndpoint } from '../../src/lib/cli-manifest.j
  * command words in each backticked span and each fenced code line are walked against the real
  * command tree from `createProgram()`, the same tree `cli-manifest.json` is generated from.
  *
- * Only the command PATH is checked (`tasks create`), never its arguments or flags: the walk stops
- * at the first token that is not a plain lowercase word, or at a node that takes positionals.
+ * The command PATH is walked (`tasks create`): the walk stops at the first token that is not a
+ * plain lowercase word, or at a node that takes positionals. A path that resolves must also be live
+ * (not a `[Moved …]` stub that only prints where the command went) and, when the mention names a
+ * subcommand, carry each of its required options somewhere in the same inline span or fenced block
+ * (plan hafiza-uyum-goc D3: `tasks rules set` without `--rests-on`, `config people` were both
+ * shipped in agent text and passed the path check).
  */
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -46,6 +51,12 @@ const KNOWN_DEAD: readonly string[] = [
   'src/cli/commands/snapshot.ts: dreamcontext core list',
 ];
 
+/**
+ * A mention that names a command but rightly leaves its required option out, as `file: path`, each
+ * with its reason. Delete an entry when its line names the option.
+ */
+const KNOWN_PARTIAL: readonly string[] = [];
+
 function mdFilesUnder(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
     if (name === 'node_modules' || name.startsWith('.')) continue;
@@ -63,6 +74,23 @@ function instructionFiles(): string[] {
     .flatMap((n) => mdFilesUnder(join(ROOT, n)));
   const agents = readdirSync(join(ROOT, 'agents')).filter((n) => n.endsWith('.md')).map((n) => join(ROOT, 'agents', n));
   return [...skills, ...agents, ...BRIEFING_SOURCES.map((f) => join(ROOT, f))];
+}
+
+/** The units a flag may sit in: each inline backtick span, and each fenced block as a whole. */
+export function codeUnits(text: string): { line: number; unit: string }[] {
+  const out: { line: number; unit: string }[] = [];
+  const lines = text.replace(/\\`/g, '`').split('\n');
+  let block: string[] | null = null;
+  let start = 0;
+  lines.forEach((raw, i) => {
+    if (/^\s*```/.test(raw)) {
+      if (block) { out.push({ line: start, unit: block.join('\n') }); block = null; } else { block = []; start = i + 2; }
+      return;
+    }
+    if (block) { block.push(raw); return; }
+    for (const m of raw.matchAll(/`([^`]+)`/g)) out.push({ line: i + 1, unit: m[1] });
+  });
+  return out;
 }
 
 /** The code spans of a text: inline backtick spans (one line) and the lines of fenced blocks. */
@@ -100,6 +128,42 @@ export function deadPath(tokens: string[], byPath: Map<string, CliEndpoint>, ali
   return null;
 }
 
+/** The command path a mention resolves to (as deep as it goes), or null. */
+export function livePath(tokens: string[], byPath: Map<string, CliEndpoint>, aliasOf: Map<string, string>): string | null {
+  let path = '';
+  for (const tok of tokens) {
+    if (!WORD.test(tok)) break;
+    const node = path ? byPath.get(path) : undefined;
+    if (path && (!node?.group || (node.args.length > 0))) break;
+    const key = path ? `${path} ${tok}` : tok;
+    const resolved = byPath.has(key) ? key : aliasOf.get(key);
+    if (!resolved) return null;
+    path = resolved;
+  }
+  return path || null;
+}
+
+/** Every command's mandatory options by path (`tasks rules set` -> ['--rests-on']). */
+export function requiredOptions(program: Command): Map<string, Array<{ long?: string; short?: string }>> {
+  const out = new Map<string, Array<{ long?: string; short?: string }>>();
+  const walk = (cmd: Command, prefix: string): void => {
+    for (const sub of cmd.commands) {
+      const path = prefix ? `${prefix} ${sub.name()}` : sub.name();
+      const req = sub.options.filter((o) => o.mandatory).map((o) => ({ long: o.long, short: o.short }));
+      if (req.length > 0) out.set(path, req);
+      walk(sub, path);
+    }
+  };
+  walk(program, '');
+  return out;
+}
+
+/** The required options a mention of `path` leaves out of its unit (a flag on any line of the block counts). */
+export function missingRequired(path: string, unit: string, required: Map<string, Array<{ long?: string; short?: string }>>): string[] {
+  const has = (flag: string | undefined): boolean => !!flag && new RegExp(`(^|[\\s(\\[])${flag.replace(/[-]/g, '\\-')}(?=$|[\\s=\\]),])`).test(unit);
+  return (required.get(path) ?? []).filter((o) => !has(o.long) && !has(o.short)).map((o) => o.long ?? o.short ?? '');
+}
+
 export function mentions(span: string): string[][] {
   const out: string[][] = [];
   // A command, not prose: `dreamcontext` opens the span (after `$ ` or `npx `) or follows a shell
@@ -119,15 +183,30 @@ describe('commands named in instruction text exist', () => {
     for (const a of e.aliases ?? []) aliasOf.set(parent ? `${parent} ${a}` : a, e.path);
   }
 
+  const program = createProgram();
+  const required = requiredOptions(program);
   const found: string[] = [];
+  const moved: string[] = [];
+  const partial: string[] = [];
   let checked = 0;
   for (const abs of instructionFiles()) {
     const rel = relative(ROOT, abs);
-    for (const { line, span } of codeSpans(readFileSync(abs, 'utf-8'))) {
+    const text = readFileSync(abs, 'utf-8');
+    for (const { line, span } of codeSpans(text)) {
       for (const tokens of mentions(span)) {
         checked++;
         const dead = deadPath(tokens, byPath, aliasOf);
         if (dead) found.push(`${rel}:${line}: dreamcontext ${dead}`);
+      }
+    }
+    for (const { line, unit } of codeUnits(text)) {
+      for (const tokens of unit.split('\n').flatMap((l) => mentions(l))) {
+        const path = livePath(tokens, byPath, aliasOf);
+        if (!path) continue;
+        if (/^\[Moved/.test(byPath.get(path)?.desc ?? '')) moved.push(`${rel}:${line}: dreamcontext ${path}`);
+        if (!path.includes(' ')) continue;
+        const missing = missingRequired(path, unit, required);
+        if (missing.length > 0) partial.push(`${rel}:${line}: dreamcontext ${path} (no ${missing.join(', ')})`);
       }
     }
   }
@@ -141,6 +220,35 @@ describe('commands named in instruction text exist', () => {
     expect(found.filter((f) => !known(f))).toEqual([]);
   });
 
+  it('names no moved stub', () => {
+    expect(moved).toEqual([]);
+  });
+
+  it('a named subcommand carries its required options', () => {
+    const known = (f: string) => KNOWN_PARTIAL.some((k) => f.replace(/:\d+:/, ':').startsWith(k));
+    expect(partial.filter((f) => !known(f))).toEqual([]);
+  });
+
+  it('catches a moved stub and a missing required option (criterion 2)', () => {
+    const scan = (text: string): { moved: string[]; partial: string[] } => {
+      const r = { moved: [] as string[], partial: [] as string[] };
+      for (const { unit } of codeUnits(text)) {
+        for (const tokens of unit.split('\n').flatMap((l) => mentions(l))) {
+          const path = livePath(tokens, byPath, aliasOf);
+          if (!path) continue;
+          if (/^\[Moved/.test(byPath.get(path)?.desc ?? '')) r.moved.push(path);
+          if (path.includes(' ') && missingRequired(path, unit, required).length > 0) r.partial.push(path);
+        }
+      }
+      return r;
+    };
+    expect(scan('Add them: `dreamcontext config people "A"`').moved).toEqual(['config people']);
+    expect(scan('`dreamcontext tasks rules set --title x --dont y --do z`').partial).toEqual(['tasks rules set']);
+    expect(scan('`dreamcontext tasks rules set --title x --dont y --do z --rests-on obj_1`').partial).toEqual([]);
+    expect(scan('```bash\ndreamcontext tasks rules set --title x \\\n  --dont y --do z --rests-on obj_1\n```').partial).toEqual([]);
+    expect(scan('`dreamcontext people add "A" --email a@example.test`')).toEqual({ moved: [], partial: [] });
+  });
+
   it('the walk catches a dead subcommand and passes a live one and its arguments', () => {
     expect(deadPath(['features', 'list'], byPath, aliasOf)).toBe('features list');
     expect(deadPath(['tasks', 'create', 'x'], byPath, aliasOf)).toBeNull();
@@ -152,5 +260,52 @@ describe('commands named in instruction text exist', () => {
     expect(mentions('// a board (dreamcontext indexes name + tags)')).toEqual([]);
     expect(mentions('S=$(dreamcontext builder review packet x)')).toEqual([['builder', 'review', 'packet', 'x)']]);
     expect(mentions('dreamcontext tasks create "x"')).toEqual([['tasks', 'create', '"x"']]);
+  });
+});
+
+/** A `## ` section from its heading to the next `## ` heading. */
+function sectionOf(text: string, heading: string): string {
+  const start = text.indexOf(heading);
+  expect(start, `${heading} not found`).toBeGreaterThan(-1);
+  const end = text.indexOf('\n## ', start + heading.length);
+  return text.slice(start, end < 0 ? undefined : end);
+}
+
+describe('one home per kind of knowledge in every placement text (plan hafiza-uyum-goc C1)', () => {
+  const read = (rel: string): string => readFileSync(join(ROOT, rel), 'utf-8');
+  const HOMES: ReadonlyArray<[string, RegExp]> = [
+    ['his rule', /learn/],
+    ['a rule found in a document', /rule found in a document/],
+    ['a fact, decision or value', /memory write/],
+    ['a known issue', /Known Issues/],
+    ['a preference', /people\/<slug>\.md/],
+    ['never hand-edited records', /core\/records\.jsonl/],
+    ['never hand-edited tags', /core\/memory-tags\.json/],
+  ];
+
+  it.each([
+    ['skill-agent-core/SKILL.md', '## Entities: one home each'],
+    ['skill/SKILL.md', '## Memory & Knowledge'],
+  ])('%s %s names every home', (file, heading) => {
+    const sec = sectionOf(read(file), heading);
+    for (const [kind, re] of HOMES) expect(sec, `${file} ${heading}: ${kind}`).toMatch(re);
+  });
+
+  it('the Entity Router sends a decision to a record, never a bookmark', () => {
+    const router = sectionOf(read('skill/SKILL.md'), '## Entity Router');
+    expect(router).toMatch(/\| a decision made, a fact, a changed value \| \*\*Record\*\*/);
+    expect(router).not.toMatch(/a decision made \| \*\*Bookmark\*\*/);
+  });
+
+  it('curator, initializer and the sleep coordinator name no retired home and never offer a sleep', () => {
+    const files = ['skill-curator/SKILL.md', 'skill-initializer/SKILL.md', 'agents/sleep-coordinator.md',
+      ...readdirSync(join(ROOT, 'agents')).filter((n) => /^(curator|initializer)-.*\.md$/.test(n)).map((n) => `agents/${n}`)];
+    for (const f of files) {
+      const t = read(f);
+      for (const bad of [/offer (a|the first) sleep/i, /1\.user\.md/, /config people/, /features list/, /Agent Behaviou?rs & Rules/]) {
+        expect(t, `${f}: ${bad}`).not.toMatch(bad);
+      }
+    }
+    expect(read('src/templates/init/0.soul.md')).not.toMatch(/Agent Behaviou?rs & Rules/);
   });
 });

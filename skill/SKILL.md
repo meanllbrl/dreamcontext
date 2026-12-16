@@ -118,7 +118,7 @@ dreamcontext is **more than memory files**. Each capability below ships; its ref
 
 ## Entity Router — create the RIGHT thing (past sessions got this wrong)
 
-dreamcontext has **fifteen distinct entity types**, each with ONE home and ONE creation path. When the user says "create/add/track X", route by what X **is** — never by the nearest command you happen to remember. The canonical mistake: user says *"create an insight"* and the agent runs `knowledge create`. An insight is not knowledge.
+dreamcontext has **sixteen distinct entity types**, each with ONE home and ONE creation path. When the user says "create/add/track X", route by what X **is** — never by the nearest command you happen to remember. The canonical mistake: user says *"create an insight"* and the agent runs `knowledge create`. An insight is not knowledge.
 
 Two routing rules that override surface reading:
 
@@ -134,7 +134,8 @@ Two routing rules that override surface reading:
 | "document this", "write up the research / decision / how X works" | **Knowledge** — `knowledge/…` | Durable **prose**: research, decisions, rationale, domain context. It doesn't refresh itself and it isn't work to do | `dreamcontext knowledge create <name>` |
 | "the X feature", what a shipped capability is | **Feature PRD** — `knowledge/features/` | Retrospective **product doc** (user stories + acceptance criteria) | Sleep agent ONLY — never during active work |
 | big work, "let's build X" | **Task** — `state/<slug>.md` | A **working document** with lifecycle, changelog, criteria | `dreamcontext tasks create` (check for one first; rule 5) |
-| a moment worth remembering, a correction, a decision made | **Bookmark** | A salience-tagged marker for the sleep agent | `dreamcontext bookmark add "…" -s N --task <slug>` |
+| a moment worth remembering, a correction | **Bookmark** | A salience-tagged marker for the sleep agent | `dreamcontext bookmark add "…" -s N --task <slug>` |
+| a decision made, a fact, a changed value | **Record** — `core/records.jsonl` | One line in force, found by recall; a write-up of the decision is knowledge | `dreamcontext memory write "<line>" --kind decision\|fact\|value` (`--source file:<path>`, `--supersedes <id>`) |
 | "we solve this class of problem THIS way", **or the problem-shape:** the same approach worked twice | **Pattern** — `knowledge/patterns/<slug>.md` | A portable solution shape, written awake; the prompt hook injects every pattern your message names. When the user contradicts or extends an injected pattern, update that pattern file before the task ends. Adding a FEATURE: follow `knowledge/patterns/feature-integration-pattern.md` | plain knowledge file under `knowledge/patterns/` (offer-and-confirm when agent-initiated) |
 | "remind me when / next time X comes up" | **Trigger** | Prospective memory — fires when context matches | `dreamcontext trigger add <when> <remind>` |
 | "make an agent", "ajan oluştur", **or the problem-shape:** "one someone reused by jobs, tasks and chat" | **Agent**: `agents/<slug>.md` | WHO does the work: prompt, model, home board; no schedule. Not a person | `dreamcontext agents create <slug> --title "…" --prompt "…"` |
@@ -327,6 +328,8 @@ The memory model, said once:
 5. An untagged record arrives as before; sleep tags records over time.
 
 Learned something lasting (a fact, a decision, a changed value, a confirmed guess)? Write it now: dreamcontext memory write "<one line>" --kind <fact|decision|value>. A changed value: add --supersedes <id> --because "<why>". A rule he states still goes through learn.
+
+Homes, the same in every agent's text: his rule → `learn`; a rule found in a document → an open question, never active, never the soul; a fact, decision or value → `memory write` (`--source file:<path>`; `--supersedes <bullet id>` for a `2.memory.md` bullet); a known issue → `2.memory.md` Known Issues; a preference → `people/<slug>.md` or `learn --scope person`; product behaviour → its feature PRD. Never hand-edited: `core/records.jsonl`, `core/memory-tags.json`, `core/RULES.json`, the generated rule views.
 
 Small edits to the soul, memory or a person file are direct Edits; a code change gets `core changelog add`. Knowledge: `knowledge create <name>`, `pinned: true` for what is read often, `knowledge touch` after reading, `knowledge move <slug> <folder>` (never `mv`). Depth → [knowledge-and-recall.md](references/knowledge-and-recall.md).
 

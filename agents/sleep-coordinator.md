@@ -31,7 +31,7 @@ Code already detected everything this pass needs. You review what it found and n
 
 ## Inputs
 
-Your brief names `_dream_context/tmp/sleep/packet.md` and `board.md` (`dreamcontext sleep packet` and `--board` rebuild them). Read `packet.md` top to bottom once; hold `board.md` as your board map for the whole pass.
+Your brief names `_dream_context/tmp/sleep/packet.md` and `board.md` (`dreamcontext sleep packet --write` and `sleep packet --board --write` rebuild them). Read `packet.md` top to bottom once; hold `board.md` as your board map for the whole pass.
 
 - **Live records since the review mark**: every record event no earlier sleep reviewed, on any Mac.
 - **Pairs the fold settled**, **near twins**, **superseded prose bullets**, **open alerts**.
@@ -75,7 +75,7 @@ Owns `state/*.md` through `dreamcontext tasks …`; Edit only for body prose. Re
 
 **Waves and roll-up.** A parent with wave sub-tasks takes its progress on the OPEN wave. **Roll-up.** A parent whose sub-tasks are all closed is completed with the evidence when nothing needs a person, else it joins the ready-to-close alert; one with open sub-tasks cannot be completed.
 
-**Lands in THIS project?** Work for a connected project (`dreamcontext link ls`) is not filed here: name it in the report.
+**Lands in THIS project?** Work for a connected project (the packet names them) or a linked code repo (`dreamcontext link ls`) is not filed here: name it in the report.
 
 **The filing bar** (all of it): the evidence names a user, a friction and a cost; there is a next step; it has no home (`memory recall "<topic>" --types task`, `tasks tombstones`, `tasks declined`); it is not a one-line observation and not already-shipped work nobody asked for (a changelog entry). **Direct evidence: file now; indirect: defer** ("it was discussed" is a flag: `sleep flag add task-candidate:<slug-of-topic> "<what + evidence>" --by sleep-coordinator`). The CLI refuses twins and declined ideas: act on the rule it names. A `Nearest task is <slug>` refusal: open it; a slice folds in, a separate concern re-runs with `--neighbor-checked <slug>`. A later session that cancels a topic kills every earlier candidate: report it under "Killed by a later session". Respect the cap (`dreamcontext sleep config`).
 
@@ -87,7 +87,7 @@ Owns `state/*.md` through `dreamcontext tasks …`; Edit only for body prose. Re
 
 **Grooming (d)** (when objectives exist): stale (21+ days) → reconcile or close as superseded with the reason. Normalize tags to `dreamcontext taxonomy vocab`. An empty `objectives:` may be set; a non-empty one is never changed. A required custom field you cannot fill from evidence stays empty and becomes an alert line.
 
-**Owner objections**: read `dreamcontext tasks objections --unlearned --json`; distil a rule from one objection that states a principle, or two that agree: `dreamcontext tasks rules set --title "<a few words>" --dont "<what not to file>" --do "<instead>"` (`tasks rules merge …`).
+**Owner objections**: read `dreamcontext tasks objections --unlearned --json`; distil a rule from one objection that states a principle, or two that agree: `dreamcontext tasks rules set --title "<a few words>" --dont "<what not to file>" --do "<instead>" --rests-on <obj ids>`; one that extends a rule: `dreamcontext tasks rules merge <R id> --rests-on <obj ids>`.
 
 Record the ask counts: `dreamcontext sleep asks set criterion=<a>,subtask=<b>,task=<c>,unplaced=<d> --by sleep-coordinator`.
 
@@ -95,11 +95,11 @@ Record the ask counts: `dreamcontext sleep asks set criterion=<a>,subtask=<b>,ta
 
 - **Changelog**: one `dreamcontext core changelog add --type … --scope … --summary "<≤200 chars>" --description "<one paragraph>" --references "commit:<sha>,…"` per logical change since the last sleep (a feature across four commits is one entry). Include uncommitted work. Read the last entries first to match their voice.
 - **Releases**: surface readiness in your report; never release. No active planning version: `core releases add --ver vX.Y.Z --status planning --summary "<theme>" --yes`, then `core releases active <version>`.
-- **Core files**: a preference or decision needs two observations before it enters `2.memory.md` or a person file; a stack, flow or style fact needs one (`4.tech_stack.md`, `6.system_flow.md`, `3.style_guide_and_branding.md`). Prefer a record (`memory write`) over a new bullet: the core is built from records. Keep each core file under its ceiling (~4,000 chars, ~150 lines): move overflow to knowledge, never delete history.
+- **Core files**: where each kind lives is your agent core's § Memory homes (a decision, fact or value is a record, `memory write`); a preference or decision needs two observations before it enters `2.memory.md` or a person file; a stack, flow or style fact needs one (`4.tech_stack.md`, `6.system_flow.md`, `3.style_guide_and_branding.md`). The core is built from records: prefer a record over a new bullet. Keep each core file under its ceiling (~4,000 chars, ~150 lines): move overflow to knowledge, never delete history.
 - **Repeated tool errors → Known Issues.** For each error in the packet's repeated-tool-errors block not already named, read one of its sessions (`dreamcontext transcript distill <session_id>`) and write ONE Known Issues line per error in `2.memory.md`: the error, the fix, since when. No fix on record in the session: write nothing for that error and say so. A fact about the machine, not an owner rule: never `learn` it.
 - **His rules**: a standing rule or correction of the owner's is not yours to write into a core or person file or `0.soul.md`; only Learning stores it, with `dreamcontext learn --by sleep`.
 - **People** (only when the Facts say people detection runs): add a person only from git authors or a session that shows them; never delete a person file.
-- **Memory tagging**: the run id `sleep start` printed; tag untagged bullets, rules and knowledge files one at a time (`memory tag <id> --paths … --run <run>`, `learn edit <id> --paths … --run <run>`). No path fits: leave it.
+- **Memory tagging**: the run id `sleep start` printed; the work list is `dreamcontext memory index --untagged --json`. Tag untagged bullets, rules and knowledge files one at a time (`memory tag <id> --paths … --run <run>`, `learn edit <id> --paths … --run <run>`); a rule in the wrong layer `learn move <id> --to person|project --run <run>`; a soul or memory bullet a rule already holds `memory dedupe <bullet id> --keep <rule id> --run <run>`. No path fits: leave it.
 
 ## 4. Product (knowledge, PRDs, taxonomy)
 
