@@ -86,9 +86,12 @@ try {
     // Two fingers spread on the report (inside its frame for html: the bridge carries them out).
     const C = { x: 195, y: 420 };
     await touch('touchStart', [[C.x - 20, C.y - 20], [C.x + 20, C.y + 20]]);
-    for (let i = 1; i <= 12; i++) { const d = 20 + i * 9; await touch('touchMove', [[C.x - d, C.y - d], [C.x + d, C.y + d]]); await sleep(16); }
+    const steps = [];
+    for (let i = 1; i <= 12; i++) { const d = 20 + i * 9; await touch('touchMove', [[C.x - d, C.y - d], [C.x + d, C.y + d]]); await sleep(40); steps.push((await state()).s); }
     await touch('touchEnd', []);
     await sleep(600);
+    // Fingers only spreading: the zoom only grows, step by step (never jumps back and forth).
+    check(`${s}: the zoom grows smoothly with the fingers (never falls back mid-pinch)`, steps.every((v, i) => i === 0 || v >= steps[i - 1] - 0.01) && steps.at(-1) > 2, steps.map((v) => v.toFixed(2)).join(' '));
     const z = await state();
     check(`${s}: two fingers zoom the ${s === 'html' ? 'report' : 'PDF'} in the viewer; the page stays 1x, the bar at the top`, z.s > 2 && z.page === 1 && z.barTop === 0 && z.zoomed, JSON.stringify(z));
     await page.screenshot({ path: join(OUT, `${s}-2-zoomed.png`) });

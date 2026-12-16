@@ -235,16 +235,21 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
     const pt = (t: Touch) => ({ x: t.clientX, y: t.clientY });
 
     // A pinch that starts inside a report's frame comes as its bridge's messages (only that frame's).
+    let frameStart = { x: 0, y: 0 };
     const onFrame = (e: MessageEvent) => {
       if (!live.current.zoomable || live.current.shownKind !== 'html' || busy) return;
       const f = shownFrame();
       if (!f || e.source !== f.contentWindow) return;
       const m = readZoomMessage(e.data);
-      if (!m || m.kind !== 'gesture') return;
+      if (!m || (m.kind !== 'gesture' && m.kind !== 'touchpinch')) return;
+      // The frame's px are the slide's, shrunk by the zoom painted on it: back to screen px.
       const r = f.getBoundingClientRect();
-      const at = { x: r.left + m.x, y: r.top + m.y };
-      if (m.phase === 'start') { tracking = false; z.ratioStart(at); }
-      else if (m.phase === 'change') z.ratioMove(m.scale, at);
+      const k = f.offsetWidth > 0 ? r.width / f.offsetWidth : 1;
+      const at = { x: r.left + m.x * k, y: r.top + m.y * k };
+      if (m.phase === 'start') { tracking = false; frameStart = at; z.ratioStart(at); }
+      // Both scales are the fingers' own. A touch pinch's change carries the midpoint's screen offset
+      // from its start (frameZoomBridge.ts), never frame px the zoom would shrink.
+      else if (m.phase === 'change') z.ratioMove(m.scale, m.kind === 'touchpinch' ? { x: frameStart.x + m.x, y: frameStart.y + m.y } : at);
       else z.end();
     };
     window.addEventListener('message', onFrame);

@@ -144,9 +144,16 @@ describe('the phone viewer zooms a picture itself', () => {
 
   it("a report's frame posts two fingers as a gesture, passively, and once (not again as WebKit's)", () => {
     expect(ZOOM_BRIDGE).toContain("window.addEventListener('touchmove'");
-    expect(ZOOM_BRIDGE).toMatch(/post\(\{ kind: 'gesture', phase: 'change', scale: t\.d \/ pinch/);
+    // Measured in screen px: the host's zoom on the frame never feeds back into the scale.
+    expect(ZOOM_BRIDGE).toContain('Math.hypot(a.screenX - b.screenX, a.screenY - b.screenY)');
+    expect(ZOOM_BRIDGE).toMatch(/post\(\{ kind: 'touchpinch', phase: 'change', scale: t\.d \/ pinch\.d/);
     expect(ZOOM_BRIDGE).not.toMatch(/touchmove[^}]*passive: false/);
-    expect(ZOOM_BRIDGE).toContain('if (pinch !== null) return;');
+    // Only where WebKit's own (screen-scale) gesture events are missing: an iPad's FrameViewer and
+    // ZoomPane keep reading 'gesture' exactly as before.
+    expect(ZOOM_BRIDGE).toContain("if (!('ongesturestart' in window)) {");
+    const src = read('dashboard/src/components/phone/PhonePresent.tsx');
+    expect(src).toContain("z.ratioMove(m.scale, m.kind === 'touchpinch' ? { x: frameStart.x + m.x, y: frameStart.y + m.y } : at)");
+    expect(src).toContain('r.left + m.x * k');
   });
 
   it('a zoom never outlives its picture: the reset follows the shown file, a pan needs a picture', () => {

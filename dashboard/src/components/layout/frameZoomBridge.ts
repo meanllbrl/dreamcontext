@@ -63,37 +63,41 @@ export const ZOOM_BRIDGE = `(function () {
   window.addEventListener('dblclick', function (e) {
     post({ kind: 'dblclick', x: e.clientX, y: e.clientY });
   });
-  // Two fingers on a touch screen, posted as the same gesture (every engine has touches; only WebKit
-  // has gesture events). Passive: the page's own one-finger scroll never waits on it. While a touch
-  // pinch runs, WebKit's own gesture events for it are not posted again.
+  // Two fingers on a touch screen where the engine has no gesture events (WebKit has them and keeps
+  // posting them as before). Posted as 'touchpinch', measured in SCREEN px (screenX/Y), which a host
+  // zooming this frame never changes: the scale is the fingers' own. Its start carries the midpoint
+  // in this frame's px; each change carries the midpoint's screen offset from that start. Only the
+  // phone viewer reads it. Passive: the page's own one-finger scroll never waits on it.
   var pinch = null;
+  if (!('ongesturestart' in window)) {
   function two(e) {
     var a = e.touches[0], b = e.touches[1];
-    return { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 };
+    return { d: Math.hypot(a.screenX - b.screenX, a.screenY - b.screenY), sx: (a.screenX + b.screenX) / 2, sy: (a.screenY + b.screenY) / 2,
+      x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 };
   }
   window.addEventListener('touchstart', function (e) {
     if (e.touches.length !== 2) return;
     var t = two(e);
     if (!(t.d > 0)) return;
-    pinch = t.d;
-    post({ kind: 'gesture', phase: 'start', scale: 1, x: t.x, y: t.y });
+    pinch = t;
+    post({ kind: 'touchpinch', phase: 'start', scale: 1, x: t.x, y: t.y });
   }, { passive: true });
   window.addEventListener('touchmove', function (e) {
     if (pinch === null || e.touches.length !== 2) return;
     var t = two(e);
-    post({ kind: 'gesture', phase: 'change', scale: t.d / pinch, x: t.x, y: t.y });
+    post({ kind: 'touchpinch', phase: 'change', scale: t.d / pinch.d, x: t.sx - pinch.sx, y: t.sy - pinch.sy });
   }, { passive: true });
   function lift(e) {
     if (pinch === null || e.touches.length >= 2) return;
     pinch = null;
-    post({ kind: 'gesture', phase: 'end', scale: 1, x: 0, y: 0 });
+    post({ kind: 'touchpinch', phase: 'end', scale: 1, x: 0, y: 0 });
   }
   window.addEventListener('touchend', lift, { passive: true });
   window.addEventListener('touchcancel', lift, { passive: true });
+  }
   ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (t) {
     window.addEventListener(t, function (e) {
       e.preventDefault();
-      if (pinch !== null) return;
       post({ kind: 'gesture', phase: t.slice(7), scale: e.scale, x: e.clientX, y: e.clientY });
     });
   });
@@ -104,7 +108,7 @@ export type ZoomMessage =
   | { kind: 'key'; key: 'in' | 'out' | 'fit' }
   | { kind: 'dblclick'; x: number; y: number }
   | { kind: 'wheel'; dx: number; dy: number; ctrl: boolean; x: number; y: number }
-  | { kind: 'gesture'; phase: 'start' | 'change' | 'end'; scale: number; x: number; y: number };
+  | { kind: 'gesture' | 'touchpinch'; phase: 'start' | 'change' | 'end'; scale: number; x: number; y: number };
 
 const BIG = 100_000;
 const num = (v: unknown, lo: number, hi: number): number | null =>
@@ -128,11 +132,11 @@ export function readZoomMessage(data: unknown): ZoomMessage | null {
     if (dx === null || dy === null || typeof r.ctrl !== 'boolean') return null;
     return { kind: 'wheel', dx, dy, ctrl: r.ctrl, x, y };
   }
-  if (r.kind === 'gesture' && (r.phase === 'start' || r.phase === 'change' || r.phase === 'end')) {
+  if ((r.kind === 'gesture' || r.kind === 'touchpinch') && (r.phase === 'start' || r.phase === 'change' || r.phase === 'end')) {
     // A pinch's own scale: 1/10 to 10 times where it started.
     const scale = num(r.scale, 0.1, 10);
     if (scale === null || scale <= 0) return null;
-    return { kind: 'gesture', phase: r.phase, scale, x, y };
+    return { kind: r.kind, phase: r.phase, scale, x, y };
   }
   return null;
 }
