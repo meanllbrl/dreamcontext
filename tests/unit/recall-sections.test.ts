@@ -169,3 +169,32 @@ describe('the shown block is the newest that still matches (a superseded value i
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
+
+describe('the judge sees when each passage was written and keeps the newer value', () => {
+  it('writtenAtOf takes the block date, else the file date; the wire keeps a valid day only', async () => {
+    const { writtenAtOf, shortlistFromWire } = await import('../../src/lib/recall-judged.js');
+    const body = '## Why\nwhy text\n\n### 2026-11-20 - Session Update\nPR open, not merged\n';
+    const doc = { body, updatedAt: '2026-12-16T10:00:00Z' } as any;
+    const at = body.indexOf('### 2026');
+    expect(writtenAtOf(doc, [at, body.length])).toBe('2026-11-20');
+    expect(writtenAtOf(doc, [0, at])).toBe('2026-12-16');
+    expect(writtenAtOf({ body, updatedAt: undefined } as any, null)).toBeUndefined();
+    const wire = (writtenAt: unknown) => shortlistFromWire({ keys: ['task/a'], strong: [], channel: 'none', docs: [['task/a', {
+      type: 'task', path: '/x', relPath: 'state/a.md', slug: 'a', title: 'A', description: '', tags: [], bodyChars: 1,
+      section: { heading: '', text: 't' }, writtenAt }]] });
+    expect(wire('2026-11-20')!.docs[0][1].writtenAt).toBe('2026-11-20');
+    expect(wire('soon')!.docs[0][1].writtenAt).toBeUndefined();
+  });
+
+  it('the shipped turn prompt carries the newer-wins line and a candidate prints its written day', async () => {
+    const { PICK_PROMPT_SHIPPED, NEWER_WINS_LINE, pickPrompt } = await import('../../src/lib/recall-judge.js');
+    expect(PICK_PROMPT_SHIPPED).toContain(NEWER_WINS_LINE);
+    expect(PICK_PROMPT_SHIPPED.indexOf(NEWER_WINS_LINE)).toBeLessThan(PICK_PROMPT_SHIPPED.indexOf('First write one short line'));
+    const p = pickPrompt({ text: 'is the PR merged?' }, [
+      { key: 'task/a', relPath: 'state/a.md', title: 'A', description: '', section: { heading: 'Changelog', text: 'PR open' }, writtenAt: '2026-11-20' },
+      { key: 'feature/b', relPath: 'knowledge/features/b.md', title: 'B', description: '', section: { heading: '', text: 'merged' } },
+    ], () => null);
+    expect(p).toContain('written: 2026-11-20\n');
+    expect(p.match(/written: /g)!.length).toBe(1);
+  });
+});

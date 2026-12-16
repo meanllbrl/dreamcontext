@@ -19,7 +19,7 @@
  */
 import type { RecallTier } from './recall-cloud-config.js';
 import { bm25Search, docKey, queryTermCount, strongRecallHit, tokenize, type CorpusDoc, type QuestionField } from './recall.js';
-import { headingPathAt } from './recall-sections.js';
+import { blockDate, headingPathAt } from './recall-sections.js';
 import { loadStatuses } from './overrides.js';
 import { isTerminal, type StatusDef } from './task-status.js';
 import type { E5State } from './embeddings/health.js';
@@ -153,6 +153,11 @@ export interface ShortlistDoc {
   lastConfirmedAt?: string;
   /** A record's chain (D17), newest first, one line per link; absent when it replaced nothing. */
   chain?: string[];
+  /**
+   * The day the shown passage was written (YYYY-MM-DD): the date of its heading block, else the file's updated date.
+   * The judge reads it to keep a newer value over an older one of the same thing. Absent from an older server.
+   */
+  writtenAt?: string;
 }
 
 /** How the turn's candidates were scoped (C5): the event paths, the code's confidence, and whether they narrowed it. */
@@ -205,6 +210,14 @@ export function scopeArgsFromWire(body: Record<string, unknown>): { lastEvent?: 
   return out;
 }
 
+const WRITTEN_RE = /^20\d\d-[01]\d-[0-3]\d$/;
+
+/** The day a doc's shown passage was written: its block's date for a section passage, else the file's updated day. */
+export function writtenAtOf(doc: CorpusDoc, section: [number, number] | null): string | undefined {
+  const d = (section ? blockDate(doc.body, section[0], section[1]) : null) ?? doc.updatedAt?.slice(0, 10) ?? null;
+  return d && WRITTEN_RE.test(d) ? d : undefined;
+}
+
 /** Parse a shortlist that came over the wire; null when anything is off (the caller then builds its own). */
 export function shortlistFromWire(raw: unknown): Shortlist | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -224,10 +237,11 @@ export function shortlistFromWire(raw: unknown): Shortlist | null {
     const confidence = typeof d.confidence === 'number' && Number.isFinite(d.confidence) ? { confidence: d.confidence } : {};
     const lastConfirmedAt = typeof d.lastConfirmedAt === 'string' && !Number.isNaN(Date.parse(d.lastConfirmedAt)) ? { lastConfirmedAt: d.lastConfirmedAt } : {};
     const chain = strs(d.chain) && d.chain.length > 0 ? { chain: d.chain } : {};
+    const writtenAt = typeof d.writtenAt === 'string' && WRITTEN_RE.test(d.writtenAt) ? { writtenAt: d.writtenAt } : {};
     docs.push([pair[0], {
       type: d.type as CorpusDoc['type'], path: d.path, relPath: d.relPath, slug: d.slug, title: d.title,
       description: d.description, tags: d.tags, bodyChars: d.bodyChars, section: { heading: sec.heading, text: sec.text },
-      ...confidence, ...lastConfirmedAt, ...chain,
+      ...confidence, ...lastConfirmedAt, ...chain, ...writtenAt,
     }]);
   }
   // A server older than the e5 health guard sends no `e5`: left absent, the hook labels it out of date (D12).
@@ -438,11 +452,15 @@ export async function judgeShortlist(query: string, prev: string | null, corpus:
     if (!d) continue;
     const chain = chains.get(k);
     const m = d.memory;
+    const seq = p.seq.get(k) ?? null;
+    const sec = seq === null ? p.sections.get(k) ?? null : null;
+    const writtenAt = chain ? undefined : writtenAtOf(d, sec);
     docs.push([k, {
       type: d.type, path: d.path, relPath: d.relPath, slug: d.slug, title: d.title,
       description: d.description ?? '', tags: d.tags, bodyChars: d.body.length,
       // A record with a chain is read as its chain (D17): the current value, then what it replaced and why.
-      section: chain ? { heading: '', text: chain.join('\n').slice(0, PASSAGE_CHARS) } : passageOf(d, query, p.seq.get(k) ?? null, p.sections.get(k) ?? null),
+      section: chain ? { heading: '', text: chain.join('\n').slice(0, PASSAGE_CHARS) } : passageOf(d, query, seq, sec),
+      ...(writtenAt ? { writtenAt } : {}),
       ...(typeof m?.confidence === 'number' ? { confidence: m.confidence } : {}),
       ...(m?.lastConfirmedAt ? { lastConfirmedAt: m.lastConfirmedAt } : {}),
       ...(chain ? { chain } : {}),
@@ -605,6 +623,7 @@ export async function judgedRecall(query: string, prev: string | null, corpus: C
       key: k, relPath: doc.relPath, title: doc.title, description: doc.description, section: doc.section,
       ...(typeof doc.confidence === 'number' ? { confidence: doc.confidence } : {}),
       ...(doc.lastConfirmedAt ? { lastConfirmedAt: doc.lastConfirmedAt } : {}),
+      ...(doc.writtenAt ? { writtenAt: doc.writtenAt } : {}),
     });
   }
   const prompt = o.search

@@ -39,6 +39,8 @@ export interface JudgeCandidate {
   /** A live record's confidence (0-1) and last confirmation (plan hafiza-yeni-yon C5): one more line when set. */
   confidence?: number;
   lastConfirmedAt?: string;
+  /** The day the shown section was written (YYYY-MM-DD); one `written:` line when set. */
+  writtenAt?: string;
 }
 
 // ── prompt ───────────────────────────────────────────────────────────────────
@@ -74,8 +76,24 @@ export function confidencePrompt(v3: string = PICK_PROMPT_V3): string {
   return (v3.slice(0, from) + mid + v3.slice(to)).replace('{"<id>": 2|1, ...}', '{"<id>": 2|1|0.5, ...}');
 }
 
+/**
+ * The rule that keeps a superseded value out (16 Dec re-measure): a file keeps its history, and two candidates
+ * often give an older and a newer status of one thing ("PR open" in a task's November entry, "merged" in the
+ * feature's December one); without dates the judge delivered both on 7 of 115 stale-value questions.
+ */
+export const NEWER_WINS_LINE = `A candidate's "written" line is the day its section was written. When two candidates give different values or
+statuses of the same thing, pick only the more recently written one: the older one is out of date.
+`;
+
+/** The confidence prompt with the newer-wins line before the output instructions. */
+export function withNewerWins(prompt: string): string {
+  const at = prompt.indexOf('First write one short line per file');
+  if (at < 0) throw new Error('pick prompt changed shape');
+  return prompt.slice(0, at) + NEWER_WINS_LINE + prompt.slice(at);
+}
+
 /** The shipped prompt. */
-export const PICK_PROMPT_SHIPPED = confidencePrompt();
+export const PICK_PROMPT_SHIPPED = withNewerWins(confidencePrompt());
 
 /** Picks at or above this level are delivered: must (2) and confident (1); "might help" (0.5) is not. */
 export const DELIVER_MIN = 1;
@@ -106,7 +124,12 @@ export function pickPrompt(turn: JudgeTurn, cands: readonly JudgeCandidate[], wh
 
 function candidateBlock(c: JudgeCandidate, i: number, when: WhenLinesOf): string {
   const ls = (when(c.key) ?? []).map((l) => `- ${l}`).join('\n');
-  return `<candidate id="c${i}">\npath: ${c.relPath}\ntitle: ${c.title}\n${memoryLine(c)}description: ${c.description.slice(0, 200)}\nsection: ${c.section.heading}\n${c.section.text.slice(0, 500)}\nneeded when:\n${ls}\n</candidate>`;
+  return `<candidate id="c${i}">\npath: ${c.relPath}\ntitle: ${c.title}\n${memoryLine(c)}${writtenLine(c)}description: ${c.description.slice(0, 200)}\nsection: ${c.section.heading}\n${c.section.text.slice(0, 500)}\nneeded when:\n${ls}\n</candidate>`;
+}
+
+/** The `written:` line of a candidate, with its newline; '' when it carries no date. */
+export function writtenLine(c: Pick<JudgeCandidate, 'writtenAt'>): string {
+  return c.writtenAt && /^20\d\d-[01]\d-[0-3]\d$/.test(c.writtenAt) ? `written: ${c.writtenAt}\n` : '';
 }
 
 /**
