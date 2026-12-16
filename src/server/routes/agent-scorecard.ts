@@ -246,6 +246,8 @@ export const handleScorecardRate = post('rates a member\'s run', (body, { params
   const r = rateRun(projectRoot, params.slug, {
     ...(run ? { run } : {}), ...(general ? { general: true } : {}), ...(chat ? { chat } : {}),
     stars, note: str(body.note), by: 'owner', via: 'mac',
+    // His Undo of a cleared agent reading: it comes back as the agent's, with the words it read.
+    ...(body.reading && typeof body.reading === 'object' ? { reading: { quote: str((body.reading as Record<string, unknown>).quote)?.slice(0, 500) } } : {}),
   });
   if (r.draft) spawnJob({ kind: 'draft', projectRoot, member: params.slug, run: r.runKey, ...(r.slot ? { slot: r.slot } : {}) });
   // The run's Telegram stars follow (W3 C12); never fails the route.

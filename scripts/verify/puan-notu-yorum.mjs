@@ -6,7 +6,7 @@
  *
  * Real dashboard server from dist (scratch HOME), main Super answering through the stand-in. The
  * owner rates one reply 2 stars on the Mac; the rating is then stored as an agent writes it (the
- * note its reading, `noteBy: agent`, his words as `quote`). Asserts and shoots at 390 px, dark:
+ * note its reading, `noteBy: agent`, his words as `noteQuote`). Asserts and shoots at 390 px, dark:
  * the row under the reply shows the reading as the note (no quotation marks) and his words on a
  * small "Your words" line. Console errors and failed requests are a FAIL.
  */
@@ -87,7 +87,7 @@ function asAgentReading() {
     for (const c of Object.values(data.cards ?? data.members ?? data)) {
       for (const [key, r] of Object.entries(c?.ratings ?? {})) {
         if (!key.includes('chat:')) continue;
-        Object.assign(r, { note: WHY, noteFold: WHY.toLocaleLowerCase('tr'), noteBy: 'agent', quote: QUOTE, by: 'super', via: 'super' });
+        Object.assign(r, { note: WHY, noteFold: WHY.toLocaleLowerCase('tr'), noteBy: 'agent', noteQuote: QUOTE, quote: QUOTE, by: 'super', via: 'super' });
         delete r.draft;
         n++;
       }

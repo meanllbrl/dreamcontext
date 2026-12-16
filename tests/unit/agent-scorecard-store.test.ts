@@ -206,7 +206,7 @@ describe('the quote gate (D16)', () => {
     const why = 'Onaylı işi kendi koyduğu harcama sınırı yüzünden durdurdu. Ders: sahibin koymadığı sınırı koyma.';
     // No incident needed: the reading already says what happened.
     const r = rateRun(projectRoot, 'herodot', { run: a, stars: 2, by: 'super', quote: 'Kendine iki yıldız çak.', note: why, home, now: NOW, env, turns });
-    expect(r.rating).toMatchObject({ stars: 2, note: why, noteBy: 'agent', quote: 'Kendine iki yıldız çak.' });
+    expect(r.rating).toMatchObject({ stars: 2, note: why, noteBy: 'agent', noteQuote: 'Kendine iki yıldız çak.', quote: 'Kendine iki yıldız çak.' });
     expect(r.draft).toBe(true);
     // Its own reading of the same words, restated: replaced, never stacked as a correction.
     const why2 = 'Onaylı işi kendi uydurduğu sınırla durdurdu ve söylemedi. Ders: işi ucuz yap ama bitir.';
@@ -219,9 +219,24 @@ describe('the quote gate (D16)', () => {
     // A stars-only re-rate on new words keeps the reading with the words it read; his own edit makes the note his.
     turns.push(turn('Aslında üç olsun.', '2026-11-19T11:00:00.000Z', 'turn-s'));
     const r3 = rateRun(projectRoot, 'herodot', { run: a, stars: 3, by: 'super', quote: 'Aslında üç olsun.', home, now: NOW, env, turns });
-    expect(r3.rating).toMatchObject({ stars: 3, note: why2, noteBy: 'agent', quote: 'Kendine iki yıldız çak.', quoteTurn: 'turn-r' });
+    expect(r3.rating).toMatchObject({ stars: 3, note: why2, noteBy: 'agent', noteQuote: 'Kendine iki yıldız çak.', quote: 'Aslında üç olsun.', quoteTurn: 'turn-s' });
+    // The same command sent again (a lost reply): the same rating, never quote_used.
+    const r3b = rateRun(projectRoot, 'herodot', { run: a, stars: 3, by: 'super', quote: 'Aslında üç olsun.', home, now: NOW, env, turns });
+    expect(r3b.rating).toMatchObject({ stars: 3, note: why2, noteBy: 'agent', noteQuote: 'Kendine iki yıldız çak.' });
+    // His Undo of a cleared reading brings it back as the agent's, with the words it read.
+    rateRun(projectRoot, 'herodot', { run: a, stars: null, by: 'owner', home, now: NOW });
+    const back = rateRun(projectRoot, 'herodot', { run: a, stars: 3, by: 'owner', note: why2, reading: { quote: 'Kendine iki yıldız çak.' }, home, now: NOW });
+    expect(back.rating).toMatchObject({ note: why2, noteBy: 'agent', noteQuote: 'Kendine iki yıldız çak.' });
     const r4 = rateRun(projectRoot, 'herodot', { run: a, stars: 3, by: 'owner', note: 'Sınırı ben koymadım.', home, now: NOW });
     expect(r4.rating!.noteBy).toBeUndefined();
+    // E13: an agent re-sending HIS note with new words never turns it into a reading, so the next
+    // reading becomes a correction beside it, never its replacement.
+    turns.push(turn('Tamam buna dört yıldız olsun artık.', '2026-11-19T12:00:00.000Z', 'turn-t'));
+    const r5 = rateRun(projectRoot, 'herodot', { run: a, stars: 4, by: 'super', quote: 'Tamam buna dört yıldız olsun artık.', note: 'Sınırı ben koymadım.', home, now: NOW, env, turns });
+    expect(r5.rating!.noteBy).toBeUndefined();
+    expect(r5.rating!.noteQuote).toBeUndefined();
+    const r6 = rateRun(projectRoot, 'herodot', { run: a, stars: 4, by: 'super', quote: 'Tamam buna dört yıldız olsun artık.', note: 'Sınırı kendisi koydu, artık sormadan bitiriyor.', home, now: NOW, env, turns });
+    expect(r6.rating!.note).toBe('Sınırı ben koymadım.');
   });
 
   it('a stars-only re-rate keeps his note and its lesson; an explicit empty note clears them (r1 absent-field-means-delete)', () => {
