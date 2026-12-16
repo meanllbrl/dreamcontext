@@ -453,14 +453,16 @@ export async function handleAgentPromptToken(
  * Store a sanitized opening prompt under a fresh single-use token (the half of
  * {@link handleAgentPromptToken} past its host and vault gates). The WHOLE text is kept or
  * nothing is: over {@link MAX_PROMPT_CHARS} is `prompt_too_large`, never a shortened copy.
+ * `ttlMs` only lengthens the usual life (a delegate frame's token lives as long as the window
+ * may still open its child).
  */
-export function mintPrompt(vault: string, raw: string | null): { token: string } | { error: 'empty_prompt' | 'prompt_too_large'; chars: number } {
+export function mintPrompt(vault: string, raw: string | null, ttlMs: number = PROMPT_TOKEN_TTL_MS): { token: string } | { error: 'empty_prompt' | 'prompt_too_large'; chars: number } {
   const clean = sanitizePrompt(raw);
   if (!clean) return { error: 'empty_prompt', chars: 0 };
   if (clean.length > MAX_PROMPT_CHARS) return { error: 'prompt_too_large', chars: clean.length };
   prunePromptTokens();
   const token = randomUUID();
-  promptTokens.set(token, { prompt: clean, vault, expiresAt: Date.now() + PROMPT_TOKEN_TTL_MS });
+  promptTokens.set(token, { prompt: clean, vault, expiresAt: Date.now() + Math.max(PROMPT_TOKEN_TTL_MS, ttlMs) });
   return { token };
 }
 

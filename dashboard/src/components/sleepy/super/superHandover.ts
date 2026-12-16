@@ -1501,6 +1501,13 @@ export function delegateArgs(args: Record<string, unknown>): {
   return { ok: true, prompt, mode, model: str(args.model, 80), effort: str(args.effort, 20), title, mcp: mcpNames(args.mcp), ...(otherToolOf(args.tool) ? { tool: args.tool as string } : {}), ...(childId ? { childId } : {}) };
 }
 
+/** The single-use prompt token the server minted for a delegate frame, or '' (an older server's
+ *  frame, or none): with one the window opens the child without a request of its own. */
+export function delegatePromptToken(args: Record<string, unknown>): string {
+  const t = args.promptToken;
+  return typeof t === 'string' && /^[0-9a-f-]{36}$/i.test(t) ? t : '';
+}
+
 // ─── Lean children (orchestration plan r5 D14) ──────────────────────────────────
 
 /** Mirrors `src/lib/super/lean-mcp.ts` (`MCP_NAME_RE`, `MAX_LEAN_MCP`); the server re-checks. */

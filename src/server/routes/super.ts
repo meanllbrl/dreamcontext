@@ -6,7 +6,7 @@ import { promises as fsp } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import { parseJsonBody, sendError, sendJson } from '../middleware.js';
 import { openAgentTab, panelBrowserOp } from '../panel-browser.js';
-import { claudeConversationExists, isCrossSiteRequest, isLoopback, isSameOriginStrict, requireLocalDesktop } from './agent-spawn-shared.js';
+import { claudeConversationExists, isCrossSiteRequest, isLoopback, isSameOriginStrict, mintPrompt, requireLocalDesktop } from './agent-spawn-shared.js';
 import { superConversationTool } from '../../lib/super/start-tool.js';
 import {
   WINDOW_TOKEN_HEADER, channelFor, identityOf, pushFrame, sendSuperCommand, sendWindowCommand, superTokenOfSession, windowDeadline, windowGone, type WindowIdentity, type WindowResult,
@@ -1589,8 +1589,15 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
     // From here exactly one of the window's spawn and the server's own start takes `childId`
     // (start-claim.ts), until past the last moment the server could still start it itself.
     expectDelegatedChild(childId, deadline + 3 * delegateGraceMs + delegateMarginMs + HEADLESS_START_MS, Date.now(), { sleep: job.sleep === true });
+    // The first prompt's single-use token, minted HERE (field 2026-12-16: a hidden window's own
+    // request for it failed, "Failed to fetch", and no child opened): the window opens the child
+    // with no request of its own. A prompt the store refuses rides as before.
+    // It lives as long as the window may still open the child (its deadline, plus the margin to the
+    // upgrade), so a window that wakes late never opens a child whose token ran out.
+    const minted = mintPrompt(c.who.vault, firstPrompt, deadline - Date.now() + delegateGraceMs + HEADLESS_START_MS);
     const r = await sendSuperCommand(c.token, 'delegate', {
       prompt: firstPrompt,
+      ...('token' in minted ? { promptToken: minted.token } : {}),
       mode: job.mode, model: job.model ?? '', effort: job.effort ?? '', brief: job.brief, title: job.title, deadline, childId,
       // The child runs LEAN (D14): only these of the user's MCP servers ([] = none).
       mcp: job.mcp ?? [],
@@ -3708,7 +3715,10 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     let r = await sendWindowCommand(c.token, 'send', sendArgs(), { noted: true });
     // The window still draws the tab as parked, or the resumed process is not up yet: it answers
     // "not running" until it is. Wake it (once) and ask again for a few seconds.
-    for (let i = 0; !r.ok && WINDOW_NOT_RUNNING.test(r.error) && i < WAKE_TRIES; i++) {
+    // A child the SERVER runs is never woken for it (field 2026-12-16: a hidden window drew a
+    // working child's tab as not running and every send was refused): its words go in from the
+    // server below, as when no window answers.
+    for (let i = 0; !r.ok && WINDOW_NOT_RUNNING.test(r.error) && !(isLiveChat(child) && !woke) && i < WAKE_TRIES; i++) {
       if (!woke) {
         const w = await wakeChild(c, child);
         if (!w.ok) { refuse(res, w.status, w.error, w.message); return; }
@@ -3723,7 +3733,10 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     // words straight from the server, as the server's own turn, never the owner's.
     // The lead rides here only when the registry reads the child idle at this moment (a new turn).
     let serverLead = false;
-    const byServer = serverDelivers(r, () => {
+    // A window that says "not running" about a child this server runs has a stale tab: the
+    // server's registry is the truth about processes, so the server delivers it as well.
+    const staleTab = !r.ok && WINDOW_NOT_RUNNING.test(r.error) && isLiveChat(child);
+    const byServer = serverDelivers(staleTab ? { ok: false, error: 'child_not_open' } : r, () => {
       if (!isLiveChat(child)) return false;
       const e = getChat(child);
       serverLead = !!lead && !!e && activityOf(e) === 'idle';

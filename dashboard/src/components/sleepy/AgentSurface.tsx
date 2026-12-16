@@ -216,7 +216,7 @@ import { PAGE_LABEL_KEY } from '../../lib/pageLabels';
 import type { Page } from '../layout/Sidebar';
 import type { TerminalRowItem } from './super/TerminalsRow';
 import {
-  actionGeneration, adoptionBody, cardReference, headAlarmOnce, childMarks, DELEGATE_MARK_GRACE_MS, delegateArgs, delegateExpired, delegateMarkUntil, endedChildIds, hasOwnKey,
+  actionGeneration, adoptionBody, cardReference, headAlarmOnce, childMarks, DELEGATE_MARK_GRACE_MS, delegateArgs, delegateExpired, delegateMarkUntil, delegatePromptToken, endedChildIds, hasOwnKey,
   bandCount, bandHead, homedSessions, isSuperSession, markedChildren, withAboutTask, memberOwnTalk, needsOwner, ownerQueueCount, superQueueHead, placeDelegatedChild, queueHead, shouldRecap, shownChild, ownerAnswerPicks, superAnswerPicks, superWindowRefusal, terminalTabs,
   SUPER_CHILD_VERBS, windowTabsFor, type HandoverTab, type SuperCaller, type SuperSendTarget,
   linkOpensSuperStage, superStageOfLink, presenceChatId, leanMcpFor, agendaAboutBlock, agendaRefName, type AgendaRow,
@@ -4907,7 +4907,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       const d = delegateArgs(args);
       if (!d.ok) return d;
       if (!canSpawn || !vault) return { ok: false, error: 'cannot_spawn' };
-      const prepared = await preparePrompt(vault, d.prompt);
+      // The server minted the prompt's token itself (field 2026-12-16: this window's own request
+      // for one failed while it was hidden, and no child opened); only an older frame needs it.
+      const prepared = delegatePromptToken(args) ? { inline: '', token: delegatePromptToken(args) } : await preparePrompt(vault, d.prompt);
       // …checked again after the prompt is prepared: that wait can be what ran past it.
       if (delegateExpired(args)) return { ok: false, error: 'expired' };
       // Follows the vault's permission switch like any chat (decision 13): no explicit bypass.
