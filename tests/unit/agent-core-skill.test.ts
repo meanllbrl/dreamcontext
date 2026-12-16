@@ -80,7 +80,8 @@ describe('agent-core skill: the shipped file', () => {
     const b = raw();
     expect(b).toContain('- Agent (who does the work');
     expect(b).toContain('dreamcontext agents create <slug>');
-    expect(b).toContain('dreamcontext automations create <slug> --agent <agent>');
+    // The call carries its required --title (instruction-commands-exist, plan hafiza-uyum-goc C2).
+    expect(b).toContain('dreamcontext automations create <slug> --title "<t>" --agent <agent>');
     expect(b).toContain('agents/      <slug>.md');
   });
 });

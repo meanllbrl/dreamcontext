@@ -192,7 +192,7 @@ dreamcontext tasks create <name> --start 2026-06-25 --due 2026-07-01
 
 ## People & assignees (multi-person)
 
-**The roster lives in `_dream_context/people/people.json`** (since 0.23.0 — `dreamcontext config people` is a redirect that writes nothing). Every person also has a constitution at `people/<slug>.md`. Full surface → [cli-reference.md](cli-reference.md#people--who-works-in-this-vault).
+**The roster lives in `_dream_context/people/people.json`** (since 0.23.0; the old config command for people writes nothing). Every person also has a constitution at `people/<slug>.md`. Full surface → [cli-reference.md](cli-reference.md#people--who-works-in-this-vault).
 
 Single-person projects ignore most of this. For teams:
 ```bash
@@ -752,7 +752,7 @@ Lanes are selections, so switching the funnel re-applies them to the new funnel.
 
 A metric that returns the same value for two different windows ignores the date filter: leave it out.
 
-**Refresh.** `lab sync` alone brings no new data (the script reads a file). Refresh = pull the queries again → build the snapshot → `lab data check` → `lab data write`. A scheduled refresh is an automation (`dreamcontext automations create --agent <member>`) whose prompt follows this contract:
+**Refresh.** `lab sync` alone brings no new data (the script reads a file). Refresh = pull the queries again → build the snapshot → `lab data check` → `lab data write`. A scheduled refresh is an automation (`dreamcontext automations create <slug> --title "<title>" --agent <member>`) whose prompt follows this contract:
 
 1. Record the current `pulled_at` (`dreamcontext lab data check <slug> --json`).
 2. If `kb_chart_query` is not among your tools, make the FIRST line of your final message `RUN FAILED: KB tools missing (kb_chart_query)` and write nothing.

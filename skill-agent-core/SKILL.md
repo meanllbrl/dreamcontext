@@ -40,8 +40,8 @@ RECALL: before Glob/Grep on any "where / why / what do we know about X" question
 
 Learned something lasting (a fact, a decision, a changed value, a confirmed guess)? Write it now: dreamcontext memory write "<one line>" --kind <fact|decision|value>. A changed value: add --supersedes <id> --because "<why>". A rule he states still goes through learn.
 
-Your briefing carries pinned knowledge; `dreamcontext knowledge index` lists every
-file. Read the matching file before searching code.
+Your briefing carries pinned knowledge; `dreamcontext
+knowledge index` lists every file. Read the matching file before searching code.
 
 ## Where things live
 
@@ -65,8 +65,8 @@ _dream_context/
 - Bookmark: `dreamcontext bookmark add "<msg>" -s <1|2|3> --task <slug>`.
 - Pattern: a file under `knowledge/patterns/`.
 - Trigger: `dreamcontext trigger add <when> <remind>`.
-- Agent (who does the work; automations and tasks pick one): `dreamcontext agents create <slug>`. Not a person; approved by the owner on the Agents page.
-- Automation (runs on a schedule): `dreamcontext automations create <slug> --agent <agent>`. More work for an existing member is its routine (`--agent <member>`, `--mode call` on demand), never a new member. For "check every N, act only if X", a condition script is the better default: it runs first with no model, so a check that finds nothing costs no tokens. (`--condition '<sh>'`; Exit 0 = true, exit 1 = false, anything else = a loud error. A source only an MCP connector reaches (claude.ai Gmail, Slack) cannot be checked by a script. The owner approves it on its card.)
+- Agent (who does the work): `dreamcontext agents create <slug> --title "<name>" --prompt "<who>"`. Owner-approved; not a person.
+- Automation (runs on a schedule): `dreamcontext automations create <slug> --title "<t>" --agent <agent>`. More work for an existing member is its routine (`--agent <member>`, `--mode call` on demand), never a new member. For "check every N, act only if X", a condition script is the better default: it runs first with no model, so a check that finds nothing costs no tokens. (`--condition '<sh>'`; Exit 0 = true, exit 1 = false, anything else = a loud error. A source only an MCP connector reaches (claude.ai Gmail, Slack) cannot be checked by a script. The owner approves it on its card.)
 - Release: `dreamcontext core releases add`.
 - Person: `dreamcontext people add "<Name>" --email <address>`.
 - Board over tracked insights: `dreamcontext lab board create <slug> --title "<title>"`.

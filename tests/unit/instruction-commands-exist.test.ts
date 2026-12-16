@@ -164,6 +164,19 @@ export function missingRequired(path: string, unit: string, required: Map<string
   return (required.get(path) ?? []).filter((o) => !has(o.long) && !has(o.short)).map((o) => o.long ?? o.short ?? '');
 }
 
+/**
+ * Whether a mention is shown as a call to copy, not a command named in prose: after its path it
+ * carries an argument (a `<placeholder>`, a flag, a quoted value) and is not elided with `…`.
+ * "`dreamcontext plan packet` hands you a file" names a command; "`dreamcontext lab create <slug>`"
+ * shows how to run it, so it must show every required option.
+ */
+export function isInvocation(tokens: string[], path: string): boolean {
+  const rest = tokens.slice(path.split(' ').length);
+  if (rest.length === 0) return false;
+  if (rest.some((t) => /…|\.\.\./.test(t))) return false;
+  return rest.some((t) => /^(<|--?[a-z]|["'])/.test(t));
+}
+
 export function mentions(span: string): string[][] {
   const out: string[][] = [];
   // A command, not prose: `dreamcontext` opens the span (after `$ ` or `npx `) or follows a shell
@@ -204,7 +217,7 @@ describe('commands named in instruction text exist', () => {
         const path = livePath(tokens, byPath, aliasOf);
         if (!path) continue;
         if (/^\[Moved/.test(byPath.get(path)?.desc ?? '')) moved.push(`${rel}:${line}: dreamcontext ${path}`);
-        if (!path.includes(' ')) continue;
+        if (!path.includes(' ') || !isInvocation(tokens, path)) continue;
         const missing = missingRequired(path, unit, required);
         if (missing.length > 0) partial.push(`${rel}:${line}: dreamcontext ${path} (no ${missing.join(', ')})`);
       }
@@ -237,7 +250,7 @@ describe('commands named in instruction text exist', () => {
           const path = livePath(tokens, byPath, aliasOf);
           if (!path) continue;
           if (/^\[Moved/.test(byPath.get(path)?.desc ?? '')) r.moved.push(path);
-          if (path.includes(' ') && missingRequired(path, unit, required).length > 0) r.partial.push(path);
+          if (path.includes(' ') && isInvocation(tokens, path) && missingRequired(path, unit, required).length > 0) r.partial.push(path);
         }
       }
       return r;
@@ -247,6 +260,10 @@ describe('commands named in instruction text exist', () => {
     expect(scan('`dreamcontext tasks rules set --title x --dont y --do z --rests-on obj_1`').partial).toEqual([]);
     expect(scan('```bash\ndreamcontext tasks rules set --title x \\\n  --dont y --do z --rests-on obj_1\n```').partial).toEqual([]);
     expect(scan('`dreamcontext people add "A" --email a@example.test`')).toEqual({ moved: [], partial: [] });
+    // A command named in prose, or a call elided with `…`, is not held to its required options.
+    expect(scan('the packet `dreamcontext tasks rules set` writes').partial).toEqual([]);
+    expect(scan('`dreamcontext tasks rules set --title x …`').partial).toEqual([]);
+    expect(scan('`dreamcontext tasks rules set <slug>`').partial).toEqual(['tasks rules set']);
   });
 
   it('the walk catches a dead subcommand and passes a live one and its arguments', () => {
