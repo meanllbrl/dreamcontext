@@ -20,7 +20,7 @@ body[data-phone-glass] .pg-wd-cell {
   font: inherit;
   text-align: left;
   cursor: pointer;
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
@@ -442,7 +442,7 @@ body[data-phone-glass] .pg-wd-rf {
   background: var(--pg-fill);
   color: var(--pg-ink-muted);
   cursor: pointer;
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
 }
 body[data-phone-glass] .pg-wd-rf::before { content: ''; position: absolute; inset: -7px; border-radius: 50%; }
 body[data-phone-glass] .pg-wd-rf[data-tone='warn'] { background: var(--color-warning-subtle); color: var(--color-warning-ink); }

@@ -176,6 +176,8 @@ function FrameViewerLive({ subject, deviceKey, onClose }: { subject: FrameSubjec
       const s = viewRef.current.scale;
       const cx = r.left + m.x * s;
       const cy = r.top + m.y * s;
+      // A frame-px touch pinch is the phone viewer's (PhonePresent corrects it); here only WebKit's gesture.
+      if (m.kind === 'touchpinch') return;
       if (m.kind === 'wheel') applyWheel({ deltaX: m.dx, deltaY: m.dy, ctrlKey: m.ctrl, metaKey: false, clientX: cx, clientY: cy });
       else if (m.phase === 'start') gestureStart.current = viewRef.current.scale;
       else if (m.phase === 'change') {

@@ -5,6 +5,8 @@ import { DocumentReader } from '../appLink/DocumentReader';
 import type { ChatPanelCard, ChatPanelPresentation } from '../sleepy/chat/chatPanelStore';
 import { SHEET_EASE, SHEET_OUT_MS, sheetRelease } from '../sleepy/super/PhoneSheet';
 import { GlassButton } from './glass/GlassButton';
+import { createSlideZoom, type SlideZoom } from './slideZoom';
+import { readZoomMessage, scrollMessage } from '../layout/frameZoomBridge';
 import './phoneChat.css';
 
 /**
@@ -12,7 +14,9 @@ import './phoneChat.css';
  * presented, on a phone that has no right panel. A glass top bar (close, "n of m", share) over the
  * files, in the presentation's own layout: spotlight (one file, swipe sideways), compare (A over
  * B) or filmstrip (one file and its strip). Each file is the Mac's own reader (`DocumentReader`:
- * picture zoom, PDF, sandboxed HTML, live board), so nothing renders twice.
+ * picture, PDF, sandboxed HTML, live board), so nothing renders twice. A picture and an HTML report
+ * zoom with two fingers in the viewer itself (a PDF keeps its plugin's own zoom) (one shared piece, slideZoom.ts); the page never
+ * zooms (lib/noPagePinch.ts). A report's frame sends the pinch that starts inside it (its zoom bridge).
  *
  * The gestures feel like iOS Photos (owner 2026-12-11, "kaydırma hissiyatı berbat"): the page
  * follows the finger sideways with its neighbour sliding in beside it, turns on a quarter-width
@@ -48,7 +52,6 @@ const PAGE_GAP_PX = 16;
 const PAGE_FLICK_PX_PER_MS = 0.35;
 /** A finger must travel this far before the viewer decides what the touch is (a tap stays a tap). */
 const PAGE_SLOP_PX = 8;
-
 /**
  * Where a released sideways drag goes (pure, tested): the next or previous page, or back to rest.
  * `dx` is how far the page follows the finger (left < 0), `vx` its speed at release (px/ms). Past a
@@ -117,9 +120,15 @@ function thumbOf(vault: string | null, session: string, c: ChatPanelCard): React
   return <span className="pg-present-glyph">{c.kind === 'pdf' ? 'PDF' : c.kind === 'video' ? '▶' : c.kind === 'board' ? '◇' : '▤'}</span>;
 }
 
+// zoomBridge: a report posts the pinch that starts inside its frame, so the viewer can zoom it.
 const defaultSlide = (c: ChatPanelCard) => (
-  <DocumentReader path={c.path} onOpen={() => undefined} onClose={() => undefined} embedded fill hostFileActions />
+  <DocumentReader path={c.path} onOpen={() => undefined} onClose={() => undefined} embedded fill hostFileActions zoomBridge={c.kind === 'html'} />
 );
+
+/** The kinds the viewer zooms itself (owner 2026-12-16: a fix never takes a capability away). A PDF
+ *  is not one: the engine's PDF plugin draws it and keeps its own scroll and zoom inside its frame,
+ *  which no script reaches, so the viewer leaves the PDF's touches to it. */
+export const ZOOMED_KINDS: ReadonlySet<string> = new Set(['image', 'html']);
 
 export interface PhonePresentProps {
   p: ChatPanelPresentation;
@@ -146,6 +155,10 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
   const paged = layout !== 'compare';
   const shown = useMemo(() => shownCards(p.cards, at, layout), [p.cards, at, layout]);
   const pages = useMemo(() => (paged ? pagesAround(p.cards, at) : []), [paged, p.cards, at]);
+  // A picture, a PDF and a report zoom in the viewer (iOS Photos style); the page never does.
+  const shownKind = p.cards[at]?.kind;
+  const zoomable = paged && !!shownKind && ZOOMED_KINDS.has(shownKind);
+  const shownPath = p.cards[at]?.path;
   const canShare = shareable ?? canShareFiles(typeof navigator !== 'undefined' ? (navigator as ShareNav) : undefined);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -165,8 +178,10 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
   const count = t('phone.present.count').replace('{n}', String(at + 1)).replace('{m}', String(n));
 
   // The gesture reads the newest values without re-binding its listeners on every page.
-  const live = useRef({ at, n, paged, cards: p.cards, onSlide, onClose, step });
-  live.current = { at, n, paged, cards: p.cards, onSlide, onClose, step };
+  const live = useRef({ at, n, paged, cards: p.cards, onSlide, onClose, step, zoomable, shownKind });
+  live.current = { at, n, paged, cards: p.cards, onSlide, onClose, step, zoomable, shownKind };
+  /** The shown slide's own zoom (slideZoom.ts: transforms only, never through React). */
+  const zoom = useRef<SlideZoom | null>(null);
 
   // A turned page is now the shown one: the track goes back to rest in the same frame its pages
   // move up one place, so the page under the finger never jumps.
@@ -175,9 +190,13 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
     if (!tr) return;
     tr.style.transition = 'none';
     tr.style.transform = '';
+    // A new page opens fitted: the last one's zoom never carries over.
+    zoom.current?.reset();
+    tr.querySelectorAll<HTMLElement>(':scope > section').forEach((s) => { s.style.transition = ''; s.style.transform = ''; });
     // A page that left the screen stays drawn as a neighbour: what it was playing stops with it.
     tr.querySelectorAll<HTMLMediaElement>(':scope > [data-place] :is(video, audio)').forEach((m) => { if (!m.paused) m.pause(); });
-  }, [at, layout]);
+    // The shown file's path too: a new presentation replacing the open one keeps `at` at 0.
+  }, [at, layout, shownPath]);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -190,6 +209,40 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
     let busy = false;
     let timer: number | null = null;
     let scroller: HTMLElement | null = null;
+    const shownSlide = () => trackRef.current?.querySelector<HTMLElement>(':scope > section:not([data-place])') ?? null;
+    const shownFrame = () => shownSlide()?.querySelector<HTMLIFrameElement>('iframe') ?? null;
+    const z = createSlideZoom({
+      stage, target: shownSlide, ease: SHEET_EASE,
+      // A zoomed report at its edge: the document scrolls on (in its own px).
+      onRest: (dx, dy) => {
+        const s = z.view.s || 1;
+        const f = shownFrame();
+        if (!f || live.current.shownKind !== 'html') return;
+        f.contentWindow?.postMessage(scrollMessage(-dx / s, -dy / s, f.clientWidth / 2, f.clientHeight / 2), '*');
+      },
+    });
+    zoom.current = z;
+    const pt = (t: Touch) => ({ x: t.clientX, y: t.clientY });
+
+    // A pinch that starts inside a report's frame comes as its bridge's messages (only that frame's).
+    let frameStart = { x: 0, y: 0 };
+    const onFrame = (e: MessageEvent) => {
+      if (!live.current.zoomable || live.current.shownKind !== 'html' || busy) return;
+      const f = shownFrame();
+      if (!f || e.source !== f.contentWindow) return;
+      const m = readZoomMessage(e.data);
+      if (!m || (m.kind !== 'gesture' && m.kind !== 'touchpinch')) return;
+      // The frame's px are the slide's, shrunk by the zoom painted on it: back to screen px.
+      const r = f.getBoundingClientRect();
+      const k = f.offsetWidth > 0 ? r.width / f.offsetWidth : 1;
+      const at = { x: r.left + m.x * k, y: r.top + m.y * k };
+      if (m.phase === 'start') { tracking = false; frameStart = at; z.ratioStart(at); }
+      // Both scales are the fingers' own. A touch pinch's change carries the midpoint's screen offset
+      // from its start (frameZoomBridge.ts), never frame px the zoom would shrink.
+      else if (m.phase === 'change') z.ratioMove(m.scale, m.kind === 'touchpinch' ? { x: frameStart.x + m.x, y: frameStart.y + m.y } : at);
+      else z.end();
+    };
+    window.addEventListener('message', onFrame);
 
     const scrollerOf = (el: EventTarget | null): HTMLElement | null => {
       let node = el instanceof HTMLElement ? el : null;
@@ -223,9 +276,17 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
       // A second finger on a page already moving (a pinch begun mid-drag): the page springs back first.
       if (tracking && mode !== null) { move(0, 0, 300); fade(0, 300); }
       tracking = false;
-      if (busy || e.touches.length !== 1) return;
-      // Pinched in (the page's own zoom): the finger pans the picture, never the pages.
-      if ((window.visualViewport?.scale ?? 1) > 1.01) return;
+      if (busy) return;
+      if (e.touches.length === 2 && live.current.zoomable) {
+        z.pinchStart(pt(e.touches[0]), pt(e.touches[1]));
+        return;
+      }
+      if (e.touches.length !== 1) return;
+      // Zoomed in: the finger pans the slide, never the pages.
+      if (z.zoomed() && live.current.zoomable) {
+        z.panStart(pt(e.touches[0]));
+        return;
+      }
       const tch = e.touches[0];
       sx = lx = tch.clientX;
       sy = ly = tch.clientY;
@@ -236,6 +297,12 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
       scroller = scrollerOf(e.target);
     };
     const onMove = (e: TouchEvent) => {
+      if (z.active()) {
+        if (e.cancelable) e.preventDefault();
+        if (e.touches.length === 2) z.pinchMove(pt(e.touches[0]), pt(e.touches[1]));
+        else if (e.touches.length === 1) z.panMove(pt(e.touches[0]));
+        return;
+      }
       if (!tracking) return;
       const tch = e.touches[0];
       if (!tch || e.touches.length !== 1) { tracking = false; move(0, 0, 300); fade(0, 300); return; }
@@ -264,7 +331,13 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
         fade(y, 0);
       }
     };
-    const onEnd = () => {
+    const onEnd = (e: TouchEvent) => {
+      if (z.active()) {
+        // One finger lifted from a pinch: the other pans on from here.
+        if (e.touches.length === 1 && z.zoomed()) { z.panStart(pt(e.touches[0])); return; }
+        if (e.touches.length === 0) z.end();
+        return;
+      }
       if (!tracking) return;
       tracking = false;
       const { at: i, n: m, paged: pg, cards, onSlide: go, onClose: close, step: turn } = live.current;
@@ -313,6 +386,8 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
     stage.addEventListener('touchcancel', onEnd, { passive: true });
     return () => {
       if (timer !== null) window.clearTimeout(timer);
+      window.removeEventListener('message', onFrame);
+      zoom.current = null;
       stage.removeEventListener('touchstart', onStart);
       stage.removeEventListener('touchmove', onMove);
       stage.removeEventListener('touchend', onEnd);
@@ -334,7 +409,8 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
               onClick={() => { const c = p.cards[at]; if (c) void shareCard(vault, session, c); }} />
           : <span className="pg-present-bar-gap" aria-hidden="true" />}
       </div>
-      <div ref={stageRef} className="pg-present-stage" data-count={shown.length}>
+      <div ref={stageRef} className="pg-present-stage" data-count={shown.length}
+        data-pinch-owner={zoomable ? 'true' : undefined} data-kind={shownKind}>
         <div ref={trackRef} className="pg-present-track" data-paged={paged ? 'true' : undefined}>
           {paged
             ? pages.map(({ card: c, place }) => (place === 0

@@ -8,6 +8,7 @@ import { checkEmbedFrame, isFramedByForeignParent } from './lib/frameGuard';
 import { hydratePhoneKeep } from './lib/phoneKeep';
 import { installHapticDelegate } from './lib/haptics';
 import { installNoFocusZoom } from './lib/noFocusZoom';
+import { installNoPagePinch } from './lib/noPagePinch';
 import { markBoot } from './lib/bootMarks';
 
 /**
@@ -51,6 +52,8 @@ export async function boot(before?: () => Promise<unknown>): Promise<void> {
   installHapticDelegate();
   // iOS only, only while Excalidraw's text box has focus: no focus zoom there either.
   installNoFocusZoom();
+  // A touch phone: two fingers never zoom the page, only a surface that zooms on its own.
+  installNoPagePinch();
 
   // THE JANITOR. Both TTL sweeps run here, once per boot, because `localStorage` is one
   // ~5MB quota shared by every project this origin has ever opened — and neither store has a

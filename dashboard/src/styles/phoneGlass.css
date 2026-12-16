@@ -42,10 +42,13 @@ body[data-phone-glass] {
   --pg-edge-shadow: inset 0 1px 0 var(--pg-glass-edge), inset 0 0 0 0.5px var(--pg-glass-line), var(--pg-glass-shadow);
 }
 
-/* No double-tap zoom anywhere on the phone, pinch kept (touch-action is not inherited and a
-   scroll container resets the chain, so it is set on every element at zero specificity: any rule
-   that names its own touch-action, like the pager's pan-x or the mic's none, still wins). */
-:where(body[data-phone-glass] *) { touch-action: manipulation; }
+/* No double-tap zoom and no two-finger PAGE zoom anywhere on the phone (owner 2026-12-16: a page
+   zoom scaled the viewer and the chat under it apart; Telegram and Claude never zoom their page).
+   touch-action is not inherited and a scroll container resets the chain, so it is set on every
+   element at zero specificity: any rule that names its own touch-action, like the pager's pan-x or
+   the mic's none, still wins. A surface that zooms on its own (the picture viewer, a board) is
+   `none` and does the zoom itself; lib/noPagePinch.ts refuses WebKit's gesture events too. */
+:where(body[data-phone-glass], body[data-phone-glass] *) { touch-action: pan-x pan-y; }
 
 /* No automatic focus zoom on the phone: iOS Safari zooms the page when a field under 16px takes
    focus. Every text field is at least 16px on a touch phone (layout and paddings stay as designed;
@@ -584,7 +587,7 @@ body[data-phone-glass] .pg-chat-row {
   cursor: pointer;
   box-sizing: border-box;
   /* Both directions stay the browser's: up and down scroll the page, sideways is the pager. */
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;

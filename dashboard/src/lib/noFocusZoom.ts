@@ -9,8 +9,8 @@
 // holds focus (the text box, or a colour / property panel control: the box gets focus back after
 // a colour pick, and that must not zoom either). It goes back to exactly the shipped meta
 // SETTLE_MS after the touch or after focus left the edit, unless an edit holds focus by then.
-// The board's own root (tabindex 0, where Excalidraw parks focus after each submit) is no edit. The shipped index.html stays open to pinch (AC17); outside
-// the board the owner's own two-finger pinch is never blocked.
+// The board's own root (tabindex 0, where Excalidraw parks focus after each submit) is no edit. The shipped index.html meta stays open (AC17); on a
+// touch phone the page's two-finger zoom is refused by lib/noPagePinch.ts instead (owner 2026-12-16).
 
 export const WYSIWYG_SELECTOR = 'textarea.excalidraw-wysiwyg';
 export const BOARD_SELECTOR = '.excalidraw';
