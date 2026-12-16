@@ -867,13 +867,14 @@ function FreeField({ q, value, role, other, pickedLabel, onChange, row = false, 
  * he decides on exactly this text. Light markdown, like the description.
  */
 function SurveyBody({ text }: { text: string }) {
-  const html = useMemo(() => descriptionHtml(text), [text]);
+  // One { __html } object per text, so React never rewrites the same HTML on a commit (use-chat-scroller pin).
+  const inner = useMemo(() => ({ __html: descriptionHtml(text) }), [text]);
   return (
     <div
       className="chat-surveycard-body"
       data-testid="survey-body"
       // Sanitized by descriptionHtml (light markdown's tags only).
-      dangerouslySetInnerHTML={{ __html: html }}
+      dangerouslySetInnerHTML={inner}
     />
   );
 }
