@@ -188,6 +188,21 @@ export function textSimilarity(a: string, b: string): number {
 }
 export const NEAR_TWIN = 0.8;
 
+/**
+ * Stemmed Dice: content words cut to their first 5 letters, so a Turkish suffix or a rephrasing does not hide a twin
+ * ("Cloudflare'de" ~ "Cloudflare üzerinde", "yayın bırakıldı" ~ "yayın durduruldu"). Both texts need at least 4
+ * stems (short texts collide by chance). Used to LIST twins for the sleep, never to merge at the write door.
+ */
+export function stemSimilarity(a: string, b: string): number {
+  const stems = (s: string) => new Set(words(s).filter((w) => w.length >= 3).map((w) => w.slice(0, 5)));
+  const A = stems(a);
+  const B = stems(b);
+  if (A.size < 4 || B.size < 4) return 0;
+  let inter = 0;
+  for (const w of A) if (B.has(w)) inter += 1;
+  return (2 * inter) / (A.size + B.size);
+}
+
 // ─── Reading ────────────────────────────────────────────────────────────────
 
 export interface ReadResult {

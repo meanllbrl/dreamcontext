@@ -25,6 +25,9 @@ export function ownershipCheck(sinceMs: number, marker = 'mbench-'): GuardResult
     for (const f of files) {
       changed++;
       if (marks.some((m) => m.test(f))) { offenders.push(f); continue; }
+      // A live session's digest is named by its own session id: a bench session's would carry the marker in its
+      // name (caught above); a live one quoting the bench's output (the develop session itself) is not a leak.
+      if (/\/\.session-digests\/[^/]+$/.test(f)) continue;
       try {
         if (statSync(f).size > 8_000_000) continue;
         scanned++;

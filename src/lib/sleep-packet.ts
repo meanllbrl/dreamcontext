@@ -42,7 +42,7 @@ import {
   type OwnerWordsBlock, type RepeatedError, type ToolError,
 } from './sleep-learns.js';
 import { renderSuperBlocks, superBlocks, type SuperBlock } from './sleep-super.js';
-import { textSimilarity, type Fold, type FoldPair } from './records-store.js';
+import { stemSimilarity, textSimilarity, type Fold, type FoldPair } from './records-store.js';
 import type { SleepCheck } from './auto-sleep.js';
 
 /** Where `sleep start` writes the packet, relative to `_dream_context/` (gitignored `tmp/`). */
@@ -200,6 +200,8 @@ export interface PacketRecords {
 export const PACKET_EVENTS_MAX = 200;
 /** Live records at least this alike are listed as twins (the write door merges at 0.8). */
 export const PACKET_TWIN_MIN = 0.5;
+/** ...or at least this alike by stems (a suffix or a rephrasing; plan hafiza-olcum-araclarla B8). */
+export const PACKET_TWIN_STEM_MIN = 0.6;
 const PACKET_TWINS_MAX = 40;
 const PACKET_EVENT_TEXT = 240;
 
@@ -222,8 +224,10 @@ export function packetRecords(fold: Fold, unreviewed: readonly import('./records
       const a = live[i]!;
       const b = live[j]!;
       if (a.scope !== b.scope) continue;
-      const sim = textSimilarity(a.text, b.text);
-      if (sim >= PACKET_TWIN_MIN) twins.push({ a: a.id, b: b.id, similarity: Math.round(sim * 100) / 100, a_text: a.text.slice(0, 160), b_text: b.text.slice(0, 160) });
+      const word = textSimilarity(a.text, b.text);
+      const stem = word >= PACKET_TWIN_MIN ? 0 : stemSimilarity(a.text, b.text);
+      const sim = Math.max(word, stem);
+      if (word >= PACKET_TWIN_MIN || stem >= PACKET_TWIN_STEM_MIN) twins.push({ a: a.id, b: b.id, similarity: Math.round(sim * 100) / 100, a_text: a.text.slice(0, 160), b_text: b.text.slice(0, 160) });
     }
   }
   const alerts = [...fold.records.values()].filter((r) => r.kind === 'alert' && r.status === 'open')

@@ -74,6 +74,8 @@ async function sleepOnce(sideName: string, w: { proj: string; ctx: string; home:
     p.on('close', () => { clearTimeout(kill); if (buf.trim()) lines.push({ ms: Date.now() - t0, line: buf }); res(); });
     p.stdin.end(prompt);
   });
+  // The stream stays in the private store for the sanity pass (what the agent read, how long each step took).
+  writeFileSync(join(STORE, 'results', `sleep-${sideName}-stream.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
   return { ms: Date.now() - t0, s: parseSleepStream(lines) };
 }
 
