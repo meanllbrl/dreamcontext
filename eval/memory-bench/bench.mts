@@ -131,6 +131,12 @@ switch (cmd) {
     await runSleep({ side: arg('--side', 'new'), brain: arg('--brain', brainKeys()[0]), pinN: flag('--pin-n'), maxUsd: Number(arg('--max-usd', '12')) });
     break;
   }
+  case 'sleep-rescore': {
+    // Re-score S4 on the existing slept copy (no new sleep): `bench sleep-rescore --side <s> --brain <k>`.
+    const { rescoreSleep } = await import('./runners/sleep.mts');
+    await rescoreSleep({ side: arg('--side', 'new'), brain: arg('--brain', brainKeys()[0]) });
+    break;
+  }
   case 'basis': {
     // `bench basis N --brain k`: one new-side sleep on a seeded copy of R, pinned as N (also new's S record).
     const { runSleep } = await import('./runners/sleep.mts');

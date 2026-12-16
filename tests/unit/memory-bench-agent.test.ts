@@ -3,7 +3,7 @@
  * ANSWER line), the funnel's shortlist match and summary, the sleep stream's dedup by message id, and the report's
  * target and efficiency verdicts. Recorded fixtures only, no model calls. Fictional paths.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -124,6 +124,26 @@ describe('parseSleepStream', () => {
     const sub = s.byAgent.find((a) => a.agent === 'sub:x')!;
     expect(sub.lastMs - sub.firstMs).toBe(3000);
     expect(sub.messages).toBe(2);
+  });
+});
+
+describe('S4 misses: a record or a task line the sleep added', () => {
+  const ask = 'Windows uygulaması için indirilebilir link isteniyor; download sayfasında şu an sadece Mac var';
+  it('counts a live record, or an added task line that holds the ask', () => {
+    expect(sleep.missHandled(ask, ['Windows uygulaması için indirilebilir link isteniyor (sahip)'], [])).toBe(true);
+    expect(sleep.missHandled(ask, [], ["- [ ] Sahip: 'Windows uygulaması için indirilebilir link isteniyor': download sayfası Windows linki verir"])).toBe(true);
+  });
+  it('never counts a short or unrelated added line', () => {
+    expect(sleep.missHandled(ask, [], ['- [ ] Windows linki'])).toBe(false);
+    expect(sleep.missHandled(ask, [], ['- Uyku: Threads içinde PDF ve fotoğraf açılmıyor, kriter olarak eklendi'])).toBe(false);
+  });
+  it('lists only state lines the base file does not hold', () => {
+    const root = mkdtempSync(join(tmpdir(), 'mbench-s4-'));
+    const mk = (side: string, body: string) => { mkdirSync(join(root, side, 'state'), { recursive: true }); writeFileSync(join(root, side, 'state', 't.md'), body); };
+    mk('base', '# T\n- [ ] old line\n');
+    mk('slept', '# T\n- [ ] old line\n- [ ] new line\n');
+    expect(sleep.newStateLines(join(root, 'slept'), join(root, 'base'))).toEqual(['- [ ] new line']);
+    rmSync(root, { recursive: true, force: true });
   });
 });
 

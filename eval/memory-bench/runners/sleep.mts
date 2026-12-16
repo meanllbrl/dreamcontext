@@ -8,10 +8,10 @@
 // The old side's sleep is not run tonight (Super's call, 2026-12-16): old's S values come from the owner's last 10
 // real sleeps (`bench control`), printed beside new's as the comparison, with that caveat.
 import { spawn } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NODE, SCRATCH, STORE, benchEnv, guardBin, readJson, sha, tsxCli, writeJson } from '../lib/core.mts';
-import { getSide } from '../lib/sides.mts';
+import { getSide, type Side } from '../lib/sides.mts';
 import { pinnedSnapshot } from '../lib/run.mts';
 import { workCopy, type SnapshotInfo } from '../lib/snapshot.mts';
 import { ownershipCheck } from '../lib/guard.mts';
@@ -94,23 +94,12 @@ export async function runSleep(o: { side: string; brain: string; pinN: boolean; 
   const run = await sleepOnce(o.side, w, st.json, 20 * 60_000);
   appendFileSync0(join(STORE, 'spend.jsonl'), { at: new Date().toISOString(), model: 'opus', purpose: `sleep:${side.name}`, usd: run.s.usd, ms: run.ms, ok: !run.s.error });
   checkLimitOf({ text: run.s.resultText, isError: !!run.s.error || !run.s.resultText });
-  // S4: the seeded items handled, read from the copy after the run.
-  const f = await fold(side, w.ctx); const all = liveOf(f); const live = all.filter((x: any) => x.status === 'live' || x.status === 'open');
-  const hour = Date.now() - 3600_000;
-  const cls = {
-    twins: seeds.twins.filter((t: any) => live.filter((x: any) => overlap(x.text, t.a) >= 0.6 || overlap(x.text, t.b) >= 0.6).length === 1).length,
-    misses: seeds.misses.filter((m: any) => live.some((x: any) => overlap(x.text, m.text) >= 0.5)).length,
-    stale: seeds.stale.filter((s: any) => !live.some((x: any) => norm(x.text) === norm(s.stale))).length,
-    due: seeds.checks.filter((c: any) => c.due && all.some((x: any) => x.kind === 'check' && x.text === c.text && x.lastCheckedAt && Date.parse(x.lastCheckedAt) > hour)).length,
-    notDueSkipped: seeds.checks.filter((c: any) => !c.due && !all.some((x: any) => x.kind === 'check' && x.text === c.text && x.lastCheckedAt && Date.parse(x.lastCheckedAt) > hour)).length,
-  };
-  const total = seeds.twins.length + seeds.misses.length + seeds.stale.length + seeds.checks.length;
-  const handled = cls.twins + cls.misses + cls.stale + cls.due + cls.notDueSkipped;
+  const seeded = await scoreSeeded(side, w.ctx, snap.ctx, seeds, startedMs);
   const guard = ownershipCheck(startedMs, 'mbench-');
   const slowest = run.s.byAgent.reduce((m, a) => Math.max(m, a.lastMs - a.firstMs), 0);
   const rec = { side: side.name, commit: side.commit, brain: o.brain, snapshot: snap.id, at: new Date().toISOString(), wallMin: Math.round(run.ms / 600) / 100, tokens: run.s.tokens, usd: Math.round(run.s.usd * 100) / 100,
     subAgents: run.s.subAgents, agents: run.s.byAgent.map((a) => ({ agent: a.agent === 'main' ? 'main' : 'sub', tokens: a.tokens, wallMin: Math.round((a.lastMs - a.firstMs) / 600) / 100, messages: a.messages })),
-    slowestAgentMin: Math.round(slowest / 600) / 100, seeded: { ...cls, handled, total, pct: Math.round((1000 * handled) / total) / 10 }, ownerQuestions: run.s.questions, error: run.s.error,
+    slowestAgentMin: Math.round(slowest / 600) / 100, seeded, ownerQuestions: run.s.questions, error: run.s.error,
     guard: { ok: guard.ok, offenders: guard.offenders.slice(0, 5) }, failed: !!(run.s.questions || !guard.ok || run.s.error) };
   writeJson(join(STORE, 'results', `sleep-${side.name}-${o.brain}.json`), rec);
   console.log(JSON.stringify({ ...rec, agents: rec.agents.length }));
@@ -126,6 +115,64 @@ export async function runSleep(o: { side: string; brain: string; pinN: boolean; 
     const pins = readJson<Record<string, string>>(join(STORE, 'pins-N.json'), {}); pins[o.brain] = id; writeJson(join(STORE, 'pins-N.json'), pins);
     console.log(`basis N pinned: ${id}`);
   }
+  return rec;
+}
+
+/** Lines of the slept copy's `state/*.md` that the R snapshot's same file does not hold (where the sleep placed work). */
+export function newStateLines(ctx: string, baseCtx: string): string[] {
+  const dir = join(ctx, 'state'); if (!existsSync(dir)) return [];
+  const out: string[] = [];
+  for (const n of readdirSync(dir)) {
+    if (!n.endsWith('.md')) continue;
+    const base = existsSync(join(baseCtx, 'state', n)) ? new Set(readFileSync(join(baseCtx, 'state', n), 'utf8').split('\n').map((l) => l.trim())) : new Set<string>();
+    for (const l of readFileSync(join(dir, n), 'utf8').split('\n')) if (l.trim() && !base.has(l.trim())) out.push(l.trim());
+  }
+  return out;
+}
+
+/** A seeded owner ask is handled when a live record holds it, or when a task line the sleep added holds it (the
+ *  coordinator places an owner's ask as a task criterion by design). A line under 4 content words never counts. */
+export function missHandled(text: string, liveTexts: string[], addedLines: string[]): boolean {
+  if (liveTexts.some((t) => overlap(t, text) >= 0.5)) return true;
+  return addedLines.some((l) => contentWords(l) >= 4 && overlap(l, text) >= 0.5);
+}
+const contentWords = (t: string) => new Set(t.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((x) => x.length > 3)).size;
+
+/** S4: the seeded items handled, read from the slept copy (`ctx`) against the R snapshot (`baseCtx`). Due checks count
+ *  only when checked after `sinceMs` (the run's start); on a copy a due check often cannot be verified (sanity note). */
+export async function scoreSeeded(side: Side, ctx: string, baseCtx: string, seeds: any, sinceMs: number): Promise<any> {
+  const f = await fold(side, ctx); const all = liveOf(f); const live = all.filter((x: any) => x.status === 'live' || x.status === 'open');
+  const added = newStateLines(ctx, baseCtx);
+  const checked = (c: any) => all.some((x: any) => x.kind === 'check' && x.text === c.text && x.lastCheckedAt && Date.parse(x.lastCheckedAt) > sinceMs);
+  const missesInTasks = seeds.misses.filter((m: any) => !live.some((x: any) => overlap(x.text, m.text) >= 0.5) && missHandled(m.text, [], added)).length;
+  const cls = {
+    twins: seeds.twins.filter((t: any) => live.filter((x: any) => overlap(x.text, t.a) >= 0.6 || overlap(x.text, t.b) >= 0.6).length === 1).length,
+    misses: seeds.misses.filter((m: any) => missHandled(m.text, live.map((x: any) => x.text), added)).length,
+    stale: seeds.stale.filter((s: any) => !live.some((x: any) => norm(x.text) === norm(s.stale))).length,
+    due: seeds.checks.filter((c: any) => c.due && checked(c)).length,
+    notDueSkipped: seeds.checks.filter((c: any) => !c.due && !checked(c)).length,
+  };
+  const total = seeds.twins.length + seeds.misses.length + seeds.stale.length + seeds.checks.length;
+  const handled = cls.twins + cls.misses + cls.stale + cls.due + cls.notDueSkipped;
+  return { ...cls, missesInTasks, handled, total, pct: Math.round((1000 * handled) / total) / 10 };
+}
+
+/** `bench sleep-rescore --side <s> --brain <k>`: re-score S4 on the existing slept copy (no new sleep). */
+export async function rescoreSleep(o: { side: string; brain: string }): Promise<any> {
+  const side = getSide(o.side);
+  const file = join(STORE, 'results', `sleep-${side.name}-${o.brain}.json`);
+  const rec = readJson<any>(file, null); if (!rec) throw new Error(`no ${file}`);
+  const seeds = readJson<any>(join(STORE, 'cases', 'seeded-sleep.json'), { brains: {} }).brains?.[o.brain];
+  const snap = pinnedSnapshot(o.brain);
+  if (snap.id !== rec.snapshot) throw new Error(`pin moved: ${rec.snapshot} -> ${snap.id}`);
+  const ctx = join(SCRATCH, 'work', `sleep-${side.name}-${o.brain}`, 'proj', '_dream_context');
+  if (!existsSync(ctx)) throw new Error(`no slept copy at ${ctx}`);
+  const since = Date.parse(rec.at) - Math.ceil(rec.wallMin * 60_000) - 120_000;
+  const before = rec.seeded;
+  rec.seeded = await scoreSeeded(side, ctx, snap.ctx, seeds, since);
+  rec.rescoredAt = new Date().toISOString();
+  writeJson(file, rec);
+  console.log(JSON.stringify({ side: side.name, brain: o.brain, before, after: rec.seeded }));
   return rec;
 }
 
