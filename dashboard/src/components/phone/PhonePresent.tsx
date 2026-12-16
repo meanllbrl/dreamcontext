@@ -12,7 +12,8 @@ import './phoneChat.css';
  * presented, on a phone that has no right panel. A glass top bar (close, "n of m", share) over the
  * files, in the presentation's own layout: spotlight (one file, swipe sideways), compare (A over
  * B) or filmstrip (one file and its strip). Each file is the Mac's own reader (`DocumentReader`:
- * picture zoom, PDF, sandboxed HTML, live board), so nothing renders twice.
+ * picture, PDF, sandboxed HTML, live board), so nothing renders twice. A picture zooms with two
+ * fingers in the viewer itself (pinchPicture); the page never zooms (lib/noPagePinch.ts).
  *
  * The gestures feel like iOS Photos (owner 2026-12-11, "kaydırma hissiyatı berbat"): the page
  * follows the finger sideways with its neighbour sliding in beside it, turns on a quarter-width
@@ -48,6 +49,38 @@ const PAGE_GAP_PX = 16;
 const PAGE_FLICK_PX_PER_MS = 0.35;
 /** A finger must travel this far before the viewer decides what the touch is (a tap stays a tap). */
 const PAGE_SLOP_PX = 8;
+/** How far two fingers zoom a picture in (its own zoom: the page itself never zooms, lib/noPagePinch.ts). */
+export const PICTURE_MAX_ZOOM = 4;
+
+/** A picture's own zoom: scale and pan (screen px, from the stage's centre), like iOS Photos. */
+export interface PictureZoom { s: number; x: number; y: number }
+export const PICTURE_FIT: PictureZoom = { s: 1, x: 0, y: 0 };
+
+/**
+ * One pinch step (pure, tested): from the zoom at the pinch's start `z0` and its two-finger span
+ * and midpoint then (`d0`, `m0`) to now (`d1`, `m1`), midpoints measured from the stage's centre.
+ * The point under the fingers stays under them while they spread and move; the scale gives a
+ * little past its ends (a rubber band) and `settlePicture` brings it back.
+ */
+export function pinchPicture(z0: PictureZoom, d0: number, m0: { x: number; y: number }, d1: number, m1: { x: number; y: number }): PictureZoom {
+  const raw = z0.s * (d0 > 0 ? d1 / d0 : 1);
+  const s = raw < 1 ? 1 - (1 - raw) * 0.4 : raw > PICTURE_MAX_ZOOM ? PICTURE_MAX_ZOOM + (raw - PICTURE_MAX_ZOOM) * 0.2 : raw;
+  const k = s / z0.s;
+  return { s, x: m1.x - k * (m0.x - z0.x), y: m1.y - k * (m0.y - z0.y) };
+}
+
+/** The pan held inside the picture's own edges at its scale, for a stage `w` x `h`. */
+export function clampPicture(z: PictureZoom, w: number, h: number): PictureZoom {
+  const s = Math.min(PICTURE_MAX_ZOOM, Math.max(1, z.s));
+  const mx = (w * s - w) / 2;
+  const my = (h * s - h) / 2;
+  return { s, x: Math.min(mx, Math.max(-mx, z.x)), y: Math.min(my, Math.max(-my, z.y)) };
+}
+
+/** Where a released pinch or pan rests: back to fit when barely zoomed, else inside its edges. */
+export function settlePicture(z: PictureZoom, w: number, h: number): PictureZoom {
+  return z.s < 1.05 ? PICTURE_FIT : clampPicture(z, w, h);
+}
 
 /**
  * Where a released sideways drag goes (pure, tested): the next or previous page, or back to rest.
@@ -146,6 +179,8 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
   const paged = layout !== 'compare';
   const shown = useMemo(() => shownCards(p.cards, at, layout), [p.cards, at, layout]);
   const pages = useMemo(() => (paged ? pagesAround(p.cards, at) : []), [paged, p.cards, at]);
+  // Only a picture zooms (its own two-finger zoom, iOS Photos style); the page never does.
+  const zoomable = paged && p.cards[at]?.kind === 'image';
   const canShare = shareable ?? canShareFiles(typeof navigator !== 'undefined' ? (navigator as ShareNav) : undefined);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -165,8 +200,10 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
   const count = t('phone.present.count').replace('{n}', String(at + 1)).replace('{m}', String(n));
 
   // The gesture reads the newest values without re-binding its listeners on every page.
-  const live = useRef({ at, n, paged, cards: p.cards, onSlide, onClose, step });
-  live.current = { at, n, paged, cards: p.cards, onSlide, onClose, step };
+  const live = useRef({ at, n, paged, cards: p.cards, onSlide, onClose, step, zoomable });
+  live.current = { at, n, paged, cards: p.cards, onSlide, onClose, step, zoomable };
+  /** The shown picture's own zoom (a ref: it moves per frame, never through React). */
+  const zoom = useRef<PictureZoom>(PICTURE_FIT);
 
   // A turned page is now the shown one: the track goes back to rest in the same frame its pages
   // move up one place, so the page under the finger never jumps.
@@ -175,6 +212,9 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
     if (!tr) return;
     tr.style.transition = 'none';
     tr.style.transform = '';
+    // A new page opens fitted: the last one's zoom never carries over.
+    zoom.current = PICTURE_FIT;
+    tr.querySelectorAll<HTMLElement>(':scope > section').forEach((s) => { s.style.transition = ''; s.style.transform = ''; });
     // A page that left the screen stays drawn as a neighbour: what it was playing stops with it.
     tr.querySelectorAll<HTMLMediaElement>(':scope > [data-place] :is(video, audio)').forEach((m) => { if (!m.paused) m.pause(); });
   }, [at, layout]);
@@ -190,6 +230,25 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
     let busy = false;
     let timer: number | null = null;
     let scroller: HTMLElement | null = null;
+    /** Two fingers on a picture: its zoom at the start, their span and midpoint then. */
+    let pinch: { z0: PictureZoom; d0: number; m0: { x: number; y: number } } | null = null;
+    /** One finger on a zoomed picture: it pans the picture, never the pages. */
+    let pan: { x: number; y: number } | null = null;
+
+    const shownSlide = () => trackRef.current?.querySelector<HTMLElement>(':scope > section:not([data-place])') ?? null;
+    const paint = (z: PictureZoom, ms: number) => {
+      zoom.current = z;
+      const el = shownSlide();
+      if (!el) return;
+      el.style.transition = ms > 0 ? `transform ${ms}ms ${SHEET_EASE}` : 'none';
+      el.style.transform = z.s === 1 && z.x === 0 && z.y === 0 ? '' : `translate3d(${z.x}px, ${z.y}px, 0) scale(${z.s})`;
+    };
+    const centre = (a: Touch, b: Touch) => {
+      const r = stage.getBoundingClientRect();
+      return { x: (a.clientX + b.clientX) / 2 - (r.left + r.width / 2), y: (a.clientY + b.clientY) / 2 - (r.top + r.height / 2) };
+    };
+    const span = (a: Touch, b: Touch) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    const settle = () => paint(settlePicture(zoom.current, stage.clientWidth || 1, stage.clientHeight || 1), 260);
 
     const scrollerOf = (el: EventTarget | null): HTMLElement | null => {
       let node = el instanceof HTMLElement ? el : null;
@@ -223,9 +282,21 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
       // A second finger on a page already moving (a pinch begun mid-drag): the page springs back first.
       if (tracking && mode !== null) { move(0, 0, 300); fade(0, 300); }
       tracking = false;
-      if (busy || e.touches.length !== 1) return;
-      // Pinched in (the page's own zoom): the finger pans the picture, never the pages.
-      if ((window.visualViewport?.scale ?? 1) > 1.01) return;
+      pan = null;
+      pinch = null;
+      if (busy) return;
+      if (e.touches.length === 2 && live.current.zoomable) {
+        const [a, b] = [e.touches[0], e.touches[1]];
+        pinch = { z0: zoom.current, d0: span(a, b), m0: centre(a, b) };
+        return;
+      }
+      if (e.touches.length !== 1) return;
+      // Zoomed in: the finger pans the picture, never the pages.
+      if (zoom.current.s > 1.01) {
+        pinch = null;
+        pan = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        return;
+      }
       const tch = e.touches[0];
       sx = lx = tch.clientX;
       sy = ly = tch.clientY;
@@ -236,6 +307,20 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
       scroller = scrollerOf(e.target);
     };
     const onMove = (e: TouchEvent) => {
+      if (pinch && e.touches.length === 2) {
+        if (e.cancelable) e.preventDefault();
+        const [a, b] = [e.touches[0], e.touches[1]];
+        paint(pinchPicture(pinch.z0, pinch.d0, pinch.m0, span(a, b), centre(a, b)), 0);
+        return;
+      }
+      if (pan && e.touches.length === 1) {
+        if (e.cancelable) e.preventDefault();
+        const tch = e.touches[0];
+        const z = zoom.current;
+        paint(clampPicture({ s: z.s, x: z.x + tch.clientX - pan.x, y: z.y + tch.clientY - pan.y }, stage.clientWidth || 1, stage.clientHeight || 1), 0);
+        pan = { x: tch.clientX, y: tch.clientY };
+        return;
+      }
       if (!tracking) return;
       const tch = e.touches[0];
       if (!tch || e.touches.length !== 1) { tracking = false; move(0, 0, 300); fade(0, 300); return; }
@@ -264,7 +349,17 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
         fade(y, 0);
       }
     };
-    const onEnd = () => {
+    const onEnd = (e: TouchEvent) => {
+      if (pinch || pan) {
+        // One finger lifted from a pinch: the other pans on from here.
+        if (pinch && e.touches.length === 1 && zoom.current.s > 1.01) {
+          pinch = null;
+          pan = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+          return;
+        }
+        if (e.touches.length === 0) { pinch = null; pan = null; settle(); }
+        return;
+      }
       if (!tracking) return;
       tracking = false;
       const { at: i, n: m, paged: pg, cards, onSlide: go, onClose: close, step: turn } = live.current;
@@ -334,7 +429,8 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
               onClick={() => { const c = p.cards[at]; if (c) void shareCard(vault, session, c); }} />
           : <span className="pg-present-bar-gap" aria-hidden="true" />}
       </div>
-      <div ref={stageRef} className="pg-present-stage" data-count={shown.length}>
+      <div ref={stageRef} className="pg-present-stage" data-count={shown.length}
+        data-pinch-owner={zoomable ? 'true' : undefined}>
         <div ref={trackRef} className="pg-present-track" data-paged={paged ? 'true' : undefined}>
           {paged
             ? pages.map(({ card: c, place }) => (place === 0

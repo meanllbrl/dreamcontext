@@ -421,7 +421,7 @@ body[data-phone-glass] .pg-shared-seg { align-self: stretch; }
    reference recording, 07:15). The row lets the browser have
    vertical pans only, so a sideways finger reaches the swipe; iOS's own press menu and text
    selection stay off (Copy is in the sheet). */
-body[data-phone-glass] [data-pg-msg] { position: relative; touch-action: pan-y pinch-zoom; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+body[data-phone-glass] [data-pg-msg] { position: relative; touch-action: pan-y; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 body[data-phone-glass] [data-pg-msg][data-swiping] > :not(.pg-swipe-reply) { transform: translate3d(var(--pg-swipe-x, 0px), 0, 0); }
 /* Released, the message springs home (Telegram's short overshoot, owner 2026-12-10), not a flat slide. */
 body[data-phone-glass] [data-pg-msg][data-swipe-back] > :not(.pg-swipe-reply) { transition: transform var(--pg-dur-base) var(--pg-ease-overshoot); }
@@ -631,10 +631,14 @@ body[data-phone-glass] .pg-present-stage {
   flex-direction: column;
   padding: calc(env(safe-area-inset-top, 0px) + 72px) 0 8px;
   /* Sideways and a pull down are PhonePresent.tsx's (it follows the finger); a reader's own
-     vertical scroll and the pinch zoom stay native. */
-  touch-action: pan-y pinch-zoom;
+     vertical scroll stays native. A picture's zoom is the viewer's own (the rule below). */
+  touch-action: pan-y;
   overscroll-behavior: contain;
 }
+/* A picture zooms on its own (PhonePresent.tsx, two fingers and a pan once zoomed): every touch is
+   the viewer's, and the page under it never zooms (lib/noPagePinch.ts). */
+body[data-phone-glass] .pg-present-stage[data-pinch-owner] { touch-action: none; }
+body[data-phone-glass] .pg-present-track[data-paged] > .pg-present-slide:not([data-place]) { transform-origin: center; will-change: transform; }
 /* The track moves with the finger; a paged track holds the page and its neighbours side by side. */
 body[data-phone-glass] .pg-present-track {
   position: relative;

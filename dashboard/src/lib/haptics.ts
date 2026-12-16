@@ -239,7 +239,7 @@ export function armableControl(el: Element): boolean {
 }
 
 const OVERLAY_CSS = 'position:absolute;inset:0;margin:0;padding:0;border:0;background:transparent;display:block;'
-  + 'touch-action:manipulation;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;cursor:inherit;';
+  + 'touch-action:pan-x pan-y;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;cursor:inherit;';
 const SWITCH_CSS = 'position:absolute;width:1px;height:1px;margin:0;padding:0;visibility:hidden;pointer-events:none;';
 
 /** A control that acts on the press (pointerdown / pointerup), not on its click: hold-to-talk, the
