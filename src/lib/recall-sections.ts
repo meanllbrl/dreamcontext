@@ -41,7 +41,7 @@ export function headingSpans(body: string): Array<[number, number]> {
 }
 
 /** Cut a span at blank lines into pieces of at most `max` tokens (a single huge paragraph stays whole). */
-function splitAtBlankLines(body: string, span: [number, number], tok: (s: string) => string[], max: number): Array<[number, number, string[]]> {
+export function splitAtBlankLines(body: string, span: [number, number], tok: (s: string) => string[], max: number): Array<[number, number, string[]]> {
   const [s, e] = span;
   const out: Array<[number, number, string[]]> = [];
   const re = /\n[ \t]*\n/g;

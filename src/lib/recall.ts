@@ -19,7 +19,7 @@ import { expandQueryTerms } from './recall-synonyms.js';
 import { foldAscii } from './fold-ascii.js';
 import { loadDigestDocs } from './session-digest.js';
 import { tagIndexValue } from './taxonomy.js';
-import { headingPathAt, headingSpans, sectionBody } from './recall-sections.js';
+import { SECTION_DOC_MIN_TOKENS, SECTION_MAX_TOKENS, SECTION_MIN_TOKENS, headingPathAt, headingSpans, sectionBody, splitAtBlankLines } from './recall-sections.js';
 import { featuresDir, featureProductFromRelPath } from './features-path.js';
 import {
   isExcalidrawPath,
@@ -1679,9 +1679,10 @@ export function corpusBuildFingerprint(): string {
     PHONE_SHAPE_RE.source,
     UNGROUPED_MOBILE_RE.source,
     `phone digits ${PHONE_TOKEN_DIGITS}-${PHONE_MAX_DIGITS}`,
+    `sections ${SECTION_DOC_MIN_TOKENS}/${SECTION_MIN_TOKENS}/${SECTION_MAX_TOKENS}`,
   ];
   const sources: Array<(...args: never[]) => unknown> = [
-    stemEn, stemTrOnce, stemTr, stemToken, tokenize, foldAscii, phoneTokens, isPhoneNumber, buildFields, sectionBody, headingSpans, parseLinks, tagIndexValue,
+    stemEn, stemTrOnce, stemTr, stemToken, tokenize, foldAscii, phoneTokens, isPhoneNumber, buildFields, sectionBody, headingSpans, splitAtBlankLines, parseLinks, tagIndexValue,
     starLevel, priorityLevel, deriveLevel, readUpdatedAt, readStatus, productFromRelPath,
     loadMarkdownDocs, loadChangelogEntries, loadDigestDocs, readFrontmatter, featureProductFromRelPath, memFrontmatter, frontmatterList,
     extractExcalidrawText, isDarkDiagramSibling, diagramFolderDirs, isExcalidrawPath,
@@ -2220,8 +2221,8 @@ export function queryTermCount(query: string): number {
 
 /**
  * The snippet `bm25Search` attaches to a returned hit, for callers that build a hit
- * themselves (dense-only candidates). Identical text to what a BM25 hit for the same
- * query would carry: same tokenizer, same line-picking rule.
+ * themselves (dense-only candidates): the same tokenizer and line-picking rule over the whole
+ * file. A BM25 hit on a sectioned file carries its best block (`§ heading` + lines) instead.
  */
 export function snippetFor(doc: CorpusDoc, query: string): string {
   return extractSnippet(doc, Array.from(new Set(tokenize(query))));
