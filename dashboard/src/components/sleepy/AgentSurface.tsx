@@ -601,7 +601,7 @@ function threadEscSid(): string | null {
   const focusEl = document.activeElement;
   const loose = !focusEl || focusEl === document.body || !!focusEl.closest('.super-agenda');
   for (const chip of document.querySelectorAll<HTMLElement>('.super-thread-chip[data-session]')) {
-    if (!chip.getClientRects().length) continue;
+    if (!chip.getClientRects().length || chip.closest('[data-warm]')) continue;
     const pane = chip.closest('.chat-pane');
     const sid = chip.dataset.session;
     if (!pane || !sid || !threadFilterOf(sid)) continue;
@@ -6234,7 +6234,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       // A card's size menu owns Esc the same way: it closes the menu (SuperContainer), never the stage.
       if (document.querySelector('.super-size-menu')) return;
       // A Today row's detail open in its column owns Esc: it closes that detail alone (SuperAgenda).
-      if (document.querySelector('[data-testid="super-agenda-detail"]')) return;
+      if ([...document.querySelectorAll('[data-testid="super-agenda-detail"]')].some((el) => !el.closest('[data-warm]'))) return;
       // The stage's add menu owns Esc too: it closes the menu, never the stage or a presentation.
       if (document.querySelector('.super-add-menu')) return;
       // A presentation on that stage owns Esc: it goes back to the floating stage (SuperSurface),

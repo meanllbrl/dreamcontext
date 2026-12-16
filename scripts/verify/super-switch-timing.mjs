@@ -28,6 +28,7 @@ const TURNS = Number(arg('turns', 60));
 const CHILDREN = Number(arg('children', 9));
 const CPU = Number(arg('cpu', 1));
 const PROFILE = process.argv.includes('--profile');
+const BROWSER = arg('browser', 'chromium'); // webkit: the Mac app's engine (no CDP: no --cpu, --profile, --trace)
 const SCRATCH = join(tmpdir(), `dc-super-switch-${TAG}-${process.pid}`);
 const HOME = join(SCRATCH, 'home');
 const CLI = join(REPO, 'dist', 'index.js');
@@ -155,7 +156,7 @@ async function main() {
     const port = await freePort();
     srv = await startServer({ cli: CLI, cwd: join(SCRATCH, A), home: HOME, port, logFile: join(SCRATCH, 'server.log') });
     const pw = await import('playwright');
-    const browser = await pw.chromium.launch();
+    const browser = await pw[BROWSER].launch();
     const base = `http://127.0.0.1:${port}`;
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, colorScheme: 'light' });
     await markAnnouncementsSeen(context, base);
@@ -199,9 +200,9 @@ async function main() {
       for (const sh of document.styleSheets) { try { walk(sh.cssRules, sh); } catch { /* cross-origin */ } }
       return mode.startsWith('list') ? (window.__hasList ?? []).join('\n') : n;
     }, NOHAS));
-    const cdp = await context.newCDPSession(page);
-    if (CPU > 1) await cdp.send('Emulation.setCPUThrottlingRate', { rate: CPU });
-    if (PROFILE) {
+    const cdp = BROWSER === 'chromium' ? await context.newCDPSession(page) : null;
+    if (cdp && CPU > 1) await cdp.send('Emulation.setCPUThrottlingRate', { rate: CPU });
+    if (cdp && PROFILE) {
       // One member -> Super switch under the profiler: where its main-thread time goes.
       await cdp.send('Profiler.enable');
       await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
@@ -233,7 +234,7 @@ async function main() {
       await timed(page, { event: { name: 'dreamcontext-open-agents', detail: { slug: SLUG } }, sel: surf(`m:${SLUG}`), mark: '__dcProf2' });
       await page.waitForTimeout(700);
     }
-    if (process.argv.includes('--trace')) {
+    if (cdp && process.argv.includes('--trace')) {
       // One member -> Super switch in a Chromium trace: every style recalc and layout with its size.
       const events = [];
       cdp.on('Tracing.dataCollected', (d) => events.push(...d.value));

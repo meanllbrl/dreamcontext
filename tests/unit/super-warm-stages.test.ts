@@ -66,13 +66,13 @@ describe('warm stage wiring', () => {
   it('renders the stages through the cache, in one grid cell', () => {
     expect(surface).toMatch(/handedOver && stageView \? warmStages\(activeSuperId, \(/);
     expect(surface).toMatch(/className="super-stages"/);
-    expect(css).toMatch(/\.super-stages > \.super-surface \{ grid-area: 1 \/ 1;[^}]*order: 1;/);
+    expect(css).toMatch(/\.super-stages > \.super-surface \{ grid-area: 1 \/ 1;/);
   });
 
-  it('hides a warm stage by paint order only: nothing inherited, nothing that drops its layout', () => {
+  it('hides a warm stage under the shown one by z-index only: nothing inherited, nothing that drops its layout, no `order` (WebKit ignores it)', () => {
     const rule = css.match(/\.super-stages > \.super-surface\[data-warm\] \{([^}]*)\}/)?.[1] ?? '';
-    expect(rule).toMatch(/order: 0/);
-    expect(rule).not.toMatch(/visibility|display|pointer-events|content-visibility/);
+    expect(rule).toMatch(/z-index: -1/);
+    expect(rule).not.toMatch(/order|visibility|display|pointer-events|content-visibility/);
     expect(stage).not.toMatch(/inert=\{props\.warm/);
   });
 
