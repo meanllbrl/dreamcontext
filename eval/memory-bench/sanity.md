@@ -21,3 +21,21 @@ Sanity pass of the 16 Dec night (plan hafiza-olcum-araclarla D18). Aggregate fin
 **Night cap overrun.** The night total ended at $38.84 against a $35 cap: the run phases check the cap, grading does not, and the night's grading (grade $6.9, T grading $2.3) ran after the runs had used $29.6. The Opus check (D3) was skipped by the cap, so "Sonnet stands" rests on no Opus sample tonight. Next time a run phase must reserve its grading cost under the cap.
 
 **Old sleep.** Not run (Super's call): old S1-S3 are the median of the owner's last 10 real sleeps of the live brain, not the seeded copy, so S compares sizes of work, not a matched pair.
+
+## 16 Dec re-measure: section search and judge skip (side `sec` = ee314e09c)
+
+**What changed in the test and why.**
+- *Key-question set reviewed* (`bench audit-key`, `mine/key-review.mts`). Row 4c said 76% of mined key questions had no answer in the brain. Two causes: (1) 27 of 66 asked for the live status of work in flight ("is it done yet?"), which memory is not meant to hold: marked `ok: false` and dropped, not replaced; (2) the first audit's grep missed answers inside long files, the same file-vs-section root the product had. A Sonnet re-audit of the 26 durable not-in-brain cases over the section search's top 8 blocks found 14 in the brain (`flippedBy: reaudit-sections`, the evidence path had to be among the blocks shown). Key now: 38 ok, 26 in the brain, 12 not (4c 76% to 32%). Backup of the earlier audit kept beside it in the private store.
+- *T draw changed with the audit*, so old was re-run on the new draw (tag e2) beside the new side: never compared across draws.
+- *Ownership guard false positive*: the owner's live CLI re-caches this job's own task notes (which quote bench paths) into the real brain's `.recall-cache`. The cache is derived from source files, which stay scanned, so it is now pruned.
+- *Night cap removed*: the default $35 night cap stopped the T runs; the owner set no cap. Only a command's own `--max-usd` remains, as a runaway stop.
+
+**Results (quick suite, audited in-brain cases, both brains pooled; old's own 5 quick runs give the band).**
+- Injected text states the answer fully: 15.4% to 26.9% (old band 11.5-15.4); fully or partly: 46.2% to 51.9% (band 40.4-46.2).
+- Needed file arrives: 44.4% to 55.6% (band 42.2-46.7). Lineage items: 27.6% to 41.8% (band 21.4-30.6).
+- Funnel (key, 26): reach 65% to 77%, delivered 35% to 62%, delivered text states the answer 15% to 27%. Lineage (18): states 22% to 50%. Stale (6): current file delivered 0% to 67%.
+- Worse: tokens per message 1,520 to 1,593 (+5%, band top 1,520); stale value served 13.0% to 16.5% of 115 turns (band 8.7-13.9); two values of one fact 2.6% to 7.8% (band 1.7-5.2). The current value is served far more often (35.7% to 53%), so stale-with-current turns rise while stale-only turns fall (12 to 10). The stale and conflict rows are a regression against their targets and are reported as such.
+- T (16 cases, same draw): old 7, new 6 correct; key 2 vs 0 correct, but partly 3 vs 6: counting partly as half, 3.5 vs 3 of 8. The night's A/A pair moved by 1 case of 16, so T cannot tell these apart. Efficiency: median tool calls 3 to 2, tokens 123k to 99k, context peak 35k to 33k, $0.153 to $0.137 per answer.
+- Wait: the bench's hook p50 ran at load average 16-18 (other sessions), so old itself moved from 6.8 s (night) to 8.9 s; no hook latency verdict from this run. In process, interleaved, on the pinned brains: search per message p50 19 ms to 80 ms (+60 ms, under 1% of the 6.8 s wait), corpus build unchanged. The judge skip leaves out the in-hook model on 22 of 190 real owner turns of 7 days (status and greetings), each about 5.8 s.
+- One T "leak" on old is a `cd` into the copy itself (a truncated Bash record), as in the night's pass.
+- Spend of the re-measure: about $10 (bench $9.16 + in-hook calls $0.82), plus about $1 earlier in the job.
