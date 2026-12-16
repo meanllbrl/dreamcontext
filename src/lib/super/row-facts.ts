@@ -11,7 +11,7 @@ import { queueCounter, type SuperState } from './types.js';
  * row was blank.
  *
  * - `working`: its children at work now (a row can outlive its process, so the registry is asked).
- * - `asking`: a queue item waits on the owner (owner-needs.ts, the agenda's own rule).
+ * - `asking`: a queue item waits on the owner (owner-needs.ts, the agenda's own rule), a stall aside.
  * - `waiting`: presentations waiting on the stage's queue.
  */
 export interface SuperRowFacts { working: number; asking: boolean; waiting: number }
@@ -29,7 +29,9 @@ export function childRunsNow(sid: string): boolean {
 export function superRowFacts(state: FactsState, runsNow: (sid: string) => boolean = childRunsNow): SuperRowFacts {
   // A row he put in Later waits on him only when it comes back (later.ts, the server clock).
   const later = laterKeys(state);
-  const asking = (state.queue ?? []).some((q) => needsOwnerItem(q, later));
+  // A stall (a member, or the Super, stopped with its job open) is news read in the Super chat,
+  // never a red row (owner 2026-12-16); the window's `superRowMarks` says the same.
+  const asking = (state.queue ?? []).some((q) => q.wait?.kind !== 'stalled' && needsOwnerItem(q, later));
   // Off, nothing works for the Super Agent (the window's `superRowMarks` says the same).
   const working = !state.enabled ? 0 : Object.entries(state.children ?? {}).filter(([sid, c]) => c.endedAt === undefined && c.row === 'working' && runsNow(sid)).length;
   const waiting = queueCounter(state.presentQueue).waiting;
