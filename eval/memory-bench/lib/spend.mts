@@ -43,9 +43,10 @@ export function hookCallsSince(sinceIso: string, file = callLogPath()): { n: num
 }
 export const callLogPath = (): string => process.env.MEMORY_BENCH_CALL_LOG ?? join(STORE, 'model-calls.jsonl');
 
-/** The night's start (written once by the first command of a night run) and its cap. */
+/** The night's start (written once by the first command of a night run). No night cap unless MEMORY_BENCH_NIGHT_CAP is set
+ *  (owner, 16 Dec: no spend cap stops the job); a command's own --max-usd only stops a runaway. */
 export function nightStart(): string | null { const f = join(SCRATCH, 'night-start'); return existsSync(f) ? readFileSync(f, 'utf8').trim() : null; }
-export const NIGHT_CAP = (): number => Number(process.env.MEMORY_BENCH_NIGHT_CAP ?? 35);
+export const NIGHT_CAP = (): number => (process.env.MEMORY_BENCH_NIGHT_CAP ? Number(process.env.MEMORY_BENCH_NIGHT_CAP) : Infinity);
 
 /** The night's total so far: bench spend + in-hook calls (priced). */
 export function nightTotal(): number | null {
