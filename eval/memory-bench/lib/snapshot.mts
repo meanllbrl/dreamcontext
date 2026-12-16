@@ -78,11 +78,16 @@ function sourceFiles(brain: string, at: string): { files: Map<string, Buffer>; c
   return { files, commit };
 }
 
-/** Fresh fake HOME for a snapshot (or a working copy of it): the owner's personal layer, no tokens. */
-export function makeFakeHome(home: string, proj: string, vaultName: string): void {
+/**
+ * Fresh fake HOME for a snapshot (or a working copy of it): the owner's personal layer, no tokens. A snapshot copies
+ * it from the real home once, at pin time; a working copy copies the SNAPSHOT's (`fromMe`), so a rule the owner adds
+ * or repeats after the pin never reaches a run measured on that pin (16 Dec: two rules he repeated that morning
+ * reached every turn of the day's runs and moved the token row by ~200 characters a message).
+ */
+export function makeFakeHome(home: string, proj: string, vaultName: string, fromMe: string = join(REAL_HOME, '.dreamcontext', 'me')): void {
   mkdirSync(join(home, '.dreamcontext', 'me'), { recursive: true });
   for (const f of ['rules.json', 'preferences.md', 'me.json']) {
-    const src = join(REAL_HOME, '.dreamcontext', 'me', f);
+    const src = join(fromMe, f);
     if (existsSync(src)) copyFileSync(src, join(home, '.dreamcontext', 'me', f));
   }
   writeJson(join(home, '.dreamcontext', 'vaults.json'), { vaults: [{ name: vaultName, path: proj }] });
@@ -144,7 +149,8 @@ export function workCopy(snap: SnapshotInfo, name: string): { proj: string; ctx:
   const clone = spawnSync('cp', ['-c', '-R', snap.proj, join(dir, 'proj')]);
   if (clone.status !== 0) cpSync(snap.proj, join(dir, 'proj'), { recursive: true });
   const home = join(dir, 'home');
-  makeFakeHome(home, join(dir, 'proj'), BRAINS[snap.brain].project.split('/').pop()!);
+  const pinnedMe = join(snap.home, '.dreamcontext', 'me');
+  makeFakeHome(home, join(dir, 'proj'), BRAINS[snap.brain].project.split('/').pop()!, existsSync(pinnedMe) ? pinnedMe : undefined);
   return { proj: join(dir, 'proj'), ctx: join(dir, 'proj', '_dream_context'), home, dir };
 }
 
