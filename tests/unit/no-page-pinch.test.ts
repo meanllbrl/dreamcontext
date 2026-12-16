@@ -5,7 +5,9 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { installNoPagePinch, isTouchPhone, ownsPinch } from '../../dashboard/src/lib/noPagePinch';
-import { clampPicture, pinchPicture, settlePicture, PICTURE_FIT, PICTURE_MAX_ZOOM } from '../../dashboard/src/components/phone/PhonePresent';
+import { clampSlide as clampPicture, pinchSlide as pinchPicture, settleSlide as settlePicture, SLIDE_FIT as PICTURE_FIT, SLIDE_MAX_ZOOM as PICTURE_MAX_ZOOM, createSlideZoom } from '../../dashboard/src/components/phone/slideZoom';
+import { ZOOMED_KINDS } from '../../dashboard/src/components/phone/PhonePresent';
+import { ZOOM_BRIDGE } from '../../dashboard/src/components/layout/frameZoomBridge';
 import { buildSandboxSrcdoc } from '../../dashboard/src/lib/sandboxHtml';
 import { FRAME_NO_PAGE_PINCH } from '../../dashboard/src/lib/noPagePinch';
 
@@ -101,16 +103,58 @@ describe('the phone viewer zooms a picture itself', () => {
     expect(clampPicture({ s: 1, x: 40, y: 40 }, 390, 700)).toEqual({ s: 1, x: 0, y: 0 });
   });
 
-  it('the stage owns the fingers only on a picture, with touch-action none', () => {
-    expect(read('dashboard/src/components/phone/PhonePresent.tsx')).toMatch(/data-pinch-owner=\{zoomable \? 'true' : undefined\}/);
-    expect(read('dashboard/src/components/phone/phoneChat.css')).toMatch(/\.pg-present-stage\[data-pinch-owner\]\s*\{\s*touch-action:\s*none/);
+  it('the stage owns the fingers on a zoomable slide; a report keeps its own scroll until zoomed', () => {
+    expect(read('dashboard/src/components/phone/PhonePresent.tsx')).toMatch(/data-pinch-owner=\{zoomable \? 'true' : undefined\} data-kind=\{shownKind\}/);
+    const css = read('dashboard/src/components/phone/phoneChat.css');
+    expect(css).toMatch(/\.pg-present-stage\[data-pinch-owner\]:not\(\[data-kind='html'\]\),\s*body\[data-phone-glass\] \.pg-present-stage\[data-zoomed\]\s*\{\s*touch-action:\s*none/);
+    // Zoomed, a frame stops eating fingers; a PDF's plugin frame never takes one in the viewer.
+    expect(css).toMatch(/\.pg-present-stage\[data-zoomed\] iframe,\s*body\[data-phone-glass\] \.pg-present-stage\[data-pinch-owner\] \.pdf-viewer-frame\s*\{\s*pointer-events:\s*none/);
+  });
+
+  it('a picture, a PDF and an HTML report zoom in the viewer (one shared piece); a video or a board does not', () => {
+    expect([...ZOOMED_KINDS].sort()).toEqual(['html', 'image', 'pdf']);
+    const src = read('dashboard/src/components/phone/PhonePresent.tsx');
+    expect(src).toContain('createSlideZoom(');
+    // A report posts the pinch that starts inside its frame.
+    expect(src).toContain("zoomBridge={c.kind === 'html'}");
+  });
+
+  it('a pan past the zoomed edge hands the rest to the document (a report scrolls on)', () => {
+    const style = { transition: '', transform: '' };
+    const target = { style } as unknown as HTMLElement;
+    const attrs = new Map<string, string>();
+    const stage = { clientWidth: 390, clientHeight: 700, getBoundingClientRect: () => ({ left: 0, top: 0, width: 390, height: 700 }),
+      setAttribute: (k: string, v: string) => attrs.set(k, v), removeAttribute: (k: string) => attrs.delete(k) } as unknown as HTMLElement;
+    const rests: Array<[number, number]> = [];
+    const z = createSlideZoom({ stage, target: () => target, ease: 'linear', onRest: (dx, dy) => rests.push([dx, dy]) });
+    z.pinchStart({ x: 175, y: 350 }, { x: 215, y: 350 });
+    z.pinchMove({ x: 155, y: 350 }, { x: 235, y: 350 });
+    z.end();
+    expect(z.view.s).toBe(2);
+    expect(attrs.get('data-zoomed')).toBe('true');
+    // Up 1000 px: the slide moves to its bottom edge (350 px), the other 650 go to the document.
+    z.panStart({ x: 195, y: 1200 });
+    z.panMove({ x: 195, y: 200 });
+    expect(z.view.y).toBe(-350);
+    expect(rests.at(-1)?.[1]).toBe(-650);
+    z.reset();
+    expect(z.view).toEqual(PICTURE_FIT);
+    expect(attrs.has('data-zoomed')).toBe(false);
+  });
+
+  it("a report's frame posts two fingers as a gesture, passively, and once (not again as WebKit's)", () => {
+    expect(ZOOM_BRIDGE).toContain("window.addEventListener('touchmove'");
+    expect(ZOOM_BRIDGE).toMatch(/post\(\{ kind: 'gesture', phase: 'change', scale: t\.d \/ pinch/);
+    expect(ZOOM_BRIDGE).not.toMatch(/touchmove[^}]*passive: false/);
+    expect(ZOOM_BRIDGE).toContain('if (pinch !== null) return;');
   });
 
   it('a zoom never outlives its picture: the reset follows the shown file, a pan needs a picture', () => {
     const src = read('dashboard/src/components/phone/PhonePresent.tsx');
     // A new presentation replacing the open one keeps `at` at 0: the path is what changes.
     expect(src).toMatch(/\}, \[at, layout, shownPath\]\);/);
-    expect(src).toContain('zoom.current.s > 1.01 && live.current.zoomable');
+    expect(src).toContain('z.zoomed() && live.current.zoomable');
+    expect(src).toContain('zoom.current?.reset();');
   });
 });
 

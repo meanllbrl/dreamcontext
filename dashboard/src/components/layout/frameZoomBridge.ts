@@ -6,7 +6,8 @@
  * Esc pressed inside the page (its focus is in the page after a click) closes the viewer too.
  * A ctrl+wheel the page already took (the kit's dc-graph zooms itself) is not posted: the card
  * and the drawing would zoom together.
- * A double click is posted as well: a card zoomed in place (the Super stage's ZoomPane) fits on it.
+ * Two fingers on a touch screen are posted as the same gesture (the phone viewer zooms a report
+ * by them, owner 2026-12-16). A double click is posted as well: a card zoomed in place (the Super stage's ZoomPane) fits on it.
  * So are cmd/ctrl + `+`, `-` and `0` pressed inside the page (focus sits in it after a click):
  * the host zooms, zooms out and fits, as a browser's own keys do, and the page does not see them.
  *
@@ -62,9 +63,37 @@ export const ZOOM_BRIDGE = `(function () {
   window.addEventListener('dblclick', function (e) {
     post({ kind: 'dblclick', x: e.clientX, y: e.clientY });
   });
+  // Two fingers on a touch screen, posted as the same gesture (every engine has touches; only WebKit
+  // has gesture events). Passive: the page's own one-finger scroll never waits on it. While a touch
+  // pinch runs, WebKit's own gesture events for it are not posted again.
+  var pinch = null;
+  function two(e) {
+    var a = e.touches[0], b = e.touches[1];
+    return { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 };
+  }
+  window.addEventListener('touchstart', function (e) {
+    if (e.touches.length !== 2) return;
+    var t = two(e);
+    if (!(t.d > 0)) return;
+    pinch = t.d;
+    post({ kind: 'gesture', phase: 'start', scale: 1, x: t.x, y: t.y });
+  }, { passive: true });
+  window.addEventListener('touchmove', function (e) {
+    if (pinch === null || e.touches.length !== 2) return;
+    var t = two(e);
+    post({ kind: 'gesture', phase: 'change', scale: t.d / pinch, x: t.x, y: t.y });
+  }, { passive: true });
+  function lift(e) {
+    if (pinch === null || e.touches.length >= 2) return;
+    pinch = null;
+    post({ kind: 'gesture', phase: 'end', scale: 1, x: 0, y: 0 });
+  }
+  window.addEventListener('touchend', lift, { passive: true });
+  window.addEventListener('touchcancel', lift, { passive: true });
   ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (t) {
     window.addEventListener(t, function (e) {
       e.preventDefault();
+      if (pinch !== null) return;
       post({ kind: 'gesture', phase: t.slice(7), scale: e.scale, x: e.clientX, y: e.clientY });
     });
   });

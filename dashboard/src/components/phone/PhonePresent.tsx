@@ -5,6 +5,8 @@ import { DocumentReader } from '../appLink/DocumentReader';
 import type { ChatPanelCard, ChatPanelPresentation } from '../sleepy/chat/chatPanelStore';
 import { SHEET_EASE, SHEET_OUT_MS, sheetRelease } from '../sleepy/super/PhoneSheet';
 import { GlassButton } from './glass/GlassButton';
+import { createSlideZoom, type SlideZoom } from './slideZoom';
+import { readZoomMessage, scrollMessage } from '../layout/frameZoomBridge';
 import './phoneChat.css';
 
 /**
@@ -12,8 +14,9 @@ import './phoneChat.css';
  * presented, on a phone that has no right panel. A glass top bar (close, "n of m", share) over the
  * files, in the presentation's own layout: spotlight (one file, swipe sideways), compare (A over
  * B) or filmstrip (one file and its strip). Each file is the Mac's own reader (`DocumentReader`:
- * picture, PDF, sandboxed HTML, live board), so nothing renders twice. A picture zooms with two
- * fingers in the viewer itself (pinchPicture); the page never zooms (lib/noPagePinch.ts).
+ * picture, PDF, sandboxed HTML, live board), so nothing renders twice. A picture, a PDF and an HTML
+ * report zoom with two fingers in the viewer itself (one shared piece, slideZoom.ts); the page never
+ * zooms (lib/noPagePinch.ts). A report's frame sends the pinch that starts inside it (its zoom bridge).
  *
  * The gestures feel like iOS Photos (owner 2026-12-11, "kaydırma hissiyatı berbat"): the page
  * follows the finger sideways with its neighbour sliding in beside it, turns on a quarter-width
@@ -49,39 +52,6 @@ const PAGE_GAP_PX = 16;
 const PAGE_FLICK_PX_PER_MS = 0.35;
 /** A finger must travel this far before the viewer decides what the touch is (a tap stays a tap). */
 const PAGE_SLOP_PX = 8;
-/** How far two fingers zoom a picture in (its own zoom: the page itself never zooms, lib/noPagePinch.ts). */
-export const PICTURE_MAX_ZOOM = 4;
-
-/** A picture's own zoom: scale and pan (screen px, from the stage's centre), like iOS Photos. */
-export interface PictureZoom { s: number; x: number; y: number }
-export const PICTURE_FIT: PictureZoom = { s: 1, x: 0, y: 0 };
-
-/**
- * One pinch step (pure, tested): from the zoom at the pinch's start `z0` and its two-finger span
- * and midpoint then (`d0`, `m0`) to now (`d1`, `m1`), midpoints measured from the stage's centre.
- * The point under the fingers stays under them while they spread and move; the scale gives a
- * little past its ends (a rubber band) and `settlePicture` brings it back.
- */
-export function pinchPicture(z0: PictureZoom, d0: number, m0: { x: number; y: number }, d1: number, m1: { x: number; y: number }): PictureZoom {
-  const raw = z0.s * (d0 > 0 ? d1 / d0 : 1);
-  const s = raw < 1 ? 1 - (1 - raw) * 0.4 : raw > PICTURE_MAX_ZOOM ? PICTURE_MAX_ZOOM + (raw - PICTURE_MAX_ZOOM) * 0.2 : raw;
-  const k = s / z0.s;
-  return { s, x: m1.x - k * (m0.x - z0.x), y: m1.y - k * (m0.y - z0.y) };
-}
-
-/** The pan held inside the picture's own edges at its scale, for a stage `w` x `h`. */
-export function clampPicture(z: PictureZoom, w: number, h: number): PictureZoom {
-  const s = Math.min(PICTURE_MAX_ZOOM, Math.max(1, z.s));
-  const mx = (w * s - w) / 2;
-  const my = (h * s - h) / 2;
-  return { s, x: Math.min(mx, Math.max(-mx, z.x)), y: Math.min(my, Math.max(-my, z.y)) };
-}
-
-/** Where a released pinch or pan rests: back to fit when barely zoomed, else inside its edges. */
-export function settlePicture(z: PictureZoom, w: number, h: number): PictureZoom {
-  return z.s < 1.05 ? PICTURE_FIT : clampPicture(z, w, h);
-}
-
 /**
  * Where a released sideways drag goes (pure, tested): the next or previous page, or back to rest.
  * `dx` is how far the page follows the finger (left < 0), `vx` its speed at release (px/ms). Past a
@@ -150,9 +120,13 @@ function thumbOf(vault: string | null, session: string, c: ChatPanelCard): React
   return <span className="pg-present-glyph">{c.kind === 'pdf' ? 'PDF' : c.kind === 'video' ? '▶' : c.kind === 'board' ? '◇' : '▤'}</span>;
 }
 
+// zoomBridge: a report posts the pinch that starts inside its frame, so the viewer can zoom it.
 const defaultSlide = (c: ChatPanelCard) => (
-  <DocumentReader path={c.path} onOpen={() => undefined} onClose={() => undefined} embedded fill hostFileActions />
+  <DocumentReader path={c.path} onOpen={() => undefined} onClose={() => undefined} embedded fill hostFileActions zoomBridge={c.kind === 'html'} />
 );
+
+/** The kinds the viewer zooms itself (owner 2026-12-16: a fix never takes a capability away). */
+export const ZOOMED_KINDS: ReadonlySet<string> = new Set(['image', 'pdf', 'html']);
 
 export interface PhonePresentProps {
   p: ChatPanelPresentation;
@@ -179,8 +153,9 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
   const paged = layout !== 'compare';
   const shown = useMemo(() => shownCards(p.cards, at, layout), [p.cards, at, layout]);
   const pages = useMemo(() => (paged ? pagesAround(p.cards, at) : []), [paged, p.cards, at]);
-  // Only a picture zooms (its own two-finger zoom, iOS Photos style); the page never does.
-  const zoomable = paged && p.cards[at]?.kind === 'image';
+  // A picture, a PDF and a report zoom in the viewer (iOS Photos style); the page never does.
+  const shownKind = p.cards[at]?.kind;
+  const zoomable = paged && !!shownKind && ZOOMED_KINDS.has(shownKind);
   const shownPath = p.cards[at]?.path;
   const canShare = shareable ?? canShareFiles(typeof navigator !== 'undefined' ? (navigator as ShareNav) : undefined);
 
@@ -201,10 +176,10 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
   const count = t('phone.present.count').replace('{n}', String(at + 1)).replace('{m}', String(n));
 
   // The gesture reads the newest values without re-binding its listeners on every page.
-  const live = useRef({ at, n, paged, cards: p.cards, onSlide, onClose, step, zoomable });
-  live.current = { at, n, paged, cards: p.cards, onSlide, onClose, step, zoomable };
-  /** The shown picture's own zoom (a ref: it moves per frame, never through React). */
-  const zoom = useRef<PictureZoom>(PICTURE_FIT);
+  const live = useRef({ at, n, paged, cards: p.cards, onSlide, onClose, step, zoomable, shownKind });
+  live.current = { at, n, paged, cards: p.cards, onSlide, onClose, step, zoomable, shownKind };
+  /** The shown slide's own zoom (slideZoom.ts: transforms only, never through React). */
+  const zoom = useRef<SlideZoom | null>(null);
 
   // A turned page is now the shown one: the track goes back to rest in the same frame its pages
   // move up one place, so the page under the finger never jumps.
@@ -214,7 +189,7 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
     tr.style.transition = 'none';
     tr.style.transform = '';
     // A new page opens fitted: the last one's zoom never carries over.
-    zoom.current = PICTURE_FIT;
+    zoom.current?.reset();
     tr.querySelectorAll<HTMLElement>(':scope > section').forEach((s) => { s.style.transition = ''; s.style.transform = ''; });
     // A page that left the screen stays drawn as a neighbour: what it was playing stops with it.
     tr.querySelectorAll<HTMLMediaElement>(':scope > [data-place] :is(video, audio)').forEach((m) => { if (!m.paused) m.pause(); });
@@ -232,25 +207,47 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
     let busy = false;
     let timer: number | null = null;
     let scroller: HTMLElement | null = null;
-    /** Two fingers on a picture: its zoom at the start, their span and midpoint then. */
-    let pinch: { z0: PictureZoom; d0: number; m0: { x: number; y: number } } | null = null;
-    /** One finger on a zoomed picture: it pans the picture, never the pages. */
-    let pan: { x: number; y: number } | null = null;
+    /** A one-finger vertical drag on a PDF at fit: it scrolls the document (its frame takes no touch). */
+    let docScroll: Window | null = null;
 
     const shownSlide = () => trackRef.current?.querySelector<HTMLElement>(':scope > section:not([data-place])') ?? null;
-    const paint = (z: PictureZoom, ms: number) => {
-      zoom.current = z;
-      const el = shownSlide();
-      if (!el) return;
-      el.style.transition = ms > 0 ? `transform ${ms}ms ${SHEET_EASE}` : 'none';
-      el.style.transform = z.s === 1 && z.x === 0 && z.y === 0 ? '' : `translate3d(${z.x}px, ${z.y}px, 0) scale(${z.s})`;
+    const shownFrame = () => shownSlide()?.querySelector<HTMLIFrameElement>('iframe') ?? null;
+    /** The shown PDF's own window (same origin), or null. */
+    const pdfWindow = (): Window | null => {
+      if (live.current.shownKind !== 'pdf') return null;
+      try { return shownFrame()?.contentWindow ?? null; } catch { return null; }
     };
-    const centre = (a: Touch, b: Touch) => {
-      const r = stage.getBoundingClientRect();
-      return { x: (a.clientX + b.clientX) / 2 - (r.left + r.width / 2), y: (a.clientY + b.clientY) / 2 - (r.top + r.height / 2) };
+    const z = createSlideZoom({
+      stage, target: shownSlide, ease: SHEET_EASE,
+      // A zoomed report or PDF at its edge: the document scrolls on (in its own px).
+      onRest: (dx, dy) => {
+        const s = z.view.s || 1;
+        const f = shownFrame();
+        if (!f) return;
+        if (live.current.shownKind === 'html') {
+          f.contentWindow?.postMessage(scrollMessage(-dx / s, -dy / s, f.clientWidth / 2, f.clientHeight / 2), '*');
+        } else {
+          try { pdfWindow()?.scrollBy(-dx / s, -dy / s); } catch { /* the plugin keeps its scroll */ }
+        }
+      },
+    });
+    zoom.current = z;
+    const pt = (t: Touch) => ({ x: t.clientX, y: t.clientY });
+
+    // A pinch that starts inside a report's frame comes as its bridge's messages (only that frame's).
+    const onFrame = (e: MessageEvent) => {
+      if (!live.current.zoomable || live.current.shownKind !== 'html' || busy) return;
+      const f = shownFrame();
+      if (!f || e.source !== f.contentWindow) return;
+      const m = readZoomMessage(e.data);
+      if (!m || m.kind !== 'gesture') return;
+      const r = f.getBoundingClientRect();
+      const at = { x: r.left + m.x, y: r.top + m.y };
+      if (m.phase === 'start') { tracking = false; z.ratioStart(at); }
+      else if (m.phase === 'change') z.ratioMove(m.scale, at);
+      else z.end();
     };
-    const span = (a: Touch, b: Touch) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-    const settle = () => paint(settlePicture(zoom.current, stage.clientWidth || 1, stage.clientHeight || 1), 260);
+    window.addEventListener('message', onFrame);
 
     const scrollerOf = (el: EventTarget | null): HTMLElement | null => {
       let node = el instanceof HTMLElement ? el : null;
@@ -284,19 +281,16 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
       // A second finger on a page already moving (a pinch begun mid-drag): the page springs back first.
       if (tracking && mode !== null) { move(0, 0, 300); fade(0, 300); }
       tracking = false;
-      pan = null;
-      pinch = null;
+      docScroll = null;
       if (busy) return;
       if (e.touches.length === 2 && live.current.zoomable) {
-        const [a, b] = [e.touches[0], e.touches[1]];
-        pinch = { z0: zoom.current, d0: span(a, b), m0: centre(a, b) };
+        z.pinchStart(pt(e.touches[0]), pt(e.touches[1]));
         return;
       }
       if (e.touches.length !== 1) return;
-      // Zoomed in: the finger pans the picture, never the pages.
-      if (zoom.current.s > 1.01 && live.current.zoomable) {
-        pinch = null;
-        pan = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      // Zoomed in: the finger pans the slide, never the pages.
+      if (z.zoomed() && live.current.zoomable) {
+        z.panStart(pt(e.touches[0]));
         return;
       }
       const tch = e.touches[0];
@@ -309,18 +303,17 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
       scroller = scrollerOf(e.target);
     };
     const onMove = (e: TouchEvent) => {
-      if (pinch && e.touches.length === 2) {
+      if (z.active()) {
         if (e.cancelable) e.preventDefault();
-        const [a, b] = [e.touches[0], e.touches[1]];
-        paint(pinchPicture(pinch.z0, pinch.d0, pinch.m0, span(a, b), centre(a, b)), 0);
+        if (e.touches.length === 2) z.pinchMove(pt(e.touches[0]), pt(e.touches[1]));
+        else if (e.touches.length === 1) z.panMove(pt(e.touches[0]));
         return;
       }
-      if (pan && e.touches.length === 1) {
+      if (docScroll && e.touches.length === 1) {
         if (e.cancelable) e.preventDefault();
         const tch = e.touches[0];
-        const z = zoom.current;
-        paint(clampPicture({ s: z.s, x: z.x + tch.clientX - pan.x, y: z.y + tch.clientY - pan.y }, stage.clientWidth || 1, stage.clientHeight || 1), 0);
-        pan = { x: tch.clientX, y: tch.clientY };
+        try { docScroll.scrollBy(0, ly - tch.clientY); } catch { /* left alone */ }
+        ly = tch.clientY;
         return;
       }
       if (!tracking) return;
@@ -331,8 +324,13 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
       if (mode === null) {
         if (Math.abs(dx) < PAGE_SLOP_PX && Math.abs(dy) < PAGE_SLOP_PX) return;
         const sideways = Math.abs(dx) > Math.abs(dy);
+        // A PDF's frame takes no touch in the viewer: up and down scroll the document, a pull at its top closes.
+        const doc = !sideways ? pdfWindow() : null;
+        let docTop = true;
+        try { docTop = !doc || doc.scrollY <= 0; } catch { /* unknown: treat as the top */ }
         if (sideways && live.current.n >= 2) mode = 'x';
-        else if (!sideways && dy > 0 && (!scroller || scroller.scrollTop <= 0)) mode = 'y';
+        else if (!sideways && dy > 0 && (!scroller || scroller.scrollTop <= 0) && docTop) mode = 'y';
+        else if (doc) { tracking = false; docScroll = doc; ly = tch.clientY - dy; return; }
         else { tracking = false; return; }
       }
       if (e.cancelable) e.preventDefault();
@@ -352,14 +350,11 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
       }
     };
     const onEnd = (e: TouchEvent) => {
-      if (pinch || pan) {
+      if (docScroll) { if (e.touches.length === 0) docScroll = null; return; }
+      if (z.active()) {
         // One finger lifted from a pinch: the other pans on from here.
-        if (pinch && e.touches.length === 1 && zoom.current.s > 1.01) {
-          pinch = null;
-          pan = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-          return;
-        }
-        if (e.touches.length === 0) { pinch = null; pan = null; settle(); }
+        if (e.touches.length === 1 && z.zoomed()) { z.panStart(pt(e.touches[0])); return; }
+        if (e.touches.length === 0) z.end();
         return;
       }
       if (!tracking) return;
@@ -410,6 +405,8 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
     stage.addEventListener('touchcancel', onEnd, { passive: true });
     return () => {
       if (timer !== null) window.clearTimeout(timer);
+      window.removeEventListener('message', onFrame);
+      zoom.current = null;
       stage.removeEventListener('touchstart', onStart);
       stage.removeEventListener('touchmove', onMove);
       stage.removeEventListener('touchend', onEnd);
@@ -432,7 +429,7 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
           : <span className="pg-present-bar-gap" aria-hidden="true" />}
       </div>
       <div ref={stageRef} className="pg-present-stage" data-count={shown.length}
-        data-pinch-owner={zoomable ? 'true' : undefined}>
+        data-pinch-owner={zoomable ? 'true' : undefined} data-kind={shownKind}>
         <div ref={trackRef} className="pg-present-track" data-paged={paged ? 'true' : undefined}>
           {paged
             ? pages.map(({ card: c, place }) => (place === 0

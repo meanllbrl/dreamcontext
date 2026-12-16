@@ -635,9 +635,16 @@ body[data-phone-glass] .pg-present-stage {
   touch-action: pan-y;
   overscroll-behavior: contain;
 }
-/* A picture zooms on its own (PhonePresent.tsx, two fingers and a pan once zoomed): every touch is
-   the viewer's, and the page under it never zooms (lib/noPagePinch.ts). */
-body[data-phone-glass] .pg-present-stage[data-pinch-owner] { touch-action: none; }
+/* A picture, a PDF or a report zooms on its own (slideZoom.ts, two fingers and a pan once zoomed):
+   every touch on the stage is the viewer's, and the page under it never zooms (lib/noPagePinch.ts). */
+/* A report keeps its own one-finger scroll at fit (a frame's touches are its own); zoomed, it is the viewer's too. */
+body[data-phone-glass] .pg-present-stage[data-pinch-owner]:not([data-kind='html']),
+body[data-phone-glass] .pg-present-stage[data-zoomed] { touch-action: none; }
+/* Zoomed, the stage takes every finger (a report's or a PDF's frame stops eating them: the pan is
+   the viewer's, and what its edges refuse scrolls the document on). A PDF's frame never takes a
+   touch here (its plugin can run no bridge): the viewer scrolls and zooms it. */
+body[data-phone-glass] .pg-present-stage[data-zoomed] iframe,
+body[data-phone-glass] .pg-present-stage[data-pinch-owner] .pdf-viewer-frame { pointer-events: none; }
 body[data-phone-glass] .pg-present-track[data-paged] > .pg-present-slide:not([data-place]) { transform-origin: center; will-change: transform; }
 /* The track moves with the finger; a paged track holds the page and its neighbours side by side. */
 body[data-phone-glass] .pg-present-track {
