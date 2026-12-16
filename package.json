@@ -1,6 +1,6 @@
 {
   "name": "dreamcontext",
-  "version": "0.50.4",
+  "version": "0.50.5",
   "description": "Agents that see the big picture. The agentic OS for your projects.",
   "type": "module",
   "bin": {
