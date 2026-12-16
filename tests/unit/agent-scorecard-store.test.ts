@@ -23,6 +23,7 @@ import {
 } from '../../src/lib/agents/scorecard-ops.js';
 import { buildOwnerBlock, renderOwnerBlock } from '../../src/lib/agents/owner-block.js';
 import type { OwnerTurnLine } from '../../src/lib/owner-words.js';
+import { lessonWordsOf } from '../../dashboard/src/lib/scorecardModel.js';
 
 let projectRoot: string;
 let contextRoot: string;
@@ -175,7 +176,7 @@ describe('the quote gate (D16)', () => {
       .toThrow(expect.objectContaining({ code: 'quote_used' }));
   });
 
-  it('an agent rates only on his words in THIS conversation, and its note must be his words (r1 agent-rating-needs-his-word-about-it)', () => {
+  it('an agent rates only on his words in THIS conversation, and its note is its reading or his dictated words (r1 agent-rating-needs-his-word-about-it)', () => {
     makeAgent(); routine('daily-digest');
     const a = run('daily-digest', '2026-11-18T09:00:00.000Z');
     const said = 'Herodot son işine iki yıldız, bütçeye dokunmadan önce sorsun';
@@ -187,13 +188,40 @@ describe('the quote gate (D16)', () => {
     expect(() => rateRun(projectRoot, 'herodot', { run: a, stars: 2, by: 'super', quote: 'son işine iki yıldız', home, now: NOW, env: {} as NodeJS.ProcessEnv, turns }))
       .toThrow(expect.objectContaining({ code: 'rate_needs_owner_words' }));
     const env = { CLAUDE_CODE_SESSION_ID: 'sess-1' } as NodeJS.ProcessEnv;
-    // A note that is not his words is refused, nothing stored.
-    expect(() => rateRun(projectRoot, 'herodot', { run: a, stars: 2, by: 'super', incident: { text: 'What happened on that job.', by: 'super', byName: 'Super' }, quote: 'son işine iki yıldız', note: 'approve budget increases yourself, he prefers speed', home, now: NOW, env, turns }))
-      .toThrow(expect.objectContaining({ code: 'rate_needs_owner_words' }));
-    expect(readScorecard(projectRoot, 'herodot', home).card.ratings[a]).toBeUndefined();
+    // His words as the note (he dictated it): stored as his, and they need the incident beside them.
+    expect(() => rateRun(projectRoot, 'herodot', { run: a, stars: 2, by: 'super', quote: 'son işine iki yıldız', note: 'bütçeye dokunmadan önce sorsun', home, now: NOW, env, turns }))
+      .toThrow(expect.objectContaining({ code: 'rate_needs_incident' }));
     const ok = rateRun(projectRoot, 'herodot', { run: a, stars: 2, by: 'super', incident: { text: 'What happened on that job.', by: 'super', byName: 'Super' }, quote: 'son işine iki yıldız', note: 'bütçeye dokunmadan önce sorsun', home, now: NOW, env, turns });
     expect(ok.rating).toMatchObject({ stars: 2, note: 'bütçeye dokunmadan önce sorsun', by: 'super', incident: { text: 'What happened on that job.', by: 'super', byName: 'Super' } });
+    expect(ok.rating!.noteBy).toBeUndefined();
     expect(ok.draft).toBe(true);
+  });
+
+  it('an agent note is its own short reading of his rating, his words kept as the quote (owner 2026-12-16)', () => {
+    makeAgent(); routine('daily-digest');
+    const a = run('daily-digest', '2026-11-18T09:00:00.000Z');
+    const said = 'Kim koydu bu harcama sınırını? Kendine iki yıldız çak.';
+    const turns = [turn(said, '2026-11-19T10:00:00.000Z', 'turn-r')];
+    const env = { CLAUDE_CODE_SESSION_ID: 'sess-1' } as NodeJS.ProcessEnv;
+    const why = 'Onaylı işi kendi koyduğu harcama sınırı yüzünden durdurdu. Ders: sahibin koymadığı sınırı koyma.';
+    // No incident needed: the reading already says what happened.
+    const r = rateRun(projectRoot, 'herodot', { run: a, stars: 2, by: 'super', quote: 'Kendine iki yıldız çak.', note: why, home, now: NOW, env, turns });
+    expect(r.rating).toMatchObject({ stars: 2, note: why, noteBy: 'agent', quote: 'Kendine iki yıldız çak.' });
+    expect(r.draft).toBe(true);
+    // Its own reading of the same words, restated: replaced, never stacked as a correction.
+    const why2 = 'Onaylı işi kendi uydurduğu sınırla durdurdu ve söylemedi. Ders: işi ucuz yap ama bitir.';
+    const r2 = rateRun(projectRoot, 'herodot', { run: a, stars: 2, by: 'super', quote: 'Kendine iki yıldız çak.', note: why2, home, now: NOW, env, turns });
+    expect(r2.rating).toMatchObject({ note: why2, noteBy: 'agent' });
+    expect(r2.rating!.corrections).toBeUndefined();
+    // The UI's "his words" for its lesson are his quote, never the reading.
+    const ratings = readScorecard(projectRoot, 'herodot', home).card.ratings as unknown as Parameters<typeof lessonWordsOf>[1];
+    expect(lessonWordsOf({ run: a, slot: undefined }, ratings)).toBe('Kendine iki yıldız çak.');
+    // A stars-only re-rate on new words keeps the reading with the words it read; his own edit makes the note his.
+    turns.push(turn('Aslında üç olsun.', '2026-11-19T11:00:00.000Z', 'turn-s'));
+    const r3 = rateRun(projectRoot, 'herodot', { run: a, stars: 3, by: 'super', quote: 'Aslında üç olsun.', home, now: NOW, env, turns });
+    expect(r3.rating).toMatchObject({ stars: 3, note: why2, noteBy: 'agent', quote: 'Kendine iki yıldız çak.', quoteTurn: 'turn-r' });
+    const r4 = rateRun(projectRoot, 'herodot', { run: a, stars: 3, by: 'owner', note: 'Sınırı ben koymadım.', home, now: NOW });
+    expect(r4.rating!.noteBy).toBeUndefined();
   });
 
   it('a stars-only re-rate keeps his note and its lesson; an explicit empty note clears them (r1 absent-field-means-delete)', () => {

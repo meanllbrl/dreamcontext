@@ -865,7 +865,7 @@ function RatedDetail({ ctx, run, w, onClear, lessons, full = true }: { ctx: Ctx;
         </form>
       ) : r.note ? (
         <div className="sc-note" data-testid="sc-note">
-          <span><span className="sc-strong">{t('scorecard.yourNote')}</span> “{r.note}”</span>
+          <span><span className="sc-strong">{r.noteBy === 'agent' ? t('scorecard.agentNote') : t('scorecard.yourNote')}</span> {r.noteBy === 'agent' ? r.note : `“${r.note}”`}</span>
           <button type="button" className="mcb-link" onClick={edit}>{t('scorecard.edit')}</button>
         </div>
       ) : full ? (
@@ -1075,7 +1075,9 @@ function CorrectionRow({ ctx, run, c, rating, w }: { ctx: Ctx; run: ScoreRun; c:
   const d = c.draft;
   return (
     <div className="sc-correction" data-testid="sc-correction" data-id={c.id}>
-      <span><span className="sc-strong">{t('scorecard.superNoted')}</span> «{c.note}»</span>
+      {c.noteBy === 'agent'
+        ? <span><span className="sc-strong">{t('scorecard.agentNote')}</span> {c.note}</span>
+        : <span><span className="sc-strong">{t('scorecard.superNoted')}</span> «{c.note}»</span>}
       <span className="mcb-muted"> · {ratedLine(t, rating, 'kept')}</span>
       {d?.state === 'running' && <span className="mcb-muted" data-testid="sc-correction-running"> · {t('scorecard.drafting')}</span>}
       {d?.state === 'failed' && (
@@ -1135,6 +1137,11 @@ function CheckLine({ ctx, run, w }: { ctx: Ctx; run: ScoreRun; w: Send }) {
  * cache by the run's key, so a run older than the card's run list still draws. An unrated run asks
  * while its request is open (`askState`), and past the window shows nothing; a rating stays.
  */
+/** A rating's note: his words in quotes, his agent's reading (owner 2026-12-16) as plain text. */
+function NoteText({ r, className }: { r: Pick<ScoreRating, 'note' | 'noteBy'>; className: string }) {
+  return <span className={className} data-testid="rating-note" data-by={r.noteBy ?? 'owner'}>{r.noteBy === 'agent' ? r.note : `“${r.note}”`}</span>;
+}
+
 export function RunStars({ member, sessionKey, request, reply }: {
   member: string; sessionKey: string;
   /** Under a chat reply (drawing oy-super-yanit): set off from the reply by a dashed rule. */
@@ -1171,7 +1178,8 @@ export function RunStars({ member, sessionKey, request, reply }: {
         {r && <span className="mcb-muted" data-testid="run-stars-rated">{ratedLine(t, r, 'rated')}{r.via === 'telegram' ? ` · ${t('scorecard.fromTelegram')}` : ''}</span>}
         {r && !r.note && !noting && <button type="button" className="mcb-link" data-testid="run-stars-note" onClick={() => setNoting(true)}>{t('scorecard.addNote')}</button>}
       </span>
-      {r?.note && <span className="sc-runstars-note">“{r.note}”</span>}
+      {r?.note && <NoteText r={r} className="sc-runstars-note" />}
+      {r?.note && r.noteBy === 'agent' && r.quote && <span className="sc-runstars-words" data-testid="run-stars-words">{t('scorecard.yourWords')} «{r.quote}»</span>}
       {noting && r && (
         <form className="sc-note-form" onSubmit={(e) => { e.preventDefault(); w.send({ kind: 'rate', run: sessionKey, stars: r.stars, note: note.trim() }, () => { setNoting(false); setNote(''); }); }}>
           <textarea maxLength={2000} rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder={t('scorecard.notePlaceholder')} data-testid="run-stars-note-input" />
@@ -1628,7 +1636,7 @@ function HeldRow({ ctx, member, held }: { ctx: Ctx; member: string; held: HeldRu
           </span>
         </form>
       )}
-      {r?.note && <span className="member-rate-note">“{r.note}”</span>}
+      {r?.note && <NoteText r={r} className="member-rate-note" />}
       {draft?.state === 'running' && <p className="mcb-muted" data-testid="sc-draft-running">{t('scorecard.drafting')}</p>}
       {draft?.state === 'failed' && (
         <p className="sc-failed" data-testid="sc-draft-failed" title={draft.lastError}>

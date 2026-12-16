@@ -77,6 +77,9 @@ export interface Rating {
   stars: number;
   note?: string;
   noteFold?: string;
+  /** The note is the recording agent's short reading of his rating (what happened, why those stars),
+   *  not his words; his words stay in `quote`. Absent: the note is his own words. */
+  noteBy?: 'agent';
   firstAt: string;
   at: string;
   by: RatedBy;
@@ -122,6 +125,10 @@ export interface Correction {
   id: string;
   note: string;
   noteFold: string;
+  /** As on a rating: the note is the agent's reading of his words, not the words. */
+  noteBy?: 'agent';
+  /** His exact words the reading came from (only with `noteBy: agent`). */
+  quote?: string;
   quoteTurn: string;
   at: string;
   draft?: ModelState & { noteFold: string };
@@ -467,9 +474,10 @@ function cleanRating(r: Rating): void {
   if (r.via !== undefined && r.via !== 'mac' && r.via !== 'telegram' && r.via !== 'super') delete r.via;
   if (r.judged !== undefined && r.judged !== true) delete r.judged;
   if (r.viaSuper !== undefined && r.viaSuper !== true) delete r.viaSuper;
+  if (r.noteBy !== undefined && r.noteBy !== 'agent') delete r.noteBy;
   if (r.corrections !== undefined) {
     const list = Array.isArray(r.corrections) ? r.corrections.filter((x) => x && isStr(x.id) && isStr(x.note) && isStr(x.noteFold) && isStr(x.quoteTurn) && isStr(x.at)) : [];
-    for (const x of list) { x.note = x.note.slice(0, SCORECARD_LIMITS.noteChars); cleanIncidentOf(x); }
+    for (const x of list) { x.note = x.note.slice(0, SCORECARD_LIMITS.noteChars); if (x.noteBy !== undefined && x.noteBy !== 'agent') delete x.noteBy; if (x.quote !== undefined && !isStr(x.quote)) delete x.quote; cleanIncidentOf(x); }
     if (list.length) r.corrections = list; else delete r.corrections;
   }
   cleanIncidentOf(r);
