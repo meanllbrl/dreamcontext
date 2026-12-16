@@ -78,8 +78,11 @@ export interface Rating {
   note?: string;
   noteFold?: string;
   /** The note is the recording agent's short reading of his rating (what happened, why those stars),
-   *  not his words; his words stay in `quote`. Absent: the note is his own words. */
+   *  not his words. Absent: the note is his own words. */
   noteBy?: 'agent';
+  /** His exact words the reading read (with `noteBy: agent`). Its own field: `quote` is the proof of
+   *  the current stars and moves on with a stars-only re-rate; the reading stays with what it read. */
+  noteQuote?: string;
   firstAt: string;
   at: string;
   by: RatedBy;
@@ -127,8 +130,8 @@ export interface Correction {
   noteFold: string;
   /** As on a rating: the note is the agent's reading of his words, not the words. */
   noteBy?: 'agent';
-  /** His exact words the reading came from (only with `noteBy: agent`). */
-  quote?: string;
+  /** His exact words the reading read (with `noteBy: agent`). */
+  noteQuote?: string;
   quoteTurn: string;
   at: string;
   draft?: ModelState & { noteFold: string };
@@ -475,9 +478,10 @@ function cleanRating(r: Rating): void {
   if (r.judged !== undefined && r.judged !== true) delete r.judged;
   if (r.viaSuper !== undefined && r.viaSuper !== true) delete r.viaSuper;
   if (r.noteBy !== undefined && r.noteBy !== 'agent') delete r.noteBy;
+  if (r.noteQuote !== undefined && !isStr(r.noteQuote)) delete r.noteQuote;
   if (r.corrections !== undefined) {
     const list = Array.isArray(r.corrections) ? r.corrections.filter((x) => x && isStr(x.id) && isStr(x.note) && isStr(x.noteFold) && isStr(x.quoteTurn) && isStr(x.at)) : [];
-    for (const x of list) { x.note = x.note.slice(0, SCORECARD_LIMITS.noteChars); if (x.noteBy !== undefined && x.noteBy !== 'agent') delete x.noteBy; if (x.quote !== undefined && !isStr(x.quote)) delete x.quote; cleanIncidentOf(x); }
+    for (const x of list) { x.note = x.note.slice(0, SCORECARD_LIMITS.noteChars); if (x.noteBy !== undefined && x.noteBy !== 'agent') delete x.noteBy; if (x.noteQuote !== undefined && !isStr(x.noteQuote)) delete x.noteQuote; cleanIncidentOf(x); }
     if (list.length) r.corrections = list; else delete r.corrections;
   }
   cleanIncidentOf(r);

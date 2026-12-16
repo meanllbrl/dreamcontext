@@ -206,7 +206,7 @@ describe('the quote gate (D16)', () => {
     const why = 'Onaylı işi kendi koyduğu harcama sınırı yüzünden durdurdu. Ders: sahibin koymadığı sınırı koyma.';
     // No incident needed: the reading already says what happened.
     const r = rateRun(projectRoot, 'herodot', { run: a, stars: 2, by: 'super', quote: 'Kendine iki yıldız çak.', note: why, home, now: NOW, env, turns });
-    expect(r.rating).toMatchObject({ stars: 2, note: why, noteBy: 'agent', quote: 'Kendine iki yıldız çak.' });
+    expect(r.rating).toMatchObject({ stars: 2, note: why, noteBy: 'agent', noteQuote: 'Kendine iki yıldız çak.', quote: 'Kendine iki yıldız çak.' });
     expect(r.draft).toBe(true);
     // Its own reading of the same words, restated: replaced, never stacked as a correction.
     const why2 = 'Onaylı işi kendi uydurduğu sınırla durdurdu ve söylemedi. Ders: işi ucuz yap ama bitir.';
@@ -219,7 +219,14 @@ describe('the quote gate (D16)', () => {
     // A stars-only re-rate on new words keeps the reading with the words it read; his own edit makes the note his.
     turns.push(turn('Aslında üç olsun.', '2026-11-19T11:00:00.000Z', 'turn-s'));
     const r3 = rateRun(projectRoot, 'herodot', { run: a, stars: 3, by: 'super', quote: 'Aslında üç olsun.', home, now: NOW, env, turns });
-    expect(r3.rating).toMatchObject({ stars: 3, note: why2, noteBy: 'agent', quote: 'Kendine iki yıldız çak.', quoteTurn: 'turn-r' });
+    expect(r3.rating).toMatchObject({ stars: 3, note: why2, noteBy: 'agent', noteQuote: 'Kendine iki yıldız çak.', quote: 'Aslında üç olsun.', quoteTurn: 'turn-s' });
+    // The same command sent again (a lost reply): the same rating, never quote_used.
+    const r3b = rateRun(projectRoot, 'herodot', { run: a, stars: 3, by: 'super', quote: 'Aslında üç olsun.', home, now: NOW, env, turns });
+    expect(r3b.rating).toMatchObject({ stars: 3, note: why2, noteBy: 'agent', noteQuote: 'Kendine iki yıldız çak.' });
+    // His Undo of a cleared reading brings it back as the agent's, with the words it read.
+    rateRun(projectRoot, 'herodot', { run: a, stars: null, by: 'owner', home, now: NOW });
+    const back = rateRun(projectRoot, 'herodot', { run: a, stars: 3, by: 'owner', note: why2, reading: { quote: 'Kendine iki yıldız çak.' }, home, now: NOW });
+    expect(back.rating).toMatchObject({ note: why2, noteBy: 'agent', noteQuote: 'Kendine iki yıldız çak.' });
     const r4 = rateRun(projectRoot, 'herodot', { run: a, stars: 3, by: 'owner', note: 'Sınırı ben koymadım.', home, now: NOW });
     expect(r4.rating!.noteBy).toBeUndefined();
   });

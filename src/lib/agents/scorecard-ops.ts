@@ -141,6 +141,8 @@ export interface RateInput {
   by: RatedBy;
   /** The owner's words (an agent session must give them). */
   quote?: string;
+  /** His Undo of a cleared rating whose note was the agent's reading: the words it read. */
+  reading?: { quote?: string };
   /** W3 E12: the stars are the Super's reading of his words. Agent session, `--quote` and `--run` only. */
   judged?: boolean;
   /** Where his rating came from (W3 E5). */
@@ -234,7 +236,7 @@ function askedWindowTurn(
 }
 
 /** The fields that make up his note: kept together whenever an agent's write leaves it standing (E13). */
-const HIS_NOTE_FIELDS = ['note', 'noteFold', 'noteBy', 'quote', 'quoteTurn', 'draft', 'incident'] as const satisfies readonly (keyof Rating)[];
+const HIS_NOTE_FIELDS = ['note', 'noteFold', 'noteBy', 'noteQuote', 'quote', 'quoteTurn', 'draft', 'incident'] as const satisfies readonly (keyof Rating)[];
 
 export function rateRun(projectRoot: string, member: string, input: RateInput): RateResult {
   const now = input.now ?? new Date();
@@ -394,15 +396,15 @@ export function rateRun(projectRoot: string, member: string, input: RateInput): 
     // correction beside it (the same turn again: that correction, nothing new); from the note's own
     // turn they are the note itself. The rating keeps the note's quote and turn either way, so a
     // resend still finds both.
-    // Its own earlier reading of the same words is the agent's to restate: that one is replaced.
-    const ownReading = prev?.noteBy === 'agent' && !!quoteTurn && prev.quoteTurn === quoteTurn;
+    // E13 keeps HIS words; an earlier reading is the agent's own, so a new reading replaces it.
+    const ownReading = prev?.noteBy === 'agent';
     const keepsNote = input.by !== 'owner' && !!given && !!prev?.note && foldNote(given) !== prev.noteFold && !ownReading;
     const correcting = keepsNote && prev!.quoteTurn !== quoteTurn;
     let correction: Correction | undefined;
     if (correcting && !sameCorrection) {
       const fold = foldNote(given!);
       if (!prev!.corrections?.some((c) => c.noteFold === fold)) {
-        correction = { id: newId('co'), note: given!, noteFold: fold, ...(agentNote ? { noteBy: 'agent' as const, ...(quote ? { quote } : {}) } : {}), quoteTurn: quoteTurn!, at, ...(incident ? { incident } : {}) };
+        correction = { id: newId('co'), note: given!, noteFold: fold, ...(agentNote ? { noteBy: 'agent' as const, ...(quote ? { noteQuote: quote } : {}) } : {}), quoteTurn: quoteTurn!, at, ...(incident ? { incident } : {}) };
       }
     }
     // His same words sent again with a new account: that correction's incident line is the new one.
@@ -429,18 +431,17 @@ export function rateRun(projectRoot: string, member: string, input: RateInput): 
       ...(viaSuper || prev?.viaSuper ? { viaSuper: true as const } : {}),
       ...(subject !== 'run' ? { subject } : {}),
     };
-    delete rating.note; delete rating.noteFold; delete rating.noteBy; delete rating.corrections;
+    delete rating.note; delete rating.noteFold; delete rating.noteBy; delete rating.noteQuote; delete rating.corrections;
     if (!keepOwner) delete rating.draft;
     if (note) {
       rating.note = note; rating.noteFold = fold;
-      // A new note says whose it is; a kept one keeps what it was.
-      const by = given !== null ? (agentNote ? 'agent' : undefined) : prev?.noteBy;
+      // A new note says whose it is and what words it read; a kept one keeps both. His own restore
+      // of a cleared reading (the card's Undo) puts it back as the agent's, never as his words.
+      const restored = input.by === 'owner' && given !== null && input.reading ? input.reading : null;
+      const words = given !== null ? (agentNote ? quote : restored?.quote) : prev?.noteQuote;
+      const by = given !== null ? (agentNote || restored ? 'agent' : undefined) : prev?.noteBy;
       if (by) rating.noteBy = by;
-      // A kept reading stays with the words it read: a stars-only re-rate on new words keeps them.
-      if (given === null && by === 'agent' && input.by !== 'owner' && prev?.quote) {
-        rating.quote = prev.quote;
-        if (prev.quoteTurn) rating.quoteTurn = prev.quoteTurn; else delete rating.quoteTurn;
-      }
+      if (by && words) rating.noteQuote = words;
     }
     if (corrections.length) rating.corrections = corrections;
     // The note's incident line: a new one replaces it, a cleared note takes it away, else it stays.

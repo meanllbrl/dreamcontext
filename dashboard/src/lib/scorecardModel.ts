@@ -42,22 +42,24 @@ export function lessonWordsOf(l: Pick<ScoreLesson, 'run' | 'slot'>, ratings: Rec
   // His words, never his agent's reading of them (owner 2026-12-16): that one's source is its quote.
   const src = l.slot?.startsWith('c:') ? r.corrections?.find((c) => c.id === l.slot!.slice(2)) : r;
   if (!src) return undefined;
-  return src.noteBy === 'agent' ? src.quote : src.note;
+  return src.noteBy === 'agent' ? src.noteQuote : src.note;
 }
 /** W3 E13: his words an agent recorded beside his own note. */
 export interface ScoreCorrection {
   id: string; note: string; quoteTurn: string; at: string;
   /** The note is the agent's reading of his words (what happened, why), not the words. */
   noteBy?: 'agent';
-  /** His exact words the reading came from (only with `noteBy: agent`). */
-  quote?: string;
+  /** His exact words the reading read (with `noteBy: agent`). */
+  noteQuote?: string;
   draft?: { state: ModelStateName; attempts: number; lastError?: string } | null;
   incident?: ScoreIncident;
 }
 export interface ScoreRating {
   stars: number; note?: string; firstAt: string; at: string; by: 'owner' | 'super' | 'session';
-  /** The note is the recording agent's short reading (what happened, why those stars); his words are `quote`. */
+  /** The note is the recording agent's short reading (what happened, why those stars). */
   noteBy?: 'agent';
+  /** His exact words the reading read; `quote` is the current stars' proof. */
+  noteQuote?: string;
   quote?: string; title: string; runAt: string; status: string;
   project: { key: string; vault: string; name: string };
   draft?: { state: ModelStateName; attempts: number; lastError?: string } | null;

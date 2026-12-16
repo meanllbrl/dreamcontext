@@ -751,7 +751,7 @@ function WorkRow({ ctx, run }: { ctx: Ctx; run: ScoreRun }) {
   const { t, locale } = useI18n();
   const w = useSend(ctx.slug);
   const [open, setOpen] = useState(false);
-  const [cleared, setCleared] = useState<{ stars: number; note?: string } | null>(null);
+  const [cleared, setCleared] = useState<{ stars: number; note?: string; reading?: { quote?: string } } | null>(null);
   const r = run.rating;
   const low = !!r && r.stars <= 2;
   const goal = ctx.data.goal;
@@ -763,8 +763,8 @@ function WorkRow({ ctx, run }: { ctx: Ctx; run: ScoreRun }) {
   const viaSuper = !!run.viaSuper || !!r?.viaSuper;
   const origin = runOrigin(run, ctx.slug);
   const rate = (n: number) => { setCleared(null); w.send({ kind: 'rate', run: run.key, stars: n }); };
-  const clear = () => { const was = r ? { stars: r.stars, ...(r.note ? { note: r.note } : {}) } : null; w.send({ kind: 'rate', run: run.key, stars: null }, () => setCleared(was)); };
-  const undoClear = () => { if (cleared) w.send({ kind: 'rate', run: run.key, stars: cleared.stars, ...(cleared.note ? { note: cleared.note } : {}) }, () => setCleared(null)); };
+  const clear = () => { const was = r ? { stars: r.stars, ...(r.note ? { note: r.note } : {}), ...(r.note && r.noteBy === 'agent' ? { reading: { quote: r.noteQuote } } : {}) } : null; w.send({ kind: 'rate', run: run.key, stars: null }, () => setCleared(was)); };
+  const undoClear = () => { if (cleared) w.send({ kind: 'rate', run: run.key, stars: cleared.stars, ...(cleared.note ? { note: cleared.note } : {}), ...(cleared.reading ? { reading: cleared.reading } : {}) }, () => setCleared(null)); };
   // Past its window an unrated run stops asking but can still be rated here (W3 E2).
   const notRated = !r && !cleared && run.ask !== undefined && run.ask !== 'open';
   const checkDone = run.check?.state === 'done';
@@ -1154,7 +1154,7 @@ export function RunStars({ member, sessionKey, request, reply }: {
   const w = useSend(member);
   const [noting, setNoting] = useState(false);
   const [note, setNote] = useState('');
-  const [cleared, setCleared] = useState<{ stars: number; note?: string } | null>(null);
+  const [cleared, setCleared] = useState<{ stars: number; note?: string; reading?: { quote?: string } } | null>(null);
   const data = q.data;
   if (!data) return null;
   const key = ratingKeyOf(sessionKey, data.prefix);
@@ -1168,8 +1168,8 @@ export function RunStars({ member, sessionKey, request, reply }: {
   const canUndo = (id: string) => phoneAllows('POST', `/api/agents/${encodeURIComponent(member)}/scorecard/lessons/${encodeURIComponent(id)}/undo`);
   // Stars only: the server keeps the stored note (an absent note never erases it).
   const rate = (n: number) => { setCleared(null); w.send({ kind: 'rate', run: sessionKey, stars: n }); };
-  const clear = () => { const was = r ? { stars: r.stars, ...(r.note ? { note: r.note } : {}) } : null; w.send({ kind: 'rate', run: sessionKey, stars: null }, () => setCleared(was)); };
-  const undoClear = () => { if (cleared) w.send({ kind: 'rate', run: sessionKey, stars: cleared.stars, ...(cleared.note ? { note: cleared.note } : {}) }, () => setCleared(null)); };
+  const clear = () => { const was = r ? { stars: r.stars, ...(r.note ? { note: r.note } : {}), ...(r.note && r.noteBy === 'agent' ? { reading: { quote: r.noteQuote } } : {}) } : null; w.send({ kind: 'rate', run: sessionKey, stars: null }, () => setCleared(was)); };
+  const undoClear = () => { if (cleared) w.send({ kind: 'rate', run: sessionKey, stars: cleared.stars, ...(cleared.note ? { note: cleared.note } : {}), ...(cleared.reading ? { reading: cleared.reading } : {}) }, () => setCleared(null)); };
   return (
     <div className={`sc-runstars${r || cleared ? '' : ' sc-runstars--quiet'}${reply ? ' sc-runstars--reply' : ''}`} data-testid="run-stars" data-run={sessionKey} data-ask={state}>
       <span className="sc-runstars-row">
@@ -1179,7 +1179,7 @@ export function RunStars({ member, sessionKey, request, reply }: {
         {r && !r.note && !noting && <button type="button" className="mcb-link" data-testid="run-stars-note" onClick={() => setNoting(true)}>{t('scorecard.addNote')}</button>}
       </span>
       {r?.note && <NoteText r={r} className="sc-runstars-note" />}
-      {r?.note && r.noteBy === 'agent' && r.quote && <span className="sc-runstars-words" data-testid="run-stars-words">{t('scorecard.yourWords')} «{r.quote}»</span>}
+      {r?.note && r.noteBy === 'agent' && r.noteQuote && <span className="sc-runstars-words" data-testid="run-stars-words">{t('scorecard.yourWords')} «{r.noteQuote}»</span>}
       {noting && r && (
         <form className="sc-note-form" onSubmit={(e) => { e.preventDefault(); w.send({ kind: 'rate', run: sessionKey, stars: r.stars, note: note.trim() }, () => { setNoting(false); setNote(''); }); }}>
           <textarea maxLength={2000} rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder={t('scorecard.notePlaceholder')} data-testid="run-stars-note-input" />

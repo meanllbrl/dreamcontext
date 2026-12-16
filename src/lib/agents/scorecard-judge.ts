@@ -351,11 +351,11 @@ function slotNote(r: Rating | undefined, slot: string | undefined): { note: stri
   if (!r) return null;
   if (slot === undefined) {
     if (!r.note || !r.noteFold) return null;
-    return { note: r.note, noteFold: r.noteFold, ...(r.noteBy === 'agent' && r.quote ? { words: r.quote } : {}), draft: r.draft, incident: r.incident, set: (d) => { r.draft = d; } };
+    return { note: r.note, noteFold: r.noteFold, ...(r.noteBy === 'agent' && r.noteQuote ? { words: r.noteQuote } : {}), draft: r.draft, incident: r.incident, set: (d) => { r.draft = d; } };
   }
   const c = slot.startsWith('c:') ? r.corrections?.find((x) => x.id === slot.slice(2)) : undefined;
   if (!c) return null;
-  return { note: c.note, noteFold: c.noteFold, ...(c.noteBy === 'agent' && c.quote ? { words: c.quote } : {}), draft: c.draft, incident: c.incident, set: (d) => { c.draft = d; } };
+  return { note: c.note, noteFold: c.noteFold, ...(c.noteBy === 'agent' && c.noteQuote ? { words: c.noteQuote } : {}), draft: c.draft, incident: c.incident, set: (d) => { c.draft = d; } };
 }
 
 export type CheckOutcome = 'done' | 'no_text' | 'failed' | 'no_criteria' | 'moved';
