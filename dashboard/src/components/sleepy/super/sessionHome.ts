@@ -11,7 +11,7 @@
  */
 import { queueCounter, type SuperState } from '../../../lib/superTypes';
 import type { SessionStatusKind } from '../agentStatus';
-import { isSuperSession, ownerQueueCount } from './superHandover';
+import { isSuperSession, ownerQueueCount, ownerWaitOf } from './superHandover';
 
 export type SessionHome = 'super' | 'chat';
 
@@ -134,7 +134,11 @@ export function superRowMarks(
   // Off, nothing works for the Super Agent: a child still running is an ordinary chat by now.
   const working = state.enabled === false ? 0 : workingChildren(state.children, liveOf).length;
   const waiting = queueCounter(state.presentQueue).waiting;
-  return { working, asking: ownerQueueCount(state) > 0, ...(waiting > 0 ? { waiting } : {}) };
+  // A member (or the Super) that stopped with its job open is news he has seen once its card was
+  // read in the Super chat (that card's unread mark clears on view), never a question that holds
+  // the row's red count until he presses Not needed (owner 2026-12-16).
+  const asks = { ...state, queue: state.queue.filter((it) => ownerWaitOf(it) !== 'stalled') };
+  return { working, asking: ownerQueueCount(asks) > 0, ...(waiting > 0 ? { waiting } : {}) };
 }
 
 /**

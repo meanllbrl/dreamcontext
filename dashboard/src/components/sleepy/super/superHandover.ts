@@ -272,6 +272,23 @@ export function ownerWaitOf(item: SuperQueueItem): 'refusal' | 'stalled' | null 
   return item.kind === 'member' && item.offer ? 'refusal' : null;
 }
 
+/**
+ * What an owner item's Open opens, one rule for the bar and the Super chat card (owner
+ * 2026-12-16: "tıkladığım zaman o buna hiçbir şey yapmıyor açmıyor ve takılı kalıyor").
+ * - `member`: a member's item mirrored into main's record: that member's stage (its chat is where
+ *   the job it left open lives).
+ * - `own`: the record's OWN session (`recordSession`), i.e. the chat already in the centre: there
+ *   is no other chat to bring. A stalled job then has nothing to open (no button); a card or a
+ *   question is answered in the centre, so its Open focuses the centre's composer.
+ * - `child`: a child of this record: brought beside the centre.
+ */
+export type OwnerOpenTarget = 'member' | 'own' | 'child';
+export function ownerOpenTarget(item: Pick<SuperQueueItem, 'kind' | 'own' | 'sessionId'>, recordSession: string | null | undefined): OwnerOpenTarget {
+  if (item.kind === 'member') return 'member';
+  if (item.own === true || (!!recordSession && item.sessionId === recordSession)) return 'own';
+  return 'child';
+}
+
 /** A permission of his, a child's or a member's (the mirror of a member's permission), or a
  *  refused command (a job stopped dead until he answers): the head of the line. */
 function isPermission(item: SuperQueueItem): boolean {
