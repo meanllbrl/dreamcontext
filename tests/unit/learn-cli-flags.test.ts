@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Command } from 'commander';
-import { learn, registerLearnCommand, type LearnContext } from '../../src/cli/commands/learn.js';
+import { learn, locateRule, registerLearnCommand, type LearnContext } from '../../src/cli/commands/learn.js';
 
 /**
  * The flags of `learn edit` reach `learn edit`, through the real commander wiring. `learn` and
@@ -85,5 +85,15 @@ describe('learn edit through the real argv', () => {
     expect(seen.edit).toMatchObject({ quote: ['one', 'two'], base: 'e0', why: 'w', headline: 'H' });
     expect(seen.keep!.quote).toBe('tut');
     expect(seen.drop!.quote).toBe('at');
+  });
+  it('`learn edit <id> --paths` tags the rule: the rule view the memory index reads carries them', async () => {
+    const ctx: LearnContext = { contextRoot: root, home, env: { CLAUDE_CODE_SESSION_ID: 'sess-flags' }, now: new Date('2026-11-10T12:00:00.000Z'), turns: [] };
+    const id = learn('Reports open with the number', { scope: 'project', quote: ['from now on reports open with the number'] }, ctx).id!;
+    const paths = (): string[] | undefined => locateRule(ctx, id)?.view.paths;
+    expect(paths()).toEqual([]);
+    const text = await run('learn', 'edit', id, '--paths', 'design/ui', 'communication');
+    expect(text).not.toMatch(/already carries/);
+    expect(text).toMatch(/paths: design\/ui, communication/);
+    expect(paths()).toEqual(['design/ui', 'communication']);
   });
 });

@@ -1839,7 +1839,9 @@ export function registerLearnCommand(program: Command): void {
         const own = sub.getOptionValue(key);
         // The parent's --quote is a list; a subcommand that takes ONE value (keep, drop) gets the last.
         if (Array.isArray(own)) sub.setOptionValue(key, [...own, ...(Array.isArray(taken) ? taken : [taken])]);
-        else if (own === undefined) sub.setOptionValue(key, Array.isArray(taken) ? taken[taken.length - 1] : taken);
+        // A list option (`--paths <paths...>`) keeps its whole list: the last element alone made `paths` a
+        // string, `splitPaths` read it as no paths and `learn edit --paths` answered "already tagged".
+        else if (own === undefined) sub.setOptionValue(key, Array.isArray(taken) && !o.variadic ? taken[taken.length - 1] : taken);
       }
     })
     .action(async (text: string | undefined, raw: Omit<LearnFlags, 'replaces'> & { replaces?: string[]; json?: boolean }) => {
