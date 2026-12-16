@@ -271,7 +271,7 @@ describe('the wiring', () => {
     // The stage's band, and the page's (Yön 2: in the chat's flow), both give way to the dock.
     expect(surface).toMatch(/\{!props\.queueElsewhere && (!props\.page && )?<JobBar/);
     expect(surface).toMatch(/\{props\.page && !props\.queueElsewhere && \(\s*<JobBar/);
-    expect(surface).toMatch(/if \(props\.stageShowChild\) props\.stageShowChild\.current = \{ show: showChild, showCard: actions\.onSideBySide, ready: plan\.width > 0 && props\.visible \};/);
+    expect(surface).toMatch(/if \(props\.stageShowChild && !props\.warm\) props\.stageShowChild\.current = \{ show: showChild, showCard: actions\.onSideBySide, ready: plan\.width > 0 && props\.visible \};/);
   });
 
   it('Büyüt opens the Chat screen in one click; the band\'s child waits for the stage (1.5 s, the newest click wins)', () => {

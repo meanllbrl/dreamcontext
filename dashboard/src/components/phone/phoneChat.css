@@ -219,21 +219,24 @@ body[data-phone-glass] .chat-cmp-photo-meta { padding: 0 2px 2px; }
 
 /* ─── The recorder (PhoneRecorder.tsx): drawn over the card the moment the mic is pressed ─── */
 /* What it covers is hidden, not just overlaid (the glass is see-through); the mic stays in the
-   tree, it holds the finger's pointer. A folded card (scrolled up) still makes room for it. */
-body[data-phone-glass] .chat-cmp-card:has(.pg-rec) { min-height: 100px; }
+   tree, it holds the finger's pointer. A folded card (scrolled up) still makes room for it.
+   The card says the recorder is up (`data-rec`, `data-rec-link`, Composer.tsx): NEVER
+   `:has(.pg-rec)` here. Those :has() rules made the engine restyle the whole document on
+   every DOM change anywhere in the app, phone or not (a Super switch: 4 x 1600 elements). */
+body[data-phone-glass] .chat-cmp-card[data-rec] { min-height: 100px; }
 /* A streamed take's line under the clock needs its own 22 px: the recorder is drawn over the
    card, so the card grows, or the line is squeezed under the buttons. */
-body[data-phone-glass] .chat-cmp-card:has(.pg-rec-link) { min-height: 122px; }
-body[data-phone-glass] .chat-cmp-card:has(.pg-rec) > .chat-cmp-body,
-body[data-phone-glass] .chat-cmp-card:has(.pg-rec) .chat-cmp-toolbar > :not(.chat-cmp-right),
-body[data-phone-glass] .chat-cmp-card:has(.pg-rec) .chat-cmp-right > :not(.pg-rec) { opacity: 0; }
+body[data-phone-glass] .chat-cmp-card[data-rec-link] { min-height: 122px; }
+body[data-phone-glass] .chat-cmp-card[data-rec] > .chat-cmp-body,
+body[data-phone-glass] .chat-cmp-card[data-rec] .chat-cmp-toolbar > :not(.chat-cmp-right),
+body[data-phone-glass] .chat-cmp-card[data-rec] .chat-cmp-right > :not(.pg-rec) { opacity: 0; }
 /* A slide on the mic is the lock and cancel gesture, never a scroll (a scroll fires pointercancel). */
 body[data-phone-glass] .chat-cmp-card .chat-cmp-mic { touch-action: none; }
 /* While the recorder is up the finger sits on it (or on the text under it), not on the mic: nothing in
    the card may start an iOS text selection, copy callout or loupe. The field's own text is selectable
    again the moment the recorder closes. */
-body[data-phone-glass] .chat-cmp-card:has(.pg-rec),
-body[data-phone-glass] .chat-cmp-card:has(.pg-rec) *,
+body[data-phone-glass] .chat-cmp-card[data-rec],
+body[data-phone-glass] .chat-cmp-card[data-rec] *,
 body[data-phone-glass] .pg-rec,
 body[data-phone-glass] .pg-rec * {
   -webkit-user-select: none;

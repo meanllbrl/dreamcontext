@@ -345,6 +345,8 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     const on = (ev: Event) => {
       const key = (ev as CustomEvent).detail;
       if (typeof key !== 'string' || readOnly) return;
+      // A stage kept warm behind the shown one (warmStages.ts) leaves it to that one.
+      if (rootRef.current?.closest('[data-warm]')) return;
       setMenu(null);
       setSelected(key);
     };
@@ -737,6 +739,8 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
       // first and ended the filter, the detail still closes with it. Any other owner of Esc (a menu,
       // the add line, the find box) stops the key before it gets here.
       if (e.key !== 'Escape') return;
+      // Kept warm behind the shown stage (warmStages.ts): its Esc is not this one's.
+      if (rootRef.current?.closest('[data-warm]')) return;
       // A field the owner is typing in (the chat's box, a find box) keeps its own Esc.
       if ((document.activeElement as HTMLElement | null)?.closest('input, textarea, select, [contenteditable="true"], .agent-composer')) return;
       e.preventDefault();
