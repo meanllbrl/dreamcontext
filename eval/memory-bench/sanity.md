@@ -39,3 +39,20 @@ Sanity pass of the 16 Dec night (plan hafiza-olcum-araclarla D18). Aggregate fin
 - Wait: the bench's hook p50 ran at load average 16-18 (other sessions), so old itself moved from 6.8 s (night) to 8.9 s; no hook latency verdict from this run. In process, interleaved, on the pinned brains: search per message p50 19 ms to 80 ms (+60 ms, under 1% of the 6.8 s wait), corpus build unchanged. The judge skip leaves out the in-hook model on 22 of 190 real owner turns of 7 days (status and greetings), each about 5.8 s.
 - One T "leak" on old is a `cd` into the copy itself (a truncated Bash record), as in the night's pass.
 - Spend of the re-measure: about $10 (bench $9.16 + in-hook calls $0.82), plus about $1 earlier in the job.
+
+## 16 Dec, fix of the red rows (side `sec3` = 950515aba, bench rules pinned in 7c1fee0e1)
+
+**Root.** The stale values were never superseded records. They came from OLDER sections of files that keep history (task changelog entries, dated decisions, archive copies): section search showed a file's best-matching block whatever its age, and the in-hook judge saw no dates, so it delivered an old-status file beside a newer one.
+
+**Fixes.** (1) A file still ranks by its best block but shows the newest dated block scoring at least half of the best (an undated best block stays). (2) Each judged passage carries the day it was written (block date, else the file's updated day) and the per-turn judge prompt keeps only the newer of two values of one thing.
+
+**Results (quick suite, audited, pooled; old = old-quick-plain-e1; sec3 two runs, e1 and e3).**
+- Stale value served: old 13.0%, sec 16.5%, sec3 9.6% / 11.3%. Two values side by side: 2.6%, 7.8%, 2.6% / 1.7%. Both rows are now at or below old; the conflict row meets its 2% target on e3, the stale row (target 3%) does not.
+- Gains kept: fully states the answer 15.4% to 26.9% / 38.5%; in or partly 46.2% to 53.8% / 59.6%; needed file 44.4% to 57.8% / 62.2%; lineage 27.6% to 35.7% / 32.7%; current value served 35.7% to 46.1% / 49.6%; useful share 93.2% to 95.9% / 98%.
+- Tokens per message: old 1,520, sec3 e3 1,530 (+0.7%). The e1 figure (1,658) was a bench flaw, not the product: work copies read the owner's LIVE `~/.dreamcontext/me/rules.json`, and two person-global rules he repeated that day reached every turn of whichever side ran later (rules block 4,047 to 4,527 chars). Fixed at the root: a work copy takes the rules pinned with its snapshot. On e3 the rule ids delivered match old on every case.
+- T (16 cases, e2 draw): old 7, sec 6, sec3 8 correct; tool calls 3 / 2 / 2.5; tokens 123k / 99k / 92k; $0.153 / $0.137 / $0.128. Inside the A/A band.
+- Search cost in process (interleaved, 3 rounds, idle machine): p50 dc 62 to 65 ms, tilki 53 to 54 ms against `sec`: the shown-block pick adds no measurable cost.
+
+**What is left and is not retrieval.** 8 stale-only turns of 115: the only delivered file itself holds the old status (task criteria never ticked, an archive copy). That is brain content, a sleep and doc-hygiene job. Gold flaw: on dc-n04 and dc-n05 the gold "current" value is older than the snapshot, so all three sides give near-identical answers graded stale (T staleShare 50% on sec3 is this artifact).
+
+**Reviewer round 2 PASS**, three non-blocking notes kept open: an undated block takes its file's updated day as its written day; a future date (a due date) in a block's head counts as newer; agent-search candidates also carry the written line. Spend of this fix: about $8.
