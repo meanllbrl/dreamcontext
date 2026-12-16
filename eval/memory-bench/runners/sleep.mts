@@ -15,7 +15,7 @@ import { getSide } from '../lib/sides.mts';
 import { pinnedSnapshot } from '../lib/run.mts';
 import { workCopy, type SnapshotInfo } from '../lib/snapshot.mts';
 import { ownershipCheck } from '../lib/guard.mts';
-import { budget, checkLimit } from '../lib/spend.mts';
+import { budget, checkLimitOf } from '../lib/spend.mts';
 import { door, fold, liveOf, norm, overlap, seedSleep } from './new-only.mts';
 
 export interface AgentUse { agent: string; tokens: number; firstMs: number; lastMs: number; messages: number }
@@ -93,7 +93,7 @@ export async function runSleep(o: { side: string; brain: string; pinN: boolean; 
   const st = await door(side, w, ['sleep', 'start', '--json', '--force'], sid('start'));
   const run = await sleepOnce(o.side, w, st.json, 20 * 60_000);
   appendFileSync0(join(STORE, 'spend.jsonl'), { at: new Date().toISOString(), model: 'opus', purpose: `sleep:${side.name}`, usd: run.s.usd, ms: run.ms, ok: !run.s.error });
-  checkLimit(run.s.resultText);
+  checkLimitOf({ text: run.s.resultText, isError: !!run.s.error || !run.s.resultText });
   // S4: the seeded items handled, read from the copy after the run.
   const f = await fold(side, w.ctx); const all = liveOf(f); const live = all.filter((x: any) => x.status === 'live' || x.status === 'open');
   const hour = Date.now() - 3600_000;

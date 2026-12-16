@@ -112,6 +112,30 @@ export function bashAllowed(cmd: string): boolean {
   return !/[;&|`]|\$\(/.test(rest.replace(/\s2>&1\s*$/, '').replace(/\s\|\s*(head|tail|grep|sed|wc)\b[^|;&]*$/, ''));
 }
 
+/** Read-only programs Claude Code itself lets run in the working directory (no write, no network). */
+const RO = new Set(['cd', 'ls', 'pwd', 'echo', 'cat', 'head', 'tail', 'grep', 'rg', 'wc', 'sed', 'find', 'sort', 'uniq', 'cut', 'tr', 'awk', 'dreamcontext', 'true', 'test', '[']);
+
+/** A Bash command that is NOT a leak although not `dreamcontext` alone: every segment runs a read-only program (or
+ *  the side's CLI), nothing substitutes a command, no `sed -i` / `find -exec|-delete` / output redirect into a file,
+ *  and every absolute or home path it names lies inside `root` (the copy) or is /dev/null. */
+export function bashInsideReadOnly(cmd: string, root: string): boolean {
+  const c = cmd.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, (q) => q.replace(/[;&|<>`$()]/g, ' '));
+  if (/(^|\s)(\d?>{1,2})\s*(?!&|\/dev\/null)\S/.test(c.replace(/\d?>&\d/g, ''))) return false;
+  // A command substitution is checked like any other segment: its program must be read-only too.
+  for (const seg of c.replace(/\$\(|`|\)/g, ';').split(/&&|\|\||[;|\n]/)) {
+    const w = seg.trim().replace(/^(\w+=\S*\s*)+/, '').split(/\s+/).filter(Boolean);
+    if (!w.length) continue;
+    const prog = w[0].replace(/^.*\//, '');
+    if (!RO.has(prog)) return false;
+    if (prog === 'cd' && w.length === 1) return false; // `cd` alone goes home, outside the copy
+    if (w.some((x) => /^~/.test(x) || /(^|\/)\.\.(\/|$)/.test(x))) return false; // home or a step up may leave the copy
+    if (prog === 'sed' && w.some((x) => /^-i/.test(x))) return false;
+    if (prog === 'find' && w.some((x) => /^-(exec|execdir|delete|ok|fprint)/.test(x))) return false;
+  }
+  const paths = cmd.match(/(?:^|[\s'"=])(~\/[^\s'";|&]*|\/[^\s'";|&]+)/g) ?? [];
+  return paths.map((p) => p.replace(/^[\s'"=]/, '')).every((p) => p === '/dev/null' || (!p.startsWith('~') && inside(p, root)));
+}
+
 export function parseAnswerLine(text: string): string | null {
   const m = /(?:^|\n)\s*\**ANSWER\**\s*:\s*\**\s*([\s\S]*?)\s*$/i.exec(text);
   return m ? m[1].trim().slice(0, 2000) : null;
@@ -159,7 +183,7 @@ export function parseAgentStream(stream: string, cwd: string): AgentRecord {
     rec.toolCalls++; rec.byTool[u.name] = (rec.byTool[u.name] ?? 0) + 1;
     if (u.name === 'Bash') {
       const cmd = String(u.input?.command ?? ''); rec.bash.push(cmd.slice(0, 300));
-      if (!bashAllowed(cmd) && !u.denied && !u.isError) rec.leaks.push(`bash:${cmd.slice(0, 120)}`);
+      if (!bashAllowed(cmd) && !bashInsideReadOnly(cmd, cwd) && !u.denied && !u.isError) rec.leaks.push(`bash:${cmd.slice(0, 120)}`);
     }
     if (u.name === 'Read' && u.path && !u.outside && !u.isError) rec.filesRead.push(u.path);
     if (!u.isError) rec.bytesRead += u.resultBytes;

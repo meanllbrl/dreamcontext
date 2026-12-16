@@ -11,6 +11,12 @@ export const HOOK_CALL_USD = 0.003;
 export class UsageLimit extends Error {}
 export const LIMIT_RE = /usage limit|rate limit|rate_limit|Not logged in|credit balance|overloaded_error|429/i;
 export function checkLimit(text: string): void { if (LIMIT_RE.test(text)) throw new UsageLimit(`model unavailable: ${text.slice(0, 200)}`); }
+/** A session's limit check: stderr always; the answer only when the session errored or came back empty (a good
+ *  answer may well mention a rate limit or an API: a project's own memory talks about them). */
+export function checkLimitOf(o: { text: string; err?: string; isError: boolean }): void {
+  if (o.err) checkLimit(o.err);
+  if (o.isError) checkLimit(o.text);
+}
 
 /** USD logged in spend.jsonl since `sinceIso` (bench calls; T sessions; sleeps). */
 export function spentSince(sinceIso: string, file = join(STORE, 'spend.jsonl')): number {

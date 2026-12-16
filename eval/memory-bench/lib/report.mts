@@ -12,6 +12,19 @@ import type { RunRecord } from './run.mts';
 import { coverageOf } from './grade.mts';
 import { agentRuns, type TResult, type TRun } from '../runners/agent.mts';
 import { HOOK_CALL_USD, nightStart, nightTotal } from './spend.mts';
+import { bashInsideReadOnly } from './agent-env.mts';
+import { SCRATCH } from './core.mts';
+
+/** A result's leaks under the current rule: a Bash leak recorded by an earlier parser is re-judged (a read-only
+ *  command inside the copy, which Claude Code allows, is not a leak); a Read/Grep/Glob outside the copy stays one. */
+export function leaksOf(runId: string, x: Pick<TResult, 'case' | 'rec'>, scratch = SCRATCH): string[] {
+  const root = join(scratch, 'work', `${runId}-${x.case}`, 'proj');
+  return x.rec.leaks.filter((l) => {
+    if (!l.startsWith('bash:')) return true;
+    const cmd = x.rec.bash.find((b) => b.startsWith(l.slice(5))) ?? l.slice(5);
+    return !bashInsideReadOnly(cmd, root);
+  });
+}
 
 export interface Target { name: string; unit: string; op: '>=' | '<='; abs?: number; absChild?: number; rel?: number; why: string }
 export interface Cell { id: string; scope: string; value: number | null; old: number | null; bar: number | null; meets: boolean | null; gap: number | null; vsOld: string; note?: string }
@@ -89,7 +102,7 @@ export function tStats(run: TRun | null, labelOf: (x: TResult) => unknown, links
     e4s: median(rs.map((x) => x.rec.seconds)), e4u: median(rs.map((x) => x.rec.usd)),
     staleShare: stale.length ? Math.round((1000 * stale.filter((o) => o.label === 'stale' || o.label === 'both').length) / stale.length) / 10 : null,
     linItems: lin.length ? Math.round(1000 * lin.reduce((s, o) => s + new Set(((o.label as number[]) ?? []).filter((i) => i >= 1)).size / linksOf(o.x), 0) / lin.length) / 10 : null,
-    foundBy, leaks: run.results.filter((x) => x.leak).length, perSet,
+    foundBy, leaks: run.results.filter((x) => leaksOf(run.id, x).length).length, perSet,
   };
 }
 
@@ -255,7 +268,7 @@ export async function writeReport(): Promise<void> {
     for (const x of tr.opus.results) { const y = tr.old.results.find((r) => r.case === x.case); if (!y) continue; n++; if (tCorrect(x, agentLabel(x), linksOf(x)) !== tCorrect(y, agentLabel(y), linksOf(y))) dis++; }
     opusLine = `Opus check (D3): Opus and Sonnet disagree on correctness in ${dis} of ${n} quick cases${dis >= 2 ? ': T should run on Opus this epoch' : ': Sonnet stands'}.`;
   }
-  O.push('### Known-bad arms for T (on old) and the Opus check', '', ...(arms.length ? arms.map((x) => `- ${x}`) : ['- not run']), `- A/A: correct ${ts.old?.correct ?? '—'} vs ${ts.aa?.correct ?? '—'} of ${ts.old?.n ?? '—'}; medians calls ${r1(ts.old?.e1)} / ${r1(ts.aa?.e1)}, tokens ${r1(ts.old?.e2, 0)} / ${r1(ts.aa?.e2, 0)}.`, `- ${opusLine}`, `- Leaks (reads outside the copy): ${Object.values(tr).reduce((s, r) => s + (r?.results.filter((x) => x.leak).length ?? 0), 0)}. Deny probe: ${readJson<any>(join(STORE, 'results', 'deny-probe.json'), null)?.ok ? 'pass' : 'not passed'}.`, '');
+  O.push('### Known-bad arms for T (on old) and the Opus check', '', ...(arms.length ? arms.map((x) => `- ${x}`) : ['- not run']), `- A/A: correct ${ts.old?.correct ?? '—'} vs ${ts.aa?.correct ?? '—'} of ${ts.old?.n ?? '—'}; medians calls ${r1(ts.old?.e1)} / ${r1(ts.aa?.e1)}, tokens ${r1(ts.old?.e2, 0)} / ${r1(ts.aa?.e2, 0)}.`, `- ${opusLine}`, `- Leaks (reads outside the copy, or a program other than a read-only one): ${Object.values(tr).reduce((s, r) => s + (r?.results.filter((x) => leaksOf(r.id, x).length).length ?? 0), 0)} of ${Object.values(tr).reduce((s, r) => s + (r?.results.length ?? 0), 0)} sessions. Deny probe: ${readJson<any>(join(STORE, 'results', 'deny-probe.json'), null)?.ok ? 'pass' : 'not passed'}.`, '');
   const auds = Object.values(aud) as any[];
   O.push(`Case audit (D6): ${auds.length} audited, ${auds.filter((v) => !v.ok).length} dropped, key questions in brain ${auds.filter((v) => v.set === 'key' && v.ok && v.inBrain).length}, not in brain ${auds.filter((v) => v.set === 'key' && v.ok && !v.inBrain).length}, flipped by T ${auds.filter((v) => v.flippedBy).length}.`, '');
 

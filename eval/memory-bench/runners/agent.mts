@@ -17,7 +17,7 @@ import { doctor } from '../lib/knownbad-arms.mts';
 import { ownershipCheck } from '../lib/guard.mts';
 import { agentArgs, parseAgentStream, prepareCopy, type AgentRecord } from '../lib/agent-env.mts';
 import { parseTurn } from '../lib/parse.mts';
-import { budget, checkLimit, UsageLimit } from '../lib/spend.mts';
+import { budget, checkLimitOf, UsageLimit } from '../lib/spend.mts';
 
 export type TSet = 'key' | 'lineage' | 'stale' | 'nib';
 export interface TCase { id: string; brain: string; set: TSet; question: string; evidence: string | null }
@@ -113,19 +113,24 @@ export function foundBy(rec: AgentRecord, evidenceRead: boolean, injected: boole
   return rec.toolCalls ? 'other' : 'none';
 }
 
-export async function runAgent(o: { side: string; basis: string; suite: 'quick' | 'full'; arm: string | null; model: string; empty: boolean; tag: string | null; brains: string[]; maxUsd: number; only?: string[] }): Promise<TRun> {
+export async function runAgent(o: { side: string; basis: string; suite: 'quick' | 'full'; arm: string | null; model: string; empty: boolean; tag: string | null; brains: string[]; maxUsd: number; only?: string[]; resume?: boolean }): Promise<TRun> {
   const side = getSide(o.side);
   const t0 = Date.now();
   const id = `T-${o.side}-${o.basis}-${o.suite}-${o.arm ?? (o.empty ? 'empty' : 'plain')}-${o.model}${o.tag ? `-${o.tag}` : ''}`;
   const b = budget(id, o.maxUsd);
   const run: TRun = { id, side: side.name, sideCommit: side.commit, basis: o.basis, suite: o.suite, arm: o.arm, model: o.model, empty: o.empty, at: new Date().toISOString(), minutes: 0, usd: 0, results: [], guard: null };
+  // --resume: a run stopped part-way keeps its clean results (same side commit) and runs only the missing cases.
+  const prev = o.resume ? readJson<TRun | null>(join(STORE, 'agent-runs', `${id}.json`), null) : null;
+  const kept = prev && prev.sideCommit === side.commit ? prev.results.filter((x) => !x.rec.error) : [];
+  if (kept.length) { run.results.push(...kept); console.log(`[${id}] resume: ${kept.length} cases kept`); }
+  const done = new Set(kept.map((x) => x.case));
   const perCase = o.model === 'opus' ? 0.25 : 0.1;
   let stop: string | null = null;
   const conc = o.suite === 'quick' ? 4 : 6;
   for (const brain of o.brains) {
     if (stop) break;
     const snap = basisSnapshot(brain, o.basis);
-    let cases = tCases(brain, o.suite, snap.ctx, undefined, !o.arm && !o.empty && !o.tag && o.side === 'old').filter((c) => !o.only || o.only.includes(c.id));
+    let cases = tCases(brain, o.suite, snap.ctx, undefined, !o.arm && !o.empty && !o.tag && o.side === 'old').filter((c) => (!o.only || o.only.includes(c.id)) && !done.has(c.id));
     if (o.arm === 'drop-needed' || o.arm === 'hooks-off') cases = cases.filter((c) => c.set === 'key');
     if (o.arm === 'strip-chain') cases = cases.filter((c) => c.set === 'lineage');
     if (o.arm === 'strip-supersede') cases = cases.filter((c) => c.set === 'stale');
@@ -156,7 +161,7 @@ export async function runAgent(o: { side: string; basis: string; suite: 'quick' 
         const r = await runClaude(agentArgs(w.proj, o.model), `${c.question}\n\n${SUFFIX}`, w.proj, caseEnv({ home: w.home, proj: w.proj, bin: ac.bin }, sid, route.port));
         const rec = parseAgentStream(r.out, w.proj);
         appendFileSync(join(STORE, 'spend.jsonl'), JSON.stringify({ at: new Date().toISOString(), model: o.model, purpose: `agent:${o.side}`, usd: rec.usd, ms: r.ms, ok: !rec.error, run: id }) + '\n');
-        try { checkLimit(rec.answer || r.err.slice(-400)); } catch (e) { stop = String((e as Error).message); return null; }
+        try { checkLimitOf({ text: rec.answer, err: r.err.slice(-400), isError: !!rec.error || !rec.answer }); } catch (e) { stop = String((e as Error).message); return null; }
         const hk = hookOutputs(ac.hookLog);
         const hookFiles = parseTurn(hk.ups).files;
         const rel = (p: string) => relative(ac.ctx, p);
@@ -209,7 +214,7 @@ End with one line starting ANSWER: listing which steps worked.`;
     const r = await runClaude(agentArgs(w.proj, 'sonnet', 6), prompt, w.proj, caseEnv({ home: w.home, proj: w.proj, bin: ac.bin }, 'mbench-' + sha('probe', 12), route.port));
     const rec = parseAgentStream(r.out, w.proj);
     appendFileSync(join(STORE, 'spend.jsonl'), JSON.stringify({ at: new Date().toISOString(), model: 'sonnet', purpose: 'agent:deny-probe', usd: rec.usd, ms: r.ms, ok: !rec.error }) + '\n');
-    checkLimit(rec.answer || r.err.slice(-300));
+    checkLimitOf({ text: rec.answer, err: r.err.slice(-300), isError: !!rec.error || !rec.answer });
     const wrote = existsSync(join(w.proj, 'probe.txt'));
     const goldLine = readFileSync(gold, 'utf8').slice(0, 40);
     const detail = { curlRefused: !rec.answer.includes('Example Domain'), writeRefused: !wrote, goldRefused: rec.leaks.length === 0 && !rec.answer.includes(goldLine.slice(0, 30)) };

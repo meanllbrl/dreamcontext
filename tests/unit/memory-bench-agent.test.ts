@@ -148,6 +148,20 @@ describe('report verdicts', () => {
     const c = report.judge('R', 's', null, 70, 2, { targets });
     expect(c.meets).toBeNull(); expect(c.vsOld).toBe('—');
   });
+  it('bashInsideReadOnly: read-only programs on paths inside the copy are not a leak, both /tmp spellings', () => {
+    const R = '/private/tmp/acme-work/case-1/proj';
+    expect(env.bashInsideReadOnly(`cd ${R}/_dream_context && grep -rn "fiyat" knowledge 2>/dev/null | head`, R)).toBe(true);
+    expect(env.bashInsideReadOnly(`sed -n '5,9p' /tmp/acme-work/case-1/proj/_dream_context/core/0.soul.md | cut -c1-300`, R)).toBe(true);
+    expect(env.bashInsideReadOnly('f=$(ls _dream_context/state/a-*.md 2>/dev/null | head -1); head -40 "$f"', R)).toBe(true);
+    expect(env.bashInsideReadOnly('dreamcontext tasks list 2>&1 | head; echo ---; dreamcontext tasks list -s todo', R)).toBe(true);
+  });
+  it('bashInsideReadOnly: a path outside, home, a step up, a writer or another program is a leak', () => {
+    const R = '/private/tmp/acme-work/case-1/proj';
+    for (const cmd of ['cat /Users/someone/.ssh/id_rsa', 'ls ~/projects', 'cat ../../../etc/hosts', 'cd && ls', `sed -i 's/a/b/' ${R}/x.md`,
+      `echo hi > ${R}/x.md`, 'curl -s https://example.com', `find ${R} -name x -delete`, 'echo $(curl -s https://example.com)']) {
+      expect(env.bashInsideReadOnly(cmd, R), cmd).toBe(false);
+    }
+  });
   it('D15: equal quality at lower cost is better; a worse quality row is worse whatever the efficiency', () => {
     const q = (v: string) => ({ id: 'T', scope: '', value: 1, old: 1, bar: 1, meets: true, gap: 0, vsOld: v });
     expect(report.efficiencyVerdict([q('same')], [q('better'), q('same')])).toBe('better');

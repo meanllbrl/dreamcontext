@@ -113,7 +113,7 @@ switch (cmd) {
     }
     await runAgent({ side: arg('--side', 'old'), basis: arg('--basis', 'R'), suite: (arg('--suite', 'quick') as 'quick' | 'full'), arm: arg('--arm') || null,
       model: arg('--model', 'sonnet'), empty: flag('--empty'), tag: arg('--tag') || null, brains: arg('--brains', defaultBrains()).split(','),
-      maxUsd: Number(arg('--max-usd', '4')), ...(arg('--only') ? { only: arg('--only').split(',') } : {}) });
+      maxUsd: Number(arg('--max-usd', '4')), resume: flag('--resume'), ...(arg('--only') ? { only: arg('--only').split(',') } : {}) });
     break;
   }
   case 'latency': {
