@@ -730,7 +730,7 @@ export function dropSameDayRepeats<T extends { post: FeedPost }>(built: readonly
     // A question (needs-yes) is never folded: each one waits for his own answer.
     const repeatable = p.source === 'post' && p.author.kind !== 'owner' && p.postKind !== 'needs-yes' && title !== '' && !p.titleInBody;
     if (!repeatable) { out.push(b); continue; }
-    const key = `${p.project}\u0000${p.author.kind}:${p.author.slug}\u0000${title}\u0000${localDayOf(p.at)}`;
+    const key = `${p.project}\u0000${p.author.kind}:${p.author.slug}\u0000${p.channel ?? ''}\u0000${title}\u0000${localDayOf(p.at)}`;
     const quiet = p.replies.length === 0 && p.handed.length === 0 && p.said.length === 0;
     if (seen.has(key) && quiet) continue;
     seen.add(key);

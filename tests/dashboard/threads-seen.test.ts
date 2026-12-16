@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SEEN_DWELL_MS, SEEN_FLUSH_MS, SeenBatcher, inViewEnough } from '../../dashboard/src/hooks/useSeenPosts.js';
+import { SEEN_DWELL_MS, SEEN_FLUSH_MS, SEEN_RETRIES, SEEN_RETRY_MS, SeenBatcher, inViewEnough } from '../../dashboard/src/hooks/useSeenPosts.js';
 import { feedInFront, firstUnreadRef, isNewView, kindLabel, streamItems, unreadSignature, withSeenCounted, withSeenHeld, type FeedPost } from '../../dashboard/src/components/threads/threadsModel.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -69,9 +69,33 @@ describe('SeenBatcher', () => {
     b.dispose();
     expect(sent).toEqual([[{ ref: 'b', lastId: 'id2' }]]);
     b.forget(sent[0]!);
+    vi.advanceTimersByTime(SEEN_RETRY_MS);
     b.show('b', 'id2');
     vi.advanceTimersByTime(SEEN_DWELL_MS + SEEN_FLUSH_MS);
     expect(sent.length).toBe(2);
+  });
+
+  it('a read that keeps failing is retried 3 times with a growing wait, then left unread (review: no loop)', () => {
+    const sent: { ref: string; lastId: string }[][] = [];
+    const b = new SeenBatcher((items) => sent.push(items));
+    const round = () => { b.show('x', 'i1'); vi.advanceTimersByTime(SEEN_DWELL_MS + SEEN_FLUSH_MS); };
+    round();
+    expect(sent.length).toBe(1);
+    for (let n = 1; n <= SEEN_RETRIES; n++) {
+      b.forget(sent[sent.length - 1]!);
+      b.hide('x');
+      round();
+      expect(sent.length).toBe(n); // not yet: the wait is still running
+      vi.advanceTimersByTime(SEEN_RETRY_MS * 2 ** (n - 1));
+      b.hide('x');
+      round();
+      expect(sent.length).toBe(n + 1);
+    }
+    b.forget(sent[sent.length - 1]!);
+    vi.advanceTimersByTime(60_000);
+    b.hide('x');
+    round();
+    expect(sent.length).toBe(SEEN_RETRIES + 1);
   });
 });
 

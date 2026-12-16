@@ -16,6 +16,10 @@ export const SEEN_DWELL_MS = 350;
 /** Seen rows are sent together, at most this long after the first one (rows that come into view
  *  together share one request; the mark itself clears at once, see `useMarkThreadsSeen`). */
 export const SEEN_FLUSH_MS = 150;
+/** A row whose read did not save is tried again at most this many times per view. */
+export const SEEN_RETRIES = 3;
+/** The first retry's wait; each next one doubles. */
+export const SEEN_RETRY_MS = 1000;
 /** How much of a row must be in view: this share of the row, or of the view for a tall row. */
 export const SEEN_SHARE = 0.6;
 
@@ -38,6 +42,8 @@ export class SeenBatcher {
   private dwell = new Map<string, { lastId: string; timer: ReturnType<typeof setTimeout> }>();
   private pending = new Map<string, string>();
   private sent = new Map<string, string>();
+  private failures = new Map<string, number>();
+  private retryTimers = new Set<ReturnType<typeof setTimeout>>();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private send: (items: SeenItem[]) => void) {}
@@ -79,14 +85,28 @@ export class SeenBatcher {
     this.send(items);
   }
 
-  /** A failed send: those rows may be sent again when seen again. */
+  /** A failed send: those rows may be sent again when seen again, but only {@link SEEN_RETRIES}
+   *  times in this view and after a growing wait (1 s, 2 s, 4 s). A write that keeps failing
+   *  leaves the row unread instead of looping (the restored mark, seen again at once, sent again). */
   forget(items: readonly SeenItem[]): void {
-    for (const i of items) if (this.sent.get(i.ref) === i.lastId) this.sent.delete(i.ref);
+    for (const i of items) {
+      if (this.sent.get(i.ref) !== i.lastId) continue;
+      const n = (this.failures.get(i.ref) ?? 0) + 1;
+      this.failures.set(i.ref, n);
+      if (n > SEEN_RETRIES) continue;
+      const timer = setTimeout(() => {
+        this.retryTimers.delete(timer);
+        if (this.sent.get(i.ref) === i.lastId) this.sent.delete(i.ref);
+      }, SEEN_RETRY_MS * 2 ** (n - 1));
+      this.retryTimers.add(timer);
+    }
   }
 
   dispose(): void {
     this.hideAll();
     this.flush();
+    for (const t of this.retryTimers) clearTimeout(t);
+    this.retryTimers.clear();
   }
 }
 
