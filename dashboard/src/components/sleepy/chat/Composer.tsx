@@ -3235,6 +3235,9 @@ export function Composer({
   const stableHandoffChange = useStableHandler((enabled: boolean) => onContextHandoffChange?.(enabled));
   const stablePick = useStableHandler((kind: 'files' | 'folders', close: () => void) => { void pickPaths(kind, close); });
   const stablePhonePhotos = useStableHandler((files: File[]) => onPhonePhotos(files));
+  // The phone's recorder over the card (PhoneRecorder), and the face it shows.
+  const phoneRecOn = voiceEnabled && glass && voice.state === 'recording';
+  const phoneRecFace = voice.paused ? 'paused' : glassRec && !glassRec.locked ? 'holding' : 'locked';
 
   return (
     <div
@@ -3386,7 +3389,12 @@ export function Composer({
       {/* `data-voice` is the WHOLE state machine as far as the card is concerned: the left
           rail is an inset shadow keyed off it, so changing state costs no element, no
           layout and no re-flow of anything below the composer. */}
-      <div className={`chat-cmp-card${shelved ? ' is-shelved' : ''}`} data-voice={voiceEnabled ? voiceState : undefined} data-glass-text={glass ? (hasSendableContent || !voiceEnabled ? '1' : '0') : undefined}>
+      <div className={`chat-cmp-card${shelved ? ' is-shelved' : ''}`} data-voice={voiceEnabled ? voiceState : undefined}
+        // The phone recorder is up (`.pg-rec` below) and its streamed take's line under the clock.
+        // Attributes, never `:has(.pg-rec)` in the CSS: a :has() rule here made every DOM change
+        // in the app restyle the whole document (a Super switch: 4 x 1600 elements).
+        data-rec={phoneRecOn ? '' : undefined}
+        data-rec-link={phoneRecOn && recStatus && phoneRecFace !== 'holding' ? '' : undefined} data-glass-text={glass ? (hasSendableContent || !voiceEnabled ? '1' : '0') : undefined}>
       <div
         className="chat-cmp-handle"
         role="separator"
@@ -3801,9 +3809,9 @@ export function Composer({
             <button type="button" className="is-send" onClick={voice.sendRecovered} disabled={voice.busy} data-testid="pg-rec-recovered-send">{t('phone.chat.send')}</button>
           </div>
         )}
-        {voiceEnabled && glass && voice.state === 'recording' && (
+        {phoneRecOn && (
           <PhoneRecorder
-            face={voice.paused ? 'paused' : glassRec && !glassRec.locked ? 'holding' : 'locked'}
+            face={phoneRecFace}
             elapsed={voice.elapsed}
             maxS={Math.floor(phoneMaxMs / 1000)}
             status={recStatus}

@@ -150,6 +150,9 @@ export interface SuperSurfaceProps {
   /** A card chip in a Super message was clicked (owner 2026-10-31): bring this card or group into
    *  view the way a click on it does, then say so with `onFocusCardDone`. */
   focusCard?: string | null;
+  /** Kept mounted while another Super's stage shows (super/warmStages.ts): hidden, inert, its
+   *  layout kept, so showing it again is instant. It answers nothing meanwhile. */
+  warm?: boolean;
   onFocusCardDone?: () => void;
   /** Inspect picked an element in a web card's page (`page`: its address as the dev server knows it). */
   onPickElement?: (id: string, pick: WebPick, page: string) => void;
@@ -1398,7 +1401,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
     else onLayout({ ...(c.place === 'others' ? { cards: [{ id: c.id, place: 'float' as const }] } : {}), view: { mode: 'present', cards: [c.id, agenda.id] } });
     if (wait) showOwnerCard(wait.wait);
   };
-  if (props.stageShowChild) props.stageShowChild.current = { show: showChild, showCard: actions.onSideBySide, ready: plan.width > 0 && props.visible };
+  // The handle is the stage ON SCREEN's: a warm one behind it never takes it over.
+  if (props.stageShowChild && !props.warm) props.stageShowChild.current = { show: showChild, showCard: actions.onSideBySide, ready: plan.width > 0 && props.visible };
   // The super's own question (or an approval) in the agenda: its card in the centre chat.
   const showQuestion = (item: string) => {
     // An AI Team approval: its row on the Super's own approval card.
@@ -1450,7 +1454,19 @@ export function SuperSurface(props: SuperSurfaceProps) {
   // A child's name in an event line, a card's Open job: that child's chat (showJobCard).
   const showJobRef = useRef(showJobCard);
   showJobRef.current = showJobCard;
-  useEffect(() => onOpenJobRow((row) => row.startsWith('c:') && showJobRef.current(row.slice(2))), []);
+  const warmRef = useRef(!!props.warm);
+  warmRef.current = !!props.warm;
+  // Never `inert` (it restyles the whole chat at each switch): Tab into a warm stage, covered by
+  // the stage shown, lets go of the focus instead.
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!props.warm || !el) return undefined;
+    const away = (e: FocusEvent) => { (e.target as HTMLElement | null)?.blur?.(); };
+    el.addEventListener('focusin', away);
+    return () => el.removeEventListener('focusin', away);
+  }, [props.warm]);
+  // A warm (hidden) stage leaves a job row to the stage on screen.
+  useEffect(() => onOpenJobRow((row) => !warmRef.current && row.startsWith('c:') && showJobRef.current(row.slice(2))), []);
   // "Write about this" on a line: its About chip goes into the centre's composer. Only while
   // the super chat is there to write in. A narrow stage's open sheet first folds to its tabs, so
   // the composer the chip lands in is in view.
@@ -1950,6 +1966,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
       className="super-surface"
       data-testid="super-surface"
       data-super-id={member ? `m:${member.slug}` : 'main'}
+      data-warm={props.warm ? 'true' : undefined}
+      aria-hidden={props.warm || undefined}
       data-super-motion={motion}
       data-mode={plan.mode}
       data-narrow={plan.narrow ? 'true' : undefined}

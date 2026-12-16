@@ -60,6 +60,23 @@
 
 /* ── The stage (plan-r8 F4) ─────────────────────────────────────────────────
    Everything is placed absolutely from `planStage`; nothing here sizes a card. */
+/* Every Super stage shares ONE grid cell (AgentSurface's `.super-stages`): the one on screen and
+   the ones kept warm behind it (warmStages.ts). The one on screen paints last (`order`; its own
+   background is opaque, so it covers the others and takes every click). A switch changes nothing
+   but that order: no `visibility`, `display`, `inert` or `pointer-events`, which are inherited (or
+   drop the layout) and would restyle every row of the warm stage's chat (measured: 22-60 ms for 40
+   turns at a 4x slower CPU, growing with the conversation). Its DOM never moves. */
+.super-stages {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.super-stages > .super-surface { grid-area: 1 / 1; min-width: 0; order: 1; }
+/* Its own stacking context: nothing of it (a floating layer, a toast) paints over the stage shown. */
+.super-stages > .super-surface[data-warm] { order: 0; isolation: isolate; }
+
 .super-surface {
   flex: 1 1 auto;
   min-height: 0;
