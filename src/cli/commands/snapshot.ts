@@ -1659,8 +1659,8 @@ export function measureSnapshot(
   // 3. Memory file (full content) — WHAT the agent knows.
   //
   // Two regimes, split on the SAME ceiling `dreamcontext doctor` audits
-  // (CORE_FILE_CHAR_CEILING, measured on the raw file exactly like
-  // `auditCoreFileSizes` so the two verdicts can never disagree):
+  // (CORE_FILE_CHAR_CEILING, measured exactly like `auditCoreFileSizes`, which
+  // strips only the soul's old-CLI notice, so the two verdicts can never disagree):
   //
   //   AT OR UNDER the ceiling — the file renders IN FULL, no rungs. SLEEP is
   //   this file's compressor: it already distilled the working set to fit the
