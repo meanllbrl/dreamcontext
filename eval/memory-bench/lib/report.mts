@@ -235,7 +235,17 @@ export async function writeReport(): Promise<void> {
   O.push(...head, ...eNew.map((c) => line(c)), ...sleep.map((c) => line(c)), '');
   O.push(`Efficiency verdict new vs old (D15): **R ${efficiencyVerdict(qNew, eNew)}**${ts.newN ? `, **N ${efficiencyVerdict(qN, eN)}**` : ''}. E bands = the A/A spread of each median (E1 ${r1(aaBand('e1'))}, E2 ${r1(aaBand('e2'), 0)}, E3 ${r1(e3Band, 0)}, E4 ${r1(aaBand('e4s'))} s). E3 = median peak context minus the empty-brain baseline (old ${r1(base('old'), 0)}, new ${r1(base('new'), 0)} tokens).`);
   O.push(`Sleep: new = one sleep on brain ${L(A)}'s seeded copy${sn ? ` (${sn.failed ? 'FAILED run, no value' : `${r1(sn.wallMin, 2)} min, ${r1(sn.tokens / 1e6, 2)}M tokens, $${r1(sn.usd, 2)}, ${sn.subAgents} sub-agents, seeded ${sn.seeded?.handled}/${sn.seeded?.total}, owner questions ${sn.ownerQuestions}`})` : ' (not run)'}; old = the median of the owner's last 10 real sleeps (${ctrl ? `${r1(ctrl.wallMin, 2)} min, ${r1(ctrl.tokens / 1e6, 2)}M tokens, ${ctrl.subAgents} sub-agents` : 'not read'}): real sleeps of the live brain, not the same seeded copy, so S compares sizes of work, not a matched pair.`, '');
-  if (sn?.agents?.length) O.push(`Per agent (new): ${sn.agents.map((a: any) => `${a.agent} ${r1(a.wallMin, 2)} min ${r1(a.tokens / 1000, 0)}k tok`).join('; ')}. Seeded classes: ${Object.entries(sn.seeded ?? {}).filter(([k]) => !['handled', 'total', 'pct'].includes(k)).map(([k, v]) => `${k} ${v}`).join(', ')}.`, '');
+  // B8 (the W3 candidate the S rows chose): the same seeded copy, slept by the side with the twin listing.
+  const sb = readJson<any>(join(STORE, 'results', `sleep-b8-${A}.json`), null);
+  if (sb && sn && !sb.failed && !sn.failed) {
+    const cls = ['twins', 'misses', 'stale', 'due', 'notDueSkipped'];
+    O.push('### B8 candidate (twin listing) beside new, same seeded copy, one run each', '', '| | min | tokens | $ | ' + cls.join(' | ') + ' | handled |', '|---|---|---|---|' + cls.map(() => '---|').join('') + '---|');
+    for (const [n, r] of [['new', sn], ['b8', sb]] as const) O.push(`| ${n} | ${r1(r.wallMin, 2)} | ${r1(r.tokens / 1e6, 2)}M | ${r1(r.usd, 2)} | ${cls.map((k) => r.seeded?.[k] ?? '—').join(' | ')} | ${r.seeded?.handled}/${r.seeded?.total} |`);
+    const moved = sb.wallMin < sn.wallMin && sb.tokens < sn.tokens;
+    const s4ok = (sb.seeded?.handled ?? 0) >= (sn.seeded?.handled ?? 0);
+    O.push('', `B8 ships when S1-S3 move and S4 is not worse: S1-S3 ${moved ? 'moved' : 'did not move'}, S4 ${s4ok ? 'not worse' : 'worse'} → **${moved && s4ok ? 'ships' : 'does not ship on this evidence'}**. One run per side: a single sleep's variance is not measured, so this is a direction, not a proof. Due checks on a copy cannot be verified by the sleep (no live system to check), so "due" counts are not a product miss.`, '');
+  }
+  if (sn?.agents?.length) O.push(`Per agent (new):${sn.agents.map((a: any) => `${a.agent} ${r1(a.wallMin, 2)} min ${r1(a.tokens / 1000, 0)}k tok`).join('; ')}. Seeded classes: ${Object.entries(sn.seeded ?? {}).filter(([k]) => !['handled', 'total', 'pct'].includes(k)).map(([k, v]) => `${k} ${v}`).join(', ')}.`, '');
 
   O.push('## 4) Latency (L) and day-zero cost (K)', '');
   O.push(...head, ...lk.map((c) => line(c)), '');
