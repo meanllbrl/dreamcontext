@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bm25Search, buildCorpus, buildFields, docKey, sectionTermCounts, tokenize } from '../../src/lib/recall.js';
 import { buildCorpusCached, resetCorpusCacheMemo } from '../../src/lib/recall-corpus-cache.js';
-import { SECTION_DOC_MIN_TOKENS, headingPathAt, headingSpans, sectionBody } from '../../src/lib/recall-sections.js';
+import { SECTION_DOC_MIN_TOKENS, blockDate, headingPathAt, headingSpans, pickShownSection, sectionBody } from '../../src/lib/recall-sections.js';
 import { judgeShortlist, judgedRecall, passageOf } from '../../src/lib/recall-judged.js';
 
 vi.mock('../../src/lib/embeddings/embedder.js', () => ({
@@ -134,5 +134,38 @@ describe('section-level ranking', () => {
     // An agent's own search never skips.
     const search = await judgeShortlist('meetings', null, corpus, root, {});
     expect(search.weak).toBeUndefined();
+  });
+});
+
+describe('the shown block is the newest that still matches (a superseded value is not shown over the current one)', () => {
+  it('blockDate reads the heading date, else a dated bullet near the top, else null', () => {
+    const body = '### 2026-12-16 - Handoff\nmerged into dev\n\n- **[2026-12-14]** plan open\n\n## Why\nno date here';
+    expect(blockDate(body, 0, 40)).toBe('2026-12-16');
+    const b = body.indexOf('- **[');
+    expect(blockDate(body, b, b + 30)).toBe('2026-12-14');
+    expect(blockDate(body, body.indexOf('## Why'), body.length)).toBeNull();
+  });
+
+  it('pickShownSection keeps the best block unless a newer dated block scores at least half of it', () => {
+    const dates = ['2026-11-01', '2026-12-10', '2026-12-01', null];
+    expect(pickShownSection([10, 6, 8, 0], (i) => dates[i])).toBe(1); // newer and 60% of best
+    expect(pickShownSection([10, 4, 0, 0], (i) => dates[i])).toBe(0); // newer but only 40%
+    expect(pickShownSection([10, 9, 0, 0], (i) => [null, '2026-12-10'][i] ?? null)).toBe(0); // undated best stays
+    expect(pickShownSection([0, 0, 0], () => '2026-12-01')).toBe(-1);
+  });
+
+  it('a task whose old entry matches best shows its newer entry, and the file keeps its rank', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dc-newer-'));
+    try {
+      const root = join(dir, 'proj', '_dream_context');
+      mkdirSync(join(root, 'state'), { recursive: true });
+      const newer = `### 2026-12-10 - Session Update\nThe migration PR was merged into dev after review; the migration plan is done.\n${filler(30, 'newer')}`;
+      const older = `### 2026-11-20 - Session Update\nMigration plan: the migration PR is open, the migration is not merged, migration waits for review of the migration plan.\n${filler(30, 'older')}`;
+      writeFileSync(join(root, 'state', 'auto-migration.md'), `---\nname: auto-migration\ndescription: work\nstatus: in_progress\n---\n## Why\n${filler(25, 'why')}\n\n## Changelog\n\n${newer}\n\n${older}\n`);
+      const hit = bm25Search('migration plan PR merged', buildCorpus(root), 5).find((h) => h.doc.slug === 'auto-migration')!;
+      expect(hit.section).toBeDefined();
+      expect(hit.doc.body.slice(hit.section![0], hit.section![1])).toContain('2026-12-10');
+      expect(hit.snippet).toContain('2026-12-10');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

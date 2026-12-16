@@ -105,6 +105,51 @@ export function sectionBody(body: string, tok: (s: string) => string[]): Section
   return { tokens, spans };
 }
 
+/**
+ * A newer block of the same file that matches at least this share of the best block's score is shown instead of
+ * the best block (see {@link pickShownSection}).
+ */
+export const SECTION_NEWER_SHARE = 0.5;
+
+const DATE_RE = /\b(20\d\d-[01]\d-[0-3]\d)\b/;
+
+/**
+ * The date a block is written on: the first ISO date in its first line (a `### 2026-12-16 - Handoff` heading),
+ * else in its first 200 characters (a `- **[2026-12-14]**` decision bullet). Null for an undated block.
+ */
+export function blockDate(body: string, charStart: number, charEnd: number): string | null {
+  const head = body.slice(charStart, Math.min(charEnd, charStart + 200));
+  const nl = head.indexOf('\n');
+  return DATE_RE.exec(nl < 0 ? head : head.slice(0, nl))?.[1] ?? DATE_RE.exec(head)?.[1] ?? null;
+}
+
+/**
+ * Which of a file's blocks is shown (its snippet, the judge's passage). Root cause it fixes (16 Dec re-measure): a
+ * file keeps its history (a task's changelog, a feature's dated decisions, newest first), and the block that matches
+ * a question's words best is often an OLD entry of the same topic ("PR open, not merged") while a newer entry holds
+ * the current value ("merged"); showing the best match served the superseded value. Rule: among the blocks that score
+ * at least {@link SECTION_NEWER_SHARE} of the best block, the most recently dated one is shown when it is newer than
+ * the best block. An undated best block (a task's Why, its criteria) stays: no date says it is old. Ranking is not
+ * touched: the file still ranks by its best block's score.
+ * `scores[i]` is block i's score; `date(i)` its date (lazy: only blocks that qualify are read).
+ */
+export function pickShownSection(scores: ArrayLike<number>, date: (i: number) => string | null): number {
+  let best = -1;
+  for (let i = 0; i < scores.length; i++) if (scores[i] > 0 && (best < 0 || scores[i] > scores[best])) best = i;
+  if (best < 0) return -1;
+  const bestDate = date(best);
+  if (!bestDate) return best;
+  let shown = best;
+  let shownDate = bestDate;
+  const floor = scores[best] * SECTION_NEWER_SHARE;
+  for (let i = 0; i < scores.length; i++) {
+    if (i === best || scores[i] < floor || scores[i] <= 0) continue;
+    const d = date(i);
+    if (d && d > shownDate) { shown = i; shownDate = d; }
+  }
+  return shown;
+}
+
 /** The heading path above `at` in `body` (`A > B`), fence-aware. */
 export function headingPathAt(body: string, at: number): string {
   const path: string[] = [];

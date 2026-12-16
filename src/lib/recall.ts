@@ -19,7 +19,7 @@ import { expandQueryTerms } from './recall-synonyms.js';
 import { foldAscii } from './fold-ascii.js';
 import { loadDigestDocs } from './session-digest.js';
 import { tagIndexValue } from './taxonomy.js';
-import { SECTION_DOC_MIN_TOKENS, SECTION_MAX_TOKENS, SECTION_MIN_TOKENS, headingPathAt, headingSpans, sectionBody, splitAtBlankLines } from './recall-sections.js';
+import { SECTION_DOC_MIN_TOKENS, SECTION_MAX_TOKENS, SECTION_MIN_TOKENS, blockDate, headingPathAt, headingSpans, pickShownSection, sectionBody, splitAtBlankLines } from './recall-sections.js';
 import { featuresDir, featureProductFromRelPath } from './features-path.js';
 import {
   isExcalidrawPath,
@@ -2033,7 +2033,9 @@ export function bm25Search(
       if (counts) {
         const spans = doc.sections;
         const nT = queryTerms.length;
-        for (let si = 0; si < spans.length / 4; si++) {
+        const nSec = spans.length / 4;
+        const scores = new Float64Array(nSec);
+        for (let si = 0; si < nSec; si++) {
           const dl = Math.max(1, spans[si * 4 + 1] - spans[si * 4]);
           let sc = 0;
           for (let j = 0; j < nT; j++) {
@@ -2041,8 +2043,13 @@ export function bm25Search(
             if (tf === 0) continue;
             sc += idfOf(queryTerms[j]) * ((tf * (K1 + 1)) / (tf + K1 * (1 - B + B * (dl / avgdl))));
           }
-          if (sc > sectionRaw) { sectionRaw = sc; section = [spans[si * 4 + 2], spans[si * 4 + 3]]; }
+          scores[si] = sc;
+          if (sc > sectionRaw) sectionRaw = sc;
         }
+        // The file ranks by its best block; the block it SHOWS is the newest one that still matches well
+        // (a file's old history entry must not stand in for its current value: pickShownSection).
+        const shown = sectionRaw > 0 ? pickShownSection(scores, (i) => blockDate(doc.body, spans[i * 4 + 2], spans[i * 4 + 3])) : -1;
+        if (shown >= 0) section = [spans[shown * 4 + 2], spans[shown * 4 + 3]];
       }
     }
     const sectionBonus = Math.max(0, sectionRaw - rawScore);
