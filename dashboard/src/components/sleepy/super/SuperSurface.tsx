@@ -2322,7 +2322,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
               { key: 'reload', label: t('super.browser.reload'), disabled: s?.state !== 'live', go: () => { void props.onPanelBrowser?.({ op: 'nav', to: 'reload' }); } },
             ];
           })(),
-          body: <PanelBrowser call={props.onPanelBrowser} superRunning={!!props.superRunning} remote={!!remote} focusKey={browserTab.focus} onPick={props.onPickBrowserElement} importTarget={chatBrowserKey && !props.panelImportChat ? undefined : importTarget}
+          body: <PanelBrowser offStage={!!props.warm} call={props.onPanelBrowser} superRunning={!!props.superRunning} remote={!!remote} focusKey={browserTab.focus} onPick={props.onPickBrowserElement} importTarget={chatBrowserKey && !props.panelImportChat ? undefined : importTarget}
             chat={chatBrowserKey ? { frameKey: chatBrowserKey, state: chatFrame.has ? { state: 'live', url: chatFrame.url, title: chatFrame.title } : null } : undefined} />,
         } : undefined}
         pageWidth={plan.width}

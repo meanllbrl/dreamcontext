@@ -3534,21 +3534,25 @@ export function ChatPane({
   const feedRef = useRef(feed);
   feedRef.current = feed;
   const hasFeed = !!feed;
+  // Read only while he can see it: a chat kept in a warm Super stage (super/warmStages.ts) is laid
+  // out and "intersecting" but covered, and is not foreground (`minimized`). Shown again, the
+  // observer is made anew and reads what is in view then.
+  const feedShown = !session.minimized;
   useEffect(() => {
     const root = scrollRef.current;
     const inner = contentRef.current;
-    if (!hasFeed || !root || !inner || typeof IntersectionObserver === 'undefined') return;
+    if (!hasFeed || !feedShown || !root || !inner || typeof IntersectionObserver === 'undefined') return;
     const byKey = new Map(allFeedItems.map((it) => [it.feed.sessionKey, it.feed]));
     const io = new IntersectionObserver((seen) => {
       for (const en of seen) {
-        if (!en.isIntersecting) continue;
+        if (!en.isIntersecting || session.minimized || root.closest('.super-surface[data-warm]')) continue;
         const meta = byKey.get((en.target as HTMLElement).dataset.feedSeen ?? '');
         if (meta?.unread) feedRef.current?.onSeen(meta);
       }
     }, { root, threshold: 0.5 });
     inner.querySelectorAll('[data-feed-seen]').forEach((el) => io.observe(el));
     return () => io.disconnect();
-  }, [hasFeed, allFeedItems, feedFrom]);
+  }, [hasFeed, feedShown, allFeedItems, feedFrom]); // eslint-disable-line react-hooks/exhaustive-deps
   // With unread, the pane opens with the "N new" divider at the top of the viewport, unpinned —
   // once per open (a remount within the open, a respawn, reopens pinned to the bottom).
   const dividerKeyNow = feed?.divider?.key ?? null;

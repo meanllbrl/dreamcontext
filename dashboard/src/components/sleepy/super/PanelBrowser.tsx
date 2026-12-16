@@ -132,7 +132,9 @@ const ACTING_MS = 4000;
 /** The browser tools the acting line names in his language; any other shows as the tool calls it. */
 const ACTING_VERBS = new Set(['navigate', 'click', 'type', 'snapshot', 'take screenshot', 'press key', 'fill form', 'hover']);
 
-export function PanelBrowser({ call, superRunning, remote, focusKey, chat, onPick, importTarget }: {
+export function PanelBrowser({ call, superRunning, remote, focusKey, chat, onPick, importTarget, offStage }: {
+  /** Its stage is kept warm behind the one shown (super/warmStages.ts): no frames meanwhile. */
+  offStage?: boolean;
   /** The owner route; absent on a surface that may not drive it (the phone, a browser dashboard). */
   call?: (body: Record<string, unknown>) => Promise<PanelBrowserAnswer | null>;
   /** The main Super's chat holds a socket here: without it no picture can arrive (UX 6). */
@@ -166,7 +168,7 @@ export function PanelBrowser({ call, superRunning, remote, focusKey, chat, onPic
   // flow (an unseen browser makes none, fluid or not).
   const { isActive } = useVault();
   const activity = useWindowActivity();
-  const seen = isActive && activity.visible;
+  const seen = isActive && activity.visible && !offStage;
   const [fluid, setFluid] = useState(readFluidPref);
   const panelState = usePanelState(vaultKey);
   const state = chat ? chat.state : panelState;
