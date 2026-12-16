@@ -46,6 +46,7 @@ import {
   type Actor, type AgentKind, type RuleEvent, type RuleRecord, type RuleView, type StoreRef,
 } from '../../lib/rules-store.js';
 import { derivedAudience } from '../../lib/rule-audience.js';
+import { UPDATE_NOTICE_OPEN, UPDATE_NOTICE_CLOSE } from '../../lib/core-index.js';
 
 // ─── Run ids and the run log (C10) ──────────────────────────────────────────
 
@@ -315,8 +316,7 @@ export function setHeaderKeys(text: string, set: Partial<Record<keyof FileTags, 
 
 // ─── The soul update notice (decision 17) ───────────────────────────────────
 
-export const UPDATE_NOTICE_OPEN = '<!-- dc:update-notice -->';
-export const UPDATE_NOTICE_CLOSE = '<!-- /dc:update-notice -->';
+export { UPDATE_NOTICE_OPEN, UPDATE_NOTICE_CLOSE };
 export const UPDATE_NOTICE_LINE = 'This brain uses a newer dreamcontext memory; update the app.';
 
 function noticeBlock(eol: string): string {

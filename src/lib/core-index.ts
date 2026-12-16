@@ -3,6 +3,17 @@ import { join, basename } from 'node:path';
 import fg from './glob.js';
 import { readFrontmatter } from './frontmatter.js';
 
+// ─── The update notice an old CLI shows (decision 17) ───────────────────────
+
+export const UPDATE_NOTICE_OPEN = '<!-- dc:update-notice -->';
+export const UPDATE_NOTICE_CLOSE = '<!-- /dc:update-notice -->';
+
+/** The soul without the block written for old CLIs; the text unchanged when there is none. */
+export function stripUpdateNotice(text: string): string {
+  if (!text.includes(UPDATE_NOTICE_OPEN)) return text;
+  return text.replace(/[ \t]*<!-- dc:update-notice -->[\s\S]*?<!-- \/dc:update-notice -->[ \t]*\r?\n?/g, '');
+}
+
 // ─── Types ─────────────────────────────────────────────────────────────────
 
 export interface CoreFileEntry {
@@ -200,6 +211,8 @@ function auditDir(dir: string, glob: string, relPrefix: string): CoreFileSizeAud
       continue; // unreadable file — skipped, never fatal
     }
 
+    // Measured as the snapshot loads it: the block written for old CLIs is never paid for.
+    content = stripUpdateNotice(content);
     const chars = content.length;
     const lines = content.split('\n').length;
     audits.push({
