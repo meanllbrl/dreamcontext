@@ -209,6 +209,30 @@ function reviveDoc(stored: StoredDoc, text: Buffer, root: string): CorpusDoc {
   defineLazy(doc, 'fieldFreq', () => columnMap(terms, ff));
   defineLazy(doc, 'tokens', () => (tc === 0 ? [] : text.toString('latin1', to, to + tl).split(' ').map((id) => terms[Number(id)])));
   defineLazy(doc, 'body', () => text.toString('utf-8', bo, bo + bl));
+  // Section-level search reads a sectioned doc's token ids on every search that matches it: decoded once and kept
+  // (4 bytes a token, only the long files that carry sections: ~14 MB on a 4,000-file brain), never as strings.
+  if (Array.isArray(doc.sections) && doc.sections.length >= 8) {
+    let ids: Int32Array | null = null;
+    Object.defineProperty(doc, 'tokenIds', {
+      enumerable: false,
+      value: (): Int32Array => {
+        if (ids) return ids;
+        const out = new Int32Array(tc);
+        let n = 0;
+        let v = 0;
+        let inNum = false;
+        for (let i = to; i < to + tl; i++) {
+          const c = text[i];
+          if (c === 32) { if (inNum) { out[n++] = v; v = 0; inNum = false; } continue; }
+          v = v * 10 + (c - 48);
+          inNum = true;
+        }
+        if (inNum && n < tc) out[n++] = v;
+        ids = n === tc ? out : out.subarray(0, n);
+        return ids;
+      },
+    });
+  }
   return doc;
 }
 

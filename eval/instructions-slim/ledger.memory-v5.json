@@ -1,0 +1,423 @@
+[
+  {
+    "file": "skill/SKILL.md",
+    "match": "When the user contradicts or extends an injected pattern, UPDATE that pattern file before finishing the task",
+    "disposition": "corrected-stale-fact",
+    "home": "skill/SKILL.md",
+    "anchor": "update that pattern file before the task ends",
+    "reason": "Same instruction, shouting removed (D-I2)."
+  },
+  {
+    "file": "skill/SKILL.md",
+    "match": "Adding a FEATURE? `knowledge/patterns/feature-integration-pattern.md` is MANDATORY",
+    "disposition": "corrected-stale-fact",
+    "home": "skill/SKILL.md",
+    "anchor": "Adding a FEATURE: follow `knowledge/patterns/feature-integration-pattern.md`",
+    "reason": "Same instruction, shouting removed (D-I2)."
+  },
+  {
+    "file": "skill/SKILL.md",
+    "match": "`person` is his taste in this project (the default under communication/ and presentation/)",
+    "disposition": "v5-code",
+    "code": "src/cli/commands/learn.ts",
+    "reason": "With no --scope, learn places the rule by its paths (placeRecord, src/lib/memory-place.ts); the scope meanings stay in the learn line."
+  },
+  {
+    "file": "skill/SKILL.md",
+    "match": "`--paths` is required, from design/ engineering/ writing/ communication/ presentation/ (a wrong one is refused with the tree: pick the nearest leaf)",
+    "disposition": "v5-code",
+    "code": "src/cli/commands/learn.ts",
+    "reason": "learn refuses a new rule without paths and an unknown path, printing the tree (treeText). The five roots stay in SKILL.md § Memory & Knowledge."
+  },
+  {
+    "file": "skill/SKILL.md",
+    "match": "`--always` only for his own explicit always/never",
+    "disposition": "v5-code",
+    "code": "src/cli/commands/learn.ts",
+    "reason": "learn refuses --always unless the words are his own, typed here or at his shell."
+  },
+  {
+    "file": "skill/SKILL.md",
+    "match": "The person block renders under `## Person (Active — <Name>, \\`person:<slug>\\`)`",
+    "disposition": "corrected-stale-fact",
+    "home": "skill/references/cli-reference.md",
+    "anchor": "## Person (Active — UNRESOLVED)",
+    "reason": "Snapshot header detail; the UNRESOLVED header stays in SKILL.md, the person resolution table lives in cli-reference.md § People."
+  },
+  {
+    "file": "skill/SKILL.md",
+    "match": "**Automations**: always one line; on an empty vault `none yet` plus the create command",
+    "disposition": "obsolete",
+    "decision": "base D9",
+    "reason": "Snapshot rendering detail; the automation line itself carries the create command, and SKILL.md still lists automations among the injected sections."
+  },
+  {
+    "file": "skill/SKILL.md",
+    "match": "Three hooks carry it (`session-start` + two `session-start-part`, 10,000 chars each, 28,500 in all)",
+    "disposition": "corrected-stale-fact",
+    "home": "skill/references/cli-reference.md",
+    "anchor": "three SessionStart hooks carry the snapshot",
+    "reason": "Harness-limit detail; SKILL.md points at the ladder in cli-reference.md."
+  },
+  {
+    "file": "skill/SKILL.md",
+    "match": "other knowledge is counted, not listed (`dreamcontext knowledge index` or `memory recall`). Pinned bodies are NOT inlined",
+    "disposition": "corrected-stale-fact",
+    "home": "skill-agent-core/SKILL.md",
+    "anchor": "knowledge index` lists every file",
+    "reason": "SKILL.md keeps 'pinned files with path, every pattern by name'; knowledge index and recall recover the rest."
+  },
+  {
+    "file": "skill/SKILL.md",
+    "match": "a release, outbound message, paid generation or payment is stopped once with its rules if guide was not run",
+    "disposition": "corrected-stale-fact",
+    "home": "skill/SKILL.md",
+    "anchor": "a release, outbound message, paid generation or payment brings them on its first call anyway",
+    "reason": "The GUIDE row of the load table moved into memory model line 3 (D-I1)."
+  },
+  {
+    "file": "skill/SKILL.md",
+    "match": "Each finished session scores **0–10** (idle 0, heavy multi-agent near 10",
+    "disposition": "corrected-stale-fact",
+    "home": "skill/references/sleep.md",
+    "anchor": "Each finished session scores",
+    "reason": "Scoring axes live in sleep.md; SKILL.md keeps 0–10 and points there."
+  },
+  {
+    "file": "skill/SKILL.md",
+    "match": "(Develop and registered goal-skill builders, automation runs, background sleep, peer and lab runs, `claude -p` run synchronously under a session)",
+    "disposition": "corrected-stale-fact",
+    "home": "skill/references/sleep.md",
+    "anchor": "Develop and goal-skill builders, automation runs, background sleep, peer and lab runs",
+    "reason": "The list of spawned sessions and `task_slugs` live in sleep.md."
+  },
+  {
+    "file": "skill/SKILL.md",
+    "match": "Each specialist owns a **disjoint file domain**; inline passes break that and blow the context budget",
+    "disposition": "corrected-stale-fact",
+    "home": "skill/references/sleep.md",
+    "anchor": "each specialist owns a disjoint file domain",
+    "reason": "SKILL.md keeps the short form: each owns its own files and context."
+  },
+  {
+    "file": "skill/SKILL.md",
+    "match": "Build a brief inline (cheap CLI): read `state/.sleep.json`, `git status --short`, `git log` since last sleep, `dreamcontext core releases active`",
+    "disposition": "v5-code",
+    "code": "src/cli/commands/sleep.ts",
+    "reason": "D-S4: `sleep start` writes one brief per specialist with the fire list and the mode line; the hand-built brief goes."
+  },
+  {
+    "file": "skill/SKILL.md",
+    "match": "Over-fire sleep-product when unsure: it no-ops cheaply",
+    "disposition": "obsolete",
+    "decision": "D-S2 / C2",
+    "reason": "Code decides whether sleep-product fires (the fire list); with no fire list the clause dispatches it."
+  },
+  {
+    "file": "skill/SKILL.md",
+    "match": "Wait for reports, then `dreamcontext reflect` (promote only genuinely load-bearing terms)",
+    "disposition": "obsolete",
+    "decision": "D-S4 / D-S1",
+    "reason": "The separate reflect step goes; reflect candidates are sleep-state's (D-S1)."
+  },
+  {
+    "file": "skill/SKILL.md",
+    "match": "If `core/objectives/` is non-empty, run `dreamcontext roadmap` and surface any 🔴 SLIPPING objectives",
+    "disposition": "v5-code",
+    "code": "src/cli/commands/sleep.ts",
+    "reason": "`sleep done` runs the roadmap refresh itself and prints slipping objectives; SKILL.md step 7 reports them."
+  },
+  {
+    "file": "skill/SKILL.md",
+    "match": "Never silently finish",
+    "disposition": "obsolete",
+    "decision": "D-I2",
+    "reason": "Shouting; the offer sentence after a task stays."
+  },
+  {
+    "file": "skill/SKILL.md",
+    "match": "A ★★★ bookmark or 12+ sessions since last sleep also triggers an advisory",
+    "disposition": "obsolete",
+    "decision": "D8",
+    "reason": "Sleep runs on its own when the sleep score reaches the trigger; no advisory asks for one (hafiza-yeni-yon D8, D11)."
+  },
+  {
+    "file": "skill/SKILL.md",
+    "match": "default **`haiku`** (judged recall: free local search, one Haiku call picks what the turn needs, a file already in context is not sent again)",
+    "disposition": "corrected-stale-fact",
+    "home": "skill/references/knowledge-and-recall.md",
+    "anchor": "Default mode is **`haiku`**",
+    "reason": "Recall tiers kept in full in knowledge-and-recall.md; SKILL.md keeps the switch command and the default."
+  },
+  {
+    "file": "skill/SKILL.md",
+    "match": "`dreamcontext memory remember \"<text>\"` writes a `type=note` CHANGELOG entry; sleep reconciles it later",
+    "disposition": "corrected-stale-fact",
+    "home": "skill/references/knowledge-and-recall.md",
+    "anchor": "writes a `type=note` CHANGELOG entry; sleep reconciles it later",
+    "reason": "SKILL.md names memory remember in memory model line 2."
+  },
+  {
+    "file": "skill/SKILL.md",
+    "match": "`dreamcontext tasks log` for progress",
+    "disposition": "corrected-stale-fact",
+    "home": "skill/SKILL.md",
+    "anchor": "**Log every session**",
+    "reason": "Operational Rule 7."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "behavior-binding **steps + rules** consulted before acting are a workflow (`knowledge/workflows/`, planned)",
+    "disposition": "obsolete",
+    "decision": "D-I2",
+    "reason": "A planned entity that does not exist; the pattern vs knowledge split stays."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "`sleep-product` owns the lifecycle (create from recurring-practice signals, update/condense, retire stale — archive-before-delete). `sleep-state` reports the recurring signals that seed them",
+    "disposition": "obsolete",
+    "decision": "D-S1 / D-S2",
+    "reason": "Who owns which pattern work is in agents/sleep-*.md (U2); the text says sleep creates, condenses and retires patterns."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "A standing rule or correction from the owner is a record in the rule store",
+    "disposition": "v5-code",
+    "code": "src/lib/memory-place.ts",
+    "reason": "Base D7: placeRecord never writes a rule into a pattern; learn is the only rule writer (D-I2)."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "`knowledge/patterns/learned-rules.md` is the store's generated view (`generated: true`): never hand-edit it, use `learn edit`",
+    "disposition": "v5-code",
+    "code": "src/lib/memory-index.ts",
+    "reason": "GENERATED_VIEW_RELS: generated views are not records and are rebuilt from the store (D-I2)."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "Patterns are indexed for recall and ride brain sync like all knowledge",
+    "disposition": "corrected-stale-fact",
+    "home": "skill/references/knowledge-and-recall.md",
+    "anchor": "deep docs, decisions, patterns, boards",
+    "reason": "The recall channel table lists patterns under knowledge."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "Anything past the character budget (4,000, kept inside the hook's 9,800) is listed as a path you must read",
+    "disposition": "v5-code",
+    "code": "src/cli/commands/hook.ts",
+    "reason": "The prompt hook enforces the pattern budget; the text keeps 'past its budget, as a path to read'."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "Precision is tuned so the gate stays silent on prompts that name nothing",
+    "disposition": "v5-code",
+    "code": "src/lib/patterns.ts",
+    "reason": "Matcher tuning is code behaviour, not an instruction."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "The prompt hook repeats this on every injection because it is must-not-miss",
+    "disposition": "v5-code",
+    "code": "src/cli/commands/hook.ts",
+    "reason": "The hook prints its own reminder; the reason sentence (a stale pattern is obeyed again) stays."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "add a dated line to its changelog if it has one",
+    "disposition": "obsolete",
+    "decision": "D-I4",
+    "reason": "Dated notes leave the texts."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "folded through an ascii-first, Turkish-aware matcher",
+    "disposition": "v5-code",
+    "code": "src/lib/patterns.ts",
+    "reason": "Trigger derivation is code; the text keeps 'the filename and H1 are its triggers' and the özetle example."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "the auto-installed `patterns` core skill (`/patterns` lists, `/patterns <slug>` loads; canonical source `skill-patterns/SKILL.md`)",
+    "disposition": "corrected-stale-fact",
+    "home": "skill-patterns/SKILL.md",
+    "anchor": "patterns",
+    "reason": "The patterns skill documents itself; the text keeps /patterns and /pattern-<name>."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "the SessionStart hook regenerates them whenever the pattern set changed (fingerprint-gated",
+    "disposition": "v5-code",
+    "code": "src/lib/patterns.ts",
+    "reason": "Entries regenerate themselves; the text says so in one clause."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "`person-global` is only how to work with him in general (every project on this Mac; the old `me`)",
+    "disposition": "v5-code",
+    "code": "src/cli/commands/learn.ts",
+    "reason": "`me` is accepted as an alias by learn (--scope help)."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "it rides that member's every turn, children and runs in every project, a global member's on every vault of this Mac",
+    "disposition": "v5-code",
+    "code": "src/lib/rules-delivery.ts",
+    "reason": "Per-layer delivery is code: a member store's rules ride that member's turns, children and runs (unchanged since 2e99d0cf2)."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "Before it stores a rule, a Haiku judge reads every stored rule in full",
+    "disposition": "v5-code",
+    "code": "src/lib/learn-judge.ts",
+    "reason": "The judge records a reminder as --same, refuses a job's instruction and records nothing when unsure, by itself."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "its views (`knowledge/patterns/learned-rules.md`, `~/.dreamcontext/me/preferences.md`) are generated from it",
+    "disposition": "v5-code",
+    "code": "src/lib/memory-index.ts",
+    "reason": "Generated views; the text keeps 'the rule store is its one home'."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "In a member's session a correction of how this member works is `member`, a fact of this one product `project`",
+    "disposition": "v5-code",
+    "code": "src/lib/memory-place.ts",
+    "reason": "Placement (C11) picks the layer; --member defaults to the session's member in learn.ts."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "another member's is refused `own_member_only`",
+    "disposition": "v5-code",
+    "code": "src/cli/commands/learn.ts",
+    "reason": "Refusal code; the text keeps 'a member writes only its own store'."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "A twin in another visible store is refused with its id and scope",
+    "disposition": "v5-code",
+    "code": "src/cli/commands/learn.ts",
+    "reason": "The refusal names --same/--replaces itself; the text keeps answering a near-twin by id."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "whatever ends a replacement (undo, drop) gives the old rule back",
+    "disposition": "v5-code",
+    "code": "src/lib/rules-store.ts",
+    "reason": "The restore event (deriveRule) brings the replaced rule back."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "his \"geri al\" there is `learn undo <id>`, which finds the id in every member store on this Mac",
+    "disposition": "corrected-stale-fact",
+    "home": "skill/references/knowledge-and-recall.md",
+    "anchor": "`learn undo <id>` (\"geri al\")",
+    "reason": "learn undo finds the store by id (code)."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "A global member's instruction changes only by the member itself on his quoted word (the quote must touch the changed lines)",
+    "disposition": "v5-code",
+    "code": "src/cli/commands/super.ts",
+    "reason": "super team amend checks the quote and holds an injection-shaped change for his card."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "Each record has `type` (`identity`, `rule`, `decision`, `pattern`, `reference`)",
+    "disposition": "v5-code",
+    "code": "src/lib/memory-record.ts",
+    "reason": "Record shape is code; SKILL.md memory line 1 names text, paths, scope and severity; `memory index` prints the rest."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "Storage does not move: prose stays prose, rules stay in their stores; tags of a bullet live in `core/memory-tags.json`",
+    "disposition": "v5-code",
+    "code": "src/lib/memory-tags.ts",
+    "reason": "memory tag writes the tags file; agents never touch it by hand."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "a tool call on an area (an edit under `dashboard/`, a `git push`, a paid generation) brings the same answer by itself",
+    "disposition": "corrected-stale-fact",
+    "home": "skill/SKILL.md",
+    "anchor": "brings them on its first call anyway",
+    "reason": "Memory model line 3 (detectors)."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "A record with no known path keeps today's delivery, so an untagged brain works as before",
+    "disposition": "corrected-stale-fact",
+    "home": "skill/SKILL.md",
+    "anchor": "An untagged record arrives as before",
+    "reason": "Memory model line 5."
+  },
+  {
+    "file": "skill/references/knowledge-and-recall.md",
+    "match": "Fires AUTOMATICALLY: the prompt hook INJECTS the full prose of every pattern your message names",
+    "disposition": "corrected-stale-fact",
+    "home": "skill/references/knowledge-and-recall.md",
+    "anchor": "The prompt hook injects the full text of every pattern a message names",
+    "reason": "'Patterns routing detail' repeated § Patterns; removed as a duplicate."
+  },
+  {
+    "file": "skill-agent-core/SKILL.md",
+    "match": "`person` his taste here, `person-global` anywhere, `member` a member's",
+    "disposition": "v5-code",
+    "code": "src/lib/memory-place.ts",
+    "reason": "With no --scope, learn places the rule by its paths; a sub-agent passes paths and his words."
+  },
+  {
+    "file": "skill-agent-core/SKILL.md",
+    "match": "It ranks knowledge, features, tasks, memory, changelog, objectives, insights, theses and automations, plus connected projects",
+    "disposition": "corrected-stale-fact",
+    "home": "skill/references/knowledge-and-recall.md",
+    "anchor": "Nine channels, all indexed by default",
+    "reason": "RECALL_GUIDANCE says 'every channel'; the channel table is in knowledge-and-recall.md."
+  },
+  {
+    "file": "src/lib/agent-guidance.ts",
+    "match": "It ranks knowledge, features, tasks, memory, ",
+    "disposition": "corrected-stale-fact",
+    "home": "skill/references/knowledge-and-recall.md",
+    "anchor": "Nine channels, all indexed by default",
+    "reason": "Same as the agent-core line: the constant is pinned to that file."
+  },
+  {
+    "file": "src/templates/CLAUDE.md",
+    "match": "top-3 hits across nine channels: knowledge, features, tasks, memory, changelog, objectives, insights, theses and automations, plus connected projects",
+    "disposition": "corrected-stale-fact",
+    "home": "skill/references/knowledge-and-recall.md",
+    "anchor": "Nine channels, all indexed by default",
+    "reason": "CLAUDE.md points at the skill's memory model in one line."
+  },
+  {
+    "file": "src/templates/CLAUDE.md",
+    "match": "`memory remember \"<note>\"` appends a `type=note` CHANGELOG entry — not a LIFO section",
+    "disposition": "corrected-stale-fact",
+    "home": "skill/references/knowledge-and-recall.md",
+    "anchor": "writes a `type=note` CHANGELOG entry; sleep reconciles it later",
+    "reason": "CLAUDE.md still names `memory recall/remember` among the CLI ops."
+  },
+  {
+    "file": "src/templates/CLAUDE.md",
+    "match": "`--paths` is required, from design/ engineering/ writing/ communication/ presentation/, a wrong one is refused with the tree, so pick the nearest leaf; `--always` only for his own explicit always/never",
+    "disposition": "v5-code",
+    "code": "src/cli/commands/learn.ts",
+    "reason": "learn refuses both; the five roots stay in the memory line."
+  },
+  {
+    "file": "src/templates/CLAUDE.md",
+    "match": "`sleep-product` and `sleep-learn` only when their signals fire",
+    "disposition": "obsolete",
+    "decision": "C2",
+    "reason": "Replaced by the C2 roster clause verbatim."
+  },
+  {
+    "file": "src/lib/install-agents-md.ts",
+    "match": "the default under communication/ and presentation/; \\`person-global\\`: how to work with him in general, every project",
+    "disposition": "v5-code",
+    "code": "src/lib/memory-place.ts",
+    "reason": "Placement by paths; the scope meanings stay, the five roots moved to the one-model paragraph."
+  }
+]

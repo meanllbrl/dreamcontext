@@ -464,7 +464,7 @@ Comments: `whiteboard comments list <asset> --ids <c…>` prints each comment's 
 
 ## Theses (Hypotheses)
 
-Opt-in proactive learning layer (`learning.enabled`, default OFF). Falsifiable claims validated/invalidated across sleep cycles in `_dream_context/theses/`; dashboard label is "Hypotheses", code/CLI say theses throughout. Commands stay callable when the layer is off (a dim hint prints first). See [learning.md](learning.md) for the full lifecycle, derived-confidence formula, and sleep-learn contract.
+Opt-in proactive learning layer (`learning.enabled`, default OFF). Falsifiable claims validated/invalidated across sleep cycles in `_dream_context/theses/`; dashboard label is "Hypotheses", code/CLI say theses throughout. Commands stay callable when the layer is off (a dim hint prints first). See [learning.md](learning.md) for the full lifecycle, derived-confidence formula, and the sleep coordinator's Learning contract.
 
 | Command | Description |
 |---|---|
@@ -482,7 +482,7 @@ Opt-in proactive learning layer (`learning.enabled`, default OFF). Falsifiable c
 | `theses promote <slug>` | Record that a validated/invalidated thesis was promoted into a knowledge doc. `--knowledge <path>` (required, relative to context root), `--retire` (also retire, leaving a pointer). |
 | `theses retire <slug>` | Retire a thesis (promoted pointer, or kept as anti-knowledge). |
 | `theses restore <slug>` | Restore a retired thesis back to `draft`. |
-| `theses enable` / `theses disable` | The one-command switch — flips `learning.enabled` in `.config.json`. Gates sleep-learn dispatch, the snapshot section, and the dashboard nav/page; the CLI itself stays callable either way. |
+| `theses enable` / `theses disable` | The one-command switch — flips `learning.enabled` in `.config.json`. Gates the coordinator's Learning section, the snapshot section, and the dashboard nav/page; the CLI itself stays callable either way. |
 | `theses candidates [file]` | Stage meeting-note candidate claims for the dashboard review flow (`theses/.candidates.json`). `<file>` is JSON `{ note?, items: string[] }`. `--clear` clears staged candidates instead. |
 
 ---
@@ -523,7 +523,7 @@ Sections for `features insert`: `changelog`, `notes`, `technical_details`, `cons
 | `knowledge move <slug> <folder>` | Move `knowledge/<slug>.md` → `knowledge/<folder>/<basename>.md` and rewrite inbound `[[wikilinks]]` atomically (target token only; `\|alias`/`#anchor` preserved). Free-form folders — nothing reserved; nested allowed; path traversal + clobber rejected. Use this instead of `mv` + hand-editing links. |
 | `knowledge touch <slug>` | Record access (decay/staleness tracking + warm loading). |
 
-> `knowledge/**/*.md` is indexed **recursively**, so knowledge organized into context folders (`knowledge/<context>/…`) stays first-class. Group a flat file into a context folder with `knowledge move <slug> <folder>` (atomic move + wikilink rewrite); `sleep-product` calls this same command during consolidation; legacy flat `knowledge/diagrams/` boards are folded by `migrations apply-diagrams`. Never hand-move + hand-edit links. See [knowledge-and-recall.md](knowledge-and-recall.md).
+> `knowledge/**/*.md` is indexed **recursively**, so knowledge organized into context folders (`knowledge/<context>/…`) stays first-class. Group a flat file into a context folder with `knowledge move <slug> <folder>` (atomic move + wikilink rewrite); the sleep coordinator calls this same command during consolidation; legacy flat `knowledge/diagrams/` boards are folded by `migrations apply-diagrams`. Never hand-move + hand-edit links. See [knowledge-and-recall.md](knowledge-and-recall.md).
 
 ---
 
@@ -580,7 +580,7 @@ The key lives in `~/.dreamcontext/recall-cloud.json` (0600); `DREAMCONTEXT_RECAL
 | `sleep start` | Begin consolidation epoch (safe clearing). `--deep` forces deep consolidation (authorizes destructive knowledge ops). Writes the **sleep packet** (`tmp/sleep/packet.md` + `board.md`) and prints the steps left after the specialists. |
 | `sleep packet` | The specialists' input, built by the CLI: the cycle's sessions oldest to newest with every turn the owner typed (machine-written turns counted, never shown; long turns cut evenly, never dropped), git since the last sleep on all branches, flags, filing rules, and the facts that switch prompt sections off. `--board`: the open board, the in-review tasks ready to close (every criterion ticked, version shipped) and those whose status has not moved in 21+ days. `--json`, `--write`. |
 | `sleep flag add <key> <label...>` | A specialist records a recurring problem it observed (`--task <slug>`, `--by <specialist>`). `sleep flag none --by <specialist>`: looked, nothing recurred. `sleep flag list`. `sleep done` reads them; a cycle in which nobody reported keeps every streak as it was. |
-| `sleep asks set <counts>` | sleep-tasks records where the owner's asks landed (`criterion=a,subtask=b,task=c,unplaced=d`); `sleep done` writes it into the history summary. A malformed value is refused. |
+| `sleep asks set <counts>` | The sleep coordinator records where the owner's asks landed (`criterion=a,subtask=b,task=c,unplaced=d`); `sleep done` writes it into the history summary. A malformed value is refused. |
 | `sleep done <summary...>` | Mark consolidation complete, write history, reset debt. `--asks criterion=a,subtask=b,task=c,unplaced=d` (else what `sleep asks set` recorded) prints "Owner asks: N → criterion a · subtask b · new task c · not placed d" and appends it to the history summary; a malformed value warns and is kept raw, never refused. Reads the flags the specialists recorded (plus any `--flag`). Then runs the tail itself: roadmap refresh, a feature-link AUDIT (it prints the `doctor --heal-links` command, never drops a link), PRD compaction, `mk rem-sleep` when `marketing/` exists, and the unpromoted council count. |
 | `sleep debt` | Output the debt number (programmatic). |
 | `sleep history` | Consolidation history log. `-n/--limit`. |

@@ -2,7 +2,6 @@ import type { ReactNode } from 'react';
 import { useI18n } from '../../../../context/I18nContext';
 import { useAgentTools, useClaudeAccounts, useRuntimeTools, useToolAccounts, type AgentToolInfo } from '../../../../hooks/useAgentCapabilities';
 import { defaultToolId, isDefaultTool, sameTool, toolLabel, wireIdOf, type RuntimeTool } from '../../../../lib/runtimeTools';
-import { SLEEP_SPECIALISTS, type SleepSpecialist } from '../../../../hooks/useConfig';
 import { SettingGroup, SettingRow } from '../../SettingRow';
 import { ClaudeAccounts } from '../../ClaudeAccounts';
 import { CodexAccounts } from '../../ToolAccounts';
@@ -10,7 +9,7 @@ import { ToolMark } from '../../../sleepy/chat/model-picker/ModelPicker';
 import type { SettingsTarget } from '../../../sleepy/chat/model-picker/ModelPicker';
 import { PageHead } from '../controls';
 import { pageDescKey, pageTitleKey, type SwModelsTab } from '../sections';
-import { HelperChip, JobChip, useAssistantState, type Job } from '../JobChip';
+import { JobChip, useAssistantState, type Job } from '../JobChip';
 import { ToolRules, useToolRules } from '../ToolRules';
 import type { WindowPageProps } from '../SettingsWindow';
 
@@ -37,18 +36,11 @@ const JOBS: ReadonlyArray<{ job: Job; key: string; kw: string }> = [
   { job: 'chat', key: 'chat', kw: 'chat new chats default model effort opus sonnet codex' },
   { job: 'super', key: 'super', kw: 'super agent model effort' },
   { job: 'assistant', key: 'assistant', kw: 'assistant notch model effort' },
-  { job: 'sleep', key: 'sleep', kw: 'sleep line specialist helper model effort' },
+  { job: 'sleep', key: 'sleep', kw: 'sleep agent coordinator background memory tidy model effort' },
 ];
 
-const HELPER_KEY: Record<SleepSpecialist, string> = {
-  'sleep-tasks': 'tasks',
-  'sleep-state': 'state',
-  'sleep-product': 'product',
-  'sleep-learn': 'learn',
-};
-
 /**
- * Models (Settings window): Defaults (one chip per job, then the sleep helpers), and one tab per
+ * Models (Settings window): Defaults (one chip per job; Sleep is the one sleep agent, D20), and one tab per
  * tool with the same template: whether it is in use, its accounts, its own limit rules.
  * Search draws every tab's groups (each carries `data-tab`), so a hit jumps to its tab.
  */
@@ -104,18 +96,6 @@ function DefaultsTab({ onOpenTab }: { onOpenTab: (t: SettingsTarget) => void }) 
             keywords={j.kw}
             why={j.job === 'assistant' && noAssistant ? t('shell.sw.models.noAssistant') : undefined}
             control={<JobChip job={j.job} onOpenTab={onOpenTab} />}
-          />
-        ))}
-      </SettingGroup>
-      <SettingGroup tab="defaults" title={t('shell.sw.models.helpers')} note={t('shell.sw.models.helpers.note')}>
-        {SLEEP_SPECIALISTS.map((n) => (
-          <SettingRow
-            key={n}
-            id={`helper-${HELPER_KEY[n]}`}
-            title={t(`shell.sw.models.helper.${HELPER_KEY[n]}`)}
-            hint={t(`shell.sw.models.helper.${HELPER_KEY[n]}.h`)}
-            keywords={`sleep helper specialist ${HELPER_KEY[n]} model effort`}
-            control={<HelperChip name={n} label={t(`shell.sw.models.helper.${HELPER_KEY[n]}`)} />}
           />
         ))}
       </SettingGroup>

@@ -70,7 +70,7 @@ describe('bootstrapManifestFromScan — allowlist', () => {
     expect(known.agentNames.has('reviewer')).toBe(true);
     expect(known.agentNames.has('goal-planner')).toBe(true);
     // Core agents (repo-root agents/)
-    expect(known.agentNames.has('sleep-state')).toBe(true);
+    expect(known.agentNames.has('sleep-coordinator')).toBe(true);
     expect(known.agentNames.has('dreamcontext-explore')).toBe(true);
     // Skills: core + pack
     expect(known.skillDirs.has('dreamcontext')).toBe(true);
@@ -79,5 +79,6 @@ describe('bootstrapManifestFromScan — allowlist', () => {
     // Custom + genuinely-removed are NOT in the allowlist
     expect(known.agentNames.has('watchlist-monitor')).toBe(false);
     expect(known.agentNames.has('review-coordinator')).toBe(false);
+    expect(known.agentNames.has('sleep-state')).toBe(false);
   });
 });

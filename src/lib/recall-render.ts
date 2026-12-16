@@ -59,10 +59,32 @@ export function renderJudgedBlock(hits: readonly JudgedHit[], label: string): st
     if (h.reason) lines.push(`    Why: ${capLine(h.reason, RECALL_SNIPPET_MAX_CHARS)}`);
     else if (h.doc.description) lines.push(`    ${capLine(h.doc.description, RECALL_SNIPPET_MAX_CHARS)}`);
     if (h.doc.type === 'insight') lines.push(insightReadDirective(h.doc.slug));
+    // A record's chain (plan hafiza-yeni-yon D17): one line per link, newest first, instead of the passage.
+    if (h.doc.chain && h.doc.chain.length > 0) {
+      lines.push(...chainBlock(h.doc.chain));
+      continue;
+    }
     const at = h.section.heading ? `§ ${capLine(h.section.heading, 80)}: ` : '';
     const text = h.section.text.slice(0, 200);
     if (text) lines.push(`    > ${at}${text}${h.section.text.length > 200 ? '…' : ''}`);
   }
+  return lines;
+}
+
+/** Each chain link is cut to this many characters on its own line. */
+export const CHAIN_LINK_MAX_CHARS = 200;
+/** At most this many links of one chain are printed; the older rest is counted in one line. */
+export const CHAIN_MAX_LINKS = 6;
+
+/**
+ * A record's chain as printed under its pick: newest first, one line per link, each link capped on its own,
+ * at most {@link CHAIN_MAX_LINKS} links (so one long chain cannot fill the turn's recall budget).
+ */
+export function chainBlock(chain: readonly string[]): string[] {
+  const shown = chain.slice(0, CHAIN_MAX_LINKS);
+  const lines = shown.map((l) => `    > ${capLine(l, CHAIN_LINK_MAX_CHARS)}`);
+  const more = chain.length - shown.length;
+  if (more > 0) lines.push(`    > … ${more} older value${more === 1 ? '' : 's'}`);
   return lines;
 }
 

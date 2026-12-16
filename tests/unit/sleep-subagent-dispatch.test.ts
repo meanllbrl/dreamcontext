@@ -40,8 +40,8 @@ describe('sub-agent dispatch authorization', () => {
 
     it('covers every fan-out flow, so no skill is left arguing its own case', () => {
       for (const flow of [
-        'sleep-tasks', 'sleep-state', 'sleep-product',
-        'sleep-learn',
+        // hafiza-yeni-yon D10: one sleep agent replaced the four specialists.
+        'sleep-coordinator',
         'curator', 'initializer', 'goal-skill', 'dreamcontext-deep-research',
         'council', 'multi-review',
         // The Plan and Develop chat MODES are here too: their briefings are system-prompt
@@ -57,8 +57,10 @@ describe('sub-agent dispatch authorization', () => {
       }
     });
 
-    it('no longer authorizes the retired sleep-federation specialist', () => {
-      expect(SUBAGENT_DISPATCH_AUTHORIZATION).not.toContain('sleep-federation');
+    it('no longer authorizes a retired sleep specialist', () => {
+      for (const name of ['sleep-federation', 'sleep-tasks', 'sleep-state', 'sleep-product', 'sleep-learn']) {
+        expect(SUBAGENT_DISPATCH_AUTHORIZATION).not.toContain(name);
+      }
     });
 
     it('stays scoped — it is not a blanket licence to spawn agents', () => {
@@ -84,11 +86,10 @@ describe('sub-agent dispatch authorization', () => {
     // text so this suite stays in the CLI's tsconfig without a cross-project import.
     const desktopPrompt = read('dashboard/src/lib/sleepAgent.ts');
 
-    it('the desktop Sleep button requests the fan-out explicitly', () => {
+    it('the desktop Sleep button requests the one sleep sub-agent explicitly', () => {
       const body = desktopPrompt.slice(desktopPrompt.indexOf('export const SLEEP_AGENT_PROMPT'));
-      expect(body).toMatch(/explicitly requesting the sub-agent fan-out/i);
-      expect(body).toMatch(/PARALLEL sub-agents via the Agent tool/i);
-      expect(body).toMatch(/do NOT run those passes inline/i);
+      expect(body).toMatch(/explicitly '\s*\+?\s*'?requesting that one sub-agent/i);
+      expect(body).toMatch(/do NOT run its review inline/i);
     });
 
     it('SLEEP_AGENT_PROMPT stays newline-free (a bare \\n submits early in readline)', () => {
@@ -102,9 +103,12 @@ describe('sub-agent dispatch authorization', () => {
     it('the headless Sleep button requests it at every depth', () => {
       for (const depth of ['light', 'standard', 'deep'] as const) {
         const prompt = buildSleepPrompt(depth);
-        expect(prompt).toMatch(/explicitly requesting the sub-agent fan-out/i);
-        expect(prompt).toMatch(/PARALLEL sub-agents via the Agent tool/i);
-        expect(prompt).toMatch(/do NOT run those passes inline/i);
+        // hafiza-yeni-yon D10: one coordinator, requested explicitly, never folded inline.
+        expect(prompt).toMatch(/explicitly requesting that one sub-agent/i);
+        expect(prompt).toMatch(/dispatch via the Agent tool exactly one sub-agent, sleep-coordinator/i);
+        expect(prompt).toMatch(/do NOT run its review inline/i);
+        expect(prompt).toMatch(/never ask a question/i);
+        expect(prompt).not.toContain('--product-ran');
       }
     });
 
@@ -131,7 +135,7 @@ describe('sub-agent dispatch authorization', () => {
       // The old line ("the main agent runs the orchestration directly") was true but
       // misread as permission to do the specialist work inline too.
       const ref = read('skill/references/sleep.md');
-      expect(ref).toMatch(/specialist passes themselves are \*\*always\*\* sub-agents/i);
+      expect(ref).toMatch(/review passes themselves are \*\*always\*\* a sub-agent/i);
     });
   });
 });

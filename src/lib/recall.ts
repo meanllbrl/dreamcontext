@@ -7,9 +7,10 @@ import { relPosix } from './paths.js';
 import fg from './glob.js';
 import { frontmatterList, readFrontmatter } from './frontmatter.js';
 import { splitPaths } from './memory-paths.js';
+import { hasRecordsStore, loadFold, RECORDS_REL } from './records-store.js';
 import { isMemorySeverity, type MemoryRecord, type MemoryScope, type MemorySeverity, type MemoryType } from './memory-record.js';
 import {
-  corpusGate, frontmatterHasTaggedRecord, isGeneratedViewRel, soulBulletRecords, storeHasTaggedRecord, SOUL_REL,
+  alertWhoOf, corpusGate, frontmatterHasTaggedRecord, isGeneratedViewRel, liveIndexRecords, soulBulletRecords, soulOrMemoryBulletTexts, storeHasTaggedRecord, SOUL_REL,
 } from './memory-index.js';
 import { readRuleRecords } from './memory-rules-channel.js';
 import { AGENT_CORE_SKILL } from './catalog.js';
@@ -18,6 +19,7 @@ import { expandQueryTerms } from './recall-synonyms.js';
 import { foldAscii } from './fold-ascii.js';
 import { loadDigestDocs } from './session-digest.js';
 import { tagIndexValue } from './taxonomy.js';
+import { SECTION_DOC_MIN_TOKENS, SECTION_MAX_TOKENS, SECTION_MIN_TOKENS, blockDate, headingPathAt, headingSpans, pickShownSection, sectionBody, splitAtBlankLines } from './recall-sections.js';
 import { featuresDir, featureProductFromRelPath } from './features-path.js';
 import {
   isExcalidrawPath,
@@ -126,6 +128,14 @@ export interface CorpusDoc {
   // file carries them (so an untagged vault's docs are unchanged). Never a ranking input.
   memPaths?: string[];
   memSeverity?: string;
+  /** Section-level search: a long body's heading blocks, flat [tokStart, tokEnd, charStart, charEnd, ...] with
+   *  token offsets into `tokens` (see recall-sections.ts). Absent for a doc that is one unit. Ranking only. */
+  sections?: number[];
+  /**
+   * Set (non-enumerable) only on docs revived from the corpus cache: the token sequence as ids into
+   * `termColumns.terms`, decoded once (section-level search reads it without building string tokens).
+   */
+  tokenIds?: () => Int32Array;
   // Memory v5: the record fields of a doc built from a record (a soul bullet, a rule), set only
   // once the vault holds a tagged record. Never a ranking input. See {@link docMemory}.
   memory?: DocMemory;
@@ -138,6 +148,9 @@ export interface DocMemory {
   scope: MemoryScope;
   paths: string[];
   severity: MemorySeverity;
+  /** A live record's confidence and last confirmation (plan hafiza-yeni-yon C4/C5); absent elsewhere. */
+  confidence?: number;
+  lastConfirmedAt?: string;
 }
 
 /**
@@ -292,6 +305,11 @@ export interface RecallHit {
   matched?: number;
   // Other files of the same task folded under this hit by collapseTaskFamilies (assets, archive).
   family?: number;
+  // Section-level search: the character span [start, end) of the doc's best-matching heading block, when the doc
+  // is split into sections and one of them matched. The snippet and the delivered passage come from it.
+  section?: [number, number];
+  // That block's raw BM25 (the same scale as `score`, over the block instead of the whole file).
+  sectionScore?: number;
 }
 
 /** A doc's distinct terms, sorted by UTF-16 code units, with their flat and field-weighted frequencies. */
@@ -326,6 +344,44 @@ export function docTermFreq(doc: CorpusDoc, term: string): number {
   if (!cols) return doc.termFreq.get(term) ?? 0;
   const i = termIndex(cols.terms, term);
   return i < 0 ? 0 : cols.tf[i];
+}
+
+/**
+ * Section-level search: how often each query term occurs in each of the doc's sections, flat
+ * `[section][term]` (sections × terms). A cache-revived doc answers from its token ids (an Int32Array decoded
+ * once and kept with the doc), a freshly built one from its token list. Null for a doc without sections.
+ */
+export function sectionTermCounts(doc: CorpusDoc, terms: readonly string[]): Int32Array | null {
+  const spans = doc.sections;
+  if (!spans || spans.length < 8) return null;
+  const nSec = spans.length / 4;
+  const out = new Int32Array(nSec * terms.length);
+  const cols = doc.termColumns;
+  const ids = cols && doc.tokenIds ? doc.tokenIds() : null;
+  if (ids && cols) {
+    const want = new Map<number, number>();
+    terms.forEach((t, j) => { const i = termIndex(cols.terms, t); if (i >= 0) want.set(i, j); });
+    if (want.size === 0) return out;
+    for (let s = 0; s < nSec; s++) {
+      const end = Math.min(spans[s * 4 + 1], ids.length);
+      for (let k = spans[s * 4]; k < end; k++) {
+        const j = want.get(ids[k]);
+        if (j !== undefined) out[s * terms.length + j]++;
+      }
+    }
+    return out;
+  }
+  const want = new Map<string, number>();
+  terms.forEach((t, j) => want.set(t, j));
+  const toks = doc.tokens;
+  for (let s = 0; s < nSec; s++) {
+    const end = Math.min(spans[s * 4 + 1], toks.length);
+    for (let k = spans[s * 4]; k < end; k++) {
+      const j = want.get(toks[k]);
+      if (j !== undefined) out[s * terms.length + j]++;
+    }
+  }
+  return out;
 }
 
 /** `doc.fieldFreq?.get(term) ?? doc.termFreq.get(term) ?? 0`, likewise without the maps. */
@@ -553,6 +609,9 @@ export interface BuiltFields {
   fieldLen: number;                 // B2: unweighted union token count — dl for BM25F
   links: string[];                  // B5: [[slug]] references parsed from body
   identityTokens: string[];         // stemmed slug+title tokens — exact-identity boost
+  /** Section-level search: a long body's heading blocks as flat [tokStart, tokEnd, charStart, charEnd, ...] (token
+   *  offsets into `tokens`); empty for a body that is one unit. See recall-sections.ts. */
+  sections: number[];
 }
 
 const WIKILINK_RE = /\[\[([^\]]+)\]\]/g;
@@ -587,9 +646,12 @@ export function buildFields(f: DocFields): BuiltFields {
   // Index tags by value only: strip known-facet prefixes (topic:recall→recall)
   // so high-df prefix tokens ('topic', 'domain') don't pollute BM25 DF counts.
   const tagToks = tokenize(f.tags.map(tagIndexValue).join(' '));
-  const bodyToks = tokenize(f.body);
+  const body = sectionBody(f.body, tokenize);
+  const bodyToks = body.tokens;
 
   const tokens = [...titleToks, ...descToks, ...tagToks, ...bodyToks];
+  const prefix = tokens.length - bodyToks.length;
+  const sections = body.spans.map((v, i) => (i % 4 < 2 ? v + prefix : v));
 
   const termFreq = new Map<string, number>();
   for (const t of tokens) termFreq.set(t, (termFreq.get(t) ?? 0) + 1);
@@ -617,6 +679,7 @@ export function buildFields(f: DocFields): BuiltFields {
     fieldLen: tokens.length,
     links: parseLinks(f.body),
     identityTokens,
+    sections,
   };
 }
 
@@ -761,6 +824,7 @@ function loadMarkdownDocs(
         fieldLen: fields.fieldLen,
         links: fields.links,
         identityTokens: fields.identityTokens,
+        ...(fields.sections.length ? { sections: fields.sections } : {}),
         status: readStatus(data as Record<string, unknown>),
         updatedAt: readUpdatedAt(data as Record<string, unknown>),
         // Product facet is path-derived (single source of truth): a per-product
@@ -1473,6 +1537,8 @@ export function buildCorpusWith(
  */
 function memoryLayerOn(contextRoot: string, docs: readonly CorpusDoc[], types: ReadonlySet<CorpusType>, gate: () => string | null): boolean {
   if (docs.some((d) => d.memPaths && splitPaths(d.memPaths).known.length > 0)) return true;
+  // A vault with live records (plan hafiza-yeni-yon C4) runs the layer: its records are docs of their own.
+  if (hasRecordsStore(contextRoot) && loadFold(contextRoot).fold.records.size > 0) return true;
   if (storeHasTaggedRecord(contextRoot, { gate: gate() })) return true;
   if (types.has('knowledge') && types.has('core')) return false;
   return frontmatterHasTaggedRecord(contextRoot);
@@ -1496,7 +1562,31 @@ function recordDoc(r: MemoryRecord, type: CorpusType, path: string, relPath: str
     level: starLevel(`${r.title} ${r.text}`) ?? (r.severity === 'critical' ? 3 : DEFAULT_DOC_LEVEL),
     // A person's own rule (or one from this Mac's personal store) never leaves the machine.
     ...(r.scope !== 'project' ? { cloudOptOut: true } : {}),
-    memory: { id: r.id, type: r.type, scope: r.scope, paths: r.paths, severity: r.severity },
+    memory: {
+      id: r.id, type: r.type, scope: r.scope, paths: r.paths, severity: r.severity,
+      ...(typeof r.confidence === 'number' ? { confidence: r.confidence } : {}),
+      ...(r.lastConfirmedAt ? { lastConfirmedAt: r.lastConfirmedAt } : {}),
+    },
+  };
+}
+
+/** A `2.memory.md` section doc with the bullets a live record superseded taken out (C4); null when nothing is left. */
+function withoutSupersededBullets(doc: CorpusDoc, gone: readonly string[]): CorpusDoc | null {
+  let body = doc.body;
+  for (const t of gone) {
+    const first = t.split('\n', 1)[0]!.trim();
+    if (!first) continue;
+    body = body.split('\n').filter((l) => !l.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').trim().startsWith(first)).join('\n');
+  }
+  if (body === doc.body) return doc;
+  if (!body.trim()) return null;
+  const fields = buildFields({ title: doc.title, description: doc.description, tags: doc.tags, body });
+  const { sections: _stale, ...rest } = doc;
+  return {
+    ...rest, body,
+    tokens: fields.tokens, tokenSet: new Set(fields.tokens), termFreq: fields.termFreq, fieldFreq: fields.fieldFreq,
+    fieldLen: fields.fieldLen, links: fields.links, identityTokens: fields.identityTokens,
+    ...(fields.sections.length ? { sections: fields.sections } : {}),
   };
 }
 
@@ -1521,7 +1611,30 @@ function applyMemoryLayer(contextRoot: string, docs: CorpusDoc[], types: Readonl
     });
     const soul = join(contextRoot, SOUL_REL);
     for (const r of bullets) {
+      if (r.status !== 'active') continue;
       out.push(recordDoc(r, 'core', soul, SOUL_REL, `0.soul#${r.id}`, r.source.anchor ?? ''));
+    }
+    // Live records (C4): every live fact, value and decision of this vault is one doc; a superseded
+    // one, a check and an alert never are (checks feed sleep, alerts the core).
+    if (types.has('knowledge') && hasRecordsStore(contextRoot)) {
+      const { fold } = loadFold(contextRoot);
+      const recFile = join(contextRoot, RECORDS_REL);
+      for (const r of liveIndexRecords(fold, gate(), alertWhoOf(contextRoot))) {
+        if (r.status !== 'active' || r.type === 'check') continue;
+        out.push(recordDoc(r, 'knowledge', recFile, RECORDS_REL, `record#${r.id}`, ''));
+      }
+      // A 2.memory.md bullet a record replaced leaves its section's doc (its bullet text, not the section).
+      if (fold.supersededBullets.size > 0 && types.has('memory')) {
+        const gone = soulOrMemoryBulletTexts(contextRoot, gate(), new Set(fold.supersededBullets.keys()), fold);
+        if (gone.length > 0) {
+          for (let i = out.length - 1; i >= 0; i--) {
+            const d = out[i]!;
+            if (d.type !== 'memory' || d.relPath.replace(/\\/g, '/') !== 'core/2.memory.md') continue;
+            const next = withoutSupersededBullets(d, gone);
+            if (next === null) out.splice(i, 1); else out[i] = next;
+          }
+        }
+      }
     }
     if (types.has('knowledge')) {
       for (const r of readRuleRecords(contextRoot, gate())) {
@@ -1566,9 +1679,10 @@ export function corpusBuildFingerprint(): string {
     PHONE_SHAPE_RE.source,
     UNGROUPED_MOBILE_RE.source,
     `phone digits ${PHONE_TOKEN_DIGITS}-${PHONE_MAX_DIGITS}`,
+    `sections ${SECTION_DOC_MIN_TOKENS}/${SECTION_MIN_TOKENS}/${SECTION_MAX_TOKENS}`,
   ];
   const sources: Array<(...args: never[]) => unknown> = [
-    stemEn, stemTrOnce, stemTr, stemToken, tokenize, foldAscii, phoneTokens, isPhoneNumber, buildFields, parseLinks, tagIndexValue,
+    stemEn, stemTrOnce, stemTr, stemToken, tokenize, foldAscii, phoneTokens, isPhoneNumber, buildFields, sectionBody, headingSpans, splitAtBlankLines, parseLinks, tagIndexValue,
     starLevel, priorityLevel, deriveLevel, readUpdatedAt, readStatus, productFromRelPath,
     loadMarkdownDocs, loadChangelogEntries, loadDigestDocs, readFrontmatter, featureProductFromRelPath, memFrontmatter, frontmatterList,
     extractExcalidrawText, isDarkDiagramSibling, diagramFolderDirs, isExcalidrawPath,
@@ -1909,6 +2023,37 @@ export function bm25Search(
     //                 + synonym contribution                 [B4]
     //                 + identity boost (slug/title coverage)
     //           ) × status × recency                          [B3]
+    // Section-level search: a long file also scores each heading block as a unit of its own (same idf, the
+    // corpus's avgdl), and ranks by the better of the file and its best block, so one answering block is not
+    // buried by the file's length. rankScore only: `.score` (the hook's gates) stays the whole file's.
+    let sectionRaw = 0;
+    let section: [number, number] | undefined;
+    if (rawScore > 0 && doc.sections) {
+      const counts = sectionTermCounts(doc, queryTerms);
+      if (counts) {
+        const spans = doc.sections;
+        const nT = queryTerms.length;
+        const nSec = spans.length / 4;
+        const scores = new Float64Array(nSec);
+        for (let si = 0; si < nSec; si++) {
+          const dl = Math.max(1, spans[si * 4 + 1] - spans[si * 4]);
+          let sc = 0;
+          for (let j = 0; j < nT; j++) {
+            const tf = counts[si * nT + j];
+            if (tf === 0) continue;
+            sc += idfOf(queryTerms[j]) * ((tf * (K1 + 1)) / (tf + K1 * (1 - B + B * (dl / avgdl))));
+          }
+          scores[si] = sc;
+          if (sc > sectionRaw) sectionRaw = sc;
+        }
+        // The file ranks by its best block; the block it SHOWS is the newest one that still matches well
+        // (a file's old history entry must not stand in for its current value: pickShownSection).
+        const shown = sectionRaw > 0 ? pickShownSection(scores, (i) => blockDate(doc.body, spans[i * 4 + 2], spans[i * 4 + 3])) : -1;
+        if (shown >= 0) section = [spans[shown * 4 + 2], spans[shown * 4 + 3]];
+      }
+    }
+    const sectionBonus = Math.max(0, sectionRaw - rawScore);
+
     const dlField = doc.fieldLen ?? dlFlat;
     // Field-weighted primary-term score and its flat-equivalent on the SAME
     // terms; the difference is the *extra* signal field weighting contributes.
@@ -1942,7 +2087,7 @@ export function bm25Search(
     // The question field (rankScore only; 0 when off).
     const questionContrib = questionScore ? questionScore(doc) : 0;
 
-    const rankBase = rawScore + fieldBonus + synonymContrib + identityBoost + questionContrib;
+    const rankBase = rawScore + sectionBonus + fieldBonus + synonymContrib + identityBoost + questionContrib;
 
     // A doc that matched nothing on either channel is not a hit.
     if (rankBase <= 0) continue;
@@ -1955,7 +2100,7 @@ export function bm25Search(
     scored.push({
       // Snippet is filled for the returned topK only, below: extracting one re-tokenizes
       // every line of the doc, which dominated search time when run for every match.
-      hit: { doc, score: rawScore, rankScore, snippet: '', coverage: queryIdf > 0 ? matchedIdf / queryIdf : 0, matched },
+      hit: { doc, score: rawScore, rankScore, snippet: '', coverage: queryIdf > 0 ? matchedIdf / queryIdf : 0, matched, ...(section ? { section, sectionScore: sectionRaw } : {}) },
       rawRank: rankBase,
     });
   }
@@ -2002,7 +2147,7 @@ function lazySnippet(hit: RecallHit, queryTerms: string[]): void {
   Object.defineProperty(hit, 'snippet', {
     enumerable: true,
     configurable: true,
-    get: () => (v ??= extractSnippet(hit.doc, queryTerms)),
+    get: () => (v ??= extractSnippet(hit.doc, queryTerms, hit.section)),
     set: (x: string) => { v = x; },
   });
 }
@@ -2083,15 +2228,24 @@ export function queryTermCount(query: string): number {
 
 /**
  * The snippet `bm25Search` attaches to a returned hit, for callers that build a hit
- * themselves (dense-only candidates). Identical text to what a BM25 hit for the same
- * query would carry: same tokenizer, same line-picking rule.
+ * themselves (dense-only candidates): the same tokenizer and line-picking rule over the whole
+ * file. A BM25 hit on a sectioned file carries its best block (`§ heading` + lines) instead.
  */
 export function snippetFor(doc: CorpusDoc, query: string): string {
   return extractSnippet(doc, Array.from(new Set(tokenize(query))));
 }
 
-function extractSnippet(doc: CorpusDoc, queryTerms: string[]): string {
-  const lines = doc.body.split('\n');
+function extractSnippet(doc: CorpusDoc, queryTerms: string[], section?: [number, number]): string {
+  // A hit with a best section: its snippet comes from that block, under the block's heading path.
+  if (section) {
+    const heading = headingPathAt(doc.body, section[0]);
+    const inner = snippetOfLines(doc.body.slice(section[0], section[1]).split('\n'), queryTerms);
+    return heading ? `§ ${heading}\n${inner}` : inner;
+  }
+  return snippetOfLines(doc.body.split('\n'), queryTerms);
+}
+
+function snippetOfLines(lines: string[], queryTerms: string[]): string {
   if (lines.length === 0) return '';
 
   let bestIdx = 0;

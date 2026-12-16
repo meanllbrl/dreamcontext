@@ -356,34 +356,31 @@ describe('every sleep-state lock site RE-READS inside the lock', () => {
   });
 });
 
-describe('C4 — the nag silence', () => {
+describe('C4: the nag silence is now total (hafiza-yeni-yon D8, D11)', () => {
   const noisy = { debt: 200, bookmarks: [{ id: 'b', message: 'critical thing', salience: 3, created_at: '', session_id: null, task_slug: null }], sessions: [], sleep_started_at: null, last_consolidated_at: null, sessions_since_last_sleep: 0, triggers: [], knowledge_access: {}, dashboard_changes: [], compaction_log: [], pendingMigrationNotices: [], last_sleep: null, last_sleep_summary: null, recall_mode: 'haiku', consolidation_depth: null } as unknown as SleepState;
 
-  it('normally shouts at 200 debt with a ★★★ bookmark', () => {
-    expect(getConsolidationDirective(noisy)).toContain('CONSOLIDATION REQUIRED');
-    expect(userPromptReminder(noisy)).toContain('CONSOLIDATION REQUIRED');
+  it('says nothing at 200 debt with a salience-3 bookmark while background sleep is on (the default)', () => {
+    expect(getConsolidationDirective(noisy)).toBeNull();
+    expect(userPromptReminder(noisy)).toBeNull();
+    expect(getConsolidationDirective(noisy, undefined, { enabled: true, consentStale: false })).toBeNull();
   });
 
-  it('says ONE line instead when auto sleep is on — including for ★★★ bookmarks', () => {
-    const on = { enabled: true, consentStale: false };
-    const d = getConsolidationDirective(noisy, undefined, on);
+  it('says ONE line at session start when this Mac turned it off, and none per prompt', () => {
+    const off = { enabled: false, consentStale: false };
+    const d = getConsolidationDirective(noisy, undefined, off)!;
+    expect(d).toBe('Auto-sleep is off on this machine; no sleep has run yet.');
     expect(d).not.toContain('CONSOLIDATION REQUIRED');
-    expect(d).toContain('Auto sleep is ON');
-    expect(d).toContain('--by human');
-    expect(userPromptReminder(noisy, undefined, on)).toContain('Auto sleep is ON');
+    expect(userPromptReminder(noisy, undefined, off)).toBeNull();
   });
 
-  it('BREAKS the silence when consent is stale — a paused brain must never be quiet', () => {
+  it('has no consent to go stale: no PAUSED line, ever', () => {
     const stale = { enabled: true, consentStale: true };
-    const d = getConsolidationDirective(noisy, undefined, stale);
-    expect(d).toContain('PAUSED');
-    expect(d).toContain('Re-enable');
-    expect(userPromptReminder(noisy, undefined, stale)).toContain('PAUSED');
+    expect(getConsolidationDirective(noisy, undefined, stale)).toBeNull();
+    expect(userPromptReminder(noisy, undefined, stale)).toBeNull();
   });
 
-  it('the line tells the agent both things it must do differently', () => {
-    const line = autoSleepNagLine({ enabled: true, consentStale: false });
-    expect(line).toContain('never run, offer, or recommend a sleep');
-    expect(line).toContain('--by human');
+  it('the retired nag line is empty', () => {
+    expect(autoSleepNagLine({ enabled: true, consentStale: false })).toBe('');
   });
 });
+

@@ -210,8 +210,8 @@ describe('brief, args, env, shim, config', () => {
     expect(brief).toContain('later sessions override earlier ones');
   });
   it('the specialist runs as the session agent with no orchestration tools', () => {
-    const args = claudeArgs('P', 'sleep-tasks', 'claude-opus-5', 'medium');
-    expect(args.slice(0, 4)).toEqual(['-p', 'P', '--agent', 'sleep-tasks']);
+    const args = claudeArgs('P', 'sleep-coordinator', 'claude-opus-5', 'medium');
+    expect(args.slice(0, 4)).toEqual(['-p', 'P', '--agent', 'sleep-coordinator']);
     expect(args).toContain('--no-session-persistence');
     expect(args[args.indexOf('--setting-sources') + 1]).toBe('project');
     expect(args[args.indexOf('--disallowedTools') + 1]).toContain('Agent');
@@ -271,7 +271,7 @@ function fakeSet(): { ctx: string; project: string; entry: string } {
   mkdirSync(join(ctx, 'state'), { recursive: true });
   mkdirSync(join(ctx, 'core'), { recursive: true });
   mkdirSync(join(project, '.claude', 'agents'), { recursive: true });
-  writeFileSync(join(project, '.claude', 'agents', 'sleep-tasks.md'), '---\nname: sleep-tasks\nmodel: claude-opus-5\neffort: medium\n---\nYou file tasks.\n');
+  writeFileSync(join(project, '.claude', 'agents', 'sleep-coordinator.md'), '---\nname: sleep-coordinator\nmodel: claude-opus-5\neffort: medium\n---\nYou file tasks.\n');
   writeFileSync(join(ctx, 'state', '.config.json'), JSON.stringify({ taskBackend: 'github', github: { owner: 'o', repo: 'r' } }));
   writeFileSync(join(evalRoot, 'board', 'pantry-view.md'), '---\nname: Pantry view\nstatus: todo\n---\n\n## Why\n\nFood.\n');
   writeFileSync(join(evalRoot, 'set.json'), JSON.stringify({ version: 1, createdAt: '2026-05-03T00:00:00Z', source: ctx, rounds: ['r1'], scoring: { matchThreshold: 0.5, duplicateThreshold: 0.9, gateTolerance: 0.05 } }));
@@ -323,7 +323,7 @@ describe('runEval → scoreRun → gate', () => {
     const brief = readFileSync(join(ctx, 'tmp', 'sleep-eval', 'runs', meta.id, 'r1', 'brief.md'), 'utf-8');
     expect(brief).toContain('2026-05-02T10:00:00Z  s1  []');
     // The hook was handed the specialist's agent type, as a real sleep dispatch would (MM-11 wave 2).
-    expect(brief.startsWith('BRIEFING for sleep-tasks')).toBe(true);
+    expect(brief.startsWith('BRIEFING for sleep-coordinator')).toBe(true);
 
     recordLabel(ctx, { id: 'r1:explicit-ask:1', verdict: 'keep' });
     const stored = await scoreRun(ctx, meta.id, { sim: lexicalSimilarity, matcher: 'lexical' });
@@ -402,7 +402,7 @@ describe('runEval → scoreRun → gate', () => {
     // A newer CLI, or an edited agent, would mix two versions into one run: refused.
     await expect(runEval(ctx, { ...base, cliVersion: '9.9.10', exec: exec(false), retry: timedOut.id })).rejects.toThrow(/CLI changed/);
     await expect(runEval(ctx, { ...base, gitSha: 'bbbb2222', exec: exec(false), retry: timedOut.id })).rejects.toThrow(/CLI changed/);
-    const agentFile = join(project, '.claude', 'agents', 'sleep-tasks.md');
+    const agentFile = join(project, '.claude', 'agents', 'sleep-coordinator.md');
     const original = readFileSync(agentFile, 'utf-8');
     writeFileSync(agentFile, `${original}Also file bugs.\n`);
     await expect(runEval(ctx, { ...base, exec: exec(false), retry: timedOut.id })).rejects.toThrow(/agent or its skills changed/);
@@ -422,7 +422,7 @@ describe('runEval → scoreRun → gate', () => {
   it('a prepared scratch vault never carries a remote task backend', () => {
     const { ctx, project, entry } = fakeSet();
     const round = JSON.parse(readFileSync(join(ctx, 'tmp', 'sleep-eval', 'fixtures', 'r1', 'round.json'), 'utf-8')) as FixtureRound;
-    const v = prepareScratch(ctx, round, join(dir, 'scratch'), { brainProject: project, cliEntry: entry, nodeBin: process.execPath, agents: ['sleep-tasks'], cliVersion: '9.9.9', realHome: dir });
+    const v = prepareScratch(ctx, round, join(dir, 'scratch'), { brainProject: project, cliEntry: entry, nodeBin: process.execPath, agents: ['sleep-coordinator'], cliVersion: '9.9.9', realHome: dir });
     const cfg = JSON.parse(readFileSync(join(v.ctx, 'state', '.config.json'), 'utf-8'));
     expect(cfg.taskBackend).toBe('local');
     expect(cfg.github).toBeUndefined();
@@ -485,7 +485,7 @@ describe('prepareScratch for a round cut from another brain', () => {
     mkdirSync(join(srcDir, 'board'), { recursive: true });
     writeFileSync(join(srcDir, 'board', 'note-sync.md'), '---\nname: Note sync\n---\n');
     const round: FixtureRound = { id: 'quill-r-1', source: { name: 'Quill', ctx: other }, consolidatedAt: '2026-05-05T20:00:00Z', previousAt: null, summary: '', board: ['note-sync'], sessions: [], opened: [], candidates: [] };
-    const v = prepareScratch(ctx, round, join(dir, 'scratch-q'), { brainProject: project, cliEntry: entry, nodeBin: process.execPath, agents: ['sleep-tasks'], cliVersion: '9.9.9', realHome: dir });
+    const v = prepareScratch(ctx, round, join(dir, 'scratch-q'), { brainProject: project, cliEntry: entry, nodeBin: process.execPath, agents: ['sleep-coordinator'], cliVersion: '9.9.9', realHome: dir });
     expect(existsSync(join(v.ctx, 'state', 'note-sync.md'))).toBe(true);
     expect(existsSync(join(v.ctx, 'state', 'pantry-view.md'))).toBe(false);
     expect(readFileSync(join(v.ctx, 'core', '0.soul.md'), 'utf-8')).toBe('Quill soul');
@@ -494,7 +494,7 @@ describe('prepareScratch for a round cut from another brain', () => {
     expect(deny).toContain(`Edit(/${join(other, 'state')}/**)`);
     expect(deny).toContain(`Edit(/${join(ctx, 'state')}/**)`);
     // The specialist under test stays THIS brain's.
-    expect(readFileSync(join(v.proj, '.claude', 'agents', 'sleep-tasks.md'), 'utf-8')).toContain('You file tasks.');
+    expect(readFileSync(join(v.proj, '.claude', 'agents', 'sleep-coordinator.md'), 'utf-8')).toContain('You file tasks.');
   });
 });
 
