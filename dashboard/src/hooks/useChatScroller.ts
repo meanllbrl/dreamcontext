@@ -22,7 +22,7 @@
  * drag, a sideways swipe (a reply), a drag in the composer or a menu, and a drag that extends a
  * text selection never do. The scroll itself is never prevented (passive listeners).
  */
-import { useEffect, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 
 /** The phone follow's time constant (owner 2026-12-13: "kayma hızı çok yavaş", after the 8 px a
  *  frame cap of 12 Dec): each frame closes the share of the distance that this much time is worth,
@@ -187,6 +187,92 @@ function watchInput(el: HTMLElement): void {
   lastInput.set(el, -Infinity);
   const mark = () => { lastInput.set(el, performance.now()); stopGlide(el); };
   for (const ev of ['touchstart', 'wheel', 'pointerdown'] as const) el.addEventListener(ev, mark, { passive: true });
+}
+
+/** How far below the view's top an opening lands its "New" line (a little air above it). */
+export const UNREAD_LANDING_GAP_PX = 12;
+
+/** Where a list must stand for `row` to sit `gap` px below its top (pure; the browser clamps). */
+export function rowLandingTop(scrollTop: number, rowTop: number, listTop: number, gap = UNREAD_LANDING_GAP_PX): number {
+  return Math.max(0, scrollTop + rowTop - listTop - gap);
+}
+
+/** A feed's opening: the "New" line near the top when there is one (Slack's way: the first unread
+ *  post is the first thing he reads), else the newest end. At once (an opening, not growth he
+ *  watches), unless `glide`: a phone then glides a step he can follow (a screenful or more still
+ *  lands at once, `glideStep`). Only the rows this leaves on screen count as seen. */
+export function landAtUnread(el: HTMLElement, divider: Element | null, opts: { glide?: boolean } = {}): void {
+  const target = divider
+    ? rowLandingTop(el.scrollTop, divider.getBoundingClientRect().top, el.getBoundingClientRect().top)
+    : el.scrollHeight;
+  if (opts.glide && touchScreen() && !reducedMotion()) {
+    if (!gliding(el)) noteViewEdge(el);
+    glideScrollTo(el, target);
+    return;
+  }
+  stopGlide(el);
+  el.scrollTop = target;
+  noteViewEdge(el);
+}
+
+/** How close to the end still counts as "at the bottom" (a row's worth of slack). */
+export const FEED_AT_BOTTOM_PX = 48;
+/** How long a bare opening waits for its fresh feed's "New" line (a refetch over a slow tunnel);
+ *  after that a new post is live growth: it follows the bottom, never re-lands. */
+export const BARE_WAIT_MS = 5000;
+
+/**
+ * THE opening of a Threads list (the channel feed and the phone conversation share it; owner
+ * 2026-12-16, "okunmadığım yerden başlamalı scroll"). Each opening (`epoch`) lands on the "New"
+ * line (`divider` finds it), else at the newest end. An opening that found no line (the cached
+ * feed was all read, the fresh posts are still on the way) lands again on the first line that
+ * appears (`anchor` goes from null to a ref) within BARE_WAIT_MS, until he scrolls himself: his
+ * own input ends it.
+ * After that a new post (`last`) follows only if he was at the bottom. Returns the list's onScroll.
+ */
+export function useUnreadLanding(
+  ref: RefObject<HTMLElement | null>,
+  { last, anchor, divider, epoch = 0 }: { last: string; anchor: string | null; divider: string; epoch?: number },
+): () => void {
+  const landed = useRef(false);
+  const bare = useRef(false);
+  const landedAt = useRef(0);
+  const atBottom = useRef(true);
+  const epochRef = useRef(epoch);
+  if (epochRef.current !== epoch) { epochRef.current = epoch; landed.current = false; }
+  const measure = (el: HTMLElement) => { atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight <= FEED_AT_BOTTOM_PX; };
+  // His own scroll (finger, wheel, key) ends the wait for a line: he chose where to read.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const mine = () => { bare.current = false; };
+    const evs = ['touchstart', 'wheel', 'pointerdown', 'keydown'] as const;
+    for (const ev of evs) el.addEventListener(ev, mine, { passive: true });
+    return () => { for (const ev of evs) el.removeEventListener(ev, mine); };
+  }, [ref]);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !last) return;
+    if (!landed.current) {
+      landed.current = true;
+      const line = el.querySelector(divider);
+      bare.current = !line;
+      landedAt.current = performance.now();
+      landAtUnread(el, line);
+      measure(el);
+      return;
+    }
+    if (bare.current && performance.now() - landedAt.current > BARE_WAIT_MS) bare.current = false;
+    if (bare.current && anchor) {
+      const line = el.querySelector(divider);
+      if (line) { bare.current = false; landAtUnread(el, line, { glide: true }); return; }
+    }
+    if (atBottom.current) followBottom(el, { drawn: true });
+  }, [ref, last, anchor, divider, epoch]);
+  return () => {
+    const el = ref.current;
+    if (el) atBottom.current = gliding(el) || el.scrollHeight - el.scrollTop - el.clientHeight <= FEED_AT_BOTTOM_PX;
+  };
 }
 
 /** "Stay at the newest end": a phone glides once the list was drawn (chasing the end as it

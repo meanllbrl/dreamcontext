@@ -88,7 +88,7 @@ function Harness() {
   // list -> one agent's conversation -> a thread). `?view=mac`: the Mac's Threads window (unchanged).
   if (rawView === 'tab' || rawView === 'mac') {
     return (
-      <div className="window-chrome" data-shell="new" data-touch={rawView === 'tab' ? 'true' : undefined} style={{ position: 'fixed', inset: 0 }}>
+      <div className="window-chrome" data-shell="new" data-touch={rawView === 'tab' ? 'true' : undefined} style={{ position: 'fixed', inset: 0, display: 'flex' }}>
         {rawView === 'tab'
           ? <ThreadsInstance tab shown nonce={1} onExit={() => {}} phone />
           : <ThreadsInstance shown nonce={1} onExit={() => {}} />}

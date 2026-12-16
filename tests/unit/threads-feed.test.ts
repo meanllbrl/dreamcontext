@@ -3,11 +3,11 @@
  * newest first; replies joined by replyTo; unread per post; the phone view. Invented projects.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { buildThreadsFeed, PHONE_HIDDEN_LINE, readThreadDetail, unreadSummary } from '../../src/lib/threads/feed.js';
-import { appendPostEntry, appendThreadEntry, threadDayPath } from '../../src/lib/automations/threads.js';
+import { buildThreadsFeed, dropSameDayRepeats, PHONE_HIDDEN_LINE, readThreadDetail, unreadSummary } from '../../src/lib/threads/feed.js';
+import { appendPostEntry, appendThreadEntry, postsDir, threadDayPath } from '../../src/lib/automations/threads.js';
 import { createAutomation } from '../../src/lib/automations/store.js';
 import { writeChannel } from '../../src/lib/threads/channels.js';
 import { markPostRead } from '../../src/lib/threads/read.js';
@@ -88,14 +88,58 @@ describe('what is a post (C2)', () => {
     expect(posts[0]).toMatchObject({ source: 'run', title: 'Sales digest', author: { kind: 'run', slug: 'night-digest' }, run: { slug: 'night-digest', runId: r1 } });
   });
 
-  it('a vault that cannot be read is reported; the others still show', () => {
+  it('the same report twice in one day shows once, the newest; its counts agree (owner review, 16 Dec)', () => {
+    const first = appendPostEntry(orbit, '_super', { title: 'Event guide is 107 KB', text: 'first', now: at(2), home });
+    const again = appendPostEntry(orbit, '_super', { title: 'Event guide is 107 KB', text: 'again', now: at(1), home });
+    appendPostEntry(orbit, '_super', { title: 'Another report', text: '', now: at(1), home });
+    const { posts } = buildThreadsFeed({ home });
+    const titled = posts.filter((p) => p.title === 'Event guide is 107 KB');
+    expect(titled.map((p) => p.ref)).toEqual([refOf(ORBIT, '_super', again.runId)]);
+    expect(posts.some((p) => p.ref === refOf(ORBIT, '_super', first.runId))).toBe(false);
+    expect(unreadSummary({ home }).count).toBe(posts.filter((p) => p.unread).length);
+    // Its own page (a link to the older one) still opens.
+    expect(readThreadDetail(refOf(ORBIT, '_super', first.runId), { home })).not.toBeNull();
+  });
+
+  it('an older repeat he answered or handed on is never hidden', () => {
+    const a = { source: 'post' as const, author: { kind: 'super' as const, slug: '_super', name: 'S' }, project: ORBIT, title: 'Same', said: [], handed: [] };
+    const newer = { post: { ...a, ref: 'n', at: at(1).toISOString(), replies: [] } };
+    const answered = { post: { ...a, ref: 'o', at: at(2).toISOString(), replies: [{ ref: 'r' }] } };
+    const quiet = { post: { ...a, ref: 'q', at: at(3).toISOString(), replies: [] } };
+    const out = dropSameDayRepeats([newer, answered, quiet] as never[]) as { post: { ref: string } }[];
+    expect(out.map((b) => b.post.ref)).toEqual(['n', 'o']);
+    // A question is never folded: the older one still waits for his yes.
+    const ask = { post: { ...a, postKind: 'needs-yes', ref: 'y', at: at(4).toISOString(), replies: [] } };
+    const newerAsk = { post: { ...a, postKind: 'needs-yes', ref: 'y2', at: at(1).toISOString(), replies: [] } };
+    expect((dropSameDayRepeats([newerAsk, ask] as never[]) as { post: { ref: string } }[]).map((b) => b.post.ref)).toEqual(['y2', 'y']);
+  });
+
+  it('a project whose folder is gone is skipped, never a load error (owner review, 16 Dec); the others still show', () => {
     writeFileSync(join(home, '.dreamcontext', 'vaults.json'), JSON.stringify({
       vaults: [{ name: ORBIT, path: join(orbit, '..') }, { name: 'Ghost Works', path: join(tmp, 'ghost-works') }],
     }));
     appendPostEntry(orbit, '_super', { title: 'Still here', text: '', home });
     const { posts, failed } = buildThreadsFeed({ home });
-    expect(failed).toEqual(['Ghost Works']);
+    expect(failed).toEqual([]);
     expect(posts).toHaveLength(1);
+  });
+
+  it('a brain that is there but cannot be read is reported; the others still show', () => {
+    const locked = join(tmp, 'locked-works');
+    const lockedPosts = postsDir(join(locked, '_dream_context'));
+    mkdirSync(lockedPosts, { recursive: true });
+    writeFileSync(join(home, '.dreamcontext', 'vaults.json'), JSON.stringify({
+      vaults: [{ name: ORBIT, path: join(orbit, '..') }, { name: 'Locked Works', path: locked }],
+    }));
+    appendPostEntry(orbit, '_super', { title: 'Still here', text: '', home });
+    chmodSync(lockedPosts, 0o000);
+    try {
+      const { posts, failed } = buildThreadsFeed({ home });
+      expect(failed).toEqual(['Locked Works']);
+      expect(posts).toHaveLength(1);
+    } finally {
+      chmodSync(lockedPosts, 0o755);
+    }
   });
 });
 

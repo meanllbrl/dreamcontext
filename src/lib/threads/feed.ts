@@ -693,6 +693,10 @@ function scanAll(opts: FeedOptions): { built: Built[]; failed: string[] } {
   const failed: string[] = [];
   const scans: VaultScan[] = [];
   for (const v of listVaults(home)) {
+    // A project whose folder or brain is gone (deleted, moved, a drive not mounted) has nothing
+    // to show: it is skipped, never a red "couldn't load" on every opening (owner review, 16 Dec).
+    // Only a brain that is there and cannot be read is reported.
+    if (!isDir(v.path) || !isDir(join(v.path, '_dream_context'))) continue;
     // A phone still reads the other vaults: a reply written there under an exposed post must show
     // as a hidden line, which it cannot be unless it is read. Only exposed vaults can fail on it.
     try {
@@ -702,6 +706,37 @@ function scanAll(opts: FeedOptions): { built: Built[]; failed: string[] } {
     }
   }
   return { built: assemble(scans, opts, home, nowMs), failed };
+}
+
+/** A day on this machine's clock (the day he saw both posts arrive). */
+function localDayOf(iso: string): string {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+/**
+ * The same report twice in one day (an agent's routine posting its title again, owner review 16
+ * Dec): only the newest shows. An older post of the same project, author, title and day goes,
+ * unless anyone answered or handed it on (his words there are never hidden). The feed and the
+ * counts both read through here, so they agree; a post's own page (a link to the older one) still
+ * opens it. `built` is newest first. Pure.
+ */
+export function dropSameDayRepeats<T extends { post: FeedPost }>(built: readonly T[]): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const b of built) {
+    const p = b.post;
+    const title = p.title.trim().toLowerCase();
+    // A question (needs-yes) is never folded: each one waits for his own answer.
+    const repeatable = p.source === 'post' && p.author.kind !== 'owner' && p.postKind !== 'needs-yes' && title !== '' && !p.titleInBody;
+    if (!repeatable) { out.push(b); continue; }
+    const key = `${p.project}\u0000${p.author.kind}:${p.author.slug}\u0000${title}\u0000${localDayOf(p.at)}`;
+    const quiet = p.replies.length === 0 && p.handed.length === 0 && p.said.length === 0;
+    if (seen.has(key) && quiet) continue;
+    seen.add(key);
+    out.push(b);
+  }
+  return out;
 }
 
 function matches(p: FeedPost, f: FeedFilters | undefined): boolean {
@@ -730,7 +765,7 @@ function fromMatches(p: FeedPost, from: string): boolean {
 /** `GET /api/threads`: every post, newest first, filtered; a phone gets its phone view. */
 export function buildThreadsFeed(opts: FeedOptions = {}): FeedResult {
   const { built, failed } = scanAll(opts);
-  return { posts: built.map((b) => b.post).filter((p) => matches(p, opts.filters)), failed };
+  return { posts: dropSameDayRepeats(built).map((b) => b.post).filter((p) => matches(p, opts.filters)), failed };
 }
 
 export interface UnreadSummary {
@@ -747,7 +782,7 @@ export interface UnreadSummary {
 export function unreadSummary(opts: Omit<FeedOptions, 'filters'> = {}): UnreadSummary {
   const home = opts.home ?? homedir();
   const { built } = scanAll({ ...opts, filters: undefined });
-  const unread = built.map((b) => b.post).filter((p) => p.unread);
+  const unread = dropSameDayRepeats(built).map((b) => b.post).filter((p) => p.unread);
   return {
     count: unread.length,
     priority: unread.some((p) => p.priority === 'priority'),

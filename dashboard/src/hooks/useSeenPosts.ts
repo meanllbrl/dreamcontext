@@ -10,10 +10,12 @@ import { useEffect, useRef, type RefObject } from 'react';
  * showed for it) only while it is unread. This hook watches those rows inside the scroll box.
  */
 
-/** How long a row must stay in view to count as seen: a glance, not a fling past it. */
-export const SEEN_DWELL_MS = 800;
-/** Seen rows are sent together, at most this long after the first one. */
-export const SEEN_FLUSH_MS = 1000;
+/** How long a row must stay in view to count as seen: a glance, not a fling past it (owner
+ *  2026-12-16, "okunduğu işareti çok geç değişiyor": as soon as it is on screen). */
+export const SEEN_DWELL_MS = 350;
+/** Seen rows are sent together, at most this long after the first one (rows that come into view
+ *  together share one request; the mark itself clears at once, see `useMarkThreadsSeen`). */
+export const SEEN_FLUSH_MS = 150;
 /** How much of a row must be in view: this share of the row, or of the view for a tall row. */
 export const SEEN_SHARE = 0.6;
 
