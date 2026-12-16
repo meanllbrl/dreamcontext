@@ -1,6 +1,6 @@
 # Memory bench results
 
-Written by `bench report` at 2026-12-16T02:32:06.855Z. Targets: `targets.json` (plan hafiza-olcum-araclarla D2). Sides: old = the installed 0.50.3 build, new = fec37df599. Basis R = both brains as they are (pins A, B), N = brain A after one sleep of the new side. Brains A and B; "both" = pooled (D8). Aggregate numbers only (README).
+Written by `bench report` at 2026-12-16T02:40:44.303Z. Targets: `targets.json` (plan hafiza-olcum-araclarla D2). Sides: old = the installed 0.50.3 build, new = fec37df599. Basis R = both brains as they are (pins A, B), N = brain A after one sleep of the new side. Brains A and B; "both" = pooled (D8). Aggregate numbers only (README).
 
 ## 1) Rows that miss their target (new on R)
 
@@ -27,13 +27,11 @@ Written by `bench report` at 2026-12-16T02:32:06.855Z. Targets: `targets.json` (
 | E3 | Context fill above the empty-brain baseline (median peak) | median | 25927 | <= 18174.8 | misses by 7752.2 | 25964 | same |
 | E4s | Seconds per answer (median) | median | 29.6 | <= 21.6 | misses by 7.97 | 30.9 | same |
 | E4u | USD per answer (median) | median | 0.142 | <= 0.1 | misses by 0.04 | 0.1495 | same |
-| S1 | Sleep wall time | brain A | 6.1 | <= 2.8 | misses by 3.37 | 5.5 | worse |
-| S2 | Sleep tokens (main + sub-agents, deduped) | brain A | 9525268 | <= 5599641.8 | misses by 3925626.25 | 11199283.5 | better |
-| S3 | Slowest sleep agent's wall | brain A | 6.1 | <= 2.8 | misses by 3.34 | 5.5 | worse | old per-agent wall is not recorded; compared with old's whole wall (a looser bar than the plan's)
-| S4 | Seeded sleep items handled | brain A | 44.4% | >= 90% | misses by 45.6 | — | — | old sleep not run tonight
 | L50 | One message alone: hook p50 | worse brain | 6746 | <= 3000 | misses by 3746 | 6840 | same |
 | L95 | One message alone: hook p95 | worse brain | 11105 | <= 6000 | misses by 5105 | 10782 | same |
 | Lss | Session start | worse brain | 2576 | <= 2000 | misses by 576 | 2631 | same |
+
+No value yet (not run or not graded): S1 (brain A), S2 (brain A), S3 (brain A), S4 (brain A).
 
 ## 2) Quality: rows 1-8 and T
 
@@ -63,25 +61,27 @@ T (agent with tools, Sonnet, 16 in-brain cases new / 16 old): correctness tolera
 
 ### New on basis N (brain A after the new side's own sleep)
 
+Basis N comes from a sleep that is NOT COUNTED: its leak count was not measured (it ran before the scoped sleep tools): these rows are shown, not counted, and N's verdict is unresolved.
+
 | row | what | scope | value | target | gap | old | new vs old | note
 |---|---|---|---|---|---|---|---|---|
 | 1 | Big picture, zero tools: share of gold points the session-start text states | super | 56.5% | >= 80% | misses by 23.48 | 52.2% | better |
 | 1u | Understanding it: Sonnet answers the six questions from that text alone | super | 50.8% | >= 75% | misses by 24.17 | 49.7% | same |
 | 1 | Big picture, zero tools: share of gold points the session-start text states | codex | 65.2% | >= 80% | misses by 14.78 | 60.9% | better |
 | 1u | Understanding it: Sonnet answers the six questions from that text alone | codex | 66.2% | >= 75% | misses by 8.83 | 61.2% | same |
-| 2 | Right context on the message (in-brain key questions, injected text states the answer) | in-brain key, both | 0% | >= 80% | misses by 80 | — | — |
-| 3 | Needed record arrives (in-brain cases) | in-brain, both | 66.7% | >= 80% | misses by 13.3 | — | — |
-| 5 | Stale value served (injection) | both | 7.1% | <= 3% | misses by 4.1 | — | — |
+| 2 | Right context on the message (in-brain key questions, injected text states the answer) | in-brain key, both | 0% | >= 80% | misses by 80 | 0% | same |
+| 3 | Needed record arrives (in-brain cases) | in-brain, both | 66.7% | >= 80% | misses by 13.3 | 66.7% | same |
+| 5 | Stale value served (injection) | both | 7.1% | <= 3% | misses by 4.1 | 8.9% | same |
 | 5T | Agent's final answer stale or ambiguous | agent with tools | — | <= 2% | no value | — | — |
-| 7 | Contexts holding two values of one fact | both | 0% | <= 2% | meets | — | — |
-| 8 | Lineage items delivered on lineage turns | both | 18% | >= 80% | misses by 62 | — | — |
+| 7 | Contexts holding two values of one fact | both | 0% | <= 2% | meets | 1.8% | same |
+| 8 | Lineage items delivered on lineage turns | both | 18% | >= 80% | misses by 62 | 18% | same |
 | 8T | Agent with tools: lineage items in its answer | agent with tools | 100% | >= 90% | meets | 100% | same |
 | T | Agent with tools: correct answer on in-brain cases | in-brain, both | 50% | >= 95% | misses by 45 | 50% | same |
-| E1 | Tool calls to a correct answer (median) | median | 3 | <= 2 | misses by 1 | 4 | better |
-| E2 | Tokens of the answering session (median) | median | 63994 | <= 63474.6 | misses by 519.4 | 90678 | better |
-| E3 | Context fill above the empty-brain baseline (median peak) | median | 15827.5 | <= 11577.7 | misses by 4249.85 | 16539.5 | same |
-| E4s | Seconds per answer (median) | median | 23.5 | <= 22.1 | misses by 1.38 | 31.6 | better |
-| E4u | USD per answer (median) | median | 0.1036 | <= 0.1 | misses by 0 | 0.1117 | same |
+| E1 | Tool calls to a correct answer (median) | median | 3 | <= 2 | misses by 1 | — | — | too few cases (2 < 8): no verdict
+| E2 | Tokens of the answering session (median) | median | 63994 | <= — | no value | — | — | too few cases (2 < 8): no verdict
+| E3 | Context fill above the empty-brain baseline (median peak) | median | 15827.5 | <= 25000 | meets | — | — | too few cases (2 < 8): no verdict
+| E4s | Seconds per answer (median) | median | 23.5 | <= — | no value | — | — | too few cases (2 < 8): no verdict
+| E4u | USD per answer (median) | median | 0.1036 | <= 0.1 | misses by 0 | — | — | too few cases (2 < 8): no verdict
 
 ## 3) Efficiency (E, D15) and sleep (S, D17)
 
@@ -92,22 +92,13 @@ T (agent with tools, Sonnet, 16 in-brain cases new / 16 old): correctness tolera
 | E3 | Context fill above the empty-brain baseline (median peak) | median | 25927 | <= 18174.8 | misses by 7752.2 | 25964 | same |
 | E4s | Seconds per answer (median) | median | 29.6 | <= 21.6 | misses by 7.97 | 30.9 | same |
 | E4u | USD per answer (median) | median | 0.142 | <= 0.1 | misses by 0.04 | 0.1495 | same |
-| S1 | Sleep wall time | brain A | 6.1 | <= 2.8 | misses by 3.37 | 5.5 | worse |
-| S2 | Sleep tokens (main + sub-agents, deduped) | brain A | 9525268 | <= 5599641.8 | misses by 3925626.25 | 11199283.5 | better |
-| S3 | Slowest sleep agent's wall | brain A | 6.1 | <= 2.8 | misses by 3.34 | 5.5 | worse | old per-agent wall is not recorded; compared with old's whole wall (a looser bar than the plan's)
-| S4 | Seeded sleep items handled | brain A | 44.4% | >= 90% | misses by 45.6 | — | — | old sleep not run tonight
+| S1 | Sleep wall time | brain A | — | <= 2.8 | no value | 5.5 | — |
+| S2 | Sleep tokens (main + sub-agents, deduped) | brain A | — | <= 5599641.8 | no value | 11199283.5 | — |
+| S3 | Slowest sleep agent's wall | brain A | — | <= 2.8 | no value | 5.5 | — | old per-agent wall is not recorded; compared with old's whole wall (a looser bar than the plan's)
+| S4 | Seeded sleep items handled | brain A | — | >= 90% | no value | — | — | old sleep not run tonight
 
-Efficiency verdict new vs old (D15): **R same**, **N better**. E bands = the A/A spread of each median (E1 0, E2 2159, E3 3144, E4 2.8 s). E3 = median peak context minus the empty-brain baseline (old 10184, new 10088 tokens).
-Sleep: new = one sleep on brain A's seeded copy (6.13 min, 9.53M tokens, $4.13, 0 sub-agents, seeded 8/18, owner questions 0); old = the median of the owner's last 10 real sleeps (5.52 min, 11.2M tokens, 3 sub-agents): real sleeps of the live brain, not the same seeded copy, so S compares sizes of work, not a matched pair.
-
-### B8 candidate (twin listing) beside new, same seeded copy, one run each
-
-| | min | tokens | $ | twins | misses | stale | due | notDueSkipped | handled |
-|---|---|---|---|---|---|---|---|---|---|
-| new | 6.13 | 9.53M | 4.13 | 0 | 4 | 2 | 1 | 1 | 8/18 |
-| b8 | 4.25 | 4.58M | 2.44 | 3 | 0 | 2 | 0 | 1 | 6/18 |
-
-B8 ships when S1-S3 move and S4 is not worse: S1-S3 moved, S4 worse → **does not ship on this evidence**. One run per side: a single sleep's variance is not measured, so this is a direction, not a proof. Due checks on a copy cannot be verified by the sleep (no live system to check), so "due" counts are not a product miss.
+Efficiency verdict new vs old (D15): **R same**, **N unresolved**. E bands = the A/A spread of each median (E1 0, E2 2159, E3 3144, E4 2.8 s). E3 = median peak context minus the empty-brain baseline (old 10184, new 10088 tokens).
+Sleep: new = one sleep on brain A's seeded copy (NOT COUNTED: its leak count was not measured (it ran before the scoped sleep tools); 6.13 min, 9.53M tokens, $4.13, 0 sub-agents, seeded 8/18, owner questions 0); B8 sleep: NOT COUNTED: its leak count was not measured (it ran before the scoped sleep tools); old = the median of the owner's last 10 real sleeps (5.52 min, 11.2M tokens, 3 sub-agents): real sleeps of the live brain, not the same seeded copy, so S compares sizes of work, not a matched pair.
 
 Per agent (new):main 6.1 min 9525k tok. Seeded classes: twins 0, misses 4, stale 2, due 1, notDueSkipped 1, missesInTasks 2.
 
@@ -205,7 +196,7 @@ Minutes: old-full-plain-e1 6.6; new-full-plain-e1 6.4; old-quick-plain-e1 2.8; n
 
 ## 8) Earlier tables (15 Dec epoch, `bench score`)
 
-Written by `bench score` at 2026-12-16T02:32:06.969Z. Aggregate numbers only; cases, labels, runs and every text live in the private store (see README). Sides: old = the installed 0.50.3 build (5504c9d358), base = c9b768f3d (D15), new = fec37df599 (`bench add new --tree <commit>`). Two brains, shown as A and B; each cell reads A · B.
+Written by `bench score` at 2026-12-16T02:40:44.445Z. Aggregate numbers only; cases, labels, runs and every text live in the private store (see README). Sides: old = the installed 0.50.3 build (5504c9d358), base = c9b768f3d (D15), new = fec37df599 (`bench add new --tree <commit>`). Two brains, shown as A and B; each cell reads A · B.
 
 Every cell pools the agent kinds of its runs. Suite: quick for C1, C6 and C7 on brain A; full (every set as the three agent kinds) for C2, C3, C5, C7 on brain B and C8. A value is the mean of up to 4 runs; band = the spread of the two half-means; a cell over its tolerance (±2 points; C1 ±0.12 on 0-6; C6 ±0.02 pairs per context) after 4 runs is "not resolvable" and gets no verdict. Base was measured on quick only (q), with one C1 sample set.
 

@@ -107,9 +107,11 @@ export function tStats(run: TRun | null, labelOf: (x: TResult) => unknown, links
 }
 
 /** D15: better = no quality row worse AND some efficiency row better beyond its band with none worse; worse = any
- *  quality row worse; else same. */
-export function efficiencyVerdict(quality: Cell[], efficiency: Cell[]): 'better' | 'same' | 'worse' {
+ *  quality row worse; else same. A row with a value but no matched old value (or too few cases) cannot be compared:
+ *  the verdict is then "unresolved", never "not worse". */
+export function efficiencyVerdict(quality: Cell[], efficiency: Cell[]): 'better' | 'same' | 'worse' | 'unresolved' {
   if (quality.some((c) => c.vsOld === 'worse')) return 'worse';
+  if ([...quality, ...efficiency].some((c) => c.value !== null && c.vsOld === '—')) return 'unresolved';
   if (efficiency.some((c) => c.vsOld === 'worse')) return 'same';
   return efficiency.some((c) => c.vsOld === 'better') ? 'better' : 'same';
 }
@@ -145,11 +147,15 @@ export async function writeReport(): Promise<void> {
   const aaBand = (k: keyof TStats) => (ts.old && ts.aa && typeof ts.old[k] === 'number' && typeof ts.aa[k] === 'number' ? Math.abs((ts.old[k] as number) - (ts.aa[k] as number)) : 0);
   const e3Band = ts.old && ts.aa ? Math.abs((e3(ts.old, 'old') ?? 0) - (e3(ts.aa, 'old') ?? 0)) : 0;
 
-  // Quality cells per side vs old on R. N is compared only on the cases it ran (old's results on the same ids, same
-  // brains); its injection run is another suite on one brain, so those rows have no old value (not a matched pair).
+  // Quality cells per side vs old on R. N is compared only on what it ran: its T cases against old's results on the
+  // same case ids, its injection rows against old's quick run (the same suite) on N's own brain.
   const oldOn = (key: 'new' | 'newN'): TStats | null => { if (key === 'new') return ts.old; const ids = new Set((tr.newN?.results ?? []).map((x) => x.case)); return tr.old ? tStats({ ...tr.old, results: tr.old.results.filter((x) => ids.has(x.case)) }, agentLabel as any, linksOf) : null; };
+  const nBrains = (inj.newQN?.brains ?? []).map((b) => b.brain);
+  const oldInjOn = (key: 'new' | 'newN'): BrainScore | null => (key === 'new' ? S.old : inj.oldQ && nBrains.length === 1 ? scoreRun(auditedOnly(inj.oldQ, aud), nBrains[0]) : null);
+  // A median over fewer cases than this has no band that fits it (the A/A bands come from the full suite): no verdict.
+  const MIN_E_CASES = 8;
   const quality = (key: 'new' | 'newN'): Cell[] => {
-    const s = S[key]; const st = ts[key]; const cells: Cell[] = []; const oT = oldOn(key); const oS = key === 'new' ? S.old : null;
+    const s = S[key]; const st = ts[key]; const cells: Cell[] = []; const oT = oldOn(key); const oS = oldInjOn(key);
     cells.push(judge('2', 'in-brain key, both', s?.c2 ? (s.c2 as any).yes : null, oS?.c2 ? (oS.c2 as any).yes : null, 2));
     cells.push(judge('3', 'in-brain, both', s?.c3.neededRecall ?? null, oS?.c3.neededRecall ?? null, 2));
     cells.push(judge('5', 'both', s?.c5.staleServed ?? null, oS?.c5.staleServed ?? null, 2));
@@ -161,14 +167,15 @@ export async function writeReport(): Promise<void> {
     return cells;
   };
   const efficiency = (key: 'new' | 'newN'): Cell[] => {
-    const st = ts[key]; const oT = oldOn(key);
-    return [
+    const st = ts[key]; const few = (st?.n ?? 0) < MIN_E_CASES; const oT = few ? null : oldOn(key);
+    const cells = [
       judge('E1', 'median', st?.e1 ?? null, oT?.e1 ?? null, aaBand('e1')),
       judge('E2', 'median', st?.e2 ?? null, oT?.e2 ?? null, aaBand('e2')),
       judge('E3', 'median', e3(st, 'new'), e3(oT, 'old'), e3Band),
       judge('E4s', 'median', st?.e4s ?? null, oT?.e4s ?? null, aaBand('e4s')),
       judge('E4u', 'median', st?.e4u ?? null, oT?.e4u ?? null, aaBand('e4u')),
     ];
+    return few ? cells.map((c) => ({ ...c, note: `too few cases (${st?.n ?? 0} < ${MIN_E_CASES}): no verdict` })) : cells;
   };
 
   // Row 1 (coverage per surface, the worse brain) and 1u (zero-tool answers) from the quick runs' session starts.
@@ -188,13 +195,18 @@ export async function writeReport(): Promise<void> {
   const row4 = [judge('4a', 'both (15 Dec, new)', avgRow('4a'), null, 0), judge('4b', 'both (15 Dec, new)', avgRow('4b'), null, 0), judge('4c', 'both, audited', notIn, null, 0, { note: 'same brain for both sides' })];
 
   // Sleep (D17): new = one sleep on brain A's seeded copy; old = the owner's last 10 real sleeps (not a seeded copy).
+  // A sleep counts only when it did not fail AND its leak count was taken (a record from before the scoped tools has no
+  // numeric `leaks`: unmeasured, so no S value and basis N built from it is not counted either).
+  const sleepOk = (r: any): boolean => !!r && !r.failed && typeof r.leaks === 'number';
+  const sleepState = (r: any): string => (!r ? 'not run' : r.failed ? 'FAILED run, no value' : typeof r.leaks !== 'number' ? 'NOT COUNTED: its leak count was not measured (it ran before the scoped sleep tools)' : `leaks ${r.leaks}`);
   const sn = readJson<any>(join(STORE, 'results', `sleep-new-${A}.json`), null);
+  const sb = readJson<any>(join(STORE, 'results', `sleep-b8-${A}.json`), null);
   const ctrl = readJson<any>(join(STORE, 'results', 'control.json'), null)?.sleepCost?.[A]?.median ?? null;
   const sleep = [
-    judge('S1', `brain ${L(A)}`, sn?.failed ? null : sn?.wallMin ?? null, ctrl?.wallMin ?? null, 0),
-    judge('S2', `brain ${L(A)}`, sn?.failed ? null : sn?.tokens ?? null, ctrl?.tokens ?? null, 0),
-    judge('S3', `brain ${L(A)}`, sn?.failed ? null : sn?.slowestAgentMin ?? null, ctrl?.wallMin ?? null, 0, { note: "old per-agent wall is not recorded; compared with old's whole wall (a looser bar than the plan's)" }),
-    judge('S4', `brain ${L(A)}`, sn?.failed ? null : sn?.seeded?.pct ?? null, null, 0, { note: 'old sleep not run tonight' }),
+    judge('S1', `brain ${L(A)}`, !sleepOk(sn) ? null : sn?.wallMin ?? null, ctrl?.wallMin ?? null, 0),
+    judge('S2', `brain ${L(A)}`, !sleepOk(sn) ? null : sn?.tokens ?? null, ctrl?.tokens ?? null, 0),
+    judge('S3', `brain ${L(A)}`, !sleepOk(sn) ? null : sn?.slowestAgentMin ?? null, ctrl?.wallMin ?? null, 0, { note: "old per-agent wall is not recorded; compared with old's whole wall (a looser bar than the plan's)" }),
+    judge('S4', `brain ${L(A)}`, !sleepOk(sn) ? null : sn?.seeded?.pct ?? null, null, 0, { note: 'old sleep not run tonight' }),
   ];
 
   // Latency and day-zero cost.
@@ -212,6 +224,7 @@ export async function writeReport(): Promise<void> {
   ];
 
   const qNew = quality('new'); const eNew = efficiency('new'); const qN = quality('newN'); const eN = efficiency('newN');
+  const verdictN = ts.newN ? (sleepOk(sn) ? efficiencyVerdict(qN, eN) : 'unresolved') : null;
   const r1New = row1(inj.newQ); const r1N = row1(inj.newQN);
   const all = [...r1New, ...row4, ...qNew, ...eNew, ...sleep, ...lk];
 
@@ -233,15 +246,14 @@ export async function writeReport(): Promise<void> {
   O.push('## 2) Quality: rows 1-8 and T', '');
   O.push(...head, ...r1New.map((c) => line(c)), ...row4.map((c) => line(c, false)), ...qNew.map((c) => line(c)), '');
   O.push(`T (agent with tools, Sonnet, ${ts.new?.n ?? 0} in-brain cases new / ${ts.old?.n ?? 0} old): correctness tolerance from the A/A pair = ${r1(aaTolPts)} points; differences under it are below T's resolution (D4/D5). Rows 2 and 3 count audited in-brain cases only; 5 and 8 audited ok cases.`, '');
-  if (inj.newQN || ts.newN) { O.push(`### New on basis N (brain ${L(A)} after the new side's own sleep)`, '', ...head, ...r1N.filter((c) => c.scope === 'super' || c.scope === 'codex').map((c) => line(c)), ...qN.map((c) => line(c)), ...eN.map((c) => line(c)), ''); }
+  if (inj.newQN || ts.newN) { O.push(`### New on basis N (brain ${L(A)} after the new side's own sleep)`, '', ...(sleepOk(sn) ? [] : [`Basis N comes from a sleep that is ${sleepState(sn)}: these rows are shown, not counted, and N's verdict is unresolved.`, '']), ...head, ...r1N.filter((c) => c.scope === 'super' || c.scope === 'codex').map((c) => line(c)), ...qN.map((c) => line(c)), ...eN.map((c) => line(c)), ''); }
 
   O.push('## 3) Efficiency (E, D15) and sleep (S, D17)', '');
   O.push(...head, ...eNew.map((c) => line(c)), ...sleep.map((c) => line(c)), '');
-  O.push(`Efficiency verdict new vs old (D15): **R ${efficiencyVerdict(qNew, eNew)}**${ts.newN ? `, **N ${efficiencyVerdict(qN, eN)}**` : ''}. E bands = the A/A spread of each median (E1 ${r1(aaBand('e1'))}, E2 ${r1(aaBand('e2'), 0)}, E3 ${r1(e3Band, 0)}, E4 ${r1(aaBand('e4s'))} s). E3 = median peak context minus the empty-brain baseline (old ${r1(base('old'), 0)}, new ${r1(base('new'), 0)} tokens).`);
-  O.push(`Sleep: new = one sleep on brain ${L(A)}'s seeded copy${sn ? ` (${sn.failed ? 'FAILED run, no value' : `${r1(sn.wallMin, 2)} min, ${r1(sn.tokens / 1e6, 2)}M tokens, $${r1(sn.usd, 2)}, ${sn.subAgents} sub-agents, seeded ${sn.seeded?.handled}/${sn.seeded?.total}, owner questions ${sn.ownerQuestions}`})` : ' (not run)'}; old = the median of the owner's last 10 real sleeps (${ctrl ? `${r1(ctrl.wallMin, 2)} min, ${r1(ctrl.tokens / 1e6, 2)}M tokens, ${ctrl.subAgents} sub-agents` : 'not read'}): real sleeps of the live brain, not the same seeded copy, so S compares sizes of work, not a matched pair.`, '');
+  O.push(`Efficiency verdict new vs old (D15): **R ${efficiencyVerdict(qNew, eNew)}**${verdictN ? `, **N ${verdictN}**` : ''}. E bands = the A/A spread of each median (E1 ${r1(aaBand('e1'))}, E2 ${r1(aaBand('e2'), 0)}, E3 ${r1(e3Band, 0)}, E4 ${r1(aaBand('e4s'))} s). E3 = median peak context minus the empty-brain baseline (old ${r1(base('old'), 0)}, new ${r1(base('new'), 0)} tokens).`);
+  O.push(`Sleep: new = one sleep on brain ${L(A)}'s seeded copy${sn ? ` (${sleepState(sn)}${sn.failed ? '' : `; ${r1(sn.wallMin, 2)} min, ${r1(sn.tokens / 1e6, 2)}M tokens, $${r1(sn.usd, 2)}, ${sn.subAgents} sub-agents, seeded ${sn.seeded?.handled}/${sn.seeded?.total}, owner questions ${sn.ownerQuestions}`})` : ' (not run)'}${sb ? `; B8 sleep: ${sleepState(sb)}` : ''}; old = the median of the owner's last 10 real sleeps (${ctrl ? `${r1(ctrl.wallMin, 2)} min, ${r1(ctrl.tokens / 1e6, 2)}M tokens, ${ctrl.subAgents} sub-agents` : 'not read'}): real sleeps of the live brain, not the same seeded copy, so S compares sizes of work, not a matched pair.`, '');
   // B8 (the W3 candidate the S rows chose): the same seeded copy, slept by the side with the twin listing.
-  const sb = readJson<any>(join(STORE, 'results', `sleep-b8-${A}.json`), null);
-  if (sb && sn && !sb.failed && !sn.failed) {
+  if (sleepOk(sb) && sleepOk(sn)) {
     const cls = ['twins', 'misses', 'stale', 'due', 'notDueSkipped'];
     O.push('### B8 candidate (twin listing) beside new, same seeded copy, one run each', '', '| | min | tokens | $ | ' + cls.join(' | ') + ' | handled |', '|---|---|---|---|' + cls.map(() => '---|').join('') + '---|');
     for (const [n, r] of [['new', sn], ['b8', sb]] as const) O.push(`| ${n} | ${r1(r.wallMin, 2)} | ${r1(r.tokens / 1e6, 2)}M | ${r1(r.usd, 2)} | ${cls.map((k) => r.seeded?.[k] ?? '—').join(' | ')} | ${r.seeded?.handled}/${r.seeded?.total} |`);
@@ -304,6 +316,6 @@ export async function writeReport(): Promise<void> {
   const earlier = readFileSync(join(BENCH, 'RESULTS.md'), 'utf8').replace(/^# Memory bench results\n/, '');
   O.push('## 8) Earlier tables (15 Dec epoch, `bench score`)', '', earlier.replace(/^## /gm, '### '));
   writeFileSync(join(BENCH, 'RESULTS.md'), O.join('\n').replace(/\n{3,}/g, '\n\n') + '\n');
-  writeFileSync(join(STORE, 'results', 'report-cells.json'), JSON.stringify({ at: new Date().toISOString(), cells: all, newN: [...r1N, ...qN, ...eN], verdict: { R: efficiencyVerdict(qNew, eNew), N: ts.newN ? efficiencyVerdict(qN, eN) : null }, t: ts }, null, 2));
+  writeFileSync(join(STORE, 'results', 'report-cells.json'), JSON.stringify({ at: new Date().toISOString(), cells: all, newN: [...r1N, ...qN, ...eN], verdict: { R: efficiencyVerdict(qNew, eNew), N: verdictN }, t: ts }, null, 2));
   console.log(JSON.stringify({ misses: miss.map((c) => `${c.id}:${c.scope}`), noValue: noVal.length, verdict: efficiencyVerdict(qNew, eNew) }));
 }

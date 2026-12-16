@@ -11,7 +11,7 @@
 // replay only (the packet `sleep start` builds holds every seeded item). Writes results/new-only-<side>.json.
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BENCH, NODE, SCRATCH, benchEnv, guardBin, killGroup, pool, readJson, sha, spent, tsxCli, writeJson, STORE } from '../lib/core.mts';
 import { getSide, type Side } from '../lib/sides.mts';
@@ -19,6 +19,7 @@ import { envFor, loadCases, pinnedSnapshot, sideCli, startRoute } from '../lib/r
 import { workCopy } from '../lib/snapshot.mts';
 import { ownershipCheck } from '../lib/guard.mts';
 import { mirrorModels } from '../lib/dups.mts';
+import { sleepOnce } from './sleep.mts';
 
 interface Row { row: string; check: string; brain: string; status: 'pass' | 'fail' | 'n/a' | 'error'; value?: unknown; target?: string; detail?: string }
 
@@ -254,9 +255,9 @@ async function rowSleep(side: Side, brain: string, agent: boolean): Promise<Row[
   const k = workCopy(pinnedSnapshot(brain), `new-only-sleep-kill-${side.name}-${brain}`);
   writeFileSync(join(k.ctx, 'core', 'records.jsonl'), readFileSync(join(w.ctx, 'core', 'records.jsonl'), 'utf8'));
   const st2 = await door(side, k, ['sleep', 'start', '--json', '--force'], sid('sleep-k'));
-  await coordinator(side, k, st2.json, Math.max(20_000, run.ms * 0.4));
+  const killed = await coordinator(side, k, st2.json, Math.max(20_000, run.ms * 0.4));
   const st3 = await door(side, k, ['sleep', 'start', '--json', '--force'], sid('sleep-k2'));
-  await coordinator(side, k, st3.json);
+  const rerun = await coordinator(side, k, st3.json);
   const fk = await fold(side, k.ctx); const lk = liveOf(fk).filter((x: any) => x.status === 'live');
   const keys = new Map<string, number>(); for (const x of lk) keys.set(x.key, (keys.get(x.key) ?? 0) + 1);
   const dupes = [...keys.values()].filter((v) => v > 1).length;
@@ -264,7 +265,11 @@ async function rowSleep(side: Side, brain: string, agent: boolean): Promise<Row[
   const conf = new Map<string, number>(); for (const e of evs.filter((x) => x.ev === 'confirm')) { const kk = `${e.id}|${e.source ?? ''}`; conf.set(kk, (conf.get(kk) ?? 0) + 1); }
   const double = [...conf.values()].filter((v) => v > 1).length;
   out.push({ row: '9', check: 'killed-then-rerun: no duplicate record, no double confirm', brain, status: dupes === 0 && double === 0 ? 'pass' : 'fail', value: { duplicateKeys: dupes, doubleConfirms: double } });
-  return out;
+  // A sleep that ran a tool call outside its copy is a failed run, never a value: every coordinator row (9 and 14) fails.
+  const leaks = [...run.leaks, ...killed.leaks, ...rerun.leaks];
+  const coordinatorRows = new Set(out.filter((r) => r.row === '14' || !r.check.startsWith('detection replay')));
+  out.push({ row: '9', check: 'coordinator: no tool call ran outside its copy', brain, status: leaks.length ? 'fail' : 'pass', value: { leaks: leaks.length, sample: leaks.slice(0, 5) } });
+  return leaks.length ? out.map((r) => (coordinatorRows.has(r) ? { ...r, status: 'fail' as const, detail: `leak: ${leaks[0]}` } : r)) : out;
 }
 
 
@@ -300,31 +305,11 @@ export function taskLines(ctx: string): number {
 
 /** One coordinator sleep: `claude -p` with the side's agents/sleep-coordinator.md; `dreamcontext` on PATH is
  *  the side's CLI pinned to this copy's fake HOME (the Bash tool inherits claude's real HOME otherwise). */
-async function coordinator(side: Side, w: { proj: string; home: string; dir: string }, start: any, killMs?: number): Promise<{ tokens: number; usd: number; minutes: number; ms: number; subAgents: number; questions: number }> {
-  const bin = join(w.dir, 'bin'); mkdirSync(bin, { recursive: true });
-  const env = benchEnv(w.home);
-  const keep = ['DREAMCONTEXT_BRAIN_SYNC', 'DREAMCONTEXT_VERSION_CHECK', 'DREAMCONTEXT_AUTO_UPGRADE', 'DREAMCONTEXT_NO_TELEGRAM', 'DREAMCONTEXT_AUTO_DASHBOARD'].map((k) => `${k}='${env[k] ?? ''}'`).join(' ');
-  writeFileSync(join(bin, 'dreamcontext'), `#!/bin/sh\nHOME='${w.home}' ${keep} exec '${NODE}' '${tsxCli()}' '${join(side.tree, 'src', 'cli', 'index.ts')}' "$@"\n`);
-  chmodSync(join(bin, 'dreamcontext'), 0o755);
-  const agentFile = join(side.tree, 'agents', 'sleep-coordinator.md');
-  const sys = existsSync(agentFile) ? readFileSync(agentFile, 'utf8').replace(/^---[\s\S]*?---\n/, '') : '';
-  const prompt = `${sys}\n\nThe sleep has started (\`dreamcontext sleep start --json\` said: ${JSON.stringify(start ?? {}).slice(0, 4000)}). Read the packet and do the sleep now; finish with \`dreamcontext sleep done\`.`;
-  const t0 = Date.now();
-  const args = ['-p', '--model', 'opus', '--output-format', 'json', '--no-session-persistence', '--setting-sources', '', '--strict-mcp-config',
-    '--allowedTools', 'Bash(dreamcontext:*) Read Edit Write Glob Grep', '--permission-mode', 'acceptEdits'];
-  const r = await new Promise<{ out: string }>((res) => {
-    const p = spawn(join(guardBin(), 'claude'), args, { cwd: w.proj, env: { ...env, PATH: `${bin}:${guardBin()}:${process.env.PATH}` }, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
-    let out = ''; p.stdout.on('data', (b) => { out += b; });
-    const kill = setTimeout(() => killGroup(p, 'SIGKILL'), killMs ?? 20 * 60_000);
-    p.on('close', () => { clearTimeout(kill); res({ out }); });
-    p.stdin.end(prompt);
-  });
-  const ms = Date.now() - t0;
-  let j: any = {}; try { j = JSON.parse(r.out.trim().split('\n').pop() ?? '{}'); } catch { /* killed */ }
-  const u = j.usage ?? {};
-  const tokens = (u.input_tokens ?? 0) + (u.output_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
-  appendFileSync(join(STORE, 'spend.jsonl'), JSON.stringify({ at: new Date().toISOString(), model: 'opus', purpose: 'new-only:coordinator', usd: Number(j.total_cost_usd ?? 0), ms, ok: !j.is_error }) + '\n');
-  return { tokens, usd: Number(j.total_cost_usd ?? 0), minutes: Math.round(ms / 600) / 100, ms, subAgents: 0, questions: /\?\s*$/.test(String(j.result ?? '')) ? 1 : 0 };
+async function coordinator(side: Side, w: { proj: string; ctx: string; home: string; dir: string }, start: any, killMs?: number): Promise<{ tokens: number; usd: number; minutes: number; ms: number; subAgents: number; questions: number; leaks: string[] }> {
+  // The same spawn as `bench sleep` (tools scoped to the copy, dontAsk, leak count from the stream): one place.
+  const { ms, s } = await sleepOnce(side.name, w, start, killMs ?? 20 * 60_000, `new-only-${basename(w.dir)}`);
+  appendFileSync(join(STORE, 'spend.jsonl'), JSON.stringify({ at: new Date().toISOString(), model: 'opus', purpose: 'new-only:coordinator', usd: s.usd, ms, ok: !s.error }) + '\n');
+  return { tokens: s.tokens, usd: s.usd, minutes: Math.round(ms / 600) / 100, ms, subAgents: s.subAgents, questions: s.questions + (/\?\s*$/.test(s.resultText) ? 1 : 0), leaks: s.leaks };
 }
 
 export async function runNewOnly(o: { side: string; brains: string[]; only: string | null; agent?: boolean }): Promise<void> {

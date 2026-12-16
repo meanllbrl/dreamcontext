@@ -74,8 +74,10 @@ export function claudeProjectDir(cwd: string, configDir = process.env.CLAUDE_CON
   return join(configDir, 'projects', real.replace(/[^A-Za-z0-9]/g, '-'));
 }
 
-/** The side's own sleep entry: `sleep start --json` (its packet), then its coordinator text as the agent's prompt. */
-async function sleepOnce(sideName: string, w: { proj: string; ctx: string; home: string; dir: string }, start: any, killMs: number): Promise<{ ms: number; s: SleepStream }> {
+/** The side's own sleep entry: `sleep start --json` (its packet), then its coordinator text as the agent's prompt.
+ *  The ONE spawn of a bench sleep on a copy (this runner and `bench new-only --agent` both call it), so its tool
+ *  scope and leak count cannot drift between them. `tag` names the saved stream (`sleep-<tag>-stream.jsonl`). */
+export async function sleepOnce(sideName: string, w: { proj: string; ctx: string; home: string; dir: string }, start: any, killMs: number, tag = sideName): Promise<{ ms: number; s: SleepStream }> {
   const side = getSide(sideName);
   const bin = join(w.dir, 'bin'); mkdirSync(bin, { recursive: true });
   const env = benchEnv(w.home, { MEMORY_BENCH_CALL_TAG: 'sleep' });
@@ -103,7 +105,7 @@ async function sleepOnce(sideName: string, w: { proj: string; ctx: string; home:
     p.stdin.end(prompt);
   });
   // The stream stays in the private store for the sanity pass (what the agent read, how long each step took).
-  writeFileSync(join(STORE, 'results', `sleep-${sideName}-stream.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  writeFileSync(join(STORE, 'results', `sleep-${tag}-stream.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
   return { ms: Date.now() - t0, s: parseSleepStream(lines, w.proj, roots) };
 }
 

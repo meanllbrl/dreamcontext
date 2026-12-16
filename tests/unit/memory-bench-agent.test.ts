@@ -220,6 +220,11 @@ describe('report verdicts', () => {
     expect(report.efficiencyVerdict([q('worse')], [q('better')])).toBe('worse');
     expect(report.efficiencyVerdict([q('same')], [q('better'), q('worse')])).toBe('same');
     expect(report.efficiencyVerdict([q('better')], [q('same')])).toBe('same');
+    // A value with no matched old (or too few cases) is never read as "not worse".
+    expect(report.efficiencyVerdict([q('same'), q('—')], [q('better')])).toBe('unresolved');
+    expect(report.efficiencyVerdict([q('same')], [q('—'), q('better')])).toBe('unresolved');
+    expect(report.efficiencyVerdict([q('worse'), q('—')], [q('better')])).toBe('worse');
+    expect(report.efficiencyVerdict([{ ...q('—'), value: null }], [q('better')])).toBe('better');
   });
   it('tCorrect: key correct, lineage at least half the links, stale current', () => {
     const x = (set: string) => ({ case: 'c', set, rec: {} } as any);
