@@ -86,10 +86,10 @@ function fakeHome(): void {
 }
 
 const cliEnv = { ...env, HOME, DREAMCONTEXT_BRAIN_SYNC: '0', DREAMCONTEXT_NO_UPDATE_CHECK: '1', CI: '1' };
-function cli(dir: string, ...args: string[]): { out: string; ms: number; code: number } {
+function cli(dir: string, ...args: string[]): { out: string; stdout: string; ms: number; code: number } {
   const t = Date.now();
   const r = spawnSync('node', [CLI, ...args], { cwd: dir, env: cliEnv, encoding: 'utf-8', maxBuffer: 256 << 20, timeout: 10 * 60_000 });
-  return { out: `${r.stdout ?? ''}${r.stderr ?? ''}`, ms: Date.now() - t, code: r.status ?? -1 };
+  return { out: `${r.stdout ?? ''}${r.stderr ?? ''}`, stdout: r.stdout ?? '', ms: Date.now() - t, code: r.status ?? -1 };
 }
 
 // ─── Counts and views ───────────────────────────────────────────────────────
@@ -146,6 +146,10 @@ function snapshotOf(ctx: string): { prose: Map<string, string>; views: Map<strin
   return { prose, views: new Map(ruleStores(ctx).map((s) => [s.name, views(s.file)])) };
 }
 const frontmatter = (t: string): string => (t.startsWith('---\n') ? t.slice(0, t.indexOf('\n---', 4) + 4) : '');
+// C3: generated views (the rule views) may be re-rendered or renamed; the soul may gain its notice block.
+const generated = (t: string): boolean => /^generated:\s*true\s*$/m.test(frontmatter(t));
+const NOTICE = /<!-- dc:update-notice -->\n[\s\S]*?<!-- \/dc:update-notice -->\n?/g;
+const withoutNotice = (t: string): string => t.replace(NOTICE, '');
 function linesKept(before: string, after: string): boolean {
   const a = after.split('\n'); let j = 0;
   for (const l of before.split('\n')) { while (j < a.length && a[j] !== l) j++; if (j === a.length) return false; j++; }
@@ -156,9 +160,13 @@ function backups(): string[] {
   return existsSync(d) ? readdirSync(d) : [];
 }
 function doctor(dir: string): { errors: number; kinds: Set<string>; orphans: number } {
+  // stdout only: a warning on stderr after the JSON would break the parse.
   const r = cli(dir, 'doctor', '--json');
   let rep: Record<string, unknown> = {};
-  try { rep = JSON.parse(r.out.slice(r.out.indexOf('{'))); } catch { return { errors: -1, kinds: new Set(), orphans: -1 }; }
+  try { rep = JSON.parse(r.stdout.slice(r.stdout.indexOf('{'))); } catch {
+    writeFileSync(join(DIR, `doctor-unparsed-${relative(DIR, dir).replace(/\W+/g, '-')}.txt`), r.out);
+    return { errors: -1, kinds: new Set(), orphans: -1 };
+  }
   const items = (Object.values(rep).find((v) => Array.isArray(v) && v.length > 0 && typeof v[0] === 'object') ?? []) as Array<{ status?: string; code?: string; name?: string; evidence?: { count?: number } }>;
   const warn = items.filter((i) => i.status === 'warn');
   const orphan = items.find((i) => i.code === 'doctor/memory-orphan-tags');
@@ -209,6 +217,14 @@ for (const b of [
   const dir = clone(`${b.key}-old`, b.repo, b.at, b.live, '0.50.3');
   const ctx = join(dir, '_dream_context');
   git(dir, 'add', '-A'); git(dir, 'commit', '-q', '--allow-empty', '-m', 'fixture: un-migrated');
+  // `update` from 0.50.3 also runs every other step since then (rule view rename, asset refresh, …).
+  // Run those first with the memory step held, so the checks below measure the memory step alone.
+  mig.markMemoryV2Done(ctx, 'proof: memory step held for the first update');
+  const other = cli(dir, 'update', '--yes');
+  ledger.writeLedger(ctx, ledger.readLedger(ctx).filter((e) => !(e.version === mig.MEMORY_V2_VERSION && String(e.step).startsWith('memory-v2'))));
+  const otherProse = git(dir, 'status', '--porcelain', '--', '_dream_context/core', '_dream_context/knowledge', '_dream_context/people').trim().split('\n').filter(Boolean);
+  say(`other update steps first (memory step held): exit ${other.code}; prose/core paths they changed: ${otherProse.length} (${otherProse.map((l) => l.slice(3)).join(', ')})`);
+  git(dir, 'add', '-A'); git(dir, 'commit', '-q', '--allow-empty', '-m', 'fixture: other steps done, memory not moved');
   const c0 = counts(ctx);
   const s0 = snapshotOf(ctx);
   const d0 = doctor(dir);
@@ -230,16 +246,21 @@ for (const b of [
   say(`| leftForSleep | - | ${leftOf(done?.summary ?? '')} |`);
 
   // C3 invariants.
-  let lost = 0; let fm = 0; let added = 0;
+  let lost = 0; let fm = 0; let added = 0; let regen = 0;
+  const offFiles: string[] = [];
   for (const [f, t] of s0.prose) {
     const a = s1.prose.get(f) ?? '';
-    if (!linesKept(t, a)) lost++;
-    if (frontmatter(t) !== frontmatter(a)) fm++;
-    if (a !== t && f !== 'core/0.soul.md') added++;
+    if (generated(t)) { if (a !== t) regen++; continue; }
+    if (!linesKept(t, a)) { lost++; offFiles.push(f); }
+    if (frontmatter(t) !== frontmatter(a)) { fm++; offFiles.push(f); }
+    if (withoutNotice(a) !== withoutNotice(t)) { added++; offFiles.push(f); }
   }
+  const newProse = [...s1.prose.keys()].filter((f) => !s0.prose.has(f) && !generated(s1.prose.get(f) ?? ''));
+  if (offFiles.length || newProse.length) say(`prose off: ${[...new Set(offFiles)].join(', ')}; new: ${newProse.join(', ')}`);
+  say(`generated rule views re-rendered (allowed by C3): ${regen}`);
   check(lost === 0, `${b.key}: every prose line kept (${s0.prose.size} files)`);
   check(fm === 0, `${b.key}: no frontmatter changed`);
-  check(added === 0, `${b.key}: no prose body changed but the soul's notice`);
+  check(added === 0 && newProse.length === 0, `${b.key}: no prose body changed but the soul's notice`);
   let viewBad = 0;
   for (const [store, before] of s0.views) {
     const after = new Map((s1.views.get(store) ?? []).map((v) => [v.id, v]));
@@ -260,14 +281,16 @@ for (const b of [
   const r1 = recallLists(ctx, b.key);
   const same = r0.filter((l, i) => l.join() === r1[i].join()).length;
   say(`recall (BM25 top 8, ${r0.length} real questions): needed/helped hit ${recallScore(r0, b.key)}% -> ${recallScore(r1, b.key)}%; identical lists ${same}/${r0.length}`);
-  check(Math.abs(recallScore(r1, b.key) - recallScore(r0, b.key)) <= 2 || r0.length === 0, `${b.key}: recall within +-2 points`);
+  if (Number.isNaN(recallScore(r0, b.key))) say(`recall: ${b.key} has no labelled cases (needed/helped empty); identical lists ${same}/${r0.length} is the evidence, not scored`);
+  else check(Math.abs(recallScore(r1, b.key) - recallScore(r0, b.key)) <= 2, `${b.key}: recall within +-2 points`);
 
   // Criterion 10: a second run writes nothing.
   git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'first run');
   const bk1 = backups().length;
   const runs1 = existsSync(join(HOME, '.dreamcontext', 'memory-runs')) ? readdirSync(join(HOME, '.dreamcontext', 'memory-runs')).length : 0;
   const up2 = cli(dir, 'update', '--yes');
-  const st = git(dir, 'status', '--porcelain').trim();
+  // The asset refresh stamps state/.install-manifest.json's updatedAt on every update: not this step.
+  const st = git(dir, 'status', '--porcelain', '--', '.', ':(exclude)_dream_context/state/.install-manifest.json').trim();
   const runs2 = existsSync(join(HOME, '.dreamcontext', 'memory-runs')) ? readdirSync(join(HOME, '.dreamcontext', 'memory-runs')).length : 0;
   check(up2.code === 0 && st === '' && backups().length === bk1 && runs2 === runs1, `${b.key}: second update writes nothing (status '${st.split('\n')[0] ?? ''}')`);
   const again = mig.runMemoryV2(ctx, { home: HOME });
@@ -362,7 +385,9 @@ if (dcY && dcX) {
     let vb = 0; let pb = 0;
     // The general store is shared by every brain in the fake HOME (Tilki's run wrote it too): brain stores only.
     for (const [s, v] of pre.views) if (!s.startsWith('general') && JSON.stringify(v) !== JSON.stringify(post.views.get(s))) vb++;
-    for (const [f, t] of pre.prose) if (post.prose.get(f) !== t) pb++;
+    const pbFiles: string[] = [];
+    for (const [f, t] of pre.prose) if (!generated(t) && post.prose.get(f) !== t) { pb++; pbFiles.push(f); }
+    if (pbFiles.length) say(`undo: prose off: ${pbFiles.join(', ')}`);
     check(u.code === 0 && vb === 0 && pb === 0, `dc: memory undo ${dcY.run} restores every rule view and prose body (stores off: ${vb}, files off: ${pb})`);
     mergeCheck('dc-after-undo', dcX.dir, dcY.dir);
   }
