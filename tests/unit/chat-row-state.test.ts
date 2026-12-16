@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { liveChatEntries, liveChatState } from '../../src/server/routes/agent-chat.js';
 import { phoneLiveChats, superRowState, type PhoneSuperRecord } from '../../src/lib/super/phone-mirror.js';
 import { superRowFacts, seededLastLine } from '../../src/lib/super/row-facts.js';
+import { superRowMarks } from '../../dashboard/src/components/sleepy/super/sessionHome.js';
 import { rosterSummary } from '../../src/server/routes/agent-sessions.js';
 import { noteMemberTurnEnd, noteOwnerWrote } from '../../src/lib/super/inbox.js';
 import { superKey } from '../../src/lib/super/store.js';
@@ -84,6 +85,16 @@ describe('the Super row: its chat raised by the record facts', () => {
     const roster = rosterSummary({ sessions: [], windows: [] } as never, state, runs);
     expect(facts).toEqual({ working: 1, asking: true, waiting: 0 });
     expect({ working: roster.superWorking, asking: roster.superAsking, waiting: roster.superWaiting }).toEqual(facts);
+  });
+  it('a stall never makes the row ask, on the server and in the window alike (owner 2026-12-16)', () => {
+    const stall = { id: 'q2', kind: 'owner', own: true, state: 'escalated', createdAt: 1, sessionId: PIN, ofTurn: true, wait: { kind: 'stalled', id: 'st-r1' }, ownerText: 'Yarın devam ederim.' };
+    const mirrorStall = { id: 'q3', kind: 'member', of: 'owner', member: 'turing', state: 'pending', createdAt: 1, sessionId: 'm1', wait: { kind: 'stalled', id: 'st-r2' } };
+    const state = { enabled: true, session: PIN, children: {}, queue: [stall, mirrorStall] } as unknown as SuperState;
+    expect(superRowFacts(state, () => false).asking).toBe(false);
+    expect(superRowMarks(state).asking).toBe(false);
+    const withQuestion = { ...state, queue: [...state.queue, { id: 'q4', kind: 'owner', state: 'pending', createdAt: 1, sessionId: 'c1' }] } as unknown as SuperState;
+    expect(superRowFacts(withQuestion, () => false).asking).toBe(true);
+    expect(superRowMarks(withQuestion).asking).toBe(true);
   });
   it('a row with no line anywhere reads its transcript once, hit or miss', () => {
     let reads = 0;

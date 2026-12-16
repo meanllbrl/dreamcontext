@@ -8,7 +8,7 @@ import { requestOpenAgents } from '../../../lib/openAgents';
 import type { GrantSize, SuperQueueItem, SuperStateView } from '../../../lib/superTypes';
 import type { ChatSession, PendingPermission } from '../chatSession';
 import {
-  optionsFit, ownerWaitOf, permissionSummary, type JobLook, type OptionsFit,
+  optionsFit, ownerOpenTarget, ownerWaitOf, permissionSummary, type JobLook, type OptionsFit,
 } from './superHandover';
 import {
   MAIN_RECORD, allowAnswer, allowedLineKey, allowedWaiting, callOf, claimOwnerItem, releaseOwnerItem, recordOf, declineAnswer, grantChoices, oneChoiceQuestion, ownerRowKind, questionAnswer, rewriteAnswer, useOwnerAnswer, visibleText, type GrantChoices, noAllowReasonKey } from './ownerAnswer';
@@ -170,6 +170,15 @@ export function JobBar({ state, head, waiting, rect, look, superSession, session
   // Empty: nothing is drawn (the agenda card holds what waits on the owner).
   if (!head) return null;
 
+  // What the head's Open opens: one rule (ownerOpenTarget). The record's own session is the chat
+  // already in the centre, so showing it as a child did nothing (owner 2026-12-16, a dead Open).
+  const openHead = () => {
+    const target = ownerOpenTarget(head, state.session);
+    if (target === 'member') requestOpenAgents({ slug: head.member ?? '' });
+    else if (target === 'own') onReplyToSuper();
+    else onShowChild(head.sessionId);
+  };
+
   return (
     <div
       className="super-queue-strip super-job-bar"
@@ -198,7 +207,7 @@ export function JobBar({ state, head, waiting, rect, look, superSession, session
             : head.kind === 'approval'
                 ? <ApprovalHead item={head} onReplyToSuper={onReplyToSuper} />
               : (head.kind === 'owner' || head.kind === 'member') && head.card
-                ? <CardHead item={head} paused={!!pausedFor?.(head.sessionId)} onOpen={() => (head.kind === 'member' ? requestOpenAgents({ slug: head.member ?? '' }) : onShowChild(head.sessionId))} />
+                ? <CardHead item={head} paused={!!pausedFor?.(head.sessionId)} onOpen={openHead} />
               : head.kind === 'member'
                 ? <MemberHead item={head} record={record} showOptions={showOptions} />
               : head.kind === 'routine'
@@ -206,9 +215,9 @@ export function JobBar({ state, head, waiting, rect, look, superSession, session
               : head.kind === 'owner' && ownerWaitOf(head) === 'refusal'
                 ? <GrantHead item={head} record={record} memberName={recordName} showOptions={showOptions} onOpen={() => (head.own ? onReplyToSuper() : onShowChild(head.sessionId))} />
               : head.kind === 'owner' && ownerWaitOf(head) === 'stalled'
-                ? <StalledHead item={head} record={record} onOpen={() => onShowChild(head.sessionId)} />
+                ? <StalledHead item={head} record={record} onOpen={ownerOpenTarget(head, state.session) === 'own' ? undefined : openHead} />
               : head.kind === 'owner'
-                ? <OwnerHead text={shownQuestion(head.ownerText)} onOpen={() => onShowChild(head.sessionId)} />
+                ? <OwnerHead text={shownQuestion(head.ownerText)} onOpen={openHead} />
               // A question is asked in the chat as its card, never here (owner 2026-11-13): the
               // band's head (bandHead) never holds one.
               : null}
@@ -671,7 +680,7 @@ function AllowedHead({ item, onOpen }: { item: SuperQueueItem; onOpen: () => voi
 
 /** A member that stopped without closing its job or asking (K6, drawing A6): its last sentence,
  *  Open, and Not needed (he has seen it; nothing else changes). */
-function StalledHead({ item, record, onOpen }: { item: SuperQueueItem; record: string; onOpen: () => void }) {
+function StalledHead({ item, record, onOpen }: { item: SuperQueueItem; record: string; onOpen?: () => void }) {
   const { t } = useI18n();
   const answer = useOwnerAnswer(record, item, 'bar');
   const text = t('owner.answer.stalled').replace('{text}', visibleText(shownQuestion(item.ownerText)));
@@ -680,7 +689,8 @@ function StalledHead({ item, record, onOpen }: { item: SuperQueueItem; record: s
       <span className="super-queue-needs" data-testid="super-queue-stopped">{t('owner.answer.stopped')}</span>
       <QueueText full={text}>{text}</QueueText>
       <span className="super-queue-actions">
-        <button type="button" className="super-queue-btn super-queue-btn--allow" data-testid="super-queue-open-member" onClick={onOpen}>{t('owner.answer.open')}</button>
+        {/* Nothing else to open (its own chat is the centre): no button (ownerOpenTarget). */}
+        {onOpen && <button type="button" className="super-queue-btn super-queue-btn--allow" data-testid="super-queue-open-member" onClick={onOpen}>{t('owner.answer.open')}</button>}
         {!answer.fallback && (
           <button type="button" className="super-queue-btn" data-testid="super-queue-decline" disabled={answer.busy} onClick={() => answer.submit(declineAnswer('stalled'))}>
             {t('owner.answer.notNeeded')}
