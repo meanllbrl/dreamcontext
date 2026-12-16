@@ -78,6 +78,36 @@ export function validTag(raw: unknown): MemoryTag | null {
   return tag;
 }
 
+// ─── A migration's write yields (plan hafiza-uyum-goc D8, C4) ──────────────
+
+/** A run of the automatic or hand-run first tagging pass (`migrate-…`). */
+export function isMigrationRun(run: string | undefined): boolean {
+  return typeof run === 'string' && run.startsWith('migrate-');
+}
+
+/** The migration run an `undo-migrate-<r>` write reverses, else null. */
+export function undoneMigrationRun(run: string | undefined): string | null {
+  return typeof run === 'string' && run.startsWith('undo-migrate-') ? run.slice('undo-'.length) : null;
+}
+
+/**
+ * True when entry `a` takes the place of `b` for one id. One rule for every write a migration makes:
+ * it never replaces a value a person or sleep set (whatever their `at`), and its undo replaces only
+ * what that run wrote. Everything else: the newest `at` wins.
+ */
+export function tagReplaces(a: MemoryTag, b: MemoryTag): boolean {
+  const aUndo = undoneMigrationRun(a.run);
+  const bUndo = undoneMigrationRun(b.run);
+  const aHuman = !isMigrationRun(a.run) && !aUndo;
+  const bHuman = !isMigrationRun(b.run) && !bUndo;
+  const newer = Date.parse(a.at) > Date.parse(b.at);
+  if (isMigrationRun(a.run) && bHuman) return false;
+  if (isMigrationRun(b.run) && aHuman) return true;
+  if (aUndo) return b.run === aUndo || (!!bUndo && newer);
+  if (bUndo) return a.run === bUndo ? false : aHuman || newer;
+  return newer;
+}
+
 function sidecarPath(contextRoot: string): string {
   return join(contextRoot, MEMORY_TAGS_REL);
 }
@@ -191,6 +221,10 @@ export function writeMemoryTag(
   return withFileLockSync(lock, () => {
     const f = readSidecar(contextRoot);
     const previous = validTag(f.entries[id]);
+    // A migration's tag never lands over a person's or sleep's, and its undo only over its own run (D8).
+    if (previous && (isMigrationRun(entry.run) || undoneMigrationRun(entry.run)) && !tagReplaces(entry, previous)) {
+      throw new MemoryTagsError(`${id}: its tags were set by ${previous.run ?? 'a person'}; a migration does not replace them`, 'unsafe');
+    }
     f.entries[id] = entry;
     f.version = MEMORY_TAGS_VERSION;
     mkdirSync(join(contextRoot, 'core'), { recursive: true });
@@ -205,7 +239,8 @@ export function writeMemoryTag(
 
 /**
  * Brain sync's merge of two (or three) sides: per id the readable entry with the newest `at` wins
- * (a tombstone is an entry like any other); an id with no readable entry keeps the first side's raw
+ * (a tombstone is an entry like any other), except that a migration's entry never wins over a person's
+ * or sleep's and its undo only over its own run's ({@link tagReplaces}); an id with no readable entry keeps the first side's raw
  * value. A side that does not parse adds nothing; null when no side parses.
  */
 export function mergeMemoryTags(sides: readonly string[]): string | null {
@@ -222,7 +257,7 @@ export function mergeMemoryTags(sides: readonly string[]): string | null {
       const tag = validTag(raw);
       if (!tag) continue;
       const have = best.get(id);
-      if (!have || Date.parse(tag.at) > Date.parse(have.at)) best.set(id, tag);
+      if (!have || tagReplaces(tag, have)) best.set(id, tag);
     }
   }
   const entries: Record<string, unknown> = {};

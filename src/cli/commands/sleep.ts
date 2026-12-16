@@ -321,6 +321,17 @@ export function readSleepState(root: string): SleepState {
 }
 
 /**
+ * The migration notices no session has seen yet: kept while no recorded session stopped after they were
+ * queued (the snapshot shows them at the next session start). Notices with no time: seen. Pure.
+ */
+export function keepUnseenMigrationNotices(state: Pick<SleepState, 'pendingMigrationNotices' | 'pendingMigrationNoticesAt' | 'sessions'>): string[] {
+  const at = state.pendingMigrationNoticesAt ? Date.parse(state.pendingMigrationNoticesAt) : NaN;
+  if (Number.isNaN(at) || state.pendingMigrationNotices.length === 0) return [];
+  const seen = state.sessions.some((s) => !!s.stopped_at && Date.parse(s.stopped_at) > at);
+  return seen ? [] : [...state.pendingMigrationNotices];
+}
+
+/**
  * Read sleep history from its own file. Returns empty array if missing.
  */
 export function readSleepHistory(root: string): SleepHistoryEntry[] {
@@ -1132,9 +1143,10 @@ export function registerSleepCommand(program: Command): void {
         }, resolveSleepThresholds(readSetupConfig(dirname(root))?.sleep));
         state.consolidation_depth = decision.depth;
 
-        // Clear any pending migration notices from the previous cycle so the
-        // snapshot note is surfaced exactly once per sleep cycle.
-        state.pendingMigrationNotices = [];
+        // Clear the previous cycle's migration notices once a session has seen them (one stopped after
+        // they were queued); notices queued by a catch-up since his last session stay for his next one.
+        state.pendingMigrationNotices = keepUnseenMigrationNotices(state);
+        if (state.pendingMigrationNotices.length === 0) delete state.pendingMigrationNoticesAt;
 
         // Run all pending structural migrations via the versioned registry.
         const projectRoot = dirname(root);
@@ -1152,7 +1164,8 @@ export function registerSleepCommand(program: Command): void {
           }
         }
         if (codeNotices.length > 0) {
-          state.pendingMigrationNotices = codeNotices;
+          state.pendingMigrationNotices = [...state.pendingMigrationNotices, ...codeNotices];
+          state.pendingMigrationNoticesAt = new Date().toISOString();
         }
 
         // Due agent work runs in its OWN session (the Super's migration child),
@@ -1175,6 +1188,8 @@ export function registerSleepCommand(program: Command): void {
           const fresh = readSleepState(root);
           fresh.consolidation_depth = state.consolidation_depth;
           fresh.pendingMigrationNotices = state.pendingMigrationNotices;
+          if (state.pendingMigrationNoticesAt) fresh.pendingMigrationNoticesAt = state.pendingMigrationNoticesAt;
+          else delete fresh.pendingMigrationNoticesAt;
           fresh.sleep_started_at = state.sleep_started_at;
           // A fresh epoch starts with a fresh filing budget. `sleep done` clears
           // it too; doing it at BOTH ends means a crashed cycle cannot leave a

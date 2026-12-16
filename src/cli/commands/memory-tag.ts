@@ -37,7 +37,7 @@ import {
   bulletId, isMemorySeverity, readLinks, splitBullets,
   type MemoryLink, type MemoryLinkKind, type MemoryRecord, type MemorySeverity,
 } from '../../lib/memory-record.js';
-import { readMemoryTagsRaw, validTag, writeMemoryTag, type MemoryTag } from '../../lib/memory-tags.js';
+import { isMigrationRun, readMemoryTagsRaw, validTag, writeMemoryTag, type MemoryTag } from '../../lib/memory-tags.js';
 import { ownerWordsSlug, personGate, projectOwnerSlug } from '../../lib/person-gate.js';
 import { keyPath, realPath } from '../../lib/real-path.js';
 import {
@@ -887,6 +887,8 @@ export interface MigrateResult {
   audience: Array<{ id: string; audience: AgentKind[] }>;
   leftForSleep: string[];
   failed: string[];
+  /** Files left untagged because the run writes no frontmatter (`files: false`): sleep's tagging work. */
+  filesLeft: string[];
   undo: string;
 }
 
@@ -899,14 +901,33 @@ const foldRule = (s: string): string => foldAscii(s).toLowerCase().replace(/[*_`
  * under ~/.dreamcontext/memory-runs. Every rule gets its event paths and the agents it is for
  * (`audience`) here, never left for a later sleep. Idempotent: a second run writes nothing new.
  */
-export function migrateVault(contextRoot: string, opts: { run?: string; dryRun?: boolean; home?: string; now?: Date } = {}): MigrateResult {
+export interface MigrateOpts {
+  run?: string;
+  dryRun?: boolean;
+  home?: string;
+  now?: Date;
+  /** false: no soul/memory bullet is removed as a duplicate of a rule (the automatic migration). Default true. */
+  dedupe?: boolean;
+  /** false: no rule changes layer (`learn move` stays sleep's). Default true. */
+  move?: boolean;
+  /** false: no knowledge/feature/pattern frontmatter is written (file tagging stays sleep's). Default true. */
+  files?: boolean;
+  /** The `at` the sidecar entries carry (the automatic migration stamps the brain's last commit time). */
+  stampAt?: Date;
+}
+
+export function migrateVault(contextRoot: string, opts: MigrateOpts = {}): MigrateResult {
   const home = homeOf(opts);
   const now = opts.now ?? new Date();
   const run = opts.run ?? newRunId('migrate', now);
   if (!isRunId(run)) throw new TagError(`--run "${run}" is not a run id`);
   const dry = !!opts.dryRun;
+  const doDedupe = opts.dedupe !== false;
+  const doMove = opts.move !== false;
+  const doFiles = opts.files !== false;
+  const tagNow = opts.stampAt ?? now;
   const res: MigrateResult = {
-    run, dryRun: dry, perRoot: Object.fromEntries(MEMORY_ROOTS.map((r) => [r, 0])), tagged: [], moved: [], deduped: [], untagged: [], audience: [], leftForSleep: [], failed: [],
+    run, dryRun: dry, perRoot: Object.fromEntries(MEMORY_ROOTS.map((r) => [r, 0])), tagged: [], moved: [], deduped: [], untagged: [], audience: [], leftForSleep: [], failed: [], filesLeft: [],
     undo: `dreamcontext memory undo ${run}`,
   };
   const gate = personGate(contextRoot, home);
@@ -919,7 +940,7 @@ export function migrateVault(contextRoot: string, opts: { run?: string; dryRun?:
     if (r.type !== 'rule' || isProseId(r.id) || r.status !== 'active') continue;
     for (const t of [r.text, r.title]) { const k = foldRule(t); if (k && !ruleText.has(k)) ruleText.set(k, r.id); }
   }
-  for (const b of idx.records) {
+  for (const b of doDedupe ? idx.records : []) {
     if (!b.id.startsWith('b-') || (b.source.file !== SOUL_REL && b.source.file !== MEMORY_REL)) continue;
     const keep = ruleText.get(foldRule(b.text));
     if (!keep || GUARDED_HEADING.test(b.source.anchor ?? '') || GUARDED_TEXT.test(b.text)) continue;
@@ -940,9 +961,13 @@ export function migrateVault(contextRoot: string, opts: { run?: string; dryRun?:
     return m.get(id) ?? null;
   };
   let preMigrated = false;
+  // A bullet whose sidecar entry a person or sleep wrote (a deliberate removal included) is theirs (D8).
+  const sidecar = readMemoryTagsRaw(contextRoot).entries;
   for (const r of idx.records) {
     if (deduped.has(r.id) || r.status === 'superseded') continue;
     if (r.scope === 'member') continue;
+    if (!doFiles && r.id.startsWith('file:')) { if (r.paths.length === 0) res.filesLeft.push(r.id); continue; }
+    if (r.id.startsWith('b-') && sidecar[r.id] && !isMigrationRun(sidecar[r.id]!.run)) continue;
     const fresh = r.paths.length === 0 ? classifyPaths(r.text, r.title) : [];
     const paths = r.paths.length > 0 ? r.paths : fresh;
     if (paths.length > 0) planned.set(r.id, paths);
@@ -950,7 +975,7 @@ export function migrateVault(contextRoot: string, opts: { run?: string; dryRun?:
       if (fresh.length === 0) { if (r.paths.length === 0) res.untagged.push(r.id); continue; }
       let done = dry;
       if (!dry) {
-        const o = tagRecord(contextRoot, r.id, { paths: fresh, run, home, now, index: idx });
+        const o = tagRecord(contextRoot, r.id, { paths: fresh, run, home, now: tagNow, index: idx });
         done = o.code === 0;
         if (!done) res.failed.push(...o.lines);
       }
@@ -966,9 +991,11 @@ export function migrateVault(contextRoot: string, opts: { run?: string; dryRun?:
     if (!dry) {
       // His own store is copied aside once before the first write to it (C10).
       if (ref.scope === 'me' && !preMigrated) { ensurePreMigrate(home); preMigrated = true; }
-      const e = editRule(ref, r.id, { ...(fresh.length > 0 ? { paths: fresh } : {}), ...(audience ? { audience } : {}), run }, actor);
-      done = e.ok || e.reason === NO_CHANGE;
-      if (!done) res.failed.push(`${r.id}: ${(e as { reason: string }).reason}`);
+      try {
+        const e = editRule(ref, r.id, { ...(fresh.length > 0 ? { paths: fresh } : {}), ...(audience ? { audience } : {}), run }, actor);
+        done = e.ok || e.reason === NO_CHANGE;
+        if (!done) res.failed.push(`${r.id}: ${(e as { reason: string }).reason}`);
+      } catch (err) { done = false; res.failed.push(`${r.id}: ${(err as Error).message}`); }
     }
     if (done && audience) res.audience.push({ id: r.id, audience });
     if (done && fresh.length > 0) countTagged(res, r.id, fresh);
@@ -976,7 +1003,7 @@ export function migrateVault(contextRoot: string, opts: { run?: string; dryRun?:
   }
 
   // (b) A project rule on communication/ or presentation/ only, in the gate person's own words: his layer.
-  if (gate) {
+  if (gate && doMove) {
     const owner = ownerWordsSlug(contextRoot, home);
     for (const r of idx.records) {
       if (r.type !== 'rule' || isProseId(r.id) || r.scope !== 'project' || r.status !== 'active') continue;

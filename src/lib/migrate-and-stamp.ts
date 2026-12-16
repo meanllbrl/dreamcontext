@@ -95,6 +95,7 @@ export function migrateThenStampSetupVersion(
       ...sleepState.pendingMigrationNotices,
       ...codeNotices,
     ];
+    sleepState.pendingMigrationNoticesAt = new Date().toISOString();
     writeSleepState(ctxRoot, sleepState);
   }
 

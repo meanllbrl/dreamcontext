@@ -205,6 +205,8 @@ export interface SleepState {
    * generateSnapshot reads this READ-ONLY — it never writes it.
    */
   pendingMigrationNotices: string[];
+  /** When the newest notices were queued: `sleep start` keeps them until a session has stopped since. */
+  pendingMigrationNoticesAt?: string;
   /**
    * Slugs of the tasks THIS cycle has filed under the task-filing bar — what
    * the per-cycle cap (`sleep.maxNewTasksPerCycle`) counts.
