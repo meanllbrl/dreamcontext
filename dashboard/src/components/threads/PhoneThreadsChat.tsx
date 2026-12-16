@@ -1,8 +1,9 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { MarkdownPreview } from '../core/MarkdownPreview';
 import { useI18n } from '../../context/I18nContext';
 import { useSeenPosts, type SeenItem } from '../../hooks/useSeenPosts';
 import { useThreadTargets } from '../../hooks/useThreads';
+import { useUnreadLanding } from '../../hooks/useChatScroller';
 import { chatHash } from '../../lib/phoneDeepLink';
 import { PhoneNavHeader } from '../phone/glass/PhoneNavHeader';
 import { GlassButton } from '../phone/glass/GlassButton';
@@ -55,21 +56,7 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
   useSeenPosts(scrollRef, watching ? unreadSignature(row.posts) : '', onSeen);
 
   // Open at the divider, else at the bottom; later, a new post follows only if he was at the bottom.
-  const placed = useRef(false);
-  const atBottom = useRef(true);
-  const lastAt = row.at;
-  useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    if (!placed.current) {
-      placed.current = true;
-      const divider = el.querySelector<HTMLElement>('[data-testid="threads-chat-unread"]');
-      if (divider) el.scrollTop = Math.max(0, divider.offsetTop - 12);
-      else el.scrollTop = el.scrollHeight;
-      return;
-    }
-    if (atBottom.current) el.scrollTop = el.scrollHeight;
-  }, [lastAt]);
+  const onScroll = useUnreadLanding(scrollRef, { last: row.at, anchor: pin?.ref ?? null, divider: '[data-testid="threads-chat-unread"]' });
 
   const target = replyTarget(row.posts);
   const targetsQ = useThreadTargets(target?.ref ?? null);
@@ -98,7 +85,7 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
       )}
       <div className="th-main-body">
         <div className="th-pchat-stream" ref={scrollRef} data-testid="threads-chat-stream"
-          onScroll={() => { const el = scrollRef.current; if (el) atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 48; }}>
+          onScroll={onScroll}>
           <div className="th-pchat-inner">
             {items.map((it) => {
               if (it.kind === 'day') return <div key={it.key} className="th-pday"><span>{dayLabel(it.at, now, t, locale)}</span></div>;

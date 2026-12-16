@@ -7,8 +7,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SEEN_DWELL_MS, SEEN_FLUSH_MS, SeenBatcher, inViewEnough } from '../../dashboard/src/hooks/useSeenPosts.js';
-import { feedInFront, firstUnreadRef, isNewView, streamItems, unreadSignature, withSeenHeld, type FeedPost } from '../../dashboard/src/components/threads/threadsModel.js';
+import { SEEN_DWELL_MS, SEEN_FLUSH_MS, SEEN_RETRIES, SEEN_RETRY_MS, SeenBatcher, inViewEnough } from '../../dashboard/src/hooks/useSeenPosts.js';
+import { feedInFront, firstUnreadRef, isNewView, kindLabel, streamItems, unreadSignature, withSeenCounted, withSeenHeld, type FeedPost } from '../../dashboard/src/components/threads/threadsModel.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = (rel: string) => readFileSync(join(here, '../../dashboard/src', rel), 'utf8');
@@ -34,7 +34,7 @@ describe('SeenBatcher', () => {
     b.show('c', 'id3');
     vi.advanceTimersByTime(SEEN_DWELL_MS / 2);
     b.hide('c');
-    vi.advanceTimersByTime(SEEN_DWELL_MS);
+    vi.advanceTimersByTime(SEEN_DWELL_MS / 2);
     expect(sent).toEqual([]);
     vi.advanceTimersByTime(SEEN_FLUSH_MS);
     expect(sent).toEqual([[{ ref: 'a', lastId: 'id1' }, { ref: 'b', lastId: 'id2' }]]);
@@ -69,9 +69,33 @@ describe('SeenBatcher', () => {
     b.dispose();
     expect(sent).toEqual([[{ ref: 'b', lastId: 'id2' }]]);
     b.forget(sent[0]!);
+    vi.advanceTimersByTime(SEEN_RETRY_MS);
     b.show('b', 'id2');
     vi.advanceTimersByTime(SEEN_DWELL_MS + SEEN_FLUSH_MS);
     expect(sent.length).toBe(2);
+  });
+
+  it('a read that keeps failing is retried 3 times with a growing wait, then left unread (review: no loop)', () => {
+    const sent: { ref: string; lastId: string }[][] = [];
+    const b = new SeenBatcher((items) => sent.push(items));
+    const round = () => { b.show('x', 'i1'); vi.advanceTimersByTime(SEEN_DWELL_MS + SEEN_FLUSH_MS); };
+    round();
+    expect(sent.length).toBe(1);
+    for (let n = 1; n <= SEEN_RETRIES; n++) {
+      b.forget(sent[sent.length - 1]!);
+      b.hide('x');
+      round();
+      expect(sent.length).toBe(n); // not yet: the wait is still running
+      vi.advanceTimersByTime(SEEN_RETRY_MS * 2 ** (n - 1));
+      b.hide('x');
+      round();
+      expect(sent.length).toBe(n + 1);
+    }
+    b.forget(sent[sent.length - 1]!);
+    vi.advanceTimersByTime(60_000);
+    b.hide('x');
+    round();
+    expect(sent.length).toBe(SEEN_RETRIES + 1);
   });
 });
 
@@ -145,5 +169,36 @@ describe('the wiring', () => {
     expect(inst).toContain('watching={feedInFront({ shown, phone, step, openRef, narrow: overlayNarrow })}');
     const hooks = src('hooks/useThreads.ts');
     expect(hooks).toMatch(/seen: \(items[^]*api\.ownerPost[^]*'\/threads\/read', \{ items \}/);
+  });
+});
+
+describe('the mark clears the moment a row is seen (owner 2026-12-16, "okunduğu işareti çok geç değişiyor")', () => {
+  it('a glance is enough and rows seen together go in one quick request', () => {
+    expect(SEEN_DWELL_MS).toBeLessThanOrEqual(400);
+    expect(SEEN_FLUSH_MS).toBeLessThanOrEqual(200);
+  });
+  it('the counts drop by what went read, before the server answers', () => {
+    const u = { count: 5, priority: false, channels: [
+      { id: 'design', name: 'design', purpose: '', archived: false, unread: 3 },
+      { id: 'growth', name: 'growth', purpose: '', archived: false, unread: 1 },
+    ] };
+    const next = withSeenCounted(u, [{ channel: 'design' }, { channel: 'design' }, { channel: null }]);
+    expect(next?.count).toBe(2);
+    expect(next?.channels.map((c) => c.unread)).toEqual([1, 1]);
+    expect(withSeenCounted(u, [{ channel: 'design' }, { channel: 'design' }, { channel: 'design' }, { channel: 'design' }])?.channels[0].unread).toBe(0);
+  });
+  it('the hook marks the cache on mutate, and restores from the server on a failed write', () => {
+    const src = readFileSync(join(here, '..', '..', 'dashboard', 'src', 'hooks', 'useThreads.ts'), 'utf8');
+    expect(src).toMatch(/onMutate: \(items\) => \{\s+const fresh = markSeenInCache\(qc, items\);/);
+    expect(src).toMatch(/onError: \(\) => \{\s+void qc\.invalidateQueries\(\{ queryKey: \['threads', 'feed'\] \}\);/);
+  });
+});
+
+describe('a post names only the kind he can act on (owner review, 16 Dec)', () => {
+  it('"Needs your yes" stays; Report, Announcement and Routine say nothing', () => {
+    const t = (k: string) => k;
+    expect(kindLabel('needs-yes', t)).toBe('threads.kind.needs-yes');
+    for (const k of ['report', 'announcement', 'routine'] as const) expect(kindLabel(k, t)).toBeNull();
+    expect(kindLabel(null, t)).toBeNull();
   });
 });

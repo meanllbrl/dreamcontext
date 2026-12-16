@@ -197,9 +197,10 @@ export function targetsPath(ref: string): string {
 
 export type Translate = (key: string) => string;
 
-/** "Report", "Announcement", "Needs your yes", "Routine" (owner-facing, translated). */
+/** The one kind a post names under it: "Needs your yes" (it asks him something). "Report",
+ *  "Announcement" and "Routine" say nothing he can act on: no label (owner review, 16 Dec). */
 export function kindLabel(kind: ThreadPostKind | null, t: Translate): string | null {
-  if (!kind) return null;
+  if (kind !== 'needs-yes') return null;
   return t(`threads.kind.${kind}`);
 }
 
@@ -918,4 +919,16 @@ export function feedInFront(v: { shown: boolean; phone: boolean; step: string; o
  *  again while it was there (`nonce`): the feed's "New" line and held rows start fresh. */
 export function isNewView(prev: { shown: boolean; nonce: number }, now: { shown: boolean; nonce: number }): boolean {
   return now.shown && (!prev.shown || prev.nonce !== now.nonce);
+}
+
+/** The unread summary less the posts that just went read (pure; the refetch brings the server's). */
+export function withSeenCounted(u: UnreadSummary | undefined, went: readonly { channel: string | null }[]): UnreadSummary | undefined {
+  if (!u) return u;
+  const per = new Map<string, number>();
+  for (const w of went) if (w.channel) per.set(w.channel, (per.get(w.channel) ?? 0) + 1);
+  return {
+    ...u,
+    count: Math.max(0, u.count - went.length),
+    channels: u.channels.map((c) => (per.has(c.id) ? { ...c, unread: Math.max(0, c.unread - (per.get(c.id) ?? 0)) } : c)),
+  };
 }

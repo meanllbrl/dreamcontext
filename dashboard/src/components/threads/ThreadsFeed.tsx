@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import { Fragment, useMemo, useRef, type ReactNode } from 'react';
 import { useSeenPosts, type SeenItem } from '../../hooks/useSeenPosts';
 import { useI18n } from '../../context/I18nContext';
 import { ThreadFace, ThreadPostMessage, type ThreadRowAuthor } from './ThreadMessage';
@@ -6,7 +6,7 @@ import {
   channelDisplay, fileCard, handedLine, hhmm, initials, isHidden, kindLabel, lastReplyLabel, ownerAuthor, postChannel, replyFoot, rowAuthor,
   firstUnreadRef, streamItems, tintSlot, unreadSignature, withSeenHeld, type ChannelSummary, type FeedAuthor, type FeedPost, type FeedReply,
 } from './threadsModel';
-import { followBottom, gliding } from '../../hooks/useChatScroller';
+import { useUnreadLanding } from '../../hooks/useChatScroller';
 
 /** A Threads author as a row's face and words (pure). */
 export function threadRowAuthor(author: FeedAuthor, project: string, t: (k: string) => string): ThreadRowAuthor {
@@ -74,9 +74,6 @@ function OwnerSent({ post }: { post: FeedPost }) {
   );
 }
 
-/** How close to the bottom still counts as "at the bottom" (a row's worth of slack). */
-const AT_BOTTOM_PX = 48;
-
 /**
  * The Threads feed (plan threads, W2; drawings 2 and 3): oldest at the top, newest at the bottom
  * (format decision), a day divider per day, one red "New" line above the first unread post, the
@@ -143,22 +140,10 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   if (newRef.current === null) newRef.current = firstUnreadRef(shown);
   const anchor = newRef.current;
   const items = useMemo(() => streamItems(shown, new Date(), t, locale, anchor), [shown, t, locale, anchor]);
-  // Was the view at the bottom before this render's posts landed? Read on every scroll, so the
-  // answer is the owner's, not the new content's.
-  const atBottom = useRef(true);
-  const filled = useRef(false);
   const lastRef = posts.reduce<string>((m, p) => (p.at > m ? p.at : m), '');
-  useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (!el || !lastRef) return;
-    // A phone glides to the new post once the feed was drawn (the one scroll engine).
-    if (!filled.current || atBottom.current) followBottom(el, { drawn: filled.current });
-    filled.current = true;
-  }, [lastRef]);
-  const onScroll = () => {
-    const el = scrollRef.current;
-    if (el) atBottom.current = gliding(el) || el.scrollHeight - el.scrollTop - el.clientHeight <= AT_BOTTOM_PX;
-  };
+  // Each opening lands on the "New" line, else at the newest end; later a new post follows only
+  // if he was at the bottom (the one opening, shared with the phone conversation).
+  const onScroll = useUnreadLanding(scrollRef, { last: lastRef, anchor, divider: '[data-testid="threads-new-line"]', epoch: viewEpoch });
   return (
     <div className="th-main-body">
       <div className="th-stream" ref={scrollRef} onScroll={onScroll} data-testid="threads-feed">

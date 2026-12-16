@@ -17,6 +17,9 @@ import {
   glideStep,
   gliding,
   noteViewEdge,
+  landAtUnread,
+  rowLandingTop,
+  UNREAD_LANDING_GAP_PX,
   scrollByPx,
   setScrollTop,
   viewEdgeOf,
@@ -32,6 +35,7 @@ const ALLOWLIST = [
   'dashboard/src/components/sleepy/ChatPane.tsx',
   'dashboard/src/components/threads/ThreadsFeed.tsx',
   'dashboard/src/components/threads/ThreadPanel.tsx',
+  'dashboard/src/components/threads/PhoneThreadsChat.tsx',
   'dashboard/src/components/agents/AgentsFeed.tsx',
   'dashboard/src/components/aiteam/TeamConversation.tsx',
   'dashboard/src/components/sleepy/super/PhoneSheet.tsx',
@@ -53,8 +57,40 @@ describe('one scroll engine (C4)', () => {
 
   it('the chat, Threads and the AI Team follow through the engine', () => {
     expect(read('dashboard/src/components/sleepy/ChatPane.tsx')).toContain('glideScrollTo(el, target,');
-    expect(read('dashboard/src/components/threads/ThreadsFeed.tsx')).toContain('followBottom(el, { drawn: filled.current })');
+    expect(read('dashboard/src/hooks/useChatScroller.ts')).toContain('if (atBottom.current) followBottom(el, { drawn: true });');
     expect(read('dashboard/src/components/aiteam/TeamConversation.tsx')).toContain('followBottom(el, { drawn: drawnRef.current });');
+  });
+});
+
+describe('a Threads opening lands on the first unread (owner 2026-12-16, "okunmadığım yerden başlamalı")', () => {
+  it('the New line sits just below the top; the browser clamps past the end', () => {
+    expect(rowLandingTop(0, 900, 100)).toBe(800 - UNREAD_LANDING_GAP_PX);
+    expect(rowLandingTop(200, 150, 100)).toBe(250 - UNREAD_LANDING_GAP_PX);
+    expect(rowLandingTop(0, 105, 100)).toBe(0);
+  });
+  const list = (scrollTop: number) => {
+    const el = { scrollTop, scrollHeight: 3000, clientHeight: 600, getBoundingClientRect: () => ({ top: 100 }) } as unknown as HTMLElement;
+    return el;
+  };
+  it('with a New line it lands there at once; without one, at the newest end', () => {
+    const el = list(0);
+    landAtUnread(el, { getBoundingClientRect: () => ({ top: 1100 }) } as unknown as Element);
+    expect(el.scrollTop).toBe(1000 - UNREAD_LANDING_GAP_PX);
+    const end = list(0);
+    landAtUnread(end, null);
+    expect(end.scrollTop).toBe(3000);
+  });
+  it('both Threads views open through the one hook, the channel feed and the phone conversation', () => {
+    expect(read('dashboard/src/components/threads/ThreadsFeed.tsx')).toContain(`useUnreadLanding(scrollRef, { last: lastRef, anchor, divider: '[data-testid="threads-new-line"]', epoch: viewEpoch })`);
+    expect(read('dashboard/src/components/threads/PhoneThreadsChat.tsx')).toContain(`useUnreadLanding(scrollRef, { last: row.at, anchor: pin?.ref ?? null, divider: '[data-testid="threads-chat-unread"]' })`);
+  });
+  it('an opening that found no New line lands on the first one that appears, until he scrolls (review r1: a cached all-read feed, then fresh unread posts)', () => {
+    const hook = read('dashboard/src/hooks/useChatScroller.ts');
+    expect(hook).toContain('bare.current = !line;');
+    expect(hook).toContain("if (bare.current && anchor) {");
+    // Only while the opening's fresh feed is on its way: later posts are live growth (stay at the bottom).
+    expect(hook).toContain('performance.now() - landedAt.current > BARE_WAIT_MS');
+    expect(hook).toMatch(/\['touchstart', 'wheel', 'pointerdown', 'keydown'\][\s\S]{0,120}bare|const mine = \(\) => \{ bare\.current = false; \};/);
   });
 });
 

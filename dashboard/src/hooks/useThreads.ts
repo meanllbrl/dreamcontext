@@ -4,7 +4,7 @@ import { api } from '../api/client';
 import { getChangeHub } from '../lib/changeFeedHub';
 import {
   detailPath, feedPath, targetsPath,
-  withCreatedChannel,
+  withCreatedChannel, withSeenCounted,
   type ChannelSel, type FeedFilterState, type FeedResult, type HandoffIntent, type ThreadDetail,
   type ThreadTarget, type UnreadSummary,
 } from '../components/threads/threadsModel';
@@ -152,16 +152,38 @@ export function useMarkThreadsSeen() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: threadsWrite.seen,
-    onSuccess: (_res, items) => {
-      const seen = new Map(items.map((i) => [i.ref, i.lastId]));
-      qc.setQueriesData<FeedResult>({ queryKey: ['threads', 'feed'] }, (f) => (f ? {
-        ...f,
-        posts: f.posts.map((p) => (p.unread && seen.has(p.ref) && p.lastId <= (seen.get(p.ref) ?? '') ? { ...p, unread: false } : p)),
-      } : f));
+    // The mark clears the moment the rows are seen, not a server round trip later: the rows go
+    // read in every cached feed and the window's counts drop by what went read (owner 2026-12-16,
+    // "Threads benim ekranda gördüklerim kadar okunmadığı işaretini güncellemeli").
+    onMutate: (items) => {
+      const fresh = markSeenInCache(qc, items);
+      if (fresh.length) qc.setQueryData<UnreadSummary>(keys.unread, (u) => withSeenCounted(u, fresh));
+    },
+    onSuccess: () => {
       void qc.invalidateQueries({ queryKey: keys.unread });
       announceThreadsChanged();
     },
+    // Not written: the server's own copy comes back (the rows stay unread there).
+    onError: () => {
+      void qc.invalidateQueries({ queryKey: ['threads', 'feed'] });
+      void qc.invalidateQueries({ queryKey: keys.unread });
+    },
   });
+}
+
+/** The seen rows go read in every cached feed; returns the posts that were unread (one per ref). */
+function markSeenInCache(qc: ReturnType<typeof useQueryClient>, items: readonly { ref: string; lastId: string }[]): { ref: string; channel: string | null }[] {
+  const seen = new Map(items.map((i) => [i.ref, i.lastId]));
+  const went = new Map<string, string | null>();
+  qc.setQueriesData<FeedResult>({ queryKey: ['threads', 'feed'] }, (f) => (f ? {
+    ...f,
+    posts: f.posts.map((p) => {
+      if (!p.unread || !seen.has(p.ref) || p.lastId > (seen.get(p.ref) ?? '')) return p;
+      went.set(p.ref, p.channel ?? null);
+      return { ...p, unread: false };
+    }),
+  } : f));
+  return [...went].map(([ref, channel]) => ({ ref, channel }));
 }
 
 export function useThreadSay() {
