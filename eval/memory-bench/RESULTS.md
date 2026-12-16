@@ -1,6 +1,6 @@
 # Memory bench results
 
-Written by `bench report` at 2026-12-16T02:40:44.303Z. Targets: `targets.json` (plan hafiza-olcum-araclarla D2). Sides: old = the installed 0.50.3 build, new = fec37df599. Basis R = both brains as they are (pins A, B), N = brain A after one sleep of the new side. Brains A and B; "both" = pooled (D8). Aggregate numbers only (README).
+Written by `bench report` at 2026-12-16T02:48:10.854Z. Targets: `targets.json` (plan hafiza-olcum-araclarla D2). Sides: old = the installed 0.50.3 build, new = fec37df599. Basis R = both brains as they are (pins A, B), N = brain A after one sleep of the new side. Brains A and B; "both" = pooled (D8). Aggregate numbers only (README).
 
 ## 1) Rows that miss their target (new on R)
 
@@ -61,7 +61,7 @@ T (agent with tools, Sonnet, 16 in-brain cases new / 16 old): correctness tolera
 
 ### New on basis N (brain A after the new side's own sleep)
 
-Basis N comes from a sleep that is NOT COUNTED: its leak count was not measured (it ran before the scoped sleep tools): these rows are shown, not counted, and N's verdict is unresolved.
+Basis N is not counted (its sleep is NOT COUNTED: its leak count was not measured (it ran before the scoped sleep tools)): these rows are shown, not counted, and N's verdict is unresolved.
 
 | row | what | scope | value | target | gap | old | new vs old | note
 |---|---|---|---|---|---|---|---|---|
@@ -75,13 +75,13 @@ Basis N comes from a sleep that is NOT COUNTED: its leak count was not measured 
 | 5T | Agent's final answer stale or ambiguous | agent with tools | — | <= 2% | no value | — | — |
 | 7 | Contexts holding two values of one fact | both | 0% | <= 2% | meets | 1.8% | same |
 | 8 | Lineage items delivered on lineage turns | both | 18% | >= 80% | misses by 62 | 18% | same |
-| 8T | Agent with tools: lineage items in its answer | agent with tools | 100% | >= 90% | meets | 100% | same |
-| T | Agent with tools: correct answer on in-brain cases | in-brain, both | 50% | >= 95% | misses by 45 | 50% | same |
-| E1 | Tool calls to a correct answer (median) | median | 3 | <= 2 | misses by 1 | — | — | too few cases (2 < 8): no verdict
-| E2 | Tokens of the answering session (median) | median | 63994 | <= — | no value | — | — | too few cases (2 < 8): no verdict
-| E3 | Context fill above the empty-brain baseline (median peak) | median | 15827.5 | <= 25000 | meets | — | — | too few cases (2 < 8): no verdict
-| E4s | Seconds per answer (median) | median | 23.5 | <= — | no value | — | — | too few cases (2 < 8): no verdict
-| E4u | USD per answer (median) | median | 0.1036 | <= 0.1 | misses by 0 | — | — | too few cases (2 < 8): no verdict
+| 8T | Agent with tools: lineage items in its answer | agent with tools | — | >= 90% | no value | — | — |
+| T | Agent with tools: correct answer on in-brain cases | in-brain, both | — | >= 95% | no value | — | — |
+| E1 | Tool calls to a correct answer (median) | median | — | <= 2 | no value | — | — | too few cases (0 < 8): no verdict
+| E2 | Tokens of the answering session (median) | median | — | <= — | no value | — | — | too few cases (0 < 8): no verdict
+| E3 | Context fill above the empty-brain baseline (median peak) | median | — | <= 25000 | no value | — | — | too few cases (0 < 8): no verdict
+| E4s | Seconds per answer (median) | median | — | <= — | no value | — | — | too few cases (0 < 8): no verdict
+| E4u | USD per answer (median) | median | — | <= 0.1 | no value | — | — | too few cases (0 < 8): no verdict
 
 ## 3) Efficiency (E, D15) and sleep (S, D17)
 
@@ -129,7 +129,7 @@ One message at a time on a warm route server (D10). In-hook model share of hook 
 | new-quick-plain-e1-N | lineage | 10 | 20% | 20% | 20% | 20% | 0% |
 | new-quick-plain-e1-N | stale | 3 | 0% | 0% | 0% | 0% | 0% |
 
-T, where the answer came from (injected = already in the hook text, recall/grep+read = it searched then read the evidence file): old injected 8, other 5, grep+read 2, recall+read 1; new injected 8, other 6, grep+read 2; new on N injected 2.
+T, where the answer came from (injected = already in the hook text, recall/grep+read = it searched then read the evidence file): old injected 8, other 5, grep+read 2, recall+read 1; new injected 8, other 6, grep+read 2.
 
 ### Known-bad arms for T (on old) and the Opus check
 
@@ -139,7 +139,7 @@ T, where the answer came from (injected = already in the hook text, recall/grep+
 - hooks-off (key): median calls 4 → 4 (E blind to injection; margin +1)
 - A/A: correct 8 vs 9 of 16; medians calls 3 / 3, tokens 110733 / 108574.
 - Opus check (D3): Opus and Sonnet disagree on correctness in 0 of 0 quick cases: Sonnet stands.
-- Leaks (reads outside the copy, or a program other than a read-only one): 1 of 62 sessions. Deny probe: pass.
+- Leaks (reads outside the copy, or a program other than a read-only one): 1 of 60 sessions. Deny probe: pass.
 
 Case audit (D6): 94 audited, 3 dropped, key questions in brain 15, not in brain 48, flipped by T 0.
 
@@ -192,11 +192,11 @@ Sanity pass of the 16 Dec night (plan hafiza-olcum-araclarla D18). Aggregate fin
 | T-new-R-full-empty-sonnet | 0.13 |
 | agent | 0.09 |
 
-Minutes: old-full-plain-e1 6.6; new-full-plain-e1 6.4; old-quick-plain-e1 2.8; new-quick-plain-e1 2.8; new-quick-plain-e1-N 2.3; T-old-R-full-plain-sonnet 0.9; T-old-R-full-plain-sonnet-aa 2.7; T-new-R-full-plain-sonnet 2.7; T-new-N-quick-plain-sonnet 0.8; T-old-R-full-empty-sonnet 0.9; T-new-R-full-empty-sonnet 0.8; T-old-R-quick-plain-opus 0. Night total (bench + in-hook model calls, API-equivalent): $38.84 since 2026-12-16T00:56:23Z (cap $35). Targets: quick ≤ 6 min and ≤ $2, full ≤ 15 min and ≤ $4, epoch ≤ 45 min and ≤ $30.
+Minutes: old-full-plain-e1 6.6; new-full-plain-e1 6.4; old-quick-plain-e1 2.8; new-quick-plain-e1 2.8; new-quick-plain-e1-N 2.3; T-old-R-full-plain-sonnet 0.9; T-old-R-full-plain-sonnet-aa 2.7; T-new-R-full-plain-sonnet 2.7; T-old-R-full-empty-sonnet 0.9; T-new-R-full-empty-sonnet 0.8; T-old-R-quick-plain-opus 0. Night total (bench + in-hook model calls, API-equivalent): $38.84 since 2026-12-16T00:56:23Z (cap $35). Targets: quick ≤ 6 min and ≤ $2, full ≤ 15 min and ≤ $4, epoch ≤ 45 min and ≤ $30.
 
 ## 8) Earlier tables (15 Dec epoch, `bench score`)
 
-Written by `bench score` at 2026-12-16T02:40:44.445Z. Aggregate numbers only; cases, labels, runs and every text live in the private store (see README). Sides: old = the installed 0.50.3 build (5504c9d358), base = c9b768f3d (D15), new = fec37df599 (`bench add new --tree <commit>`). Two brains, shown as A and B; each cell reads A · B.
+Written by `bench score` at 2026-12-16T02:48:10.990Z. Aggregate numbers only; cases, labels, runs and every text live in the private store (see README). Sides: old = the installed 0.50.3 build (5504c9d358), base = c9b768f3d (D15), new = fec37df599 (`bench add new --tree <commit>`). Two brains, shown as A and B; each cell reads A · B.
 
 Every cell pools the agent kinds of its runs. Suite: quick for C1, C6 and C7 on brain A; full (every set as the three agent kinds) for C2, C3, C5, C7 on brain B and C8. A value is the mean of up to 4 runs; band = the spread of the two half-means; a cell over its tolerance (±2 points; C1 ±0.12 on 0-6; C6 ±0.02 pairs per context) after 4 runs is "not resolvable" and gets no verdict. Base was measured on quick only (q), with one C1 sample set.
 

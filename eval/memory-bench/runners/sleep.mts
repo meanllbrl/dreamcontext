@@ -135,7 +135,8 @@ export async function runSleep(o: { side: string; brain: string; pinN: boolean; 
   console.log(JSON.stringify({ ...rec, agents: rec.agents.length }));
   if (o.pinN && !rec.failed) {
     // Basis N: the slept copy, frozen as a snapshot (same layout as R's), pinned in pins-N.json.
-    const id = `${o.brain}-N-${snap.hash}-${side.name}`;
+    // One id per sleep: re-pinning N drops every run measured on an older N (their snapshot no longer matches the pin).
+    const id = `${o.brain}-N-${snap.hash}-${side.name}-${Date.now().toString(36)}`;
     const dir = join(SCRATCH, 'snapshots', id);
     rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
     cpSync(w.proj, join(dir, 'proj'), { recursive: true, filter: (src) => !relative(w.proj, src).split(sep).some((seg) => DROP_SEGMENTS.has(seg)) }); cpSync(w.home, join(dir, 'home'), { recursive: true });
@@ -143,6 +144,7 @@ export async function runSleep(o: { side: string; brain: string; pinN: boolean; 
     const info: SnapshotInfo = { ...snap, id, proj: join(dir, 'proj'), ctx: join(dir, 'proj', '_dream_context'), home: join(dir, 'home'), createdAt: snap.createdAt };
     writeJson(join(dir, 'snapshot.json'), info);
     const pins = readJson<Record<string, string>>(join(STORE, 'pins-N.json'), {}); pins[o.brain] = id; writeJson(join(STORE, 'pins-N.json'), pins);
+    writeJson(join(STORE, 'results', `sleep-${side.name}-${o.brain}.json`), { ...rec, pinnedN: id });
     console.log(`basis N pinned: ${id}`);
   }
   return rec;

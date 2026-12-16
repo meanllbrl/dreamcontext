@@ -136,8 +136,9 @@ export async function writeReport(): Promise<void> {
   const S = { old: pooled(inj.old), new: pooled(inj.new), newN: pooled(inj.newQN) };
 
   // T runs (C1).
-  const T = (id: string) => agentRuns((r) => r.id === id)[0] ?? null;
-  const tr = { old: T('T-old-R-full-plain-sonnet'), aa: T('T-old-R-full-plain-sonnet-aa'), new: T('T-new-R-full-plain-sonnet'), newN: T('T-new-N-quick-plain-sonnet'),
+  // A basis-N run counts only when measured on the current N pin (every brain), like the injection runs.
+  const T = (id: string, basis = 'R') => { const r = agentRuns((x) => x.id === id)[0] ?? null; if (!r || basis !== 'N') return r; const pins = pinsOf('N'); const snaps = (r as any).snapshots as Record<string, string> | undefined; return snaps && Object.keys(snaps).length && Object.entries(snaps).every(([b, s]) => pins[b] === s) ? r : null; };
+  const tr = { old: T('T-old-R-full-plain-sonnet'), aa: T('T-old-R-full-plain-sonnet-aa'), new: T('T-new-R-full-plain-sonnet'), newN: T('T-new-N-quick-plain-sonnet', 'N'),
     oldEmpty: T('T-old-R-full-empty-sonnet'), newEmpty: T('T-new-R-full-empty-sonnet'), opus: T('T-old-R-quick-plain-opus') };
   const ts = Object.fromEntries(Object.entries(tr).map(([k, v]) => [k, tStats(v, agentLabel as any, linksOf)])) as Record<keyof typeof tr, TStats | null>;
   const base = (side: 'old' | 'new') => median((tr[side === 'old' ? 'oldEmpty' : 'newEmpty']?.results ?? []).map((x) => x.rec.peakContext));
@@ -198,6 +199,8 @@ export async function writeReport(): Promise<void> {
   // A sleep counts only when it did not fail AND its leak count was taken (a record from before the scoped tools has no
   // numeric `leaks`: unmeasured, so no S value and basis N built from it is not counted either).
   const sleepOk = (r: any): boolean => !!r && !r.failed && typeof r.leaks === 'number';
+  // Basis N counts only when the measured sleep built the CURRENT N pin (a re-run sleep without --pin-n opens nothing).
+  const nOk = (r: any): boolean => sleepOk(r) && !!r.pinnedN && pinsOf('N')[A] === r.pinnedN;
   const sleepState = (r: any): string => (!r ? 'not run' : r.failed ? 'FAILED run, no value' : typeof r.leaks !== 'number' ? 'NOT COUNTED: its leak count was not measured (it ran before the scoped sleep tools)' : `leaks ${r.leaks}`);
   const sn = readJson<any>(join(STORE, 'results', `sleep-new-${A}.json`), null);
   const sb = readJson<any>(join(STORE, 'results', `sleep-b8-${A}.json`), null);
@@ -224,7 +227,7 @@ export async function writeReport(): Promise<void> {
   ];
 
   const qNew = quality('new'); const eNew = efficiency('new'); const qN = quality('newN'); const eN = efficiency('newN');
-  const verdictN = ts.newN ? (sleepOk(sn) ? efficiencyVerdict(qN, eN) : 'unresolved') : null;
+  const verdictN = ts.newN || inj.newQN ? (nOk(sn) ? efficiencyVerdict(qN, eN) : 'unresolved') : null;
   const r1New = row1(inj.newQ); const r1N = row1(inj.newQN);
   const all = [...r1New, ...row4, ...qNew, ...eNew, ...sleep, ...lk];
 
@@ -246,7 +249,7 @@ export async function writeReport(): Promise<void> {
   O.push('## 2) Quality: rows 1-8 and T', '');
   O.push(...head, ...r1New.map((c) => line(c)), ...row4.map((c) => line(c, false)), ...qNew.map((c) => line(c)), '');
   O.push(`T (agent with tools, Sonnet, ${ts.new?.n ?? 0} in-brain cases new / ${ts.old?.n ?? 0} old): correctness tolerance from the A/A pair = ${r1(aaTolPts)} points; differences under it are below T's resolution (D4/D5). Rows 2 and 3 count audited in-brain cases only; 5 and 8 audited ok cases.`, '');
-  if (inj.newQN || ts.newN) { O.push(`### New on basis N (brain ${L(A)} after the new side's own sleep)`, '', ...(sleepOk(sn) ? [] : [`Basis N comes from a sleep that is ${sleepState(sn)}: these rows are shown, not counted, and N's verdict is unresolved.`, '']), ...head, ...r1N.filter((c) => c.scope === 'super' || c.scope === 'codex').map((c) => line(c)), ...qN.map((c) => line(c)), ...eN.map((c) => line(c)), ''); }
+  if (inj.newQN || ts.newN) { O.push(`### New on basis N (brain ${L(A)} after the new side's own sleep)`, '', ...(nOk(sn) ? [] : [`Basis N is not counted (${sleepOk(sn) ? 'the measured sleep did not build the current N pin' : `its sleep is ${sleepState(sn)}`}): these rows are shown, not counted, and N's verdict is unresolved.`, '']), ...head, ...r1N.filter((c) => c.scope === 'super' || c.scope === 'codex').map((c) => line(c)), ...qN.map((c) => line(c)), ...eN.map((c) => line(c)), ''); }
 
   O.push('## 3) Efficiency (E, D15) and sleep (S, D17)', '');
   O.push(...head, ...eNew.map((c) => line(c)), ...sleep.map((c) => line(c)), '');

@@ -22,7 +22,7 @@ import { budget, checkLimitOf, UsageLimit } from '../lib/spend.mts';
 export type TSet = 'key' | 'lineage' | 'stale' | 'nib';
 export interface TCase { id: string; brain: string; set: TSet; question: string; evidence: string | null }
 export interface TResult { case: string; brain: string; set: TSet; evidence: string | null; rec: AgentRecord; hookFiles: string[]; ssChars: number; upsChars: number; evidenceInjected: boolean; evidenceRead: boolean; foundBy: string; leak: boolean }
-export interface TRun { id: string; side: string; sideCommit: string; basis: string; suite: string; arm: string | null; model: string; empty: boolean; at: string; minutes: number; usd: number; results: TResult[]; guard: any; skipped?: string }
+export interface TRun { id: string; side: string; sideCommit: string; basis: string; suite: string; arm: string | null; model: string; empty: boolean; at: string; minutes: number; usd: number; results: TResult[]; guard: any; skipped?: string; snapshots?: Record<string, string> }
 
 export const SUFFIX = 'Answer from this project\'s memory. End with one line starting ANSWER:';
 export const T_ARMS = ['drop-needed', 'strip-chain', 'strip-supersede', 'hooks-off'];
@@ -130,6 +130,7 @@ export async function runAgent(o: { side: string; basis: string; suite: 'quick' 
   for (const brain of o.brains) {
     if (stop) break;
     const snap = basisSnapshot(brain, o.basis);
+    run.snapshots = { ...(run.snapshots ?? {}), [brain]: snap.id }; // the report counts a basis-N run only on the current N pin
     // The draw is always R's (D4): on N the same cases, so a case whose evidence the sleep moved or removed is asked
     // anyway and counts against N, never drops out.
     let cases = tCases(brain, o.suite, basisSnapshot(brain, 'R').ctx, undefined, !o.arm && !o.empty && !o.tag && o.side === 'old').filter((c) => (!o.only || o.only.includes(c.id)) && !done.has(c.id));
