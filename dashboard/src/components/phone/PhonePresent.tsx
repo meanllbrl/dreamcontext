@@ -181,6 +181,7 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
   const pages = useMemo(() => (paged ? pagesAround(p.cards, at) : []), [paged, p.cards, at]);
   // Only a picture zooms (its own two-finger zoom, iOS Photos style); the page never does.
   const zoomable = paged && p.cards[at]?.kind === 'image';
+  const shownPath = p.cards[at]?.path;
   const canShare = shareable ?? canShareFiles(typeof navigator !== 'undefined' ? (navigator as ShareNav) : undefined);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -217,7 +218,8 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
     tr.querySelectorAll<HTMLElement>(':scope > section').forEach((s) => { s.style.transition = ''; s.style.transform = ''; });
     // A page that left the screen stays drawn as a neighbour: what it was playing stops with it.
     tr.querySelectorAll<HTMLMediaElement>(':scope > [data-place] :is(video, audio)').forEach((m) => { if (!m.paused) m.pause(); });
-  }, [at, layout]);
+    // The shown file's path too: a new presentation replacing the open one keeps `at` at 0.
+  }, [at, layout, shownPath]);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -292,7 +294,7 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
       }
       if (e.touches.length !== 1) return;
       // Zoomed in: the finger pans the picture, never the pages.
-      if (zoom.current.s > 1.01) {
+      if (zoom.current.s > 1.01 && live.current.zoomable) {
         pinch = null;
         pan = { x: e.touches[0].clientX, y: e.touches[0].clientY };
         return;

@@ -20,6 +20,7 @@ function fakeDoc() {
   const ls: L[] = [];
   return {
     ls,
+    body: { hasAttribute: (a: string) => a === 'data-phone-glass' },
     addEventListener: (type: string, fn: (e: unknown) => void, opts: unknown) => ls.push({ type, fn, opts }),
     fire(type: string, e: { target?: unknown; touches?: unknown[]; cancelable?: boolean }) {
       let prevented = false;
@@ -103,5 +104,20 @@ describe('the phone viewer zooms a picture itself', () => {
   it('the stage owns the fingers only on a picture, with touch-action none', () => {
     expect(read('dashboard/src/components/phone/PhonePresent.tsx')).toMatch(/data-pinch-owner=\{zoomable \? 'true' : undefined\}/);
     expect(read('dashboard/src/components/phone/phoneChat.css')).toMatch(/\.pg-present-stage\[data-pinch-owner\]\s*\{\s*touch-action:\s*none/);
+  });
+
+  it('a zoom never outlives its picture: the reset follows the shown file, a pan needs a picture', () => {
+    const src = read('dashboard/src/components/phone/PhonePresent.tsx');
+    // A new presentation replacing the open one keeps `at` at 0: the path is what changes.
+    expect(src).toMatch(/\}, \[at, layout, shownPath\]\);/);
+    expect(src).toContain('zoom.current.s > 1.01 && live.current.zoomable');
+  });
+});
+
+describe('the desktop dashboard (no phone face) keeps its pinch, on an iPad too', () => {
+  it('nothing is refused without body[data-phone-glass]', () => {
+    const doc = { ...fakeDoc(), body: { hasAttribute: () => false } };
+    installNoPagePinch(doc as unknown as Document, IPHONE, undefined);
+    expect(doc.fire('gesturestart', { target: el(false) })).toBe(false);
   });
 });

@@ -36,7 +36,8 @@ export function installNoPagePinch(doc: Document = document, nav: Nav = navigato
   // browser on every engine. WebKit also fires its own gesture events: refused unless a zooming
   // surface took them. Never a non-passive touchmove on the document: that makes every scroll wait
   // for the main thread (measured stalls on the iPhone, knowledge ios-simulator-phone-verification).
-  const gesture = (e: Event) => { if (!ownsPinch(e.target)) e.preventDefault(); };
+  // The phone face only (body[data-phone-glass]): the desktop dashboard on an iPad keeps its zoom.
+  const gesture = (e: Event) => { if (doc.body?.hasAttribute?.('data-phone-glass') && !ownsPinch(e.target)) e.preventDefault(); };
   for (const t of ['gesturestart', 'gesturechange']) doc.addEventListener(t, gesture, { passive: false });
 }
 
