@@ -37,7 +37,9 @@ export function ownershipCheck(sinceMs: number, marker = 'mbench-'): GuardResult
     }
   };
   for (const b of Object.values(BRAINS)) {
-    look(changedFiles(b.project, sinceMs, ['.git/objects', 'node_modules', '_dream_context/media', '_dream_context/whiteboards', '_dream_context/.embeddings', 'workspace', '_dream_context/workspace']));
+    // `.recall-cache` is derived from the brain's own files: the owner's live CLI re-caches a task file that quotes
+    // the bench's paths (this job's own notes). A real leak lands in a source file, which is scanned.
+    look(changedFiles(b.project, sinceMs, ['.git/objects', 'node_modules', '_dream_context/media', '_dream_context/whiteboards', '_dream_context/.embeddings', '_dream_context/.recall-cache', 'workspace', '_dream_context/workspace']));
   }
   // The bench's own private store (when it lives under the real ~/.dreamcontext) is where it is meant to write.
   const store = relative(join(REAL_HOME, '.dreamcontext'), STORE);
