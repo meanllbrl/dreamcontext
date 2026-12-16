@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import { BRAINS, REAL_HOME, SCRATCH, readJson, writeJson } from './core.mts';
 
 const KEEP_DIRS = ['core', 'knowledge', 'state', 'people', 'theses', 'lab/insights', 'agents', 'automations', 'overrides', 'council'];
-const DROP_SEGMENTS = new Set(['tmp', 'media', 'assets', 'whiteboards', 'workspace', 'inbox', 'marketing', 'social', 'ads', 'apps',
+export const DROP_SEGMENTS = new Set(['tmp', 'media', 'assets', 'whiteboards', 'workspace', 'inbox', 'marketing', 'social', 'ads', 'apps',
   '.embeddings', '.recall-cache', '.obsidian', '.git', 'archive-media', 'cache', 'output', 'threads', 'hitl',
   '.conflicts', '.context-watch', '.handoff-requests', '.super', 'node_modules']);
 const DROP_FILE = /(^\.env)|secret|token|credential|\.pem$|\.key$|\.p12$|\.db$|\.sqlite|\.tasks-sync\.json$|\.foreign-|\.bak$|\.pre-migrate$|\.lock$|\.tmp$/i;

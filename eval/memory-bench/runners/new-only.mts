@@ -13,7 +13,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BENCH, NODE, SCRATCH, benchEnv, guardBin, pool, readJson, sha, spent, tsxCli, writeJson, STORE } from '../lib/core.mts';
+import { BENCH, NODE, SCRATCH, benchEnv, guardBin, killGroup, pool, readJson, sha, spent, tsxCli, writeJson, STORE } from '../lib/core.mts';
 import { getSide, type Side } from '../lib/sides.mts';
 import { envFor, loadCases, pinnedSnapshot, sideCli, startRoute } from '../lib/run.mts';
 import { workCopy } from '../lib/snapshot.mts';
@@ -313,9 +313,9 @@ async function coordinator(side: Side, w: { proj: string; home: string; dir: str
   const args = ['-p', '--model', 'opus', '--output-format', 'json', '--no-session-persistence', '--setting-sources', '', '--strict-mcp-config',
     '--allowedTools', 'Bash(dreamcontext:*) Read Edit Write Glob Grep', '--permission-mode', 'acceptEdits'];
   const r = await new Promise<{ out: string }>((res) => {
-    const p = spawn(join(guardBin(), 'claude'), args, { cwd: w.proj, env: { ...env, PATH: `${bin}:${guardBin()}:${process.env.PATH}` }, stdio: ['pipe', 'pipe', 'pipe'] });
+    const p = spawn(join(guardBin(), 'claude'), args, { cwd: w.proj, env: { ...env, PATH: `${bin}:${guardBin()}:${process.env.PATH}` }, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     let out = ''; p.stdout.on('data', (b) => { out += b; });
-    const kill = setTimeout(() => p.kill('SIGKILL'), killMs ?? 20 * 60_000);
+    const kill = setTimeout(() => killGroup(p, 'SIGKILL'), killMs ?? 20 * 60_000);
     p.on('close', () => { clearTimeout(kill); res({ out }); });
     p.stdin.end(prompt);
   });

@@ -9,7 +9,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { BRAINS, SCRATCH, STORE, guardBin, pool, readJson, sha, writeJson } from '../lib/core.mts';
+import { BRAINS, SCRATCH, STORE, guardBin, killGroup, pool, readJson, sha, writeJson } from '../lib/core.mts';
 import { getSide, type Side } from '../lib/sides.mts';
 import { loadCases, pinnedSnapshot, startRoute } from '../lib/run.mts';
 import { workCopy, type SnapshotInfo } from '../lib/snapshot.mts';
@@ -70,11 +70,11 @@ function cloneCase(base: { dir: string }, name: string): { dir: string; proj: st
 export function runClaude(args: string[], prompt: string, cwd: string, env: NodeJS.ProcessEnv, timeoutMs = 300_000): Promise<{ out: string; err: string; ms: number }> {
   return new Promise((res) => {
     const t0 = Date.now();
-    const p = spawn(join(guardBin(), 'claude'), args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const p = spawn(join(guardBin(), 'claude'), args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     let out = ''; let err = '';
     p.stdout.on('data', (b) => { out += b; });
     p.stderr.on('data', (b) => { err += b; });
-    const kill = setTimeout(() => { p.kill('SIGTERM'); setTimeout(() => p.kill('SIGKILL'), 3000); }, timeoutMs);
+    const kill = setTimeout(() => { killGroup(p, 'SIGTERM'); setTimeout(() => killGroup(p, 'SIGKILL'), 3000); }, timeoutMs);
     p.on('close', () => { clearTimeout(kill); res({ out, err, ms: Date.now() - t0 }); });
     p.stdin.end(prompt);
   });
@@ -130,7 +130,9 @@ export async function runAgent(o: { side: string; basis: string; suite: 'quick' 
   for (const brain of o.brains) {
     if (stop) break;
     const snap = basisSnapshot(brain, o.basis);
-    let cases = tCases(brain, o.suite, snap.ctx, undefined, !o.arm && !o.empty && !o.tag && o.side === 'old').filter((c) => (!o.only || o.only.includes(c.id)) && !done.has(c.id));
+    // The draw is always R's (D4): on N the same cases, so a case whose evidence the sleep moved or removed is asked
+    // anyway and counts against N, never drops out.
+    let cases = tCases(brain, o.suite, basisSnapshot(brain, 'R').ctx, undefined, !o.arm && !o.empty && !o.tag && o.side === 'old').filter((c) => (!o.only || o.only.includes(c.id)) && !done.has(c.id));
     if (o.arm === 'drop-needed' || o.arm === 'hooks-off') cases = cases.filter((c) => c.set === 'key');
     if (o.arm === 'strip-chain') cases = cases.filter((c) => c.set === 'lineage');
     if (o.arm === 'strip-supersede') cases = cases.filter((c) => c.set === 'stale');

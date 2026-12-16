@@ -8,7 +8,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BENCH, SCRATCH, askJson, benchEnv, pool, quote, readJson, setSpendTag, sha, tsxCli, writeJson, STORE, BRAINS } from './core.mts';
+import { BENCH, SCRATCH, askJson, benchEnv, killGroup, pool, quote, readJson, setSpendTag, sha, tsxCli, writeJson, STORE, BRAINS } from './core.mts';
 import { parseTurn } from './parse.mts';
 import { getSide, type Side } from './sides.mts';
 import { snapshot, workCopy, type SnapshotInfo } from './snapshot.mts';
@@ -104,11 +104,11 @@ export function envFor(home: string, proj: string, kind: Kind, port: number, bra
 function proc(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; input?: string; timeoutMs?: number }): Promise<{ out: string; err: string; code: number | null; ms: number }> {
   return new Promise((res) => {
     const t0 = Date.now();
-    const p = spawn(process.execPath, argv, { cwd: opts.cwd, env: opts.env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const p = spawn(process.execPath, argv, { cwd: opts.cwd, env: opts.env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     let out = ''; let err = '';
     p.stdout.on('data', (b) => { out += b; });
     p.stderr.on('data', (b) => { err += b; });
-    const kill = setTimeout(() => p.kill('SIGKILL'), opts.timeoutMs ?? 120_000);
+    const kill = setTimeout(() => killGroup(p, 'SIGKILL'), opts.timeoutMs ?? 120_000);
     p.on('close', (code) => { clearTimeout(kill); res({ out, err, code, ms: Date.now() - t0 }); });
     p.stdin.end(opts.input ?? '');
   });

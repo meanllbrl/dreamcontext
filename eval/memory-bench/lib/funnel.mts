@@ -5,7 +5,8 @@
 //   S2 f among the logged shortlist keys (what the judge reads)  ·  S3 f among the delivered paths  ·  S4 the
 //   delivered text states the answer (the row-2 / lineage / stale label). Plus "already in session start".
 // `bench funnel --run <run id>` writes results/funnel-<run>.json and prints each stage as a share of S0.
-import { existsSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { SCRATCH, STORE, getLabel, readJson, writeJson } from './core.mts';
 import { getSide } from './sides.mts';
@@ -47,7 +48,11 @@ export async function runFunnel(o: { run: string }): Promise<any> {
     const logf = join(SCRATCH, 'work', `${r.id}-${b.brain}`, 'shortlists.jsonl');
     const lines = existsSync(logf) ? readFileSync(logf, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean) : [];
     const ssText = (b.sessionStart ?? []).filter((s) => s.surface === 'super').map((s) => loadText(s.textHash)).join('\n');
-    const route = await startRoute(side, snap.ctx, snap.home, null);
+    // The route server writes its corpus cache beside the brain: never into the pinned snapshot, so a clone.
+    const wdir = join(SCRATCH, 'work', `funnel-${r.id}-${b.brain}`);
+    rmSync(wdir, { recursive: true, force: true }); mkdirSync(wdir, { recursive: true });
+    for (const [from, to] of [[snap.proj, 'proj'], [snap.home, 'home']]) if (spawnSync('cp', ['-c', '-R', from, join(wdir, to)]).status !== 0) cpSync(from, join(wdir, to), { recursive: true });
+    const route = await startRoute(side, join(wdir, 'proj', '_dream_context'), join(wdir, 'home'), null);
     try {
       const srcOf: Record<string, string> = { real: 'key', lineage: 'lineage', negative: 'stale' };
       for (const [src, set] of Object.entries(srcOf)) {

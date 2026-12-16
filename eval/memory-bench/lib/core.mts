@@ -154,6 +154,13 @@ export const spent = (): number => spentThisProcess;
 let spendTag = '';
 export const setSpendTag = (t: string): void => { spendTag = t; };
 
+/** Signal a child spawned `detached` AND everything it started: the guard shim runs claude as its own child, so a
+ *  signal to the shim alone would orphan claude (still billing, still holding the pipe the runner waits on). */
+export function killGroup(p: { pid?: number; kill: (s: NodeJS.Signals) => boolean }, sig: NodeJS.Signals): void {
+  try { if (p.pid) { process.kill(-p.pid, sig); return; } } catch { /* group gone or not a leader */ }
+  try { p.kill(sig); } catch { /* already gone */ }
+}
+
 /** One `claude -p` call, no tools, no hooks, no MCP, no session file; cwd an empty private folder. */
 export function askModel(model: 'haiku' | 'sonnet', prompt: string, purpose: string): Promise<ModelAnswer> {
   const cwd = join(SCRATCH, 'model-cwd');
@@ -163,11 +170,11 @@ export function askModel(model: 'haiku' | 'sonnet', prompt: string, purpose: str
   return new Promise((done) => {
     const t0 = Date.now();
     const env = benchEnv(join(SCRATCH, 'model-home'), { MEMORY_BENCH_CALL_TAG: 'bench' });
-    const p = spawn(join(guardBin(), 'claude'), args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const p = spawn(join(guardBin(), 'claude'), args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     let out = ''; let err = '';
     p.stdout.on('data', (b) => { out += b; });
     p.stderr.on('data', (b) => { err += b; });
-    const kill = setTimeout(() => p.kill('SIGKILL'), 240_000);
+    const kill = setTimeout(() => killGroup(p, 'SIGKILL'), 240_000);
     p.on('close', () => {
       clearTimeout(kill);
       let text = ''; let usd = 0; let ok = false;

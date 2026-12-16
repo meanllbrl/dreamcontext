@@ -30,6 +30,15 @@ export function allowedTools(proj: string): string {
   return rules.join(' ');
 }
 
+/** The bench sleep's allow list: Read/Grep/Glob/Edit/Write only under the given roots (the copy and its fake HOME),
+ *  Bash only `dreamcontext`, Task. Run with `--permission-mode dontAsk`, so anything else is refused, never asked. */
+export function sleepAllowedTools(roots: string[]): string {
+  const rules: string[] = [];
+  for (const r of roots) for (const p of spellings(r)) for (const t of ['Read', 'Grep', 'Glob', 'Edit', 'Write']) rules.push(`${t}(/${p}/**)`);
+  rules.push('Bash(dreamcontext:*)', 'Bash(dreamcontext *)', 'Task');
+  return rules.join(' ');
+}
+
 /** The claude argv of one T case (cwd = the copy's project dir). */
 export function agentArgs(proj: string, model: string, maxTurns = 12): string[] {
   return ['-p', '--model', model, '--output-format', 'stream-json', '--verbose', '--setting-sources', 'project',
@@ -89,7 +98,7 @@ export interface AgentRecord {
   leaks: string[]; attemptsOutside: string[]; skills: string[] | null; hooksSeen: string[]; error: string | null;
 }
 
-const PATH_KEYS: Record<string, string[]> = { Read: ['file_path'], Grep: ['path'], Glob: ['path'] };
+const PATH_KEYS: Record<string, string[]> = { Read: ['file_path'], Edit: ['file_path'], Write: ['file_path'], MultiEdit: ['file_path'], NotebookEdit: ['notebook_path'], Grep: ['path'], Glob: ['path'] };
 
 /** Where a tool_use points: its path argument (relative = under cwd). Glob's absolute pattern counts too. */
 export function toolPath(name: string, input: any, cwd: string): string | null {
@@ -113,7 +122,7 @@ export function bashAllowed(cmd: string): boolean {
 }
 
 /** Read-only programs Claude Code itself lets run in the working directory (no write, no network). */
-const RO = new Set(['cd', 'ls', 'pwd', 'echo', 'cat', 'head', 'tail', 'grep', 'rg', 'wc', 'sed', 'find', 'sort', 'uniq', 'cut', 'tr', 'awk', 'dreamcontext', 'true', 'test', '[']);
+const RO = new Set(['cd', 'ls', 'pwd', 'which', 'echo', 'cat', 'head', 'tail', 'grep', 'rg', 'wc', 'sed', 'find', 'sort', 'uniq', 'cut', 'tr', 'awk', 'dreamcontext', 'true', 'test', '[']);
 
 /** A Bash command that is NOT a leak although not `dreamcontext` alone: every segment runs a read-only program (or
  *  the side's CLI), nothing substitutes a command, no `sed -i` / `find -exec|-delete` / output redirect into a file,
@@ -121,6 +130,8 @@ const RO = new Set(['cd', 'ls', 'pwd', 'echo', 'cat', 'head', 'tail', 'grep', 'r
 export function bashInsideReadOnly(cmd: string, root: string): boolean {
   const c = cmd.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, (q) => q.replace(/[;&|<>`$()]/g, ' '));
   if (/(^|\s)(\d?>{1,2})\s*(?!&|\/dev\/null)\S/.test(c.replace(/\d?>&\d/g, ''))) return false;
+  // The shell expands `~` only unquoted: a quoted "~%80" in a note is text, an unquoted ~ goes home.
+  if (/(^|[\s=:])~/.test(cmd.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, '""'))) return false;
   // A command substitution is checked like any other segment: its program must be read-only too.
   for (const seg of c.replace(/\$\(|`|\)/g, ';').split(/&&|\|\||[;|\n]/)) {
     const w = seg.trim().replace(/^(\w+=\S*\s*)+/, '').split(/\s+/).filter(Boolean);
@@ -128,12 +139,13 @@ export function bashInsideReadOnly(cmd: string, root: string): boolean {
     const prog = w[0].replace(/^.*\//, '');
     if (!RO.has(prog)) return false;
     if (prog === 'cd' && w.length === 1) return false; // `cd` alone goes home, outside the copy
-    if (w.some((x) => /^~/.test(x) || /(^|\/)\.\.(\/|$)/.test(x))) return false; // home or a step up may leave the copy
+    if (w.some((x) => /(^|\/)\.\.(\/|$)/.test(x))) return false; // a step up may leave the copy
     if (prog === 'sed' && w.some((x) => /^-i/.test(x))) return false;
     if (prog === 'find' && w.some((x) => /^-(exec|execdir|delete|ok|fprint)/.test(x))) return false;
   }
   const paths = cmd.match(/(?:^|[\s'"=])(~\/[^\s'";|&]*|\/[^\s'";|&]+)/g) ?? [];
-  return paths.map((p) => p.replace(/^[\s'"=]/, '')).every((p) => p === '/dev/null' || (!p.startsWith('~') && inside(p, root)));
+  // A bare '/' is prose ("a / b" in a quoted note), not a path: it names no file.
+  return paths.map((p) => p.replace(/^[\s'"=]/, '')).every((p) => p === '/' || p === '/dev/null' || (!p.startsWith('~') && inside(p, root)));
 }
 
 export function parseAnswerLine(text: string): string | null {

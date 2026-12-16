@@ -145,36 +145,40 @@ export async function writeReport(): Promise<void> {
   const aaBand = (k: keyof TStats) => (ts.old && ts.aa && typeof ts.old[k] === 'number' && typeof ts.aa[k] === 'number' ? Math.abs((ts.old[k] as number) - (ts.aa[k] as number)) : 0);
   const e3Band = ts.old && ts.aa ? Math.abs((e3(ts.old, 'old') ?? 0) - (e3(ts.aa, 'old') ?? 0)) : 0;
 
-  // Quality cells per side (new on R, new on N) vs old on R.
+  // Quality cells per side vs old on R. N is compared only on the cases it ran (old's results on the same ids, same
+  // brains); its injection run is another suite on one brain, so those rows have no old value (not a matched pair).
+  const oldOn = (key: 'new' | 'newN'): TStats | null => { if (key === 'new') return ts.old; const ids = new Set((tr.newN?.results ?? []).map((x) => x.case)); return tr.old ? tStats({ ...tr.old, results: tr.old.results.filter((x) => ids.has(x.case)) }, agentLabel as any, linksOf) : null; };
   const quality = (key: 'new' | 'newN'): Cell[] => {
-    const s = S[key]; const st = ts[key]; const cells: Cell[] = [];
-    cells.push(judge('2', 'in-brain key, both', s?.c2 ? (s.c2 as any).yes : null, S.old?.c2 ? (S.old.c2 as any).yes : null, 2));
-    cells.push(judge('3', 'in-brain, both', s?.c3.neededRecall ?? null, S.old?.c3.neededRecall ?? null, 2));
-    cells.push(judge('5', 'both', s?.c5.staleServed ?? null, S.old?.c5.staleServed ?? null, 2));
-    cells.push(judge('5T', 'agent with tools', st?.staleShare ?? null, ts.old?.staleShare ?? null, aaTolPts));
-    cells.push(judge('7', 'both', s?.c7.conflictShare ?? null, S.old?.c7.conflictShare ?? null, 2));
-    cells.push(judge('8', 'both', s?.c8.lineage ?? null, S.old?.c8.lineage ?? null, 2));
-    cells.push(judge('8T', 'agent with tools', st?.linItems ?? null, ts.old?.linItems ?? null, aaTolPts));
-    cells.push(judge('T', 'in-brain, both', st?.correctPct ?? null, ts.old?.correctPct ?? null, aaTolPts));
+    const s = S[key]; const st = ts[key]; const cells: Cell[] = []; const oT = oldOn(key); const oS = key === 'new' ? S.old : null;
+    cells.push(judge('2', 'in-brain key, both', s?.c2 ? (s.c2 as any).yes : null, oS?.c2 ? (oS.c2 as any).yes : null, 2));
+    cells.push(judge('3', 'in-brain, both', s?.c3.neededRecall ?? null, oS?.c3.neededRecall ?? null, 2));
+    cells.push(judge('5', 'both', s?.c5.staleServed ?? null, oS?.c5.staleServed ?? null, 2));
+    cells.push(judge('5T', 'agent with tools', st?.staleShare ?? null, oT?.staleShare ?? null, aaTolPts));
+    cells.push(judge('7', 'both', s?.c7.conflictShare ?? null, oS?.c7.conflictShare ?? null, 2));
+    cells.push(judge('8', 'both', s?.c8.lineage ?? null, oS?.c8.lineage ?? null, 2));
+    cells.push(judge('8T', 'agent with tools', st?.linItems ?? null, oT?.linItems ?? null, aaTolPts));
+    cells.push(judge('T', 'in-brain, both', st?.correctPct ?? null, oT?.correctPct ?? null, aaTolPts));
     return cells;
   };
   const efficiency = (key: 'new' | 'newN'): Cell[] => {
-    const st = ts[key];
+    const st = ts[key]; const oT = oldOn(key);
     return [
-      judge('E1', 'median', st?.e1 ?? null, ts.old?.e1 ?? null, aaBand('e1')),
-      judge('E2', 'median', st?.e2 ?? null, ts.old?.e2 ?? null, aaBand('e2')),
-      judge('E3', 'median', e3(st, 'new'), e3(ts.old, 'old'), e3Band),
-      judge('E4s', 'median', st?.e4s ?? null, ts.old?.e4s ?? null, aaBand('e4s')),
-      judge('E4u', 'median', st?.e4u ?? null, ts.old?.e4u ?? null, aaBand('e4u')),
+      judge('E1', 'median', st?.e1 ?? null, oT?.e1 ?? null, aaBand('e1')),
+      judge('E2', 'median', st?.e2 ?? null, oT?.e2 ?? null, aaBand('e2')),
+      judge('E3', 'median', e3(st, 'new'), e3(oT, 'old'), e3Band),
+      judge('E4s', 'median', st?.e4s ?? null, oT?.e4s ?? null, aaBand('e4s')),
+      judge('E4u', 'median', st?.e4u ?? null, oT?.e4u ?? null, aaBand('e4u')),
     ];
   };
 
   // Row 1 (coverage per surface, the worse brain) and 1u (zero-tool answers) from the quick runs' session starts.
   const nQ = Object.keys(readJson<any>(join(STORE, 'cases', 'zero-tool.json'), { brains: {} }).brains?.[A]?.gold ?? {}).length || 6;
   const surfaces = ['super', 'child', 'member', 'codex'];
-  const cov = (r: RunRecord | null, s: string) => { const xs = (r?.brains ?? []).map((b) => { const h = b.sessionStart.find((x) => x.surface === s)?.textHash; return h ? coverageOf(b.brain, h) : null; }).filter((x): x is number => x !== null); return xs.length ? Math.min(...xs) * 100 : null; };
-  const und = (r: RunRecord | null, s: string) => { const xs = (r?.brains ?? []).map((b) => scoreRun(r!, b.brain)?.c1.perSurface[s]).filter((x): x is number => typeof x === 'number'); return xs.length ? (Math.min(...xs) / nQ) * 100 : null; };
-  const row1 = (r: RunRecord | null) => surfaces.flatMap((s) => [judge('1', s, cov(r, s), cov(inj.oldQ, s), 0, { child: s === 'child' }), judge('1u', s, und(r, s), und(inj.oldQ, s), 10)]);
+  const only = (r: RunRecord | null, keep?: Set<string>) => (r?.brains ?? []).filter((b) => !keep || keep.has(b.brain));
+  const cov = (r: RunRecord | null, s: string, keep?: Set<string>) => { const xs = only(r, keep).map((b) => { const h = b.sessionStart.find((x) => x.surface === s)?.textHash; return h ? coverageOf(b.brain, h) : null; }).filter((x): x is number => x !== null); return xs.length ? Math.min(...xs) * 100 : null; };
+  const und = (r: RunRecord | null, s: string, keep?: Set<string>) => { const xs = only(r, keep).map((b) => scoreRun(r!, b.brain)?.c1.perSurface[s]).filter((x): x is number => typeof x === 'number'); return xs.length ? (Math.min(...xs) / nQ) * 100 : null; };
+  // Old is read on the same brains as the run (N is brain A only), never the worse of both against one.
+  const row1 = (r: RunRecord | null) => { const keep = new Set((r?.brains ?? []).map((b) => b.brain)); return surfaces.flatMap((s) => [judge('1', s, cov(r, s), cov(inj.oldQ, s, keep), 0, { child: s === 'child' }), judge('1u', s, und(r, s), und(inj.oldQ, s, keep), 10)]); };
 
   // Row 4: next-message and placement from the new-only rows (15 Dec, new side); not-in-brain share from the audit.
   const newOnly = readJson<any>(join(STORE, 'results', 'new-only-new.json'), { rows: [] }).rows as any[];

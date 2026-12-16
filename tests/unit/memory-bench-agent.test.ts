@@ -127,6 +127,38 @@ describe('parseSleepStream', () => {
   });
 });
 
+describe('sleep isolation: scoped tools and the leak count', () => {
+  const root = '/tmp/mb-fake/work/sleep-x/proj';
+  const L = (o: unknown) => ({ ms: 0, line: JSON.stringify(o) });
+  const use = (id: string, name: string, input: unknown) => L({ type: 'assistant', message: { id: `m-${id}`, usage: {}, content: [{ type: 'tool_use', id, name, input }] } });
+  it('scopes every file tool to the roots, both /tmp spellings', () => {
+    const a = env.sleepAllowedTools([root]);
+    for (const t of ['Read', 'Edit', 'Write', 'Glob', 'Grep']) { expect(a).toContain(`${t}(//tmp/mb-fake/work/sleep-x/proj/**)`); expect(a).toContain(`${t}(//private/tmp/mb-fake/work/sleep-x/proj/**)`); }
+    expect(a.split(' ')).not.toContain('Edit');
+    expect(a.split(' ')).not.toContain('Read');
+  });
+  it('counts an executed out-of-copy file tool or Bash, never a refused one or one inside', () => {
+    const s = sleep.parseSleepStream([
+      use('a', 'Edit', { file_path: '/Users/someone/brain/_dream_context/state/t.md' }),
+      use('b', 'Read', { file_path: `${root}/_dream_context/state/t.md` }),
+      use('c', 'Bash', { command: 'rm -rf /Users/someone/brain' }),
+      L({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'c' }] }, tool_result_meta: [{ id: 'c', permission_decision: { decision: 'reject' } }] }),
+      use('d', 'Bash', { command: `cd ${root}\ndreamcontext tasks insert t acceptance_criteria "Sahip: 'a / b' ~%80 agent'ın"` }),
+      use('e', 'Bash', { command: 'cat /etc/hosts' }),
+    ], root, [root]);
+    expect(s.leaks).toEqual(['Edit:/Users/someone/brain/_dream_context/state/t.md', 'Bash:cat /etc/hosts']);
+  });
+  it('soleCli takes one CLI call only', () => {
+    expect(sleep.soleCli('dreamcontext memory write "a; b | c"')).toBe(true);
+    expect(sleep.soleCli('dreamcontext x; rm -rf /')).toBe(false);
+    expect(sleep.soleCli('dreamcontext x $(rm y)')).toBe(false);
+  });
+  it('an unquoted ~ goes home, a quoted one is text', () => {
+    expect(env.bashInsideReadOnly('cat ~/x', root)).toBe(false);
+    expect(env.bashInsideReadOnly('dreamcontext learn "~%80 hedef"', root)).toBe(true);
+  });
+});
+
 describe('S4 misses: a record or a task line the sleep added', () => {
   const ask = 'Windows uygulaması için indirilebilir link isteniyor; download sayfasında şu an sadece Mac var';
   it('counts a live record, or an added task line that holds the ask', () => {

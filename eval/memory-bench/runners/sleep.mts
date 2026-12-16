@@ -8,21 +8,26 @@
 // The old side's sleep is not run tonight (Super's call, 2026-12-16): old's S values come from the owner's last 10
 // real sleeps (`bench control`), printed beside new's as the comparison, with that caveat.
 import { spawn } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { NODE, SCRATCH, STORE, benchEnv, guardBin, readJson, sha, tsxCli, writeJson } from '../lib/core.mts';
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, relative, sep } from 'node:path';
+import { NODE, SCRATCH, STORE, benchEnv, guardBin, killGroup, readJson, sha, tsxCli, writeJson } from '../lib/core.mts';
 import { getSide, type Side } from '../lib/sides.mts';
 import { pinnedSnapshot } from '../lib/run.mts';
-import { workCopy, type SnapshotInfo } from '../lib/snapshot.mts';
+import { DROP_SEGMENTS, workCopy, type SnapshotInfo } from '../lib/snapshot.mts';
 import { ownershipCheck } from '../lib/guard.mts';
 import { budget, checkLimitOf } from '../lib/spend.mts';
+import { bashInsideReadOnly, inside, sleepAllowedTools, toolPath } from '../lib/agent-env.mts';
 import { door, fold, liveOf, norm, overlap, seedSleep } from './new-only.mts';
 
 export interface AgentUse { agent: string; tokens: number; firstMs: number; lastMs: number; messages: number }
-export interface SleepStream { tokens: number; byAgent: AgentUse[]; subAgents: number; usd: number; resultText: string; error: string | null; questions: number }
+export interface SleepStream { tokens: number; byAgent: AgentUse[]; subAgents: number; usd: number; resultText: string; error: string | null; questions: number; leaks: string[] }
 
-/** The sleep's stream-json (each line stamped with its arrival ms) → tokens per agent, sub-agents started. */
-export function parseSleepStream(lines: Array<{ ms: number; line: string }>): SleepStream {
+/** The sleep's stream-json (each line stamped with its arrival ms) → tokens per agent, sub-agents started, and leaks:
+ *  a file tool naming a path outside every root, or a Bash that is neither the side's CLI alone nor read-only inside a
+ *  root. A call Claude Code refused (its tool_result_meta says reject, or the result is an error) ran nothing: not a leak. */
+export function parseSleepStream(lines: Array<{ ms: number; line: string }>, cwd = '/', roots: string[] = []): SleepStream {
+  const suspects = new Map<string, string>(); const refused = new Set<string>();
   const seen = new Map<string, { agent: string; tokens: number }>();
   const agents = new Map<string, AgentUse>();
   let subAgents = 0; let usd = 0; let resultText = ''; let error: string | null = null; let questions = 0;
@@ -41,12 +46,32 @@ export function parseSleepStream(lines: Array<{ ms: number; line: string }>): Sl
       for (const c of j.message.content ?? []) {
         if (c.type === 'tool_use' && (c.name === 'Task' || c.name === 'Agent')) subAgents++;
         if (c.type === 'tool_use' && c.name === 'AskUserQuestion') questions++;
+        if (c.type === 'tool_use' && roots.length) {
+          if (c.name === 'Bash') { const cmd = String(c.input?.command ?? ''); if (!soleCli(cmd) && !roots.some((r) => bashInsideReadOnly(cmd, r))) suspects.set(c.id, `Bash:${cmd.slice(0, 120)}`); continue; }
+          const p = toolPath(c.name, c.input, cwd);
+          if (p && !roots.some((r) => inside(p, r))) suspects.set(c.id, `${c.name}:${p}`);
+        }
       }
     }
+    for (const m of j.tool_result_meta ?? []) if (m?.permission_decision?.decision === 'reject') refused.add(m.id);
+    if (j.type === 'user') for (const c of j.message?.content ?? []) if (c?.type === 'tool_result' && c.is_error) refused.add(c.tool_use_id);
     if (j.type === 'result') { usd = Number(j.total_cost_usd ?? 0); resultText = String(j.result ?? ''); if (j.is_error) error = String(j.subtype ?? 'error'); }
   }
+  const leaks = [...suspects].filter(([id]) => !refused.has(id)).map(([, v]) => v);
   const byAgent = [...agents.values()];
-  return { tokens: byAgent.reduce((s, a) => s + a.tokens, 0), byAgent, subAgents, usd, resultText, error, questions };
+  return { tokens: byAgent.reduce((s, a) => s + a.tokens, 0), byAgent, subAgents, usd, resultText, error, questions, leaks };
+}
+
+/** One `dreamcontext …` call and nothing else (quoted text aside): no `;`, `&`, `|`, newline, `$(` or backtick. */
+export function soleCli(cmd: string): boolean {
+  const bare = cmd.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, '""');
+  return /^\s*dreamcontext(\s|$)/.test(bare) && !/[;&|\n`]|\$\(/.test(bare);
+}
+
+/** Claude Code's session folder of a cwd: `<config>/projects/<cwd's real path, every non-alphanumeric as '-'>`. */
+export function claudeProjectDir(cwd: string, configDir = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude')): string {
+  let real = cwd; try { real = realpathSync(cwd); } catch { /* keep as given */ }
+  return join(configDir, 'projects', real.replace(/[^A-Za-z0-9]/g, '-'));
 }
 
 /** The side's own sleep entry: `sleep start --json` (its packet), then its coordinator text as the agent's prompt. */
@@ -62,21 +87,24 @@ async function sleepOnce(sideName: string, w: { proj: string; ctx: string; home:
   const agentFile = join(side.tree, 'agents', 'sleep-coordinator.md');
   const sys = existsSync(agentFile) ? readFileSync(agentFile, 'utf8').replace(/^---[\s\S]*?---\n/, '') : '';
   const prompt = `${sys}\n\nThe sleep has started (\`dreamcontext sleep start --json\` said: ${JSON.stringify(start ?? {}).slice(0, 4000)}). Read the packet and do the sleep now; finish with \`dreamcontext sleep done\`.`;
+  // Every file tool is scoped to the copy and its fake HOME; anything else is refused (dontAsk), never asked.
+  // The agent's own session folder holds its large tool outputs (it reads them back): a root too.
+  const roots = [w.proj, w.home, claudeProjectDir(w.proj)];
   const args = ['-p', '--model', 'opus', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--setting-sources', '', '--strict-mcp-config',
-    '--allowedTools', 'Bash(dreamcontext:*) Read Edit Write Glob Grep Task', '--permission-mode', 'acceptEdits'];
+    '--tools', 'Read,Grep,Glob,Edit,Write,Bash,Task', '--allowedTools', sleepAllowedTools(roots), '--permission-mode', 'dontAsk'];
   const t0 = Date.now();
   const lines: Array<{ ms: number; line: string }> = [];
   await new Promise<void>((res) => {
-    const p = spawn(join(guardBin(), 'claude'), args, { cwd: w.proj, env: { ...env, PATH: `${bin}:${guardBin()}:${process.env.PATH}` }, stdio: ['pipe', 'pipe', 'pipe'] });
+    const p = spawn(join(guardBin(), 'claude'), args, { cwd: w.proj, env: { ...env, PATH: `${bin}:${guardBin()}:${process.env.PATH}` }, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     let buf = '';
     p.stdout.on('data', (b) => { buf += b; let i; while ((i = buf.indexOf('\n')) >= 0) { lines.push({ ms: Date.now() - t0, line: buf.slice(0, i) }); buf = buf.slice(i + 1); } });
-    const kill = setTimeout(() => { p.kill('SIGTERM'); setTimeout(() => p.kill('SIGKILL'), 3000); }, killMs);
+    const kill = setTimeout(() => { killGroup(p, 'SIGTERM'); setTimeout(() => killGroup(p, 'SIGKILL'), 3000); }, killMs);
     p.on('close', () => { clearTimeout(kill); if (buf.trim()) lines.push({ ms: Date.now() - t0, line: buf }); res(); });
     p.stdin.end(prompt);
   });
   // The stream stays in the private store for the sanity pass (what the agent read, how long each step took).
   writeFileSync(join(STORE, 'results', `sleep-${sideName}-stream.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
-  return { ms: Date.now() - t0, s: parseSleepStream(lines) };
+  return { ms: Date.now() - t0, s: parseSleepStream(lines, w.proj, roots) };
 }
 
 export async function runSleep(o: { side: string; brain: string; pinN: boolean; maxUsd: number }): Promise<any> {
@@ -99,8 +127,8 @@ export async function runSleep(o: { side: string; brain: string; pinN: boolean; 
   const slowest = run.s.byAgent.reduce((m, a) => Math.max(m, a.lastMs - a.firstMs), 0);
   const rec = { side: side.name, commit: side.commit, brain: o.brain, snapshot: snap.id, at: new Date().toISOString(), wallMin: Math.round(run.ms / 600) / 100, tokens: run.s.tokens, usd: Math.round(run.s.usd * 100) / 100,
     subAgents: run.s.subAgents, agents: run.s.byAgent.map((a) => ({ agent: a.agent === 'main' ? 'main' : 'sub', tokens: a.tokens, wallMin: Math.round((a.lastMs - a.firstMs) / 600) / 100, messages: a.messages })),
-    slowestAgentMin: Math.round(slowest / 600) / 100, seeded, ownerQuestions: run.s.questions, error: run.s.error,
-    guard: { ok: guard.ok, offenders: guard.offenders.slice(0, 5) }, failed: !!(run.s.questions || !guard.ok || run.s.error) };
+    slowestAgentMin: Math.round(slowest / 600) / 100, seeded, ownerQuestions: run.s.questions, error: run.s.error, leaks: run.s.leaks.length, leakSample: run.s.leaks.slice(0, 5),
+    guard: { ok: guard.ok, offenders: guard.offenders.slice(0, 5) }, failed: !!(run.s.questions || !guard.ok || run.s.error || run.s.leaks.length) };
   writeJson(join(STORE, 'results', `sleep-${side.name}-${o.brain}.json`), rec);
   console.log(JSON.stringify({ ...rec, agents: rec.agents.length }));
   if (o.pinN && !rec.failed) {
@@ -108,7 +136,7 @@ export async function runSleep(o: { side: string; brain: string; pinN: boolean; 
     const id = `${o.brain}-N-${snap.hash}-${side.name}`;
     const dir = join(SCRATCH, 'snapshots', id);
     rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
-    cpSync(w.proj, join(dir, 'proj'), { recursive: true }); cpSync(w.home, join(dir, 'home'), { recursive: true });
+    cpSync(w.proj, join(dir, 'proj'), { recursive: true, filter: (src) => !relative(w.proj, src).split(sep).some((seg) => DROP_SEGMENTS.has(seg)) }); cpSync(w.home, join(dir, 'home'), { recursive: true });
     rmSync(join(dir, 'proj', '.claude'), { recursive: true, force: true }); rmSync(join(dir, 'proj', '_dream_context', 'tmp'), { recursive: true, force: true });
     const info: SnapshotInfo = { ...snap, id, proj: join(dir, 'proj'), ctx: join(dir, 'proj', '_dream_context'), home: join(dir, 'home'), createdAt: snap.createdAt };
     writeJson(join(dir, 'snapshot.json'), info);
