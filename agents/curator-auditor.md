@@ -76,7 +76,7 @@ Produce **reorg findings** a worker could execute without guessing. Your domain 
 - **Records and rules are sleep's.** `core/records.jsonl`, `core/RULES.json`,
   `core/memory-tags.json` and the generated rule views (`generated: true`) are never a
   MOVE/MERGE/COMPRESS/RETIRE target. A `2.memory.md` decision bullet may be proposed as
-  RE-TYPE → record (`memory write --kind decision --supersedes <bullet id>`). A rule written into
+  RE-TYPE → record (`memory write --kind decision --supersedes <bullet id> --because "<why>"`). A rule written into
   the soul or a knowledge file (not his words through `learn`) is an open question for the report,
   never a move into the rule store.
 

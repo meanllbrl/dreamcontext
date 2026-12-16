@@ -37,7 +37,7 @@ no edits to this skill required.
 **Records and rules are sleep's, not the curator's.** The curator never moves, merges, retires or
 hand-edits `core/records.jsonl`, `core/RULES.json`, `core/memory-tags.json` or the generated rule
 views. It may turn a `2.memory.md` bullet into a record with `dreamcontext memory write "<line>"
---kind decision|fact|value --supersedes <bullet id>`. A rule found in a document goes to the report
+--kind decision|fact|value --supersedes <bullet id> --because "<why>"`. A rule found in a document goes to the report
 as an open question, never into the soul.
 
 ## When to invoke

@@ -40,7 +40,7 @@ import { captionAllowed, spawnCaptionRun } from '../../lib/media/caption.js';
 import { callDir as judgeCallDir, type RunJudgeOpts } from '../../lib/recall-judge.js';
 import { judgeBudgetMs, takeLateRecall, writeLateRecall } from '../../lib/recall-late.js';
 import type { SleepState, Bookmark, SessionRecord } from './sleep.js';
-import { readSleepState, writeSleepState, resolveRecallMode, recallQuestionsOn, recallQuestionsWeight, type RecallMode } from './sleep.js';
+import { markMigrationNoticesShown, readSleepState, writeSleepState, resolveRecallMode, recallQuestionsOn, recallQuestionsWeight, type RecallMode } from './sleep.js';
 import {
   upsertSessionOnStop,
   appendCompactionRecord,
@@ -2873,6 +2873,11 @@ export function registerHookCommand(program: Command): void {
       timer.mark('handoff+prune');
 
       console.log(snapshot);
+      // The snapshot just showed a human the pending migration notices: from now `sleep start` may
+      // clear them. A spawned session, a Super child or an app helper is not a human reading them.
+      if (state.pendingMigrationNotices.length > 0 && selfSpawn === null && !superChild && profile !== 'child' && !inAppChat()) {
+        markMigrationNoticesShown(root);
+      }
     });
 
   // --- hook session-start-part <n> ---

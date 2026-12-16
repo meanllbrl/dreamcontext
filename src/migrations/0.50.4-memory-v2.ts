@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync,
+  chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
@@ -158,7 +158,8 @@ export function backupBrain(root: string, run: string, home: string, now: Date):
   }
   for (const rel of ['state/.config.json', LEARNED_RULES_VIEW_REL]) {
     const src = join(root, rel);
-    if (!existsSync(src) || isLink(src)) continue;
+    // A linked parent folder (knowledge/patterns -> elsewhere) is not the brain: never read through it.
+    if (!existsSync(src) || isLink(src) || !inVault(src)) continue;
     mkdirSync(dirname(join(dir, 'brain', rel)), { recursive: true });
     cpSync(src, join(dir, 'brain', rel), { preserveTimestamps: true });
   }
@@ -319,12 +320,13 @@ export function runMemoryV2(root: string, opts: MemoryV2Opts = {}): MigrationSte
       const failures = [...(res?.failed ?? []), ...(thrown ? [`the pass stopped: ${thrown}`] : [])];
 
       if (!wrote && failures.length > 0) {
-        // Never reached the commit point: the same as a failed backup.
-        try { writeManifest(backup, { vault: realPath(root), cli: dreamcontextVersion(), run, started: now.toISOString(), completed: false, aborted: 'no write landed' }); } catch { /* cosmetic */ }
+        // Never reached the commit point: the same as a failed backup. Nothing in the brain changed, so
+        // this run's own fresh copy is dropped (each retry would otherwise leave one more full copy).
+        try { rmSync(backup, { recursive: true, force: true }); } catch { /* a stray copy is only disk */ }
         return { step, filesTouched: [], detected: false, failedCount: 1, summary: `Memory move waits: nothing could be written (${failures[0]}). It is tried again on the next update.` };
       }
 
-      ensureRecordsUnion(root, wrote ? run : null, home);
+      if (wrote) ensureRecordsUnion(root, run, home);
       const left = [...(res?.leftForSleep ?? []), ...failures];
       const n = new Set([...(res?.tagged ?? []).map((t) => t.id), ...(res?.audience ?? []).map((a) => a.id)]).size;
       const summary = summaryLine(n, left.length, backup, run, home);

@@ -321,14 +321,31 @@ export function readSleepState(root: string): SleepState {
 }
 
 /**
- * The migration notices no session has seen yet: kept while no recorded session stopped after they were
- * queued (the snapshot shows them at the next session start). Notices with no time: seen. Pure.
+ * The migration notices no human has been shown yet: kept until a human session's start rendered them
+ * after they were queued ({@link markMigrationNoticesShown}). A session that merely stopped later is not
+ * proof: the session that ran the install, an automation or a Super child stop after them too.
+ * Notices with no time: seen. Pure.
  */
-export function keepUnseenMigrationNotices(state: Pick<SleepState, 'pendingMigrationNotices' | 'pendingMigrationNoticesAt' | 'sessions'>): string[] {
+export function keepUnseenMigrationNotices(state: Pick<SleepState, 'pendingMigrationNotices' | 'pendingMigrationNoticesAt' | 'pendingMigrationNoticesShownAt'>): string[] {
   const at = state.pendingMigrationNoticesAt ? Date.parse(state.pendingMigrationNoticesAt) : NaN;
   if (Number.isNaN(at) || state.pendingMigrationNotices.length === 0) return [];
-  const seen = state.sessions.some((s) => !!s.stopped_at && Date.parse(s.stopped_at) > at);
-  return seen ? [] : [...state.pendingMigrationNotices];
+  const shown = state.pendingMigrationNoticesShownAt ? Date.parse(state.pendingMigrationNoticesShownAt) : NaN;
+  return !Number.isNaN(shown) && shown >= at ? [] : [...state.pendingMigrationNotices];
+}
+
+/**
+ * A human session's start just showed the pending migration notices: stamp it, so the next `sleep start`
+ * may clear them. Called by the SessionStart hook for a session nobody spawned. Never throws.
+ */
+export function markMigrationNoticesShown(root: string, nowISO: string = new Date().toISOString()): void {
+  try {
+    withSleepStateLock(root, () => {
+      const s = readSleepState(root);
+      if (s.pendingMigrationNotices.length === 0) return;
+      s.pendingMigrationNoticesShownAt = nowISO;
+      writeSleepState(root, s);
+    });
+  } catch { /* the notice is shown again next time: never a cost to the session */ }
 }
 
 /**
@@ -1146,7 +1163,7 @@ export function registerSleepCommand(program: Command): void {
         // Clear the previous cycle's migration notices once a session has seen them (one stopped after
         // they were queued); notices queued by a catch-up since his last session stay for his next one.
         state.pendingMigrationNotices = keepUnseenMigrationNotices(state);
-        if (state.pendingMigrationNotices.length === 0) delete state.pendingMigrationNoticesAt;
+        if (state.pendingMigrationNotices.length === 0) { delete state.pendingMigrationNoticesAt; delete state.pendingMigrationNoticesShownAt; }
 
         // Run all pending structural migrations via the versioned registry.
         const projectRoot = dirname(root);
@@ -1190,6 +1207,7 @@ export function registerSleepCommand(program: Command): void {
           fresh.pendingMigrationNotices = state.pendingMigrationNotices;
           if (state.pendingMigrationNoticesAt) fresh.pendingMigrationNoticesAt = state.pendingMigrationNoticesAt;
           else delete fresh.pendingMigrationNoticesAt;
+          if (state.pendingMigrationNotices.length === 0) delete fresh.pendingMigrationNoticesShownAt;
           fresh.sleep_started_at = state.sleep_started_at;
           // A fresh epoch starts with a fresh filing budget. `sleep done` clears
           // it too; doing it at BOTH ends means a crashed cycle cannot leave a

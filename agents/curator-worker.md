@@ -59,11 +59,12 @@ Each row in your batch is `source → ACTION → target`. Execute it with the ri
 - **Records and rules are sleep's.** Never edit, move, merge or retire `core/records.jsonl`,
   `core/RULES.json`, `core/memory-tags.json` or a generated rule view. A RE-TYPE of a
   `2.memory.md` bullet to a record: `dreamcontext memory write "<line>" --kind decision|fact|value
-  --supersedes <bullet id>`.
+  --supersedes <bullet id> --because "<why>"`.
 - **Carry a bullet's tags.** Rewriting, compressing or merging a soul, memory or person bullet
-  changes its id. Read the old bullet's event paths (`dreamcontext memory index --json`), tag the new
-  bullet with them (`dreamcontext memory tag <new id> --paths <event paths>`) and remove the old id
-  (`dreamcontext memory tag <old id> --remove`), or `doctor` reports orphan tags. Merging two files
+  changes its id. Before the edit, read the old bullet's event paths (`dreamcontext memory index
+  --json`); after it, tag the new bullet with them (`dreamcontext memory tag <new id> --paths <event
+  paths>`) and retire the old id (`dreamcontext memory tag <old id> --remove`), or `doctor` reports
+  orphan tags. Merging two files
   keeps the union of their frontmatter `paths`.
 - **Reality-based status only.** Don't reflexively bump every task to completed — bump only what
   the plan says is demonstrably done, with the cited evidence.

@@ -104,7 +104,9 @@ export function tagReplaces(a: MemoryTag, b: MemoryTag): boolean {
   if (isMigrationRun(a.run) && bHuman) return false;
   if (isMigrationRun(b.run) && aHuman) return true;
   if (aUndo) return b.run === aUndo || (!!bUndo && newer);
-  if (bUndo) return a.run === bUndo ? false : aHuman || newer;
+  // An undo reverses only its own run: another run's guess (or a person's value) takes its place in
+  // either merge order; two undos: the newer.
+  if (bUndo) return a.run !== bUndo && (aHuman || isMigrationRun(a.run) || newer);
   return newer;
 }
 

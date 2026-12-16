@@ -158,10 +158,22 @@ export function requiredOptions(program: Command): Map<string, Array<{ long?: st
   return out;
 }
 
+/**
+ * Options a command requires only together with another, which commander cannot declare: the action
+ * refuses the call at run time. `[when, then]`: a shown call that carries `when` must carry `then`.
+ */
+const REQUIRED_WITH: Readonly<Record<string, ReadonlyArray<readonly [string, string]>>> = {
+  // src/cli/commands/memory.ts: 'a changed value says why: add --because "<why>"'.
+  'memory write': [['--supersedes', '--because']],
+};
+
+const hasFlag = (unit: string, flag: string | undefined): boolean => !!flag && new RegExp(`(^|[\\s(\\[])${flag.replace(/[-]/g, '\\-')}(?=$|[\\s=\\]),])`).test(unit);
+
 /** The required options a mention of `path` leaves out of its unit (a flag on any line of the block counts). */
 export function missingRequired(path: string, unit: string, required: Map<string, Array<{ long?: string; short?: string }>>): string[] {
-  const has = (flag: string | undefined): boolean => !!flag && new RegExp(`(^|[\\s(\\[])${flag.replace(/[-]/g, '\\-')}(?=$|[\\s=\\]),])`).test(unit);
-  return (required.get(path) ?? []).filter((o) => !has(o.long) && !has(o.short)).map((o) => o.long ?? o.short ?? '');
+  const always = (required.get(path) ?? []).filter((o) => !hasFlag(unit, o.long) && !hasFlag(unit, o.short)).map((o) => o.long ?? o.short ?? '');
+  const paired = (REQUIRED_WITH[path] ?? []).filter(([when, then]) => hasFlag(unit, when) && !hasFlag(unit, then)).map(([, then]) => then);
+  return [...always, ...paired];
 }
 
 /**
@@ -264,6 +276,9 @@ describe('commands named in instruction text exist', () => {
     expect(scan('the packet `dreamcontext tasks rules set` writes').partial).toEqual([]);
     expect(scan('`dreamcontext tasks rules set --title x …`').partial).toEqual([]);
     expect(scan('`dreamcontext tasks rules set <slug>`').partial).toEqual(['tasks rules set']);
+    // An option required only with another (the action refuses it, commander cannot say so).
+    expect(scan('`dreamcontext memory write "x" --kind fact --supersedes b-1`').partial).toEqual(['memory write']);
+    expect(scan('`dreamcontext memory write "x" --kind fact --supersedes b-1 --because "y"`').partial).toEqual([]);
   });
 
   it('the walk catches a dead subcommand and passes a live one and its arguments', () => {

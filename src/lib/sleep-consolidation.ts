@@ -205,8 +205,11 @@ export interface SleepState {
    * generateSnapshot reads this READ-ONLY — it never writes it.
    */
   pendingMigrationNotices: string[];
-  /** When the newest notices were queued: `sleep start` keeps them until a session has stopped since. */
+  /** When the newest notices were queued: `sleep start` keeps them until a human session's start showed them. */
   pendingMigrationNoticesAt?: string;
+  /** When a human session's start last showed the pending notices (the SessionStart hook writes it;
+   *  spawned sessions, Super children and app helpers never do). */
+  pendingMigrationNoticesShownAt?: string;
   /**
    * Slugs of the tasks THIS cycle has filed under the task-filing bar — what
    * the per-cycle cap (`sleep.maxNewTasksPerCycle`) counts.

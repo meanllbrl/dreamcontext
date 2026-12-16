@@ -299,12 +299,26 @@ describe('memory-v2 migration: a done brain', () => {
 });
 
 describe('migration notices survive a sleep before his next session', () => {
-  it('kept while no session stopped after they were queued; dropped once one did', () => {
+  it('kept until a human session start showed them after they were queued', () => {
     const base = { pendingMigrationNotices: ['0.50.4 memory-v2/tag-pass: Memory moved'], pendingMigrationNoticesAt: '2026-01-02T00:00:00.000Z' };
-    const session = (stopped: string) => ({ session_id: 's', transcript_path: null, stopped_at: stopped, last_assistant_message: null, change_count: null, tool_count: null, score: null, task_slugs: [] });
-    expect(keepUnseenMigrationNotices({ ...base, sessions: [session('2026-01-01T00:00:00.000Z')] })).toEqual(base.pendingMigrationNotices);
-    expect(keepUnseenMigrationNotices({ ...base, sessions: [session('2026-01-03T00:00:00.000Z')] })).toEqual([]);
-    expect(keepUnseenMigrationNotices({ pendingMigrationNotices: ['old'], sessions: [] })).toEqual([]);
+    // Never shown, or shown before they were queued: kept (a session that only stopped later is no proof).
+    expect(keepUnseenMigrationNotices(base)).toEqual(base.pendingMigrationNotices);
+    expect(keepUnseenMigrationNotices({ ...base, pendingMigrationNoticesShownAt: '2026-01-01T00:00:00.000Z' })).toEqual(base.pendingMigrationNotices);
+    expect(keepUnseenMigrationNotices({ ...base, pendingMigrationNoticesShownAt: '2026-01-03T00:00:00.000Z' })).toEqual([]);
+    expect(keepUnseenMigrationNotices({ pendingMigrationNotices: ['old'] })).toEqual([]);
+  });
+
+  it('the SessionStart stamp lands only while notices are pending', async () => {
+    const { markMigrationNoticesShown, readSleepState, writeSleepState } = await import('../../src/cli/commands/sleep.js');
+    mkdirSync(join(root, 'state'), { recursive: true });
+    markMigrationNoticesShown(root, '2026-01-03T00:00:00.000Z');
+    expect(readSleepState(root).pendingMigrationNoticesShownAt).toBeUndefined();
+    const s = readSleepState(root);
+    s.pendingMigrationNotices = ['0.50.4 memory-v2/tag-pass: Memory moved'];
+    s.pendingMigrationNoticesAt = '2026-01-02T00:00:00.000Z';
+    writeSleepState(root, s);
+    markMigrationNoticesShown(root, '2026-01-03T00:00:00.000Z');
+    expect(keepUnseenMigrationNotices(readSleepState(root))).toEqual([]);
   });
 });
 

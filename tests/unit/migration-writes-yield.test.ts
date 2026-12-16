@@ -71,6 +71,10 @@ describe('sidecar: a migration yields', () => {
     expect(merged(side(undo), side(person)).run).toBe('manual-1');
     expect(merged(side(person), side(undo)).run).toBe('manual-1');
     expect(tagReplaces(undo, tag('migrate-2', 1))).toBe(false);
+    // Another run's older guess against this undo: the same answer in both merge orders (review r1).
+    const other = tag('migrate-2', 1);
+    expect(merged(side(undo), side(other)).run).toBe('migrate-2');
+    expect(merged(side(other), side(undo)).run).toBe('migrate-2');
   });
 
   it('two ordinary entries: the newest at wins, as before', () => {
