@@ -415,8 +415,8 @@ export function targetName(target: string, targets: readonly ThreadTarget[] = []
 }
 
 /**
- * "Handed to Super Agent · Tilki as a job · on it 14:02 · answered 14:20" (criterion 8). Each
- * state event is one part with its own time; a refusal carries its line ("refused: Tilki's Super
+ * "Handed to Super Agent · Harbor as a job · on it 14:02 · answered 14:20" (criterion 8). Each
+ * state event is one part with its own time; a refusal carries its line ("refused: Harbor's Super
  * Agent is off").
  */
 export function handedLine(h: FeedHanded, t: Translate, targets: readonly ThreadTarget[] = []): string {
@@ -443,7 +443,7 @@ export interface MentionRow {
   reason?: string;
   kind: TargetKind;
   name: string;
-  /** How a posted message draws this mention (drawing 3): "Super Agent · Tilki", "Doc". */
+  /** How a posted message draws this mention (drawing 3): "Super Agent · Harbor", "Doc". */
   display: string;
   /** The project it belongs to (a Super's, a member's), null for a global agent with none. */
   project?: string | null;
@@ -464,8 +464,8 @@ const GROUP_ORDER: Record<TargetGroup, number> = { thread: 0, super: 1, team: 2,
 /**
  * The targets as the Composer's mention rows, ordered, each with a unique token. A Super is
  * `@SuperAgent-<project>`, a member `@<name>` (with `-<project>` only when two share a name), a
- * global agent `@<name>`. `where` is the line under it: "Tilki's Super Agent · wakes even when
- * Tilki is closed", "Release checks · dreamcontext team", "Global team, runs in <project>".
+ * global agent `@<name>`. `where` is the line under it: "Harbor's Super Agent · wakes even when
+ * Harbor is closed", "Release checks · dreamcontext team", "Global team, runs in <project>".
  */
 export function mentionRows(targets: readonly ThreadTarget[], t: Translate, near: MentionNear = {}): MentionRow[] {
   const sorted = [...targets].sort((a, b) => GROUP_ORDER[a.group] - GROUP_ORDER[b.group]);
@@ -824,8 +824,8 @@ export function rowsAsPeerMentions(rows: readonly MentionRow[]): PeerMention[] {
     vault: r.token,
     agent: r.target,
     whatItIs: r.where,
-    // Found by the agent's name and its project as well as its token: "@doc" finds "Doc", "@til"
-    // a Tilki row.
+    // Found by the agent's name and its project as well as its token: "@doc" finds "Doc", "@har"
+    // a Harbor row.
     aliases: [r.name, ...(r.project ? [r.project] : []), ...(r.kind === 'super' ? [r.where] : [])],
   }));
 }
