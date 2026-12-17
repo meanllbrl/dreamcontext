@@ -82,7 +82,7 @@ No setup, no index file, no external service — rebuilt in memory each call (<1
 
 ### recall — your first-line discovery tool
 
-**Run `memory recall` BEFORE grep or blind file reads** whenever the user asks "where did we decide X?", "have we discussed Y?", "what do we know about Z?", or before duplicating work. It ranks across every channel in one shot. Before work on an area, `dreamcontext guide <path>` brings that area's records instead (§ Memory model).
+**Run `memory recall` BEFORE grep or blind file reads** whenever the user asks "where did we decide X?", "have we discussed Y?", "what do we know about Z?", or before duplicating work. It ranks across every channel in one shot. Before work on an area, `dreamcontext guide <path>` brings that area's records instead: rules whole, longer files as one line to read; add words to narrow the longer files (`guide engineering/release beta`) (§ Memory model).
 
 ```bash
 # Plain discovery — top 10 hits with snippets

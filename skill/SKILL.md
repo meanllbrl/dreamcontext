@@ -324,7 +324,7 @@ It refuses while a part is missing. Details → [tasks-and-features.md](referenc
 The memory model, said once:
 1. A memory is a record: text, event `paths` (design/ engineering/ writing/ communication/ presentation/ and their leaves), a scope (project, person, person-global, member) and a severity.
 2. The CLI writes it and places it in its layer behind the person gate: a rule with `learn` (Entity Router); a soul, memory or person-file bullet, or a whole file, with `memory tag <id> --paths <path>`; a reference with `knowledge create` or `memory remember`, then `memory tag file:<path> --paths <path>`.
-3. Before work on an area, `dreamcontext guide <path>` prints its records (`guide design/ui`); a release, outbound message, paid generation or payment brings them on its first call anyway.
+3. Before work on an area, `dreamcontext guide <path>` prints its rules whole, longer files as one line; words narrow those (`guide engineering/release beta`); a release, outbound message, paid generation or payment brings them on its first call anyway.
 4. `dreamcontext memory recall "<query>"` stays the search, also injected on prompts (`recall on|raw|off|status`, `haiku` by default; opt out `DREAMCONTEXT_MEMORY_HOOK=0`).
 5. An untagged record arrives as before; sleep tags records over time.
 

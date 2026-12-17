@@ -12,6 +12,7 @@
  */
 import { MEMORY_ROOTS, normalizePath, pathCovers } from './memory-paths.js';
 import type { MemoryRecord } from './memory-record.js';
+import { foldAscii } from './fold-ascii.js';
 import { buildMemoryIndex, eventCounts, hasTaggedRecord } from './memory-index.js';
 import { actKind, deliverForTurn, type ActKind, type DeliveryMember } from './rules-delivery.js';
 
@@ -206,8 +207,11 @@ export function guidePathsIn(command: string): string[] {
   for (const t of segments(unquote(command))) {
     const cw = commandWord(t);
     if (!cw || cw.word !== 'dreamcontext' || t[cw.at + 1] !== 'guide') continue;
-    for (const a of t.slice(cw.at + 2)) {
-      if (a.startsWith('-')) continue;
+    const args = t.slice(cw.at + 2).filter((a) => !a.startsWith('-'));
+    // A slash argument that is no known path makes the CLI refuse the whole call (parseGuideArgs):
+    // nothing was shown, so nothing is served.
+    if (args.some((a) => a.includes('/') && !normalizePath(a))) continue;
+    for (const a of args) {
       const n = normalizePath(a);
       if (n && !out.includes(n)) out.push(n);
     }
@@ -227,56 +231,124 @@ export function layerName(r: Pick<MemoryRecord, 'scope' | 'source'>): string {
   return r.scope === 'member' ? r.source.file : r.scope;
 }
 
-/** How much of a pattern is shown when no section names the path. */
-export const PATTERN_HEAD_CHARS = 1_500;
+/**
+ * Longest file record printed whole (plan guide-daraltma D1). A longer one is its pointer line: the
+ * longest rule or bullet measured was 445 chars, so 600 keeps every rule-sized file whole.
+ */
+export const FILE_WHOLE_MAX = 600;
 
-function nameWords(paths: readonly string[]): string[] {
+/** The `_dream_context/`-relative (or `~`) path an agent reads a record's file at. */
+function readPath(file: string): string {
+  return file.startsWith('~') ? file : `_dream_context/${file}`;
+}
+
+/** A root's main pattern file (`knowledge/patterns/<root>.md`): a list of rules, printed whole at any length (D2). */
+function isRootPatternFile(file: string): boolean {
+  return MEMORY_ROOTS.some((root) => file === `knowledge/patterns/${root}.md`);
+}
+
+/**
+ * How a record prints (D1, D2, D4): `whole` (its body) or `pointer` (one line: title, summary, path).
+ * A file record (`file:<rel>`) of any type is a pointer only when its body is longer than
+ * {@link FILE_WHOLE_MAX} and it is not a root's main pattern file: a rule-sized file is never cut or
+ * filtered by words. Every non-file record (a rule, a bullet, a V2 live fact) is whole: its text is
+ * the memory, and its source is a store, never a file to read.
+ */
+export function recordForm(r: MemoryRecord): 'whole' | 'pointer' {
+  if (!r.id.startsWith('file:')) return 'whole';
+  if (isRootPatternFile(r.source.file)) return 'whole';
+  return r.text.trim().length > FILE_WHOLE_MAX ? 'pointer' : 'whole';
+}
+
+/** What a query found in one long file record (D6). */
+export interface QueryMatch { score: number; sections: string[] }
+
+/** Folded query words: lower-case ASCII (Turkish safe), letters and digits only, no repeats. */
+export function queryWords(words: readonly string[]): string[] {
   const out: string[] = [];
-  for (const p of paths) {
-    const n = normalizePath(p);
-    if (!n) continue;
-    const w = n.split('/').pop()!;
-    if (!out.includes(w)) out.push(w);
+  for (const w of words) {
+    for (const part of foldAscii(w).toLowerCase().split(/[^a-z0-9]+/)) if (part && !out.includes(part)) out.push(part);
   }
   return out;
 }
 
-/** A pattern cut to the sections that name the asked leaves; else its first {@link PATTERN_HEAD_CHARS} chars. */
-export function patternCut(text: string, asked: readonly string[]): string {
-  const body = text.trim();
-  const words = nameWords(asked);
-  const parts = body.split(/^(?=## )/m);
-  const hit = (s: string): boolean => words.some((w) => W(w).test(s));
-  const sections = parts.filter((p) => p.startsWith('## ') && hit(p));
-  if (sections.length > 0) return sections.map((s) => s.trim()).join('\n\n');
-  if (body.length <= PATTERN_HEAD_CHARS) return body;
-  const cut = body.slice(0, PATTERN_HEAD_CHARS);
-  const nl = cut.lastIndexOf('\n');
-  return `${(nl > PATTERN_HEAD_CHARS / 2 ? cut.slice(0, nl) : cut).trimEnd()}\n…`;
+const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Where the (folded) words hit one record: title or summary 3, a `##` heading 2, the body 1, per
+ * distinct word; the headings that hold any word. Null when no word is anywhere (D6).
+ */
+export function matchQuery(r: MemoryRecord, words: readonly string[]): QueryMatch | null {
+  const ws = queryWords(words);
+  if (ws.length === 0) return null;
+  const fold = (s: string): string => foldAscii(s).toLowerCase();
+  const head = fold(`${r.title}\n${r.summary ?? ''}`);
+  const headings = r.text.split('\n').filter((l) => /^#{2,6}\s/.test(l)).map((l) => l.replace(/^#+\s+/, '').trim());
+  const foldedHeadings = headings.map(fold);
+  const body = fold(r.text);
+  let score = 0;
+  const sections: string[] = [];
+  for (const w of ws) {
+    const re = W(esc(w));
+    if (re.test(head)) score += 3;
+    let inHeading = false;
+    foldedHeadings.forEach((h, i) => {
+      if (re.test(h)) { inHeading = true; if (!sections.includes(headings[i]!)) sections.push(headings[i]!); }
+    });
+    if (inHeading) score += 2;
+    if (re.test(body)) score += 1;
+  }
+  return score > 0 ? { score, sections } : null;
 }
 
-/** One record of a guide answer: `[id] type · layer · paths`, then its body (C7). */
-export function renderRecord(r: MemoryRecord, asked: readonly string[]): string {
+/** A record's pointer line: `title: summary (read <file>)`, or `title: read <file>` with no summary (D1). */
+function pointerBody(r: MemoryRecord): string {
+  return r.summary ? `${r.title}: ${r.summary} (read ${readPath(r.source.file)})` : `${r.title}: read ${readPath(r.source.file)}`;
+}
+
+/**
+ * One record of a guide answer: `[id] type · layer · paths`, then its body as {@link recordForm}
+ * decides; a query match adds `sections: <headings>` under a pointer (D6).
+ */
+export function renderRecord(r: MemoryRecord, _asked: readonly string[], opts: { match?: QueryMatch | null } = {}): string {
   const head = `[${r.id}] ${r.type} · ${layerName(r)} · ${r.paths.join(', ')}`;
-  let body: string;
-  if (r.type === 'pattern') body = patternCut(r.text, asked);
-  else if (r.type === 'reference') body = `${r.title}: read ${r.source.file.startsWith('~') ? r.source.file : `_dream_context/${r.source.file}`}`;
-  else body = r.text.trim();
+  if (recordForm(r) === 'pointer') {
+    const sections = opts.match && opts.match.sections.length > 0 ? `\nsections: ${opts.match.sections.join(' · ')}` : '';
+    return `${head}\n${pointerBody(r)}${sections}`;
+  }
+  const body = r.text.trim();
   return body ? `${head}\n${body}` : head;
 }
 
 /**
- * Records rendered in order, whole, inside `max` chars; what does not fit is one last line naming
- * how many and the command that prints them all. Never cuts a record.
+ * The narrowest form of a record: its head and `title: read <file>` for a file record, else
+ * `title: dreamcontext guide <paths>` (a rule's source is a store or `member:<slug>`, never a file to read).
+ */
+function shortestForm(r: MemoryRecord, asked: readonly string[]): string {
+  const head = `[${r.id}] ${r.type} · ${layerName(r)} · ${r.paths.join(', ')}`;
+  if (r.id.startsWith('file:')) return `${head}\n${r.title}: read ${readPath(r.source.file)}`;
+  return `${head}\n${r.title}: dreamcontext guide ${asked.join(' ')}`;
+}
+
+/**
+ * Records rendered in order inside `max` chars, separators (2 per block) included, for any input
+ * (plan guide-daraltma C5). A record wider than the room left is shown by its shortest form; when
+ * even that does not fit, one last line names how many are left and the command that prints them.
  */
 export function renderRecords(records: readonly MemoryRecord[], asked: readonly string[], max: number): string[] {
   const out: string[] = [];
   let used = 0;
   const cmd = `\`dreamcontext guide ${asked.join(' ')}\``;
+  const moreLine = (left: number): string => `- … ${left} more: ${cmd}`;
   for (let i = 0; i < records.length; i++) {
-    const block = renderRecord(records[i]!, asked);
-    if (used + block.length + 2 > max && out.length > 0) {
-      out.push(`- … ${records.length - i} more: ${cmd}`);
+    const last = i === records.length - 1;
+    // Room this record may take: the rest, less the "more" line unless nothing comes after it.
+    const room = max - used - 2 - (last ? 0 : moreLine(records.length - i - 1).length + 2);
+    let block = renderRecord(records[i]!, asked);
+    if (block.length > room) block = shortestForm(records[i]!, asked);
+    if (block.length > room) {
+      const more = moreLine(records.length - i);
+      if (used + more.length + 2 <= max) out.push(more);
       return out;
     }
     out.push(block);
@@ -291,8 +363,9 @@ export const INJECT_MAX_CHARS = 6_000;
 /** The context an `inject` row adds to an allowed call; null when no record is on its paths. */
 export function injectionText(records: readonly MemoryRecord[], paths: readonly string[]): string | null {
   if (records.length === 0) return null;
-  return [`Before this ${paths.join(', ')} work, his memory for it (\`dreamcontext guide ${paths.join(' ')}\`):`,
-    ...renderRecords(records, paths, INJECT_MAX_CHARS)].join('\n\n');
+  const header = `Before this ${paths.join(', ')} work, his memory for it (\`dreamcontext guide ${paths.join(' ')}\`):`;
+  // The header is part of the room (C5): the whole injection stays inside INJECT_MAX_CHARS.
+  return [header, ...renderRecords(records, paths, INJECT_MAX_CHARS - header.length)].join('\n\n');
 }
 
 /** The pattern files under a root, from the root's records (the main pattern file's computed list, decision 3). */
@@ -309,7 +382,7 @@ export function referenceList(root: string, rootRecords: readonly MemoryRecord[]
 // ─── The per-turn line (decision 12) ────────────────────────────────────────
 
 /** The one per-turn line once the vault holds a tagged record. */
-export const GUIDE_TURN_LINE = `Memory loads by event (${MEMORY_ROOTS.join(', ')}): before that work run \`dreamcontext guide <path>\` (e.g. design/ui, engineering/release); a release, an outbound message, a paid generation or a payment is stopped once with its rules.`;
+export const GUIDE_TURN_LINE = `Memory loads by event (${MEMORY_ROOTS.join(', ')}): before that work run \`dreamcontext guide <path> [words]\` (e.g. design/ui, engineering/release beta: words narrow the long files); a release, an outbound message, a paid generation or a payment is stopped once with its rules.`;
 
 /**
  * The session-start `Events:` line (decision 12): records per root, the untagged count, and the

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ACT_PATHS, GUIDE_TURN_LINE, actKindsOn, detect, forSessionMember, guidePathsIn, injectionText, patternCut, renderRecord, renderRecords,
+  ACT_PATHS, FILE_WHOLE_MAX, GUIDE_TURN_LINE, INJECT_MAX_CHARS, actKindsOn, detect, forSessionMember, guidePathsIn, injectionText, matchQuery, recordForm, renderRecord, renderRecords,
   stripUpdateNotice,
 } from '../../src/lib/memory-detectors.js';
 import type { MemoryRecord } from '../../src/lib/memory-record.js';
@@ -116,6 +116,11 @@ describe('guidePathsIn', () => {
     expect(guidePathsIn('dreamcontext guide design ENGINEERING/code/ --json && git push')).toEqual(['design', 'engineering/code']);
     expect(guidePathsIn('dreamcontext guide design/holograms')).toEqual([]);
     expect(guidePathsIn('echo dreamcontext guide design')).toEqual([]);
+    // Query words never become paths (guide-daraltma C6).
+    expect(guidePathsIn('dreamcontext guide engineering/release beta')).toEqual(['engineering/release']);
+    expect(guidePathsIn('dreamcontext guide engineering/release "beta release"')).toEqual(['engineering/release']);
+    // The CLI refuses a call with an unknown slash path: nothing shown, nothing served.
+    expect(guidePathsIn('dreamcontext guide engineering/release dev/beta')).toEqual([]);
   });
 });
 
@@ -123,16 +128,63 @@ describe('rendering', () => {
   it('a record header names id, type, layer and paths; a member rule names its member', () => {
     expect(renderRecord(rec({ id: 'r1' }), ['engineering/release'])).toBe('[r1] rule · project · engineering/release\nr1 text');
     expect(renderRecord(rec({ id: 'r2', scope: 'member', source: { file: 'member:scout' } }), ['engineering'])).toMatch(/^\[r2\] rule · member:scout · /);
-    expect(renderRecord(rec({ id: 'f1', type: 'reference', title: 'Release guide', source: { file: 'knowledge/release.md' } }), ['engineering']))
-      .toBe('[f1] reference · project · engineering/release\nRelease guide: read _dream_context/knowledge/release.md');
+    // A non-file record prints whole whatever its type (a V2 live fact is a 'reference'; guide-daraltma D4).
+    expect(renderRecord(rec({ id: 'f1', type: 'reference', title: 'Release guide', source: { file: 'core/records.jsonl' } }), ['engineering']))
+      .toBe('[f1] reference · project · engineering/release\nf1 text');
+    expect(renderRecord(rec({ id: 'file:knowledge/release.md', type: 'reference', title: 'Release guide', text: 'r'.repeat(700), source: { file: 'knowledge/release.md' } }), ['engineering']))
+      .toBe('[file:knowledge/release.md] reference · project · engineering/release\nRelease guide: read _dream_context/knowledge/release.md');
   });
 
-  it('a pattern is cut to its sections naming the leaf, else its head', () => {
-    const text = '# Engineering\n\nLead.\n\n## Release\n\nTag first.\n\n## Tests\n\nGreen always.';
-    expect(patternCut(text, ['engineering/release'])).toBe('## Release\n\nTag first.');
-    expect(patternCut(text, ['engineering/payments'])).toBe(text);
-    const long = `## Other\n\n${'word '.repeat(600)}`;
-    expect(patternCut(long, ['engineering/release']).endsWith('…')).toBe(true);
+  it('a file record prints whole up to FILE_WHOLE_MAX, longer as one pointer line; a root pattern file and every non-file record print whole (guide-daraltma D1, D2, D4)', () => {
+    const short = rec({ id: 'file:knowledge/patterns/freeze.md', type: 'pattern', title: 'Freeze', text: '## Rule\n\nFreeze a passing artifact.', source: { file: 'knowledge/patterns/freeze.md' } });
+    expect(recordForm(short)).toBe('whole');
+    expect(renderRecord(short, ['engineering/release'])).toBe('[file:knowledge/patterns/freeze.md] pattern · project · engineering/release\n## Rule\n\nFreeze a passing artifact.');
+    const longText = `## Release\n\n${'Tag first. '.repeat(100)}\n\n## Tests\n\nGreen always.`;
+    const long = rec({ id: 'file:knowledge/patterns/release.md', type: 'pattern', title: 'Release checklist', summary: 'How a release is cut.', text: longText, source: { file: 'knowledge/patterns/release.md' } });
+    expect(longText.length).toBeGreaterThan(FILE_WHOLE_MAX);
+    expect(recordForm(long)).toBe('pointer');
+    expect(renderRecord(long, ['engineering/release'])).toBe('[file:knowledge/patterns/release.md] pattern · project · engineering/release\nRelease checklist: How a release is cut. (read _dream_context/knowledge/patterns/release.md)');
+    const rootPattern = rec({ id: 'file:knowledge/patterns/engineering.md', type: 'pattern', text: longText, source: { file: 'knowledge/patterns/engineering.md' } });
+    expect(recordForm(rootPattern)).toBe('whole');
+    expect(recordForm(rec({ id: 'b-1', type: 'decision', text: 'x'.repeat(5_000) }))).toBe('whole');
+  });
+
+  it('a query matches title, summary, headings and body as whole folded words and names the matching sections (D6)', () => {
+    const r = rec({ id: 'file:k.md', type: 'decision', title: 'Release checklist', summary: 'How a release is cut.', text: '## Branch model: dev, beta, main\n\nBeta first.\n\n## Signing\n\nNotarize.', source: { file: 'k.md' } });
+    expect(matchQuery(r, ['BETA'])).toEqual({ score: 3, sections: ['Branch model: dev, beta, main'] });
+    expect(matchQuery(r, ['release'])).toEqual({ score: 3, sections: [] });
+    expect(matchQuery(r, ['alphabet'])).toBeNull();
+    expect(matchQuery(r, ['bet'])).toBeNull();
+    const tr = rec({ id: 'file:t.md', type: 'decision', text: '## Yayın sırası\n\nÖnce beta.', source: { file: 't.md' } });
+    expect(matchQuery(tr, ['yayin'])?.sections).toEqual(['Yayın sırası']);
+  });
+
+  it('renderRecords never exceeds its room for any input (C5): a huge file first, a huge bullet first, many mixed', () => {
+    const huge = rec({ id: 'file:knowledge/huge.md', type: 'decision', title: 'Huge', text: 'y'.repeat(100_000), source: { file: 'knowledge/huge.md' } });
+    const bullet = rec({ id: 'b-big', type: 'decision', title: 'Big bullet', text: 'z'.repeat(5_000), source: { file: 'core/2.memory.md' } });
+    const mixed = Array.from({ length: 50 }, (_, i) => (i % 3 === 0
+      ? rec({ id: `file:k${i}.md`, type: 'pattern', text: 'p'.repeat(2_000), source: { file: `k${i}.md` } })
+      : rec({ id: `r${i}`, text: 'r'.repeat(300) })));
+    const size = (lines: string[]): number => lines.reduce((n, l) => n + l.length + 2, 0);
+    for (const [name, list, max] of [
+      ['huge first', [huge, rec({ id: 'r1' })], 2_000],
+      ['bullet first', [bullet, rec({ id: 'r1' }), rec({ id: 'r2' })], 1_000],
+      ['mixed', mixed, 6_000],
+      ['tiny room', [bullet], 40],
+    ] as const) {
+      const lines = renderRecords(list, ['engineering/release'], max);
+      expect(size(lines), name).toBeLessThanOrEqual(max);
+    }
+    // The bullet that does not fit is shown by its pointer, the rest still listed.
+    const lines = renderRecords([bullet, rec({ id: 'r1' })], ['engineering/release'], 1_000);
+    expect(lines[0]).toBe('[b-big] decision · project · engineering/release\nBig bullet: dreamcontext guide engineering/release');
+    // A short reference file is whole, never a pointer (guide-daraltma D1).
+    expect(recordForm(rec({ id: 'file:knowledge/n.md', type: 'reference', text: 'Short note.', source: { file: 'knowledge/n.md' } }))).toBe('whole');
+    expect(lines[1]).toContain('r1 text');
+    // Left-over records still fold into the "more" line.
+    expect(renderRecords(mixed, ['engineering/release'], 6_000).at(-1)).toMatch(/^- … \d+ more: `dreamcontext guide engineering\/release`$/);
+    const inj = injectionText([huge, bullet, ...mixed], ['engineering/release'])!;
+    expect(inj.length).toBeLessThanOrEqual(INJECT_MAX_CHARS);
   });
 
   it('records past the room fold into one line naming the command; injection text carries the paths', () => {

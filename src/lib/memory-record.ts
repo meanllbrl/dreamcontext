@@ -44,6 +44,44 @@ export interface MemoryRecord {
   lastConfirmedAt?: string;
   /** The record that replaced it (a superseded record or bullet). */
   supersededBy?: string;
+  /** A file record's one sentence ({@link fileSummary}): what `guide` prints for a long file. Absent elsewhere. */
+  summary?: string;
+}
+
+/** Longest one-sentence summary of a file record. */
+export const SUMMARY_MAX = 160;
+
+/** Cut at a word inside `max` chars, with an ellipsis when cut. */
+function cutAtWord(s: string, max: number): string {
+  if (s.length <= max) return s;
+  const cut = s.slice(0, max - 1);
+  const sp = cut.lastIndexOf(' ');
+  return `${(sp > max / 2 ? cut.slice(0, sp) : cut).replace(/[\s,;:]+$/, '')}…`;
+}
+
+/** The first sentence of a text (whitespace folded); the whole text when it has no sentence end. */
+function firstSentence(s: string): string {
+  const t = s.replace(/\s+/g, ' ').trim();
+  const m = /^(.+?[.!?])(?=\s|$)/.exec(t);
+  return m ? m[1]! : t;
+}
+
+/**
+ * A file record's one sentence (plan guide-daraltma D3): the first sentence of its frontmatter
+ * `description`, else the first prose sentence of its body (headings, tables, code and list markers
+ * skipped), at most {@link SUMMARY_MAX} chars. Undefined when neither holds any text.
+ */
+export function fileSummary(description: unknown, body: string): string | undefined {
+  if (typeof description === 'string' && description.trim()) return cutAtWord(firstSentence(description), SUMMARY_MAX);
+  let fence = false;
+  for (const raw of body.split('\n')) {
+    const line = raw.trim();
+    if (line.startsWith('```')) { fence = !fence; continue; }
+    if (fence || !line || line.startsWith('#') || line.startsWith('|') || line.startsWith('>') || /^[-*_]{3,}$/.test(line)) continue;
+    const text = line.replace(/^(?:[-*+]|\d+[.)])\s+/, '').replace(/\*\*/g, '').trim();
+    if (text) return cutAtWord(firstSentence(text), SUMMARY_MAX);
+  }
+  return undefined;
 }
 
 export const MEMORY_SEVERITIES: readonly MemorySeverity[] = ['critical', 'high', 'normal', 'low'];
