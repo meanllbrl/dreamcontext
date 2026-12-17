@@ -69,7 +69,14 @@ export interface CoreResult {
   text: string;
   /** The record and alert ids the text carries (per-message recall skips them). */
   ids: string[];
+  /** The rendered alert and record lines, in order (the app's "What the agent reads" draws them). */
+  lines?: CoreLine[];
+  /** Live in-scope records left out because the budget was full (they reach the agent when a message is about them). */
+  didNotFit?: number;
 }
+
+/** One alert or record line of the built core: its id, its one-line text, and whether it is an alert. */
+export interface CoreLine { id: string; text: string; alert: boolean }
 
 const ALERT_HEAD = 'Open alerts (left by sleep; each stays open until answered). Yours: ask in your first reply '
   + '(`dreamcontext memory raise <id>`), then `dreamcontext memory resolve <id>` once answered:';
@@ -174,7 +181,7 @@ export function buildCore(fold: Fold | null, budgetTok: number, surface: CoreSur
     alerts.sort((a, b) => (time(a.r.writtenAt) - time(b.r.writtenAt)) || (a.r.id < b.r.id ? -1 : a.r.id > b.r.id ? 1 : 0));
     records.sort(recordOrder);
   }
-  if (prose.length === 0 && alerts.length === 0 && records.length === 0) return { text: '', ids: [] };
+  if (prose.length === 0 && alerts.length === 0 && records.length === 0) return { text: '', ids: [], lines: [], didNotFit: 0 };
 
   // text = [CORE_HEADER, ...lines, ''].join('\n'): its length is the header, one '\n' per line, and each line.
   const maxChars = Math.max(0, budgetTok) * 4;
@@ -188,6 +195,7 @@ export function buildCore(fold: Fold | null, budgetTok: number, surface: CoreSur
   // 2. Alerts, oldest first, inside their share; the rest become one count line.
   const alertOut: string[] = [];
   const alertIds: string[] = [];
+  const alertLines: CoreLine[] = [];
   if (alerts.length > 0) {
     const cap = Math.min(maxChars - chars, Math.floor(maxChars * CORE_ALERT_SHARE));
     const closedGateRead = alerts.some((a) => a.access === 'read' && !person && !opts.rosterless);
@@ -204,6 +212,7 @@ export function buildCore(fold: Fold | null, budgetTok: number, surface: CoreSur
       used += cost(line);
       alertOut.push(line);
       alertIds.push(r.id);
+      alertLines.push({ id: r.id, text: oneLine(r.text), alert: true });
       shown += 1;
     }
     const more = alerts.length - shown;
@@ -219,20 +228,23 @@ export function buildCore(fold: Fold | null, budgetTok: number, surface: CoreSur
   // 3. Live records fill the rest, by confidence and recency.
   const recordOut: string[] = [];
   const recordIds: string[] = [];
+  const recordLines: CoreLine[] = [];
+  let didNotFit = 0;
   for (const r of records) {
     const line = `- \`${r.id}\` ${oneLine(r.text)}`;
     const extra = cost(line) + (recordOut.length === 0 ? cost(RECORD_HEAD) : 0);
-    if (chars + extra > maxChars) continue;
+    if (chars + extra > maxChars) { didNotFit += 1; continue; }
     chars += extra;
     if (recordOut.length === 0) recordOut.push(RECORD_HEAD);
     recordOut.push(line);
     recordIds.push(r.id);
+    recordLines.push({ id: r.id, text: oneLine(r.text), alert: false });
   }
 
   const lines = [...proseOut, ...alertOut, ...recordOut];
-  if (lines.length === 0) return { text: '', ids: [] };
+  if (lines.length === 0) return { text: '', ids: [], lines: [], didNotFit };
   const text = [CORE_HEADER, ...lines, ''].join('\n');
   // The arithmetic above is exact; this keeps the promise even if it ever is not.
-  if (estimateTokens(text) > budgetTok) return { text: '', ids: [] };
-  return { text, ids: [...new Set([...alertIds, ...recordIds])] };
+  if (estimateTokens(text) > budgetTok) return { text: '', ids: [], lines: [], didNotFit: records.length };
+  return { text, ids: [...new Set([...alertIds, ...recordIds])], lines: [...alertLines, ...recordLines], didNotFit };
 }

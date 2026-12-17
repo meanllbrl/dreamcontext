@@ -343,7 +343,14 @@ function entryOf(slug: string, state: PageState & { page: { abs: string } }) {
     rev: state.rev,
     readOnly: isDiagramPage(slug, state.body),
     mtime: statSync(state.page.abs).mtimeMs,
+    // The event paths it reaches the agent on (memory V2's `paths:` frontmatter; [] = none).
+    paths: Array.isArray(data.paths) ? data.paths.filter((p): p is string => typeof p === 'string') : [],
   };
+}
+
+/** A page's response as every knowledge route answers it (the memory tag route reuses it). */
+export function knowledgeEntry(contextRoot: string, slug: string): ReturnType<typeof entryOf> {
+  return entryOf(slug, readPageState(contextRoot, slug));
 }
 
 /** One error mapping for every knowledge write route. */

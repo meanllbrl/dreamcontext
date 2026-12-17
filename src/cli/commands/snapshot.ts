@@ -35,7 +35,7 @@ import { sessionMember } from '../../lib/agents/session-member.js';
 import { sessionAgentKind } from '../../lib/rule-audience.js';
 import { eventsLine, stripUpdateNotice } from '../../lib/memory-detectors.js';
 import { closedGateLine, personGate, projectOwnerSlug } from '../../lib/person-gate.js';
-import { buildCore, CORE_BUDGET_TOKENS, type CoreSurface } from '../../lib/core-builder.js';
+import { buildCore, CORE_BUDGET_TOKENS, type CoreResult, type CoreSurface } from '../../lib/core-builder.js';
 import { hasRecordsStore, loadFold, recordsDamageLine, type Fold } from '../../lib/records-store.js';
 import { writeCoreServedIds } from '../../lib/core-served.js';
 import { soulOrMemoryBulletTexts } from '../../lib/memory-index.js';
@@ -67,7 +67,7 @@ import {
   demoteMemoryBlock, demoteTaskList,
   renderOverBudgetBanner, SNAPSHOT_DELIVERY_CHAR_LIMIT, HOOK_OUTPUT_MAX_CHARS, SINGLE_HOOK_BUDGET_TOKENS,
   CODEX_SUBAGENT_BRIEFING_MAX_CHARS, snapshotFitChars,
-  type BudgetSection, type BudgetRung, type BudgetResult,
+  type BudgetSection, type BudgetRung, type BudgetResult, type BudgetSectionMeasure,
 } from '../../lib/snapshot-budget.js';
 import { TASK_FILING_STANDARD } from '../../lib/task-filing-standard.js';
 import {
@@ -1279,6 +1279,10 @@ export interface SnapshotMeasurement {
    * section levels or the never-evict floor (doctor, tests) read this.
    */
   budget: BudgetResult;
+  /** The core this render built (V2 with a record store only): its lines and what did not fit. */
+  core?: CoreResult;
+  /** The token budget the ladder ran against (null = unbounded). */
+  budgetTokens?: number | null;
 }
 
 /** Returned when there is no context root; keeps `generateSnapshot` at `''`. */
@@ -1367,7 +1371,7 @@ export function coreSurfaceOf(opts: Pick<SnapshotOptions, 'profile'>, env: NodeJ
 }
 
 /** The core section of this render (C8): person, roster and gate read here, the choice made by `buildCore`. */
-function renderSnapshotCore(root: string, fold: Fold, opts: SnapshotOptions): { text: string; ids: string[] } {
+function renderSnapshotCore(root: string, fold: Fold, opts: SnapshotOptions): CoreResult {
   try {
     const person = personGate(root);
     let rosterless = true;
@@ -1485,8 +1489,10 @@ export function measureSnapshot(
   // soul, pinned right below, is the identity), so such a snapshot is byte-identical to before.
   // Never a peer's: its records and alerts are its own.
   const coreFold = opts.peer === true || !memoryV2 ? null : snapshotFold(root);
+  let builtCore: CoreResult | undefined;
   if (coreFold) {
     const core = renderSnapshotCore(root, coreFold, opts);
+    builtCore = core;
     if (core.text) sections.push({ id: 'core', text: core.text, neverEvict: true });
     // Per-message recall skips what this session's core carries (C5). A measuring render
     // (`doctor`, `fireTriggers: false`) writes nothing.
@@ -2695,7 +2701,7 @@ export function measureSnapshot(
     text = `${head}\n\n${banner}${partsHint}\n${tail}`;
   }
 
-  return { text, budget: result };
+  return { text, budget: result, budgetTokens: budget, ...(builtCore ? { core: builtCore } : {}) };
 }
 
 /**
@@ -2775,6 +2781,10 @@ export interface SubagentBriefingMeasure {
   demoted: Array<{ id: string; level: number }>;
   /** Never-shrink blocks the hard cap had to clip (empty when the ladder alone fit). */
   clipped: string[];
+  /** Every section as the ladder delivered it (id, tokens, level), in order. */
+  sections?: BudgetSectionMeasure[];
+  /** The token budget the ladder ran against (null = unbounded). */
+  budgetTokens?: number | null;
 }
 
 /** A never-shrink block the hard cap may clip, and where its full text lives. */
@@ -3317,6 +3327,8 @@ export function measureSubagentBriefing(opts: SubagentBriefingOptions = {}): Sub
     overBudget: result.overBudget,
     demoted: result.demoted,
     clipped: capped.clipped,
+    ...(result.sections ? { sections: result.sections } : {}),
+    budgetTokens,
   };
 }
 

@@ -770,6 +770,25 @@ export function writeRecord(root: string, input: WriteInput, opts: { home?: stri
   return { action: 'write', id, line: `wrote ${id}` };
 }
 
+/**
+ * Retire a record (plan hafiza-v2-arayuz D6): one `supersede` event with no successor and a reason,
+ * the way sleep removes a checklist item. Nothing is erased: the record stays in the file and folds
+ * as superseded ("retired: <why>"), so the next core no longer carries it. A fact, decision, value
+ * or check that is live; an alert is answered in chat (`memory resolve`), never retired here.
+ */
+export function retireRecord(root: string, id: string, input: { by: string; because: string; at?: string }, opts: { home?: string; now?: Date } = {}): WriteOutcome {
+  const because = input.because.replace(/\s+/g, ' ').trim();
+  if (!because) throw new RecordsStoreError('retiring a record says why');
+  const { fold } = loadFold(root);
+  const r = fold.records.get(id);
+  if (!r) throw new RecordsStoreError(`no record ${id} here`);
+  if (r.kind === 'alert') throw new RecordsStoreError(`${id} is an alert: answer it in chat (\`dreamcontext memory resolve ${id}\`)`);
+  if (r.status !== 'live') throw new RecordsStoreError(`${id} is already replaced`);
+  const at = input.at ?? (opts.now ?? new Date()).toISOString();
+  appendRecordEvent(root, { eid: newEid(), id, ev: 'supersede', by: input.by, at, because }, opts);
+  return { action: 'supersede', id, target: id, line: `retired ${id}` };
+}
+
 function fields(input: WriteInput, scope: string): Partial<RecordEvent> {
   return {
     scope,

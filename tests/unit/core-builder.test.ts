@@ -115,7 +115,7 @@ describe('buildCore: zero records', () => {
     expect(ids).toEqual([]);
   });
   it('is empty with no prose', () => {
-    expect(buildCore(null, CORE_BUDGET_TOKENS, 'interactive', null)).toEqual({ text: '', ids: [] });
+    expect(buildCore(null, CORE_BUDGET_TOKENS, 'interactive', null)).toEqual({ text: '', ids: [], lines: [], didNotFit: 0 });
   });
 });
 

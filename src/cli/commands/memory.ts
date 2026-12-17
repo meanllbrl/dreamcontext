@@ -435,6 +435,11 @@ export interface MemoryWriteOpts {
   every?: string;
   for?: string;
   source?: string;
+  /**
+   * Who the record is for, given explicitly (plan hafiza-v2-arayuz C3): `project` (everyone on it)
+   * or `me` (this Mac's person, refused when the person gate is closed). Absent: placement decides.
+   */
+  scope?: string;
 }
 
 /** A record's text is one line, at most this long. */
@@ -602,10 +607,21 @@ export function runMemoryWrite(rawText: string, opts: MemoryWriteOpts, ctx: Memo
   // writing the same thing again is a no-op and never a second confirmation (end review).
   let cycleSource: string | null = null;
   if (!source) { try { cycleSource = sleepCycleSource(ctx.root, loadFold(ctx.root).fold, env); } catch { cycleSource = null; } }
-  // Checks and alerts are the project's; a fact, decision or value is placed like any record.
+  // Checks and alerts are the project's; a fact, decision or value is placed like any record, unless
+  // the writer names who it is for (`--scope project|me`).
+  const askedScope = opts.scope?.trim();
+  if (askedScope !== undefined && askedScope !== '' && askedScope !== 'project' && askedScope !== 'me') return refuse('--scope takes project or me');
+  if (askedScope && (kind === 'check' || kind === 'alert')) return refuse(`a ${kind} is the project's: leave --scope out`);
+  if (askedScope === 'me' && !gate) {
+    let hint: string | null = null;
+    try { hint = closedGateLine(ctx.root, home); } catch { hint = null; }
+    return refuse(`--scope me needs this Mac's person: ${hint ?? 'no person is set for this Mac'}`);
+  }
   const scope = kind === 'check' || kind === 'alert'
     ? 'project'
-    : recordScopeOf(placeRecord({ paths: known, speaker: inAgentSession(env) ? 'agent' : 'owner', text }, []).scope, gate);
+    : askedScope === 'project' ? 'project'
+      : askedScope === 'me' ? `person:${gate}`
+        : recordScopeOf(placeRecord({ paths: known, speaker: inAgentSession(env) ? 'agent' : 'owner', text }, []).scope, gate);
 
   let out: WriteOutcome;
   try {
@@ -952,6 +968,7 @@ export function registerMemoryCommand(program: Command): void {
     .option('--every <period>', 'A check\'s period: 3d, 12h, 2w, or each sleep')
     .option('--for <who>', 'An alert\'s reader: agents, or person:<slug>')
     .option('--source <ref>', 'Where it came from, when not this chat: file:<path> or commit:<sha>')
+    .option('--scope <who>', 'Who it is for: project (everyone) or me (this Mac\'s person); placement decides when absent')
     .option('--json', 'Machine-readable: {action, id, target?, line}')
     .description('Write what you just learned (a fact, a decision, a changed value) as a live record, now')
     .action((textParts: string[], opts: MemoryWriteOpts & { json?: boolean }) => {

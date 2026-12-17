@@ -169,6 +169,7 @@ import { removeLegacyTelegramFiles } from '../lib/telegram/legacy.js';
 import { registerTelegramRoutes } from './routes/telegram.js';
 import { registerAccessRoutes } from './routes/access.js';
 import { registerMemoryVersionRoutes } from './routes/memory-version.js';
+import { registerMemoryViewRoutes } from './routes/memory-view.js';
 import { registerSlackRoutes } from './routes/slack.js';
 import { startTelegramHub, stopTelegramHub } from './telegram/start.js';
 import {
@@ -476,6 +477,8 @@ export function buildRouter(): Router {
   registerSlackRoutes(router);
   // Memory version (plan hafiza-v2-ayar C5): the Settings card's read, its one-way press and its chat claim.
   registerMemoryVersionRoutes(router);
+  // The new memory seen and written in the app (plan hafiza-v2-arayuz D12).
+  registerMemoryViewRoutes(router);
   // Version-skew heal: ensure-dashboard shuts a stale server down through this.
   router.post('/api/admin/shutdown', handleAdminShutdown);
 

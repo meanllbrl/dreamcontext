@@ -202,6 +202,17 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/memory/version': allow(READ),
   'POST /api/memory/v2': deny(SETTINGS),
   'POST /api/memory/v2/claim': deny(SETTINGS),
+  // The new memory seen and written in the app (plan hafiza-v2-arayuz D11, D12): the phone reads it and
+  // writes a record, a rule or a file's reach through the same owner-only doors as the laptop.
+  'GET /api/memory/start': allow(READ),
+  'GET /api/memory/records': allow(READ),
+  'GET /api/memory/records/:id': allow(READ),
+  'GET /api/memory/rules': allow(READ),
+  'GET /api/memory/paths': allow(READ),
+  'POST /api/memory/records': allow(PROJECT_WRITE),
+  'POST /api/memory/records/:id/retire': allow(PROJECT_WRITE),
+  'POST /api/memory/rules': allow(PROJECT_WRITE),
+  'POST /api/memory/files/tags': allow(PROJECT_WRITE),
 
   // Brain sync (the Brain page reads; every write stays on the laptop)
   'POST /api/brain/auth/device/start': deny(SIGN_IN),

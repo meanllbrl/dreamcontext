@@ -4076,7 +4076,8 @@
         "--because",
         "--every",
         "--for",
-        "--source"
+        "--source",
+        "--scope"
       ]
     },
     {
