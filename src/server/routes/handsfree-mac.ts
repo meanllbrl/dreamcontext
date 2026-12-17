@@ -29,7 +29,7 @@ import { telegramHub } from '../telegram/hub.js';
 import { TURN_ROUTABLE_MS } from '../../lib/telegram/contract.js';
 import { loadOrCreateVapid, sendPush, type VapidKeys } from '../../lib/handsfree/mac/push.js';
 import { PushStore, endpointTag, setVerifyPushOrigin, subscriptionRefusal } from '../../lib/handsfree/mac/push-store.js';
-import { PushNotifier, type PushNotifierDeps } from '../../lib/handsfree/mac/push-notifier.js';
+import { PushNotifier, phonePushVaults, type PushNotifierDeps } from '../../lib/handsfree/mac/push-notifier.js';
 import { phoneFront, phoneInFront, setPhoneCarries } from '../../lib/handsfree/mac/phone-front.js';
 import { setPhoneCarriesAgent } from '../../lib/telegram/back-at-mac.js';
 import { setOwnerQuestionSinks } from '../../lib/super/owner-question.js';
@@ -489,8 +489,8 @@ export function childTelegramCarries(childSessionId: string): boolean {
   return !!hub && [...hub.active.values()].some((ab) => ab.target === 'super' && !ab.disabled && !!ab.contextRoot && resolve(ab.contextRoot) === root);
 }
 
-/** The three pushes, fed by the chat registry. Armed once per process. With hands-free off nothing
- *  is pushed; a phone with the app in front still gets the in-app notices. */
+/** The three pushes, fed by the chat registry. Armed once per process. The app in front gets them
+ *  in-app, the app away an iOS notification, hands-free on or off (owner 2026-12-17). */
 export function armPushNotifier(): PushNotifier {
   if (notifier) return notifier;
   verifyPushSeam();
@@ -507,8 +507,9 @@ export function armPushNotifier(): PushNotifier {
     return !!v && macExposedVaults().includes(v.name);
   });
   notifier = new PushNotifier({
-    // Pushes are hands-free's (D4): the run's own projects (a `--project` narrowing, D9), none while off.
-    exposed: () => session?.runVaults() ?? [],
+    // The phone app away (background, closed) gets an iOS notification for every project the phone
+    // carries, hands-free on or off (owner 2026-12-17), plus a run's own projects.
+    exposed: () => phonePushVaults(session?.runVaults() ?? [], macExposedVaults()),
     // The in-app banner is the app's own, never hands-free's (owner 2026-12-13).
     inAppVaults: () => macExposedVaults(),
     store: () => macPushStore(),

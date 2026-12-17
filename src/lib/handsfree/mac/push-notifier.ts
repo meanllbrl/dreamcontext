@@ -25,10 +25,11 @@ import { messageLine } from '../../message-preview.js';
  * THE IN-APP NOTICE IS NOT HANDS-FREE'S (owner 2026-12-13, "Ben uygulama içindeyken neden
  * bildirim almiyorum"): the phone link carries every project with hands-free off too, so a phone
  * with the app in front gets the same notices as the app's own banner (`inAppVaults`), whether
- * or not a run is on. Only the iOS notification is hands-free's (`exposed`): off, nothing is
- * pushed, and an in-app notice the app never took is not pushed either.
+ * or not a run is on. The iOS notification is NOT hands-free's either (owner 2026-12-17): the
+ * app in front gets the notch in-app, the app in the background or closed gets the iOS
+ * notification, for every project the phone carries (`phonePushVaults`).
  *
- * Nothing else pushes. Only while hands-free is on, only the chosen projects' chats, never
+ * Nothing else pushes. Only the projects the phone carries (or a run exposes), never
  * twice for one requestId or one turn, at most {@link PER_DEVICE_PER_MIN} a minute per device,
  * and never to a device whose phone shows that chat on screen right now (D2: the suppression is
  * HERE, because iOS revokes a subscription whose pushes show no notification).
@@ -167,6 +168,15 @@ export function pushFor(change: ChatChange, member: { name: string; who?: 'super
     return { key: `turn:${e.sessionId}:${e.lastTurn.resultSeq}`, payload: { ...base, who: 'super', kind: 'turn', title: clip(messageLine(e.title, 80) || e.vault || 'Claude', 80), body: w.finished } };
   }
   return null;
+}
+
+/** The projects whose notch-level notices become an iOS notification when the phone app is not in
+ *  front: every project the paired phone carries (the phone link's), plus a hands-free run's own.
+ *  NOT hands-free's alone (owner 2026-12-17, "uygulamadan dışarıdayken hiçbir bildirim telefonuma
+ *  gelmiyor"): since the phone link left hands-free (12 Dec, telefon-handsfree-ayir) he uses the
+ *  phone app with hands-free off, and a push gated on the run reached nothing. */
+export function phonePushVaults(runVaults: readonly string[], carried: readonly string[]): string[] {
+  return [...new Set([...runVaults, ...carried])];
 }
 
 /** May this chat push while its project's Super Agent is `superSession` (null = not handed over)?
