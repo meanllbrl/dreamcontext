@@ -38,12 +38,12 @@ export function KnowledgeReach({ slug, paths, onSaved }: { slug: string; paths: 
       <IconBolt />
       {paths.length > 0 ? (
         <>
-          <span><strong>Reaches the agent</strong> when it</span>
+          <span className="mv-kreach-lead"><strong>Reaches the agent</strong> when it</span>
           {paths.map((p) => {
             const [root, leaf] = p.split('/');
             return <span key={p} className="mv-chip mv-chip--acc mv-chip--path" title={(root && leaf && tree?.[root]?.[leaf]) || undefined}>{p}</span>;
           })}
-          <span>· as a "read this file" line, never the whole file</span>
+          <span className="mv-kreach-tail">· as a "read this file" line, never the whole file</span>
         </>
       ) : (
         <span><strong>Reaches the agent</strong> only when a search finds it. Pick a moment to send it a "read this file" line.</span>

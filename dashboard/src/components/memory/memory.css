@@ -137,6 +137,10 @@
 .mv-kreach > svg { width: 15px; height: 15px; color: var(--color-accent); flex: none; }
 .mv-kreach strong { color: var(--color-text); font-weight: 600; }
 .mv-kreach .mv-sp { flex: 1; }
+/* The lead sentence never breaks inside itself and a path chip is never cut: when the row is too
+   narrow, whole pieces move to the next line (the tail first), never a half sentence. */
+.mv-kreach-lead { white-space: nowrap; flex: none; }
+.mv-kreach .mv-chip--path { flex: none; max-width: none; overflow: visible; }
 
 /* ── Phone ── */
 .mv-phone { display: flex; flex-direction: column; gap: 10px; padding-bottom: 96px; }
