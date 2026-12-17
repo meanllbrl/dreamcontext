@@ -1,17 +1,10 @@
 import { lstatSync } from 'node:fs';
 import { isAbsolute, relative, sep } from 'node:path';
-import { bm25Search, buildCorpus, CORPUS_TYPES, type CorpusType } from '../../lib/recall.js';
-import { hybridSearch } from '../../lib/embeddings/hybrid.js';
-import { hybridPromptRecall, toWirePromptHit } from '../../cli/commands/hook.js';
-import { hybridVaultSearch, toWireQueryHit } from '../../cli/commands/memory.js';
-import { withAppChat } from '../../lib/apps/tools.js';
+import { bm25Search, CORPUS_TYPES, type CorpusType } from '../../lib/recall.js';
 import { buildCorpusCached } from '../../lib/recall-corpus-cache.js';
 import { judgeShortlist, scopeArgsFromWire } from '../../lib/recall-judged.js';
 import { teamFit, teamHitsOf, FIT_QUERY_CHARS } from '../../lib/agents/team-roster.js';
 import { embedPassages, embedQuery, getEmbedModelStatus, startEmbedModelDownload } from '../../lib/embeddings/embedder.js';
-import { nanoEmbedQuery } from '../../lib/embeddings/nano.js';
-import { EmbeddingLockBusyError, refreshEmbeddings } from '../../lib/embeddings/store.js';
-import type { RecallTier } from '../../lib/recall-cloud-config.js';
 import { realPath } from '../../lib/real-path.js';
 import { corpusFor, serializeHit } from '../routes/recall.js';
 import type { RecallWorkerErrorCode, RecallWorkerOp } from './protocol.js';
@@ -31,7 +24,6 @@ export class OpError extends Error {
   }
 }
 
-const TIERS: readonly RecallTier[] = ['local', 'cloud-index', 'cloud'];
 const ALL_TYPES: CorpusType[] = [...CORPUS_TYPES];
 
 function obj(args: unknown): Record<string, unknown> {
@@ -50,12 +42,6 @@ function optStr(a: Record<string, unknown>, k: string): string | null {
   if (v === undefined || v === null) return null;
   if (typeof v !== 'string') throw new OpError('bad_args', `${k} must be a string`);
   return v;
-}
-
-function tierOf(a: Record<string, unknown>): RecallTier {
-  const t = a.tier;
-  if (typeof t !== 'string' || !(TIERS as readonly string[]).includes(t)) throw new OpError('bad_args', 'tier is not a recall tier');
-  return t as RecallTier;
 }
 
 function typesOf(raw: unknown): CorpusType[] | undefined {
@@ -98,31 +84,15 @@ export async function runRecallOp(op: RecallWorkerOp, rawArgs: unknown, ctx: OpC
       const root = rootOf(a);
       const search = str(a, 'search');
       const prev = optStr(a, 'prev');
-      const tier = tierOf(a);
       const now = new Date(str(a, 'now'));
       if (Number.isNaN(now.getTime())) throw new OpError('bad_args', 'now is not a date');
       const teamQueryRaw = optStr(a, 'teamQuery');
       const teamQuery = teamQueryRaw && teamQueryRaw.trim() ? teamQueryRaw.slice(0, FIT_QUERY_CHARS) : null;
       const corpus = buildCorpusCached(root);
       // Plan hafiza-yeni-yon C5: the hook's last guided event and its core's record ids, as the route passed them.
-      const shortlist = await judgeShortlist(search, prev, corpus, root, { tier, now, turn: true, ...scopeArgsFromWire(a) });
+      const shortlist = await judgeShortlist(search, prev, corpus, root, { now, turn: true, ...scopeArgsFromWire(a) });
       const teamHits = teamQuery ? teamHitsOf(teamQuery, corpus, now) : undefined;
-      return { kind: 'shortlist', tier, shortlist, ...(teamHits ? { teamHits } : {}) };
-    }
-    case 'promptRecall': {
-      const root = rootOf(a);
-      const prompt = str(a, 'prompt');
-      const tier = tierOf(a);
-      const r = await withAppChat(optStr(a, 'appChat'), () => hybridPromptRecall(prompt, root, tier));
-      return { label: r.label, timing: r.timing, hits: r.hits.map(toWirePromptHit) };
-    }
-    case 'queryRecall': {
-      const root = rootOf(a);
-      const prompt = str(a, 'prompt');
-      const tier = tierOf(a);
-      const topK = typeof a.topK === 'number' && Number.isFinite(a.topK) ? a.topK : 10;
-      const r = await withAppChat(optStr(a, 'appChat'), () => hybridVaultSearch(root, prompt, topK, typesOf(a.types), levelOf(a.minLevel), tier));
-      return { kind: 'query', corpusSize: r.corpusSize, timing: r.timing, hits: r.hits.map(toWireQueryHit) };
+      return { kind: 'shortlist', tier: 'local', shortlist, ...(teamHits ? { teamHits } : {}) };
     }
     case 'search': {
       const root = rootOf(a);
@@ -131,10 +101,7 @@ export async function runRecallOp(op: RecallWorkerOp, rawArgs: unknown, ctx: OpC
       const minLevel = levelOf(a.minLevel) ?? null;
       const topK = typeof a.topK === 'number' && Number.isFinite(a.topK) ? a.topK : 12;
       const corpus = corpusFor(root, types, minLevel);
-      const hits = a.useHybrid === true
-        ? await hybridSearch(query, corpus, root, topK)
-        : bm25Search(query, corpus, topK);
-      return hits.map(serializeHit);
+      return bm25Search(query, corpus, topK).map(serializeHit);
     }
     case 'teamFit':
       return teamFit(rootOf(a), str(a, 'text'));
@@ -148,15 +115,8 @@ export async function runRecallOp(op: RecallWorkerOp, rawArgs: unknown, ctx: OpC
       const v = await embedPassages(texts as string[], (done, total) => { ctx.progress({ done, total }); });
       return { v, err: v === null ? modelErrorCode() : null };
     }
-    case 'nanoEmbedQuery': {
-      const home = optStr(a, 'home');
-      const v = await nanoEmbedQuery(str(a, 'text'), home ? { home } : {});
-      return { v, err: null };
-    }
     case 'modelDownload':
       return modelDownload(ctx);
-    case 'indexBuild':
-      return indexBuild(rootOf(a), ctx);
     case 'compressImage':
       return compressImage(a);
     default:
@@ -181,27 +141,6 @@ async function modelDownload(ctx: OpContext): Promise<unknown> {
     ctx.progress(status);
   }
   return status;
-}
-
-/** One vault's embedding index, built here; progress goes to the server's run record. */
-async function indexBuild(root: string, ctx: OpContext): Promise<unknown> {
-  let last = { done: 0, total: 0 };
-  // The heartbeat: a big first batch can take longer than the server's 60 s silence limit.
-  const beat = setInterval(() => { ctx.progress(last); }, 10_000);
-  try {
-    const corpus = buildCorpus(root);
-    const result = await refreshEmbeddings(root, corpus, undefined, {
-      onProgress: (done, total) => { last = { done, total }; ctx.progress(last); },
-      waitForLock: true,
-    });
-    return result === null ? { ok: false, chunks: 0 } : { ok: true, chunks: result.index.chunks.length };
-  } catch (err) {
-    // Another writer held the lock past the wait: the server shows its own "try again" line.
-    if (err instanceof EmbeddingLockBusyError) return { ok: false, chunks: 0, busy: true };
-    throw err;
-  } finally {
-    clearInterval(beat);
-  }
 }
 
 /**

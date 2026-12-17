@@ -75,7 +75,6 @@ export function setEmbedderFaultForTest(fault: 'embed' | null): void {
 export interface ModelHost {
   embedQuery(text: string): Promise<Float32Array | null>;
   embedPassages(texts: string[], onProgress?: (done: number, total: number) => void): Promise<Float32Array[] | null>;
-  nanoEmbedQuery(text: string, home?: string): Promise<Float32Array | null>;
   /** Run the e5 download (or load) to its end, reporting the worker's status as it goes. */
   modelDownload(onProgress: (status: EmbedModelStatus) => void): Promise<EmbedModelStatus>;
 }

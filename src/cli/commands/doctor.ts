@@ -1,8 +1,5 @@
 import { Command } from 'commander';
 import { execFileSync } from 'node:child_process';
-import { churnSentence, indexStopSentence, recallCloudStatus } from '../../lib/recall-cloud-config.js';
-import { cloudIndexReady } from '../../lib/embeddings/vector-store.js';
-import { checkE5 } from '../../lib/embeddings/e5-check.js';
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import chalk from 'chalk';
@@ -847,34 +844,6 @@ export function checkObjectives(root: string): CheckResult[] {
  * the lab entries) and points the user at the fix (`lab credentials set`
  * re-runs the gitignore-first ordering).
  */
-/**
- * Cloud recall tier: where the vault stands (local by default), and anything an owner should look at —
- * a grant made from the dashboard, a stale consent, a missing key, an index that stopped updating, an
- * unbuilt index. Churn is reported with its evidence; it never pauses anything.
- */
-export function checkRecallTier(root: string, home?: string): CheckResult[] {
-  const name = 'Recall tier';
-  const st = recallCloudStatus(root, home);
-  const fix = 'dreamcontext recall cloud status';
-  if (st.consent === 'none') return [{ name, status: 'ok', message: 'local (cloud recall is not enabled for this vault)' }];
-  const problems: string[] = [];
-  if (st.consent === 're-consent-required') problems.push('consent is stale (the disclosure changed): run `dreamcontext recall cloud enable <tier>` again');
-  if (!st.key) problems.push('consented, but no recall key is set, so recall runs on the local tier');
-  if (st.consentSurface === 'dashboard') problems.push('consent was granted from the dashboard: confirm that was you (~/.dreamcontext/recall-cloud-audit.log)');
-  if (st.indexStop) problems.push(`the meaning index is stale: ${indexStopSentence(st.indexStop)}`);
-  if (st.churn) problems.push(`churn noticed: ${churnSentence(st.churn)}`);
-  if (st.consent === 'valid' && !cloudIndexReady(root, 'voyage-4')) problems.push('the cloud index is not built yet: run `dreamcontext recall cloud index`');
-  if (problems.length === 0) return [{ name, status: 'ok', message: `${st.tier} (consent via ${st.consentSurface}, key ${st.keySource})` }];
-  return [{
-    name,
-    status: 'warn',
-    message: `${st.tier}: ${problems.join('; ')}`,
-    code: 'doctor/recall-tier',
-    evidence: { tier: st.tier, consent: st.consent, surface: st.consentSurface, key: st.key, indexStop: st.indexStop, churn: st.churn },
-    supportedFixes: [fix],
-  }];
-}
-
 /** Backups older than this are listed (info only, never deleted: plan hafiza-v2-ayar Build notes). */
 const MEMORY_BACKUP_OLD_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -2036,7 +2005,6 @@ export function registerDoctorCommand(program: Command): void {
         ...checkTaskFeatureLinks(root),
         ...checkSharedTaskContainer(root),
         ...checkLab(root),
-        ...checkRecallTier(root),
         ...checkMemoryVersion(root),
         ...checkTheses(root),
         checkAntigravity(),
@@ -2072,16 +2040,6 @@ export function registerDoctorCommand(program: Command): void {
           ? [checkJson(root, 'state/.platforms.json', 'Platform defaults', 'object')]
           : []),
       ];
-
-      // e5, the semantic half of memory (plan anlamca-arama-geri C2): broken fails, off is a fact.
-      const e5 = await checkE5(root).catch((err: unknown) => ({ state: 'broken' as const, message: `The check itself failed: ${err instanceof Error ? err.message : String(err)}` }));
-      results.push({
-        name: 'Semantic memory (e5)',
-        code: 'doctor/e5',
-        status: e5.state === 'broken' ? 'error' : e5.state === 'off' ? 'info' : 'ok',
-        message: e5.message,
-        evidence: { state: e5.state, ...('backlog' in e5 && e5.backlog !== undefined ? { backlog: e5.backlog } : {}) },
-      });
 
       // Sleep SETTINGS checks — a setting that is silently ignored is worse than
       // no setting at all, so both ways that can happen are reported here.

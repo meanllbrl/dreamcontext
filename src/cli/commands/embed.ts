@@ -51,16 +51,15 @@ function readStdin(): string {
 }
 
 /**
- * `dreamcontext embed` — manage the EXPERIMENTAL local embedding index that
- * backs hybrid recall (DREAMCONTEXT_RECALL_MODE=hybrid / `dreamcontext recall
- * hybrid`). Off by default; recall itself also refreshes lazily per query, so
- * these commands exist for eager/periodic freshness (cron, sleep, prewarm) and
- * visibility — not correctness.
+ * `dreamcontext embed` — manage the local e5 embedding index the sleep's
+ * near-duplicate check (`embed dedup`) and the task twin check read. Recall no
+ * longer uses it (17 Dec). The dedup refreshes lazily itself, so `refresh` and
+ * `status` exist for prewarm and visibility, not correctness.
  */
 export function registerEmbedCommand(program: Command): void {
   const embed = program
     .command('embed')
-    .description('EXPERIMENTAL: manage the local embedding index used by hybrid recall');
+    .description('Manage the local embedding index the near-duplicate checks use');
 
   embed
     .command('refresh')
@@ -331,8 +330,8 @@ export function registerEmbedCommand(program: Command): void {
       const root = ensureContextRoot();
       console.log(header('Embedding Index'));
       if (!embeddingCacheExists(root)) {
-        info('No embedding cache — hybrid recall has not been used in this vault.');
-        info(`Enable: ${chalk.cyan('dreamcontext recall hybrid')} (or DREAMCONTEXT_RECALL_MODE=hybrid), then run ${chalk.cyan('dreamcontext embed refresh')} to prewarm.`);
+        info('No embedding cache in this vault: the near-duplicate check runs on keywords.');
+        info(`Run ${chalk.cyan('dreamcontext embed refresh')} to build it (needs the e5 model on disk).`);
         return;
       }
       const summary = embeddingCacheSummary(root);

@@ -128,7 +128,6 @@
   "marketing hooks check-staged",
   "marketing hooks install",
   "marketing council",
-  "embed dedup",
   "config context-handoff",
   "config github-login",
   "apps data resolve",

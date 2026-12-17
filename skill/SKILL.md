@@ -80,7 +80,7 @@ dreamcontext is **more than memory files**. Each capability below ships; its ref
 | **Lab / Insights** | Curated **metrics** synced from APIs or scripts into `lab/insights/`, cached, KR-bindable; Funnel analytics and app renders; **funnel explorer** (`lab create --preset funnel-explorer`). **Boards (Beta)** compose them: `lab/boards/<slug>.md`, cards of catalog blocks (`lab block list`) plus saved HTML blocks (`lab/blocks/`). Never `knowledge create` | [tasks-and-features.md](references/tasks-and-features.md) |
 | **Features (PRDs)** | Product docs, updated in sleep only | [tasks-and-features.md](references/tasks-and-features.md) |
 | **Knowledge** | Tagged deep docs, pinning, staleness, Excalidraw diagrams | [knowledge-and-recall.md](references/knowledge-and-recall.md) |
-| **Memory recall** | Hybrid (BM25 + embeddings), 3 tiers: local default; cloud-index/cloud via `recall cloud enable` (user only, agents never); auto-injected. Pictures: `media` | [knowledge-and-recall.md](references/knowledge-and-recall.md) |
+| **Memory recall** | Keyword search (BM25) and a Haiku judge, all on this machine; auto-injected. Pictures: `media` | [knowledge-and-recall.md](references/knowledge-and-recall.md) |
 | **Bookmarks** | Tag important moments for the sleep agent; link sessions to tasks | this file |
 | **Triggers** | Prospective memory: reminders that fire when context matches | this file |
 | **Whiteboard** | drawings, live widgets, agent cards; **design boards** ("like Figma": themes, masters, copies that follow: `whiteboard design`, the design skill); the Design tab's one system and its flows: `design status` first. Explain = draw (`draw --spec`). Verify with `whiteboard render`, never a browser; show the owner the live board (`super open whiteboard <slug>`), never `whiteboard export` (only for a picture leaving the app). Images, videos: `studio` (design skill `studio.md`) | [whiteboards.md](../draw/references/whiteboards.md) |
@@ -324,7 +324,7 @@ The memory model, said once:
 1. A memory is a record: text, event `paths` (design/ engineering/ writing/ communication/ presentation/ and their leaves), a scope (project, person, person-global, member) and a severity.
 2. The CLI writes it and places it in its layer behind the person gate: a rule with `learn` (Entity Router); a soul, memory or person-file bullet, or a whole file, with `memory tag <id> --paths <path>`; a reference with `knowledge create` or `memory remember`, then `memory tag file:<path> --paths <path>`.
 3. Before work on an area, `dreamcontext guide <path>` prints its records (`guide design/ui`); a release, outbound message, paid generation or payment brings them on its first call anyway.
-4. `dreamcontext memory recall "<query>"` stays the search, also injected on prompts (`recall on|raw|hybrid|off|status`, `haiku` by default; opt out `DREAMCONTEXT_MEMORY_HOOK=0`).
+4. `dreamcontext memory recall "<query>"` stays the search, also injected on prompts (`recall on|raw|off|status`, `haiku` by default; opt out `DREAMCONTEXT_MEMORY_HOOK=0`).
 5. An untagged record arrives as before; sleep tags records over time.
 
 Learned something lasting (a fact, a decision, a changed value, a confirmed guess)? Write it now: dreamcontext memory write "<one line>" --kind <fact|decision|value>. A changed value: add --supersedes <id> --because "<why>". A rule he states still goes through learn.

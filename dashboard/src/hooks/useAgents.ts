@@ -597,8 +597,6 @@ export interface OwnerInboxRow {
     // Task jobs (AI Team v2 C1): each dies when its task moves on. `ref` is the task slug.
     | 'task-start-missed' | 'task-orphaned' | 'task-stopped' | 'task-blocked' | 'task-plan'
     | 'task-question' | 'task-stalled' | 'task-review' | 'task-stuck'
-    // The automatic cloud recall index stopped updating: `update-index` runs it (embeddings/index-stop.ts).
-    | 'recall-index-stopped'
     // The 24-hour background brain sync stopped on something only the owner settles (brain-auto-sync.ts).
     | 'brain-sync-paused';
   ref: string;
@@ -607,8 +605,7 @@ export interface OwnerInboxRow {
   detail?: string;
   actions: ('start' | 'ignore' | 'adopt' | 'dismiss' | 'start-all' | 'review'
     | 'start-now' | 'reschedule' | 'stop' | 'let-finish' | 'continue' | 'take-over'
-    | 'approve-plan' | 'change-plan' | 'one-more-round' | 'cancel' | 'open-task' | 'complete' | 'send-back'
-    | 'update-index')[];
+    | 'approve-plan' | 'change-plan' | 'one-more-round' | 'cancel' | 'open-task' | 'complete' | 'send-back')[];
   createdAt: string;
 }
 

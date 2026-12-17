@@ -78,7 +78,7 @@ No setup, no index file, no external service — rebuilt in memory each call (<1
 | **delete** | Remove a knowledge file (irreversible; recover via git) | `dreamcontext memory delete <slug> -f` |
 | **list** | Enumerate the corpus by type | `dreamcontext memory list [--types …]` |
 | **status** | See corpus size + breakdown by type | `dreamcontext memory status` |
-| **recall mode** | Switch how recall ranks (haiku/raw/hybrid/off) | `dreamcontext recall on\|raw\|hybrid\|off\|status` |
+| **recall mode** | Switch how recall ranks (haiku/raw/off) | `dreamcontext recall on\|raw\|off\|status` |
 
 ### recall — your first-line discovery tool
 
@@ -141,84 +141,20 @@ Writes a CHANGELOG entry (`type=note`, `scope=quick`); the sleep cycle reconcile
 ### Recall modes
 | Mode | Behavior | Set with |
 |---|---|---|
-| `haiku` (**default**) | **Judged recall:** a free search on this machine (BM25 + local e5, top 25 each over the turn, top 10 each over the turn plus the owner's previous turn, about 45 files) finds candidates; ONE Haiku call reads the previous turn, the turn, each candidate's best passage and its "needed when" lines and picks the files this turn needs, with a reason each. Must and confident picks arrive, no count cap. Waits up to 30 s for the judge; a late or garbled answer adds nothing, a judge that cannot run at all (no `claude`, signed out, out of quota) leaves the keyword rule. Claude only | `dreamcontext recall on` |
+| `haiku` (**default**) | **Judged recall:** a free keyword search on this machine (BM25, top 25 over the turn, top 10 over the turn plus the owner's previous turn) finds candidates; ONE Haiku call reads the previous turn, the turn, each candidate's best passage and its "needed when" lines and picks the files this turn needs, with a reason each. Must and confident picks arrive, no count cap. Waits up to 30 s for the judge; a late or garbled answer adds nothing, a judge that cannot run at all (no `claude`, signed out, out of quota) leaves the keyword rule. Claude only | `dreamcontext recall on` |
 | `raw` | BM25 keyword scoring only — no LLM call | `dreamcontext recall raw` |
-| `hybrid` | On Claude: the same judged recall, its candidates ranked by the vault's tier (the cloud index on a cloud tier, matched on this machine). Under Codex or Antigravity: BM25 + dense embeddings fused, no model call. Cloud tiers are opt-in, see **Recall tiers** below | `dreamcontext recall hybrid` |
 | `off` | No recall injection at all | `dreamcontext recall off` |
 | — | Inspect current mode | `dreamcontext recall status` |
 
-- **Judged recall, what the agent sees:** `— Memory recall (Haiku · local search, top N) —`, then per file `[type · must] path (size)`, `Why: <the judge's reason>` and the passage it read. A file already delivered in this session's context is never shown to the judge or delivered again; when the turn's strongest candidates are all already in context or already passed over, the judge is not called (no cost, no wait). The set resets at every SessionStart (startup, resume, clear, compact), because a compaction drops those files from context. Codex and Antigravity get the model-free rule and no dedup (their reset is not observable); a Codex judge exists behind `DREAMCONTEXT_RECALL_CODEX_JUDGE=1`, off until measured. `DREAMCONTEXT_RECALL_JUDGE=off` turns the judge off (model-free rule). Sleep writes the "needed when" lines for new or changed files in the background (Haiku, machine-local under `~/.dreamcontext/when-lines/`, capped at $3 a day per vault).
+- **Judged recall, what the agent sees:** `— Memory recall (Haiku · keyword search, top N) —`, then per file `[type · must] path (size)`, `Why: <the judge's reason>` and the passage it read. A file already delivered in this session's context is never shown to the judge or delivered again; when the turn's strongest candidates are all already in context or already passed over, the judge is not called (no cost, no wait). The set resets at every SessionStart (startup, resume, clear, compact), because a compaction drops those files from context. Codex and Antigravity get the model-free rule and no dedup (their reset is not observable); a Codex judge exists behind `DREAMCONTEXT_RECALL_CODEX_JUDGE=1`, off until measured. `DREAMCONTEXT_RECALL_JUDGE=off` turns the judge off (model-free rule). Sleep writes the "needed when" lines for new or changed files in the background (Haiku, machine-local under `~/.dreamcontext/when-lines/`, capped at $3 a day per vault).
 - **Auto-injection (ON by default):** the UserPromptSubmit hook surfaces top hits, each with its size (read the matching section of a big file), searched on the owner's own words plus what his turn points at (an agenda line, a replied message's quote, a card, a task header): that subject joins the search and reaches the judge fenced as `<about>`, data his screen showed, never his instruction; patterns, offers and the team line still read his words alone. A task notification, a sub-agent's or teammate's message, a Super event or the app's wrapper text gets no recall, patterns or offers. A connected peer's hits show only when the prompt names it or it outscores this vault; an unnamed peer is not read at all. A project skill (not one dreamcontext installs) is named on its own line, `→ SKILL: <name>`, on every turn it matches specifically: the turn says its name, or a distinctive word of the turn is in its written triggers, or two are in its description; a phone number names a skill whose description names phone numbers or messenger contacts, a video request a skill that makes videos. A long replied quote joins the search trimmed (its start and the titles it names); an agenda item with no line gives the message quoted under it. The sleep file, the changelog, session digests and automation runs are never a turn's candidates (`memory recall` still finds them). Long fixed blocks print in full once per session, then one line; the short gate line still says to load the skill that fits. Opt out with `DREAMCONTEXT_MEMORY_HOOK=0`; override mode per-session with `DREAMCONTEXT_RECALL_MODE`.
 - **Federation:** plain `recall` automatically spans eligible readable peers; hits are namespaced `<vault>::<type>/<slug>`. Scope with `--vault`/`--connected`/`--all-vaults` (see [integrations.md](integrations.md)). A peer hit fills a slot this vault left empty, or replaces this vault's last hit only when its raw score is at least 2.0 and higher (peers never take more than half). Peers serve no session digests, and no changelog unless `--types` names it.
-- **Warm when the app is running:** a hybrid `memory recall` runs in the app's server, which keeps the query model, the vector index and the corpus loaded; without the app it runs in-process, same hits. `DREAMCONTEXT_RECALL_VIA_SERVER=0` forces in-process.
+- **Warm when the app is running:** the prompt hook asks the app's server for the judge's candidate list, which keeps the corpus loaded; without the app it builds the list in-process, same candidates. `DREAMCONTEXT_RECALL_VIA_SERVER=0` forces in-process.
+- **No embeddings in recall (17 Dec):** the local e5 meaning search and the two cloud tiers (`hybrid`, `cloud-index`, `cloud`) were measured on real brains, in one language and across languages, and found no needed file the keywords missed; they are gone. A vault that still stores `recall_mode: hybrid` runs as `haiku`. The e5 model stays for the sleep's near-duplicate check (`embed dedup`) and the task twin check, which fall back to keywords without it.
 
-### Recall tiers (hybrid mode: local, cloud-index, cloud)
-
-`hybrid` runs on one of three tiers. The tier is a per-machine, per-vault setting kept **outside the vault** (`~/.dreamcontext/recall-cloud.json`, 0600); `recall_mode` keeps its values. The default is **local**, and nothing leaves the machine unless a person turns a cloud tier on for that vault.
-
-| Tier | Docs | Query | Rerank | What leaves the machine | Cost |
-|---|---|---|---|---|---|
-| **local** (default, offline) | multilingual-e5-small, local | e5-small, local | none | nothing | $0 |
-| **cloud-index** (opt-in) | `voyage-4` via OpenRouter | `voyage-4-nano`, local (422 MB model) | none | eligible chunk text, **at index time only**; **nothing at query time** | one-time index (about $0.16 for a vault this size, capped); $0 per query |
-| **cloud** (opt-in) | `voyage-4` via OpenRouter | `voyage-4` via OpenRouter | the consented Voyage reranker over a candidate pool | the above, plus each prompt (secret-scanned; first 512 characters) and the rerank text of the candidate docs | index as above; embed about $0.001 per 1,000 queries; rerank-2.5-lite about $0.18, rerank-2.5 about $0.45 per 1,000 |
-
-Why Voyage-4 for both cloud tiers: the `voyage-4` family shares one embedding space, so the cloud index can be queried by the small local `voyage-4-nano` with no network at query time (cloud-index), or by `voyage-4` itself (cloud). The cloud tier's rerank pool is the union of the BM25 top candidates and the dense top candidates, so a Turkish doc the BM25-weighted fusion buries still reaches the reranker. Numbers per tier land in `eval/RESULTS.md`; this section states behaviour, not results.
-
-**Settings.** Settings → dreamcontext Memory (the recall section) opens on a card naming the mode running now and its measured accuracy for this brain; when another mode is advised it shows that one's accuracy and a single button that switches to it, or opens its setup for a cloud mode. Below it the page lists every mode with two measured accuracy bars (English only, Multi-language = Turkish and mixed questions), extra time, cost and what leaves the computer; the index cost is this vault's own estimate. The recommendation (under "Why this advice?") reads the language of the documents AND of the person's recent prompts (from the recorded transcripts, locally; only a share leaves the route): either one Turkish or mixed means multi-language → `cloud` (or `cloud-index` to keep prompts local); English only → `raw`; no signal → the default. Picking a cloud mode opens the Cloud recall card: tier status, the key (copy the Voice key, with an in-app confirmation), enable or disable with the disclosure shown first, and the cloud index build.
-
-**Enabling is a human act.** `dreamcontext recall cloud enable <cloud-index|cloud>` prints the disclosure below, asks for confirmation at a terminal, records consent for this vault, sets `recall_mode=hybrid` (and says so) and builds the index. `disable` revokes consent and keeps `hybrid` on the local tier; `disable --purge` also deletes the cloud index files. Verbs and flags: [cli-reference.md](cli-reference.md) § Recall cloud.
-
-> **AGENTS NEVER ENABLE CLOUD RECALL.** Do not run `recall cloud enable`, `key copy-voice`, or write `~/.dreamcontext/recall-cloud.json` for the user, and do not suggest a workaround when the CLI refuses. If cloud recall would help, tell the user what it does and costs and let them run it. Reading `recall cloud status` is fine (it never prints the key).
-
-**What the consent guarantee is, and is not.**
-- A TTY-less agent cannot enable cloud recall through the CLI: `enable` and `key copy-voice` require a terminal on stdin and stdout, are refused when a spawn marker is set (a spawned agent session), and have no `--yes`.
-- Where the dashboard exposes these actions (Settings), its HTTP routes are guarded (loopback Host, Origin equal to Host, refused when the server runs in the cloud) and the config file is 0600. That stops browsers and accidents. It does **not** stop a malicious process running as the same OS user, which could write the config directly.
-- Detection, not prevention, covers that gap: every consent grant, revoke and key change (never the key) is appended to `~/.dreamcontext/recall-cloud-audit.log` (0600), and `recall cloud status` and `doctor` flag any grant made from the dashboard surface (`surface: dashboard`) so the user can confirm it was them.
-- Consent is per vault (real path plus `.embeddings/.vault-id`) and bound to the disclosure version and the eligible-type list. If either changes, or the vault id marker is missing, the tier falls back to **local** and `status` reads "re-consent required".
-
-**Disclosure (what the user is shown before consenting).**
-- Processor chain: OpenRouter, then Voyage AI (by MongoDB).
-- Every request carries `provider: {data_collection: "deny"}`. That is **OpenRouter's routing filter** (route only to endpoints that do not collect data), not a guarantee from Voyage.
-- It is **not zero-data-retention**: Voyage may retain inputs under its own policy.
-- Secret filtering (private keys, API tokens, GitHub/AWS/Slack tokens, JWTs, `password=`-style assignments) is **best-effort**: a matching chunk is dropped whole, never rewritten, but a pattern list cannot catch everything.
-- The eligible-type list with counts by type, the withheld counts by rule, the cost estimate and the caps (per build, rolling 24 h for automatic builds, cloud queries per day) and the rerank model.
-- For cloud-index only: content leaves at index time, there is no query-time egress, and it is expected to be slower than 1.5 s.
-
-**Eligible types (the only corpus types whose text may be sent).** A literal allow-list; a new corpus type is withheld until someone decides it, and the consent hash changes with the list.
-
-| Type | Sent | Why |
-|---|---|---|
-| knowledge | yes | curated prose; the main recall target |
-| feature | yes | product docs |
-| task | yes | working docs; the largest share of real recall targets |
-| objective | yes | short PO outcomes |
-| thesis | yes | curated claims |
-| whiteboard | yes | curated board text, no live data |
-| core | yes | curated soul, style, tech and flow |
-| memory | yes | `2.memory.md` sections only; bookmarks are capture |
-| changelog | no | pointers, already excluded from the dense channel |
-| insight | no | manifests carry source endpoints and identifiers |
-| automation | no | machine-private by product rule |
-| skill | no | not vault content |
-
-Also never sent, whatever the type: docs outside the consented vault root (or reached through a symlink), captured session digests, peer-vault docs, docs with frontmatter `cloud: false`, any doc containing a PEM block, and any chunk or candidate that trips another secret pattern. People constitutions are never in the corpus. Put `cloud: false` in a doc's frontmatter to keep it out of the cloud tiers.
-
-**Fallbacks (every one lands on a working recall).**
-- `cloud`: API failure or timeout (query 1.5 s, rerank 1.8 s, whole cloud stage 3.5 s) falls back to local e5 hybrid when ready, else BM25. A circuit breaker pauses cloud calls for 5 minutes after a failure (until the key changes after an auth failure), so an offline machine pays the timeout once.
-- `cloud-index`: local nano query if the model is already on disk, else e5, else BM25. It never uses the network at query time.
-- Revoked consent, missing key, a changed disclosure version or eligible list, or a spent daily query cap: **local**.
-- A spawned agent session never makes a query-time cloud call (it downgrades `cloud` to local).
-- The hook never embeds docs and never builds the index.
-
-**Index refresh** happens only at `sleep done` (a detached `recall cloud index --auto`) and by an explicit `dreamcontext recall cloud index`. Automatic builds are limited: one build per vault at a time, a per-build USD cap, a rolling 24 h cap, and a 30-minute throttle. Nothing else pauses them: churn (consecutive builds that mostly re-embedded content seen before) is only reported by `status` and `doctor`. When a cap or a failure stops an automatic build, the index is stale and says so: the prompt header reads `Hybrid · cloud-index · meaning index stale since <date>`, status and doctor name the reason, and the owner gets one inbox row on the Super's agenda whose Update runs an explicit build.
-
-**Injection depth (K=5).** The hook injects the top **5** hits. Ranks 1-3 print as before; ranks 4-5 print as one line each: `[type] relPath - title`. The hook gate passes when one printed hit has raw BM25 `score >= 2.0`, matches at least 4% of the query's IDF mass and, for a query of one or two words, both words. Turn fillers (`tamam`, `devam`, `ok`, `continue`, ...) are stopwords, so "ne durumdayız" or "devam et" injects nothing. A peer block passes the same gate. `hit.score` always stays the raw BM25 score (0 for a dense-only hit): fusion, priors and rerank change only the ordering.
+**Injection depth (K=5).** The hook injects the top **5** hits. Ranks 1-3 print as before; ranks 4-5 print as one line each: `[type] relPath - title`. The hook gate passes when one printed hit has raw BM25 `score >= 2.0`, matches at least 4% of the query's IDF mass and, for a query of one or two words, both words. Turn fillers (`tamam`, `devam`, `ok`, `continue`, ...) are stopwords, so "ne durumdayız" or "devam et" injects nothing. A peer block passes the same gate. `hit.score` always stays the raw BM25 score: priors change only the ordering.
 
 **One slot per task.** A task's side files (`state/assets/<slug>/**`, `state/archive/**`) rank below its card, and a task takes one slot: its other matching files fold into its best hit, which prints `+N more files of this task` (the hook and `memory recall`; `--json` carries `moreFilesOfTask`). Only those two fold; every other list (the dashboard search box, the Assistant, a peer block) shows every file.
-
-**Dense on long prompts.** The cloud tiers skip the dense channel when BM25 is already sure; that threshold now scales with query length past 21 terms, so a long prompt is no longer judged sure on length alone.
-
-**Peers.** Hybrid and cloud tiers **never run over connected peers' corpora**: federated recall stays BM25 over the peers, and a peer's docs are never sent to the cloud (only this vault's eligible docs, with this vault's consent).
 
 ### What recall is and isn't
 - BM25 is keyword/stemming-based, not semantic — "ML practitioner" won't match "data scientist" (haiku mode mitigates this).
@@ -326,7 +262,7 @@ SKILL.md keeps one line per capability and one home per rule. This is the fuller
 
 ### Memory and knowledge essentials in full
 
-- **Recall (first-line discovery):** `dreamcontext memory recall "<query>" [--top N] [--types knowledge,feature,task,memory,changelog,objective,insight,thesis,automation,whiteboard,core] [--level 1|2|3] [--json]`. Default mode is **`haiku`** (judged recall: a free local search, then one Haiku call picks the files the turn needs; the CLI `memory recall` itself stays BM25/hybrid); `raw` = BM25 only; `hybrid` = BM25 + embeddings on the vault's tier (on Claude the prompt hook then judges with Haiku; no model call under Codex or Antigravity); `off` = disabled. Control with `dreamcontext recall on|raw|hybrid|off|status`. Auto-injected on prompts (opt out `DREAMCONTEXT_MEMORY_HOOK=0`).
+- **Recall (first-line discovery):** `dreamcontext memory recall "<query>" [--top N] [--types knowledge,feature,task,memory,changelog,objective,insight,thesis,automation,whiteboard,core] [--level 1|2|3] [--json]`. Default mode is **`haiku`** (judged recall: a free local search, then one Haiku call picks the files the turn needs; the CLI `memory recall` itself stays BM25); `raw` = BM25 only; `off` = disabled. Control with `dreamcontext recall on|raw|off|status`. Auto-injected on prompts (opt out `DREAMCONTEXT_MEMORY_HOOK=0`).
 - **Quick capture:** `dreamcontext memory remember "<text>"` writes a `type=note` CHANGELOG entry; sleep reconciles it later. (`2.memory.md` no longer has a LIFO ship-narrative section — ship events live in CHANGELOG.)
 - **Knowledge files:** index auto-loaded; create with `dreamcontext knowledge create <name>`; pin frequently-needed ones (`pinned: true`); read non-pinned on demand and `knowledge touch` after. Group a flat file into a context folder with `dreamcontext knowledge move <slug> <folder>` (atomic move + inbound `[[wikilink]]` rewrite — never `mv` + hand-edit links).
 - **Insights are NOT knowledge** — a metric the user wants tracked ("create an insight", "track MRR") is a **Lab insight** (`dreamcontext lab create`), not a knowledge file. See the Entity Router above; full protocol → [tasks-and-features.md](references/tasks-and-features.md).

@@ -56,7 +56,6 @@ export const QUERY_KINDS: readonly QueryKindEntry[] = [
   on(['knowledge-trash'], '/knowledge/trash', { vault: ['knowledge'] }),
   on(['graph'], '/graph', { vault: ['knowledge', 'tasks', 'vault'] }),
   out(['recall'], 'search', 'a search answer for the words typed; re-asked when they change'),
-  on(['recall-options'], '/recall', { vault: ['knowledge', 'tasks', 'vault'] }),
   out(['docdetail'], 'open document', 'an open document is refreshed by hand'),
 
   // ── the rest of the vault
@@ -160,8 +159,6 @@ export const QUERY_KINDS: readonly QueryKindEntry[] = [
   out(['agent-tools'], 'tools', MACHINE),
   out(['agent-usage-limits'], 'accounts', MACHINE),
   out(['chat-html-kit'], 'static', 'a fixed kit'),
-  out(['embedding-index-status'], 'embeddings', OWN_JOB),
-  out(['embedding-model-status'], 'embeddings', OWN_JOB),
   out(['health'], 'server', 'the server handshake'),
   out(['notifications'], 'inbox', MACHINE),
   out(['telegram'], 'Telegram', 'a remote service'),
@@ -174,8 +171,6 @@ export const QUERY_KINDS: readonly QueryKindEntry[] = [
   out(['onboarding-agent-settings'], 'onboarding', MACHINE),
   out(['shares-edge'], 'shares service', 'the share service is remote'),
   out(['live-shares'], 'shares service', 'the share service is remote'),
-  out(['recall-cloud-status'], 'cloud recall', 'a remote index'),
-  out(['recall-cloud-index-status'], 'cloud recall', OWN_JOB),
 ];
 
 /** The entry for a query key: longest matching prefix, an `exact` entry only at its own length. */

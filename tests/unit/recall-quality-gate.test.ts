@@ -13,12 +13,10 @@ import {
   type CorpusDoc,
   type RecallHit,
 } from '../../src/lib/recall.js';
-import { shouldSkipDense } from '../../src/lib/embeddings/hybrid.js';
-import { FUSION_BY_TIER } from '../../src/lib/embeddings/fusion-config.js';
-import { renderRecallBlock, toWirePromptHit } from '../../src/cli/commands/hook.js';
+import { renderRecallBlock } from '../../src/cli/commands/hook.js';
 
 // Overnight audit wave 2, W1 "Recall quality": MM-5 (the injection gate), MM-8 (a task's side files
-// and one slot per task), MM-12 (the dense gate scales with query length).
+// and one slot per task).
 
 function mkDoc(relPath: string, body: string, type: CorpusDoc['type'] = 'task'): CorpusDoc {
   const slug = relPath.split('/').pop()!.replace(/\.md$/, '');
@@ -114,40 +112,18 @@ describe('MM-8: a task is one slot, its side files rank below the card', () => {
     expect(asset.rankScore / card.rankScore).toBeCloseTo(TASK_SIDE_RANK_FACTOR, 5);
   });
 
-  it('the hook prints the folded count beside the hit size, and the wire carries it', () => {
+  it('the hook prints the folded count beside the hit size', () => {
     const doc = mkDoc('state/snap-plan.md', 'snapshot budget');
     const hit: RecallHit = { doc, score: 4, rankScore: 4, snippet: '', coverage: 0.5, matched: 2, family: 3 };
     expect(renderRecallBlock([hit], 'BM25').join('\n')).toContain('+3 more files of this task');
-    const wire = toWirePromptHit(hit);
-    expect(wire).toMatchObject({ coverage: 0.5, matched: 2, family: 3 });
-  });
-});
-
-describe('MM-12: the dense gate scales with query length', () => {
-  const gate = FUSION_BY_TIER['cloud-index'].denseGate!;
-  const hit = (score: number, rankScore: number): RecallHit => ({ doc: filler[0], score, rankScore, snippet: '' });
-
-  it('a query no longer than the tuned length is gated exactly as before', () => {
-    expect(gate.refTerms).toBeGreaterThan(0);
-    expect(shouldSkipDense([hit(gate.rawSure, 1)], gate, gate.refTerms!)).toBe(true);
-    expect(shouldSkipDense([hit(gate.rawSure, 1)], gate, 0)).toBe(true);
-  });
-
-  it('a long prompt needs proportionally more raw score before dense is skipped', () => {
-    const terms = gate.refTerms! * 4;
-    expect(shouldSkipDense([hit(gate.rawSure * 2, 1)], gate, terms)).toBe(false);
-    expect(shouldSkipDense([hit(gate.rawSure * 4, 1)], gate, terms)).toBe(true);
-    // The lead rule scales too.
-    expect(shouldSkipDense([hit(gate.rawLead * 2, 10), hit(1, 1)], gate, terms)).toBe(false);
   });
 });
 
 describe('MM-8: every surface that folds says so', () => {
-  it('memory recall prints the folded count and its wire carries it', async () => {
-    const { familyNote, toWireQueryHit } = await import('../../src/cli/commands/memory.js');
+  it('memory recall prints the folded count', async () => {
+    const { familyNote } = await import('../../src/cli/commands/memory.js');
     const hit: RecallHit = { doc: mkDoc('state/snap-plan.md', 'x'), score: 4, rankScore: 4, snippet: '', family: 1 };
     expect(familyNote(hit)).toBe('  (+1 more file of this task)');
     expect(familyNote({ family: undefined })).toBe('');
-    expect(toWireQueryHit(hit).family).toBe(1);
   });
 });

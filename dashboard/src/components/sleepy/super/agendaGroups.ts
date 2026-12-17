@@ -20,7 +20,7 @@ export const TODAY_GROUPS: readonly AgendaGroup[] = ['waiting', 'super', 'later'
 /** A past day's two lists (C4). */
 export type DayGroup = 'dayDone' | 'dayOpen';
 
-export type EntryKind = 'line' | 'question' | 'owed' | 'approval' | 'task' | 'recall' | 'sync' | 'team';
+export type EntryKind = 'line' | 'question' | 'owed' | 'approval' | 'task' | 'sync' | 'team';
 
 /** One row of the agenda, of any kind, with the time it sorts by. */
 export interface AgendaEntry {
@@ -134,7 +134,6 @@ export interface TodayInput {
   routeDone?: readonly SuperPadItem[] | null;
   approvals?: readonly SuperApproval[];
   taskRows?: readonly OwnerInboxRow[];
-  recallRows?: readonly OwnerInboxRow[];
   syncRows?: readonly OwnerInboxRow[];
   children?: Parameters<typeof agendaUpdatedAt>[1];
   now: number;
@@ -178,7 +177,6 @@ export function todayGroups(input: TodayInput): Record<AgendaGroup, AgendaEntry[
     out.earlier.push({ key: r.key, kind: 'line', group: 'earlier', at: time(r), row: r, live: true, fromDay: localDay(r.bornAt ?? r.at) });
   }
   for (const a of input.approvals ?? []) out.waiting.push({ key: a.key, kind: 'approval', group: 'waiting', at: null, approval: a, live: false });
-  for (const r of input.recallRows ?? []) out.waiting.push({ key: r.id, kind: 'recall', group: 'waiting', at: inboxAt(r), inbox: r, live: false });
   for (const r of input.syncRows ?? []) out.waiting.push({ key: r.id, kind: 'sync', group: 'waiting', at: inboxAt(r), inbox: r, live: false });
   for (const r of input.taskRows ?? []) out.waiting.push({ key: r.id, kind: 'task', group: 'waiting', at: inboxAt(r), inbox: r, live: false });
   for (const { item, live } of mergeTodayDone(input.pad, input.routeDone, today)) {

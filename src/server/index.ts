@@ -64,7 +64,6 @@ import { handleTasksList, handleTasksCreate, handleTasksGet, handleTasksReadines
 import { handleTaskAssetsList, handleTaskAssetRaw, handleTaskAssetUpload } from './routes/task-assets.js';
 import { handleSleepEvalLabelsGet, handleSleepEvalLabelsPost } from './routes/sleep-eval.js';
 import { handleSleepGet, handleSleepUpdate, handleSleepAutoGet, handleSleepAutoPut, handleSleepAutoCancel, handleSleepSpecialistsGet } from './routes/sleep.js';
-import { handleEmbeddingModelStatus, handleEmbeddingModelDownload, handleEmbeddingIndexStatus, handleEmbeddingIndexBuild } from './routes/embeddings.js';
 import {
   handleCoreList,
   handleCoreGet,
@@ -340,8 +339,6 @@ import { handleVersionCheckGet } from './routes/version-check.js';
 import { handleTaxonomyGet } from './routes/taxonomy.js';
 import { handleRecallGet, handleRecallPromptPost, handleRecallHaikuGet } from './routes/recall.js';
 import { handleAgentWorkSelect } from './routes/agent-work.js';
-import { recallCloudRoutes } from './routes/recall-cloud.js';
-import { recallOptionsRoutes } from './routes/recall-options.js';
 import {
   handleBrainAuthDeviceStart,
   handleBrainAuthDevicePoll,
@@ -536,13 +533,6 @@ export function buildRouter(): Router {
   // The sleep-eval labelling deck on the Tasks screen (tmp/sleep-eval/labels.json).
   router.get('/api/sleep-eval/labels', handleSleepEvalLabelsGet);
   router.post('/api/sleep-eval/labels', handleSleepEvalLabelsPost);
-  // Embedding-model status + warm-up (backs the Hybrid recall card). The MODEL
-  // is vault-agnostic (shared under ~/.dreamcontext/models); the INDEX is
-  // per-vault (guarded inside the handler — needs a resolved contextRoot).
-  router.get('/api/embeddings/status', handleEmbeddingModelStatus);
-  router.post('/api/embeddings/download', handleEmbeddingModelDownload);
-  router.get('/api/embeddings/index/status', handleEmbeddingIndexStatus);
-  router.post('/api/embeddings/index', handleEmbeddingIndexBuild);
 
   // Core
   router.get('/api/core', handleCoreList);
@@ -581,16 +571,6 @@ export function buildRouter(): Router {
   router.get('/api/recall', handleRecallGet);
   // The prompt hook's hybrid recall, run on this server's warm model (loopback only).
   router.post('/api/recall/prompt', handleRecallPromptPost);
-  // Opt-in cloud recall tiers (Settings): status, key, consent, index. Every handler guards itself
-  // (loopback Host, same-origin Origin, loopback socket).
-  router.get('/api/recall/options', recallOptionsRoutes.options);
-  router.get('/api/recall/cloud/status', recallCloudRoutes.status);
-  router.post('/api/recall/cloud/key', recallCloudRoutes.setKey);
-  router.post('/api/recall/cloud/key/copy-voice', recallCloudRoutes.copyVoiceKey);
-  router.post('/api/recall/cloud/enable', recallCloudRoutes.enable);
-  router.post('/api/recall/cloud/disable', recallCloudRoutes.disable);
-  router.post('/api/recall/cloud/index', recallCloudRoutes.startIndex);
-  router.get('/api/recall/cloud/index/status', recallCloudRoutes.indexStatus);
 
   // Brain cloud-sync — GitHub sign-in (app-global) + per-vault brain repo ops.
   // The `/auth` and `/team` prefixes are vault-agnostic (see VAULT_AGNOSTIC_PREFIXES);
@@ -1436,7 +1416,7 @@ export function buildRouter(): Router {
  * `/api/super/v` (the Super Agent's verbs) is here for the same reason; the owner's
  * `/api/super/*` routes are not — the window names its vault.
  */
-const VAULT_AGNOSTIC_PREFIXES = ['/api/health', '/api/changes', '/api/window', '/api/panel/v', '/api/shares', '/api/super/v', '/api/handsfree', '/api/admin/shutdown', '/api/vaults', '/api/launcher', '/api/sleepy', '/api/embeddings', '/api/agent/capabilities', '/api/agent/install', '/api/agent/card-ticket', '/api/agent/cards', '/api/onboarding', '/api/agent/prompt', '/api/agent/download', '/api/agent/pick-paths', '/api/agent/model-config', '/api/agent/model-catalog', '/api/agent/tools', '/api/agent-runtime/tools', '/api/agent/usage-limits', '/api/agent/stats', '/api/agent/accounts', '/api/agent/session-model', '/api/agent/session-stats', '/api/agent/voice/tts', '/api/agent/voice/status', '/api/agent/voice/config', '/api/agent/voice/warm', '/api/agent/voice/retranscribe', '/api/agent/voice/log', '/api/agent/voice/dictation', '/api/agent/voice/focus', '/api/brain/auth', '/api/brain/team', '/api/assistant', '/api/notifications', '/api/notify', '/api/app/machine', '/api/apps/launch-window', '/api/apps/running', '/api/apps/embed-check', '/api/apps/requests/card', '/api/telegram-pairing', '/api/telegram-forward', '/api/telegram-creation', '/api/telegram-readopt', '/api/telegram-group', '/api/agent/voice/summary', '/api/telegram-manager', '/api/mac-owner', '/api/global-team', '/api/threads', '/api/widgets'];
+const VAULT_AGNOSTIC_PREFIXES = ['/api/health', '/api/changes', '/api/window', '/api/panel/v', '/api/shares', '/api/super/v', '/api/handsfree', '/api/admin/shutdown', '/api/vaults', '/api/launcher', '/api/sleepy', '/api/agent/capabilities', '/api/agent/install', '/api/agent/card-ticket', '/api/agent/cards', '/api/onboarding', '/api/agent/prompt', '/api/agent/download', '/api/agent/pick-paths', '/api/agent/model-config', '/api/agent/model-catalog', '/api/agent/tools', '/api/agent-runtime/tools', '/api/agent/usage-limits', '/api/agent/stats', '/api/agent/accounts', '/api/agent/session-model', '/api/agent/session-stats', '/api/agent/voice/tts', '/api/agent/voice/status', '/api/agent/voice/config', '/api/agent/voice/warm', '/api/agent/voice/retranscribe', '/api/agent/voice/log', '/api/agent/voice/dictation', '/api/agent/voice/focus', '/api/brain/auth', '/api/brain/team', '/api/assistant', '/api/notifications', '/api/notify', '/api/app/machine', '/api/apps/launch-window', '/api/apps/running', '/api/apps/embed-check', '/api/apps/requests/card', '/api/telegram-pairing', '/api/telegram-forward', '/api/telegram-creation', '/api/telegram-readopt', '/api/telegram-group', '/api/agent/voice/summary', '/api/telegram-manager', '/api/mac-owner', '/api/global-team', '/api/threads', '/api/widgets'];
 
 /**
  * D4: adding, signing in or removing an account re-asks that tool's model lists right after the

@@ -50,7 +50,7 @@ describe('the route policy is exhaustive', () => {
       // it must say none, or be one of the few that do read the request project's root.
       const path = k.slice(k.indexOf(' ') + 1);
       if (row.allow && row.scope === 'request' && isVaultAgnostic(path)) {
-        expect(['GET /api/embeddings/index/status', 'POST /api/embeddings/index', 'GET /api/agent/session-model', 'GET /api/agent/session-stats'], k).toContain(k);
+        expect(['GET /api/agent/session-model', 'GET /api/agent/session-stats'], k).toContain(k);
       }
     }
     const filtered = Object.entries(ROUTE_POLICY).filter(([, r]) => r.scope === 'cross:filter').map(([k]) => k).sort();
@@ -81,7 +81,7 @@ describe('the route policy is exhaustive', () => {
   it('every deny category the owner named is denied', () => {
     for (const k of [
       'POST /api/handsfree/mac/start', 'POST /api/window/:verb', 'GET /api/assistant/status', 'POST /api/agent/open-terminal',
-      'POST /api/launcher/register', 'POST /api/launcher/unregister', 'GET /api/telegram', 'POST /api/recall/cloud/key',
+      'POST /api/launcher/register', 'POST /api/launcher/unregister', 'GET /api/telegram',
       'POST /api/admin/shutdown', 'POST /api/agent/voice/tts', 'POST /api/notify', 'POST /api/brain/auth/token', 'POST /api/brain/auth/project-token', 'DELETE /api/brain/auth/project-token',
       'GET /api/launcher/status', 'POST /api/peer/send', 'POST /api/agent/grant', 'POST /api/agent/reveal',
     ]) expect(ROUTE_POLICY[k]?.allow, k).toBe(false);

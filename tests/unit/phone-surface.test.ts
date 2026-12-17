@@ -27,7 +27,7 @@ function arrayLiteral(file: string, name: string): string[] {
 
 /** Laptop-only routes the dashboard calls. */
 const LAPTOP_ONLY = [
-  'GET /api/launcher/status', 'POST /api/launcher/register', 'GET /api/recall/options', 'POST /api/brain/sync',
+  'GET /api/launcher/status', 'POST /api/launcher/register', 'POST /api/recall/prompt', 'POST /api/brain/sync',
   'POST /api/handsfree/mac/start', 'GET /api/assistant/status', 'GET /api/notifications', 'GET /api/lab/credentials',
 ];
 

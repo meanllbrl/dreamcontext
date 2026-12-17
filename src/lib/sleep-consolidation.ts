@@ -185,7 +185,8 @@ export interface SleepState {
   knowledge_access: Record<string, KnowledgeAccessRecord>;
   dashboard_changes: DashboardChange[];
   compaction_log: CompactionRecord[];
-  recall_mode: 'haiku' | 'raw' | 'hybrid' | 'off';
+  /** Read through `resolveRecallMode`: a stored `hybrid` (gone since 17 Dec) or anything unknown is `haiku`. */
+  recall_mode: 'haiku' | 'raw' | 'off';
   /**
    * The question field (doc2query): judged recall's keyword search also matches each file's "needed
    * when" lines. Absent or false = off (the default until measured); `dreamcontext recall questions on|off`.

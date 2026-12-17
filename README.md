@@ -564,23 +564,13 @@ dreamcontext memory remember "Chose BM25 over mem0 after 3-reviewer review"   # 
 
 **Why not a vector DB or mem0.** dreamcontext content is already curated atomic facts. The LLM-extraction step a mem0-style stack provides solves a problem this system already solved; BM25 over the live corpus gives ~80% of the value at 1% of the complexity. (The full reasoning → [deep dive](https://github.com/meanllbrl/dreamcontext/wiki).)
 
-**Hybrid recall _(experimental, opt-in)_.** For the remaining ~20% — paraphrased and cross-lingual queries (a Turkish question whose answer lives in an English doc) — an optional **local embedding layer** fuses on top of BM25. Fully offline after a one-time model download (`multilingual-e5-small`, ~113 MB), incremental content-hash cache (gitignored), confidence-gated fusion so exact-term queries stay byte-identical to BM25. On the benchmark: Turkish recall@1 2×, English paraphrase recall@1 +17 pts, zero regressed categories. Off by default:
+**No embeddings in recall.** A local meaning search (e5) and two cloud tiers were tried and measured on real brains, in one language and across languages; neither found a needed file the keywords missed, so recall runs on keywords and a judge. **dreamcontext Memory (Settings)** offers three ways to run it: the Smart picker (default: a free local search, then Claude picks the files a message needs), a fast keyword search with no model call, or off.
+
+The local e5 model still powers one thing: a **near-duplicate gate during sleep**. Before a specialist creates a doc, `embed dedup` scores the candidate against the corpus and advises **MERGE / REVIEW / CREATE**, advisory only, and a keyword check where the model is not on disk.
 
 ```bash
-dreamcontext recall hybrid       # switch recall mode to BM25 + dense fusion
-dreamcontext embed refresh       # prewarm / refresh the embedding index
-dreamcontext embed status        # cache size, model, vector count
 dreamcontext embed dedup --title "..." --stdin   # semantic near-duplicate check for a candidate doc
-```
-
-Freshness is automatic (lazy per-query refresh + an eager re-check at `sleep done`); if the model isn't installed, hybrid silently falls back to plain BM25. The same index powers a **near-duplicate gate during sleep**: before a specialist creates a doc, `embed dedup` scores the candidate against the corpus and advises **MERGE / REVIEW / CREATE** — advisory only, and a no-op on vaults with no embedding cache.
-
-**dreamcontext Memory (Settings).** Every recall engine is listed with its measured accuracy on English and mixed-language prompts, its added time, its cost and what leaves your machine, plus a recommendation read from the language of your recent prompts; switching is one click. Two **cloud tiers** are opt-in and stay off until you enable them yourself at a terminal: `cloud-index` embeds your docs in the cloud once and matches prompts locally, `cloud` searches and re-ranks in the cloud. Agents can never turn them on.
-
-```bash
-dreamcontext recall cloud status          # tier, consent, key source, spend, index coverage (never the key)
-dreamcontext recall cloud enable cloud-index   # shows what leaves this machine, then asks for your consent
-dreamcontext recall cloud disable         # revoke consent; recall falls back to local
+dreamcontext embed status                        # cache size, model, vector count
 ```
 
 **Hook injection is ON by default**: top hits are auto-surfaced to the agent on every non-trivial prompt via the UserPromptSubmit hook (`DREAMCONTEXT_MEMORY_HOOK=0` to opt out). The snapshot's recent-CHANGELOG block is tiered — top 3 detailed, next 10 titles-only — and everything older stays reachable via `memory recall --types changelog`.

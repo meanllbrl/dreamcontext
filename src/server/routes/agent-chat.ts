@@ -161,8 +161,6 @@ import { parseTelegramPrefix, withTelegramRef, type HubResult, type InjectedSour
 import { appendOwnerTurn, newOwnerTurnId, type OwnerTurnLine, type OwnerTurnVia } from '../../lib/owner-words.js';
 import { takeSuperReactionBlock } from '../../lib/telegram/reactions.js';
 import { resolveRecallMode, type RecallMode } from '../../cli/commands/sleep.js';
-import { isEmbedModelDownloaded } from '../../lib/embeddings/embedder.js';
-import { ensureIndexBuilt } from './embeddings.js';
 import { assistantToken, clearTaint, markTainted, setAssistantSurface } from '../../lib/assistant/session-state.js';
 import { collectRoster, renderRoster } from '../../lib/assistant/roster.js';
 import { deliverResult, failAllCommands } from '../../lib/assistant/relay.js';
@@ -771,17 +769,15 @@ export function leanChildMcpArgs(
 /**
  * The recall mode a spawn's hooks run under, as an env override — or `{}` to leave the
  * vault's own mode alone. The Assistant, and a chat it delegated into a vault whose mode is
- * `haiku` (a `claude -p` per prompt: 10-27 s measured), get `hybrid` when the embedding model
- * is on disk, else `raw`. NOT gated on index readiness: the env is fixed for the child's
- * life, and the hook re-checks `hybridReady` per prompt and falls back to BM25 until the
- * index lands. NOTE: DREAMCONTEXT_RECALL_MODE overrides the vault's mode for EVERY hook in
- * that child process (sleep.ts resolveRecallMode), not one gate.
+ * `haiku` (a `claude -p` per prompt: 10-27 s measured), get `raw` (keyword search, no model call).
+ * NOTE: DREAMCONTEXT_RECALL_MODE overrides the vault's mode for EVERY hook in that child process
+ * (sleep.ts resolveRecallMode), not one gate.
  */
 export function recallEnvFor(o: {
-  isAssistant: boolean; delegated: boolean; vaultRecallMode: RecallMode | null; modelOnDisk: boolean;
+  isAssistant: boolean; delegated: boolean; vaultRecallMode: RecallMode | null;
 }): Record<string, string> {
   if (o.isAssistant || (o.delegated && o.vaultRecallMode === 'haiku')) {
-    return { DREAMCONTEXT_RECALL_MODE: o.modelOnDisk ? 'hybrid' : 'raw' };
+    return { DREAMCONTEXT_RECALL_MODE: 'raw' };
   }
   return {};
 }
@@ -3584,14 +3580,9 @@ export function startChatSession(
         isAssistant,
         delegated,
         vaultRecallMode: isAssistant ? null : resolveRecallMode(contextRoot),
-        modelOnDisk: isEmbedModelDownloaded(),
       });
     } catch { /* an unreadable sleep state leaves the vault's own mode in charge */ }
   }
-  // The Assistant's own index, built in the background without the owner doing anything
-  // (every spawn: covers create, a model/version change that invalidated it, and existing
-  // installs). Never downloads the model, never blocks, one build per vault.
-  if (isAssistant) ensureIndexBuilt(contextRoot);
 
   // The spec this launch runs under (plan gemini-esitlik D10, D18): every part of the argv that
   // carries permission is `chatPermissionParts(chatSpec)`, the same function the Claude adapter

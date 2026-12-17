@@ -4,7 +4,7 @@
  * no worker at all the panel search answers by keyword, board images go out as they are (and are not
  * remembered), the model status comes from the disk, and the hook's shortlist gets a 503 it treats as
  * "recall yourself". The server's own recall memos (the route corpus, the board images) empty on the
- * one memo clock, and the registry holds exactly the six memos the plan names.
+ * one memo clock, and the registry holds exactly the memos below.
  * Fixture vault: fictional.
  */
 import { createServer, type Server } from 'node:http';
@@ -19,10 +19,9 @@ vi.mock('@huggingface/transformers', () => {
   return { env: {}, pipeline: async () => { throw new Error('no model in this test'); } };
 });
 
-// The six registrations, imported on purpose: the exact set below is theirs.
+// The registrations, imported on purpose: the exact set below is theirs.
 import '../../src/lib/shard-store.js';
 import '../../src/lib/embeddings/store.js';
-import '../../src/lib/embeddings/vector-store.js';
 import '../../src/lib/recall-corpus-cache.js';
 import { _routeCorpusCacheSize, handleRecallGet, handleRecallHaikuGet, handleRecallPromptPost } from '../../src/server/routes/recall.js';
 import { _assetCacheSize, resolveBoardAssets } from '../../src/server/routes/knowledge.js';
@@ -164,9 +163,9 @@ describe('the server memo clock (C5)', () => {
     expect(_assetCacheSize()).toBe(0);
   });
 
-  it('the registry holds exactly the six memos of the plan, plus gray-matter\'s bounded cache and the task sync ledger', () => {
+  it('the registry holds exactly the recall memos, plus gray-matter\'s bounded cache and the task sync ledger', () => {
     // corpus-cache and shard-store both end in releaseShardStores (resetCorpusCacheMemo calls it):
     // running it twice is harmless, and the two names are kept on purpose; neither is a copy to delete.
-    expect(registeredMemos()).toEqual(['board-assets', 'corpus-cache', 'e5-store', 'frontmatter', 'recall-route-corpus', 'shard-store', 'sync-state', 'vector-index']);
+    expect(registeredMemos()).toEqual(['board-assets', 'corpus-cache', 'e5-store', 'frontmatter', 'recall-route-corpus', 'shard-store', 'sync-state']);
   });
 });

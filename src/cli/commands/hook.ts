@@ -1,6 +1,5 @@
 import { hookSnapshotProfile } from '../../lib/spawn-profile.js';
 import { noteRunSession } from '../../lib/automations/run-session.js';
-import { readIndexStop } from '../../lib/embeddings/index-stop.js';
 import { logHandoff } from '../../lib/usage-records.js';
 import { capLine, hitSize, insightReadDirective, lateRecallLabel, renderJudgedBlock, stillRelevantLate, RECALL_SNIPPET_MAX_CHARS } from '../../lib/recall-render.js';
 export { hitSize, isCompactPick, lateRecallForCall, lateRecallLabel, renderJudgedBlock, stillRelevantLate, RECALL_SNIPPET_MAX_CHARS } from '../../lib/recall-render.js';
@@ -10,7 +9,6 @@ import { hookTool } from '../../lib/hook-tool.js';
 import { classifyBash, gateHookOutput, parseGateContext, type BashGateContext } from '../../lib/apps/bash-gate.js';
 import { classifyFileTool } from '../../lib/apps/write-gate.js';
 import { appToolsBlock } from '../../lib/apps/tool-index.js';
-import { appChatField } from '../../lib/apps/tools.js';
 import { AGENT_CHAT_ENV } from '../../lib/automations/types.js';
 // The Gemini adapter's transcript folder, read directly: the hook stays light (never the registry).
 import { antigravityTranscriptsDir } from '../../lib/agent-runtime/adapters/gemini/history.js';
@@ -98,8 +96,6 @@ import { buildCorpusCached, loadSkillDocsCached } from '../../lib/recall-corpus-
 import {
   loadPatternsReporting, matchPatterns, selectForInjection, syncPatternShimsIfStale,
 } from '../../lib/patterns.js';
-import { hybridSearch, hybridReady, hybridNotReadyReason, HOOK_MAX_INLINE_EMBED, type HybridNotReadyReason, type RecallTiming } from '../../lib/embeddings/hybrid.js';
-import { resolvePromptTier, type RecallTier } from '../../lib/recall-cloud-config.js';
 import { listVaults } from '../../lib/vaults.js';
 import {
   crossVaultRecall,
@@ -547,7 +543,7 @@ function safeCacheName(sessionId: string): string {
   return sessionId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 120) || 'no-session';
 }
 
-/** Hits the prompt hook injects in the raw and hybrid modes (owner decision Q1). Haiku mode stays at 3. */
+/** Hits the prompt hook injects in the raw mode (owner decision Q1). Haiku mode stays at 3. */
 export const RECALL_INJECT_TOP_K = 5;
 /** Haiku selects at most this many docs (its own cap), and so does its BM25 fallback. */
 export const RECALL_HAIKU_TOP_K = 3;
@@ -601,14 +597,6 @@ export function renderRecallBlock(hits: readonly RecallHit[], label: string): st
 }
 
 /**
- * The `DREAMCONTEXT_RECALL_TIMING=1` diagnostic: the hybrid path's RecallTiming as ONE JSON line (for
- * stderr). Null when the env flag is off or the prompt did not take the hybrid path.
- */
-export function recallTimingLine(timing: RecallTiming | null, env: NodeJS.ProcessEnv = process.env): string | null {
-  return timing !== null && env.DREAMCONTEXT_RECALL_TIMING === '1' ? JSON.stringify(timing) : null;
-}
-
-/**
  * The `DREAMCONTEXT_HOOK_TIMING=1` diagnostic: a hook's wall time per phase, as ONE JSON line on stderr
  * when the process exits (`boot` = the time before the handler ran: Node start and module load). Off:
  * every call is a no-op.
@@ -630,94 +618,30 @@ export function hookPhaseTimer(hookName: string, env: NodeJS.ProcessEnv = proces
   };
 }
 
-/**
- * The header label of a hybrid prompt, from the EFFECTIVE query source. A cloud tier that answered
- * (`api`, or the cloud-index tier's local nano query) is `Hybrid · cloud`; one that fell back says where it
- * went and why: `Hybrid · cloud → local: breaker open`, or `→ BM25: bm25 confident` when the dense gate
- * skipped it. A fallback ALWAYS names a reason: a path that forgot to record one reads `reason not recorded`
- * rather than a bare arrow.
- */
-export function hybridHeaderLabel(timing: RecallTiming): string {
-  const base = `Hybrid · ${timing.tier}`;
-  const fellBack = timing.tier === 'local'
-    ? timing.querySource === 'none' && timing.fallback !== 'none'
-    : timing.querySource === 'e5' || timing.querySource === 'none';
-  if (!fellBack) return base;
-  const served = timing.querySource === 'e5' ? 'local' : 'BM25';
-  const why = timing.fallback === 'none' ? 'reason not recorded' : timing.fallback.replace(/_/g, ' ');
-  return `${base} → ${served}: ${why}`;
-}
-
-/**
- * A cloud tier whose automatic index updates stopped (a spend cap, a failure: embeddings/index-stop.ts)
- * still answers, from the index as it last landed. The label says so, instead of a plain `cloud-index`
- * that reads as current: `Hybrid · cloud-index · meaning index stale since 2026-11-01`. One meta-sized
- * read; no parentheses or commas (scripts/hook-latency.ts parses the header). Idempotent.
- */
-export function withStaleIndexLabel(label: string, root: string, timing: RecallTiming | null): string {
-  if (timing === null || timing.tier === 'local' || label.includes(' · meaning index stale')) return label;
-  const stop = readIndexStop(root);
-  if (stop === null) return label;
-  return `${label} · meaning index stale since ${(stop.asOf ?? stop.since).slice(0, 10)}`;
-}
-
-/** The header label when hybrid is selected but cannot run: still `BM25` first (scripts/hook-latency.ts counts by the first word), then why. */
-export function hybridNotReadyLabel(tier: RecallTier, reason: HybridNotReadyReason): string {
-  return `BM25 · hybrid ${tier} not ready: ${reason.replace(/_/g, ' ')}`;
-}
-
 export interface PromptRecallDeps {
   env?: NodeJS.ProcessEnv;
-  /** Injectable home for the tier, consent and key lookups (tests). */
-  home?: string;
-  /** The running dashboard's warm recall (tests inject; `null` = never ask it). */
-  viaDashboard?: ((prompt: string, root: string, opts?: { tier?: RecallTier }) => Promise<PromptRecall | null>) | null;
 }
 
 export interface PromptRecall {
   hits: RecallHit[];
-  /** Header label: `Haiku`, `BM25`, `BM25 · hybrid <tier> not ready: <why>`, `Hybrid · <effective tier>`, or `Hybrid · <tier> → local|BM25: <why>` after a fallback (no parentheses or commas: scripts/hook-latency.ts parses the header). */
+  /** Header label: `Haiku`, `BM25` or `BM25 · Haiku is Claude only` (no parentheses or commas: scripts/hook-latency.ts parses the header). */
   label: string;
   haiku: boolean;
-  /** Filled by the hybrid path only. */
-  timing: RecallTiming | null;
 }
 
-/**
- * Pick the recall hits for one prompt (any mode but `off`). The hybrid path resolves the vault's tier
- * with `resolvePromptTier` (spawned sessions and the daily cap downgrade it) and hands it to
- * `hybridSearch`, which still re-derives consent itself; the header names the EFFECTIVE tier it used.
- */
-export async function selectPromptRecall(prompt: string, root: string, recallMode: RecallMode, deps: PromptRecallDeps = {}): Promise<PromptRecall> {
-  const env = deps.env ?? process.env;
+/** Pick the model-free recall hits for one prompt (any mode but `off`): the judge's fallback and the raw mode. */
+export async function selectPromptRecall(prompt: string, root: string, recallMode: RecallMode, _deps: PromptRecallDeps = {}): Promise<PromptRecall> {
   // The Haiku extractor is a `claude` call: under a Codex or Antigravity prompt hook it would spend
   // the owner's Claude account behind that tool's back (row 30). BM25 there, and the header says so.
   if (recallMode === 'haiku' && hookTool() !== null) {
-    return { hits: bm25Search(prompt, buildCorpusCached(root), RECALL_HAIKU_TOP_K, { collapseFamilies: true }), label: 'BM25 · Haiku is Claude only', haiku: false, timing: null };
+    return { hits: bm25Search(prompt, buildCorpusCached(root), RECALL_HAIKU_TOP_K, { collapseFamilies: true }), label: 'BM25 · Haiku is Claude only', haiku: false };
   }
   if (recallMode === 'haiku') {
     // The model-free side of the default mode: the judge's fallback when it is off or cannot run
     // (judgedPromptRecall is the default path; the old single-call index extractor is retired from the hook).
-    return { hits: bm25Search(prompt, buildCorpusCached(root), RECALL_HAIKU_TOP_K, { collapseFamilies: true }), label: 'BM25', haiku: false, timing: null };
+    return { hits: bm25Search(prompt, buildCorpusCached(root), RECALL_HAIKU_TOP_K, { collapseFamilies: true }), label: 'BM25', haiku: false };
   }
-
-  const resolved = recallMode === 'hybrid' ? resolvePromptTier(root, env, deps.home) : null;
-  const tier = resolved?.tier ?? 'local';
-  if (hybridReady(root, recallMode, tier, deps.home)) {
-    // Every tier's cost is loading a model into THIS process (local e5: ~5 CPU-seconds and ~450 MB;
-    // cloud-index's nano query: 0.7-1.6 s per prompt, measured). When the app's dashboard server is
-    // running it holds the model warm: it runs the very same search (hybridPromptRecall) and answers
-    // in milliseconds. The hook names the tier it resolved; an answer for another tier (an older
-    // server that serves only local) is discarded. Not running, too slow (RECALL_VIA_SERVER_TIMEOUT_MS), `not_ready` or an
-    // older server: the in-process path below, exactly as before.
-    if (recallMode === 'hybrid' && deps.viaDashboard !== null && env.DREAMCONTEXT_RECALL_VIA_SERVER !== '0') {
-      const remote = await (deps.viaDashboard ?? recallViaDashboard)(prompt, root, { tier }).catch(() => null);
-      if (remote && remote.timing?.tier === tier) return { ...remote, label: withStaleIndexLabel(remote.label, root, remote.timing) };
-    }
-    return hybridPromptRecall(prompt, root, tier, deps.home);
-  }
-  const label = resolved !== null ? hybridNotReadyLabel(tier, hybridNotReadyReason(root, resolved, deps.home)) : 'BM25';
-  return { hits: bm25Search(prompt, buildCorpusCached(root), RECALL_INJECT_TOP_K, { collapseFamilies: true }), label, haiku: false, timing: null };
+  return { hits: bm25Search(prompt, buildCorpusCached(root), RECALL_INJECT_TOP_K, { collapseFamilies: true }), label: 'BM25', haiku: false };
 }
 
 /**
@@ -734,7 +658,7 @@ export const CODEX_JUDGE_MODEL = 'gpt-6-luna';
 
 /** Which judge this prompt may use, or null: the model-free rule answers (raw, off, Antigravity, Codex without the flag). */
 export function judgeFor(recallMode: RecallMode, env: NodeJS.ProcessEnv = process.env): 'claude' | 'codex' | null {
-  if (recallMode !== 'haiku' && recallMode !== 'hybrid') return null;
+  if (recallMode !== 'haiku') return null;
   if (env.DREAMCONTEXT_RECALL_JUDGE === 'off') return null;
   const tool = hookTool();
   if (tool === null) return 'claude';
@@ -754,7 +678,6 @@ export interface ShortlistRequest {
   search: string;
   prev: string | null;
   root: string;
-  tier: RecallTier;
   now: Date;
   /** The owner's words for the AI Team line (`teamFitQuery`), when this chat shows one. */
   teamQuery?: string | null;
@@ -765,10 +688,16 @@ export interface ShortlistRequest {
 
 /**
  * Ask the running dashboard server for the judge's shortlist (POST /api/recall/prompt `kind: 'shortlist'`):
- * BM25, e5, the cloud index and every passage come from its warm memory, so this process loads no corpus,
- * no vectors and no model. Null on anything but a 200 whose `kind` and `tier` match (no server, another
- * vault, an older server's 400, a timeout, a malformed answer): the caller then builds the list itself.
+ * BM25 and every passage come from its warm corpus, so this process loads no corpus. Null on anything but a
+ * 200 whose `kind` matches and whose `tier` is `local` (no server, another vault, an older server's 400 or a
+ * cloud-tier answer, a timeout, a malformed answer): the caller then builds the list itself.
  */
+/**
+ * The shortlist request's `tier` field. The cloud tiers left recall on 17 Dec, so it is always `local`; it stays
+ * on the wire because a server older than that reads it (and answers a missing one as local too).
+ */
+export const SHORTLIST_WIRE_TIER = 'local';
+
 export function shortlistViaDashboard(
   r: ShortlistRequest,
   opts: { port?: number; timeoutMs?: number; home?: string } = {},
@@ -781,7 +710,7 @@ export function shortlistViaDashboard(
     vault = listVaults(opts.home).find((v) => resolve(v.path) === projectRoot)?.name ?? null;
   } catch { /* unregistered: the server's own vault must then be this one */ }
   const body = JSON.stringify({
-    kind: 'shortlist', search: r.search, prev: r.prev, root: r.root, tier: r.tier, now: r.now.toISOString(),
+    kind: 'shortlist', search: r.search, prev: r.prev, root: r.root, tier: SHORTLIST_WIRE_TIER, now: r.now.toISOString(),
     ...(r.teamQuery ? { teamQuery: r.teamQuery } : {}),
     ...(r.lastEvent ? { lastEvent: r.lastEvent } : {}),
     ...(r.coreIds && r.coreIds.size > 0 ? { coreIds: [...r.coreIds] } : {}),
@@ -805,7 +734,7 @@ export function shortlistViaDashboard(
         if (res.statusCode !== 200) return done(null);
         try {
           const parsed = JSON.parse(data) as { kind?: unknown; tier?: unknown; shortlist?: unknown; teamHits?: unknown };
-          if (parsed.kind !== 'shortlist' || parsed.tier !== r.tier) return done(null);
+          if (parsed.kind !== 'shortlist' || parsed.tier !== SHORTLIST_WIRE_TIER) return done(null);
           const shortlist = shortlistFromWire(parsed.shortlist);
           if (!shortlist) return done(null);
           const teamHits = r.teamQuery ? teamHitsFromWire(parsed.teamHits) : null;
@@ -822,8 +751,8 @@ export function shortlistViaDashboard(
 }
 
 /**
- * The judged recall of one prompt (feature memory-recall-bm25 § Judged recall): free candidates on this
- * Mac (BM25 + e5, or the cloud index on a cloud-tier vault), one judge call, must and confident picks.
+ * The judged recall of one prompt (feature memory-recall-bm25 § Judged recall): free keyword candidates on
+ * this Mac, one judge call, must and confident picks.
  * Files already in this session's context are neither shown nor delivered again.
  */
 export async function judgedPromptRecall(
@@ -843,15 +772,14 @@ export async function judgedPromptRecall(
   } = {},
 ): Promise<JudgedPromptRecall> {
   const env = o.env ?? process.env;
-  const tier = recallMode === 'hybrid' ? resolvePromptTier(root, env, o.home).tier : 'local';
   const now = o.now ?? new Date();
-  // The free half (BM25, e5, the cloud index, passages) from the app's warm server when it runs; the judge
+  // The free half (BM25, passages) from the app's warm server when it runs; the judge
   // stays here, on this session's own account. No server, another vault, an older server: built here, as before.
   let remote: { shortlist: Shortlist; teamHits?: TeamHit[] } | null = null;
   if (o.viaDashboard !== null && env.DREAMCONTEXT_RECALL_VIA_SERVER !== '0') {
     const { search } = judgedSearchOf(prompt, o.about);
     remote = await (o.viaDashboard ?? shortlistViaDashboard)({
-      search, prev, root, tier, now, teamQuery: o.teamQuery ?? null,
+      search, prev, root, now, teamQuery: o.teamQuery ?? null,
       ...(o.lastEvent ? { lastEvent: o.lastEvent } : {}),
       ...(o.coreIds && o.coreIds.size > 0 ? { coreIds: o.coreIds } : {}),
     }, { home: o.home }).catch(() => null);
@@ -880,7 +808,7 @@ export async function judgedPromptRecall(
     ? questionField(whenLinesForContent(root, o.home), recallQuestionsWeight(env, QUESTION_WEIGHT))
     : undefined;
   const result = await judgedRecall(prompt, prev, corpus, root, {
-    tier, home: o.home, now, ...(questions ? { questions } : {}),
+    home: o.home, now, ...(questions ? { questions } : {}),
     inContext: o.seen?.inContext, passedOver: o.seen?.passedOver,
     whenLines: whenLinesLookup(root, o.home),
     judge: judgeOpts,
@@ -939,76 +867,15 @@ export function renderUnjudgedBlock(hits: readonly RecallHit[]): string[] {
 }
 
 /**
- * The hybrid prompt recall itself: BM25 + dense fusion (decision-embedding-layer). The prompt hook
- * runs it in-process; the dashboard server runs it for the hook (POST /api/recall/prompt) with its
- * model already loaded, so both answer with the same hits. Callers gate on `hybridReady`: a model
- * already on disk AND a warm index, so a prompt never triggers a download or a cold index build.
- * Raw `.score` is untouched, so the gate in `recallGatePasses` is unchanged.
- */
-export async function hybridPromptRecall(prompt: string, root: string, tier: RecallTier, home?: string): Promise<PromptRecall> {
-  const t0 = performance.now();
-  const corpus = buildCorpusCached(root);
-  const timing: RecallTiming = { tier: 'local', querySource: 'none', fallback: 'none', corpusMs: Math.round(performance.now() - t0) };
-  const hits = await hybridSearch(prompt, corpus, root, RECALL_INJECT_TOP_K, {
-    collapseFamilies: true,
-    tier,
-    home,
-    timing,
-    maxInlineEmbed: HOOK_MAX_INLINE_EMBED,
-  });
-  return { hits, label: withStaleIndexLabel(hybridHeaderLabel(timing), root, timing), haiku: false, timing };
-}
-
-/** One recall hit as the dashboard sends it to the hook: what rendering and the access bump read. */
-export interface WirePromptHit {
-  score: number;
-  rankScore: number;
-  snippet: string;
-  /** The injection gate's inputs and the folded-file count (absent from an older server). */
-  coverage?: number;
-  matched?: number;
-  family?: number;
-  doc: Pick<CorpusDoc, 'type' | 'path' | 'relPath' | 'slug' | 'title' | 'description' | 'tags' | 'body'>;
-}
-
-export function toWirePromptHit(h: RecallHit): WirePromptHit {
-  const d = h.doc;
-  return {
-    score: h.score,
-    rankScore: h.rankScore,
-    snippet: h.snippet,
-    ...(h.coverage !== undefined ? { coverage: h.coverage } : {}),
-    ...(h.matched !== undefined ? { matched: h.matched } : {}),
-    ...(h.family ? { family: h.family } : {}),
-    doc: { type: d.type, path: d.path, relPath: d.relPath, slug: d.slug, title: d.title, description: d.description, tags: d.tags, body: d.body },
-  };
-}
-
-function fromWirePromptHit(w: WirePromptHit): RecallHit {
-  const doc = { ...w.doc, tokens: [], tokenSet: new Set<string>(), termFreq: new Map<string, number>() } as CorpusDoc;
-  const hit: RecallHit = { doc, score: w.score, rankScore: w.rankScore, snippet: w.snippet };
-  if (typeof w.coverage === 'number') hit.coverage = w.coverage;
-  if (typeof w.matched === 'number') hit.matched = w.matched;
-  if (typeof w.family === 'number' && w.family > 0) hit.family = w.family;
-  return hit;
-}
-
-/**
  * How long the prompt hook waits for the dashboard before recalling in-process. No server answers at
  * once (connection refused), so this only bounds a RUNNING server. The server answers one search at a
  * time (~0.3-0.9 s each); the in-process search it saves costs 2-6 s alone and 9-26 s when 8 hooks start
  * together (measured 2026-11-26, 8 child kickoffs at once). At 1.5 s a burst sent every hook in-process,
  * and each abandoned request still ran on the server. A/B of 8 hooks at once, 6 rounds, server drained
- * before each: 1.5 s p50 19.5 s (5/48 answered by the server), 6 s p50 4.5 s (35/48). Same budget as
- * `memory recall` (QUERY_VIA_SERVER_TIMEOUT_MS).
+ * before each: 1.5 s p50 19.5 s (5/48 answered by the server), 6 s p50 4.5 s (35/48).
  */
 export const RECALL_VIA_SERVER_TIMEOUT_MS = 6000;
 
-/**
- * Ask the running dashboard server to recall for this prompt with its warm model. Null on any
- * miss (no server, a server for another vault, an older server without the route, a timeout,
- * a malformed answer): the caller then recalls in-process. Never throws.
- */
 /**
  * A member chat turn's past-work block (D8, D10), or null: only in a member's CHAT session (its
  * Chat tab or its own Super stage), never in a run, a crew child or an app's chat; only when the
@@ -1046,56 +913,6 @@ export async function pastWorkForTurn(
   if (!sel || sel.lines.length === 0) return null;
   const text = renderPastWork(sel.lines, sel.more, member.slug, randomBytes(3).toString('hex'), query, { all: member.scope === 'global', fold: sel.fold });
   return text ? { text: `\n${text}`, ids: sel.lines.map((l) => l.id), sessionId: sid } : null;
-}
-
-export function recallViaDashboard(
-  prompt: string,
-  root: string,
-  opts: { port?: number; timeoutMs?: number; home?: string; tier?: RecallTier } = {},
-): Promise<PromptRecall | null> {
-  const port = opts.port ?? resolveRecallServerPort(process.env, opts.home);
-  const timeoutMs = opts.timeoutMs ?? RECALL_VIA_SERVER_TIMEOUT_MS;
-  let vault: string | null = null;
-  try {
-    const projectRoot = resolve(dirname(root));
-    vault = listVaults(opts.home).find((v) => resolve(v.path) === projectRoot)?.name ?? null;
-  } catch { /* unregistered: the server's own vault must then be this one */ }
-  // `tier`: the tier this hook resolved. A server that cannot serve it answers 409 `not_ready`; one too old
-  // to read it answers for local, and the caller discards that (its timing names another tier).
-  // An app's own chat (apps-tek-yer C6, G3): the server answers for it with that chat's app scope,
-  // since its own env carries no chat marker.
-  const body = JSON.stringify({ prompt, root, ...(opts.tier ? { tier: opts.tier } : {}), ...appChatField() });
-  return new Promise((resolveRecall) => {
-    let settled = false;
-    const done = (v: PromptRecall | null) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolveRecall(v);
-    };
-    const timer = setTimeout(() => { req.destroy(); done(null); }, timeoutMs);
-    const headers: Record<string, string | number> = { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) };
-    if (vault) headers['x-dreamcontext-vault'] = vault;
-    const req = httpRequest({ host: '127.0.0.1', port, path: '/api/recall/prompt', method: 'POST', headers }, (res) => {
-      let data = '';
-      res.setEncoding('utf-8');
-      res.on('data', (c: string) => { data += c; });
-      res.on('end', () => {
-        if (res.statusCode !== 200) return done(null);
-        try {
-          const parsed = JSON.parse(data) as { hits?: unknown; label?: unknown; timing?: unknown };
-          if (!Array.isArray(parsed.hits) || typeof parsed.label !== 'string') return done(null);
-          const hits = (parsed.hits as WirePromptHit[]).map(fromWirePromptHit);
-          done({ hits, label: parsed.label, haiku: false, timing: (parsed.timing ?? null) as RecallTiming | null });
-        } catch {
-          done(null);
-        }
-      });
-      res.on('error', () => done(null));
-    });
-    req.on('error', () => done(null));
-    req.end(body);
-  });
 }
 
 /**
@@ -3475,8 +3292,6 @@ export function registerHookCommand(program: Command): void {
               }
               if (judged === null) {
                 const picked = await selectPromptRecall(prompt, root, recallMode);
-                const timingLine = recallTimingLine(picked.timing);
-                if (timingLine) console.error(timingLine);
                 const haiku = picked.haiku;
                 // A file this context already holds, or this path already printed, is not delivered again;
                 // nor a rule record (the rule blocks carry every rule, so a copy here is noise).
