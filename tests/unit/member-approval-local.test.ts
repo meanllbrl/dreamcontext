@@ -256,7 +256,8 @@ describe('the one card', () => {
     expect(mine.code).toBe(0);
     expect(approved('gantt')).toBe(true);
     const [row] = listAmendments(projectRoot, 'gantt');
-    expect(row).toMatchObject({ by: 'super', quote: 'planı ops@team.example adresine de gönder', risks: [expect.stringContaining('a new address')] });
+    expect(row).toMatchObject({ by: 'super', risks: [expect.stringContaining('a new address')] });
+    expect(row.quote).toBeUndefined();
     expect(row.waits).toBeUndefined();
     revertAmendment(contextRoot, 'gantt', row.id);
     expect(getAgent(contextRoot, 'gantt')?.prompt).toBe(PROMPT);

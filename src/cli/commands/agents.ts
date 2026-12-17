@@ -391,7 +391,7 @@ export function registerAgentsCommand(program: Command): void {
     .description('Edit an agent\'s identity; what was approved directly here stays approved. From inside a member (its own Super chat, its run, its crew) only that member')
     .option('--title <title>', 'Agent name')
     .option('--prompt <text>', 'Its prompt')
-    .option('--quote <words>', 'The owner\'s exact words this edit carries out: recorded and shown with it')
+    .option('--quote <words>', 'A piece of the owner\'s message this edit carries out, as typed: the proof, never stored')
     .option('--soul <text>', 'How it works ("" removes it)')
     .option('--soul-file <path>', 'Read the soul from a file')
     .option('--soul-template <id>', `Replace the soul with a template (${SOUL_TEMPLATE_LIST})`)

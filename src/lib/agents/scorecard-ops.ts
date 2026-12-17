@@ -259,7 +259,7 @@ export function rateRun(projectRoot: string, member: string, input: RateInput): 
   if (stars === null && input.by !== 'owner') throw new ScorecardRefused('invalid_args', 400, 'Only the owner clears a rating: he clears it on the card.');
   if (input.judged) {
     if (input.by === 'owner') throw new ScorecardRefused('invalid_args', 400, '--judged is the Super\'s reading of his words: only from an agent session.');
-    if (!quote) throw new ScorecardRefused('rate_needs_owner_words', 403, '--judged needs --quote "<his exact words>".');
+    if (!quote) throw new ScorecardRefused('rate_needs_owner_words', 403, '--judged needs --quote "<a piece of his message, as typed>".');
     if (input.last || !input.run) throw new ScorecardRefused('invalid_args', 400, '--judged needs the run it grades (--run <key>), never --last.');
   }
   let sessionKey = '';
@@ -291,7 +291,7 @@ export function rateRun(projectRoot: string, member: string, input: RateInput): 
   let quoteOwn = '';
   let windowed = false;
   if (input.by !== 'owner') {
-    if (!quote) throw new ScorecardRefused('rate_needs_owner_words', 403, 'A rating from an agent needs --quote "<his exact words>".');
+    if (!quote) throw new ScorecardRefused('rate_needs_owner_words', 403, 'A rating from an agent needs --quote "<a piece of his message, as typed>" (the proof, never stored).');
     const since = new Date(now.getTime() - OWNER_WORDS_MAX_AGE_DAYS * 86_400_000).toISOString();
     const turns = (input.turns ?? readOwnerTurns({ home: input.home, since })).filter((t) => t.at >= since);
     const keys = conversationKeysFromEnv(input.env ?? process.env);
@@ -404,7 +404,8 @@ export function rateRun(projectRoot: string, member: string, input: RateInput): 
     if (correcting && !sameCorrection) {
       const fold = foldNote(given!);
       if (!prev!.corrections?.some((c) => c.noteFold === fold)) {
-        correction = { id: newId('co'), note: given!, noteFold: fold, ...(agentNote ? { noteBy: 'agent' as const, ...(quote ? { noteQuote: quote } : {}) } : {}), quoteTurn: quoteTurn!, at, ...(incident ? { incident } : {}) };
+        // His words stay where he typed them (the ledger turn `quoteTurn` points at), never copied here (v3s7civbqy).
+        correction = { id: newId('co'), note: given!, noteFold: fold, ...(agentNote ? { noteBy: 'agent' as const } : {}), quoteTurn: quoteTurn!, at, ...(incident ? { incident } : {}) };
       }
     }
     // His same words sent again with a new account: that correction's incident line is the new one.
@@ -420,7 +421,6 @@ export function rateRun(projectRoot: string, member: string, input: RateInput): 
       firstAt: prev?.firstAt ?? at,
       at,
       by: input.judged ? 'super' : input.by,
-      ...(quote ? { quote } : keepQuote && prev?.quote ? { quote: prev.quote } : {}),
       ...(quoteTurn ? { quoteTurn } : keepQuote && prev?.quoteTurn ? { quoteTurn: prev.quoteTurn } : {}),
       title: session.title,
       runAt: session.startedAt,
@@ -442,10 +442,9 @@ export function rateRun(projectRoot: string, member: string, input: RateInput): 
       // never turns into a reading an agent may later replace).
       const unchanged = input.by !== 'owner' && given !== null && !!prev?.note && fold === prev.noteFold;
       const fresh = given !== null && !unchanged;
-      const words = fresh ? (agentNote ? quote : restored?.quote) : prev?.noteQuote;
+      // Whose the note is; his words it read stay in the ledger turn `quoteTurn` names (v3s7civbqy).
       const by = fresh ? (agentNote || restored ? 'agent' : undefined) : prev?.noteBy;
       if (by) rating.noteBy = by;
-      if (by && words) rating.noteQuote = words;
     }
     if (corrections.length) rating.corrections = corrections;
     // The note's incident line: a new one replaces it, a cleared note takes it away, else it stays.

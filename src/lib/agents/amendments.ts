@@ -86,7 +86,7 @@ export interface Amendment {
   /** The Super Agent session that made it. */
   session: string | null;
   why: string;
-  /** The owner's words this change carries out (`--quote`), as given. */
+  /** An old record's copy of his words (before 2026-12-17); a new change keeps none (v3s7civbqy). */
   quote?: string;
   changes: AmendmentChange[];
   /** His quoted words were typed in the conversation that made it and are about its lines (D8):
@@ -332,7 +332,7 @@ export function amendMember(contextRoot: string, input: AmendInput, opts: AmendO
   if (global && !(input.self === member && onHisWord && !hasExtra)) {
     const why = input.self !== member
       ? 'only that member itself changes it, on his words (tell it through `super team ask`), or the owner in AI Team'
-      : !quote ? 'it needs his words: pass --quote "<his exact words>" from this conversation'
+      : !quote ? 'it needs his words: pass --quote "<a piece of his message>" from this conversation (the proof, never stored; --why says what he asked)'
         : input.ownerQuote?.here !== true ? 'his quoted words were not typed in this conversation'
           : hasExtra ? 'only its prompt and soul change on his words; the rest is his, in AI Team'
             : 'his quoted words are not about the lines this changes';
@@ -374,10 +374,10 @@ export function amendMember(contextRoot: string, input: AmendInput, opts: AmendO
     member,
     by,
     session: input.session ?? null,
-    // His words ride the reason line the AI Team page shows.
-    why: quote ? `${why} · “${quote}”` : why,
+    // His words are the proof read above (typed here, about these lines), never stored: the reason
+    // line is the agent's own short account of what he asked (owner 2026-12-17, v3s7civbqy).
+    why,
     changes,
-    ...(quote ? { quote } : {}),
     ...(onHisWord ? { onHisWord: true as const } : {}),
     ...(risks.length ? { risks } : {}),
     ...(widened.length ? { widened } : {}),

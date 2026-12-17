@@ -6,7 +6,7 @@
  */
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { conversationKeysFromEnv, findQuoteTurn, occasion, OWNER_WORDS_MAX_AGE_DAYS, readOwnerTurns, type OwnerTurnLine } from './owner-words.js';
+import { conversationKeysFromEnv, findQuoteTurn, occasion, OWNER_WORDS_MAX_AGE_DAYS, readOwnerTurns, sameConversation, type OwnerTurnLine } from './owner-words.js';
 import { tokenize } from './recall.js';
 import { redactSecrets } from './telegram/format.js';
 
@@ -67,6 +67,51 @@ export function resolveOwnerQuotes(
     allResolved: quotes.length > 0 && quotes.every((q) => q.turn !== null),
     allHere: ctx.keys.length > 0 && quotes.length > 0 && here.every(Boolean),
   };
+}
+
+/** The ref an agent names his message by: six letters or digits, from its `<owner-msg ref="…">`. */
+export const OWNER_REF_RE = /^[0-9a-z]{6}$/;
+
+/**
+ * His messages by pointer (owner 2026-12-17, v3s7civbqy: his words are never carried into a store):
+ * each `<owner-msg ref>` the agent names resolves to the turn that carries it (its own ref or one of
+ * its part refs), preferring this conversation's. An unknown ref resolves to no turn.
+ */
+export function resolveOwnerRefs(refs: readonly string[], ctx: { keys: readonly string[]; turns: readonly OwnerTurnLine[] }): QuoteSet {
+  const quotes = refs.map((r) => r.trim().toLowerCase()).filter(Boolean).map((r): ResolvedQuote => {
+    const hits = OWNER_REF_RE.test(r) ? ctx.turns.filter((t) => !t.relay_of && (t.ref === r || (t.parts ?? []).includes(r))) : [];
+    const here = ctx.keys.length > 0 ? hits.find((t) => sameConversation(ctx.keys, t.keys)) : undefined;
+    const turn = here ?? hits[0] ?? null;
+    return { text: '', turn, here: !!here, occasion: turn ? occasion(turn) : '' };
+  });
+  const here = quotes.map((q) => q.here);
+  return {
+    quotes,
+    here,
+    allResolved: quotes.length > 0 && quotes.every((q) => q.turn !== null),
+    allHere: ctx.keys.length > 0 && quotes.length > 0 && here.every(Boolean),
+  };
+}
+
+/**
+ * The turn a distilled `--asked` points at when the agent named none: his newest message in this
+ * conversation that shares at least two word stems with it (one, for a two-term ask). A pointer, never
+ * a proof by itself: the judge still reads that turn's own words before anything lands.
+ */
+export function newestTurnFor(asked: string, ctx: { keys: readonly string[]; turns: readonly OwnerTurnLine[] }): OwnerTurnLine | null {
+  if (ctx.keys.length === 0) return null;
+  const stem = (t: string): string => (t.length > 4 ? t.slice(0, 4) : t);
+  const want = new Set(tokenize(asked).map(stem));
+  if (want.size === 0) return null;
+  const need = Math.min(2, want.size);
+  const mine = ctx.turns.filter((t) => !t.relay_of && sameConversation(ctx.keys, t.keys));
+  for (let i = mine.length - 1; i >= 0; i--) {
+    const have = new Set(tokenize(mine[i]!.own).map(stem));
+    let shared = 0;
+    for (const w of want) if (have.has(w)) shared += 1;
+    if (shared >= need) return mine[i]!;
+  }
+  return null;
 }
 
 /**

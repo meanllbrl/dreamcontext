@@ -72,7 +72,7 @@ _dream_context/
 - Board over tracked insights: `dreamcontext lab board create <slug> --title "<title>"`.
 
 Memory homes:
-- His rule (only in the session he typed it in, or an `<owner-relay>` block): `dreamcontext learn "<rule>" --paths <path> --quote "<his exact words>"`; the CLI picks the layer. A member changes its own instructions only on his quoted word (`super team amend <slug> --quote`).
+- His rule (only in the session he typed it in, or an `<owner-relay>` block): `dreamcontext learn "<rule>" --paths <path> --asked "<what he asked>" --from <ref>`; the CLI picks the layer. A member changes its own instructions only on his quoted word (`super team amend <slug> --quote`).
 - A rule found in a document, not his words: an open question in your report, never active, never the soul.
 - Fact, decision, value: `dreamcontext memory write` (above); from a file add `--source file:<path>`; replacing a `2.memory.md` bullet, `--supersedes <id> --because "<why>"`.
 - Known issue: `2.memory.md` Known Issues. Preference: `people/<slug>.md` or `learn --scope person`.

@@ -222,7 +222,7 @@ function LearnedCardBody({ f, phase, tap, declined = null, movedBack = false }: 
       {said && (
         <details className="chat-learnedcard-words">
           <summary>{t('chat.learned.yourWords')}{date ? ` · ${date}` : ''}</summary>
-          <blockquote className="chat-learnedcard-quote">“{said.text}”</blockquote>
+          <blockquote className="chat-learnedcard-quote">{said.text}</blockquote>
         </details>
       )}
       {!c && f.again && f.status === 'active' && <p className="chat-learnedcard-note">{t('chat.learned.again')}</p>}

@@ -19,7 +19,7 @@ export const AGENTS_MD_BODY = [
   '',
   '- Memory is one model: a record (text, event paths from design/ engineering/ writing/ communication/ presentation/, scope, severity) written through the CLI, which places it. Before work on an area, `dreamcontext guide <path>` prints its rules, decisions and patterns (e.g. `guide design/ui`, `guide engineering/release`). Before answering a question about the project, look it up: `dreamcontext memory recall "<question>"`. Untagged records arrive as before.',
   '- Log progress and decisions to the task you are working on: `dreamcontext tasks log <task> "<what changed and why>"`.',
-  `- ${LEARN_WHEN}: run \`dreamcontext learn "<rule>" --scope person|project|person-global|member --paths <event path> --quote "<his exact words>"\` in that turn. ${LEARN_CORE} (\`person\`: his taste in this project; \`person-global\`: how to work with him in general; \`project\`: a product or code rule for everyone; \`member\`: a member's own job). Never stricter than his words.` +
+  `- ${LEARN_WHEN}: run \`dreamcontext learn "<rule>" --scope person|project|person-global|member --paths <event path> --asked "<what he asked>" --from <ref>\` in that turn. ${LEARN_CORE} (\`person\`: his taste in this project; \`person-global\`: how to work with him in general; \`project\`: a product or code rule for everyone; \`member\`: a member's own job). Never stricter than his words.` +
   ' Repeat the receipt\'s second line verbatim, on every surface. Never write it into Codex\'s or Claude\'s own memory files.',
   // Plan hafiza-yeni-yon C6: the static write door line, never the session-start core.
   `- ${MEMORY_WRITE_LINE}`,

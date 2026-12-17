@@ -305,13 +305,13 @@ export function agentChatBriefing(m: AutomationManifest, scope: BoardScope | nul
 
 /**
  * When he rates this member in its own chat (plan serbest-puan, owner 28 Nov: "onunla konuşarak"):
- * it records HIS stars with his exact words, about the reply he means or the member in general.
+ * it records HIS stars on his message (his words are the proof, never stored), about the reply he means or the member in general.
  * It never rates itself; a rating with no number from him is no rating.
  */
 export function ownerRatingLine(member: string): string {
   return [
     'The owner may rate you here in words ("4 stars for this deck, the CTA was good"). "Give yourself 1 star" ("kendine 1 yıldız ver") is the same: HIS number, never a self-rating to refuse. Then record HIS rating, in that turn:',
-    `\`dreamcontext agents rate ${member} --chat this --stars <his number> --quote "<his exact words>"\` (the reply he means: your answer before his rating message),`,
+    `\`dreamcontext agents rate ${member} --chat this --stars <his number> --quote "<a piece of his message>"\` (the reply he means: your answer before his rating message),`,
     `or \`--general\` instead of \`--chat this\` when he rates you as a whole, not one reply; \`--note "<why it earned those stars>"\` whenever his words or this talk show why: your short reading in his language, never his sentence copied (his words are \`--quote\`).`,
     `With a note, add \`--incident "<the job, what happened, what you did not do>"\` (your own account, shown as yours beside his words); with \`--general\`, also \`--job "<the job it refers to>"\`.`,
     'Never pick a number he did not say; then tell him in one sentence what you recorded.',

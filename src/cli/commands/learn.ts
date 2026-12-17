@@ -32,11 +32,12 @@ import { isSafeAutomationSlug } from '../../lib/agents/slot.js';
 import {
   conversationKeysFromEnv,
   findQuoteTurn,
+  occasion,
   readOwnerTurns,
   OWNER_WORDS_MAX_AGE_DAYS,
   type OwnerTurnLine,
 } from '../../lib/owner-words.js';
-import { delegatingKeys, resolveOwnerQuotes } from '../../lib/owner-quote.js';
+import { delegatingKeys, newestTurnFor, resolveOwnerQuotes, resolveOwnerRefs, type QuoteSet } from '../../lib/owner-quote.js';
 import { resolveActivePerson } from '../../lib/people-resolve.js';
 import { tokenize } from '../../lib/recall.js';
 import { detectRememberIntent } from '../../lib/remember-intent.js';
@@ -134,6 +135,10 @@ export interface LearnOutcome {
 export interface LearnFlags {
   scope?: string;
   quote?: string[];
+  /** His messages the rule comes from, by their `<owner-msg ref>` (`--from`, repeatable): the proof, never stored. */
+  from?: string[];
+  /** What he asked, distilled into plain words with the full meaning (`--asked`): what the store keeps and shows. */
+  asked?: string;
   headline?: string;
   says?: string;
   at?: string;
@@ -372,7 +377,7 @@ export function instructionLinesNotice(ctx: LearnContext, slug: string, headline
   return [
     `Your instruction (${lines.map((l) => l.field).join(', ')}) has a line this rule touches:`,
     ...lines.map((l) => `  "${l.line}"`),
-    `If his new word changes it, amend that line in this turn on his words: \`dreamcontext agents edit ${slug} --${lines[0]!.field} "<the new text>" --quote "<his words>"\`.`,
+    `If his new word changes it, amend that line in this turn on his words: \`dreamcontext agents edit ${slug} --${lines[0]!.field} "<the new text>" --quote "<a piece of his message, as typed>"\`.`,
   ].join('\n');
 }
 
@@ -455,6 +460,36 @@ export interface GateResult {
   gate: 'active' | 'proposed';
   cited: string[];
   allHere: boolean;
+  /** His own words of every turn the sources point at, read from the ledger for the judge: never stored. */
+  own: string[];
+}
+
+/**
+ * What a call names his words by (owner 2026-12-17, v3s7civbqy). `asked`: what he asked, distilled
+ * by the agent into plain words with the full meaning; it is what the store keeps and shows. `refs`
+ * (`--from`, his messages' `<owner-msg ref>`) and `quotes` (`--quote`, a piece of his message as typed)
+ * are the proof, read here and never stored once `asked` is given. A bare list is the old call:
+ * `--quote` alone, stored as given.
+ */
+export interface GateSources {
+  quotes: readonly string[];
+  refs?: readonly string[];
+  asked?: string;
+}
+
+/** The call's sources, from its flags. */
+export function sourcesOf(flags: { quote?: string[]; from?: string[]; asked?: string }): GateSources {
+  const asked = flags.asked !== undefined ? oneLine(flags.asked) : '';
+  return {
+    quotes: (flags.quote ?? []).map(oneLine).filter(Boolean),
+    refs: (flags.from ?? []).map(oneLine).filter(Boolean),
+    ...(asked ? { asked } : {}),
+  };
+}
+
+/** True when a call names his words at all (`--asked`, `--from` or `--quote`). */
+export function hasSources(src: GateSources): boolean {
+  return src.quotes.length > 0 || (src.refs ?? []).length > 0 || !!src.asked;
 }
 
 /** The conversation keys a quote must be typed in: this session's plus the Super's that delegated it (D3). */
@@ -473,17 +508,44 @@ function gateTurns(ctx: LearnContext, bySleep: boolean): OwnerTurnLine[] {
   return turns;
 }
 
+/** Two resolved sets as one, in order. */
+function joinSets(a: QuoteSet, b: QuoteSet, keyed: boolean): QuoteSet {
+  const quotes = [...a.quotes, ...b.quotes];
+  const here = quotes.map((q) => q.here);
+  return {
+    quotes,
+    here,
+    allResolved: quotes.length > 0 && quotes.every((q) => q.turn !== null),
+    allHere: keyed && quotes.length > 0 && here.every(Boolean),
+  };
+}
+
 /**
  * The ONE write gate (plan kural-oneri-kok D5a), for `learn`, the `refines` branch and `learn edit`:
- * G1 (an agent's quotes resolve to turns typed in this conversation) and sleep's occasions (two
+ * G1 (an agent's sources resolve to turns typed in this conversation) and sleep's occasions (two
  * occasions, or an explicit "remember"). `prefer`: turns to look past first (a `--same` cites a turn
- * its rule does not cite yet).
+ * its rule does not cite yet). With `asked`, the store keeps the distilled ask and the turn pointers,
+ * never his raw words; an `asked` with no ref or quote points at his newest message here that it
+ * shares words with.
  */
-export function writeGate(rawQuotes: readonly string[], ctx: LearnContext, o: { bySleep: boolean; prefer?: ReadonlySet<string>; turns?: OwnerTurnLine[] }): GateResult {
+export function writeGate(given: readonly string[] | GateSources, ctx: LearnContext, o: { bySleep: boolean; prefer?: ReadonlySet<string>; turns?: OwnerTurnLine[] }): GateResult {
+  const src: GateSources = Array.isArray(given) ? { quotes: given as readonly string[] } : given as GateSources;
   const turns = o.turns ?? gateTurns(ctx, o.bySleep);
-  const set = resolveOwnerQuotes([...rawQuotes], { keys: o.bySleep ? [] : gateKeys(ctx), turns, prefer: o.prefer ?? new Set<string>() });
+  const keys = o.bySleep ? [] : gateKeys(ctx);
+  let set = resolveOwnerQuotes([...src.quotes], { keys, turns, prefer: o.prefer ?? new Set<string>() });
+  if ((src.refs ?? []).length > 0) set = joinSets(set, resolveOwnerRefs(src.refs!, { keys, turns }), keys.length > 0);
+  if (set.quotes.length === 0 && src.asked) {
+    const t = newestTurnFor(src.asked, { keys, turns });
+    set = {
+      quotes: [{ text: '', turn: t, here: !!t, occasion: t ? occasion(t) : '' }],
+      here: [!!t],
+      allResolved: !!t,
+      allHere: !!t && keys.length > 0,
+    };
+  }
+  const asked = src.asked ? cleanQuote(src.asked) : '';
   const quotes: RuleQuote[] = set.quotes.map((r) => ({
-    text: cleanQuote(r.text),
+    text: asked || cleanQuote(r.text),
     turn: r.turn?.turn ?? '',
     via: r.turn?.via ?? '',
     occasion: r.occasion,
@@ -497,7 +559,8 @@ export function writeGate(rawQuotes: readonly string[], ctx: LearnContext, o: { 
     gate = set.allHere ? 'active' : 'proposed';
   }
   const cited = [...new Set(quotes.map((q) => q.turn).filter(Boolean))];
-  return { quotes, allResolved: set.allResolved, gate, cited, allHere: set.allHere };
+  const own = [...new Set(set.quotes.map((r) => r.turn?.own ?? '').filter(Boolean))];
+  return { quotes, allResolved: set.allResolved, gate, cited, allHere: set.allHere, own };
 }
 
 export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): LearnOutcome {
@@ -540,7 +603,7 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
   const placeNotes: string[] = [];
   if (askedScope === undefined || always || flags.forEveryone || contradicts.length > 0) {
     let verified = false;
-    try { verified = (flags.quote ?? []).length > 0 && writeGate((flags.quote ?? []).map(oneLine).filter(Boolean), ctx, { bySleep: bySleepEarly }).allHere; } catch { verified = false; }
+    try { const src = sourcesOf(flags); verified = hasSources(src) && writeGate(src, ctx, { bySleep: bySleepEarly }).allHere; } catch { verified = false; }
     const speaker = speakerOf(ctx, bySleepEarly, verified);
     if (always && !(ownerProcess(ctx.env) || (speaker === 'owner' && verified))) {
       return refuse('--always is only for his own always/never rule, in his words typed here (or at his own shell): leave it out, the rule then arrives on its event');
@@ -596,8 +659,8 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
   const bad = validateRuleText({ headline, text, says, when });
   if (bad) return refuse(bad);
 
-  const rawQuotes = (flags.quote ?? []).map(oneLine).filter(Boolean);
-  if (rawQuotes.length === 0) return refuse('--quote "<his words>" is required: a rule cites what he said');
+  const sources = sourcesOf(flags);
+  if (!hasSources(sources)) return refuse('--asked "<what he asked, in plain words>" is required (with --from <his message ref> when you have it): a rule cites what he asked');
 
   const bySleep = flags.by === 'sleep';
   if (bySleep && !sleepInProgress(ctx)) {
@@ -628,8 +691,10 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
 
   // G1: where each quote was typed (the one write gate).
   const turns = gateTurns(ctx, bySleep);
-  const resolveQuotes = (prefer: ReadonlySet<string> = new Set<string>()): GateResult => writeGate(rawQuotes, ctx, { bySleep, prefer, turns });
+  const resolveQuotes = (prefer: ReadonlySet<string> = new Set<string>()): GateResult => writeGate(sources, ctx, { bySleep, prefer, turns });
   const base = resolveQuotes();
+  // A member gate reads his words themselves (from the ledger), never the distilled ask alone.
+  const gateWords = base.own.length ? base.own : [...sources.quotes, ...(sources.asked ? [sources.asked] : [])];
   // D3: sleep's one occasion waits for the next sleep (a `--same` still joins his words to its rule).
   if (bySleep && base.gate === 'proposed' && !flags.same) return refuse(learnNextStep({ kind: 'sleep-one' }));
   // I1: no judge verdict and an AGENT's quote not typed here: nothing is recorded, never a proposal.
@@ -880,7 +945,7 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
         const r = findRecord(readStore(ref), flags.replaces!);
         return r ? deriveRule(r, ctx.now).text : '';
       })() : undefined;
-      done = withStore<Out>(ref as MemberStoreRef, body, { now: ctx.now, gate: gateOf(ctx, rawQuotes, base.allHere, replacedText) });
+      done = withStore<Out>(ref as MemberStoreRef, body, { now: ctx.now, gate: gateOf(ctx, gateWords, base.allHere, replacedText) });
     } else {
       done = withStore<Out>(ref, body, { now: ctx.now });
     }
@@ -904,7 +969,7 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
         return { result: step.ok ? null : step.reason, changed: step.ok };
       };
       const r = crossReplace.ref.scope === 'member'
-        ? withStore<string | null>(crossReplace.ref as MemberStoreRef, fn, { now: ctx.now, gate: gateOf(ctx, rawQuotes, base.allHere) })
+        ? withStore<string | null>(crossReplace.ref as MemberStoreRef, fn, { now: ctx.now, gate: gateOf(ctx, gateWords, base.allHere) })
         : withStore<string | null>(crossReplace.ref, fn, { now: ctx.now });
       if (r.result) extra.push(`The old rule ${crossReplace.view.id} (${crossReplace.ref.scope}) is still active beside this one: ${r.result}.`);
       else extra.push(`It replaces ${crossReplace.view.id} of the ${crossReplace.ref.scope === 'me' ? 'personal' : crossReplace.ref.scope} store.`);
@@ -1051,7 +1116,7 @@ export type VerdictStep = { flags: LearnFlags; lines: string[] } | { refuse: Lea
  * the same scope (not a member's) is an improvement in place, anything else rides beside as `--new`;
  * `new` on a `--replaces` the judge finds unrelated refuses.
  */
-export function applyVerdict(flags: LearnFlags, verdict: RuleVerdict, rules: readonly RuleView[]): VerdictStep {
+export function applyVerdict(flags: LearnFlags, verdict: RuleVerdict, rules: readonly RuleView[], explicit = false): VerdictStep {
   const byId = new Map(rules.map((r) => [r.id, r]));
   const target = verdict.id ? byId.get(verdict.id) : undefined;
   const no = (step: NextStep): VerdictStep => ({ refuse: refuse(learnNextStep(step)) });
@@ -1061,6 +1126,9 @@ export function applyVerdict(flags: LearnFlags, verdict: RuleVerdict, rules: rea
   if (verdict.sure && merged && target && merged.has(target.id) && (verdict.kind === 'same' || verdict.kind === 'replaces' || verdict.kind === 'refines')) {
     return { flags, lines: [] };
   }
+  // His explicit ask for a rule: an unsure verdict, or a "job" one, never drops it. The call goes on
+  // as the agent gave it (its own --same/--replaces/--new), through the term check and the write gate.
+  if (explicit && (!verdict.sure || verdict.kind === 'job')) return { flags, lines: [] };
   if (!verdict.sure) {
     // A twin he may have said again: name it, unless that IS the flag used (a --same never reaches the judge).
     if (verdict.kind === 'same' && target) return no({ kind: 'unsure', twin: target });
@@ -1095,6 +1163,9 @@ export function applyVerdict(flags: LearnFlags, verdict: RuleVerdict, rules: rea
   }
 }
 
+/** At most this much of one of his messages reaches the judge (a long dictation keeps its start). */
+const JUDGE_WORDS_MAX = 1500;
+
 /** The judge for one call (tests inject one). */
 export type LearnJudgeFn = (input: JudgeInput) => Promise<JudgeOutcome>;
 
@@ -1113,11 +1184,20 @@ export async function learnJudged(rawText: string, given: LearnFlags, ctx: Learn
   const text = oneLine(rawText ?? '');
   const asked = text ? learnInputRefusal(text) : null;
   if (asked) return asked;
-  const quotes = (flags.quote ?? []).map((q) => redactSecrets(oneLine(q))).filter(Boolean); // redacted like the stored quote
+  const sources = sourcesOf(flags);
   const silent = (cause: string): LearnOutcome => learn(rawText, { ...flags, refuseIfProposed: cause }, ctx);
-  if (flags.same || !text || quotes.length === 0 || (scope !== 'me' && scope !== 'project' && scope !== 'member')) {
+  if (flags.same || !text || !hasSources(sources) || (scope !== 'me' && scope !== 'project' && scope !== 'member')) {
     return learn(rawText, flags, ctx);
   }
+  // The judge reads his own words where they are (the ledger turns the call points at), read now and
+  // never stored; the agent's distilled ask rides beside them.
+  let pointed: GateResult | null = null;
+  try { pointed = writeGate(sources, ctx, { bySleep: flags.by === 'sleep' }); } catch { pointed = null; }
+  const words = (pointed?.own.length ? pointed.own.map((w) => w.slice(0, JUDGE_WORDS_MAX)) : sources.quotes).map((q) => redactSecrets(oneLine(q))).filter(Boolean);
+  if (words.length === 0 && sources.asked) words.push(redactSecrets(sources.asked));
+  // He asked for a standing rule in so many words ("make this a rule", "never again", "kural olarak
+  // yap", "bir daha yapma"), or his own --always typed here: doubt never refuses it (owner 2026-12-17).
+  const explicit = words.some((w) => detectRememberIntent(w)) || (flags.always === true && pointed?.allHere === true);
   if (!judge) return silent('');
   if (!learnJudgeEnabled(ctx.env)) return silent('off');
   let member: { slug: string } | undefined;
@@ -1129,7 +1209,9 @@ export async function learnJudged(rawText: string, given: LearnFlags, ctx: Learn
   let rules: RuleView[];
   try { rules = judgeStoreViews(ctx, scope, member); } catch { return silent('store unreadable'); }
   const input: JudgeInput = {
-    words: quotes,
+    words,
+    ...(sources.asked ? { asked: redactSecrets(sources.asked) } : {}),
+    ...(explicit ? { explicit: true } : {}),
     text,
     scope,
     rules: rules.map((v) => ({ id: v.id, scope: v.scope === 'person' ? 'me' as const : v.scope, ...(v.member ? { member: v.member } : {}), status: v.status as 'active' | 'proposed', text: v.text, says: v.says })),
@@ -1139,13 +1221,13 @@ export async function learnJudged(rawText: string, given: LearnFlags, ctx: Learn
     const r = silent(out.cause ?? '');
     return out.cause && r.code === 0 ? { ...r, lines: [...r.lines, `(The rule judge did not answer: ${out.cause}; the term check ran alone.)`] } : r;
   }
-  const step = applyVerdict(flags, out.verdict, rules);
+  const step = applyVerdict(flags, out.verdict, rules, explicit);
   if ('refuse' in step) return step.refuse;
   if ('refine' in step) {
     // The improve step only when the edit would pass the same gate `learn` applies (D4).
     const bySleep = flags.by === 'sleep';
     if (bySleep && !sleepInProgress(ctx)) return refuse('--by sleep is for a sleep run: no sleep is in progress in this vault (`dreamcontext sleep start` holds it)');
-    const g = writeGate((flags.quote ?? []).map(oneLine).filter(Boolean), ctx, { bySleep });
+    const g = writeGate(sourcesOf(flags), ctx, { bySleep });
     if (bySleep && g.gate === 'proposed') return refuse(learnNextStep({ kind: 'sleep-one' }));
     if (g.gate === 'proposed' && !ownerProcess(ctx.env)) {
       // An agent's words not found here: today's path, beside it, waiting for his word under G1 (a detail never replaces the rule).
@@ -1322,6 +1404,10 @@ export interface EditFlags {
   base?: string;
   /** His words behind the change (repeatable); an agent must pass them. */
   quote?: string[];
+  /** His messages the rule comes from, by their `<owner-msg ref>` (`--from`, repeatable): the proof, never stored. */
+  from?: string[];
+  /** What he asked, distilled into plain words with the full meaning (`--asked`): what the store keeps and shows. */
+  asked?: string;
   /** What his words add, one line; an agent must pass it. */
   why?: string;
   /** `sleep`: a sleep run improving a rule from his words. */
@@ -1456,8 +1542,9 @@ export function learnEdit(id: string, flags: EditFlags, ctx: LearnContext): Lear
     const touchesMember = found.ref.scope === 'member' || flags.scope === 'member';
     if (touchesMember && !actor.owner) return refuse(MEMBER_EDIT_REFUSAL);
     // His shell: his --quote words are his own, typed there (no ledger turn); an agent's go through the gate below.
-    let quotes: RuleQuote[] | undefined = actor.owner && flags.by !== 'sleep' && (flags.quote ?? []).length
-      ? (flags.quote ?? []).map(oneLine).filter(Boolean).map((q) => ({ text: cleanQuote(redactSecrets(q)), turn: '', via: 'terminal', occasion: '' }))
+    const editSources = sourcesOf(flags);
+    let quotes: RuleQuote[] | undefined = actor.owner && flags.by !== 'sleep' && hasSources(editSources)
+      ? (editSources.asked ? [editSources.asked] : editSources.quotes).map((q) => ({ text: cleanQuote(redactSecrets(q)), turn: '', via: 'terminal', occasion: '' }))
       : undefined;
     let headlineIn = flags.headline !== undefined ? oneLine(flags.headline) : undefined;
     const textIn = flags.text !== undefined ? oneLine(flags.text) : undefined;
@@ -1466,16 +1553,15 @@ export function learnEdit(id: string, flags: EditFlags, ctx: LearnContext): Lear
       // D5: an agent changes only the text and the headline, naming what it read, his words and why.
       const his = (['says', 'when', 'at', 'doc', 'scope'] as const).filter((k) => flags[k] !== undefined);
       if (his.length > 0) return refuse(learnNextStep({ kind: 'edit-his-field', rule: v, fields: his }));
-      const rawQuotes = (flags.quote ?? []).map(oneLine).filter(Boolean);
       const missing = [
         ...(flags.base ? [] : ['--base']),
-        ...(rawQuotes.length ? [] : ['--quote']),
+        ...(hasSources(editSources) ? [] : ['--asked']),
         ...(flags.why && oneLine(flags.why) ? [] : ['--why']),
       ];
       if (missing.length) return refuse(learnNextStep({ kind: 'edit-needs', rule: v, missing }));
       if (textIn === undefined && headlineIn === undefined) return refuse('nothing to edit: pass --text (and --headline when it is over 60 characters)');
       if (bySleep && !sleepInProgress(ctx)) return refuse('--by sleep is for a sleep run: no sleep is in progress in this vault (`dreamcontext sleep start` holds it)');
-      const g = writeGate(rawQuotes, ctx, { bySleep });
+      const g = writeGate(editSources, ctx, { bySleep });
       if (g.gate === 'proposed') return refuse(learnNextStep({ kind: bySleep ? 'edit-sleep-one' : 'edit-unverified', rule: v }));
       quotes = g.quotes;
       // 5b: the delivered form must carry the change.
@@ -1805,7 +1891,9 @@ export function registerLearnCommand(program: Command): void {
     .argument('[text]', 'The rule, one line, never stricter than his words')
     .description('Store a rule he stated (his preference, this project\'s rule, or how one AI Team member works) and print the line to repeat to him')
     .option('--scope <scope>', 'project (this product) | person (his own preference, in this project) | person-global, alias me (how to work with him, every project) | member (how this member works, every project it works in). Absent: placed by its paths')
-    .option('--quote <words>', 'His words the rule comes from, copied verbatim (repeatable)', collect, [])
+    .option('--asked <text>', 'What he asked, in plain words: the shortest wording that keeps his full meaning (fillers, repeats and rambling dropped). It is what is stored and shown; his words never are')
+    .option('--from <ref>', 'His message the rule comes from, by its <owner-msg ref> (repeatable): the proof, never stored', collect, [])
+    .option('--quote <words>', 'Older form: a piece of his message as typed (repeatable). With --asked it is only the proof; alone it is stored as given', collect, [])
     .option('--headline <text>', 'The rule itself in at most 60 characters')
     .option('--says <phrases>', 'Other ways he says it, in his languages, split by |')
     .option('--at <tag>', `When it applies: ${AT_TAGS.join('|')}`)
@@ -1908,7 +1996,9 @@ export function registerLearnCommand(program: Command): void {
     .option('--scope <scope>', 'Move to me, project or member (his shell only for a member rule)')
     .option('--member <slug>', 'With --scope member: the member whose store it moves to')
     .option('--base <eid>', 'The rule\'s base you read (`learn show` prints it); an agent must pass it')
-    .option('--quote <words>', 'His words behind the change, verbatim (repeatable); an agent must pass them', collect, [])
+    .option('--asked <text>', 'What he asked, in plain words (the stored form); an agent must pass it or --quote')
+    .option('--from <ref>', 'His message behind the change, by its <owner-msg ref> (repeatable): the proof, never stored', collect, [])
+    .option('--quote <words>', 'Older form: a piece of his message as typed (repeatable): the proof with --asked, else stored as given', collect, [])
     .option('--why <line>', 'What his words add, one line; an agent must pass it')
     .option('--by <who>', 'sleep (a sleep run improving a rule from his words)')
     .option('--paths <paths...>', 'Tag: the event paths it is loaded on (a tag-only edit needs no quote)')

@@ -508,7 +508,7 @@ export function registerSuperCommand(program: Command): void {
   team.command('amend <member>')
     .description('Correct a member\'s instructions after a mistake or the owner\'s feedback: only its prompt, soul or a routine\'s job. The project\'s Super Agent corrects any member; a member\'s own Super corrects itself only (`own_member_only` for another). It stays approved, no card goes to the owner, and he reads the change and can undo it on its AI Team page; text the risk filter flags (an address, a command, a secret path, a hidden character) still lands, and its trace row names the flag. On his word (--quote with his words typed in this chat, about the lines it changes) no daily ceiling counts it, and the reply\'s first field is `AMENDED <id>`: repeat it to him. A global member (every project) changes only from its OWN Super, on his word; a project\'s Super relays to it with `team ask` instead. Refused: `amend_limit` (a daily ceiling, 1 for a member that runs unattended), `amend_unreviewed_change`, `owner_reverted` (he took this text back), `amend_global` (a global member, not on its own word from him)')
     .requiredOption('--why <line>', 'The mistake this fixes, in a line the owner reads')
-    .option('--quote <words>', 'The owner\'s exact words this carries out ("next time do it like this"): shown with the change')
+    .option('--quote <words>', 'A piece of the owner\'s message this carries out, as typed: the proof, never stored (--why says what he asked, in plain words)')
     .option('--prompt-file <path>', 'A file with its whole new prompt')
     .option('--soul-file <path>', 'A file with its whole new soul (empty removes it)')
     .option('--routine <slug>', 'The routine whose job changes')
@@ -615,7 +615,7 @@ export function registerSuperCommand(program: Command): void {
     .action(() => run('schedule', { op: 'list' }));
   sc.command('change <id>')
     .description('Change a scheduled job (only what you name); refused with changed_elsewhere when it was edited outside you')
-    .option('--job <text>', 'The new job, in his words')
+    .option('--job <text>', 'The new job: what he asked, in plain words')
     .option('--at <HH:MM>', 'New time')
     .option('--days <daily|mon,wed|mon-fri>', 'New days (a one-off with --days repeats again)')
     .option('--once', 'Make it a one-off at the next --at (or its current time)')

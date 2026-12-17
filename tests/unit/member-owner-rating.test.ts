@@ -82,7 +82,7 @@ describe('the owner rates a global member in its own chat in another project', (
     const prep = prepareAgentChat(contextRoot, 'cce', home);
     expect(prep.ok).toBe(true);
     const brief = prep.ok ? prep.briefing : '';
-    expect(brief).toContain('dreamcontext agents rate cce --chat this --stars <his number> --quote "<his exact words>"');
+    expect(brief).toContain('dreamcontext agents rate cce --chat this --stars <his number> --quote "<a piece of his message>"');
     // "Give yourself 1 star" is his number, never a self-rating it must refuse.
     expect(brief).toContain('"kendine 1 yıldız ver"');
     expect(brief).not.toMatch(/Never rate yourself/);
@@ -109,7 +109,7 @@ describe('the owner rates a global member in its own chat in another project', (
     const r = await cli(['agents', 'rate', 'cce', '--chat', 'this', '--stars', '1', '--quote', 'words he never said here at all']);
     expect(r.code).toBe(1);
     expect(r.out).toContain('rate_needs_owner_words');
-    expect(r.out).toContain('Next: copy his own words from his message in THIS conversation into --quote');
+    expect(r.out).toContain('Next: copy a piece of his message in THIS conversation into --quote');
     // A reply that is not in its chat here: the next step names --chat this / --general.
     const u = await cli(['agents', 'rate', 'cce', '--chat', '0f0f0f0f-aaaa-4bbb-8ccc-123456789abc#1764752520000', '--stars', '1', '--quote', HIS]);
     expect(u.out).toContain('unknown_run');

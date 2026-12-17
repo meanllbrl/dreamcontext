@@ -7,6 +7,7 @@ import { runDocumentPath } from '../automations/feed.js';
 import { readAutomationCache } from '../automations/store.js';
 import { readThreadRun } from '../automations/threads.js';
 import { findChatReply } from './scorecard-subjects.js';
+import { readOwnerTurns } from '../owner-words.js';
 import { findTranscriptBySessionId } from '../transcript-locate.js';
 import { JUDGE_MODEL, JUDGE_TIMEOUT_MS, UNUSABLE_TRIES, runJudge, type JudgeCall } from '../recall-judge.js';
 import { commitLesson } from './scorecard-ops.js';
@@ -346,16 +347,33 @@ export interface ModelWorkOpts {
   rules?: OwnerRuleLine[];
 }
 
+/**
+ * His words behind an agent's reading, read where he typed them (the ledger turn the rating points
+ * at), never from a copy in the scorecard (owner 2026-12-17, v3s7civbqy). An old record's stored copy
+ * is the fallback until it is rewritten; none of either: the note alone.
+ */
+function wordsOf(turn: string | undefined, stored: string | undefined, home: string | undefined): string | undefined {
+  if (turn) {
+    try {
+      const t = readOwnerTurns(home ? { home } : {}).find((x) => x.turn === turn);
+      if (t?.own) return t.own.replace(/\s+/g, ' ').trim().slice(0, 1500);
+    } catch { /* the ledger is unreadable: the note alone */ }
+  }
+  return stored || undefined;
+}
+
 /** The note a slot names on a rating (its own text, fold and draft state), or null. */
-function slotNote(r: Rating | undefined, slot: string | undefined): { note: string; noteFold: string; words?: string; draft?: Rating['draft']; incident?: Rating['incident']; set: (d: NonNullable<Rating['draft']>) => void } | null {
+function slotNote(r: Rating | undefined, slot: string | undefined, home?: string): { note: string; noteFold: string; words?: string; draft?: Rating['draft']; incident?: Rating['incident']; set: (d: NonNullable<Rating['draft']>) => void } | null {
   if (!r) return null;
   if (slot === undefined) {
     if (!r.note || !r.noteFold) return null;
-    return { note: r.note, noteFold: r.noteFold, ...(r.noteBy === 'agent' && r.noteQuote ? { words: r.noteQuote } : {}), draft: r.draft, incident: r.incident, set: (d) => { r.draft = d; } };
+    const words = r.noteBy === 'agent' ? wordsOf(r.quoteTurn, r.noteQuote, home) : undefined;
+    return { note: r.note, noteFold: r.noteFold, ...(words ? { words } : {}), draft: r.draft, incident: r.incident, set: (d) => { r.draft = d; } };
   }
   const c = slot.startsWith('c:') ? r.corrections?.find((x) => x.id === slot.slice(2)) : undefined;
   if (!c) return null;
-  return { note: c.note, noteFold: c.noteFold, ...(c.noteBy === 'agent' && c.noteQuote ? { words: c.noteQuote } : {}), draft: c.draft, incident: c.incident, set: (d) => { c.draft = d; } };
+  const words = c.noteBy === 'agent' ? wordsOf(c.quoteTurn, c.noteQuote, home) : undefined;
+  return { note: c.note, noteFold: c.noteFold, ...(words ? { words } : {}), draft: c.draft, incident: c.incident, set: (d) => { c.draft = d; } };
 }
 
 export type CheckOutcome = 'done' | 'no_text' | 'failed' | 'no_criteria' | 'moved';
@@ -443,7 +461,7 @@ export async function draftLesson(projectRoot: string, member: string, sessionKe
   const marked = withScorecard(projectRoot, member, (card, scope) => {
     runKey = runKeyFor(scope, sessionKey);
     const r = card.ratings[runKey];
-    const sn = slotNote(r, slot);
+    const sn = slotNote(r, slot, opts.home);
     if (!r || !sn) return NO_WRITE;
     const d = sn.draft;
     // A pid-less `running` is the rating's own "starting" mark: this process is the one it waits for.

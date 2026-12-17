@@ -48,7 +48,7 @@ describe('agents/sleep-coordinator.md (Learning)', () => {
 
   it('one learn call per finding with --new, --same or --replaces, quotes never reworded', () => {
     const pass = flat(product.slice(product.indexOf(LEARN_AT), product.indexOf('## 6. Checks')));
-    expect(pass).toContain('--by sleep --scope person|project|person-global --paths <event path> --quote "<his exact words>"');
+    expect(pass).toContain('--by sleep --scope person|project|person-global --paths <event path> --asked "<what he asked>" --quote "<a piece of his turn, as typed>"');
     expect(pass).toContain('Per finding, ONE call');
     expect(pass).toContain('--new|--same <id>|--replaces <id>');
     expect(pass).toContain('never reworded, never joined across turns');
