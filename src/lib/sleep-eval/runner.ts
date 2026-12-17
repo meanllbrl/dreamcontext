@@ -10,7 +10,7 @@ import type { OutputFold, OutputPattern, OutputTask, RoundOutput } from './score
 import { sleepEvalRoot, type FixtureRound } from './types.js';
 
 /**
- * `sleep eval run`: replay each round of the frozen set through the real sleep-tasks
+ * `sleep eval run`: replay each round of the frozen set through the real sleep-coordinator
  * specialist, one round at a time, in its own scratch vault, and keep only what it changed.
  * Scoring is separate (score.ts), so a run made before the owner finished labelling is
  * scored later against the finished labels.
@@ -113,14 +113,14 @@ export function readRoundOutput(contextRoot: string, runId: string, round: strin
   }
 }
 
-// ─── The brief (what the sleep orchestrator hands sleep-tasks) ───────────────
+// ─── The brief (what the sleep orchestrator hands the coordinator) ───────────
 
 export function buildBrief(round: FixtureRound, epoch: string, depth: string, planning: string, taskSlugs: Map<string, string[]>): string {
   const sessions = [...round.sessions]
     .sort((a, b) => a.stopped_at.localeCompare(b.stopped_at))
     .map((s) => `${s.stopped_at}  ${s.session_id}  [${(taskSlugs.get(s.session_id) ?? []).join(',')}]`);
   return [
-    'Sleep cycle brief for sleep-tasks.',
+    'Sleep cycle brief for sleep-coordinator (its Tasks section).',
     `Epoch: ${epoch}`,
     `Consolidation depth: ${depth}`,
     `Planning version: ${planning || '(none active)'}`,
@@ -376,7 +376,7 @@ async function waitForQuiet(opts: RunOptions, log: (l: string) => void): Promise
 export async function runRound(contextRoot: string, runId: string, round: FixtureRound, opts: RunOptions): Promise<RoundRun> {
   const log = opts.log ?? (() => {});
   const load = opts.load ?? sampleLoad;
-  const agents = opts.agents ?? ['sleep-tasks'];
+  const agents = opts.agents ?? ['sleep-coordinator'];
   const runDir = join(runsRoot(contextRoot), runId, round.id);
   const scratchDir = join(runDir, 'scratch');
   rmSync(scratchDir, { recursive: true, force: true });
@@ -554,7 +554,7 @@ export async function runEval(contextRoot: string, opts: RunOptions): Promise<Ru
   if (!set) throw new Error('No test set yet: run `dreamcontext sleep eval build` first.');
   const log = opts.log ?? (() => {});
   const ids = opts.rounds && opts.rounds.length > 0 ? set.rounds.filter((r) => opts.rounds!.includes(r)) : set.rounds;
-  const agents = opts.agents ?? ['sleep-tasks'];
+  const agents = opts.agents ?? ['sleep-coordinator'];
   const firstAgent = join(opts.brainProject, '.claude', 'agents', `${agents[0]}.md`);
   const { model, effort } = agentFrontmatter(firstAgent);
   const meta: RunMeta = {

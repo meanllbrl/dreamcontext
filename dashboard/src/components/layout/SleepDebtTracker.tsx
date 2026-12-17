@@ -108,7 +108,7 @@ export function SleepDebtTracker({ onOpen }: SleepDebtTrackerProps) {
   // The bridge between click and real sleep: a request is in flight but the agent hasn't
   // stamped the epoch yet. Suppressed once the real sleep begins.
   const waiting = !sleeping && pendingAt != null;
-  // The brain's own ladder (Settings › Sleep), defaults when it never set one.
+  // The display bands of this machine's trigger (D20): the bar is full at the trigger.
   const th = sleepThresholds(sleep);
   const debtMax = sleepDebtMax(th);
   const levelKey = sleeping ? 'must_sleep' : getSleepLevelKey(debt, th);

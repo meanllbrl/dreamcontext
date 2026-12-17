@@ -3918,7 +3918,7 @@
     },
     {
       "path": "memory",
-      "desc": "Search and explore the project corpus (knowledge, features, tasks, memory)",
+      "desc": "Search and explore the project corpus (knowledge, features, tasks, memory); write what you learn as live records",
       "args": [],
       "group": true
     },
@@ -3967,6 +3967,13 @@
       ]
     },
     {
+      "path": "memory raise",
+      "desc": "Take an alert left for you to ask about it in this chat (held while this chat is open)",
+      "args": [
+        "<id>"
+      ]
+    },
+    {
       "path": "memory recall",
       "desc": "Search every corpus channel: knowledge, features, tasks, memory, changelog, objectives, insights, theses, automations",
       "args": [
@@ -3992,6 +3999,13 @@
         "--scope",
         "--references",
         "--person"
+      ]
+    },
+    {
+      "path": "memory resolve",
+      "desc": "Close an alert: answered by its person, or done by an agent",
+      "args": [
+        "<id>"
       ]
     },
     {
@@ -4036,6 +4050,22 @@
         "-c",
         "--content",
         "--append"
+      ]
+    },
+    {
+      "path": "memory write",
+      "desc": "Write what you just learned (a fact, a decision, a changed value) as a live record, now",
+      "args": [
+        "<text...>"
+      ],
+      "valueFlags": [
+        "--kind",
+        "--paths",
+        "--supersedes",
+        "--because",
+        "--every",
+        "--for",
+        "--source"
       ]
     },
     {
@@ -4663,7 +4693,7 @@
     },
     {
       "path": "sleep asks",
-      "desc": "Record where the owner's asks landed this cycle (sleep-tasks)",
+      "desc": "Record where the owner's asks landed this cycle (the sleep coordinator)",
       "args": [],
       "group": true
     },
@@ -4679,7 +4709,7 @@
     },
     {
       "path": "sleep auto",
-      "desc": "Background consolidation for THIS machine (off by default)",
+      "desc": "Background consolidation for THIS machine (on by default)",
       "args": [],
       "group": true
     },
@@ -4695,7 +4725,7 @@
     },
     {
       "path": "sleep auto on",
-      "desc": "Let this machine consolidate the brain in the background when debt is high",
+      "desc": "Let this machine consolidate the brain in the background when the sleep score reaches the trigger (on by default)",
       "args": [],
       "valueFlags": [
         "--trigger"
@@ -4703,7 +4733,7 @@
     },
     {
       "path": "sleep auto status",
-      "desc": "Show whether background sleep is armed, and any running job",
+      "desc": "Show whether background sleep is on, the score against its trigger, and any running job",
       "args": []
     },
     {
@@ -4715,8 +4745,36 @@
       ]
     },
     {
+      "path": "sleep check",
+      "desc": "The sleep checklist: items a sleep checks every so often",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "sleep check add",
+      "desc": "",
+      "args": [
+        "<text...>"
+      ],
+      "valueFlags": [
+        "--every"
+      ]
+    },
+    {
+      "path": "sleep check list",
+      "desc": "",
+      "args": []
+    },
+    {
+      "path": "sleep check remove",
+      "desc": "",
+      "args": [
+        "<id>"
+      ]
+    },
+    {
       "path": "sleep config",
-      "desc": "Show this brain's sleep settings (debt thresholds, specialist models, task cap)",
+      "desc": "Show this brain's sleep settings (debt thresholds, the coordinator's model, task cap)",
       "args": [],
       "group": true
     },
@@ -4737,7 +4795,7 @@
     },
     {
       "path": "sleep debt",
-      "desc": "Output current debt number (for programmatic use)",
+      "desc": "Output current debt number (for programmatic use); --score prints the sleep score instead",
       "args": []
     },
     {
@@ -4748,7 +4806,10 @@
       ],
       "valueFlags": [
         "--flag",
-        "--asks"
+        "--asks",
+        "--checked",
+        "--alert",
+        "--agent-alert"
       ]
     },
     {
@@ -4801,7 +4862,7 @@
     },
     {
       "path": "sleep eval run",
-      "desc": "Replay every round through the sleep-tasks specialist, one at a time, each in its own scratch vault",
+      "desc": "Replay every round through the sleep coordinator, one at a time, each in its own scratch vault",
       "args": [],
       "valueFlags": [
         "--rounds",
@@ -4826,7 +4887,7 @@
     },
     {
       "path": "sleep flag",
-      "desc": "Record a recurring problem this cycle observed (specialists run this themselves; sleep done reads it)",
+      "desc": "Record a recurring problem this cycle observed (the sleep coordinator runs this itself; sleep done reads it)",
       "args": [],
       "group": true
     },
@@ -6570,7 +6631,7 @@
     },
     {
       "path": "voice",
-      "desc": "Dictation from inside a chat: retranscribe a voice message that reads as nonsense (only from a dreamcontext chat)",
+      "desc": "Voice: speak text into an audio file with dreamcontext's own voice (speak), retranscribe a dictated message (retry)",
       "args": [],
       "group": true
     },
@@ -6590,6 +6651,17 @@
       ],
       "valueFlags": [
         "--language"
+      ]
+    },
+    {
+      "path": "voice speak",
+      "desc": "Turn text into an audio file (.mp3, .m4a, .ogg, .opus, .wav) with dreamcontext's own voice, the one the app reads aloud with. The ONE way to make a spoken summary or \"sesli anlat\" file: never macOS say, never a TTS API directly. Exit 1 with the reason when it cannot",
+      "args": [
+        "[text]"
+      ],
+      "valueFlags": [
+        "--out",
+        "--file"
       ]
     },
     {

@@ -1840,7 +1840,7 @@ export function checkMemoryIndex(root: string, home?: string): CheckResult[] {
         code: 'doctor/memory-orphan-tags',
         subject: { file: MEMORY_TAGS_REL },
         evidence: { orphans },
-        supportedFixes: ['the next sleep re-attaches them (dreamcontext memory tag <id> --paths …)'],
+        supportedFixes: ['dreamcontext memory tag <id> --remove (retires the tag; the rewritten bullet is tagged under its own id)'],
       });
     }
   } catch { /* an unreadable sidecar is one index note already */ }

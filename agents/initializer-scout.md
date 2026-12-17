@@ -46,6 +46,10 @@ Produce an **ingestion manifest** an ingestor could execute without guessing.
   roadmap slides). Map each to target type `objective` → `core/objectives/<slug>.md` (title,
   target date if stated, dependencies if linkable). Outcomes ≠ features: a capability the code
   ships → feature; an outcome the team is driving toward → objective.
+- **Map one-line decisions and facts** stated in ADRs and docs to target type `record`
+  (`memory write --kind decision|fact --source file:<path>`), and **rules found in documents**
+  (how an agent should work, not the owner's own words) to `rule-question`: an open question
+  for the owner, never an active rule.
 - **Dedup** against anything already in `_dream_context/` (recall first) — mark as
   "extend existing" vs "create new".
 

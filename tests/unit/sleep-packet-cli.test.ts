@@ -122,7 +122,9 @@ describe('sleep packet and cycle report through the CLI', () => {
     await runSleep(['start']);
     expect(out()).toContain('_dream_context/tmp/sleep/packet.md');
     expect(out()).toContain('_dream_context/tmp/sleep/board.md');
-    expect(out()).toContain('dreamcontext reflect');
+    // D10: one coordinator, then `sleep done`; the reflect step lives inside the coordinator's Learning section.
+    expect(out()).toContain('dreamcontext sleep done');
+    expect(out()).not.toContain('dreamcontext reflect');
     expect(out()).toContain('PRD compaction');
   });
 
@@ -158,7 +160,7 @@ describe('sleep packet and cycle report through the CLI', () => {
     await runSleep(['done', 'Consolidated']);
 
     expect(JSON.parse(readFileSync(join(ctx, 'state', '.sleep-flags.json'), 'utf-8'))).toEqual(prev);
-    expect(out()).toContain('No specialist reported flags this cycle: 1 flag(s) kept');
+    expect(out()).toContain('The coordinator reported no flags this cycle: 1 flag(s) kept');
   });
 
   it('`flag none` makes a quiet cycle count, so an unobserved flag ends its streak', async () => {

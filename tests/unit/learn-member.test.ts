@@ -9,6 +9,7 @@ import { memberStoreRef, projectStoreRef, readStore, deriveRule, personalStoreRe
 import { ownerProcess, sessionMember } from '../../src/lib/agents/session-member.js';
 import { quoteCoversChange, resolveOwnerQuotes } from '../../src/lib/owner-quote.js';
 import { buildMemberRulesBlock } from '../../src/lib/member-rules-block.js';
+import { MEMORY_WRITE_LINE } from '../../src/lib/agent-guidance.js';
 import { deliverForTurn, namesLanguage, newSinceLines, preferencesBlock, stampSession } from '../../src/lib/rules-delivery.js';
 
 /**
@@ -236,7 +237,8 @@ describe('delivery of a member\'s rules (D4, D5; SG5)', () => {
     expect(preferencesBlock(root, scout)).toContain(id);
     expect(preferencesBlock(root, heron) ?? '').not.toContain(id);
     expect(buildMemberRulesBlock(root, 'scout', home)).toContain(id);
-    expect(buildMemberRulesBlock(root, 'heron', home)).toBe('');
+    // No rule in force: only the live write door's line (plan hafiza-yeni-yon C6).
+    expect(buildMemberRulesBlock(root, 'heron', home)).toBe(MEMORY_WRITE_LINE);
     // Undone: gone everywhere.
     expect(learnUndo(id, ctx({}, [])).code).toBe(0);
     expect(deliverForTurn(root, { surface: 'owner', prompt: 'hello' }, scout).moment.join('\n')).not.toContain(id);

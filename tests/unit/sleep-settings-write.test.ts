@@ -81,28 +81,30 @@ describe('setSleepConfigKey — thresholds', () => {
 
 describe('setSleepConfigKey — specialists', () => {
   it('sets a model and names the specialist to re-inject', () => {
-    const r = ok(setSleepConfigKey({}, 'specialists.sleep-tasks.model', 'claude-opus-5'));
-    expect(r.config.specialists).toEqual({ 'sleep-tasks': { model: 'claude-opus-5' } });
-    expect(r.changedSpecialists).toEqual(['sleep-tasks']);
+    const r = ok(setSleepConfigKey({}, 'specialists.sleep-coordinator.model', 'claude-opus-5'));
+    expect(r.config.specialists).toEqual({ 'sleep-coordinator': { model: 'claude-opus-5' } });
+    expect(r.changedSpecialists).toEqual(['sleep-coordinator']);
   });
 
   it('merges model and effort on the same specialist', () => {
-    const cfg = ok(setSleepConfigKey({}, 'specialists.sleep-state.model', 'claude-sonnet-5')).config;
-    const r = ok(setSleepConfigKey(cfg, 'specialists.sleep-state.effort', 'low'));
-    expect(r.config.specialists?.['sleep-state']).toEqual({ model: 'claude-sonnet-5', effort: 'low' });
+    const cfg = ok(setSleepConfigKey({}, 'specialists.sleep-coordinator.model', 'claude-sonnet-5')).config;
+    const r = ok(setSleepConfigKey(cfg, 'specialists.sleep-coordinator.effort', 'low'));
+    expect(r.config.specialists?.['sleep-coordinator']).toEqual({ model: 'claude-sonnet-5', effort: 'low' });
   });
 
-  it('leaves every OTHER specialist untouched', () => {
-    const cfg = ok(setSleepConfigKey({}, 'specialists.sleep-tasks.model', 'claude-opus-5')).config;
-    const r = ok(setSleepConfigKey(cfg, 'specialists.sleep-state.effort', 'low'));
-    expect(r.config.specialists?.['sleep-tasks']).toEqual({ model: 'claude-opus-5' });
-    expect(r.changedSpecialists).toEqual(['sleep-state']);
+  // hafiza-yeni-yon D21: the four helpers merged into the coordinator; their names are no longer settable.
+  it('refuses a merged helper name and names the coordinator', () => {
+    for (const old of ['sleep-tasks', 'sleep-state', 'sleep-product', 'sleep-learn']) {
+      const r = setSleepConfigKey({}, `specialists.${old}.model`, 'claude-opus-5');
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.error).toContain('Known: sleep-coordinator');
+    }
   });
 
   it('never mutates the config it was handed', () => {
-    const cfg = { specialists: { 'sleep-tasks': { model: 'claude-opus-5' } } } as const;
-    setSleepConfigKey(cfg as never, 'specialists.sleep-tasks.model', 'claude-haiku-4-5');
-    expect(cfg.specialists['sleep-tasks'].model).toBe('claude-opus-5');
+    const cfg = { specialists: { 'sleep-coordinator': { model: 'claude-opus-5' } } } as const;
+    setSleepConfigKey(cfg as never, 'specialists.sleep-coordinator.model', 'claude-haiku-4-5');
+    expect(cfg.specialists['sleep-coordinator'].model).toBe('claude-opus-5');
   });
 
   it('refuses an unknown specialist name', () => {
@@ -112,22 +114,22 @@ describe('setSleepConfigKey — specialists', () => {
   });
 
   it('refuses an UNKNOWN model without the flag, and accepts it with', () => {
-    const refused = setSleepConfigKey({}, 'specialists.sleep-tasks.model', 'claude-opus-9');
+    const refused = setSleepConfigKey({}, 'specialists.sleep-coordinator.model', 'claude-opus-9');
     expect(refused.ok).toBe(false);
     if (!refused.ok) expect(refused.error).toContain('not a model this build knows about');
 
-    const allowed = ok(setSleepConfigKey({}, 'specialists.sleep-tasks.model', 'claude-opus-9', { allowUnknown: true }));
-    expect(allowed.config.specialists?.['sleep-tasks']?.model).toBe('claude-opus-9');
+    const allowed = ok(setSleepConfigKey({}, 'specialists.sleep-coordinator.model', 'claude-opus-9', { allowUnknown: true }));
+    expect(allowed.config.specialists?.['sleep-coordinator']?.model).toBe('claude-opus-9');
   });
 
   it('refuses a shell-unsafe model even WITH --allow-unknown', () => {
-    const r = setSleepConfigKey({}, 'specialists.sleep-tasks.model', 'opus; rm -rf /', { allowUnknown: true });
+    const r = setSleepConfigKey({}, 'specialists.sleep-coordinator.model', 'opus; rm -rf /', { allowUnknown: true });
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error).toContain('not a valid model id');
   });
 
   it.each(['xhigh', 'max', 'LOW', 'turbo'])('refuses effort %s', (v) => {
-    const r = setSleepConfigKey({}, 'specialists.sleep-tasks.effort', v);
+    const r = setSleepConfigKey({}, 'specialists.sleep-coordinator.effort', v);
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error).toContain('effort must be one of: low, medium, high');
   });
@@ -166,25 +168,25 @@ describe('setSleepConfigKey — cap and unknown keys', () => {
 describe('resetSleepConfigKey', () => {
   const full = {
     thresholds: { drowsy: 10, sleepy: 20, mustSleep: 30 },
-    specialists: { 'sleep-tasks': { model: 'claude-opus-5', effort: 'medium' as const } },
+    specialists: { 'sleep-coordinator': { model: 'claude-opus-5', effort: 'medium' as const } },
     maxNewTasksPerCycle: 2,
   };
 
   it('with no key clears everything and re-injects every configured specialist', () => {
     const r = ok(resetSleepConfigKey(full));
     expect(r.config).toEqual({});
-    expect(r.changedSpecialists).toEqual(['sleep-tasks']);
+    expect(r.changedSpecialists).toEqual(['sleep-coordinator']);
     expect(resolveSleepThresholds(r.config)).toEqual(DEFAULT_SLEEP_THRESHOLDS);
   });
 
   it('clears one specialist field, keeping the other', () => {
-    const r = ok(resetSleepConfigKey(full, 'specialists.sleep-tasks.effort'));
-    expect(r.config.specialists?.['sleep-tasks']).toEqual({ model: 'claude-opus-5' });
-    expect(r.changedSpecialists).toEqual(['sleep-tasks']);
+    const r = ok(resetSleepConfigKey(full, 'specialists.sleep-coordinator.effort'));
+    expect(r.config.specialists?.['sleep-coordinator']).toEqual({ model: 'claude-opus-5' });
+    expect(r.changedSpecialists).toEqual(['sleep-coordinator']);
   });
 
   it('clearing a specialist entirely prunes the empty entry away', () => {
-    const r = ok(resetSleepConfigKey(full, 'specialists.sleep-tasks'));
+    const r = ok(resetSleepConfigKey(full, 'specialists.sleep-coordinator'));
     expect(r.config.specialists).toBeUndefined();
   });
 
@@ -224,57 +226,52 @@ describe('applySleepConfigPatch — the Sleep line', () => {
     if (!r.ok) throw new Error(`expected ok, got: ${r.error}`);
     return r;
   };
-  const ALL = ['sleep-tasks', 'sleep-state', 'sleep-product', 'sleep-learn'];
+  const ALL = ['sleep-coordinator'];
 
-  it('sets the line and marks all four specialists for re-injection', () => {
+  it('sets the line and marks the coordinator for re-injection', () => {
     const r = okP(applySleepConfigPatch({}, { model: 'claude-sonnet-5-5', effort: 'medium' }));
     expect(r.config.model).toBe('claude-sonnet-5-5');
     expect(r.config.effort).toBe('medium');
     expect([...r.changedSpecialists].sort()).toEqual([...ALL].sort());
   });
 
-  it('followers take the line; a pinned helper keeps its own; ↺ (null) returns it to the line', () => {
+  it('the coordinator follows the line; a pin keeps its own; ↺ (null) returns it to the line', () => {
     let r = okP(applySleepConfigPatch({}, { model: 'claude-sonnet-5-5', effort: 'low' }));
-    r = okP(applySleepConfigPatch(r.config, { specialists: { 'sleep-product': { model: 'claude-opus-5-5', effort: 'high' } } }));
+    expect(effectiveSpecialist(r.config, 'sleep-coordinator')).toEqual({ model: 'claude-sonnet-5-5', effort: 'low' });
+    r = okP(applySleepConfigPatch(r.config, { specialists: { 'sleep-coordinator': { model: 'claude-opus-5-5', effort: 'high' } } }));
     r = okP(applySleepConfigPatch(r.config, { model: 'claude-haiku-5-5' }));
-    expect(effectiveSpecialist(r.config, 'sleep-tasks')).toEqual({ model: 'claude-haiku-5-5', effort: 'low' });
-    expect(effectiveSpecialist(r.config, 'sleep-product')).toEqual({ model: 'claude-opus-5-5', effort: 'high' });
-    r = okP(applySleepConfigPatch(r.config, { specialists: { 'sleep-product': null } }));
-    expect(effectiveSpecialist(r.config, 'sleep-product')).toEqual({ model: 'claude-haiku-5-5', effort: 'low' });
+    expect(effectiveSpecialist(r.config, 'sleep-coordinator')).toEqual({ model: 'claude-opus-5-5', effort: 'high' });
+    r = okP(applySleepConfigPatch(r.config, { specialists: { 'sleep-coordinator': null } }));
+    expect(effectiveSpecialist(r.config, 'sleep-coordinator')).toEqual({ model: 'claude-haiku-5-5', effort: 'low' });
   });
 
   it('with no line, a specialist keeps its packaged default (undefined)', () => {
-    expect(effectiveSpecialist({}, 'sleep-tasks')).toBeUndefined();
-    expect(effectiveSpecialist(undefined, 'sleep-tasks')).toBeUndefined();
+    expect(effectiveSpecialist({}, 'sleep-coordinator')).toBeUndefined();
+    expect(effectiveSpecialist(undefined, 'sleep-coordinator')).toBeUndefined();
   });
 
-  it('legacy: the first line write clears five EQUAL pins (they were the old "line")', () => {
+  it('legacy: the first line write clears an EQUAL pin (it was the old "line")', () => {
     const uniform = Object.fromEntries(ALL.map((n) => [n, { model: 'claude-opus-5-5', effort: 'medium' }]));
     const r = okP(applySleepConfigPatch({ specialists: uniform as never }, { model: 'claude-sonnet-5-5', effort: 'low' }));
     expect(r.config.specialists).toBeUndefined();
-    expect(effectiveSpecialist(r.config, 'sleep-learn')).toEqual({ model: 'claude-sonnet-5-5', effort: 'low' });
+    expect(effectiveSpecialist(r.config, 'sleep-coordinator')).toEqual({ model: 'claude-sonnet-5-5', effort: 'low' });
   });
 
-  it('legacy: a first write of ONE half keeps the other half the five pins had', () => {
+  it('legacy: a first write of ONE half keeps the other half the pin had', () => {
     const uniform = Object.fromEntries(ALL.map((n) => [n, { model: 'claude-opus-5-5', effort: 'high' }]));
     const effortOnly = okP(applySleepConfigPatch({ specialists: uniform as never }, { effort: 'medium' }));
     expect(effortOnly.config.specialists).toBeUndefined();
-    expect(effectiveSpecialist(effortOnly.config, 'sleep-state')).toEqual({ model: 'claude-opus-5-5', effort: 'medium' });
+    expect(effectiveSpecialist(effortOnly.config, 'sleep-coordinator')).toEqual({ model: 'claude-opus-5-5', effort: 'medium' });
     const modelOnly = okP(applySleepConfigPatch({ specialists: uniform as never }, { model: 'claude-sonnet-5-5' }));
-    expect(effectiveSpecialist(modelOnly.config, 'sleep-tasks')).toEqual({ model: 'claude-sonnet-5-5', effort: 'high' });
+    expect(effectiveSpecialist(modelOnly.config, 'sleep-coordinator')).toEqual({ model: 'claude-sonnet-5-5', effort: 'high' });
   });
 
-  it('legacy: mixed pins stay pinned', () => {
-    const mixed = Object.fromEntries(ALL.map((n, i) => [n, { model: 'claude-opus-5-5', effort: i === 0 ? 'high' : 'medium' }]));
-    const r = okP(applySleepConfigPatch({ specialists: mixed as never }, { model: 'claude-sonnet-5-5' }));
-    expect(Object.keys(r.config.specialists ?? {})).toHaveLength(4);
-  });
 
   it('legacy clearing runs only on the FIRST line write', () => {
     const r1 = okP(applySleepConfigPatch({}, { model: 'claude-sonnet-5-5', effort: 'low' }));
     const uniform = Object.fromEntries(ALL.map((n) => [n, { model: 'claude-opus-5-5', effort: 'medium' }]));
     const r2 = okP(applySleepConfigPatch({ ...r1.config, specialists: uniform as never }, { model: 'claude-haiku-5-5' }));
-    expect(Object.keys(r2.config.specialists ?? {})).toHaveLength(4);
+    expect(Object.keys(r2.config.specialists ?? {})).toHaveLength(1);
   });
 
   it('refuses an unknown model or effort, and null resets the line', () => {

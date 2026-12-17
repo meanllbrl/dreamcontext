@@ -152,10 +152,10 @@ export function SleepPage() {
     return <div className="error-state">Failed to load sleep state. {error?.message}</div>;
   }
 
-  // Level on EFFECTIVE debt (persisted + provisional for un-flushed sessions),
-  // the same value the CLI's consolidation directives threshold on.
+  // Level on the sleep score (D8), the same number the background sleep starts on; the bands
+  // are shares of this machine's trigger. The score already counts un-flushed sessions.
   const debt = displayDebt(sleep);
-  const provisional = sleep.provisional_debt ?? 0;
+  const provisional = sleep.score === undefined ? sleep.provisional_debt ?? 0 : 0;
   const th = sleepThresholds(sleep);
   const level = getSleepLevel(debt, th);
   const levelKey = getSleepLevelKey(debt, th);

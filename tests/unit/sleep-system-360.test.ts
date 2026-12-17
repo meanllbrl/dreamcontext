@@ -10,6 +10,7 @@ import {
   finalizeSleepState,
   recomputeDebt,
   sleepinessLevel,
+  effectiveDebt,
   PENDING_SESSION_PROVISIONAL,
   PENDING_PROVISIONAL_CAP,
   DEBT_DROWSY,
@@ -359,64 +360,42 @@ describe('sleep 360° — debt levels & directive injection (WS2)', () => {
     expect(sleepinessLevel(debt)).toBe(level);
   });
 
-  it('session-start prepends a CRITICAL consolidation directive at DEBT_MUST_SLEEP', () => {
-    const d = getConsolidationDirective(baseState({ debt: DEBT_MUST_SLEEP }));
-    expect(d).not.toBeNull();
-    expect(d).toContain('CONSOLIDATION REQUIRED');
-    expect(d).toContain('Tell the user, then consolidate before starting new work');
+  // hafiza-yeni-yon D8: the debt level stays a display, but nothing asks for a sleep. With
+  // background sleep on (the default) the hooks are silent at every debt; with it off on this
+  // machine, session start carries one plain line and the prompt hook stays silent.
+  it('session start says nothing at any debt while background sleep is on (the default)', () => {
+    for (const debt of [0, DEBT_DROWSY, DEBT_SLEEPY, DEBT_MUST_SLEEP, DEBT_DEEP_AUTHORITY]) {
+      expect(getConsolidationDirective(baseState({ debt }))).toBeNull();
+    }
   });
 
-  it('session-start prepends a softer advisory at DEBT_SLEEPY', () => {
-    const d = getConsolidationDirective(baseState({ debt: DEBT_SLEEPY }));
-    expect(d).not.toBeNull();
-    expect(d).toContain('CONSOLIDATION RECOMMENDED');
-    expect(d).not.toContain('CONSOLIDATION REQUIRED');
+  it('a salience-3 (critical) bookmark no longer triggers a directive', () => {
+    expect(getConsolidationDirective(baseState({ debt: 0, bookmarks: [bookmark('crit', '2026-06-10T00:00:00.000Z', 3)] }))).toBeNull();
   });
 
-  it('a salience-3 (critical) bookmark triggers the advisory regardless of debt', () => {
-    const d = getConsolidationDirective(baseState({ debt: 0, bookmarks: [bookmark('crit', '2026-06-10T00:00:00.000Z', 3)] }));
-    expect(d).not.toBeNull();
-    expect(d).toContain('CRITICAL BOOKMARKS NEED CONSOLIDATION');
+  it('with background sleep off, session start carries one plain off line, never a tier', () => {
+    const d = getConsolidationDirective(baseState({ debt: DEBT_MUST_SLEEP }), undefined, { enabled: false, consentStale: false });
+    expect(d).toContain('Auto-sleep is off on this machine');
+    expect(d).not.toContain('CONSOLIDATION');
+    expect(d!.split('\n').filter(Boolean)).toHaveLength(1);
   });
 
-  it('user-prompt-submit emits a one-line reminder from DEBT_DROWSY up, silent below it', () => {
-    expect(userPromptReminder(baseState({ debt: DEBT_DROWSY }))).not.toBeNull();
-    expect(userPromptReminder(baseState({ debt: DEBT_SLEEPY }))).not.toBeNull();
-    expect(userPromptReminder(baseState({ debt: DEBT_MUST_SLEEP }))).not.toBeNull();
-    expect(userPromptReminder(baseState({ debt: DEBT_DROWSY - 1 }))).toBeNull();
-    expect(userPromptReminder(baseState({ debt: 0 }))).toBeNull();
+  it('the prompt hook says nothing at any debt', () => {
+    for (const debt of [0, DEBT_DROWSY, DEBT_SLEEPY, DEBT_MUST_SLEEP]) {
+      expect(userPromptReminder(baseState({ debt }))).toBeNull();
+    }
   });
 });
 
-describe('sleep 360° — directive suppression respects the consolidation lock', () => {
+describe('sleep 360° — a held lock and the hooks', () => {
   const FRESH = () => new Date().toISOString(); // locked now → not stale
   const STALE = () => new Date(Date.now() - 31 * 60 * 1000).toISOString(); // past 30m TTL
 
-  it('a FRESH lock suppresses the consolidation directive (says "already in progress")', () => {
-    const d = getConsolidationDirective(baseState({ debt: DEBT_MUST_SLEEP, sleep_started_at: FRESH() }));
-    expect(d).not.toBeNull();
-    expect(d).toContain('already in progress');
-    expect(d).not.toContain('CONSOLIDATION REQUIRED');
-  });
-
-  it('a FRESH lock silences the user-prompt reminder below the suppression threshold', () => {
-    // At DEBT_DROWSY the reminder is the "in progress" line; just below it, fully
-    // silent under a live lock.
-    expect(userPromptReminder(baseState({ debt: DEBT_DROWSY, sleep_started_at: FRESH() }))).toContain('already in progress');
-    expect(userPromptReminder(baseState({ debt: DEBT_DROWSY - 1, sleep_started_at: FRESH() }))).toBeNull();
-  });
-
-  it('a STALE lock does NOT suppress — the directive fires through so a crashed sleep cannot wedge the brain', () => {
-    const d = getConsolidationDirective(baseState({ debt: DEBT_MUST_SLEEP, sleep_started_at: STALE() }));
-    expect(d).not.toBeNull();
-    expect(d).toContain('CONSOLIDATION REQUIRED');
-    expect(d).not.toContain('already in progress');
-  });
-
-  it('a STALE lock lets the normal debt reminder fire through', () => {
-    const r = userPromptReminder(baseState({ debt: DEBT_SLEEPY, sleep_started_at: STALE() }));
-    expect(r).not.toBeNull();
-    expect(r).not.toContain('already in progress');
+  it('neither a fresh nor a stale lock makes the hooks speak while background sleep is on', () => {
+    for (const at of [FRESH(), STALE()]) {
+      expect(getConsolidationDirective(baseState({ debt: DEBT_MUST_SLEEP, sleep_started_at: at }))).toBeNull();
+      expect(userPromptReminder(baseState({ debt: DEBT_SLEEPY, sleep_started_at: at }))).toBeNull();
+    }
   });
 });
 
@@ -551,125 +530,42 @@ describe('sleep 360° — capture → consolidation loop (WS4)', () => {
   });
 });
 
-describe('sleep 360° — AC1 pending-session provisional debt (directive/reminder integration, T7)', () => {
-  it('one pending session carries persisted debt across DROWSY; directive names the pending count', () => {
+describe('sleep 360° — AC1 pending-session provisional debt (T7)', () => {
+  it('one pending session carries persisted debt across DROWSY', () => {
     const state = baseState({ debt: DEBT_DROWSY - PENDING_SESSION_PROVISIONAL, sessions: [pendingSession('p1')] });
-    const d = getConsolidationDirective(state);
-    expect(d).not.toBeNull();
-    expect(d).toContain(`Sleep debt is ${DEBT_DROWSY}`);
-    expect(d).toContain('1 session(s) awaiting analysis');
-    expect(d).toContain(`persisted debt ${DEBT_DROWSY - PENDING_SESSION_PROVISIONAL}`);
-    expect(d).not.toContain('CONSOLIDATION RECOMMENDED');
-    expect(d).not.toContain('CONSOLIDATION REQUIRED');
+    const e = effectiveDebt(state);
+    expect(e.effective).toBe(DEBT_DROWSY);
+    expect(e.pendingCount).toBe(1);
+    expect(e.persisted).toBe(DEBT_DROWSY - PENDING_SESSION_PROVISIONAL);
+    expect(sleepinessLevel(e.effective)).toBe('Drowsy');
   });
 
-  it('one pending session carries persisted debt across SLEEPY (CONSOLIDATION RECOMMENDED)', () => {
-    const state = baseState({ debt: DEBT_SLEEPY - PENDING_SESSION_PROVISIONAL, sessions: [pendingSession('p1')] });
-    const d = getConsolidationDirective(state);
-    expect(d).toContain('CONSOLIDATION RECOMMENDED');
-    expect(d).toContain('1 session(s) awaiting analysis');
-  });
-
-  it('one pending session carries persisted debt across MUST SLEEP (CONSOLIDATION REQUIRED)', () => {
-    const state = baseState({ debt: DEBT_MUST_SLEEP - PENDING_SESSION_PROVISIONAL, sessions: [pendingSession('p1')] });
-    const d = getConsolidationDirective(state);
-    expect(d).toContain('CONSOLIDATION REQUIRED');
-    expect(d).toContain('1 session(s) awaiting analysis');
-  });
-
-  it('safety invariant: persisted 0 + any pending count never alone reaches CONSOLIDATION REQUIRED', () => {
+  it('safety invariant: persisted 0 + any pending count never alone reaches Must Sleep', () => {
     for (const n of [0, 1, 5, 6, 50]) {
       const state = baseState({ debt: 0, sessions: Array.from({ length: n }, (_, i) => pendingSession(`p${i}`)) });
-      const d = getConsolidationDirective(state);
-      expect(d ?? '').not.toContain('CONSOLIDATION REQUIRED');
+      expect(effectiveDebt(state).effective).toBeLessThan(DEBT_MUST_SLEEP);
     }
   });
 
-  it('provisional debt is NEVER persisted into state.debt (directive/reminder are read-only)', () => {
+  it('provisional debt is NEVER persisted into state.debt (the hooks and the display are read-only)', () => {
     const state = baseState({ debt: DEBT_DROWSY - PENDING_SESSION_PROVISIONAL, sessions: [pendingSession('p1'), pendingSession('p2')] });
     const frozen = JSON.parse(JSON.stringify(state));
+    effectiveDebt(state);
     getConsolidationDirective(state);
     userPromptReminder(state);
     expect(state.debt).toBe(frozen.debt);
     expect(state).toEqual(frozen);
   });
 
-  it('the audit case (persisted 0, 5 pending) now returns a non-null directive naming the pending count', () => {
-    // 5 pending * PENDING_SESSION_PROVISIONAL, clamped by PENDING_PROVISIONAL_CAP,
-    // already crosses DEBT_DROWSY — the pre-existing Drowsy branch fires (not the
-    // bottom-priority branch below), but the audit's exact blind spot (debt 0,
-    // 5 sessions score:null, directive fully silent) is closed.
-    // Enough pending sessions that their provisional debt alone crosses DROWSY.
-    const pending = Math.ceil(DEBT_DROWSY / PENDING_SESSION_PROVISIONAL);
-    const state = baseState({ debt: 0, sessions: Array.from({ length: pending }, (_, i) => pendingSession(`p${i}`)) });
-    const effective = Math.min(PENDING_PROVISIONAL_CAP, pending * PENDING_SESSION_PROVISIONAL);
-    expect(effective).toBeGreaterThanOrEqual(DEBT_DROWSY);
-    const d = getConsolidationDirective(state);
-    expect(d).not.toBeNull();
-    expect(d).toContain(`${pending} session(s) awaiting analysis`);
-    expect(d).toContain(`Sleep debt is ${effective}`);
-  });
-
-  it('new lowest-priority branch fires when pending debt alone stays BELOW every other threshold', () => {
-    // Two pending sessions' provisional debt stays below DEBT_DROWSY, and with
-    // sessions_since_last_sleep 0 the rhythm advisory is silent too — nothing
-    // else fires, so this exercises the new bottom branch specifically.
-    const pending = 2;
-    expect(pending * PENDING_SESSION_PROVISIONAL).toBeLessThan(DEBT_DROWSY);
-    const state = baseState({ debt: 0, sessions: Array.from({ length: pending }, (_, i) => pendingSession(`p${i}`)) });
-    const d = getConsolidationDirective(state);
-    expect(d).not.toBeNull();
-    expect(d).toContain(`${pending} session(s) awaiting analysis`);
-    expect(d).not.toContain('CONSOLIDATION');
-    expect(d?.trim().startsWith('>')).toBe(true);
-  });
-
-  it('zero pending sessions → directive unaffected (byte-identical regression)', () => {
-    for (const debt of [0, DEBT_DROWSY - 1, DEBT_DROWSY, DEBT_SLEEPY - 1, DEBT_SLEEPY,
-      DEBT_MUST_SLEEP - 1, DEBT_MUST_SLEEP, DEBT_DEEP_AUTHORITY]) {
-      const withPending = getConsolidationDirective(baseState({ debt, sessions: [] }));
-      const withoutHelper = getConsolidationDirective(baseState({ debt, sessions: [] }));
-      expect(withPending).toBe(withoutHelper);
-    }
-    // Explicit byte check against the pre-existing fixed assertions.
-    expect(getConsolidationDirective(baseState({ debt: DEBT_MUST_SLEEP, sessions: [] }))).toContain('CONSOLIDATION REQUIRED');
-    expect(getConsolidationDirective(baseState({ debt: DEBT_DROWSY - 1, sessions: [] }))).toBeNull();
-  });
-
-  it('rhythm regression: sessions_since_last_sleep >= RHYTHM_SESSIONS with zero pending still fires the rhythm advisory', () => {
-    // Debt deliberately below DEBT_DROWSY so ONLY the rhythm branch can fire.
-    const state = baseState({ debt: 1, sessions_since_last_sleep: RHYTHM_SESSIONS, sessions: [] });
-    const d = getConsolidationDirective(state);
-    expect(d).not.toBeNull();
-    expect(d).toContain(`${RHYTHM_SESSIONS} sessions since last consolidation`);
-  });
-
-  it('userPromptReminder: effective debt crossing DROWSY includes the pending suffix', () => {
-    const state = baseState({ debt: DEBT_DROWSY - PENDING_SESSION_PROVISIONAL, sessions: [pendingSession('p1')] });
-    const r = userPromptReminder(state);
-    expect(r).not.toBeNull();
-    expect(r).toContain(`Sleep debt is ${DEBT_DROWSY}`);
-    expect(r).toContain('(1 awaiting analysis)');
-  });
-
-  it('userPromptReminder: pending-only (below every debt threshold) returns the bottom-branch line', () => {
-    const state = baseState({ debt: 0, sessions: Array.from({ length: 2 }, (_, i) => pendingSession(`p${i}`)) });
-    const r = userPromptReminder(state);
-    expect(r).not.toBeNull();
-    expect(r).toContain('2 session(s) awaiting analysis');
-  });
-
-  it('userPromptReminder: zero pending stays byte-identical (regression)', () => {
-    expect(userPromptReminder(baseState({ debt: DEBT_DROWSY, sessions: [] }))).not.toBeNull();
-    expect(userPromptReminder(baseState({ debt: DEBT_DROWSY - 1, sessions: [] }))).toBeNull();
-    expect(userPromptReminder(baseState({ debt: 0, sessions: [] }))).toBeNull();
+  it('pending sessions never make the hooks speak while background sleep is on', () => {
+    const state = baseState({ debt: 0, sessions: Array.from({ length: 5 }, (_, i) => pendingSession(`p${i}`)) });
+    expect(getConsolidationDirective(state)).toBeNull();
+    expect(userPromptReminder(state)).toBeNull();
   });
 
   it('provisional debt caps at PENDING_PROVISIONAL_CAP regardless of pending count', () => {
     const state100 = baseState({ debt: 0, sessions: Array.from({ length: 100 }, (_, i) => pendingSession(`p${i}`)) });
-    const d = getConsolidationDirective(state100);
-    expect(d).toContain(`Sleep debt is ${PENDING_PROVISIONAL_CAP}`);
-    expect(d).not.toContain(`Sleep debt is ${200}`);
+    expect(effectiveDebt(state100).effective).toBe(PENDING_PROVISIONAL_CAP);
   });
 });
 

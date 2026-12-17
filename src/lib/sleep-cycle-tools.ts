@@ -7,7 +7,7 @@ import { SLEEP_SPECIALISTS, type SleepSpecialist } from './setup-config.js';
 import { TASKS_QUEUE_REL } from './task-backend/paths.js';
 
 /**
- * Small deterministic helpers for one sleep cycle: what each specialist runs on
+ * Small deterministic helpers for one sleep cycle: what the sleep coordinator runs on
  * (`sleep start` prints it so the dispatcher passes exactly that), how long each
  * phase of `sleep done` took, the detached embedding refresh, and the task-sync
  * queue a failed remote leaves behind.
@@ -68,7 +68,7 @@ export function specialistDispatchTable(
 
 /** One line per specialist, for `sleep start`'s human output. */
 export function renderDispatchTable(rows: SpecialistDispatchRow[]): string[] {
-  const lines = ['Dispatch each specialist on the model its agent file pins (pass exactly this as the Agent tool `model`):'];
+  const lines = ['Dispatch the sleep coordinator on the model its agent file pins (pass exactly this as the Agent tool `model`):'];
   for (const r of rows) {
     const model = r.alias ? `model "${r.alias}"` : 'no model pinned (pass none)';
     const effort = r.effort ? `, effort ${r.effort}` : '';

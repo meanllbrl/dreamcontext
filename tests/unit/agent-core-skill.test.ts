@@ -7,7 +7,7 @@ import { installCoreForPlatform } from '../../src/cli/commands/install-skill.js'
 import { emptyManifest, type Manifest } from '../../src/lib/manifest.js';
 import { AGENT_CORE_SKILL } from '../../src/lib/catalog.js';
 import { loadSkillDocs } from '../../src/lib/recall.js';
-import { RECALL_GUIDANCE, TASK_CREATE_GUIDANCE } from '../../src/lib/agent-guidance.js';
+import { MEMORY_WRITE_LINE, RECALL_GUIDANCE, TASK_CREATE_GUIDANCE } from '../../src/lib/agent-guidance.js';
 
 /**
  * Spec for `dreamcontext-agent-core`: the small skill dreamcontext's own
@@ -28,7 +28,8 @@ import { RECALL_GUIDANCE, TASK_CREATE_GUIDANCE } from '../../src/lib/agent-guida
 const ROOT = join(__dirname, '..', '..');
 const SKILL_PATH = join(ROOT, 'skill-agent-core', 'SKILL.md');
 // 6,144 -> 6,500 (2026-11-22, local cut yerel-21kas-b): global-uye-ogrenme's member-rule rows (measured 6,471 on its own branch).
-const MAX_BYTES = 6_500;
+// 6,500 -> 6,700 (2026-12-15, hafiza-yeni-yon Lane L): the live write door line, MEMORY_WRITE_LINE (267 bytes + a blank line).
+const MAX_BYTES = 6_700;
 
 const raw = (): string => readFileSync(SKILL_PATH, 'utf-8');
 
@@ -62,6 +63,10 @@ describe('agent-core skill: the shipped file', () => {
     expect(raw()).toContain(TASK_CREATE_GUIDANCE);
   });
 
+  it('carries the live write door line word for word (plan hafiza-yeni-yon C6)', () => {
+    expect(raw()).toContain(MEMORY_WRITE_LINE);
+  });
+
   it('points at the full manual and carries the path-safety rule', () => {
     const b = raw();
     expect(b).toContain('.claude/skills/dreamcontext/SKILL.md');
@@ -75,7 +80,8 @@ describe('agent-core skill: the shipped file', () => {
     const b = raw();
     expect(b).toContain('- Agent (who does the work');
     expect(b).toContain('dreamcontext agents create <slug>');
-    expect(b).toContain('dreamcontext automations create <slug> --agent <agent>');
+    // The call carries its required --title (instruction-commands-exist, plan hafiza-uyum-goc C2).
+    expect(b).toContain('dreamcontext automations create <slug> --title "<t>" --agent <agent>');
     expect(b).toContain('agents/      <slug>.md');
   });
 });

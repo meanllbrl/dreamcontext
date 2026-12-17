@@ -45,7 +45,9 @@ Run the **real checks** and return a verdict with evidence. Do not reason about 
    near-duplicate knowledge files for the same subject.
 6. **Hierarchy sane.** Knowledge contexts are real folders with related docs, not a flat dump
    of verbatim copies; data-structures hold actual schemas where the code has them.
-7. **Core populated.** soul, memory, tech_stack and `people/` carry real, project-specific content.
+7. **Core populated.** soul, tech_stack and `people/` carry real, project-specific content.
+   Decisions and facts may live as records instead of `2.memory.md` bullets: count them with
+   `dreamcontext memory index --json` (records of kind decision or fact) before calling the core empty.
 
 ## Iron rules
 

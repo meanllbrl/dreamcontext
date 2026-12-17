@@ -147,3 +147,8 @@
 200 super/yavaslik-kok # a finished branch ships as its own cut, never held for a running job (2026-12-13, measured 37,896; cut l was already ~113 over)
 300 super/brief-tartisma # an open direction is talked over in text before its plan child (2026-12-13, measured 38,192)
 350 super/kural-yeri # the learn line's scopes person|project|person-global|member, --paths from the event tree (2026-12-14, memory v5 D6/D13; ~+350 on the super briefing)
+280 plan/hafiza-yeni-yon-L # the live write door's one line, MEMORY_WRITE_LINE (267 chars + 2 newlines), plan C6 (2026-12-15)
+280 develop/hafiza-yeni-yon-L # the same line before the worktree clause (2026-12-15)
+280 train/hafiza-yeni-yon-L # the same line before the worktree clause (2026-12-15)
+280 super/hafiza-yeni-yon-L # the same line as a bullet after the learn bullet (2026-12-15)
+80 super/yerel-hafizali-merge # the memory-less cut (star-note rewrite) and the memory line together: 38,900 measured (2026-12-16)

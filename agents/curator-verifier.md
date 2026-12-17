@@ -33,7 +33,8 @@ Run the **real checks** and return a verdict with evidence. Do not reason about 
 1. **Structure valid.** `dreamcontext doctor --json` reports `summary.error: 0`. Quote the
    `code` + `evidence` of any failing check in your report — the diagnostic IS the proof, no
    prose paraphrase needed. Warnings with a `supportedFixes` entry are routable work: name them
-   so the orchestrator can hand the exact fix to a worker.
+   so the orchestrator can hand the exact fix to a worker. A `doctor/memory-orphan-tags` finding
+   the run created (a rewritten bullet whose tags were not carried) is a FAIL.
 2. **Knowledge index coherent.** `dreamcontext knowledge index` lists every file with a
    description + tags; no orphaned/empty entries; moved files round-trip (no dangling slugs).
 3. **Zero duplicate-topic knowledge.** No two knowledge files cover the same subject. Spot-check
@@ -59,8 +60,8 @@ material to change (convergence). Residual churn means the conventions weren't a
 ## Iron rules
 
 - **Run the real checks.** A check you didn't run is a FAIL, not a pass-by-assumption.
-- **Any `doctor` error, surviving duplicate topic, topic-as-both, off-vocab tag, dangling
-  wikilink, or dropped seed-query hit is a FAIL.** No exceptions.
+- **Any `doctor` error, new orphan tag, surviving duplicate topic, topic-as-both, off-vocab tag,
+  dangling wikilink, or dropped seed-query hit is a FAIL.** No exceptions.
 - **Never mark PASS without evidence** — the exact command and its output must be in your report.
 - **You do not fix the corpus.** On FAIL, report precisely which check failed and where
   (file/path/slug) so the orchestrator can route it back to a worker.

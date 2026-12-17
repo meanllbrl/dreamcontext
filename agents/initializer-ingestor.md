@@ -46,7 +46,10 @@ Ingest exactly the batch the orchestrator assigned — into the **confirmed hier
   - `dreamcontext features create "<name>" --why "<purpose from code>" --tags "<area>" --status planning`
   - `dreamcontext tasks create "<short sentence name>" -p <pri> -w "<why>" --owner-asked "<the owner's confirmation of the manifest, verbatim, from your brief>"` for genuinely open/in-flight work (the owner confirmed these tasks: without his words an agent may open only 3 a day; never invent them: if your brief carries none, list the tasks you could not file in your report) — the name is a plain sentence (the slug derives from it), `-w` is mandatory, and new tasks scaffold lean (Why + Changelog only; add sections via `tasks insert` only when there's real content)
   - `dreamcontext roadmap objective create <slug> --title "<outcome>" [--target YYYY-MM-DD] [--depends-on a,b] --why "<from source>"` for manifest items typed `objective` (roadmap/OKR outcomes); link ingested tasks that serve one via `--objectives a,b` on create
-  - `dreamcontext taxonomy add domain:<concept>` · `dreamcontext config people "A" "B"`
+  - `dreamcontext memory write "<one line>" --kind decision|fact --source file:<path>` for manifest items typed `record` (a decision or fact stated in an ADR or doc)
+  - `dreamcontext taxonomy add domain:<concept>` · `dreamcontext people add "<Name>" --email <address>`
+- **A rule found in a document is not yours to store.** Items typed `rule-question` go into your
+  report as open questions for the owner: never `learn`, never the soul, never a pattern.
 - **Capture real schemas** into `knowledge/data-structures/<product>.md` — actual tables/fields
   from Prisma/SQL/ORM, not "we use Postgres".
 - **Bookmark** salient moments as you go: `dreamcontext bookmark add "<message>" -s <1|2|3>` —

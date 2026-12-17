@@ -19,7 +19,7 @@ import { isLoopback, isLoopbackHostHeader } from './agent-spawn-shared.js';
 import { realPath } from '../../lib/real-path.js';
 import { withAppChat } from '../../lib/apps/tools.js';
 import { buildCorpusCached } from '../../lib/recall-corpus-cache.js';
-import { judgeShortlist } from '../../lib/recall-judged.js';
+import { judgeShortlist, scopeArgsFromWire } from '../../lib/recall-judged.js';
 import { teamHitsOf, FIT_QUERY_CHARS } from '../../lib/agents/team-roster.js';
 import { modelHost } from '../../lib/embeddings/embedder.js';
 import { registerMemo, touchMemo } from '../../lib/memo-clock.js';
@@ -340,9 +340,15 @@ async function handleShortlist(req: IncomingMessage, res: ServerResponse, body: 
     sendError(res, 409, 'not_ready', 'This server cannot serve that recall tier.');
     return;
   }
+  // Plan hafiza-yeni-yon C5: the event served last in the hook's session and its core's record ids.
+  const scopeArgs = scopeArgsFromWire(body);
   if (workerOn()) {
     try {
-      sendJson(res, 200, await callRecallWorker('shortlist', { root: contextRoot, search, prev, tier, now: now.toISOString(), teamQuery }, { deadlineMs: PROMPT_DEADLINE_MS }));
+      sendJson(res, 200, await callRecallWorker('shortlist', {
+        root: contextRoot, search, prev, tier, now: now.toISOString(), teamQuery,
+        ...(scopeArgs.lastEvent ? { lastEvent: scopeArgs.lastEvent } : {}),
+        ...(scopeArgs.coreIds ? { coreIds: [...scopeArgs.coreIds] } : {}),
+      }, { deadlineMs: PROMPT_DEADLINE_MS }));
     } catch (err) {
       sendWorkerFailure(res, err);
     }
@@ -352,7 +358,7 @@ async function handleShortlist(req: IncomingMessage, res: ServerResponse, body: 
     const corpus = buildCorpusCached(contextRoot);
     // The corpus walk and the ranking are each ~100 ms of synchronous work: let the loop answer the UI's polls between them.
     await new Promise<void>((r) => setImmediate(r));
-    const shortlist = await judgeShortlist(search, prev, corpus, contextRoot, { tier, now, turn: true });
+    const shortlist = await judgeShortlist(search, prev, corpus, contextRoot, { tier, now, turn: true, ...scopeArgs });
     const teamHits = teamQuery ? teamHitsOf(teamQuery, corpus, now) : undefined;
     sendJson(res, 200, { kind: 'shortlist', tier, shortlist, ...(teamHits ? { teamHits } : {}) });
   } catch (err) {

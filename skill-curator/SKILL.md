@@ -28,9 +28,17 @@ to change (convergence). Not when "some files got tidied".
 
 **Conventions are read AT RUN TIME — never hardcoded.** The whole point is to conform the brain
 to *today's* architecture, not the shape that accreted. Every target shape comes from the live
-system: the installed `dreamcontext` skill + `references/`, `dreamcontext taxonomy vocab`, and the
-project's own `core/0.soul.md` / `1.user.md`. When the conventions change, the curator's behavior
-changes with them — no edits to this skill required.
+system: the installed `dreamcontext` skill + `references/` (where each kind of knowledge lives:
+§ Memory & Knowledge, "Homes"), `dreamcontext taxonomy vocab`, the project's own `core/0.soul.md`,
+the active person (`dreamcontext people show`) and the rule store (`dreamcontext learn list --project`,
+`dreamcontext guide <path>`). When the conventions change, the curator's behavior changes with them,
+no edits to this skill required.
+
+**Records and rules are sleep's, not the curator's.** The curator never moves, merges, retires or
+hand-edits `core/records.jsonl`, `core/RULES.json`, `core/memory-tags.json` or the generated rule
+views. It may turn a `2.memory.md` bullet into a record with `dreamcontext memory write "<line>"
+--kind decision|fact|value --supersedes <bullet id> --because "<why>"`. A rule found in a document goes to the report
+as an open question, never into the soul.
 
 ## When to invoke
 
@@ -69,16 +77,17 @@ flowchart TD
     P5 --> P6{Phase 6 — VERIFY: curator-verifier — PASS? + idempotency re-run}
     P6 -->|FAIL and iter < 3| P4
     P6 -->|cap reached| ESC[ESCALATE to user with the unresolved gaps]
-    P6 -->|PASS| P7[Phase 7 — REPORT: what moved/merged/retired + recall before/after + offer a sleep]
+    P6 -->|PASS| P7[Phase 7 — REPORT: what moved/merged/retired + recall before/after]
 ```
 
 ### Phase 0 — RECOGNIZE & SCOPE (interactive — ask, then wait)
 
 1. Confirm there IS a brain and it has drifted (`dreamcontext doctor`, `knowledge index`,
-   `features list`, `tasks list --all`). If the brain is missing/sparse, this is the wrong skill —
+   `tasks list --all`). If the brain is missing/sparse, this is the wrong skill —
    point the user at `initializer` instead.
 2. **Read the current conventions** so the whole run targets *today's* shape: the installed
-   `dreamcontext` skill + references, `dreamcontext taxonomy vocab`, `core/0.soul.md`, `1.user.md`.
+   `dreamcontext` skill + references, `dreamcontext taxonomy vocab`, `core/0.soul.md`,
+   `dreamcontext people show`, `dreamcontext learn list --project`.
 3. **Announce** (per the ritual) and ask **only what you can't determine** (keep it short):
    - **Scope**: the whole brain, or one domain (knowledge / features / tasks / versions / objectives)?
    - **Anything off-limits** — files/areas you should not touch this pass?
@@ -166,8 +175,8 @@ no dangling wikilinks, **recall not regressed** vs the snapshot.
 ### Phase 7 — REPORT
 
 Summarize what moved / merged / split / re-typed / retired (counts + the notable ones), the recall
-before/after for the seed queries (proving no regression), anything consciously **deferred** (and why),
-and then **offer a sleep** so the freshly-reorganized corpus is consolidated and the index/staleness warm.
+before/after for the seed queries (proving no regression) and anything consciously **deferred** (and why).
+Say what changed; sleep runs on its own, so never offer one.
 
 ## Convergence rules (how the loops end)
 
@@ -222,7 +231,7 @@ and then **offer a sleep** so the freshly-reorganized corpus is consolidated and
 | `curator` (this) | Periodic brain refactor | Re-orders an existing brain into the current shape — MOVE/MERGE/SPLIT/RENAME/RE-TYPE/RETIRE. The pass sleep won't do. |
 | `curator-auditor` / `-worker` / `-verifier` | This skill's workers | Audit (findings) → fan-out execute → PASS/FAIL gate. Dispatched at Phases 1 / 4 / 6. |
 | `initializer` | First-run / bootstrap | Builds the brain from raw material. Curator *refactors* an existing one. Use initializer to create, curator to re-shape. |
-| Sleep / consolidation | Ongoing, additive | Sleep polishes + appends conservatively. Curator is the periodic structural refactor sleep deliberately avoids. Offer a sleep *after* a curate (Phase 7). |
+| Sleep / consolidation | Ongoing, additive | Sleep polishes, appends conservatively and owns records, rules and tagging. Curator is the periodic structural refactor sleep deliberately avoids. Sleep runs on its own after a curate. |
 | `goal-skill` | End-to-end build of a goal | The orchestration pattern this skill mirrors (plan→review→implement→validate ≈ audit→confirm→execute→verify). |
 
 ## Slash command wiring

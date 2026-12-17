@@ -489,7 +489,11 @@ function recordIfManifest(
  * `sleep-migration` retired 2026-11-22 (oto-migration C5): a migration's agent work runs in a
  * session of its own (the Super's Taşıma child, or `dreamcontext migrations pending`), never at sleep.
  */
-export const RETIRED_CORE_AGENTS = ['sleep-federation', 'review-coordinator', 'sleep-migration'] as const;
+export const RETIRED_CORE_AGENTS = [
+  'sleep-federation', 'review-coordinator', 'sleep-migration',
+  // hafiza-yeni-yon D10, D21: the four sleep specialists became the one sleep-coordinator.
+  'sleep-tasks', 'sleep-state', 'sleep-product', 'sleep-learn',
+] as const;
 
 /**
  * Delete the installed copy of every retired core agent that is still exactly

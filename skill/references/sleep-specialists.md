@@ -1,10 +1,10 @@
-# Sleep specialists: rationale and long-form notes
+# Sleep coordinator: rationale and long-form notes
 
-The three large sleep agents (`sleep-tasks`, `sleep-product`, `sleep-state`) carry only their contract: domain, inputs, protocol steps, report shape and rules. This file keeps the reasoning behind those rules and the edge cases the agent files do not spell out, grouped by agent and by the protocol step they explain. Dated incidents and the history of each rule live in `_dream_context/knowledge/features/sleep-fanout-architecture.md` § "Specialist prompt history".
+The sleep coordinator (`agents/sleep-coordinator.md`) carries only its contract: inputs, sections, report shape and rules. This file keeps the reasoning behind those rules and the edge cases the agent file does not spell out, grouped by the coordinator's sections (Tasks, Product, State) and by the protocol step they explain; until December 2026 each section was its own sleep agent. Dated incidents and the history of each rule live in `_dream_context/knowledge/features/sleep-fanout-architecture.md` § "Specialist prompt history".
 
-**The agent file is authoritative.** This file explains; it does not add rules. When it and an agent disagree, the agent wins and this file is stale. Read only the section for the agent you are, and only when a rule's edge case is unclear.
+**The agent file is authoritative.** This file explains; it does not add rules. When it and the agent disagree, the agent wins and this file is stale. Read only the section you need, and only when a rule's edge case is unclear. Wherever a note below says to ask the owner, the coordinator raises an alert instead: a sleep never asks.
 
-## sleep-tasks
+## Tasks section
 
 ### Inputs you'll receive
 
@@ -47,7 +47,7 @@ Work gets **discussed** here that does not **belong** here: a connected vault's 
 
 ### 2.5. Person attribution (multi-person projects only)
 
-The retired `.config.json` `people` key is gone since 0.23.0; do not read it. A tag naming a slug that is not on the roster resolves to nobody, so `dreamcontext people list` is the source of truth for which slugs exist (e.g. `person:kerem`, `person:ada`). Determine attribution from the same signals sleep-state uses for Pass B.5 (git `%an` on the commits, self-identification in the session transcript), applying the **shared bot-filter** — drop any author whose kebab-case slug contains `github-actions` or `dependabot` (the `BOT_SLUG_FRAGMENTS` list in `src/lib/attribution.ts`, consumed by `attributeByPerson`). `tasks create --person <name>` injects the `person:<slug>` tag automatically. A person quiet this cycle keeps their tag: they remain attributed for prior work. Derived multi-person status comes from `people.length > 1`; there is no `multiPerson` key to check.
+The retired `.config.json` `people` key is gone since 0.23.0; do not read it. A tag naming a slug that is not on the roster resolves to nobody, so `dreamcontext people list` is the source of truth for which slugs exist (e.g. `person:kerem`, `person:ada`). Determine attribution from the same signals the State section uses for Pass B.5 (git `%an` on the commits, self-identification in the session transcript), applying the **shared bot-filter** — drop any author whose kebab-case slug contains `github-actions` or `dependabot` (the `BOT_SLUG_FRAGMENTS` list in `src/lib/attribution.ts`, consumed by `attributeByPerson`). `tasks create --person <name>` injects the `person:<slug>` tag automatically. A person quiet this cycle keeps their tag: they remain attributed for prior work. Derived multi-person status comes from `people.length > 1`; there is no `multiPerson` key to check.
 
 On a **remote backend** (ClickUp/GitHub), an unmapped `person:<slug>` is NOT silently dropped: the push path records a `SyncReport.warnings[]` entry surfaced loudly in `tasks sync` / `sleep done`. Noting a doubtful slug in your report keeps that warning from being lost.
 
@@ -59,7 +59,7 @@ On a **remote backend** (ClickUp/GitHub), an unmapped `person:<slug>` is NOT sil
 
 **Dates.** Tasks carry a `start_date`/`due_date` range in frontmatter (both `YYYY-MM-DD|null`). Reaching `completed` also stamps `start_date` when the task was closed without ever being started. Moving a start past its due date reschedules that due date (the window's length is preserved), so a start>due range should never exist. A task tagged `backlog` must have no dates, and a dated task must not be `backlog` (mutual exclusion) — don't set a date on a backlog item without removing the tag.
 
-**Recall before reconciling.** If you're unsure whether a decision observed this session was already captured elsewhere (memory entry, sibling task, knowledge file), run `dreamcontext memory recall "<topic>"` to surface the top hits across the corpus before you edit. Recall is cheaper than grep, deterministic, and avoids duplicating a decision that already lives in `2.memory.md` (which `sleep-state` owns).
+**Recall before reconciling.** If you're unsure whether a decision observed this session was already captured elsewhere (memory entry, sibling task, knowledge file), run `dreamcontext memory recall "<topic>"` to surface the top hits across the corpus before you edit. Recall is cheaper than grep, deterministic, and avoids duplicating a decision that already lives in `2.memory.md` (which the coordinator's State section owns).
 
 ### 4. Status — review only when genuinely needed
 
@@ -89,7 +89,7 @@ Never silently delete a task, and never `completed` a task that was never actual
 
 A filled line looks like: `Updated: fix-login-redirect (in_progress → completed, "done, validated, no review needed")`. The self-check exists because a refusal you don't report is a candidate nobody can pick up.
 
-## sleep-product
+## Product section
 
 ### When you fire
 
@@ -151,7 +151,7 @@ Automations write dated markdown files unattended, on their own schedule. Nobody
 
 ### Pass C — Taxonomy decisions
 
-`audit --fix` is the **safe bulk path** — it rewrites ONLY tags whose `normalizeTag → resolveAlias` yields a *different canonical* tag (aliases like `db → domain:database`, casing like `Architecture → architecture`). It NEVER touches already-canonical tags (so `decisions` is not churned to `decision`) and NEVER guesses an orphan — orphans are reported as *"needs a vocab decision"* and left untouched. That is what makes corpus-wide normalization safe to run every cycle, so `sleep start` runs it itself (zero tokens, never inside `knowledge/archive/`, which holds frozen records) and hands `sleep-product` only the orphans. **The only bulk rewrite is `taxonomy audit --fix`** (it is verified-by-construction against the vocabulary); `sleep-product` runs it again only after teaching an alias. For alias/normalizable tags: Don't hand-edit these file by file anymore.
+`audit --fix` is the **safe bulk path** — it rewrites ONLY tags whose `normalizeTag → resolveAlias` yields a *different canonical* tag (aliases like `db → domain:database`, casing like `Architecture → architecture`). It NEVER touches already-canonical tags (so `decisions` is not churned to `decision`) and NEVER guesses an orphan — orphans are reported as *"needs a vocab decision"* and left untouched. That is what makes corpus-wide normalization safe to run every cycle, so `sleep start` runs it itself (zero tokens, never inside `knowledge/archive/`, which holds frozen records) and hands the coordinator's Product section only the orphans. **The only bulk rewrite is `taxonomy audit --fix`** (it is verified-by-construction against the vocabulary); the coordinator's Product section runs it again only after teaching an alias. For alias/normalizable tags: Don't hand-edit these file by file anymore.
 
 ### Return — single combined report
 
@@ -161,7 +161,7 @@ A filled Knowledge line: `Extended (no new file): knowledge/competitive-analysis
 
 PRDs for buildable concepts are created because they will be lost otherwise. A knowledge file restating a Lab insight's numbers goes stale instantly; a knowledge or feature file may name an insight by slug, never copy its series. A long `description` is a card/index summary, not a table of contents.
 
-## sleep-state
+## State section
 
 ### Role and domain
 
@@ -187,7 +187,7 @@ The active planning version (the "current sprint") is persisted in `state/.activ
 
 Only update when a pattern is recurring or load-bearing. Technical Decisions are long-lived architectural choices referenced repeatedly; Known Issues are open bugs/footguns. (Recall will never surface a person constitution — `people/*.md` are deliberately NOT indexed — so for those, read the file with `dreamcontext people show <slug>` before you append.) If a near-identical entry shows up in the top hits, edit/extend that entry instead of creating a new one.
 
-**Why his rules are not yours, and why tool errors are.** An owner's standing rule about how agents work used to land as a preference line in his person file, where nothing could undo, merge or count it; it is now a record `sleep-product` learns from his own words (`dreamcontext learn`), so you write none. A tool error that repeats across sessions is the opposite case: nobody said it, so no capture ever sees it (`command not found: timeout` sat in 344 session files over 28 days, written nowhere). The packet lists the ones seen on two or more days; one Known Issues line each, with the fix a session shows worked, ends the repeat. No fix on record means no line: a Known Issue without a fix is a complaint, not a lesson.
+**Why his rules are not yours, and why tool errors are.** An owner's standing rule about how agents work used to land as a preference line in his person file, where nothing could undo, merge or count it; it is now a record the coordinator's Product section learns from his own words (`dreamcontext learn`), so you write none. A tool error that repeats across sessions is the opposite case: nobody said it, so no capture ever sees it (`command not found: timeout` sat in 344 session files over 28 days, written nowhere). The packet lists the ones seen on two or more days; one Known Issues line each, with the fix a session shows worked, ends the repeat. No fix on record means no line: a Known Issue without a fix is a complaint, not a lesson.
 
 ### B0b. Single-observation gate (code-reality files)
 
@@ -209,13 +209,13 @@ A solo project's `people/people.json`, its one `people/<slug>.md`, and its chang
 
 **Why characters bind.** A 69-line file of dense bullets is still 13,000 chars, and the SessionStart snapshot pays bytes, not lines, so a file can sit comfortably under 150 lines while being the sole reason the snapshot busts the 28,500 chars the session-start hooks carry and loses its tail. If doctor reports the never-evict tier alone over the limit, that is an `error` no ladder rung can fix — and the usual cause is `0.soul.md` or the ACTIVE `people/<slug>.md`, which are **both never-evict and render verbatim in every snapshot**. The ~4,000-char ceiling binds hardest on `0.soul.md` and the active constitution: neither compresses under pressure, so every char is paid verbatim in every session. A constitution is not a junk drawer.
 
-**Why the ceiling-collision authority exists.** Normally ceiling extraction and a gated promotion are independent. But flagging a blocked promotion for `sleep-product` lets it lose every cycle indefinitely: the exact recidivism this fixes (a promotion that clears the gate but never lands).
+**Why the ceiling-collision authority exists.** Normally ceiling extraction and a gated promotion are independent. But flagging a blocked promotion for the coordinator's Product section lets it lose every cycle indefinitely: the exact recidivism this fixes (a promotion that clears the gate but never lands).
 
 The line ceiling tightened as `memory recall` learned to retrieve extracted content on demand; the character ceiling came later, when measurement showed line counts miss the real cost. The snapshot pre-loads only the freshest, most-cited entries; older context lives in knowledge files and stays findable via recall. (Version history: `sleep-fanout-architecture.md`.)
 
 ### C3. Recidivism flags — recurring problems for `sleep done --flag`
 
-The orchestrator collects one `--flag` per flag from every specialist's report.
+The orchestrator collects one `--flag` per flag from every section's report.
 
 ### Return — single combined report
 

@@ -6,8 +6,8 @@
  * 2. Every text an agent reads before it hears him carries the `learn` paragraph: when, the
  *    scopes, same or replaces by id, never stricter than his words, the receipt, never Claude's
  *    or Codex's own memory.
- * 3. The Super guide carries C10's two lines; sleep-product the opposite-instruction step;
- *    sleep-state the repeated-tool-error line.
+ * 3. The Super guide carries C10's two lines; the sleep coordinator (hafiza-yeni-yon D10, which
+ *    took over sleep-product and sleep-state) the opposite-instruction step and the repeated-tool-error line.
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -26,7 +26,7 @@ const phrase = (s: string): RegExp => new RegExp(s.replace(/[.*+?^${}()|[\]\\`]/
 
 describe('C8: the ban is gone, in each file\'s own wording', () => {
   const BANS: Record<string, string[]> = {
-    'agents/sleep-product.md': [
+    'agents/sleep-coordinator.md': [
       'Never fold a user correction into a pattern',
       'that belongs to the awake agent in the task where it was said',
       'REPORTED as a missed awake rule',
@@ -56,7 +56,7 @@ describe('C8: the ban is gone, in each file\'s own wording', () => {
   }
 
   it('no doctrine file says sleep does not fold or learn his corrections, in any wording', () => {
-    const files = ['agents/sleep-product.md', 'agents/sleep-state.md', 'skill/references/knowledge-and-recall.md', 'skill/references/sleep-specialists.md'];
+    const files = ['agents/sleep-coordinator.md', 'skill/references/knowledge-and-recall.md', 'skill/references/sleep-specialists.md'];
     for (const f of files) {
       expect(read(f), f).not.toMatch(/(never|not|no longer|does not|doesn't)\s+folds?\s+(a\s+|the\s+)?(user|owner)('s)?\s+corrections?/i);
       expect(read(f), f).not.toMatch(/Sleep does NOT fold/i);
@@ -64,7 +64,7 @@ describe('C8: the ban is gone, in each file\'s own wording', () => {
   });
 
   it('the October port is not back: no patterns learn, no owner-corrections ledger', () => {
-    for (const f of ['agents/sleep-product.md', 'agents/sleep-state.md', 'skill/references/sleep-specialists.md', 'skill/references/knowledge-and-recall.md']) {
+    for (const f of ['agents/sleep-coordinator.md', 'skill/references/sleep-specialists.md', 'skill/references/knowledge-and-recall.md']) {
       expect(read(f), f).not.toContain('patterns learn');
       expect(read(f), f).not.toContain('patterns corrections');
     }
@@ -130,8 +130,7 @@ describe('C8: the learn paragraph is in every text an agent reads', () => {
     if ((VIEW_TYPES as readonly string[]).includes('learned')) return;
     const all: Record<string, string> = {
       ...TEXTS,
-      'agents/sleep-product.md': read('agents/sleep-product.md'),
-      'agents/sleep-state.md': read('agents/sleep-state.md'),
+      'agents/sleep-coordinator.md': read('agents/sleep-coordinator.md'),
       'skill/references/sleep-specialists.md': read('skill/references/sleep-specialists.md'),
     };
     for (const [name, text] of Object.entries(all)) {
@@ -191,10 +190,12 @@ describe('C10: what the Super passes on', () => {
 });
 
 describe('C5: the sleep procedures', () => {
-  const product = read('agents/sleep-product.md');
-  const state = read('agents/sleep-state.md');
+  // One agent now (hafiza-yeni-yon D10): its Learning section and its State section.
+  const coordinator = read('agents/sleep-coordinator.md');
+  const product = coordinator.slice(coordinator.indexOf('## 5. Learning'), coordinator.indexOf('## 6. Checks'));
+  const state = coordinator.slice(coordinator.indexOf('## 3. State'), coordinator.indexOf('## 4. Product'));
 
-  it('sleep-product learns through learn --by sleep, one call per finding, quotes verbatim', () => {
+  it('the coordinator\'s Learning learns through learn --by sleep, one call per finding, quotes verbatim', () => {
     expect(product).toContain('dreamcontext learn "<the rule, in his terms>" --by sleep');
     expect(product).toMatch(phrase('Per finding, ONE call, its quotes copied verbatim'));
     expect(product).toMatch(phrase('Never stricter than his words.'));
@@ -202,7 +203,7 @@ describe('C5: the sleep procedures', () => {
     expect(product).toMatch(phrase('is left for the next sleep'));
   });
 
-  it('sleep-product carries the opposite-instruction step: search, flag with --supersedes, never rewrite', () => {
+  it('the coordinator\'s Learning carries the opposite-instruction step: search, flag with --supersedes, never rewrite', () => {
     expect(product).toMatch(phrase('**The opposite instruction.**'));
     expect(product).toMatch(phrase('search the brain for text that tells an agent the opposite'));
     expect(product).toContain('dreamcontext memory recall "<the rule\'s headline>"');
@@ -212,7 +213,7 @@ describe('C5: the sleep procedures', () => {
     expect(product).toMatch(phrase('A file that contradicts itself'));
   });
 
-  it('sleep-state writes one Known Issues line per repeated tool error, nothing without a fix', () => {
+  it('the coordinator\'s State writes one Known Issues line per repeated tool error, nothing without a fix', () => {
     expect(state).toMatch(phrase('**Repeated tool errors → Known Issues.**'));
     expect(state).toMatch(phrase('write ONE Known Issues line per error'));
     expect(state).toMatch(phrase('the error, the fix, since when'));
@@ -220,7 +221,7 @@ describe('C5: the sleep procedures', () => {
     expect(state).toMatch(phrase('never `learn` it'));
   });
 
-  it('sleep-state leaves his rules to sleep-product', () => {
+  it('the coordinator\'s State leaves his rules to its Learning section', () => {
     expect(state).toMatch(phrase('is not yours to write'));
     expect(state).toContain('dreamcontext learn --by sleep');
   });

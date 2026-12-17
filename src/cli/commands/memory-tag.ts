@@ -37,7 +37,7 @@ import {
   bulletId, isMemorySeverity, readLinks, splitBullets,
   type MemoryLink, type MemoryLinkKind, type MemoryRecord, type MemorySeverity,
 } from '../../lib/memory-record.js';
-import { readMemoryTagsRaw, validTag, writeMemoryTag, type MemoryTag } from '../../lib/memory-tags.js';
+import { indexedHere, isMigrationRun, readMemoryTagsRaw, undoneMigrationRun, validTag, writeMemoryTag, type MemoryTag } from '../../lib/memory-tags.js';
 import { ownerWordsSlug, personGate, projectOwnerSlug } from '../../lib/person-gate.js';
 import { keyPath, realPath } from '../../lib/real-path.js';
 import {
@@ -46,6 +46,7 @@ import {
   type Actor, type AgentKind, type RuleEvent, type RuleRecord, type RuleView, type StoreRef,
 } from '../../lib/rules-store.js';
 import { derivedAudience } from '../../lib/rule-audience.js';
+import { UPDATE_NOTICE_OPEN, UPDATE_NOTICE_CLOSE } from '../../lib/core-index.js';
 
 // ─── Run ids and the run log (C10) ──────────────────────────────────────────
 
@@ -198,13 +199,13 @@ export function clearSleepMemoryRun(contextRoot: string, home: string = homedir(
   try { const cur = join(dir, SLEEP_CURRENT); if (!isLink(cur) && existsSync(cur)) writeJsonPrivate(cur, {}); } catch { /* cleared next start */ }
 }
 
-/** The lines `sleep start` gives the specialists for this cycle's tagging pass (decision 15). Pure. */
+/** The lines `sleep start` gives the sleep coordinator for this cycle's tagging pass (decision 15). Pure. */
 export function memoryTaggingBrief(run: string, untagged: number, total: number): string[] {
   if (untagged === 0) {
     return [`Memory tagging (run ${run}): every memory carries an event path. A re-tag, move or dedupe still goes through the CLI with \`--run ${run}\`.`];
   }
   return [
-    `Memory tagging (run ${run}): ${untagged} of ${total} memories carry no event path yet. Work list: \`dreamcontext memory index --untagged --json\`. sleep-state tags core and person-file bullets and every rule; sleep-product tags knowledge, feature and pattern files. Give both the run id.`,
+    `Memory tagging (run ${run}): ${untagged} of ${total} memories carry no event path yet. Work list: \`dreamcontext memory index --untagged --json\`. The sleep coordinator tags core and person-file bullets, every rule, and knowledge, feature and pattern files. Give it the run id.`,
     `  Every write through the CLI with \`--run ${run}\`: rules \`dreamcontext learn edit <id> --paths <path...> --run ${run}\`; bullets and files \`dreamcontext memory tag <id> --paths <path...> --run ${run}\`; layer moves \`dreamcontext learn move <id> --to person|project --run ${run}\`; one home per principle \`dreamcontext memory dedupe <bullet id> --keep <rule id> --run ${run}\`.`,
     '  A pass cut off halfway resumes next sleep from the same list (a record already on its paths is not written again). Nothing waits for a yes: `sleep done` lists every change with its Undo.',
   ];
@@ -315,8 +316,7 @@ export function setHeaderKeys(text: string, set: Partial<Record<keyof FileTags, 
 
 // ─── The soul update notice (decision 17) ───────────────────────────────────
 
-export const UPDATE_NOTICE_OPEN = '<!-- dc:update-notice -->';
-export const UPDATE_NOTICE_CLOSE = '<!-- /dc:update-notice -->';
+export { UPDATE_NOTICE_OPEN, UPDATE_NOTICE_CLOSE };
 export const UPDATE_NOTICE_LINE = 'This brain uses a newer dreamcontext memory; update the app.';
 
 function noticeBlock(eol: string): string {
@@ -417,6 +417,22 @@ export function tagRecord(contextRoot: string, id: string, opts: TagOpts): Outco
 
   const idx = opts.index ?? indexFor(contextRoot, home);
   const rec = idx.records.find((r) => r.id === id);
+  if (!rec && opts.remove && id.startsWith('b-')) {
+    // An orphan: the bullet was rewritten, so its id names no bullet any more (doctor's
+    // `memory-orphan-tags`). Its tag can still be retired; that is the one remedy for it.
+    const raw = readMemoryTagsRaw(contextRoot).entries[id] ?? null;
+    if (raw && !raw.removed && indexedHere(raw.file, idx.gate)) {
+      try {
+        const at = laterThan(raw.at, now);
+        writeMemoryTag(contextRoot, id, { file: raw.file, removed: true, run, at }, { home });
+        appendRunEntry(contextRoot, run, { kind: 'tag', target: 'sidecar', id, file: raw.file, previous: raw, next: validTag({ file: raw.file, removed: true, run, at }), at }, home);
+        bumpMemoryIndexKey(contextRoot, home);
+      } catch (e) {
+        return refuse(`${id}: ${(e as Error).message}`);
+      }
+      return ok(`UNTAGGED ${id}: it named no bullet (run ${run})`, `Undo: dreamcontext memory undo ${run} --item ${id}`);
+    }
+  }
   if (!rec) return refuse(`no record ${id} here (\`dreamcontext memory index\` lists them; a person's own bullets are tagged only on that person's machine)`);
   if (rec.scope.startsWith('person:') && rec.scope !== `person:${idx.gate}`) return refuse(`${id} is ${rec.scope.slice(7)}'s: tagged only on that person's machine`);
 
@@ -887,6 +903,8 @@ export interface MigrateResult {
   audience: Array<{ id: string; audience: AgentKind[] }>;
   leftForSleep: string[];
   failed: string[];
+  /** Files left untagged because the run writes no frontmatter (`files: false`): sleep's tagging work. */
+  filesLeft: string[];
   undo: string;
 }
 
@@ -899,14 +917,33 @@ const foldRule = (s: string): string => foldAscii(s).toLowerCase().replace(/[*_`
  * under ~/.dreamcontext/memory-runs. Every rule gets its event paths and the agents it is for
  * (`audience`) here, never left for a later sleep. Idempotent: a second run writes nothing new.
  */
-export function migrateVault(contextRoot: string, opts: { run?: string; dryRun?: boolean; home?: string; now?: Date } = {}): MigrateResult {
+export interface MigrateOpts {
+  run?: string;
+  dryRun?: boolean;
+  home?: string;
+  now?: Date;
+  /** false: no soul/memory bullet is removed as a duplicate of a rule (the automatic migration). Default true. */
+  dedupe?: boolean;
+  /** false: no rule changes layer (`learn move` stays sleep's). Default true. */
+  move?: boolean;
+  /** false: no knowledge/feature/pattern frontmatter is written (file tagging stays sleep's). Default true. */
+  files?: boolean;
+  /** The `at` the sidecar entries carry (the automatic migration stamps the brain's last commit time). */
+  stampAt?: Date;
+}
+
+export function migrateVault(contextRoot: string, opts: MigrateOpts = {}): MigrateResult {
   const home = homeOf(opts);
   const now = opts.now ?? new Date();
   const run = opts.run ?? newRunId('migrate', now);
   if (!isRunId(run)) throw new TagError(`--run "${run}" is not a run id`);
   const dry = !!opts.dryRun;
+  const doDedupe = opts.dedupe !== false;
+  const doMove = opts.move !== false;
+  const doFiles = opts.files !== false;
+  const tagNow = opts.stampAt ?? now;
   const res: MigrateResult = {
-    run, dryRun: dry, perRoot: Object.fromEntries(MEMORY_ROOTS.map((r) => [r, 0])), tagged: [], moved: [], deduped: [], untagged: [], audience: [], leftForSleep: [], failed: [],
+    run, dryRun: dry, perRoot: Object.fromEntries(MEMORY_ROOTS.map((r) => [r, 0])), tagged: [], moved: [], deduped: [], untagged: [], audience: [], leftForSleep: [], failed: [], filesLeft: [],
     undo: `dreamcontext memory undo ${run}`,
   };
   const gate = personGate(contextRoot, home);
@@ -919,7 +956,7 @@ export function migrateVault(contextRoot: string, opts: { run?: string; dryRun?:
     if (r.type !== 'rule' || isProseId(r.id) || r.status !== 'active') continue;
     for (const t of [r.text, r.title]) { const k = foldRule(t); if (k && !ruleText.has(k)) ruleText.set(k, r.id); }
   }
-  for (const b of idx.records) {
+  for (const b of doDedupe ? idx.records : []) {
     if (!b.id.startsWith('b-') || (b.source.file !== SOUL_REL && b.source.file !== MEMORY_REL)) continue;
     const keep = ruleText.get(foldRule(b.text));
     if (!keep || GUARDED_HEADING.test(b.source.anchor ?? '') || GUARDED_TEXT.test(b.text)) continue;
@@ -933,16 +970,25 @@ export function migrateVault(contextRoot: string, opts: { run?: string; dryRun?:
   // (a) Every untagged record gets the paths its words name, and every rule (his general ones too)
   //     the agents it is for, in the same edit: nothing is left for a later sleep.
   const planned = new Map<string, string[]>();
-  const views = new Map<string, Map<string, RuleView>>();
-  const viewOf = (ref: StoreRef, id: string): RuleView | null => {
+  const views = new Map<string, Map<string, { view: RuleView; rec: RuleRecord }>>();
+  const entryOf = (ref: StoreRef, id: string): { view: RuleView; rec: RuleRecord } | null => {
     let m = views.get(ref.file);
-    if (!m) { m = new Map(safeRead(ref).map((rec) => [rec.id, deriveRule(rec, now)])); views.set(ref.file, m); }
+    if (!m) { m = new Map(safeRead(ref).map((rec) => [rec.id, { view: deriveRule(rec, now), rec }])); views.set(ref.file, m); }
     return m.get(id) ?? null;
   };
+  const viewOf = (ref: StoreRef, id: string): RuleView | null => entryOf(ref, id)?.view ?? null;
+  /** A person or sleep set this field (an empty list on purpose included): the pass leaves it (D8). */
+  const setByOthers = (ref: StoreRef, id: string, field: 'paths' | 'audience'): boolean =>
+    eventsOf(entryOf(ref, id)?.rec ?? { events: [] } as unknown as RuleRecord)
+      .some((e) => e[field] !== undefined && !isMigrationRun(e.run) && !undoneMigrationRun(e.run));
   let preMigrated = false;
+  // A bullet whose sidecar entry a person or sleep wrote (a deliberate removal included) is theirs (D8).
+  const sidecar = readMemoryTagsRaw(contextRoot).entries;
   for (const r of idx.records) {
     if (deduped.has(r.id) || r.status === 'superseded') continue;
     if (r.scope === 'member') continue;
+    if (!doFiles && r.id.startsWith('file:')) { if (r.paths.length === 0) res.filesLeft.push(r.id); continue; }
+    if (r.id.startsWith('b-') && sidecar[r.id] && !isMigrationRun(sidecar[r.id]!.run)) continue;
     const fresh = r.paths.length === 0 ? classifyPaths(r.text, r.title) : [];
     const paths = r.paths.length > 0 ? r.paths : fresh;
     if (paths.length > 0) planned.set(r.id, paths);
@@ -950,7 +996,7 @@ export function migrateVault(contextRoot: string, opts: { run?: string; dryRun?:
       if (fresh.length === 0) { if (r.paths.length === 0) res.untagged.push(r.id); continue; }
       let done = dry;
       if (!dry) {
-        const o = tagRecord(contextRoot, r.id, { paths: fresh, run, home, now, index: idx });
+        const o = tagRecord(contextRoot, r.id, { paths: fresh, run, home, now: tagNow, index: idx });
         done = o.code === 0;
         if (!done) res.failed.push(...o.lines);
       }
@@ -960,23 +1006,26 @@ export function migrateVault(contextRoot: string, opts: { run?: string; dryRun?:
     const ref = storeForRecord(contextRoot, r, gate, home);
     if (!ref) { if (r.paths.length === 0) res.leftForSleep.push(r.id); continue; }
     const v = viewOf(ref, r.id);
-    const audience = v && v.audience.length === 0 ? derivedAudience({ scope: v.scope, headline: v.headline, text: v.text, paths }) : null;
-    if (fresh.length === 0 && !audience) { if (r.paths.length === 0) res.untagged.push(r.id); continue; }
+    const audience = v && v.audience.length === 0 && !setByOthers(ref, r.id, 'audience') ? derivedAudience({ scope: v.scope, headline: v.headline, text: v.text, paths }) : null;
+    const ruleFresh = setByOthers(ref, r.id, 'paths') ? [] : fresh;
+    if (ruleFresh.length === 0 && !audience) { if (r.paths.length === 0) res.untagged.push(r.id); continue; }
     let done = dry;
     if (!dry) {
       // His own store is copied aside once before the first write to it (C10).
       if (ref.scope === 'me' && !preMigrated) { ensurePreMigrate(home); preMigrated = true; }
-      const e = editRule(ref, r.id, { ...(fresh.length > 0 ? { paths: fresh } : {}), ...(audience ? { audience } : {}), run }, actor);
-      done = e.ok || e.reason === NO_CHANGE;
-      if (!done) res.failed.push(`${r.id}: ${(e as { reason: string }).reason}`);
+      try {
+        const e = editRule(ref, r.id, { ...(ruleFresh.length > 0 ? { paths: ruleFresh } : {}), ...(audience ? { audience } : {}), run }, actor);
+        done = e.ok || e.reason === NO_CHANGE;
+        if (!done) res.failed.push(`${r.id}: ${(e as { reason: string }).reason}`);
+      } catch (err) { done = false; res.failed.push(`${r.id}: ${(err as Error).message}`); }
     }
     if (done && audience) res.audience.push({ id: r.id, audience });
-    if (done && fresh.length > 0) countTagged(res, r.id, fresh);
-    else if (fresh.length === 0 && r.paths.length === 0) res.untagged.push(r.id);
+    if (done && ruleFresh.length > 0) countTagged(res, r.id, ruleFresh);
+    else if (ruleFresh.length === 0 && r.paths.length === 0) res.untagged.push(r.id);
   }
 
   // (b) A project rule on communication/ or presentation/ only, in the gate person's own words: his layer.
-  if (gate) {
+  if (gate && doMove) {
     const owner = ownerWordsSlug(contextRoot, home);
     for (const r of idx.records) {
       if (r.type !== 'rule' || isProseId(r.id) || r.scope !== 'project' || r.status !== 'active') continue;
