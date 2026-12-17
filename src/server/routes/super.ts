@@ -3597,6 +3597,9 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       : [];
     const text = typeof b.text === 'string' && b.text.trim() ? b.text.slice(0, MAX_OWNER_TEXT) : undefined;
     if (!choices.length && !text) { refuse(res, 400, 'invalid_args', 'give an option label or --text'); return; }
+    // A phone-held chat is refused before its id is read, as `allow` does: the remote screen holds
+    // its requests, so an id the Mac cannot see is no "unknown question".
+    if (phoneHeld(child)) { refusePhoneHeld(res); return; }
     const requestId = namedRequest(c, child, given, false, res);
     if (!requestId) return;
     const r = await answerChild(c, child, requestId, choices, text, res);

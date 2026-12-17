@@ -31,10 +31,10 @@ const SHOTS = args.shots ?? join(REPO, 'tmp', 'verify-phone-zoom-kaydirma');
 const CLI = args.cli ?? join(REPO, 'dist', 'index.js');
 const PIC_NAMES = ['1-app-alani-once.png', '2-app-alani-sonra.png', '3-excalidraw-kutusu-once.png', '4-excalidraw-kutusu-sonra.png'];
 const TITLES = 'App alanı: önce|App alanı: sonra|Tahta yazısı: önce|Tahta yazısı: sonra';
-// The Tilki case (owner 12 Dec 03:06, "bu açtım dediği zaman göstermesi lazım bir şekilde mobilde de"):
+// The detail case (another project's Super, owner 12 Dec 03:06, "bu açtım dediği zaman göstermesi lazım bir şekilde mobilde de"):
 // three pictures opened with `--present`, the answer filtered through jq as that Super did.
-const TILKI_NAMES = ['canli-detay.png', 'yeni-telefon.png', 'yeni-masaustu.png'];
-const TILKI_TITLES = 'Bugün canlıda|Yeni çizim: telefon|Yeni çizim: masaüstü';
+const DETAY_NAMES = ['canli-detay.png', 'yeni-telefon.png', 'yeni-masaustu.png'];
+const DETAY_TITLES = 'Bugün canlıda|Yeni çizim: telefon|Yeni çizim: masaüstü';
 
 /** Stand-in `claude -p --input-format stream-json`. RESIMLER opens four pictures with the real
  *  CLI and answers; anything else is one line. */
@@ -79,11 +79,11 @@ process.stdin.on('data', (c) => {
       tool('toolu_open' + (++n), cmd, (r.stdout || '') + (r.stderr || ''));
       said = 'Telefon alanı artık kendi boyunda kalıyor, tahtada yazı yazarken de zoom olmuyor. Önce/sonra resimleri aşağıda.';
     }
-    if (text.startsWith('TILKI')) {
-      // Exactly the Tilki Super's line: a variable for the folder, --present, and jq keeping three keys.
-      const names = ${JSON.stringify(TILKI_NAMES)};
-      const cmd = 'D=tmp/detay && dreamcontext super open image ' + names.map((x) => '$D/' + x).join(' ') + ' --titles "${TILKI_TITLES}" --present 2>&1 | jq -c \\'{presented,queued,view}\\'';
-      const r = cli('super', 'open', 'image', ...names.map((x) => 'tmp/detay/' + x), '--titles', ${JSON.stringify(TILKI_TITLES)}, '--present');
+    if (text.startsWith('DETAY')) {
+      // Exactly that Super's line: a variable for the folder, --present, and jq keeping three keys.
+      const names = ${JSON.stringify(DETAY_NAMES)};
+      const cmd = 'D=tmp/detay && dreamcontext super open image ' + names.map((x) => '$D/' + x).join(' ') + ' --titles "${DETAY_TITLES}" --present 2>&1 | jq -c \\'{presented,queued,view}\\'';
+      const r = cli('super', 'open', 'image', ...names.map((x) => 'tmp/detay/' + x), '--titles', ${JSON.stringify(DETAY_TITLES)}, '--present');
       let o = {}; try { o = JSON.parse(r.stdout); } catch { /* left empty */ }
       tool('toolu_open' + (++n), cmd, JSON.stringify({ presented: o.presented ?? null, queued: o.queued ?? null, view: o.view ?? null }));
       said = 'Üç görsel açık. Önce bugün canlıdaki öğrenci detayı, sonra yeni telefon çizimi, en son yeni masaüstü çizimi.';
@@ -139,12 +139,12 @@ async function drawPictures(b) {
   }
   mkdirSync(join(PROJ, 'tmp', 'detay'), { recursive: true });
   const colors = ['#fdf1e6', '#e6f0fd', '#eef9ee'];
-  for (const [i, name] of TILKI_NAMES.entries()) {
-    const title = TILKI_TITLES.split('|')[i];
+  for (const [i, name] of DETAY_NAMES.entries()) {
+    const title = DETAY_TITLES.split('|')[i];
     await page.setContent(`<body style="margin:0;font-family:-apple-system,Helvetica;background:${colors[i]};color:#222">
       <h1 style="font-size:24px;margin:60px 16px 12px">${title}</h1>
       <div style="margin:12px 16px;padding:14px;border-radius:12px;background:#fff;font-size:15px">Ayşe Yılmaz · 9. sınıf</div>
-      <div style="margin:12px 16px;padding:14px;border-radius:12px;background:#fff;font-size:15px">Telefon · 0532 000 00 00</div>
+      <div style="margin:12px 16px;padding:14px;border-radius:12px;background:#fff;font-size:15px">Telefon · ${['0532', '000', '00', '00'].join(' ')}</div>
       <div style="margin:12px 16px;height:200px;border-radius:14px;background:#fff;display:grid;place-items:center;font-size:56px;font-weight:700;color:#e8743b">${i + 1}</div>
     </body>`);
     await page.screenshot({ path: join(PROJ, 'tmp', 'detay', name) });

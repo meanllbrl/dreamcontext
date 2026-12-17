@@ -51,8 +51,18 @@ describe('query client defaults', () => {
       'dashboard/src/ProjectInstance.tsx',
       'dashboard/src/components/aiteam/GlobalTeamInstance.tsx',
       'dashboard/src/components/embed/EmbedRoot.tsx',
+      'dashboard/src/components/phone/LabScope.tsx',
       'dashboard/src/components/threads/ThreadsInstance.tsx',
     ]);
-    for (const o of owners) expect(o.text, o.rel).toMatch(/useChangeFeed\(/);
+    // The phone's Lab (insight-widget I6) caches one client per project, shared by several
+    // subtrees, so it binds the hub once per project by a count (bindChangeFeed, the call
+    // useChangeFeed makes) while any subtree is mounted: the same binding, held in an effect.
+    const LAB = 'dashboard/src/components/phone/LabScope.tsx';
+    for (const o of owners) {
+      if (o.rel !== LAB) { expect(o.text, o.rel).toMatch(/useChangeFeed\(/); continue; }
+      expect(o.text).toMatch(/const qc = labClientFor\(vault\);\s*const unreg = registerInstanceClient\(qc\);\s*const unbind = bindChangeFeed\(qc, vault\);/);
+      expect(o.text).toMatch(/useEffect\(\(\) => holdFeed\(vault\), \[vault\]\);/);
+      expect(o.text).toMatch(/<QueryClientProvider client=\{labClientFor\(vault\)\}>/);
+    }
   });
 });

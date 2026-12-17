@@ -8,8 +8,8 @@
  * Inputs (env): PARITY_REAL_HOME (required: where the real brains are read from, never written),
  * PARITY_NEW_CLI (default dist/index.js of this repo: build first), PARITY_OLD_CLI (a built
  * 8a99127b4 dist/index.js; when unset the harness builds one in $PARITY_DIR/base with this repo's
- * node_modules), PARITY_DC_BRAIN (default ~/projects/dreamcontext-brain), PARITY_TILKI (default
- * ~/projects/tilki_dreamcontext), PARITY_DIR (default $TMPDIR/hafiza-v2-ayar/parity).
+ * node_modules), PARITY_DC_BRAIN (default ~/projects/dreamcontext-brain), PARITY_SECOND_BRAIN (required,
+ * the other brain to compare), PARITY_DIR (default $TMPDIR/hafiza-v2-ayar/parity).
  *
  * Every fixture is a local `git clone --shared` (hooks off, remote removed: nothing can be pushed).
  * Each command runs on an old-CLI copy and a new-CLI copy of the same fixture, in the same order;
@@ -36,7 +36,7 @@ const BASE_REF = '8a99127b4';
 const DIR = env.PARITY_DIR ?? join(TMP, 'hafiza-v2-ayar', 'parity');
 const NEW_CLI = env.PARITY_NEW_CLI ?? join(REPO, 'dist', 'index.js');
 const DC = env.PARITY_DC_BRAIN ?? join(REAL_HOME, 'projects', 'dreamcontext-brain');
-const TILKI = env.PARITY_TILKI ?? join(REAL_HOME, 'projects', 'tilki_dreamcontext');
+const SECOND = env.PARITY_SECOND_BRAIN ?? (() => { throw new Error('PARITY_SECOND_BRAIN: the second brain to compare'); })();
 mkdirSync(DIR, { recursive: true });
 
 const out: string[] = [];
@@ -287,7 +287,7 @@ function installParity(): void {
 // ─── Run ────────────────────────────────────────────────────────────────────
 
 brainParity('dc', DC);
-brainParity('tilki', TILKI);
+brainParity('second', SECOND);
 installParity();
 
 say('');

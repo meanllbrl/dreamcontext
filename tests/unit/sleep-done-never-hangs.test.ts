@@ -158,7 +158,7 @@ describe('sleep done never hangs after recording the debt', () => {
 
     expect(out()).toContain('Post-sleep sync: the background run stopped before brain sync finished');
     expect(out()).not.toContain('runs in the background');
-    expect(out()).toMatch(/Phases \(\d+ms\):.*sync \d+ms · embeddings/); // the steps after it still ran
+    expect(out()).toMatch(/Phases \(\d+ms\):.*sync \d+ms · durability/); // the steps after it still ran (embeddings left with e5, 2026-12-17)
   });
 
   it('the previous background run\'s refusal stays loud at the next sleep done', async () => {

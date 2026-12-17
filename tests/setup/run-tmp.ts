@@ -9,7 +9,7 @@
  * removes a day later: by that name AND marker, so a test's leftovers are never mistaken for the
  * product's own temp folders. The name stays short on purpose: unix socket paths have room for about 104 characters.
  */
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TEST_RUN_MARKER, TEST_RUN_PREFIX } from '../../src/lib/super/disk-leftovers.js';
@@ -21,7 +21,20 @@ export default function setup(): () => void {
   writeFileSync(join(run, TEST_RUN_MARKER), `dreamcontext test run, pid ${process.pid}, ${new Date().toISOString()}\n`);
   const saved = KEYS.map((key) => [key, process.env[key]] as const);
   for (const key of KEYS) process.env[key] = run;
+  // One empty HOME for the whole run (2026-12-17: 13 files were red on the owner's Mac only, because
+  // his own rules in ~/.dreamcontext/me/rules.json, his vault registry and his apps were read as the
+  // fixtures' data). Every worker and every process a test spawns inherits it, so a test sees the
+  // same home on any machine; a test that fakes HOME still sets its own. A guard that must look at
+  // the developer's real home (memory-bench-leak's owner-data scan) reads DREAMCONTEXT_TEST_REAL_HOME.
+  const savedHome = process.env.HOME;
+  if (savedHome && !process.env.DREAMCONTEXT_TEST_REAL_HOME) process.env.DREAMCONTEXT_TEST_REAL_HOME = savedHome;
+  const home = join(run, 'home');
+  mkdirSync(home, { recursive: true });
+  // Commits a test makes without its own identity still work (CI's runner has none either way).
+  writeFileSync(join(home, '.gitconfig'), '[user]\n\tname = dreamcontext test\n\temail = test@dreamcontext.invalid\n');
+  process.env.HOME = home;
   return () => {
+    if (savedHome === undefined) delete process.env.HOME; else process.env.HOME = savedHome;
     for (const [key, value] of saved) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;

@@ -103,11 +103,13 @@ describe('a group is reached only through sendRoom (G4)', () => {
     // summary) or the owner's Gönder on a draft card: never from a room turn, a fixed line or the
     // group branch (slack-izin-profili G1/G1b).
     const carrier = readFileSync(join(REPO, 'src/server/telegram/room-carrier.ts'), 'utf8');
+    // `file` reports whether the part went (a8e33e4e0: room say says why a part did not go),
+    // still straight through sendRoom under its own kind.
     for (const kind of ["'room-voice'", "'room-file'"]) {
       const at = [...carrier.matchAll(new RegExp(kind, 'g'))].map((m) => m.index!);
       expect(at.length, kind).toBe(1);
       const lineStart = carrier.lastIndexOf('\n', at[0]) + 1;
-      expect(carrier.slice(lineStart, at[0])).toMatch(kind === "'room-voice'" ? /^\s+voice: \(v\) => hub\.sendRoom\(/ : /^\s+file: \(f\) => hub\.sendRoom\(/);
+      expect(carrier.slice(lineStart, at[0])).toMatch(kind === "'room-voice'" ? /^\s+voice: \(v\) => hub\.sendRoom\(/ : /^\s+file: async \(f\) => \(\{ ok: await hub\.sendRoom\(/);
       expect(hub.slice(0, start).includes(kind) || hub.slice(end).includes(kind), kind).toBe(false);
     }
     const runner = readFileSync(join(REPO, 'src/server/rooms/runner.ts'), 'utf8');

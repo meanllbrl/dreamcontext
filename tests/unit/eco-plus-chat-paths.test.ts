@@ -10,13 +10,14 @@ import { parseModelSource, resolveSpawnModel } from '../../src/lib/eco-plus.js';
  * window gives a chat a named model; a new spawn that names a model and is not in it fails here,
  * so a fourth "inferred" path cannot slip in unclassified.
  */
-type Kind = 'pick' | 'carry' | 'saved';
+/** `respawn-pick`: a respawn of the same id whose model is a pick its caller already wrote, else saved. */
+type Kind = 'pick' | 'carry' | 'saved' | 'respawn-pick';
 /** Key: `<id argument>|<model argument>` of a `spawn(` call in AgentSurface.tsx. */
 const SPAWN_PATHS: Record<string, { kind: Kind; why: string }> = {
   "m.sessionId|launch.model ?? ''": { kind: 'saved', why: 'roster restore: a pick survives in the stored pick record, nothing else does' },
   "meta.claudeId|launch.model ?? ''": { kind: 'saved', why: 'dormant or parked Resume: same' },
   "codexId|own.model": { kind: 'saved', why: 'another tool\'s saved default (never lowered: not the default tool)' },
-  'cs.claudeId|modelForSession(cs)': { kind: 'saved', why: 'respawn of the same conversation (account, permission): its pick record, if any, still holds' },
+  'cs.claudeId|pick ? pick.model : modelForSession(cs)': { kind: 'respawn-pick', why: 'resumeChatSession: the same conversation respawned; a tool move in place (1e4ac7d48) hands the owner\'s pick, its pick event written by the caller first; no pick = its saved record' },
   'chat.claudeId|modelForSession(chat)': { kind: 'saved', why: 'mode switch respawn: same' },
   "claudeId|sameTool ? modelForSession(chat) : ''": { kind: 'carry', why: 'agent switch: a NEW conversation; the old one\'s pick record is copied, none = saved (r3 + r4)' },
   'claudeId|pickedModel': { kind: 'pick', why: 'the model picker\'s cross-tool pick' },
@@ -73,6 +74,21 @@ describe('every chat-creation path, one table (review r4)', () => {
       expect(row, `unclassified spawn naming a model: ${key}; add it to SPAWN_PATHS as a pick event or saved`).toBeDefined();
       if (row!.kind === 'carry') {
         expect(/carryChatModelPick\([\w.]+, /.test(c.before) && c.before.includes(`, ${c.args[1]});`), `${key} carries a model but not its pick record`).toBe(true);
+      } else if (row!.kind === 'respawn-pick') {
+        // Same id (no pick record to carry), and every caller that hands a pick notes it on that
+        // same id first: a tool move in place, where claudeId IS the chat's own.
+        const at = SURFACE.indexOf(c.before) + c.before.length;
+        const fnAt = SURFACE.lastIndexOf('= useCallback(', at);
+        expect(SURFACE.slice(SURFACE.lastIndexOf('\n', fnAt), fnAt), key).toMatch(/const resumeChatSession $/);
+        expect(SURFACE.slice(fnAt, SURFACE.indexOf('\n', fnAt)), key).toContain('pick?: { model: string; effort: string }');
+        const withPick = [...SURFACE.matchAll(/resumeChatSession\(([^()]*\{ model: [^}]*\})\);/g)];
+        expect(withPick.length, `${key}: a caller hands a pick`).toBeGreaterThan(0);
+        for (const m of withPick) {
+          const head = SURFACE.slice(Math.max(0, m.index! - 200), m.index!);
+          expect(head, `${key}: a pick handed to the respawn writes its pick event first`).toMatch(/noteChatModelPick\(claudeId, pickedModel\);\s*$/);
+          expect(m[1]).toMatch(/\{ model: pickedModel, effort: '' \}$/);
+          expect(SURFACE.slice(SURFACE.lastIndexOf('const pickChatTool', m.index!), m.index!)).toMatch(/const claudeId = inPlace \? chat\.claudeId : newClaudeId\(\);[\s\S]*if \(inPlace\) \{/);
+        }
       } else if (row!.kind === 'pick') {
         const event = c.args[1].startsWith('pickedClaudeId(') || c.before.includes(`noteChatModelPick(${c.args[1]}, ${c.args[5]})`);
         expect(event, `${key} is a pick but writes no pick event`).toBe(true);

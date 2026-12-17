@@ -112,7 +112,16 @@ describe('the capture hook and the cue', () => {
   it('a garbled answer plays the cue and reaches no transcript', () => {
     const branch = src.slice(src.indexOf("if (res.ok && body.garbled === true)"), src.indexOf('if (res.ok) {'));
     expect(branch).toContain('playCue(body.cue.b64)');
-    expect(branch).toContain("setState('garbled')");
+    // Since a take reports through its outlet (takeOut, 2026-12): the branch emits `garbled` and
+    // returns before any `done`; the outlet turns `garbled` into the state and returns before
+    // the one onTranscript call.
+    expect(branch).toContain("out.emit({ kind: 'garbled'");
+    expect(branch).toMatch(/return;\s*\}\s*$/);
+    expect(branch).not.toContain("kind: 'done'");
     expect(branch).not.toContain('onTranscript');
+    const outlet = src.slice(src.indexOf('const takeOut = useCallback'), src.indexOf('const upload = useCallback'));
+    expect(outlet).toContain("if (e.kind === 'garbled') { setHeard(e.heard); setState('garbled'); return; }");
+    expect(outlet.match(/onTranscriptRef\.current\(/g)?.length).toBe(1);
+    expect(outlet.indexOf("if (e.kind === 'garbled')")).toBeLessThan(outlet.indexOf('onTranscriptRef.current('));
   });
 });

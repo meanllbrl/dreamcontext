@@ -29,10 +29,18 @@ function answer(body: string, url: string, o: { status?: number; ours?: boolean;
 }
 
 type Route = (url: string) => Response | Promise<Response> | 'throw';
+/** What a cache keeps: the bytes, as a real Cache does (put reads the body); every match is a
+ *  fresh Response. A kept Response object cloned on each match let Node's tee mark it used. */
+interface Kept { bytes: ArrayBuffer; status: number; headers: [string, string][]; url: string }
+function fresh(k: Kept): Response {
+  const r = new Response(k.bytes.slice(0), { status: k.status, headers: k.headers });
+  if (k.url) Object.defineProperty(r, 'url', { value: k.url });
+  return r;
+}
 function loadWorker(route: Route) {
   const handlers: Record<string, (e: unknown) => void> = {};
   const fetched: string[] = [];
-  const store = new Map<string, Map<string, Response>>();
+  const store = new Map<string, Map<string, Kept>>();
   const win = { id: 'w1', url: `${O}/?vault=a`, navigate: async () => win };
   const sandbox = {
     self: {
@@ -55,13 +63,13 @@ function loadWorker(route: Route) {
         if (!store.has(name)) store.set(name, new Map());
         const c = store.get(name)!;
         return {
-          put: async (k: string, v: Response) => { c.set(k, v); },
-          match: async (k: string) => c.get(k)?.clone() ?? undefined,
+          put: async (k: string, v: Response) => { c.set(k, { bytes: await v.arrayBuffer(), status: v.status, headers: [...v.headers], url: v.url }); },
+          match: async (k: string) => { const h = c.get(k); return h ? fresh(h) : undefined; },
           keys: async () => [...c.keys()],
           delete: async (k: string) => c.delete(k),
         };
       },
-      match: async (k: string, o?: { cacheName?: string }) => (o?.cacheName ? store.get(o.cacheName)?.get(k)?.clone() : undefined) ?? null,
+      match: async (k: string, o?: { cacheName?: string }) => { const h = o?.cacheName ? store.get(o.cacheName)?.get(k) : undefined; return h ? fresh(h) : null; },
       keys: async () => [...store.keys()],
       delete: async (k: string) => store.delete(k),
     },
@@ -100,7 +108,7 @@ async function keep(w: W) {
 async function keptEntry(w: W): Promise<string | null> {
   const r = w.store.get(SHELL_CACHE)?.get(SHELL_KEY);
   if (!r) return null;
-  return swPhoneList(await r.clone().text())?.entry ?? null;
+  return swPhoneList(await fresh(r).text())?.entry ?? null;
 }
 const assets = (w: W) => [...(w.store.get(ASSET_CACHE)?.keys() ?? [])].map((u) => u.slice(O.length));
 const filesOf = (b: Build) => swPhoneList(html(b))!.files;
@@ -158,7 +166,7 @@ describe('a whole build, and only a whole build (C5)', () => {
     expect(await keptEntry(w)).toBe(b.entry);
     // Only what was missing was asked for.
     expect(w.fetched.filter((f) => f.startsWith('/assets/'))).toEqual(['/assets/shell-b00000000.js']);
-    const prev = await w.store.get(SHELL_CACHE)!.get(PREV_LIST_KEY)!.clone().json();
+    const prev = await fresh(w.store.get(SHELL_CACHE)!.get(PREV_LIST_KEY)!).json();
     expect(prev.entry).toBe(a.entry);
   });
 
