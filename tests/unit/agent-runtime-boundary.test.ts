@@ -106,6 +106,8 @@ export const ALLOWLIST: Readonly<Record<string, string>> = {
   'src/lib/owner-words.ts': 'light module: the registry loads every launch site (would load ~470 modules into hooks, the test setup and hot reads)',
   'src/lib/peer-delivery.ts': 'out-of-scope surface: peer stays on Claude for Gemini (peer `no`); its Codex branch is the relocated Codex path (D7)',
   'src/lib/recall-judge.ts': 'tool-less judge: the recall judge stays on Claude (C7 out of scope)',
+  'src/lib/memory-v1/recall-judge.ts': "memory V1's frozen copy of src/lib/recall-judge.ts (behind the one-way memory V2 switch, c20211334): the same tool-less judge on Claude",
+  'src/lib/memory-v1/sleep.ts': "memory V1's frozen copy of src/cli/commands/sleep.ts (behind the one-way memory V2 switch, c20211334): the same Claude-only \"needed when\" writer",
   'src/lib/recall-query-extractor.ts': 'tool-less judge: the recall query extractor stays on Claude (C7 out of scope)',
   'src/lib/session-id.ts': 'light module: the registry loads every launch site (would load ~470 modules into hooks, the test setup and hot reads)',
   'src/lib/sleep-eval/runner.ts': 'tool-less eval: sleep eval rounds stay on Claude (C7 out of scope)',

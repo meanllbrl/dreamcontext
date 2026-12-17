@@ -1,0 +1,4 @@
+/* "N more waiting" (MoreWaiting.tsx): tertiary text, extra-small. Beside the bar's head it never
+   wraps; under an open question card it is its own line and wraps. */
+.super-queue-more { flex: none; font-size: var(--font-size-xs); color: var(--color-text-tertiary); padding-right: 8px; white-space: nowrap; }
+.super-queue-more[data-under] { display: block; padding: 6px 4px 0; white-space: normal; overflow-wrap: anywhere; }

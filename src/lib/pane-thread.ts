@@ -10,6 +10,7 @@
  */
 import type { ChatHistoryItem } from './transcript-history.js';
 import type { PaneSegment } from './agent-session-map.js';
+import { defaultToolId } from './agent-runtime/index.js';
 
 /** The history the route serves keeps at least this many of the newest rows (a transcript's own
  *  page is the newest 500): earlier ones stay in each tool's own history. */
@@ -36,8 +37,9 @@ export function mergePaneThread(past: readonly ChatHistoryItem[][], current: rea
   return all.length > n ? all.slice(all.length - n) : all;
 }
 
-/** A part's tool as one family: '' and 'claude' are both the default tool's transcripts. */
-const family = (tool: string): string => (tool === 'claude' ? '' : tool);
+/** A part's tool as one family: '' and the default tool's id (the registry's) are both the
+ *  default tool's transcripts. */
+const family = (tool: string): string => (tool === defaultToolId() ? '' : tool);
 
 /**
  * The parts to read: every past one but the conversation the pane shows now (`currentTool`'s

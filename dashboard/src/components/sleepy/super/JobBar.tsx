@@ -23,6 +23,7 @@ import { cssEsc } from './StageMotion';
 import { SUPER_QUESTION_EVENT, type SuperQuestionDetail } from './superUnread';
 import { showApprovalRow, showMemberApproval } from './superApprovals';
 import './JobBar.css';
+import { MoreWaiting } from './MoreWaiting';
 import { noteOwnerWrote } from '../../../lib/ownerAtMac';
 import { useApi, useVaultId } from '../../../context/VaultContext';
 import { cardFolderText, cardNotNeeded, useCardState } from '../../../lib/cardRecords';
@@ -221,7 +222,7 @@ export function JobBar({ state, head, waiting, rect, look, superSession, session
               // A question is asked in the chat as its card, never here (owner 2026-11-13): the
               // band's head (bandHead) never holds one.
               : null}
-          {waiting > 1 && <span className="super-queue-more">{t('super.queue.more').replace('{n}', String(waiting - 1))}</span>}
+          {waiting > 1 && <MoreWaiting>{t('super.queue.more').replace('{n}', String(waiting - 1))}</MoreWaiting>}
       </div>
     </div>
   );

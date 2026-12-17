@@ -1,4 +1,5 @@
 import { isTaskStepRunOf } from '../../lib/agents/task-delivery.js';
+import { inheritedJobTool } from '../../lib/session-id.js';
 import { Command } from 'commander';
 import { dirname } from 'node:path';
 import { homedir } from 'node:os';
@@ -1224,7 +1225,7 @@ export function newAutomationTool(
   opts: { tool?: string; account?: string },
   env: NodeJS.ProcessEnv = process.env,
 ): { tool?: string; account?: string } {
-  const requested = opts.tool ?? (env.DREAMCONTEXT_AGENT_TOOL === 'codex' ? 'codex' : undefined);
+  const requested = opts.tool ?? inheritedJobTool(env);
   if (requested === '' || opts.account === '') throw new AutomationError('Tool and account names cannot be empty.');
   const { tool, account } = readToolChoice({ tool: requested, account: opts.account });
   if (account && !tool) throw new AutomationError('--account requires --tool codex or --tool gemini.');

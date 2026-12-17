@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { today } from './id.js';
 import { readTranscriptText } from './codex-rollout.js';
 import { findCodexRollout } from './t3-bridge/codex-threads.js';
-import { agentSessionId, sessionTool } from './session-id.js';
+import { sessionTranscriptRef } from './session-id.js';
 import { isSafeSessionId } from './transcript-locate.js';
 import { humanTurnText, isInjectedUserRecord } from './transcript-records.js';
 import { cleanTurn, queuedCommandText } from './owner-turn-text.js';
@@ -194,15 +194,15 @@ export function cycleSessions(contextRoot: string): Array<{ id: string; transcri
 
 /** The awake caller's own transcript under the active tool's home. */
 export function currentSessionTranscript(env: NodeJS.ProcessEnv = process.env): { id: string; transcript: string } | null {
-  const tool = sessionTool(env);
-  if (tool === 'antigravity') return null;
-  if (tool === 'codex' || (env.CODEX_THREAD_ID && !env.CLAUDE_CODE_SESSION_ID)) {
-    const id = tool === 'codex' ? agentSessionId(env) : env.CODEX_THREAD_ID;
-    if (!id) return null;
+  // Which store and id: session-id.ts, beside the session's tool.
+  const ref = sessionTranscriptRef(env);
+  if (!ref) return null;
+  if (ref.store === 'codex-rollout') {
+    const id = ref.id;
     const transcript = findCodexRollout(id, env.CODEX_HOME || join(env.HOME || homedir(), '.codex'));
     return transcript ? { id, transcript } : null;
   }
-  const id = env.CLAUDE_CODE_SESSION_ID;
+  const id = ref.id;
   if (!isSafeSessionId(id)) return null;
   const roots = [env.CLAUDE_CONFIG_DIR, join(env.HOME || homedir(), '.claude')].filter((r): r is string => !!r);
   for (const root of roots) {
