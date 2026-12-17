@@ -1,6 +1,7 @@
 import type { JSX } from 'react';
 import { FlowDiagram } from './FlowDiagram';
-import { HOW_IT_WORKS_SPEC } from './flow-specs';
+import { howItWorksSpec } from './flow-specs';
+import { useMemoryVersionNumber } from '../../memory-v1/version';
 import './HowItWorksSection.css';
 
 // Three steps under the diagram. Copy is grounded in the broadened context set
@@ -29,9 +30,11 @@ const HIW2_STEPS: { n: string; title: string; body: string }[] = [
 
 /**
  * "How it works" landing section: the SessionStart loop diagram plus three
- * step cards. Consumes the shared FlowDiagram engine via HOW_IT_WORKS_SPEC.
+ * step cards. Consumes the shared FlowDiagram engine via HOW_IT_WORKS_SPEC (V2) or
+ * HOW_IT_WORKS_SPEC_V1 (a memory V1 project, plan hafiza-v2-ayar: 8a99127b4's words).
  */
 export function HowItWorksSection(): JSX.Element {
+  const spec = howItWorksSpec(useMemoryVersionNumber());
   return (
     <section className="about-section">
       <p className="about-kicker">How it works</p>
@@ -44,7 +47,7 @@ export function HowItWorksSection(): JSX.Element {
         RemSleep cycle consolidates what changed. The loop is the product.
       </p>
 
-      <FlowDiagram spec={HOW_IT_WORKS_SPEC} />
+      <FlowDiagram spec={spec} />
 
       <div className="hiw2-steps">
         {HIW2_STEPS.map((s) => (

@@ -63,7 +63,7 @@ describe('prepareCodexKit', () => {
   it("turns every agent Claude would have into a role; the project's wins", () => {
     const kit = prepareCodexKit({ home, cwd: project, packageDir: repo });
     const names = kit.roles.map((r) => r.name);
-    for (const n of ['sleep-tasks', 'sleep-state', 'dreamcontext-explore', 'curator-worker', 'initializer-scout', 'reviewer', 'cart-auditor']) expect(names, n).toContain(n);
+    for (const n of ['sleep-coordinator', 'dreamcontext-explore', 'curator-worker', 'initializer-scout', 'reviewer', 'cart-auditor']) expect(names, n).toContain(n);
     const reviewer = readToml(kit.roles.find((r) => r.name === 'reviewer')!.file);
     expect(reviewer.developer_instructions).toContain('The project reviewer wins.');
     const auditor = kit.roles.find((r) => r.name === 'cart-auditor')!;

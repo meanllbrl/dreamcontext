@@ -274,7 +274,8 @@ describe('per-record delivery (plan kural-yeri C1, decisions 9 and 12)', () => {
     expect(r.active.find((v) => v.id === plain.id)!.severity).toBe('high');
     const block = preferencesBlock(ctx, { home: join(tmp, 'nobody'), now: NOW })!;
     expect(block).toContain(`Never push on Fridays [${never.id}, this project]: Never push on Fridays, the release waits`);
-    expect(block).toContain(`- Push from the release branch [${plain.id}, this project]\n`);
+    // Headline only (no ": text"); the line may close the block, so the end of text counts as its end.
+    expect(`${block}\n`).toContain(`- Push from the release branch [${plain.id}, this project]\n`);
   });
 
   it('a tagged always rule never rides per-message relevance; an untagged one still matches its job', () => {

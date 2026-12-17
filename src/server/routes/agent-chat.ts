@@ -74,7 +74,11 @@ import {
   chatSpawnRoster, collectTeam, memberCallState, promptOwnerText, renderSuperTeamBlock, superOwnerTurnBlocks, superSpawnTeamBlock, superTeamState, teamBlockFingerprint, teamFingerprint,
 } from '../../lib/agents/team-roster.js';
 import { refreshSuperTools, superOwnerToolsBlock, toolsBlockFingerprint, toolsBlockNow } from '../../lib/super/tools-block.js';
-import { FIRST_READ_LIVE_BLOCK, SUPER_BRIEF_REV, SUPER_BRIEF_TEXT, memberSlotOf, modeBriefing, superMemberBriefing, type ChatMode } from '../chat-modes.js';
+import {
+  FIRST_READ_LIVE_BLOCK, SUPER_BRIEF_REV, SUPER_BRIEF_REV_V1, SUPER_BRIEF_TEXT, SUPER_BRIEF_TEXT_V1, memberSlotOf, modeBriefing,
+  superMemberBriefing, superMemberBriefingV1, type ChatMode,
+} from '../chat-modes.js';
+import { memoryVersion } from '../../lib/memory-version.js';
 import { appChatBriefing } from '../chat-surface.js';
 import { heldModeFromTranscript, modeNoteHookOutput, modeNoteSettings, modeNoteSources, modeSwitchNote, superBriefState } from '../chat-mode-drift.js';
 import { worktreeIsolationAllowed } from '../../lib/worktree-gate.js';
@@ -2865,6 +2869,10 @@ export function startChatSession(
   const { bypass, sessionId, resumeId, model, modelSource, effort, mode, account, initialPrompt, deferPrompt } = opts;
 
   const contextRoot = join(projectRoot, '_dream_context');
+  // Plan hafiza-v2-ayar: every brief this session carries is the project's memory version's (V1: 8a99127b4's).
+  const briefMemory = memoryVersion(contextRoot).version;
+  const superBriefRev = briefMemory === 1 ? SUPER_BRIEF_REV_V1 : SUPER_BRIEF_REV;
+  const superBriefText = briefMemory === 1 ? SUPER_BRIEF_TEXT_V1 : SUPER_BRIEF_TEXT;
   // The vault's REGISTERED name, never the folder's (`chatVaultName`, field 2026-11-28).
   const vaultName = chatVaultName(opts.vault, contextRoot);
   const isAssistant = mode === 'assistant';
@@ -3410,8 +3418,8 @@ export function startChatSession(
     // Chat tab keeps the tab's mode too: who it is first, then how this tab asked it to work.
     // A member's own Super (plan-r10 1): the Super briefing with its member slot, after who it is.
     const tabBrief = isSuper && agentChat
-      ? superMemberBriefing(memberSlotOf(agentChat.manifest))
-      : modeBriefing(mode, { worktreeAllowed: worktreeIsolationAllowed(projectRoot), assistant: assistantCtx });
+      ? (briefMemory === 1 ? superMemberBriefingV1 : superMemberBriefing)(memberSlotOf(agentChat.manifest))
+      : modeBriefing(mode, { worktreeAllowed: worktreeIsolationAllowed(projectRoot), assistant: assistantCtx, memoryVersion: briefMemory });
     const ownBrief = app ? app.briefing : card ? card.briefing : agentChat ? [agentChat.briefing, tabBrief].filter(Boolean).join('\n\n') : tabBrief;
     // Named only when the `--agents` definitions really ride this spawn (`subagents` is cleared
     // when their file could not be written), so the model is never told about agents it lacks.
@@ -3488,7 +3496,7 @@ export function startChatSession(
       const jsonl = transcript ? readFileSync(transcript, 'utf-8') : '';
       // No transcript found for a resume: nothing proves the revision arrived, so it rides once.
       // Main's briefing revision only: a member's Super carries its own slot (chat-modes.ts).
-      if (isSuper && !opts.agent) Object.assign(superBrief, transcript ? superBriefState(jsonl, SUPER_BRIEF_REV) : { inPrompt: false, due: true });
+      if (isSuper && !opts.agent) Object.assign(superBrief, transcript ? superBriefState(jsonl, superBriefRev) : { inPrompt: false, due: true });
       // The team it holds: the header in its birth prompt, or the last `<super-team>` a message
       // carried since its last compaction. No transcript: nothing proves a team arrived.
       if (isSuper && !opts.agent && transcript) Object.assign(superTeam, superTeamState(jsonl));
@@ -3499,7 +3507,7 @@ export function startChatSession(
       const state = transcript ? heldModeFromTranscript(jsonl) : null;
       const sources = modeNoteSources(state, mode);
       if (state && sources.length) {
-        const brief = modeBriefing(mode, { worktreeAllowed: worktreeIsolationAllowed(projectRoot) });
+        const brief = modeBriefing(mode, { worktreeAllowed: worktreeIsolationAllowed(projectRoot), memoryVersion: briefMemory });
         const note = modeNoteHookOutput(modeSwitchNote(state.held, mode, brief));
         const id = randomUUID();
         const out = join(tmpdir(), `dreamcontext-chat-mode-${id}.json`);
@@ -5148,13 +5156,13 @@ export function startChatSession(
       try {
         const members = collectTeam(contextRoot);
         teamTurn = superOwnerTurnBlocks({
-          text, briefText: brief ? SUPER_BRIEF_TEXT : null, teamBlock: renderSuperTeamBlock(members, superVaultName(contextRoot)),
+          text, briefText: brief ? superBriefText : null, teamBlock: renderSuperTeamBlock(members, superVaultName(contextRoot)),
           fingerprint: teamFingerprint(members), teamDelivered: superTeam.delivered,
         });
       } catch { teamTurn = null; }
     }
     if (teamTurn) content.push(...teamTurn.blocks);
-    else if (brief) content.push({ type: 'text', text: SUPER_BRIEF_TEXT });
+    else if (brief) content.push({ type: 'text', text: superBriefText });
     // The tools on this Mac changed since it last saw them (a sign-in, an install, a resume): once.
     const toolsTurn = isSuper ? superOwnerToolsBlock({ text, block: toolsBlockNow(), delivered: superTools.delivered }) : null;
     if (toolsTurn?.block) content.push({ type: 'text', text: toolsTurn.block });

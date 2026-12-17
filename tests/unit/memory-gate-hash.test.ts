@@ -166,7 +166,9 @@ describe('the import closure (class: memory-hash-coverage)', () => {
     // 574 on the 30 Kas cut (recall shortlist wire, picture captions, model catalog joined the hook's imports);
     // 622 with memory v5 (plan kural-yeri: the record index, event paths, person gate, tags sidecar,
     // placement and the PreToolUse detectors are memory the hook itself serves).
-    expect(n).toBeLessThan(660);
+    // 663 with the V1 copies (plan hafiza-v2-ayar: src/lib/memory-v1/* is the hook's own path on a
+    // brain with no V2 mark, so it is memory the hook serves too).
+    expect(n).toBeLessThan(700);
   });
 });
 

@@ -3,7 +3,7 @@ import { useI18n } from '../../../context/I18nContext';
 import { useAgentModelConfig, useAgentTools, useRuntimeTools, codexModelConfig } from '../../../hooks/useAgentCapabilities';
 import { capOf, capRuns, defaultToolId, isDefaultTool, sameTool, wireIdOf, type RuntimeTool } from '../../../lib/runtimeTools';
 import {
-  SLEEP_EFFORT_OPTIONS, useConfig, useSleepSpecialistDefaults, useUpdateConfig, type SleepSpecialist,
+  SLEEP_AGENT, SLEEP_EFFORT_OPTIONS, sleepModelPatch, sleepModelView, useConfig, useSleepSpecialistDefaults, useUpdateConfig,
 } from '../../../hooks/useConfig';
 import { FALLBACK_MODEL_CONFIG } from '../../../lib/agentComposer';
 import { SUPER_EFFORT_CHOICES, chatDefaultEffortPatch, chatDefaultPatch, savedChatDefault, savedSuperDefault, savesDefault, superDefaultPatch, type AgentSettings } from '../../../lib/agentSettings';
@@ -12,6 +12,8 @@ import { SaveMark, useInstantSave } from '../useInstantSave';
 import { ModelChip } from './ModelChip';
 import type { SettingsTarget } from '../../sleepy/chat/model-picker/ModelPicker';
 import { useAgentCfg } from './useAgentCfg';
+import { useMemoryVersionNumber } from '../../../memory-v1/version';
+import { SleepChipV1 } from '../../../memory-v1/JobChipV1';
 
 export type Job = 'chat' | 'super' | 'assistant' | 'sleep';
 
@@ -37,7 +39,12 @@ export function JobChip({ job, onOpenTab }: { job: Job; onOpenTab?: (t: Settings
   if (job === 'chat') return <ChatChip onOpenTab={onOpenTab} />;
   if (job === 'super') return <SuperChip />;
   if (job === 'assistant') return <AssistantChip />;
-  return <SleepChip />;
+  return <SleepJobChip />;
+}
+
+/** The Sleep job on either memory (plan hafiza-v2-ayar): V1 keeps 8a99127b4's Sleep line. */
+function SleepJobChip() {
+  return useMemoryVersionNumber() === 2 ? <SleepChip /> : <SleepChipV1 />;
 }
 
 /** Every tool but the default one, passive with `why` (a chip whose setting keeps the default tool only). */
@@ -151,16 +158,21 @@ function AssistantChip() {
   );
 }
 
-/** The Sleep line: every helper that is not pinned follows it. */
+/**
+ * The sleep model: what the coordinator actually runs on (its pin, else the Sleep line), and one
+ * write that sets the line and clears any pin, so this row and Settings › Sleep never disagree.
+ */
 function SleepChip() {
   const { t } = useI18n();
   const { data: config } = useConfig();
+  const { data: shipped } = useSleepSpecialistDefaults();
   const update = useUpdateConfig();
   const save = useInstantSave();
-  const line = config?.sleep;
+  const cur = sleepModelView(config?.sleep);
+  const installed = { model: shipped?.[SLEEP_AGENT]?.model ?? '', effort: shipped?.[SLEEP_AGENT]?.effort ?? '' };
   const runtime = useRuntimeTools().data ?? [];
-  const write = (patch: { model?: string; effort?: 'low' | 'medium' | 'high' }) => {
-    void save.save(() => update.mutateAsync({ sleep: patch }));
+  const write = (field: 'model' | 'effort', value: string) => {
+    void save.save(() => update.mutateAsync(sleepModelPatch(field, value)));
   };
   return (
     <>
@@ -168,51 +180,11 @@ function SleepChip() {
       <ModelChip
         label={t('shell.sw.models.sleep')}
         testId="sw-chip-sleep"
-        value={{ tool: defaultToolId(), model: line?.model ?? '', effort: line?.effort ?? '' }}
-        fallback={{ model: '', effort: '', text: t('shell.sw.models.sleep.unset') }}
+        value={{ tool: defaultToolId(), model: cur.model, effort: cur.effort }}
+        fallback={installed.model ? installed : { ...installed, text: t('shell.sw.models.sleep.unset') }}
         target={{ lockedTools: othersLocked(runtime, t('shell.sw.locked.sleep')), efforts: [...SLEEP_EFFORT_OPTIONS] }}
-        onPick={(_tool, model) => write({ model })}
-        onEffort={(effort) => write({ effort: effort as 'low' | 'medium' | 'high' })}
-      />
-    </>
-  );
-}
-
-/**
- * One sleep helper: follows the Sleep line until it is given its own model; ↺ returns it to
- * the line. With no line and no pin it runs on its own shipped default.
- */
-export function HelperChip({ name, label }: { name: SleepSpecialist; label: string }) {
-  const { t } = useI18n();
-  const { data: config } = useConfig();
-  const { data: shipped } = useSleepSpecialistDefaults();
-  const update = useUpdateConfig();
-  const save = useInstantSave();
-  const pin = config?.sleep?.specialists?.[name];
-  const pinned = !!(pin?.model || pin?.effort);
-  const runtime = useRuntimeTools().data ?? [];
-  const follows = {
-    model: config?.sleep?.model ?? shipped?.[name]?.model ?? '',
-    effort: config?.sleep?.effort ?? shipped?.[name]?.effort ?? '',
-  };
-  const write = (patch: { model?: string; effort?: 'low' | 'medium' | 'high' } | null) => {
-    void save.save(() => update.mutateAsync({ sleep: { specialists: { [name]: patch } } }));
-  };
-  return (
-    <>
-      <SaveMark state={save.state} />
-      {pinned && (
-        <button type="button" className="sw-reset" onClick={() => write(null)} title={t('shell.sw.models.helper.reset')} aria-label={`${label}: ${t('shell.sw.models.helper.reset')}`} data-testid={`sw-helper-reset-${name}`}>↺</button>
-      )}
-      <ModelChip
-        label={label}
-        testId={`sw-chip-${name}`}
-        value={{ tool: defaultToolId(), model: pin?.model ?? '', effort: pin?.effort ?? '' }}
-        fallback={follows.model ? follows : { ...follows, text: t('shell.sw.models.sleep.unset') }}
-        inherited={!pinned}
-        target={{ lockedTools: othersLocked(runtime, t('shell.sw.locked.sleep')), efforts: [...SLEEP_EFFORT_OPTIONS] }}
-        onPick={(_tool, model) => write({ model })}
-        onEffort={(effort) => write({ effort: effort as 'low' | 'medium' | 'high' })}
+        onPick={(_tool, model) => write('model', model)}
+        onEffort={(effort) => write('effort', effort)}
       />
     </>
   );

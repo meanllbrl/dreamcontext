@@ -18,7 +18,7 @@ genuinely initialized. Your value is judgment at the gates and the conversation 
 user about *their* desired structure — not typing every knowledge file by hand.
 
 A brain is **initialized** when the verifier passes against the corpus: real content
-across soul/user/memory + tech-stack + data-structures, the user's material ingested
+across soul/memory/records + tech-stack + data-structures, the user's material ingested
 into the hierarchy *they confirmed*, candidate features and people seeded, knowledge
 distilled (not dumped), bookmarks laid for the first sleep — and **zero template
 placeholders**. Not when `dreamcontext init` finished. That's just the empty shell.
@@ -65,11 +65,11 @@ flowchart TD
     P2 --> P3{Phase 3 — CONFIRM THE MAP: show proposed hierarchy, user adjusts -> agreed?}
     P3 -->|user revises| P2
     P3 -->|agreed| P4[Phase 4 — PROGRESSIVE INGEST: fan out initializer-ingestor per batch; track coverage]
-    P4 --> P5[Phase 5 — CORE FILES + WARM-UP: soul/user/memory/tech-stack/data-structures, people, taxonomy, bookmarks]
+    P4 --> P5[Phase 5 — CORE FILES + WARM-UP: soul/memory/records/tech-stack/data-structures, people, rules, taxonomy, bookmarks]
     P5 --> P6{Phase 6 — VERIFY: initializer-verifier — PASS?}
     P6 -->|FAIL and iter < 3| P4
     P6 -->|cap reached| ESC[ESCALATE to user with the unresolved gaps]
-    P6 -->|PASS| P7[Phase 7 — REPORT: summary + honest 'to be defined' list + offer first sleep]
+    P6 -->|PASS| P7[Phase 7 — REPORT: summary + honest 'to be defined' list]
 ```
 
 ### Phase 0 — RECOGNIZE & OFFER (interactive — ask, then wait)
@@ -82,7 +82,9 @@ flowchart TD
    - **What is this project, in one sentence?** *(skip if README is clear)*
    - **Who uses it?** *(skip if obvious)*
    - **What matters most right now?** (current priority)
-   - **Any rules for how I should work / hard constraints?**
+   - **Any rules for how I should work / hard constraints?** Each rule in his answer goes
+     through `dreamcontext learn "<rule>" --paths <path> --quote "<his exact words>"`, one call
+     per rule, never into the soul.
    Wait for the answers. Capture them in TodoWrite — they feed Phases 2, 5, and the verifier.
 
 ### Phase 1 — SCAFFOLD
@@ -109,7 +111,9 @@ mapped to a target:
 
 | Target type | What lands there |
 |---|---|
-| `knowledge/<context>/<slug>.md` | research, decisions, rationale, domain/technical deep context |
+| `knowledge/<context>/<slug>.md` | research, a decision's write-up, rationale, domain/technical deep context |
+| `record` | a one-line decision or fact from an ADR or doc: `dreamcontext memory write "<line>" --kind decision\|fact --source file:<path>` |
+| `rule-question` | a rule found in a document, not his words: an open question in the report, never active, never the soul |
 | `knowledge/data-structures/<product>.md` | real schemas (Prisma/SQL/ORM) — actual tables/fields |
 | `knowledge/features/<name>.md` | product capabilities (what a feature *is*, typed knowledge `type: feature`) — candidate PRDs |
 | `state/<task>.md` | open/in-flight work, TODOs, roadmap items |
@@ -161,12 +165,14 @@ entries still unprocessed, ESCALATE with the list. Re-dispatch failed batches; d
 Populate the always-loaded core from the gathered intelligence (you or a final ingestor pass):
 
 - **0.soul.md** — identity, target user, current priority, principles (from codebase patterns
-  + user), constraints, agent behaviors/rules, non-negotiables.
-- **1.user.md** — preferences, communication style, project details/rules, workflow notes.
-- **2.memory.md** — Technical Decisions + Known Issues **only** (no LIFO ship-narrative — that
-  lives in CHANGELOG via `dreamcontext memory remember`).
+  + user), constraints, non-negotiables. No rules: his rules go through `learn` (Phase 0).
+- **The person** — preferences and communication style go to `people/<slug>.md`
+  (`dreamcontext people add`, then `people show` to read it back).
+- **Decisions and facts** — one line each as a record (`dreamcontext memory write "<line>"
+  --kind decision|fact --source file:<path>`); a decision's write-up is knowledge.
+- **2.memory.md** — Known Issues (no LIFO ship-narrative — that lives in CHANGELOG).
 - **4.tech_stack.md** — detected frameworks **and their conventions** + infra, not a flat dep dump.
-- **People** (`dreamcontext config people "A" "B"`) when >1 distinct human git author.
+- **People** (`dreamcontext people add "<Name>" --email <address>`, one per distinct human git author).
 - **Taxonomy** (`dreamcontext taxonomy add domain:<concept>`) for recurring nouns.
 - Optional planning version if there's a clear near-term focus (`dreamcontext core releases add …`).
 
@@ -183,8 +189,8 @@ duplication** of the same topic, hierarchy sane.
 ### Phase 7 — REPORT
 
 Summarize: what was created/populated and how confidently; features/people/knowledge/tasks
-seeded; the honest **"to be defined: <what's missing and who can provide it>"** list; then
-**offer the first sleep** so the fresh corpus is consolidated and the index/staleness are warm.
+seeded; the open rule questions found in documents; the honest **"to be defined: <what's missing
+and who can provide it>"** list. Sleep runs on its own afterwards: never offer one.
 
 ## Convergence rules (how the loops end)
 
@@ -234,7 +240,7 @@ seeded; the honest **"to be defined: <what's missing and who can provide it>"** 
 | `initializer` (this) | First-run / re-init / enrichment | The single bootstrap surface — owns scaffold + progressive ingestion, from codebase-only to a full material import. |
 | `initializer-scout` / `-ingestor` / `-verifier` | This skill's workers | Intake (manifest) → fan-out write → PASS/FAIL gate. Dispatched at Phases 2 / 4 / 6. |
 | `goal-skill` | End-to-end build of a goal | The pattern this skill mirrors (plan→review→implement→validate ≈ scout→confirm→ingest→verify). Use *after* init for feature work. |
-| Sleep / consolidation | Post-init | Phase 7 offers the first sleep so the new corpus is consolidated and the index warms. |
+| Sleep / consolidation | Post-init | Runs on its own after init: it consolidates and tags the new corpus. |
 
 ## Slash command wiring
 

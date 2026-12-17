@@ -38,7 +38,8 @@ const FULL_SKILL_AGENTS = new Set([
 const AGENT_CORE_AGENTS = new Set([
   // core agents
   'dreamcontext-explore', 'initializer-ingestor', 'curator-worker',
-  'sleep-learn', 'sleep-tasks', 'sleep-product', 'sleep-state',
+  // hafiza-yeni-yon D10/D21: the four sleep specialists became one coordinator.
+  'sleep-coordinator',
   // council, goal-skill and multi-review agents (optional packs until 2026-11-11)
   'council-persona', 'council-synthesizer',
   'goal-implementer', 'goal-plan-reviewer', 'goal-planner', 'goal-validator',
@@ -112,7 +113,7 @@ const AGENTS = loadAgents();
 
 describe('shipped agents preload the right dreamcontext skill', () => {
   it('found the agent directories (sanity)', () => {
-    expect(AGENTS.length).toBeGreaterThanOrEqual(23);
+    expect(AGENTS.length).toBeGreaterThanOrEqual(20); // 23 before the four sleep agents became one
   });
 
   it('no agent preloads both the full skill and agent-core', () => {
@@ -157,11 +158,17 @@ describe('agent bodies only claim the skill they actually preload', () => {
 });
 
 describe('every reference citation in an agent resolves to a real heading', () => {
-  const citations = AGENTS.flatMap((a) => [...a.content.matchAll(CITATION)].map((m) => ({
-    agent: a.path,
-    file: m[1] === 'SKILL.md' ? join('skill', 'SKILL.md') : join('skill', m[1]),
-    heading: m[2],
-  })));
+  // The four sleep specialists are V1's (plan hafiza-v2-ayar): they ship with, and cite, the V1
+  // skill text (assets/memory-v1/skill), never the V2 skill a V2 brain installs beside them.
+  const V1_AGENT = /(^|\/)sleep-(tasks|state|product|learn)\.md$/;
+  const citations = AGENTS.flatMap((a) => [...a.content.matchAll(CITATION)].map((m) => {
+    const skill = V1_AGENT.test(a.path) ? join('assets', 'memory-v1', 'skill') : 'skill';
+    return {
+      agent: a.path,
+      file: m[1] === 'SKILL.md' ? join(skill, 'SKILL.md') : join(skill, m[1]),
+      heading: m[2],
+    };
+  }));
 
   it('agents cite the references they now point to (sanity)', () => {
     expect(citations.length).toBeGreaterThanOrEqual(5);

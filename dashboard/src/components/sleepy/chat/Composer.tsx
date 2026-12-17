@@ -86,6 +86,7 @@ import { persistDraft, readDraft, restoreDraftBody, subscribeDraft, withHeld, ty
 import { Popover } from '../SkillPickerPopover';
 import { ComposerModelPicker } from './model-picker/ComposerModelPicker';
 import { Chevron, ModeMenu, ModeTrigger, ModelMenu, UsageMenu, type AccountOption, type ToolPick } from './ComposerMenus';
+import { useMemoryVersionNumber } from '../../../memory-v1/version';
 import { useAnchoredMenu, MENU_TRIGGER_ATTR } from './useAnchoredMenu';
 import { ConcentricRings } from './UsageRings';
 import type { ComposerHost, ComposerHostModel } from './composerHost';
@@ -736,6 +737,8 @@ export function Composer({
   // whichever chip the user last touched.
   const { vault, bus } = useVaultId();
   const { t } = useI18n();
+  // Memory V1 (plan hafiza-v2-ayar): the mode chip and menu show this project's brief versions.
+  const memoryVersion = useMemoryVersionNumber();
   // Re-read on every render (the pane re-renders on every applied event — see ChatPane): this
   // is the live conversation model, not a snapshot.
   const conv = session.getModel();
@@ -3324,6 +3327,7 @@ export function Composer({
             bypassReloads={!session.tool && !idle}
             hidePermission={hidePermission || !!agent}
             close={menu.close}
+            memoryVersion={memoryVersion}
           />
         </div>
       )}
@@ -3656,6 +3660,7 @@ export function Composer({
             memberLabel={memberLabel}
             open={menu.open === 'mode'}
             onToggle={toggleMode}
+            memoryVersion={memoryVersion}
           />
         )}
 

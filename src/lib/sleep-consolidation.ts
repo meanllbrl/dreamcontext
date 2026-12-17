@@ -166,8 +166,8 @@ export interface SleepState {
   /**
    * Where automation-output consumption actually stands (SL-9). Absent on older
    * files, which read as `last_consolidated_at` (see `outputsBoundary`). It
-   * advances only when the cycle consumed the outputs (sleep-product ran) or
-   * nothing was pending; a cycle that skipped sleep-product leaves it put, so
+   * advances only when the cycle consumed the outputs (the coordinator's Product section ran) or
+   * nothing was pending; a cycle that skipped it leaves it put, so
    * the outputs surface again next time instead of being marked read unread.
    */
   outputs_consumed_at?: string | null;
@@ -205,6 +205,11 @@ export interface SleepState {
    * generateSnapshot reads this READ-ONLY — it never writes it.
    */
   pendingMigrationNotices: string[];
+  /** When the newest notices were queued: `sleep start` keeps them until a human session's start showed them. */
+  pendingMigrationNoticesAt?: string;
+  /** When a human session's start last showed the pending notices (the SessionStart hook writes it;
+   *  spawned sessions, Super children and app helpers never do). */
+  pendingMigrationNoticesShownAt?: string;
   /**
    * Slugs of the tasks THIS cycle has filed under the task-filing bar — what
    * the per-cycle cap (`sleep.maxNewTasksPerCycle`) counts.
@@ -1099,9 +1104,9 @@ export function outputsBoundary(state: Pick<SleepState, 'last_consolidated_at' |
 
 /**
  * Where the consumption boundary goes when a cycle closes (SL-9).
- *  - sleep-product ran, or nothing was pending → the cycle's epoch (falling back
+ *  - the coordinator ran, or nothing was pending → the cycle's epoch (falling back
  *    to now): an output written DURING the cycle surfaces again next time.
- *  - outputs were pending and sleep-product did not run → it stays where it was,
+ *  - outputs were pending and the coordinator did not run → it stays where it was,
  *    so they are offered again. A boundary that was never set (`null`, no cycle
  *    ever completed) takes `nowISO`, the old first-cycle behaviour: there was
  *    nothing pending under it anyway.

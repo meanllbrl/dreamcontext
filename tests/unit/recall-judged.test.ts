@@ -1,10 +1,19 @@
+import { mkdirSync as mkdirForMark } from 'node:fs';
+import { join as joinForMark } from 'node:path';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
+
+/** This suite expects the new memory (plan hafiza-v2-ayar): its brain carries the V2 mark. */
+function markMemoryV2(contextRoot: string): void {
+  mkdirForMark(joinForMark(contextRoot, 'core'), { recursive: true });
+  writeMemoryV2Mark(contextRoot, { by: 'test' });
+}
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildCorpus, docKey } from '../../src/lib/recall.js';
 import {
-  DELIVER_MIN, PICK_PROMPT_SHIPPED, PICK_PROMPT_V3, confidencePrompt, decide, parsePicks, parseReasons, pickPrompt, picksToKeys, runJudge,
+  DELIVER_MIN, PICK_PROMPT_SHIPPED, PICK_PROMPT_V3, confidencePrompt, withNewerWins, decide, parsePicks, parseReasons, pickPrompt, picksToKeys, runJudge,
   type JudgeCall, type JudgeCandidate,
 } from '../../src/lib/recall-judge.js';
 import { judgedRecall, nothingNew } from '../../src/lib/recall-judged.js';
@@ -34,6 +43,7 @@ beforeEach(() => {
   home = join(dir, 'home');
   mkdirSync(join(root, 'knowledge', 'patterns'), { recursive: true });
   mkdirSync(home, { recursive: true });
+  markMemoryV2(root);
   const doc = (slug: string, body: string) => writeFileSync(join(root, 'knowledge', `${slug}.md`), `---\nname: ${slug}\ndescription: about ${slug}\ntags: []\n---\n## Part\n${body}\n`);
   doc('checkout-flow', 'checkout flow payment provider webhook retries');
   doc('checkout-copy', 'checkout page copy and button text');
@@ -48,8 +58,8 @@ function stub(text: string, seen: string[] = []): typeof runJudge {
 }
 
 describe('the judge prompt and parser', () => {
-  it('ships v3 with the helps level split by confidence, every other line unchanged', () => {
-    expect(PICK_PROMPT_SHIPPED).toBe(confidencePrompt(PICK_PROMPT_V3));
+  it('ships v3 with the helps level split by confidence and the newer-wins line, every other line unchanged', () => {
+    expect(PICK_PROMPT_SHIPPED).toBe(withNewerWins(confidencePrompt(PICK_PROMPT_V3)));
     expect(PICK_PROMPT_SHIPPED).toContain('0.5 = might help');
     expect(PICK_PROMPT_SHIPPED).toContain('{"<id>": 2|1|0.5, ...}');
     expect(PICK_PROMPT_SHIPPED).not.toContain('  1 = helps: relevant and useful');

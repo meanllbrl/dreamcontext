@@ -896,15 +896,31 @@ export function deriveRule(rec: RuleRecord, now: Date = new Date()): RuleView {
     audience: [],
     ...(rec.scope === 'person' && rec.person ? { person: rec.person } : {}),
   };
+  // A migration's paths or audience yield to any a person or sleep set, and its undo resets only what
+  // that run set (plan hafiza-uyum-goc D8): who set each field so far.
+  const setBy: { paths: string | null; audience: string | null } = { paths: null, audience: null };
+  const human: { paths: boolean; audience: boolean } = { paths: false, audience: false };
+  const takes = (field: 'paths' | 'audience', run: string | undefined): boolean => {
+    const undone = typeof run === 'string' && run.startsWith('undo-migrate-') ? run.slice('undo-'.length) : null;
+    if (typeof run === 'string' && run.startsWith('migrate-')) {
+      if (human[field]) return false;
+    } else if (undone) {
+      if (setBy[field] !== undone) return false;
+    } else {
+      human[field] = true;
+    }
+    setBy[field] = run ?? '';
+    return true;
+  };
   const applyTags = (e: RuleEvent): void => {
-    if (Array.isArray(e.paths)) v.paths = e.paths.filter((p): p is string => typeof p === 'string');
+    if (Array.isArray(e.paths) && takes('paths', e.run)) v.paths = e.paths.filter((p): p is string => typeof p === 'string');
     if (typeof e.key === 'string') v.key = e.key;
     if (typeof e.loadWhen === 'string') v.loadWhen = e.loadWhen;
     if (typeof e.always === 'boolean') v.always = e.always;
     if (e.severity === 'critical' || e.severity === 'high' || e.severity === 'normal' || e.severity === 'low') v.severity = e.severity;
     if (typeof e.learnedBy === 'string') v.learnedBy = e.learnedBy;
     if (Array.isArray(e.links)) v.links = e.links.filter((l): l is MemoryLink => !!l && typeof l === 'object' && typeof l.id === 'string' && (l.kind === 'same' || l.kind === 'contradicts' || l.kind === 'supersedes'));
-    if (Array.isArray(e.audience)) v.audience = [...new Set(e.audience.filter(isAgentKind))];
+    if (Array.isArray(e.audience) && takes('audience', e.run)) v.audience = [...new Set(e.audience.filter(isAgentKind))];
     if (typeof e.moved_from === 'string') v.moved_from = e.moved_from;
     if (Array.isArray(e.pending_supersedes)) v.pending_supersedes = e.pending_supersedes.filter((id): id is string => typeof id === 'string');
   };

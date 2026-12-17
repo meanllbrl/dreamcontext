@@ -205,6 +205,10 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/agents/work/select': deny('laptop-only: a member\'s hook asks the running app'),
   'POST /api/recall/prompt': deny('laptop-only: an agent hook on this Mac hands its prompt recall to the running app (the phone has GET /api/recall)'),
   'GET /api/recall/options': deny(SETTINGS),
+  // Memory version (plan hafiza-v2-ayar): the requires bar reads it on every surface; the move is pressed in Settings.
+  'GET /api/memory/version': allow(READ),
+  'POST /api/memory/v2': deny(SETTINGS),
+  'POST /api/memory/v2/claim': deny(SETTINGS),
   'GET /api/recall/cloud/status': deny(SETTINGS),
   'POST /api/recall/cloud/key': deny(SECRET),
   'POST /api/recall/cloud/key/copy-voice': deny(SECRET),

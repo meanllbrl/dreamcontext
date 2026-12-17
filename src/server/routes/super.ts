@@ -1907,14 +1907,48 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
 /** What `delegate --migration` may not be combined with: the server builds the whole job. */
 const MIGRATION_REFUSED_ARGS = ['prompt', 'from', 'worktree', 'slug', 'succeeds', 'mcp', 'tool'] as const;
 
+/** What a migration start answers: the verb's own status and JSON body (one result sink, C5). */
+export interface MigrationChildResult { status: number; json: Record<string, unknown> }
+
 /**
- * `super delegate --migration` (task her-ozellik-eski-kullaniciyi-..., C4): main Super only. The
- * server re-reads due work from the installed CLI, refuses while a migration child is live,
- * starting or held (`migration_busy`) or when nothing is due (`no_migration_due`), and starts ONE
- * child in this project (no worktree, Develop) whose prompt it builds from a constant plus the due
- * ids. Nothing the Super typed reaches the child's prompt.
+ * The main Super as a server-side caller (plan hafiza-v2-ayar D7): the record's session, its live
+ * window token and identity. Null when the main Super is off or no window holds it now.
  */
-async function delegateMigration(c: SuperCaller, b: Record<string, unknown>, res: ServerResponse, root: string): Promise<void> {
+export async function mainSuperCaller(root: string): Promise<SuperCaller | null> {
+  let state: SuperState;
+  try { state = await readSuperState(root, superSanitizeOpts()); } catch { return null; }
+  if (!state.enabled || !state.session) return null;
+  const token = superTokenOfSession(state.session);
+  const who = token ? identityOf(token) : null;
+  if (!token || !who || who.mode !== 'super') return null;
+  if (resolve(who.contextRoot) !== resolve(root)) return null;
+  return { token, who, superId: 'main', state };
+}
+
+/**
+ * The core of `super delegate --migration` (task her-ozellik-eski-kullaniciyi-..., C4), returning
+ * its answer instead of writing it: the Super's verb (`delegateMigration`) writes it to the HTTP
+ * response, and the server starts the memory V2 settle session with it after a press (plan
+ * hafiza-v2-ayar D7), with a caller built from the main Super's session (`mainSuperCaller`).
+ * Main Super only. The server re-reads due work from the installed CLI, refuses while a migration
+ * child is live, starting or held (`migration_busy`) or when nothing is due (`no_migration_due`),
+ * and starts ONE child in this project (no worktree, Develop) whose prompt it builds from a constant
+ * plus the due ids. Nothing the Super typed reaches the child's prompt. `server`: started by the
+ * server, not in a Super turn, so no owner message is its origin.
+ */
+export async function startMigrationChild(root: string, c: SuperCaller, b: Record<string, unknown> = {}, opts: { server?: boolean } = {}): Promise<MigrationChildResult> {
+  let status = 0;
+  let json: Record<string, unknown> = {};
+  const sink = {
+    writeHead: (st: number) => { status = st; return sink; },
+    setHeader: () => sink,
+    end: (body?: string) => { try { json = JSON.parse(body ?? '{}') as Record<string, unknown>; } catch { json = {}; } },
+  } as unknown as ServerResponse;
+  await migrationStart(c, b, sink, root, opts.server === true);
+  return { status: status || 500, json };
+}
+
+async function migrationStart(c: SuperCaller, b: Record<string, unknown>, res: ServerResponse, root: string, server: boolean): Promise<void> {
   if (c.superId !== 'main') { refuse(res, 403, 'main_only', 'only the project\'s Super Agent starts the migration session'); return; }
   const mixed = MIGRATION_REFUSED_ARGS.filter((k) => b[k] !== undefined && b[k] !== false && b[k] !== '');
   if (mixed.length) { refuse(res, 400, 'invalid_args', `--migration builds the whole job; drop ${mixed.map((k) => `--${k}`).join(', ')}`); return; }
@@ -1934,7 +1968,7 @@ async function delegateMigration(c: SuperCaller, b: Record<string, unknown>, res
   const job: Job = { ...parsed.job, migration: due.map((d) => d.id) };
   const note = b.note === undefined ? undefined : cleanPadText(b.note);
   if (note === '') { refuse(res, 400, 'invalid_args', '--note is one line of text'); return; }
-  const origin = jobOrigin(c, b);
+  const origin: { ref?: string; error?: string } = server ? {} : jobOrigin(c, b);
   if (origin.error) { refuse(res, 400, 'invalid_args', origin.error); return; }
   // Marked starting with no await since the busy check: a second call refuses `migration_busy`.
   noteMigrationStarting(root, Date.now() + delegateAnswerMs + delegateLateMs + 2 * delegateGraceMs + delegateMarginMs);
@@ -1944,6 +1978,12 @@ async function delegateMigration(c: SuperCaller, b: Record<string, unknown>, res
     // Still pending in the window (landLate clears it), else the record or the pool covers it now.
     if (!(startingJobs.get(superKey(root, c.superId)) ?? []).some((j) => j.migration?.length && j.holdUntil > Date.now())) clearMigrationStarting(root);
   }
+}
+
+/** `super delegate --migration`: the Super's verb, a thin wrapper over {@link startMigrationChild}. */
+async function delegateMigration(c: SuperCaller, b: Record<string, unknown>, res: ServerResponse, root: string): Promise<void> {
+  const r = await startMigrationChild(root, c, b);
+  sendJson(res, r.status, r.json);
 }
 
 /**

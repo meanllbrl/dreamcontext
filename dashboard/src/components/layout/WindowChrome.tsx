@@ -36,6 +36,8 @@ import { Part, partNow } from '../../lib/parts';
 import { threadsTargetFromHash, type ThreadsTarget } from '../threads/threadsModel';
 import { markProjectSwitch } from '../../lib/projectSwitchPage';
 import { UpgradeRelaunchBanner } from './UpgradeRelaunchBanner';
+import { RequiresUpdateBanner } from './RequiresUpdateBanner';
+import { requestUpdateCheck } from '../../lib/updateCheckRequest';
 import { HandsfreeButton } from '../handsfree/HandsfreeButton';
 import { isMacPhoneSurface } from '../../lib/phoneSurface';
 import { COARSE_POINTER_QUERY, readIsMobile, useIsMobile, useRemoteDesktop } from '../../hooks/useIsMobile';
@@ -1824,6 +1826,14 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     return result;
   }, [activate, addTab, deviceShell, glass, gate, mountForPrepare]);
 
+  // The team bar's Update (plan hafiza-v2-ayar D9b): Settings › General of the project on screen,
+  // where the Software update card runs its check, as the app menu's Check for Updates does.
+  const openSoftwareUpdate = useCallback(() => {
+    if (!activeVault) return;
+    requestUpdateCheck();
+    void queueDrawerIntent(activeVault, { kind: 'page', page: 'settings', id: 'general' });
+  }, [activeVault, queueDrawerIntent]);
+
   /* ── Navigation B (C1-C3): the window owns back/forward, recent places and last items ── */
 
   const [navRev, setNavRev] = useState(0);
@@ -2305,6 +2315,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
           <div className="window-chrome-banners" ref={bannersRef}>
             <UpgradeRelaunchBanner />
             <StaleServerBanner />
+            <RequiresUpdateBanner vault={activeVault || null} onUpdate={openSoftwareUpdate} />
           </div>
           {/* The glass face draws no title bar (D2): its jobs live in the glass headers. */}
           {/* Desk chrome is a part (lib/parts.ts): the phone's glass face never draws it. */}
@@ -2522,6 +2533,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
         <div className="window-chrome-banners" ref={bannersRef}>
           <UpgradeRelaunchBanner />
           <StaleServerBanner />
+          <RequiresUpdateBanner vault={activeVault || null} onUpdate={openSoftwareUpdate} />
         </div>
 
         {/*

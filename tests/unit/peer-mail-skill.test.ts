@@ -147,7 +147,7 @@ describe('peer mail — sleep boundary is stated where sleep reads it', () => {
     // The two directories look alike and only one was ever a digest stream. Without
     // this line a sleep run consolidates one side of a conversation into a project fact.
     expect(SLEEP_MD).toContain('`state/.peer-mail/` is correspondence between projects, not a digest');
-    expect(SLEEP_MD).toContain('no sleep specialist drains, consolidates or deletes it');
+    expect(SLEEP_MD).toContain('the coordinator never drains, consolidates or deletes it');
   });
 
   it('no longer ships the retired sleep-federation agent', () => {

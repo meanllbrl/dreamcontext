@@ -74,6 +74,9 @@ export const QUERY_KINDS: readonly QueryKindEntry[] = [
   on(['sleep-auto'], '/sleep', { vault: ['vault'] }),
   on(['sleep-eval-labels'], '/sleep-eval', { vault: ['vault'] }),
   on(['sleep-specialist-defaults'], '/sleep', { vault: ['vault'] }),
+  // Memory version (plan hafiza-v2-ayar): the card follows a press on its own interval, the bar re-reads on its own timer.
+  out(['memory-version'], 'memory version', OWN_JOB),
+  out(['memory-version-bar'], 'memory version', 'the requires bar re-reads the mark on its own timer; no file kind numbers the mark'),
   on(['config'], '/config', { vault: ['vault'] }),
   on(['federation'], '/federation', { vault: ['vault'] }),
   on(['connections'], '/connections', { vault: ['vault'], global: ['connections', 'vaults'] }),

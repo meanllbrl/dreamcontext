@@ -4,6 +4,15 @@
  * the morning report lines, the keyword classifier, the primal patterns and the trial script.
  * Fictional vaults, slugs and ids; a fake HOME per test.
  */
+import { mkdirSync as mkdirForMark } from 'node:fs';
+import { join as joinForMark } from 'node:path';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
+
+/** This suite expects the new memory (plan hafiza-v2-ayar): its brain carries the V2 mark. */
+function markMemoryV2(contextRoot: string): void {
+  mkdirForMark(joinForMark(contextRoot, 'core'), { recursive: true });
+  writeMemoryV2Mark(contextRoot, { by: 'test' });
+}
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -96,6 +105,7 @@ function makeVault(name: string, opts: { mate?: boolean } = {}): Vault {
   const project = join(tmp, name);
   const root = join(project, '_dream_context');
   mkdirSync(join(root, 'core'), { recursive: true });
+  markMemoryV2(root);
   mkdirSync(join(root, 'knowledge'), { recursive: true });
   mkdirSync(join(root, 'people'), { recursive: true });
   writeFileSync(join(root, 'core', '0.soul.md'), SOUL);
@@ -210,6 +220,33 @@ describe('memory tag', () => {
     const u = tagRecord(v.root, friday.id, { paths: ['design/nope'], home });
     expect(u.code).toBe(1);
     expect(u.lines.join('\n')).toContain('engineering/');
+  });
+
+  it('a curator rewrite carries a tagged bullet: the worker\'s lines clear the orphan (plan hafiza-uyum-goc criterion 4)', async () => {
+    const { checkMemoryIndex } = await import('../../src/cli/commands/doctor.js');
+    const orphans = (): boolean => checkMemoryIndex(v.root, home).some((r) => r.code === 'doctor/memory-orphan-tags');
+    const v = makeVault('v');
+    const gate = personGate(v.root, home);
+    const old = buildMemoryIndex(v.root, { gate, home }).records.find((r) => r.title === 'Reports lead with the number')!;
+    expect(tagRecord(v.root, old.id, { paths: ['communication/owner'], run: 'sleep-c4', home }).code).toBe(0);
+    // Before the edit: read the old bullet's event paths.
+    const paths = readMemoryTags(v.root, gate).get(old.id)!.paths!;
+    // The curator compresses the bullet: its id changes, its tag now names no bullet.
+    const mem = join(v.root, 'core', '2.memory.md');
+    writeFileSync(mem, read(mem).replace('- **Reports lead with the number** (2026-01-02)', '- **Reports open on the number**'));
+    resetMemoryIndexMemo();
+    expect(orphans()).toBe(true);
+    // After it: tag the new bullet, retire the old id (it names no bullet any more).
+    const now = buildMemoryIndex(v.root, { gate, home }).records.find((r) => r.title === 'Reports open on the number')!;
+    expect(tagRecord(v.root, now.id, { paths, home }).code).toBe(0);
+    const removed = tagRecord(v.root, old.id, { remove: true, home });
+    expect(removed.code).toBe(0);
+    expect(removed.lines[0]).toMatch(/^UNTAGGED/);
+    resetMemoryIndexMemo();
+    expect(orphans()).toBe(false);
+    expect(readMemoryTags(v.root, gate).get(now.id)?.paths).toEqual(paths);
+    // An id that never had a tag is still refused.
+    expect(tagRecord(v.root, 'b-zzzzzzzzzz', { remove: true, home }).code).toBe(1);
   });
 
   it('is idempotent: the same paths again write nothing', () => {

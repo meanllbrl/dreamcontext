@@ -33,8 +33,11 @@ whatever shape accreted. So derive the target shape from the live system, never 
 
 - `dreamcontext taxonomy vocab` — the canonical tag vocabulary every file's tags must match.
 - `dreamcontext taxonomy audit` — off-vocabulary tags already flagged, read-only.
-- The installed `dreamcontext` SKILL.md + `references/` — folder conventions, the core ceiling,
-  the feature-vs-knowledge rule, status vocab.
+- The installed `dreamcontext` SKILL.md + `references/` — folder conventions, the core ceiling
+  (~4,000 characters per core file: the snapshot still prints the soul and memory as prose), the
+  feature-vs-knowledge rule, status vocab, and where each kind of knowledge lives (§ Memory &
+  Knowledge, "Homes").
+- The rule store, read-only: `dreamcontext learn list --project`, `dreamcontext guide <path>`.
 - `_dream_context/core/0.soul.md` + `_dream_context/people/<active>.md` — project-specific
   principles/constraints (e.g. a tightened line cap, naming vocabulary,
   single-source-of-truth rules). The active person's constitution is the one that governs
@@ -70,6 +73,12 @@ Produce **reorg findings** a worker could execute without guessing. Your domain 
   propose re-typing an objective into a feature/knowledge file (or vice versa) without flagging it
   as a PO decision. `knowledge/roadmap/board.md` is AUTO-GENERATED (`dreamcontext roadmap`) —
   never a MERGE/COMPRESS target; exclude it from findings.
+- **Records and rules are sleep's.** `core/records.jsonl`, `core/RULES.json`,
+  `core/memory-tags.json` and the generated rule views (`generated: true`) are never a
+  MOVE/MERGE/COMPRESS/RETIRE target. A `2.memory.md` decision bullet may be proposed as
+  RE-TYPE → record (`memory write --kind decision --supersedes <bullet id> --because "<why>"`). A rule written into
+  the soul or a knowledge file (not his words through `learn`) is an open question for the report,
+  never a move into the rule store.
 
 **`features`** — reconcile `status` against reality (shipped work still `in_progress`?),
 RENAME to current vocabulary, dedup vs knowledge, flag stale/abandoned. Status vocab is read

@@ -31,8 +31,12 @@ import {
 } from './memory-record.js';
 import { readRuleRecords } from './memory-rules-channel.js';
 import { readMemoryTags, MEMORY_TAGS_REL, type MemoryTag } from './memory-tags.js';
-import { isSafePersonSlug } from './people-store.js';
-import { personGate } from './person-gate.js';
+import { bulletSuperseded, loadFold, RECORDS_REL, recordsDamageLine, type Fold, type LiveRecord } from './records-store.js';
+import { hasPeopleLayout, isSafePersonSlug, listPeople } from './people-store.js';
+import { personGate, projectOwnerSlug } from './person-gate.js';
+import { mayActOnAlert } from './memory-place.js';
+import { isMemoryV2 } from './memory-version.js';
+import * as v1 from './memory-v1/memory-index.js';
 
 export interface MemoryIndexOpts { gate: string | null; home?: string; now?: Date }
 
@@ -176,7 +180,7 @@ function readTags(contextRoot: string, gate: string | null, notes: string[]): Ma
 
 function bulletRecords(
   contextRoot: string, rel: string, scope: MemoryScope, kind: 'soul' | 'memory' | 'person',
-  tags: ReturnType<typeof readTags>, realRoot: string | null, notes: string[],
+  tags: ReturnType<typeof readTags>, realRoot: string | null, notes: string[], fold: Fold | null = null,
 ): MemoryRecord[] {
   const { text, why } = readVaultFile(contextRoot, rel, realRoot);
   if (why) notes.push(why);
@@ -188,6 +192,8 @@ function bulletRecords(
     if (tag && tag.file !== rel) notes.push(`${id}: its tag names ${tag.file}, the bullet is in ${rel}`);
     const t = tag ? checkTagging(id, tag, notes) : { paths: [], unknownPaths: [], links: [] } as Tagging;
     const type: MemoryType = kind === 'memory' ? 'decision' : kind === 'person' ? 'identity' : soulBulletType(b.heading, b.text);
+    // A bullet a live record replaced (C4, D7): its status comes from the store's fold, never the sidecar.
+    const sup = bulletSuperseded(fold, id, b.text) ? fold!.supersededBullets.get(id) : undefined;
     out.push(makeRecord({
       id,
       title: bulletTitle(b.text),
@@ -200,8 +206,65 @@ function bulletRecords(
       always: t.always ?? false,
       links: t.links,
       source: { file: rel, ...(b.heading ? { anchor: b.heading } : {}) },
-      status: 'active',
+      status: sup ? 'superseded' : 'active',
       text: b.text,
+      ...(sup?.by ? { supersededBy: sup.by } : {}),
+    }));
+  }
+  return out;
+}
+
+/** The record kinds as the index's types (C4): fact/value → reference, decision → decision, check/alert → check. */
+function liveType(r: LiveRecord): MemoryType {
+  if (r.kind === 'decision') return 'decision';
+  if (r.kind === 'check' || r.kind === 'alert') return 'check';
+  return 'reference';
+}
+
+/** The fold's records as index records, gated: a person's record only for that person (C4 readers). */
+/** Who a person alert reaches on this brain (D11): the roster and its owner, read the way `mayActOnAlert` reads them. */
+export interface AlertWho { roster: boolean; ownerSlug: string | null }
+
+export function alertWhoOf(contextRoot: string): AlertWho {
+  let roster = true;
+  try { roster = hasPeopleLayout(contextRoot) && listPeople(contextRoot).length > 0; } catch { roster = true; }
+  let ownerSlug: string | null = null;
+  try { ownerSlug = projectOwnerSlug(contextRoot); } catch { ownerSlug = null; }
+  return { roster, ownerSlug };
+}
+
+export function liveIndexRecords(fold: Fold, gate: string | null, who: AlertWho = { roster: true, ownerSlug: null }): MemoryRecord[] {
+  const out: MemoryRecord[] = [];
+  for (const r of fold.records.values()) {
+    let scope: MemoryScope = 'project';
+    if (r.scope.startsWith('person:')) {
+      const slug = r.scope.slice('person:'.length);
+      if (!gate || slug !== gate) continue;
+      scope = `person:${slug}`;
+    } else if (r.scope !== 'project') continue;
+    // An alert for one person reaches only that person's index.
+    // The same rule as `memory raise|resolve` and the core: `person:owner` is the roster's owner, a rosterless brain's every session.
+    if (r.kind === 'alert' && r.alert?.for.startsWith('person:')
+      && !mayActOnAlert(r.alert.for, { interactive: true, why: 'the index' }, { roster: who.roster, gate, ownerSlug: who.ownerSlug, closedHint: null }).ok) continue;
+    const { known, unknown } = splitPaths(r.paths);
+    out.push(makeRecord({
+      id: r.id,
+      title: bulletTitle(r.text),
+      key: r.key,
+      paths: known,
+      unknownPaths: unknown,
+      type: liveType(r),
+      scope,
+      learnedBy: r.by,
+      severity: 'normal',
+      always: false,
+      links: r.supersedes ? [{ kind: 'supersedes', id: r.supersedes }] : [],
+      source: { file: RECORDS_REL, anchor: r.id, at: r.writtenAt },
+      status: r.status === 'superseded' ? 'superseded' : r.status === 'resolved' ? 'archived' : 'active',
+      text: r.text,
+      confidence: r.confidence,
+      lastConfirmedAt: r.lastConfirmedAt,
+      ...(r.supersededBy ? { supersededBy: r.supersededBy } : {}),
     }));
   }
   return out;
@@ -248,17 +311,28 @@ function fileRecord(contextRoot: string, rel: string, realRoot: string | null, n
 
 /** Every record of the gated layers (C1, decision 4). Never throws: a broken source becomes one record-less note in `notes`. */
 export function buildMemoryIndex(contextRoot: string, opts: MemoryIndexOpts): { records: MemoryRecord[]; notes: string[] } {
+  // Memory V1 (plan hafiza-v2-ayar): 8a99127b4's index, which never loads the records fold.
+  if (!isMemoryV2(contextRoot)) return v1.buildMemoryIndex(contextRoot, opts);
   const notes: string[] = [];
   const records: MemoryRecord[] = [];
   const realRoot = realRootOf(contextRoot);
   if (!realRoot) return { records, notes: ['the vault cannot be resolved: nothing indexed'] };
   const gate = opts.gate && isSafePersonSlug(opts.gate) ? opts.gate : null;
   const tags = readTags(contextRoot, gate, notes);
+  let fold: Fold | null = null;
   try {
-    records.push(...bulletRecords(contextRoot, SOUL_REL, 'project', 'soul', tags, realRoot, notes));
-    records.push(...bulletRecords(contextRoot, MEMORY_REL, 'project', 'memory', tags, realRoot, notes));
+    const loaded = loadFold(contextRoot);
+    fold = loaded.fold;
+    const damage = recordsDamageLine(loaded.read);
+    if (damage) notes.push(damage);
+  } catch (e) {
+    notes.push(`${RECORDS_REL} could not be folded (${(e as Error).message}): live records are not indexed`);
+  }
+  try {
+    records.push(...bulletRecords(contextRoot, SOUL_REL, 'project', 'soul', tags, realRoot, notes, fold));
+    records.push(...bulletRecords(contextRoot, MEMORY_REL, 'project', 'memory', tags, realRoot, notes, fold));
     const person = personFileRel(gate);
-    if (person) records.push(...bulletRecords(contextRoot, person, `person:${gate}`, 'person', tags, realRoot, notes));
+    if (person) records.push(...bulletRecords(contextRoot, person, `person:${gate}`, 'person', tags, realRoot, notes, fold));
   } catch (e) {
     notes.push(`prose bullets could not be indexed (${(e as Error).message})`);
   }
@@ -269,6 +343,7 @@ export function buildMemoryIndex(contextRoot: string, opts: MemoryIndexOpts): { 
   } catch (e) {
     notes.push(`the rule stores could not be read (${(e as Error).message}): rules are not indexed`);
   }
+  if (fold) records.push(...liveIndexRecords(fold, gate, alertWhoOf(contextRoot)));
   for (const rel of fileRels(contextRoot)) {
     try {
       const r = fileRecord(contextRoot, rel, realRoot, notes);
@@ -290,12 +365,28 @@ export function buildMemoryIndex(contextRoot: string, opts: MemoryIndexOpts): { 
 
 /** The soul's bullet records alone (the corpus indexes the soul per bullet once a record is tagged). Never throws. */
 export function soulBulletRecords(contextRoot: string, gate: string | null): MemoryRecord[] {
+  if (!isMemoryV2(contextRoot)) return v1.soulBulletRecords(contextRoot, gate);
   try {
     const notes: string[] = [];
     const realRoot = realRootOf(contextRoot);
     if (!realRoot) return [];
     const g = gate && isSafePersonSlug(gate) ? gate : null;
-    return bulletRecords(contextRoot, SOUL_REL, 'project', 'soul', readTags(contextRoot, g, notes), realRoot, notes);
+    let fold: Fold | null = null;
+    try { fold = loadFold(contextRoot).fold; } catch { fold = null; }
+    return bulletRecords(contextRoot, SOUL_REL, 'project', 'soul', readTags(contextRoot, g, notes), realRoot, notes, fold);
+  } catch { return []; }
+}
+
+/** The texts of the `2.memory.md` bullets whose ids are in `ids` (the ones a live record replaced). Never throws. */
+export function soulOrMemoryBulletTexts(contextRoot: string, _gate: string | null, ids: ReadonlySet<string>, fold?: Fold | null): string[] {
+  try {
+    const realRoot = realRootOf(contextRoot);
+    if (!realRoot || ids.size === 0) return [];
+    const { text } = readVaultFile(contextRoot, MEMORY_REL, realRoot);
+    if (text === null) return [];
+    return splitBullets(text)
+      .filter((b) => { const id = bulletId(MEMORY_REL, b.heading, b.lead, b.ordinal); return ids.has(id) && (!fold || bulletSuperseded(fold, id, b.text)); })
+      .map((b) => b.text);
   } catch { return []; }
 }
 
@@ -420,7 +511,7 @@ export function bumpMemoryIndexKey(contextRoot: string, home: string = homedir()
 /** mtime + size of every source the index reads: a change to any of them rebuilds the answer. */
 function sourceSignature(contextRoot: string, gate: string | null, home: string): string {
   const files = [
-    SOUL_REL, MEMORY_REL, MEMORY_TAGS_REL, 'core/RULES.json',
+    SOUL_REL, MEMORY_REL, MEMORY_TAGS_REL, 'core/RULES.json', RECORDS_REL,
     ...(gate ? [`people/${gate}.md`, `people/${gate}/rules.json`] : []),
     ...fileRels(contextRoot),
   ].map((rel) => join(contextRoot, rel));
@@ -432,7 +523,9 @@ function sourceSignature(contextRoot: string, gate: string | null, home: string)
 }
 
 interface CachedIndex { v: number; key: string; sig: string; gate: string | null; records: MemoryRecord[] }
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
+/** The cache is keyed by engine too: a V1 brain keeps 8a99127b4's version 1, so a move to V2 never reads a V1 answer. */
+function cacheVersionFor(contextRoot: string): number { return isMemoryV2(contextRoot) ? CACHE_VERSION : 1; }
 const memo = new Map<string, CachedIndex>();
 
 function cachedRecords(contextRoot: string, opts: MemoryIndexOpts): MemoryRecord[] {
@@ -440,15 +533,16 @@ function cachedRecords(contextRoot: string, opts: MemoryIndexOpts): MemoryRecord
   const gate = opts.gate && isSafePersonSlug(opts.gate) ? opts.gate : null;
   const key = readKey(contextRoot, home);
   const sig = sourceSignature(contextRoot, gate, home);
+  const version = cacheVersionFor(contextRoot);
   const hit = memo.get(contextRoot);
-  if (hit && hit.key === key && hit.sig === sig && hit.gate === gate) return hit.records;
+  if (hit && hit.v === version && hit.key === key && hit.sig === sig && hit.gate === gate) return hit.records;
   const dir = safeCacheDir(contextRoot, home, false);
   const file = dir ? join(dir, `index-${createHash('sha256').update(gate ?? '').digest('hex').slice(0, 12)}.json`) : null;
   if (file && existsSync(file)) {
     try {
       if (!lstatSync(file).isSymbolicLink()) {
         const raw = JSON.parse(readFileSync(file, 'utf-8')) as CachedIndex;
-        if (raw.v === CACHE_VERSION && raw.key === key && raw.sig === sig && raw.gate === gate && Array.isArray(raw.records)) {
+        if (raw.v === version && raw.key === key && raw.sig === sig && raw.gate === gate && Array.isArray(raw.records)) {
           memo.set(contextRoot, raw);
           return raw.records;
         }
@@ -456,7 +550,7 @@ function cachedRecords(contextRoot: string, opts: MemoryIndexOpts): MemoryRecord
     } catch { /* rebuilt below */ }
   }
   const { records } = buildMemoryIndex(contextRoot, { ...opts, gate });
-  const entry: CachedIndex = { v: CACHE_VERSION, key, sig, gate, records };
+  const entry: CachedIndex = { v: version, key, sig, gate, records };
   memo.set(contextRoot, entry);
   try {
     const d = safeCacheDir(contextRoot, home, true);

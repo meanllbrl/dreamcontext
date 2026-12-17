@@ -23,25 +23,37 @@ export const SLEEP_AGENT_TITLE = 'Sleep';
 
 /**
  * The instruction handed to the spawned Claude Code session. A single line (no
- * newlines — a bare `\n` would submit early in Claude's readline) that runs the
- * project's documented sleep/consolidation flow fully autonomously, mirroring the
- * headless Sleep button's `buildSleepPrompt` on the server (kept concise here since
- * the interactive agent resolves depth itself via `dreamcontext sleep start`).
+ * newlines: a bare `\n` would submit early in Claude's readline) that runs the
+ * project's sleep: `sleep start`, the one sleep-coordinator sub-agent, `sleep done`.
+ * Never a question: anything a person must decide becomes an alert record.
  *
- * The fan-out sentence is load-bearing, not emphasis. Claude Code appends "Do not
+ * The dispatch sentence is load-bearing, not emphasis. Claude Code appends "Do not
  * call the AgentTool unless the user requested it" to every Opus 5 system prompt,
- * which outranks SKILL.md and silently collapsed sleep into inline specialist
- * passes. This text IS the user's turn, so spelling out the dispatch here is what
- * makes the condition true at the one entry point that can't rely on a hook. Keep
- * it in lockstep with `buildSleepPrompt` (server) — pinned by
- * `tests/unit/sleep-subagent-dispatch.test.ts`.
+ * which outranks SKILL.md. This text IS the user's turn, so naming the one sub-agent
+ * here is what makes the condition true at the one entry point that can't rely on a hook.
  */
-// MIRRORS `SLEEP_AGENT_PROMPT` in src/lib/sleep-prompt.ts — the dashboard is a
+// MIRRORS `SLEEP_AGENT_PROMPT` in src/lib/sleep-prompt.ts: the dashboard is a
 // separate Vite package with no import path into the CLI's src/, so the text is
 // hand-copied and `tests/unit/sleep-prompt-mirror.test.ts` fails the build if the
 // two drift. Both the Sleep button and the background auto-sleep dispatcher must
 // ask for the SAME cycle, or a background sleep quietly does something else.
 export const SLEEP_AGENT_PROMPT =
+  'Run a dreamcontext memory consolidation ("sleep") for THIS project now, fully on its own: ' +
+  'never ask a question; anything a person must decide becomes an alert record for them. ' +
+  'Run `dreamcontext sleep start --json`, then dispatch via the Agent tool ' +
+  'exactly one sub-agent, sleep-coordinator, which reviews the sleep packet `sleep start` writes ' +
+  'and may hand one oversized item (a PRD rewrite) to one more sub-agent, ' +
+  'on the model `sleep start` prints for it and with the packet path it prints. I am explicitly ' +
+  'requesting that one sub-agent; do NOT run its review inline in your own context. Then close the ' +
+  'cycle with `dreamcontext sleep done "<one-paragraph summary>"` plus the `--checked` and `--alert` ' +
+  'lines the coordinator returns. When finished, reply with a SHORT Markdown summary of what was consolidated.';
+
+/**
+ * Memory V1 (plan hafiza-v2-ayar): 8a99127b4's prompt, byte for byte. A V1 project's sleep is the
+ * four-specialist fan-out, so its Sleep button must ask for that cycle. Mirrors the V1 copy of
+ * `SLEEP_AGENT_PROMPT` lane A keeps under src/lib/memory-v1/.
+ */
+export const SLEEP_AGENT_PROMPT_V1 =
   'Think hard. Run a full dreamcontext memory consolidation ("sleep") for THIS project ' +
   'now, fully autonomously — do NOT ask any questions. Follow the project\'s dreamcontext ' +
   'sleep flow: pin the epoch with `dreamcontext sleep start`, reconcile the task / changelog ' +
@@ -57,6 +69,11 @@ export const SLEEP_AGENT_PROMPT =
   'each on the model `sleep start` prints for it and with the sleep packet paths it prints (the specialists read the packet instead of rebuilding their input), ' +
   'do NOT run those passes inline in your own ' +
   'context. When finished, reply with a SHORT Markdown summary of what was consolidated.';
+
+/** The prompt for a project on memory `version` (V1 until the project moved). */
+export function sleepAgentPrompt(version: 1 | 2): string {
+  return version === 2 ? SLEEP_AGENT_PROMPT : SLEEP_AGENT_PROMPT_V1;
+}
 
 /** Ask THIS project's Agent surface to open + run a "Sleep" consolidation session. */
 export function runSleepAgent(bus: EventTarget): void {

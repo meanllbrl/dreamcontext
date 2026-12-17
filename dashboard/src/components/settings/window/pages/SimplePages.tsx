@@ -9,6 +9,8 @@ import { SaveMark, useInstantSave } from '../../useInstantSave';
 import { NewLayoutSetting } from '../../NewLayoutSetting';
 import { EcoModeRow } from '../../EcoModeRow';
 import { SleepSettings } from '../../SleepSettings';
+import { useMemoryVersionNumber } from '../../../../memory-v1/version';
+import { memoryKey } from '../../../../memory-v1/i18nKeys';
 import { TaskOverrideEditor } from '../../TaskOverrideEditor';
 import { ConnectionsManager } from '../../ConnectionsManager';
 import { SystemDependencies } from '../../SystemDependencies';
@@ -249,8 +251,10 @@ export function SleepPage({ chip, go }: PageProps) {
   const { t } = useI18n();
   const { data: theses } = useTheses();
   const setLearning = useSetLearningEnabled();
+  // Memory V1 (plan hafiza-v2-ayar): a V1 project titles this group "Helpers", as 8a99127b4 did.
+  const memory = useMemoryVersionNumber();
   const modelRow = (
-    <SettingGroup title={t('shell.sw.sleep.model')}>
+    <SettingGroup title={t(memoryKey('shell.sw.sleep.model', memory))}>
       <SettingRow
         id="slmodel"
         title={t('shell.sw.model')}

@@ -1,3 +1,12 @@
+import { mkdirSync as mkdirForMark } from 'node:fs';
+import { join as joinForMark } from 'node:path';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
+
+/** This suite expects the new memory (plan hafiza-v2-ayar): its brain carries the V2 mark. */
+function markMemoryV2(contextRoot: string): void {
+  mkdirForMark(joinForMark(contextRoot, 'core'), { recursive: true });
+  writeMemoryV2Mark(contextRoot, { by: 'test' });
+}
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -12,7 +21,8 @@ import {
 } from '../../src/lib/sleep-consolidation.js';
 
 /**
- * GET /api/sleep — persisted state + the derived effective-debt trio.
+ * GET /api/sleep — persisted state, the sleep score (D8: `effective_debt` IS the score) and the
+ * session ledger (`ledger_debt`, persisted + provisional) with its pending trio.
  * PATCH /api/sleep — debt + recall_mode (validated against the fixed mode list).
  */
 
@@ -44,6 +54,7 @@ beforeEach(() => {
   tmpDir = join(tmpdir(), `sleep-route-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   contextRoot = join(tmpDir, '_dream_context');
   mkdirSync(join(contextRoot, 'state'), { recursive: true });
+  markMemoryV2(contextRoot);
 });
 
 afterEach(() => {
@@ -64,8 +75,8 @@ function session(id: string, score: number | null) {
   };
 }
 
-describe('GET /api/sleep — effective debt', () => {
-  it('reports effective = persisted when every session is scored', async () => {
+describe('GET /api/sleep — the score and the ledger', () => {
+  it('reports ledger = persisted when every session is scored, and the score as effective_debt', async () => {
     const state = readSleepState(contextRoot);
     state.debt = 25;
     state.sessions = [session('a', 15), session('b', 10)];
@@ -75,7 +86,12 @@ describe('GET /api/sleep — effective debt', () => {
     await handleSleepGet({} as any, res, {}, contextRoot);
     expect(status()).toBe(200);
     expect(body().debt).toBe(25);
-    expect(body().effective_debt).toBe(25);
+    expect(body().ledger_debt).toBe(25);
+    // D8: the bar levels on the sleep score, not the ledger.
+    expect(typeof body().score).toBe('number');
+    expect(body().effective_debt).toBe(body().score);
+    expect(body().trigger).toBe(100);
+    expect(body().auto_enabled).toBe(true);
     expect(body().provisional_debt).toBe(0);
     expect(body().pending_sessions).toBe(0);
   });
@@ -90,7 +106,8 @@ describe('GET /api/sleep — effective debt', () => {
     await handleSleepGet({} as any, res, {}, contextRoot);
     expect(body().pending_sessions).toBe(2);
     expect(body().provisional_debt).toBe(2 * PENDING_SESSION_PROVISIONAL);
-    expect(body().effective_debt).toBe(20 + 2 * PENDING_SESSION_PROVISIONAL);
+    expect(body().ledger_debt).toBe(20 + 2 * PENDING_SESSION_PROVISIONAL);
+    expect(body().effective_debt).toBe(body().score);
     // The persisted ledger is never inflated by the estimate — on disk or in the payload.
     expect(body().debt).toBe(20);
     expect(readSleepState(contextRoot).debt).toBe(20);
@@ -105,7 +122,8 @@ describe('GET /api/sleep — effective debt', () => {
     const { res, body } = makeRes();
     await handleSleepGet({} as any, res, {}, contextRoot);
     expect(body().provisional_debt).toBe(PENDING_PROVISIONAL_CAP);
-    expect(body().effective_debt).toBe(PENDING_PROVISIONAL_CAP);
+    expect(body().ledger_debt).toBe(PENDING_PROVISIONAL_CAP);
+    expect(body().effective_debt).toBe(body().score);
   });
 
   it('PATCH returns the same derived fields as GET', async () => {
@@ -116,7 +134,8 @@ describe('GET /api/sleep — effective debt', () => {
     const { res, body } = makeRes();
     await handleSleepUpdate(makePatchReq({ debt: 12 }), res, {}, contextRoot);
     expect(body().debt).toBe(12);
-    expect(body().effective_debt).toBe(12 + PENDING_SESSION_PROVISIONAL);
+    expect(body().ledger_debt).toBe(12 + PENDING_SESSION_PROVISIONAL);
+    expect(body().effective_debt).toBe(body().score);
     expect(body().pending_sessions).toBe(1);
   });
 });

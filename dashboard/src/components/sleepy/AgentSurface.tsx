@@ -51,7 +51,8 @@ import {
   BypassToggle, Centered, BotMark,
   titleStyle, subStyle, primaryBtn, secondaryBtn,
 } from './AgentSetup';
-import { RUN_SLEEP_AGENT_EVENT, SLEEP_AGENT_TITLE, SLEEP_AGENT_PROMPT } from '../../lib/sleepAgent';
+import { RUN_SLEEP_AGENT_EVENT, SLEEP_AGENT_TITLE, sleepAgentPrompt } from '../../lib/sleepAgent';
+import { useMemoryVersionNumber } from '../../memory-v1/version';
 import { RUN_BRAIN_RESOLVE_EVENT, BRAIN_RESOLVE_TITLE, BRAIN_RESOLVE_PROMPT } from '../../lib/brainResolveAgent';
 import { DELEGATE_AGENT_EVENT, reusableTab, type DelegateAgentDetail } from '../../lib/delegateAgent';
 import { OPEN_SESSION_EVENT, type OpenSessionDetail } from '../../lib/openSession';
@@ -487,6 +488,9 @@ function knownChatMode(v: unknown): ChatMode | undefined {
   // `super` is no picker row, but a roster entry carrying it must stay `super` — never degrade
   // to a Basic tab — so the Super Agent's session is recognised (and kept out of the panes).
   if (v === 'super') return 'super';
+  // Memory V1 (plan hafiza-v2-ayar): a spawn gate, not a label. The V1 and V2 lists
+  // (`chatModeRows(1|2)`) carry the same ids and `disabled` flags and differ only in the shown
+  // version, so either answers alike; one list keeps this a plain function the roster can call.
   return CHAT_MODE_ROWS.some((r) => r.id === v && !r.disabled) ? (v as ChatMode) : undefined;
 }
 
@@ -638,6 +642,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // pinned to. `/agent/capabilities` and `/agent/session-model` stay on the singleton: they are
   // agnostic (machine-level facts / keyed by claudeId), same answer for every instance.
   const scopedApi = useApi();
+  // Memory V1 (plan hafiza-v2-ayar): this project's Sleep button asks for its own memory's cycle,
+  // the four-specialist fan-out on V1 and the one coordinator on V2.
+  const sleepPrompt = sleepAgentPrompt(useMemoryVersionNumber());
   // The Super panel's browser route (W3): stable, since the Browser tab watches per `call`.
   const panelBrowserCall = useCallback((b: Record<string, unknown>) => postPanelBrowser(scopedApi, b), [scopedApi]);
   // The whole surface is mounted once (App.tsx) and toggled between a hidden state and
@@ -3191,7 +3198,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       // it; injecting text would corrupt the active turn (or answer the dialog). (During an
       // in-flight sleep the header button is disabled, so this idle re-issue is the
       // realistic path back in.)
-      resubmitPrompt(existing.id, SLEEP_AGENT_PROMPT);
+      resubmitPrompt(existing.id, sleepPrompt);
       return;
     }
     if (!admitTab()) return;
@@ -3202,13 +3209,13 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     const sleepId = sleepTool ? newClaudeId() : undefined;
     if (sleepId) bindChatTool(sleepId, sleepTool);
     const s = sleepTool
-      ? spawn(bypass, sleepId, false, 'chat', SLEEP_AGENT_PROMPT, '', true, '', false, '', false, DEFAULT_CHAT_MODE, '')
-      : spawn(bypass, undefined, false, claudeKind, SLEEP_AGENT_PROMPT, '', serverCurrent);
+      ? spawn(bypass, sleepId, false, 'chat', sleepPrompt, '', true, '', false, '', false, DEFAULT_CHAT_MODE, '')
+      : spawn(bypass, undefined, false, claudeKind, sleepPrompt, '', serverCurrent);
     setSessionList((prev) => [...prev, { id: s.id, title: SLEEP_AGENT_TITLE, kind: s.kind, bypass: s.bypass, claudeId: s.claudeId }]);
     const pid = nextPaneId();
     setPanes((prev) => [...prev, { id: pid, tabs: [s.id], active: s.id }]);
     setActivePaneId(pid);
-  }, [caps, agentSettings.enabled, sessionList, spawn, bypass, focusSession, serverCurrent, claudeKind, claudeReady, resubmitPrompt, focusedSessionId]);
+  }, [caps, agentSettings.enabled, sessionList, spawn, bypass, focusSession, serverCurrent, claudeKind, claudeReady, resubmitPrompt, focusedSessionId, sleepPrompt]);
 
   // This project's tracker only. A consolidation rewrites one brain; on `window` a single
   // click would start one in every project the chip strip is holding.

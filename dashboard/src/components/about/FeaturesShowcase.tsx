@@ -8,7 +8,8 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { FlowDiagram } from './FlowDiagram';
-import { FEATURES } from './features.data';
+import { FEATURES, featuresFor } from './features.data';
+import { useMemoryVersionNumber } from '../../memory-v1/version';
 import './FeaturesShowcase.css';
 
 /**
@@ -30,9 +31,10 @@ import './FeaturesShowcase.css';
  * (track height → auto, sticky → static) and it reads as a normal tablist showing
  * one panel at a time; reduced-motion drops the slide (opacity only).
  */
-const CORE = FEATURES.filter((f) => f.defaultOpen);
-const MORE = FEATURES.filter((f) => !f.defaultOpen);
-const N = CORE.length;
+// The count is the same on both memories (plan hafiza-v2-ayar): FEATURES_V1 keeps every card's id,
+// order and defaultOpen and changes only the RemSleep card's words. The cards drawn are picked by
+// version inside the component.
+const N = FEATURES.filter((f) => f.defaultOpen).length;
 const STICKY_TOP = 16; // px — must track the `top` on .feat-sticky (var(--space-4))
 const STEP_VH = 62; // viewport-height of scroll allotted per faculty
 const FADE = 0.72; // index-distance at which a panel is fully faded
@@ -42,6 +44,10 @@ const SNAP_EPS = 8; // px tolerance — within this of a faculty centre, don't s
 
 export function FeaturesShowcase(): JSX.Element {
   const [active, setActive] = useState(0);
+  // Memory V1 (plan hafiza-v2-ayar): a V1 project reads 8a99127b4's RemSleep card.
+  const features = featuresFor(useMemoryVersionNumber());
+  const CORE = features.filter((f) => f.defaultOpen);
+  const MORE = features.filter((f) => !f.defaultOpen);
   const baseId = useId();
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const panelRefs = useRef<(HTMLDivElement | null)[]>([]);

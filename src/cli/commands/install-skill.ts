@@ -434,7 +434,8 @@ export function ensureClaudeHooks(projectRoot: string): { added: string[]; updat
 /** The `claudeMdExcludes` entry that keeps app data's CLAUDE.md files out of every session. */
 export const APP_DATA_CLAUDE_MD_EXCLUDE = '**/_dream_context/apps/**';
 
-import { findPackageDir, platformSkillRoot, AGENT_CORE_SKILL } from '../../lib/catalog.js';
+import { findPackageDir, platformSkillRoot, AGENT_CORE_SKILL, memoryTextSource, memoryV1OverlayFile, projectMemoryVersion } from '../../lib/catalog.js';
+import { SLEEP_COORDINATOR_AGENT } from '../../lib/memory-local-half.js';
 import { readFrontmatter } from '../../lib/frontmatter.js';
 import { isCustomizedAgent } from '../../lib/sleep-specialist-frontmatter.js';
 import { DRAW_SKILL, GUARDED_SKILLS, guardedFileSha, installGuardedSpec, type GuardedInstallResult } from '../../lib/core-guarded-skill.js';
@@ -490,6 +491,9 @@ function recordIfManifest(
  * session of its own (the Super's Taşıma child, or `dreamcontext migrations pending`), never at sleep.
  */
 export const RETIRED_CORE_AGENTS = ['sleep-federation', 'review-coordinator', 'sleep-migration'] as const;
+// Plan hafiza-v2-ayar D8: the four sleep specialists (sleep-tasks, sleep-state, sleep-product,
+// sleep-learn) are NOT retired this release. A V2 install keeps them beside sleep-coordinator, because
+// a teammate's 0.50.x sleep still dispatches them; they are pruned in a later release.
 
 /**
  * Delete the installed copy of every retired core agent that is still exactly
@@ -551,6 +555,29 @@ export function pruneRetiredCoreAgents(projectRoot: string, manifest?: Manifest)
 }
 
 /**
+ * Plan hafiza-v2-ayar D8: a V1 install removes the V2-only `sleep-coordinator` agent, so the project's
+ * install equals 8a99127b4's and no longer shows the V2 sign the local-half check reads. Unlike the
+ * retired-agent prune it removes an edited copy too (a kept one would read as V2 on every session
+ * start); a symlink is never followed and is left alone.
+ */
+export function removeSleepCoordinator(projectRoot: string, manifest?: Manifest): string[] {
+  const rel = `.claude/agents/${SLEEP_COORDINATOR_AGENT}.md`;
+  const abs = join(projectRoot, rel);
+  let st;
+  try {
+    st = lstatSync(abs);
+  } catch {
+    return []; // not installed
+  }
+  if (st.isSymbolicLink() || !st.isFile()) {
+    return [chalk.dim(`Left ${rel} alone: it is a symlink or not a file, never followed.`)];
+  }
+  rmSync(abs, { force: true });
+  if (manifest) delete manifest.files[rel];
+  return [`Removed ${rel}: this project runs memory V1, which has no sleep coordinator.`];
+}
+
+/**
  * An agent that shipped in an optional pack until 2026-11-11 and ships from `agents/` since
  * (reviewer, review-*, goal-*, council-*) now lands in every project, including ones that never
  * installed the pack and may hold their own file by that name. Written over only when it is ours:
@@ -593,10 +620,16 @@ export async function installCoreForPlatform(
   platform: PlatformId,
   projectRoot: string,
   manifest?: Manifest,
+  /** Plan hafiza-v2-ayar C3: the memory version whose texts to install; omitted = the project's own. */
+  opts: { memoryVersion?: 1 | 2 } = {},
 ): Promise<{ installed: string[]; notes: string[]; draw: { skillRootRel: string; result: GuardedInstallResult } | null }> {
   const installed: string[] = [];
   const notes: string[] = [];
   let drawInstall: { skillRootRel: string; result: GuardedInstallResult } | null = null;
+  // Plan hafiza-v2-ayar D4/D8: every text V2 changed is taken in the project's memory version. V1 reads
+  // the overlay `assets/memory-v1/<path>` (8a99127b4's bytes) where it has the file, else the main tree.
+  const memVersion = opts.memoryVersion ?? projectMemoryVersion(projectRoot);
+  const src = (relPath: string, main: string): string => memoryTextSource(relPath, main, memVersion);
 
   const skillSource = findPackageFile('skill', 'SKILL.md');
   if (!skillSource) {
@@ -623,7 +656,7 @@ export async function installCoreForPlatform(
   const skillDestDir = join(skillRoot, 'dreamcontext');
   const skillRootRel = relPosix(projectRoot, skillRoot);
   mkdirSync(skillDestDir, { recursive: true });
-  writeFileSync(join(skillDestDir, 'SKILL.md'), readFileSync(skillSource, 'utf-8'), 'utf-8');
+  writeFileSync(join(skillDestDir, 'SKILL.md'), readFileSync(src('skill/SKILL.md', skillSource), 'utf-8'), 'utf-8');
   const coreSkillRel = `${skillRootRel}/dreamcontext/SKILL.md`;
   recordIfManifest(manifest, coreSkillRel, 'core');
   installed.push(platformPrefixed(platform, coreSkillRel));
@@ -640,6 +673,13 @@ export async function installCoreForPlatform(
     const refsDestDir = join(skillDestDir, 'references');
     cpSync(refsSourceDir, refsDestDir, { recursive: true });
     const refFiles = readdirSync(refsSourceDir).filter((f) => f.endsWith('.md'));
+    if (memVersion === 1) {
+      // The overlay's references replace the main tree's copies one by one (same names in both trees).
+      for (const rf of refFiles) {
+        const overlay = memoryV1OverlayFile(`skill/references/${rf}`);
+        if (overlay) writeFileSync(join(refsDestDir, rf), readFileSync(overlay, 'utf-8'), 'utf-8');
+      }
+    }
     for (const rf of refFiles) {
       const refRel = `${skillRootRel}/dreamcontext/references/${rf}`;
       recordIfManifest(manifest, refRel, 'core');
@@ -660,7 +700,7 @@ export async function installCoreForPlatform(
   if (initSkillSource) {
     const initDestDir = join(skillRoot, 'initializer');
     mkdirSync(initDestDir, { recursive: true });
-    writeFileSync(join(initDestDir, 'SKILL.md'), readFileSync(initSkillSource, 'utf-8'), 'utf-8');
+    writeFileSync(join(initDestDir, 'SKILL.md'), readFileSync(src('skill-initializer/SKILL.md', initSkillSource), 'utf-8'), 'utf-8');
     const initSkillRel = `${skillRootRel}/initializer/SKILL.md`;
     recordIfManifest(manifest, initSkillRel, 'core');
     installed.push(platformPrefixed(platform, initSkillRel));
@@ -679,7 +719,7 @@ export async function installCoreForPlatform(
   if (curatorSkillSource) {
     const curatorDestDir = join(skillRoot, 'curator');
     mkdirSync(curatorDestDir, { recursive: true });
-    writeFileSync(join(curatorDestDir, 'SKILL.md'), readFileSync(curatorSkillSource, 'utf-8'), 'utf-8');
+    writeFileSync(join(curatorDestDir, 'SKILL.md'), readFileSync(src('skill-curator/SKILL.md', curatorSkillSource), 'utf-8'), 'utf-8');
     const curatorSkillRel = `${skillRootRel}/curator/SKILL.md`;
     recordIfManifest(manifest, curatorSkillRel, 'core');
     installed.push(platformPrefixed(platform, curatorSkillRel));
@@ -742,7 +782,10 @@ export async function installCoreForPlatform(
     const { name } = spec;
     const skillMd = findPackageFile(spec.source, 'SKILL.md');
     if (!skillMd) continue;
-    const res = installGuardedSpec(spec, dirname(skillMd), projectRoot, skillRootRel, readManifest(projectRoot));
+    const sourceDir = dirname(skillMd);
+    // A V1 brain gets 8a99127b4's copy of every guarded-skill text V2 changed (the overlay's `skill-<name>/`).
+    const sourceOf = (rel: string): string => src(`${spec.source}/${rel}`, join(sourceDir, ...rel.split('/')));
+    const res = installGuardedSpec(spec, sourceDir, projectRoot, skillRootRel, readManifest(projectRoot), sourceOf);
     if (name === DRAW_SKILL) drawInstall = { skillRootRel, result: res };
     for (const w of res.written) recordIfManifest(manifest, w.rel, 'core', { baselineSha: w.baselineSha });
     for (const k of res.kept) {
@@ -825,7 +868,7 @@ export async function installCoreForPlatform(
   if (agentCoreSkillSource) {
     const agentCoreDestDir = join(skillRoot, AGENT_CORE_SKILL);
     mkdirSync(agentCoreDestDir, { recursive: true });
-    writeFileSync(join(agentCoreDestDir, 'SKILL.md'), readFileSync(agentCoreSkillSource, 'utf-8'), 'utf-8');
+    writeFileSync(join(agentCoreDestDir, 'SKILL.md'), readFileSync(src('skill-agent-core/SKILL.md', agentCoreSkillSource), 'utf-8'), 'utf-8');
     const agentCoreSkillRel = `${skillRootRel}/${AGENT_CORE_SKILL}/SKILL.md`;
     recordIfManifest(manifest, agentCoreSkillRel, 'core');
     installed.push(platformPrefixed(platform, agentCoreSkillRel));
@@ -834,10 +877,14 @@ export async function installCoreForPlatform(
   // Required, like SKILL.md above. A missing `agents/` used to be skipped silently, and `update`
   // reads "in the old manifest, not in this install" as "retired" and DELETES the project's
   // core agents (reproduced with the desktop app's resources layout, which shipped no `agents/`).
-  const agentFiles = readdirSync(agentsSourceDir).filter((f) => f.endsWith('.md'));
+  // V1 never installs sleep-coordinator (8a99127b4 had no such agent); V2 installs it beside the four
+  // sleep specialists (D8).
+  const agentFiles = readdirSync(agentsSourceDir)
+    .filter((f) => f.endsWith('.md'))
+    .filter((f) => memVersion === 2 || f !== `${SLEEP_COORDINATOR_AGENT}.md`);
   const recordedAgents = readManifest(projectRoot);
   for (const file of agentFiles) {
-    const source = join(agentsSourceDir, file);
+    const source = src(`agents/${file}`, join(agentsSourceDir, file));
     const refusal = adoptedAgentRefusal(projectRoot, file, recordedAgents);
     if (refusal) {
       notes.push(chalk.dim(refusal));
@@ -852,6 +899,7 @@ export async function installCoreForPlatform(
   }
 
   notes.push(...pruneRetiredCoreAgents(projectRoot, manifest));
+  if (memVersion === 1) notes.push(...removeSleepCoordinator(projectRoot, manifest));
 
   // Per-peer envoy agents. Unlike everything above these are GENERATED, not
   // copied from the package: one per active federation connection, carrying that

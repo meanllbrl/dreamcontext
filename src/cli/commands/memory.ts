@@ -6,7 +6,7 @@ import { listVaults } from '../../lib/vaults.js';
 import { appChatField } from '../../lib/apps/tools.js';
 import { judgeFor, resolveRecallServerPort } from './hook.js';
 import { agentJudgedRecall, type AgentJudged } from '../../lib/recall-agent-judged.js';
-import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, statSync, writeFileSync, unlinkSync } from 'node:fs';
 import { join, dirname, resolve as resolvePath } from 'node:path';
 import chalk from 'chalk';
 import { confirm, input } from '@inquirer/prompts';
@@ -49,9 +49,23 @@ import { today } from '../../lib/id.js';
 import { mediaSearch, pictureLines, statusLabel, type PictureHit } from '../../lib/media/recall.js';
 import { buildMemoryIndex } from '../../lib/memory-index.js';
 import { MEMORY_TYPES, type MemoryRecord } from '../../lib/memory-record.js';
-import { normalizePath, pathCovers, treeText } from '../../lib/memory-paths.js';
-import { personGate } from '../../lib/person-gate.js';
+import { normalizePath, pathCovers, splitPaths, treeText } from '../../lib/memory-paths.js';
+import { closedGateLine, personGate, projectOwnerSlug } from '../../lib/person-gate.js';
 import { registerMemoryTag } from './memory-tag.js';
+import { registerMemoryV2Command } from './memory-v2.js';
+import { isMemoryV2 } from '../../lib/memory-version.js';
+import { MEMORY_V1_REFUSAL } from '../../lib/memory-v1/dispatch.js';
+import { homedir } from 'node:os';
+import {
+  RAISE_LEASE_MS, RECORD_KINDS, RecordsStoreError, appendRecordEvent, leaseHeld, loadFold, newEid, writeRecord,
+  type LiveRecord, type RecordKind, type WriteOutcome,
+} from '../../lib/records-store.js';
+import { bumpMemoryIndexKey } from '../../lib/memory-index.js';
+import { alertSurface, mayActOnAlert, placeRecord, recordScopeOf } from '../../lib/memory-place.js';
+import { agentSessionId, inAgentSession } from '../../lib/session-id.js';
+import { sleepCycleSource } from '../../lib/auto-sleep.js';
+import { liveTranscriptPath } from '../../lib/transcript-locate.js';
+import { isSafePersonSlug, readPeople } from '../../lib/people-store.js';
 
 /** At most this many pictures beside a recall's documents. */
 export const RECALL_PICTURES_TOP = 3;
@@ -594,10 +608,329 @@ export function memoryIndexLines(records: readonly MemoryRecord[]): string[] {
   });
 }
 
+// ─── The live write door (plan hafiza-yeni-yon D6, D11, D18, C6) ───────────
+
+/** What the write, raise and resolve verbs read about where they run. Tests pass every field. */
+export interface MemoryDoorCtx {
+  root: string;
+  env?: NodeJS.ProcessEnv;
+  home?: string;
+  now?: Date;
+  /** The answering turn (test seam); derived from the session's transcript when absent. */
+  turn?: string | null;
+  /** Whether a session has ended (test seam); derived from its transcript when absent. */
+  sessionEnded?: (sid: string) => boolean | null;
+  /** This Mac's session person (test seam); `personGate` when absent. */
+  gate?: string | null;
+}
+
+export interface MemoryDoorResult {
+  code: 0 | 1;
+  /** The one line printed. */
+  line: string;
+  json: Record<string, unknown>;
+}
+
+export interface MemoryWriteOpts {
+  kind?: string;
+  paths?: string | string[];
+  supersedes?: string;
+  because?: string;
+  every?: string;
+  for?: string;
+  source?: string;
+}
+
+/** A record's text is one line, at most this long. */
+export const MEMORY_WRITE_MAX_CHARS = 600;
+/** How far back from the end the turn finder reads a transcript. */
+const TURN_SCAN_BYTES = 256 * 1024;
+
+function refuse(why: string, extra: Record<string, unknown> = {}): MemoryDoorResult {
+  return { code: 1, line: `REFUSED: ${why}`, json: { ok: false, error: why, ...extra } };
+}
+
+/**
+ * The door is V2's (plan hafiza-v2-ayar C2): on a V1 brain write, raise and resolve refuse with one
+ * line and touch nothing (no `core/records.jsonl`, no `core/memory.json`).
+ */
+function v1Refusal(root: string): MemoryDoorResult | null {
+  if (isMemoryV2(root)) return null;
+  return { code: 1, line: MEMORY_V1_REFUSAL, json: { ok: false, error: MEMORY_V1_REFUSAL, memoryVersion: 1 } };
+}
+
+function tail(file: string, bytes: number): string {
+  let fd: number | null = null;
+  try {
+    const st = lstatSync(file);
+    if (st.isSymbolicLink() || !st.isFile()) return '';
+    const start = Math.max(0, st.size - bytes);
+    const buf = Buffer.alloc(st.size - start);
+    fd = openSync(file, 'r');
+    const n = readSync(fd, buf, 0, buf.length, start);
+    const text = buf.subarray(0, n).toString('utf-8');
+    return start > 0 ? text.slice(text.indexOf('\n') + 1) : text;
+  } catch { return ''; } finally { if (fd !== null) { try { closeSync(fd); } catch { /* closed */ } } }
+}
+
+/** True for a user line the person typed (not a tool result, not a hook or meta line). */
+function typedContent(content: unknown): boolean {
+  if (typeof content === 'string') return content.trim().length > 0 && !content.startsWith('<command-');
+  if (!Array.isArray(content)) return false;
+  return content.some((c) => !!c && typeof c === 'object' && (c as { type?: string }).type === 'text');
+}
+
+/**
+ * The last turn the person typed in a transcript's tail: a Claude line's `uuid`, a Codex rollout
+ * user message's `u@<timestamp>`. Null when none is found. Pure over the text (the test seam).
+ */
+export function lastTypedTurn(text: string): string | null {
+  const lines = text.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i]!.trim();
+    if (!l || !l.includes('user')) continue;
+    let o: Record<string, unknown>;
+    try { o = JSON.parse(l) as Record<string, unknown>; } catch { continue; }
+    const uuid = o.uuid;
+    if (o.type === 'user' && !o.isMeta && !o.isSidechain && typeof uuid === 'string') {
+      const msg = o.message as { role?: string; content?: unknown } | undefined;
+      if (msg?.role === 'user' && typedContent(msg.content)) return uuid;
+      continue;
+    }
+    const p = o.payload as { type?: string; role?: string } | undefined;
+    const ts = o.timestamp;
+    if (o.type === 'response_item' && p?.type === 'message' && p.role === 'user' && typeof ts === 'string') return `u@${ts}`;
+  }
+  return null;
+}
+
+function transcriptOf(ctx: MemoryDoorCtx, sid: string): string | null {
+  try { return liveTranscriptPath(ctx.root, sid, ctx.home ?? homedir()); } catch { return null; }
+}
+
+function turnOf(ctx: MemoryDoorCtx, sid: string | null): string | undefined {
+  if (ctx.turn !== undefined) return ctx.turn ?? undefined;
+  if (!sid) return undefined;
+  const file = transcriptOf(ctx, sid);
+  return (file && lastTypedTurn(tail(file, TURN_SCAN_BYTES))) || undefined;
+}
+
+/** A session on this Mac has ended when its transcript went quiet for the lease time; another Mac's: unknown. */
+function sessionEndedOf(ctx: MemoryDoorCtx): (sid: string) => boolean | null {
+  if (ctx.sessionEnded) return ctx.sessionEnded;
+  const now = (ctx.now ?? new Date()).getTime();
+  return (sid) => {
+    const file = transcriptOf(ctx, sid);
+    if (!file) return null;
+    try { return now - statSync(file).mtimeMs > RAISE_LEASE_MS; } catch { return null; }
+  };
+}
+
+function gateOf(ctx: MemoryDoorCtx): string | null {
+  if (ctx.gate !== undefined) return ctx.gate;
+  try { return personGate(ctx.root, ctx.home ?? homedir()); } catch { return null; }
+}
+
+function hasRoster(root: string): boolean {
+  try { return Object.keys(readPeople(root)).length > 0; } catch { return false; }
+}
+
+/** Who writes: an agent session, else the person at his own shell. */
+function writerOf(ctx: MemoryDoorCtx, env: NodeJS.ProcessEnv): string {
+  if (inAgentSession(env)) return 'agent';
+  const gate = gateOf(ctx);
+  return `person:${gate ?? projectOwnerSlug(ctx.root) ?? 'owner'}`;
+}
+
+function listArg(v: string | string[] | undefined): string[] {
+  const raw = Array.isArray(v) ? v : v ? [v] : [];
+  return raw.flatMap((s) => s.split(',')).map((s) => s.trim()).filter(Boolean);
+}
+
+const EVERY_RE = /^(?:each|[1-9]\d{0,2}[hdw])$/;
+const SOURCE_RE = /^(?:file|commit):\S+$/;
+
+/**
+ * `memory write` (C6): one record through the store's write door. A near-twin of a live record
+ * confirms it; a near-twin of a replaced one supersedes the current value; the same subject with a
+ * new value supersedes the old; the same source retried changes nothing.
+ */
+export function runMemoryWrite(rawText: string, opts: MemoryWriteOpts, ctx: MemoryDoorCtx): MemoryDoorResult {
+  const onV1 = v1Refusal(ctx.root);
+  if (onV1) return onV1;
+  const env = ctx.env ?? process.env;
+  const home = ctx.home ?? homedir();
+  const text = rawText.replace(/\s+/g, ' ').trim();
+  if (!text) return refuse('the record is empty: say it in one line');
+  if (text.length > MEMORY_WRITE_MAX_CHARS) return refuse(`keep it to one line of at most ${MEMORY_WRITE_MAX_CHARS} characters`);
+  const kind = (opts.kind ?? '').trim() as RecordKind;
+  if (!kind) return refuse(`--kind is required: ${RECORD_KINDS.join(', ')}`);
+  if (!(RECORD_KINDS as readonly string[]).includes(kind)) return refuse(`--kind must be one of ${RECORD_KINDS.join(', ')}`);
+
+  const { known, unknown } = splitPaths(listArg(opts.paths));
+  if (unknown.length > 0) return refuse(`unknown event path${unknown.length > 1 ? 's' : ''} ${unknown.join(', ')}: use one of ${treeText().split('\n').join('; ')}`);
+
+  if (opts.every !== undefined && kind !== 'check') return refuse('--every is for a check (--kind check)');
+  const every = kind === 'check' ? (opts.every?.trim() || 'each') : undefined;
+  if (every !== undefined && !EVERY_RE.test(every)) return refuse('--every takes a period like 3d, 12h, 2w, or each');
+
+  if (opts.for !== undefined && kind !== 'alert') return refuse('--for is for an alert (--kind alert)');
+  let alertFor: string | undefined;
+  if (kind === 'alert') {
+    alertFor = (opts.for ?? 'agents').trim();
+    const ok = alertFor === 'agents' || (alertFor.startsWith('person:') && isSafePersonSlug(alertFor.slice('person:'.length)));
+    if (!ok) return refuse('--for takes agents or person:<slug>');
+  }
+
+  const source = opts.source?.trim();
+  if (source !== undefined && source !== '' && !SOURCE_RE.test(source)) return refuse('--source takes file:<path> or commit:<sha> (the session and turn are found by themselves)');
+
+  const supersedes = opts.supersedes?.trim();
+  const because = opts.because?.replace(/\s+/g, ' ').trim();
+  let targetText: string | undefined;
+  if (supersedes) {
+    if (!because) return refuse('a changed value says why: add --because "<why>"');
+    const { fold } = loadFold(ctx.root);
+    if (!fold.records.has(supersedes)) {
+      const bullet = proseBullet(ctx.root, supersedes, gateOf(ctx));
+      if (bullet === null) return refuse(`no record ${supersedes} here: copy the id shown beside it (\`dreamcontext memory index\`)`);
+      // The bullet's text binds the supersede to this bullet, not to its id (a rewritten bullet reusing the id stays live).
+      targetText = bullet;
+    }
+  }
+
+  const sid = agentSessionId(env);
+  const turn = turnOf(ctx, sid);
+  const gate = gateOf(ctx);
+  // A sleep's write carries its cycle's source, the same on a rerun of a killed cycle, so the rerun
+  // writing the same thing again is a no-op and never a second confirmation (end review).
+  let cycleSource: string | null = null;
+  if (!source) { try { cycleSource = sleepCycleSource(ctx.root, loadFold(ctx.root).fold, env); } catch { cycleSource = null; } }
+  // Checks and alerts are the project's; a fact, decision or value is placed like any record.
+  const scope = kind === 'check' || kind === 'alert'
+    ? 'project'
+    : recordScopeOf(placeRecord({ paths: known, speaker: inAgentSession(env) ? 'agent' : 'owner', text }, []).scope, gate);
+
+  let out: WriteOutcome;
+  try {
+    out = writeRecord(ctx.root, {
+      text, kind, by: writerOf(ctx, env), scope,
+      ...(known.length > 0 ? { paths: known } : {}),
+      ...(supersedes ? { supersedes } : {}),
+      ...(targetText ? { targetText } : {}),
+      ...(because ? { because } : {}),
+      ...(every ? { every } : {}),
+      ...(alertFor ? { alert: { for: alertFor } } : {}),
+      ...(sid ? { session: sid } : {}),
+      ...(turn ? { turn } : {}),
+      ...(source ? { source } : cycleSource ? { source: cycleSource } : {}),
+    }, { home, ...(ctx.now ? { now: ctx.now } : {}) });
+  } catch (e) {
+    return refuse(e instanceof RecordsStoreError ? e.message : `the record was not written (${(e as Error).message})`);
+  }
+  if (out.action !== 'noop') bumpMemoryIndexKey(ctx.root, home);
+  const line = out.action === 'confirm' ? `${out.line}: nothing new written` : out.line;
+  return { code: 0, line, json: { ok: true, action: out.action, id: out.id, ...(out.target ? { target: out.target } : {}), scope, line } };
+}
+
+/** True when `id` is a bullet of a core prose file the index knows (a value written before the store). */
+/** The text of the prose bullet with this id, or null when the index has no such bullet. */
+function proseBullet(root: string, id: string, gate: string | null): string | null {
+  if (!id.startsWith('b-')) return null;
+  try { return buildMemoryIndex(root, { gate }).records.find((r) => r.id === id)?.text ?? null; } catch { return null; }
+}
+
+/** The alert `id` names, or the refusal. */
+function alertRecord(root: string, id: string): { rec: LiveRecord } | { err: MemoryDoorResult } {
+  const { fold } = loadFold(root);
+  const rec = fold.records.get(id.trim());
+  if (!rec) return { err: refuse(`no record ${id} here`) };
+  if (rec.kind !== 'alert') return { err: refuse(`${id} is a ${rec.kind}, not an alert`) };
+  return { rec };
+}
+
+function gateCtx(ctx: MemoryDoorCtx) {
+  const home = ctx.home ?? homedir();
+  const gate = gateOf(ctx);
+  let hint: string | null = null;
+  if (!gate) { try { hint = closedGateLine(ctx.root, home); } catch { hint = null; } }
+  return { roster: hasRoster(ctx.root), gate, ownerSlug: projectOwnerSlug(ctx.root), closedHint: hint };
+}
+
+/**
+ * `memory raise` (D11): this chat takes the alert to ask him now. A lease, not an answer: it only keeps
+ * a second live chat of the same person from asking the same thing, and lapses when this one ends.
+ */
+export function runMemoryRaise(id: string, ctx: MemoryDoorCtx): MemoryDoorResult {
+  const onV1 = v1Refusal(ctx.root);
+  if (onV1) return onV1;
+  const env = ctx.env ?? process.env;
+  const found = alertRecord(ctx.root, id);
+  if ('err' in found) return found.err;
+  const { rec } = found;
+  if (rec.status === 'resolved') return { code: 0, line: `unchanged: ${rec.id} is already answered`, json: { ok: true, action: 'noop', id: rec.id } };
+  const target = rec.alert?.for ?? 'agents';
+  if (target === 'agents') return { code: 0, line: `unchanged: ${rec.id} is for any agent; resolve it when it is done`, json: { ok: true, action: 'noop', id: rec.id } };
+  const may = mayActOnAlert(target, alertSurface(env), gateCtx(ctx));
+  if (!may.ok) return refuse(may.why, { id: rec.id });
+  const sid = agentSessionId(env);
+  if (!sid) return refuse('raise belongs to a chat session: ask him in your chat');
+  const now = ctx.now ?? new Date();
+  if (rec.raised?.session === sid) return { code: 0, line: `unchanged: ${rec.id} is already raised in this chat`, json: { ok: true, action: 'noop', id: rec.id } };
+  if (rec.raised && leaseHeld(rec, now, sessionEndedOf(ctx))) {
+    return refuse(`${rec.id} is already being asked in another open chat (since ${rec.raised.at})`, { id: rec.id });
+  }
+  const turn = turnOf(ctx, sid);
+  try {
+    appendRecordEvent(ctx.root, {
+      eid: newEid(), id: rec.id, ev: 'raise', at: now.toISOString(), by: target, session: sid, ...(turn ? { turn } : {}),
+    }, { home: ctx.home ?? homedir() });
+  } catch (e) {
+    return refuse(e instanceof RecordsStoreError ? e.message : `not raised (${(e as Error).message})`);
+  }
+  const line = `raised ${rec.id}: ask him now, then \`dreamcontext memory resolve ${rec.id}\` with his answer: ${rec.text}`;
+  return { code: 0, line, json: { ok: true, action: 'raise', id: rec.id, text: rec.text, line } };
+}
+
+/** `memory resolve` (D11): the alert is answered; the event carries the answering turn. */
+export function runMemoryResolve(id: string, ctx: MemoryDoorCtx): MemoryDoorResult {
+  const onV1 = v1Refusal(ctx.root);
+  if (onV1) return onV1;
+  const env = ctx.env ?? process.env;
+  const found = alertRecord(ctx.root, id);
+  if ('err' in found) return found.err;
+  const { rec } = found;
+  if (rec.status === 'resolved') return { code: 0, line: `unchanged: ${rec.id} is already answered`, json: { ok: true, action: 'noop', id: rec.id } };
+  const target = rec.alert?.for ?? 'agents';
+  const may = mayActOnAlert(target, alertSurface(env), gateCtx(ctx));
+  if (!may.ok) return refuse(may.why, { id: rec.id });
+  const sid = agentSessionId(env);
+  const turn = turnOf(ctx, sid);
+  const by = target === 'agents' ? (inAgentSession(env) ? 'agent' : writerOf(ctx, env)) : target;
+  try {
+    appendRecordEvent(ctx.root, {
+      eid: newEid(), id: rec.id, ev: 'resolve', at: (ctx.now ?? new Date()).toISOString(), by,
+      ...(sid ? { session: sid } : {}), ...(turn ? { turn } : {}),
+    }, { home: ctx.home ?? homedir() });
+  } catch (e) {
+    return refuse(e instanceof RecordsStoreError ? e.message : `not resolved (${(e as Error).message})`);
+  }
+  bumpMemoryIndexKey(ctx.root, ctx.home ?? homedir());
+  const line = `resolved ${rec.id}`;
+  return { code: 0, line, json: { ok: true, action: 'resolve', id: rec.id, ...(turn ? { turn } : {}), line } };
+}
+
+function printDoor(r: MemoryDoorResult, json: boolean | undefined): void {
+  if (json) console.log(JSON.stringify(r.json));
+  else if (r.code === 0) console.log(r.line);
+  else console.error(r.line);
+  if (r.code !== 0) process.exitCode = 1;
+}
+
 export function registerMemoryCommand(program: Command): void {
   const memory = program
     .command('memory')
-    .description('Search and explore the project corpus (knowledge, features, tasks, memory)');
+    .description('Search and explore the project corpus (knowledge, features, tasks, memory); write what you learn as live records');
 
   // recall
   memory
@@ -816,6 +1149,41 @@ export function registerMemoryCommand(program: Command): void {
       success(`Remembered (CHANGELOG): ${summary}`);
     });
 
+  // write, raise, resolve — the live record door (plan hafiza-yeni-yon C6, D11)
+  memory
+    .command('write')
+    .argument('<text...>', 'The record, in one line')
+    .requiredOption('--kind <kind>', `What it is: ${RECORD_KINDS.join(', ')}`)
+    .option('--paths <paths...>', 'Event path(s) it belongs to (e.g. engineering/release)')
+    .option('--supersedes <id>', 'The record (or core bullet) this new value replaces')
+    .option('--because <why>', 'Why the value changed (with --supersedes)')
+    .option('--every <period>', 'A check\'s period: 3d, 12h, 2w, or each sleep')
+    .option('--for <who>', 'An alert\'s reader: agents, or person:<slug>')
+    .option('--source <ref>', 'Where it came from, when not this chat: file:<path> or commit:<sha>')
+    .option('--json', 'Machine-readable: {action, id, target?, line}')
+    .description('Write what you just learned (a fact, a decision, a changed value) as a live record, now')
+    .action((textParts: string[], opts: MemoryWriteOpts & { json?: boolean }) => {
+      printDoor(runMemoryWrite(textParts.join(' '), opts, { root: ensureContextRoot() }), opts.json);
+    });
+
+  memory
+    .command('raise')
+    .argument('<id>', 'The alert to ask about in this chat')
+    .option('--json', 'Machine-readable')
+    .description('Take an alert left for you to ask about it in this chat (held while this chat is open)')
+    .action((id: string, opts: { json?: boolean }) => {
+      printDoor(runMemoryRaise(id, { root: ensureContextRoot() }), opts.json);
+    });
+
+  memory
+    .command('resolve')
+    .argument('<id>', 'The alert that is answered or done')
+    .option('--json', 'Machine-readable')
+    .description('Close an alert: answered by its person, or done by an agent')
+    .action((id: string, opts: { json?: boolean }) => {
+      printDoor(runMemoryResolve(id, { root: ensureContextRoot() }), opts.json);
+    });
+
   // update — edit a knowledge file's frontmatter or body
   memory
     .command('update')
@@ -940,6 +1308,7 @@ export function registerMemoryCommand(program: Command): void {
 
   // tag, dedupe, undo, migrate: sleep's tagging pass (plan kural-yeri decisions 15, 16)
   registerMemoryTag(memory);
+  registerMemoryV2Command(memory);
 
   // list — list all corpus docs, optionally filtered
   memory

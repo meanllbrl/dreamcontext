@@ -30,6 +30,7 @@ vi.mock('../../src/lib/embeddings/store.js', async (orig) => ({
 }));
 
 import { buildCorpusCached } from '../../src/lib/recall-corpus-cache.js';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
 import { docKey, type CorpusDoc } from '../../src/lib/recall.js';
 import { E5_TURN_ADD, HOOK_DENSE_E5, judgeShortlist, setHookDenseE5ForTest, shortlistFromWire, turnCandidateKeys } from '../../src/lib/recall-judged.js';
 
@@ -42,7 +43,9 @@ const key = (rel: string) => docKey(corpus.find((d) => d.relPath === rel)!);
 beforeAll(() => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'dc-turn-e5-')));
   root = join(dir, 'proj', '_dream_context');
-  for (const d of ['knowledge', 'state', 'overrides']) mkdirSync(join(root, d), { recursive: true });
+  for (const d of ['knowledge', 'state', 'overrides', 'core']) mkdirSync(join(root, d), { recursive: true });
+  // The gate flag below is memory V2's module; a brain with no mark takes the V1 copy.
+  writeMemoryV2Mark(root, { by: 'test' });
   const md = (rel: string, fm: string, body: string) => writeFileSync(join(root, rel), `---\n${fm}\n---\n${body}\n`);
   // A vault with its own status: `dropped` is cancelled-kind (the vault's own definition).
   writeFileSync(join(root, 'overrides', 'task.md'), [

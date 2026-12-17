@@ -149,6 +149,11 @@ export interface GuardedSkill {
   shippedShas: ShippedShas;
   /** Which files (path inside the skill, `/`-separated) ship. */
   filter: (rel: string) => boolean;
+  /**
+   * The file copied for `rel` (default `sourceDir/rel`): on a V1 brain the installer passes the
+   * memory-v1 overlay's copy where it has one (plan hafiza-v2-ayar C3).
+   */
+  sourceOf?: (rel: string) => string;
 }
 
 /** Every regular file under `dir` as a path relative to it; symlinks and `node_modules` skipped. */
@@ -200,7 +205,8 @@ export function installGuardedSkill(
       continue;
     }
     const dest = join(destDir, ...sub);
-    const source = readFileSync(join(skill.sourceDir, ...sub));
+    const from = skill.sourceOf?.(f) ?? join(skill.sourceDir, ...sub);
+    const source = readFileSync(from);
     const shipped = guardedFileSha(source);
 
     let installed: Buffer | null = null;
@@ -216,7 +222,7 @@ export function installGuardedSkill(
     }
 
     // A script the skill runs directly (`video-watching/scripts/transcribe.sh`) keeps its exec bits.
-    const execBits = statSync(join(skill.sourceDir, ...sub)).mode & 0o111;
+    const execBits = statSync(from).mode & 0o111;
     const keepExec = (): void => {
       if (!execBits) return;
       try {
@@ -280,6 +286,7 @@ export function installGuardedSpec(
   projectRoot: string,
   skillRootRel: string,
   recorded: Manifest | null,
+  sourceOf?: (rel: string) => string,
 ): GuardedInstallResult {
-  return installGuardedSkill({ name: spec.name, sourceDir, shippedShas: spec.shippedShas, filter: spec.filter }, projectRoot, skillRootRel, recorded);
+  return installGuardedSkill({ name: spec.name, sourceDir, shippedShas: spec.shippedShas, filter: spec.filter, sourceOf }, projectRoot, skillRootRel, recorded);
 }

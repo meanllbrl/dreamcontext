@@ -3,9 +3,10 @@
  * React or network imports, so `tests/unit/dashboard-sleep-thresholds.test.ts`
  * can import and exercise it directly instead of parsing it as text.
  *
- * The thresholds are no longer constants: a brain sets its own ladder in
- * `.config.json` `sleep.thresholds` and `/api/sleep` ships the RESOLVED values
- * on every response. The exported `DEFAULT_*` values are the shipped fallback
+ * D8/D20: the bar shows the sleep SCORE against this machine's trigger. `/api/sleep`
+ * ships `thresholds` as the display bands (40%, 67% and 100% of the trigger, see
+ * `sleepBands` in src/lib/auto-sleep.ts) on every response, so these functions level
+ * the score with no change. The exported `DEFAULT_*` values are the shipped fallback
  * for a zero-config brain (and for a response that predates the field) and are
  * still guarded against backend drift by that test — the mirror silently
  * drifted twice before, each time leaving the app one level away from the
@@ -42,7 +43,18 @@ export function sleepThresholds(
   return sleep?.thresholds ?? DEFAULT_SLEEP_THRESHOLDS;
 }
 
-/** Debt value at which the bar reads "full" — a consolidation is required. */
+/** The display bands for a trigger: the same shares `sleepBands` uses on the server. */
+export function scoreBands(trigger: number): SleepThresholds {
+  return {
+    drowsy: Math.max(1, Math.round(trigger * 0.4)),
+    sleepy: Math.max(2, Math.round(trigger * 0.67)),
+    mustSleep: trigger,
+    deepAuthority: Math.round(trigger * 1.5),
+    cooldownOverride: trigger * 2,
+  };
+}
+
+/** Score at which the bar reads "full": the trigger, a sleep starts. */
 export function sleepDebtMax(t: SleepThresholds = DEFAULT_SLEEP_THRESHOLDS): number {
   return t.mustSleep;
 }

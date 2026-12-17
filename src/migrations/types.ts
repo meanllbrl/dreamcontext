@@ -97,6 +97,13 @@ export interface MigrationAgentTask {
    * ledger-judged pending would nag about them forever on every old vault.
    */
   optIn?: boolean;
+  /**
+   * Plan hafiza-v2-ayar C7: an extra condition for this task to be due on THIS brain and Mac
+   * (beside its pending `#work` ledger entry). `memory-v2-settle` is due only when the brain is V2
+   * and this Mac pressed the move. Absent = due whenever its entry is pending, as before. Must not
+   * throw; a read that fails counts as not due.
+   */
+  dueWhen?: (root: string) => boolean;
 }
 
 /**

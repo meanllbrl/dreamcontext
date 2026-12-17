@@ -31,6 +31,9 @@ import {
   CHAT_MODE_ROWS, DEFAULT_CHAT_MODE as CLIENT_DEFAULT_CHAT_MODE, chatModeRow,
 } from '../../dashboard/src/lib/chatModes.js';
 import { fileURLToPath } from 'node:url';
+import { MODE_BRIEF_FINGERPRINTS_V1, MODE_VERSIONS_V1 } from '../../src/lib/memory-v1/chat-modes-text.js';
+import { MEMORY_WRITE_LINE } from '../../src/lib/agent-guidance.js';
+import { modeVersionsFor, superBriefing, superBriefingV1, SUPER_BRIEF_REV, SUPER_BRIEF_REV_V1 } from '../../src/server/chat-modes.js';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const read = (p: string) => readFileSync(join(ROOT, p), 'utf-8');
@@ -121,9 +124,9 @@ describe('chat modes — client menu <-> server allowlist mirror', () => {
     // fingerprint here under the new version.
     const PINNED: Record<string, [version: string, fingerprint: string]> = {
       basic: ['1.0', '7c497717dfe1'],
-      plan: ['2.5', '4b45559d0617'], // 2026-12-06 (dalga-sisme: a plan with no risk gets one critic for one round; a wave closes on tsc + its tests, pixel/e2e/screenshot/merge gates and the reviewer run once at the end; a child only where one session cannot hold the work). 2.4 was: 2026-12-05 (hiz-plan-turu, slowness audit fix #7: 3 review rounds then the planner settles with plan settle, no owner card; big work split into child jobs). 2.3 was: 2026-11-27 (yerel-27kas-b cut: each option's description starts with its cost, one short sentence). Before 2.2: 2026-11-24 (plan-soru-darlama: a call the agent can recommend is decided in the plan, a brief does not make a call his, a screen rides as a preview, never a path). 2.1 was: 2026-11-18 (soru-azaltma: step 1 asks only what is left and is his, a plan that changes no screen asks for no approval). 2.0 was: 2026-11-12 (plan-soru-ozet: every card a Plan chat asks carries the plan; 1.9 was gece B7 + B15 + the task-filing standard).
-      develop: ['2.0', 'ac26ae37572c'], // 2026-12-06 (dalga-sisme: a brief or plan asking for per-wave pixel/e2e/screenshot/reviewer runs it once at the end). 1.9 was: 2026-11-21 (sirket-yavaslik: the fast lane line). Before: 2026-11-12 (gece B7 no-task path + the owner's task-filing standard, one bump past 0.41.16's 1.7).
-      train: ['0.1', 'f613cadc20e7'],
+      plan: ['2.6', '54368b11b111'], // 2026-12-15 (hafiza-yeni-yon: the live memory write line). 2.5 was: 2026-12-06 (dalga-sisme: a plan with no risk gets one critic for one round; a wave closes on tsc + its tests, pixel/e2e/screenshot/merge gates and the reviewer run once at the end; a child only where one session cannot hold the work). 2.4 was: 2026-12-05 (hiz-plan-turu, slowness audit fix #7: 3 review rounds then the planner settles with plan settle, no owner card; big work split into child jobs). 2.3 was: 2026-11-27 (yerel-27kas-b cut: each option's description starts with its cost, one short sentence). Before 2.2: 2026-11-24 (plan-soru-darlama: a call the agent can recommend is decided in the plan, a brief does not make a call his, a screen rides as a preview, never a path). 2.1 was: 2026-11-18 (soru-azaltma: step 1 asks only what is left and is his, a plan that changes no screen asks for no approval). 2.0 was: 2026-11-12 (plan-soru-ozet: every card a Plan chat asks carries the plan; 1.9 was gece B7 + B15 + the task-filing standard).
+      develop: ['2.1', 'd6f628d19e80'], // 2026-12-15 (hafiza-yeni-yon: the live memory write line). 2.0 was: 2026-12-06 (dalga-sisme: a brief or plan asking for per-wave pixel/e2e/screenshot/reviewer runs it once at the end). 1.9 was: 2026-11-21 (sirket-yavaslik: the fast lane line). Before: 2026-11-12 (gece B7 no-task path + the owner's task-filing standard, one bump past 0.41.16's 1.7).
+      train: ['0.2', '6206fd2ba155'], // 2026-12-15 (hafiza-yeni-yon: the live memory write line).
     };
     for (const mode of PICKER_MODES) {
       const text = modeBriefing(mode, { worktreeAllowed: true }) + '\u0000' + modeBriefing(mode, { worktreeAllowed: false });
@@ -132,6 +135,28 @@ describe('chat modes — client menu <-> server allowlist mirror', () => {
       expect(MODE_VERSIONS[mode as keyof typeof MODE_VERSIONS], `mode "${mode}": version moved, re-pin its fingerprint`).toBe(version);
       expect(fingerprint, `mode "${mode}": brief changed, bump MODE_VERSIONS.${mode}`).toBe(pinned);
     }
+  });
+
+  it('memory V1 (plan hafiza-v2-ayar): every brief is 8a99127b4\'s, byte for byte, under its own version', () => {
+    for (const mode of PICKER_MODES) {
+      const text = modeBriefing(mode, { worktreeAllowed: true, memoryVersion: 1 }) + '\u0000' + modeBriefing(mode, { worktreeAllowed: false, memoryVersion: 1 });
+      const fingerprint = createHash('sha256').update(text).digest('hex').slice(0, 12);
+      const m = mode as keyof typeof MODE_BRIEF_FINGERPRINTS_V1;
+      expect(fingerprint, `mode "${mode}" (V1)`).toBe(MODE_BRIEF_FINGERPRINTS_V1[m]);
+      expect(modeVersionsFor(1)[m], `mode "${mode}" (V1)`).toBe(MODE_VERSIONS_V1[m]);
+      expect(modeVersionsFor(2)[m], `mode "${mode}" (V2)`).toBe(MODE_VERSIONS[m]);
+      expect(text, `mode "${mode}" (V1)`).not.toContain(MEMORY_WRITE_LINE);
+    }
+    expect(MODE_VERSIONS_V1).toEqual({ basic: '1.0', plan: '2.5', develop: '2.0', train: '0.1' });
+    // No version given reads as V2: the write line rides plan, develop and train.
+    for (const mode of ['plan', 'develop', 'train'] as const) expect(modeBriefing(mode, { worktreeAllowed: true })).toContain(MEMORY_WRITE_LINE);
+  });
+
+  it('memory V1: the Super briefing carries no write line and has its own revision', () => {
+    expect(superBriefing()).toContain(MEMORY_WRITE_LINE);
+    expect(superBriefingV1()).not.toContain(MEMORY_WRITE_LINE);
+    expect(modeBriefing('super', { worktreeAllowed: true, memoryVersion: 1 })).toBe(superBriefingV1());
+    expect(SUPER_BRIEF_REV_V1).not.toBe(SUPER_BRIEF_REV);
   });
 
   it('both files carry the MIRRORED comment that sends the next reader to the other one', () => {

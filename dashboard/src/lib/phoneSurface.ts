@@ -74,6 +74,8 @@ export const MAC_DENIED_API_ROUTES: readonly string[] = [
   'POST /api/agents/work/select',
   'POST /api/recall/prompt',
   'GET /api/recall/options',
+  'POST /api/memory/v2',
+  'POST /api/memory/v2/claim',
   'GET /api/recall/cloud/status',
   'POST /api/recall/cloud/key',
   'POST /api/recall/cloud/key/copy-voice',

@@ -37,6 +37,8 @@ import { CONDITION_EXIT_RULE, CONDITION_MCP_LIMIT, CONDITION_RECIPE } from '../l
 import { REACTION_MEANING } from '../lib/telegram/reactions.js';
 import { TELEGRAM_WRITING_RULE } from '../lib/telegram/writing.js';
 import { LEARN_CORE, LEARN_WHEN } from '../lib/learn-instruction.js';
+import { MEMORY_WRITE_LINE } from '../lib/agent-guidance.js';
+import { MODE_VERSIONS_V1 } from '../lib/memory-v1/chat-modes-text.js';
 
 export const CHAT_MODES = ['basic', 'plan', 'develop', 'train', 'assistant', 'super'] as const;
 export type ChatMode = typeof CHAT_MODES[number];
@@ -62,8 +64,16 @@ export const DEFAULT_CHAT_MODE: ChatMode = 'basic';
  * version fails there, and it pins this map to `CHAT_MODE_ROWS[].version` on the client.
  */
 export const MODE_VERSIONS: Record<Exclude<ChatMode, typeof NON_PICKER_MODES[number]>, string> = {
-  basic: '1.0', plan: '2.5', develop: '2.0', train: '0.1',
+  basic: '1.0', plan: '2.6', develop: '2.1', train: '0.2',
 };
+
+/** The brain's memory version as the briefs read it (plan hafiza-v2-ayar): V1 briefs are 8a99127b4's. */
+export type BriefMemoryVersion = 1 | 2;
+
+/** The picker's brief versions for a memory version: V1 prints 8a99127b4's (src/lib/memory-v1/chat-modes-text.ts). */
+export function modeVersionsFor(version: BriefMemoryVersion): Record<Exclude<ChatMode, typeof NON_PICKER_MODES[number]>, string> {
+  return version === 1 ? { ...MODE_VERSIONS_V1 } : MODE_VERSIONS;
+}
 
 /**
  * goal-skill's PLANNING half — Phases 0-3, compressed. Ends by creating a real task and
@@ -468,6 +478,9 @@ so a second checkout would fork the brain. Work in the main checkout.
 ${WORKTREE_DECLARE}
 `;
 
+/** The live write door's line (plan hafiza-yeni-yon C6), rendered from its one constant, never copied. */
+const MEMORY_WRITE_BLOCK = `\n${MEMORY_WRITE_LINE}\n`;
+
 /**
  * The system-prompt append for `mode`, or `''` for a mode that adds nothing.
  *
@@ -490,18 +503,21 @@ ${WORKTREE_DECLARE}
  */
 export function modeBriefing(
   mode: ChatMode,
-  opts: { worktreeAllowed: boolean; assistant?: AssistantBriefingContext },
+  opts: { worktreeAllowed: boolean; assistant?: AssistantBriefingContext; memoryVersion?: BriefMemoryVersion },
 ): string {
   // ONE constant for every mode that gets it — copies would be things to keep in step.
   const worktree = opts.worktreeAllowed ? WORKTREE_ALLOWED : WORKTREE_FORBIDDEN;
+  // Memory V1 (plan hafiza-v2-ayar): 8a99127b4's briefs, with no live write line. No version given reads as V2.
+  const v1 = opts.memoryVersion === 1;
+  const write = v1 ? '' : MEMORY_WRITE_BLOCK;
   switch (mode) {
     case 'plan':
-      return PLAN_BRIEFING;
+      return PLAN_BRIEFING + write;
     case 'develop':
-      return DEVELOP_BRIEFING + worktree;
+      return DEVELOP_BRIEFING + write + worktree;
     case 'train':
       // It carries the same tools as basic, so it carries the same brain-protecting rule.
-      return TRAIN_BRIEFING + worktree;
+      return TRAIN_BRIEFING + write + worktree;
     case 'basic':
       return worktree;
     case 'assistant':
@@ -510,7 +526,7 @@ export function modeBriefing(
     case 'super':
       // No worktree clause: the Super Agent never edits code itself; its children do, each in
       // the worktree `super delegate --worktree` gives it.
-      return superBriefing();
+      return v1 ? superBriefingV1() : superBriefing();
   }
 }
 
@@ -612,6 +628,11 @@ export function superMemberBriefing(slot: MemberSlot, guide: string | null = SUP
   return superBriefing(guide, slot);
 }
 
+/** {@link superMemberBriefing} for a V1 brain (plan hafiza-v2-ayar): no live write line. */
+export function superMemberBriefingV1(slot: MemberSlot, guide: string | null = SUPER_ORCHESTRATION_GUIDE): string {
+  return superBriefingV1(guide, slot);
+}
+
 /** Telegram turns (W2, plan B1 + "Super briefing line"): `via="telegram"` counts ONLY on the
  *  server's own `<owner-msg>` block of an owner turn; pinned by tests/unit/telegram-briefing.test.ts. */
 /** W3 E10: the one line that asks him to rate a member's job the Super relays. */
@@ -627,7 +648,7 @@ export const SUPER_TELEGRAM_LINE = 'An owner message whose own `<owner-msg>` blo
 export const FIRST_READ_LIVE_BLOCK = '<first-read> A first read of this project is running now, as one of your children (the owner started it with Start reading). Do not start another read of the project. If he asks about the project, say a helper is reading it and you will tell him when it is done. </first-read>';
 
 /** The briefing without its revision marker: the text the revision is derived from. */
-function superBriefingText(guide: string | null, member?: MemberSlot): string {
+function superBriefingText(guide: string | null, member?: MemberSlot, memoryVersion: BriefMemoryVersion = 2): string {
   return `${SUPER_MODE_HEADING}
 
 ${member ? `You are the Super Agent of ONE AI Team member of THIS project. The owner opened your stage:
@@ -824,7 +845,7 @@ ${member ? '' : `- A text he approved that has not gone out yet (a message, a po
   ${LEARN_CORE}
   Never stricter than his words. Paste its
   receipt card (\`{"type":"learned","id":"<id>"}\`, or the edit block with its \`"eid"\` whole; Telegram shows it with Geri al); never Claude's or Codex's own memory.
-${member ? '' : `- A global agent (this Mac's; \`agents list\` marks it) is an AI Team member too: \`super team ask\`
+${memoryVersion === 1 ? '' : `- ${MEMORY_WRITE_LINE}\n`}${member ? '' : `- A global agent (this Mac's; \`agents list\` marks it) is an AI Team member too: \`super team ask\`
   it, never a child or a sub-agent.
 - His correction of how a member works is its own rule: relay it in his words (\`super team ask <member> "…"\`;
   outside his turn \`--origin <ref>\`), never \`team amend\` a global member. Its hand-back carries \`LEARNED <id>\`:
@@ -944,6 +965,21 @@ export const SUPER_BRIEF_MARKER = `<super-brief rev=${SUPER_BRIEF_REV}>`;
 export const SUPER_BRIEF_TEXT = `${SUPER_BRIEF_MARKER} Your Super Agent briefing changed since this conversation began. This is the current one in full; where it differs from what you were told before, it wins.
 
 ${superBriefing().slice(SUPER_MODE_HEADING.length).replace(SUPER_BRIEF_MARKER, '').trim()}
+</super-brief>`;
+
+// Memory V1 (plan hafiza-v2-ayar): 8a99127b4's Super briefing (no live write line), with its own revision.
+export const SUPER_BRIEF_REV_V1 = briefRevOf(superBriefingText(SUPER_ORCHESTRATION_GUIDE, undefined, 1));
+export const SUPER_BRIEF_MARKER_V1 = `<super-brief rev=${SUPER_BRIEF_REV_V1}>`;
+
+/** The Super briefing a V1 brain's Super Agent is born with. */
+export function superBriefingV1(guide: string | null = SUPER_ORCHESTRATION_GUIDE, member?: MemberSlot): string {
+  return `${superBriefingText(guide, member, 1)}${SUPER_BRIEF_MARKER_V1}\n`;
+}
+
+/** {@link SUPER_BRIEF_TEXT} for a V1 brain. */
+export const SUPER_BRIEF_TEXT_V1 = `${SUPER_BRIEF_MARKER_V1} Your Super Agent briefing changed since this conversation began. This is the current one in full; where it differs from what you were told before, it wins.
+
+${superBriefingV1().slice(SUPER_MODE_HEADING.length).replace(SUPER_BRIEF_MARKER_V1, '').trim()}
 </super-brief>`;
 
 // ─── The dreamcontext Assistant ──────────────────────────────────────────────────────

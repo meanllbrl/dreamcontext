@@ -196,6 +196,8 @@ const OUT_OF_SCOPE: { key: string; why: string }[] = [
   { key: 'src/lib/sleep-eval/runner.ts#runRound', why: 'tool-less judges and evals' },
   { key: 'src/cli/commands/sleep-eval.ts#candidateRunner', why: 'tool-less judges and evals' },
   { key: 'src/lib/recall-judge.ts#runJudge', why: 'tool-less judges and evals' },
+  { key: 'src/lib/memory-v1/recall-judge.ts#runJudge', why: 'tool-less judges and evals (the V1 copy, plan hafiza-v2-ayar)' },
+  { key: 'src/lib/memory-v1/auto-sleep-runner.ts#runAutoSleep', why: 'the V1 copy of the background sleep (8a99127b4 bytes, plan hafiza-v2-ayar): kept as the base launched it' },
   { key: 'src/lib/recall-query-extractor.ts#makeClaudeExecutor', why: 'tool-less judges and evals' },
   { key: 'src/lib/claude-usage-probe.ts#spawnUsageProbe', why: 'a Claude probe' },
   { key: 'src/lib/mcp-live.ts#startLiveChild', why: 'a Claude probe' },

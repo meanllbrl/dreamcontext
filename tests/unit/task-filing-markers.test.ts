@@ -23,12 +23,13 @@ import { fileURLToPath } from 'node:url';
 const ROOT = join(fileURLToPath(import.meta.url), '..', '..', '..');
 const read = (rel: string): string => readFileSync(join(ROOT, rel), 'utf-8');
 
-describe('agents/sleep-tasks.md — the protocol the bar cannot enforce', () => {
-  const content = read('agents/sleep-tasks.md');
+// hafiza-yeni-yon D10: the one sleep coordinator took over sleep-tasks; its Tasks section carries the protocol.
+describe('agents/sleep-coordinator.md: the protocol the bar cannot enforce', () => {
+  const content = read('agents/sleep-coordinator.md');
 
   it.each([
     ['the scope test',            'Lands in THIS project?'],
-    ['the direct-evidence rubric', 'Direct evidence — file now; indirect — defer'],
+    ['the direct-evidence rubric', 'Direct evidence: file now; indirect: defer'],
     ['the deferred-candidate flag family', 'task-candidate:'],
     ['the latest-session-wins report line', 'Killed by a later session'],
   ])('names %s', (_what, marker) => {
@@ -48,7 +49,7 @@ describe('agents/sleep-tasks.md — the protocol the bar cannot enforce', () => 
   it.each([
     ['the model', 'A **sub-task** (`parent_task`, two levels at most) exists only where the OWNER asked for one'],
     ['no task for a small fix', '**A task only for big work (owner, 2026-11-09).**'],
-    ['the placement order', 'Every owner ask lands somewhere — in this order.'],
+    ['the placement order', 'Every owner ask lands somewhere, in this order.'],
     ['the sub-task create', '--parent <parent> --basis ask --quote'],
     ['the top-level rule', 'ONLY for an owner ask or a defect'],
     ['progress on the open wave', 'takes its progress on the OPEN wave'],
@@ -89,7 +90,7 @@ describe('skill/references — sub-tasks, objections and the asks line', () => {
     ['skill/references/tasks-and-features.md', '### A task only for big work'],
     ['skill/references/cli-reference.md', '`tasks objections [--unlearned] [--json]`'],
     ['skill/references/cli-reference.md', '--asks criterion=a,subtask=b,task=c,unplaced=d'],
-    ['skill/references/sleep.md', "Relay sleep-tasks' `Owner asks:` line as `--asks`"],
+    ['skill/references/sleep.md', '`sleep asks set criterion=a,subtask=b,task=c,unplaced=d` from its `Owner asks:` line'],
     ['skill/references/sleep-specialists.md', 'Why objections become rules.'],
     ['skill/references/sleep-specialists.md', 'Why done-in-session and "already on the board" are not skips.'],
   ])('%s documents %s', (file, marker) => {
