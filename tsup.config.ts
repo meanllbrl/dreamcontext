@@ -78,7 +78,7 @@ export default defineConfig({
   // `memory-v2-worker`: one memory V2 press from Settings, in its own process (src/server/memory-v2-worker/main.ts).
   // `gate`: the PreToolUse gate alone (src/cli/gate.ts), which bin.ts loads instead of `cli` for
   // `hook pre-tool-use`: it runs before every tool call, so it must not parse the whole CLI.
-  entry: { index: 'src/cli/bin.ts', cli: 'src/cli/index.ts', 't3-bridge':'src/lib/t3-bridge/main.ts', 't3-bridge-claude': 'src/lib/t3-bridge/main-claude.ts', 'recall-worker': 'src/server/recall-worker/main.ts', 'memory-v2-worker': 'src/server/memory-v2-worker/main.ts', gate: 'src/cli/gate.ts' },
+  entry: { index: 'src/cli/bin.ts', cli: 'src/cli/index.ts', 't3-bridge':'src/lib/t3-bridge/main.ts', 't3-bridge-claude': 'src/lib/t3-bridge/main-claude.ts', 'recall-worker': 'src/server/recall-worker/main.ts', 'memory-v2-worker': 'src/server/memory-v2-worker/main.ts', gate: 'src/cli/gate.ts', 'read-note': 'src/cli/read-note.ts' },
   format: ['esm'],
   target: 'node22',
   // Keep `node:` on builtins: `node:sea` (T3's HostProcess) has no bare-name form.

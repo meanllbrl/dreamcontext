@@ -1345,7 +1345,7 @@ export const CHILD_POINTER_LINES: Readonly<Record<string, string>> = {
   tasks: '- Active tasks: not listed for a delegated child (your brief names your task): `dreamcontext tasks list`, `dreamcontext memory recall "<q>" --types task`.\n',
   bookmarks: '- Bookmarks: `dreamcontext bookmark list`.\n',
   changelog: '- Recent changelog: `dreamcontext changelog list`.\n',
-  releases: '- Upcoming and latest releases: `_dream_context/core/RELEASES.json`.\n',
+  releases: '- Upcoming and latest releases: `dreamcontext core releases list` (latest 5; `--grep <text>` for older).\n',
   objectives: '- Objectives: `dreamcontext roadmap`.\n',
   lab: '- Metrics (Lab): `dreamcontext lab list`, `dreamcontext lab show <slug>`.\n',
   'peer-mail': '- Peer mail: `dreamcontext peer inbox`.\n',
@@ -2235,7 +2235,7 @@ export function measureSnapshot(
           : allPlanning;
         const pastPlanning = allPlanning.length - planning.length;
         const pastPlanningLine = pastPlanning > 0
-          ? [`- (+${pastPlanning} planning entr${pastPlanning === 1 ? 'y' : 'ies'} at or below ${String(latestReleased?.version ?? '')}, not listed: \`_dream_context/core/RELEASES.json\`)`]
+          ? [`- (+${pastPlanning} planning entr${pastPlanning === 1 ? 'y' : 'ies'} at or below ${String(latestReleased?.version ?? '')}, not listed: \`dreamcontext core releases list --grep <version>\`)`]
           : [];
         // Empty fields disappear instead of rendering as '()' or a dangling
         // ':'. `sumCap` bounds the summary at the demoted rung (word-safe) —
@@ -2261,7 +2261,7 @@ export function measureSnapshot(
               RELEASES_L1_CHARS,
               (rest) => namedRosterTail(
                 rest.map((p) => String(p.version ?? '')), RELEASES_L1_CHARS,
-                'planned version(s)', '`_dream_context/core/RELEASES.json`',
+                'planned version(s)', '`dreamcontext core releases list`',
               ),
             ));
             out.push(...pastPlanningLine);

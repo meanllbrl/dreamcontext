@@ -1869,11 +1869,12 @@
     },
     {
       "path": "core releases list",
-      "desc": "List recent releases",
+      "desc": "List the latest releases (default 5); older ones by --grep or `core releases show <version>`",
       "args": [],
       "valueFlags": [
         "-n",
-        "--count"
+        "--count",
+        "--grep"
       ]
     },
     {
@@ -2776,6 +2777,14 @@
     {
       "path": "hook pre-tool-use",
       "desc": "Gate default sub-agents and heavy shell steps (called by Claude Code PreToolUse hook)",
+      "args": [],
+      "valueFlags": [
+        "--format"
+      ]
+    },
+    {
+      "path": "hook read-note",
+      "desc": "Add a long brain file's heading list to a whole Read of it (called by Claude Code PreToolUse, matcher Read)",
       "args": [],
       "valueFlags": [
         "--format"
@@ -3971,6 +3980,16 @@
       "desc": "Take an alert left for you to ask about it in this chat (held while this chat is open)",
       "args": [
         "<id>"
+      ]
+    },
+    {
+      "path": "memory read",
+      "desc": "Read a brain file by its headings: no --sections lists them (line range, size); --sections \"A|B\" prints only those",
+      "args": [
+        "<file>"
+      ],
+      "valueFlags": [
+        "--sections"
       ]
     },
     {

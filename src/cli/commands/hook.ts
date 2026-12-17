@@ -1,7 +1,9 @@
 import { hookSnapshotProfile } from '../../lib/spawn-profile.js';
 import { noteRunSession } from '../../lib/automations/run-session.js';
 import { logHandoff } from '../../lib/usage-records.js';
-import { capLine, hitSize, insightReadDirective, lateRecallLabel, renderJudgedBlock, stillRelevantLate, RECALL_SNIPPET_MAX_CHARS } from '../../lib/recall-render.js';
+import { capLine, hitSize, insightReadDirective, lateRecallLabel, longFileLines, renderJudgedBlock, stillRelevantLate, RECALL_SNIPPET_MAX_CHARS } from '../../lib/recall-render.js';
+import { isLongFile } from '../../lib/section-map.js';
+import { runReadNote } from '../read-note-run.js';
 export { hitSize, isCompactPick, lateRecallForCall, lateRecallLabel, renderJudgedBlock, stillRelevantLate, RECALL_SNIPPET_MAX_CHARS } from '../../lib/recall-render.js';
 import { isCodexRollout, readTranscriptText } from '../../lib/codex-rollout.js';
 import { hookTool } from '../../lib/hook-tool.js';
@@ -592,6 +594,7 @@ export function renderRecallBlock(hits: readonly RecallHit[], label: string): st
       .join(' ')
       .slice(0, 200);
     if (excerpt) lines.push(`    > ${excerpt}${excerpt.length >= 200 ? '…' : ''}`);
+    lines.push(...longFileLines({ type: h.doc.type, path: h.doc.path, relPath: h.doc.relPath, bodyChars: h.doc.body.length }));
   });
   return lines;
 }
@@ -861,7 +864,11 @@ export function renderUnjudgedBlock(hits: readonly RecallHit[]): string[] {
   const lines: string[] = ['', `— Memory recall (${UNJUDGED_LABEL}, top ${hits.length}) —`];
   for (const h of hits) {
     const size = h.doc.type === 'insight' ? '' : `  (${hitSize(h.doc.body)})`;
-    lines.push(`  [${h.doc.type}] ${h.doc.relPath}${size}`);
+    // A long file is never opened whole: its headings are one command away (plan baslik-okuma).
+    const long = h.doc.type !== 'insight' && h.doc.relPath.endsWith('.md') && isLongFile(h.doc.body.length)
+      ? `  · long: \`dreamcontext memory read ${h.doc.relPath}\` lists its headings`
+      : '';
+    lines.push(`  [${h.doc.type}] ${h.doc.relPath}${size}${long}`);
   }
   return lines;
 }
@@ -2791,6 +2798,14 @@ export function registerHookCommand(program: Command): void {
       runPreToolUse();
     });
 
+  // --- hook read-note (plan baslik-okuma): a whole Read of a long brain file gets its heading list ---
+  hook
+    .command('read-note')
+    .description('Add a long brain file\'s heading list to a whole Read of it (called by Claude Code PreToolUse, matcher Read)')
+    .action(() => {
+      runReadNote();
+    });
+
   // --- hook app-bash-gate ---
   // The Bash gate of an app's own assistant (lib/apps/bash-gate.ts). Unlike its neighbours it FAILS
   // CLOSED: no input, a non-string command or an unreadable gate file exit 2, which blocks the
@@ -3594,8 +3609,8 @@ export function registerHookCommand(program: Command): void {
         if (hadRecallHits) {
           // Any non-Claude turn (`--format codex`; hookTool() names the tool) has no Read or Skill tool: its words, not Claude's.
           g.push(hookTool() !== null
-            ? '  • READ the related knowledge/feature file(s) recalled above: the section that matches this task (each hit shows its size; a big file is not read whole) — plus anything relevant in your knowledge index. The source code will NOT show the decisions and constraints they hold.'
-            : '  • READ the related knowledge/feature file(s) recalled above (Read tool): the section that matches this task (each hit shows its size; a big file is not read whole) — plus anything relevant in your knowledge index. The source code will NOT show the decisions and constraints they hold.');
+            ? '  • READ the related knowledge/feature file(s) recalled above: only the headings that match this task (a long file lists its headings with line ranges: `dreamcontext memory read <file> --sections "A|B"` or Read offset/limit; never read it whole) — plus anything relevant in your knowledge index. The source code will NOT show the decisions and constraints they hold.'
+            : '  • READ the related knowledge/feature file(s) recalled above (Read tool): only the headings that match this task (a long file lists its headings with line ranges: `dreamcontext memory read <file> --sections "A|B"` or Read offset/limit; never read it whole) — plus anything relevant in your knowledge index. The source code will NOT show the decisions and constraints they hold.');
         }
         if (process.env.DREAMCONTEXT_SKILLS_HOOK !== '0') {
           g.push(hookTool() !== null

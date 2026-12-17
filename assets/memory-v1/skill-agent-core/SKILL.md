@@ -36,6 +36,8 @@ Open a task only for big work (more than ~3 files, or several sessions). Small f
 
 RECALL: before Glob/Grep on any "where / why / what do we know about X" question, run `dreamcontext memory recall "<keywords>"`. It ranks knowledge, features, tasks, memory, changelog, objectives, insights, theses and automations, plus connected projects. Narrow with `--types <csv>` or `--level 2|3`.
 
+LONG FILES: never read a brain file over ~10k chars whole: `dreamcontext memory read <file>` lists its headings (line ranges); `--sections "A|B"` loads those. Write under the right heading; a large section gets a `###` inside it. Never split or shorten a file.
+
 Your SubagentStart briefing depends on your agent type. Sleep, explore, curator and
 initializer agents get feature names and the knowledge index (pinned files named,
 the rest counted on a large brain). Every other agent gets pinned knowledge only:

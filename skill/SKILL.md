@@ -327,6 +327,7 @@ The memory model, said once:
 3. Before work on an area, `dreamcontext guide <path>` prints its rules whole, longer files as one line; words narrow those (`guide engineering/release beta`); a release, outbound message, paid generation or payment brings them on its first call anyway.
 4. `dreamcontext memory recall "<query>"` stays the search, also injected on prompts (`recall on|raw|off|status`, `haiku` by default; opt out `DREAMCONTEXT_MEMORY_HOOK=0`).
 5. An untagged record arrives as before; sleep tags records over time.
+6. A long file (over ~10k chars) is read by heading, never whole: recall and guide name its headings with line ranges; `dreamcontext memory read <file> --sections "A|B"` loads only those (no `--sections` lists them). Write under the heading it belongs to; a section grown large gets a `###` sub-heading inside it. Never split a memory file or cut it shorter to fit. Ship logs: `changelog list` (latest 10) and `core releases list` (latest 5), `--grep` for older.
 
 Learned something lasting (a fact, a decision, a changed value, a confirmed guess)? Write it now: dreamcontext memory write "<one line>" --kind <fact|decision|value>. A changed value: add --supersedes <id> --because "<why>". A rule he states still goes through learn.
 
