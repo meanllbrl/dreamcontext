@@ -183,11 +183,11 @@ export function haptic(kind: HapticKind): HapticMethod {
 
 /** A confirmed action: send / stop, a card's primary button, the glass primary, a form submit. */
 const MEDIUM = '.chat-cmp-send, .pg-glass-btn--glass-primary, .chat-btn.primary, button[type="submit"], '
-  + '.super-queue-btn--allow, .chat-agentthread-btn.is-primary, .agent-btn--primary, .chat-folderconfirm-btn.go';
+  + '.super-queue-btn--allow, .chat-agentthread-btn.is-primary, .agent-btn--primary, .chat-folderconfirm-btn.go, .mv-btn--pri, .mv-fab';
 /** A pick: tab, segment, chip, switch, option, toggle. */
 const SELECTION = '[role="tab"], [role="switch"], [role="radio"], [role="option"], [role="menuitemradio"], [role="menuitemcheckbox"], [aria-pressed], [aria-selected], input[type="checkbox"], input[type="radio"]';
 /** A plain card button (deny, reply, a queue option) or a menu row. */
-const LIGHT = '[role="menuitem"], .chat-btn, .super-queue-btn, .chat-agentthread-btn, .agent-btn, .chat-folderconfirm-btn';
+const LIGHT = '[role="menuitem"], .chat-btn, .super-queue-btn, .chat-agentthread-btn, .agent-btn, .chat-folderconfirm-btn, .mv-btn, .mv-prow, .mv-pcard';
 /** Every element that can earn a kind. */
 const CONTROL = `${MEDIUM}, ${SELECTION}, ${LIGHT}, [data-haptic]`;
 

@@ -7,11 +7,12 @@ import { useMemo, useState } from 'react';
 import { useVault } from '../../context/VaultContext';
 import { useMemoryPaths, useRecord, useRecords, type RecordDetail, type RecordRow } from '../../hooks/useMemoryView';
 import { RecordDialog, RetireDialog } from './RecordDialog';
-import { filterRecords, type KindFilter, type StatusFilter } from './memoryModel';
+import { filterRecords, waitsForYou, type KindFilter, type StatusFilter } from './memoryModel';
 import { ago, IconBack, IconChat, IconPencil, IconPlus, IconSearch, KIND_LABEL, ReachChips, reachSentence, shortDate, statusLabel, writerLabel } from './shared';
 
-function KindChip({ r }: { r: Pick<RecordRow, 'kind' | 'status'> }) {
-  if (r.status === 'waiting') return <span className="mv-chip mv-chip--warn">Waiting</span>;
+function KindChip({ r }: { r: Pick<RecordRow, 'kind' | 'status' | 'forYou'> }) {
+  if (waitsForYou(r)) return <span className="mv-chip mv-chip--warn">Waiting</span>;
+  if (r.status === 'waiting') return <span className="mv-chip">Open</span>;
   return <span className="mv-chip">{KIND_LABEL[r.kind]}</span>;
 }
 
@@ -28,9 +29,10 @@ function Drawer({ id, onChange, onRetire, onAnswer, phone, onBack }: {
   const r = q.data;
   const editable = !!r && r.status === 'current' && !r.retired && (r.kind === 'fact' || r.kind === 'decision' || r.kind === 'value');
   const retirable = !!r && r.status === 'current' && !r.retired && r.kind !== 'alert';
-  const acts = r && (editable || retirable || r.status === 'waiting') && (
+  const mine = !!r && waitsForYou(r);
+  const acts = r && (editable || retirable || mine) && (
     <div className={phone ? 'mv-pbar' : 'mv-acts'}>
-      {r.status === 'waiting' && <button type="button" className="mv-btn mv-btn--pri" onClick={() => onAnswer(r)}><IconChat />Answer in chat</button>}
+      {mine && <button type="button" className="mv-btn mv-btn--pri" onClick={() => onAnswer(r)}><IconChat />Answer in chat</button>}
       {phone && retirable && <button type="button" className="mv-btn" onClick={() => onRetire(r)}>Retire</button>}
       {editable && <button type="button" className={`mv-btn${phone ? ' mv-btn--pri' : ''}`} onClick={() => onChange(r)}>{!phone && <IconPencil />}Change…</button>}
       {!phone && retirable && <button type="button" className="mv-btn" onClick={() => onRetire(r)}>Retire</button>}
@@ -45,7 +47,7 @@ function Drawer({ id, onChange, onRetire, onAnswer, phone, onBack }: {
           <div className="mv-chips">
             <span className="mv-chip">{KIND_LABEL[r.kind]}</span>
             <span className="mv-chip">{r.scope === 'me' ? 'Only you' : 'Project'}</span>
-            <span className={`mv-chip ${r.status === 'current' && !r.retired ? 'mv-chip--good' : r.status === 'waiting' ? 'mv-chip--warn' : ''}`}>{statusLabel(r)}</span>
+            <span className={`mv-chip ${r.status === 'current' && !r.retired ? 'mv-chip--good' : mine ? 'mv-chip--warn' : ''}`}>{statusLabel(r)}</span>
             {r.inCore && <span className="mv-chip mv-chip--acc">In the core</span>}
           </div>
           <div className="mv-big">{r.text}</div>
@@ -115,7 +117,7 @@ export function RecordsView({ focusId, onFocused, phone, onBack }: { focusId?: s
   const shown = useMemo(() => filterRecords(rows, kind, status, search), [rows, kind, status, search]);
 
   const answer = (r: RecordDetail) => {
-    if (!vault) return;
+    if (!vault) { setNotice({ ok: false, text: `No project is open here. Ask about ${r.id} in a chat.` }); return; }
     // Loaded on the tap: the chat hand-off pulls the terminal parts, which the page never needs.
     void import('../apps/handOff').then(({ handOff }) => handOff(bus, vault, 'Answer a memory question', `Sleep left this question for me in memory (${r.id}): "${r.text}". Ask me, then resolve it with my answer.`)).then((ok) => {
       if (!ok) setNotice({ ok: false, text: `No chat could start. Open a chat and ask about ${r.id}.` });
@@ -148,8 +150,8 @@ export function RecordsView({ focusId, onFocused, phone, onBack }: { focusId?: s
 
   const dialogs = (
     <>
-      {dialog?.kind === 'new' && <RecordDialog onClose={() => setDialog(null)} onSaved={(line, id) => { setDialog(null); setNotice({ ok: true, text: line }); if (id && /^r-/.test(id)) select(id); }} />}
-      {dialog?.kind === 'change' && <RecordDialog replaces={dialog.r} onClose={() => setDialog(null)} onSaved={(line, id) => { setDialog(null); setNotice({ ok: true, text: line }); if (id && /^r-/.test(id)) select(id); }} />}
+      {dialog?.kind === 'new' && <RecordDialog onClose={() => setDialog(null)} onSaved={(line, id) => { setDialog(null); setNotice({ ok: true, text: line }); if (id) select(id); }} />}
+      {dialog?.kind === 'change' && <RecordDialog replaces={dialog.r} onClose={() => setDialog(null)} onSaved={(line, id) => { setDialog(null); setNotice({ ok: true, text: line }); if (id) select(id); }} />}
       {dialog?.kind === 'retire' && <RetireDialog record={dialog.r} onClose={() => setDialog(null)} onDone={(line) => { setDialog(null); setNotice({ ok: true, text: line }); }} />}
     </>
   );
@@ -180,10 +182,10 @@ export function RecordsView({ focusId, onFocused, phone, onBack }: { focusId?: s
         {q.isError && <div className="mv-err">{(q.error as Error).message}</div>}
         {q.data && shown.length === 0 && empty}
         {shown.map((r) => (
-          <button key={r.id} type="button" className="mv-pcard" data-waiting={r.status === 'waiting' ? '' : undefined} onClick={() => select(r.id)}>
+          <button key={r.id} type="button" className="mv-pcard" data-waiting={waitsForYou(r) ? '' : undefined} onClick={() => select(r.id)}>
             <span className={`mv-t${r.status === 'replaced' ? ' mv-tx--old' : ''}`}>{r.text}</span>
             <span className="mv-f">
-              {r.status === 'waiting' ? <span className="mv-chip mv-chip--warn">Waiting for you</span> : <span className="mv-chip">{KIND_LABEL[r.kind]}</span>}
+              {waitsForYou(r) ? <span className="mv-chip mv-chip--warn">Waiting for you</span> : r.status === 'waiting' ? <span className="mv-chip">Open question</span> : <span className="mv-chip">{KIND_LABEL[r.kind]}</span>}
               {r.status !== 'waiting' && r.reach === 'core' && <span className="mv-chip mv-chip--acc">Core</span>}
               {r.status !== 'waiting' && r.reach === 'path' && <span className="mv-chip mv-chip--path">{r.paths[0]}</span>}
               {r.status !== 'waiting' && <span>{r.scope === 'me' ? 'You' : 'Project'}</span>}

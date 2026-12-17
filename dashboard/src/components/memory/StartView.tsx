@@ -61,7 +61,7 @@ function CoreCard({ n, s, core, onRecord }: { n: number; s: StartSection; core: 
       {open && (
         <div className="mv-ro-b">
           {core.lines.length === 0 && <div className="mv-note">No records yet. The agents write them as they learn; a new one reaches every session from here.</div>}
-          {alerts.length > 0 && <div className="mv-ro-sub">Waiting for you ({alerts.length})</div>}
+          {alerts.length > 0 && <div className="mv-ro-sub">Open questions ({alerts.length})</div>}
           {alerts.map((l) => <Line key={l.id} id={l.id} text={l.text} onRecord={onRecord} />)}
           {records.length > 0 && <div className="mv-ro-sub">What we know now ({records.length})</div>}
           {records.map((l) => <Line key={l.id} id={l.id} text={l.text} onRecord={onRecord} />)}

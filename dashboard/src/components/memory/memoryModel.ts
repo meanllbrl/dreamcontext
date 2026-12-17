@@ -1,6 +1,15 @@
 /** The memory views' pure filters (plan hafiza-v2-arayuz): no React, so a test reads them alone. */
 import type { RecordRow, RuleLayer, RuleRow } from '../../hooks/useMemoryView';
 
+/**
+ * The one "Waiting for you" predicate: an open question this Mac's person may answer (`forYou`,
+ * the server's own `alertAccess === 'act'`, the same one its count uses). An open question for
+ * someone else is only "Open".
+ */
+export function waitsForYou(r: Pick<RecordRow, 'status' | 'forYou'>): boolean {
+  return r.status === 'waiting' && r.forYou;
+}
+
 export type KindFilter = 'all' | 'fact' | 'decision' | 'value' | 'check' | 'waiting';
 export type StatusFilter = 'current' | 'replaced' | 'all';
 
@@ -8,7 +17,7 @@ export type StatusFilter = 'current' | 'replaced' | 'all';
 export function filterRecords(rows: RecordRow[], kind: KindFilter, status: StatusFilter, q: string): RecordRow[] {
   const needle = q.trim().toLowerCase();
   return rows.filter((r) => {
-    if (kind === 'waiting' ? r.status !== 'waiting' : kind !== 'all' && r.kind !== kind) return false;
+    if (kind === 'waiting' ? !waitsForYou(r) : kind !== 'all' && r.kind !== kind) return false;
     if (status === 'current' && !(r.status === 'current' || r.status === 'waiting')) return false;
     if (status === 'replaced' && !(r.status === 'replaced' || r.status === 'answered')) return false;
     if (needle && !r.text.toLowerCase().includes(needle) && !r.id.toLowerCase().includes(needle)) return false;

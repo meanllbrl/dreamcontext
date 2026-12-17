@@ -40,7 +40,13 @@ import { knowledgeEntry } from './knowledge.js';
 
 type Handler = (req: IncomingMessage, res: ServerResponse, params: Record<string, string>, contextRoot: string) => Promise<void>;
 
-const RECORD_ID = /^r-[A-Za-z0-9_-]{1,64}$/;
+/**
+ * An id as the fold can hold it: an agent's `r-…`, a sleep check `check:<hash>[.<n>]`, an alert
+ * `alert:check:check:<hash>:<ISO time>`, a memory-note bullet `b-…`. Only its shape is checked
+ * here (no slash, space or control character, bounded); whether it exists, and whether this Mac's
+ * person may see it, is the fold's answer (`recordDetail` returns null for both).
+ */
+const RECORD_ID = /^[A-Za-z0-9][A-Za-z0-9_.:+-]{0,199}$/;
 const MAX_TEXT = 2_000;
 
 function noProject(res: ServerResponse, root: string): boolean {
@@ -120,7 +126,14 @@ const handleWrite: Handler = async (req, res, _params, root) => {
   const scope = str(b.scope);
   if (scope !== undefined && scope !== 'project' && scope !== 'me') { sendError(res, 400, 'bad_body', 'scope is project or me.'); return; }
   const supersedes = str(b.supersedes);
-  if (supersedes !== undefined && supersedes !== '' && !/^[rb]-[A-Za-z0-9_-]{1,64}$/.test(supersedes)) { sendError(res, 400, 'bad_body', 'Not a record id.'); return; }
+  if (supersedes !== undefined && supersedes !== '' && !RECORD_ID.test(supersedes)) { sendError(res, 400, 'bad_body', 'Not a record id.'); return; }
+  // A record replaced from here follows retire's rule: one this Mac's person may see, never an
+  // open question (that is answered in chat). A memory-note bullet (`b-…`) is the door's to check.
+  if (supersedes && !supersedes.startsWith('b-')) {
+    const target = recordDetail(root, supersedes);
+    if (!target) { sendError(res, 404, 'not_found', `No record ${supersedes} here.`); return; }
+    if (target.kind === 'alert') { sendError(res, 409, 'refused', 'An open question is answered in chat, not replaced.'); return; }
+  }
   const out = runMemoryWrite(text, {
     kind,
     paths: strList(b.paths),

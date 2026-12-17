@@ -5,9 +5,11 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { useMemoryPaths, useRetireRecord, useWriteRecord, type RecordDetail } from '../../hooks/useMemoryView';
-import { ReachSelect } from './shared';
+import { PathPicker, ReachSelect } from './shared';
 
 const CORE = '';
+
+const sameSet = (a: string[], b: string[]) => a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
 
 function useEscape(onClose: () => void) {
   useEffect(() => {
@@ -39,19 +41,23 @@ export function RecordDialog({ replaces, onClose, onSaved }: {
   const [kind, setKind] = useState<'fact' | 'decision' | 'value'>(editable);
   const [scope, setScope] = useState<'project' | 'me'>(replaces?.scope ?? 'project');
   const [because, setBecause] = useState('');
-  const [reach, setReach] = useState<string>(replaces?.paths[0] ?? CORE);
+  // Every moment the old record reaches the agent on is kept unless he removes it himself.
+  const [paths, setPaths] = useState<string[]>(replaces?.paths ?? []);
+  const sent = useRef(false);
   const ta = useRef<HTMLTextAreaElement | null>(null);
   useEffect(() => { ta.current?.focus(); ta.current?.select(); }, []);
 
-  const changed = !replaces || text.trim() !== replaces.text.trim() || kind !== replaces.kind || scope !== replaces.scope || reach !== (replaces.paths[0] ?? CORE);
+  const changed = !replaces || text.trim() !== replaces.text.trim() || kind !== replaces.kind || scope !== replaces.scope || !sameSet(paths, replaces.paths);
   const ready = text.trim().length > 0 && changed && (!replaces || because.trim().length > 0) && !write.isPending;
   const save = () => {
-    if (!ready) return;
+    // One write per Save, even when Cmd+Enter lands twice before the pending state renders.
+    if (!ready || sent.current) return;
+    sent.current = true;
     write.mutate({
       text: text.trim(), kind, scope,
-      ...(reach ? { paths: [reach] } : {}),
+      ...(paths.length > 0 ? { paths } : {}),
       ...(replaces ? { supersedes: replaces.id, because: because.trim() } : {}),
-    }, { onSuccess: (r) => onSaved(r.line, r.id) });
+    }, { onSuccess: (r) => onSaved(r.line, r.id), onError: () => { sent.current = false; } });
   };
 
   const title = replaces ? 'Change this record' : 'New record';
@@ -91,13 +97,22 @@ export function RecordDialog({ replaces, onClose, onSaved }: {
       )}
       <div>
         <label className="mv-fl" htmlFor="mv-rec-reach">Reaches the agent</label>
-        <ReachSelect id="mv-rec-reach" value={reach} onChange={setReach} tree={tree}
-          fixed={[{ value: CORE, label: 'Every session, if it fits the core' }]} />
-        <div className="mv-hint">Or pick a moment: when it deploys, designs a screen, writes a message…</div>
+        {paths.length > 1 ? (
+          <PathPicker value={paths} onChange={setPaths} tree={tree} />
+        ) : (
+          <ReachSelect id="mv-rec-reach" value={paths[0] ?? CORE} onChange={(v) => setPaths(v ? [v] : [])} tree={tree}
+            fixed={[{ value: CORE, label: 'Every session, if it fits the core' }]} />
+        )}
+        <div className="mv-hint">{paths.length > 1 ? 'It reaches the agent at each of these moments.' : 'Or pick a moment: when it deploys, designs a screen, writes a message…'}</div>
       </div>
+      {replaces && replaces.scope === 'project' && scope === 'me' && (
+        <div className="mv-hint">Only you: teammates stop reading the old value and do not see the new one.</div>
+      )}
       {write.isError && <div className="mv-err" role="alert">{(write.error as Error).message}</div>}
       <div className="mv-dlg-foot">
-        <span className="mv-sp">{replaces && <>Replaces <span className="mv-rid" style={{ cursor: 'default' }}>{replaces.id}</span></>}</span>
+        <span className="mv-sp">
+          {replaces && (changed && !because.trim() ? 'Say why it changed to save.' : <>Replaces <span className="mv-rid" style={{ cursor: 'default' }}>{replaces.id}</span></>)}
+        </span>
         <button type="button" className="mv-btn" onClick={onClose}>Cancel</button>
         <button type="button" className="mv-btn mv-btn--pri" disabled={!ready} onClick={save}>{write.isPending ? 'Saving…' : 'Save'}</button>
       </div>

@@ -3,7 +3,7 @@
  * order, the short times and the reach sentence the drawer shows.
  */
 import { describe, it, expect } from 'vitest';
-import { filterRecords, flattenRules } from '../../dashboard/src/components/memory/memoryModel.js';
+import { filterRecords, flattenRules, waitsForYou } from '../../dashboard/src/components/memory/memoryModel.js';
 import type { RecordRow, RuleRow } from '../../dashboard/src/hooks/useMemoryView.js';
 
 const row = (over: Partial<RecordRow>): RecordRow => ({
@@ -15,18 +15,20 @@ describe('filterRecords', () => {
   const rows = [
     row({ id: 'r-a', kind: 'fact', text: 'Apps: 25 live per Mac' }),
     row({ id: 'r-b', kind: 'value', status: 'replaced', text: 'Apps: 10 live per Mac' }),
-    row({ id: 'r-c', kind: 'alert', status: 'waiting', text: 'Which rule stays?' }),
+    row({ id: 'r-c', kind: 'alert', status: 'waiting', text: 'Which rule stays?', forYou: true }),
+    row({ id: 'r-f', kind: 'alert', status: 'waiting', text: 'For Kerem: which tutor?', forYou: false }),
     row({ id: 'r-d', kind: 'alert', status: 'answered', text: 'Old question' }),
     row({ id: 'r-e', kind: 'decision', text: 'Memory V2 ships off' }),
   ];
   it('Current keeps live records and open alerts', () => {
-    expect(filterRecords(rows, 'all', 'current', '').map((r) => r.id)).toEqual(['r-a', 'r-c', 'r-e']);
+    expect(filterRecords(rows, 'all', 'current', '').map((r) => r.id)).toEqual(['r-a', 'r-c', 'r-f', 'r-e']);
   });
   it('Replaced keeps replaced records and answered alerts', () => {
     expect(filterRecords(rows, 'all', 'replaced', '').map((r) => r.id)).toEqual(['r-b', 'r-d']);
   });
-  it('Waiting for you is the open alerts only', () => {
+  it('Waiting for you is the open questions this person may answer, as the server counts them', () => {
     expect(filterRecords(rows, 'waiting', 'all', '').map((r) => r.id)).toEqual(['r-c']);
+    expect(waitsForYou(rows.find((r) => r.id === 'r-f')!)).toBe(false);
   });
   it('a kind chip and a search narrow together, on text or id', () => {
     expect(filterRecords(rows, 'value', 'all', 'apps').map((r) => r.id)).toEqual(['r-b']);

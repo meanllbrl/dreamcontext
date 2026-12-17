@@ -4,6 +4,7 @@
  */
 import type { ReactNode } from 'react';
 import type { PathTree, RecordKind, RecordRow } from '../../hooks/useMemoryView';
+import { waitsForYou } from './memoryModel';
 
 export const KIND_LABEL: Record<RecordKind, string> = {
   fact: 'Fact', decision: 'Decision', value: 'Value', check: 'Check', alert: 'Alert',
@@ -42,9 +43,9 @@ export function writerLabel(by: string, name?: string): string {
 }
 
 /** The record's status chip text. */
-export function statusLabel(r: Pick<RecordRow, 'status' | 'retired'>): string {
+export function statusLabel(r: Pick<RecordRow, 'status' | 'retired' | 'forYou'>): string {
   if (r.retired) return 'Retired';
-  return r.status === 'current' ? 'Current' : r.status === 'replaced' ? 'Replaced' : r.status === 'waiting' ? 'Waiting for you' : 'Answered';
+  return r.status === 'current' ? 'Current' : r.status === 'replaced' ? 'Replaced' : r.status === 'waiting' ? (waitsForYou(r) ? 'Waiting for you' : 'Open') : 'Answered';
 }
 
 /** One sentence: when this record reaches an agent. */

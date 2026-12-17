@@ -144,6 +144,22 @@ describe('V2 brain', () => {
     expect((await call(H.handleRetire, { because: 'x' }, { id: 'r-kerem' })).status).toBe(404);
   });
 
+  it('a sleep check and an alert open by their own ids; replacing follows retire\'s rule (review r1)', async () => {
+    writeRecord(root, { text: 'Every Monday: is the beta cut green?', kind: 'check', by: 'sleep', id: 'check:0a1b2c3d4e.2' });
+    writeRecord(root, { text: 'Which phone keyboard rule stays?', kind: 'alert', by: 'sleep', id: 'alert:check:check:0a1b2c3d4e:2026-12-17T04:00:00.000Z' });
+    writeRecord(root, { text: 'Kerem works from Izmir', kind: 'fact', by: 'person:kerem-test', scope: 'person:kerem-test', id: 'r-kerem' });
+    const c = await call(H.handleRecord, {}, { id: 'check:0a1b2c3d4e.2' });
+    expect(c.status).toBe(200);
+    expect(c.json.record.kind).toBe('check');
+    const a = await call(H.handleRecord, {}, { id: 'alert:check:check:0a1b2c3d4e:2026-12-17T04:00:00.000Z' });
+    expect(a.status).toBe(200);
+    expect((await call(H.handleRecord, {}, { id: 'r/../x' })).status).toBe(400);
+    const overAlert = await call(H.handleWrite, { text: 'Keep both', kind: 'fact', supersedes: 'alert:check:check:0a1b2c3d4e:2026-12-17T04:00:00.000Z', because: 'x' });
+    expect(overAlert.status).toBe(409);
+    const overKerem = await call(H.handleWrite, { text: 'Kerem moved', kind: 'fact', supersedes: 'r-kerem', because: 'x' });
+    expect(overKerem.status).toBe(404);
+  });
+
   it('start: the session view has a core; the sub-agent view has none', async () => {
     writeRecord(root, { text: 'Apples ship Mondays', kind: 'fact', by: 'agent', id: 'r-a' });
     const s = await call(H.handleStart, {}, {}, { url: '/api/memory/start?view=session' });

@@ -195,7 +195,7 @@ export function RulesView({ phone, onBack }: { phone?: boolean; onBack?: () => v
         {shown.map((r) => (
           <div key={r.id} className={`mv-tr mv-tr--rules${r.status === 'proposed' ? ' mv-tr--proposed' : ''}`} role="button" tabIndex={0}
             onClick={() => setDialog({ kind: 'edit', rule: r })}
-            onKeyDown={(e) => { if (e.key === 'Enter') setDialog({ kind: 'edit', rule: r }); }}>
+            onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setDialog({ kind: 'edit', rule: r }); } }}>
             <span className="mv-tx" title={r.text}>{r.text}</span>
             <span className="mv-who">{r.status === 'proposed' ? <span className="mv-chip mv-chip--warn">Proposed</span> : `${WHOSE[r.layer]}${r.member ? ` (${r.member})` : ''}`}</span>
             {r.status === 'proposed' && decideHere ? (

@@ -67,6 +67,7 @@
 /* ── Tool row (search + filter chips) ── */
 .mv-tools { display: flex; align-items: center; gap: 8px; padding: 12px 20px; border-bottom: 1px solid var(--color-border); flex-wrap: wrap; }
 .mv-search { display: flex; align-items: center; gap: 8px; height: 32px; width: 240px; padding: 0 10px; border: 1px solid var(--color-border); border-radius: 9px; color: var(--color-text-tertiary); background: var(--color-bg); }
+.mv-search:focus-within { border-color: var(--color-border-focus); box-shadow: 0 0 0 3px var(--color-accent-soft); }
 .mv-search input { flex: 1; min-width: 0; border: 0; background: transparent; font: inherit; font-size: 13px; color: var(--color-text); outline: none; }
 .mv-search svg { width: 15px; height: 15px; flex: none; }
 .mv-fchip { white-space: nowrap; flex: none; height: 28px; padding: 0 10px; border-radius: 99px; border: 1px solid var(--color-border); font-size: 12.5px; display: inline-flex; align-items: center; gap: 6px; color: var(--color-text-secondary); background: transparent; cursor: pointer; }
