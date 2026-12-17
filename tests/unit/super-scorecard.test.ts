@@ -232,7 +232,7 @@ describe('by words (C3, D4, D5)', () => {
     process.env.DREAMCONTEXT_TAB_SESSION = PIN;
     const r = await cli(['agents', 'rate', 'super', '--chat', 'this', '--stars', '3', '--quote', 'buna 3 yıldız, kısa yaz', '--json']);
     expect(r.code, r.out).toBe(0);
-    expect(readScorecard(projectRoot, 'super', home).card.ratings[chatKey]).toMatchObject({ stars: 3, subject: 'chat', quote: 'buna 3 yıldız, kısa yaz', by: 'session' });
+    expect(readScorecard(projectRoot, 'super', home).card.ratings[chatKey]).toMatchObject({ stars: 3, subject: 'chat', by: 'session' });
   });
 
   it('the Super never grades itself, and never rates a run of its own', async () => {

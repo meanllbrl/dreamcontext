@@ -464,7 +464,7 @@ export async function scheduleVerb(contextRoot: string, b: Record<string, unknow
       b = { ...b, ...inAt };
     }
     const job = typeof b.job === 'string' ? b.job.trim() : '';
-    if (!job || job.length > MAX_JOB) return bad('invalid_args', `--job is the owner's job in his words (1-${MAX_JOB} characters)`);
+    if (!job || job.length > MAX_JOB) return bad('invalid_args', `--job is the owner's job, what he asked in plain words (1-${MAX_JOB} characters)`);
     const days = parseDays(b.days ?? 'daily');
     if (!days) return bad('invalid_args', '--days is "daily", a comma list of mon,tue,… or a range like mon-fri');
     const at = typeof b.at === 'string' ? b.at.trim() : '';

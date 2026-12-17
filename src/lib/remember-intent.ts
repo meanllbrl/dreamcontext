@@ -27,7 +27,10 @@ const EXPLICIT: RegExp[] = [
   new RegExp(`${START}(aklında|aklinda|aklınızda|aklinizda)\\s+(tut|bulunsun|olsun)${END}`, 'u'),
   new RegExp(`${START}(hafızana|hafizana|beynine|kurallarına|kurallarina|tercihlerime)\\s+(yaz|kaydet|al|ekle|işle|isle)${END}`, 'u'),
   new RegExp(`${START}bundan (sonra|böyle|boyle)\\s+(hep|her zaman|daima|asla|hiç|hic|hiçbir zaman|hicbir zaman)${END}`, 'u'),
-  new RegExp(`${START}(bir daha|bir daha asla)\\s+(bunu\\s+|böyle\\s+|boyle\\s+|şunu\\s+)?([${L}]+\\s+)?(yapma|etme|yazma|kullanma|söyleme|soyleme|sorma|açma|acma)${END}`, 'u'),
+  new RegExp(`${START}(bir daha|bir daha asla)\\s+(bunu\\s+|böyle\\s+|boyle\\s+|şunu\\s+)?([${L}]+\\s+)?(yapma|etme|yazma|kullanma|söyleme|soyleme|sorma|açma|acma|uygulama|taşıma|tasima|gönderme|gonderme)${END}`, 'u'),
+  // "kendine (de) kural olarak yap", "bunu kural olarak ekle", "kural haline getir" (owner 2026-12-17).
+  new RegExp(`${START}(kendine|kendinize|bunu|bunları|bunlari|şunu|sunu)\\s+(de\\s+|da\\s+)?(bir\\s+)?kural\\s+(olarak\\s+)?(yap|koy|kaydet|ekle|al|edin|belirle)${END}`, 'u'),
+  new RegExp(`${START}kural (olarak|haline) (yap|kaydet|ekle|al|getir|koy)${END}`, 'u'),
   // Third person, as he says it about an agent or a member (D4): each needs the object pronoun,
   // "bir daha" or "kendini", so "öğrenci öğrensin diye" and "bir daha bakarız" stay quiet.
   new RegExp(`${START}(bunu|bunları|bunlari|şunu|sunu|şunları|sunlari)\\s+(da\\s+|de\\s+|iyice\\s+)?(öğrensin|ogrensin|öğrenmeli|ogrenmeli)${END}`, 'u'),

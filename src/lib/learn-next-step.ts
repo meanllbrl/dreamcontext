@@ -12,7 +12,7 @@ import type { RuleScope, RuleView } from './rules-store.js';
 /** The placeholder slots an agent fills; a step's command is otherwise literal. */
 export const SLOT_TEXT = '<the current text with his detail>';
 export const SLOT_HEADLINE = '<at most 60 characters that carry the change>';
-export const SLOT_QUOTE = '<his words>';
+export const SLOT_QUOTE = '<what he asked, in plain words>';
 export const SLOT_WHY = '<what his words add>';
 
 /** The refusal of a near-twin in the same store: the reminder first, since it is the common case. */
@@ -59,7 +59,7 @@ function editCommand(v: V, o: { text?: string; headline?: boolean; bySleep?: boo
     `dreamcontext learn edit ${v.id} --base ${v.base}`,
     `--text ${q(o.text ?? SLOT_TEXT)}`,
     ...(o.headline ? [`--headline ${q(SLOT_HEADLINE)}`] : []),
-    `--quote ${q(SLOT_QUOTE)} --why ${q(SLOT_WHY)}`,
+    `--asked ${q(SLOT_QUOTE)} --why ${q(SLOT_WHY)}`,
     ...(o.bySleep ? ['--by sleep'] : []),
   ].join(' ');
 }
@@ -83,7 +83,7 @@ export function learnNextStep(step: NextStep): string {
     case 'edit-his-field':
       return `an agent changes only a rule's text and headline; ${step.fields.join(', ')} is his to change. ${runCard(step.rule, step.fields.map((f) => `--${f} "<new value>"`).join(' '), 'a rule\'s scope, situation, tag or link is changed by its owner')}`;
     case 'edit-unverified':
-      return `his words were not found in this conversation: pass them verbatim (--quote ${q(SLOT_QUOTE)}), or give him the change as a \`run\` card. Run: ${editCommand(step.rule)}`;
+      return `his words were not found in this conversation: name his message (--from <its owner-msg ref>) beside --asked, or give him the change as a \`run\` card. Run: ${editCommand(step.rule)}`;
     case 'edit-no-change':
       return `nothing changed: ${named(step.rule)} already says this, so no edit was written. If he only said it again, record it as a saying: --scope ${step.rule.scope} --same ${step.rule.id} (his words join it; tell him "this rule was already there, your words are added").`;
     case 'edit-sleep-one':

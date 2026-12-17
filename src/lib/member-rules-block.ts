@@ -60,7 +60,7 @@ export function buildMemberRulesBlock(contextRoot: string | null, slug: string, 
   return [
     '--- YOUR RULES (the owner\'s corrections of how you work, in force in every project) ---',
     'Each is his own words about your work, stored with his quote: follow every one. A rule that',
-    'changes one is a new rule on his words (`dreamcontext learn "<rule>" --scope member --replaces <id> --quote "<his words>"`).',
+    'changes one is a new rule on his words (`dreamcontext learn "<rule>" --scope member --replaces <id> --asked "<what he asked>" --from <ref>`).',
     ...out,
     '--- END YOUR RULES ---',
     ...(v1 ? [] : ['', MEMORY_WRITE_LINE]),

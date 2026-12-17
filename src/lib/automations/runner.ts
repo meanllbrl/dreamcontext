@@ -546,7 +546,7 @@ export function buildLearningDirective(m: AutomationManifest): string {
     'run\'s findings belong in the output document, never in the pattern.',
     '',
     'A correction the OWNER gave you about how you work is not a lesson: it is his rule, kept with his',
-    `words in every project you work in: \`dreamcontext learn "<the rule>" --scope member --paths <event path> --quote "<his exact words>"\``,
+    `words in every project you work in: \`dreamcontext learn "<the rule>" --scope member --paths <event path> --asked "<what he asked>" --from <ref>\``,
     '(a run has no turn of his, so it waits for his card; his own chat makes it active).',
   ].join('\n');
 }
@@ -564,12 +564,12 @@ export function buildTurnLearningDirective(m: Partial<Pick<AutomationManifest, '
       : 'You have no pattern yet: nothing has been learned on a previous run.',
     'BEFORE YOU FINISH this reply: if the owner corrected how YOU work (your output, your steps, what',
     'you ask or never do), it is his rule about you, kept in every project you work in:',
-    `  dreamcontext learn "<the rule>" --scope member --paths <event path> --quote "<his exact words>"   (--member defaults to you, ${m.slug})`,
+    `  dreamcontext learn "<the rule>" --scope member --paths <event path> --asked "<what he asked>" --from <ref>   (--member defaults to you, ${m.slug})`,
     'A fact of this one product only is `--scope project`. A lasting rule about how to work with HIM in',
     'general, any agent anywhere (language, tone, what to never do), is `--scope person-global`.',
     '`--paths` is required, from design/ engineering/ writing/ communication/ presentation/ (nearest leaf).',
     'If his new word changes a line of your own instruction, also amend that line on his words in this turn',
-    `(\`dreamcontext agents edit ${m.slug} --prompt "<new text>" --quote "<his words>"\`; \`learn\` names the line).`,
+    `(\`dreamcontext agents edit ${m.slug} --prompt "<new text>" --quote "<a piece of his message, as typed>"\`; \`learn\` names the line).`,
     `Your own working notes (a command that failed, what worked): \`dreamcontext automations learn ${m.slug} --lesson "<note>"\`.`,
     '(`--same <id>` or `--replaces <id>` when it names one it has). Never stricter than his words;',
     'repeat its receipt line to him verbatim. Never write it into Claude\'s or Codex\'s own memory files.',

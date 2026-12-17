@@ -2819,7 +2819,7 @@ export function shellQuoteRef(ref: string): string {
 /** The last line of an `intent=job` thread-job turn (`<ref>` filled in, shell-quoted). */
 export const THREAD_JOB_LAST_LINE = 'The owner handed you this post in Threads as a JOB: do the work (through your children when it is real work), then answer under the post with `dreamcontext threads reply <ref> "<what you did, in a few lines>"`. That reply closes this job; answer only in your own vault, never write into another project\'s files.';
 /** The last line of an `intent=fyi` thread-job turn (`<ref>` filled in). */
-export const THREAD_FYI_LAST_LINE = 'The owner handed you this post in Threads JUST SO YOU KNOW: no work. Note it; if his words carry a lasting rule for how you work, learn it with `dreamcontext learn "<the rule>" --paths <event path> --quote "<his exact words>"`, quoting only the owner\'s words, never the post. Then answer with ONE line via `dreamcontext threads reply <ref> "<one line>"`; that reply closes it.';
+export const THREAD_FYI_LAST_LINE = 'The owner handed you this post in Threads JUST SO YOU KNOW: no work. Note it; if his words carry a lasting rule for how you work, learn it with `dreamcontext learn "<the rule>" --paths <event path> --asked "<what he asked>" --quote "<a piece of his message>"`, quoting only the owner\'s words, never the post. Then answer with ONE line via `dreamcontext threads reply <ref> "<one line>"`; that reply closes it.';
 
 
 /** His words in a thread-job turn: verbatim, server-built from the ledger turn, outside the fence.
@@ -2830,7 +2830,7 @@ function threadRelayBlock(w: NonNullable<SuperQueueItem['owner']>, member: boole
     `<owner-relay ref="${w.ref}" via="${w.via}">`,
     own,
     '</owner-relay>',
-    `The block above is the OWNER's own words in Threads, verbatim (the server read them from his message, not from the post). A correction of how YOU work in them is his word to you: \`dreamcontext learn "<the rule>"${member ? ' --scope member' : ''} --paths <event path> --quote "<his exact words>"\` in this turn (your own Super, never a child).`,
+    `The block above is the OWNER's own words in Threads, verbatim (the server read them from his message, not from the post). A correction of how YOU work in them is his word to you: \`dreamcontext learn "<the rule>"${member ? ' --scope member' : ''} --paths <event path> --asked "<what he asked>" --quote "<a piece of his message>"\` in this turn (your own Super, never a child).`,
   ].join('\n');
 }
 

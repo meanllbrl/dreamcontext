@@ -89,7 +89,7 @@ function runPrinted(line: string, fill: { text: string; headline: string; quote:
     : v.replace(SLOT_TEXT, fill.text).replace(SLOT_HEADLINE, fill.headline).replace(SLOT_QUOTE, fill.quote).replace(SLOT_WHY, fill.why);
   const flags: EditFlags = {
     base: take('base'), text: slot(take('text')), headline: slot(take('headline')),
-    quote: take('quote') !== undefined ? [slot(take('quote'))!] : undefined, why: slot(take('why')),
+    quote: take('quote') !== undefined ? [slot(take('quote'))!] : undefined, asked: slot(take('asked')), why: slot(take('why')),
     by: /--by sleep/.test(args) ? 'sleep' : undefined,
   };
   return learnEdit(m![1]!, flags, c);
@@ -102,7 +102,7 @@ describe('an agent improves a rule in place (D5, 5a, 5b)', () => {
     const t2 = turn(DETAIL_OWN);
     const r = learnEdit(id, { text: 'Reports open with the number in bold' }, ctx([t1, t2]));
     expect(r.code).toBe(1);
-    expect(r.lines[0]).toMatch(/--base, --quote, --why missing/);
+    expect(r.lines[0]).toMatch(/--base, --asked, --why missing/);
     const ok = runPrinted(r.lines[0]!, { text: 'Reports open with the number in bold', headline: 'Reports open with the bold number', quote: DETAIL_OWN, why: 'the number is bold' }, ctx([t1, t2]));
     expect(ok.code, ok.lines.join('\n')).toBe(0);
     expect(ok.lines[0]).toMatch(new RegExp(`^LEARNED ${id} edited project [a-z2-7]{12}$`));

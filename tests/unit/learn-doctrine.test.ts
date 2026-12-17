@@ -93,7 +93,7 @@ describe('C8: the learn paragraph is in every text an agent reads', () => {
       // 2026-12-14 (kural-yeri D13): `me` is `person-global` in the text; `person` is his taste in one project.
       expect(text, name).toMatch(/--scope (person|member)/);
       expect(text, name).toContain('--paths <');
-      expect(text, name).toContain('--quote "<his exact words>"');
+      expect(text, name).toContain('--asked "<what he asked>" --from <ref>');
       expect(text, name).toContain('--same <id>');
       expect(text, name).toContain('--replaces <id>');
       expect(text, name).toMatch(phrase('stricter than his words'));
@@ -175,7 +175,7 @@ describe('C10: what the Super passes on', () => {
   ];
   for (const [name, b] of briefs) {
     it(`${name}: his decision is quoted under Owner:, the Super's reading apart and never softer`, () => {
-      expect(b, name).toMatch(phrase("His decision goes into a child's brief as his own words, quoted, under an `Owner:` line."));
+      expect(b, name).toMatch(phrase("His decision goes into a child's brief under an `Owner:` line, distilled, never pasted."));
       expect(b, name).toMatch(phrase('never narrows, softens or contradicts his'));
       expect(b, name).toMatch(phrase('the brief says both, and that his word decides'));
     });
@@ -197,7 +197,7 @@ describe('C5: the sleep procedures', () => {
 
   it('the coordinator\'s Learning learns through learn --by sleep, one call per finding, quotes verbatim', () => {
     expect(product).toContain('dreamcontext learn "<the rule, in his terms>" --by sleep');
-    expect(product).toMatch(phrase('Per finding, ONE call, its quotes copied verbatim'));
+    expect(product).toMatch(phrase('Per finding, ONE call. `--asked` is what he asked'));
     expect(product).toMatch(phrase('Never stricter than his words.'));
     expect(product).toMatch(phrase('A rule seen on a single occasion'));
     expect(product).toMatch(phrase('is left for the next sleep'));
