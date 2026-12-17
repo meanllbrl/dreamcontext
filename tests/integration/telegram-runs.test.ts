@@ -12,14 +12,14 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { FakeTelegram, textUpdate } from '../helpers/fake-telegram.js';
 import { TelegramHub } from '../../src/server/telegram/hub.js';
-import { commandShowable, wireRunCards, RUN_LINES } from '../../src/server/telegram/runs.js';
+import { commandShowable, looksLikePastedSecret, wireRunCards, RUN_LINES, SECRET_REMINDER_MS } from '../../src/server/telegram/runs.js';
 import * as reg from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex } from '../../src/lib/super/store.js';
 import { emptySuperState } from '../../src/lib/super/types.js';
 import { scopeOfContextRoot } from '../../src/lib/telegram/config.js';
 import { parseTelegramPrefix } from '../../src/lib/telegram/contract.js';
 import { resetWindowControl } from '../../src/lib/window-control.js';
-import { _resetCardsForTests, getCard, listCards, noteAssistantCards, setCardsHomeForTests } from '../../src/lib/cards/records.js';
+import { _resetCardsForTests, closeCard, getCard, listCards, noteAssistantCards, setCardsHomeForTests } from '../../src/lib/cards/records.js';
 import { _resetRunsForTests, configureRuns, runOfSession, setEchoReaderForTests, type RunPty } from '../../src/server/runs/registry.js';
 import { runDelivery, setHeldHomeForTests } from '../../src/server/runs/delivery.js';
 
@@ -27,7 +27,7 @@ const TOKEN = '123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 const OWNER = 777;
 const SID = '11111111-2222-4333-8444-555555555555';
 let vault = 'acme'; let home: string; let project: string; let root: string; let tg: FakeTelegram; let hub: TelegramHub; let unwire: () => void;
-let ptys: FakePty[]; let injected: Array<{ text: string; source: string }>; let origin: string | null;
+let clock = 0; let ptys: FakePty[]; let injected: Array<{ text: string; source: string }>; let origin: string | null;
 const drained = () => new Promise((r) => setTimeout(r, 40));
 const card = (id: string, command: string) => `\`\`\`dream-view\n${JSON.stringify({ type: 'run', id, command, why: 'Giriş için' })}\n\`\`\``;
 
@@ -74,7 +74,8 @@ beforeEach(async () => {
   });
   tg = new FakeTelegram(); tg.addBot(TOKEN, 'acme_super_bot');
   hub = new TelegramHub({ textGraceMs: 0, sadeTickMs: 0, home, fetchImpl: tg.fetch, pollTimeoutS: 0, sleep: async () => {}, vaults: () => [{ name: vault, contextRoot: root }], injectorWaitMs: 300 });
-  unwire = wireRunCards(hub, { phoneOrigin: () => origin, streams: () => false });
+  clock = Date.now();
+  unwire = wireRunCards(hub, { phoneOrigin: () => origin, streams: () => false, now: () => clock });
   await hub.start();
   const start = await hub.beginPairing({ scope: scopeOfContextRoot(root), target: 'super', token: TOKEN, projectName: vault, contextRoot: root });
   await drained();
@@ -224,12 +225,53 @@ describe('a secret card from Telegram', () => {
     expect(String(b.params.text)).toContain('Stripe key → .env.local');
     const url = (b.params.reply_markup as { inline_keyboard: { url: string }[][] }).inline_keyboard[0][0].url;
     expect(new URL(url).searchParams.get('open')).toContain(`/session/${SID}`);
-    tg.push(TOKEN, textUpdate(OWNER, 'sk_live_123'));
+    tg.push(TOKEN, textUpdate(OWNER, 'sk_live_4eC39HqLyjWDarjtT1zdp7dc'));
     await vi.waitFor(() => expect(tg.texts().some((t) => t.includes(RUN_LINES.secretHere))).toBe(true));
     await vi.waitFor(() => expect(injected).toHaveLength(2));
     // A Telegram text never closes the card.
     expect(listCards(SID)[0].state).toBe('open');
     expect(getCard(SID, listCards(SID)[0].cardRef)?.kind).toBe('secret');
+  });
+
+  const shown = async () => {
+    await telegramTurn();
+    noteAssistantCards(SID, vault, 'm1', secret);
+    await vi.waitFor(() => expect(buttonMsg('Şifreyi gir')).toBeTruthy());
+  };
+  const reminded = () => tg.texts().some((t) => t.includes(RUN_LINES.secretHere));
+
+  it('an ordinary Turkish reply with a domain-like word draws no reminder and still reaches the Super', async () => {
+    await shown();
+    tg.push(TOKEN, textUpdate(OWNER, 'Eksik ülke kalıyor.mu düzelmesi gereken'));
+    await vi.waitFor(() => expect(injected).toHaveLength(2));
+    await drained();
+    expect(reminded()).toBe(false);
+  });
+
+  it('a pasted token with no secret card open draws no reminder', async () => {
+    await telegramTurn();
+    tg.push(TOKEN, textUpdate(OWNER, 'ghp_abcdefghijklmnopqrstuvwxyz0123456789'));
+    await vi.waitFor(() => expect(injected).toHaveLength(2));
+    await drained();
+    expect(reminded()).toBe(false);
+  });
+
+  it('a stale secret card (shown over an hour ago) no longer catches messages', async () => {
+    await shown();
+    clock += SECRET_REMINDER_MS + 1;
+    tg.push(TOKEN, textUpdate(OWNER, 'Kitup2024parola'));
+    await vi.waitFor(() => expect(injected).toHaveLength(2));
+    await drained();
+    expect(reminded()).toBe(false);
+  });
+
+  it('a closed secret card no longer catches messages', async () => {
+    await shown();
+    closeCard(SID, listCards(SID)[0].cardRef, 'dropped');
+    tg.push(TOKEN, textUpdate(OWNER, 'Kitup2024parola'));
+    await vi.waitFor(() => expect(injected).toHaveLength(2));
+    await drained();
+    expect(reminded()).toBe(false);
   });
 
   it('with the phone link off, says how to open it', async () => {
@@ -238,5 +280,12 @@ describe('a secret card from Telegram', () => {
     noteAssistantCards(SID, vault, 'm1', secret);
     await vi.waitFor(() => expect(tg.texts().some((t) => t.includes('Telefon linki kapalı'))).toBe(true));
     expect(runOfSession(SID)).toBeNull();
+  });
+});
+
+describe('looksLikePastedSecret', () => {
+  it('ordinary text is not a secret; key shapes and bare passwords are', () => {
+    for (const t of ['Eksik ülke kalıyor.mu düzelmesi gereken', 'tamam', 'example.com', 'https://kitup.app/a1b2c3d4e5', 'evet devam et 2024 için']) expect(looksLikePastedSecret(t), t).toBe(false);
+    for (const t of ['sk_live_4eC39HqLyjWDarjtT1zdp7dc', 'ghp_abcdefghijklmnopqrstuvwxyz0123456789', 'Kitup2024parola', 'password=hunter2hunter2']) expect(looksLikePastedSecret(t), t).toBe(true);
   });
 });

@@ -41,7 +41,8 @@ import { readSuperState } from '../../lib/super/store.js';
 import { memberMirrorTarget } from '../../lib/super/answer.js';
 import { ownerCardLookup } from '../owner-receipts.js';
 import { cardRootOf, pressRoot, resolveCardRecord } from '../routes/run-terminal.js';
-import { escapeHtml, redactSecrets, showsAsWritten } from '../../lib/telegram/format.js';
+import { escapeHtml, redactSecrets, showsAsWritten, wouldRedact } from '../../lib/telegram/format.js';
+import { looksSecret } from '../../lib/ops-card.js';
 import type { ButtonRecord } from '../../lib/telegram/contract.js';
 import { lastLine, relayLine, runOfSession, SECRET_PROMPT_RE, startRun, type Run } from '../runs/registry.js';
 import { setTelegramRunSink } from '../runs/delivery.js';
@@ -217,10 +218,26 @@ export function phoneCardUrl(origin: string, vault: string, sessionId: string): 
   } catch { return null; }
 }
 
+/** How long after a secret card was shown a pasted value is still taken as an answer to it. */
+export const SECRET_REMINDER_MS = 60 * 60 * 1000;
+
+/**
+ * A Telegram text that looks like a pasted secret: a known key shape (the redactor's rules or the
+ * ops-card detector), or one bare word of 10+ characters mixing letters and digits (a password).
+ * Ordinary sentences, even with a domain-like word ("kalıyor.mu"), are not.
+ */
+export function looksLikePastedSecret(text: string): boolean {
+  const t = text.trim();
+  if (!t) return false;
+  if (wouldRedact(t) || looksSecret(t)) return true;
+  if (/\s/.test(t) || t.length < 10 || t.length > 256 || /^[a-z][a-z0-9+.-]*:\/\//i.test(t)) return false;
+  return /\p{L}/u.test(t) && /\d/.test(t);
+}
+
 export function wireRunCards(hub: TelegramHub, deps: RunCardsDeps): () => void {
   const announced = new Set<string>();
-  /** Chats whose secret card this binding was shown (the reminder reads them). */
-  const secretSessions = new Map<string, string>();
+  /** Chats whose secret card this binding was shown, with when (the reminder reads them). */
+  const secretSessions = new Map<string, { key: string; at: number }>();
   const outputs = new Map<number, LiveOutput>(); // by output message id
   const now = deps.now ?? Date.now;
 
@@ -293,7 +310,7 @@ export function wireRunCards(hub: TelegramHub, deps: RunCardsDeps): () => void {
 
   const announceSecret = async (ab: ActiveBinding, rec: CardRecordEntry): Promise<void> => {
     const spec = rec.spec as SecretViewSpec;
-    secretSessions.set(rec.sessionId, ab.key);
+    secretSessions.set(rec.sessionId, { key: ab.key, at: now() });
     await sendPhoneLink(ab, rec, RUN_LINES.secret(spec.title, spec.file), 'Şifreyi gir');
   };
 
@@ -457,11 +474,15 @@ export function wireRunCards(hub: TelegramHub, deps: RunCardsDeps): () => void {
       else await hub.notice(ab, 'access', RUN_LINES.refused, true);
       return true;
     }
-    // A plain message while a secret card waits: it goes on as a normal turn, never into a
-    // file, and the owner is reminded where the value goes (G2).
-    if (typeof msg.text === 'string' && !msg.text.startsWith('/')) {
-      for (const [sid, key] of secretSessions) {
-        if (key === ab.key && openCards(sid, 'secret').length) { await hub.notice(ab, 'access', RUN_LINES.secretHere, true); break; }
+    // A pasted secret while a secret card waits: it still goes on as a normal turn (never
+    // swallowed, never into a file), and the owner is reminded where the value goes (G2). Only
+    // a text that LOOKS like a secret, and only for a card still open and shown recently: an
+    // ordinary message never draws the reminder, and a card left open for hours stops catching.
+    if (typeof msg.text === 'string' && !msg.text.startsWith('/') && looksLikePastedSecret(msg.text)) {
+      const t = now();
+      for (const [sid, s] of secretSessions) {
+        if (t - s.at > SECRET_REMINDER_MS || !openCards(sid, 'secret').length) { secretSessions.delete(sid); continue; }
+        if (s.key === ab.key) { await hub.notice(ab, 'access', RUN_LINES.secretHere, true); break; }
       }
     }
     return false;
