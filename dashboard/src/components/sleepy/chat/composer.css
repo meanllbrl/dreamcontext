@@ -608,7 +608,7 @@
 .chat-cmp-hl-img.is-voice .chat-cmp-hl-thumb { background-color: var(--color-accent); border-radius: var(--radius-full); }
 .chat-cmp-hl-img.is-voice .chat-cmp-hl-play { background: none; }
 .chat-cmp-hl-img.is-video .chat-cmp-hl-thumb[data-icon]::after { content: none; }
-.chat-cmp-hl-img.is-voice[data-state="uploading"] .chat-cmp-hl-thumb { animation: chat-cmp-voice-pulse 1.1s ease-in-out infinite alternate; }
+.chat-cmp-hl-img.is-voice[data-state="uploading"] .chat-cmp-hl-thumb { animation: var(--dc-motion-status-name, chat-cmp-voice-pulse) 1.1s ease-in-out infinite alternate; animation-play-state: var(--dc-motion-play, running); }
 @keyframes chat-cmp-voice-pulse { from { opacity: 0.45; } to { opacity: 0.9; } }
 @media (prefers-reduced-motion: reduce) { .chat-cmp-hl-img.is-voice .chat-cmp-hl-thumb { animation: none !important; } }
 .chat-cmp-hl-img[data-state="failed"] { box-shadow: inset 0 0 0 1px var(--color-error); }

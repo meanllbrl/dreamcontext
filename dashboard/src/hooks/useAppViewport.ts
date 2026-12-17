@@ -137,6 +137,9 @@ export function useAppViewport(enabled: boolean): void {
   useLayoutEffect(() => {
     if (!enabled || typeof window === 'undefined') return undefined;
     const root = document.documentElement;
+    // The closing flag sits on <body>, beside `data-phone-glass`, so the phone CSS reading it stays
+    // under that scope (phone-glass-scope.test.ts).
+    const flags = document.body;
     const vv = window.visualViewport;
     const standalone = window.matchMedia?.('(display-mode: standalone)').matches
       || (navigator as Navigator & { standalone?: boolean }).standalone === true;
@@ -182,8 +185,8 @@ export function useAppViewport(enabled: boolean): void {
       window.clearTimeout(holdTimer);
       closing = null;
       window.clearTimeout(flagTimer);
-      if (settled) flagTimer = window.setTimeout(() => { if (!closing) delete root.dataset.kbClosing; }, 300);
-      else delete root.dataset.kbClosing;
+      if (settled) flagTimer = window.setTimeout(() => { if (!closing) delete flags.dataset.kbClosing; }, 300);
+      else delete flags.dataset.kbClosing;
     };
     const write = () => {
       raf = 0;
@@ -220,7 +223,7 @@ export function useAppViewport(enabled: boolean): void {
       endClose();
       const to = measure(true);
       if (Math.abs(to.h - shown.h) < 1 && Math.abs(to.top - shown.top) < 1) return;
-      root.dataset.kbClosing = '';
+      flags.dataset.kbClosing = '';
       closing = { from: shown, to, start: performance.now(), frame: 0, until: performance.now() + 1200 };
       closing.frame = requestAnimationFrame(glide);
       // A viewport that never reports the close (no event comes) is read again once the hold ends.
@@ -233,7 +236,7 @@ export function useAppViewport(enabled: boolean): void {
       if (closing) { endClose(); schedule(); }
       // A field again inside the flag's tail: the keyboard is coming up, its gap is 0 from now.
       window.clearTimeout(flagTimer);
-      delete root.dataset.kbClosing;
+      delete flags.dataset.kbClosing;
     };
     const schedule = () => { if (!raf) raf = requestAnimationFrame(write); };
     // iOS's reveal scroll of the document, undone at once (see the header): the window is fixed
@@ -254,7 +257,7 @@ export function useAppViewport(enabled: boolean): void {
       endClose();
       window.clearTimeout(holdTimer);
       window.clearTimeout(flagTimer);
-      delete root.dataset.kbClosing;
+      delete flags.dataset.kbClosing;
       document.removeEventListener('focusout', onFocusOut);
       document.removeEventListener('focusin', onFocusIn);
       vv?.removeEventListener('resize', unscroll);

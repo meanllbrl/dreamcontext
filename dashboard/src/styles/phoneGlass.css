@@ -50,19 +50,6 @@ body[data-phone-glass] {
    `none` and does the zoom itself; lib/noPagePinch.ts refuses WebKit's gesture events too. */
 :where(body[data-phone-glass], body[data-phone-glass] *) { touch-action: pan-x pan-y; }
 
-/* No automatic focus zoom on the phone: iOS Safari zooms the page when a field under 16px takes
-   focus. Every text field is at least 16px on a touch phone (layout and paddings stay as designed;
-   the Mac is untouched; an iPad held upright gets it too, harmlessly; Excalidraw's own text box keeps the size Excalidraw gives it, see lib/noFocusZoom.ts; the two bigger titles .detail-title and .odp-title-input keep 20px and 19px; the composer mirror takes the textarea's size). Pinch stays. */
-@media (hover: none) and (pointer: coarse) and (max-width: 960px) {
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="image"]):not(.odp-title-input),
-  textarea:not(.excalidraw-wysiwyg),
-  [contenteditable="true"]:not(.detail-title),
-  .chat-cmp-hl,
-  select {
-    font-size: 16px !important;
-  }
-}
-
 /* The dot stage the glass floats over. */
 body[data-phone-glass] .pg-stage {
   background-color: var(--color-bg);

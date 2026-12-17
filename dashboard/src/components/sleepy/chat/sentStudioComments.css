@@ -57,8 +57,8 @@
   width: 20px;
   height: 20px;
   border-radius: 50% 50% 50% 2px;
-  background: var(--color-accent);
-  color: var(--color-bg);
+  background: var(--color-accent-strong);
+  color: var(--color-accent-text);
   font-size: 11px;
   font-weight: 700;
   display: grid;
@@ -93,8 +93,8 @@
   height: 20px;
   margin-top: 1px;
   border-radius: 50%;
-  background: var(--color-accent);
-  color: var(--color-bg);
+  background: var(--color-accent-strong);
+  color: var(--color-accent-text);
   font-size: 11px;
   font-weight: 700;
   display: grid;
