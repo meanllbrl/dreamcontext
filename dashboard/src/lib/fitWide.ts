@@ -47,9 +47,14 @@ export const FIT_WIDE_BRIDGE = `(function () {
       if (scrollsX(cs) || el.scrollWidth <= el.clientWidth + 1) continue;
       walk(el, depth - 1);
       // Its children each fit, yet together they spill (a row of two 360 px phones): the row itself
-      // is the block that does not fit, so it is the one scaled.
-      // Never the body itself: a stray overhang (a negative margin, a decoration) would shrink the whole page.
-      if (el !== document.body && el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0) shrink(el, el.clientWidth / el.scrollWidth);
+      // is the block that does not fit, so it is scaled. Kept only when that closes the spill: an
+      // overhang (a negative margin, an absolute decoration) grows with the block and never closes,
+      // so its ancestors are left as drawn. Never the body (the root's walk sizes a wide body).
+      if (el !== document.body && el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0) {
+        var had = el.hasAttribute(ATTR), was = el.style.zoom;
+        shrink(el, el.clientWidth / el.scrollWidth);
+        if (el.scrollWidth > el.clientWidth + 1) { el.style.zoom = was; if (!had) el.removeAttribute(ATTR); }
+      }
     }
   }
   function shrink(el, k) {
