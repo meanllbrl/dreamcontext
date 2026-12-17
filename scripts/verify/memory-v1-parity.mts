@@ -80,38 +80,73 @@ function cloneBrain(name: string, repo: string): string {
   return dir;
 }
 
-const CLI_ENV = {
+// Each CLI gets its own home under the fake one: per-session markers (the once-a-session
+// authorization line), global installs and caches live there, and a shared home would let the
+// side that runs first change what the other prints.
+const HOME_OLD = join(HOME, 'old');
+const HOME_NEW = join(HOME, 'new');
+for (const h of [HOME_OLD, HOME_NEW]) { rmSync(h, { recursive: true, force: true }); mkdirSync(h, { recursive: true }); }
+const homeOf = (cli: string): string => (cli === OLD_CLI ? HOME_OLD : HOME_NEW);
+
+const cliEnv = (home: string): NodeJS.ProcessEnv => ({
   ...env,
-  HOME,
-  CLAUDE_CONFIG_DIR: join(HOME, '.claude'),
+  HOME: home,
+  CLAUDE_CONFIG_DIR: join(home, '.claude'),
   DREAMCONTEXT_RECALL_MODE: 'raw',
   DREAMCONTEXT_BRAIN_SYNC: '0',
   DREAMCONTEXT_NO_UPDATE_CHECK: '1',
   NO_COLOR: '1',
   FORCE_COLOR: '0',
-};
+});
 
 function run(cli: string, cwd: string, args: string[], input?: string): string {
-  const r = spawnSync(process.execPath, [cli, ...args], { cwd, env: CLI_ENV, input, encoding: 'utf-8', timeout: 120_000 });
+  const r = spawnSync(process.execPath, [cli, ...args], { cwd, env: cliEnv(homeOf(cli)), input, encoding: 'utf-8', timeout: 120_000 });
   return `exit ${r.status}\n--- stdout\n${r.stdout ?? ''}\n--- stderr\n${r.stderr ?? ''}`;
 }
 
-/** Times, durations, pids and the copy's own path vary between two honest runs. */
+/** Times, durations, pids, run ids, each side's home and the copy's own path vary between two honest runs. */
 function normalise(text: string, dirs: string[]): string {
   let t = text;
   for (const d of dirs) t = t.split(d).join('<FIX>');
+  for (const h of [HOME_OLD, HOME_NEW]) t = t.split(h).join('<HOME>');
   return t
+    .replace(/\bsleep-\d{8}-[a-z0-9]{6}\b/g, '<RUN>')
     .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?/g, '<ISO>')
     .replace(/\b\d{1,2}:\d{2}(:\d{2})?\b/g, '<HH:MM>')
     .replace(/\b\d+(\.\d+)?\s?(ms|s|sec|seconds|min|minutes)\b/g, '<DUR>')
     .replace(/\bpid[ =:]\s*\d+/gi, 'pid <N>')
-    .replace(/\b\d+[smhd] ago\b/g, '<AGO>');
+    .replace(/\b\d+[smhd] ago\b/g, '<AGO>')
+    // A non-memory fix on both versions: `automations create` requires --title, so the snapshot's
+    // empty-automations hint names it (+18 chars, which also moves the snapshot's own size line).
+    .replace('`dreamcontext automations create <slug> --agent <member>`', '`dreamcontext automations create <slug> --title "<title>" --agent <member>`')
+    .replace(/the snapshot is [\d,]+ chars/g, 'the snapshot is <N> chars')
+    .replace(/[\d,]+ chars are never-evict/g, '<N> chars are never-evict')
+    .replace(/_[\d,]+ more chars did not fit/g, '_<N> more chars did not fit');
 }
 
 const VOLATILE = [
   /^\.git\//, /(^|\/)state\/\.locks\//, /(^|\/)state\/\.hook-/, /(^|\/)state\/\.recall-/, /\.log$/, /(^|\/)\.cache\//,
   /(^|\/)state\/\.session-/, /(^|\/)state\/\.usage/, /(^|\/)state\/\.served/, /(^|\/)state\/\.timing/,
+  // The recall corpus cache: git-ignored, its shard names carry a build fingerprint and a time.
+  /(^|\/)\.recall-cache\//,
+  // Pattern shim stamps: a hash of the copy's own path.
+  /(^|\/)state\/\.patterns-shims\.json$/,
 ];
+
+/**
+ * A text file's content as compared: two honest runs differ in times, run ids, nonces and mtime
+ * signatures. `pendingMigrationNoticesAt`/`ShownAt` are declared class (c) in file-classes.md
+ * (sleep-consolidation.ts, migrate-and-stamp.ts: a fix for both versions), so they are left out.
+ */
+function comparable(rel: string, buf: Buffer, root: string): Buffer | string {
+  if (!/\.(json|jsonl|md)$/.test(rel)) return buf;
+  return normalise(buf.toString('utf-8'), [root])
+    .replace(/(":\s?)1\d{12}(\.\d+)?\b/g, '$1<EPOCH_MS>')
+    .replace(/"nonce": ?"[0-9a-f]+"/g, '"nonce":"<N>"')
+    .replace(/"sig": ?"\d+:[\d.]+"/g, '"sig":"<SIG>"')
+    .replace(/"run": ?"[a-z0-9]{8}-[0-9a-f]{6}"/g, '"run":"<RUN>"')
+    .replace(/,?\n?\s*"pendingMigrationNotices(Shown)?At": ?"<ISO>"/g, '');
+}
 
 function tree(root: string): Map<string, string> {
   const m = new Map<string, string>();
@@ -125,7 +160,7 @@ function tree(root: string): Map<string, string> {
       const st = lstatSync(p);
       if (st.isSymbolicLink()) m.set(rel, 'link');
       else if (st.isDirectory()) walk(p);
-      else if (st.isFile()) m.set(rel, createHash('sha256').update(readFileSync(p)).digest('hex'));
+      else if (st.isFile()) m.set(rel, createHash('sha256').update(comparable(rel, readFileSync(p), root)).digest('hex'));
     }
   };
   walk(root);
@@ -196,30 +231,49 @@ function emptyProject(name: string): string {
 
 const INIT_ARGS = ['init', '--yes', '--name', 'parity-fixture', '--description', 'A fictional project', '--platforms', 'claude'];
 
+const INSTALL_ARGS = [['install-skill', '--platforms', 'claude'], ['install-instructions', '--platforms', 'claude', '--mode', 'append']];
+// Stamped with the time of the run (updated_at / updatedAt), never content.
+const STAMPED = /state\/\.(install-manifest|config|platforms)\.json$/;
+
+/** init + the per-project install (skills, agents, hooks, CLAUDE.md block) by one CLI. */
+function initAndInstall(cli: string, dir: string): string {
+  let o = normalise(run(cli, dir, INIT_ARGS), [dir]);
+  for (const args of INSTALL_ARGS) o += normalise(run(cli, dir, args), [dir]);
+  return o;
+}
+
+const sessionStart = (cli: string, dir: string): void => {
+  for (let i = 0; i < 2; i++) run(cli, dir, ['hook', 'session-start'], hookInput(dir, { hook_event_name: 'SessionStart', source: 'startup' }));
+};
+
 function installParity(): void {
   const a = emptyProject('install-old');
   const b = emptyProject('install-new');
-  check(normalise(run(OLD_CLI, a, INIT_ARGS), [a]) === normalise(run(NEW_CLI, b, INIT_ARGS), [b]), 'init output equals');
-  const ta = tree(a); const tb = tree(b);
-  const d = treeDiff(ta, tb).filter((l) => !/state\/\.(install-manifest|config)\.json$/.test(l));
+  const oa = initAndInstall(OLD_CLI, a); const ob = initAndInstall(NEW_CLI, b);
+  check(oa === ob, 'init + install-skill + install-instructions output equals', firstDiff(oa, ob));
+  check(existsSync(join(b, '.claude', 'agents', 'sleep-state.md')), 'the fresh V1 install carries the four sleep specialists');
+  const d = treeDiff(tree(a), tree(b)).filter((l) => !STAMPED.test(l));
   check(d.length === 0, `init scaffold and fresh V1 install (skills, agents, AGENTS.md, CLAUDE.md block) equal ${BASE_REF}'s`, d.join('\n'));
 
-  // A project installed by the old CLI: two SessionStarts of the new CLI write nothing under .claude/.
-  const c = emptyProject('installed-by-old');
-  run(OLD_CLI, c, INIT_ARGS);
-  const before = tree(join(c, '.claude'));
-  for (let i = 0; i < 2; i++) run(NEW_CLI, c, ['hook', 'session-start'], hookInput(c, { hook_event_name: 'SessionStart', source: 'startup' }));
-  check(treeDiff(before, tree(join(c, '.claude'))).length === 0, 'an 8a99127b4-installed project: two new SessionStarts write nothing under .claude/');
+  // A project installed by the old CLI: two SessionStarts of the new CLI write under .claude/
+  // exactly what two of the old CLI's write (both regenerate the pattern commands).
+  const co = emptyProject('installed-by-old-o');
+  const cn = emptyProject('installed-by-old-n');
+  for (const c of [co, cn]) initAndInstall(OLD_CLI, c);
+  sessionStart(OLD_CLI, co); sessionStart(NEW_CLI, cn);
+  const ds = treeDiff(tree(join(co, '.claude')), tree(join(cn, '.claude'))).filter((l) => !/install-manifest/.test(l));
+  check(ds.length === 0, `an ${BASE_REF}-installed project: two new SessionStarts write under .claude/ what two old ones write`, ds.join('\n'));
 
   // ...and after a 0.50.5 update.
-  run(OLD_CLI, c, ['update', '--yes']);
-  const afterUpdate = tree(join(c, '.claude'));
-  for (let i = 0; i < 2; i++) run(NEW_CLI, c, ['hook', 'session-start'], hookInput(c, { hook_event_name: 'SessionStart', source: 'startup' }));
-  check(treeDiff(afterUpdate, tree(join(c, '.claude'))).length === 0, 'after a 0.50.5 update: two new SessionStarts write nothing under .claude/');
+  for (const c of [co, cn]) run(OLD_CLI, c, ['update', '--yes']);
+  sessionStart(OLD_CLI, co); sessionStart(NEW_CLI, cn);
+  const du = treeDiff(tree(join(co, '.claude')), tree(join(cn, '.claude'))).filter((l) => !/install-manifest/.test(l));
+  check(du.length === 0, 'after a 0.50.5 update: two new SessionStarts write under .claude/ what two old ones write', du.join('\n'));
 
   // A V1 repair over a V2-shaped project restores HEAD's file set and removes sleep-coordinator.
   const v = emptyProject('v2-shaped');
-  run(OLD_CLI, v, INIT_ARGS);
+  initAndInstall(OLD_CLI, v);
+  sessionStart(OLD_CLI, v);
   const good = tree(join(v, '.claude'));
   const agents = join(v, '.claude', 'agents');
   for (const s of ['sleep-tasks', 'sleep-state', 'sleep-product', 'sleep-learn']) rmSync(join(agents, `${s}.md`), { force: true });
