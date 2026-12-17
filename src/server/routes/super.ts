@@ -5726,8 +5726,13 @@ async function recordEnded(contextRoot: string, sid: string, guard?: (s: SuperSt
 /** The verbs whose slow part (worktree, deps, the window) goes on in the background (plan delegate-hiz). */
 const DETACHABLE_VERBS = new Set<SuperVerb>(['delegate', 'resume']);
 
-/** What the Super is told when its start goes on in the background. */
-export const STARTING_DO = 'STARTING in the background (its worktree or window is slow): do NOT wait for it and do NOT delegate it again. Send your other jobs now and end your turn; it shows under `starting` in `dreamcontext super state` until its child runs, then as a child with its card. If it does not end in a running child, an event=start-failed tells you. Tell the owner it is starting, never that it runs.';
+/** What the Super is told when its start goes on in the background. `until`: past it, a start that
+ *  is neither `starting` nor a child is gone (a server restart drops the background work silently). */
+export function startingDo(until: number): string {
+  return `STARTING in the background (its worktree or window is slow): do NOT wait for it and do NOT delegate it again. Send your other jobs now and end your turn; it shows under \`starting\` in \`dreamcontext super state\` until its child runs, then as a child with its card. If it does not end in a running child, an event=start-failed tells you; if by ${clock(until)} it is neither under \`starting\` nor a child in \`super state\` (the app restarted meanwhile), it did not start: delegate it again (a pool job: \`--from\`). Tell the owner it is starting, never that it runs.`;
+}
+/** The longest a background start may take before its `until` (the delegate socket's own backstop). */
+const STARTING_UNTIL_MS = DELEGATE_SOCKET_MS;
 
 /** A start that went on in the background and did not land, in one plain line for the Super. */
 function startFailedText(t: DetachedStart, cap: Captured): string {
@@ -5768,7 +5773,8 @@ async function detachableVerb(verb: 'delegate' | 'resume', c: SuperCaller, b: Re
     forward: (r, cap) => { if (cap.status) sendJson(r, cap.status, capturedJson(cap)); else sendError(r, 500, 'no_answer', 'the verb ended without an answer'); },
     early: (r, t) => {
       appendOpenLog('start_detached', { superId: c.superId, verb, start: t.id, step: t.step });
-      ok(r, { started: 'starting', start: t.id, step: t.step, ...(t.worktree ? { worktree: t.worktree, branch: t.branch } : {}), ...(t.child ? { child: t.child } : {}), do: STARTING_DO });
+      const until = t.since + STARTING_UNTIL_MS;
+      ok(r, { started: 'starting', start: t.id, step: t.step, until, ...(t.worktree ? { worktree: t.worktree, branch: t.branch } : {}), ...(t.child ? { child: t.child } : {}), do: startingDo(until) });
     },
     late: async (cap, t) => {
       const landed = startLanded(cap);

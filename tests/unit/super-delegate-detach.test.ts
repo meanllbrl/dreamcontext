@@ -108,6 +108,7 @@ describe('super delegate hands its slow part to the background', () => {
     expect(Date.now() - t0).toBeLessThan(1_200);
     expect(r.status).toBe(200);
     expect(r.json.result).toMatchObject({ started: 'starting', step: 'opening' });
+    expect(String((r.json.result as { do: string }).do)).toMatch(/it did not start: delegate it again/);
     expect(String((r.json.result as { do: string }).do)).toMatch(/do NOT wait/);
     const st = await verb('state', {});
     const starting = (st.json.result as { starting?: Array<Record<string, unknown>> }).starting ?? [];
