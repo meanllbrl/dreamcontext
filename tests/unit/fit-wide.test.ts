@@ -15,7 +15,7 @@ describe('the fit bridge rides with every report page', () => {
 
   it('puts back what it set before measuring again, and leaves sideways scrollers alone', () => {
     expect(FIT_WIDE_BRIDGE).toContain(`'${FIT_WIDE_ATTR}'`);
-    expect(FIT_WIDE_BRIDGE).toMatch(/removeAttribute\(ATTR\)[\s\S]*walk\(document\.body/);
+    expect(FIT_WIDE_BRIDGE).toMatch(/removeAttribute\(ATTR\)[\s\S]*walk\(root/);
     expect(FIT_WIDE_BRIDGE).toContain('(auto|scroll|hidden|clip)');
   });
 

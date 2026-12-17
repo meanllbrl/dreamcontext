@@ -10,10 +10,10 @@
  * showed empty space beside the content. The earlier rule (pageDefaultCss: a mockup scrolls inside
  * itself) only reached pages built on the dc- kit; this reaches any page.
  *
- * WHAT FITS: walking from the body down, the OUTERMOST block whose own box is wider than the room
- * its parent gives it. A block whose box fits but whose content spills (a flex row of cards) is
- * walked into. A box that scrolls or clips sideways on purpose (`overflow-x` auto, scroll, hidden,
- * clip: a code block, a table wrapper) is the page's own choice and stays. A page that already fits
+ * WHAT FITS: walking from the root down, the OUTERMOST block whose own box is wider than the room
+ * its parent gives it. A block whose box fits but whose content spills is walked into; if it still
+ * spills after that (a row of two 360 px phones, each one fitting alone), the row itself is scaled.
+ * A box that scrolls or clips sideways on purpose (`overflow-x` auto, scroll, hidden, clip: a code block, a table wrapper) is the page's own choice and stays. A page that already fits
  * is untouched (100 %).
  *
  * Every pass first puts back what the last one set, then measures and sets again in the same task:
@@ -42,14 +42,20 @@ export const FIT_WIDE_BRIDGE = `(function () {
       if (/^(SCRIPT|STYLE|TEMPLATE)$/.test(el.tagName)) continue;
       var w = el.getBoundingClientRect().width;
       var margins = px(cs.marginLeft) + px(cs.marginRight);
-      var fitsIn = avail - Math.max(0, margins);
-      if (w > fitsIn + 1 && fitsIn > 0) {
-        el.setAttribute(ATTR, el.style.zoom || '');
-        el.style.zoom = String(Math.floor((fitsIn / w) * 1000) / 1000);
-        continue;
-      }
-      if (!scrollsX(cs) && el.scrollWidth > el.clientWidth + 1) walk(el, depth - 1);
+      var fitsIn = avail - margins; // a negative margin is room the page gave itself, never a spill
+      if (w > fitsIn + 1 && fitsIn > 0) { shrink(el, fitsIn / w); continue; }
+      if (scrollsX(cs) || el.scrollWidth <= el.clientWidth + 1) continue;
+      walk(el, depth - 1);
+      // Its children each fit, yet together they spill (a row of two 360 px phones): the row itself
+      // is the block that does not fit, so it is the one scaled.
+      // Never the body itself: a stray overhang (a negative margin, a decoration) would shrink the whole page.
+      if (el !== document.body && el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0) shrink(el, el.clientWidth / el.scrollWidth);
     }
+  }
+  function shrink(el, k) {
+    if (!el.hasAttribute(ATTR)) el.setAttribute(ATTR, el.style.zoom || '');
+    var prev = parseFloat(el.style.zoom) || 1;
+    el.style.zoom = String(Math.floor(prev * k * 1000) / 1000);
   }
   function fit() {
     queued = 0;
@@ -62,7 +68,8 @@ export const FIT_WIDE_BRIDGE = `(function () {
     var root = document.documentElement;
     // Nothing spills: the page fits as drawn (the common case costs one comparison).
     if (root.scrollWidth <= root.clientWidth + 1 && document.body.scrollWidth <= document.body.clientWidth + 1) return;
-    walk(document.body, 12);
+    // From the root, so a body drawn wider than the frame is itself the block that fits.
+    walk(root, 13);
   }
   function soon() { if (!queued) queued = requestAnimationFrame(fit); }
   window.__dcFitWide = fit;
@@ -70,6 +77,8 @@ export const FIT_WIDE_BRIDGE = `(function () {
     fit();
     if (window.ResizeObserver) new ResizeObserver(soon).observe(document.body);
     window.addEventListener('resize', soon);
+    // A tab or a toggle can open a wide panel without changing the body's size.
+    document.addEventListener('click', soon);
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(soon);
   }
   if (document.body) start();
