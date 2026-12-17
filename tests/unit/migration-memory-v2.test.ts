@@ -238,6 +238,24 @@ describe('memory-v2 migration: the commit point', () => {
     const r = runMemoryV2(root, { home, migrate });
     expect(r.failedCount).toBe(1);
     expect(memoryV2Marked(root)).toBe(false);
+    // D9: the backup is never deleted; marked so no later run reads it as a move left halfway.
+    expect(backups()).toHaveLength(1);
+    const manifest = JSON.parse(readFileSync(join(backupRoot(home), backups()[0]!, 'manifest.json'), 'utf-8'));
+    expect(manifest.aborted).toContain('nothing was written');
+  });
+
+  it('a store write whose run-log line failed still counts as written: done, not retried', () => {
+    const migrate = (r: string, o: MigrateOpts) => {
+      if (o.dryRun) return migrateVault(r, o);
+      // The pass wrote the brain's stores under this run, but no run-log entry was kept for it.
+      const res = migrateVault(r, { ...o, home: join(home, 'elsewhere') });
+      res.failed.push('the run log could not be written');
+      return res;
+    };
+    const r = runMemoryV2(root, { home, migrate });
+    expect(r.failedCount ?? 0).toBe(0);
+    expect(memoryV2Marked(root)).toBe(true);
+    expect(backups()).toHaveLength(1);
   });
 
   it('a busy lock returns clean with no marker', () => {

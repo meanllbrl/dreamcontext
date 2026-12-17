@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync,
+  chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
@@ -77,34 +77,39 @@ function regularFileText(file: string): string | null {
   } catch { return null; }
 }
 
-function storeHasTrace(file: string): boolean {
+function storeHasTrace(file: string, match: (run: unknown) => boolean): boolean {
   const text = regularFileText(file);
   if (!text) return false;
   try {
     const s = JSON.parse(text) as { rules?: Array<{ events?: Array<{ run?: unknown }> }> };
-    return (s.rules ?? []).some((r) => (r.events ?? []).some((e) => tracedRun(e?.run)));
+    return (s.rules ?? []).some((r) => (r.events ?? []).some((e) => match(e?.run)));
   } catch { return false; }
 }
 
-/** A tagging pass (`migrate-` or `sleep-` run) left its mark in this brain's own stores. */
-export function hasTaggingTrace(root: string): boolean {
+/** Some write in this brain's own stores (sidecar, project and person rule stores) carries a matching run. */
+function brainStoresHaveRun(root: string, match: (run: unknown) => boolean): boolean {
   const side = regularFileText(join(root, MEMORY_TAGS_REL));
   if (side) {
     try {
       const entries = (JSON.parse(side) as { entries?: Record<string, { run?: unknown }> }).entries ?? {};
-      if (Object.values(entries).some((e) => tracedRun(e?.run))) return true;
+      if (Object.values(entries).some((e) => match(e?.run))) return true;
     } catch { /* unreadable: no trace from it */ }
   }
-  if (storeHasTrace(join(root, RULES_JSON_REL))) return true;
+  if (storeHasTrace(join(root, RULES_JSON_REL), match)) return true;
   const people = join(root, 'people');
   try {
     if (lstatSync(people).isDirectory()) {
       for (const slug of readdirSync(people)) {
-        if (storeHasTrace(join(people, slug, 'rules.json'))) return true;
+        if (storeHasTrace(join(people, slug, 'rules.json'), match)) return true;
       }
     }
   } catch { /* no people/ */ }
   return false;
+}
+
+/** A tagging pass (`migrate-` or `sleep-` run) left its mark in this brain's own stores. */
+export function hasTaggingTrace(root: string): boolean {
+  return brainStoresHaveRun(root, tracedRun);
 }
 
 // ─── Backup (D9) ────────────────────────────────────────────────────────────
@@ -316,13 +321,17 @@ export function runMemoryV2(root: string, opts: MemoryV2Opts = {}): MigrationSte
       let thrown: string | null = null;
       try { res = migrate(root, { ...passOpts, run }); } catch (e) { thrown = (e as Error).message; }
       const changes = runChanges(root, run, home);
-      const wrote = changes.tags.length + changes.ruleTags.length > 0;
+      // The run log OR the brain's own stores: a store write whose run-log line failed still counts.
+      const wrote = changes.tags.length + changes.ruleTags.length > 0 || brainStoresHaveRun(root, (r) => r === run);
       const failures = [...(res?.failed ?? []), ...(thrown ? [`the pass stopped: ${thrown}`] : [])];
 
       if (!wrote && failures.length > 0) {
-        // Never reached the commit point: the same as a failed backup. Nothing in the brain changed, so
-        // this run's own fresh copy is dropped (each retry would otherwise leave one more full copy).
-        try { rmSync(backup, { recursive: true, force: true }); } catch { /* a stray copy is only disk */ }
+        // Never reached the commit point: the same as a failed backup. The copy is kept (D9: backups are
+        // never deleted; it holds only core/, people/ and a few files) and marked so no later run reads
+        // it as a move left halfway.
+        try {
+          writeManifest(backup, { vault: realPath(root), cli: dreamcontextVersion(), run, started: now.toISOString(), completed: false, aborted: `nothing was written: ${failures[0]}` });
+        } catch { /* the copy stays either way */ }
         return { step, filesTouched: [], detected: false, failedCount: 1, summary: `Memory move waits: nothing could be written (${failures[0]}). It is tried again on the next update.` };
       }
 

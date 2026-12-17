@@ -2768,6 +2768,8 @@ export function registerHookCommand(program: Command): void {
       // A Super's delegated child bound to THIS session id opens without the Super's orientation
       // sections (plan baslangic-baglami C1, C4); any other session, including one a child started, is full.
       const profile = hookSnapshotProfile(process.env, sid, hookTool() === null);
+      // Taken before the snapshot renders: a notice queued while it renders is not counted as shown.
+      const snapshotAt = new Date().toISOString();
       const snapshot = generateSnapshot(undefined, { singleHook: claudeHook && !partsInstalled, ...(profile === 'child' ? { profile } : {}), ...(sid ? { sessionId: sid } : {}) });
       timer.mark('snapshot');
       if (!snapshot) process.exit(0);
@@ -2876,7 +2878,7 @@ export function registerHookCommand(program: Command): void {
       // The snapshot just showed a human the pending migration notices: from now `sleep start` may
       // clear them. A spawned session, a Super child or an app helper is not a human reading them.
       if (state.pendingMigrationNotices.length > 0 && selfSpawn === null && !superChild && profile !== 'child' && !inAppChat()) {
-        markMigrationNoticesShown(root);
+        markMigrationNoticesShown(root, snapshotAt);
       }
     });
 
