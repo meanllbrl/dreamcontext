@@ -156,7 +156,8 @@ describe('a fresh V1 install equals 8a99127b4 (criterion 1)', () => {
     } catch {
       return; // the commit is not in this clone
     }
-    const v2Only = new Set(['agents/sleep-coordinator.md']);
+    // super-orchestration.md: a memory-free cut change after 8a99127b4 (6 lines, no memory text); V1 installs the current file.
+    const v2Only = new Set(['agents/sleep-coordinator.md', 'skill/references/super-orchestration.md']);
     const overlayRel = (f: string): string => (f.startsWith('src/templates/') ? `templates/${f.slice('src/templates/'.length)}` : f);
     const v1Bytes = (f: string): string => execFileSync('git', ['-C', ROOT, 'show', `${V1_COMMIT}:${f}`], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] });
     const missing = changed.filter((f) => !v2Only.has(f) && existsSync(join(ROOT, f))
