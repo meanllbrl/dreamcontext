@@ -270,6 +270,110 @@ function summaryLine(n: number, left: number, backup: string, run: string, home:
   return `Memory moved to the new format: ${n} rules and notes tagged. Nothing was removed. Backup: ${tilde(backup, home)}. Undo: dreamcontext memory undo ${run}.${left > 0 ? ` ${left} left for the next sleep.` : ''}`;
 }
 
+export interface TagPassOpts {
+  home: string;
+  now: Date;
+  /**
+   * Where the pass's backup lives. A folder that already exists (an activation press made it, D6.3),
+   * or a writer called with the run id only when there is something to tag (the update path).
+   */
+  backupDir: string | ((run: string) => string);
+  /** Test seam: the pass itself (default {@link migrateVault}). */
+  migrate?: (root: string, opts: MigrateOpts) => MigrateResult;
+}
+
+export type TagPassResult = MigrationStepResult & {
+  /** 0 = clean; 1 = nothing was written (no backup, or every write failed): retry later. */
+  failedCount: number;
+  /** Rules and bullets tagged by this pass. */
+  tagged: number;
+  /** What this pass left for the next sleep's tagging. */
+  leftForSleep: number;
+  /** The pass's run id, when it wrote. */
+  run?: string;
+  /** The backup folder the pass used, when it made or was given one. */
+  backupDir?: string;
+};
+
+/**
+ * The tagging pass itself (plan hafiza-v2-ayar C4): no lock and no version guard. The caller holds
+ * `memory-v2.lock` (the update step below, or an activation press). Writes the done marker on every
+ * outcome but a failure before the first brain write.
+ */
+export function tagPass(root: string, opts: TagPassOpts): TagPassResult {
+  const step = MEMORY_V2_STEP;
+  const { home, now } = opts;
+  const clean = (summary: string): TagPassResult => ({ step, filesTouched: [], summary, detected: true, failedCount: 0, tagged: 0, leftForSleep: 0 });
+
+  // (2) A tagging pass already ran here: done. A run killed after its first write finishes its bookkeeping.
+  if (hasTaggingTrace(root)) {
+    const open = openManifests(root, home);
+    for (const { dir, m } of open) {
+      ensureRecordsUnion(root, m.run, home);
+      try { writeManifest(dir, { ...m, completed: true, partial: m.partial ?? 0 }); } catch { /* the marker still lands */ }
+    }
+    const s = open.length > 0
+      ? `Memory move finished (an earlier run stopped halfway: ${open.map((o) => o.m.run).join(', ')}); the rest is the next sleep's tagging`
+      : 'Memory is already in the new format (tagged by sleep or an earlier migration)';
+    markMemoryV2Done(root, s);
+    return clean(s);
+  }
+
+  const migrate = opts.migrate ?? migrateVault;
+  const passOpts: MigrateOpts = { home, now, dedupe: false, move: false, files: false, stampAt: brainForkTime(root) };
+  const plan = migrate(root, { ...passOpts, dryRun: true });
+  if (plan.tagged.length === 0 && plan.audience.length === 0) {
+    const s = 'Memory is already in the new format (nothing to tag)';
+    markMemoryV2Done(root, s);
+    return clean(s);
+  }
+
+  const run = newRunId('migrate', now);
+  let backup: string;
+  try {
+    backup = typeof opts.backupDir === 'string' ? opts.backupDir : opts.backupDir(run);
+  } catch (e) {
+    return { step, filesTouched: [], detected: false, failedCount: 1, tagged: 0, leftForSleep: 0, summary: `Memory move waits: the backup could not be written (${(e as Error).message}). It is tried again on the next update.` };
+  }
+
+  const before = fingerprint(root);
+  let res: MigrateResult | null = null;
+  let thrown: string | null = null;
+  try { res = migrate(root, { ...passOpts, run }); } catch (e) { thrown = (e as Error).message; }
+  const changes = runChanges(root, run, home);
+  // The run log OR the brain's own stores: a store write whose run-log line failed still counts.
+  const wrote = changes.tags.length + changes.ruleTags.length > 0 || brainStoresHaveRun(root, (r) => r === run);
+  const failures = [...(res?.failed ?? []), ...(thrown ? [`the pass stopped: ${thrown}`] : [])];
+
+  if (!wrote && failures.length > 0) {
+    // Never reached the commit point: the same as a failed backup. The copy is kept (D9: backups are
+    // never deleted; it holds only core/, people/ and a few files) and marked so no later run reads
+    // it as a move left halfway.
+    try {
+      writeManifest(backup, { vault: realPath(root), cli: dreamcontextVersion(), run, started: now.toISOString(), completed: false, aborted: `nothing was written: ${failures[0]}` });
+    } catch { /* the copy stays either way */ }
+    return { step, filesTouched: [], detected: false, failedCount: 1, tagged: 0, leftForSleep: 0, backupDir: backup, summary: `Memory move waits: nothing could be written (${failures[0]}). It is tried again on the next update.` };
+  }
+
+  if (wrote) ensureRecordsUnion(root, run, home);
+  const left = [...(res?.leftForSleep ?? []), ...failures];
+  const n = new Set([...(res?.tagged ?? []).map((t) => t.id), ...(res?.audience ?? []).map((a) => a.id)]).size;
+  const summary = summaryLine(n, left.length, backup, run, home);
+  try {
+    writeManifest(backup, { vault: realPath(root), cli: dreamcontextVersion(), run, started: now.toISOString(), completed: true, ...(left.length > 0 ? { partial: left.length } : {}) });
+  } catch { /* the backup's copy is complete; only its note is stale */ }
+  const touched = changedFiles(before, fingerprint(root));
+  markMemoryV2Done(root, `${summary} Run ${run}.`, touched);
+  return { step, filesTouched: touched.length > 0 ? touched : [join(root, 'core')], detected: false, summary, failedCount: 0, tagged: n, leftForSleep: left.length, run, backupDir: backup };
+}
+
+/** Strip the pass-only fields: the runner sees a plain step result, as before the split. */
+function asStep(r: TagPassResult): MigrationStepResult {
+  const out: MigrationStepResult = { step: r.step, filesTouched: r.filesTouched, summary: r.summary, detected: r.detected };
+  if (r.failedCount > 0) out.failedCount = r.failedCount;
+  return out;
+}
+
 /** The step (exported for tests and the proof); `root` is the `_dream_context/` directory. */
 export function runMemoryV2(root: string, opts: MemoryV2Opts = {}): MigrationStepResult {
   const step = MEMORY_V2_STEP;
@@ -284,67 +388,8 @@ export function runMemoryV2(root: string, opts: MemoryV2Opts = {}): MigrationSte
   try {
     return withFileLockSync(join(locks, 'memory-v2.lock'), () => {
       if (memoryV2Marked(root)) return clean('Memory is already in the new format');
-
-      // (2) A tagging pass already ran here: done. A run killed after its first write finishes its bookkeeping.
-      if (hasTaggingTrace(root)) {
-        const open = openManifests(root, home);
-        for (const { dir, m } of open) {
-          ensureRecordsUnion(root, m.run, home);
-          try { writeManifest(dir, { ...m, completed: true, partial: m.partial ?? 0 }); } catch { /* the marker still lands */ }
-        }
-        const s = open.length > 0
-          ? `Memory move finished (an earlier run stopped halfway: ${open.map((o) => o.m.run).join(', ')}); the rest is the next sleep's tagging`
-          : 'Memory is already in the new format (tagged by sleep or an earlier migration)';
-        markMemoryV2Done(root, s);
-        return clean(s);
-      }
-
-      const migrate = opts.migrate ?? migrateVault;
-      const passOpts: MigrateOpts = { home, now, dedupe: false, move: false, files: false, stampAt: brainForkTime(root) };
-      const plan = migrate(root, { ...passOpts, dryRun: true });
-      if (plan.tagged.length === 0 && plan.audience.length === 0) {
-        const s = 'Memory is already in the new format (nothing to tag)';
-        markMemoryV2Done(root, s);
-        return clean(s);
-      }
-
-      const run = newRunId('migrate', now);
-      let backup: string;
-      try {
-        backup = (opts.backup ?? backupBrain)(root, run, home, now);
-      } catch (e) {
-        return { step, filesTouched: [], detected: false, failedCount: 1, summary: `Memory move waits: the backup could not be written (${(e as Error).message}). It is tried again on the next update.` };
-      }
-
-      const before = fingerprint(root);
-      let res: MigrateResult | null = null;
-      let thrown: string | null = null;
-      try { res = migrate(root, { ...passOpts, run }); } catch (e) { thrown = (e as Error).message; }
-      const changes = runChanges(root, run, home);
-      // The run log OR the brain's own stores: a store write whose run-log line failed still counts.
-      const wrote = changes.tags.length + changes.ruleTags.length > 0 || brainStoresHaveRun(root, (r) => r === run);
-      const failures = [...(res?.failed ?? []), ...(thrown ? [`the pass stopped: ${thrown}`] : [])];
-
-      if (!wrote && failures.length > 0) {
-        // Never reached the commit point: the same as a failed backup. The copy is kept (D9: backups are
-        // never deleted; it holds only core/, people/ and a few files) and marked so no later run reads
-        // it as a move left halfway.
-        try {
-          writeManifest(backup, { vault: realPath(root), cli: dreamcontextVersion(), run, started: now.toISOString(), completed: false, aborted: `nothing was written: ${failures[0]}` });
-        } catch { /* the copy stays either way */ }
-        return { step, filesTouched: [], detected: false, failedCount: 1, summary: `Memory move waits: nothing could be written (${failures[0]}). It is tried again on the next update.` };
-      }
-
-      if (wrote) ensureRecordsUnion(root, run, home);
-      const left = [...(res?.leftForSleep ?? []), ...failures];
-      const n = new Set([...(res?.tagged ?? []).map((t) => t.id), ...(res?.audience ?? []).map((a) => a.id)]).size;
-      const summary = summaryLine(n, left.length, backup, run, home);
-      try {
-        writeManifest(backup, { vault: realPath(root), cli: dreamcontextVersion(), run, started: now.toISOString(), completed: true, ...(left.length > 0 ? { partial: left.length } : {}) });
-      } catch { /* the backup's copy is complete; only its note is stale */ }
-      const touched = changedFiles(before, fingerprint(root));
-      markMemoryV2Done(root, `${summary} Run ${run}.`, touched);
-      return { step, filesTouched: touched.length > 0 ? touched : [join(root, 'core')], detected: false, summary };
+      const backup = opts.backup ?? backupBrain;
+      return asStep(tagPass(root, { home, now, migrate: opts.migrate, backupDir: (run) => backup(root, run, home, now) }));
     }, { waitMs: 0, staleMs: LOCK_STALE_MS });
   } catch (e) {
     if (/^Busy:/.test((e as Error).message)) return clean('Another run is moving this memory now');

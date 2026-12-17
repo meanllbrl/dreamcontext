@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import fg from './glob.js';
 import { readFrontmatter } from './frontmatter.js';
+import { stripRequiresNotice as stripRequiresBlock } from './requires-notice.js';
 
 // ─── The update notice an old CLI shows (decision 17) ───────────────────────
 
@@ -12,6 +13,14 @@ export const UPDATE_NOTICE_CLOSE = '<!-- /dc:update-notice -->';
 export function stripUpdateNotice(text: string): string {
   if (!text.includes(UPDATE_NOTICE_OPEN)) return text;
   return text.replace(/[ \t]*<!-- dc:update-notice -->[\s\S]*?<!-- \/dc:update-notice -->[ \t]*\r?\n?/g, '');
+}
+
+// The V2 team warning (plan hafiza-v2-ayar D9): one definition, in requires-notice.ts.
+export { REQUIRES_OPEN, REQUIRES_CLOSE, stripRequiresNotice, hasRequiresNotice } from './requires-notice.js';
+
+/** The soul as this CLI renders and measures it: neither block written for older CLIs. */
+export function stripOldCliNotices(text: string): string {
+  return stripRequiresBlock(stripUpdateNotice(text));
 }
 
 // ─── Types ─────────────────────────────────────────────────────────────────
@@ -212,7 +221,7 @@ function auditDir(dir: string, glob: string, relPrefix: string): CoreFileSizeAud
     }
 
     // Measured as the snapshot loads it: the block written for old CLIs is never paid for.
-    content = stripUpdateNotice(content);
+    content = stripOldCliNotices(content);
     const chars = content.length;
     const lines = content.split('\n').length;
     audits.push({

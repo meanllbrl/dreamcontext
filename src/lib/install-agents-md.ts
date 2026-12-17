@@ -28,7 +28,7 @@ export const AGENTS_MD_BODY = [
 export type AgentsMdResult = 'created' | 'appended' | 'updated' | 'unchanged';
 
 /** Write or refresh the block; idempotent. Text outside the markers is kept byte for byte. */
-export function ensureAgentsMdBlock(projectRoot: string): AgentsMdResult {
+export function ensureAgentsMdBlock(projectRoot: string, _opts: { memoryVersion?: 1 | 2 } = {}): AgentsMdResult {
   const file = join(projectRoot, 'AGENTS.md');
   const block = `${AGENTS_MD_START}\n${AGENTS_MD_BODY}\n${AGENTS_MD_END}`;
   if (!existsSync(file)) {

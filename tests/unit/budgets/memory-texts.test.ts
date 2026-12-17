@@ -60,7 +60,8 @@ describe('static gates (chars / 4 = tokens)', () => {
     expect(chars(CLAUDE)).toBeLessThanOrEqual(7_632);
     // hafiza-yeni-yon Lane L (2026-12-15): MEMORY_WRITE_LINE lives in agent-guidance (+~420 with its
     // comment) and the AGENTS.md block renders it (+~175 for the import and the bullet).
-    expect(chars(read('src/lib/install-agents-md.ts'))).toBeLessThanOrEqual(3_400);
+    // hafiza-v2-ayar (2026-12-17): +~200 for the memoryVersion option and the V1/V2 pick: code, not text an agent reads.
+    expect(chars(read('src/lib/install-agents-md.ts'))).toBeLessThanOrEqual(3_600);
     expect(chars(read('src/lib/agent-guidance.ts'))).toBeLessThanOrEqual(2_050);
   });
 });

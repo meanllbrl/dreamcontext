@@ -597,6 +597,8 @@ export async function installCoreForPlatform(
   platform: PlatformId,
   projectRoot: string,
   manifest?: Manifest,
+  /** Plan hafiza-v2-ayar C3: the memory version whose texts to install; omitted = the project's own. */
+  _opts: { memoryVersion?: 1 | 2 } = {},
 ): Promise<{ installed: string[]; notes: string[]; draw: { skillRootRel: string; result: GuardedInstallResult } | null }> {
   const installed: string[] = [];
   const notes: string[] = [];

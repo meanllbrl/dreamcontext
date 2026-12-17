@@ -115,6 +115,8 @@ export async function installInstructions(
   projectRoot: string,
   platform: PlatformId,
   requestedMode?: Mode,
+  /** Plan hafiza-v2-ayar C3: the memory version whose template to write; omitted = the project's own. */
+  _opts: { memoryVersion?: 1 | 2 } = {},
 ): Promise<InstallResult> {
   const spec = INSTRUCTION_SPECS[platform];
   const templatePath = findTemplate(spec.templateFile);
@@ -215,6 +217,8 @@ export interface ManagedBlockRefreshResult {
 export function refreshManagedInstructionsBlock(
   projectRoot: string,
   platform: PlatformId = 'claude',
+  /** Plan hafiza-v2-ayar C3: the memory version whose template to write; omitted = the project's own. */
+  _opts: { memoryVersion?: 1 | 2 } = {},
 ): ManagedBlockRefreshResult {
   const spec = INSTRUCTION_SPECS[platform];
   const target = join(projectRoot, spec.targetFile);

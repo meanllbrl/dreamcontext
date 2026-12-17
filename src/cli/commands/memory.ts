@@ -52,6 +52,7 @@ import { MEMORY_TYPES, type MemoryRecord } from '../../lib/memory-record.js';
 import { normalizePath, pathCovers, splitPaths, treeText } from '../../lib/memory-paths.js';
 import { closedGateLine, personGate, projectOwnerSlug } from '../../lib/person-gate.js';
 import { registerMemoryTag } from './memory-tag.js';
+import { registerMemoryV2Command } from './memory-v2.js';
 import { homedir } from 'node:os';
 import {
   RAISE_LEASE_MS, RECORD_KINDS, RecordsStoreError, appendRecordEvent, leaseHeld, loadFold, newEid, writeRecord,
@@ -1290,6 +1291,7 @@ export function registerMemoryCommand(program: Command): void {
 
   // tag, dedupe, undo, migrate: sleep's tagging pass (plan kural-yeri decisions 15, 16)
   registerMemoryTag(memory);
+  registerMemoryV2Command(memory);
 
   // list — list all corpus docs, optionally filtered
   memory
