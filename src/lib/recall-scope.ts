@@ -52,14 +52,23 @@ export const LAST_EVENT_ONLY = 0.25;
 
 const NO_SCOPE: TurnScope = Object.freeze({ paths: [], confidence: 0 }) as TurnScope;
 
-/** Every leaf of the event tree, `root/leaf`, in tree order. */
-const LEAVES: readonly string[] = Object.entries(MEMORY_TREE).flatMap(([root, leaves]) => Object.keys(leaves).map((l) => `${root}/${l}`));
+/** Every leaf of the event tree, `root/leaf`, in tree order, in its normalized form. */
+const LEAVES: readonly string[] = Object.entries(MEMORY_TREE)
+  .flatMap(([root, leaves]) => Object.keys(leaves).map((l) => normalizePath(`${root}/${l}`)))
+  .filter((p): p is string => p !== null);
 
 interface PathDoc { path: string; tf: Map<string, number>; len: number }
 interface PathIndex { docs: PathDoc[]; df: Map<string, number>; avgLen: number }
 
+/** `pathCovers` for two paths already normalized: no re-parse per pair. The index build runs
+ *  leaves × records of these, and normalizing each pair again made it most of the turn's cost. */
+function coversNormalized(parent: string, child: string): boolean {
+  return parent === child || child.startsWith(`${parent}/`);
+}
+
+/** Is any of the records' paths on `path` (one covers the other)? Every argument is normalized. */
 function onPath(recordPaths: readonly string[], path: string): boolean {
-  return recordPaths.some((p) => pathCovers(p, path) || pathCovers(path, p));
+  return recordPaths.some((p) => coversNormalized(p, path) || coversNormalized(path, p));
 }
 
 /** One document per leaf that holds at least one active record: its records' titles and keys. */
