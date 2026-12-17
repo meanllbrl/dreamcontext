@@ -63,9 +63,10 @@ ${KIT_PAGE} {
 ${UNSTYLED}:has(> .dc-doc) { max-width: calc(${KIT_MEASURE} + 2 * ${INSET}); }
 ${KIT_PAGE} .dc-doc > :where(.dc-p, .dc-lede, .dc-list) { max-inline-size: 72ch; }
 ${KIT_PAGE} :where(img, video) { max-width: 100%; height: auto; }
-/* A box the page drew itself (a mockup) wider than its column scrolls inside itself instead of
-   widening the whole page; weightless, so the page's own overflow or width rule wins. */
-${KIT_PAGE} :where(.dc-doc, .dc-stack, .dc-grid, .dc-card) > :where(div, figure, section, pre):where(:not([class*="dc-"])) {
+/* A code block wider than its column scrolls inside itself; a box the page drew (a mockup) keeps
+   its width and is scaled to the column instead (lib/fitWide.ts), the way a picture fits.
+   Weightless, so the page's own overflow or width rule wins. */
+${KIT_PAGE} :where(.dc-doc, .dc-stack, .dc-grid, .dc-card) > :where(pre):where(:not([class*="dc-"])) {
   max-width: 100%;
   overflow-x: auto;
 }
