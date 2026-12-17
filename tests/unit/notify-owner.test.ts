@@ -102,6 +102,18 @@ describe('Telegram: sendOwnerNotice', () => {
     expect(await sendOwnerNotice({ contextRoot: root, member: 'koc', title: 't', body: '', home, fetchImpl: tg.fetch })).toEqual({ sent: true, bot: '@koc_bot' });
   });
 
+  it("a member bot that cannot send (blocked) falls back to the project's bot; both refusing reports the refusal", async () => {
+    writeFileSync(join(root, 'agents', 'koc.md'), '---\nname: Koç\ntitle: Koç\n---\n');
+    writeBinding(scope(), 'super', { token: SUPER_TOKEN, botId: 123456, botUsername: 'kalori_bot', chatId: OWNER, userId: OWNER, boundAt: 'now' }, home);
+    writeBinding(scope(), 'koc', { token: COACH_TOKEN, botId: 222222, botUsername: 'koc_bot', chatId: OWNER, userId: OWNER, boundAt: 'now' }, home);
+    tg.failOnce.set('sendMessage', 403);
+    tg.failOnceWhy.set('sendMessage', 'Forbidden: bot was blocked by the user');
+    expect(await sendOwnerNotice({ contextRoot: root, member: 'koc', title: 't', body: '', home, fetchImpl: tg.fetch })).toEqual({ sent: true, bot: '@kalori_bot' });
+    tg.failing.set('sendMessage', 403);
+    const r = await sendOwnerNotice({ contextRoot: root, member: 'koc', title: 't', body: '', home, fetchImpl: tg.fetch });
+    expect(r).toMatchObject({ sent: false, why: expect.stringContaining('Telegram refused it') });
+  });
+
   it('no bot: says so, sends nothing', async () => {
     expect(await sendOwnerNotice({ contextRoot: root, member: null, title: 't', body: '', home, fetchImpl: tg.fetch })).toEqual({ sent: false, why: 'no Telegram bot is connected to this project' });
     expect(tg.calls.filter((x) => x.method === 'sendMessage')).toHaveLength(0);

@@ -4,7 +4,7 @@
  *
  * Runs in the caller's process (an agent's shell, a routine run), so it works with the app quit.
  * The bot: the member's own when it has one bound, else the project's Super bot (the same choice as
- * a routine's post, `routine-posts.ts`). It goes to the binding's paired private chat: no "he wrote
+ * a routine's post, `routine-posts.ts`); a member bot that cannot send (blocked, revoked token, error) falls back to the project's bot. It goes to the binding's paired private chat: no "he wrote
  * this bot last" condition. A binding the hub did not write (tamper) is never used.
  */
 import { homedir } from 'node:os';
@@ -35,6 +35,7 @@ export async function sendOwnerNotice(input: OwnerNoticeInput): Promise<OwnerNot
   }
   tried.push({ scope: project, target: 'super' });
   let tamper = false;
+  let refused: string | null = null;
   for (const where of tried) {
     const b = readBinding(where.scope, where.target, home);
     if (!b.ok) { if (b.reason === 'tamper') tamper = true; continue; }
@@ -46,8 +47,10 @@ export async function sendOwnerNotice(input: OwnerNoticeInput): Promise<OwnerNot
       await t.sendMessage(binding.chatId, html, {});
       return { sent: true, bot: `@${binding.botUsername}` };
     } catch (err) {
-      return { sent: false, why: `Telegram refused it (${redactSecrets((err as Error)?.message ?? 'error').slice(0, 160)})` };
+      // A blocked bot, a revoked token or any send error: try the next bot (the project's), report the first refusal if all fail.
+      refused ??= `Telegram refused it (${redactSecrets((err as Error)?.message ?? 'error').slice(0, 160)})`;
     }
   }
+  if (refused) return { sent: false, why: refused };
   return { sent: false, why: tamper ? 'the bot file was not written by the app; nothing sent' : 'no Telegram bot is connected to this project' };
 }
