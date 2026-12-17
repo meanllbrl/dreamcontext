@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../context/VaultContext';
 import { useFocusTarget, type FocusTarget } from '../hooks/useFocusTarget';
@@ -6,6 +6,14 @@ import { useI18n } from '../context/I18nContext';
 import { SqlPreview } from '../components/core/SqlPreview';
 import { JsonPreview } from '../components/core/JsonPreview';
 import { MarkdownPreview } from '../components/core/MarkdownPreview';
+import { useIsMobile } from '../hooks/useIsMobile';
+import { useMemoryVersionNumber } from '../memory-v1/version';
+import { useRecords, useRules, useStartView } from '../hooks/useMemoryView';
+import { StartView } from '../components/memory/StartView';
+import { RecordsView } from '../components/memory/RecordsView';
+import { RulesView } from '../components/memory/RulesView';
+import { IconBack, IconChevron } from '../components/memory/shared';
+import '../components/memory/memory.css';
 import './CorePage.css';
 
 interface CoreFile {
@@ -52,7 +60,7 @@ interface PersonDetail {
  * What the detail pane is showing. A person and a core file can share a name, so
  * selection carries its KIND rather than a bare string.
  */
-type Selection = { kind: 'file'; id: string } | { kind: 'person'; id: string };
+type Selection = { kind: 'file'; id: string } | { kind: 'person'; id: string } | { kind: 'start' | 'records' | 'rules' };
 
 function hasPreview(filename: string): boolean {
   return filename.endsWith('.sql') || filename.endsWith('.json') || filename.endsWith('.md');
@@ -80,6 +88,14 @@ export function CorePage({ focus }: CorePageProps = {}) {
   const [editContent, setEditContent] = useState<string | null>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [viewTab, setViewTab] = useState<'file' | 'preview'>('preview');
+  // The new memory (plan hafiza-v2-arayuz): on a V2 project the page opens on what the agent
+  // reads, with Records and Rules above People. A V1 project sends none of these requests.
+  const memoryV2 = useMemoryVersionNumber() === 2;
+  const phone = useIsMobile();
+  const [focusRecord, setFocusRecord] = useState<string | null>(null);
+  const startTotal = useStartView('session').data?.total;
+  const recordCounts = useRecords().data?.counts;
+  const ruleCount = useRules().data?.counts.all;
 
   // Open the core file the ⌘K palette / Brain map navigated to (e.g. a memory or
   // changelog hit resolves to `2.memory.md` / `CHANGELOG.json`). An empty id is
@@ -106,7 +122,8 @@ export function CorePage({ focus }: CorePageProps = {}) {
   // Land on the first file instead of an empty pane. `selected` only holds an
   // explicit user choice; until then `active` falls back to the first file.
   const active: Selection | null =
-    selected ?? (filesData?.files?.[0] ? { kind: 'file', id: filesData.files[0].filename } : null);
+    selected ?? (memoryV2 ? (phone ? null : { kind: 'start' }) : filesData?.files?.[0] ? { kind: 'file', id: filesData.files[0].filename } : null);
+  const memoryPane = active && (active.kind === 'start' || active.kind === 'records' || active.kind === 'rules') ? active.kind : null;
   const activeFile = active?.kind === 'file' ? active.id : null;
   const activePerson = active?.kind === 'person' ? active.id : null;
 
@@ -201,6 +218,152 @@ export function CorePage({ focus }: CorePageProps = {}) {
     );
   };
 
+  const viewer = (
+    <>
+      {active && hasDetail && !isEditing && (
+        <div className="core-viewer">
+          <div className="core-viewer-header">
+            <h2 className="core-viewer-title">{title}</h2>
+            <div className="core-viewer-actions">
+              {(activePerson || (activeFile && hasPreview(activeFile))) && (
+                <div className="core-tabs">
+                  <button className={`core-tab ${viewTab === 'file' ? 'core-tab--active' : ''}`} onClick={() => setViewTab('file')}>File</button>
+                  <button className={`core-tab ${viewTab === 'preview' ? 'core-tab--active' : ''}`} onClick={() => setViewTab('preview')}>Preview</button>
+                </div>
+              )}
+              {canEdit && <button className="btn btn--ghost" onClick={handleEdit}>Edit</button>}
+            </div>
+          </div>
+          {renderContent()}
+        </div>
+      )}
+      {active && isEditing && (
+        <div className="core-editor">
+          <div className="core-editor-header">
+            <h2 className="core-viewer-title">Editing: {title}</h2>
+            <div className="core-editor-actions">
+              <button className="btn btn--ghost" onClick={() => setIsEditing(false)}>Cancel</button>
+              <button className="btn btn--primary" onClick={handleSave} disabled={isSaving}>{isSaving ? 'Saving...' : 'Save'}</button>
+            </div>
+          </div>
+          <div className="core-editor-split">
+            <textarea className="core-editor-textarea" value={editContent ?? ''} onChange={e => setEditContent(e.target.value)} />
+            <pre className="core-editor-preview">{editContent}</pre>
+          </div>
+        </div>
+      )}
+    </>
+  );
+
+  if (memoryV2) {
+    const openRecord = (id: string) => { setFocusRecord(id); select({ kind: 'records' }); };
+    const waiting = recordCounts?.waiting ?? 0;
+    const recordsMeta = recordCounts ? <>{waiting > 0 && <><span className="mv-dot" />{waiting} waiting · </>}{recordCounts.all}</> : null;
+    const isOn = (kind: string, id?: string) => active?.kind === kind && (id === undefined || ('id' in active && active.id === id));
+
+    if (phone) {
+      const back = () => { setSelected(null); setIsEditing(false); };
+      if (memoryPane === 'start') {
+        return (
+          <div className="core-page mv-phone">
+            <div className="mv-pnav"><button type="button" className="mv-ic" aria-label="Back" onClick={back}><IconBack /></button><h2>What the agent reads</h2><span style={{ width: 44 }} /></div>
+            <StartView phone onRecord={openRecord} />
+          </div>
+        );
+      }
+      if (memoryPane === 'records') return <div className="core-page"><RecordsView phone onBack={back} focusId={focusRecord} onFocused={() => setFocusRecord(null)} /></div>;
+      if (memoryPane === 'rules') return <div className="core-page"><RulesView phone onBack={back} /></div>;
+      if (active) {
+        return (
+          <div className="core-page mv-phone">
+            <div className="mv-pnav"><button type="button" className="mv-ic" aria-label="Back" onClick={back}><IconBack /></button><h2>{activePerson ? people.find((p) => p.slug === activePerson)?.name ?? 'Person' : files.find((f) => f.filename === activeFile)?.name ?? 'Core'}</h2><span style={{ width: 44 }} /></div>
+            <div className="core-detail">{viewer}</div>
+          </div>
+        );
+      }
+      const row = (key: string, label: string, meta: ReactNode, onClick: () => void) => (
+        <button key={key} type="button" className="mv-prow" onClick={onClick}>
+          <span>{label}</span><span className="mv-m">{meta}<IconChevron /></span>
+        </button>
+      );
+      return (
+        <div className="core-page mv-phone" data-testid="core-phone-home">
+          <div className="mv-pnav"><span style={{ width: 44 }} /><h2>Core</h2><span style={{ width: 44 }} /></div>
+          <div className="mv-pcap">The agent's start</div>
+          <div className="mv-pgroup">{row('start', 'What the agent reads', startTotal !== undefined ? `${startTotal.toLocaleString('en-US')} tok` : null, () => select({ kind: 'start' }))}</div>
+          <div className="mv-pcap">Memory</div>
+          <div className="mv-pgroup">
+            {row('records', 'Records', recordsMeta, () => select({ kind: 'records' }))}
+            {row('rules', 'Rules', ruleCount ?? null, () => select({ kind: 'rules' }))}
+          </div>
+          {people.length > 0 && <>
+            <div className="mv-pcap">People</div>
+            <div className="mv-pgroup">{people.map((p) => row(p.slug, p.name, p.active ? <><span className="mv-dot" style={{ background: 'var(--color-text-secondary)' }} />active</> : p.role ?? null, () => select({ kind: 'person', id: p.slug })))}</div>
+          </>}
+          <div className="mv-pcap">Core files</div>
+          <div className="mv-pgroup">{files.map((f) => row(f.filename, f.name, null, () => select({ kind: 'file', id: f.filename })))}</div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="core-page">
+        <div className="mv-head">
+          <h1>Core</h1>
+          <p>What every agent knows before its first word, and the records it is built from.</p>
+        </div>
+        <div className="core-layout">
+          <div className="core-list">
+            <div className="core-list-group">The agent's start</div>
+            <button className={`core-list-item ${isOn('start') ? 'core-list-item--active' : ''}`} onClick={() => select({ kind: 'start' })} data-testid="core-entry-start">
+              <span className="core-list-name">What the agent reads</span>
+              {startTotal !== undefined && <span className="mv-meta">{startTotal.toLocaleString('en-US')} tok</span>}
+            </button>
+            <div className="core-list-group">Memory</div>
+            <button className={`core-list-item ${isOn('records') ? 'core-list-item--active' : ''}`} onClick={() => select({ kind: 'records' })} data-testid="core-entry-records">
+              <span className="core-list-name">Records</span>
+              <span className="mv-meta">{recordsMeta}</span>
+            </button>
+            <button className={`core-list-item ${isOn('rules') ? 'core-list-item--active' : ''}`} onClick={() => select({ kind: 'rules' })} data-testid="core-entry-rules">
+              <span className="core-list-name">Rules</span>
+              <span className="mv-meta">{ruleCount ?? ''}</span>
+            </button>
+            {people.length > 0 && (
+              <>
+                <div className="core-list-group">People</div>
+                {people.map((person) => (
+                  <button key={person.slug} className={`core-list-item ${isOn('person', person.slug) ? 'core-list-item--active' : ''}`} onClick={() => select({ kind: 'person', id: person.slug })}>
+                    <span className="core-list-name">{person.name}</span>
+                    <span className="core-list-meta">
+                      {person.role && <span className="core-list-type">{person.role}</span>}
+                      {person.active && <span className="core-person-badge">● active</span>}
+                    </span>
+                  </button>
+                ))}
+              </>
+            )}
+            {peopleData?.error && (
+              <div className="core-list-note" title={peopleData.error}>Roster unreadable — run <code>dreamcontext doctor</code>.</div>
+            )}
+            <div className="core-list-group">Core Files</div>
+            {files.map((file) => (
+              <button key={file.filename} className={`core-list-item ${isOn('file', file.filename) ? 'core-list-item--active' : ''}`} onClick={() => select({ kind: 'file', id: file.filename })}>
+                <span className="core-list-name">{file.name}</span>
+                <span className="core-list-type">{file.type}</span>
+              </button>
+            ))}
+          </div>
+          <div className="core-detail" style={memoryPane ? { display: 'flex', minHeight: 0 } : undefined}>
+            {memoryPane === 'start' && <StartView onRecord={openRecord} />}
+            {memoryPane === 'records' && <RecordsView focusId={focusRecord} onFocused={() => setFocusRecord(null)} />}
+            {memoryPane === 'rules' && <RulesView />}
+            {!memoryPane && viewer}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="core-page">
       <div className="core-layout">
@@ -249,56 +412,7 @@ export function CorePage({ focus }: CorePageProps = {}) {
           {!active && (
             <div className="core-empty">Select a file to view.</div>
           )}
-          {active && hasDetail && !isEditing && (
-            <div className="core-viewer">
-              <div className="core-viewer-header">
-                <h2 className="core-viewer-title">{title}</h2>
-                <div className="core-viewer-actions">
-                  {(activePerson || (activeFile && hasPreview(activeFile))) && (
-                    <div className="core-tabs">
-                      <button
-                        className={`core-tab ${viewTab === 'file' ? 'core-tab--active' : ''}`}
-                        onClick={() => setViewTab('file')}
-                      >
-                        File
-                      </button>
-                      <button
-                        className={`core-tab ${viewTab === 'preview' ? 'core-tab--active' : ''}`}
-                        onClick={() => setViewTab('preview')}
-                      >
-                        Preview
-                      </button>
-                    </div>
-                  )}
-                  {canEdit && (
-                    <button className="btn btn--ghost" onClick={handleEdit}>Edit</button>
-                  )}
-                </div>
-              </div>
-              {renderContent()}
-            </div>
-          )}
-          {active && isEditing && (
-            <div className="core-editor">
-              <div className="core-editor-header">
-                <h2 className="core-viewer-title">Editing: {title}</h2>
-                <div className="core-editor-actions">
-                  <button className="btn btn--ghost" onClick={() => setIsEditing(false)}>Cancel</button>
-                  <button className="btn btn--primary" onClick={handleSave} disabled={isSaving}>
-                    {isSaving ? 'Saving...' : 'Save'}
-                  </button>
-                </div>
-              </div>
-              <div className="core-editor-split">
-                <textarea
-                  className="core-editor-textarea"
-                  value={editContent ?? ''}
-                  onChange={e => setEditContent(e.target.value)}
-                />
-                <pre className="core-editor-preview">{editContent}</pre>
-              </div>
-            </div>
-          )}
+          {viewer}
         </div>
       </div>
     </div>

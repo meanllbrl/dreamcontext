@@ -21,6 +21,8 @@ export interface KnowledgeEntry {
   body?: string;
   rev?: string;
   readOnly?: boolean;
+  /** Memory V2: the event paths this file reaches the agent on (`paths:` frontmatter; [] = none). */
+  paths?: string[];
 }
 
 /**
