@@ -60,6 +60,24 @@
 
 /* ── The stage (plan-r8 F4) ─────────────────────────────────────────────────
    Everything is placed absolutely from `planStage`; nothing here sizes a card. */
+/* Every Super stage shares ONE grid cell (AgentSurface's `.super-stages`): the one on screen and
+   the ones kept warm behind it (warmStages.ts). A warm one is pushed under its stacking context
+   (`z-index: -1`): the shown stage and the page around it paint over it and take every click.
+   Never `order` (WebKit, the Mac app's engine, paints positioned grid items in DOM order), and
+   never `visibility`, `display`, `inert` or `pointer-events`: inherited (or dropping the layout),
+   they restyle every row of the warm stage's chat at each switch (22-60 ms for 40 turns at a 4x
+   slower CPU, growing with the conversation). The shown stage gets no z-index of its own, so its
+   menus and popovers stack exactly as before. A stage's DOM never moves. */
+.super-stages {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.super-stages > .super-surface { grid-area: 1 / 1; min-width: 0; }
+.super-stages > .super-surface[data-warm] { z-index: -1; }
+
 .super-surface {
   flex: 1 1 auto;
   min-height: 0;

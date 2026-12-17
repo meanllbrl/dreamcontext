@@ -1,6 +1,6 @@
 import {
-  useEffect, useMemo, useRef, useState, useReducer, useCallback, useLayoutEffect,
-  type CSSProperties, type ReactNode,
+  cloneElement, useEffect, useMemo, useRef, useState, useReducer, useCallback, useLayoutEffect,
+  type CSSProperties, type ReactElement, type ReactNode,
 } from 'react';
 import { shownQuestion } from '../../lib/questionText';
 import { createPortal, flushSync } from 'react-dom';
@@ -116,6 +116,7 @@ import { coldMembers, coldWaiting, memberMirrorVerdict, type ColdTry, phoneMembe
 import { heldUntilPolled, NO_HELD_IDS, useMemberHeldSessions, useMemberSummaries } from './super/useMemberSummaries';
 import { MemberApprovalBand, MemberRefusalLine } from './super/MemberStage';
 import { PhoneMemberStage } from './super/PhoneMemberStage';
+import { createWarmStages } from './super/warmStages';
 import { MemberRateHead, ScorecardCard } from './super/ScorecardCard';
 import { MemberRoutineQuestions } from './super/MemberRoutineQuestions';
 import { MemberCardBody, memberEditTarget, type MemberEdit } from './super/MemberCardBody';
@@ -586,7 +587,7 @@ function tunnelSettings(raw: AgentSettings): AgentSettings {
 const ESC_OWNERS = [
   '.agent-new-menu', '.agent-tab-menu', '.image-viewer', '.pdf-viewer', '.fullscreen-overlay', '.quest-receipt-scrim',
   '.chat-cmp-ref-pop', '.chat-find', '.tw-window', '.ns-team-list', '.aid-scrim', '.app-popup-scrim',
-  '.super-group-panel', '.super-size-menu', '.super-add-menu', '.super-surface[data-presenting]',
+  '.super-group-panel', '.super-size-menu', '.super-add-menu', '.super-surface[data-presenting]:not([data-warm])',
   '.super-surface[data-dragging]', '[data-resizing]', '.phone-agenda-layer', '.ns-menu',
   '.super-zoom[data-inspect]', '[data-testid="super-zoom-clear-ask"]', '.cmd-modal', '.agenda-menu', '.agenda-detail--float', '.agenda-pop',
 ].join(', ');
@@ -600,7 +601,7 @@ function threadEscSid(): string | null {
   const focusEl = document.activeElement;
   const loose = !focusEl || focusEl === document.body || !!focusEl.closest('.super-agenda');
   for (const chip of document.querySelectorAll<HTMLElement>('.super-thread-chip[data-session]')) {
-    if (!chip.getClientRects().length) continue;
+    if (!chip.getClientRects().length || chip.closest('[data-warm]')) continue;
     const pane = chip.closest('.chat-pane');
     const sid = chip.dataset.session;
     if (!pane || !sid || !threadFilterOf(sid)) continue;
@@ -5322,7 +5323,11 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     const r = el.getBoundingClientRect();
     return { x: r.left, y: r.top, width: r.width, height: r.height };
   };
-  const q$ = (sel: string): HTMLElement | null => hostRef.current?.querySelector<HTMLElement>(sel) ?? null;
+  // Never inside a stage kept warm behind the one on screen (super/warmStages.ts).
+  const q$ = (sel: string): HTMLElement | null => {
+    for (const el of hostRef.current?.querySelectorAll<HTMLElement>(sel) ?? []) if (!el.closest('.super-surface[data-warm]')) return el;
+    return null;
+  };
   const esc = (v: string) => (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(v) : v.replace(/["\\]/g, ''));
   /** Where a child's card is on the stage: its card, or the Others stack it is drawn in. */
   const containerElOf = (claudeId: string): HTMLElement | null => {
@@ -5912,6 +5917,18 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // Handed over (plan-r7 D9), pane homing is SUSPENDED: only the Super Agent (the centre slot)
   // and the shown child (the half card, else the first presented chat: plan-r8 F11) are homed,
   // every other session goes to the garage.
+  // The stages a switch left behind, kept mounted and hidden (super/warmStages.ts): going back to
+  // one shows it again, its chat still laid out in its own centre slot, instead of building it anew.
+  const [warm] = useState(() => createWarmStages({
+    main: MAIN_SUPER,
+    hide: (el) => cloneElement(el as ReactElement<{ warm?: boolean; visible?: boolean; onPageShown?: unknown; focusCard?: unknown }>, {
+      warm: true, visible: false, onPageShown: undefined, focusCard: null,
+    }),
+  }));
+  const warmStages = (active: SuperId, el: ReactElement): ReactElement => (
+    <div className="super-stages" data-testid="super-stages">{warm.render(active, el)}</div>
+  );
+  const dropWarmStages = (): null => { warm.clear(); return null; };
   const superShownSid = (() => {
     const cid = pageShown ? pageShown.cid : shownChild(superState);
     return cid ? sessionList.find((m) => m.claudeId === cid && !m.dormant)?.id ?? null : null;
@@ -5934,10 +5951,23 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     hostRef.current?.querySelectorAll<HTMLElement>('.agent-pane-slot[data-pane]')
       .forEach((el) => { if (el.dataset.pane) slots.set(el.dataset.pane, el); });
 
+    // A stage kept warm (hidden, `warmStages`) keeps its own Super chat in its centre slot: never
+    // garaged, so showing that stage again lays nothing out anew.
+    const keptWarm = new Set<string>();
     if (handedOver) {
+      for (const id of warm.hiddenIds(activeSuperIdRef.current)) {
+        const session = vaultSupersRef.current.find((r) => r.superId === id)?.record?.session;
+        const meta = session ? sessionListRef.current.find((m) => m.claudeId === session && !m.dormant) : undefined;
+        const el = meta ? sessions.current.get(meta.id)?.container : undefined;
+        if (meta && meta.id !== superSid && meta.id !== superShownSid && el?.parentElement?.closest('.super-surface[data-warm]')) keptWarm.add(meta.id);
+      }
+    }
+    if (handedOver) {
+      // The ACTIVE stage's slot: a warm stage behind it has slots of the same name.
+      const stageSel = `.super-surface[data-super-id="${CSS.escape(activeSuperIdRef.current)}"]:not([data-warm])`;
       const place = (sid: string | null, name: 'centre' | 'shown') => {
         const s = sid ? sessions.current.get(sid) : undefined;
-        const slot = hostRef.current?.querySelector<HTMLElement>(`[data-super-slot="${name}"]`);
+        const slot = hostRef.current?.querySelector<HTMLElement>(`${stageSel} [data-super-slot="${name}"]`);
         if (s && slot && s.container.parentElement !== slot) { slot.appendChild(s.container); s.ensureOpen({ focus: isActive }); }
       };
       // The Super dock open: its chat lives in the dock's slot (looked up through the dock's own
@@ -5956,7 +5986,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       });
     }
     sessions.current.forEach((s) => {
-      if (!homed.has(s.id) && garageRef.current && s.container.parentElement !== garageRef.current) {
+      if (!homed.has(s.id) && !keptWarm.has(s.id) && garageRef.current && s.container.parentElement !== garageRef.current) {
         garageRef.current.appendChild(s.container);
       }
     });
@@ -6204,12 +6234,12 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       // A card's size menu owns Esc the same way: it closes the menu (SuperContainer), never the stage.
       if (document.querySelector('.super-size-menu')) return;
       // A Today row's detail open in its column owns Esc: it closes that detail alone (SuperAgenda).
-      if (document.querySelector('[data-testid="super-agenda-detail"]')) return;
+      if ([...document.querySelectorAll('[data-testid="super-agenda-detail"]')].some((el) => !el.closest('[data-warm]'))) return;
       // The stage's add menu owns Esc too: it closes the menu, never the stage or a presentation.
       if (document.querySelector('.super-add-menu')) return;
       // A presentation on that stage owns Esc: it goes back to the floating stage (SuperSurface),
       // never folds the whole Agents view.
-      if (document.querySelector('.super-surface[data-presenting]')) return;
+      if (document.querySelector('.super-surface[data-presenting]:not([data-warm])')) return;
       // A card held on that stage owns Esc too: the drag's own listener cancels it, but it is
       // added at the press, after this one, so its stopPropagation cannot reach us.
       if (document.querySelector('.super-surface[data-dragging]')) return;
@@ -8224,9 +8254,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
               : <p className="super-member-refusal" role="status">{t('superStage.member.opening').replace('{name}', memberRoster.data ? (findAgent(memberRoster.data, stageMember)?.title || stageMember) : stageMember)}</p>}
           </div>
         )}
-        {handedOver && stageView && (
+        {handedOver && stageView ? warmStages(activeSuperId, (
           <SuperSurface
-            // One mount per super: a switch never carries one super's cues, motion or drag into another's.
+            // One mount per super: a switch never carries one super's cues, motion or drag into
+            // another's. Kept mounted, hidden, once another shows (`warmStages`): back is instant.
             key={activeSuperId}
             state={stageView}
             member={stageMemberInfo}
@@ -8300,7 +8331,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
             onPageShown={onPageShown}
             remote={remoteDesktop ? { touch: remoteTouch } : undefined}
           />
-        )}
+        )) : dropWarmStages()}
         {/* A remote screen whose project is handed over while no Mac window runs the Super Agent:
             the stage is drawn from the record, and the chat waits for the window. */}
         {handedOver && remoteDesktop && remoteSuperRow && !remoteSuperRow.live && (
