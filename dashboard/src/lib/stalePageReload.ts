@@ -8,7 +8,7 @@
  *
  * The reload waits for a safe moment: never while words the owner wrote are unsent (a draft, a
  * queued or held message), a voice take is recording, pending or on its way (`unsentText.ts`), and,
- * on a page he is looking at, never while a dialog is open or the field he is in holds text (a
+ * never while a dialog is open or the focused field holds text, hidden page or not (a
  * half-filled form keeps its words only in its component).
  * A wait longer than {@link WAIT_BANNER_MS} also shows the banner, so a page held back by an
  * unsent draft never sits on the old build unannounced. It
@@ -55,7 +55,7 @@ export function staleReloadStep(s: {
   page: string;
   triedFor: string | null;
   unsent: boolean;
-  /** A dialog is open, or the focused field holds text, on a visible page. */
+  /** A dialog is open, or the focused field holds text (a hidden page too). */
   busy: boolean;
 }): StaleStep {
   if (compareVersions(s.server, s.page) !== 1) return 'none';
@@ -68,9 +68,9 @@ function readTried(): string | null {
   try { return sessionStorage.getItem(STALE_RELOAD_KEY); } catch { return null; }
 }
 
-/** On a visible page: a dialog is open, or the focused field holds text he is writing. */
+/** A dialog is open, or the focused field holds text he is writing. Hidden or not: switching away from a half-filled dialog does not make its words safer. */
 function busyNow(): boolean {
-  if (typeof document === 'undefined' || document.visibilityState === 'hidden') return false;
+  if (typeof document === 'undefined') return false;
   if (document.querySelector('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]')) return true;
   const el = document.activeElement as HTMLElement | null;
   if (!el) return false;
