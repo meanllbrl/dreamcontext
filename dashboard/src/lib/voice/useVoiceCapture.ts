@@ -83,6 +83,7 @@ import {
 import { openLiveInput, keepRunning, type LiveInput } from './micInput';
 import { recordPhoneEvent } from '../phoneConnLog';
 import { readPhoneMicPermission } from './phoneMicHint';
+import { registerUnsentSource } from '../unsentText';
 
 /**
  * The constraint object: the voice-processing chain ON, one channel.
@@ -710,6 +711,15 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
    * during `uploading`.
    */
   const phaseRef = useRef<TakePhase>('idle');
+  /** A take being recorded, kept for preview or still on its way holds the page: a reload the
+   *  window starts on its own (a newer build, `stalePageReload.ts`) waits for it. */
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const audioHeldRef = useRef(false);
+  audioHeldRef.current = audio !== null;
+  useEffect(() => registerUnsentSource(() =>
+    phaseRef.current !== 'idle' || stateRef.current === 'recording' || stateRef.current === 'transcribing' || audioHeldRef.current || deliveringRef.current.size > 0,
+  ), []);
   /** The native take this hook holds (`nativeMic.ts`), or null on the WebKit path. */
   const nativeIdRef = useRef<number | null>(null);
   /** Unsubscribes the native level stream. */

@@ -33,6 +33,10 @@ describe('the shared line helper', () => {
     expect(lastLineOf('Done.\n\nThe PR is ready.\n  ')).toBe('The PR is ready.');
     expect(firstLineOf('\nWhich one?\nA or B')).toBe('Which one?');
     expect(lastLineOf(undefined)).toBeNull();
+    // A reply ending in a code block gives its last prose line, never a bare fence (2026-12-17).
+    expect(lastLineOf('Bunu yaptım:\n```\nnpm i\n```')).toBe('Bunu yaptım:');
+    expect(lastLineOf('```\nnpm i\n```')).toBe('npm i');
+    expect(firstLineOf('```\n```\nSoru?')).toBe('Soru?');
   });
   it('the phone live line keeps its old behaviour on the shared helper', () => {
     expect(liveChatLastLine([{ status: 'idle', pendingQuestion: undefined, lastAssistantText: ['one\ntwo'] } as never])).toBe('two');

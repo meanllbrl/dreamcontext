@@ -46,6 +46,25 @@ const TAG_RE = /<\/?[A-Za-z][\w-]*(?:\s[^<>]*)?\/?>/g;
 const BARE_PATH_LINE_RE = /^[ \t]*('(?:\/|~\/)[^'\n]+'|(?:\/|~\/)\S+)[ \t]*$/gm;
 const LEADING_PATH_RE = /^((?:\/|~\/)[^\s]+)\s+/;
 
+/**
+ * Markdown read as words (owner 2026-12-17: a chat row showed `**⌘Q ile kapatıp…**` and a bare
+ * ``` ). Only what is plainly a mark goes: fence lines, heading and list markers, bold, strike,
+ * inline code ticks, a link's or image's address. A single `*` inside words (`a * b`) and every
+ * `_` (`snake_case`, `__init__`) stay.
+ */
+function plainMarkdown(text: string): string {
+  return text
+    .replace(/^[ \t]*(?:```|~~~)[^\n]*$/gm, '\n')
+    .replace(/^[ \t]*#{1,6}[ \t]+/gm, '')
+    .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/gm, '')
+    .replace(/!\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+    .replace(/\[([^\]\n]+)\]\((?:[^)\n]*)\)/g, '$1')
+    .replace(/\*\*|~~/g, '')
+    .replace(/(^|[\s(])\*(?=\S)([^*\n]*?\S)\*(?=[\s).,!?:;]|$)/gm, '$1$2')
+    .replace(/`+([^`\n]*)`+/g, '$1')
+    .replace(/`+/g, '');
+}
+
 const unquote = (p: string) => (p.length > 1 && p.startsWith("'") && p.endsWith("'") ? p.slice(1, -1).replace(/'\\''/g, "'") : p);
 const baseName = (p: string) => p.replace(/[/\\]+$/, '').split(/[/\\]/).pop() || p;
 
@@ -90,7 +109,7 @@ export function messagePreview(raw: unknown): MessagePreview {
   }
   // A lone element pick with no picture of its own stays a pick, not a photo.
   const media = found.find((f) => f.kind !== 'picture' || f.path) ?? found[0] ?? null;
-  return { words: text.replace(/\s+/g, ' ').trim(), media, count: found.length };
+  return { words: plainMarkdown(text).replace(/\s+/g, ' ').trim(), media, count: found.length };
 }
 
 const ICON: Record<PreviewMediaKind, string> = { picture: '📷', video: '🎥', voice: '🎤', file: '📄' };
@@ -112,7 +131,8 @@ const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1
  */
 export function messageLine(raw: unknown, max = 120): string {
   const p = messagePreview(raw);
-  if (!p.media) return clip(p.words, max);
+  // A reply that was only a code block (its fences gone, nothing left): say so, never a bare ```.
+  if (!p.media) return clip(p.words || (typeof raw === 'string' && /^[ \t]*(?:```|~~~)/m.test(raw) ? 'Code' : ''), max);
   const icon = ICON[p.media.kind];
   if (p.words) return clip(p.media.kind === 'file' ? `${icon} ${p.media.name} · ${p.words}` : `${icon} ${p.words}`, max);
   return clip(`${icon} ${mediaLabel(p.media, p.count)}`, max);

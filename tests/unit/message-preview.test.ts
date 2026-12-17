@@ -53,4 +53,22 @@ describe('messageLine', () => {
     expect(messageLine(undefined)).toBe('');
     expect(messagePreview(null)).toEqual({ words: '', media: null, count: 0 });
   });
+
+  it('markdown reads as words: bold, inline code, links and fences go (owner 2026-12-17)', () => {
+    expect(messageLine('Yeni sürümün başlaması için uygulamayı **⌘Q ile kapatıp yeniden açman** yeterli.'))
+      .toBe('Yeni sürümün başlaması için uygulamayı ⌘Q ile kapatıp yeniden açman yeterli.');
+    expect(messageLine("**Ali Rıza Hoca'ya kapanış mesajı gitti.** Senin metninle")).toBe("Ali Rıza Hoca'ya kapanış mesajı gitti. Senin metninle");
+    expect(messageLine('Run `npm test` and see [the docs](https://x.dev/a).')).toBe('Run npm test and see the docs.');
+    expect(messageLine('## Plan\n- one *thing*\n1. two')).toBe('Plan one thing two');
+    expect(messageLine('```ts\nconst a = 1;\n```')).toBe('const a = 1;');
+  });
+
+  it('a bare fence reads as Code, never ```', () => {
+    expect(messageLine('```')).toBe('Code');
+  });
+
+  it('a lone star, snake_case and a clipped open bold stay readable', () => {
+    expect(messageLine('a * b and snake_case and __init__')).toBe('a * b and snake_case and __init__');
+    expect(messageLine('**kapatıp yeniden aç…')).toBe('kapatıp yeniden aç…');
+  });
 });

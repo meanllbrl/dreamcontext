@@ -4615,6 +4615,7 @@ const translations: Record<string, Record<string, string>> = {
     'handsfree.sheet.title': 'Hands-free mode',
     'handsfree.banner.job.revoke-all': 'Signing every phone out…',
     'staleServer.olderPage': 'This window is running an older page ({page}) than the dashboard server ({server}). Reload it with Cmd+R.',
+    'staleServer.olderPagePhone': 'This app is running an older page ({page}) than your Mac ({server}). Close the app and open it again.',
     'handsfree.settings.title': 'Hands-free mode',
     'handsfree.settings.lead': 'Drive this Mac\'s sessions from your phone. A fixed address lets the phone keep it as an app with notifications.',
     // Whiteboard agent card: the card, its palette entry and drag-to-ask chips.
@@ -10452,6 +10453,7 @@ const TR_PARTIAL: Record<string, string> = {
   'handsfree.sheet.title': 'Eller serbest modu',
   'handsfree.banner.job.revoke-all': 'Tüm telefonların oturumu kapatılıyor…',
   'staleServer.olderPage': 'Bu pencere panel sunucusundan ({server}) eski bir sayfa ({page}) çalıştırıyor. Cmd+R ile yenile.',
+  'staleServer.olderPagePhone': 'Bu uygulama Mac\'teki sürümden ({server}) eski bir sayfa ({page}) çalıştırıyor. Uygulamayı kapatıp yeniden aç.',
   'handsfree.settings.title': 'Eller serbest modu',
   'handsfree.settings.lead': 'Bu Mac\'teki oturumları telefonundan yönet. Sabit adres, telefonun bunu bildirimli bir uygulama olarak tutmasını sağlar.',
   // Whiteboard agent card.
