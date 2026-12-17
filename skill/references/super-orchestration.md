@@ -478,25 +478,7 @@ the handoff, end with one short sentence; a fresh session opens on the same stag
 then runs `super state`. Children, pool and cards stay.
 
 ## 6. Worked example (fictional project "Orbit": repos `orbit-app`, `orbit-api`)
-Owner: "1 fix the typo on the onboarding title, 2 stop the crash when an avatar is missing (same
-screen), 3 add POST /v1/invites, 4 an invite screen that uses it, 5 document invites, 6 rename the
-brain task statuses, 7 review PR 41, 8 summarise last week's merged work, 9 ship 1.4 to npm, 10 tell
-Ayla on WhatsApp 'standup moved to 10'."
-
-| Unit | Items | Where | Setting | Wave |
-|---|---|---|---|---|
-| U1 onboarding fixes | 1+2 (one file) | `basic` + worktree `orbit-app` | sonnet / medium | 1 |
-| U2 invites API | 3 | `plan` then `develop`, worktree `orbit-api` | opus / high | 1 |
-| U3 invite screen | 4 | `develop`, worktree `orbit-app` | opus / high | after U2 (pool) |
-| U4 invite docs | 5 | `basic`, worktree `orbit-api` | sonnet / medium | after U2 (pool) |
-| U5 status rename | 6 | `basic`, brain only | sonnet / medium | 1 |
-| U6 PR review | 7 | `basic` running `/multi-review` | opus / high | 1 |
-| U7 weekly summary | 8 | `basic`, no worktree | haiku / low | 1 |
-| U8 message to Ayla | 10 | `basic` (WhatsApp is set up: the child has it) | sonnet / medium | 1 (the owner named text and recipient) |
-| (ask) release 1.4 | 9 | not started | | `super ask`: the npm publish is outward |
-
-U1 and U3 both edit `orbit-app` but not the same file; each has its own worktree and the topic branch
-merges them. Reply: "Started 6 (one messages Ayla), 2 wait for the invites API. Releasing 1.4 needs your yes."
+A full ten-item example (fictional `orbit-app`, `orbit-api`) is in cli-reference.md, "Worked example: splitting a job list". Shape: related items on one file share one unit and worktree; a unit that needs another's output waits (pool); the outward item (npm publish) is a `super ask`, never started; the reply names what started, what waits and what needs his yes.
 
 ## 7. Presentation layouts
 `super present <card…> [--layout <name>]` takes cards or a group (`grp-…`, all its cards). Leave `--layout` off and the cards pick it:

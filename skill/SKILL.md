@@ -81,6 +81,7 @@ dreamcontext is **more than memory files**. Each capability below ships; its ref
 | **Features (PRDs)** | Product docs, updated in sleep only | [tasks-and-features.md](references/tasks-and-features.md) |
 | **Knowledge** | Tagged deep docs, pinning, staleness, Excalidraw diagrams | [knowledge-and-recall.md](references/knowledge-and-recall.md) |
 | **Memory recall** | Keyword search (BM25) and a Haiku judge, all on this machine; auto-injected. Pictures: `media` | [knowledge-and-recall.md](references/knowledge-and-recall.md) |
+| **Reflection** | `dreamcontext reflect`: recurring cross-session patterns as candidates for a rule or a thesis (`--write` saves them to `state/.reflection.md`) | [cli-reference.md](references/cli-reference.md) |
 | **Bookmarks** | Tag important moments for the sleep agent; link sessions to tasks | this file |
 | **Triggers** | Prospective memory: reminders that fire when context matches | this file |
 | **Whiteboard** | drawings, live widgets, agent cards; **design boards** ("like Figma": themes, masters, copies that follow: `whiteboard design`, the design skill); the Design tab's one system and its flows: `design status` first. Explain = draw (`draw --spec`). Verify with `whiteboard render`, never a browser; show the owner the live board (`super open whiteboard <slug>`), never `whiteboard export` (only for a picture leaving the app). Images, videos: `studio` (design skill `studio.md`) | [whiteboards.md](../draw/references/whiteboards.md) |
