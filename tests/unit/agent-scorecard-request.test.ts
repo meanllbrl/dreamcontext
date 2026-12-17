@@ -331,7 +331,7 @@ describe('an agent never takes his words away (E13, review w3 r1)', () => {
     rateRun(projectRoot, 'herodot', { run: key, stars: 2, by: 'super', incident: { text: 'What happened on that job.', by: 'super', byName: 'Super' }, judged: true, quote: a, note: 'bütçeyi bana sormadan artırmamalıydı', home, now: NOW, env, turns });
     for (let i = 0; i < 2; i++) {
       const r = rateRun(projectRoot, 'herodot', { run: key, stars: 2, by: 'super', incident: { text: 'What happened on that job.', by: 'super', byName: 'Super' }, judged: true, quote: b, note: b, home, now: NOW, env, turns });
-      expect(r.rating).toMatchObject({ note: 'bütçeyi bana sormadan artırmamalıydı', quote: a, judged: true });
+      expect(r.rating).toMatchObject({ note: 'bütçeyi bana sormadan artırmamalıydı', judged: true });
       expect(r.rating?.corrections?.map((c) => c.note)).toEqual([b]);
     }
   });

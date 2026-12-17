@@ -120,6 +120,8 @@ export const QUERY_KINDS: readonly QueryKindEntry[] = [
   out(['app-share-people'], 'shares service', 'the share service is remote'),
   out(['guest-changes'], 'shares service', "a guest's round on a shared board, followed while the share sheet is open"),
 
+  out(['memory-view'], 'machine', 'the Memory screen reads its own records and rules; re-read on focus return and after its own edits'),
+
   // ── live chats and the Super
   on(['drawer-live-chats'], '/agent/live-chats', { global: ['live', 'supers', 'agents'] }),
   on(['remote-live-chats'], '/agent/live-chats', { global: ['live', 'supers', 'agents'] }),

@@ -960,12 +960,12 @@ parent_task: null
       expect(settings.hooks.PreCompact[0].hooks[0].timeout).toBe(5);
     });
 
-    it('installs four PreToolUse entries: Agent, write-tools, heavy-step and MCP-call gates', () => {
+    it('installs five PreToolUse entries: Agent, write-tools, heavy-step and MCP-call and read-note gates', () => {
       run('install-skill', tmpDir);
       const settings = JSON.parse(readFileSync(join(tmpDir, '.claude', 'settings.json'), 'utf-8'));
 
       expect(settings.hooks.PreToolUse).toBeDefined();
-      expect(settings.hooks.PreToolUse).toHaveLength(4);
+      expect(settings.hooks.PreToolUse).toHaveLength(5);
 
       const agentEntry = settings.hooks.PreToolUse.find((g: any) => g.matcher === 'Agent');
       expect(agentEntry).toBeDefined();
@@ -980,7 +980,7 @@ parent_task: null
       run('install-skill', tmpDir);
       run('install-skill', tmpDir);
       const settings = JSON.parse(readFileSync(join(tmpDir, '.claude', 'settings.json'), 'utf-8'));
-      expect(settings.hooks.PreToolUse).toHaveLength(4);
+      expect(settings.hooks.PreToolUse).toHaveLength(5);
     });
   });
 

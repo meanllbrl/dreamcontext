@@ -15,7 +15,7 @@
  * on a hit is one stat of the scorecard file, timed on its own. Pass: its p95 < 5 ms.
  *
  * Inputs (env): PUAN_REAL_HOME (required, read only), PUAN_BRAINS (default
- * ~/projects/dreamcontext-brain:~/projects/tilki_dreamcontext of the real home), PUAN_DIR (default
+ * ~/projects/dreamcontext-brain), PUAN_REAL_HOME is its home), PUAN_DIR (default
  * $TMPDIR/puan-hafiza). Writes PUAN_DIR/result.json. Exit 0 = targets met, 1 = a miss (printed).
  */
 import '../../src/migrations/index.js';
@@ -41,7 +41,7 @@ if (!(HOME.startsWith(TMP) || HOME.startsWith('/tmp/') || HOME.startsWith('/priv
 }
 const REAL = env.PUAN_REAL_HOME;
 if (!REAL || REAL === HOME) { console.error('PUAN_REAL_HOME (the real home, read only) is required.'); process.exit(2); }
-const BRAINS = (env.PUAN_BRAINS ?? `${REAL}/projects/dreamcontext-brain:${REAL}/projects/tilki_dreamcontext`).split(':');
+const BRAINS = (env.PUAN_BRAINS ?? `${REAL}/projects/dreamcontext-brain`).split(':');
 const DIR = env.PUAN_DIR ?? join(TMP, 'puan-hafiza');
 rmSync(DIR, { recursive: true, force: true });
 mkdirSync(DIR, { recursive: true });
