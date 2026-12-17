@@ -740,7 +740,7 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
     return refuse(`--rating ${base.uncoveredRatings.join(', ')}: no --quote is held by its note (quote his words from that rating, verbatim)`);
   }
   // A member gate reads his words themselves (from the ledger), never the distilled ask alone.
-  const gateWords = base.own.length ? base.own : [...sources.quotes, ...(sources.asked ? [sources.asked] : [])];
+  const gateWords = base.own.length ? base.own : [...sources.quotes]; // never the agent's own `--asked`: only his words (or a rating note holding them) clear the member gate
   // D3: sleep's one occasion waits for the next sleep (a `--same` still joins his words to its rule).
   if (bySleep && base.gate === 'proposed' && !flags.same) return refuse(learnNextStep({ kind: 'sleep-one' }));
   // I1: no judge verdict and an AGENT's quote not typed here: nothing is recorded, never a proposal.
