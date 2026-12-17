@@ -9,8 +9,8 @@
  * `git clone --shared` (its own .git, no hooks, its remote removed, so nothing can be pushed) under
  * $PROOF_DIR (default $TMPDIR/hafiza-uyum-goc/proof). The real brains are only read.
  *
- * Inputs (env): PROOF_DC_BRAIN (the dreamcontext brain repo), PROOF_DC_AT (ed4e5db), PROOF_TILKI
- * (the Tilki repo), PROOF_TILKI_AT (3a977a41), PROOF_BASE_SRC (src/ of the pre-change tree, for the
+ * Inputs (env): PROOF_DC_BRAIN (the dreamcontext brain repo), PROOF_DC_AT (ed4e5db), PROOF_SECOND_BRAIN
+ * (a second brain repo, required), PROOF_SECOND_AT (3a977a41), PROOF_BASE_SRC (src/ of the pre-change tree, for the
  * old fold), PROOF_REAL_HOME (where me.json, the pre-migrate personal rules and the bench cases are
  * read from), PROOF_CLI (default dist/index.js of this repo; build first).
  */
@@ -32,8 +32,8 @@ const CLI = env.PROOF_CLI ?? join(REPO, 'dist', 'index.js');
 const DIR = env.PROOF_DIR ?? join(tmpdir(), 'hafiza-uyum-goc', 'proof');
 const DC = env.PROOF_DC_BRAIN ?? join(REAL_HOME, 'projects', 'dreamcontext-brain');
 const DC_AT = env.PROOF_DC_AT ?? 'ed4e5db';
-const TILKI = env.PROOF_TILKI ?? join(REAL_HOME, 'projects', 'tilki_dreamcontext');
-const TILKI_AT = env.PROOF_TILKI_AT ?? '3a977a41';
+const SECOND = env.PROOF_SECOND_BRAIN ?? (() => { throw new Error('PROOF_SECOND_BRAIN: the second brain repo to migrate'); })();
+const SECOND_AT = env.PROOF_SECOND_AT ?? '3a977a41';
 const BASE_SRC = env.PROOF_BASE_SRC ?? '';
 
 const imp = <T,>(rel: string, root = join(REPO, 'src')): Promise<T> => import(pathToFileURL(join(root, rel)).href) as Promise<T>;
@@ -211,7 +211,7 @@ say(`CLI ${CLI}; fixtures ${DIR}; fake HOME ${HOME}`);
 const migrated: Array<{ key: string; dir: string; run: string | null; pre: ReturnType<typeof snapshotOf> }> = [];
 for (const b of [
   { key: 'dc', label: `dreamcontext brain ${DC_AT} + live state`, repo: DC, at: DC_AT, live: true },
-  { key: 'tilki', label: `Tilki ${TILKI_AT}`, repo: TILKI, at: TILKI_AT, live: false },
+  { key: 'second', label: `second brain ${SECOND_AT}`, repo: SECOND, at: SECOND_AT, live: false },
 ]) {
   say(`\n## ${b.label}`);
   const dir = clone(`${b.key}-old`, b.repo, b.at, b.live, '0.50.3');
@@ -309,7 +309,7 @@ say(`this Mac's last real packet: ${existsSync(livePk) ? statSync(livePk).size :
 // ─── Criterion 10: today's brains are detected, untouched, and fold the same ──────
 
 const today: Array<{ key: string; dir: string }> = [];
-for (const b of [{ key: 'dc', repo: DC, live: true }, { key: 'tilki', repo: TILKI, live: false }]) {
+for (const b of [{ key: 'dc', repo: DC, live: true }, { key: 'second', repo: SECOND, live: false }]) {
   const dir = clone(`${b.key}-now`, b.repo, 'HEAD', b.live);
   const ctx = join(dir, '_dream_context');
   git(dir, 'add', '-A'); git(dir, 'commit', '-q', '--allow-empty', '-m', 'fixture: today');
@@ -383,7 +383,7 @@ if (dcY && dcX) {
     const u = cli(dcY.dir, 'memory', 'undo', dcY.run, '--json');
     const post = snapshotOf(ctx);
     let vb = 0; let pb = 0;
-    // The general store is shared by every brain in the fake HOME (Tilki's run wrote it too): brain stores only.
+    // The general store is shared by every brain in the fake HOME (the second brain's run wrote it too): brain stores only.
     for (const [s, v] of pre.views) if (!s.startsWith('general') && JSON.stringify(v) !== JSON.stringify(post.views.get(s))) vb++;
     const pbFiles: string[] = [];
     for (const [f, t] of pre.prose) if (!generated(t) && post.prose.get(f) !== t) { pb++; pbFiles.push(f); }
@@ -397,12 +397,12 @@ if (dcY && dcX) {
 
 {
   const a = clone('dc-catchup', DC, DC_AT, true, '0.50.3');
-  const b = clone('tilki-catchup', TILKI, TILKI_AT, false, '0.50.3');
+  const b = clone('second-catchup', SECOND, SECOND_AT, false, '0.50.3');
   const version = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf-8')).version as string;
   catchUp.__resetProjectCatchUp();
   const r = await catchUp.runProjectCatchUp({
     home: HOME,
-    vaults: () => [{ name: 'dc-catchup', path: a }, { name: 'tilki-catchup', path: b }] as never,
+    vaults: () => [{ name: 'dc-catchup', path: a }, { name: 'second-catchup', path: b }] as never,
     cli: () => ({ entry: CLI, version, build: `proof-${Date.now()}` }),
     busy: () => null, blocked: () => false, refreshKits: () => {}, onUpdated: () => {},
   });
