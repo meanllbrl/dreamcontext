@@ -36,7 +36,9 @@ import { readFrontmatter, writeFrontmatter, updateFrontmatterFields } from '../.
 import { today } from '../../lib/id.js';
 import { mediaSearch, pictureLines, statusLabel, type PictureHit } from '../../lib/media/recall.js';
 import { buildMemoryIndex } from '../../lib/memory-index.js';
-import { MEMORY_TYPES, type MemoryRecord } from '../../lib/memory-record.js';
+import { MEMORY_TYPES, awaitsTagging, type MemoryRecord } from '../../lib/memory-record.js';
+import { sessionMember } from '../../lib/agents/session-member.js';
+import { forSessionMember } from '../../lib/memory-detectors.js';
 import { normalizePath, pathCovers, splitPaths, treeText } from '../../lib/memory-paths.js';
 import { closedGateLine, personGate, projectOwnerSlug } from '../../lib/person-gate.js';
 import { registerMemoryTag } from './memory-tag.js';
@@ -391,7 +393,7 @@ async function currentVaultRecall(
  */
 export function runMemoryIndex(
   contextRoot: string,
-  opts: { path?: string; type?: string; untagged?: boolean; home?: string; gate?: string | null },
+  opts: { path?: string; type?: string; untagged?: boolean; home?: string; gate?: string | null; env?: NodeJS.ProcessEnv },
 ): { records: MemoryRecord[]; notes: string[] } | { error: string } {
   let path: string | null = null;
   if (opts.path !== undefined) {
@@ -403,9 +405,14 @@ export function runMemoryIndex(
   }
   const gate = opts.gate !== undefined ? opts.gate : personGate(contextRoot, opts.home);
   const { records, notes } = buildMemoryIndex(contextRoot, { gate, ...(opts.home ? { home: opts.home } : {}) });
-  const kept = records.filter((rec) => (!path || rec.paths.some((p) => pathCovers(path!, p)))
+  // A member's session sees only what `guide` would give it (plan puan-hafiza C5, G3); his own
+  // shell (no member identity) lists everything, as before.
+  let member: string | null = null;
+  try { member = sessionMember(opts.env ?? process.env, contextRoot, opts.home)?.slug ?? null; } catch { member = null; }
+  const visible = member ? forSessionMember(records, member) : records;
+  const kept = visible.filter((rec) => (!path || rec.paths.some((p) => pathCovers(path!, p)))
     && (!opts.type || rec.type === opts.type)
-    && (!opts.untagged || rec.paths.length === 0));
+    && (!opts.untagged || awaitsTagging(rec)));
   return { records: kept, notes };
 }
 

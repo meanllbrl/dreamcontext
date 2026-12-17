@@ -120,6 +120,7 @@ import {
 import { loadStatuses } from '../../lib/overrides.js';
 import { heldRuleIds, learnedThisSleep } from '../../lib/sleep-learns.js';
 import { buildMemoryIndex, hasTaggedRecord } from '../../lib/memory-index.js';
+import { awaitsTagging } from '../../lib/memory-record.js';
 import { personGate } from '../../lib/person-gate.js';
 import {
   clearSleepMemoryRun, currentSleepMemoryRun, ensurePreMigrate, ensureUpdateNotice, markRunReported, memoryTaggingBrief,
@@ -127,6 +128,7 @@ import {
 } from './memory-tag.js';
 import { pruneOwnerWords } from '../../lib/owner-words.js';
 import { buildSleepPacket, renderSleepPacket, renderSleepBoard, writeSleepPacket, PACKET_MD_REL, PACKET_BOARD_REL, PACKET_JSON_REL, type SleepPacket } from '../../lib/sleep-packet.js';
+import { spawnGistSweep } from '../../lib/agents/scorecard-judge.js';
 import { getActivePlanningVersion } from '../../lib/active-version.js';
 import { getExistingReleases } from '../../lib/release-discovery.js';
 import { resolveLinkedRepos } from '../../lib/linked-repos.js';
@@ -1328,7 +1330,7 @@ function registerSleepCommandTree(program: Command): void {
           const run = openSleepMemoryRun(root);
           ensurePreMigrate();
           const { records } = buildMemoryIndex(root, { gate: personGate(root) });
-          const untagged = records.filter((r) => r.status === 'active' && r.paths.length === 0).length;
+          const untagged = records.filter((r) => r.status === 'active' && awaitsTagging(r)).length;
           memoryRun = { run, untagged, total: records.length };
           for (const line of memoryTaggingBrief(run, untagged, records.length)) say.info(line);
         } catch (err) {
@@ -1394,6 +1396,9 @@ function registerSleepCommandTree(program: Command): void {
             appFindings: appFindings.reduce((a, b) => a + b.count, 0),
           });
           packetPath = writeSleepPacket(root, packet).md;
+          // His notes with no lesson yet get their short reading, in the background (rule v3s7civbqy);
+          // old notes too, so no new rating is needed (it starts nothing when none is pending).
+          spawnGistSweep(dirname(root));
           say.info(
             `Sleep packet: _dream_context/${PACKET_MD_REL} (${packet.records?.events.length ?? 0} unreviewed record event(s), ${packet.due?.length ?? 0} check(s) due, ` +
             `${packet.sessions.length} session(s) oldest to newest, git, flags) and _dream_context/${PACKET_BOARD_REL} ` +

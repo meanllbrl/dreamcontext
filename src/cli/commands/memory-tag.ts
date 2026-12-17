@@ -34,7 +34,7 @@ import {
 import { MEMORY_ROOTS, MEMORY_TREE, isPersonRoot, splitPaths, treeText } from '../../lib/memory-paths.js';
 import { placeRecord } from '../../lib/memory-place.js';
 import {
-  bulletId, isMemorySeverity, readLinks, splitBullets,
+  bulletId, isMemorySeverity, isRatingRecord, readLinks, splitBullets,
   type MemoryLink, type MemoryLinkKind, type MemoryRecord, type MemorySeverity,
 } from '../../lib/memory-record.js';
 import { indexedHere, isMigrationRun, readMemoryTagsRaw, undoneMigrationRun, validTag, writeMemoryTag, type MemoryTag } from '../../lib/memory-tags.js';
@@ -987,6 +987,7 @@ export function migrateVault(contextRoot: string, opts: MigrateOpts = {}): Migra
   for (const r of idx.records) {
     if (deduped.has(r.id) || r.status === 'superseded') continue;
     if (r.scope === 'member') continue;
+    if (isRatingRecord(r)) continue; // his ratings: never tagged, never a rule edit (plan puan-hafiza D5)
     if (!doFiles && r.id.startsWith('file:')) { if (r.paths.length === 0) res.filesLeft.push(r.id); continue; }
     if (r.id.startsWith('b-') && sidecar[r.id] && !isMigrationRun(sidecar[r.id]!.run)) continue;
     const fresh = r.paths.length === 0 ? classifyPaths(r.text, r.title) : [];

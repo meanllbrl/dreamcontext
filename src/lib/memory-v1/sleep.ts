@@ -87,6 +87,7 @@ import {
 import { memoryTaggingBrief } from './memory-tag-brief.js';
 import { pruneOwnerWords } from '../../lib/owner-words.js';
 import { buildSleepPacket, renderSleepPacket, renderSleepBoard, writeSleepPacket, PACKET_MD_REL, PACKET_BOARD_REL, type SleepPacket } from './sleep-packet.js';
+import { spawnGistSweep } from '../agents/scorecard-judge.js';
 import { getActivePlanningVersion } from '../../lib/active-version.js';
 import { getExistingReleases } from '../../lib/release-discovery.js';
 import { resolveLinkedRepos } from '../../lib/linked-repos.js';
@@ -1132,6 +1133,11 @@ export function registerSleepCommand(program: Command): void {
             `and _dream_context/${PACKET_BOARD_REL} (${packet.board.open.length} open task(s), ${packet.ready_to_close.length} ready to close). ` +
             'Give both paths to every specialist (the board matters to sleep-tasks); they read them instead of rebuilding them.',
           );
+          // Plan puan-hafiza D6 (the named V1 exception): his ratings are a sleep-product signal.
+          if (packet.ratings) say.info(`His ratings waiting: ${packet.ratings.items.length} in the packet's "His ratings" block. Fire sleep-product (it writes a rule from 2+ not-liked ratings of one agent).`);
+          // His notes with no lesson yet get their short reading, in the background (rule v3s7civbqy);
+          // old notes too, so no new rating is needed (it starts nothing when none is pending).
+          spawnGistSweep(dirname(root));
         } catch (err) {
           say.warn(`Sleep packet: not written — ${(err as Error).message ?? err}. Specialists build their input by hand this cycle.`);
         }

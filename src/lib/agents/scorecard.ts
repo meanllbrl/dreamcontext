@@ -93,6 +93,9 @@ export interface Rating {
   status: string;
   project: ProjectRef;
   draft?: ModelState & { noteFold: string };
+  /** His note read short (plan puan-hafiza, rule v3s7civbqy): what an agent's prompt shows when the
+   *  note has no lesson, never his sentence. Valid only while its noteFold is the note's. */
+  gist?: NoteGist;
   /** What the rating is about (plan serbest-puan); absent: a run, as every older rating. */
   subject?: 'chat' | 'general';
   /** Where his rating came from (W3 E5); only Telegram is shown. */
@@ -135,7 +138,15 @@ export interface Correction {
   quoteTurn: string;
   at: string;
   draft?: ModelState & { noteFold: string };
+  gist?: NoteGist;
   incident?: Incident;
+}
+
+/** A note read short by the model: one indirect sentence, for the note it was written from. */
+export interface NoteGist {
+  text: string;
+  noteFold: string;
+  at: string;
 }
 
 /** W3 C10: the one Telegram message that carries a run's stars. */
@@ -481,10 +492,18 @@ function cleanRating(r: Rating): void {
   if (r.noteQuote !== undefined && !isStr(r.noteQuote)) delete r.noteQuote;
   if (r.corrections !== undefined) {
     const list = Array.isArray(r.corrections) ? r.corrections.filter((x) => x && isStr(x.id) && isStr(x.note) && isStr(x.noteFold) && isStr(x.quoteTurn) && isStr(x.at)) : [];
-    for (const x of list) { x.note = x.note.slice(0, SCORECARD_LIMITS.noteChars); if (x.noteBy !== undefined && x.noteBy !== 'agent') delete x.noteBy; if (x.noteQuote !== undefined && !isStr(x.noteQuote)) delete x.noteQuote; cleanIncidentOf(x); }
+    for (const x of list) { x.note = x.note.slice(0, SCORECARD_LIMITS.noteChars); if (x.noteBy !== undefined && x.noteBy !== 'agent') delete x.noteBy; if (x.noteQuote !== undefined && !isStr(x.noteQuote)) delete x.noteQuote; cleanIncidentOf(x); cleanGistOf(x); }
     if (list.length) r.corrections = list; else delete r.corrections;
   }
   cleanIncidentOf(r);
+  cleanGistOf(r);
+}
+
+/** A gist kept only in its written shape (three strings), else dropped. */
+function cleanGistOf(o: { gist?: NoteGist }): void {
+  const g = o.gist as Partial<NoteGist> | undefined;
+  if (g === undefined) return;
+  if (!g || typeof g !== 'object' || !isStr(g.text) || !g.text.trim() || !isStr(g.noteFold) || !isStr(g.at)) delete o.gist;
 }
 
 /** An incident line kept only in its written shape (strings, a string list of jobs), else dropped. */
