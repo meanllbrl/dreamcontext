@@ -5729,7 +5729,7 @@ const DETACHABLE_VERBS = new Set<SuperVerb>(['delegate', 'resume']);
 /** What the Super is told when its start goes on in the background. `until`: past it, a start that
  *  is neither `starting` nor a child is gone (a server restart drops the background work silently). */
 export function startingDo(until: number): string {
-  return `STARTING in the background (its worktree or window is slow): do NOT wait for it and do NOT delegate it again. Send your other jobs now and end your turn; it shows under \`starting\` in \`dreamcontext super state\` until its child runs, then as a child with its card. If it does not end in a running child, an event=start-failed tells you; if by ${clock(until)} it is neither under \`starting\` nor a child in \`super state\` (the app restarted meanwhile), it did not start: delegate it again (a pool job: \`--from\`). Tell the owner it is starting, never that it runs.`;
+  return `STARTING in the background (its worktree or window is slow): do NOT wait for it and do NOT delegate it again. Send your other jobs now and end your turn; it shows under \`starting\` in \`dreamcontext super state\` until its child runs, then as a child with its card. If it does not end in a running child, an event=start-failed tells you; if by ${clock(until)} it is neither under \`starting\` nor a child in \`super state\` (the app restarted meanwhile), it did not start: delegate it again (a pool job: \`--from\`; a resume: resume it again). Tell the owner it is starting, never that it runs.`;
 }
 /** The longest a background start may take before its `until` (the delegate socket's own backstop). */
 const STARTING_UNTIL_MS = DELEGATE_SOCKET_MS;
@@ -5750,6 +5750,30 @@ function startFailedText(t: DetachedStart, cap: Captured): string {
     return `The ${what}: child ${sid} runs, but its card did not open: ${s(ce.message)} ${s(ce.todo)}`;
   }
   return `The ${what} ended: ${s(r)}`;
+}
+
+/**
+ * What a start that DID land still told in its answer (review r3): the Super read these in the
+ * blocking answer and must still hear them when the answer came in the background. Null when none.
+ */
+function startNotesText(t: DetachedStart, cap: Captured): string | null {
+  const j = capturedJson(cap);
+  if (j.ok !== true) return null;
+  const r = (j.result && typeof j.result === 'object' ? j.result : {}) as Record<string, unknown>;
+  const s = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v)).slice(0, 600);
+  const notes: string[] = [];
+  if (r.pending === true) notes.push(s(r.do));
+  if (r.worktreeNote) notes.push(`Worktree: ${s(r.worktreeNote)}`);
+  if (r.mcpSignInDo) notes.push(s(r.mcpSignInDo));
+  const pred = r.predecessor as Record<string, unknown> | undefined;
+  if (pred && pred.ended === false) notes.push(`Its predecessor was NOT ended: ${s(pred)}`);
+  if (r.noteRefused) notes.push(`Agenda line not written: ${s(r.noteRefused)}`);
+  if (r.teamHint) notes.push(`Team hint: ${s(r.teamHint)}`);
+  if (r.note && typeof r.note === 'string' && t.verb === 'resume') notes.push(s(r.note));
+  if (!notes.length) return null;
+  const what = t.verb === 'resume' ? `resume of child ${t.child ?? '?'}` : `delegate ${t.brief ? `"${t.brief}"` : `(start ${t.id})`}`;
+  const sid = r.sessionId ?? r.child;
+  return `The ${what} ${r.pending === true ? 'is still opening' : `started${sid ? ` (child ${s(sid)})` : ''}`}, and its answer says: ${notes.join(' | ')}`;
 }
 
 /**
@@ -5779,9 +5803,13 @@ async function detachableVerb(verb: 'delegate' | 'resume', c: SuperCaller, b: Re
     late: async (cap, t) => {
       const landed = startLanded(cap);
       appendOpenLog('start_detached_end', { superId: c.superId, verb, start: t.id, ms: Date.now() - t.since, status: cap.status, landed });
-      if (landed) return;
+      // A start that landed with notes still tells them (review r3); one whose child got a start
+      // error already has its own `stuck` event.
+      const r0 = (capturedJson(cap).result ?? {}) as Record<string, unknown>;
+      const text = landed ? startNotesText(t, cap) : r0.startError ? null : startFailedText(t, cap);
+      if (!text) return;
       let added = false;
-      await writeSuper(root, c.superId, (s) => { added = startFailedEventDraft(s, startFailedText(t, cap)); });
+      await writeSuper(root, c.superId, (s) => { added = startFailedEventDraft(s, text); });
       if (added) void pumpSuper(root, c.superId);
     },
   });

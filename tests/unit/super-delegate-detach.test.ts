@@ -145,6 +145,17 @@ describe('super delegate hands its slow part to the background', () => {
     expect(items[0].text).toMatch(/delegate "tabs" did NOT start: tabs_full/);
   });
 
+  it('a start that lands with something to say (still opening) tells it in one event (review r3)', async () => {
+    // No quick start, a short answer wait, a long late wait: the answer is `pending`.
+    _setDelegateWaitsForTests({ answerMs: 200, graceMs: 50, lateMs: 60_000, quick: false, marginMs: 0 });
+    const r = await delegate({ prompt: 'Open slowly.', brief: 'slow' });
+    expect(r.json.result).toMatchObject({ started: 'starting' });
+    await until(async () => (await readSuperState(root)).queue.some((q) => q.kind === 'start-failed'));
+    const items = (await readSuperState(root)).queue.filter((q) => q.kind === 'start-failed');
+    expect(items).toHaveLength(1);
+    expect(items[0].text).toMatch(/delegate "slow" is still opening, and its answer says: NOT STARTED YET/);
+  });
+
   it('a start that ends inside the budget answers exactly as before', async () => {
     _setDetachMsForTests(5_000);
     _setDelegateWaitsForTests({ answerMs: 5_000, graceMs: 5_000, lateMs: 60_000, quickMs: 30, quickGraceMs: 10, marginMs: 0 });
