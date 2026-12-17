@@ -148,8 +148,12 @@ waits. `reached: false`: one short line is fine.
 
 **Information he must read is a report card, never a question** (2026-10-30: a 7-item plan in a
 preview was cut off in a half-width tile, "okuyamıyorum"). Write it as a page
-(`_dream_context/tmp/super/<topic>.html`, the `dc-` kit, no `<style>`: the card adds margins), `super open web <path> --title "<name>"`,
-then `super ask … --show <its card>`: the question is the decision in one short line, his card
+(`_dream_context/tmp/super/<topic>.html`, the `dc-` kit, no `<style>`: the card adds margins), `super open web <path> --title "<name>"`.
+He reads it on a 390 px phone as often as on the Mac: text, lists and tables stay fluid (no fixed
+`width:<px>`, only `max-width`); a desktop mockup keeps its real width in ONE block, which the viewer
+scales down to the screen like a picture (never squeeze it into a fluid width, never split it into
+side-by-side blocks). Then
+`super ask … --show <its card>`: the question is the decision in one short line, his card
 reads "To read: <name> →" and brings the report into view, and the report stays on the stage
 after his answer (close it once it is stale). A `preview` is only a look at an option: a mockup,
 a picture.

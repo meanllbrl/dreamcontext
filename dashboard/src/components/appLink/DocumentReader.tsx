@@ -18,6 +18,7 @@ import { useFrameSelection } from '../sleepy/chat/SelectionBar';
 import { pageDefaultCss } from '../../lib/pageDefaultCss';
 import { OWN_CANVAS_CSS, pageOwnsPalette, pageTokens } from '../../lib/pageCanvas';
 import { desktopScale, htmlFrameGeometry } from '../../lib/webDevice';
+import { FIT_WIDE_BRIDGE } from '../../lib/fitWide';
 import { PAGE_FIT_BRIDGE, readPageFit } from '../../lib/pageFit';
 import {
   findLocalAssets, inlineLocalAssets, LINK_GUARD, MAX_ASSET_BYTES, MAX_TOTAL_BYTES,
@@ -605,7 +606,7 @@ function HtmlPageLive({
       html, css: CHAT_HTML_KIT_CSS, scheme: schemeOf(themeNow.current),
       tokens: pageTokens(resolveChatKitTokens(), schemeOf(themeNow.current), themeNow.current),
       overrideCss: pageDefaultCss(fill) + (ownCanvas ? `\n${OWN_CANVAS_CSS}` : ''),
-      headScript: [HEIGHT_BRIDGE, SELECTION_BRIDGE, LINK_GUARD, THEME_BRIDGE, SCROLL_KEEP_BRIDGE, ...(zoomBridge ? [ZOOM_BRIDGE, IMAGE_BRIDGE] : []), ...(reportsFit ? [PAGE_FIT_BRIDGE] : []), KIT_BEHAVIOUR].join('\n'),
+      headScript: [HEIGHT_BRIDGE, SELECTION_BRIDGE, LINK_GUARD, THEME_BRIDGE, SCROLL_KEEP_BRIDGE, ...(zoomBridge ? [ZOOM_BRIDGE, IMAGE_BRIDGE] : []), FIT_WIDE_BRIDGE, ...(reportsFit ? [PAGE_FIT_BRIDGE] : []), KIT_BEHAVIOUR].join('\n'),
     })),
     [html, zoomBridge, fill, reportsFit, ownCanvas, schemeOf],
   );
