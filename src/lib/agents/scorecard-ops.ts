@@ -236,7 +236,7 @@ function askedWindowTurn(
 }
 
 /** The fields that make up his note: kept together whenever an agent's write leaves it standing (E13). */
-const HIS_NOTE_FIELDS = ['note', 'noteFold', 'noteBy', 'noteQuote', 'quote', 'quoteTurn', 'draft', 'incident'] as const satisfies readonly (keyof Rating)[];
+const HIS_NOTE_FIELDS = ['note', 'noteFold', 'noteBy', 'noteQuote', 'quote', 'quoteTurn', 'draft', 'gist', 'incident'] as const satisfies readonly (keyof Rating)[];
 
 export function rateRun(projectRoot: string, member: string, input: RateInput): RateResult {
   const now = input.now ?? new Date();
@@ -453,6 +453,9 @@ export function rateRun(projectRoot: string, member: string, input: RateInput): 
     delete rating.incident;
     const noteIncident = !keepsNote && !sameCorrection && incident ? incident : prev?.incident;
     if (noteIncident && given !== '') rating.incident = noteIncident;
+    // The same words keep their short reading across a re-rate (a stars-only change, an agent's
+    // re-rate): the draft carries over done, so nothing would write it again.
+    if (note && !keepOwner && prev?.gist && prev.noteFold === fold) rating.gist = prev.gist;
     let draft = false;
     let slot: string | undefined;
     if (correction) {

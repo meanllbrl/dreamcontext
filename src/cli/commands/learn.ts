@@ -37,6 +37,7 @@ import {
   type OwnerTurnLine,
 } from '../../lib/owner-words.js';
 import { delegatingKeys, resolveOwnerQuotes } from '../../lib/owner-quote.js';
+import { matchRatings, resolveRatingEvidence, type RatingEvidence } from '../../lib/sleep-ratings.js';
 import { resolveActivePerson } from '../../lib/people-resolve.js';
 import { tokenize } from '../../lib/recall.js';
 import { detectRememberIntent } from '../../lib/remember-intent.js';
@@ -146,6 +147,9 @@ export interface LearnFlags {
   doc?: string;
   member?: string;
   by?: string;
+  /** `--rating <agent>::<run key>` (repeatable, with `--by sleep` only): a rating of his on this
+   *  project's scorecard is named evidence for the quotes its note holds (plan puan-hafiza G4). */
+  rating?: string[];
   when?: string;
   /**
    * Set by {@link learnJudged}, never a command flag: no judge verdict, so a rule whose words were not
@@ -455,6 +459,10 @@ export interface GateResult {
   gate: 'active' | 'proposed';
   cited: string[];
   allHere: boolean;
+  /** G4: every quote is held by a named rating's note (sleep's `--rating`): it stands for "typed here". */
+  ratingBacked: boolean;
+  /** The `--rating` values no quote is held by (refused). */
+  uncoveredRatings: string[];
 }
 
 /** The conversation keys a quote must be typed in: this session's plus the Super's that delegated it (D3). */
@@ -479,25 +487,63 @@ function gateTurns(ctx: LearnContext, bySleep: boolean): OwnerTurnLine[] {
  * occasions, or an explicit "remember"). `prefer`: turns to look past first (a `--same` cites a turn
  * its rule does not cite yet).
  */
-export function writeGate(rawQuotes: readonly string[], ctx: LearnContext, o: { bySleep: boolean; prefer?: ReadonlySet<string>; turns?: OwnerTurnLine[] }): GateResult {
+export function writeGate(
+  rawQuotes: readonly string[], ctx: LearnContext,
+  o: { bySleep: boolean; prefer?: ReadonlySet<string>; turns?: OwnerTurnLine[]; ratings?: readonly RatingEvidence[] },
+): GateResult {
   const turns = o.turns ?? gateTurns(ctx, o.bySleep);
   const set = resolveOwnerQuotes([...rawQuotes], { keys: o.bySleep ? [] : gateKeys(ctx), turns, prefer: o.prefer ?? new Set<string>() });
-  const quotes: RuleQuote[] = set.quotes.map((r) => ({
+  // G4 (plan puan-hafiza): a sleep quote his note on a named rating holds is resolved, before
+  // `allResolved`. Its occasion is the ledger turn's when the ledger holds it too (one saying, one
+  // occasion), else the rating's own (its chat session, its ledger turn's session, or the rating).
+  const ratings = o.bySleep ? o.ratings ?? [] : [];
+  // Matched as a set (each quote its own rating where one fits), so two ratings with the same words
+  // stay two occasions and the flags' order never decides.
+  const matched = ratings.length ? matchRatings(set.quotes.map((r) => r.text), ratings) : { byQuote: set.quotes.map(() => null), uncovered: [] };
+  const byRating = matched.byQuote;
+  const occasionOf = (i: number): string => set.quotes[i]!.occasion || byRating[i]?.occasion || '';
+  const quotes: RuleQuote[] = set.quotes.map((r, i) => ({
     text: cleanQuote(r.text),
-    turn: r.turn?.turn ?? '',
-    via: r.turn?.via ?? '',
-    occasion: r.occasion,
+    // A rating-held quote with no ledger turn cites the rating itself: it joins the cited turns,
+    // so the undo and same-record checks below hold it like a ledger turn.
+    turn: r.turn?.turn ?? byRating[i]?.cite ?? '',
+    via: r.turn?.via ?? (byRating[i] ? 'rating' : ''),
+    occasion: occasionOf(i),
   }));
+  const allResolved = set.quotes.length > 0 && set.quotes.every((r, i) => r.turn !== null || byRating[i] !== null);
+  const ratingBacked = ratings.length > 0 && set.quotes.length > 0 && byRating.every((e) => e !== null);
+  const uncoveredRatings = matched.uncovered.map((e) => e.ref);
   let gate: 'active' | 'proposed';
   if (o.bySleep) {
-    const occasions = new Set(set.quotes.map((r) => r.occasion).filter(Boolean));
+    const occasions = new Set(set.quotes.map((_, i) => occasionOf(i)).filter(Boolean));
     const explicit = set.quotes.some((r) => r.turn && detectRememberIntent(r.turn.own));
-    gate = set.allResolved && (occasions.size >= 2 || explicit) ? 'active' : 'proposed';
+    gate = allResolved && (occasions.size >= 2 || explicit) ? 'active' : 'proposed';
   } else {
     gate = set.allHere ? 'active' : 'proposed';
   }
   const cited = [...new Set(quotes.map((q) => q.turn).filter(Boolean))];
-  return { quotes, allResolved: set.allResolved, gate, cited, allHere: set.allHere };
+  return { quotes, allResolved, gate, cited, allHere: set.allHere, ratingBacked, uncoveredRatings };
+}
+
+/**
+ * `--rating` (G4): each value resolved on this project's scorecard, the layer its subject demands
+ * checked (a member's ratings: `--scope member --member <it>`; the Super's: `--scope person`), and
+ * only with `--by sleep`. `[]` when none is given; a string is the refusal.
+ */
+function ratingGateInput(flags: LearnFlags, ctx: LearnContext, turns: readonly OwnerTurnLine[]): RatingEvidence[] | string {
+  const values = (flags.rating ?? []).map((v) => v.trim()).filter(Boolean);
+  if (values.length === 0) return [];
+  if (flags.by !== 'sleep') return '--rating is sleep\'s evidence: it goes with --by sleep only';
+  if (!ctx.contextRoot) return '--rating names a rating of this project: run it inside one';
+  const r = resolveRatingEvidence(ctx.contextRoot, values, { home: ctx.home, turns });
+  if ('error' in r) return r.error;
+  const asked = normalizeScope(flags.scope);
+  if (r.subject === 'super') { // the Super's own card (scorecard SUPER_SUBJECT)
+    if (asked !== 'person') return `--rating of the Super's work writes his person rule: --scope person (not ${flags.scope ?? 'none'})`;
+  } else if (asked !== 'member' || (flags.member ?? sessionMemberSlug(ctx.env)) !== r.subject) {
+    return `--rating of ${r.subject}'s work writes ${r.subject}'s own rule: --scope member --member ${r.subject}`;
+  }
+  return r.evidence;
 }
 
 export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): LearnOutcome {
@@ -628,8 +674,14 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
 
   // G1: where each quote was typed (the one write gate).
   const turns = gateTurns(ctx, bySleep);
-  const resolveQuotes = (prefer: ReadonlySet<string> = new Set<string>()): GateResult => writeGate(rawQuotes, ctx, { bySleep, prefer, turns });
+  // G4: sleep's `--rating` names his rating notes as evidence (plan puan-hafiza D6).
+  const ratings = ratingGateInput(flags, ctx, turns);
+  if (typeof ratings === 'string') return refuse(ratings);
+  const resolveQuotes = (prefer: ReadonlySet<string> = new Set<string>()): GateResult => writeGate(rawQuotes, ctx, { bySleep, prefer, turns, ratings });
   const base = resolveQuotes();
+  if (base.uncoveredRatings.length > 0) {
+    return refuse(`--rating ${base.uncoveredRatings.join(', ')}: no --quote is held by its note (quote his words from that rating, verbatim)`);
+  }
   // D3: sleep's one occasion waits for the next sleep (a `--same` still joins his words to its rule).
   if (bySleep && base.gate === 'proposed' && !flags.same) return refuse(learnNextStep({ kind: 'sleep-one' }));
   // I1: no judge verdict and an AGENT's quote not typed here: nothing is recorded, never a proposal.
@@ -880,7 +932,7 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
         const r = findRecord(readStore(ref), flags.replaces!);
         return r ? deriveRule(r, ctx.now).text : '';
       })() : undefined;
-      done = withStore<Out>(ref as MemberStoreRef, body, { now: ctx.now, gate: gateOf(ctx, rawQuotes, base.allHere, replacedText) });
+      done = withStore<Out>(ref as MemberStoreRef, body, { now: ctx.now, gate: gateOf(ctx, rawQuotes, base.allHere || base.ratingBacked, replacedText) });
     } else {
       done = withStore<Out>(ref, body, { now: ctx.now });
     }
@@ -904,7 +956,7 @@ export function learn(rawText: string, flags: LearnFlags, ctx: LearnContext): Le
         return { result: step.ok ? null : step.reason, changed: step.ok };
       };
       const r = crossReplace.ref.scope === 'member'
-        ? withStore<string | null>(crossReplace.ref as MemberStoreRef, fn, { now: ctx.now, gate: gateOf(ctx, rawQuotes, base.allHere) })
+        ? withStore<string | null>(crossReplace.ref as MemberStoreRef, fn, { now: ctx.now, gate: gateOf(ctx, rawQuotes, base.allHere || base.ratingBacked) })
         : withStore<string | null>(crossReplace.ref, fn, { now: ctx.now });
       if (r.result) extra.push(`The old rule ${crossReplace.view.id} (${crossReplace.ref.scope}) is still active beside this one: ${r.result}.`);
       else extra.push(`It replaces ${crossReplace.view.id} of the ${crossReplace.ref.scope === 'me' ? 'personal' : crossReplace.ref.scope} store.`);
@@ -1145,7 +1197,10 @@ export async function learnJudged(rawText: string, given: LearnFlags, ctx: Learn
     // The improve step only when the edit would pass the same gate `learn` applies (D4).
     const bySleep = flags.by === 'sleep';
     if (bySleep && !sleepInProgress(ctx)) return refuse('--by sleep is for a sleep run: no sleep is in progress in this vault (`dreamcontext sleep start` holds it)');
-    const g = writeGate((flags.quote ?? []).map(oneLine).filter(Boolean), ctx, { bySleep });
+    const refineTurns = gateTurns(ctx, bySleep);
+    const refineRatings = ratingGateInput(flags, ctx, refineTurns);
+    if (typeof refineRatings === 'string') return refuse(refineRatings);
+    const g = writeGate((flags.quote ?? []).map(oneLine).filter(Boolean), ctx, { bySleep, turns: refineTurns, ratings: refineRatings });
     if (bySleep && g.gate === 'proposed') return refuse(learnNextStep({ kind: 'sleep-one' }));
     if (g.gate === 'proposed' && !ownerProcess(ctx.env)) {
       // An agent's words not found here: today's path, beside it, waiting for his word under G1 (a detail never replaces the rule).
@@ -1817,6 +1872,7 @@ export function registerLearnCommand(program: Command): void {
     .option('--doc <path>', 'A long-form pattern in this vault the rule links to')
     .option('--member <slug>', 'With --scope member: the member whose rule this is (default: this session\'s member)')
     .option('--by <who>', 'sleep (a sleep run proposing from his words)')
+    .option('--rating <ref>', 'With --by sleep: a rating of his (<agent>::<run key>, from the packet) whose note holds a --quote (repeatable)', collect, [])
     .option('--paths <paths...>', 'Event paths it is loaded on (root or root/leaf, e.g. design/ui engineering/release); a new rule needs them')
     .option('--always', 'His own always/never rule: one line at session start, full text on its event (his words only)')
     .option('--key <slug>', 'English slug (derived from the headline when absent)')

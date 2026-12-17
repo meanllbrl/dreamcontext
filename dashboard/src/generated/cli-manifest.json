@@ -3215,6 +3215,7 @@
         "--doc",
         "--member",
         "--by",
+        "--rating",
         "--paths",
         "--key",
         "--load-when",

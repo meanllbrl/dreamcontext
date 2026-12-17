@@ -42,6 +42,7 @@ import {
   type OwnerWordsBlock, type RepeatedError, type ToolError,
 } from './sleep-learns.js';
 import { renderSuperBlocks, superBlocks, type SuperBlock } from './sleep-super.js';
+import { ratingsPacketBlock, renderRatingsBlock, type RatingsBlock } from './sleep-ratings.js';
 import { stemSimilarity, textSimilarity, type Fold, type FoldPair } from './records-store.js';
 import type { SleepCheck } from './auto-sleep.js';
 
@@ -157,6 +158,8 @@ export interface SleepPacket {
   facts: PacketFacts;
   /** His own words since the last sleep, from the owner-words ledger (learning loop C5). */
   owner_words?: OwnerWordsBlock;
+  /** His ratings since the last sleep and each rated agent's older not-liked ones (plan puan-hafiza D6). */
+  ratings?: RatingsBlock;
   /** Tool errors seen in two or more sessions on two or more days (D16a). */
   repeated_errors?: RepeatedError[];
   /** The Super Agent's own handoff entries and agenda changes since the last sleep (sleep-super.ts). */
@@ -610,6 +613,9 @@ export function buildSleepPacket(i: PacketInputs): SleepPacket {
   // best-effort: a broken ledger or tally never stops the packet, and the block says what it has.
   let ownerWords: OwnerWordsBlock | undefined;
   try { ownerWords = ownerWordsBlock(i.contextRoot, since, { home: i.home }); } catch { ownerWords = undefined; }
+  // His ratings (D6): read from this Mac's scorecard, never the ledger. Best-effort, like his words.
+  let ratings: RatingsBlock | null = null;
+  try { ratings = ratingsPacketBlock(i.contextRoot, { since, ...(i.home ? { home: i.home } : {}), now }); } catch { ratings = null; }
   let repeated: RepeatedError[] | undefined;
   try {
     const file = toolErrorTallyFile(i.contextRoot, i.home);
@@ -659,6 +665,7 @@ export function buildSleepPacket(i: PacketInputs): SleepPacket {
       depth: i.state.consolidation_depth ?? null,
     },
     ...(ownerWords ? { owner_words: ownerWords } : {}),
+    ...(ratings ? { ratings } : {}),
     ...(repeated ? { repeated_errors: repeated } : {}),
     ...(superFiles ? { super: superFiles } : {}),
     ...(records ? { records } : {}),
@@ -776,6 +783,7 @@ export function renderSleepPacket(p: SleepPacket): string {
     });
   }
   if (p.owner_words) { L.push(''); L.push(...renderOwnerWords(p.owner_words)); }
+  if (p.ratings) { L.push(''); L.push(...renderRatingsBlock(p.ratings)); }
   if (p.super) { L.push(''); L.push(...renderSuperBlocks(p.super, p.since)); }
   if (p.repeated_errors) { L.push(''); L.push(...renderRepeatedErrors(p.repeated_errors)); }
   L.push('');

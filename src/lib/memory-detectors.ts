@@ -13,6 +13,7 @@
 import { MEMORY_ROOTS, normalizePath, pathCovers } from './memory-paths.js';
 import type { MemoryRecord } from './memory-record.js';
 import { buildMemoryIndex, eventCounts, hasTaggedRecord } from './memory-index.js';
+import { SUPER_RATING_SOURCE } from './memory-rating-channel.js';
 import { actKind, deliverForTurn, type ActKind, type DeliveryMember } from './rules-delivery.js';
 
 export type DetectorMode = 'inject' | 'refuse';
@@ -217,9 +218,11 @@ export function guidePathsIn(command: string): string[] {
 
 // ─── Rendering a guide answer ───────────────────────────────────────────────
 
-/** The records a session may get: every non-member record, and only THIS session member's own rules. */
+/** The records a session may get: every non-member record, and only THIS session member's own rules
+ *  and ratings. A member session never gets the Super's ratings (plan puan-hafiza C5, G3). */
 export function forSessionMember(records: readonly MemoryRecord[], memberSlug: string | null | undefined): MemoryRecord[] {
-  return records.filter((r) => r.scope !== 'member' || (!!memberSlug && r.source.file === `member:${memberSlug}`));
+  return records.filter((r) => (r.scope !== 'member' || (!!memberSlug && r.source.file === `member:${memberSlug}`))
+    && !(memberSlug && r.source.file === SUPER_RATING_SOURCE));
 }
 
 /** The layer a record lives in, as a guide header names it. */

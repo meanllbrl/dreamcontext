@@ -110,7 +110,7 @@ import { parsePattern } from './store.js';
 import { buildMemberRulesBlock } from '../member-rules-block.js';
 import { memberScope } from '../agents/scope.js';
 import { RUN_APP_ENV, RUN_MEMBER_ENV, sessionMember } from '../agents/session-member.js';
-import { buildOwnerBlock, ownerCard } from '../agents/owner-block.js';
+import { buildJobRatingsBlock, buildOwnerBlock, ownerCard } from '../agents/owner-block.js';
 import { buildWatchBlock, headlessCaps, NO_CAPS, type SessionCaps } from '../agents/watch-block.js';
 import { activeCriteria } from '../agents/scorecard.js';
 import { spawnScorecardJob, type SpawnScorecardFn } from '../agents/scorecard-judge.js';
@@ -856,6 +856,10 @@ export function composePrompt(
   // `learning` says: read at spawn, so a run always holds the current block. '' when empty.
   const owned = buildOwnerBlock({ projectRoot, member: m.agent || m.slug }, board?.nonce);
   if (owned) parts.push('', owned);
+  // This job's latest ratings (plan puan-hafiza D4): how his stars judged the last runs of THIS
+  // automation, right under his words. '' when the job was never rated (the prompt is unchanged).
+  const jobRated = buildJobRatingsBlock({ projectRoot, member: m.agent || m.slug, automation: m.slug, nonce: board?.nonce });
+  if (jobRated) parts.push('', jobRated);
   // What the member watches (plan uye-insight-izleme C4): its goal and Lab insights, cached values
   // read at spawn. '' when nothing is bound and this run cannot bind.
   const watched = buildWatchBlock({ projectRoot, member: m.agent || m.slug }, { caps: watchCaps ?? NO_CAPS, nonce: board?.nonce });

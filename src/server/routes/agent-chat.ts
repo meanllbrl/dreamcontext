@@ -63,7 +63,7 @@ import { getRunTarget } from '../../lib/automations/store.js';
 import { isGlobalAgentHere, listGlobalAgentSlugs } from '../../lib/agents/scope.js';
 import { agentChatLevelArgs, agentLevelToFollow, parseCardRef, parseChatAgent, prepareAgentChat, prepareCardChat, type CardRef } from '../../lib/whiteboards/card-chat.js';
 import { onAgentLevel } from '../../lib/agents/level-follow.js';
-import { briefingOwnerFp, buildOwnerBlock, ownerBlockTurn, ownerBriefingSection, ownerCard, ownerEverSet, ownerHolding, renderOwnerBlock, type OwnerHeld, type OwnerRef } from '../../lib/agents/owner-block.js';
+import { briefingOwnerFp, buildOwnerBlock, ownerBlockTurn, ownerBriefingSection, ownerCard, ownerEverSet, ownerHolding, ownerSubjectFor, renderOwnerBlock, type OwnerHeld, type OwnerRef } from '../../lib/agents/owner-block.js';
 import { SUPER_SUBJECT } from '../../lib/agents/scorecard.js';
 import { briefingWatchFp, buildWatchBlock, watchBlockTurn, watchCard, watchEverSet, watchHolding, type WatchHeld } from '../../lib/agents/watch-block.js';
 import { agentPath } from '../../lib/agents/store.js';
@@ -3091,10 +3091,14 @@ export function startChatSession(
   // its stage chat, a card, or as its own Super. What the session holds: its briefing's header at
   // a fresh spawn, its transcript on a resume (below); `inPrompt` is what a compaction keeps.
   // The project's own Super (plan super-yildiz D6) carries the lessons his ratings of IT became,
-  // as its own card `super`, through the same machinery. Its children never do (they are not it).
-  const ownerRef: OwnerRef | null = card && opts.card ? { projectRoot, member: opts.card.agent }
-    : agentChat && opts.agent ? { projectRoot, member: opts.agent }
-    : isSuper && !opts.agent && !app ? { projectRoot, member: SUPER_SUBJECT } : null;
+  // as its own card `super`, through the same machinery. So does every session that does the
+  // Super's work (plan puan-hafiza D3, C2): its children and an ordinary chat; never the
+  // Assistant, a member, an app, a card or a sleep child.
+  const ownerSubject = ownerSubjectFor({
+    card: card && opts.card ? opts.card.agent : null, member: agentChat && opts.agent ? opts.agent : null,
+    agent: !!opts.agent, app: !!app, cardChat: !!card || !!opts.card, sleep: sleepChild, assistant: isAssistant,
+  });
+  const ownerRef: OwnerRef | null = ownerSubject ? { projectRoot, member: ownerSubject } : null;
   const ownerHold: { inPrompt: OwnerHeld; held: OwnerHeld } = { inPrompt: 'none', held: 'none' };
   /** The owner block's fingerprint this spawn's briefing file really carried ('none' without). */
   let spawnOwnerFp: OwnerHeld = 'none';
@@ -5163,7 +5167,7 @@ export function startChatSession(
     if (ownerRef) {
       try {
         const oc = ownerCard(ownerRef);
-        ownerTurn = ownerBlockTurn({ text, block: renderOwnerBlock(oc, null, ownerRef.member === SUPER_SUBJECT), held: ownerHold.held, everSet: ownerEverSet(oc) });
+        ownerTurn = ownerBlockTurn({ text, block: renderOwnerBlock(oc, null, ownerRef.member === SUPER_SUBJECT, ownerRef.member), held: ownerHold.held, everSet: ownerEverSet(oc) });
       } catch { ownerTurn = null; }
     }
     if (ownerTurn) content.push(...ownerTurn.blocks);

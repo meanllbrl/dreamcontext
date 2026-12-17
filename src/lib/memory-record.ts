@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { foldAscii } from './fold-ascii.js';
 
 /** `check`: a live record's check or alert (plan hafiza-yeni-yon C4): never a recall candidate; checks feed sleep, alerts the core. */
-export type MemoryType = 'identity' | 'rule' | 'decision' | 'pattern' | 'reference' | 'check';
+export type MemoryType = 'identity' | 'rule' | 'decision' | 'pattern' | 'example' | 'reference' | 'check';
 export type MemoryScope = 'project' | `person:${string}` | 'person-global' | 'member';
 export type MemorySeverity = 'critical' | 'high' | 'normal' | 'low';
 export type MemoryStatus = 'active' | 'superseded' | 'archived';
@@ -47,8 +47,19 @@ export interface MemoryRecord {
 }
 
 export const MEMORY_SEVERITIES: readonly MemorySeverity[] = ['critical', 'high', 'normal', 'low'];
-export const MEMORY_TYPES: readonly MemoryType[] = ['identity', 'rule', 'decision', 'pattern', 'reference', 'check'];
+export const MEMORY_TYPES: readonly MemoryType[] = ['identity', 'rule', 'decision', 'pattern', 'example', 'reference', 'check'];
 export const MEMORY_LINK_KINDS: readonly MemoryLinkKind[] = ['same', 'contradicts', 'supersedes'];
+
+/** One of his ratings (plan puan-hafiza D5): the scorecard's `example`, never a tagging job. */
+export function isRatingRecord(r: Pick<MemoryRecord, 'id' | 'type'>): boolean {
+  return r.type === 'example' && r.id.startsWith('rt-');
+}
+
+/** A record that waits for an event path: no path yet and one could be given. A rating has
+ *  none on purpose (only its linked rule's), so no untagged count, list or pass ever holds it. */
+export function awaitsTagging(r: Pick<MemoryRecord, 'id' | 'type' | 'paths'>): boolean {
+  return r.paths.length === 0 && !isRatingRecord(r);
+}
 
 export function isMemorySeverity(v: unknown): v is MemorySeverity {
   return typeof v === 'string' && (MEMORY_SEVERITIES as readonly string[]).includes(v);
@@ -101,9 +112,10 @@ export function severityRank(s: MemorySeverity): number {
 }
 
 /** Type order of a guide answer (decision 10): rule, decision, pattern, reference, identity. */
-const TYPE_ORDER: Record<MemoryType, number> = { rule: 0, decision: 1, pattern: 2, reference: 3, identity: 4, check: 5 };
+// `example` (plan puan-hafiza C4): one of his ratings, after the patterns and before the references.
+const TYPE_ORDER: Record<MemoryType, number> = { rule: 0, decision: 1, pattern: 2, example: 3, reference: 4, identity: 5, check: 6 };
 export function typeRank(t: MemoryType): number {
-  return TYPE_ORDER[t] ?? 5;
+  return TYPE_ORDER[t] ?? 6;
 }
 
 /** Decision 10's order: always first, then severity, then type, then id. */

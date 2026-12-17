@@ -19,17 +19,19 @@ import {
   closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join, sep } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import matter from 'gray-matter';
 import fg from './glob.js';
 import { realPath } from './real-path.js';
 import { frontmatterList } from './frontmatter.js';
 import { MEMORY_ROOTS, loadWhenFor, normalizePath, pathCovers, splitPaths } from './memory-paths.js';
 import {
-  bulletId, bulletTitle, isMemorySeverity, readLinks, recordOrder, slugKey, splitBullets,
+  awaitsTagging, bulletId, bulletTitle, isMemorySeverity, readLinks, recordOrder, slugKey, splitBullets,
   type MemoryLink, type MemoryRecord, type MemoryScope, type MemorySeverity, type MemoryType,
 } from './memory-record.js';
 import { readRuleRecords } from './memory-rules-channel.js';
+import { ratingRecords } from './memory-rating-channel.js';
+import { projectScorecardPath } from './agents/scorecard-peek.js';
 import { readMemoryTags, MEMORY_TAGS_REL, type MemoryTag } from './memory-tags.js';
 import { bulletSuperseded, loadFold, RECORDS_REL, recordsDamageLine, type Fold, type LiveRecord } from './records-store.js';
 import { hasPeopleLayout, isSafePersonSlug, listPeople } from './people-store.js';
@@ -336,12 +338,21 @@ export function buildMemoryIndex(contextRoot: string, opts: MemoryIndexOpts): { 
   } catch (e) {
     notes.push(`prose bullets could not be indexed (${(e as Error).message})`);
   }
+  const rulePaths = new Map<string, readonly string[]>();
   try {
     for (const r of readRuleRecords(contextRoot, gate, opts.home)) {
+      rulePaths.set(r.id, r.paths);
       records.push(r.loadWhen ? r : { ...r, loadWhen: r.paths.length > 0 ? loadWhenFor(r.paths) : 'as today (not tagged with an event path)' });
     }
   } catch (e) {
     notes.push(`the rule stores could not be read (${(e as Error).message}): rules are not indexed`);
+  }
+  // His ratings (plan puan-hafiza D5): one `example` per rating of this Mac's scorecard, on the
+  // paths of the rule it is linked to and nowhere else.
+  try {
+    records.push(...ratingRecords(contextRoot, { gate, ...(opts.home ? { home: opts.home } : {}), rulePaths }));
+  } catch (e) {
+    notes.push(`the scorecard could not be read (${(e as Error).message}): ratings are not indexed`);
   }
   if (fold) records.push(...liveIndexRecords(fold, gate, alertWhoOf(contextRoot)));
   for (const rel of fileRels(contextRoot)) {
@@ -516,6 +527,8 @@ function sourceSignature(contextRoot: string, gate: string | null, home: string)
     ...fileRels(contextRoot),
   ].map((rel) => join(contextRoot, rel));
   files.push(join(home, '.dreamcontext', 'me', 'rules.json'), join(home, '.dreamcontext', 'me', 'me.json'));
+  // His ratings (plan puan-hafiza D8): one more stat, the project's scorecard (V2 reads it).
+  if (isMemoryV2(contextRoot)) files.push(projectScorecardPath(dirname(contextRoot), home));
   const parts = files.map((f) => {
     try { const st = statSync(f); return `${f}:${st.mtimeMs}:${st.size}`; } catch { return `${f}:-`; }
   });
@@ -588,7 +601,7 @@ export function eventCounts(records: readonly MemoryRecord[]): { perRoot: Record
   let untagged = 0;
   for (const r of records) {
     if (r.status !== 'active') continue;
-    if (r.paths.length === 0) { untagged += 1; continue; }
+    if (r.paths.length === 0) { if (awaitsTagging(r)) untagged += 1; continue; }
     const roots = new Set(r.paths.map((p) => p.split('/')[0]!));
     for (const root of roots) perRoot[root] = (perRoot[root] ?? 0) + 1;
   }

@@ -10,7 +10,7 @@ import {
 } from '../../lib/agents/scorecard-ops.js';
 import { NO_CAPS, renderWatchBlock, watchCard } from '../../lib/agents/watch-block.js';
 import { ScorecardRefused, activeCriteria, isSuperSubject, readScorecard, resolveScorecard, runKeyFor, startFresh } from '../../lib/agents/scorecard.js';
-import { checkRun, draftLesson, spawnScorecardJob } from '../../lib/agents/scorecard-judge.js';
+import { checkRun, draftLesson, spawnScorecardJob, sweepGists } from '../../lib/agents/scorecard-judge.js';
 import { recentChatReplies } from '../../lib/agents/scorecard-subjects.js';
 import { getAgent } from '../../lib/agents/store.js';
 import { sessionMember } from '../../lib/agents/session-member.js';
@@ -315,6 +315,13 @@ export function registerScorecardCommands(agents: Command): void {
       try {
         const out = await draftLesson(dirname(ensureContextRoot()), member, opts.run, { firstOnly: isAgentSession(), ...(opts.slot ? { slot: opts.slot } : {}) });
         console.log(out);
+      } catch (err) { refuse(err); }
+    });
+  // His notes with no lesson, read short for an agent's prompt (plan puan-hafiza, rule v3s7civbqy).
+  sc.command('gists', { hidden: true })
+    .action(async () => {
+      try {
+        console.log(JSON.stringify(await sweepGists(dirname(ensureContextRoot()))));
       } catch (err) { refuse(err); }
     });
 }
