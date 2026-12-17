@@ -7,7 +7,7 @@ import { splashLaunchLinks } from '../lib/handsfree/mac/splash-images.js';
 import { isPhoneSocket, macExposedVaults, macOnFixedHost } from './phone-origin.js';
 import { liveChatsSnapshot } from './routes/agent-chat-live.js';
 import {
-  MAC_LOGIN_TOKEN_PARAM, MAC_SURFACE_HEADER, PHONE_DB_KEY, PHONE_DB_NAME, PHONE_DB_STORE, PHONE_DB_VERSION, PHONE_PENDING_MAX, PHONE_WAKE_ON_LOAD_KEY, PHONE_WAKE_ON_LOAD_MS,
+  MAC_LOGIN_TOKEN_PARAM, MAC_SURFACE_HEADER, WIDGET_GRANT_PARAM, PHONE_DB_KEY, PHONE_DB_NAME, PHONE_DB_STORE, PHONE_DB_VERSION, PHONE_PENDING_MAX, PHONE_WAKE_ON_LOAD_KEY, PHONE_WAKE_ON_LOAD_MS,
   type MacPhonePayload,
 } from '../lib/handsfree/mac/contract.js';
 import { EDGE_ORIGIN } from '../lib/handsfree/mac/edge-contract.js';
@@ -263,6 +263,9 @@ export const DEEP_LINK_WHITELIST: readonly RegExp[] = [
   /^#widgets\/insight\/[0-9a-f]{16}(\/yenile)?$/,
   // A Home Screen widget's own tap (phone-script `tap`, dashboard phoneDeepLink WIDGET_LINK).
   /^#widgets\/w\/[0-9a-f]{16}\/([a-z][a-z0-9-]{0,23})?$/,
+  // The agents widget: an agent's chat and the Chats list (dashboard phoneDeepLink CHAT_LINK).
+  /^#chat\/[A-Za-z0-9._%-]{1,240}\/(super|member\/[a-z0-9-]{1,80})$/,
+  /^#chats$/,
 ];
 
 /** Where a signed-in phone goes (pure, the page script's own rule): `/` + a whitelisted hash, else `/`. */
@@ -280,6 +283,8 @@ const MAC_LOGIN_JS = `(function(){
   var form=document.getElementById('f'),input=document.getElementById('p'),btn=document.getElementById('go'),msg=document.getElementById('m'),tog=document.getElementById('t');
   var timer=null;
   function say(t,err){msg.textContent=t;msg.className='msg'+(err?' err':'');}
+  // A widget's grant hides the form while it signs in; any refusal brings it back.
+  function reveal(){if(d.grant){form.hidden=false;document.getElementById('shared').hidden=false;}}
   if(d.qr){say(s.qr,true);}
   tog.addEventListener('click',function(){var shown=input.type==='text';input.type=shown?'password':'text';tog.textContent=shown?s.show:s.hide;input.focus();});
   function countdown(key,ms){
@@ -340,6 +345,7 @@ const MAC_LOGIN_JS = `(function(){
       .then(function(o){
         if(hang)clearTimeout(hang);
         if(o.status===200&&o.body&&o.body.ok){input.value='';say(s.checking,false);(k&&o.body.wake===true?keep(k):Promise.resolve()).then(landed);return;}
+        reveal();
         var e=o.body&&o.body.error;
         if(o.status===429){countdown(e==='busy'?'busy':'wait',o.body.retryAfterMs);return;}
         btn.disabled=false;
@@ -348,7 +354,7 @@ const MAC_LOGIN_JS = `(function(){
         if(!o.mac){say(s.network,true);return;}
         say(s.refused,true);
       })
-      .catch(function(){if(hang)clearTimeout(hang);btn.disabled=false;say(s.network,true);});
+      .catch(function(){if(hang)clearTimeout(hang);reveal();btn.disabled=false;say(s.network,true);});
   }
   form.addEventListener('submit',function(ev){
     ev.preventDefault();
@@ -361,7 +367,12 @@ const MAC_LOGIN_JS = `(function(){
     btn.disabled=true;say(s.pairing,false);
     send({token:d.token},function(o,e){if(e==='invalid_token'||o.status===401){say(s.qr,true);return true;}return false;});
   }
-  if(d.token){
+  if(d.grant){
+    // A Home Screen widget's tap: its grant signs this browser in, nothing is asked. A spent or
+    // stale grant just shows the form (the deep link stays kept).
+    form.hidden=true;document.getElementById('shared').hidden=true;
+    send({grant:d.grant},function(o,e){if(e==='invalid_token'){say('');return true;}return false;});
+  }else if(d.token){
     if(d.fixed&&iosSafari()&&!standalone()){
       // iPhone Safari on a fixed host: the token is NOT spent here. The manifest link carries it,
       // so the installed app's first launch spends it into the APP's own cookie jar.
@@ -382,9 +393,10 @@ const MAC_LOGIN_JS = `(function(){
 /** A QR token as the page may carry it (C5): base64url, 16-128 characters; anything else = none. */
 export const LOGIN_TOKEN_SHAPE_RE = /^[A-Za-z0-9_-]{16,128}$/;
 
-export function renderMacLoginPage(lang: Lang, opts: { revoked: boolean; qrFailed: boolean; token?: string | null; fixedHost?: boolean }): { html: string; csp: string } {
+export function renderMacLoginPage(lang: Lang, opts: { revoked: boolean; qrFailed: boolean; token?: string | null; grant?: string | null; fixedHost?: boolean }): { html: string; csp: string } {
   const s = MAC_LOGIN_STRINGS[lang];
   const token = opts.token && LOGIN_TOKEN_SHAPE_RE.test(opts.token) ? opts.token : null;
+  const grant = opts.grant && LOGIN_TOKEN_SHAPE_RE.test(opts.grant) ? opts.grant : null;
   const fixed = opts.fixedHost === true;
   // Only a fixed host's manifest carries the token (a quick host's app would be a dead icon).
   const manifest = fixed && token ? `/manifest.webmanifest?t=${token}` : '/manifest.webmanifest';
@@ -427,7 +439,7 @@ ${HANDSFREE_MARK_SVG}
 </form>
 <p class="small" id="shared">${esc(s.shared)}</p>`;
   const db = { name: PHONE_DB_NAME, version: PHONE_DB_VERSION, store: PHONE_DB_STORE, key: PHONE_DB_KEY };
-  return page(lang, s.title, body, MAC_LOGIN_JS, jsonData({ s, qr: opts.qrFailed, token, fixed, db }), { head });
+  return page(lang, s.title, body, MAC_LOGIN_JS, jsonData({ s, qr: opts.qrFailed, token, grant, fixed, db }), { head });
 }
 
 /** Headers every Mac `/login` response carries: the token in the URL must never leak through
@@ -452,10 +464,12 @@ function handleMacLogin(req: IncomingMessage, res: ServerResponse, url: URL): vo
   }
   const raw = url.searchParams.get(MAC_LOGIN_TOKEN_PARAM);
   const token = raw !== null && LOGIN_TOKEN_SHAPE_RE.test(raw) ? raw : null;
+  const rawGrant = url.searchParams.get(WIDGET_GRANT_PARAM);
+  const grant = rawGrant !== null && LOGIN_TOKEN_SHAPE_RE.test(rawGrant) ? rawGrant : null;
   // A stale cookie is cleared; with a token in hand the page is a fresh pairing, not a sign-out.
-  const revoked = token === null && (url.searchParams.get('revoked') === '1' || cookie !== null);
+  const revoked = token === null && grant === null && (url.searchParams.get('revoked') === '1' || cookie !== null);
   const extra: Record<string, string> = { ...MAC_LOGIN_HEADERS, ...(cookie !== null ? { 'Set-Cookie': clearDeviceCookieHeader() } : {}) };
-  sendPage(res, 200, renderMacLoginPage(lang, { revoked, qrFailed: false, token, fixedHost: macOnFixedHost() }), extra);
+  sendPage(res, 200, renderMacLoginPage(lang, { revoked, qrFailed: false, token, grant, fixedHost: macOnFixedHost() }), extra);
 }
 
 /** The static manifest's fields (`dashboard/public/manifest.webmanifest`); the phone listener

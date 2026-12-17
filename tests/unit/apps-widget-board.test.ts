@@ -340,14 +340,16 @@ describe('an App widget sent to the phone before the board (owner 2026-12-12: Ha
     expect(readWidgetStore(home).cccccccccccccccc.widgets).toBeUndefined();
   });
 
-  it('a Home Screen copy installed before the tap link is marked old; a v3 copy is not (review r1)', async () => {
+  it('a Home Screen copy installed before the tap link is marked old, and so is any copy before v5 (its tap asks for the password); v5 is not', async () => {
     apps = [legacyApp('cccccccccccccccc')];
     const file = join(home, '.dreamcontext', 'widgets', 'apps.json');
     const at = (scriptV: number) => writeFileSync(file, JSON.stringify({ cccccccccccccccc: { on: true, since: '2026-12-03T20:29:42.662Z', keySha256: 'a'.repeat(64), scriptV } }), { mode: 0o600 });
     const old = async () => ((await call(handleWidgetBoardGet, 'session')).body.items as Array<{ key: string; oldCopy?: boolean }>).find((i) => i.key === 'cccccccccccccccc')?.oldCopy;
     at(2);
     expect(await old()).toBe(true);
-    at(3);
+    at(4);
+    expect(await old()).toBe(true);
+    at(5);
     expect(await old()).toBe(false);
   });
 });

@@ -41,6 +41,7 @@ import { phoneScript, phoneScriptName, scriptVersionFor } from '../../lib/apps/w
 import { pruneWidgetImages, storedImagePath, storeWidgetImage, type ImageResult } from './widget-image.js';
 import { gonePage, installPage, pageLang, sendPage } from './widget-install-page.js';
 import { bumpWidgets } from './widget-stamp.js';
+import { attachWidgetGrant } from '../handsfree-auth.js';
 import {
   ensureCloudflared, probeReachable, startQuickTunnel, startWatchdog, QUICK_DNS_GRACE_MS, QUICK_PROBE_BUDGET_MS,
   type QuickTunnelOptions, type RunningTunnel,
@@ -123,7 +124,7 @@ export interface WidgetStatus {
   on: boolean;
   widgets: WidgetRowStatus[];
   /** The script version the phone holds: null = no phone installed. */
-  scriptV: 1 | 2 | 3 | 4 | null;
+  scriptV: 1 | 2 | 3 | 4 | 5 | null;
   /** D14: the phone holds a v1 script and this App has more than one widget or sends blocks. */
   needsReinstall: boolean;
   /** A phone received a key (an install page was opened). */
@@ -731,6 +732,8 @@ function answerSummary(s: State, hash: string, id: string | null, req: IncomingM
   if (!a || (id !== null && !WIDGET_ID_RE.test(id))) { notFound(res); return; }
   const w = pick(a, id);
   if (!w) { notFound(res); return; }
+  // A sign-in grant rides every keyed answer, so the widget's tap lands signed in (Safari has its own cookies).
+  attachWidgetGrant(res, /^Bearer ([A-Za-z0-9_-]{20,128})$/.exec(String(req.headers.authorization ?? ''))?.[1] ?? '');
   const base = envelope(a, w);
   if (w.state === 'changed') { send(res, 200, { ...base, fetchedAt: null, doc: null, error: { code: 'consent_needed', text: "Mac'te onay bekliyor" } }); return; }
   const k = keyOf(hash, w.decl.id);
@@ -783,7 +786,8 @@ export async function widgetImage(hash: string, name: string, req: IncomingMessa
 
 /**
  * `GET /__widget/install?t=<ticket>` on THIS App's permanent host: the one-time page with the
- * widget's read-only key (the one GET that consumes a ticket; it gives no session). A ticket of
+ * widget's key (the one GET that consumes a ticket; the page itself sets no session, but every keyed
+ * answer carries a sign-in grant, so the key can sign the phone's browser in). A ticket of
  * another App or of the quick address, a used or an expired one gets the gone page.
  */
 export async function widgetInstallPage(hash: string, ticket: string, req: IncomingMessage, res: ServerResponse): Promise<void> {

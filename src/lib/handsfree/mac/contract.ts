@@ -327,6 +327,19 @@ export const MAC_LOGIN_TOKEN_TTL_MS = 5 * 60_000;
 /** The QR carries `https://<url>/login?t=<token>`. */
 export const MAC_LOGIN_TOKEN_PARAM = 't';
 
+// ─── Widget sign-in grant (a Home Screen widget's tap) ─────────────────────
+
+/** iOS opens a widget's link in Safari, never in the Home Screen web app, and Safari keeps its
+ *  own cookies. So every keyed widget answer carries a single-use grant in this header, and the
+ *  widget's links go to `/login?g=<grant>#<deep link>`: the first tap signs Safari in (a kept
+ *  device), later taps ride that cookie. */
+export const WIDGET_GRANT_HEADER = 'X-Dreamcontext-Sign-In';
+export const WIDGET_GRANT_PARAM = 'g';
+/** A grant outlives several widget refreshes (iOS draws a widget late, and a tap uses the last drawing). */
+export const WIDGET_GRANT_TTL_MS = 12 * 60 * 60_000;
+/** Outstanding grants per widget key (one script copy feeds several Home Screen widgets). */
+export const WIDGET_GRANTS_PER_KEY = 8;
+
 /** Set on a PTY the server relays off the Mac (a run card from the phone or Telegram, plan H7):
  *  the CLI treats it as no terminal, so no terminal-only secret is printed into it. */
 export const RELAYED_PTY_ENV = 'DREAMCONTEXT_RELAYED_PTY';

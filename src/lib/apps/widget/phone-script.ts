@@ -46,8 +46,9 @@ export interface PhoneScriptInput {
 
 /** The script's version: the install page records it (D14). 3 = the copy sets its own tap link
  *  (`tap`, owner 2026-12-12); an older copy opens Scriptable on a tap and must be added again.
- *  4 = the agents widget (names, round photos, a tap opens that agent's chat). */
-export const PHONE_SCRIPT_VERSION = 4 as const;
+ *  4 = the agents widget (names, round photos, a tap opens that agent's chat).
+ *  5 = every tap lands signed in (the answer's sign-in grant on each link, `go`). */
+export const PHONE_SCRIPT_VERSION = 5 as const;
 
 /** A tap origin the script takes (else the copy sets no link of its own). */
 const tapTaken = (tap: string | null | undefined): tap is string => typeof tap === 'string' && /^https:\/\/[a-z0-9.-]+(:\d+)?$/.test(tap);
@@ -114,6 +115,27 @@ function ago(ms) {
   return Math.round(h / 24) + ' gün önce';
 }
 
+// A widget's tap opens Safari (iOS never opens the Home Screen web app from a link), and Safari
+// keeps its own cookies: every answer carries a single-use sign-in grant, and a link to the phone
+// address goes through /login?g= with it, so the first tap signs Safari in and lands on the item.
+let GRANT = '';
+const TAP_ORIGIN = (/^https:\/\/[a-z0-9.-]+(:\d+)?/.exec(typeof CFG.tap === 'string' ? CFG.tap : '') || [''])[0];
+function grantOf(r) {
+  try {
+    const h = (r && r.response && r.response.headers) || {};
+    for (const k in h) {
+      if (String(k).toLowerCase() === 'x-dreamcontext-sign-in') { const v = String(h[k]); return /^[A-Za-z0-9_-]{16,128}$/.test(v) ? v : ''; }
+    }
+  } catch (e) { /* no grant */ }
+  return '';
+}
+/** A link to the phone address, signed in when this drawing has a grant; any other link as is. */
+function go(u) {
+  if (!GRANT || !TAP_ORIGIN || typeof u !== 'string') return u;
+  const m = /^(https:\/\/[a-z0-9.-]+(?::\d+)?)\/(#.*)?$/.exec(u);
+  return m && m[1] === TAP_ORIGIN ? m[1] + '/login?g=' + GRANT + (m[2] || '') : u;
+}
+
 async function load() {
   try {
     const r = new Request(URL0);
@@ -122,6 +144,7 @@ async function load() {
     r.timeoutInterval = 10;
     const j = await r.loadJSON();
     const code = r.response ? r.response.statusCode : 0;
+    if (code === 200) GRANT = grantOf(r);
     if (code === 200 && j && j.v === 1) {
       // Only an answer with a summary replaces the kept copy: a "not read yet" or a failed read
       // is drawn over the last good one, never instead of it.
@@ -682,7 +705,7 @@ function agentsLayout(res, family) {
   const muted = Color.dynamic(new Color('#6e6e73'), new Color('#98989d'));
   const w = new ListWidget();
   w.backgroundColor = Color.dynamic(new Color('#ffffff'), new Color('#1c1c1e'));
-  w.url = ORIGIN + '/#chats';
+  w.url = go(ORIGIN + '/#chats');
   const faces = (Array.isArray(A.faces) ? A.faces : []).filter(function (f) { return f && typeof f === 'object'; });
   if (!faces.length) {
     w.setPadding(14, 14, 14, 14);
@@ -719,7 +742,7 @@ function agentsLayout(res, family) {
       const name = nr.addText(cell.f ? String(cell.f.name || '') : 'More');
       name.font = Font.systemFont(11); name.textColor = cached ? muted : fg; name.lineLimit = 1; name.minimumScaleFactor = 0.8;
       nr.addSpacer();
-      if (family !== 'small') col.url = cell.f ? chatLinkOf(cell.f.open) : ORIGIN + '/#chats';
+      if (family !== 'small') col.url = go(cell.f ? chatLinkOf(cell.f.open) : ORIGIN + '/#chats');
     });
     row.addSpacer();
   }
@@ -785,7 +808,7 @@ function refreshEl(parent, tone, P, url) {
   try { sym = SFSymbol.named('arrow.clockwise'); } catch (e) { sym = null; }
   if (sym && sym.image) { const im = b.addImage(sym.image); im.imageSize = new Size(13, 13); im.tintColor = P.c(tone === 'warn' ? 'warn' : 'muted'); }
   else { const t = b.addText('↻'); t.font = Font.boldSystemFont(13); t.textColor = P.c(tone === 'warn' ? 'warn' : 'muted'); }
-  if (url) b.url = url;
+  if (url) b.url = go(url);
   return b;
 }
 
@@ -821,7 +844,7 @@ function labLayout(res, family, P) {
   const w = new ListWidget();
   P.paint(w);
   w.setPadding(12, 14, 12, 14);
-  if (links) w.url = small && showRefresh && tone === 'warn' ? links.refresh : links.sheet;
+  if (links) w.url = go(small && showRefresh && tone === 'warn' ? links.refresh : links.sheet);
   const head = w.addStack(); head.layoutHorizontally(); head.topAlignContent();
   const t = head.addText(String(h.title || CFG.name)); t.font = Font.semiboldSystemFont(13); t.textColor = P.c('muted'); t.lineLimit = small ? 1 : 2;
   head.addSpacer();
@@ -894,7 +917,7 @@ const widget = draw(res, family, imgs);
 // the widget's own "When Interacting" choice, so the owner is never asked (owner 2026-12-12).
 // A face that links somewhere of its own (Threads, an insight) keeps its link.
 const TAP_ID = res.snap && res.snap.widget && ID_RE.test(String(res.snap.widget.id || '')) ? String(res.snap.widget.id) : WID;
-if (!widget.url && typeof CFG.tap === 'string' && CFG.tap.indexOf('https://') === 0) widget.url = CFG.tap + (TAP_ID ? encodeURIComponent(TAP_ID) : '');
+if (!widget.url && typeof CFG.tap === 'string' && CFG.tap.indexOf('https://') === 0) widget.url = go(CFG.tap + (TAP_ID ? encodeURIComponent(TAP_ID) : ''));
 if (config.runsInWidget) Script.setWidget(widget);
 else await widget.presentMedium();
 Script.complete();

@@ -13,7 +13,7 @@ import { phoneScript, scriptVersionFor } from '../../src/lib/apps/widget/phone-s
 import { cutWidgetDoc } from '../../src/lib/apps/widget/doc.js';
 
 interface Node { kind: string; t?: string; color?: string; kids: Node[]; obj?: Record<string, unknown> }
-type Answer = { code: number; json?: unknown } | 'throw';
+type Answer = { code: number; json?: unknown; headers?: Record<string, string> } | 'throw';
 
 const V1_BODY = readFileSync(join(__dirname, '..', 'fixtures', 'widget-phone-v1.js'), 'utf-8');
 
@@ -48,13 +48,13 @@ function shim(o: { answer: Answer | Record<string, Answer>; images?: Record<stri
     return (o.answer as Record<string, Answer>)[url] ?? { code: 404 };
   };
   class Request {
-    method = 'GET'; headers: Record<string, string> = {}; timeoutInterval = 60; response: { statusCode: number } | null = null;
+    method = 'GET'; headers: Record<string, string> = {}; timeoutInterval = 60; response: { statusCode: number; headers?: Record<string, string> } | null = null;
     constructor(public url: string) {}
     async loadJSON() {
       requests.push({ url: this.url, headers: this.headers, timeout: this.timeoutInterval });
       const a = route(this.url);
       if (a === 'throw') throw new Error('offline');
-      this.response = { statusCode: a.code };
+      this.response = { statusCode: a.code, headers: a.headers ?? {} };
       return a.json ?? { error: 'not_found' };
     }
     async loadImage() {
@@ -461,6 +461,18 @@ describe('threads-sohbet-listesi C4: agents faces in the Scriptable copy', () =>
     expect((s.widget() as unknown as { url: string }).url).toBe(chats);
   });
 
+  it('every face links signed in when the answer carries a grant (the copy the Mac hands out has tap = origin)', async () => {
+    const G = 'Gr4nt_abcdefghijklmnopqrstuvwxyz0123456789';
+    const s = shim({ answer: { code: 200, json: five, headers: { 'x-dreamcontext-sign-in': G } }, now: T0 });
+    await run(phoneScript({ ...tin, tap: ORIGIN }), s);
+    const signed = (h: string) => `${ORIGIN}/login?g=${G}${h}`;
+    expect(urls(s.tree[0])).toEqual([
+      signed('#chat/Orbit%20Garden/super'), signed('#chat/Orbit%20Garden/member/darwin'), signed('#chat/Orbit%20Garden/member/atlas'),
+      signed('#chat/Orbit%20Garden/member/pam'), signed('#chats'),
+    ]);
+    expect((s.widget() as unknown as { url: string }).url).toBe(signed('#chats'));
+  });
+
   it('AC4: only a round PNG is drawn (a JPEG key is not); no picture paints a corner or a theme colour', async () => {
     const s = shim({ answer: { code: 200, json: five }, now: T0, dark: true });
     await run(phoneScript(tin), s);
@@ -765,7 +777,27 @@ describe('a Home Screen widget tap opens dreamcontext, never Scriptable (owner 2
 
 describe('the version an install records (review r2: a copy without the tap link counts as old)', () => {
   it('3 only when the script got a tap link', () => {
-    expect(scriptVersionFor('https://dc.example.com')).toBe(4);
+    expect(scriptVersionFor('https://dc.example.com')).toBe(5);
     for (const tap of [null, undefined, '', 'http://dc.example.com', 'https://dc.example.com/x']) expect(scriptVersionFor(tap), String(tap)).toBe(2);
+  });
+});
+
+describe('a widget tap lands signed in: the answer\'s grant rides every link to the phone address', () => {
+  const TAP = 'https://mac-9q2w.dreamcontext.app';
+  const G = 'Gr4nt_abcdefghijklmnopqrstuvwxyz0123456789';
+  const kiloSum = { ...summary, widget: { id: 'kilo', title: 'Kilo', sizes: ['small', 'medium', 'large'] }, doc: { v: 1, big: { value: '78,4 kg' } } };
+  it('a grant in the answer (any header case) turns the tap into /login?g=<grant>#<deep link>', async () => {
+    for (const h of ['x-dreamcontext-sign-in', 'X-Dreamcontext-Sign-In']) {
+      const s = shim({ answer: { [`${B}kilo.json`]: { code: 200, json: kiloSum, headers: { [h]: G } } }, param: 'kilo', now: T0 });
+      await run(phoneScript({ ...FIXED, tap: TAP }), s);
+      expect((s.widget() as unknown as { url: string }).url).toBe(`${TAP}/login?g=${G}#widgets/w/0123456789abcdef/kilo`);
+    }
+  });
+  it('no grant, a bad one, or the Mac unreachable: the plain link', async () => {
+    for (const answer of [{ [`${B}kilo.json`]: { code: 200, json: kiloSum } }, { [`${B}kilo.json`]: { code: 200, json: kiloSum, headers: { 'x-dreamcontext-sign-in': 'bad grant!' } } }, 'throw' as const]) {
+      const s = shim({ answer, param: 'kilo', now: T0 });
+      await run(phoneScript({ ...FIXED, tap: TAP }), s);
+      expect((s.widget() as unknown as { url: string }).url).toBe(`${TAP}/#widgets/w/0123456789abcdef/kilo`);
+    }
   });
 });

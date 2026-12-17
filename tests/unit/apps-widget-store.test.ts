@@ -11,7 +11,7 @@ import {
   declSha, installedScriptV, keyMatches, materializeWidgetMap, readWidgetStore, servable, setOneWidgetOff,
   setWidgetConsent, setWidgetKey, setWidgetOff, widgetStorePath, type DeclState,
   boardSlots, dcEntryForKey, dcSeeded, dcSourceKey, markDcSeeded, markThreadsSeeded, placeDcWidget, setDcKey, setWidgetSize,
-  threadsSeeded, THREADS_ID, THREADS_SIZES, THREADS_SOURCE, unplaceDcWidget, AGENTS_SCRIPT_V, isOldCopy, TAP_SCRIPT_V,
+  threadsSeeded, THREADS_ID, THREADS_SIZES, THREADS_SOURCE, unplaceDcWidget, AGENTS_SCRIPT_V, isOldCopy, SIGNIN_SCRIPT_V, TAP_SCRIPT_V,
 } from '../../src/lib/apps/widget/store.js';
 
 const H = '0123456789abcdef';
@@ -161,22 +161,22 @@ describe('the store', () => {
     expect(readWidgetStore(home)[H]).toBeUndefined();
   });
 
-  it('the map survives an install, which records scriptV 4 (the agents copy, tap link included)', () => {
+  it('the map survives an install, which records scriptV 5 (taps land signed in)', () => {
     setWidgetConsent(home, H, kilo, [kilo]);
     setWidgetKey(home, H, 'k'.repeat(43));
     const e = readWidgetStore(home)[H];
-    expect(e.scriptV).toBe(4);
-    expect(installedScriptV(e)).toBe(4);
+    expect(e.scriptV).toBe(5);
+    expect(installedScriptV(e)).toBe(5);
     expect(e.widgets?.kilo.on).toBe(true);
     // and a consent after the install keeps both
     setWidgetConsent(home, H, mutfak, [kilo, mutfak]);
     const e2 = readWidgetStore(home)[H];
-    expect(e2.scriptV).toBe(4);
+    expect(e2.scriptV).toBe(5);
     expect(e2.keySha256).toBe(e.keySha256);
     expect(Object.keys(e2.widgets ?? {})).toEqual(['kilo', 'mutfak']);
   });
 
-  it('review r1 (old-client-migration-boundary): a v3 copy of the agents widget is old for it, not for an App; its install records v4', () => {
+  it('review r1 (old-client-migration-boundary): a v3 copy of the agents widget is old for it, not for an App; its install records v5', () => {
     const v3 = { on: true, keySha256: 'a'.repeat(64), scriptV: 3 as const };
     expect(isOldCopy(v3, AGENTS_SCRIPT_V)).toBe(true);
     expect(isOldCopy(v3)).toBe(false); // an App's tap-link copy stays fine
@@ -185,8 +185,11 @@ describe('the store', () => {
     placeDcWidget(home, 'threads', THREADS_ID, 'medium');
     expect(setDcKey(home, 'threads', 'k'.repeat(43))).toBe(true);
     const after = readWidgetStore(home)[THREADS_SOURCE];
-    expect(after.scriptV).toBe(4);
+    expect(after.scriptV).toBe(5);
     expect(isOldCopy(after, AGENTS_SCRIPT_V)).toBe(false);
+    // v5: a copy below it opens Safari's password page on a tap, so every copy is old for it.
+    expect(isOldCopy({ ...v3, scriptV: 4 }, SIGNIN_SCRIPT_V)).toBe(true);
+    expect(isOldCopy(after, SIGNIN_SCRIPT_V)).toBe(false);
   });
 
   it('no phone key: no script version; a missing since is absent, never 1970', () => {
