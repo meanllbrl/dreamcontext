@@ -51,16 +51,15 @@ function readStdin(): string {
 }
 
 /**
- * `dreamcontext embed` — manage the EXPERIMENTAL local embedding index that
- * backs hybrid recall (DREAMCONTEXT_RECALL_MODE=hybrid / `dreamcontext recall
- * hybrid`). Off by default; recall itself also refreshes lazily per query, so
- * these commands exist for eager/periodic freshness (cron, sleep, prewarm) and
- * visibility — not correctness.
+ * `dreamcontext embed` — manage the local e5 embedding index the sleep's
+ * near-duplicate check (`embed dedup`) and the task twin check read. Recall no
+ * longer uses it (17 Dec). The dedup refreshes lazily itself, so `refresh` and
+ * `status` exist for prewarm and visibility, not correctness.
  */
 export function registerEmbedCommand(program: Command): void {
   const embed = program
     .command('embed')
-    .description('EXPERIMENTAL: manage the local embedding index used by hybrid recall');
+    .description('Manage the local embedding index the near-duplicate checks use');
 
   embed
     .command('refresh')
@@ -78,7 +77,7 @@ export function registerEmbedCommand(program: Command): void {
         process.once('exit', () => { clearInterval(touch); try { rmSync(claim, { force: true }); } catch { /* best effort */ } });
       }
       if (opts.ifPresent && !embeddingCacheUsable(root)) {
-        info('No embedding cache in this vault — nothing to refresh (enable hybrid recall first).');
+        info('No embedding cache in this vault — nothing to refresh (run `dreamcontext embed refresh` without --if-present to build it).');
         return;
       }
       if (!(await embeddingsAvailable())) {
@@ -149,7 +148,7 @@ export function registerEmbedCommand(program: Command): void {
         if (opts.json) {
           console.log(JSON.stringify({ verdict: 'unknown', reason: 'no-embedding-cache' }));
         } else {
-          info('No embedding cache in this vault — semantic dedup skipped (enable hybrid recall first). Fall back to keyword recall.');
+          info('No embedding cache in this vault — semantic dedup skipped (run `dreamcontext embed refresh` once to download the model). The near-duplicate check runs on keywords.');
         }
         return;
       }
@@ -331,8 +330,8 @@ export function registerEmbedCommand(program: Command): void {
       const root = ensureContextRoot();
       console.log(header('Embedding Index'));
       if (!embeddingCacheExists(root)) {
-        info('No embedding cache — hybrid recall has not been used in this vault.');
-        info(`Enable: ${chalk.cyan('dreamcontext recall hybrid')} (or DREAMCONTEXT_RECALL_MODE=hybrid), then run ${chalk.cyan('dreamcontext embed refresh')} to prewarm.`);
+        info('No embedding cache in this vault: the near-duplicate check runs on keywords.');
+        info(`Run ${chalk.cyan('dreamcontext embed refresh')} to build it (needs the e5 model on disk).`);
         return;
       }
       const summary = embeddingCacheSummary(root);

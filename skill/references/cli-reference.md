@@ -550,27 +550,10 @@ Sections for `features insert`: `changelog`, `notes`, `technical_details`, `cons
 | `memory undo <run>` | Reverse one tagging run (sleep's report and every receipt name it); later writes stay. `--item <id>` for one record, `--json`. |
 | `memory migrate` | The first tagging pass with no agent: classify every record, move his clearly personal rules to his person layer, dedupe; one run, one undo. `--run <id>`, `--dry-run`, `--json`. |
 | `guide [paths...]` | What the memory says for an event path, before the work (`guide design/ui`, `guide engineering/release`): every active record of the gated layers on it, always first, then by severity; no path prints the tree. A release, message, paid generation or payment command is refused once until its guide ran. `--json`. |
-| `recall status\|on\|off\|raw\|hybrid` | Control recall mode: `on`=haiku (default, judged recall: free local search, one Haiku call picks the files the turn needs), `raw`=BM25 only, `hybrid`=BM25+embeddings on the vault's tier (on Claude the prompt hook then judges with Haiku; no model call under Codex or Antigravity), `off`=disabled. |
-| `embed refresh` | Bring the hybrid-recall embedding index up to date (embeds only changed chunks). `--force` re-chunks everything; `--if-present` no-ops unless a cache already exists (cron/sleep-safe). |
+| `recall status\|on\|off\|raw` | Control recall mode: `on`=haiku (default, judged recall: free local keyword search, one Haiku call picks the files the turn needs), `raw`=BM25 only, `off`=disabled. A stored `hybrid` (gone since 17 Dec) reads as `haiku`. |
+| `embed refresh` | Bring the embedding index the sleep's `embed dedup` reads up to date (embeds only changed chunks). `--force` re-chunks everything; `--if-present` no-ops unless a cache already exists (cron/sleep-safe). |
 | `embed status` | Embedding cache presence, model, vector count, size. |
-
-### Recall cloud (opt-in `cloud-index` and `cloud` tiers)
-
-Consent, key and index management for the opt-in cloud recall tiers; the default is the local tier and nothing leaves the machine until a person enables one. **Agents never run `enable` or `key copy-voice`**: both need a terminal on stdin and stdout, are refused in a spawned agent session, and have no `--yes`. Nothing here prints the key, in any mode (including `--json`). Tiers, disclosure and the consent guarantee and its limits → [knowledge-and-recall.md](knowledge-and-recall.md) § Recall tiers.
-
-| Command | Description |
-|---|---|
-| `recall cloud status` | Tier, consent (`none` / `valid` / `re-consent-required`), consent surface, key presence and source, rerank model, index readiness and coverage, spend and caps, a stopped (stale) index and why, churn noticed (a report, never a pause). Flags a dashboard-surface grant. `--json`. Safe for agents. |
-| `recall cloud enable <tier>` | `<tier>` is `cloud-index` or `cloud`. Prints the disclosure, asks for confirmation (TTY only), records consent for this vault, sets recall mode to `hybrid`, and builds the index. Needs a recall key first. `--rerank <model>` (`rerank-2.5`, `rerank-2.5-lite` or `none`; `cloud` only, default `rerank-2.5-lite`; `cloud-index` never reranks), `--max-usd <n>` (spend cap for the first index build). |
-| `recall cloud disable` | Revoke consent for this vault; recall falls back to the local tier (recall mode stays `hybrid`). `--purge` also deletes the cloud index files. |
-| `recall cloud key set` | Store the recall key (0600) from a hidden prompt (TTY), or `--from-env <VAR>` (the NAME of an environment variable, never a value). Refused in a spawned session. |
-| `recall cloud key copy-voice` | Copy the Voice OpenRouter key into cloud recall after the confirm "Recall will spend your Voice OpenRouter credit". TTY only; refused in a spawned session. The Voice key is never used implicitly. |
-| `recall cloud key clear` | Remove the stored recall key; cloud tiers fall back to local until a key is set again. |
-| `recall cloud index` | Build or refresh this vault's cloud index (embeds only changed chunks, resumable). `--max-usd <n>` caps this build. Run by a person at a terminal it is an explicit build (past the rolling cap); otherwise the automatic guards apply (throttle, rolling 24 h cap). `sleep done` spawns it detached with a hidden `--auto` flag. |
-
-The key lives in `~/.dreamcontext/recall-cloud.json` (0600); `DREAMCONTEXT_RECALL_OPENROUTER_KEY` is the only env alternative. `OPENROUTER_API_KEY` and the Voice key are never read implicitly. Consent changes and key changes append to `~/.dreamcontext/recall-cloud-audit.log`.
-
----
+| `embed dedup` | Semantic near-duplicate check for a candidate knowledge/feature doc (sleep: merge instead of duplicate). `--title <t>`, the body from `--content`, `--file` or `--stdin`; `--types`, `--top`, `--exclude <docKey>`, thresholds `--merge-threshold`, `--merge-margin`, `--review-threshold`. Prints MERGE / REVIEW / CREATE with the nearest docs. |
 
 ## Sleep / consolidation
 
@@ -925,7 +908,7 @@ What it serves and hides: only a session whose folder is this project, one of it
 | Var | Effect |
 |---|---|
 | `DREAMCONTEXT_MEMORY_HOOK=0` | Disable auto-injected recall on prompts. |
-| `DREAMCONTEXT_RECALL_MODE=haiku\|raw\|hybrid\|off` | Override recall mode for the session (else uses `recall` setting; default `haiku`). |
+| `DREAMCONTEXT_RECALL_MODE=haiku\|raw\|off` | Override recall mode for the session (else uses `recall` setting; default `haiku`). |
 | `DREAMCONTEXT_RECALL_JUDGE=off` | The prompt hook's recall judge stays off: the model-free rule answers (the test suite sets it). |
 | `DREAMCONTEXT_RECALL_CODEX_JUDGE=1` | Under Codex, the judged recall with Codex's small model as judge. Off by default until measured. |
 | `DREAMCONTEXT_AUTO_DASHBOARD=0` | Don't auto-open the dashboard on session start. |

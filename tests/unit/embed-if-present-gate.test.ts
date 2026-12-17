@@ -80,10 +80,10 @@ describe('--if-present gates on a USABLE cache', () => {
     expect(spies.available).toHaveBeenCalled();
   });
 
-  it('sleep done gates its post-sleep refresh on usability, not existence', () => {
-    const src = readFileSync(join(cwd, 'src/cli/commands/sleep.ts'), 'utf8');
-    // The guard may carry more terms (a detached refresh spawn); usability must lead it.
-    expect(src).toMatch(/if \(embeddingCacheUsable\(root\)[ )&]/);
-    expect(src).not.toContain('embeddingCacheExists');
+  it('sleep done no longer refreshes the embedding or cloud index (recall left them, 17 Dec)', () => {
+    for (const f of ['src/cli/commands/sleep.ts', 'src/lib/memory-v1/sleep.ts']) {
+      const src = readFileSync(join(cwd, f), 'utf8');
+      expect(src).not.toMatch(/spawnEmbeddingRefresh|spawnCloudIndexRefresh/);
+    }
   });
 });

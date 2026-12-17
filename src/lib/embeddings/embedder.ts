@@ -75,7 +75,6 @@ export function setEmbedderFaultForTest(fault: 'embed' | null): void {
 export interface ModelHost {
   embedQuery(text: string): Promise<Float32Array | null>;
   embedPassages(texts: string[], onProgress?: (done: number, total: number) => void): Promise<Float32Array[] | null>;
-  nanoEmbedQuery(text: string, home?: string): Promise<Float32Array | null>;
   /** Run the e5 download (or load) to its end, reporting the worker's status as it goes. */
   modelDownload(onProgress: (status: EmbedModelStatus) => void): Promise<EmbedModelStatus>;
 }
@@ -109,13 +108,12 @@ export function modelHostViolation(): Error {
   return err;
 }
 
-// ─── Model download / readiness status (drives the Settings "Hybrid" card) ────
+// ─── Model download / readiness status ─────────────────────────────────────────
 //
 // The model is a one-time ~113 MB download shared across every process via the
-// cache dir above. The dashboard warms it explicitly (POST /api/embeddings/download)
-// so a user who switches to Hybrid mode SEES the download instead of it silently
-// happening — and later failing — on their next CLI prompt. This module is the
-// single source of truth for that status; the route layer just serialises it.
+// cache dir above. `dreamcontext embed refresh` downloads it explicitly; the task twin check
+// and the sleep near-duplicate check use it once it is on disk, and fall back to keywords
+// without it. This module is the single source of truth for that status.
 
 export type EmbedModelState = 'not_downloaded' | 'downloading' | 'ready' | 'error';
 
@@ -341,7 +339,7 @@ async function getExtractor(): Promise<Extractor | null> {
         tf.env.cacheDir = embedModelCacheDir();
         // Offline once the model is on disk: the hook and the index build must never touch
         // the network (a revalidation fetch is seconds in front of a prompt). Only a load with
-        // the model ABSENT — the explicit download door, POST /api/embeddings/download — may
+        // the model ABSENT — the explicit download door, `embed refresh` — may
         // fetch. Set right before EVERY pipeline call because tf.env is process-global; this
         // pipeline is memoized per process, so a later download attempt re-sets it.
         const downloaded = isEmbedModelDownloaded();

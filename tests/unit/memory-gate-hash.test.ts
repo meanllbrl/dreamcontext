@@ -23,7 +23,7 @@ beforeEach(() => {
   git('init', '-q');
   put('src/cli/commands/hook.ts', "import { bm25Search } from '../../lib/recall.js';\nexport const x = 1;\n");
   put('src/lib/recall.ts', 'export const bm25Search = () => [];\n');
-  put('src/lib/embeddings/hybrid.ts', "import { bm25Search } from '../recall.js';\n");
+  put('src/lib/embeddings/chunker.ts', "import { bm25Search } from '../recall.js';\n");
   put('src/lib/other.ts', 'export const y = 2;\n');
   put('src/cli/commands/memory.ts', "import { bm25Search } from '../../lib/recall.js';\n");
   put('README.md', '# acme-shop\n');
@@ -41,7 +41,7 @@ describe('memoryHash', () => {
   });
 
   it('covers the matched files only', () => {
-    expect(memoryFiles(repo)).toEqual(['src/cli/commands/hook.ts', 'src/lib/embeddings/hybrid.ts', 'src/lib/recall.ts']);
+    expect(memoryFiles(repo)).toEqual(['src/cli/commands/hook.ts', 'src/lib/embeddings/chunker.ts', 'src/lib/recall.ts']);
   });
 
   it('changes on a one-byte working-tree edit with no commit, and back when reverted', () => {
@@ -76,7 +76,7 @@ describe('memoryHash', () => {
 
   it('a deleted tracked file changes it', () => {
     const a = memoryHash(repo);
-    rmSync(join(repo, 'src/lib/embeddings/hybrid.ts'));
+    rmSync(join(repo, 'src/lib/embeddings/chunker.ts'));
     expect(memoryHash(repo)).not.toBe(a);
   });
 

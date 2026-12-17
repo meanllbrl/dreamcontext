@@ -10,7 +10,6 @@ import { bandHeadFor, superNotepad, superUnanswered, type AgendaRow, type JobLoo
 import { showApprovalRow, superApprovalSentence, type SuperApproval } from './superApprovals';
 import { requestOpenAgents } from '../../../lib/openAgents';
 import { ownerSlotMounted, showOwnerSlot } from './superJobsStore';
-import { indexStopLine } from '../../../lib/indexStop';
 import type { SuperQueueItem } from '../../../lib/superTypes';
 import {
   TODAY_GROUPS, aboutRowOf, agendaProgress, askTarget, askVerb, askingCovered, bindJobs, claimsJob, dayGroups, filterEntries, holdOrder, jobAskRows, laterOptions, localDay, phoneRowMenu, placeBeside, rowActions, shiftDay, smallEntries, todayGroups,
@@ -43,20 +42,6 @@ export interface ThreadPress {
   key: ThreadKey;
   /** A question or owner-card row: its card, brought into view after the filter lands. */
   focusItem?: string;
-}
-
-/** The row's machine detail (index-stop.ts writes JSON); an unreadable one still reads as a failed update. */
-function parseStopDetail(detail: string | undefined): { reason: string; asOf: string | null; estUsd: number | null } {
-  try {
-    const d = JSON.parse(detail ?? '') as { reason?: unknown; asOf?: unknown; estUsd?: unknown };
-    return {
-      reason: typeof d.reason === 'string' ? d.reason : 'failed',
-      asOf: typeof d.asOf === 'string' ? d.asOf : null,
-      estUsd: typeof d.estUsd === 'number' ? d.estUsd : null,
-    };
-  } catch {
-    return { reason: 'failed', asOf: null, estUsd: null };
-  }
 }
 
 /** The paused brain sync's reason (brain-auto-sync.ts writes it in `detail`); unknown reads as held. */
@@ -108,7 +93,7 @@ const toMidnight = (now: number) => { const d = new Date(now); d.setHours(24, 0,
  * Nothing polls: the record is pushed; a day's archived Done lines come from `loadDay` (today's
  * merge on open, on a day change and after a pad change).
  */
-export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wide = false, canShowChild, canOpenMember = true, remote = false, readOnly = false, onShowChild, onShowQuestion, onWriteAbout, onWriteAboutCard, onThread, threadRowKey = null, onPadStatus, onPadAdd, onPadRemove, loadDay, onDropOwed, loadDays, taskRows = [], onOpenTask, recallRows = [], syncRows = [], onUpdateIndex, indexUpdate = 'idle', approvals = [], onShowApproval, extra, working, onLater, teamMember, onOpenTeam, ctl, head, filter: filterOnProp = true, done: doneOn = true, scoreTab, beforeWork, afterWork, memberLook = false, emptyHint, only, touch = false }: {
+export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wide = false, canShowChild, canOpenMember = true, remote = false, readOnly = false, onShowChild, onShowQuestion, onWriteAbout, onWriteAboutCard, onThread, threadRowKey = null, onPadStatus, onPadAdd, onPadRemove, loadDay, onDropOwed, loadDays, taskRows = [], onOpenTask, syncRows = [], approvals = [], onShowApproval, extra, working, onLater, teamMember, onOpenTeam, ctl, head, filter: filterOnProp = true, done: doneOn = true, scoreTab, beforeWork, afterWork, memberLook = false, emptyHint, only, touch = false }: {
   /** The phone's sheet (telefon-ajanda-duzen C1, size `column` only): rows carry no buttons (no
    *  gutter, no hover strip, no filter); a swipe left writes about a row and a long press opens its
    *  own menu (phoneRowMenu). Absent: the Mac's column, unchanged. */
@@ -158,10 +143,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
   readOnly?: boolean;
   taskRows?: OwnerInboxRow[];
   onOpenTask?: (slug: string) => void;
-  recallRows?: OwnerInboxRow[];
   syncRows?: OwnerInboxRow[];
-  onUpdateIndex?: (row: OwnerInboxRow) => void;
-  indexUpdate?: 'idle' | 'running' | 'failed';
   approvals?: SuperApproval[];
   onShowApproval?: (key: string) => void;
   /** His "Not needed" on an unanswered line; absent = read only. */
@@ -315,7 +297,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
   };
   const groups = todayGroups({
     notepad: notepadShown, unanswered, pad, routeDone: dayData[today]?.done ?? null,
-    approvals, taskRows, recallRows, syncRows, children: state.children, now,
+    approvals, taskRows, syncRows, children: state.children, now,
     later: laterMap,
     askingSids: new Set((working?.jobs ?? []).filter((j) => j.asking).map((j) => j.sid)),
     teamToday: state.teamToday,
@@ -595,18 +577,6 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
           line={backLine ?? superApprovalSentence(ap, t)}
           chips={<span className="super-agenda-chip" data-kind="approval">{t('super.jobs.chip.approval')}</span>}
           time="" onPress={onShowApproval ? () => onShowApproval(ap.key) : undefined} onHover={lh} touch={touchOf(e, a)}
-        />
-      );
-    }
-    if (e.kind === 'recall' && e.inbox) {
-      const r = e.inbox;
-      const line = indexStopLine(parseStopDetail(r.detail), t);
-      return (
-        <AgendaRowView
-          key={e.key} menuOpen={laterMenu?.key === e.key} mark={markQ} entry={e} actions={a} size={size} label={line} line={backLine}
-          chips={<span className="super-agenda-chip" data-kind="recall" data-state={indexUpdate}>{t(indexUpdate === 'running' ? 'super.agenda.index.running' : indexUpdate === 'failed' ? 'super.agenda.index.failed' : 'aiteam.inbox.update-index')}</span>}
-          time={rowTime(e.at)}
-          onPress={onUpdateIndex && indexUpdate !== 'running' ? () => onUpdateIndex(r) : undefined} onHover={lh} touch={touchOf(e, a)}
         />
       );
     }

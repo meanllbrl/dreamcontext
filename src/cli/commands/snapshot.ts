@@ -95,8 +95,6 @@ import {
   BRIEFING_TASKS_L1, BRIEFING_OBJECTIVES_L1, BRIEFING_DEMOTION_RANKS,
   type DemotableSectionId, type NeverEvictSectionId, type BriefingSectionId,
 } from '../../lib/snapshot-caps.js';
-import { e5WarningLine } from '../../lib/embeddings/health.js';
-import { embeddingCacheUsable } from '../../lib/embeddings/store.js';
 
 /**
  * Default line cap when inlining pinned knowledge into the auto-context snapshot.
@@ -2082,9 +2080,6 @@ export function measureSnapshot(
     );
   }
   parts.push('');
-  // A broken e5 is never silent (plan anlamca-arama-geri C2): one line, model first, then this vault's index.
-  const e5Line = e5WarningLine(root, undefined, embeddingCacheUsable(root));
-  if (e5Line) parts.push(e5Line, '');
   flushPinned('awareness');
 
   // dreamcontext Apps: ONE line, this project's apps by slug and name plus counts (no state), ≤300 bytes.

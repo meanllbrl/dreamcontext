@@ -37,7 +37,7 @@ interface Bookmark {
 }
 
 /** Mirrors `recall_mode` in `_dream_context/state/.sleep.json` (default 'haiku'). */
-export type RecallMode = 'haiku' | 'raw' | 'hybrid' | 'off';
+export type RecallMode = 'haiku' | 'raw' | 'off';
 
 export interface SleepState {
   /** The exact persisted ledger — the sum of finalized session scores. */
@@ -112,11 +112,7 @@ export function useSleep() {
   });
 }
 
-/**
- * The vault's effective recall mode (default 'haiku'), shared by the search
- * surfaces so they can reflect it — notably: when it's 'hybrid', search runs
- * BM25+dense locally and the Haiku "Intelligent" toggle is redundant (hidden).
- */
+/** The vault's effective recall mode (default 'haiku'). */
 export function useRecallMode(): RecallMode {
   const { data } = useSleep();
   return data?.recall_mode ?? 'haiku';

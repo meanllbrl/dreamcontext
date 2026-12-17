@@ -143,18 +143,32 @@ describe('GET /api/sleep — the score and the ledger', () => {
 describe('PATCH /api/sleep — recall_mode + debt', () => {
   it('accepts a valid recall_mode, persists it, and records a field change', async () => {
     const { res, status, body } = makeRes();
-    await handleSleepUpdate(makePatchReq({ recall_mode: 'hybrid' }), res, {}, contextRoot);
+    await handleSleepUpdate(makePatchReq({ recall_mode: 'raw' }), res, {}, contextRoot);
     expect(status()).toBe(200);
-    expect(body().recall_mode).toBe('hybrid');
+    expect(body().recall_mode).toBe('raw');
 
     const state = readSleepState(contextRoot);
-    expect(state.recall_mode).toBe('hybrid');
+    expect(state.recall_mode).toBe('raw');
     const change = state.dashboard_changes.find((c) => c.field?.includes('recall_mode'));
     expect(change).toBeDefined();
-    expect(change?.fields).toContainEqual({ field: 'recall_mode', from: 'haiku', to: 'hybrid' });
+    expect(change?.fields).toContainEqual({ field: 'recall_mode', from: 'haiku', to: 'raw' });
   });
 
-  it.each(['haiku', 'raw', 'hybrid', 'off'] as const)('accepts recall_mode=%s', async (mode) => {
+  it('refuses the retired hybrid mode (400), and a stored hybrid reads as haiku on GET', async () => {
+    const patch = makeRes();
+    await handleSleepUpdate(makePatchReq({ recall_mode: 'hybrid' }), patch.res, {}, contextRoot);
+    expect(patch.status()).toBe(400);
+    expect(patch.body().error).toBe('invalid_value');
+
+    // A brain written by an older build still holds `hybrid` on disk.
+    writeSleepState(contextRoot, { ...readSleepState(contextRoot), recall_mode: 'hybrid' as never });
+    const get = makeRes();
+    await handleSleepGet({} as any, get.res, {}, contextRoot);
+    expect(get.status()).toBe(200);
+    expect(get.body().recall_mode).toBe('haiku');
+  });
+
+  it.each(['haiku', 'raw', 'off'] as const)('accepts recall_mode=%s', async (mode) => {
     const { res, status, body } = makeRes();
     await handleSleepUpdate(makePatchReq({ recall_mode: mode }), res, {}, contextRoot);
     expect(status()).toBe(200);

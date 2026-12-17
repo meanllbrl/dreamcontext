@@ -43,20 +43,15 @@ import { resolveBrainSyncToken, resolveBrainSyncEnabled } from '../../lib/git-sy
 import { isPerProjectToken } from '../../lib/git-sync/token-fallback.js';
 import { renderBrainSyncResult } from '../../cli/commands/brain.js';
 import { buildCorpusCached } from '../../lib/recall-corpus-cache.js';
-import { embeddingCacheUsable } from '../../lib/embeddings/store.js';
-import { recallCloudStatus } from '../../lib/recall-cloud-config.js';
-import { spawnCloudIndexRefresh } from '../../lib/recall-cloud-index-spawn.js';
 import { claudeInstalled } from '../../lib/claude-launch.js';
 import { envTextTool } from '../../lib/tool-text.js';
 import { agentSessionOf } from '../../lib/agent-filing-guard.js';
-import { registerRecallCloudCommands } from '../../cli/commands/recall-cloud.js';
 import { loadProjectVocabulary, auditCorpus, ensureTaxonomyFile, taxonomyAuditable } from '../../lib/taxonomy.js';
 import { runTaxonomyFix, isFixExcluded } from '../../cli/commands/taxonomy.js';
 import {
   specialistDispatchTable,
   renderDispatchTable,
   createPhaseTimer,
-  spawnEmbeddingRefresh,
   readTaskQueueDepth,
   isSyncAuthFailure,
   isTokenRefused,
@@ -1670,40 +1665,11 @@ export function registerSleepCommand(program: Command): void {
       }
       timer.lap('sync');
 
-      // Post-sleep embedding refresh (decision-embedding-layer: "eager during
-      // sleep"). Sleep just rewrote the corpus — the moment the mtime pre-filter
-      // is most likely to hide something — so run a FORCE refresh (content hash
-      // fully authoritative). Gated on an EXISTING cache: a vault that never
-      // enabled hybrid recall must never cold-start a 113 MB model download from
-      // `sleep done`. Best-effort by the same discipline as the syncs above.
-      //
-      // SL-11 — DETACHED, like the cloud refresh below: `sleep done` used to wait
-      // seconds on model load and embedding. The child runs the same forced
-      // refresh (`embed refresh --force --if-present`) and waits for the cache
-      // lock itself; recall refreshes lazily per query in the meantime.
-      try {
-        if (embeddingCacheUsable(root) && spawnEmbeddingRefresh(dirname(root))) {
-          info(chalk.dim('Embedding index refresh started in the background.'));
-        }
-      } catch (err) {
-        warn(`Embedding refresh: skipped — ${(err as Error).message ?? err}`);
-      }
-      timer.lap('embeddings');
-
-      // Cloud index refresh: only for a vault that consented to a cloud tier, detached and never
-      // awaited (the child enforces the throttle and the rolling spend cap itself).
-      try {
-        const spawned = spawnCloudIndexRefresh(root, 'sleep');
-        if (spawned.spawned) info(chalk.dim('Cloud recall index refresh started in the background.'));
-      } catch (err) {
-        warn(`Cloud index refresh: skipped — ${(err as Error).message ?? err}`);
-      }
-
       // The recall judge's "needed when" lines for new or changed files: one detached Haiku writer,
       // only where the judge runs (a judged mode, Claude, never under Codex or Antigravity).
       try {
         const mode = resolveRecallMode(root);
-        const judged = (mode === 'haiku' || mode === 'hybrid') && process.env.DREAMCONTEXT_RECALL_JUDGE !== 'off'
+        const judged = mode === 'haiku' && process.env.DREAMCONTEXT_RECALL_JUDGE !== 'off'
           && envTextTool() === null && agentSessionOf(process.env) !== 'codex' && agentSessionOf(process.env) !== 'brain-mcp'
           && claudeInstalled();
         if (judged) {
@@ -2037,7 +2003,7 @@ export function registerSleepCommand(program: Command): void {
 
 // ─── Recall Command ───────────────────────────────────────────────────────
 
-export const RECALL_MODES = ['haiku', 'raw', 'hybrid', 'off'] as const;
+export const RECALL_MODES = ['haiku', 'raw', 'off'] as const;
 export type RecallMode = typeof RECALL_MODES[number];
 
 /**
@@ -2050,7 +2016,9 @@ export type RecallMode = typeof RECALL_MODES[number];
 export function resolveRecallMode(root: string): RecallMode {
   const env = process.env.DREAMCONTEXT_RECALL_MODE;
   if (env && (RECALL_MODES as readonly string[]).includes(env)) return env as RecallMode;
-  return readSleepState(root).recall_mode ?? 'haiku';
+  const stored: unknown = readSleepState(root).recall_mode;
+  // `hybrid` (the dense e5 and cloud modes, gone since 17 Dec) and anything unknown read as the default.
+  return typeof stored === 'string' && (RECALL_MODES as readonly string[]).includes(stored) ? stored as RecallMode : 'haiku';
 }
 
 /** Whether the question field is on when a vault sets nothing (off until the exam shows a gain). */
@@ -2081,29 +2049,21 @@ export function recallQuestionsWeight(env: NodeJS.ProcessEnv = process.env, fall
 export function registerRecallCommand(program: Command): void {
   const recall = program
     .command('recall')
-    .description('Control memory recall mode (haiku / raw / hybrid / off)');
+    .description('Control memory recall mode (haiku / raw / off)');
 
   recall
     .command('status')
     .description('Show current recall mode')
     .action(() => {
       const root = ensureContextRoot();
-      const state = readSleepState(root);
-      const mode = state.recall_mode ?? 'haiku';
+      const mode = resolveRecallMode(root);
       const labels: Record<RecallMode, string> = {
         haiku: `${chalk.green('haiku')} — a free local search, then Haiku picks the files each prompt needs`,
         raw: `${chalk.yellow('raw')} — BM25 keyword search only (no LLM call)`,
-        hybrid: `${chalk.cyan('hybrid')} — BM25 + dense embeddings (the vault's tier); on Claude, Haiku then picks the files each prompt needs (Codex and Antigravity: no model call)`,
         off: `${chalk.red('off')} — memory recall disabled`,
       };
       console.log(header('Memory Recall'));
       console.log(`  Mode: ${labels[mode]}`);
-      if (mode === 'hybrid') {
-        const cloud = recallCloudStatus(root);
-        const flag = cloud.consentSurface === 'dashboard' ? ' — granted from the dashboard' : '';
-        const stale = cloud.consent === 're-consent-required' ? ' — re-consent required' : '';
-        console.log(`  Tier: ${cloud.tier}${flag}${stale} (see \`dreamcontext recall cloud status\`)`);
-      }
     });
 
   recall
@@ -2140,17 +2100,6 @@ export function registerRecallCommand(program: Command): void {
     });
 
   recall
-    .command('hybrid')
-    .description('BM25 + dense embeddings on the vault tier; on Claude, Haiku then picks the files (no model call under Codex or Antigravity)')
-    .action(() => {
-      const root = ensureContextRoot();
-      const state = readSleepState(root);
-      state.recall_mode = 'hybrid';
-      writeSleepState(root, state);
-      success('Recall mode set to hybrid — BM25 + dense RRF fusion (experimental; falls back to BM25 if the embedding model is unavailable)');
-    });
-
-  recall
     .command('questions [action]')
     .description('The question field: judged recall also searches each file\'s "needed when" lines (on | off | fill | status; default status)')
     .action(async (action?: string) => {
@@ -2177,11 +2126,4 @@ export function registerRecallCommand(program: Command): void {
       console.log(`  ${recallQuestionsOn(root) ? chalk.green('on') : chalk.dim('off')}; ${pending} file(s) without lines for their current version (\`dreamcontext recall questions fill\`)`);
     });
 
-  registerRecallCloudCommands(recall, {
-    setHybrid: (root) => {
-      const state = readSleepState(root);
-      state.recall_mode = 'hybrid';
-      writeSleepState(root, state);
-    },
-  });
 }

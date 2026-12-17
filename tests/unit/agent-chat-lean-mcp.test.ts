@@ -26,7 +26,7 @@ const fakeHome = vi.hoisted(() => {
 
 const state = vi.hoisted(() => ({
   modelOnDisk: false,
-  vaultMode: 'haiku' as 'haiku' | 'raw' | 'hybrid' | 'off',
+  vaultMode: 'haiku' as 'haiku' | 'raw' | 'off',
   transcripts: new Set<string>(),
   embedCalls: 0,
   releaseEmbed: null as null | (() => void),

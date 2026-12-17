@@ -28,14 +28,6 @@ export const E5_MODEL_FILES: readonly ModelFileRule[] = [
   { file: 'tokenizer.json', minBytes: 1 * KB },
 ];
 
-/** voyage-4-nano q8 (real: graph 268 KB + external data 422 MB, tokenizer 9 MB, config 1.2 KB). */
-export const NANO_MODEL_FILES: readonly ModelFileRule[] = [
-  { file: 'onnx/model_quantized.onnx', minBytes: 1 * KB },
-  { file: 'onnx/model_quantized.onnx_data', minBytes: 1 * MB },
-  { file: 'tokenizer.json', minBytes: 1 * KB },
-  { file: 'config.json', minBytes: 2, json: true },
-];
-
 export interface ModelFilesCheck {
   /** Every file is there and passes its check: usable offline. */
   ok: boolean;

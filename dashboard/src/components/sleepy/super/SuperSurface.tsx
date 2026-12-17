@@ -34,10 +34,8 @@ import { cardGlyph } from '../../../lib/cardMention';
 import { BrandMark } from '../../brand/BrandMark';
 import { useTaskList } from '../../../hooks/useTasks';
 import { useWhiteboardList } from '../../../hooks/useWhiteboards';
-import { findAgent, useAgents, useAnswerInbox, useOwnerInbox } from '../../../hooks/useAgents';
+import { findAgent, useAgents, useOwnerInbox } from '../../../hooks/useAgents';
 import { AgentAvatar } from '../../agents/AgentAvatar';
-import { INDEX_KEY, useCloudIndexStatus } from '../../../hooks/useCloudRecall';
-import { useQueryClient } from '@tanstack/react-query';
 import { useAutomations } from '../../../hooks/useAutomations';
 import { requestOpenAgents } from '../../../lib/openAgents';
 import { superApprovals, showApprovalRow, agendaApprovals as agendaApprovalRows, showMemberApproval } from './superApprovals';
@@ -1505,19 +1503,8 @@ export function SuperSurface(props: SuperSurfaceProps) {
   const inboxRows = useOwnerInbox().data ?? [];
   // A member's page lists only its own task waits (another member's never shows here).
   const taskRows = inboxRows.filter((r) => r.kind.startsWith('task-') && (!member || r.agent === member.slug));
-  // The cloud recall index stopped updating (owner 2026-11-12): never silent, his Update runs it.
-  const recallRows = member ? [] : inboxRows.filter((r) => r.kind === 'recall-index-stopped');
   // The 24-hour brain sync stopped on him (a conflict, a scrub block): told here, it closes itself.
   const syncRows = member ? [] : inboxRows.filter((r) => r.kind === 'brain-sync-paused');
-  const answerInbox = useAnswerInbox();
-  // After his press the row stays until the build lands (the inbox poll then drops it): it says the
-  // update runs, or that it failed, never a button that seems to do nothing.
-  const [indexPressed, setIndexPressed] = useState(false);
-  const indexRun = useCloudIndexStatus(indexPressed && recallRows.length > 0).data;
-  const queryClient = useQueryClient();
-  const indexUpdate: 'idle' | 'running' | 'failed' = answerInbox.isPending || (indexPressed && indexRun?.state === 'building')
-    ? 'running'
-    : answerInbox.isError || (indexPressed && (indexRun?.state === 'error' || !!indexRun?.lastError)) ? 'failed' : 'idle';
   // What waits for his approval on this Mac (owner 2026-11-06): asked here, on the main Super's
   // screen, never only on the AI Team page. A member's own stage has its own band.
   const teamAgents = useAgents({ enabled: !member }).data;
@@ -1625,10 +1612,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
       onThread={pressThreadRow}
       threadRowKey={threadRowKey}
       taskRows={taskRows}
-      recallRows={recallRows}
       syncRows={syncRows}
-      indexUpdate={indexUpdate}
-      onUpdateIndex={remote ? undefined : (r) => { setIndexPressed(true); answerInbox.mutate({ id: r.id, action: 'update-index' }, { onSuccess: () => queryClient.invalidateQueries({ queryKey: INDEX_KEY }) }); }}
       approvals={agendaApprovals}
       onShowApproval={showApproval}
       onOpenTask={(slug) => emitInstance(bus, 'dreamcontext-agent-open-page', { page: 'tasks', id: slug })}

@@ -8,7 +8,6 @@ import {
   refreshEmbeddings, embeddingCacheExists, embeddingCacheUsable, embeddingCacheChunkCount,
   embeddingCacheCoversType, TYPE_COVERAGE_MIN,
 } from '../../src/lib/embeddings/store.js';
-import { rrfFuse, relativeFuse, denseRank, hybridSearch, ADAPTIVE_RAW_CUTOFF } from '../../src/lib/embeddings/hybrid.js';
 import { buildFields, type CorpusDoc } from '../../src/lib/recall.js';
 import { rewriteE5 } from './_shard-fixture.js';
 
@@ -21,7 +20,6 @@ vi.mock('../../src/lib/embeddings/embedder.js', () => ({
   embedPassages: vi.fn(),
   embedQuery: vi.fn(),
 }));
-import { embedPassages, embedQuery } from '../../src/lib/embeddings/embedder.js';
 
 /** Deterministic fake embedding: 4 dims derived from text length + first chars. */
 function fakeVec(text: string): Float32Array {
@@ -152,7 +150,7 @@ describe('embeddings store (incremental refresh)', () => {
     expect(embeddingCacheChunkCount(root)).toBe(first!.index.chunks.length);
 
     // Stale cache from a PRIOR model: the file still exists, but it is NOT usable
-    // (hybridReady must fall back to BM25 instead of forcing a full inline re-index).
+    // (a reader must fall back rather than force a full inline re-index).
     rewriteE5(root, () => false, (m) => { (m.meta as { model: string }).model = 'OLD/stale-model'; });
     expect(embeddingCacheExists(root)).toBe(true);   // still on disk
     expect(embeddingCacheUsable(root)).toBe(false);  // but not usable → BM25 fallback
@@ -233,141 +231,6 @@ describe('embeddings store (incremental refresh)', () => {
     const p1 = writeDocFile('a', 'alpha '.repeat(150));
     const res = await refreshEmbeddings(root, [makeDoc({ slug: 'a', path: p1, body: 'alpha '.repeat(150) })], async () => null);
     expect(res).toBeNull();
-  });
-});
-
-describe('fusion math', () => {
-  it('rrfFuse: plain RRF sums 1/(k+rank) across lists', () => {
-    const fused = rrfFuse([['a', 'b'], ['b', 'a']], 60);
-    expect(fused.get('a')).toBeCloseTo(1 / 61 + 1 / 62);
-    expect(fused.get('b')).toBeCloseTo(1 / 62 + 1 / 61);
-  });
-
-  it('rrfFuse: weights scale each list contribution', () => {
-    const fused = rrfFuse([['a'], ['b']], 60, [0.6, 0.4]);
-    expect(fused.get('a')).toBeCloseTo(0.6 / 61);
-    expect(fused.get('b')).toBeCloseTo(0.4 / 61);
-  });
-
-  it('relativeFuse: preserves margins — a decisive channel winner stays on top', () => {
-    // BM25 sees a decisive winner (10 vs 1); dense mildly prefers the loser.
-    const fused = relativeFuse(
-      new Map([['winner', 10], ['loser', 1]]),
-      new Map([['loser', 0.9], ['winner', 0.85]]),
-      0.1,
-    );
-    expect(fused.get('winner')!).toBeGreaterThan(fused.get('loser')!);
-  });
-
-  it('denseRank: doc score is the MAX over its chunk vectors', () => {
-    const q = new Float32Array([1, 0, 0, 0]);
-    const index = {
-      dims: 4,
-      chunks: [
-        { docKey: 'k/a', seq: 0, hash: 'h1', vector: new Float32Array([0.2, 0.9, 0, 0]) },
-        { docKey: 'k/a', seq: 1, hash: 'h2', vector: new Float32Array([0.95, 0.1, 0, 0]) },
-        { docKey: 'k/b', seq: 0, hash: 'h3', vector: new Float32Array([0.5, 0.5, 0, 0]) },
-      ],
-    };
-    const ranked = denseRank(q, index, 10);
-    expect(ranked[0].docKey).toBe('k/a');
-    expect(ranked[0].sim).toBeCloseTo(0.95);
-  });
-});
-
-describe('hybridSearch invariants', () => {
-  let root: string;
-
-  beforeEach(() => {
-    root = mkdtempSync(join(tmpdir(), 'dc-hybrid-'));
-    vi.mocked(embedPassages).mockImplementation(async (texts: string[]) => texts.map(fakeVec));
-    vi.mocked(embedQuery).mockImplementation(async (text: string) => fakeVec(text));
-  });
-  afterEach(() => {
-    rmSync(root, { recursive: true, force: true });
-    vi.mocked(embedPassages).mockReset();
-    vi.mocked(embedQuery).mockReset();
-  });
-
-  function corpusOnDisk(): CorpusDoc[] {
-    const mk = (slug: string, body: string): CorpusDoc => {
-      const path = join(root, `${slug}.md`);
-      writeFileSync(path, body);
-      return makeDoc({ slug, path, body, title: slug.replace(/-/g, ' ') });
-    };
-    return [
-      mk('alpha-engine', 'The alpha engine handles BM25 ranking and scoring. ' + 'ranking detail '.repeat(60)),
-      mk('beta-cache', 'The beta cache stores content hashes for chunks. ' + 'cache detail '.repeat(60)),
-      // Weak one-off term overlap ("ranking") so pin-guard tests get a scored
-      // runner-up while alpha-engine stays the decisive winner.
-      mk('gamma-notes', 'Unrelated notes about deployment pipelines and release ranking. ' + 'deploy detail '.repeat(60)),
-    ];
-  }
-
-  it('raw `score` on every hit is byte-identical to the BM25 value (decoupling invariant)', async () => {
-    const corpus = corpusOnDisk();
-    const { bm25Search, docKey } = await import('../../src/lib/recall.js');
-    const bm25 = bm25Search('alpha engine bm25 ranking', corpus, 10);
-    const rawByKey = new Map(bm25.map((h) => [docKey(h.doc), h.score]));
-
-    const hybrid = await hybridSearch('alpha engine bm25 ranking', corpus, root, 10);
-    expect(hybrid.length).toBeGreaterThan(0);
-    for (const h of hybrid) {
-      const raw = rawByKey.get(docKey(h.doc)) ?? 0;
-      expect(h.score).toBe(raw);
-    }
-  });
-
-  it('falls back to plain BM25 order when the query embedder is unavailable', async () => {
-    const corpus = corpusOnDisk();
-    vi.mocked(embedQuery).mockResolvedValue(null);
-    const { bm25Search, docKey } = await import('../../src/lib/recall.js');
-    const bm25 = bm25Search('alpha engine ranking', corpus, 10);
-    const hybrid = await hybridSearch('alpha engine ranking', corpus, root, 10);
-    expect(hybrid.map((h) => docKey(h.doc))).toEqual(bm25.map((h) => docKey(h.doc)));
-    expect(hybrid.map((h) => h.rankScore)).toEqual(bm25.map((h) => h.rankScore));
-  });
-
-  it('exposes the tuned adaptive cutoff', () => {
-    expect(ADAPTIVE_RAW_CUTOFF).toBe(18);
-  });
-
-  it('pin guard: a decisive BM25 rankScore margin holds rank 1 in the RRF zone', async () => {
-    const corpus = corpusOnDisk();
-    const { bm25Search, docKey } = await import('../../src/lib/recall.js');
-    // Query in the unconfident zone (short corpus bodies keep raw scores low)
-    // where BM25's top-1 margin is decisive.
-    const query = 'alpha engine ranking';
-    const bm25 = bm25Search(query, corpus, 10);
-    // Only meaningful when BM25 is both unconfident (RRF zone) and internally
-    // decisive — assert the fixture actually exercises that path.
-    const topRaw = Math.max(0, ...bm25.map((h) => h.score));
-    expect(topRaw).toBeLessThan(ADAPTIVE_RAW_CUTOFF);
-    expect(bm25[0].rankScore / bm25[1].rankScore).toBeGreaterThanOrEqual(1.35);
-
-    // Adversarial dense: the query vector matches the OTHER docs' chunks best.
-    const other = corpus.filter((d) => d.slug !== 'alpha-engine');
-    vi.mocked(embedQuery).mockImplementation(async () => fakeVec(other[0].body));
-
-    const hybrid = await hybridSearch(query, corpus, root, 10);
-    expect(docKey(hybrid[0].doc)).toBe(docKey(bm25[0].doc));
-  });
-
-  it('dense channel excludes changelog docs; BM25 still surfaces them', async () => {
-    const q = new Float32Array([1, 0, 0, 0]);
-    const mkChunk = (dk: string, v: number[]) => ({ docKey: dk, seq: 0, hash: dk, vector: new Float32Array(v) });
-    const index = {
-      dims: 4,
-      chunks: [
-        mkChunk('changelog/changelog#2026-01-01-x-1', [1, 0, 0, 0]), // perfect dense match
-        mkChunk('knowledge/canonical', [0.9, 0.1, 0, 0]),
-      ],
-    };
-    // denseRank itself is type-blind…
-    expect(denseRank(q, index, 10)[0].docKey).toBe('changelog/changelog#2026-01-01-x-1');
-    // …the exclusion is applied by hybridSearch/denseSearch via DENSE_EXCLUDED_TYPES.
-    const { DENSE_EXCLUDED_TYPES } = await import('../../src/lib/embeddings/hybrid.js');
-    expect(DENSE_EXCLUDED_TYPES).toContain('changelog');
   });
 });
 
@@ -581,57 +444,5 @@ describe('the cache snapshot is memoised by mtime but never goes stale', () => {
     await refreshEmbeddings(root, [makeDoc({ slug: 'b', path: path2, body: 'second body' })], fakeEmbed, { additive: true });
     expect(embeddingCacheChunkCount(root)).toBe(2);
     expect(embeddingCacheUsable(root)).toBe(true);
-  });
-});
-
-describe('fusion v3 helpers', () => {
-  const doc = (slug: string, type: CorpusDoc['type'] = 'knowledge'): CorpusDoc =>
-    makeDoc({ slug, path: `/x/${slug}.md`, type, body: `${slug} body` });
-  const hit = (d: CorpusDoc, score: number, rankScore: number) => ({ doc: d, score, rankScore, snippet: '' });
-  const a = doc('a'), b = doc('b'), c = doc('c');
-  const byKey = new Map([a, b, c].map((d) => [`${d.type}/${d.slug}`, d]));
-  const base = {
-    rawCutoff: 18, rrfK: 60, rrfBm25Weight: 0.6, relativeLambda: 0.1, pinMargin: 1.35, aggregation: 'max' as const,
-    secondWeight: 0, priorGamma: 0, changelogFactor: 0.85, denseGate: null, langWeights: null, rerank: null,
-  };
-
-  it('fuseCandidates matches the legacy adaptive switch: a decisive BM25 top-1 is pinned below the cutoff', async () => {
-    const { fuseCandidates } = await import('../../src/lib/embeddings/hybrid.js');
-    const bm25 = [hit(a, 5, 10), hit(b, 3, 5)];
-    const dense = [{ docKey: 'knowledge/b', sim: 0.9 }, { docKey: 'knowledge/a', sim: 0.1 }, { docKey: 'knowledge/c', sim: 0.05 }];
-    const dense40 = { ...base, rrfBm25Weight: 0.4 }; // dense-leaning, so the pin is what decides
-    const out = fuseCandidates(bm25, dense, dense40, { byKey, now: new Date() });
-    expect(out[0].key).toBe('knowledge/a'); // margin 2.0 ≥ 1.35 → pinned
-    expect(fuseCandidates(bm25, dense, { ...dense40, pinMargin: 0 }, { byKey, now: new Date() })[0].key).toBe('knowledge/b');
-    expect(out.map((e) => e.key)).toContain('knowledge/c');
-  });
-
-  it('fuseCandidates drops keys whose doc is not in the corpus', async () => {
-    const { fuseCandidates } = await import('../../src/lib/embeddings/hybrid.js');
-    const out = fuseCandidates([hit(a, 5, 5)], [{ docKey: 'knowledge/ghost', sim: 0.99 }], base, { byKey, now: new Date() });
-    expect(out.map((e) => e.key)).toEqual(['knowledge/a']);
-  });
-
-  it('shouldSkipDense: sure, lead, and no gate', async () => {
-    const { shouldSkipDense } = await import('../../src/lib/embeddings/hybrid.js');
-    const gate = { rawSure: 24, rawLead: 12, leadRatio: 1.25 };
-    expect(shouldSkipDense([hit(a, 30, 30)], gate)).toBe(true);
-    expect(shouldSkipDense([hit(a, 13, 13), hit(b, 5, 5)], gate)).toBe(true);
-    expect(shouldSkipDense([hit(a, 13, 6), hit(b, 5, 5)], gate)).toBe(false);
-    expect(shouldSkipDense([hit(a, 30, 30)], null)).toBe(false);
-  });
-
-  it('denseRankAgg: max+second lifts a doc with two relevant chunks over a single lucky one', async () => {
-    const { denseRankAgg } = await import('../../src/lib/embeddings/hybrid.js');
-    const v = (x: number) => new Float32Array([x, Math.sqrt(1 - x * x), 0, 0]);
-    const index = { dims: 4, chunks: [
-      { docKey: 'knowledge/a', seq: 0, hash: 'h1', vector: v(0.9) },
-      { docKey: 'knowledge/b', seq: 0, hash: 'h2', vector: v(0.92) },
-      { docKey: 'knowledge/b', seq: 1, hash: 'h3', vector: v(0.1) },
-      { docKey: 'knowledge/a', seq: 1, hash: 'h4', vector: v(0.85) },
-    ] };
-    const q = new Float32Array([1, 0, 0, 0]);
-    expect(denseRankAgg(q, index, 5, 'max', 0)[0].docKey).toBe('knowledge/b');
-    expect(denseRankAgg(q, index, 5, 'max+second', 0.5)[0].docKey).toBe('knowledge/a');
   });
 });

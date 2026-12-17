@@ -1,13 +1,10 @@
 import { AGENT_CHAT_ENV, FIRST_READ_ENV } from '../../lib/automations/types.js';
 import { QUICK_RECALL_SCOPE, QUICK_RECALL_SCOPE_ENV, quickReadable } from '../../lib/whiteboards/quick-readable.js';
 import { Command } from 'commander';
-import { request as httpRequest } from 'node:http';
-import { listVaults } from '../../lib/vaults.js';
-import { appChatField } from '../../lib/apps/tools.js';
-import { judgeFor, resolveRecallServerPort } from './hook.js';
+import { judgeFor } from './hook.js';
 import { agentJudgedRecall, type AgentJudged } from '../../lib/recall-agent-judged.js';
 import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, statSync, writeFileSync, unlinkSync } from 'node:fs';
-import { join, dirname, resolve as resolvePath } from 'node:path';
+import { join, dirname } from 'node:path';
 import chalk from 'chalk';
 import { confirm, input } from '@inquirer/prompts';
 import { ensureContextRoot } from '../../lib/context-path.js';
@@ -23,15 +20,6 @@ import {
   type CorpusType,
   type RecallHit,
 } from '../../lib/recall.js';
-import {
-  hybridSearch,
-  hybridReady,
-  hybridNotReadyReason,
-  type FallbackReason,
-  type HybridNotReadyReason,
-  type RecallTiming,
-} from '../../lib/embeddings/hybrid.js';
-import { resolvePromptTier, type RecallTier } from '../../lib/recall-cloud-config.js';
 import { buildCorpusCached } from '../../lib/recall-corpus-cache.js';
 import { resolveRecallMode } from './sleep.js';
 import {
@@ -301,81 +289,6 @@ function recallFederated(
   if (staleNote) console.log(chalk.dim(staleNote));
 }
 
-const NOT_READY_TEXT: Record<HybridNotReadyReason, (tier: RecallTier) => string> = {
-  spawned_session: () => 'cloud recall is off inside a spawned session.',
-  daily_cap: () => 'the daily cloud query cap is reached.',
-  re_consent_required: () => 'cloud recall needs re-consent (the disclosure or eligible types changed): run `dreamcontext recall cloud status`.',
-  no_key: () => 'cloud recall is consented but no recall key is set: run `dreamcontext recall cloud key set`.',
-  no_index: (tier) => `${tier} recall is enabled but its index is not built yet: run \`dreamcontext recall cloud index\`.`,
-  no_local_model: () => 'cloud-index recall needs the voyage-4-nano query model on disk, which is not downloaded yet.',
-  not_warmed: () => '',
-};
-
-/**
- * Why a selected hybrid mode did not run hybrid, as one dim stderr line (never stdout, so `--json` /
- * `--plain` stay clean). A cloud tier says which prerequisite is missing; otherwise it is the local
- * warm-up hint.
- */
-export function hybridNotReadyNote(
-  root: string,
-  resolved: { tier: RecallTier; downgraded: null | 'spawned_session' | 'daily_cap' | 'env_override' },
-  home?: string,
-): string {
-  const localHint = 'hybrid recall selected but not warmed — using BM25. Run `dreamcontext embed refresh` to enable it.';
-  const cloudReason = NOT_READY_TEXT[hybridNotReadyReason(root, resolved, home)](resolved.tier);
-  return cloudReason ? `${cloudReason} ${localHint}` : localHint;
-}
-
-const FALLBACK_TEXT: Partial<Record<FallbackReason, string>> = {
-  bm25_confident: 'BM25 was already confident, so the dense channel was skipped',
-};
-
-/**
- * After a hybrid search: say so whenever a fallback served the query: a cloud tier that could not
- * answer (or skipped dense), or the local tier landing on BM25. A recorded fallback is never silent.
- */
-export function cloudFallbackNote(timing: RecallTiming): string | null {
-  if (timing.fallback === 'none') return null;
-  if (timing.tier === 'local' && timing.querySource !== 'none') return null;
-  const served = timing.querySource === 'none' ? 'BM25' : timing.querySource === 'e5' ? 'local e5' : timing.querySource;
-  const why = FALLBACK_TEXT[timing.fallback] ?? timing.fallback.replace(/_/g, ' ');
-  return `${timing.tier} recall: ${why} — served by ${served}.`;
-}
-
-/**
- * The hybrid search `memory recall` runs for the current vault: BM25+dense over the cached corpus, with the
- * project's alias groups, at `tier` (hybridSearch caps it at what the vault consented to). The CLI runs it
- * in-process; the dashboard server runs the same function for it (POST /api/recall/prompt, `kind: 'query'`)
- * with the query model and the index already loaded.
- */
-export async function hybridVaultSearch(
-  root: string,
-  query: string,
-  topK: number,
-  types: CorpusType[] | undefined,
-  minLevel: number | undefined,
-  tier: RecallTier,
-  home?: string,
-): Promise<{ hits: RecallHit[]; corpusSize: number; timing: RecallTiming }> {
-  const corpus = buildCorpusCached(root, {
-    ...(types ? { types } : {}),
-    ...(minLevel ? { minLevel } : {}),
-  });
-  const timing: RecallTiming = { tier: 'local', querySource: 'none', fallback: 'none' };
-  const hits = await hybridSearch(query, corpus, root, topK, { collapseFamilies: true, aliasGroups: aliasGroups(loadProjectVocabulary(root)), tier, timing, ...(home ? { home } : {}) });
-  return { hits, corpusSize: corpus.length, timing };
-}
-
-/** One `memory recall` hit as the server sends it: exactly what the CLI prints and filters on. */
-export interface WireQueryHit {
-  score: number;
-  rankScore: number;
-  snippet: string;
-  /** Files of the same task folded under this hit (absent from an older server). */
-  family?: number;
-  doc: Pick<CorpusDoc, 'type' | 'path' | 'relPath' | 'slug' | 'title' | 'description' | 'tags' | 'product' | 'level' | 'federated'>;
-}
-
 /**
  * ` (+N more files of this task)` when recall folded a task's other matching files (its assets, an
  * archived copy) under this hit, so a match that lives only in a plan draft is never hidden without a
@@ -383,97 +296,6 @@ export interface WireQueryHit {
  */
 export function familyNote(h: Pick<RecallHit, 'family'>): string {
   return h.family ? `  (+${h.family} more file${h.family === 1 ? '' : 's'} of this task)` : '';
-}
-
-export function toWireQueryHit(h: RecallHit): WireQueryHit {
-  const d = h.doc;
-  return {
-    score: h.score,
-    rankScore: h.rankScore,
-    snippet: h.snippet,
-    ...(h.family ? { family: h.family } : {}),
-    doc: {
-      type: d.type, path: d.path, relPath: d.relPath, slug: d.slug, title: d.title, description: d.description, tags: d.tags,
-      ...(d.product !== undefined ? { product: d.product } : {}),
-      ...(d.level !== undefined ? { level: d.level } : {}),
-      ...(d.federated !== undefined ? { federated: d.federated } : {}),
-    },
-  };
-}
-
-function fromWireQueryHit(w: WireQueryHit): RecallHit {
-  const doc = { ...w.doc, body: '', tokens: [], tokenSet: new Set<string>(), termFreq: new Map<string, number>() } as CorpusDoc;
-  const hit: RecallHit = { doc, score: w.score, rankScore: w.rankScore, snippet: w.snippet };
-  if (typeof w.family === 'number' && w.family > 0) hit.family = w.family;
-  return hit;
-}
-
-/**
- * How long `memory recall` waits for the app's server. Its first query after a start loads the query
- * model (~1-2 s); a cloud tier may spend its 3.5 s stage budget. Past this the CLI searches itself.
- */
-export const QUERY_VIA_SERVER_TIMEOUT_MS = 6000;
-
-/**
- * Ask the running app's server to run {@link hybridVaultSearch} for this vault. Null on any miss (no server,
- * another vault, an older server without `kind: 'query'`, not ready there, a timeout, a malformed answer):
- * the caller then searches in-process, exactly as before. Never throws.
- */
-export function queryViaServer(
-  root: string,
-  query: string,
-  topK: number,
-  types: CorpusType[] | undefined,
-  minLevel: number | undefined,
-  tier: RecallTier,
-  opts: { port?: number; timeoutMs?: number; home?: string } = {},
-): Promise<{ hits: RecallHit[]; corpusSize: number; timing: RecallTiming } | null> {
-  const port = opts.port ?? resolveRecallServerPort(process.env, opts.home);
-  const timeoutMs = opts.timeoutMs ?? QUERY_VIA_SERVER_TIMEOUT_MS;
-  let vault: string | null = null;
-  try {
-    const projectRoot = resolvePath(dirname(root));
-    vault = listVaults(opts.home).find((v) => resolvePath(v.path) === projectRoot)?.name ?? null;
-  } catch { /* unregistered: the server's own vault must then be this one */ }
-  const body = JSON.stringify({
-    kind: 'query', prompt: query, root, tier, topK,
-    ...(types ? { types } : {}),
-    ...(minLevel ? { minLevel } : {}),
-    ...appChatField(),
-  });
-  return new Promise((resolveQuery) => {
-    let settled = false;
-    const done = (v: { hits: RecallHit[]; corpusSize: number; timing: RecallTiming } | null) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolveQuery(v);
-    };
-    const timer = setTimeout(() => { req.destroy(); done(null); }, timeoutMs);
-    const headers: Record<string, string | number> = { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) };
-    if (vault) headers['x-dreamcontext-vault'] = vault;
-    const req = httpRequest({ host: '127.0.0.1', port, path: '/api/recall/prompt', method: 'POST', headers }, (res) => {
-      let data = '';
-      res.setEncoding('utf-8');
-      res.on('data', (c: string) => { data += c; });
-      res.on('end', () => {
-        if (res.statusCode !== 200) return done(null);
-        try {
-          const parsed = JSON.parse(data) as { kind?: unknown; hits?: unknown; corpusSize?: unknown; timing?: unknown };
-          // An older server answers this body as a prompt recall: no `kind` echo, so it is not ours.
-          if (parsed.kind !== 'query' || !Array.isArray(parsed.hits) || typeof parsed.corpusSize !== 'number') return done(null);
-          const timing = parsed.timing as RecallTiming | null;
-          if (!timing || typeof timing.fallback !== 'string' || typeof timing.tier !== 'string') return done(null);
-          done({ hits: (parsed.hits as WireQueryHit[]).map(fromWireQueryHit), corpusSize: parsed.corpusSize, timing });
-        } catch {
-          done(null);
-        }
-      });
-      res.on('error', () => done(null));
-    });
-    req.on('error', () => done(null));
-    req.end(body);
-  });
 }
 
 const PICK_LABEL: Record<number, string> = { 2: 'must', 1: 'helps', 0.5: 'related' };
@@ -492,9 +314,8 @@ async function printJudgedRecall(
     console.error(chalk.dim(`  (--judge: no judge in this tool or recall mode "${mode}"; plain search below)`));
     return false;
   }
-  const tier = mode === 'hybrid' ? resolvePromptTier(root).tier : 'local';
   const { whenLinesLookup } = await import('../../lib/when-lines.js');
-  const r = await agentJudgedRecall(root, query, { tier, ...(types ? { types } : {}), ...(minLevel ? { minLevel } : {}), whenLines: whenLinesLookup(root) });
+  const r = await agentJudgedRecall(root, query, { ...(types ? { types } : {}), ...(minLevel ? { minLevel } : {}), whenLines: whenLinesLookup(root) });
   if (r.outcome !== 'picked') {
     console.error(chalk.dim(`  (--judge: ${r.outcome.replace(/_/g, ' ')}${r.cause ? ` (${r.cause})` : ''}; plain search below)`));
     return false;
@@ -536,14 +357,7 @@ async function printJudgedRecall(
   return true;
 }
 
-/**
- * The current vault's own recall, in the vault's recall mode (the SAME source of truth the hook and
- * the dashboard read): hybrid BM25+dense fusion when it is selected AND already warm, else plain BM25.
- * `hybridReady` guarantees `memory recall` never blocks on a first-time download or index build. Every
- * hybrid shortfall (not ready, or a fallback inside the search) is one dim stderr line, so `--json` /
- * `--plain` stdout stays clean and BM25 is never served silently. With the app running, the hybrid search
- * runs in its server, which keeps the query model, the index and the corpus warm.
- */
+/** The current vault's own recall: BM25 over the cached corpus, with the project's alias groups. */
 async function currentVaultRecall(
   root: string,
   query: string,
@@ -551,29 +365,11 @@ async function currentVaultRecall(
   types: CorpusType[] | undefined,
   minLevel: number | undefined,
 ): Promise<{ hits: RecallHit[]; corpusSize: number }> {
-  const mode = resolveRecallMode(root);
-  // The tier comes from the vault's own consent (spawned sessions and the daily cap downgrade it);
-  // hybridSearch re-derives it, so this can only ever ask for less than consent allows.
-  const resolved = resolvePromptTier(root);
-  const useHybrid = hybridReady(root, mode, resolved.tier);
-  if (mode === 'hybrid' && !useHybrid) {
-    console.error(chalk.dim(`  (${hybridNotReadyNote(root, resolved)})`));
-  }
-  if (!useHybrid) {
-    const corpus = buildCorpusCached(root, {
-      ...(types ? { types } : {}),
-      ...(minLevel ? { minLevel } : {}),
-    });
-    return { hits: bm25Search(query, corpus, topK, { collapseFamilies: true, aliasGroups: aliasGroups(loadProjectVocabulary(root)) }), corpusSize: corpus.length };
-  }
-  const remote = process.env.DREAMCONTEXT_RECALL_VIA_SERVER === '0'
-    ? null
-    : await queryViaServer(root, query, topK, types, minLevel, resolved.tier);
-  const { hits, corpusSize, timing } = remote ?? await hybridVaultSearch(root, query, topK, types, minLevel, resolved.tier);
-  const note = cloudFallbackNote(timing);
-  if (note) console.error(chalk.dim(`  (${note})`));
-  if (process.env.DREAMCONTEXT_RECALL_TIMING === '1') console.error(JSON.stringify({ ...timing, viaServer: remote !== null }));
-  return { hits, corpusSize };
+  const corpus = buildCorpusCached(root, {
+    ...(types ? { types } : {}),
+    ...(minLevel ? { minLevel } : {}),
+  });
+  return { hits: bm25Search(query, corpus, topK, { collapseFamilies: true, aliasGroups: aliasGroups(loadProjectVocabulary(root)) }), corpusSize: corpus.length };
 }
 
 /**
@@ -994,12 +790,8 @@ export function registerMemoryCommand(program: Command): void {
         const federated = explicitVaults.length > 0 || !!opts.connected || !!opts.allVaults;
         if (opts.judge && (federated || thisVaultOnly)) console.error(chalk.dim('  (--judge reads this vault only; the ranked list below)'));
         else if (opts.judge && await printJudgedRecall(root, query, types, minLevel, pictures, opts)) return;
-        // A hybrid vault answers for itself first (see recallFederated's `localHits`); a BM25 vault
-        // stays inside the one BM25 merge, byte-identical to before.
-        const ownHits = async (): Promise<RecallHit[] | undefined> =>
-          resolveRecallMode(root) === 'hybrid' ? (await currentVaultRecall(root, query, topK, types, minLevel)).hits : undefined;
         if (explicitVaults.length > 0 || opts.connected || opts.allVaults) {
-          recallFederated(root, query, topK, types, minLevel, opts, await ownHits(), pictures);
+          recallFederated(root, query, topK, types, minLevel, opts, undefined, pictures);
           return;
         }
 
@@ -1022,7 +814,7 @@ export function registerMemoryCommand(program: Command): void {
         // An app's chat stays in this project: its listed verb runs with no card, and reaching a
         // peer's brain is what `--connected` raises one for.
         if (connectedTargets.length > 1 && !thisVaultOnly && !(process.env[AGENT_CHAT_ENV] ?? '').startsWith('app-')) {
-          recallFederated(root, query, topK, types, minLevel, { ...opts, connected: true }, await ownHits(), pictures);
+          recallFederated(root, query, topK, types, minLevel, { ...opts, connected: true }, undefined, pictures);
           return;
         }
 

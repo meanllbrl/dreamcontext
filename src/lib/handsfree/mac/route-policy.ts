@@ -173,12 +173,6 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'PUT /api/sleep/auto': allow(PROJECT_WRITE),
   'POST /api/sleep/auto/cancel': allow(PROJECT_WRITE),
 
-  // Local embeddings
-  'GET /api/embeddings/status': agnostic('read: whether the local model is installed; side-effect free'),
-  'POST /api/embeddings/download': deny(INSTALL),
-  'GET /api/embeddings/index/status': allow(READ),
-  'POST /api/embeddings/index': allow('builds this project\'s local recall index (no network)'),
-
   // Core and knowledge
   'GET /api/core': allow(READ),
   'GET /api/core/people': allow(READ),
@@ -204,18 +198,10 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/recall': allow('a recall query over this project; side-effect free'),
   'POST /api/agents/work/select': deny('laptop-only: a member\'s hook asks the running app'),
   'POST /api/recall/prompt': deny('laptop-only: an agent hook on this Mac hands its prompt recall to the running app (the phone has GET /api/recall)'),
-  'GET /api/recall/options': deny(SETTINGS),
   // Memory version (plan hafiza-v2-ayar): the requires bar reads it on every surface; the move is pressed in Settings.
   'GET /api/memory/version': allow(READ),
   'POST /api/memory/v2': deny(SETTINGS),
   'POST /api/memory/v2/claim': deny(SETTINGS),
-  'GET /api/recall/cloud/status': deny(SETTINGS),
-  'POST /api/recall/cloud/key': deny(SECRET),
-  'POST /api/recall/cloud/key/copy-voice': deny(SECRET),
-  'POST /api/recall/cloud/enable': deny(SETTINGS),
-  'POST /api/recall/cloud/disable': deny(SETTINGS),
-  'POST /api/recall/cloud/index': deny(SETTINGS),
-  'GET /api/recall/cloud/index/status': deny(SETTINGS),
 
   // Brain sync (the Brain page reads; every write stays on the laptop)
   'POST /api/brain/auth/device/start': deny(SIGN_IN),

@@ -1,10 +1,9 @@
 /**
- * AC2 (plan anlamca-arama-geri): a broken e5 is never silent, and a repair clears it.
+ * AC2 (plan anlamca-arama-geri): a broken e5 is recorded, and a repair clears it.
  *   (a) the seam throws at tokenize (the 30 Nov failure), in process;
  *   (b) a damaged model file with a usable vault index, through the real built CLI.
- * Each: `embed refresh` alone records `broken`, the SessionStart line says so, `doctor`'s e5 check fails with
- * the cause; after the repair one refresh brings both health files back to `ok` and the line is gone.
- * The turn's `keyword search · e5 broken` label is tests/unit/recall-turn-e5.test.ts.
+ * Each: `embed refresh` alone records `broken` with the cause; after the repair one refresh brings both
+ * health files back to `ok`. (Since 17 Dec recall is keyword-only: no SessionStart line, no doctor e5 check.)
  * Needs the real e5 model on this machine (cloned into a scratch HOME, never touched in place); skipped elsewhere.
  * Fixture vault and texts: fictional.
  */
@@ -44,8 +43,8 @@ function vault(name: string): string {
   return project;
 }
 
-describe.skipIf(!have)('AC2: a broken e5 is recorded, said and cleared', () => {
-  it('(a) the tokenize fault: refresh records it, the line and doctor say it, a clean refresh clears it', async () => {
+describe.skipIf(!have)('AC2: a broken e5 is recorded and cleared', () => {
+  it('(a) the tokenize fault: refresh records it, a clean refresh clears it', async () => {
     const home = homeWithModel('home-a');
     const root = join(vault('vault-a'), '_dream_context');
     process.env.HOME = home;
@@ -53,11 +52,10 @@ describe.skipIf(!have)('AC2: a broken e5 is recorded, said and cleared', () => {
     const { refreshEmbeddings } = await import('../../src/lib/embeddings/store.js');
     const { buildCorpus } = await import('../../src/lib/recall.js');
     const health = await import('../../src/lib/embeddings/health.js');
-    const { checkE5 } = await import('../../src/lib/embeddings/e5-check.js');
 
-    // A healthy index first (the vault had hybrid recall before the break).
+    // A healthy index first.
     expect(await refreshEmbeddings(root, buildCorpus(root))).not.toBeNull();
-    expect(health.e5WarningLine(root)).toBeNull();
+    expect(health.readVaultHealth(root)!.state).toBe('ok');
 
     // A changed file needs a new embed (an unchanged one is reused by its hash, with no model call).
     writeFileSync(join(root, 'knowledge', 'oven-schedule.md'), '---\nname: oven-schedule\ndescription: When the ovens run\n---\nThe ovens start at four now; rye goes in first.\n');
@@ -68,10 +66,6 @@ describe.skipIf(!have)('AC2: a broken e5 is recorded, said and cleared', () => {
       expect(m.state).toBe('broken');
       expect(m.stage).toBe('passage');
       expect(m.cause).toMatch(/test fault at tokenize/);
-      expect(health.e5WarningLine(root)).toMatch(/^⚠ Semantic memory search is broken since .*test fault at tokenize.*keywords only/);
-      const check = await checkE5(root, { catchUp: () => false });
-      expect(check.state).toBe('broken');
-      expect(check.message).toMatch(/test fault at tokenize/);
     } finally {
       setEmbedderFaultForTest(null);
     }
@@ -79,7 +73,6 @@ describe.skipIf(!have)('AC2: a broken e5 is recorded, said and cleared', () => {
     expect(await refreshEmbeddings(root, buildCorpus(root))).not.toBeNull();
     expect(health.readModelHealth()!.state).toBe('ok');
     expect(health.readVaultHealth(root)!.state).toBe('ok');
-    expect(health.e5WarningLine(root)).toBeNull();
   }, 180_000);
 
   describe.skipIf(!existsSync(CLI))('(b) a damaged model file, through the built CLI', () => {
@@ -101,7 +94,7 @@ describe.skipIf(!have)('AC2: a broken e5 is recorded, said and cleared', () => {
       expect(vaultHealth().state).toBe('ok');
     }, 180_000);
 
-    it('refresh alone records broken; the snapshot line and doctor show it; one refresh after the repair clears both', () => {
+    it('refresh alone records broken; one refresh after the repair clears both', () => {
       // Damage: the weights cut to a stub (the 7 Dec failure), the vault index still usable.
       rmSync(join(home, '.dreamcontext', 'models', MODEL, 'onnx'), { recursive: true, force: true });
       mkdirSync(join(home, '.dreamcontext', 'models', MODEL, 'onnx'), { recursive: true });
@@ -113,28 +106,20 @@ describe.skipIf(!have)('AC2: a broken e5 is recorded, said and cleared', () => {
       expect(m.stage).toBe('load');
       expect(m.cause).toBeTruthy();
 
-      const snap = run('snapshot');
-      expect(snap.stdout).toMatch(/⚠ Semantic memory search is broken since/);
-
-      const doc = run('doctor', '--json');
-      expect(doc.stdout).toMatch(/e5/);
-      expect(doc.stdout).toMatch(/broken|damaged|missing/i);
-
       // Repair: the real weights back, then one refresh.
       copyFileSync(join(REAL_MODEL, 'onnx', 'model_quantized.onnx'), onnx(), constants.COPYFILE_FICLONE);
       const fixed = run('embed', 'refresh');
       expect(fixed.status, fixed.stderr).toBe(0);
       expect(modelHealth().state).toBe('ok');
       expect(vaultHealth().state).toBe('ok');
-      expect(run('snapshot').stdout).not.toMatch(/Semantic memory search is broken/);
     }, 300_000);
 
-    it('no model and no index: off, and no line', () => {
+    it('no model and no index: the snapshot writes no health record', () => {
       const bare = join(base, 'home-off');
       mkdirSync(bare, { recursive: true });
       const p = vault('vault-off');
       const r = spawnSync(process.execPath, [CLI, 'snapshot'], { cwd: p, encoding: 'utf8', timeout: 60_000, env: { ...process.env, HOME: bare, DREAMCONTEXT_VERSION_CHECK: '0', DREAMCONTEXT_BRAIN_SYNC: '0' } });
-      expect(r.stdout).not.toMatch(/Semantic memory search is broken/);
+      expect(r.status, r.stderr).toBe(0);
       expect(existsSync(join(bare, '.dreamcontext', 'embeddings', 'health.json'))).toBe(false);
     }, 60_000);
   });

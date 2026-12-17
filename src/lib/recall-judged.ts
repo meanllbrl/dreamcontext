@@ -1,10 +1,10 @@
 /**
  * Per-message recall, the measured "combined setting" (owner, 16 Nov: "Tamam bunu da uygula"):
  *
- *   1. Candidates, free, on this Mac: BM25 + a dense ranking (local e5; the cloud index when the vault
- *      opted into a cloud tier), the union of each one's top 25 over the turn, plus each one's top 10
- *      over the turn and the owner's previous turn.
- *   2. Passage: per candidate, the section the dense search ranks best (e5 first), else the words' best.
+ *   1. Candidates, free, on this Mac: BM25's top 25 over the turn, plus its top 10 over the turn and the
+ *      owner's previous turn. (The dense e5 and cloud channels left recall on 17 Dec: measured, neither
+ *      added a needed file, in one language or across languages.)
+ *   2. Passage: per candidate, the section the words match best.
  *   3. Judge: ONE Haiku call reads the previous turn, the turn, every candidate with its "needed when"
  *      lines, and writes a reason per pick; must (2) and confident (1) picks are delivered.
  *   4. A judge that fails or passes {@link JUDGE_TIMEOUT_MS} never blocks: the caller falls back.
@@ -17,19 +17,12 @@
  * Measured on super/hafiza-uc-ayar (scripts/memory-eval/free-path/settings.ts, list u25p10, e5 passage,
  * confidence prompt, deliver >= 1): 34-35/57 owner must files, 79-81% precision, silent 7-8/9.
  */
-import type { RecallTier } from './recall-cloud-config.js';
 import { bm25Search, docKey, queryTermCount, strongRecallHit, tokenize, type CorpusDoc, type QuestionField } from './recall.js';
 import { blockDate, headingPathAt } from './recall-sections.js';
 import { loadStatuses } from './overrides.js';
 import { isTerminal, type StatusDef } from './task-status.js';
 import type { E5State } from './embeddings/health.js';
-import { chunkDoc, type Chunk } from './embeddings/chunker.js';
-import { pickBestChunkLexical } from './embeddings/egress-rules.js';
-import { embedQuery } from './embeddings/embedder.js';
-import { DENSE_EXCLUDED_TYPES, HOOK_MAX_INLINE_EMBED, cloudTierReady, localReady } from './embeddings/hybrid.js';
-import { isNanoDownloaded, nanoEmbedQuery } from './embeddings/nano.js';
-import { embeddingCacheUsable, refreshEmbeddings, type DenseIndex } from './embeddings/store.js';
-import { loadVectorIndex } from './embeddings/vector-store.js';
+import { chunkDoc, pickBestChunkLexical, type Chunk } from './embeddings/chunker.js';
 import {
   DELIVER_MIN, JUDGE_TIMEOUT_MS, decide, pickPrompt, runJudge, searchPrompt,
   type JudgeCandidate, type JudgeDecision, type LateJudgeCall, type PickLevel, type RunJudgeOpts, type WhenLinesOf,
@@ -49,11 +42,13 @@ const PASSAGE_CHARS = 600;
 /** BM25 depth before the pattern filter (as the eval ranked). */
 const BM25_DEPTH = 450;
 
+/**
+ * The wire's channel field. This build always sends 'none' (keywords only); 'e5' and 'voyage' are still read
+ * from a server older than 17 Dec, when the dense channels left recall.
+ */
 export type DenseChannel = 'e5' | 'voyage' | 'none';
 
 export interface ShortlistOpts {
-  /** The vault's prompt tier: a cloud tier ranks the dense channel from the cloud index when it is ready. */
-  tier?: RecallTier;
   home?: string;
   now?: Date;
   /** Leaves a file out of the candidates (the eval's turn-time rule; the hook passes none). */
@@ -67,9 +62,7 @@ export interface ShortlistOpts {
   withPatterns?: boolean;
   /**
    * A per-message turn: set ONLY by the turn callers (the hook in-process, the dashboard's shortlist route,
-   * the recall worker). It is the e5 gate (plan anlamca-arama-geri C1, D5): without it (an agent's judged
-   * search) or on a cloud tier, the shortlist is the keyword-only one the installed cut built since 30 Nov,
-   * with no model loaded.
+   * the recall worker). A turn's list is scoped by its event paths and may skip the judge (weak turn).
    */
   turn?: boolean;
   /**
@@ -80,57 +73,12 @@ export interface ShortlistOpts {
   coreIds?: ReadonlySet<string>;
 }
 
-/**
- * e5's few additions to a turn's list (plan anlamca-arama-geri D1, D7). e5 never re-orders or replaces the
- * keyword list: union of keywords and e5 grew the judge's list from 24 to 45 and cost the second repo 4-5 pts of useful
- * share, and capping a fused list lost needed files. Replayed offline on both repos (15 Dec), 5 additions on
- * every turn held 2 more needed dreamcontext files and 14 more useful second-repo files than keywords alone, at +5
- * candidates; adding only when keywords found nothing strong changed nothing (1-2 such turns in 80).
- */
-export const E5_TURN_ADD = 5;
-
-/**
- * e5 on the per-message turn (plan anlamca-arama-geri D9/D10): on only when the paid measurement on both
- * repos showed it catches more needed files without costing useful share, tokens or time. Off, every
- * `judgeShortlist` path is the installed cut's keyword-only shortlist and no model loads on a turn.
- * Off since the 15 Dec measurement (tmp/olcum/anlamca-arama/RESULTS.md): the second repo caught more right files, but
- * its child and member turns grew past +15 % recall tokens and dreamcontext caught no more needed files.
- */
-export const HOOK_DENSE_E5: boolean = false;
-
-/** Test seam: the turn rule's tests run it with the gate on (it ships off). Never read from env. */
-let denseE5ForTest: boolean | null = null;
-export function setHookDenseE5ForTest(on: boolean | null): void {
-  denseE5ForTest = on;
-}
-
-/** The three raw ranked lists of one turn. */
+/** The two raw ranked lists of one turn. */
 export interface TurnLists {
   /** Keyword (BM25) keys over the turn. */
   words: string[];
   /** Keyword keys over the turn + the previous turn. */
   wordsPrev: string[];
-  /** e5 keys over the turn (empty when e5 did not run). */
-  dense: string[];
-}
-
-/**
- * The turn's candidate keys: the keyword lists exactly as shipped (turn top 25, then turn + previous top 10,
- * in that order), then up to {@link E5_TURN_ADD} e5 keys neither list holds and that are not a finished
- * task (36 finished tasks delivered, 0 needed). The keyword channel keeps finished tasks.
- */
-export function turnCandidateKeys(l: TurnLists, isTerminalKey: (key: string) => boolean, add: number = E5_TURN_ADD): string[] {
-  const out = [...new Set([...l.words.slice(0, LIST_MAIN), ...l.wordsPrev.slice(0, LIST_PREV)])];
-  const have = new Set(out);
-  let added = 0;
-  for (const key of l.dense) {
-    if (added >= add) break;
-    if (have.has(key) || isTerminalKey(key)) continue;
-    out.push(key);
-    have.add(key);
-    added++;
-  }
-  return out;
 }
 
 /**
@@ -171,15 +119,13 @@ export interface ShortlistScope {
 
 export interface Shortlist {
   /**
-   * Candidate keys in judge order. A turn: BM25 turn top 25, BM25 prev top 10, then e5's few additions
-   * ({@link turnCandidateKeys}). A cloud tier: dense turn top 25, BM25 turn top 25, dense prev top 10,
-   * BM25 prev top 10.
+   * Candidate keys in judge order: BM25 turn top 25, then BM25 turn + previous top 10.
    */
   keys: string[];
-  /** Strong candidates (each channel's top 3, turn and turn + previous; never an e5 addition). */
+  /** Strong candidates (the top 3 over the turn and over turn + previous). */
   strong: string[];
   channel: DenseChannel;
-  /** e5's state on this call (embeddings/health.ts); absent on a shortlist from an older server. */
+  /** e5's state on this call: always 'off' from this build; an older server may send 'ok' or 'broken'. */
   e5?: E5State;
   /** Every key's doc and passage, in `keys` order (pairs, so it survives JSON with its order). */
   docs: [string, ShortlistDoc][];
@@ -188,7 +134,7 @@ export interface Shortlist {
   scope?: ShortlistScope;
   /**
    * A per-message turn with nothing worth a judge: no keyword hit passes the injection gate (a status or greeting
-   * turn: "devam et", "ne durumdayız", "selam"), no cloud channel and no record chain. The judge is skipped
+   * turn: "devam et", "ne durumdayız", "selam"), and no record chain. The judge is skipped
    * ({@link judgedRecall}). Absent off a turn and from an older server (the judge then runs, as before).
    */
   weak?: boolean;
@@ -255,20 +201,6 @@ export function shortlistFromWire(raw: unknown): Shortlist | null {
   return { keys: s.keys, strong: s.strong, channel: s.channel, ...e5, docs, ms: typeof s.ms === 'number' ? s.ms : 0, ...scope, ...(s.weak === true ? { weak: true } : {}) };
 }
 
-/** Best-section similarity per doc over one dense index. */
-function denseSims(index: DenseIndex | null, qv: Float32Array | null): Map<string, { sim: number; seq: number }> {
-  const best = new Map<string, { sim: number; seq: number }>();
-  if (!index || !qv || qv.length !== index.dims) return best;
-  for (const c of index.chunks) {
-    let dot = 0;
-    const v = c.vector;
-    for (let i = 0; i < v.length; i++) dot += v[i] * qv[i];
-    const cur = best.get(c.docKey);
-    if (!cur || dot > cur.sim) best.set(c.docKey, { sim: dot, seq: c.seq });
-  }
-  return best;
-}
-
 /** Patterns arrive through their own block; never a recall candidate. */
 export function isPattern(doc: CorpusDoc): boolean {
   return doc.relPath.replace(/\\/g, '/').startsWith('knowledge/patterns/');
@@ -302,17 +234,10 @@ export function isRecallNoise(doc: CorpusDoc): boolean {
     || p.startsWith('state/.session-digests/') || doc.slug.startsWith('digest#');
 }
 
-/** What {@link judgeTurnLists} found: the turn's lists, the cloud channel's own lists, passages and e5's state. */
+/** What {@link judgeTurnLists} found: the turn's keyword lists and their scores and sections. */
 export interface TurnParts {
   lists: TurnLists;
-  /** The cloud index's ranking over the turn and over turn + previous (a cloud tier only). */
-  cloud: string[];
-  cloudPrev: string[];
-  channel: DenseChannel;
-  /** The best chunk per doc (cloud first, then e5): the passage the judge reads. */
-  seq: Map<string, number>;
-  e5: E5State;
-  /** A finished task (done- or cancelled-kind under the vault's own statuses): never an e5 addition. */
+  /** A finished task (done- or cancelled-kind under the vault's own statuses). */
   isTerminalKey: (key: string) => boolean;
   /** The keyword channel's raw score per key over the turn (the event scope's relevance floor reads it). */
   wordScores: Map<string, number>;
@@ -322,11 +247,7 @@ export interface TurnParts {
   wordStrong: boolean;
 }
 
-/**
- * The raw lists of one turn. e5 runs (refresh, query embed, ranking, passages) only when the e5 gate holds:
- * a turn caller's `turn`, {@link HOOK_DENSE_E5} and the local tier (plan anlamca-arama-geri D5). Every
- * other call is the installed cut's keyword-only search, with no model loaded.
- */
+/** The raw keyword lists of one turn. No model is loaded and nothing leaves this computer. */
 export async function judgeTurnLists(query: string, prev: string | null, corpus: CorpusDoc[], root: string, o: ShortlistOpts = {}): Promise<TurnParts> {
   const byKey = new Map(corpus.map((d) => [docKey(d), d]));
   const ok = (d: CorpusDoc | undefined): d is CorpusDoc => !!d && (o.withPatterns || (!isPattern(d) && !isRuleRecord(d))) && !isRecallNoise(d) && !(o.exclude?.(d) ?? false);
@@ -349,55 +270,6 @@ export async function judgeTurnLists(query: string, prev: string | null, corpus:
   // A long file is judged by its best block too: its whole-file score is diluted by its length (section-level search).
   const wordStrong = wordHits.some((h) => strongRecallHit({ ...h, score: Math.max(h.score, h.sectionScore ?? 0) }, qTerms));
 
-  const excluded = new Set(DENSE_EXCLUDED_TYPES);
-  const ranked = (sims: Map<string, { sim: number; seq: number }>): string[] => [...sims]
-    .filter(([k]) => { const d = byKey.get(k); return ok(d) && !excluded.has(d.type); })
-    .sort((x, y) => y[1].sim - x[1].sim).map(([k]) => k);
-  let channel: DenseChannel = 'none';
-  let cloud: string[] = [];
-  let cloudPrev: string[] = [];
-  let dense: string[] = [];
-  const seq = new Map<string, number>();
-  const tier = o.tier ?? 'local';
-
-  // The cloud channel, as shipped.
-  if (tier !== 'local' && cloudTierReady(tier, root, false, o.home) && isNanoDownloaded(o.home)) {
-    const index = loadVectorIndex(root, 'voyage-4');
-    const qv = index ? await nanoEmbedQuery(query, { home: o.home }).catch(() => null) : null;
-    if (index && qv) {
-      const sims = denseSims(index, qv);
-      cloud = ranked(sims);
-      for (const [k, sim] of sims) seq.set(k, sim.seq);
-      if (q2) {
-        const qv2 = await nanoEmbedQuery(q2, { home: o.home }).catch(() => null);
-        if (qv2) cloudPrev = ranked(denseSims(index, qv2));
-      }
-      channel = 'voyage';
-    }
-  }
-
-  // e5, behind its gate. Its state on this call comes from this call's own result.
-  let e5: E5State = 'off';
-  if (o.turn && (denseE5ForTest ?? HOOK_DENSE_E5) && tier === 'local') {
-    if (localReady(root)) {
-      const [refreshed, qv] = await Promise.all([
-        refreshEmbeddings(root, corpus, undefined, { additive: true, waitForLock: false, maxInlineEmbed: HOOK_MAX_INLINE_EMBED }).catch(() => null),
-        embedQuery(query).catch(() => null),
-      ]);
-      e5 = refreshed && qv ? 'ok' : 'broken';
-      if (refreshed && refreshed.index.chunks.length && qv) {
-        const sims = denseSims(refreshed.index, qv);
-        dense = ranked(sims);
-        // The passage: e5's best chunk (measured: as good as voyage's).
-        for (const [k, sim] of sims) seq.set(k, sim.seq);
-        channel = 'e5';
-      }
-    } else if (embeddingCacheUsable(root)) {
-      // An index and no usable model: the model files are missing or damaged.
-      e5 = 'broken';
-    }
-  }
-
   let defs: StatusDef[] | null = null;
   const isTerminalKey = (key: string): boolean => {
     const d = byKey.get(key);
@@ -405,13 +277,10 @@ export async function judgeTurnLists(query: string, prev: string | null, corpus:
     defs ??= loadStatuses(root);
     return isTerminal(defs, d.status);
   };
-  return { lists: { words, wordsPrev, dense }, cloud, cloudPrev, channel, seq, e5, isTerminalKey, wordScores, sections, wordStrong };
+  return { lists: { words, wordsPrev }, isTerminalKey, wordScores, sections, wordStrong };
 }
 
-/**
- * The candidates of one turn. Free: no network (a cloud tier's query runs on the local nano model), no
- * download, no full index build (an e5 refresh embeds at most {@link HOOK_MAX_INLINE_EMBED} chunks).
- */
+/** The candidates of one turn. Free: no network, no download, no model. */
 export async function judgeShortlist(query: string, prev: string | null, corpus: CorpusDoc[], root: string, o: ShortlistOpts = {}): Promise<Shortlist> {
   // Memory V1 (plan hafiza-v2-ayar): 8a99127b4's shortlist (no event scope, no chains, no weak-turn skip).
   if (!isMemoryV2(root)) return await v1.judgeShortlist(query, prev, corpus as unknown as Parameters<typeof v1.judgeShortlist>[2], root, o as unknown as v1.ShortlistOpts) as unknown as Shortlist;
@@ -419,18 +288,8 @@ export async function judgeShortlist(query: string, prev: string | null, corpus:
   const p = await judgeTurnLists(query, prev, corpus, root, o);
   const { words, wordsPrev } = p.lists;
   const top = (lists: string[][]): string[] => [...new Set(lists.flatMap((l) => l.slice(0, STRONG_PER_CHANNEL)))];
-  let keys: string[];
-  let strong: string[];
-  if (p.channel === 'voyage') {
-    keys = [...new Set([...p.cloud.slice(0, LIST_MAIN), ...words.slice(0, LIST_MAIN), ...p.cloudPrev.slice(0, LIST_PREV), ...wordsPrev.slice(0, LIST_PREV)])];
-    strong = top([p.cloud, words, p.cloudPrev, wordsPrev]);
-  } else {
-    // The keyword lists as shipped, then e5's few additions (never "strong": the skip rule stays the keywords').
-    keys = p.channel === 'e5' && o.turn
-      ? turnCandidateKeys(p.lists, p.isTerminalKey)
-      : [...new Set([...words.slice(0, LIST_MAIN), ...wordsPrev.slice(0, LIST_PREV)])];
-    strong = top([words, wordsPrev]);
-  }
+  let keys = [...new Set([...words.slice(0, LIST_MAIN), ...wordsPrev.slice(0, LIST_PREV)])];
+  let strong = top([words, wordsPrev]);
   const byKey = new Map(corpus.map((d) => [docKey(d), d]));
   // Plan hafiza-yeni-yon C5: a turn's candidates are scoped by its event paths (all three turn callers come
   // through here); with no confident scope they are the list above minus superseded and core ids.
@@ -456,14 +315,13 @@ export async function judgeShortlist(query: string, prev: string | null, corpus:
     if (!d) continue;
     const chain = chains.get(k);
     const m = d.memory;
-    const seq = p.seq.get(k) ?? null;
-    const sec = seq === null ? p.sections.get(k) ?? null : null;
+    const sec = p.sections.get(k) ?? null;
     const writtenAt = chain ? undefined : writtenAtOf(d, sec);
     docs.push([k, {
       type: d.type, path: d.path, relPath: d.relPath, slug: d.slug, title: d.title,
       description: d.description ?? '', tags: d.tags, bodyChars: d.body.length,
       // A record with a chain is read as its chain (D17): the current value, then what it replaced and why.
-      section: chain ? { heading: '', text: chain.join('\n').slice(0, PASSAGE_CHARS) } : passageOf(d, query, seq, sec),
+      section: chain ? { heading: '', text: chain.join('\n').slice(0, PASSAGE_CHARS) } : passageOf(d, query, null, sec),
       ...(writtenAt ? { writtenAt } : {}),
       ...(typeof m?.confidence === 'number' ? { confidence: m.confidence } : {}),
       ...(m?.lastConfirmedAt ? { lastConfirmedAt: m.lastConfirmedAt } : {}),
@@ -473,8 +331,8 @@ export async function judgeShortlist(query: string, prev: string | null, corpus:
   // The judge-skip rule (plan hafiza-iyilestirme step 2): measured on 190 real owner turns of 7 days it held on 22
   // (12%), every one a status or greeting turn, each saving the ~5 s judge call; on the bench's 244 memory
   // questions it held on 4: the judge picked nothing on three and one file on the fourth ("devam et düzenlemelere").
-  const weak = !!o.turn && p.channel !== 'voyage' && !p.wordStrong && chains.size === 0;
-  return { keys, strong, channel: p.channel, e5: p.e5, docs, ms: Date.now() - t0, ...(scope ? { scope } : {}), ...(weak ? { weak } : {}) };
+  const weak = !!o.turn && !p.wordStrong && chains.size === 0;
+  return { keys, strong, channel: 'none', e5: 'off', docs, ms: Date.now() - t0, ...(scope ? { scope } : {}), ...(weak ? { weak } : {}) };
 }
 
 /** The search text of a turn: his words, then the subject the turn points at (judgedRecall's rule). */

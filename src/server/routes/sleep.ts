@@ -23,8 +23,15 @@ import { isMemoryV2 } from '../../lib/memory-version.js';
 import * as v1 from '../../lib/memory-v1/routes-sleep.js';
 
 /** Allowed recall modes — mirrors RECALL_MODES in src/cli/commands/sleep.ts. */
-const RECALL_MODES = ['haiku', 'raw', 'hybrid', 'off'] as const;
+const RECALL_MODES = ['haiku', 'raw', 'off'] as const;
 type RecallMode = typeof RECALL_MODES[number];
+
+/** The stored mode as the UI should show it: a mode this build no longer has (the old `hybrid`) reads as the default. */
+function shownRecallMode(state: SleepState): Partial<Pick<SleepState, 'recall_mode'>> {
+  const m: unknown = state.recall_mode;
+  if (m === undefined) return {};
+  return { recall_mode: typeof m === 'string' && (RECALL_MODES as readonly string[]).includes(m) ? m as RecallMode : 'haiku' };
+}
 
 /** The persisted state plus the sleep score (D8) the UI levels on. */
 export interface SleepStatePayload extends SleepState {
@@ -57,6 +64,7 @@ function withEffectiveDebt(state: SleepState, contextRoot: string): SleepStatePa
   const score = currentSleepScore(contextRoot, state);
   return {
     ...state,
+    ...shownRecallMode(state),
     effective_debt: score.score,
     score: score.score,
     score_parts: score.parts,

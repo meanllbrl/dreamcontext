@@ -57,9 +57,7 @@ export async function quickRecallBlock(root: string, request: string, deadlineMs
     ]);
     const mode = resolveRecallMode(root);
     if (mode === 'off') return '';
-    // `env: {}`: the server's own env must not downgrade the tier as a spawned session's would;
-    // `viaDashboard: null`: this IS the server.
-    const r = await selectPromptRecall(words, root, mode === 'haiku' ? 'raw' : mode, { env: {}, viaDashboard: null });
+    const r = await selectPromptRecall(words, root, mode === 'haiku' ? 'raw' : mode);
     // Only the brain's shared pages (quick-readable.ts), then the hook's own gate.
     const hits = r.hits.filter((h) => quickReadable(h.doc.relPath));
     if (!recallGatePasses(hits, r.haiku, words)) return '';

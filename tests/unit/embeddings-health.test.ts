@@ -1,17 +1,16 @@
 /**
  * Plan anlamca-arama-geri C2: e5's one health state, recorded at the two roots (the embedder for model facts,
- * refreshEmbeddings for index facts), read by the SessionStart line. Fixture vaults and HOME: fictional, temp.
+ * refreshEmbeddings for index facts). Fixture vaults and HOME: fictional, temp.
  */
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import {
-  brokenE5, clearVaultHealth, e5WarningLine, modelHealthPath, readModelHealth, readVaultHealth, recordModelBroken, recordModelOk,
+  clearVaultHealth, modelHealthPath, readModelHealth, readVaultHealth, recordModelBroken, recordModelOk,
   recordVaultBroken, recordVaultOk, shortCause, vaultHealthPath,
 } from '../../src/lib/embeddings/health.js';
 import { EmbeddingLockBusyError, refreshEmbeddings } from '../../src/lib/embeddings/store.js';
-import { checkE5 } from '../../src/lib/embeddings/e5-check.js';
 import type { CorpusDoc } from '../../src/lib/recall.js';
 
 const realHome = process.env.HOME;
@@ -33,10 +32,9 @@ beforeEach(() => {
 afterAll(() => { process.env.HOME = realHome; rmSync(base, { recursive: true, force: true }); });
 
 describe('the state files', () => {
-  it('a missing file reads as not broken; the line is absent', () => {
+  it('a missing file reads as no record', () => {
     expect(readModelHealth()).toBeNull();
-    expect(brokenE5(vaultA)).toBeNull();
-    expect(e5WarningLine(vaultA)).toBeNull();
+    expect(readVaultHealth(vaultA)).toBeNull();
   });
 
   it('fail → ok → fail, keeping the first time it broke and one short cause line', () => {
@@ -45,12 +43,9 @@ describe('the state files', () => {
     expect(first).toMatchObject({ state: 'broken', stage: 'query', cause: 'Cannot read properties of undefined (reading x)' });
     recordModelBroken('query', 'again');
     expect(readModelHealth()!.at).toBe(first.at);
-    const line = e5WarningLine(vaultA)!;
-    expect(line).toMatch(/^⚠ Semantic memory search is broken since .+: again\. Memory runs on keywords only; run dreamcontext doctor\.$/);
-    expect(line.split('\n')).toHaveLength(1);
+    expect(readModelHealth()!.cause).toBe('again');
     recordModelOk('query');
     expect(readModelHealth()!.state).toBe('ok');
-    expect(e5WarningLine(vaultA)).toBeNull();
     recordModelBroken('passage', 'p');
     expect(readModelHealth()).toMatchObject({ state: 'broken', stage: 'passage' });
   });
@@ -69,32 +64,23 @@ describe('the state files', () => {
     expect(readModelHealth()!.state).toBe('ok');
   });
 
-  it('a broken model warns only in a vault with a usable index (doctor calls a vault without one off)', () => {
-    recordModelBroken('load', 'model files are missing');
-    expect(e5WarningLine(vaultA, undefined, false)).toBeNull();
-    expect(e5WarningLine(vaultA, undefined, true)).toMatch(/model files are missing/);
-    // A vault's own index record also counts only with a usable index (a failed first build, a removed index).
+  it('clearing a vault record removes it', () => {
     recordVaultBroken(vaultB, 'disk full');
-    expect(e5WarningLine(vaultB, undefined, false)).toBeNull();
-    expect(e5WarningLine(vaultB, undefined, true)).toMatch(/model files are missing/);
-    recordModelOk('load');
-    expect(e5WarningLine(vaultB, undefined, true)).toMatch(/disk full/);
+    expect(readVaultHealth(vaultB)).toMatchObject({ state: 'broken', cause: 'disk full' });
     clearVaultHealth(vaultB);
     expect(readVaultHealth(vaultB)).toBeNull();
-    expect(e5WarningLine(vaultB, undefined, true)).toBeNull();
   });
 
   it('two vaults keep their own index state; the model state is shared', () => {
     recordVaultBroken(vaultA, new Error('ENOSPC: no space left on device, write'));
     expect(readVaultHealth(vaultA)!.state).toBe('broken');
     expect(readVaultHealth(vaultB)).toBeNull();
-    expect(e5WarningLine(vaultA)).toMatch(/ENOSPC/);
-    expect(e5WarningLine(vaultB)).toBeNull();
+    expect(readVaultHealth(vaultA)!.cause).toMatch(/ENOSPC/);
     recordVaultOk(vaultA);
-    expect(e5WarningLine(vaultA)).toBeNull();
+    expect(readVaultHealth(vaultA)!.state).toBe('ok');
     recordModelBroken('load', 'model gone');
-    expect(e5WarningLine(vaultA)).toMatch(/model gone/);
-    expect(e5WarningLine(vaultB)).toMatch(/model gone/);
+    expect(readModelHealth()!.cause).toBe('model gone');
+    expect(readVaultHealth(vaultA)!.state).toBe('ok');
   });
 
   it('writes only on change, and never follows a symlink', () => {
@@ -155,15 +141,5 @@ describe('refreshEmbeddings feeds the vault state', () => {
     await expect(refreshEmbeddings(vaultA, [changed], vec)).rejects.toThrow();
     expect(readVaultHealth(vaultA)!.state).toBe('broken');
     expect(existsSync(vaultHealthPath(vaultA))).toBe(true);
-  });
-});
-
-describe('doctor in a vault without a usable index', () => {
-  it('says off and drops a leftover index record, so no SessionStart line can outlive its cause', async () => {
-    recordVaultBroken(vaultA, 'ENOSPC: no space left on device');
-    const r = await checkE5(vaultA, { catchUp: () => false });
-    expect(r.state).toBe('off');
-    expect(readVaultHealth(vaultA)).toBeNull();
-    expect(e5WarningLine(vaultA, undefined, true)).toBeNull();
   });
 });

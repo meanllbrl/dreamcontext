@@ -145,7 +145,7 @@ export async function roomRecallBlock(root: string, text: string, brainReal: str
     ]);
     const mode = resolveRecallMode(root);
     if (mode === 'off') return '';
-    const r = await selectPromptRecall(words, root, mode === 'haiku' ? 'raw' : mode, { env: {}, viaDashboard: null });
+    const r = await selectPromptRecall(words, root, mode === 'haiku' ? 'raw' : mode);
     // The filter FIRST, on the relative path; only then the absolute path for the agent to read.
     const hits = r.hits.filter((h) => quickReadable(h.doc.relPath));
     if (!recallGatePasses(hits, r.haiku, words)) return '';
