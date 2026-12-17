@@ -3,7 +3,7 @@
  * chips, Current | Replaced | All; a row opens the drawer with who wrote it and its whole history.
  * Change and Retire go through the agents' own doors; an open alert is answered in chat.
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVault } from '../../context/VaultContext';
 import { useMemoryPaths, useRecord, useRecords, type RecordDetail, type RecordRow } from '../../hooks/useMemoryView';
 import { RecordDialog, RetireDialog } from './RecordDialog';
@@ -26,6 +26,13 @@ function Drawer({ id, onChange, onRetire, onAnswer, phone, onBack }: {
 }) {
   const q = useRecord(id);
   const tree = useMemoryPaths().data;
+  // Stacked under the list (a window of 1024 px or less) the drawer opens below every row: a
+  // picked record is brought into view, or the tap would seem to do nothing.
+  const asideRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (phone || typeof window === 'undefined' || !window.matchMedia?.('(max-width: 1024px)').matches) return;
+    asideRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [id, phone]);
   const r = q.data;
   const editable = !!r && r.status === 'current' && !r.retired && (r.kind === 'fact' || r.kind === 'decision' || r.kind === 'value');
   const retirable = !!r && r.status === 'current' && !r.retired && r.kind !== 'alert';
@@ -94,7 +101,7 @@ function Drawer({ id, onChange, onRetire, onAnswer, phone, onBack }: {
       </div>
     );
   }
-  return <aside className="mv-drawer" data-testid="memory-record" aria-label="Record">{content}{acts}</aside>;
+  return <aside ref={asideRef} className="mv-drawer" data-testid="memory-record" aria-label="Record">{content}{acts}</aside>;
 }
 
 export function RecordsView({ focusId, onFocused, phone, onBack }: { focusId?: string | null; onFocused?: () => void; phone?: boolean; onBack?: () => void }) {

@@ -1,10 +1,8 @@
 /* The new memory on the Core page (plan hafiza-v2-arayuz): What the agent reads, Records, Rules,
    the record dialog and the Knowledge reach line. Tokens only; the drawing is mockups.html. */
 
-/* ── Page head (V2 only) ── */
-.mv-head { margin-bottom: var(--space-3); }
-.mv-head h1 { font: 600 22px/1.2 var(--font-family-display, inherit); margin: 0; letter-spacing: -0.01em; color: var(--color-text); }
-.mv-head p { margin: 4px 0 0; color: var(--color-text-secondary); font-size: 13.5px; }
+/* ── Page line (V2 only; the title is the shell's page bar) ── */
+.mv-lede { margin: 0 0 var(--space-3); color: var(--color-text-secondary); font-size: 13.5px; }
 
 .mv-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; background: var(--color-warning); margin-right: 4px; vertical-align: 1px; }
 .mv-meta { font-size: 12px; color: var(--color-text-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -173,9 +171,30 @@ body[data-phone] .mv-scrim { padding-top: 24px; }
 body[data-phone] .mv-ta, body[data-phone] .mv-in, body[data-phone] .mv-search input { font-size: 16px; }
 body[data-phone] .mv-kreach .mv-sp { display: none; }
 
-/* A memory view in the Core detail: its card fills the column beside the list; stacked under the
-   list (≤1024 px, a narrow window) it keeps a screen's height instead of collapsing to nothing. */
-.core-detail--mv { display: flex; min-height: 0; }
+/* A memory view in the Core detail: its card fills the column beside the list. Stacked under the
+   list (≤1024 px, a narrow window) the page is no longer one screen tall: it flows and the frame
+   scrolls it, the card grows with its rows and nothing inside scrolls on its own. (Clamped to the
+   frame, a long list squeezed the card to a sliver whose rows could not be scrolled to or clicked.)
+   `.core-page` in front: CorePage.css loads later and its `.core-detail { flex: 1 }` must not win. */
+.core-page .core-detail--mv { display: flex; min-height: 0; }
 @media (max-width: 1024px) {
-  .core-detail--mv { flex: none; height: 85vh; }
+  .core-page:has(> .core-layout > .core-detail--mv) { height: auto; }
+  .core-page .core-layout:has(> .core-detail--mv) { flex: none; }
+  .core-page .core-detail--mv { flex: none; display: block; }
+  .core-detail--mv .mv-card { height: auto; }
+  .core-detail--mv .mv-split { flex-direction: column; }
+  .core-detail--mv :is(.mv-tbl, .mv-scroll, .mv-drawer) { overflow: visible; }
+  .core-detail--mv .mv-drawer { width: auto; border-left: 0; border-top: 1px solid var(--color-border); }
+  .core-detail--mv .mv-tr--hd { position: static; }
+}
+/* A window as narrow as a phone: the record line keeps the room, the reach column goes (the
+   drawer still says where a record reaches). */
+@media (max-width: 600px) {
+  .core-detail--mv .mv-tr { grid-template-columns: 84px minmax(0, 1fr) 44px; padding-left: 14px; padding-right: 14px; }
+  .core-detail--mv .mv-tr > :nth-child(3) { display: none; }
+  .core-detail--mv .mv-tr.mv-tr--rules { grid-template-columns: minmax(0, 1fr) auto 44px; }
+  .core-detail--mv .mv-tr.mv-tr--rules > :nth-child(2) { display: none; }
+  .core-detail--mv .mv-tr.mv-tr--rules > :nth-child(3) { display: flex; max-width: 140px; }
+  .core-detail--mv .mv-search { width: 100%; }
+  .core-detail--mv .mv-dh { flex-wrap: wrap; }
 }
