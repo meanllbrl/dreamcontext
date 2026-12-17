@@ -309,7 +309,8 @@ describe('the strip answers once; the button\'s dot is in its name; ids never re
     // The card answers through the AskUserQuestion card's own host: the child's session, or one
     // message to the super (sendToSuper), and a failed send remounts the card.
     const card = read(`${superDir}/SuperQuestionCard.tsx`);
-    expect(card).toMatch(/if \(!sendToSuper\(superSession, text\)\) setAttempt\(\(a\) => a \+ 1\);/);
+    // A refused send also says it did not go (notSent, owner 2026-12-13), then remounts.
+    expect(card).toMatch(/if \(!sendToSuper\(superSession, text\)\) \{ setNotSent\(true\); setAttempt\(\(a\) => a \+ 1\); \}/);
     expect(card).not.toMatch(/\.send\(|\.steer\(/);
   });
 

@@ -76,7 +76,7 @@ import { STUDIO_CHAT_LINE } from '../lib/studio/pointer.js';
 const BRIEFING_HEAD = `# Surface: dreamcontext Chat (not a terminal)
 
 Your reply renders as markdown in the dreamcontext desktop app's Chat view, where some of
-what you write becomes a real object the user can see and click. Use it. Paths are
+what you write becomes a real object the user can see and click. Paths are
 project-relative (an absolute one costs one consent click).
 `;
 
@@ -88,7 +88,7 @@ has to be CLEARER than the words it replaces. Three things qualify: **A diagram*
 merges or loops; a 2-4 step chain is a sentence, a longer one is a \`dc-graph\` too,
 never a row of chips), **An interactive view** (filter, toggle, hover) and
 **A deck** (several screens). Never a block: a short answer, a status, a list of findings,
-a 2-4 step chain, cards holding paragraphs. Test: delete the block and keep the prose — if
+cards holding paragraphs. Test: delete the block and keep the prose — if
 nothing is lost, it was ceremony. A drawing to KEEP (board, Excalidraw file) is the \`draw\` skill.
 
 **Before you write a \`dream-html\` block, load the \`draw\` skill and read its
@@ -166,7 +166,7 @@ ${STUDIO_CHAT_LINE}
 ## \`dream-view\` — the things HTML must NOT be
 
 **A tracked metric.** If the number lives in a dreamcontext Lab insight, name the slug and we
-draw the real card — current cache, canonical render, honest "as of". Never retype tracked
+draw the real card. Never retype tracked
 figures into HTML; that forks the truth. \`view\`: \`card\` (default) or \`full\`; a breakdown
 insight also takes \`"breakdown":{"rows":"country","cols":"plan"}\`. It only READS.
 
@@ -231,7 +231,7 @@ its \`id\` when its fact changes, drop it once there is none left:
 
 **The checkout your WORK is in**, when you are standing somewhere else — in the brain repo,
 editing a linked repo's worktree. Nothing is drawn: the server checks the path, the branch chip
-follows, a banner reports it. The only way to correct that chip; never pin a branch as a tag.
+follows, a banner reports it. The only way to correct that chip.
 Withdraw it when the work moves on.
 
 \`\`\`dream-view
@@ -312,15 +312,15 @@ A script or any text over a line or two (a brief, a note) goes into a file with 
  *  the SAME audio once, then ask. The block is server-written from a bound take (agent-chat.ts). */
 const BRIEFING_VOICE_TAKE = `## A dictated message
 
-A message with \`<voice-take ref=…>\` was dictated. Nonsense, an unexpected language or a loop: run \`dreamcontext voice retry <ref>\` once first (\`--language <code>\` = the language you two speak). Act on the new text only if it reads sensibly, quoting it in one line before anything irreversible; else ask the user in one short sentence to say it again. Never act on garbled text.
+A message with \`<voice-take ref=…>\` was dictated. Nonsense, an unexpected language or a loop: run \`dreamcontext voice retry <ref>\` once first (\`--language <code>\` = the language you two speak). Act on the new text only if it reads sensibly, quoting it in one line before anything irreversible; else ask the user in one short sentence to say it again.
 
-Audio the user asks for (a spoken summary, "sesli anlat"): \`dreamcontext voice speak --file <text> --out <name>.mp3\`, dreamcontext's own voice. Never macOS \`say\` or a speech API of your own; when it fails, its reason in one line and the text instead.`;
+Audio the user asks for ("sesli anlat"): \`dreamcontext voice speak --file <text> --out <name>.mp3\`, never macOS \`say\` or another speech API; failing, its reason in one line and the text.`;
 
 /** Pictures dropped INTO the composer text, each with his words after it (owner 2026-10-27: a
  *  comment per photo that the agent could not pair). Written by composerScratch.composeInline. */
 const BRIEFING_PICTURES = `## Pictures in a message
 
-Each thing the user attached is a line of its own at the place they put it in the message, and everything after it, up to the next such line or \`[About\`/\`[Reply\` header, is what they wrote about THAT one: \`[Picture N: <path>]\` a picture, \`[Video N: <path>]\` a video, \`[Voice N: <ref>]\` a voice note whose lines under it are its spoken words (a \`<voice-take>\` block names the same ref; \`dreamcontext voice retry <ref>\` if they read as nonsense). Open each path, and answer each by its number.`;
+Each thing the user attached is a line of its own at the place they put it in the message, and everything after it, up to the next such line or \`[About\`/\`[Reply\` header, is what they wrote about THAT one: \`[Picture N: <path>]\` a picture, \`[Video N: <path>]\` a video, \`[Voice N: <ref>]\` a voice note whose lines under it are its spoken words (a \`<voice-take>\` block names the same ref). Open each path, and answer each by its number.`;
 
 export const CHAT_SURFACE_BRIEFING = `${BRIEFING_HEAD}
 ${BRIEFING_DRAW_HTML}

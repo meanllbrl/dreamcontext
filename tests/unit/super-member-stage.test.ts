@@ -282,7 +282,8 @@ describe('observed run fixes (super-members.mjs)', () => {
     expect(surface).toMatch(/const memberStageState = useMemo\(\(\) => withMissingMemberCards\(superState, memberOf\(activeSuperId\) !== null\)/);
     expect(surface).toMatch(/const stageView = memberStageState \?\? memberPlaceholder;/);
     expect(surface).toMatch(/const handedOver = superView === 'super' && !!stageView && !isMobile;/);
-    expect(surface).toMatch(/\{handedOver && stageView && \(\s*<SuperSurface/);
+    // Mounted through warmStages (2026-12, a switch keeps the stage it left mounted and hidden).
+    expect(surface).toMatch(/\{handedOver && stageView \? warmStages\(activeSuperId, \(\s*<SuperSurface/);
     // The placeholder is a view only: never written to the record store.
     expect(surface).not.toMatch(/setSuperRecordFor\([^)]*memberPlaceholder/);
   });
@@ -348,7 +349,7 @@ describe('observed run fixes (super-members.mjs)', () => {
   });
 
   it('one stage mount per super: a switch carries no cue, motion or drag into another super', () => {
-    expect(surface).toMatch(/<SuperSurface\s*\/\/[^\n]*\n\s*key=\{activeSuperId\}/);
+    expect(surface).toMatch(/<SuperSurface\s*(?:\/\/[^\n]*\n\s*)+key=\{activeSuperId\}/);
   });
 
   it('the member head gives way before the buttons: nothing in the head row overlaps', () => {
@@ -567,8 +568,8 @@ describe('the phone opens a member (super-members.mjs step i)', () => {
 
 describe('the phone mirror and the task strip look right (observed run 3)', () => {
   it("a member's mirror is named by the member: the tab title, the head's face and name, its placeholder", () => {
-    // The tab title: the member's name (main's stays "Super Agent").
-    expect(surface).toMatch(/resumePastSession\(\{ id: row\.conversationId, title: title \|\| 'Super Agent',/);
+    // The tab title: the member's name (main's is the project's main agent name, 2026-12).
+    expect(surface).toMatch(/resumePastSession\(\{ id: row\.conversationId, title: title \|\| superAgentName\(row\.vault\),/);
     // The phone head: the member's face and name when the tab on screen is a member's mirror.
     expect(surface).toMatch(/return cid \? memberMirrorsRef\.current\.get\(cid\) \?\? null : null;/);
     expect(surface).toMatch(/\{mobileMemberSlug && \(\s*<AgentAvatar of="agent" slug=\{mobileMemberSlug\}/);

@@ -367,20 +367,17 @@ describe('the surface briefing of a delegated child', () => {
   });
 
   // Owner 2026-11-22: a narrowed child never learned a server sat set up for the project. Since
-  // 2026-11-26 only the first read is narrowed; a Super child has the whole set and no such line.
-  it('a narrowed child is told which set-up servers it may ask for on its mcp card; a Super child and a normal chat are not', () => {
+  // 2026-11-26 only the first read is narrowed, and since 2026-12-08 (8108e32c8, the isolated
+  // first read) it is offered no server and granted none: no chat is told it may ask for one.
+  // A Super child and a normal chat carry the whole set. The line itself: childMcpOfferLine below.
+  it('no chat is offered set-up servers on its mcp card: the first read gets none, a Super child and a normal chat have them all', () => {
     expect(briefingOf(spawnChat({ mode: 'develop', leanMcp: [] }).child!)).not.toContain('MCP servers you may ask for');
     expect(briefingOf(spawnChat({ mode: 'develop', leanMcp: ['whatsapp'] }).child!)).not.toContain('MCP servers you may ask for');
     const none = briefingOf(spawnChat({ mode: 'develop', leanMcp: [], firstRead: true }).child!);
-    expect(none).toContain('## MCP servers you may ask for');
-    expect(none).toContain('started with none of the project\'s MCP servers');
-    expect(none).toMatch(/not loaded in this chat, so this chat cannot use them until it asks: apple-mail, fathom, github, whatsapp\./);
-    expect(none).toContain('send ONE `mcp` card');
+    expect(none).not.toContain('MCP servers you may ask for');
+    expect(none).not.toMatch(/until it asks:/);
     const some = briefingOf(spawnChat({ mode: 'develop', leanMcp: ['whatsapp'], firstRead: true }).child!);
-    expect(some).toContain('This chat has these MCP servers: whatsapp.');
-    expect(some).toMatch(/until it asks: apple-mail, fathom, github\./);
-    const all = briefingOf(spawnChat({ mode: 'develop', leanMcp: ['whatsapp', 'apple-mail', 'fathom', 'github'], firstRead: true }).child!);
-    expect(all).not.toContain('MCP servers you may ask for');
+    expect(some).not.toContain('MCP servers you may ask for');
     expect(briefingOf(spawnChat().child!)).not.toContain('MCP servers you may ask for');
   });
 });
@@ -425,10 +422,38 @@ describe('a set-up server the chat asks for on its card joins it (owner 2026-11-
     expect(mcpGrantFor({ asked: ['slack', 'a', 'b'], have: ['c', 'd', 'e', 'github'], known, lean: false })).toEqual(['slack', 'a', 'b']);
   });
 
-  it('a narrowed child that asks for a set-up server respawns with it and is told it is connected', () => {
+  // Since 2026-11-26 a Super child starts with the project's whole set, and since 2026-12-08
+  // (8108e32c8) the one narrowed child, the first read, is never granted a server. What is left of
+  // the owner's case is a server set up AFTER the chat started: the chat is blind to it until it
+  // asks on its card, then it joins on an in-place respawn at the turn's end.
+  const setUpGithubLater = (): void => {
+    writeFileSync(join(fakeHome, '.claude.json'), JSON.stringify({ mcpServers: USER_SERVERS }));
+  };
+  const githubIsSetUpNow = (): void => {
+    writeFileSync(join(fakeHome, '.claude.json'), JSON.stringify({
+      mcpServers: USER_SERVERS,
+      projects: { [projectRoot]: { mcpServers: { github: { command: 'gh-mcp' } } } },
+    }));
+  };
+  const storeNames = (child: FakeChild): string[] => Object.keys(child.env).filter((k) => k.startsWith('DREAMCONTEXT_MCP_CFG'))
+    .flatMap((k) => { try { return Object.keys(JSON.parse(readFileSync(child.env[k]!, 'utf-8')).mcpServers ?? {}); } catch { return []; } });
+
+  it('a first read that asks for a set-up server is never respawned with it (8108e32c8: no MCP grant)', async () => {
     const { child } = spawnChat({ mode: 'develop', leanMcp: ['whatsapp'], firstRead: true });
     const first = child!;
-    expect(Object.keys(JSON.parse(readFileSync(mcpFiles(argvOf(first))[0], 'utf-8')).mcpServers)).toEqual(['whatsapp']);
+    say(first, { type: 'system', subtype: 'init', session_id: 'ffffffff-1111-4222-8333-444444444444', model: 'opus' });
+    say(first, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: card(['github']) }] } });
+    say(first, { type: 'result', subtype: 'success', is_error: false, session_id: 'ffffffff-1111-4222-8333-444444444444' });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(first.stdin.end).not.toHaveBeenCalled();
+  });
+
+  it('a chat that asks for a server set up after it started respawns with it; a name the project lacks keeps the card the owner\'s', () => {
+    setUpGithubLater();
+    const { child } = spawnChat({ mode: 'develop', leanMcp: ['whatsapp'] });
+    const first = child!;
+    expect(storeNames(first)).not.toContain('github');
+    githubIsSetUpNow();
     say(first, { type: 'system', subtype: 'init', session_id: 'aaaaaaaa-1111-4222-8333-444444444444', model: 'opus' });
     say(first, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: card(['github', 'linear']) }] } });
     // Mid-turn: nothing yet.
@@ -441,10 +466,10 @@ describe('a set-up server the chat asks for on its card joins it (owner 2026-11-
       expect(spawned.length).toBe(before + 1);
       const next = spawned[spawned.length - 1];
       const a = argvOf(next);
-      expect(a).toContain('--strict-mcp-config');
       expect(a).toContain('--resume');
-      // github was set up (local scope); linear is not, so it stays out.
-      expect(Object.keys(JSON.parse(readFileSync(mcpFiles(a)[0], 'utf-8')).mcpServers)).toEqual(['whatsapp', 'github']);
+      // github is set up now (local scope); linear is not, so it stays out.
+      expect(storeNames(next)).toContain('github');
+      expect(storeNames(next)).not.toContain('linear');
       // linear is still missing: no receipt, the card stays the owner's.
       return new Promise((r) => setTimeout(r, 20)).then(() => expect(userTexts(next).some((t) => t.startsWith('MCP connected'))).toBe(false));
     });
@@ -452,7 +477,9 @@ describe('a set-up server the chat asks for on its card joins it (owner 2026-11-
 
   it('every name granted and none waiting on a sign-in: the successor\'s next turn is the card\'s receipt', async () => {
     const sid = 'dddddddd-1111-4222-8333-444444444444';
-    const first = spawnChat({ mode: 'develop', leanMcp: ['whatsapp'], firstRead: true }).child!;
+    setUpGithubLater();
+    const first = spawnChat({ mode: 'develop', leanMcp: ['whatsapp'] }).child!;
+    githubIsSetUpNow();
     say(first, { type: 'system', subtype: 'init', session_id: sid, model: 'opus' });
     say(first, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: card(['github', 'whatsapp']) }] } });
     say(first, { type: 'result', subtype: 'success', is_error: false, session_id: sid });
@@ -460,13 +487,15 @@ describe('a set-up server the chat asks for on its card joins it (owner 2026-11-
     state.transcripts.add(sid);
     first.emit('close', 0);
     const next = spawned[spawned.length - 1];
-    expect(Object.keys(JSON.parse(readFileSync(mcpFiles(argvOf(next))[0], 'utf-8')).mcpServers)).toEqual(['whatsapp', 'github']);
+    expect(storeNames(next)).toContain('github');
     await vi.waitFor(() => expect(userTexts(next).some((t) => t.startsWith('MCP connected: github\n'))).toBe(true));
   });
 
   it('a grant waits for the chat\'s background work to end (a dev server would die with the process)', async () => {
     const sid = 'eeeeeeee-1111-4222-8333-444444444444';
-    const { ws, child } = spawnChat({ mode: 'develop', leanMcp: [], firstRead: true });
+    setUpGithubLater();
+    const { ws, child } = spawnChat({ mode: 'develop', leanMcp: [] });
+    githubIsSetUpNow();
     const first = child!;
     say(first, { type: 'system', subtype: 'init', session_id: sid, model: 'opus' });
     say(first, { type: 'system', subtype: 'background_tasks_changed', tasks: [{ id: 'dev' }] });
@@ -639,7 +668,9 @@ describe('the Super follows the project\'s MCP set (owner 2026-11-12, a teammate
   }, 10_000);
 });
 
-// Plan ilk-acilis C15a: the first read's child spawn is the server's: auto, no MCP at all.
+// Plan ilk-acilis C15a: the first read's child spawn is the server's, no MCP at all. Since
+// 2026-12-08 (8108e32c8, the isolated first read) its envelope runs `dontAsk` with its own
+// allowlist, never auto or bypass.
 describe('the first read\'s child spawn', () => {
   it('a ticketed child is a first read once; a replay is not, unless a first read is in flight', () => {
     const ctx = join(projectRoot, '_dream_context');
@@ -657,7 +688,7 @@ describe('the first read\'s child spawn', () => {
     expect(firstReadUpgrade(new URLSearchParams({ crewTicket: mintFirstReadTicket('/elsewhere/_dream_context') }), ctx, [])).toBe(false);
   });
 
-  it('spawns auto with --strict-mcp-config and no project .mcp.json, no lean servers', () => {
+  it('spawns dontAsk with --strict-mcp-config and no project .mcp.json, no lean servers', () => {
     writeFileSync(join(projectRoot, '.mcp.json'), JSON.stringify({ mcpServers: { x: { command: 'x' } } }));
     const ws = new FakeWs();
     const before = spawned.length;
@@ -668,7 +699,7 @@ describe('the first read\'s child spawn', () => {
     const child = spawned.length > before ? spawned[spawned.length - 1] : undefined;
     const a = argvOf(child!);
     expect(a).toContain('--strict-mcp-config');
-    expect(a[a.indexOf('--permission-mode') + 1]).toBe('auto');
+    expect(a[a.indexOf('--permission-mode') + 1]).toBe('dontAsk');
     expect(mcpFiles(a).some((f) => f.endsWith('.mcp.json'))).toBe(false);
     expect(child!.script).not.toContain('bypassPermissions');
   });

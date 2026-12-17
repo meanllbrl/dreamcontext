@@ -237,7 +237,10 @@ describe('the strip above a sent message', () => {
 
     const transcript = read('dashboard/src/components/sleepy/chat/TranscriptItem.tsx');
     // splitAbout (2026-10-23) reads the agenda block exactly as splitAgendaAbout did, and a reply.
-    expect(transcript).toMatch(/const paged = splitPageContext\(item\.text\);\s*const split = splitAbout\(paged\.text\);/);
+    // A room request (2026-12, a Slack/Telegram room's row) draws only the room's words; any
+    // other message is read whole from item.text, exactly as before.
+    expect(transcript).toMatch(/const room = useMemo\(\(\) => parseRoomRequest\(item\.text\), \[item\.text\]\);\s*const shown = room \? room\.words : item\.text;/);
+    expect(transcript).toMatch(/const paged = splitPageContext\(shown\);\s*const split = splitAbout\(paged\.text\);/);
     expect(transcript).toMatch(/: about && <AgendaAboutStrip about=\{about\}/);
     expect(transcript).toMatch(/copyText\(item\.text\)/);
     // ↩ hands over the item; ChatPane quotes its text outside a Super view, as before.

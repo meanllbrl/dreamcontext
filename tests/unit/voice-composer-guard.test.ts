@@ -100,7 +100,9 @@ describe('AC3f — a take in flight cannot be raced', () => {
     // the `unavailable` prop). `canCompose = connected && !unavailable`, so this guard is
     // strictly STRONGER than the one it replaced and the property under test is unchanged:
     // a mic press cannot be raced, and now also cannot fire into a surface that is down.
-    expect(composer).toMatch(/disabled=\{!canCompose \|\| voice\.state === 'transcribing'\}/);
+    // One carve-out (2026-12-13, 10bc1c189): a RUNNING take keeps the button live so its release
+    // is heard; a press still cannot start while the surface is down, and transcribing stays off.
+    expect(composer).toMatch(/disabled=\{\(!canCompose && voice\.state !== 'recording'\) \|\| voice\.state === 'transcribing'\}/);
     expect(composer).toMatch(/const canCompose = connected && !unavailable;/);
   });
 
@@ -145,8 +147,9 @@ describe('no second model rewrites a take (owner, 2026-09-27)', () => {
 
 describe('the composer silences audio from both of its own controls (AC9\'s composer half)', () => {
   it('the mic press barges in synchronously', () => {
-    // Only the take's haptic and comments may sit between them (2b32acd5f): never an await.
-    expect(composer).toMatch(/session\.bargeInSpeech\?\.\(\);\n(?:\s*\/\/[^\n]*\n|\s*haptic\('medium'\);\n)*\s*voice\.start\(\);/);
+    // Only the take's haptic, the phone's synchronous reply-player unlock (primeReplyPlayer, a
+    // void call inside the same gesture) and comments may sit between them: never an await.
+    expect(composer).toMatch(/session\.bargeInSpeech\?\.\(\);\n(?:\s*\/\/[^\n]*\n|\s*haptic\('medium'\);\n|\s*if \(phoneVoice\) primeReplyPlayer\(\);\n)*\s*voice\.start\(\);/);
   });
 
   it('Stop silences before it interrupts', () => {
