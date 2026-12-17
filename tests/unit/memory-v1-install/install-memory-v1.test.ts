@@ -158,6 +158,9 @@ describe('a fresh V1 install equals 8a99127b4 (criterion 1)', () => {
     }
     // super-orchestration.md: a memory-free cut change after 8a99127b4 (6 lines, no memory text); V1 installs the current file.
     const v2Only = new Set(['agents/sleep-coordinator.md', 'skill/references/super-orchestration.md']);
+    // Heading-based reading of long brain files (plan baslik-okuma, owner 2026-12-17) is for V1 and V2
+    // alike: V1 installs these four from the current tree, not from an overlay copy.
+    for (const f of ['agents/sleep-product.md', 'agents/sleep-tasks.md', 'skill/references/automations.md', 'src/templates/init/2.memory.md']) v2Only.add(f);
     const overlayRel = (f: string): string => (f.startsWith('src/templates/') ? `templates/${f.slice('src/templates/'.length)}` : f);
     const v1Bytes = (f: string): string => execFileSync('git', ['-C', ROOT, 'show', `${V1_COMMIT}:${f}`], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] });
     const missing = changed.filter((f) => !v2Only.has(f) && existsSync(join(ROOT, f))
@@ -192,6 +195,8 @@ describe('a fresh V1 install equals 8a99127b4 (criterion 1)', () => {
     expect(files.length).toBeGreaterThan(0);
     for (const rel of files) {
       if (rel === 'templates/AGENTS.md') continue; // rendered from install-agents-md.ts, checked below
+      // The heading-reading line (plan baslik-okuma) is in V1's SKILL.md and cli-reference.md on purpose.
+      if (['skill/SKILL.md', 'skill/references/cli-reference.md', 'skill-agent-core/SKILL.md'].includes(rel)) continue;
       const at = rel.startsWith('templates/') ? `src/${rel}` : rel;
       let head: string;
       try {

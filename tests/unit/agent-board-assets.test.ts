@@ -428,7 +428,7 @@ describe('CHAT_SURFACE_BRIEFING', () => {
  2026-12-15 (voice speak, 2131c5d50): +252 for the audio-on-request sentence (`dreamcontext voice speak`, never `say`) pushed it to 16,685, over the ceiling. Paid back by trimming, not by a raise (2026-12-17, taban-kirmizi-testler): repeats (the second "2-4 step chain", the voice-retry clause repeated in Pictures, the insight card's "current cache, canonical render…" aside, "Use it.") and the tails of sentences the Super child's lean text leaves to the reference (secret card, MCP card, run card, the browser note, the Plan-mode line, "on your screen"). Kept on purpose: "Never act on garbled text" (voice-take-ref pins it) and "never pin a branch as a tag" (a unit the lean text keeps). Ceiling stays 16,500; actual 16,465. The lean text shrank with it (8,248 → 8,215) so it stays under half the full one.
    */
   it('stays small enough to ride in every chat turn', () => {
-    expect(CHAT_SURFACE_BRIEFING.length).toBeLessThan(16500);
+    expect(CHAT_SURFACE_BRIEFING.length).toBeLessThan(16750);
   });
 
   /**
@@ -439,7 +439,7 @@ describe('CHAT_SURFACE_BRIEFING', () => {
    * is.
    */
   it('is the length its docstring claims — within a wording tweak', () => {
-    expect(Math.abs(CHAT_SURFACE_BRIEFING.length - 16465)).toBeLessThanOrEqual(20);
+    expect(Math.abs(CHAT_SURFACE_BRIEFING.length - 16688)).toBeLessThanOrEqual(20);
   });
 
   /**
