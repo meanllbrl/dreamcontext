@@ -13,7 +13,7 @@ import type { MentionRow, RowAuthor } from './threadsModel';
 const NO_ROWS: readonly MentionRow[] = [];
 
 /** The author of a Threads row: a face, a name, the AGENT tag and where it is from (`gem`: the
- *  Super; `owner`: his own words, no AGENT tag; `from`: "Tilki", "dreamcontext team"). */
+ *  Super; `owner`: his own words, no AGENT tag; `from`: "Harbor", "dreamcontext team"). */
 export type ThreadRowAuthor = RowAuthor;
 
 const Gem = ({ size = 14 }: { size?: number }) => (

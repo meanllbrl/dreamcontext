@@ -341,7 +341,7 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
 
   it('an @word that names no one, or any @word before the targets load, stops the send', () => {
     const rows = mentionRows(targets, t);
-    expect(sayMentions('@Tilki look at this', rows, 'job')).toEqual({ mentions: [], refused: null, unknown: 'Tilki' });
+    expect(sayMentions('@Harbor look at this', rows, 'job')).toEqual({ mentions: [], refused: null, unknown: 'Harbor' });
     expect(sayMentions('@Ledgr typo', rows, 'job').unknown).toBe('Ledgr');
     expect(sayMentions('@Ledger run it', [], 'job', false).unknown).toBe('Ledger');
     expect(sayMentions('@Ledger run it', rows, 'job', false).unknown).toBe('Ledger');

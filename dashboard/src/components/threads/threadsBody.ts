@@ -137,12 +137,12 @@ export function mentionWords(md: string): string[] {
   return out;
 }
 
-/** A Super's token without its row (the feed has no targets list): `@SuperAgent-Tilki`. */
+/** A Super's token without its row (the feed has no targets list): `@SuperAgent-Harbor`. */
 const SUPER_TOKEN = /^SuperAgent-(.+)$/i;
 
 /**
  * Each known `@<token>` in a SAFE body (the output of {@link postAsData}) drawn as its chip
- * (drawing 3: "@Super Agent · Tilki"), display only. Only text tokens are touched (code stays as
+ * (drawing 3: "@Super Agent · Harbor"), display only. Only text tokens are touched (code stays as
  * written), an unknown token stays text, and the result is checked: the chip must be the only
  * HTML marked finds, or the body is returned without chips.
  */

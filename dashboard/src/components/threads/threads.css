@@ -477,7 +477,7 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
   .threads-window:not([data-phone]) .th-chan { width: 132px; }
 }
 
-/* A mention in a posted message (drawing 3): "@Super Agent · Tilki" as a chip. */
+/* A mention in a posted message (drawing 3): "@Super Agent · Harbor" as a chip. */
 .threads-window .th-mention {
   color: var(--color-accent-ink); background: color-mix(in srgb, var(--color-accent) 16%, transparent);
   border-radius: var(--radius-sm); padding: 0 4px; font-weight: var(--font-weight-medium); white-space: nowrap;
