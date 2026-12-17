@@ -4,6 +4,15 @@
  * the morning report lines, the keyword classifier, the primal patterns and the trial script.
  * Fictional vaults, slugs and ids; a fake HOME per test.
  */
+import { mkdirSync as mkdirForMark } from 'node:fs';
+import { join as joinForMark } from 'node:path';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
+
+/** This suite expects the new memory (plan hafiza-v2-ayar): its brain carries the V2 mark. */
+function markMemoryV2(contextRoot: string): void {
+  mkdirForMark(joinForMark(contextRoot, 'core'), { recursive: true });
+  writeMemoryV2Mark(contextRoot, { by: 'test' });
+}
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -96,6 +105,7 @@ function makeVault(name: string, opts: { mate?: boolean } = {}): Vault {
   const project = join(tmp, name);
   const root = join(project, '_dream_context');
   mkdirSync(join(root, 'core'), { recursive: true });
+  markMemoryV2(root);
   mkdirSync(join(root, 'knowledge'), { recursive: true });
   mkdirSync(join(root, 'people'), { recursive: true });
   writeFileSync(join(root, 'core', '0.soul.md'), SOUL);

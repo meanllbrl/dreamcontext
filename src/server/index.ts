@@ -169,6 +169,7 @@ import { sweepBoardStaging } from '../lib/lab/boards.js';
 import { removeLegacyTelegramFiles } from '../lib/telegram/legacy.js';
 import { registerTelegramRoutes } from './routes/telegram.js';
 import { registerAccessRoutes } from './routes/access.js';
+import { registerMemoryVersionRoutes } from './routes/memory-version.js';
 import { registerSlackRoutes } from './routes/slack.js';
 import { startTelegramHub, stopTelegramHub } from './telegram/start.js';
 import {
@@ -476,6 +477,8 @@ export function buildRouter(): Router {
   // People & permissions (slack-izin-profili C2): page-called, vault-scoped.
   registerAccessRoutes(router);
   registerSlackRoutes(router);
+  // Memory version (plan hafiza-v2-ayar C5): the Settings card's read, its one-way press and its chat claim.
+  registerMemoryVersionRoutes(router);
   // Version-skew heal: ensure-dashboard shuts a stale server down through this.
   router.post('/api/admin/shutdown', handleAdminShutdown);
 

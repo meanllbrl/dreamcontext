@@ -3,6 +3,15 @@
  * `every`, what is due, and what `sleep done` writes for them: a `checked` event (a thesis gets
  * `lastCheckedAt`), and a finding as ONE alert per item and period. Temp brain, fake HOME.
  */
+import { mkdirSync as mkdirForMark } from 'node:fs';
+import { join as joinForMark } from 'node:path';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
+
+/** This suite expects the new memory (plan hafiza-v2-ayar): its brain carries the V2 mark. */
+function markMemoryV2(contextRoot: string): void {
+  mkdirForMark(joinForMark(contextRoot, 'core'), { recursive: true });
+  writeMemoryV2Mark(contextRoot, { by: 'test' });
+}
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -32,6 +41,7 @@ beforeEach(() => {
   mkdirSync(join(ctx, 'core'), { recursive: true });
   mkdirSync(join(ctx, 'state'), { recursive: true });
   process.env.HOME = home;
+  markMemoryV2(ctx);
   resetRecordsMemo();
 });
 afterEach(() => {

@@ -16,6 +16,7 @@ import { deriveAll, memberStoreRef, readStore, type RuleView } from './rules-sto
 import { memberScope } from './agents/scope.js';
 import { isSafeAutomationSlug } from './agents/slot.js';
 import { MEMORY_WRITE_LINE } from './agent-guidance.js';
+import { isMemoryV2 } from './memory-version.js';
 
 /** Room the block may take in a briefing or a run prompt. */
 export const MEMBER_RULES_BLOCK_MAX_CHARS = 6_000;
@@ -41,7 +42,10 @@ export function memberActiveRules(contextRoot: string | null, slug: string, home
 /** The block, ending with the write door's line; only that line when the member has no rule in force. */
 export function buildMemberRulesBlock(contextRoot: string | null, slug: string, home: string = homedir(), max = MEMBER_RULES_BLOCK_MAX_CHARS): string {
   const rules = memberActiveRules(contextRoot, slug, home);
-  if (rules.length === 0) return MEMORY_WRITE_LINE;
+  // Memory V1 (plan hafiza-v2-ayar): 8a99127b4's block, with no write door line ('' with no rule in force).
+  // A block with no project to read the version from keeps the V2 shape.
+  const v1 = contextRoot !== null && !isMemoryV2(contextRoot);
+  if (rules.length === 0) return v1 ? '' : MEMORY_WRITE_LINE;
   const out: string[] = [];
   let used = 0;
   for (let i = 0; i < rules.length; i++) {
@@ -59,7 +63,6 @@ export function buildMemberRulesBlock(contextRoot: string | null, slug: string, 
     'changes one is a new rule on his words (`dreamcontext learn "<rule>" --scope member --replaces <id> --quote "<his words>"`).',
     ...out,
     '--- END YOUR RULES ---',
-    '',
-    MEMORY_WRITE_LINE,
+    ...(v1 ? [] : ['', MEMORY_WRITE_LINE]),
   ].join('\n');
 }

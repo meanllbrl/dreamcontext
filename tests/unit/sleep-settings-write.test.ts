@@ -1,3 +1,12 @@
+import { mkdirSync as mkdirForMark } from 'node:fs';
+import { join as joinForMark } from 'node:path';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
+
+/** This suite expects the new memory (plan hafiza-v2-ayar): its brain carries the V2 mark. */
+function markMemoryV2(contextRoot: string): void {
+  mkdirForMark(joinForMark(contextRoot, 'core'), { recursive: true });
+  writeMemoryV2Mark(contextRoot, { by: 'test' });
+}
 import { describe, it, expect } from 'vitest';
 import {
   setSleepConfigKey,
@@ -18,6 +27,7 @@ const readSetupConfigSleep = (sleep: object) => {
   const root = mkdtempSync(join(tmpdir(), 'dc-sleep-line-'));
   try {
     mkdirSync(join(root, '_dream_context', 'state'), { recursive: true });
+    markMemoryV2(join(root, '_dream_context'));
     writeFileSync(join(root, '_dream_context', 'state', '.config.json'), JSON.stringify({ platforms: ['claude'], packs: [], sleep }));
     const out = readSetupConfig(root)?.sleep ?? {};
     return { model: out.model, effort: out.effort };

@@ -256,8 +256,8 @@ export function readThesisFile(filePath: string): ThesisManifest {
     cycles_checked: Number.isFinite(Number(data.cycles_checked)) ? Number(data.cycles_checked) : 0,
     checked_at: strOrNull(data.checked_at),
     promoted_to: strOrNull(data.promoted_to),
-    every: strOrNull(data.every),
-    lastCheckedAt: data.lastCheckedAt instanceof Date ? data.lastCheckedAt.toISOString() : strOrNull(data.lastCheckedAt),
+    // Plan hafiza-v2-ayar: only a thesis that carries them shows them, so a V1 thesis reads as 8a99127b4 read it.
+    ...thesisCheckFields(data),
     created_at: typeof data.created_at === 'string' && data.created_at.trim() ? data.created_at : today(),
     updated_at: typeof data.updated_at === 'string' && data.updated_at.trim() ? data.updated_at : today(),
     path: filePath,
@@ -600,6 +600,13 @@ export function promoteThesis(contextRoot: string, slug: string, input: PromoteT
 }
 
 // ─── Sleep checklist (plan hafiza-yeni-yon D9) ─────────────────────────────
+
+/** A thesis's `every` and `lastCheckedAt` (D9), each only when its frontmatter carries one. */
+function thesisCheckFields(data: Record<string, unknown>): { every?: string; lastCheckedAt?: string } {
+  const every = strOrNull(data.every);
+  const last = data.lastCheckedAt instanceof Date ? data.lastCheckedAt.toISOString() : strOrNull(data.lastCheckedAt);
+  return { ...(every ? { every } : {}), ...(last ? { lastCheckedAt: last } : {}) };
+}
 
 /** `every` values a thesis may carry: a period (`3d`, `12h`, `2w`) or `each` (every sleep). */
 export function isThesisEvery(v: string): boolean {

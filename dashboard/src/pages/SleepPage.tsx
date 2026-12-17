@@ -11,6 +11,8 @@ import {
 } from '../hooks/useSleep';
 import { useChangelog, type ChangelogEntry } from '../hooks/useChangelog';
 import { useI18n } from '../context/I18nContext';
+import { useMemoryVersionNumber } from '../memory-v1/version';
+import { memoryKey } from '../memory-v1/i18nKeys';
 import { SleepyMascot } from '../components/sleepy/SleepyMascot';
 import {
   TasksIcon,
@@ -141,7 +143,10 @@ function groupByDay(entries: ChangelogEntry[]): { date: string; items: Changelog
 }
 
 export function SleepPage() {
-  const { t } = useI18n();
+  const { t: tPlain } = useI18n();
+  // Memory V1 (plan hafiza-v2-ayar): a V1 project keeps 8a99127b4's debt wording and level math.
+  const memory = useMemoryVersionNumber();
+  const t = (key: string) => tPlain(memoryKey(key, memory));
   const { data: sleep, isLoading, isError, error } = useSleep();
   const { data: changelog } = useChangelog();
 
@@ -152,10 +157,14 @@ export function SleepPage() {
     return <div className="error-state">Failed to load sleep state. {error?.message}</div>;
   }
 
-  // Level on the sleep score (D8), the same number the background sleep starts on; the bands
+  // V2: level on the sleep score (D8), the same number the background sleep starts on; the bands
   // are shares of this machine's trigger. The score already counts un-flushed sessions.
+  // V1: level on EFFECTIVE debt (persisted + provisional for un-flushed sessions),
+  // the same value the CLI's consolidation directives threshold on.
   const debt = displayDebt(sleep);
-  const provisional = sleep.score === undefined ? sleep.provisional_debt ?? 0 : 0;
+  const provisional = memory === 2
+    ? (sleep.score === undefined ? sleep.provisional_debt ?? 0 : 0)
+    : sleep.provisional_debt ?? 0;
   const th = sleepThresholds(sleep);
   const level = getSleepLevel(debt, th);
   const levelKey = getSleepLevelKey(debt, th);

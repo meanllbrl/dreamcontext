@@ -37,7 +37,18 @@ export interface MemoryVersionPayload {
   prompt?: string;
   ownVersion: string;
   requiresNewer: boolean;
+  /** The pressing person's name from the project's people list, when it names them. */
+  byName?: string;
 }
+
+/** The version a V2 project asks teammates for (mirrors src/lib/memory-version.ts MEMORY_V2_MIN_VERSION). */
+export const MEMORY_V2_MIN_VERSION = '0.50.6';
+
+/** The press's 202 answer (POST /api/memory/v2). */
+export interface MemoryPressAnswer { ok: true; phase: 'moving'; press: string }
+
+/** The claim's answer (POST /api/memory/v2/claim): the app chat's prompt, once per press. */
+export interface MemoryClaimAnswer { ok: true; prompt: string; title: string }
 
 /** While a move runs the card follows it every second. */
 const MOVING_POLL_MS = 1_000;

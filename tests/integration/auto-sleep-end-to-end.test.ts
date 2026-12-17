@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
 import { execSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -96,6 +97,8 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'dc-auto-e2e-'));
   ctx = join(root, '_dream_context');
   cli('init --yes --name "T" --description "d" --stack "Node" --priority "p"');
+  // V2's auto sleep (on by default, numeric trigger): a V1 brain keeps 8a99127b4's (plan hafiza-v2-ayar).
+  writeMemoryV2Mark(ctx, { by: 'test' });
   binDir = mkdtempSync(join(tmpdir(), 'dc-bin-'));
 });
 afterEach(() => {

@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, beforeAll } from 'vitest';
+import { assertDistFresh } from '../unit/memory-v1/_dist.js';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -12,6 +13,7 @@ import {
   RHYTHM_SESSIONS,
 } from '../../src/lib/sleep-consolidation.js';
 import { runCliWithStdin } from '../helpers/cli-stdin.js';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
 
 /** What the shipped scorer gives this transcript — derived, never hardcoded, so
  *  a deliberate retune updates the expectation instead of failing the wiring. */
@@ -48,13 +50,15 @@ function makeTmpDir(): string {
   return dir;
 }
 
-function scaffold(root: string): string {
+function scaffold(root: string, opts: { memoryV1?: boolean } = {}): string {
   const ctx = join(root, '_dream_context');
   mkdirSync(join(ctx, 'core'), { recursive: true });
   mkdirSync(join(ctx, 'knowledge', 'features'), { recursive: true });
   mkdirSync(join(ctx, 'state'), { recursive: true });
   // Minimal soul file so snapshot has content
   writeFileSync(join(ctx, 'core', '0.soul.md'), '---\nname: test\n---\nTest soul.');
+  // These cases expect the new memory (plan hafiza-v2-ayar): the brain carries the V2 mark. A V1 case opts out.
+  if (!opts.memoryV1) writeMemoryV2Mark(ctx, { by: 'test' });
   return ctx;
 }
 
@@ -878,6 +882,32 @@ describe('hook session-start (integration)', () => {
 });
 
 // ─── hook subagent-start ──────────────────────────────────────────────────
+
+describe('hook session-start by memory version (integration, plan hafiza-v2-ayar)', () => {
+  // It runs the built CLI: a build older than the source fails here with the reason, never a silent pass.
+  beforeAll(() => assertDistFresh());
+  let tmpDir: string;
+  afterEach(() => { rmSync(tmpDir, { recursive: true, force: true }); });
+
+  it('V1 (no mark): the soul is never given a dc:requires block and no mark appears', () => {
+    tmpDir = makeTmpDir();
+    const ctx = scaffold(tmpDir, { memoryV1: true });
+    const output = runWithStdin('hook session-start', JSON.stringify({ session_id: 's-v1', source: 'startup', transcript_path: '/tmp/v1.jsonl' }), tmpDir);
+    expect(output).toContain('Test soul');
+    expect(readFileSync(join(ctx, 'core', '0.soul.md'), 'utf-8')).not.toContain('dc:requires');
+    expect(existsSync(join(ctx, 'core', 'memory.json'))).toBe(false);
+    expect(existsSync(join(ctx, 'core', 'records.jsonl'))).toBe(false);
+  });
+
+  it('V2 (mark): the soul carries the dc:requires block, and the briefing never shows it', () => {
+    tmpDir = makeTmpDir();
+    const ctx = scaffold(tmpDir);
+    const output = runWithStdin('hook session-start', JSON.stringify({ session_id: 's-v2', source: 'startup', transcript_path: '/tmp/v2.jsonl' }), tmpDir);
+    expect(output).toContain('Test soul');
+    expect(output).not.toContain('dc:requires');
+    expect(readFileSync(join(ctx, 'core', '0.soul.md'), 'utf-8')).toContain('dc:requires');
+  });
+});
 
 describe('hook subagent-start (integration)', () => {
   let tmpDir: string;
@@ -1968,6 +1998,8 @@ describe('hook initializer detection (integration)', () => {
       join(ctx, 'knowledge', 'data-structures', 'default.md'),
       'Document schemas, models, and API contracts here.',
     );
+    // These cases expect the new memory (plan hafiza-v2-ayar): the brain carries the V2 mark.
+    writeMemoryV2Mark(ctx, { by: 'test' });
     return ctx;
   }
 
@@ -1983,6 +2015,7 @@ describe('hook initializer detection (integration)', () => {
     );
     writeFileSync(join(ctx, 'knowledge', 'features', 'login.md'), '---\nstatus: active\n---\n## Why\nUsers log in.');
     writeFileSync(join(ctx, 'knowledge', 'architecture.md'), '---\nname: arch\ndescription: arch\n---\n# Arch\nReal.');
+    writeMemoryV2Mark(ctx, { by: 'test' });
     return ctx;
   }
 

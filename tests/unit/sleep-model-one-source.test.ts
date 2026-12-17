@@ -80,9 +80,18 @@ describe('Settings › Sleep waits for the machine setting', () => {
     expect(i18n).toContain("'settings.sleep.auto_unreadable':");
   });
 
-  it('no stale copy: no helper keys, no "Helpers" title, no "Run a consolidation"', () => {
-    expect(i18n).not.toMatch(/'shell\.sw\.models\.helpers?[.']/);
+  // Plan hafiza-v2-ayar: the V1 keys are back for the V1 components (dashboard/src/memory-v1/, SleepSettingsV1.tsx);
+  // the V2 screens never use them.
+  it('no stale copy on the V2 screens: no helper keys, no "Helpers" title, no "Run a consolidation"', () => {
+    const settings = read('components/settings/SleepSettings.tsx');
+    const v2Body = settings.slice(settings.indexOf('export function SleepSettingsV2'));
+    expect(v2Body.length, 'SleepSettingsV2 not found').toBeGreaterThan(0);
+    const models = read('components/settings/window/pages/ModelsPage.tsx');
+    for (const [name, src] of [['SleepSettingsV2', v2Body], ['ModelsPage', models]] as const) {
+      expect(src, name).not.toMatch(/['"`]shell\.sw\.models\.helpers?[.'"`]/);
+      expect(src, name).not.toContain('Run a consolidation to fold');
+      expect(src, name).not.toMatch(/memoryV1\./);
+    }
     expect(i18n).not.toContain("'shell.sw.sleep.model': 'Helpers'");
-    expect(i18n).not.toContain('Run a consolidation to fold');
   });
 });

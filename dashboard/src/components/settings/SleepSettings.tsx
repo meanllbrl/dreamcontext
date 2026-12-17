@@ -17,7 +17,17 @@ import { useAutoSleep, useSetAutoSleep, useCancelAutoSleep, DEFAULT_SLEEP_TRIGGE
 import { Toggle } from './SettingRow';
 import { useAgentModelConfig } from '../../hooks/useAgentCapabilities';
 import { modelFamily, servedModelChoices } from '../../lib/agentComposer';
+import { useMemoryVersionNumber } from '../../memory-v1/version';
+import { SleepSettingsV1 } from './SleepSettingsV1';
 import './SleepSettings.css';
+
+/**
+ * Settings › Sleep on either memory (plan hafiza-v2-ayar, lane C): a V1 project sees 8a99127b4's
+ * screen (SleepSettingsV1.tsx), a V2 project the one below.
+ */
+export function SleepSettings({ modelRow }: { modelRow?: JSX.Element } = {}): JSX.Element {
+  return useMemoryVersionNumber() === 2 ? <SleepSettingsV2 modelRow={modelRow} /> : <SleepSettingsV1 modelRow={modelRow} />;
+}
 
 /**
  * Settings › Sleep (D20): background sleep is on by default; one number says when a sleep starts
@@ -42,7 +52,7 @@ const sleepPick = (m: { id: string; resolvedId?: string | null; efforts?: string
  * Both read and write through `sleepModelView` / `sleepModelPatch`: one source, so the two screens
  * always show the model the sleep actually runs on.
  */
-export function SleepSettings({ modelRow }: { modelRow?: JSX.Element } = {}): JSX.Element {
+export function SleepSettingsV2({ modelRow }: { modelRow?: JSX.Element } = {}): JSX.Element {
   const { t } = useI18n();
   // D11: the exact ids Claude Code names today (the constant is first paint only); a saved id stays.
   const served = useAgentModelConfig().data;

@@ -4,6 +4,15 @@
  * subject with a new value supersedes the old, the same source retried is a no-op, and every surface
  * renders the one instruction line from its constant.
  */
+import { mkdirSync as mkdirForMark } from 'node:fs';
+import { join as joinForMark } from 'node:path';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
+
+/** This suite expects the new memory (plan hafiza-v2-ayar): its brain carries the V2 mark. */
+function markMemoryV2(contextRoot: string): void {
+  mkdirForMark(joinForMark(contextRoot, 'core'), { recursive: true });
+  writeMemoryV2Mark(contextRoot, { by: 'test' });
+}
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -37,6 +46,7 @@ beforeEach(() => {
   root = join(dir, '_dream_context');
   home = join(dir, 'home');
   mkdirSync(join(root, 'core'), { recursive: true });
+  markMemoryV2(root);
   mkdirSync(home, { recursive: true });
 });
 

@@ -31,6 +31,9 @@ import {
   CHAT_MODE_ROWS, DEFAULT_CHAT_MODE as CLIENT_DEFAULT_CHAT_MODE, chatModeRow,
 } from '../../dashboard/src/lib/chatModes.js';
 import { fileURLToPath } from 'node:url';
+import { MODE_BRIEF_FINGERPRINTS_V1, MODE_VERSIONS_V1 } from '../../src/lib/memory-v1/chat-modes-text.js';
+import { MEMORY_WRITE_LINE } from '../../src/lib/agent-guidance.js';
+import { modeVersionsFor, superBriefing, superBriefingV1, SUPER_BRIEF_REV, SUPER_BRIEF_REV_V1 } from '../../src/server/chat-modes.js';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const read = (p: string) => readFileSync(join(ROOT, p), 'utf-8');
@@ -132,6 +135,28 @@ describe('chat modes — client menu <-> server allowlist mirror', () => {
       expect(MODE_VERSIONS[mode as keyof typeof MODE_VERSIONS], `mode "${mode}": version moved, re-pin its fingerprint`).toBe(version);
       expect(fingerprint, `mode "${mode}": brief changed, bump MODE_VERSIONS.${mode}`).toBe(pinned);
     }
+  });
+
+  it('memory V1 (plan hafiza-v2-ayar): every brief is 8a99127b4\'s, byte for byte, under its own version', () => {
+    for (const mode of PICKER_MODES) {
+      const text = modeBriefing(mode, { worktreeAllowed: true, memoryVersion: 1 }) + '\u0000' + modeBriefing(mode, { worktreeAllowed: false, memoryVersion: 1 });
+      const fingerprint = createHash('sha256').update(text).digest('hex').slice(0, 12);
+      const m = mode as keyof typeof MODE_BRIEF_FINGERPRINTS_V1;
+      expect(fingerprint, `mode "${mode}" (V1)`).toBe(MODE_BRIEF_FINGERPRINTS_V1[m]);
+      expect(modeVersionsFor(1)[m], `mode "${mode}" (V1)`).toBe(MODE_VERSIONS_V1[m]);
+      expect(modeVersionsFor(2)[m], `mode "${mode}" (V2)`).toBe(MODE_VERSIONS[m]);
+      expect(text, `mode "${mode}" (V1)`).not.toContain(MEMORY_WRITE_LINE);
+    }
+    expect(MODE_VERSIONS_V1).toEqual({ basic: '1.0', plan: '2.5', develop: '2.0', train: '0.1' });
+    // No version given reads as V2: the write line rides plan, develop and train.
+    for (const mode of ['plan', 'develop', 'train'] as const) expect(modeBriefing(mode, { worktreeAllowed: true })).toContain(MEMORY_WRITE_LINE);
+  });
+
+  it('memory V1: the Super briefing carries no write line and has its own revision', () => {
+    expect(superBriefing()).toContain(MEMORY_WRITE_LINE);
+    expect(superBriefingV1()).not.toContain(MEMORY_WRITE_LINE);
+    expect(modeBriefing('super', { worktreeAllowed: true, memoryVersion: 1 })).toBe(superBriefingV1());
+    expect(SUPER_BRIEF_REV_V1).not.toBe(SUPER_BRIEF_REV);
   });
 
   it('both files carry the MIRRORED comment that sends the next reader to the other one', () => {

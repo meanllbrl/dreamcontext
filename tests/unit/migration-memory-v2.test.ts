@@ -2,6 +2,9 @@
  * Migration 0.50.4 memory-v2 (plan hafiza-uyum-goc D7-D10, C3; criteria 5, 10, 11): an old brain moves
  * into the new memory on its own, once, behind a backup, add-only, with one undo. Fictional vault and
  * ids; a fake HOME per test.
+ *
+ * Plan hafiza-v2-ayar (C4 V1 guard): the step tags only a brain turned on to V2, so every brain here
+ * carries the `core/memory.json` mark, except the V1 case at the end.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -16,6 +19,7 @@ import { deriveRule, parseStore } from '../../src/lib/rules-store.js';
 import {
   MEMORY_V2_DONE, backupBrain, backupRoot, hasTaggingTrace, markMemoryV2Done, memoryV2Marked, runMemoryV2,
 } from '../../src/migrations/0.50.4-memory-v2.js';
+import { clearMemoryVersionCache, writeMemoryV2Mark } from '../../src/lib/memory-version.js';
 
 const OWNER = 'fixture-owner';
 
@@ -103,7 +107,9 @@ beforeEach(() => {
   mkdirSync(join(home, '.dreamcontext', 'me'), { recursive: true });
   writeFileSync(join(home, '.dreamcontext', 'me', 'me.json'), JSON.stringify({ emails: ['owner@example.test'] }));
   process.env.DREAMCONTEXT_PERSON = OWNER;
+  clearMemoryVersionCache();
   root = makeVault();
+  writeMemoryV2Mark(root, { by: OWNER, now: new Date('2026-12-17T10:00:00.000Z') });
 });
 
 afterEach(() => {
@@ -340,3 +346,25 @@ describe('migration notices survive a sleep before his next session', () => {
   });
 });
 
+describe('memory-v2 migration: a V1 brain (plan hafiza-v2-ayar C4)', () => {
+  it('returns clean and writes nothing: no tags, no backup, no marker', () => {
+    rmSync(join(root, 'core', 'memory.json'));
+    clearMemoryVersionCache();
+    const before = brain();
+    const r = runMemoryV2(root, { home });
+    expect(r.detected).toBe(true);
+    expect(r.failedCount ?? 0).toBe(0);
+    expect(brain()).toEqual(before);
+    expect(backups()).toEqual([]);
+    expect(memoryV2Marked(root)).toBe(false);
+  });
+
+  it('through the runner: nothing applied, nothing pinned', () => {
+    rmSync(join(root, 'core', 'memory.json'));
+    clearMemoryVersionCache();
+    const res = runMigrations(root, '0.50.4', '0.50.4');
+    expect(res.failedSteps).toBe(0);
+    expect(res.applied.some((e) => e.step === 'memory-v2/tag-pass' && e.executor === 'code')).toBe(false);
+    expect(readLedger(root).some((e) => e.step === MEMORY_V2_DONE)).toBe(false);
+  });
+});

@@ -53,6 +53,8 @@ import { normalizePath, pathCovers, splitPaths, treeText } from '../../lib/memor
 import { closedGateLine, personGate, projectOwnerSlug } from '../../lib/person-gate.js';
 import { registerMemoryTag } from './memory-tag.js';
 import { registerMemoryV2Command } from './memory-v2.js';
+import { isMemoryV2 } from '../../lib/memory-version.js';
+import { MEMORY_V1_REFUSAL } from '../../lib/memory-v1/dispatch.js';
 import { homedir } from 'node:os';
 import {
   RAISE_LEASE_MS, RECORD_KINDS, RecordsStoreError, appendRecordEvent, leaseHeld, loadFold, newEid, writeRecord,
@@ -648,6 +650,15 @@ function refuse(why: string, extra: Record<string, unknown> = {}): MemoryDoorRes
   return { code: 1, line: `REFUSED: ${why}`, json: { ok: false, error: why, ...extra } };
 }
 
+/**
+ * The door is V2's (plan hafiza-v2-ayar C2): on a V1 brain write, raise and resolve refuse with one
+ * line and touch nothing (no `core/records.jsonl`, no `core/memory.json`).
+ */
+function v1Refusal(root: string): MemoryDoorResult | null {
+  if (isMemoryV2(root)) return null;
+  return { code: 1, line: MEMORY_V1_REFUSAL, json: { ok: false, error: MEMORY_V1_REFUSAL, memoryVersion: 1 } };
+}
+
 function tail(file: string, bytes: number): string {
   let fd: number | null = null;
   try {
@@ -745,6 +756,8 @@ const SOURCE_RE = /^(?:file|commit):\S+$/;
  * new value supersedes the old; the same source retried changes nothing.
  */
 export function runMemoryWrite(rawText: string, opts: MemoryWriteOpts, ctx: MemoryDoorCtx): MemoryDoorResult {
+  const onV1 = v1Refusal(ctx.root);
+  if (onV1) return onV1;
   const env = ctx.env ?? process.env;
   const home = ctx.home ?? homedir();
   const text = rawText.replace(/\s+/g, ' ').trim();
@@ -849,6 +862,8 @@ function gateCtx(ctx: MemoryDoorCtx) {
  * a second live chat of the same person from asking the same thing, and lapses when this one ends.
  */
 export function runMemoryRaise(id: string, ctx: MemoryDoorCtx): MemoryDoorResult {
+  const onV1 = v1Refusal(ctx.root);
+  if (onV1) return onV1;
   const env = ctx.env ?? process.env;
   const found = alertRecord(ctx.root, id);
   if ('err' in found) return found.err;
@@ -879,6 +894,8 @@ export function runMemoryRaise(id: string, ctx: MemoryDoorCtx): MemoryDoorResult
 
 /** `memory resolve` (D11): the alert is answered; the event carries the answering turn. */
 export function runMemoryResolve(id: string, ctx: MemoryDoorCtx): MemoryDoorResult {
+  const onV1 = v1Refusal(ctx.root);
+  if (onV1) return onV1;
   const env = ctx.env ?? process.env;
   const found = alertRecord(ctx.root, id);
   if ('err' in found) return found.err;

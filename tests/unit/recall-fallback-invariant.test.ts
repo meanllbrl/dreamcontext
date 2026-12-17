@@ -4,6 +4,15 @@
  * base's byte for byte except the two new fields (confidence, last confirmed). A missing core-served file is
  * no core ids, never an error. Fixture vault: fictional; HOME is a temp dir.
  */
+import { mkdirSync as mkdirForMark } from 'node:fs';
+import { join as joinForMark } from 'node:path';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
+
+/** This suite expects the new memory (plan hafiza-v2-ayar): its brain carries the V2 mark. */
+function markMemoryV2(contextRoot: string): void {
+  mkdirForMark(joinForMark(contextRoot, 'core'), { recursive: true });
+  writeMemoryV2Mark(contextRoot, { by: 'test' });
+}
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,6 +49,7 @@ beforeAll(() => {
   resetRecordsMemo();
   root = join(dir, 'proj', '_dream_context');
   for (const d of ['knowledge', 'state', 'core']) mkdirSync(join(root, d), { recursive: true });
+  markMemoryV2(root);
   const md = (rel: string, fm: string, body: string) => writeFileSync(join(root, rel), `---\n${fm}\n---\n${body}\n`);
   md('knowledge/checkout-flow.md', 'name: checkout-flow\ndescription: how the checkout pays', '## Flow\ncheckout flow payment provider webhook retries');
   md('state/fix-webhook-retries.md', 'id: task_W1\nname: Fix webhook retries\ndescription: retries double charge\nstatus: in_progress', '## Why\npayment webhook retries charge twice at checkout');

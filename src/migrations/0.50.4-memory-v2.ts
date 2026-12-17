@@ -4,8 +4,10 @@ import {
   chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { withFileLockSync } from '../lib/file-lock.js';
+import { MEMORY_V2_REPORT_REL, isMemoryV2 } from '../lib/memory-version.js';
+import { readBrainLocal } from '../lib/setup-config.js';
 import { appendLedger, isApplied, readLedger } from '../lib/migration-ledger.js';
 import { dreamcontextVersion } from '../lib/manifest.js';
 import { MEMORY_TAGS_REL } from '../lib/memory-tags.js';
@@ -31,6 +33,10 @@ import type { Migration, MigrationStepResult } from './types.js';
  * brain's own stores (a sidecar entry or rule event whose run is `migrate-…` or `sleep-…`); his general
  * store `~/.dreamcontext/me/rules.json` is never read for it (every brain on the Mac shares it);
  * (3) `init` writes the marker (a new brain is born in the new shape).
+ *
+ * Plan hafiza-v2-ayar (C4, D6, D10): the pass runs only on a brain turned on to V2. A V1 brain (no
+ * `core/memory.json` mark) returns clean before anything else, so `update` never moves a brain whose
+ * owner has not pressed "Move to V2"; the press itself runs {@link tagPass} under its own locks.
  *
  * Commit point: the backup is the only retried failure. No backup -> no brain write, `failedCount`,
  * no marker. Once the first brain write lands, the run IS the migration: later failures go to
@@ -305,18 +311,28 @@ export function tagPass(root: string, opts: TagPassOpts): TagPassResult {
   const { home, now } = opts;
   const clean = (summary: string): TagPassResult => ({ step, filesTouched: [], summary, detected: true, failedCount: 0, tagged: 0, leftForSleep: 0 });
 
+  // The folder a press made for THIS pass (given as a path): never read as an earlier run's.
+  const own = typeof opts.backupDir === 'string' ? resolve(opts.backupDir) : null;
+
   // (2) A tagging pass already ran here: done. A run killed after its first write finishes its bookkeeping.
   if (hasTaggingTrace(root)) {
-    const open = openManifests(root, home);
+    const open = openManifests(root, home).filter((o) => resolve(o.dir) !== own);
     for (const { dir, m } of open) {
-      ensureRecordsUnion(root, m.run, home);
+      if (tracedRun(m.run)) ensureRecordsUnion(root, m.run, home);
       try { writeManifest(dir, { ...m, completed: true, partial: m.partial ?? 0 }); } catch { /* the marker still lands */ }
     }
-    const s = open.length > 0
-      ? `Memory move finished (an earlier run stopped halfway: ${open.map((o) => o.m.run).join(', ')}); the rest is the next sleep's tagging`
+    const stopped = open.filter((o) => tracedRun(o.m.run));
+    const s = stopped.length > 0
+      ? `Memory move finished (an earlier run stopped halfway: ${stopped.map((o) => o.m.run).join(', ')}); the rest is the next sleep's tagging`
       : 'Memory is already in the new format (tagged by sleep or an earlier migration)';
     markMemoryV2Done(root, s);
-    return clean(s);
+    // The earliest stopped run is the one an undo needs, and its folder is the copy from before any
+    // tag: the caller names both (plan hafiza-v2-ayar, a press stopped during tagging).
+    const first = [...stopped].sort((a, b) => String(a.m.started).localeCompare(String(b.m.started)))[0];
+    if (!first) return clean(s);
+    const ch = runChanges(root, first.m.run, home);
+    const tagged = new Set([...ch.tags.map((t) => t.id), ...ch.ruleTags.map((t) => t.id)]).size;
+    return { ...clean(s), tagged, run: first.m.run, backupDir: first.dir };
   }
 
   const migrate = opts.migrate ?? migrateVault;
@@ -334,6 +350,16 @@ export function tagPass(root: string, opts: TagPassOpts): TagPassResult {
     backup = typeof opts.backupDir === 'string' ? opts.backupDir : opts.backupDir(run);
   } catch (e) {
     return { step, filesTouched: [], detected: false, failedCount: 1, tagged: 0, leftForSleep: 0, summary: `Memory move waits: the backup could not be written (${(e as Error).message}). It is tried again on the next update.` };
+  }
+
+  // A folder a press made carries the press id as its run: name the real run in it before the first
+  // brain write, so a press killed mid-pass leaves a manifest the next pass finishes by THIS run.
+  if (own !== null) {
+    try {
+      writeManifest(backup, { vault: realPath(root), cli: dreamcontextVersion(), run, started: now.toISOString(), completed: false });
+    } catch (e) {
+      return { step, filesTouched: [], detected: false, failedCount: 1, tagged: 0, leftForSleep: 0, backupDir: backup, summary: `Memory move waits: the backup could not be noted (${(e as Error).message}). It is tried again on the next update.` };
+    }
   }
 
   const before = fingerprint(root);
@@ -381,6 +407,8 @@ export function runMemoryV2(root: string, opts: MemoryV2Opts = {}): MigrationSte
   const now = opts.now ?? new Date();
   const clean = (summary: string): MigrationStepResult => ({ step, filesTouched: [], summary, detected: true });
   if (!existsSync(join(root, 'core'))) return clean('No brain core here: nothing to move');
+  // V1 guard (plan hafiza-v2-ayar C4): only a brain turned on to V2 is tagged here.
+  if (!isMemoryV2(root)) return clean('This project is on memory V1: nothing to move until it is turned on in Settings');
   if (memoryV2Marked(root)) return clean('Memory is already in the new format');
 
   const locks = join(root, 'state', '.locks');
@@ -399,8 +427,88 @@ export function runMemoryV2(root: string, opts: MemoryV2Opts = {}): MigrationSte
   }
 }
 
+// ─── The settle session (plan hafiza-v2-ayar D7, C7) ─────────────────────────
+
+/** The agent task that finishes a press: one session explains the move to the owner. */
+export const MEMORY_V2_SETTLE_ID = 'memory-v2-settle';
+export const MEMORY_V2_SETTLE_TITLE = 'Finish the move to memory V2 and tell the owner what changed';
+/** Its ledger sighting, written by the press before the mark (the runner's `<step>#work` shape). */
+export const MEMORY_V2_SETTLE_WORK_STEP = 'memory-v2/settle#work';
+
+/**
+ * `.brain-local.json` `memoryV2PressedAt` (gitignored, this Mac only) holds `<ISO time>#<press id>`:
+ * the press is stored WITH the time, so it can be tied to the report of that press.
+ */
+export function pressedAtValue(at: string, press: string): string {
+  return `${at}#${press}`;
+}
+
+/** The report's press id (`state/.memory-v2-report.json`, which syncs with `state/`), or null. */
+function reportPress(root: string): string | null {
+  const text = regularFileText(join(root, MEMORY_V2_REPORT_REL));
+  if (!text) return null;
+  try {
+    const j = JSON.parse(text) as { press?: unknown };
+    return typeof j.press === 'string' && j.press ? j.press : null;
+  } catch { return null; }
+}
+
+/**
+ * When THIS Mac made the press the report names, or null. The one place that ties this Mac's
+ * `memoryV2PressedAt` to a press: a stale press of this Mac (another Mac's report synced over it),
+ * an old value without a press id, a corrupt or linked file all read as "not pressed here".
+ * Never throws.
+ */
+export function thisMacPressedAt(root: string): string | null {
+  try {
+    if (lstatSync(join(root, 'state', '.brain-local.json')).isSymbolicLink()) return null;
+    // The file's typed reader (setup-config.ts) is its one reader; a corrupt file reads as not pressed.
+    const v = readBrainLocal(dirname(root)).memoryV2PressedAt;
+    if (typeof v !== 'string') return null;
+    const cut = v.lastIndexOf('#');
+    if (cut <= 0) return null;
+    const press = v.slice(cut + 1);
+    return press && press === reportPress(root) ? v.slice(0, cut) : null;
+  } catch { return null; }
+}
+
+/** This Mac pressed the move the report names. Never throws. */
+export function pressedOnThisMac(root: string): boolean {
+  return thisMacPressedAt(root) !== null;
+}
+
+/** The settle session already recorded its ledger entry (`migrations record`): nothing left to finish. */
+export function memoryV2SettleRecorded(root: string): boolean {
+  try { return isApplied(readLedger(root), MEMORY_V2_VERSION, MEMORY_V2_SETTLE_ID); } catch { return false; }
+}
+
+/**
+ * Due only on a V2 brain AND on the Mac that made the press the report names (D7): a press that
+ * stopped before the mark never makes it due, and neither a teammate whose `state/` syncs nor a Mac
+ * whose own press was overtaken by another Mac's ever gets the settle session.
+ */
+export function memoryV2SettleDue(root: string): boolean {
+  try { return isMemoryV2(root) && pressedOnThisMac(root); } catch { return false; }
+}
+
+export const MEMORY_V2_SETTLE_INSTRUCTION = [
+  "This project's memory was just moved to V2 from Settings. Finish the move and tell the owner what changed.",
+  '1. Run `dreamcontext memory v2 status` and read its report: what was tagged, what is left for sleep, where the backup is.',
+  '2. Only when the report says records are left for sleep, run the first V2 sleep now (`dreamcontext sleep start`, then follow it to `sleep done`). Otherwise skip the sleep.',
+  '3. Tell the owner in plain words, in a few short lines: memory now runs on V2; sleep runs by itself in the background; one sleep agent does the work the four did; notes are kept as records; teammates need dreamcontext 0.50.6 or newer and are told to update until they do; the backup folder (name it, with its size). Use the numbers from the report.',
+  '4. The tags the move added can be undone with the undo line the report names; the move to V2 itself cannot be turned off. Never offer a way back to V1.',
+  "5. Delete nothing and ask nothing, unless a step would delete or rebind the owner's things: ask that in one card first.",
+  `6. Record it: \`dreamcontext migrations record --version ${MEMORY_V2_VERSION} --step ${MEMORY_V2_SETTLE_ID} --executor agent --summary "<one line>"\`.`,
+].join('\n');
+
 export const migration0504MemoryV2: Migration = {
   version: MEMORY_V2_VERSION,
   everyRun: true,
   steps: [(root: string): MigrationStepResult => runMemoryV2(root)],
+  agentTask: {
+    id: MEMORY_V2_SETTLE_ID,
+    title: MEMORY_V2_SETTLE_TITLE,
+    instruction: MEMORY_V2_SETTLE_INSTRUCTION,
+    dueWhen: memoryV2SettleDue,
+  },
 };

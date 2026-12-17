@@ -467,3 +467,38 @@ export const FEATURES: FeatureItem[] = [
     glyph: '✓',
   },
 ];
+
+// ─── Memory V1 (plan hafiza-v2-ayar) ─────────────────────────────────────────
+// A V1 project's About shows 8a99127b4's RemSleep card: the same drawing with the debt and
+// three-specialist words. Every other card is the same on both memories.
+
+const SLEEP_MINI_FLOW_V1: FlowSpec = {
+  ...SLEEP_MINI_FLOW,
+  ariaLabel:
+    'RemSleep: accumulated sleep debt triggers a fan-out to three parallel specialists that consolidate the session and reset the meter.',
+  nodes: SLEEP_MINI_FLOW.nodes.map((n) => {
+    const v1: Record<string, { title: string; sub?: string }> = {
+      debt: { title: 'sleep debt', sub: 'crosses threshold' },
+      s1: { title: 'sleep-tasks' },
+      s2: { title: 'sleep-state' },
+      s3: { title: 'sleep-product' },
+    };
+    return v1[n.id] ? { ...n, ...v1[n.id] } : n;
+  }),
+};
+
+export const FEATURES_V1: FeatureItem[] = FEATURES.map((f) =>
+  f.id === 'rem-sleep'
+    ? {
+        ...f,
+        tagline: 'It sleeps to remember — multi-agent consolidation, like REM.',
+        body: 'Sessions accumulate sleep debt; when it builds up, one command fans out to three parallel specialists that fold what changed back into the brain, then resets the meter. Knowledge compounds instead of decaying.',
+        flow: SLEEP_MINI_FLOW_V1,
+      }
+    : f,
+);
+
+/** The feature cards for a project on memory `version`. */
+export function featuresFor(version: 1 | 2): FeatureItem[] {
+  return version === 2 ? FEATURES : FEATURES_V1;
+}

@@ -2,6 +2,8 @@ import type { JSX } from 'react';
 import { FlowDiagram } from './FlowDiagram';
 import { useSleep, sleepThresholds, sleepRangeLabels } from '../../hooks/useSleep';
 import { SLEEP_FLOW_SPEC } from './flow-specs';
+import { useMemoryVersionNumber } from '../../memory-v1/version';
+import { SleepFlowSectionV1 } from '../../memory-v1/SleepFlowSectionV1';
 import './SleepFlowSection.css';
 
 // The sleep score (D8) counts work no sleep has reviewed yet. The RANGES are not written down
@@ -38,6 +40,11 @@ const SPECIALISTS: { name: string; domain: string; always: boolean }[] = [
  * supporting cards. Consumes the shared FlowDiagram engine via SLEEP_FLOW_SPEC.
  */
 export function SleepFlowSection(): JSX.Element {
+  // Memory V1 (plan hafiza-v2-ayar): a V1 project keeps 8a99127b4's section.
+  return useMemoryVersionNumber() === 2 ? <SleepFlowSectionV2 /> : <SleepFlowSectionV1 />;
+}
+
+function SleepFlowSectionV2(): JSX.Element {
   // Same source as the header tracker: the bands of this machine's trigger, not a copy.
   const { data: sleep } = useSleep();
   const debtLevels = sleepRangeLabels(sleepThresholds(sleep));

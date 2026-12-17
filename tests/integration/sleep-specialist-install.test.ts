@@ -6,6 +6,7 @@ import { installAgentForPlatform, applySleepSpecialistOverrides } from '../../sr
 import { emptyManifest, recordFile, writeManifest, readManifest } from '../../src/lib/manifest.js';
 import { updateSetupConfig } from '../../src/lib/setup-config.js';
 import { agentBaselineSha, readSpecialistFrontmatter } from '../../src/lib/sleep-specialist-frontmatter.js';
+import { clearMemoryVersionCache, memoryMarkPath, writeMemoryV2Mark } from '../../src/lib/memory-version.js';
 
 /**
  * `applySleepSpecialistOverrides` re-copies from the REAL package agents dir
@@ -46,6 +47,11 @@ Body prose that must never be rewritten by an override.
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'dc-a6-'));
   mkdirSync(join(root, '_dream_context', 'state'), { recursive: true });
+  // The coordinator and its pins are V2 (plan hafiza-v2-ayar C2): every case below runs on a V2
+  // brain except the V1 block at the end, which removes the mark.
+  mkdirSync(join(root, '_dream_context', 'core'), { recursive: true });
+  clearMemoryVersionCache();
+  writeMemoryV2Mark(join(root, '_dream_context'), { by: 'person:fixture-owner', now: new Date('2026-12-17T10:00:00Z') });
   pkgAgents = mkdtempSync(join(tmpdir(), 'dc-a6-pkg-'));
   writeFileSync(join(pkgAgents, 'sleep-coordinator.md'), AGENT);
 });
@@ -205,5 +211,81 @@ describe('the Sleep line reaches the agent file (effective value)', () => {
     updateSetupConfig(root, { sleep: { model: 'claude-opus-5' } });
     applySleepSpecialistOverrides(root, ['sleep-coordinator']);
     expect(installed()).toContain('model: claude-opus-5');
+  });
+});
+
+/**
+ * Plan hafiza-v2-ayar C2: a V1 brain (no mark) pins the four sleep specialists exactly as 8a99127b4
+ * did, and the coordinator (a V2 agent) carries no pin there.
+ */
+describe('on a V1 brain the four sleep specialists keep their own pins (8a99127b4)', () => {
+  const SPECIALIST = (name: string) => `---
+name: ${name}
+description: >
+  A sleep specialist.
+tools: Read, Write, Edit, Bash, Glob, Grep
+model: claude-opus-5
+effort: medium
+---
+
+# ${name}
+
+Body prose that must never be rewritten by an override.
+`;
+
+  beforeEach(() => {
+    rmSync(memoryMarkPath(join(root, '_dream_context')), { force: true });
+    clearMemoryVersionCache();
+    for (const n of ['sleep-tasks', 'sleep-state', 'sleep-product', 'sleep-learn']) writeFileSync(join(pkgAgents, `${n}.md`), SPECIALIST(n));
+  });
+
+  const installV1 = (name: string) => installAgentForPlatform('claude', root, join(pkgAgents, `${name}.md`));
+
+  it('writes a specialist verbatim when the brain configured nothing', () => {
+    installV1('sleep-tasks');
+    expect(installed('sleep-tasks')).toBe(SPECIALIST('sleep-tasks'));
+  });
+
+  it("injects each specialist's own pin, and only its own", () => {
+    updateSetupConfig(root, {
+      sleep: { specialists: { 'sleep-tasks': { model: 'claude-haiku-4-5', effort: 'low' }, 'sleep-state': { effort: 'high' } } },
+    } as never);
+    for (const n of ['sleep-tasks', 'sleep-state', 'sleep-product']) installV1(n);
+    expect(installed('sleep-tasks')).toContain('model: claude-haiku-4-5');
+    expect(installed('sleep-tasks')).toContain('effort: low');
+    expect(installed('sleep-state')).toContain('model: claude-opus-5');
+    expect(installed('sleep-state')).toContain('effort: high');
+    expect(installed('sleep-product')).toBe(SPECIALIST('sleep-product'));
+    expect(installed('sleep-tasks')).toContain('Body prose that must never be rewritten by an override.');
+  });
+
+  it('a specialist with no pin follows the Sleep line', () => {
+    updateSetupConfig(root, { sleep: { model: 'claude-haiku-4-5', specialists: { 'sleep-learn': { model: 'claude-sonnet-5' } } } } as never);
+    installV1('sleep-state');
+    installV1('sleep-learn');
+    expect(installed('sleep-state')).toContain('model: claude-haiku-4-5');
+    expect(installed('sleep-learn')).toContain('model: claude-sonnet-5');
+  });
+
+  it('the coordinator carries no pin on a V1 brain', () => {
+    updateSetupConfig(root, { sleep: { model: 'claude-haiku-4-5', specialists: { 'sleep-coordinator': { model: 'claude-sonnet-5' } } } } as never);
+    install();
+    expect(installed()).toBe(AGENT);
+  });
+
+  it('a changed V1 pin is re-applied to that specialist only', () => {
+    const tasks = installV1('sleep-tasks');
+    const state = installV1('sleep-state');
+    const m = emptyManifest();
+    recordFile(m, tasks.relPath, '1.0.0', 'agent', { baselineSha: tasks.baselineSha });
+    recordFile(m, state.relPath, '1.0.0', 'agent', { baselineSha: state.baselineSha });
+    writeManifest(root, m);
+    const stateBefore = installed('sleep-state');
+
+    updateSetupConfig(root, { sleep: { specialists: { 'sleep-tasks': { effort: 'high' } } } } as never);
+    const res = applySleepSpecialistOverrides(root, ['sleep-tasks']);
+    expect(res.updated).toEqual(['.claude/agents/sleep-tasks.md']);
+    expect(installed('sleep-tasks')).toContain('effort: high');
+    expect(installed('sleep-state')).toBe(stateBefore);
   });
 });

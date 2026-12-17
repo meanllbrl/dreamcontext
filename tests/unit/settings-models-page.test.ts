@@ -2,6 +2,10 @@
  * Settings window → Models (task settings-konuya-gore-17-menuye…, wave 3): one chip per job on
  * its existing key, sleep helpers that follow the Sleep line until pinned, one tab per tool with
  * its own accounts and limit rules, and no select anywhere.
+ *
+ * The Sleep row pinned here is V2's. A memory V1 project (plan hafiza-v2-ayar) gets 8a99127b4's
+ * Sleep line and helper chips from dashboard/src/memory-v1/JobChipV1.tsx, pinned in
+ * tests/unit/memory-v1-dashboard/sleep-settings-and-models.test.ts.
  */
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';

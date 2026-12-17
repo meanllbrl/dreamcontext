@@ -10,10 +10,10 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SLEEP_ROSTER_CLAUSE, SLEEP_AGENT_PROMPT } from '../../src/lib/sleep-prompt.js';
 import { SLEEP_FLOW_LINE } from '../../src/cli/commands/hook.js';
-import { buildSleepPrompt } from '../../src/server/routes/launcher.js';
+import { buildSleepPrompt, buildSleepPromptV1 } from '../../src/server/routes/launcher.js';
+import { SLEEP_ROSTER_CLAUSE as SLEEP_ROSTER_CLAUSE_V1, SLEEP_AGENT_PROMPT as SLEEP_AGENT_PROMPT_V1 } from '../../src/lib/memory-v1/sleep-prompt.js';
 import { SLEEP_SPECIALISTS, RETIRED_SLEEP_SPECIALISTS, MERGED_SLEEP_SPECIALISTS } from '../../src/lib/setup-config.js';
 import { RETIRED_CORE_AGENTS } from '../../src/cli/commands/install-skill.js';
-import { RETIRED_CORE_AGENT_SHAS } from '../../src/lib/retired-packs/stopped.js';
 
 const repoRoot = join(import.meta.dirname, '..', '..');
 const read = (rel: string): string => readFileSync(join(repoRoot, rel), 'utf-8');
@@ -38,12 +38,12 @@ describe('the sleep roster clause', () => {
     expect(SLEEP_ROSTER_CLAUSE).not.toContain('—');
   });
 
-  it('the four merged specialists are retired, and their installed copies are pruned', () => {
+  it('D8: the four sleep specialists are not retired from the install, never pruned, and ship beside the coordinator', () => {
+    // This release a V1 brain still runs them (plan hafiza-v2-ayar D8): RETIRED_CORE_AGENTS is 8a99127b4's three names.
+    expect([...RETIRED_CORE_AGENTS]).toEqual(['sleep-federation', 'review-coordinator', 'sleep-migration']);
     for (const name of MERGED_SLEEP_SPECIALISTS) {
-      expect(RETIRED_SLEEP_SPECIALISTS).toContain(name);
-      expect(RETIRED_CORE_AGENTS as readonly string[]).toContain(name);
-      expect(RETIRED_CORE_AGENT_SHAS[`${name}.md`]?.length ?? 0).toBeGreaterThan(0);
-      expect(existsSync(join(repoRoot, 'agents', `${name}.md`))).toBe(false);
+      expect(RETIRED_CORE_AGENTS as readonly string[]).not.toContain(name);
+      expect(existsSync(join(repoRoot, 'agents', `${name}.md`)), `agents/${name}.md`).toBe(true);
     }
     expect(existsSync(join(repoRoot, 'agents', 'sleep-coordinator.md'))).toBe(true);
   });
@@ -127,5 +127,18 @@ describe('the shipped docs state the same roster', () => {
       });
     }
     expect(offenders).toEqual([]);
+  });
+});
+
+describe('the sleep roster clause on memory V1 (plan hafiza-v2-ayar)', () => {
+  it('names the four specialists, as 8a99127b4 did, on every V1 surface', () => {
+    for (const name of ['sleep-tasks', 'sleep-state', 'sleep-product', 'sleep-learn']) expect(SLEEP_ROSTER_CLAUSE_V1).toContain(name);
+    expect(SLEEP_ROSTER_CLAUSE_V1).not.toContain('sleep-coordinator');
+    expect(SLEEP_AGENT_PROMPT_V1).toContain(SLEEP_ROSTER_CLAUSE_V1);
+    for (const depth of ['light', 'standard', 'deep'] as const) {
+      const prompt = buildSleepPromptV1(depth);
+      expect(prompt, depth).toContain(SLEEP_ROSTER_CLAUSE_V1);
+      expect(prompt, depth).not.toContain('sleep-coordinator');
+    }
   });
 });

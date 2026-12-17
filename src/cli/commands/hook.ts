@@ -135,6 +135,18 @@ import {
   checkEditedFile, checkAtStop, takeTscResults, tscStopReason, tscWorkFor, defaultTscRunner, filterTscErrors, TSC_TIMEOUT_MS,
 } from '../../lib/tsc-check.js';
 import { shouldStartAutoSleep, currentAutoSleepFingerprint, isPidAlive } from '../../lib/auto-sleep.js';
+import {
+  shouldStartAutoSleep as shouldStartAutoSleepV1, currentAutoSleepFingerprint as currentAutoSleepFingerprintV1,
+} from '../../lib/memory-v1/auto-sleep.js';
+import { readBrainLocal as readBrainLocalV1 } from '../../lib/memory-v1/setup-config.js';
+import {
+  getConsolidationDirective as getConsolidationDirectiveV1, readAutoSleepNagState as readAutoSleepNagStateV1,
+  userPromptReminder as userPromptReminderV1, SUBAGENT_DISPATCH_AUTHORIZATION as SUBAGENT_DISPATCH_AUTHORIZATION_V1,
+  SUBAGENT_DISPATCH_REMINDER as SUBAGENT_DISPATCH_REMINDER_V1,
+} from '../../lib/memory-v1/sleep-directives.js';
+import { isMemoryV2, memoryVersion, MEMORY_V2_MIN_VERSION } from '../../lib/memory-version.js';
+import { hasRequiresNotice, setRequiresNotice } from '../../lib/requires-notice.js';
+import { localHalfNeedsRepair, localHalfState, runMemoryLocalHalf } from '../../lib/memory-local-half.js';
 import { readDesktopServerFile } from '../../server/desktop-server-file.js';
 import { resolveBrainSyncEnabled } from '../../lib/git-sync/brain-repo.js';
 import {
@@ -2210,6 +2222,37 @@ function emitPromptBlock(kind: PromptBlockKind, text: string, compact?: string, 
 }
 
 
+/**
+ * SessionStart's local-half check (plan hafiza-v2-ayar D8, C3): one stat per file and one 200-byte
+ * read; a repair only when the install shows the other version's sign (`localHalfNeedsRepair`).
+ * The repair takes its own lock (a racing session skips) and updates the install manifest. One
+ * stderr line when it wrote anything. Never throws: a failure costs the session nothing.
+ */
+export async function syncMemoryLocalHalf(root: string, version: 1 | 2): Promise<void> {
+  try {
+    const projectRoot = dirname(root);
+    if (!localHalfNeedsRepair(localHalfState(projectRoot), version)) return;
+    const r = await runMemoryLocalHalf(projectRoot, { memoryVersion: version });
+    if (r.skipped || (r.installed.length === 0 && r.removed.length === 0)) return;
+    console.error(`[dreamcontext] This project's skills and agents were brought to memory V${version} (${r.installed.length} written, ${r.removed.length} removed). Agent files load in the next session.`);
+  } catch (err) {
+    console.error(`[dreamcontext] The skills and agents could not be brought to memory V${version}: ${(err as Error).message ?? err}`);
+  }
+}
+
+/**
+ * On a V2 brain, put the soul's `dc:requires` block back when it is missing (D9): an older CLI's
+ * sleep may tidy it away. `setRequiresNotice` re-reads the soul and writes only when it is
+ * unchanged since that read. Never throws.
+ */
+export function ensureRequiresNotice(root: string): void {
+  try {
+    const soul = join(root, 'core', '0.soul.md');
+    if (!existsSync(soul) || hasRequiresNotice(readFileSync(soul, 'utf-8'))) return;
+    setRequiresNotice(root, memoryVersion(root).requires ?? MEMORY_V2_MIN_VERSION);
+  } catch { /* the next session start tries again */ }
+}
+
 export function registerHookCommand(program: Command): void {
   const hook = program
     .command('hook')
@@ -2456,15 +2499,26 @@ export function registerHookCommand(program: Command): void {
       try {
         const nested = process.env.DREAMCONTEXT_AUTO_SLEEP === '1' || isNestedClaudeHook();
         const projectRoot = dirname(root);
-        const decision = shouldStartAutoSleep({
-          contextRoot: root,
-          state: stopLock.value,
-          local: readBrainLocal(projectRoot),
-          thresholds: resolveSleepThresholds(readSetupConfig(projectRoot)?.sleep),
-          nowMs: Date.now(),
-          currentFingerprint: currentAutoSleepFingerprint(projectRoot),
-          nested,
-        });
+        // Plan hafiza-v2-ayar C2: a V1 brain decides as 8a99127b4 did (debt, the approved fingerprint).
+        const decision = isMemoryV2(root)
+          ? shouldStartAutoSleep({
+            contextRoot: root,
+            state: stopLock.value,
+            local: readBrainLocal(projectRoot),
+            thresholds: resolveSleepThresholds(readSetupConfig(projectRoot)?.sleep),
+            nowMs: Date.now(),
+            currentFingerprint: currentAutoSleepFingerprint(projectRoot),
+            nested,
+          })
+          : shouldStartAutoSleepV1({
+            contextRoot: root,
+            state: stopLock.value,
+            local: readBrainLocalV1(projectRoot),
+            thresholds: resolveSleepThresholds(readSetupConfig(projectRoot)?.sleep),
+            nowMs: Date.now(),
+            currentFingerprint: currentAutoSleepFingerprintV1(projectRoot),
+            nested,
+          });
         if (decision.start) spawnAutoSleep(stopTurnTool(input));
       } catch (autoErr) {
         // A bug here must never break a turn — the worst case is that the brain
@@ -2561,7 +2615,7 @@ export function registerHookCommand(program: Command): void {
   hook
     .command('session-start')
     .description('Analyze previous session + output context snapshot (called by Claude Code SessionStart hook)')
-    .action(() => {
+    .action(async () => {
       const timer = hookPhaseTimer('session-start');
       const input = readStdin();
       timer.mark('stdin');
@@ -2584,6 +2638,14 @@ export function registerHookCommand(program: Command): void {
         }
         process.exit(0);
       }
+
+      // Plan hafiza-v2-ayar: which memory serves this brain (one cached lstat), the local half
+      // (skills, agents, instruction blocks) brought to it when it shows the other version's sign,
+      // and on V2 the soul's team warning put back when an old sleep tidied it away.
+      const memoryV2 = isMemoryV2(root);
+      await syncMemoryLocalHalf(root, memoryV2 ? 2 : 1);
+      if (memoryV2) ensureRequiresNotice(root);
+      timer.mark('memory-version');
 
       // A run's session, the moment it exists: the runner only learns it when the run ends, and a
       // team card shows the real session from the start (run-session.ts).
@@ -2781,8 +2843,8 @@ export function registerHookCommand(program: Command): void {
       const selfSpawn = selfSpawnMarker(root, sid || null, state);
       // A Super's delegated child is told once that sleep is not its job, instead of the debt nudge.
       const superChild = isDelegatedSuperChild(root, [sid || null, process.env.DREAMCONTEXT_TAB_SESSION, process.env.CODEX_THREAD_ID, process.env.CLAUDE_CODE_SESSION_ID]);
-      const directive = superChild ? SUPER_CHILD_SLEEP_LINE : getConsolidationDirective(
-        state, resolveSleepThresholds(readSetupConfig(dirname(root))?.sleep), readAutoSleepNagState(root),
+      const directive = superChild ? SUPER_CHILD_SLEEP_LINE : (memoryV2 ? getConsolidationDirective : getConsolidationDirectiveV1)(
+        state, resolveSleepThresholds(readSetupConfig(dirname(root))?.sleep), (memoryV2 ? readAutoSleepNagState : readAutoSleepNagStateV1)(root),
         { spawned: selfSpawn !== null || inAppChat() },
       );
       if (directive) {
@@ -2877,7 +2939,7 @@ export function registerHookCommand(program: Command): void {
       console.log(snapshot);
       // The snapshot just showed a human the pending migration notices: from now `sleep start` may
       // clear them. A spawned session, a Super child or an app helper is not a human reading them.
-      if (state.pendingMigrationNotices.length > 0 && selfSpawn === null && !superChild && profile !== 'child' && !inAppChat()) {
+      if (memoryV2 && state.pendingMigrationNotices.length > 0 && selfSpawn === null && !superChild && profile !== 'child' && !inAppChat()) {
         markMigrationNoticesShown(root, snapshotAt);
       }
     });
@@ -3103,7 +3165,11 @@ export function registerHookCommand(program: Command): void {
         process.env.DREAMCONTEXT_PROMPT_ONCE === '0' || firstInSession(onceSid, key);
       const superChat = teamRouteOf(process.env.DREAMCONTEXT_TEAM_ROUTE) === 'super' && !isNestedClaudeHook();
       if (!superChat) {
-        console.log(fullBlock('authorization') ? SUBAGENT_DISPATCH_AUTHORIZATION : SUBAGENT_DISPATCH_REMINDER);
+        // Plan hafiza-v2-ayar C2: a V1 brain's line names the four sleep specialists, as 8a99127b4's did.
+        const v2Lines = isMemoryV2(root);
+        console.log(fullBlock('authorization')
+          ? (v2Lines ? SUBAGENT_DISPATCH_AUTHORIZATION : SUBAGENT_DISPATCH_AUTHORIZATION_V1)
+          : (v2Lines ? SUBAGENT_DISPATCH_REMINDER : SUBAGENT_DISPATCH_REMINDER_V1));
       }
       // C5 (iyilesme-360 D11): the main Super near its account's limit; one small read, no state.
       if (!isNestedClaudeHook()) {
@@ -3161,8 +3227,9 @@ export function registerHookCommand(program: Command): void {
       const selfSpawn = selfSpawnMarker(root, promptSessionId, state);
       // A Super's delegated child never gets the per-prompt sleep nudge (sleep is not its job).
       const superChildPrompt = isDelegatedSuperChild(root, [promptSessionId, process.env.DREAMCONTEXT_TAB_SESSION, process.env.CODEX_THREAD_ID, process.env.CLAUDE_CODE_SESSION_ID]);
-      const reminder = superChildPrompt ? null : userPromptReminder(
-        state, resolveSleepThresholds(readSetupConfig(dirname(root))?.sleep), readAutoSleepNagState(root),
+      const promptV2 = isMemoryV2(root);
+      const reminder = superChildPrompt ? null : (promptV2 ? userPromptReminder : userPromptReminderV1)(
+        state, resolveSleepThresholds(readSetupConfig(dirname(root))?.sleep), (promptV2 ? readAutoSleepNagState : readAutoSleepNagStateV1)(root),
         { spawned: selfSpawn !== null || inAppChat() },
       );
       // A non-stale lock means a sleep is genuinely mid-cycle — short-circuit the
@@ -3359,8 +3426,10 @@ export function registerHookCommand(program: Command): void {
                 judged = await judgedPromptRecall(recallTurnNow.words, prevOwner, root, recallMode, judge, {
                   seen, about: recallTurnNow.about, teamQuery: teamRoute ? teamFitQuery(teamPrompt) : null,
                   // Plan hafiza-yeni-yon C5: what this session was guided on last, and what its core holds.
-                  lastEvent: promptSessionId ? lastServedPath(root, promptSessionId, hookAgentId(input as Record<string, unknown>)) : null,
-                  coreIds: readCoreServedIds(promptSessionId),
+                  ...(promptV2 ? {
+                    lastEvent: promptSessionId ? lastServedPath(root, promptSessionId, hookAgentId(input as Record<string, unknown>)) : null,
+                    coreIds: readCoreServedIds(promptSessionId),
+                  } : {}),
                   ...(handOffOk ? { handOff: { afterMs: judgeBudgetMs(), dir: judgeCallDir() } } : {}),
                 });
                 serverTeamHits = judged.teamHits;

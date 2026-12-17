@@ -418,3 +418,4 @@ Open these with `Read` when the task needs depth:
 - **[super-orchestration.md](references/super-orchestration.md)**: how the Super Agent splits a job list.
 - **[troubleshooting.md](references/troubleshooting.md)**: fixes for broken-brain states: duplicate tasks, ledger refusals, a stuck brain sync, version drift.
 - **[improving-dreamcontext.md](references/improving-dreamcontext.md)**: the feedback loop, when and how to file.
+<!-- dreamcontext-memory: v2 -->

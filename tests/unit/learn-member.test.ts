@@ -1,3 +1,13 @@
+import { mkdirSync as mkdirForMark } from 'node:fs';
+import { join as joinForMark } from 'node:path';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
+import { rmSync as rmForMark } from 'node:fs';
+
+/** This suite expects the new memory (plan hafiza-v2-ayar): its brain carries the V2 mark. */
+function markMemoryV2(contextRoot: string): void {
+  mkdirForMark(joinForMark(contextRoot, 'core'), { recursive: true });
+  writeMemoryV2Mark(contextRoot, { by: 'test' });
+}
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -35,6 +45,7 @@ beforeEach(() => {
   mkdirSync(home, { recursive: true });
   createAgent(root, { slug: 'scout', title: 'Scout', prompt: 'You are Scout. You write pricing copy. Spending and staging are always asked first.' });
   createAgent(root, { slug: 'heron', title: 'Heron', prompt: 'You are Heron. You read the data.' });
+  markMemoryV2(root);
   // A global member: its file under ~/.dreamcontext/agents.
   mkdirSync(join(home, '.dreamcontext', 'agents'), { recursive: true });
   writeFileSync(join(home, '.dreamcontext', 'agents', 'wren.md'), '---\ntitle: Wren\n---\n\n## Prompt\n\nYou are Wren. You build funnels in every product.\n');
@@ -239,6 +250,12 @@ describe('delivery of a member\'s rules (D4, D5; SG5)', () => {
     expect(buildMemberRulesBlock(root, 'scout', home)).toContain(id);
     // No rule in force: only the live write door's line (plan hafiza-yeni-yon C6).
     expect(buildMemberRulesBlock(root, 'heron', home)).toBe(MEMORY_WRITE_LINE);
+    // Memory V1 (no mark, plan hafiza-v2-ayar): 8a99127b4's block, with no write line.
+    rmForMark(join(root, 'core', 'memory.json'));
+    expect(buildMemberRulesBlock(root, 'heron', home)).toBe('');
+    expect(buildMemberRulesBlock(root, 'scout', home)).toContain(id);
+    expect(buildMemberRulesBlock(root, 'scout', home)).not.toContain(MEMORY_WRITE_LINE);
+    markMemoryV2(root);
     // Undone: gone everywhere.
     expect(learnUndo(id, ctx({}, [])).code).toBe(0);
     expect(deliverForTurn(root, { surface: 'owner', prompt: 'hello' }, scout).moment.join('\n')).not.toContain(id);

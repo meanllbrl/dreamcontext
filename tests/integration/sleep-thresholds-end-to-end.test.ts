@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
 import { execSync } from 'node:child_process';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -25,6 +26,8 @@ beforeEach(() => {
   mkdirSync(join(ctx, 'core'), { recursive: true });
   mkdirSync(join(ctx, 'state'), { recursive: true });
   writeFileSync(join(ctx, 'core', '0.soul.md'), '---\nname: test\n---\nTest soul.');
+  // V2's prompt hook (no per-prompt sleep line); a V1 brain keeps 8a99127b4's (plan hafiza-v2-ayar).
+  writeMemoryV2Mark(ctx, { by: 'test' });
   writeFileSync(
     join(ctx, 'state', '.config.json'),
     JSON.stringify({ platforms: ['claude'], packs: [], setupVersion: '1.0.0' }),

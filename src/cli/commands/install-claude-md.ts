@@ -13,6 +13,8 @@ import {
 } from '../../lib/platforms.js';
 import { printDeprecationHint } from './install-skill.js';
 import { planLegacyMigration, writeWithBackup } from '../../lib/claude-md-legacy.js';
+import { projectMemoryVersion } from '../../lib/catalog.js';
+import { memoryTemplatePath } from '../../lib/memory-local-half.js';
 
 export type Mode = 'append' | 'replace' | 'skip';
 
@@ -51,6 +53,19 @@ function findTemplate(filename: string): string | null {
     if (existsSync(p)) return p;
   }
   return null;
+}
+
+/**
+ * The template for a project on its memory version (plan hafiza-v2-ayar D4/C3): V1 writes the overlay
+ * `assets/memory-v1/templates/<file>` (8a99127b4's bytes) when the package carries it, V2 the main tree.
+ */
+function findTemplateFor(projectRoot: string, filename: string, opts: { memoryVersion?: 1 | 2 }): string | null {
+  const version = opts.memoryVersion ?? projectMemoryVersion(projectRoot);
+  if (version === 1 && filename === 'CLAUDE.md') {
+    const p = memoryTemplatePath('CLAUDE.md', 1);
+    if (existsSync(p)) return p;
+  }
+  return findTemplate(filename);
 }
 
 function buildBlock(platform: PlatformId, templateBody: string): string {
@@ -116,10 +131,10 @@ export async function installInstructions(
   platform: PlatformId,
   requestedMode?: Mode,
   /** Plan hafiza-v2-ayar C3: the memory version whose template to write; omitted = the project's own. */
-  _opts: { memoryVersion?: 1 | 2 } = {},
+  opts: { memoryVersion?: 1 | 2 } = {},
 ): Promise<InstallResult> {
   const spec = INSTRUCTION_SPECS[platform];
-  const templatePath = findTemplate(spec.templateFile);
+  const templatePath = findTemplateFor(projectRoot, spec.templateFile, opts);
   if (!templatePath) {
     throw new Error(`${spec.templateFile} template not found. Try reinstalling dreamcontext.`);
   }
@@ -218,7 +233,7 @@ export function refreshManagedInstructionsBlock(
   projectRoot: string,
   platform: PlatformId = 'claude',
   /** Plan hafiza-v2-ayar C3: the memory version whose template to write; omitted = the project's own. */
-  _opts: { memoryVersion?: 1 | 2 } = {},
+  opts: { memoryVersion?: 1 | 2 } = {},
 ): ManagedBlockRefreshResult {
   const spec = INSTRUCTION_SPECS[platform];
   const target = join(projectRoot, spec.targetFile);
@@ -236,7 +251,7 @@ export function refreshManagedInstructionsBlock(
   const startFence = getFenceStart(platform);
   const endFence = getFenceEnd(platform);
 
-  const templatePath = findTemplate(spec.templateFile);
+  const templatePath = findTemplateFor(projectRoot, spec.templateFile, opts);
   if (!templatePath) {
     throw new Error(`${spec.templateFile} template not found. Try reinstalling dreamcontext.`);
   }

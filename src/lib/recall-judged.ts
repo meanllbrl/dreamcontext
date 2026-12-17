@@ -36,6 +36,8 @@ import {
 } from './recall-judge.js';
 import { eventsForTurn, isLineageTurn, scopeIndexOf, scopedShortlist } from './recall-scope.js';
 import { hasRecordsStore, loadFold, type Fold } from './records-store.js';
+import { isMemoryV2 } from './memory-version.js';
+import * as v1 from './memory-v1/recall-judged.js';
 
 /** The shortlist rule, as measured (u25p10). */
 export const LIST_MAIN = 25;
@@ -411,6 +413,8 @@ export async function judgeTurnLists(query: string, prev: string | null, corpus:
  * download, no full index build (an e5 refresh embeds at most {@link HOOK_MAX_INLINE_EMBED} chunks).
  */
 export async function judgeShortlist(query: string, prev: string | null, corpus: CorpusDoc[], root: string, o: ShortlistOpts = {}): Promise<Shortlist> {
+  // Memory V1 (plan hafiza-v2-ayar): 8a99127b4's shortlist (no event scope, no chains, no weak-turn skip).
+  if (!isMemoryV2(root)) return await v1.judgeShortlist(query, prev, corpus as unknown as Parameters<typeof v1.judgeShortlist>[2], root, o as unknown as v1.ShortlistOpts) as unknown as Shortlist;
   const t0 = Date.now();
   const p = await judgeTurnLists(query, prev, corpus, root, o);
   const { words, wordsPrev } = p.lists;
@@ -600,6 +604,7 @@ export function nothingNew(strong: readonly string[], inContext: ReadonlySet<str
 
 /** Judge one turn. Never throws: a failed judge comes back as its outcome with no hits. */
 export async function judgedRecall(query: string, prev: string | null, corpus: CorpusDoc[], root: string, o: JudgedRecallOpts = {}): Promise<JudgedRecall> {
+  if (!isMemoryV2(root)) return await v1.judgedRecall(query, prev, corpus as unknown as Parameters<typeof v1.judgedRecall>[2], root, o as unknown as v1.JudgedRecallOpts) as unknown as JudgedRecall;
   const inContext = o.inContext ?? new Set<string>();
   const passedOver = o.passedOver ?? new Set<string>();
   // The local search runs on his words, then the subject the turn points at; the judge reads them apart.

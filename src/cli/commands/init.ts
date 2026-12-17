@@ -19,7 +19,7 @@ import {
 } from '../../lib/platforms.js';
 import { writeProjectPlatformDefaults } from '../../lib/platform-defaults.js';
 import { updateSetupConfig } from '../../lib/setup-config.js';
-import { markMemoryV2Done } from '../../migrations/0.50.4-memory-v2.js';
+import { memoryTemplatePath } from '../../lib/memory-local-half.js';
 import { dreamcontextVersion } from '../../lib/manifest.js';
 import { printDeprecationHint, SETUP_INTERNAL_ENV } from './install-skill.js';
 import { platformSkillRoot } from '../../lib/catalog.js';
@@ -247,7 +247,8 @@ export function registerInitCommand(program: Command): void {
       ];
 
       for (const file of templateFiles) {
-        const templatePath = join(templateDir, file);
+        // A new brain is born on memory V1 (plan hafiza-v2-ayar): its soul is 8a99127b4's, and no mark is written.
+        const templatePath = file === '0.soul.md' ? memoryTemplatePath('init/0.soul.md', 1) : join(templateDir, file);
         const destPath = join(contextDir, 'core', file);
 
         if (existsSync(templatePath)) {
@@ -322,8 +323,6 @@ export function registerInitCommand(program: Command): void {
       // Write/merge state/.config.json via WS-1's helper (preserves any
       // platforms/packs/setupVersion WS-1 already wrote during a setup flow).
       // Init always sets platforms (we just collected them) and multiProduct (we own this field).
-      // A new brain is born in the new memory: the memory-v2 migration never backs it up or tags it.
-      markMemoryV2Done(contextDir, 'Born in the new memory format (init)');
       updateSetupConfig(process.cwd(), {
         platforms: selectedPlatforms,
         multiProduct,

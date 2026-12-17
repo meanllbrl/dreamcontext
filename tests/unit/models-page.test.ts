@@ -4,12 +4,17 @@
  * override maps onto that row (the strongest model and effort win); Settings › Sleep is on by
  * default with one number, "Sleep when the score reaches" (default 100), and no ladder editor or
  * stale-consent banner; the header bar and the Sleep page level the score on the server's bands.
+ *
+ * These are the V2 screens. A memory V1 project (plan hafiza-v2-ayar) sees 8a99127b4's screens,
+ * kept beside them under dashboard/src/memory-v1/ and SleepSettingsV1.tsx; those are pinned in
+ * tests/unit/memory-v1-dashboard/.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readSetupConfig, mergedHelperOverride, sleepModelStrength } from '../../src/lib/setup-config.js';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
 import { scoreBands, getSleepLevelKey } from '../../dashboard/src/hooks/sleepLevels';
 import { sleepBands } from '../../src/lib/auto-sleep.js';
 
@@ -25,6 +30,8 @@ describe('Settings › Models: one Sleep row', () => {
     expect(page).not.toContain('HELPER_KEY');
     expect(page).not.toContain('HelperChip');
     expect(page).not.toContain("t('shell.sw.models.helpers')");
+    // The V1 helpers group lives in memory-v1/ and is drawn only for a V1 project.
+    expect(page).toContain('{memory === 1 && <SleepHelpersV1 />}');
   });
 
   it('the row says what the one sleep agent does', () => {
@@ -43,6 +50,9 @@ describe('an old per-helper override maps onto the Sleep row (strongest wins)', 
   beforeEach(() => {
     project = mkdtempSync(join(tmpdir(), 'dc-models-'));
     mkdirSync(join(project, '_dream_context', 'state'), { recursive: true });
+    // The mapping is V2's (a V1 project keeps its helper entries, 8a99127b4's config).
+    mkdirSync(join(project, '_dream_context', 'core'), { recursive: true });
+    writeMemoryV2Mark(join(project, '_dream_context'), { by: 'test' });
   });
   afterEach(() => rmSync(project, { recursive: true, force: true }));
   const writeSleep = (sleep: unknown) =>

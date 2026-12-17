@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SUBAGENT_DISPATCH_AUTHORIZATION } from '../../src/cli/commands/hook.js';
-import { buildSleepPrompt } from '../../src/server/routes/launcher.js';
+import { buildSleepPrompt, buildSleepPromptV1 } from '../../src/server/routes/launcher.js';
 
 /**
  * SPEC — sub-agent dispatch survives the injected "don't call the AgentTool" line.
@@ -74,7 +74,8 @@ describe('sub-agent dispatch authorization', () => {
       // dispatch the next specialist; if the lock return swallowed the line, the
       // turn that most needs it is the one that loses it.
       const src = read('src/cli/commands/hook.ts');
-      const emitted = src.indexOf('? SUBAGENT_DISPATCH_AUTHORIZATION : SUBAGENT_DISPATCH_REMINDER');
+      // Versioned since plan hafiza-v2-ayar C2 (a V1 brain gets 8a99127b4's line); both sit before the lock return.
+      const emitted = src.indexOf('? (v2Lines ? SUBAGENT_DISPATCH_AUTHORIZATION : SUBAGENT_DISPATCH_AUTHORIZATION_V1)');
       const lockReturn = src.indexOf('if (lock.locked && !lock.stale) {', emitted);
       expect(emitted).toBeGreaterThan(-1);
       expect(lockReturn).toBeGreaterThan(emitted);
@@ -110,6 +111,18 @@ describe('sub-agent dispatch authorization', () => {
         expect(prompt).toMatch(/never ask a question/i);
         expect(prompt).not.toContain('--product-ran');
       }
+    });
+
+    it('memory V1 (plan hafiza-v2-ayar): the headless Sleep button requests 8a99127b4\'s parallel fan-out', () => {
+      for (const depth of ['light', 'standard', 'deep'] as const) {
+        const prompt = buildSleepPromptV1(depth);
+        expect(prompt).toMatch(/explicitly requesting the sub-agent fan-out/i);
+        expect(prompt).toMatch(/PARALLEL sub-agents via the Agent tool/);
+        expect(prompt).toMatch(/do NOT run those passes inline/i);
+        expect(prompt).toContain('--product-ran');
+      }
+      expect(buildSleepPromptV1('deep')).toMatch(/you ARE authorized/i);
+      expect(buildSleepPromptV1('light')).toMatch(/do NOT merge/i);
     });
 
     it('keeps the depth guard intact alongside the new clause', () => {

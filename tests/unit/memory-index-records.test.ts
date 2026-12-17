@@ -1,3 +1,13 @@
+import { mkdirSync as mkdirForMark } from 'node:fs';
+import { join as joinForMark } from 'node:path';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
+import { rmSync as rmForMark } from 'node:fs';
+
+/** This suite expects the new memory (plan hafiza-v2-ayar): its brain carries the V2 mark. */
+function markMemoryV2(contextRoot: string): void {
+  mkdirForMark(joinForMark(contextRoot, 'core'), { recursive: true });
+  writeMemoryV2Mark(contextRoot, { by: 'test' });
+}
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,6 +30,7 @@ describe('memory index reads the records fold (C4 readers)', () => {
     root = mkdtempSync(join(tmpdir(), 'mi-records-'));
     home = mkdtempSync(join(tmpdir(), 'mi-home-'));
     mkdirSync(join(root, 'core'), { recursive: true });
+    markMemoryV2(root);
     mkdirSync(join(root, 'knowledge'), { recursive: true });
     // A roster: two people, so a person gate is real (an alert for one never reaches the other).
     mkdirSync(join(root, 'people'), { recursive: true });
@@ -59,6 +70,15 @@ describe('memory index reads the records fold (C4 readers)', () => {
     const ali = new Map(buildMemoryIndex(root, { gate: 'ali', home }).records.map((r) => [r.id, r]));
     expect(ali.get('r-mine')!.scope).toBe('person:ali');
     expect(ali.has('alert:x')).toBe(false);
+  });
+
+  it('memory V1 (no mark, plan hafiza-v2-ayar): the index never reads the records fold', () => {
+    rmForMark(join(root, 'core', 'memory.json'));
+    resetMemoryIndexMemo();
+    const { records } = buildMemoryIndex(root, { gate: 'ada', home });
+    expect(records.some((r) => r.id === 'r-fact1' || r.source.file === RECORDS_REL)).toBe(false);
+    expect(records.every((r) => r.status !== 'superseded')).toBe(true);
+    expect(records.length).toBeGreaterThan(0);
   });
 
   it('a bullet a record superseded is superseded in the index, never from the sidecar', () => {

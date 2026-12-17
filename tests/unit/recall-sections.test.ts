@@ -1,3 +1,12 @@
+import { mkdirSync as mkdirForMark } from 'node:fs';
+import { join as joinForMark } from 'node:path';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
+
+/** This suite expects the new memory (plan hafiza-v2-ayar): its brain carries the V2 mark. */
+function markMemoryV2(contextRoot: string): void {
+  mkdirForMark(joinForMark(contextRoot, 'core'), { recursive: true });
+  writeMemoryV2Mark(contextRoot, { by: 'test' });
+}
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -68,6 +77,7 @@ describe('section-level ranking', () => {
     dir = mkdtempSync(join(tmpdir(), 'dc-sections-'));
     root = join(dir, 'proj', '_dream_context');
     mkdirSync(join(root, 'state'), { recursive: true });
+    markMemoryV2(root);
     mkdirSync(join(root, 'knowledge'), { recursive: true });
     writeFileSync(join(root, 'state', 'phone-card.md'), `---\nname: phone-card\ndescription: phone app work\nstatus: in_progress\n---\n${longCard()}\n`);
     // Short files that only mention the words in passing.
@@ -159,6 +169,7 @@ describe('the shown block is the newest that still matches (a superseded value i
     try {
       const root = join(dir, 'proj', '_dream_context');
       mkdirSync(join(root, 'state'), { recursive: true });
+      markMemoryV2(root);
       const newer = `### 2026-12-10 - Session Update\nThe migration PR was merged into dev after review; the migration plan is done.\n${filler(30, 'newer')}`;
       const older = `### 2026-11-20 - Session Update\nMigration plan: the migration PR is open, the migration is not merged, migration waits for review of the migration plan.\n${filler(30, 'older')}`;
       writeFileSync(join(root, 'state', 'auto-migration.md'), `---\nname: auto-migration\ndescription: work\nstatus: in_progress\n---\n## Why\n${filler(25, 'why')}\n\n## Changelog\n\n${newer}\n\n${older}\n`);

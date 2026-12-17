@@ -12,6 +12,9 @@ import { pageDescKey, pageTitleKey, type SwModelsTab } from '../sections';
 import { JobChip, useAssistantState, type Job } from '../JobChip';
 import { ToolRules, useToolRules } from '../ToolRules';
 import type { WindowPageProps } from '../SettingsWindow';
+import { useMemoryVersionNumber } from '../../../../memory-v1/version';
+import { memoryKey } from '../../../../memory-v1/i18nKeys';
+import { SLEEP_JOB_KEYWORDS_V1, SleepHelpersV1 } from '../../../../memory-v1/ModelsHelpersV1';
 
 /**
  * The tabs: Defaults, then one per tool the registry lists (`/api/agent-runtime/tools`), by its
@@ -84,6 +87,8 @@ function DefaultsTab({ onOpenTab }: { onOpenTab: (t: SettingsTarget) => void }) 
   const { t } = useI18n();
   // A passive chip says why in its row, where it can be read (a disabled button shows no tooltip).
   const noAssistant = useAssistantState().data === 'none';
+  // Memory V1 (plan hafiza-v2-ayar): a V1 project keeps 8a99127b4's Sleep line text and its helpers.
+  const memory = useMemoryVersionNumber();
   return (
     <>
       <SettingGroup tab="defaults">
@@ -92,13 +97,14 @@ function DefaultsTab({ onOpenTab }: { onOpenTab: (t: SettingsTarget) => void }) 
             key={j.job}
             id={`job-${j.job}`}
             title={t(`shell.sw.models.${j.key}`)}
-            hint={t(`shell.sw.models.${j.key}.h`)}
-            keywords={j.kw}
+            hint={t(memoryKey(`shell.sw.models.${j.key}.h`, memory))}
+            keywords={j.job === 'sleep' && memory === 1 ? SLEEP_JOB_KEYWORDS_V1 : j.kw}
             why={j.job === 'assistant' && noAssistant ? t('shell.sw.models.noAssistant') : undefined}
             control={<JobChip job={j.job} onOpenTab={onOpenTab} />}
           />
         ))}
       </SettingGroup>
+      {memory === 1 && <SleepHelpersV1 />}
     </>
   );
 }

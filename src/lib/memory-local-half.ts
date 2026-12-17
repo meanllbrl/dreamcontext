@@ -1,7 +1,10 @@
-import { closeSync, existsSync, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { closeSync, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, readdirSync } from 'node:fs';
+import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findPackageDir, platformSkillRoot } from './catalog.js';
+import { detectInstalledPlatforms, findPackageDir, platformSkillRoot } from './catalog.js';
+import { acquireFileLock, releaseFileLock } from './file-lock.js';
+import { memoryVersion } from './memory-version.js';
 import type { PlatformId } from './platforms.js';
 
 /**
@@ -130,11 +133,94 @@ export function memoryTemplatePath(name: MemoryTemplateName, version: 1 | 2): st
  * 8a99127b4's install and removes `sleep-coordinator`; a V2 install adds it and keeps the four
  * `sleep-*` agents. Runs under {@link LOCAL_HALF_LOCK_REL} with waitMs 0 ('busy' when held).
  *
- * W1 stub: the body is lane B's (C9). It does nothing yet.
+ * Follows D8's rule ({@link localHalfNeedsRepair}): 'not-installed' when the core skill is not here
+ * (Codex-only, never installed); nothing written when the install already reads as the version (a
+ * 0.50.x install on a V1 brain is never touched). A repair runs the same core install `update` does
+ * (skills, agents, hooks) in that version, records it in the install manifest, refreshes the managed
+ * CLAUDE.md block when the project carries one and the AGENTS.md block when Codex is set up.
  */
 export async function runMemoryLocalHalf(
-  _projectRoot: string,
-  _opts: { memoryVersion?: 1 | 2 } = {},
+  projectRoot: string,
+  opts: { memoryVersion?: 1 | 2 } = {},
 ): Promise<LocalHalfResult> {
-  return { installed: [], removed: [] };
+  const brain = join(projectRoot, '_dream_context');
+  const version = opts.memoryVersion ?? memoryVersion(brain).version;
+  const none: LocalHalfResult = { installed: [], removed: [] };
+  const first = localHalfState(projectRoot);
+  if (!first.skill) return { ...none, skipped: 'not-installed' };
+  if (!localHalfNeedsRepair(first, version)) return none;
+  if (!existsSync(brain)) return none; // no brain: no version to bring the install to, and no lock home
+
+  const lock = join(brain, LOCAL_HALF_LOCK_REL);
+  let held: boolean;
+  try {
+    held = acquireFileLock(lock, Date.now(), LOCAL_HALF_LOCK_STALE_MS, { verifyPidLiveness: true });
+  } catch {
+    held = false;
+  }
+  if (!held) return { ...none, skipped: 'busy' };
+  try {
+    // A racing repair may have finished between the first read and the lock.
+    if (!localHalfNeedsRepair(localHalfState(projectRoot), version)) return none;
+
+    const { installCoreForPlatform, getOrCreateManifest } = await import('../cli/commands/install-skill.js');
+    const { refreshManagedInstructionsBlock } = await import('../cli/commands/install-claude-md.js');
+    const { ensureAgentsMdBlock, AGENTS_MD_START } = await import('./install-agents-md.js');
+    const { writeManifest } = await import('./manifest.js');
+
+    const before = installedFiles(projectRoot);
+    const manifest = getOrCreateManifest(projectRoot);
+    for (const platform of detectInstalledPlatforms(projectRoot)) {
+      await installCoreForPlatform(platform, projectRoot, manifest, { memoryVersion: version });
+    }
+    writeManifest(projectRoot, manifest);
+    const after = installedFiles(projectRoot);
+
+    const installed = [...after].filter(([rel, sha]) => before.get(rel) !== sha).map(([rel]) => rel);
+    const removed = [...before.keys()].filter((rel) => !after.has(rel));
+
+    try {
+      const r = refreshManagedInstructionsBlock(projectRoot, 'claude', { memoryVersion: version });
+      if (r.action === 'refreshed' || r.action === 'migrated') installed.push('CLAUDE.md');
+    } catch { /* no template: the skills and agents above still landed */ }
+
+    // AGENTS.md only where Codex is set up (the block is there): never created here.
+    const agentsMd = join(projectRoot, 'AGENTS.md');
+    try {
+      if (isRegularFile(agentsMd) && readFileSync(agentsMd, 'utf-8').includes(AGENTS_MD_START)) {
+        if (ensureAgentsMdBlock(projectRoot, { memoryVersion: version }) !== 'unchanged') installed.push('AGENTS.md');
+      }
+    } catch { /* left as it is */ }
+
+    return { installed: installed.sort(), removed: removed.sort() };
+  } finally {
+    releaseFileLock(lock);
+  }
+}
+
+/** Above any real repair's time, far below "a dead holder" (a dead pid is reclaimed at once anyway). */
+const LOCAL_HALF_LOCK_STALE_MS = 5 * 60_000;
+
+/** Every regular file under `.claude/skills` and `.claude/agents` with its sha256 (links never followed). */
+function installedFiles(projectRoot: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const walk = (dir: string): void => {
+    let names: string[];
+    try { names = readdirSync(dir); } catch { return; }
+    for (const n of names) {
+      const p = join(dir, n);
+      let st;
+      try { st = lstatSync(p); } catch { continue; }
+      if (st.isSymbolicLink()) continue;
+      if (st.isDirectory()) walk(p);
+      else if (st.isFile()) {
+        try {
+          out.set(relative(projectRoot, p).split(sep).join('/'), createHash('sha256').update(readFileSync(p)).digest('hex'));
+        } catch { /* unreadable: not counted */ }
+      }
+    }
+  };
+  walk(join(projectRoot, '.claude', 'skills'));
+  walk(join(projectRoot, '.claude', 'agents'));
+  return out;
 }

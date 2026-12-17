@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import { readFileSync, existsSync, mkdirSync, rmSync, realpathSync, writeFileSync } from 'node:fs';
+import { readFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import matter from 'gray-matter';
@@ -96,7 +96,8 @@ describe('agent-core skill: install wiring and recall exclusion', () => {
     mkdirSync(dir, { recursive: true });
     projectRoot = realpathSync(dir);
     manifest = emptyManifest();
-    await installCoreForPlatform('claude', projectRoot, manifest);
+    // The main tree is the V2 text; a project with no brain is V1 and gets the overlay (plan hafiza-v2-ayar D4).
+    await installCoreForPlatform('claude', projectRoot, manifest, { memoryVersion: 2 });
   });
 
   afterAll(() => {
@@ -108,6 +109,18 @@ describe('agent-core skill: install wiring and recall exclusion', () => {
     const installed = join(projectRoot, '.claude', 'skills', AGENT_CORE_SKILL, 'SKILL.md');
     expect(existsSync(installed)).toBe(true);
     expect(readFileSync(installed, 'utf-8')).toBe(raw());
+  });
+
+  it('a V1 project gets the V1 overlay copy byte for byte (plan hafiza-v2-ayar D4)', async () => {
+    const v1Root = realpathSync(mkdtempSync(join(tmpdir(), 'ac-agent-core-v1-')));
+    try {
+      await installCoreForPlatform('claude', v1Root, emptyManifest(), { memoryVersion: 1 });
+      const overlay = join(ROOT, 'assets', 'memory-v1', 'skill-agent-core', 'SKILL.md');
+      const expected = existsSync(overlay) ? readFileSync(overlay, 'utf-8') : raw();
+      expect(readFileSync(join(v1Root, '.claude', 'skills', AGENT_CORE_SKILL, 'SKILL.md'), 'utf-8')).toBe(expected);
+    } finally {
+      rmSync(v1Root, { recursive: true, force: true });
+    }
   });
 
   it('is recorded in the manifest as kind `core`', () => {

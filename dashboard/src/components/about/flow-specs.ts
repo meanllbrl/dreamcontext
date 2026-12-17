@@ -298,6 +298,48 @@ export const SLEEP_FLOW_SPEC: FlowSpec = {
 };
 
 // ───────────────────────────────────────────────────────────────────────────
+// Memory V1 (plan hafiza-v2-ayar): a V1 project's About shows 8a99127b4's text on the same
+// drawing: debt → sleep start → 3 parallel specialists → sleep done. Only the words differ
+// (same nodes, positions and edges), so each V1 spec is the V2 one with 8a99127b4's text laid on.
+// ───────────────────────────────────────────────────────────────────────────
+
+type NodeText = Partial<Pick<FlowNode, 'title' | 'sub'>>;
+
+function withText(spec: FlowSpec, ariaLabel: string, text: Record<string, NodeText>): FlowSpec {
+  return { ...spec, ariaLabel, nodes: spec.nodes.map((n) => (text[n.id] ? { ...n, ...text[n.id] } : n)) };
+}
+
+export const HOW_IT_WORKS_SPEC_V1: FlowSpec = withText(
+  HOW_IT_WORKS_SPEC,
+  'How dreamcontext works: a SessionStart hook preloads eight context categories — identity, episodic, semantic, procedural, working, schema, capabilities and workers — with zero tool calls. The agent then works with the whole picture, and RemSleep parallel specialists consolidate the session and feed the distilled knowledge back into the context categories. The loop is the product.',
+  { rem: { title: 'RemSleep — parallel specialists', sub: 'multi-agent consolidation' } },
+);
+
+export const SLEEP_FLOW_SPEC_V1: FlowSpec = withText(
+  SLEEP_FLOW_SPEC,
+  'Sleep consolidation: sessions accumulate sleep debt; running sleep start fans out to three parallel specialists — sleep-tasks updates task files, sleep-state updates core files, changelog and releases, and sleep-product conditionally updates knowledge and feature docs. Their reports converge into updated system knowledge, then sleep done resets the debt.',
+  {
+    debt: { title: 'Sessions accumulate → sleep debt', sub: 'Alert · Drowsy · Sleepy · Must Sleep' },
+    'sleep-start': { sub: 'pins the epoch' },
+    'sleep-tasks': { title: 'sleep-tasks', sub: 'state/*.md tasks' },
+    'sleep-state': { title: 'sleep-state', sub: 'soul · user · memory · core 3-6 · data-structures · changelog · releases' },
+    'sleep-product': { title: 'sleep-product', sub: 'knowledge/ + features/ · conditional' },
+    converge: { sub: 'reports stitched into one summary' },
+    'sleep-done': { sub: 'debt reset' },
+  },
+);
+
+/** The How-it-works drawing for a project on memory `version`. */
+export function howItWorksSpec(version: 1 | 2): FlowSpec {
+  return version === 2 ? HOW_IT_WORKS_SPEC : HOW_IT_WORKS_SPEC_V1;
+}
+
+/** The sleep-flow drawing for a project on memory `version`. */
+export function sleepFlowSpec(version: 1 | 2): FlowSpec {
+  return version === 2 ? SLEEP_FLOW_SPEC : SLEEP_FLOW_SPEC_V1;
+}
+
+// ───────────────────────────────────────────────────────────────────────────
 // 3. RECALL FLOW — the read pipeline, left → right
 //    prompt → BM25F keyword match → Haiku recall → SessionStart snapshot.
 // ───────────────────────────────────────────────────────────────────────────

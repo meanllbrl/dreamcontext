@@ -13,6 +13,7 @@ import {
   symlinkSync, writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { memoryTemplatePath } from '../../src/lib/memory-local-half.js';
 import { tmpdir } from 'node:os';
 import {
   installInstructions, refreshManagedInstructionsBlock,
@@ -23,7 +24,9 @@ import {
 
 const START = '<!-- dreamcontext:claude:start -->';
 const END = '<!-- dreamcontext:claude:end -->';
-const TEMPLATE = readFileSync(join(__dirname, '..', '..', 'src', 'templates', 'CLAUDE.md'), 'utf-8');
+// The fixture project has no V2 mark: its block is written from V1's template (plan hafiza-v2-ayar,
+// 8a99127b4's bytes in assets/memory-v1/templates); the V2 block is pinned in the memory-v2 tests.
+const TEMPLATE = readFileSync(memoryTemplatePath('CLAUDE.md', 1), 'utf-8');
 const CURRENT = `${START}\n${TEMPLATE.trim()}\n${END}`;
 
 const OWNER_HEAD = '# Owner rules\n\nKeep me exactly, ünlü harfler dahil.   \n\n';

@@ -75,6 +75,24 @@ export const CHAT_MODE_ROWS: readonly ChatModeRow[] = [
   { id: 'train', name: 'Train Me', version: '0.2', insight: 'Learns your taste from your picks.', maturity: 'ALPHA' },
 ];
 
+/**
+ * Memory V1 (plan hafiza-v2-ayar): 8a99127b4's rows. V2 bumped the briefed modes' versions when
+ * their briefs gained the memory write line; a V1 project's briefs are 8a99127b4's, so its menu
+ * shows 8a99127b4's versions. Same ids, names, insights and order as {@link CHAT_MODE_ROWS}.
+ * Mirrors the server's V1 brief text pinned in src/lib/memory-v1/chat-modes-text.ts.
+ */
+export const CHAT_MODE_ROWS_V1: readonly ChatModeRow[] = [
+  { id: 'basic', name: 'Basic', version: '1.0', insight: 'Plain chat, no mode.' },
+  { id: 'plan', name: 'Planner', version: '2.5', insight: 'Plans, gets reviewed, ends with a task.' },
+  { id: 'develop', name: 'Developer', version: '2.0', insight: 'Builds in waves, then a clean review.' },
+  { id: 'train', name: 'Train Me', version: '0.1', insight: 'Learns your taste from your picks.', maturity: 'ALPHA' },
+];
+
+/** The menu's rows for a project on memory `version` (V1 until the project moved). */
+export function chatModeRows(version: 1 | 2): readonly ChatModeRow[] {
+  return version === 2 ? CHAT_MODE_ROWS : CHAT_MODE_ROWS_V1;
+}
+
 /** What a chat is in when nothing asked for anything else. There is deliberately no
  *  user-settable default — the mode menu has no "Set as default" (owner call), so a fresh
  *  chat is plain Claude Code and a mode is a per-session choice. */
@@ -82,6 +100,7 @@ export const DEFAULT_CHAT_MODE: ChatMode = 'basic';
 
 /** The row for `mode`. Falls back to Basic rather than returning null: every caller here is
  *  rendering a label, and a trigger with no word on it is worse than one naming the default. */
-export function chatModeRow(mode: ChatMode): ChatModeRow {
-  return CHAT_MODE_ROWS.find((r) => r.id === mode) ?? CHAT_MODE_ROWS[0];
+export function chatModeRow(mode: ChatMode, version: 1 | 2 = 2): ChatModeRow {
+  const rows = chatModeRows(version);
+  return rows.find((r) => r.id === mode) ?? rows[0];
 }

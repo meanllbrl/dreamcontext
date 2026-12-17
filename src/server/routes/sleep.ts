@@ -19,6 +19,8 @@ import { cancelAutoSleep } from '../../lib/auto-sleep-runner.js';
 import { parseJsonBody, sendJson, sendError } from '../middleware.js';
 import { recordDashboardChange, buildFieldSummary } from '../change-tracker.js';
 import type { FieldChange } from '../change-tracker.js';
+import { isMemoryV2 } from '../../lib/memory-version.js';
+import * as v1 from '../../lib/memory-v1/routes-sleep.js';
 
 /** Allowed recall modes — mirrors RECALL_MODES in src/cli/commands/sleep.ts. */
 const RECALL_MODES = ['haiku', 'raw', 'hybrid', 'off'] as const;
@@ -76,6 +78,8 @@ export async function handleSleepGet(
   _params: Record<string, string>,
   contextRoot: string,
 ): Promise<void> {
+  // Memory V1 (plan hafiza-v2-ayar): 8a99127b4's handler.
+  if (!isMemoryV2(contextRoot)) return v1.handleSleepGet(_req, res, _params, contextRoot);
   const state = readSleepState(contextRoot);
   sendJson(res, 200, withEffectiveDebt(state, contextRoot));
 }
@@ -89,6 +93,8 @@ export async function handleSleepUpdate(
   _params: Record<string, string>,
   contextRoot: string,
 ): Promise<void> {
+  // Memory V1 (plan hafiza-v2-ayar): 8a99127b4's handler.
+  if (!isMemoryV2(contextRoot)) return v1.handleSleepUpdate(req, res, _params, contextRoot);
   const body = await parseJsonBody(req);
   if (!body) {
     sendError(res, 400, 'invalid_body', 'Request body must be JSON.');
@@ -152,6 +158,8 @@ export async function handleSleepAutoGet(
   _params: Record<string, string>,
   contextRoot: string,
 ): Promise<void> {
+  // Memory V1 (plan hafiza-v2-ayar): 8a99127b4's handler.
+  if (!isMemoryV2(contextRoot)) return v1.handleSleepAutoGet(_req, res, _params, contextRoot);
   const projectRoot = dirname(contextRoot);
   const local = readBrainLocal(projectRoot);
   const auto = resolveAutoSleep(local);
@@ -172,6 +180,8 @@ export async function handleSleepAutoPut(
   _params: Record<string, string>,
   contextRoot: string,
 ): Promise<void> {
+  // Memory V1 (plan hafiza-v2-ayar): 8a99127b4's handler.
+  if (!isMemoryV2(contextRoot)) return v1.handleSleepAutoPut(req, res, _params, contextRoot);
   const body = await parseJsonBody(req);
   if (!body) {
     sendError(res, 400, 'invalid_body', 'Request body must be JSON.');
@@ -212,6 +222,8 @@ export async function handleSleepAutoCancel(
   _params: Record<string, string>,
   contextRoot: string,
 ): Promise<void> {
+  // Memory V1 (plan hafiza-v2-ayar): 8a99127b4's handler.
+  if (!isMemoryV2(contextRoot)) return v1.handleSleepAutoCancel(_req, res, _params, contextRoot);
   const result = cancelAutoSleep(contextRoot);
   if (!result.found) {
     sendError(res, 404, 'not_found', 'No background sleep is running.');
@@ -241,6 +253,8 @@ export async function handleSleepSpecialistsGet(
   _params: Record<string, string>,
   contextRoot: string,
 ): Promise<void> {
+  // Memory V1 (plan hafiza-v2-ayar): 8a99127b4's handler.
+  if (!isMemoryV2(contextRoot)) return v1.handleSleepSpecialistsGet(_req, res, _params, contextRoot);
   const projectRoot = dirname(contextRoot);
   const out: Record<string, { model: string | null; effort: string | null }> = {};
   for (const name of SLEEP_SPECIALISTS) {

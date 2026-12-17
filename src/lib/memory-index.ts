@@ -35,6 +35,8 @@ import { bulletSuperseded, loadFold, RECORDS_REL, recordsDamageLine, type Fold, 
 import { hasPeopleLayout, isSafePersonSlug, listPeople } from './people-store.js';
 import { personGate, projectOwnerSlug } from './person-gate.js';
 import { mayActOnAlert } from './memory-place.js';
+import { isMemoryV2 } from './memory-version.js';
+import * as v1 from './memory-v1/memory-index.js';
 
 export interface MemoryIndexOpts { gate: string | null; home?: string; now?: Date }
 
@@ -309,6 +311,8 @@ function fileRecord(contextRoot: string, rel: string, realRoot: string | null, n
 
 /** Every record of the gated layers (C1, decision 4). Never throws: a broken source becomes one record-less note in `notes`. */
 export function buildMemoryIndex(contextRoot: string, opts: MemoryIndexOpts): { records: MemoryRecord[]; notes: string[] } {
+  // Memory V1 (plan hafiza-v2-ayar): 8a99127b4's index, which never loads the records fold.
+  if (!isMemoryV2(contextRoot)) return v1.buildMemoryIndex(contextRoot, opts);
   const notes: string[] = [];
   const records: MemoryRecord[] = [];
   const realRoot = realRootOf(contextRoot);
@@ -361,6 +365,7 @@ export function buildMemoryIndex(contextRoot: string, opts: MemoryIndexOpts): { 
 
 /** The soul's bullet records alone (the corpus indexes the soul per bullet once a record is tagged). Never throws. */
 export function soulBulletRecords(contextRoot: string, gate: string | null): MemoryRecord[] {
+  if (!isMemoryV2(contextRoot)) return v1.soulBulletRecords(contextRoot, gate);
   try {
     const notes: string[] = [];
     const realRoot = realRootOf(contextRoot);
@@ -519,6 +524,8 @@ function sourceSignature(contextRoot: string, gate: string | null, home: string)
 
 interface CachedIndex { v: number; key: string; sig: string; gate: string | null; records: MemoryRecord[] }
 const CACHE_VERSION = 2;
+/** The cache is keyed by engine too: a V1 brain keeps 8a99127b4's version 1, so a move to V2 never reads a V1 answer. */
+function cacheVersionFor(contextRoot: string): number { return isMemoryV2(contextRoot) ? CACHE_VERSION : 1; }
 const memo = new Map<string, CachedIndex>();
 
 function cachedRecords(contextRoot: string, opts: MemoryIndexOpts): MemoryRecord[] {
@@ -526,15 +533,16 @@ function cachedRecords(contextRoot: string, opts: MemoryIndexOpts): MemoryRecord
   const gate = opts.gate && isSafePersonSlug(opts.gate) ? opts.gate : null;
   const key = readKey(contextRoot, home);
   const sig = sourceSignature(contextRoot, gate, home);
+  const version = cacheVersionFor(contextRoot);
   const hit = memo.get(contextRoot);
-  if (hit && hit.key === key && hit.sig === sig && hit.gate === gate) return hit.records;
+  if (hit && hit.v === version && hit.key === key && hit.sig === sig && hit.gate === gate) return hit.records;
   const dir = safeCacheDir(contextRoot, home, false);
   const file = dir ? join(dir, `index-${createHash('sha256').update(gate ?? '').digest('hex').slice(0, 12)}.json`) : null;
   if (file && existsSync(file)) {
     try {
       if (!lstatSync(file).isSymbolicLink()) {
         const raw = JSON.parse(readFileSync(file, 'utf-8')) as CachedIndex;
-        if (raw.v === CACHE_VERSION && raw.key === key && raw.sig === sig && raw.gate === gate && Array.isArray(raw.records)) {
+        if (raw.v === version && raw.key === key && raw.sig === sig && raw.gate === gate && Array.isArray(raw.records)) {
           memo.set(contextRoot, raw);
           return raw.records;
         }
@@ -542,7 +550,7 @@ function cachedRecords(contextRoot: string, opts: MemoryIndexOpts): MemoryRecord
     } catch { /* rebuilt below */ }
   }
   const { records } = buildMemoryIndex(contextRoot, { ...opts, gate });
-  const entry: CachedIndex = { v: CACHE_VERSION, key, sig, gate, records };
+  const entry: CachedIndex = { v: version, key, sig, gate, records };
   memo.set(contextRoot, entry);
   try {
     const d = safeCacheDir(contextRoot, home, true);

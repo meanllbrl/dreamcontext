@@ -87,7 +87,8 @@ export interface DueTask {
  *   - a fresh vault (init'ed at the current version, an empty ledger) has none;
  *   - a detection that found nothing writes no sighting, so it has none either;
  *   - one migration's sighting never makes a sibling on the same version due
- *     (0.23.0 carries two tasks).
+ *     (0.23.0 carries two tasks);
+ *   - a task with `dueWhen` is due only while it holds (memory-v2-settle: V2 brain, pressed here).
  *
  * The old rule ("any code/detected entry of the version, no agent entry")
  * called a 3,000-char soul due because its detection step had run. Legacy
@@ -112,6 +113,13 @@ export function dueAgentTasks(contextRoot: string, toVersion: string): DueTask[]
     if (!sighted) continue;
     const done = entries.some((e) => e.executor === 'agent' && e.step === task.id);
     if (done) continue;
+    // Plan hafiza-v2-ayar C7: a task may also need this brain and Mac to qualify (`memory-v2-settle`:
+    // a V2 brain whose move was pressed here). A condition that throws counts as not due.
+    if (task.dueWhen) {
+      let due = false;
+      try { due = task.dueWhen(contextRoot) === true; } catch { due = false; }
+      if (!due) continue;
+    }
     out.push({ version: m.version, id: task.id, title: task.title });
   }
   return out.sort((a, b) => compareVersions(a.version, b.version));

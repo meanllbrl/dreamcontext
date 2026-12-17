@@ -3,6 +3,15 @@
  * ON at the default trigger 100, unreadable is OFF, `enabled:false` in any shape is OFF, an old level
  * name becomes its number, and every off writer writes `{enabled:false}`, including off with no block.
  */
+import { mkdirSync as mkdirForMark } from 'node:fs';
+import { join as joinForMark } from 'node:path';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
+
+/** This suite expects the new memory (plan hafiza-v2-ayar): its brain carries the V2 mark. */
+function markMemoryV2(contextRoot: string): void {
+  mkdirForMark(joinForMark(contextRoot, 'core'), { recursive: true });
+  writeMemoryV2Mark(contextRoot, { by: 'test' });
+}
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,6 +29,7 @@ const localFile = () => join(project, '_dream_context', 'state', '.brain-local.j
 beforeEach(() => {
   project = mkdtempSync(join(tmpdir(), 'dc-autoset-'));
   mkdirSync(join(project, '_dream_context', 'state'), { recursive: true });
+  markMemoryV2(join(project, '_dream_context'));
 });
 afterEach(() => rmSync(project, { recursive: true, force: true }));
 

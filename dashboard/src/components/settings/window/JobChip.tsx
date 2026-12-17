@@ -12,6 +12,8 @@ import { SaveMark, useInstantSave } from '../useInstantSave';
 import { ModelChip } from './ModelChip';
 import type { SettingsTarget } from '../../sleepy/chat/model-picker/ModelPicker';
 import { useAgentCfg } from './useAgentCfg';
+import { useMemoryVersionNumber } from '../../../memory-v1/version';
+import { SleepChipV1 } from '../../../memory-v1/JobChipV1';
 
 export type Job = 'chat' | 'super' | 'assistant' | 'sleep';
 
@@ -37,7 +39,12 @@ export function JobChip({ job, onOpenTab }: { job: Job; onOpenTab?: (t: Settings
   if (job === 'chat') return <ChatChip onOpenTab={onOpenTab} />;
   if (job === 'super') return <SuperChip />;
   if (job === 'assistant') return <AssistantChip />;
-  return <SleepChip />;
+  return <SleepJobChip />;
+}
+
+/** The Sleep job on either memory (plan hafiza-v2-ayar): V1 keeps 8a99127b4's Sleep line. */
+function SleepJobChip() {
+  return useMemoryVersionNumber() === 2 ? <SleepChip /> : <SleepChipV1 />;
 }
 
 /** Every tool but the default one, passive with `why` (a chip whose setting keeps the default tool only). */

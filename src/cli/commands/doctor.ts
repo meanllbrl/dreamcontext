@@ -1,4 +1,5 @@
 import { Command } from 'commander';
+import { execFileSync } from 'node:child_process';
 import { churnSentence, indexStopSentence, recallCloudStatus } from '../../lib/recall-cloud-config.js';
 import { cloudIndexReady } from '../../lib/embeddings/vector-store.js';
 import { checkE5 } from '../../lib/embeddings/e5-check.js';
@@ -58,6 +59,9 @@ import type { NeverEvictSectionId } from '../../lib/snapshot-caps.js';
 import { listWhiteboards, readWhiteboard } from '../../lib/whiteboards/store.js';
 import { boardDuplicates, duplicateLines, hasDuplicates } from '../../lib/whiteboards/design-duplicates.js';
 import { buildMemoryIndex } from '../../lib/memory-index.js';
+import { memoryVersion } from '../../lib/memory-version.js';
+import { folderBytes, memoryBackupRoot, memoryV2PressedAt, readStoredReport } from '../../lib/memory-v2-activate.js';
+import { homedir as osHomedir } from 'node:os';
 import { readMemoryTags, MEMORY_TAGS_REL } from '../../lib/memory-tags.js';
 import { closedGateLine, personGate } from '../../lib/person-gate.js';
 
@@ -869,6 +873,109 @@ export function checkRecallTier(root: string, home?: string): CheckResult[] {
     evidence: { tier: st.tier, consent: st.consent, surface: st.consentSurface, key: st.key, indexStop: st.indexStop, churn: st.churn },
     supportedFixes: [fix],
   }];
+}
+
+/** Backups older than this are listed (info only, never deleted: plan hafiza-v2-ayar Build notes). */
+const MEMORY_BACKUP_OLD_MS = 30 * 24 * 60 * 60 * 1000;
+
+function humanSize(n: number): string {
+  if (n < 1024) return `${n} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return `${v >= 10 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+}
+
+/** The mark `core/memory.json` was ever committed in the brain's git history (one bounded git call). */
+function markEverInGit(root: string): boolean {
+  try {
+    const out = execFileSync('git', ['-C', root, 'log', '-1', '--format=%h', '--', 'core/memory.json'], {
+      encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000,
+    });
+    return out.trim().length > 0;
+  } catch { return false; }
+}
+
+/**
+ * The memory version (plan hafiza-v2-ayar C1, D1, D11): a mark that does not read cleanly is an
+ * error (the brain stays V2, one way); a move report with no mark is a press that stopped on this
+ * Mac (info: press again), another Mac's press that has not finished (info: its report synced, no
+ * mark was ever committed), or a mark removed by hand (warning: git once had it); move backups older than 30
+ * days are listed with their size (info, nothing is deleted). A plain V1 brain (no mark, no report)
+ * gets no line at all, so its doctor output stays as before.
+ */
+export function checkMemoryVersion(root: string, home: string = osHomedir(), now: number = Date.now()): CheckResult[] {
+  const name = 'Memory version';
+  const results: CheckResult[] = [];
+  const info = memoryVersion(root);
+  const report = readStoredReport(root);
+  if (info.problem === 'malformed') {
+    results.push({
+      name, status: 'error', code: 'doctor/memory-mark-malformed',
+      message: 'core/memory.json does not read cleanly. The project stays on memory V2 (the move is one way); restore the file from git so it reads {"version": 2, ...} again.',
+      subject: { file: 'core/memory.json' },
+    });
+  } else if (info.problem === 'symlink' || info.problem === 'not-a-file') {
+    results.push({
+      name, status: 'warn', code: 'doctor/memory-mark-blocked',
+      message: 'core/memory.json is a link or not a regular file, so it is ignored (memory V1) and Move to V2 is refused until it is removed.',
+      subject: { file: 'core/memory.json' },
+    });
+  } else if (info.version === 1 && report) {
+    if (report.press && memoryV2PressedAt(root)) {
+      results.push({
+        name, status: 'info', code: 'doctor/memory-move-stopped',
+        message: 'A move to memory V2 stopped before it finished; press Move to V2 again (Settings › Memory › Memory search).',
+        evidence: { press: report.press, backupDir: report.backupDir },
+      });
+    } else if (!markEverInGit(root)) {
+      // Not this Mac's press and no mark was ever committed: another Mac's press stopped before its
+      // mark and its report came here with `state/`. Nothing was removed.
+      results.push({
+        name, status: 'info', code: 'doctor/memory-move-elsewhere',
+        message: 'A move to memory V2 was started on another Mac and has not finished. This project stays on memory V1 until it does; nothing to do here.',
+        evidence: { press: report.press },
+      });
+    } else {
+      results.push({
+        name, status: 'warn', code: 'doctor/memory-mark-removed',
+        message: 'This project has a memory V2 move report but no core/memory.json mark: the mark was removed by hand. The project now runs memory V1; restore core/memory.json from git to return to V2.',
+        subject: { file: 'core/memory.json' }, evidence: { press: report.press },
+      });
+    }
+  } else if (info.version === 2) {
+    results.push({ name, status: 'ok', message: `V2${info.since ? ` since ${info.since}` : ''}` });
+  } else {
+    // A plain V1 brain: doctor prints exactly what it printed before memory V2 existed (V1 parity).
+    return results;
+  }
+
+  // Backup folders older than 30 days (any project's: they share one folder on this Mac).
+  try {
+    const base = memoryBackupRoot(home);
+    if (existsSync(base) && !lstatSync(base).isSymbolicLink()) {
+      const old: string[] = [];
+      let bytes = 0;
+      for (const n of readdirSync(base)) {
+        const p = join(base, n);
+        let st;
+        try { st = lstatSync(p); } catch { continue; }
+        if (!st.isDirectory() || st.isSymbolicLink()) continue;
+        if (now - st.mtimeMs < MEMORY_BACKUP_OLD_MS) continue;
+        old.push(n);
+        bytes += folderBytes(p);
+      }
+      if (old.length > 0) {
+        results.push({
+          name: 'Memory backups', status: 'info', code: 'doctor/memory-backups-old',
+          message: `${old.length} memory move backup${old.length === 1 ? '' : 's'} older than 30 days (${humanSize(bytes)} in all) in ${base}. Nothing is deleted; remove them yourself once you are sure.`,
+          evidence: { folders: old, bytes },
+        });
+      }
+    }
+  } catch { /* the backups folder cannot be read: nothing to list */ }
+  return results;
 }
 
 export function checkLab(root: string): CheckResult[] {
@@ -1930,6 +2037,7 @@ export function registerDoctorCommand(program: Command): void {
         ...checkSharedTaskContainer(root),
         ...checkLab(root),
         ...checkRecallTier(root),
+        ...checkMemoryVersion(root),
         ...checkTheses(root),
         checkAntigravity(),
 

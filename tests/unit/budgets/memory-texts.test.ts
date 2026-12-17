@@ -12,9 +12,12 @@ import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { AGENTS_MD_BODY } from '../../../src/lib/install-agents-md.js';
 import { RECALL_GUIDANCE } from '../../../src/lib/agent-guidance.js';
+import { MEMORY_V2_SKILL_MARKER } from '../../../src/lib/memory-local-half.js';
 
 const ROOT = join(import.meta.dirname, '..', '..', '..');
-const read = (rel: string): string => readFileSync(join(ROOT, rel), 'utf-8');
+// The V2 sign line at the end of skill/SKILL.md (plan hafiza-v2-ayar D8) is a marker, not text an
+// agent is taught: no size gate counts it.
+const read = (rel: string): string => readFileSync(join(ROOT, rel), 'utf-8').replace(`${MEMORY_V2_SKILL_MARKER}\n`, '');
 const chars = (s: string): number => [...s].length;
 
 /** A `## ` section from its heading to the next `## ` heading (its `###` subsections included). */

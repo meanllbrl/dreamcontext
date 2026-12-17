@@ -1,3 +1,12 @@
+import { mkdirSync as mkdirForMark } from 'node:fs';
+import { join as joinForMark } from 'node:path';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
+
+/** This suite expects the new memory (plan hafiza-v2-ayar): its brain carries the V2 mark. */
+function markMemoryV2(contextRoot: string): void {
+  mkdirForMark(joinForMark(contextRoot, 'core'), { recursive: true });
+  writeMemoryV2Mark(contextRoot, { by: 'test' });
+}
 import { describe, it, expect } from 'vitest';
 import { readSleepState, readSleepHistory, writeSleepState } from '../../src/cli/commands/sleep.js';
 import {
@@ -57,6 +66,7 @@ import { join } from 'node:path';
 function freshRoot(): string {
   const root = mkdtempSync(join(tmpdir(), 'dc-sleep360-'));
   mkdirSync(join(root, 'state'), { recursive: true });
+  markMemoryV2(root);
   return root;
 }
 

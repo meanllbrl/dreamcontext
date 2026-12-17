@@ -48,6 +48,33 @@ export const SLEEP_AGENT_PROMPT =
   'cycle with `dreamcontext sleep done "<one-paragraph summary>"` plus the `--checked` and `--alert` ' +
   'lines the coordinator returns. When finished, reply with a SHORT Markdown summary of what was consolidated.';
 
+/**
+ * Memory V1 (plan hafiza-v2-ayar): 8a99127b4's prompt, byte for byte. A V1 project's sleep is the
+ * four-specialist fan-out, so its Sleep button must ask for that cycle. Mirrors the V1 copy of
+ * `SLEEP_AGENT_PROMPT` lane A keeps under src/lib/memory-v1/.
+ */
+export const SLEEP_AGENT_PROMPT_V1 =
+  'Think hard. Run a full dreamcontext memory consolidation ("sleep") for THIS project ' +
+  'now, fully autonomously — do NOT ask any questions. Follow the project\'s dreamcontext ' +
+  'sleep flow: pin the epoch with `dreamcontext sleep start`, reconcile the task / changelog ' +
+  '/ knowledge / feature files to current truth (prefer updating existing entities over ' +
+  'creating new ones), then close the cycle with `dreamcontext sleep done "<one-paragraph ' +
+  'summary>"` (add --product-ran when sleep-product ran) to reset the debt. ' +
+  'I am explicitly requesting the sub-agent fan-out: dispatch ' +
+  'the sleep specialists as PARALLEL sub-agents via the Agent tool (sleep-tasks + sleep-state ' +
+  'always; sleep-product and sleep-learn only when their signals fire ' +
+  '(sleep-product: knowledge/feature/research signals, or `sleep start` reports automation ' +
+  'output or app findings; ' +
+  'sleep-learn: learning is enabled and a thesis is due)), ' +
+  'each on the model `sleep start` prints for it and with the sleep packet paths it prints (the specialists read the packet instead of rebuilding their input), ' +
+  'do NOT run those passes inline in your own ' +
+  'context. When finished, reply with a SHORT Markdown summary of what was consolidated.';
+
+/** The prompt for a project on memory `version` (V1 until the project moved). */
+export function sleepAgentPrompt(version: 1 | 2): string {
+  return version === 2 ? SLEEP_AGENT_PROMPT : SLEEP_AGENT_PROMPT_V1;
+}
+
 /** Ask THIS project's Agent surface to open + run a "Sleep" consolidation session. */
 export function runSleepAgent(bus: EventTarget): void {
   emitInstance(bus, RUN_SLEEP_AGENT_EVENT);

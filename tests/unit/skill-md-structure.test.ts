@@ -9,10 +9,13 @@ import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { PICKER_MODES } from '../../src/server/chat-modes.js';
+import { MEMORY_V2_SKILL_MARKER } from '../../src/lib/memory-local-half.js';
 
 const repoRoot = join(import.meta.dirname, '..', '..');
 const read = (rel: string): string => readFileSync(join(repoRoot, rel), 'utf-8');
-const SKILL = read('skill/SKILL.md');
+// The V2 sign line at the end of skill/SKILL.md (plan hafiza-v2-ayar D8) is a marker the local-half
+// check reads, not text the model is taught: no size or shape check counts it.
+const SKILL = read('skill/SKILL.md').replace(`${MEMORY_V2_SKILL_MARKER}\n`, '');
 
 /**
  * The cap on SKILL.md WITHOUT its frontmatter `hooks:` block: that block is settings Claude Code

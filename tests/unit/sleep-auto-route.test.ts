@@ -1,3 +1,12 @@
+import { mkdirSync as mkdirForMark } from 'node:fs';
+import { join as joinForMark } from 'node:path';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
+
+/** This suite expects the new memory (plan hafiza-v2-ayar): its brain carries the V2 mark. */
+function markMemoryV2(contextRoot: string): void {
+  mkdirForMark(joinForMark(contextRoot, 'core'), { recursive: true });
+  writeMemoryV2Mark(contextRoot, { by: 'test' });
+}
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, rmSync, mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
@@ -37,6 +46,7 @@ beforeEach(() => {
   project = mkdtempSync(join(tmpdir(), 'dc-auto-rt-'));
   ctx = join(project, '_dream_context');
   mkdirSync(join(ctx, 'state'), { recursive: true });
+  markMemoryV2(ctx);
   writeSetupConfig(project, { platforms: ['claude'], packs: [], multiProduct: false, setupVersion: '1.0.0', disableNativeMemory: true });
 });
 afterEach(() => rmSync(project, { recursive: true, force: true }));

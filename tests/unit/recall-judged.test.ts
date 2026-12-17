@@ -1,3 +1,12 @@
+import { mkdirSync as mkdirForMark } from 'node:fs';
+import { join as joinForMark } from 'node:path';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
+
+/** This suite expects the new memory (plan hafiza-v2-ayar): its brain carries the V2 mark. */
+function markMemoryV2(contextRoot: string): void {
+  mkdirForMark(joinForMark(contextRoot, 'core'), { recursive: true });
+  writeMemoryV2Mark(contextRoot, { by: 'test' });
+}
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -34,6 +43,7 @@ beforeEach(() => {
   home = join(dir, 'home');
   mkdirSync(join(root, 'knowledge', 'patterns'), { recursive: true });
   mkdirSync(home, { recursive: true });
+  markMemoryV2(root);
   const doc = (slug: string, body: string) => writeFileSync(join(root, 'knowledge', `${slug}.md`), `---\nname: ${slug}\ndescription: about ${slug}\ntags: []\n---\n## Part\n${body}\n`);
   doc('checkout-flow', 'checkout flow payment provider webhook retries');
   doc('checkout-copy', 'checkout page copy and button text');

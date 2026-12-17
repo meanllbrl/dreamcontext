@@ -1,13 +1,68 @@
 import type { Command } from 'commander';
 import { ensureContextRoot } from '../../lib/context-path.js';
 import { memoryVersion } from '../../lib/memory-version.js';
+import { folderBytes, memoryV2PressedAt, readStoredReport, type StoredReport } from '../../lib/memory-v2-activate.js';
 
 /**
  * `dreamcontext memory v2 status` (plan hafiza-v2-ayar C6): read-only. There is no CLI turn-on
- * (D11): the move runs only from Settings › Memory › Memory search.
- *
- * W1 stub (C9): registers the command and prints the version. Lane D prints the move's report.
+ * (D11): the move runs only from Settings › Memory › Memory search. It prints the version and,
+ * when there is one, the move's report: what was tagged, what is left for the first V2 sleep,
+ * the records already there before the move, and the backup folder with its size.
  */
+
+/** Bytes as people read them: "1.2 MB". */
+export function humanBytes(n: number): string {
+  if (!Number.isFinite(n) || n < 1024) return `${Math.max(0, Math.round(n || 0))} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return `${v >= 10 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+}
+
+/** Where the move's backup is and how its tags are undone: every backup and run, the first named as from before the move. */
+function backupAndUndoLines(report: StoredReport, bytes: number): string[] {
+  const lines: string[] = [];
+  lines.push(`Backup from before the move: ${report.backupDir} (${humanBytes(bytes)}). It is never deleted.`);
+  for (const b of (report.backups ?? []).slice(1)) lines.push(`Later backup of this move: ${b}.`);
+  const runs = report.runs?.length ? report.runs : report.run ? [report.run] : [];
+  for (const r of runs) lines.push(`Tags added by the move can be undone with: dreamcontext memory undo ${r}.`);
+  return lines;
+}
+
+/** The status lines (pure over its inputs; exported for tests). */
+export function memoryV2StatusLines(
+  info: ReturnType<typeof memoryVersion>,
+  report: StoredReport | null,
+  pressedHere: string | null,
+  backupBytesNow: number | null,
+): string[] {
+  const lines: string[] = [];
+  const bytes = report ? backupBytesNow ?? report.backupBytes : 0;
+  if (info.version === 2) {
+    lines.push(`Memory V2${info.since ? ` since ${info.since}` : ''}${info.by ? ` (by ${info.by})` : ''}.`);
+    if (info.problem === 'malformed') lines.push('The mark core/memory.json does not read cleanly; run `dreamcontext doctor`.');
+  } else {
+    lines.push('Memory V1. Move to V2 in Settings › Memory › Memory search.');
+    if (report && pressedHere) {
+      lines.push(`A move was started on this Mac (press ${report.press}) and stopped before it finished; press Move to V2 again.`);
+      lines.push(...backupAndUndoLines(report, bytes));
+    }
+    return lines;
+  }
+  if (!report || !report.press) {
+    lines.push('No move report on this Mac (the move was made on another one).');
+    return lines;
+  }
+  lines.push(`Tagged in the move: ${report.tagged} rules and notes.`);
+  lines.push(`Left for the first V2 sleep: ${report.leftForSleep}.`);
+  if (report.recordsBefore > 0) lines.push(`Records already kept before the move: ${report.recordsBefore}.`);
+  lines.push(...backupAndUndoLines(report, bytes));
+  lines.push('The move to V2 itself cannot be turned off.');
+  for (const w of report.warnings ?? []) lines.push(`Warning: ${w}`);
+  return lines;
+}
+
 export function registerMemoryV2Command(memory: Command): void {
   const v2 = memory
     .command('v2')
@@ -20,12 +75,17 @@ export function registerMemoryV2Command(memory: Command): void {
     .action((opts: { json?: boolean }) => {
       const root = ensureContextRoot();
       const info = memoryVersion(root);
+      const report = readStoredReport(root);
+      const pressedHere = memoryV2PressedAt(root);
+      const backupBytesNow = report?.backupDir ? folderBytes(report.backupDir) || null : null;
       if (opts.json) {
-        console.log(JSON.stringify(info));
+        console.log(JSON.stringify({
+          ...info,
+          ...(report ? { report: { ...report, ...(backupBytesNow !== null ? { backupBytes: backupBytesNow } : {}) } } : {}),
+          ...(pressedHere ? { pressedHere } : {}),
+        }));
         return;
       }
-      console.log(info.version === 2
-        ? `Memory V2${info.since ? ` since ${info.since}` : ''}${info.by ? ` (by ${info.by})` : ''}.`
-        : 'Memory V1. Move to V2 in Settings › Memory › Memory search.');
+      for (const line of memoryV2StatusLines(info, report, pressedHere, backupBytesNow)) console.log(line);
     });
 }

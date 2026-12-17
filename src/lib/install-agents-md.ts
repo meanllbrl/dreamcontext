@@ -7,6 +7,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LEARN_CORE, LEARN_WHEN } from './learn-instruction.js';
 import { MEMORY_WRITE_LINE } from './agent-guidance.js';
+import { memoryV1Text } from './catalog.js';
 
 export const AGENTS_MD_START = '<!-- dreamcontext:start (managed by `dreamcontext install --tool codex`; edits inside are replaced) -->';
 export const AGENTS_MD_END = '<!-- dreamcontext:end -->';
@@ -28,9 +29,10 @@ export const AGENTS_MD_BODY = [
 export type AgentsMdResult = 'created' | 'appended' | 'updated' | 'unchanged';
 
 /** Write or refresh the block; idempotent. Text outside the markers is kept byte for byte. */
-export function ensureAgentsMdBlock(projectRoot: string, _opts: { memoryVersion?: 1 | 2 } = {}): AgentsMdResult {
+export function ensureAgentsMdBlock(projectRoot: string, opts: { memoryVersion?: 1 | 2 } = {}): AgentsMdResult {
   const file = join(projectRoot, 'AGENTS.md');
-  const block = `${AGENTS_MD_START}\n${AGENTS_MD_BODY}\n${AGENTS_MD_END}`;
+  const body = memoryV1Text(projectRoot, opts.memoryVersion, 'templates/AGENTS.md', { LEARN_WHEN, LEARN_CORE }) ?? AGENTS_MD_BODY;
+  const block = `${AGENTS_MD_START}\n${body}\n${AGENTS_MD_END}`;
   if (!existsSync(file)) {
     writeFileSync(file, block + '\n', 'utf-8');
     return 'created';

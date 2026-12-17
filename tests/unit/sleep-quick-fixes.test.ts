@@ -1,3 +1,12 @@
+import { mkdirSync as mkdirForMark } from 'node:fs';
+import { join as joinForMark } from 'node:path';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
+
+/** This suite expects the new memory (plan hafiza-v2-ayar): its brain carries the V2 mark. */
+function markMemoryV2(contextRoot: string): void {
+  mkdirForMark(joinForMark(contextRoot, 'core'), { recursive: true });
+  writeMemoryV2Mark(contextRoot, { by: 'test' });
+}
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, rmSync, writeFileSync, readFileSync, realpathSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -154,6 +163,7 @@ describe('sleep done / sleep start in a scratch project', () => {
     mkdirSync(join(raw, '_dream_context', 'state'), { recursive: true });
     projectRoot = realpathSync(raw);
     ctx = join(projectRoot, '_dream_context');
+    markMemoryV2(ctx);
     origCwd = process.cwd();
     process.chdir(projectRoot);
     logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);

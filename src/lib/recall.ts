@@ -30,6 +30,8 @@ import {
 import { parseWhiteboard } from './whiteboards/format.js';
 import { GUEST_TEXT_KEY, readGuestMarks, whiteboardRecallText } from './whiteboards/recall-text.js';
 import { resolveWhiteboardPath, whiteboardsDir } from './whiteboards/store.js';
+import { isMemoryV2 } from './memory-version.js';
+import * as v1 from './memory-v1/recall.js';
 
 // 'skill' docs are produced ONLY by loadSkillDocs (called directly by the hook);
 // intentionally excluded from buildCorpus defaults so they never pollute the recall corpus.
@@ -1434,6 +1436,10 @@ export function buildCorpusWith(
   opts: BuildCorpusOptions,
   memo?: CorpusSourceMemo,
 ): CorpusDoc[] {
+  // Memory V1 (plan hafiza-v2-ayar): 8a99127b4's corpus (no records, no sections); its docs rank through this file's search as they did there.
+  if (!isMemoryV2(contextRoot)) {
+    return v1.buildCorpusWith(contextRoot, opts as unknown as v1.BuildCorpusOptions, memo as unknown as v1.CorpusSourceMemo | undefined) as unknown as CorpusDoc[];
+  }
   const types = new Set(opts.types ?? CORPUS_TYPES);
   const docs: CorpusDoc[] = [];
   if (types.has('knowledge')) {

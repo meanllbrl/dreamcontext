@@ -4053,6 +4053,17 @@
       ]
     },
     {
+      "path": "memory v2",
+      "desc": "The new memory (V2): see whether this project moved and what the move did",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "memory v2 status",
+      "desc": "Show this project's memory version and the move's report (read-only)",
+      "args": []
+    },
+    {
       "path": "memory write",
       "desc": "Write what you just learned (a fact, a decision, a changed value) as a live record, now",
       "args": [
@@ -5175,6 +5186,7 @@
         "--header",
         "--option",
         "--options",
+        "--body",
         "--show",
         "--for"
       ]

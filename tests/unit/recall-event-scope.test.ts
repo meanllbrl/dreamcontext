@@ -4,6 +4,15 @@
  * recency re-rank, superseded and core ids are never candidates, and lineage turns get their chain.
  * Fixture vaults and records: fictional.
  */
+import { mkdirSync as mkdirForMark } from 'node:fs';
+import { join as joinForMark } from 'node:path';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
+
+/** This suite expects the new memory (plan hafiza-v2-ayar): its brain carries the V2 mark. */
+function markMemoryV2(contextRoot: string): void {
+  mkdirForMark(joinForMark(contextRoot, 'core'), { recursive: true });
+  writeMemoryV2Mark(contextRoot, { by: 'test' });
+}
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -256,6 +265,7 @@ describe('judgeShortlist with an event scope', () => {
     mkdirSync(process.env.HOME, { recursive: true });
     root = join(dir, 'proj', '_dream_context');
     for (const d of ['knowledge', 'state']) mkdirSync(join(root, d), { recursive: true });
+    markMemoryV2(root);
     const md = (rel: string, fm: string, body: string) => writeFileSync(join(root, rel), `---\n${fm}\n---\n${body}\n`);
     md('knowledge/button-colour-tokens.md', 'name: Button colour tokens\ndescription: where button colours come from\npaths: [design/ui]', '## Tokens\nbutton colour tokens come from the theme file');
     md('knowledge/modal-spacing.md', 'name: Modal spacing\ndescription: modal paddings\npaths: [design/ui]', '## Spacing\nmodal spacing uses the 4px grid; button colour tokens sit in the bottom row');

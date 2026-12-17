@@ -24,6 +24,17 @@ export const SLEEP_SPECIALISTS = [
 ] as const;
 export type SleepSpecialist = (typeof SLEEP_SPECIALISTS)[number];
 
+/**
+ * Memory V1 (plan hafiza-v2-ayar): the four sleep specialists a V1 project tunes one by one
+ * (8a99127b4's SLEEP_SPECIALISTS). A V1 screen reads these; a V2 screen reads the one above.
+ */
+export const SLEEP_SPECIALISTS_V1 = [
+  'sleep-tasks', 'sleep-state', 'sleep-product', 'sleep-learn',
+] as const;
+export type SleepSpecialistV1 = (typeof SLEEP_SPECIALISTS_V1)[number];
+/** Any sleep agent a config may pin, on either memory version. */
+export type AnySleepSpecialist = SleepSpecialist | SleepSpecialistV1;
+
 /** Models the UI offers: the current ids of src/lib/model-facts.ts (pinned by model-facts.test.ts).
  *  The CLI additionally accepts an unknown id behind
  *  `--allow-unknown`; the UI deliberately does not — a picker is not the place
@@ -41,13 +52,13 @@ export interface SleepConfig {
   /** The Sleep line every unpinned specialist follows (absent = each keeps its own). */
   model?: string;
   effort?: 'low' | 'medium' | 'high';
-  specialists?: Partial<Record<SleepSpecialist, SleepSpecialistConfig>>;
+  specialists?: Partial<Record<AnySleepSpecialist, SleepSpecialistConfig>>;
   maxNewTasksPerCycle?: number;
 }
 
 /** A PATCH of the sleep block. `null` on any field means "reset to default". */
 /** What one specialist runs on: its pin, else the Sleep line (mirrors `effectiveSpecialist`). */
-export function effectiveSpecialist(config: SleepConfig | undefined, name: SleepSpecialist): SleepSpecialistConfig | undefined {
+export function effectiveSpecialist(config: SleepConfig | undefined, name: AnySleepSpecialist): SleepSpecialistConfig | undefined {
   const own = config?.specialists?.[name];
   const model = own?.model ?? config?.model;
   const effort = own?.effort ?? config?.effort;
@@ -87,7 +98,7 @@ export interface SleepConfigPatch {
   thresholds?: { drowsy?: number | null; sleepy?: number | null; mustSleep?: number | null } | null;
   model?: string | null;
   effort?: 'low' | 'medium' | 'high' | null;
-  specialists?: Partial<Record<SleepSpecialist, SleepSpecialistConfig | null>> | null;
+  specialists?: Partial<Record<AnySleepSpecialist, SleepSpecialistConfig | null>> | null;
   maxNewTasksPerCycle?: number | null;
 }
 
@@ -144,7 +155,9 @@ export function useConfig() {
  * `dreamcontext sleep config` prints.
  */
 export interface SleepSpecialistDefaults {
-  defaults: Record<SleepSpecialist, { model: string | null; effort: string | null }>;
+  /** V2 serves the coordinator; a V1 project's server serves the four specialists. */
+  defaults: Record<SleepSpecialist, { model: string | null; effort: string | null }>
+    & Partial<Record<SleepSpecialistV1, { model: string | null; effort: string | null }>>;
 }
 
 export function useSleepSpecialistDefaults() {

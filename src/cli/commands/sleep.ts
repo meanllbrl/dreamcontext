@@ -1,4 +1,6 @@
 import { closeSleepRun, openSleepRun } from '../../lib/usage-records.js';
+import { dispatchGroupOnMemoryVersion } from '../../lib/memory-v1/dispatch.js';
+import { holdMemoryMoveGuard, memoryMoveInProgress, MEMORY_MOVING_LINE } from '../../lib/memory-v1/move-guard.js';
 import { Command } from 'commander';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -960,6 +962,14 @@ export async function runPostSleepBrainSync(root: string): Promise<void> {
 }
 
 export function registerSleepCommand(program: Command): void {
+  registerSleepCommandTree(program);
+  // Plan hafiza-v2-ayar C2: on a V1 brain every `sleep` verb runs 8a99127b4's command
+  // (memory-v1/sleep.ts), and a V2-only verb (`sleep check`) is refused.
+  const sleep = program.commands.find((c) => c.name() === 'sleep');
+  if (sleep) dispatchGroupOnMemoryVersion(sleep, async () => (await import('../../lib/memory-v1/sleep.js')).registerSleepCommand);
+}
+
+function registerSleepCommandTree(program: Command): void {
   const sleep = program
     .command('sleep')
     .description('Track sleep debt and consolidation state');
@@ -1115,6 +1125,13 @@ export function registerSleepCommand(program: Command): void {
       }
 
       try {
+        // Plan hafiza-v2-ayar D6.2: a press of "Move to V2" is running on this brain; a sleep
+        // started now would review a brain that is being rewritten under it.
+        if (memoryMoveInProgress(root)) {
+          error(MEMORY_MOVING_LINE);
+          process.exitCode = 1;
+          return;
+        }
         // Read for the DECISIONS below (lock inspection, depth). Deliberately
         // unlocked: this read is only used to decide, and the mutation itself
         // re-reads under the lock a few lines down.
@@ -1201,7 +1218,17 @@ export function registerSleepCommand(program: Command): void {
         // is not clobbered, then applies only the fields this command owns.
         // Deliberately narrow — migrations above can take longer than the
         // lock's stale TTL, and holding it across them would invite a reclaim.
-        const startStateLock = withSleepStateLock(root, () => {
+        // The epoch is stamped under the move lock (no wait): a press that re-checks "is a sleep
+        // running" either sees this epoch or holds the lock first and this start refuses.
+        const releaseMoveGuard = holdMemoryMoveGuard(root);
+        if (!releaseMoveGuard) {
+          error(MEMORY_MOVING_LINE);
+          process.exitCode = 1;
+          return;
+        }
+        let startStateLock: ReturnType<typeof withSleepStateLock>;
+        try {
+          startStateLock = withSleepStateLock(root, () => {
           const fresh = readSleepState(root);
           fresh.consolidation_depth = state.consolidation_depth;
           fresh.pendingMigrationNotices = state.pendingMigrationNotices;
@@ -1214,7 +1241,10 @@ export function registerSleepCommand(program: Command): void {
           // stale count holding the next cycle's cap down.
           fresh.cycle_tasks_filed = [];
           writeSleepState(root, fresh);
-        });
+          });
+        } finally {
+          releaseMoveGuard();
+        }
         if (!startStateLock.locked) {
           error('Sleep state is busy — refusing to stamp the epoch on a stale read. Retry in a moment.');
           process.exitCode = 1;

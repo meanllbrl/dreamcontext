@@ -59,6 +59,9 @@ import { readPeerSummaryCache } from '../../lib/federation-peer-summary.js';
 import { resolveLinkedRepos } from '../../lib/linked-repos.js';
 import { buildAutomationsSnapshot } from '../../lib/automations/snapshot.js';
 import { RECALL_GUIDANCE, TASK_CREATE_GUIDANCE, BRIEFING_RECOVERY_NOTE, MEMORY_WRITE_LINE } from '../../lib/agent-guidance.js';
+import { RECALL_GUIDANCE as RECALL_GUIDANCE_V1 } from '../../lib/memory-v1/agent-guidance.js';
+import { isMemoryV2, memoryVersion } from '../../lib/memory-version.js';
+import { stripRequiresNotice } from '../../lib/requires-notice.js';
 import {
   applyBudget, resolveBudget, resolveBudgetForTool, resolveSubagentBriefingBudget, SUBAGENT_BRIEFING_MAX_CHARS,
   demoteMemoryBlock, demoteTaskList,
@@ -1452,6 +1455,15 @@ export function measureSnapshot(
     parts = [];
   };
 
+  // Plan hafiza-v2-ayar: which memory serves this brain. A V1 brain renders as 8a99127b4 did.
+  const memoryV2 = isMemoryV2(root);
+  // C8: a brain that needs a newer dreamcontext than this one says so, pinned under the title (never
+  // evicted). V2 only: a V1 brain carries no requirement.
+  if (memoryV2) {
+    const newer = requiresNewerLine(root);
+    if (newer) parts.push(newer);
+  }
+
   // The H1 gets its own never-evict section. It used to ride along in whichever
   // block flushed first — harmless while that block was always never-evict, but
   // the identity tier is demotable now, and a demoted soul would have taken the
@@ -1474,7 +1486,7 @@ export function measureSnapshot(
   // below only ever touches the sections after it. A vault with no record store renders none (its
   // soul, pinned right below, is the identity), so such a snapshot is byte-identical to before.
   // Never a peer's: its records and alerts are its own.
-  const coreFold = opts.peer === true ? null : snapshotFold(root);
+  const coreFold = opts.peer === true || !memoryV2 ? null : snapshotFold(root);
   if (coreFold) {
     const core = renderSnapshotCore(root, coreFold, opts);
     if (core.text) sections.push({ id: 'core', text: core.text, neverEvict: true });
@@ -1499,8 +1511,9 @@ export function measureSnapshot(
   const SOUL_HEADER = '## Soul (Agent Identity, Principles, Rules)\n';
   const soulPath = join(root, 'core', '0.soul.md');
   if (existsSync(soulPath)) {
-    // The update line written for old CLIs (plan kural-yeri decision 17) is never shown by this one.
-    const content = stripUpdateNotice(readFileSync(soulPath, 'utf-8')).trim();
+    // The update line written for old CLIs (plan kural-yeri decision 17) is never shown by this one,
+    // nor the V2 team warning (plan hafiza-v2-ayar D9): this CLI shows its own requires line.
+    const content = stripRequiresNotice(stripUpdateNotice(readFileSync(soulPath, 'utf-8'))).trim();
     parts.push(SOUL_HEADER);
     parts.push(content);
     parts.push('');
@@ -2058,6 +2071,7 @@ export function measureSnapshot(
     parts.push(...automations.lines);
   } else if (automations.total === 0) {
     parts.push(
+      // Not a memory text: `--title` is required on both memory versions, so V1 shows it too.
       '- none yet — schedule recurring/unattended work with `dreamcontext automations create <slug> --title "<title>" --agent <member>` '
       + '(never a hand-rolled cron/launchd job or external scheduler)',
     );
@@ -2695,6 +2709,21 @@ export function measureSnapshot(
  * — every caller (the hook, the `snapshot` command, the test suites) is
  * untouched, and callers that need the ladder verdict call `measureSnapshot`.
  */
+/**
+ * The pinned line of a brain whose mark requires a newer dreamcontext than this one (plan
+ * hafiza-v2-ayar C8, D9b), or null. With requires 0.50.6 it cannot show in the release that ships
+ * the mark; it is the mechanism for a later raise. Never throws.
+ */
+export function requiresNewerLine(root: string, own: string = dreamcontextVersion()): string | null {
+  try {
+    const req = memoryVersion(root).requires;
+    if (!req || compareVersions(req, own) <= 0) return null;
+    return `> Update needed: this project's memory needs dreamcontext ${req} or newer (this is ${own}). Everything keeps working until then; update in Settings › General › Software update. Tell the user this once at the start of the chat.\n`;
+  } catch {
+    return null;
+  }
+}
+
 export function generateSnapshot(rootOverride?: string, opts: SnapshotOptions = {}): string {
   return measureSnapshot(rootOverride, opts).text;
 }
@@ -3063,7 +3092,7 @@ function pushBriefingProject(root: string, sections: BudgetSection[], clippable:
   if (existsSync(soulPath)) {
     const { data, content } = readFrontmatter(soulPath);
     const projectName = typeof data.name === 'string' ? data.name : '';
-    const summaryLine = stripUpdateNotice(content).split('\n').find((l) => {
+    const summaryLine = stripRequiresNotice(stripUpdateNotice(content)).split('\n').find((l) => {
       const t = l.trim();
       return t && !t.startsWith('#') && !t.startsWith('>') && !t.startsWith('<!--') && !t.startsWith('---');
     });
@@ -3109,7 +3138,7 @@ function fullBriefingParts(root: string): BriefingParts {
       'and knowledge index below BEFORE using Glob, Grep, or searching code. If any feature',
       'name or tag matches your task, Read that feature file first. Searching the codebase',
       'without checking context wastes tokens and duplicates existing documentation.\n',
-      `${RECALL_GUIDANCE}\n`,
+      `${isMemoryV2(root) ? RECALL_GUIDANCE : RECALL_GUIDANCE_V1}\n`,
     ].join('\n'),
   });
 
@@ -3162,7 +3191,8 @@ function fullBriefingParts(root: string): BriefingParts {
       '',
     ].join('\n'),
   });
-  sections.push(memoryWriteSection());
+  // The write door exists only on a V2 brain (plan hafiza-v2-ayar C2).
+  if (isMemoryV2(root)) sections.push(memoryWriteSection());
 
   return { sections, clippable };
 }
@@ -3175,13 +3205,17 @@ function memoryWriteSection(): BudgetSection {
   return { id: 'memory-write', neverEvict: true, text: `${MEMORY_WRITE_LINE}\n` };
 }
 
-/** The lean briefing's opening lines: what the brain is and how to search it. */
-const LEAN_BRIEFING_HEADER = [
-  '# Agent Context -- Sub-agent Briefing\n',
-  'This project keeps its decisions, features, knowledge and tasks in `_dream_context/`.',
-  `${RECALL_GUIDANCE}`,
-  'No feature or knowledge list is pre-loaded here. Feature PRDs: `_dream_context/knowledge/features/<slug>.md` · every knowledge file, one line each: `dreamcontext knowledge index` (a context-routing job starts there) · tasks: `dreamcontext tasks list`.\n',
-].join('\n');
+/** The lean briefing's opening lines: what the brain is and how to search it (the recall line by memory version). */
+function leanBriefingHeader(recallGuidance: string): string {
+  return [
+    '# Agent Context -- Sub-agent Briefing\n',
+    'This project keeps its decisions, features, knowledge and tasks in `_dream_context/`.',
+    `${recallGuidance}`,
+    'No feature or knowledge list is pre-loaded here. Feature PRDs: `_dream_context/knowledge/features/<slug>.md` · every knowledge file, one line each: `dreamcontext knowledge index` (a context-routing job starts there) · tasks: `dreamcontext tasks list`.\n',
+  ].join('\n');
+}
+const LEAN_BRIEFING_HEADER = leanBriefingHeader(RECALL_GUIDANCE);
+const LEAN_BRIEFING_HEADER_V1 = leanBriefingHeader(RECALL_GUIDANCE_V1);
 
 /** Where a sub-agent stands on tasks: it reports to its dispatcher, it has no user. */
 const LEAN_BRIEFING_TASKS = [
@@ -3208,7 +3242,7 @@ const LEAN_BRIEFING_TASKS = [
 function leanBriefingParts(root: string): BriefingParts {
   const sections: BudgetSection[] = [];
   const clippable: ClippableBlock[] = [];
-  sections.push({ id: 'header', neverEvict: true, text: LEAN_BRIEFING_HEADER });
+  sections.push({ id: 'header', neverEvict: true, text: isMemoryV2(root) ? LEAN_BRIEFING_HEADER : LEAN_BRIEFING_HEADER_V1 });
 
   // The task-format override is one pointer, not its body: most sub-agents
   // never touch a task, and the one that does reads the file.
@@ -3239,7 +3273,7 @@ function leanBriefingParts(root: string): BriefingParts {
   }
 
   sections.push({ id: 'awareness', neverEvict: true, text: LEAN_BRIEFING_TASKS });
-  sections.push(memoryWriteSection());
+  if (isMemoryV2(root)) sections.push(memoryWriteSection());
   return { sections, clippable };
 }
 

@@ -3,6 +3,16 @@
  * budget on a large brain or a small one; zero records gives the prose alone; Claude and Codex render
  * the same core; a teammate never sees another person's records or alerts.
  */
+import { mkdirSync as mkdirForMark } from 'node:fs';
+import { join as joinForMark } from 'node:path';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
+import { rmSync as rmForMark } from 'node:fs';
+
+/** This suite expects the new memory (plan hafiza-v2-ayar): its brain carries the V2 mark. */
+function markMemoryV2(contextRoot: string): void {
+  mkdirForMark(joinForMark(contextRoot, 'core'), { recursive: true });
+  writeMemoryV2Mark(contextRoot, { by: 'test' });
+}
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -263,6 +273,7 @@ describe('the snapshot renders the core first and writes what it carried', () =>
     for (const k of ['DREAMCONTEXT_SNAPSHOT_BUDGET', 'DREAMCONTEXT_AUTOMATION_RUN', 'DREAMCONTEXT_AUTOMATION_SLUG', 'DREAMCONTEXT_SPAWNED', 'DREAMCONTEXT_AUTO_SLEEP']) delete process.env[k];
     ctx = join(base, '_dream_context');
     mkdirSync(join(ctx, 'core'), { recursive: true });
+    markMemoryV2(ctx);
     mkdirSync(join(ctx, 'state'), { recursive: true });
     mkdirSync(join(ctx, 'knowledge'), { recursive: true });
     writeFileSync(join(ctx, 'core', '0.soul.md'), '# Soul\n\n- We build a memory for agents.\n');
@@ -315,6 +326,14 @@ describe('the snapshot renders the core first and writes what it carried', () =>
     expect([...readCoreServedIds('sess-codex', home)].sort()).toEqual(['alert:agents1', 'r-trig']);
     // Nothing of the core is ever written into the tracked AGENTS.md.
     expect(existsSync(join(base, 'AGENTS.md'))).toBe(false);
+  });
+
+  it('memory V1 (no mark, plan hafiza-v2-ayar): no core section and no core-served file, records or not', () => {
+    rmForMark(join(ctx, 'core', 'memory.json'));
+    writeFileSync(join(ctx, 'core', 'records.jsonl'), `${JSON.stringify(write('r-v1', 'fact', 'Something true'))}\n`);
+    const { text } = measureSnapshot(ctx, { sessionId: 'sess-v1' });
+    expect(text).not.toContain(CORE_HEADER.trim());
+    expect(existsSync(join(home, '.dreamcontext', 'core-served', 'sess-v1.json'))).toBe(false);
   });
 
   it('a measuring render (fireTriggers false) writes no core-served file', () => {

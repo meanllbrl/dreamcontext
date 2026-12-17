@@ -3,8 +3,18 @@ import { dirname, join } from 'node:path';
 import type { PlatformId } from './platforms.js';
 import { sanitizeModel } from './claude-args.js';
 import { KNOWN_SLEEP_MODEL_VALUES } from './model-facts.js';
+import { isMemoryV2 } from './memory-version.js';
 
 const CONFIG_REL_PATH = '_dream_context/state/.config.json';
+
+/**
+ * Plan hafiza-v2-ayar C2: the project's brain runs today's memory (V1). The config and the
+ * brain-local file are read the way 8a99127b4 read them on a V1 brain (the four specialist pins
+ * kept, the approved auto-sleep block), so a V1 round trip changes nothing.
+ */
+function onMemoryV1(projectRoot: string): boolean {
+  return !isMemoryV2(join(projectRoot, '_dream_context'));
+}
 
 /** The first read of this project happened (plan ilk-acilis C13/D13): written once, never
  *  edited or cleared; its presence means "never offer it again" on any Mac. */
@@ -489,7 +499,14 @@ export interface BrainLocalState {
    * consulted on the spawn path.
    */
   contextHandoffDefault?: boolean;
+  /**
+   * On a V2 brain: this Mac's background-sleep switch (D8). On a V1 brain the stored value is
+   * 8a99127b4's approved block ({@link AutoSleepSettingV1}); V1 code reads it through
+   * memory-v1/setup-config.ts.
+   */
   autoSleep?: AutoSleepSetting;
+  /** ISO time this Mac pressed "Move to V2" (plan hafiza-v2-ayar D7): machine-local, gitignored. */
+  memoryV2PressedAt?: string;
 }
 
 /** The sleep score at which a background sleep starts, unless this Mac set its own (plan hafiza-yeni-yon D8). */
@@ -706,6 +723,62 @@ function sanitizeSleep(raw: unknown): SleepConfig | undefined {
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+/** The four specialists a V1 brain tunes (8a99127b4's `SLEEP_SPECIALISTS`). */
+export const SLEEP_SPECIALISTS_V1 = ['sleep-tasks', 'sleep-state', 'sleep-product', 'sleep-learn'] as const;
+
+/**
+ * 8a99127b4's `sanitizeSleep`, for a V1 brain (plan hafiza-v2-ayar C2): the four specialist pins
+ * are kept as they are, never mapped onto the Sleep line. Returned in the V2 shape's type; its
+ * `specialists` keys are the four V1 names (read them through memory-v1/setup-config.ts).
+ */
+export function sanitizeSleepV1(raw: unknown): SleepConfig | undefined {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const o = raw as Record<string, unknown>;
+  const out: SleepConfig = {};
+
+  if (o.thresholds !== null && typeof o.thresholds === 'object' && !Array.isArray(o.thresholds)) {
+    const t = o.thresholds as Record<string, unknown>;
+    const thresholds: NonNullable<SleepConfig['thresholds']> = {};
+    for (const key of ['drowsy', 'sleepy', 'mustSleep'] as const) {
+      const v = sanitizeIntInRange(t[key], 1, 1000);
+      if (v !== undefined) thresholds[key] = v;
+    }
+    if (Object.keys(thresholds).length > 0) out.thresholds = thresholds;
+  }
+
+  const lineModel = typeof o.model === 'string' ? sanitizeModel(o.model) : '';
+  if (lineModel) out.model = lineModel;
+  if (typeof o.effort === 'string' && (SLEEP_EFFORT_LEVELS as readonly string[]).includes(o.effort)) {
+    out.effort = o.effort as SleepEffort;
+  }
+
+  if (o.specialists !== null && typeof o.specialists === 'object' && !Array.isArray(o.specialists)) {
+    const src = o.specialists as Record<string, unknown>;
+    const specialists: Record<string, SleepSpecialistConfig> = {};
+    for (const [name, value] of Object.entries(src)) {
+      // Unknown specialist names are dropped, not carried.
+      if (!(SLEEP_SPECIALISTS_V1 as readonly string[]).includes(name)) continue;
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) continue;
+      const v = value as Record<string, unknown>;
+      const entry: SleepSpecialistConfig = {};
+      // Same gate as every `claude --model` spawn — one regex, no second copy.
+      const model = typeof v.model === 'string' ? sanitizeModel(v.model) : '';
+      if (model) entry.model = model;
+      if (typeof v.effort === 'string' && (SLEEP_EFFORT_LEVELS as readonly string[]).includes(v.effort)) {
+        entry.effort = v.effort as SleepEffort;
+      }
+      if (Object.keys(entry).length > 0) specialists[name] = entry;
+    }
+    if (Object.keys(specialists).length > 0) out.specialists = specialists as NonNullable<SleepConfig['specialists']>;
+  }
+
+  // 0 is legal and means "file no tasks at all" (the curator chore stays exempt).
+  const cap = sanitizeIntInRange(o.maxNewTasksPerCycle, 0, 50);
+  if (cap !== undefined) out.maxNewTasksPerCycle = cap;
+
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 /**
  * Keep ONLY `{name, gitRemoteUrl}` (both non-empty strings) per entry — a
  * hand-injected `path` (or any other stray key) is DROPPED, so a local path can
@@ -818,7 +891,7 @@ export function readSetupConfig(projectRoot: string): SetupConfig | null {
       projectId:
         typeof parsed.projectId === 'string' && parsed.projectId.trim() ? parsed.projectId.trim() : undefined,
       learning: sanitizeLearning(parsed.learning),
-      sleep: sanitizeSleep(parsed.sleep),
+      sleep: onMemoryV1(projectRoot) ? sanitizeSleepV1(parsed.sleep) : sanitizeSleep(parsed.sleep),
       contextHandoff: sanitizeContextHandoff(parsed.contextHandoff),
       agentSync: (parsed as { agentSync?: unknown }).agentSync === true ? true : undefined,
       firstRead: sanitizeFirstRead((parsed as { firstRead?: unknown }).firstRead),
@@ -955,6 +1028,7 @@ function brainLocalPath(projectRoot: string): string {
 export function readBrainLocal(projectRoot: string): BrainLocalState {
   const path = brainLocalPath(projectRoot);
   if (!existsSync(path)) return {};
+  const v1 = onMemoryV1(projectRoot);
   try {
     const parsed = JSON.parse(readFileSync(path, 'utf-8')) as Partial<BrainLocalState>;
     const out: BrainLocalState = {};
@@ -977,14 +1051,50 @@ export function readBrainLocal(projectRoot: string): BrainLocalState {
     }
     if (typeof parsed.activePersonSlug === 'string') out.activePersonSlug = parsed.activePersonSlug;
     if (typeof parsed.contextHandoffDefault === 'boolean') out.contextHandoffDefault = parsed.contextHandoffDefault;
+    // This Mac pressed "Move to V2" (plan hafiza-v2-ayar D7): kept in both versions, so a V1 write
+    // between the press and its mark never drops it.
+    if (typeof parsed.memoryV2PressedAt === 'string') out.memoryV2PressedAt = parsed.memoryV2PressedAt;
+    if (v1) {
+      // 8a99127b4 on a V1 brain: validated field by field; a half-written or hand-edited block
+      // is left out (off), and no block means off.
+      const auto = parseAutoSleepBlockV1(parsed.autoSleep);
+      if (auto) out.autoSleep = auto as unknown as AutoSleepSetting;
+      return out;
+    }
     // Background auto-sleep (D8): no block reads as on; a block that is present but cannot be read
     // reads as off, and `enabled:false` in any shape is off.
     if ('autoSleep' in parsed && parsed.autoSleep !== undefined) out.autoSleep = parseAutoSleepBlock(parsed.autoSleep);
     return out;
   } catch {
+    // 8a99127b4 on a V1 brain: a corrupt file reads as `{}`.
+    if (v1) return {};
     // A file that is there but cannot be read: background sleep reads as off (D8), never as a silent yes.
     return { autoSleep: { enabled: false, trigger: DEFAULT_SLEEP_TRIGGER, unreadable: true } };
   }
+}
+
+/** The approved auto-sleep block a V1 brain stores (8a99127b4's shape). */
+export interface AutoSleepSettingV1 {
+  enabled: boolean;
+  /** Debt level at which a Stop hook may dispatch a background cycle. */
+  trigger: 'must-sleep' | 'sleepy';
+  approvedAt: string;
+  approvedFingerprint: string;
+}
+
+/** 8a99127b4's field-by-field read of the auto-sleep block; null when anything is off. */
+export function parseAutoSleepBlockV1(auto: unknown): AutoSleepSettingV1 | null {
+  if (!auto || typeof auto !== 'object' || Array.isArray(auto)) return null;
+  const a = auto as Record<string, unknown>;
+  if (
+    typeof a.enabled === 'boolean'
+    && (a.trigger === 'must-sleep' || a.trigger === 'sleepy')
+    && typeof a.approvedAt === 'string'
+    && typeof a.approvedFingerprint === 'string'
+  ) {
+    return { enabled: a.enabled, trigger: a.trigger, approvedAt: a.approvedAt, approvedFingerprint: a.approvedFingerprint };
+  }
+  return null;
 }
 
 /**
