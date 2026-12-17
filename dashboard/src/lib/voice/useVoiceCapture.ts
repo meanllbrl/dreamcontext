@@ -716,9 +716,11 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
   const stateRef = useRef(state);
   stateRef.current = state;
   const audioHeldRef = useRef(false);
+  /** Short takes still on their way to the Mac (`upload`), detached to a bubble or not. */
+  const uploadingRef = useRef(0);
   audioHeldRef.current = audio !== null;
   useEffect(() => registerUnsentSource(() =>
-    phaseRef.current !== 'idle' || stateRef.current === 'recording' || stateRef.current === 'transcribing' || audioHeldRef.current || deliveringRef.current.size > 0,
+    phaseRef.current !== 'idle' || stateRef.current === 'recording' || stateRef.current === 'transcribing' || audioHeldRef.current || uploadingRef.current > 0 || deliveringRef.current.size > 0,
   ), []);
   /** The native take this hook holds (`nativeMic.ts`), or null on the WebKit path. */
   const nativeIdRef = useRef<number | null>(null);
@@ -826,6 +828,7 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
     const out = takeOut(take);
     // Shown as sent from here on, and kept until the words are handed over (never lost).
     setAudio({ blob, ms: meta?.capturedMs ?? 0 });
+    uploadingRef.current++;
     try {
       const bytes = await blob.arrayBuffer();
       // The take is held here, so a failed transcription is simply sent again: twice more,
@@ -894,6 +897,7 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
         return;
       }
     } finally {
+      uploadingRef.current--;
       if (out.attached()) setAttempt(0);
       out.end();
     }

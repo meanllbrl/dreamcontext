@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { compareVersions, staleReloadStep } from '../../dashboard/src/lib/stalePageReload.js';
+import { hasUnsentText } from '../../dashboard/src/lib/unsentText.js';
+import { publishPendingVoice } from '../../dashboard/src/lib/voice/pendingVoice.js';
 
-const base = { server: '0.50.6', page: '0.50.5', triedFor: null, unsent: false, typing: false };
+const base = { server: '0.50.6', page: '0.50.5', triedFor: null, unsent: false };
 
 describe('staleReloadStep (telefon-eski-sayfa)', () => {
   it('an older page reloads itself when nothing is in hand', () => {
     expect(staleReloadStep(base)).toBe('reload');
   });
-  it('waits while words are unsent, a take is recording, or a field has the keyboard', () => {
+  it('waits while words are unsent or a voice take is in hand', () => {
     expect(staleReloadStep({ ...base, unsent: true })).toBe('wait');
-    expect(staleReloadStep({ ...base, typing: true })).toBe('wait');
   });
   it('a reload already tried for this server version shows the banner, never a loop', () => {
     expect(staleReloadStep({ ...base, triedFor: '0.50.6' })).toBe('banner');
@@ -19,6 +20,14 @@ describe('staleReloadStep (telefon-eski-sayfa)', () => {
     expect(staleReloadStep({ ...base, server: '0.50.5' })).toBe('none');
     expect(staleReloadStep({ ...base, server: '0.50.4' })).toBe('none');
     expect(staleReloadStep({ ...base, server: undefined })).toBe('none');
+  });
+  it('a pending voice bubble (being written out, failed, queued or held) holds the reload', () => {
+    const chat = {};
+    expect(hasUnsentText()).toBe(false);
+    publishPendingVoice(chat, [{ id: 'v1', audio: { ms: 1200 }, status: 'failed', at: 1, retryable: true }], null);
+    expect(hasUnsentText()).toBe(true);
+    publishPendingVoice(chat, [], null);
+    expect(hasUnsentText()).toBe(false);
   });
   it('compareVersions orders dotted versions', () => {
     expect(compareVersions('0.50.10', '0.50.9')).toBe(1);

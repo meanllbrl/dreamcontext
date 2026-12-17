@@ -6,8 +6,10 @@
  * until something reloads it, and nothing did, so the owner saw "Reload it with Cmd+R" on a phone.
  * The Mac window has the same gap after a server restart under it.
  *
- * The reload waits for a safe moment: never while words the owner wrote are unsent, a voice take
- * is recording or on its way (`unsentText.ts`), or a text field has focus on a visible page. It
+ * The reload waits for a safe moment: never while words the owner wrote are unsent (a draft, a
+ * queued or held message) or a voice take is recording, pending or on its way (`unsentText.ts`).
+ * A wait longer than {@link WAIT_BANNER_MS} also shows the banner, so a page held back by an
+ * unsent draft never sits on the old build unannounced. It
  * drops the service worker's kept shell first, so the reload fetches the new build instead of
  * opening the old one again. One try per server version per tab: a reload that did not help (a
  * desktop app whose own files are older) shows the banner instead, never a loop.
@@ -32,11 +34,13 @@ export function compareVersions(a: string | null | undefined, b: string | null |
 export const STALE_RELOAD_KEY = 'dc-stale-page-reload';
 /** How often a reload held back for a safe moment looks again. */
 export const SAFE_MOMENT_POLL_MS = 2_000;
+/** A reload held back this long shows the banner beside the wait. */
+export const WAIT_BANNER_MS = 15_000;
 
 export type StaleStep =
   /** The page is not older than the server (or a version is unknown). */
   | 'none'
-  /** Older, but the owner is mid-something: look again in a moment. */
+  /** Older, but unsent words or a voice take are in hand: look again in a moment. */
   | 'wait'
   /** Older and safe: reload now. */
   | 'reload'
@@ -49,24 +53,15 @@ export function staleReloadStep(s: {
   page: string;
   triedFor: string | null;
   unsent: boolean;
-  typing: boolean;
 }): StaleStep {
   if (compareVersions(s.server, s.page) !== 1) return 'none';
   if (s.triedFor === s.server) return 'banner';
-  if (s.unsent || s.typing) return 'wait';
+  if (s.unsent) return 'wait';
   return 'reload';
 }
 
 function readTried(): string | null {
   try { return sessionStorage.getItem(STALE_RELOAD_KEY); } catch { return null; }
-}
-
-/** A text field holds the keyboard on a visible page: reloading would yank it away mid-thought. */
-function typingNow(): boolean {
-  if (typeof document === 'undefined' || document.visibilityState === 'hidden') return false;
-  const el = document.activeElement as HTMLElement | null;
-  if (!el) return false;
-  return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable;
 }
 
 /** Asks the service worker to forget its kept shell (at most ~1 s), so the reload reaches the Mac. */
@@ -82,23 +77,33 @@ async function dropKeptShell(): Promise<void> {
 }
 
 /**
- * Drives the self-reload for this window. Returns true only when the banner should show: the
- * page is older and reloading it on its own already failed for this server version.
+ * Drives the self-reload for this window. Returns true when the banner should show: the page is
+ * older and reloading it on its own already failed for this server version, or has waited long.
  */
 export function useStalePageReload(server: string | null | undefined, page: string): boolean {
   const [step, setStep] = useState<StaleStep>('none');
+  const [waitedLong, setWaitedLong] = useState(false);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     let done = false;
+    let waitingSince = 0;
     const look = () => {
       timer = null;
       if (done) return;
-      const next = staleReloadStep({ server, page, triedFor: readTried(), unsent: hasUnsentText(), typing: typingNow() });
+      const next = staleReloadStep({ server, page, triedFor: readTried(), unsent: hasUnsentText() });
       setStep(next);
-      if (next === 'wait') { timer = setTimeout(look, SAFE_MOMENT_POLL_MS); return; }
+      if (next === 'wait') {
+        if (!waitingSince) waitingSince = Date.now();
+        setWaitedLong(Date.now() - waitingSince >= WAIT_BANNER_MS);
+        timer = setTimeout(look, SAFE_MOMENT_POLL_MS);
+        return;
+      }
+      waitingSince = 0;
+      setWaitedLong(false);
       if (next !== 'reload' || !server) return;
       done = true;
-      try { sessionStorage.setItem(STALE_RELOAD_KEY, server); } catch { /* private mode: the banner is the fallback */ }
+      // No record of the try (storage refused) means no self-reload: a loop is worse than the banner.
+      try { sessionStorage.setItem(STALE_RELOAD_KEY, server); } catch { done = false; setStep('banner'); return; }
       void dropKeptShell().then(() => { try { location.reload(); } catch { /* not a browser */ } });
     };
     look();
@@ -110,5 +115,5 @@ export function useStalePageReload(server: string | null | undefined, page: stri
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [server, page]);
-  return step === 'banner';
+  return step === 'banner' || (step === 'wait' && waitedLong);
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { TakeAudio, TakeEvent, TakeProgress } from './useVoiceCapture';
 import type { Attachment, VoiceChip } from '../../components/sleepy/chat/composerScratch';
+import { registerUnsentSource } from '../unsentText';
 
 /**
  * A voice message the owner has sent whose words are not written out yet (owner 2026-12-07:
@@ -62,6 +63,11 @@ export interface PendingVoiceActions {
 interface Entry { items: PendingVoice[]; actions: PendingVoiceActions | null; subs: Set<() => void> }
 
 const bus = new WeakMap<object, Entry>();
+/** The chats holding any pending voice message (being written out, failed, queued, held): words
+ *  and recordings that live only in this page, so a reload the window starts on its own (a newer
+ *  build, `stalePageReload.ts`) waits for them. */
+const holding = new Set<object>();
+registerUnsentSource(() => holding.size > 0);
 
 function entry(key: object): Entry {
   let e = bus.get(key);
@@ -74,6 +80,7 @@ export function publishPendingVoice(key: object, items: PendingVoice[], actions:
   const e = entry(key);
   e.items = items;
   e.actions = actions;
+  if (items.length) holding.add(key); else holding.delete(key);
   for (const fn of [...e.subs]) {
     try { fn(); } catch { /* a drawer's failure is its own */ }
   }
