@@ -16,6 +16,10 @@ children that finish fast. Verbs are in
    feature area stays one unit unless there is a clean seam. One unit = one session's work.
 5. **Dependencies.** B depends on A when B consumes A's output (an API, a task, a decision). Wave 1 =
    every unit with no unmet dependency; start them ALL now, in one message of `delegate` calls.
+   Each call answers in a few seconds: one whose worktree or window is slow answers
+   `started: "starting"` (with its `step`) and goes on in the background; `super state` lists it under
+   `starting` until its child runs, and a start that does not land comes back as `event=start-failed`.
+   Never wait on a start (no `sleep`, no polling): end the turn so the owner's messages reach you.
    A plan's own waves too: read its map by level (a wave waits only for what it names, and names a
    contract pins count against the wave that pins them), start every wave of a level at once, then
    one merge unit per level (`super merge`, sonnet medium). A busy machine changes nothing: heavy
