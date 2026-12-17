@@ -63,11 +63,16 @@ export interface PendingVoiceActions {
 interface Entry { items: PendingVoice[]; actions: PendingVoiceActions | null; subs: Set<() => void> }
 
 const bus = new WeakMap<object, Entry>();
-/** The chats holding any pending voice message (being written out, failed, queued, held): words
- *  and recordings that live only in this page, so a reload the window starts on its own (a newer
- *  build, `stalePageReload.ts`) waits for them. */
+/** The chats on screen holding any pending voice message (being written out, failed, queued,
+ *  held): words and recordings that live only in this page, so a reload the window starts on its
+ *  own (a newer build, `stalePageReload.ts`) waits for them. Only a chat something still draws
+ *  (a subscriber): a session a respawn replaced, or a closed chat, never holds the page forever. */
 const holding = new Set<object>();
 registerUnsentSource(() => holding.size > 0);
+
+function sync(key: object, e: Entry): void {
+  if (e.items.length && e.subs.size) holding.add(key); else holding.delete(key);
+}
 
 function entry(key: object): Entry {
   let e = bus.get(key);
@@ -80,7 +85,7 @@ export function publishPendingVoice(key: object, items: PendingVoice[], actions:
   const e = entry(key);
   e.items = items;
   e.actions = actions;
-  if (items.length) holding.add(key); else holding.delete(key);
+  sync(key, e);
   for (const fn of [...e.subs]) {
     try { fn(); } catch { /* a drawer's failure is its own */ }
   }
@@ -131,16 +136,21 @@ export function readPendingVoice(key: object): PendingVoice[] {
   return bus.get(key)?.items ?? [];
 }
 
+/** Call `fn` now and whenever a chat's pending voice messages change; returns the unsubscribe. */
+export function subscribePendingVoice(key: object, fn: () => void): () => void {
+  const e = entry(key);
+  e.subs.add(fn);
+  sync(key, e);
+  fn();
+  return () => { e.subs.delete(fn); sync(key, e); };
+}
+
 /** A chat's pending voice messages and what their buttons do; redraws when they change. */
 export function usePendingVoice(key: object | null): { items: PendingVoice[]; actions: PendingVoiceActions | null } {
   const [, setTick] = useState(0);
   useEffect(() => {
     if (!key) return undefined;
-    const e = entry(key);
-    const fn = () => setTick((n) => n + 1);
-    e.subs.add(fn);
-    fn();
-    return () => { e.subs.delete(fn); };
+    return subscribePendingVoice(key, () => setTick((n) => n + 1));
   }, [key]);
   const e = key ? bus.get(key) : undefined;
   return { items: e?.items ?? [], actions: e?.actions ?? null };

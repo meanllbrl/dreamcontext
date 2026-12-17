@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { compareVersions, staleReloadStep } from '../../dashboard/src/lib/stalePageReload.js';
 import { hasUnsentText } from '../../dashboard/src/lib/unsentText.js';
-import { publishPendingVoice } from '../../dashboard/src/lib/voice/pendingVoice.js';
+import { publishPendingVoice, subscribePendingVoice } from '../../dashboard/src/lib/voice/pendingVoice.js';
 
-const base = { server: '0.50.6', page: '0.50.5', triedFor: null, unsent: false };
+const base = { server: '0.50.6', page: '0.50.5', triedFor: null, unsent: false, busy: false };
 
 describe('staleReloadStep (telefon-eski-sayfa)', () => {
   it('an older page reloads itself when nothing is in hand', () => {
@@ -11,6 +11,7 @@ describe('staleReloadStep (telefon-eski-sayfa)', () => {
   });
   it('waits while words are unsent or a voice take is in hand', () => {
     expect(staleReloadStep({ ...base, unsent: true })).toBe('wait');
+    expect(staleReloadStep({ ...base, busy: true })).toBe('wait');
   });
   it('a reload already tried for this server version shows the banner, never a loop', () => {
     expect(staleReloadStep({ ...base, triedFor: '0.50.6' })).toBe('banner');
@@ -23,10 +24,19 @@ describe('staleReloadStep (telefon-eski-sayfa)', () => {
   });
   it('a pending voice bubble (being written out, failed, queued or held) holds the reload', () => {
     const chat = {};
+    const off = subscribePendingVoice(chat, () => {});
     expect(hasUnsentText()).toBe(false);
     publishPendingVoice(chat, [{ id: 'v1', audio: { ms: 1200 }, status: 'failed', at: 1, retryable: true }], null);
     expect(hasUnsentText()).toBe(true);
     publishPendingVoice(chat, [], null);
+    expect(hasUnsentText()).toBe(false);
+    publishPendingVoice(chat, [{ id: 'v2', audio: { ms: 900 }, status: 'transcribing', at: 2, retryable: true }], null);
+    expect(hasUnsentText()).toBe(true);
+    off();
+  });
+  it('a chat nothing draws any more (a respawned or closed session) never holds the page', () => {
+    const gone = {};
+    publishPendingVoice(gone, [{ id: 'v3', audio: { ms: 900 }, status: 'failed', at: 3, retryable: true }], null);
     expect(hasUnsentText()).toBe(false);
   });
   it('compareVersions orders dotted versions', () => {
