@@ -9,7 +9,7 @@
  * removes a day later: by that name AND marker, so a test's leftovers are never mistaken for the
  * product's own temp folders. The name stays short on purpose: unix socket paths have room for about 104 characters.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TEST_RUN_MARKER, TEST_RUN_PREFIX } from '../../src/lib/super/disk-leftovers.js';
@@ -28,8 +28,11 @@ export default function setup(): () => void {
   // the developer's real home (memory-bench-leak's owner-data scan) reads DREAMCONTEXT_TEST_REAL_HOME.
   const savedHome = process.env.HOME;
   if (savedHome && !process.env.DREAMCONTEXT_TEST_REAL_HOME) process.env.DREAMCONTEXT_TEST_REAL_HOME = savedHome;
-  const home = join(run, 'home');
-  mkdirSync(home, { recursive: true });
+  const home0 = join(run, 'home');
+  mkdirSync(home0, { recursive: true });
+  // The real path: macOS tmp is a symlink (/var -> /private/var), and code that compares a realpath'd
+  // folder with a path under HOME (acceptableWorktree) must see the same spelling.
+  const home = realpathSync(home0);
   // Commits a test makes without its own identity still work (CI's runner has none either way).
   writeFileSync(join(home, '.gitconfig'), '[user]\n\tname = dreamcontext test\n\temail = test@dreamcontext.invalid\n');
   process.env.HOME = home;
