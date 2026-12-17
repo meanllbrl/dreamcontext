@@ -91,6 +91,9 @@ process.env.DREAMCONTEXT_RECALL_JUDGE = 'off';
 //    `started: true` (super.ts liveCheck). The suite's fake windows spawn nothing, so every
 //    delegate would wait its full 8 s: off here; the test of that check sets its own wait.
 process.env.DREAMCONTEXT_DELEGATE_LIVE_MS = '0';
+//    The same for its background hand-off (super-detach.ts): tests of the late, quick and live
+//    waits read the verb's own answer; the test of the hand-off sets its own budget.
+process.env.DREAMCONTEXT_DELEGATE_DETACH_MS = '0';
 
 // 8. An agent's `open web <url>` opens a tab of the owner's panel browser, which starts a real
 //    headless Chrome (panel-browser.ts). Every route test that opens a web card would leave one

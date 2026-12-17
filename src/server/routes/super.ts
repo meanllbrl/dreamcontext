@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { scheduleVerb } from '../super-schedule.js';
 import { appendOpenLog } from '../../lib/window-open-log.js';
+import { capturedJson, detachMs, detachedStarts, runDetachable, startLanded, startStep, type Captured, type DetachedStart } from '../super-detach.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
@@ -61,7 +62,7 @@ import { startChildHeadless } from '../headless-child.js';
 import { claimDelegatedChild, claimJob, expectDelegatedChild, jobKeyOf, releaseJob } from '../../lib/super/start-claim.js';
 import { HEADLESS_START_MS } from '../headless-super.js';
 import {
-  agendaMissing, openShellCount, containerIdFor, ensureAgendaCard, ensureMemberCards, ensureChatContainer, minimiseAgendaCard, showAgendaCard, newQueueId, noteOwnerActivity, noteOwnerBatch, noteResuming, pumpSuper, setRow, startFailedDraft, superOpenBatch, takeStartError, expectChild,
+  agendaMissing, openShellCount, containerIdFor, ensureAgendaCard, ensureMemberCards, ensureChatContainer, minimiseAgendaCard, showAgendaCard, newQueueId, noteOwnerActivity, noteOwnerBatch, noteResuming, pumpSuper, setRow, startFailedDraft, startFailedEventDraft, superOpenBatch, takeStartError, expectChild,
   ownerHead, sendPromisedResult, type PromisedResult, superQueueHead, superSanitizeOpts, superVaultName, superView, writeSuper, noteSuperEscalation, permissionGoesToSuper, permissionToOwner,
 } from '../../lib/super/inbox.js';
 import { ownerQuestionReach, settleOwnerReach } from '../../lib/super/owner-question.js';
@@ -106,7 +107,7 @@ import { childMcpNeedingSignIn, connectorOnAccount, knownChildMcp, unknownMcpNam
 import { listClaudeAccounts } from '../../lib/claude-accounts.js';
 import { readStatusCache } from '../../lib/mcp-live.js';
 import {
-  MERGE_RETURNS_MS, WorktreeRefused, bounded, childCheckout, createChildWorktree, discardFreshWorktree, git, mergeChildren, reattachChildWorktree, removeChildWorktree, seedChildDeps, repoOfWorktree,
+  MERGE_RETURNS_MS, WorktreeRefused, bounded, childCheckout, createChildWorktree, discardFreshWorktree, git, mergeChildren, reattachChildWorktree, removeChildWorktree, seedChildDepsInBackground, repoOfWorktree,
   worktreeStatus, plannedChildWorktree, type CreatedWorktree, type MergeChild,
 } from '../../lib/super/worktrees.js';
 import { pendingReturns } from '../../lib/super/returns.js';
@@ -1550,7 +1551,9 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
   let firstPrompt = '';
   try {
     if (job.worktree) {
-      wt = await createChildWorktree({ projectRoot: dirname(root), repo: job.worktree, slug: job.slug, base: job.base });
+      startStep('worktree');
+      // Its node_modules are seeded in the background (plan delegate-hiz): the child starts now.
+      wt = await createChildWorktree({ projectRoot: dirname(root), repo: job.worktree, slug: job.slug, base: job.base, seedLater: true });
       // The lane's one home (plan sirket-yavaslik D3): written before the child hears of the
       // worktree. The brain is registered so a worktree's reader may accept its contextRoot.
       if (job.laneIntent) {
@@ -1594,6 +1597,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
     // with no request of its own. A prompt the store refuses rides as before.
     // It lives as long as the window may still open the child (its deadline, plus the margin to the
     // upgrade), so a window that wakes late never opens a child whose token ran out.
+    startStep('opening', wt ? { worktree: wt.path, branch: wt.branch } : undefined);
     const minted = mintPrompt(c.who.vault, firstPrompt, deadline - Date.now() + delegateGraceMs + HEADLESS_START_MS);
     const r = await sendSuperCommand(c.token, 'delegate', {
       prompt: firstPrompt,
@@ -1626,6 +1630,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
         ok(res, rec.started === false ? rec : { ...rec, ...(await liveCheck(childId)) });
         return;
       }
+      startStep('starting_without_window');
       const h = await startChildHeadless({ contextRoot: root, sessionId: childId, prompt: firstPrompt, mode: job.mode, model: job.model, effort: job.effort, mcp: job.mcp ?? [], tool: job.tool, member: memberOfSuperId(c.superId), sleep: job.sleep === true });
       appendOpenLog('delegate_headless', { superId: c.superId, quick: true, waitedMs: Date.now() - sentAt, ok: h.ok, ...(h.ok ? { child: h.sessionId } : { why: h.why }) });
       if (h.ok && SESSION_ID_RE.test(h.sessionId)) {
@@ -1750,6 +1755,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
     // A Codex child with no --model runs the account's default (the bridge starts it on exactly
     // this, main.ts): named in the record now, so its card says the model before any turn.
     // Its own `system/init` corrects it if Codex reports another (agent-chat.ts noteChildModel).
+    startStep('recording');
     const recordModel = job.model || (job.tool && resolveToolId(job.tool) === resolveToolId('codex') ? safeCodexStartModel() : '');
     // The window opened a child that was told about the worktree: it is that child's now, even if
     // the record below fails (a store error never takes a running child's folder away).
@@ -1994,6 +2000,7 @@ async function delegateMigration(c: SuperCaller, b: Record<string, unknown>, res
 async function liveCheck(sid: string): Promise<Record<string, unknown>> {
   const ms = delegateLiveMs();
   if (ms <= 0) return {};
+  startStep('checking_live');
   const end = Date.now() + ms;
   while (!findLiveChat(sid) && Date.now() < end) {
     await new Promise((r) => { const t = setTimeout(r, 200); t.unref?.(); });
@@ -2127,11 +2134,21 @@ function ownerPair(c: SuperCaller, ref: string | undefined): PadRef | undefined 
 
 /** His word reached the child (`send`, `resume` in his turn): its next result is his again, and
  *  answers the message he wrote in this turn. */
-async function markOwnersJob(c: SuperCaller, child: string, b: Record<string, unknown> = {}): Promise<void> {
-  // `--origin <ref>` names his message even outside his turn (work sent from an event turn).
+/** The owner-turn facts a job is tied to, read when the call came in (plan delegate-hiz: a resume
+ *  that goes on in the background ends after the Super's turn, maybe in his NEXT message's turn). */
+interface CallTurn { owners: boolean; ref?: string; named?: string }
+function callTurn(c: SuperCaller, b: Record<string, unknown> = {}): CallTurn {
   const named = b.origin !== undefined ? jobOrigin(c, b).ref : undefined;
-  if (!named && !ownersTurn(c)) return;
-  const origin = named ?? (c.state.session ? superOwnerMsgRef(c.state.session) : undefined);
+  const owners = ownersTurn(c);
+  const ref = c.state.session ? superOwnerMsgRef(c.state.session) : undefined;
+  return { owners, ...(ref ? { ref } : {}), ...(named ? { named } : {}) };
+}
+
+async function markOwnersJob(c: SuperCaller, child: string, b: Record<string, unknown> = {}, at: CallTurn = callTurn(c, b)): Promise<void> {
+  // `--origin <ref>` names his message even outside his turn (work sent from an event turn).
+  const named = at.named;
+  if (!named && !at.owners) return;
+  const origin = named ?? at.ref;
   // Set inside the write, never from the caller's snapshot: a `gone` settled since may have cleared it.
   await writeSuper(c.who.contextRoot, callerSuper(c), (s) => {
     const x = s.children[child];
@@ -3117,8 +3134,14 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     // earlier day's Done line is gone even before the next write drops it.
     const pad = (view.pad ?? []).filter((p) => !padRolledOff(p, now)).map((p) => (padStale(p, now) ? { ...p, stale: true, staleMin: Math.floor((now - p.at) / 60_000) } : p));
     const stalePad = pad.filter((p) => 'stale' in p).map((p) => p.id);
+    // Starts still going on in the background (plan delegate-hiz): the step each is on.
+    const starting = detachedStarts(superKey(root, c.superId)).map((t) => ({
+      start: t.id, verb: t.verb, step: t.step, sinceMs: now - t.since,
+      ...(t.brief ? { brief: wrapUntrusted(vault, t.brief) } : {}), ...(t.child ? { child: t.child } : {}),
+      ...(t.worktree ? { worktree: t.worktree, branch: t.branch } : {}),
+    }));
     ok(res, {
-      ...view, children, ...(view.pad ? { pad } : {}),
+      ...view, children, ...(starting.length ? { starting } : {}), ...(view.pad ? { pad } : {}),
       ...(stalePad.length ? { padStale: { ids: stalePad, do: '`super note keep <id>` if it still holds, else `super note done|drop <id>`' } } : {}), containers, queue: settled.queue.map(fenceQ), status,
       head: head ? fenceQ(head) : null, machine, limits: { maxChildren: MAX_LIVE_CHILDREN },
       // Both card limits, counted the way `open` counts them (its 409 names which one refused).
@@ -4357,6 +4380,8 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     // A child of its own the record pruned into history (a hand-over while a relaunch had cut it):
     // back first, still its own (never the owner's): a running one as a running child, a stopped one
     // as an ended child the usual resume reopens (field 2026-12-08).
+    // His turn as the call came in: the resume may end after it (plan delegate-hiz).
+    const turnAtCall = callTurn(c, b);
     const asked = str(b.child);
     if (asked && SESSION_ID_RE.test(asked) && ownFormerChild(c.state, asked)) {
       const running = isLiveChat(asked);
@@ -4399,7 +4424,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
         if (wasEnded) { delete x.endedAt; x.adopted = true; }
         container = ensureChatContainer(s, child, x.brief, wasEnded);
       });
-      await markOwnersJob(c, child, b);
+      await markOwnersJob(c, child, b, turnAtCall);
       ok(res, { child, resumed: false, running: true, ...cardOutcome(container, child, after) });
       return;
     }
@@ -4433,12 +4458,14 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     }
     // A resumed child is a live child again: the same cap as a delegate.
     const room = delegationAllowed(c.state, Date.now(), (await readVaultLive(c.who.contextRoot).catch(() => 0)) + vaultDelegating(c.who.contextRoot) + vaultStarting(c.who.contextRoot));
-    if (!room.ok) {
-      const own = room.bound === 'own';
+    // Starts still in flight in this Super count too (plan delegate-hiz: none of them blocks its turn).
+    const inFlightNow = noteDelegating(superKey(root, c.superId), 0) + startingCount(superKey(root, c.superId));
+    if (!room.ok || room.live + inFlightNow >= room.max) {
+      const own = room.bound === 'own' || room.ok;
       refuse(res, 409, 'held', own
-        ? `${room.live} children are running (at most ${room.max}); end one first`
+        ? `${room.live + inFlightNow} children are running or starting (at most ${room.max}); end one first`
         : `${room.vaultLive} children are running in this project across every Super (at most ${room.vaultMax} together); end one first`,
-      { held: true, live: own ? room.live : room.vaultLive, max: own ? room.max : room.vaultMax, ...(own ? {} : { reason: 'vault_cap' }) });
+      { held: true, live: own ? room.live + inFlightNow : room.vaultLive, max: own ? room.max : room.vaultMax, ...(own ? {} : { reason: 'vault_cap' }) });
       return;
     }
     if (!liveTranscriptPath(root, child)) { refuse(res, 404, 'no_transcript', 'that child has no transcript to resume'); return; }
@@ -4449,6 +4476,10 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     let worktreeNote: string | undefined;
     // Its new process is this resume's doing, never the owner reopening it (inbox noteChatStarted).
     noteResuming(child, true);
+    // In flight it counts against the cap like a delegate (plan delegate-hiz: the Super no longer
+    // waits for it, so the next delegate or resume of the same turn must see it).
+    const resumeKey = superKey(root, c.superId);
+    noteDelegating(resumeKey, 1);
     // Held before its checkout is read, until the record says it runs: the janitor leaves it.
     holdForResume(child, true);
     try {
@@ -4457,14 +4488,17 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       // A detached worktree is still listed: the session reopens in it, nothing to say.
       if (co.elsewhere?.kind === 'moved') worktreeNote = `resumed without re-attaching super/*: ${co.elsewhere.message}`;
       else if (!co.elsewhere && !co.worktree && co.branch) {
-        const r = await reattachChildWorktree({ projectRoot: dirname(root), child: ch, removing: removingWorktrees() });
+        startStep('worktree');
+        const r = await reattachChildWorktree({ projectRoot: dirname(root), child: ch, removing: removingWorktrees(), seedLater: true });
         if ('why' in r) worktreeNote = `resumed without its worktree: ${r.why}`;
         else reattached = r;
       } else if (co.worktree && co.branch && co.repo) {
-        // Kept, but the janitor may have stripped its node_modules: they come back before it runs.
-        await seedChildDeps(co.repo.path, co.worktree, co.branch);
+        // Kept, but the janitor may have stripped its node_modules: they come back in the
+        // background (plan delegate-hiz); a heavy step it runs meanwhile waits for them.
+        seedChildDepsInBackground(co.repo.path, co.worktree, co.branch);
       }
     }
+    startStep('reopening');
     const r = await reopenChild(c.token, { root, superId: c.superId, child, mode, model, effort, brief: ch.brief, mcp: ch.mcp ?? [], tool: ch.tool, sleep: ch.sleep === true });
       if (!r.ok) { refuse(res, r.error === 'no_window' ? 409 : 502, r.error, 'the window could not reopen the child'); return; }
       // What the window ACTUALLY started it with: a parked tab comes back as it was parked, so
@@ -4491,7 +4525,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
         container = ensureChatContainer(s, child, x.brief, true);
       });
       if (startError) void pumpSuper(root, c.superId); else if (!isLiveChat(child)) expectChild(root, child);
-      await markOwnersJob(c, child, b);
+      await markOwnersJob(c, child, b, turnAtCall);
       const asked = { mode: str(b.mode), model: str(b.model), effort: str(b.effort) };
       const ignored = (['mode', 'model', 'effort'] as const).filter((k) => asked[k] && asked[k] !== used[k]);
       ok(res, {
@@ -4502,6 +4536,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
         ...(worktreeNote ? { worktreeNote } : {}),
       });
     } finally {
+      noteDelegating(resumeKey, -1);
       noteResuming(child, false);
       holdForResume(child, false);
     }
@@ -5688,6 +5723,98 @@ async function recordEnded(contextRoot: string, sid: string, guard?: (s: SuperSt
   return done;
 }
 
+/** The verbs whose slow part (worktree, deps, the window) goes on in the background (plan delegate-hiz). */
+const DETACHABLE_VERBS = new Set<SuperVerb>(['delegate', 'resume']);
+
+/** What the Super is told when its start goes on in the background. `until`: past it, a start that
+ *  is neither `starting` nor a child is gone (a server restart drops the background work silently). */
+export function startingDo(until: number): string {
+  return `STARTING in the background (its worktree or window is slow): do NOT wait for it and do NOT delegate it again. Send your other jobs now and end your turn; it shows under \`starting\` in \`dreamcontext super state\` until its child runs, then as a child with its card. If it does not end in a running child, an event=start-failed tells you; if by ${clock(until)} it is neither under \`starting\` nor a child in \`super state\` (the app restarted meanwhile), it did not start: delegate it again (a pool job: \`--from\`; a resume: resume it again). Tell the owner it is starting, never that it runs.`;
+}
+/** The longest a background start may take before its `until` (the delegate socket's own backstop). */
+const STARTING_UNTIL_MS = DELEGATE_SOCKET_MS;
+
+/** A start that went on in the background and did not land, in one plain line for the Super. */
+function startFailedText(t: DetachedStart, cap: Captured): string {
+  const j = capturedJson(cap);
+  const r = (j.result && typeof j.result === 'object' ? j.result : {}) as Record<string, unknown>;
+  const what = t.verb === 'resume' ? `resume of child ${t.child ?? '?'}` : `delegate ${t.brief ? `"${t.brief}"` : `(start ${t.id})`}`;
+  const s = (v: unknown) => (typeof v === 'string' ? v : v === undefined ? '' : JSON.stringify(v)).slice(0, 600);
+  if (cap.status === 0) return `The ${what} ended without an answer; check \`dreamcontext super state\` before starting it again.`;
+  if (j.ok !== true) return `The ${what} did NOT start: ${s(j.error)}: ${s(j.message)}${j.pooled ? ` It is kept in the pool as ${s(j.pooled)}.` : ''}`;
+  const sid = s(r.sessionId ?? r.child);
+  if (r.started === false || r.resumed === false) return `The ${what} opened child ${sid}, but it did not start: ${s(r.startError)}`;
+  if (r.started === 'unverified') return `The ${what}: child ${sid}: ${s(r.do)}`;
+  if (r.card === 'not_opened') {
+    const ce = (r.cardError ?? {}) as Record<string, unknown>;
+    return `The ${what}: child ${sid} runs, but its card did not open: ${s(ce.message)} ${s(ce.todo)}`;
+  }
+  return `The ${what} ended: ${s(r)}`;
+}
+
+/**
+ * What a start that DID land still told in its answer (review r3): the Super read these in the
+ * blocking answer and must still hear them when the answer came in the background. Null when none.
+ */
+function startNotesText(t: DetachedStart, cap: Captured): string | null {
+  const j = capturedJson(cap);
+  if (j.ok !== true) return null;
+  const r = (j.result && typeof j.result === 'object' ? j.result : {}) as Record<string, unknown>;
+  const s = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v)).slice(0, 600);
+  const notes: string[] = [];
+  if (r.pending === true) notes.push(s(r.do));
+  if (r.worktreeNote) notes.push(`Worktree: ${s(r.worktreeNote)}`);
+  if (r.mcpSignInDo) notes.push(s(r.mcpSignInDo));
+  const pred = r.predecessor as Record<string, unknown> | undefined;
+  if (pred && pred.ended === false) notes.push(`Its predecessor was NOT ended: ${s(pred)}`);
+  if (r.noteRefused) notes.push(`Agenda line not written: ${s(r.noteRefused)}`);
+  if (r.teamHint) notes.push(`Team hint: ${s(r.teamHint)}`);
+  if (r.note && typeof r.note === 'string' && t.verb === 'resume') notes.push(s(r.note));
+  if (!notes.length) return null;
+  const what = t.verb === 'resume' ? `resume of child ${t.child ?? '?'}` : `delegate ${t.brief ? `"${t.brief}"` : `(start ${t.id})`}`;
+  const sid = r.sessionId ?? r.child;
+  return `The ${what} ${r.pending === true ? 'is still opening' : `started${sid ? ` (child ${s(sid)})` : ''}`}, and its answer says: ${notes.join(' | ')}`;
+}
+
+/**
+ * `delegate` and `resume` answer within `detachMs()` (plan delegate-hiz): their own answer when they
+ * end in time, else `started: "starting"` with the step, and the rest goes on in the background.
+ * The work keeps every guard it had (claims, the cap's in-flight count, the twin check) until it
+ * really ends; a start that does not land comes back as a `start-failed` event.
+ */
+async function detachableVerb(verb: 'delegate' | 'resume', c: SuperCaller, b: Record<string, unknown>, res: ServerResponse): Promise<void> {
+  const root = c.who.contextRoot;
+  const brief = str(b.brief)?.slice(0, 200);
+  const planned = verb === 'delegate' && b.worktree !== undefined ? plannedChildWorktree({ projectRoot: dirname(root), repo: b.worktree, slug: b.slug }) : null;
+  const child = verb === 'resume' ? str(b.child) : undefined;
+  await runDetachable({
+    res,
+    ms: detachMs(),
+    track: { id: newQueueId(), verb, key: superKey(root, c.superId), ...(brief ? { brief } : {}), ...(child ? { child } : {}), ...(planned ? { worktree: planned.path, branch: planned.branch } : {}) },
+    run: async (sink) => {
+      try { await SUPER_VERB_HANDLERS[verb](c, b, sink); } catch (err) { if (!sink.headersSent) storeRefusal(sink, err); }
+    },
+    forward: (r, cap) => { if (cap.status) sendJson(r, cap.status, capturedJson(cap)); else sendError(r, 500, 'no_answer', 'the verb ended without an answer'); },
+    early: (r, t) => {
+      appendOpenLog('start_detached', { superId: c.superId, verb, start: t.id, step: t.step });
+      const until = t.since + STARTING_UNTIL_MS;
+      ok(r, { started: 'starting', start: t.id, step: t.step, until, ...(t.worktree ? { worktree: t.worktree, branch: t.branch } : {}), ...(t.child ? { child: t.child } : {}), do: startingDo(until) });
+    },
+    late: async (cap, t) => {
+      const landed = startLanded(cap);
+      appendOpenLog('start_detached_end', { superId: c.superId, verb, start: t.id, ms: Date.now() - t.since, status: cap.status, landed });
+      // A start that landed with notes still tells them (review r3); one whose child got a start
+      // error already has its own `stuck` event.
+      const r0 = (capturedJson(cap).result ?? {}) as Record<string, unknown>;
+      const text = landed ? startNotesText(t, cap) : r0.startError ? null : startFailedText(t, cap);
+      if (!text) return;
+      let added = false;
+      await writeSuper(root, c.superId, (s) => { added = startFailedEventDraft(s, text); });
+      if (added) void pumpSuper(root, c.superId);
+    },
+  });
+}
+
 /** POST /api/super/v/:verb */
 export async function handleSuperVerb(req: IncomingMessage, res: ServerResponse, params: Params): Promise<void> {
   const caller = await authorizeSuperAgent(req, res);
@@ -5722,7 +5849,8 @@ export async function handleSuperVerb(req: IncomingMessage, res: ServerResponse,
   const staged = STAGE_VERBS.has(verb) ? (cue ?? captureOk(res)) : null;
   ensureTidy(caller.who.contextRoot, TIDY_IO);
   try {
-    await SUPER_VERB_HANDLERS[verb](caller, body as Record<string, unknown>, res);
+    if (DETACHABLE_VERBS.has(verb) && detachMs() > 0) await detachableVerb(verb as 'delegate' | 'resume', caller, body as Record<string, unknown>, res);
+    else await SUPER_VERB_HANDLERS[verb](caller, body as Record<string, unknown>, res);
   } catch (err) {
     if (!res.headersSent) storeRefusal(res, err);
   }

@@ -595,8 +595,11 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
     if (isThreadJob && !thread) continue;
     // A team event about a member Super's job (its result, a note, its question to main) carries text too.
     const teamText = !!team && (q.kind === 'done' || q.kind === 'question');
-    const text = isRequest || isReply || teamText || isNote || isThreadJob || isProjectResult ? cap(q.text, MAX_REQUEST_TEXT) : undefined;
-    if ((isRequest || isReply || isNote) && !text) continue;
+    // A `start-failed` event (plan delegate-hiz) names the Super's own session and says what happened.
+    const isStartFailed = q.kind === 'start-failed';
+    const text = isRequest || isReply || teamText || isNote || isThreadJob || isProjectResult || isStartFailed ? cap(q.text, MAX_REQUEST_TEXT) : undefined;
+    if ((isRequest || isReply || isNote || isStartFailed) && !text) continue;
+    if (isStartFailed && q.sessionId !== session) continue;
     const answers = (isReply || isMirror || (q.kind === 'question' && !!team)) && typeof q.answers === 'string' && QUEUE_ID_RE.test(q.answers) ? q.answers : undefined;
     const result = isRequest ? cap(q.result, MAX_REQUEST_RESULT) : undefined;
     const acceptedAt = isRequest || isThreadJob ? finite(q.acceptedAt) : undefined;
