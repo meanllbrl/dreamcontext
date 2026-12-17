@@ -9,7 +9,7 @@
  * removes a day later: by that name AND marker, so a test's leftovers are never mistaken for the
  * product's own temp folders. The name stays short on purpose: unix socket paths have room for about 104 characters.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TEST_RUN_MARKER, TEST_RUN_PREFIX } from '../../src/lib/super/disk-leftovers.js';
@@ -28,8 +28,16 @@ export default function setup(): () => void {
   // the developer's real home (memory-bench-leak's owner-data scan) reads DREAMCONTEXT_TEST_REAL_HOME.
   const savedHome = process.env.HOME;
   if (savedHome && !process.env.DREAMCONTEXT_TEST_REAL_HOME) process.env.DREAMCONTEXT_TEST_REAL_HOME = savedHome;
-  const home = join(run, 'home');
-  mkdirSync(home, { recursive: true });
+  mkdirSync(join(run, 'home'), { recursive: true });
+  // Its real path (macOS: /var -> /private/var), so a path a test builds under HOME and resolves
+  // (realpathSync) still sits under homedir(): the super worktree check compares the two.
+  const home = realpathSync(join(run, 'home'));
+  // Playwright looks for its browsers under HOME; the installed ones are in the developer's home.
+  if (savedHome && !process.env.PLAYWRIGHT_BROWSERS_PATH) {
+    const cache = process.platform === 'darwin' ? join(savedHome, 'Library', 'Caches', 'ms-playwright')
+      : process.platform === 'linux' ? join(savedHome, '.cache', 'ms-playwright') : null;
+    if (cache) process.env.PLAYWRIGHT_BROWSERS_PATH = cache;
+  }
   // Commits a test makes without its own identity still work (CI's runner has none either way).
   writeFileSync(join(home, '.gitconfig'), '[user]\n\tname = dreamcontext test\n\temail = test@dreamcontext.invalid\n');
   process.env.HOME = home;
