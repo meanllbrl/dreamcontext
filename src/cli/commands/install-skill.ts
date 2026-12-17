@@ -135,6 +135,9 @@ export const HOOK_SPECS: readonly HookSpec[] = [
   // deny gate reads an MCP tool name: the call falls through to `allow()`, and an unbound session
   // pays one failed binding lookup. The narrowest matcher that covers every `mcp__<server>__<tool>`.
   { event: 'PreToolUse', name: 'pre-tool-use', command: PRE_TOOL_USE_HOOK, timeout: PRE_TOOL_USE_TIMEOUT_S, matcher: MCP_TOOL_MATCHER },
+  // Fifth (plan baslik-okuma): a whole Read of a long brain file gets its heading list as context, never a
+  // block. Its own tiny bundle (`dist/read-note.js`), not the gate: it runs before every Read.
+  { event: 'PreToolUse', name: 'read-note', command: hookCommand('read-note'), timeout: 5, matcher: 'Read' },
   { event: 'UserPromptSubmit', name: 'user-prompt-submit', command: USER_PROMPT_SUBMIT_HOOK, timeout: 120 },
   { event: 'PostToolUse', name: 'post-tool-use', command: POST_TOOL_USE_HOOK, timeout: 30, matcher: 'Edit|Write' },
   { event: 'PreCompact', name: 'pre-compact', command: PRE_COMPACT_HOOK, timeout: 5 },
@@ -149,7 +152,8 @@ export const HOOK_SPECS: readonly HookSpec[] = [
  *  carries: a filter over {@link HOOK_SPECS}, never a second table. The Global team's home is ready
  *  only while it carries all of them (`lib/global-team/home.ts` `globalHomeReady`). */
 export const PRE_TOOL_USE_ENTRIES: ReadonlyArray<{ matcher: string; command: string }> = HOOK_SPECS
-  .filter((s) => s.event === 'PreToolUse')
+  // Gates only: the Read note (`read-note`) adds context and guards nothing, so a home without it is still safe.
+  .filter((s) => s.event === 'PreToolUse' && s.name === 'pre-tool-use')
   .map((s) => ({ matcher: s.matcher ?? '', command: s.command }));
 
 // ─── Catalog Types ──────────────────────────────────────────────────────────

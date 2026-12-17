@@ -43,6 +43,8 @@ import { registerMemoryTag } from './memory-tag.js';
 import { registerMemoryV2Command } from './memory-v2.js';
 import { isMemoryV2 } from '../../lib/memory-version.js';
 import { MEMORY_V1_REFUSAL } from '../../lib/memory-v1/dispatch.js';
+import { longFileLines } from '../../lib/recall-render.js';
+import { memoryRead } from '../../lib/memory-read.js';
 import { homedir } from 'node:os';
 import {
   RAISE_LEASE_MS, RECORD_KINDS, RecordsStoreError, appendRecordEvent, leaseHeld, loadFold, newEid, writeRecord,
@@ -256,6 +258,7 @@ function recallFederated(
       if (h.snippet) {
         for (const line of h.snippet.split('\n')) console.log(`    ${line}`);
       }
+      for (const l of longHitLines(h.doc, h.vault === currentLabel ? h.doc.relPath : h.doc.path)) console.log(l);
       console.log('');
     }
     printPictures(pictures, true);
@@ -283,6 +286,7 @@ function recallFederated(
       const snipLines = h.snippet.split('\n').map((l) => `      ${chalk.gray('│')} ${l}`);
       console.log(snipLines.join('\n'));
     }
+    for (const l of longHitLines(h.doc, h.vault === currentLabel ? h.doc.relPath : h.doc.path)) console.log(chalk.dim(l));
     console.log('');
   }
   printPictures(pictures, false);
@@ -296,6 +300,14 @@ function recallFederated(
  */
 export function familyNote(h: Pick<RecallHit, 'family'>): string {
   return h.family ? `  (+${h.family} more file${h.family === 1 ? '' : 's'} of this task)` : '';
+}
+
+/**
+ * A long hit's heading map lines (plan baslik-okuma): printed under the hit so the agent loads only the
+ * headings it needs. `file` is what the agent types into `memory read` (a federated hit: its absolute path).
+ */
+export function longHitLines(doc: { type: string; path: string; relPath: string; body?: string; bodyChars?: number }, file: string, matched?: string): string[] {
+  return longFileLines({ type: doc.type, path: doc.path, relPath: file, bodyChars: doc.bodyChars ?? doc.body?.length }, matched, 'full');
 }
 
 const PICK_LABEL: Record<number, string> = { 2: 'must', 1: 'helps', 0.5: 'related' };
@@ -346,6 +358,7 @@ async function printJudgedRecall(
     if (h.reason) console.log(`    why: ${h.reason}`);
     const text = h.section.text.trim();
     if (text) console.log(`    ${c(chalk.dim, h.section.heading ? `§ ${h.section.heading}: ` : '§ ')}${text}`);
+    for (const l of longHitLines(h.doc, h.doc.relPath, h.section.heading || undefined)) console.log(c(chalk.dim, l));
     console.log('');
   }
   if (r.related.length) {
@@ -874,6 +887,7 @@ export function registerMemoryCommand(program: Command): void {
             if (h.snippet) {
               for (const line of h.snippet.split('\n')) console.log(`    ${line}`);
             }
+            for (const l of longHitLines(h.doc, h.doc.relPath)) console.log(l);
             console.log('');
           }
           printPictures(pictures, true);
@@ -897,6 +911,7 @@ export function registerMemoryCommand(program: Command): void {
             const snipLines = h.snippet.split('\n').map((l) => `      ${chalk.gray('│')} ${l}`);
             console.log(snipLines.join('\n'));
           }
+          for (const l of longHitLines(h.doc, h.doc.relPath)) console.log(chalk.dim(l));
           console.log('');
         }
         printPictures(pictures, false);
@@ -1113,6 +1128,18 @@ export function registerMemoryCommand(program: Command): void {
       for (const line of memoryIndexLines(r.records)) console.log(line);
       for (const n of r.notes) console.log(chalk.yellow(`note: ${n}`));
       console.log(chalk.dim(`${r.records.length} record${r.records.length === 1 ? '' : 's'}`));
+    });
+
+  // read — a long brain file by the headings the agent picked (plan baslik-okuma)
+  memory
+    .command('read <file>')
+    .description('Read a brain file by its headings: no --sections lists them (line range, size); --sections "A|B" prints only those')
+    .option('--sections <names>', 'Headings to print, "|"-separated: a heading, part of one, or a line range L12-80')
+    .action((file: string, opts: { sections?: string }) => {
+      const root = ensureContextRoot();
+      const r = memoryRead(root, file, opts.sections);
+      if (r.code === 0) console.log(r.text);
+      else { console.error(r.text); process.exitCode = r.code; }
     });
 
   // tag, dedupe, undo, migrate: sleep's tagging pass (plan kural-yeri decisions 15, 16)

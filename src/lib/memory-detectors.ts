@@ -15,6 +15,7 @@ import type { MemoryRecord } from './memory-record.js';
 import { foldAscii } from './fold-ascii.js';
 import { buildMemoryIndex, eventCounts, hasTaggedRecord } from './memory-index.js';
 import { actKind, deliverForTurn, type ActKind, type DeliveryMember } from './rules-delivery.js';
+import { isLongFile } from './section-map.js';
 
 export type DetectorMode = 'inject' | 'refuse';
 
@@ -301,9 +302,28 @@ export function matchQuery(r: MemoryRecord, words: readonly string[]): QueryMatc
   return score > 0 ? { score, sections } : null;
 }
 
-/** A record's pointer line: `title: summary (read <file>)`, or `title: read <file>` with no summary (D1). */
+/** A file record long enough that memory names its headings instead of saying read it (plan baslik-okuma). */
+function isLongRecordFile(r: MemoryRecord): boolean {
+  return isLongFile(r.text.length) && !r.source.file.startsWith('~') && r.source.file.endsWith('.md');
+}
+
+/**
+ * A record's pointer line: `title: summary (read <file>)`, or `title: read <file>` with no summary (D1). A long
+ * file (plan baslik-okuma) points at its heading list instead: the agent picks headings, never reads it whole.
+ */
 function pointerBody(r: MemoryRecord): string {
-  return r.summary ? `${r.title}: ${r.summary} (read ${readPath(r.source.file)})` : `${r.title}: read ${readPath(r.source.file)}`;
+  const file = readPath(r.source.file);
+  const how = isLongRecordFile(r)
+    ? `${Math.round(r.text.length / 1000)}k chars; pick headings: dreamcontext memory read ${file}`
+    : `read ${file}`;
+  return r.summary ? `${r.title}: ${r.summary} (${how})` : `${r.title}: ${how}`;
+}
+
+/** The `memory read` call that loads exactly the matched headings of a long file. */
+function pickCommand(r: MemoryRecord, sections: readonly string[]): string {
+  if (!isLongRecordFile(r) || sections.length === 0) return '';
+  const names = sections.map((s) => s.replace(/^#+\s*/, '').replace(/[|"`$\\]/g, ' ').trim()).filter(Boolean);
+  return names.length > 0 ? ` → dreamcontext memory read ${readPath(r.source.file)} --sections "${names.join('|')}"` : '';
 }
 
 /**
@@ -313,7 +333,9 @@ function pointerBody(r: MemoryRecord): string {
 export function renderRecord(r: MemoryRecord, _asked: readonly string[], opts: { match?: QueryMatch | null } = {}): string {
   const head = `[${r.id}] ${r.type} · ${layerName(r)} · ${r.paths.join(', ')}`;
   if (recordForm(r) === 'pointer') {
-    const sections = opts.match && opts.match.sections.length > 0 ? `\nsections: ${opts.match.sections.join(' · ')}` : '';
+    const sections = opts.match && opts.match.sections.length > 0
+      ? `\nsections: ${opts.match.sections.join(' · ')}${pickCommand(r, opts.match.sections)}`
+      : '';
     return `${head}\n${pointerBody(r)}${sections}`;
   }
   const body = r.text.trim();

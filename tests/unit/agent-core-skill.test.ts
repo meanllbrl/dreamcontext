@@ -29,7 +29,8 @@ const ROOT = join(__dirname, '..', '..');
 const SKILL_PATH = join(ROOT, 'skill-agent-core', 'SKILL.md');
 // 6,144 -> 6,500 (2026-11-22, local cut yerel-21kas-b): global-uye-ogrenme's member-rule rows (measured 6,471 on its own branch).
 // 6,500 -> 6,700 (2026-12-15, hafiza-yeni-yon Lane L): the live write door line, MEMORY_WRITE_LINE (267 bytes + a blank line).
-const MAX_BYTES = 6_700;
+// 6,700 -> 7,000 (2026-12-17, baslik-okuma): the long-files-by-heading line (owner rule 7wdrmcbi2l, ~260 bytes + a blank line).
+const MAX_BYTES = 7_000;
 
 const raw = (): string => readFileSync(SKILL_PATH, 'utf-8');
 

@@ -66,7 +66,8 @@ describe('the gate bundle stays light', () => {
 describe('the gate timeout', () => {
   it('every Claude PreToolUse gate waits 10 s before the harness lets a call through unchecked', () => {
     expect(PRE_TOOL_USE_TIMEOUT_S).toBe(10);
-    const gates = HOOK_SPECS.filter((s) => s.event === 'PreToolUse');
+    // Gates only: the Read note (`read-note`) adds context and guards nothing (plan baslik-okuma).
+    const gates = HOOK_SPECS.filter((s) => s.event === 'PreToolUse' && s.name === 'pre-tool-use');
     expect(gates.length).toBeGreaterThan(0);
     for (const g of gates) expect(g.timeout).toBe(PRE_TOOL_USE_TIMEOUT_S);
   });

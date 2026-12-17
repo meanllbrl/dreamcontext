@@ -3,6 +3,7 @@
 import { markSessionRecall, sessionRecall } from './hook-delivery.js';
 import { takeLateRecall } from './recall-late.js';
 import type { JudgedHit } from './recall-judged.js';
+import { isLongFile, renderHeadingList, sectionMapFor } from './section-map.js';
 
 /**
  * The read-path directive attached to an `insight` recall hit.
@@ -41,6 +42,25 @@ export function capLine(text: string, max: number): string {
   return flat.length > max ? `${Array.from(flat.slice(0, max - 1)).join('')}…` : flat;
 }
 
+/**
+ * A long markdown hit's heading map (plan baslik-okuma): the headings with line ranges and sizes and the one
+ * line that says to load only the picked ones. Empty for a short file, a non-markdown doc, an insight, or a
+ * file that cannot be read (a link, gone): the hit then prints as before.
+ */
+export function longFileLines(doc: { type: string; path: string; relPath: string; bodyChars?: number }, matched?: string, form: 'hook' | 'full' = 'hook'): string[] {
+  if (doc.type === 'insight' || !doc.path.endsWith('.md')) return [];
+  if (typeof doc.bodyChars === 'number' && !isLongFile(doc.bodyChars)) return [];
+  const map = sectionMapFor(doc.path);
+  if (!map || !isLongFile(map.chars) || map.sections.length === 0) return [];
+  // The prompt hook shares one output budget with every other block (HOOK_OUTPUT_MAX_CHARS): a hit gets a small
+  // room there, so three long hits never push the recall block out of the turn (review r1).
+  const room = form === 'hook' ? HOOK_HEADING_ROOM : 1_500;
+  return renderHeadingList(map, { file: doc.relPath, room, compact: form === 'hook', ...(matched ? { matched } : {}) });
+}
+
+/** A long hit's heading lines in the prompt hook: about four headings, the matched one always among them. */
+export const HOOK_HEADING_ROOM = 360;
+
 /** Snippets are capped at render, so the fit step never has to cut a hit (MM-4). */
 export const RECALL_SNIPPET_MAX_CHARS = 200;
 
@@ -67,6 +87,7 @@ export function renderJudgedBlock(hits: readonly JudgedHit[], label: string): st
     const at = h.section.heading ? `§ ${capLine(h.section.heading, 80)}: ` : '';
     const text = h.section.text.slice(0, 200);
     if (text) lines.push(`    > ${at}${text}${h.section.text.length > 200 ? '…' : ''}`);
+    lines.push(...longFileLines(h.doc, h.section.heading || undefined));
   }
   return lines;
 }

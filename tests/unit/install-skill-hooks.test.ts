@@ -113,8 +113,10 @@ describe('ensureClaudeHooks: legacy npx handlers are rewritten in place', () => 
   it('the four PreToolUse gates (same command, different matchers) all survive', () => {
     writeSettings(legacySettings());
     ensureClaudeHooks(dir);
-    const pre = readHooks().PreToolUse;
+    const pre = readHooks().PreToolUse.filter((g) => g.matcher !== 'Read');
     expect(pre.map((g) => g.matcher).sort()).toEqual(['Agent', 'Bash', 'Edit|Write|MultiEdit', MCP_TOOL_MATCHER]);
+    // The fifth entry is the Read note (plan baslik-okuma), its own command, never a gate.
+    expect(readHooks().PreToolUse.filter((g) => g.matcher === 'Read').map((g) => g.hooks[0]!.command)).toEqual([hookCommand('read-note')]);
     for (const g of pre) expect(g.hooks).toEqual([{ type: 'command', command: hookCommand('pre-tool-use'), timeout: PRE_TOOL_USE_TIMEOUT_S }]);
   });
 

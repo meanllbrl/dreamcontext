@@ -84,8 +84,8 @@ An existing PRD (or a task slug matching one) → update it. A buildable concept
 
 ```bash
 cat _dream_context/state/<related-task>.md                 # current intent + scope
-grep -n '^## ' _dream_context/knowledge/features/<name>.md     # existing PRD: its sections, never the whole file
-sed -n '/^## Acceptance Criteria/,/^## /p' _dream_context/knowledge/features/<name>.md   # then only the sections you will change
+dreamcontext memory read knowledge/features/<name>.md        # existing PRD: its headings with line ranges, never the whole file
+dreamcontext memory read knowledge/features/<name>.md --sections "Acceptance Criteria|Technical Details"   # then only the sections you will change
 git log --oneline --since="$(jq -r '.sleep_started_at // .last_sleep' _dream_context/state/.sleep.json)" -- src/
 grep -rn "<feature-related-symbol>" src/                   # the code that ships it
 ```
@@ -105,7 +105,7 @@ Edit directly:
 | `## Technical Details` | **Replace** stale text — do not just append. The current architecture, not the original plan. |
 | Frontmatter | `status` bumped when criteria coverage justifies (never auto-promote to `released`); `updated` = today; `related_tasks` += new slugs; `released_version` only when the user releases. |
 
-Structured insertion: `dreamcontext features insert <name> user_stories|acceptance_criteria|constraints|changelog "<text>"`. A PRD can run to hundreds of KB: read and edit section by section, never `cat` it whole. Old Changelog entries are not yours to trim: `sleep done` moves those older than 30 days to `knowledge/archive/features/` itself (`features compact`).
+Structured insertion: `dreamcontext features insert <name> user_stories|acceptance_criteria|constraints|changelog "<text>"`. A PRD can run to hundreds of KB: read and edit section by section (`dreamcontext memory read <file> --sections "A|B"`), never `cat` it whole. Every knowledge or PRD write goes under the heading it belongs to; a section grown large (over ~8k chars) gets a `###` sub-heading inside it. Never split a file into several or cut it shorter to fit (owner, 2026-12-17): recall and guide serve long files by heading. Old Changelog entries are not yours to trim: `sleep done` moves those older than 30 days to `knowledge/archive/features/` itself (`features compact`).
 
 #### A4. Create a new PRD from scratch
 

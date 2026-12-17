@@ -346,3 +346,4 @@ Dropped-but-load-bearing self-check: <none | every signal you saw but did NOT fo
 12. **Lands in THIS project**, or it gets no task here.
 13. **Direct evidence files; discussion defers** as a `task-candidate:<key>` flag.
 14. **Every owner ask is on the board when you finish**: shipped in the session → a ticked criterion, a completed task for bigger work, or (a small fix with no home) the changelog alone; "already there" only when a criterion says it.
+15. **Long files by heading** (owner, 2026-12-17): a long task file is read by heading (`dreamcontext memory read <file> --sections "A|B"`), never whole; write under the section it belongs to, a large section gets a `###` sub-heading. Never split a file or cut it shorter to fit.
