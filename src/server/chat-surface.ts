@@ -37,6 +37,7 @@ import type { AppUpdateOrigin } from '../lib/apps/assistant.js';
 import { ASK_RULES_SHORT } from '../lib/ask-rules.js';
 import { LEARN_CORE, LEARN_CORE_SHORT, LEARN_WHEN } from '../lib/learn-instruction.js';
 import { STUDIO_CHAT_LINE } from '../lib/studio/pointer.js';
+import { OWNER_REACH_LINE } from '../lib/owner-reach.js';
 
 /**
  * Kept in lockstep with what the transcript actually renders:
@@ -286,7 +287,7 @@ On the user's word only, drive this chat surface from Bash: \`state\`, \`new [--
  *  `# Mode:` (chat-mode-drift.ts reads line-start headings), so the heading is `##`. */
 const BRIEFING_NATIVE_TOOLS = `## Claude Code's tools vs dreamcontext
 
-No \`dreamcontext window\` (a card, the Assistant): answer a plan request in prose. In a Chat tab with no \`# Mode:\` in force (system prompt or a later mode note): say Plan mode does it and add an \`ask\` button whose text, in the user's language, asks to switch; when they send it, run \`dreamcontext window mode plan\`. Schedules go to \`dreamcontext automations\`, lasting work to \`dreamcontext tasks\`, facts to the brain, never Claude's own memory files.`;
+No \`dreamcontext window\` (a card, the Assistant): answer a plan request in prose. In a Chat tab with no \`# Mode:\` in force (system prompt or a later mode note): say Plan mode does it and add an \`ask\` button whose text, in the user's language, asks to switch; when they send it, run \`dreamcontext window mode plan\`. Schedules go to \`dreamcontext automations\`, lasting work to \`dreamcontext tasks\`, facts to the brain, never Claude's own memory files. ${OWNER_REACH_LINE}`;
 
 /** His standing rules (learning-loop plan C1, C8, C9): one verb, one store, his words as the
  *  citation. In the app's chat the receipt is its card (the `learned` view reads the record). */

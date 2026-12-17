@@ -420,6 +420,22 @@ export const handsfreeMacRoutes = {
     macSession().setBagPref(b.bagMode);
     sendJson(res, 200, macSession().status());
   }),
+  /** `dreamcontext notify` (owner 2026-12-17): an agent's notice to every signed-in phone. Says
+   *  how many it went to and why none, so the CLI never drops the phone silently. */
+  notify: guarded(async (req, res) => {
+    const b = await parseJsonBody(req);
+    const vault = listVaults().find((v) => v.name === b?.vault);
+    if (!vault) { sendError(res, 400, 'unknown_vault', 'vault must be a registered project name.'); return; }
+    if (typeof b?.title !== 'string' || !b.title.trim()) { sendError(res, 400, 'invalid_title', 'title must be a non-empty string.'); return; }
+    const member = typeof b.member === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(b.member) ? b.member : null;
+    let conversationId: string | null = null;
+    try { conversationId = superEntry(join(vault.path, '_dream_context'), member ? `m:${member}` : 'main').session ?? null; } catch { /* the project page */ }
+    const r = armPushNotifier().pushOwnerNotice({
+      vault: vault.name, conversationId, title: b.title, body: typeof b.body === 'string' ? b.body : '', who: member ? 'member' : 'super',
+    });
+    const pushed = await r.done;
+    sendJson(res, 200, { push: r.push, pushed, inApp: r.inApp, inAppCovered: r.inAppCovered, why: r.why });
+  }),
   fixedSetup: guarded(async (req, res) => {
     const b = await parseJsonBody(req);
     const hostname = typeof b?.hostname === 'string' ? b.hostname.trim().toLowerCase() : '';
@@ -764,6 +780,7 @@ export function registerHandsfreeMacRoutes(router: Router): void {
   router.post('/api/handsfree/mac/address', handsfreeMacRoutes.register);
   router.delete('/api/handsfree/mac/address', handsfreeMacRoutes.release);
   router.post('/api/handsfree/mac/prefs', handsfreeMacRoutes.prefs);
+  router.post('/api/handsfree/mac/notify', handsfreeMacRoutes.notify);
   router.post('/api/handsfree/mac/devices/:id/revoke', handsfreeMacRoutes.revokeDevice);
   router.get('/api/handsfree/mac/status', handsfreeMacRoutes.status);
   router.post('/api/handsfree/mac/setup', handsfreeMacRoutes.setup);

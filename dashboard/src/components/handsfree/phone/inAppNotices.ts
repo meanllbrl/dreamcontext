@@ -3,7 +3,7 @@ import { isMacPhoneSurface } from '../../../lib/phoneSurface';
 /** One in-app notice: the push payload the server would have sent (`PushPayload` +
  *  `at`, `src/lib/handsfree/mac/phone-front.ts` InAppEvent). */
 export interface InAppEvent {
-  kind: 'question' | 'permission' | 'turn' | 'mac' | 'thread';
+  kind: 'question' | 'permission' | 'turn' | 'mac' | 'thread' | 'notice';
   vault: string;
   conversationId: string | null;
   title: string;
@@ -31,7 +31,7 @@ export interface InAppEvent {
 type Listener = (events: readonly InAppEvent[]) => void;
 const listeners = new Set<Listener>();
 
-const KINDS = new Set(['question', 'permission', 'turn', 'mac', 'thread']);
+const KINDS = new Set(['question', 'permission', 'turn', 'mac', 'thread', 'notice']);
 
 /** Only well-formed events pass (the answer comes over the wire). */
 export function parseInApp(raw: unknown): InAppEvent[] {

@@ -870,6 +870,8 @@ dreamcontext install-instructions --platforms claude     # Managed root instruct
 dreamcontext upgrade [--check] / update  # CLI upgrade / refresh installed project files
 dreamcontext notify <title> [body] [--session <id> | --session-stdin | --automation <slug>] [--file <path>] [--vault <name>] [--link <url>]
                                          # A macOS banner whose click opens the exact chat, thread or page
+dreamcontext notify --owner <title> [body] [--vault <name>]
+                                         # An agent reaching the owner everywhere: phone app, Telegram and Mac at once
 ```
 
 ## Design Principles

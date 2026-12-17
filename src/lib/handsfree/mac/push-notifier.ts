@@ -35,7 +35,10 @@ import { messageLine } from '../../message-preview.js';
  * HERE, because iOS revokes a subscription whose pushes show no notification).
  */
 
-export type PushKind = 'question' | 'permission' | 'turn' | 'mac' | 'thread';
+export type PushKind = 'question' | 'permission' | 'turn' | 'mac' | 'thread' | 'notice';
+
+/** The owner notice's session id: no chat has it, so a phone showing a chat never suppresses it. */
+export const OWNER_NOTICE_SESSION = '\u0000owner-notice';
 
 /** The Threads priority push's session id: no chat has it, so a phone showing a chat never suppresses it. */
 export const THREAD_PRIORITY_SESSION = '\u0000threads-priority';
@@ -291,6 +294,28 @@ export class PushNotifier {
     if (!this.reaches(p.vault)) return { targeted: 0, done: Promise.resolve(0) };
     const key = `thread:${p.key ?? `${p.vault}:${p.author}:${this.now()}`}`;
     return this.deliver(key, THREAD_PRIORITY_SESSION, { kind: 'thread', vault: p.vault, conversationId: null, title: clip(p.author || 'Threads', 80), body: 'Priority' });
+  }
+
+  /**
+   * An agent reaching the owner on purpose (`dreamcontext notify`, owner 2026-12-17: a reminder or
+   * a report has to reach him wherever he is). One `notice` to every signed-in phone: in-app on an
+   * app in front, an iOS notification otherwise. Never suppressed by the chat a phone shows (its own
+   * session id), never deduplicated (each call is its own notice). `why` says why nothing went.
+   */
+  pushOwnerNotice(n: { vault: string; conversationId: string | null; title: string; body: string; who?: 'super' | 'member' }): { push: number; inApp: number; inAppCovered: boolean; why: string | null; done: Promise<number> } {
+    const none = (why: string) => ({ push: 0, inApp: 0, inAppCovered: false, why, done: Promise.resolve(0) });
+    if (!this.reaches(n.vault)) return none('the phone app does not carry this project');
+    const targets = this.targetsFor(OWNER_NOTICE_SESSION, n.vault);
+    // Read after targetsFor, which drops a signed-out device's subscription.
+    const subscribed = this.d.store().entries().length > 0;
+    if (targets.push.length + targets.inApp.length === 0) {
+      return none(subscribed ? 'the phone got too many notices this minute; try again shortly' : 'no signed-in phone has notifications on');
+    }
+    const payload: PushPayload = { kind: 'notice', vault: n.vault, conversationId: n.conversationId, title: clip(n.title, 80), body: clip(n.body), url: pushUrl(n.vault, n.conversationId), ...(n.who ? { who: n.who } : {}) };
+    // In-app is covered only when every app in front falls back to its own push if it goes away
+    // before taking the notice; one with no subscription could lose it, so Telegram still goes.
+    const inAppCovered = targets.inApp.length > 0 && targets.inApp.every(([, sub]) => !!sub);
+    return { push: targets.push.length, inApp: targets.inApp.length, inAppCovered, why: null, done: this.dispatch(targets, payload) };
   }
 
   /** Can a notice of this project reach a phone at all: an iOS notification (`exposed`

@@ -21,6 +21,8 @@ const SENDERS = new Set([
   'src/server/telegram/manager.ts', 'src/lib/telegram/member-forward.ts', 'src/lib/telegram/away.ts', 'src/server/telegram/rate.ts',
   // slack-izin-profili C5: the one group sender outside the hub (kind routine-post), an approved post only.
   'src/lib/automations/routine-posts.ts',
+  // notify --owner: an agent's notice to the owner's PRIVATE chat only (binding.chatId).
+  'src/lib/telegram/owner-notice.ts',
 ]);
 
 function sources(): { rel: string; text: string }[] {
