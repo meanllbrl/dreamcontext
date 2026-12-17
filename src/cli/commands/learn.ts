@@ -1197,7 +1197,10 @@ export async function learnJudged(rawText: string, given: LearnFlags, ctx: Learn
   if (words.length === 0 && sources.asked) words.push(redactSecrets(sources.asked));
   // He asked for a standing rule in so many words ("make this a rule", "never again", "kural olarak
   // yap", "bir daha yapma"), or his own --always typed here: doubt never refuses it (owner 2026-12-17).
-  const explicit = words.some((w) => detectRememberIntent(w)) || (flags.always === true && pointed?.allHere === true);
+  // Read from his ledger words only (never the agent's own text), and --always only when a --from or
+  // --quote proved the message was his, here.
+  const proven = ((sources.refs ?? []).length > 0 || sources.quotes.length > 0) && pointed?.allHere === true;
+  const explicit = (pointed?.own ?? []).some((w) => detectRememberIntent(w)) || (flags.always === true && proven);
   if (!judge) return silent('');
   if (!learnJudgeEnabled(ctx.env)) return silent('off');
   let member: { slug: string } | undefined;

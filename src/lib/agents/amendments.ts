@@ -88,6 +88,8 @@ export interface Amendment {
   why: string;
   /** An old record's copy of his words (before 2026-12-17); a new change keeps none (v3s7civbqy). */
   quote?: string;
+  /** The ledger turn of his message this change carried out on his word: where he said it, never the sentence. */
+  quoteTurn?: string;
   changes: AmendmentChange[];
   /** His quoted words were typed in the conversation that made it and are about its lines (D8):
    *  no daily ceiling counted it. */
@@ -184,7 +186,7 @@ export interface AmendInput {
   quote?: string;
   /** Where `quote` was typed, resolved by the caller through G1 (`resolveOwnerQuotes`): `here` = in
    *  the conversation making this change (relays included). Absent = not resolved, so not proven. */
-  ownerQuote?: { here: boolean };
+  ownerQuote?: { here: boolean; turn?: string };
   /** Other identity fields written in the same change (a session's or an agent's `agents edit`):
    *  judged by `widensAuthority`, never by the text checks. */
   extra?: Omit<AgentIdentityPatch, 'prompt' | 'soul'>;
@@ -378,6 +380,7 @@ export function amendMember(contextRoot: string, input: AmendInput, opts: AmendO
     // line is the agent's own short account of what he asked (owner 2026-12-17, v3s7civbqy).
     why,
     changes,
+    ...(onHisWord && input.ownerQuote?.turn ? { quoteTurn: input.ownerQuote.turn } : {}),
     ...(onHisWord ? { onHisWord: true as const } : {}),
     ...(risks.length ? { risks } : {}),
     ...(widened.length ? { widened } : {}),

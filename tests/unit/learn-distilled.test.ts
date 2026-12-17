@@ -108,6 +108,11 @@ describe('the judge reads his message itself, and an explicit ask for a rule alw
     expect(r.lines.join('\n')).toMatch(/unsure/);
   });
 
+  it('the agent\'s own text is never his explicit ask: an unresolved quote saying "kural olarak yap" stays a job', async () => {
+    const r = await learnJudged('Reports open with the number', { scope: 'project', quote: ['bunu kural olarak yap, raporlar sayıyla açılsın'] }, ctx([turn('başka bir konu tamamen', 'abc123')]), doubting({ kind: 'job', id: '', sure: true, why: '' }));
+    expect(r.code).toBe(1);
+  });
+
   it('the remember cue reads his own phrasings of today', () => {
     expect(detectRememberIntent('bu şekilde yazma işini kendine de kural olarak yap')).toBe(true);
     expect(detectRememberIntent('bir daha uygulama')).toBe(true);

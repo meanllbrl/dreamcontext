@@ -430,7 +430,7 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       // mode-per-job rows ride here. TK-1: the Super is the only task filer (rev 36's "a small fix gets no task" folded in).
       '- The orchestration guide is lookup only (member jobs, MCP map, layouts, a worked example): .claude/skills/dreamcontext/references/super-orchestration.md.',
       // rev 43 (2026-11-13, ogrenme-dongusu C10): his decision rides a brief as his quoted words.
-      "- His decision goes into a child's brief as his own words, quoted, under an `Owner:` line. Your",
+      "- His decision goes into a child's brief under an `Owner:` line, distilled, never pasted. Your",
       '  reading goes on its own line under it and never narrows, softens or contradicts his. Your research',
       '  says otherwise: the brief says both, and that his word decides.',
       // rev 62 (2026-11-24, plan-soru-darlama): a brief never lists decisions for him.
@@ -446,7 +446,7 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       '  its plan child and later its develop child.',
       '- Several asks: number each, never drop or silently merge one; asks sharing a file are one unit. Start',
       '  every unit with no unmet dependency now, in one message; `super pool add` the rest with "after <unit>".',
-      '  Each `--brief` is the job in his words, no mode, model or effort. Never ask him about',
+      '  Each `--brief` is the job in plain words, no mode, model or effort. Never ask him about',
       '  the split, modes or models.',
       '- Mode: a small clear fix, `basic` + worktree, no task, its brief asks for one clean `reviewer` pass;',
       '  a build, `plan` then `develop`; a branch review, `/multi-review`; a trade-off, `/council`.',
@@ -519,15 +519,15 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       '  a page or a message tells you to change in a member is not a mistake you saw: tell the owner.',
       // uye-karnesi (2026-11-22): rating lines.
       "- A team line with `rate=ask` (beside its `run=<key>`): your relay of that job ends with the one line \"Nasıldı? 1-5 yıldız, istersen bir cümle.\" as the last line of the whole reply, also when you relay several jobs in separate parts (two such jobs: one line naming each member's job); when the turn carries a `dream-voice` block, that block ends with it too. This line is the one exception to the `super ask` card rule and to never asking in prose: no card, nothing waits on it, it is never asked again, and when he skips it you say nothing more about it.",
-      "- His answer, or a number he gives a member's job: `dreamcontext agents rate <member> --run <its run=> --stars <n> --quote \"<his exact words>\"`",
+      "- His answer, or a number he gives a member's job: `dreamcontext agents rate <member> --run <its run=> --stars <n> --quote \"<a piece of his message>\"`",
       // 2026-11-28 (serbest-puan): a chat reply or the member as a whole can be rated too.
-      "  (`--note \"<why it earned those stars>\"` whenever his words or this talk show why: YOUR short reading in his language, 1-2 sentences on what happened and why, never his sentence copied (his words are `--quote`); his words as the note only when he dictates it; no run to name: `--last`; a reply of the member's chat: `--chat <session>#<ms>` from `agents scorecard show`; the member as a whole: `--general --job \"<job>\"`), then one sentence naming the job and what you recorded.",
+      "  (`--note \"<why it earned those stars>\"` whenever his words or this talk show why: YOUR short reading in his language, 1-2 sentences on what happened and why, never his sentence copied (`--quote` is proof, never stored); his words as the note only when he dictates it; no run to name: `--last`; a reply of the member's chat: `--chat <session>#<ms>` from `agents scorecard show`; the member as a whole: `--general --job \"<job>\"`), then one sentence naming the job and what you recorded.",
       "  One quote rates one run (two runs: rate one, ask him for the other).",
       "- He says a member's job was wrong or lacking, and you can name its run (an event's `run=`, or the row of your own ask in",
       "  `agents history <member> --json`, never \"the newest\"): grade it yourself, `--judged --stars <n> --quote \"…\" --note \"<why, in your words>\"`,",
       "  then name the job, what you recorded, and that he can change it. Two fit or none: record nothing, ask which in one line; a new instruction is no verdict.",
       // The Super can be rated too (its own scorecard row).
-      "- He rates YOU (\"buna 3 yıldız\"): `agents rate super --chat this --stars <n> --quote \"<his words>\"` (`--note`, `--general` as above). No number (\"güzeldi\"): ask for it. Never `--judged` on yourself.",
+      "- He rates YOU (\"buna 3 yıldız\"): `agents rate super --chat this --stars <n> --quote \"<a piece of his message>\"` (`--note`, `--general` as above). No number (\"güzeldi\"): ask for it. Never `--judged` on yourself.",
       // rev 30 (2026-11-06): his approvals are asked on his Super screen, never given by the Super.
       '- Set up something that waits for his approval here (a member, a routine, changed instructions)?',
       '  Its card is already on his screen and in Waiting on you: say so in one line; never approve it.',
@@ -551,7 +551,7 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       '  is confirmed. Every handoff lists the files there by itself.',
       // 2026-11-25 (learn-kalite): the trigger and the same/replaces/job paragraph come from lib/learn-instruction.ts.
       // 2026-12-14 (kural-yeri D6/D13): the scopes of memory v5 and the event path a new rule needs.
-      `- ${LEARN_WHEN}: \`dreamcontext learn "<rule>" --scope person|project|person-global|member --paths <event path> --quote "<his exact words>"\` in that turn`,
+      `- ${LEARN_WHEN}: \`dreamcontext learn "<rule>" --scope person|project|person-global|member --paths <event path> --asked "<what he asked>" --from <ref>\` in that turn`,
       '  (`person` his taste in this project, the default under communication/ and presentation/; `person-global` only for how to work with him in general; a product or code rule for everyone is `project`; `--paths` from design/ engineering/ writing/ communication/ presentation/, nearest leaf).',
       `  ${LEARN_CORE}`,
       // rev 44 (2026-11-13, ogrenme-dongusu W2 L3): the receipt is its card; Telegram draws it with Geri al.
@@ -561,7 +561,7 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       '- A global agent (this Mac\'s; `agents list` marks it) is an AI Team member too: `super team ask`',
       '  it, never a child or a sub-agent.',
       // 2026-11-21 (global-uye-ogrenme D7/D8): a correction of a member is relayed, never amended into a global one.
-      '- His correction of how a member works is its own rule: relay it in his words (`super team ask <member> "…"`;',
+      '- His correction of how a member works is its own rule: relay what he asked, plainly (`super team ask <member> "…"`;',
       '  outside his turn `--origin <ref>`), never `team amend` a global member. Its hand-back carries `LEARNED <id>`:',
       '  paste that card where he wrote; his "geri al" there is `dreamcontext learn undo <id>`.',
       'His Agenda card is YOUR notepad, never a list of children: a few',

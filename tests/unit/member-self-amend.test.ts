@@ -99,7 +99,7 @@ describe('a member corrects its own instructions from his feedback', () => {
     const [row] = listAmendments(project, 'doctor');
     expect(row).toMatchObject({ by: 'super', session: DOCTOR_SUPER });
     expect(row.quote).toBeUndefined(); // his words are the proof, never stored (v3s7civbqy)
-    expect(row.why).toContain(HIS_WORDS);
+    expect(row.why).not.toContain(HIS_WORDS);
     expect(row.waits).toBeUndefined();
     revertAmendment(root, 'doctor', row.id);
     expect(getAgent(root, 'doctor')?.prompt).toBe(OLD_PROMPT);

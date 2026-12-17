@@ -7,7 +7,8 @@
  *   node scripts/distill-owner-quotes.mjs undo <backup-dir>                          put every file back
  *
  * <texts.json> is the list [{id, text}] the map's ids name; <map.json> maps id -> distilled text.
- * <file> is a rules store (`rules.json`, `core/RULES.json`) or an `agent-scorecards.json`. A rules
+ * <file> is a rules store (`rules.json`, `core/RULES.json`), an `agent-scorecards.json` or an
+ * `agent-amendments.json` (its `quote`, and the copy glued onto `why`). A rules
  * store's rendered view (`RULES.md` beside `core/RULES.json`, `rules.md` beside a `rules.json`) is
  * backed up with it and re-rendered by the next `dreamcontext learn` write; the rule text, its
  * headline and every other field stay untouched: only the stored quotes (and his own rating notes)
@@ -62,6 +63,15 @@ if (cmd === 'apply') {
     const before = changed;
     if (Array.isArray(j.rules)) {
       for (const r of j.rules) for (const e of r.events ?? []) for (const q of e.quotes ?? []) if (q.text) q.text = swap(q.text);
+    } else if (j.members && Object.values(j.members).every(Array.isArray)) {
+      // An amendment log: his words in `quote` and glued onto the reason line as ` · “<quote>”`.
+      for (const list of Object.values(j.members)) for (const a of list) {
+        if (!a || !a.quote) continue;
+        const old = a.quote;
+        const d = swap(old);
+        if (typeof a.why === 'string') a.why = a.why.split(` · “${old}”`).join('');
+        a.quote = d;
+      }
     } else if (j.members) {
       for (const card of Object.values(j.members)) for (const r of Object.values(card.ratings ?? {})) {
         if (r.quote) r.quote = swap(r.quote);

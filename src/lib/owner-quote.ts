@@ -119,15 +119,24 @@ export function newestTurnFor(asked: string, ctx: { keys: readonly string[]; tur
  * conversation `env` (or `keys`) names, relays included. Never throws: unreadable = not here.
  */
 export function quoteTypedHere(quote: string, opts: { env?: NodeJS.ProcessEnv; keys?: readonly string[]; home?: string; now?: Date } = {}): boolean {
+  return quoteHere(quote, opts).here;
+}
+
+/**
+ * {@link quoteTypedHere} with the pointer: the ledger turn his words were typed in, so a record made
+ * on his word keeps WHERE he said it, never the sentence (owner 2026-12-17, v3s7civbqy). '' = none.
+ */
+export function quoteHere(quote: string, opts: { env?: NodeJS.ProcessEnv; keys?: readonly string[]; home?: string; now?: Date } = {}): { here: boolean; turn: string } {
   try {
     const keys = opts.keys ?? conversationKeysFromEnv(opts.env ?? process.env);
-    if (keys.length === 0 || !oneLine(quote)) return false;
+    if (keys.length === 0 || !oneLine(quote)) return { here: false, turn: '' };
     const now = opts.now ?? new Date();
     const since = new Date(now.getTime() - OWNER_WORDS_MAX_AGE_DAYS * 86_400_000).toISOString();
     const turns = readOwnerTurns({ ...(opts.home ? { home: opts.home } : {}), since });
-    return resolveOwnerQuotes([quote], { keys, turns }).allHere;
+    const set = resolveOwnerQuotes([quote], { keys, turns });
+    return { here: set.allHere, turn: set.allHere ? set.quotes[0]?.turn?.turn ?? '' : '' };
   } catch {
-    return false;
+    return { here: false, turn: '' };
   }
 }
 

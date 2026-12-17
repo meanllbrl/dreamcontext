@@ -23,7 +23,7 @@ import { assertCanSetPhoto, readPhotoFile, removeAgentPhotoFiles, storeAgentPhot
 import { buildTree, flattenTree } from '../../lib/agents/tree.js';
 import { AmendmentRefused, amendMember, assertOwnMember, createRisks, listAmendments, ownerEdit, revertAmendment, traceMemberCreate } from '../../lib/agents/amendments.js';
 import { localWriteStamps, memberActorFromEnv, widensAuthority } from '../../lib/agents/instruction-fields.js';
-import { quoteCoversChange, quoteTypedHere } from '../../lib/owner-quote.js';
+import { quoteCoversChange, quoteHere, quoteTypedHere } from '../../lib/owner-quote.js';
 import { describePendingChange, pendingChangeSentence } from '../../lib/agents/pending-change.js';
 import { settleApprovalQuestions } from '../../lib/automations/hitl.js';
 import { assertOwned, ownerLabel } from '../../lib/agents/owner.js';
@@ -475,7 +475,7 @@ export function registerAgentsCommand(program: Command): void {
           const ownSuper = memberSuperProcess() === slug && Object.keys(extra).length === 0;
           const a = amendMember(root, {
             member: slug, by: ownSuper ? 'super' : actor as Exclude<typeof actor, 'owner'>, self,
-            ...(opts.quote ? { quote: opts.quote, ownerQuote: { here: quoteTypedHere(opts.quote) } } : {}),
+            ...(opts.quote ? { quote: opts.quote, ownerQuote: quoteHere(opts.quote) } : {}),
             why: `edited with \`dreamcontext agents edit\` from ${ownSuper ? 'its own Super chat' : actor === 'session' ? 'a chat session' : 'a background run'}`,
             ...(prompt !== undefined ? { prompt } : {}),
             ...(newSoul !== undefined ? { soul: newSoul } : {}),

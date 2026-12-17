@@ -7,7 +7,7 @@ import { runDocumentPath } from '../automations/feed.js';
 import { readAutomationCache } from '../automations/store.js';
 import { readThreadRun } from '../automations/threads.js';
 import { findChatReply } from './scorecard-subjects.js';
-import { readOwnerTurns } from '../owner-words.js';
+import { OWNER_WORDS_MAX_AGE_DAYS, readOwnerTurns } from '../owner-words.js';
 import { findTranscriptBySessionId } from '../transcript-locate.js';
 import { JUDGE_MODEL, JUDGE_TIMEOUT_MS, UNUSABLE_TRIES, runJudge, type JudgeCall } from '../recall-judge.js';
 import { commitLesson } from './scorecard-ops.js';
@@ -355,7 +355,8 @@ export interface ModelWorkOpts {
 function wordsOf(turn: string | undefined, stored: string | undefined, home: string | undefined): string | undefined {
   if (turn) {
     try {
-      const t = readOwnerTurns(home ? { home } : {}).find((x) => x.turn === turn);
+      const since = new Date(Date.now() - OWNER_WORDS_MAX_AGE_DAYS * 86_400_000).toISOString();
+      const t = readOwnerTurns({ ...(home ? { home } : {}), since }).find((x) => x.turn === turn);
       if (t?.own) return t.own.replace(/\s+/g, ' ').trim().slice(0, 1500);
     } catch { /* the ledger is unreadable: the note alone */ }
   }

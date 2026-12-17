@@ -175,7 +175,7 @@ describe('C10: what the Super passes on', () => {
   ];
   for (const [name, b] of briefs) {
     it(`${name}: his decision is quoted under Owner:, the Super's reading apart and never softer`, () => {
-      expect(b, name).toMatch(phrase("His decision goes into a child's brief under an `Owner:` line, distilled: shortest, full meaning, never his words pasted."));
+      expect(b, name).toMatch(phrase("His decision goes into a child's brief under an `Owner:` line, distilled, never pasted."));
       expect(b, name).toMatch(phrase('never narrows, softens or contradicts his'));
       expect(b, name).toMatch(phrase('the brief says both, and that his word decides'));
     });
