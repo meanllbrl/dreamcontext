@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  ensureMeFile, newEventId, newRuleId, personalStoreRef, projectStoreRef, writeStore,
+  ensureMeFile, headlineFrom, newEventId, newRuleId, personalStoreRef, projectStoreRef, writeStore,
   type AtTag, type RuleEvent, type RuleRecord, type RuleScope,
 } from '../../src/lib/rules-store.js';
 import {
@@ -78,6 +78,18 @@ describe('rules-delivery: session start (criterion 7 as replaced)', () => {
     const lines = tight.split('\n').filter((l) => l.startsWith('- '));
     expect(lines.at(-1)).toMatch(/^- … \d+ more: `dreamcontext learn list`$/);
     for (const l of lines.slice(0, -1)) expect(l).toMatch(/\[[a-z2-7]{10}\]$/);
+  });
+});
+
+describe('rules-delivery: a hot rule prints its text once', () => {
+  it('a headline cut from the text is not printed before the same words', () => {
+    const text = 'Show proposals as a picture, never as prose: a mockup, a before and after image or a screenshot of the real screen';
+    const h = rule('project', headlineFrom(text), { hot: true, text });
+    seed([], [h]);
+    const out = momentLines(deliverForTurn(ctx, { surface: 'owner', prompt: 'durum' }, { home, now: NOW }))!;
+    expect(headlineFrom(text).endsWith('…')).toBe(true);
+    expect(out).toContain(`- ${text} [${h.id}, said again, this project]`);
+    expect(out.split('Show proposals as a picture').length - 1).toBe(1);
   });
 });
 

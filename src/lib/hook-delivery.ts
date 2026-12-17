@@ -282,8 +282,25 @@ export interface PromptBlock {
 export function markShownBlocks(input: readonly PromptBlock[], fit: FittedPrompt): void {
   for (const b of input) {
     if (!b.onShown || !b.text) continue;
-    if (fit.text.includes(b.text)) { try { b.onShown(); } catch { /* the next turn may deliver it again */ } }
+    const paths = b.kind === 'recall' ? recallPathsOnly(b.text) : null;
+    if (fit.text.includes(b.text) || (paths !== null && fit.text.includes(paths))) {
+      try { b.onShown(); } catch { /* the next turn may deliver it again */ }
+    }
   }
+}
+
+const RECALL_PATHS_NOTE = '  (Only the paths fit this turn: open the ones that fit it.)';
+
+/**
+ * A recall block cut to its header and its hit path lines: what the agent needs to open a file. The
+ * last form before recall goes whole; null when the block has no path line to keep.
+ */
+export function recallPathsOnly(text: string): string | null {
+  const lines = text.split('\n');
+  const paths = lines.filter((l) => HIT_PATH_LINE.test(l));
+  if (paths.length === 0) return null;
+  const head = lines.filter((l) => l.startsWith('— Memory'));
+  return [...(lines[0] === '' ? [''] : []), ...head, ...paths, RECALL_PATHS_NOTE].join('\n');
 }
 
 export interface FittedPrompt {
@@ -314,7 +331,8 @@ const RECALL_CLIP_NOTE = '  (Long entries clipped to fit this turn: open the fil
  * Bring one turn's output under `max`, keeping order. A pattern's pasted body becomes a pointer
  * first (the pointer is the whole rule's path, so nothing is lost), then long snippets are clipped,
  * never a hit's path line (audit MM-4: 21% of hits arrived cut mid-path and could not be opened),
- * then whole blocks go, peers first, and `overflow` carries what went. `must` and `gate` are the
+ * then peers go, then recall keeps only its header and hit paths ({@link recallPathsOnly}), then
+ * whole blocks go, and `overflow` carries what went. `must` and `gate` are the
  * last to be touched, and the top of `must` the very last.
  */
 export function fitPromptContext(input: readonly PromptBlock[], max: number = HOOK_OUTPUT_MAX_CHARS): FittedPrompt {
@@ -348,6 +366,18 @@ export function fitPromptContext(input: readonly PromptBlock[], max: number = HO
   // From here a whole block goes, so the agent is told and the full text stays on disk: a decided
   // pattern that vanished without a word is the silent ignore the pattern gate exists to end.
   const room = Math.max(1, max - OVERFLOW_NOTE_RESERVE_CHARS);
+  // Peers go first, then recall keeps its paths before it goes whole: a path the agent can open
+  // beats a pointer to a file it is told to read and mostly does not (2026-12-17: 4 of 13).
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    if (blocks[i]!.kind === 'peers' && joined(blocks).length > max) blocks[i]!.text = '';
+  }
+  if (joined(blocks).length <= max) return { text: joined(blocks), overflow: null };
+  for (const b of blocks) {
+    if (b.kind !== 'recall') continue;
+    const paths = recallPathsOnly(b.text);
+    if (paths !== null && paths.length < b.text.length) b.text = paths;
+  }
+  if (joined(blocks).length <= max) return { text: joined(blocks), overflow: null };
   for (const kind of ['peers', 'recall', 'patterns'] as const) {
     for (let i = blocks.length - 1; i >= 0; i--) {
       if (blocks[i]!.kind === kind && joined(blocks).length > room) blocks[i]!.text = '';
