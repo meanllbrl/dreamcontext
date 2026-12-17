@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../context/VaultContext';
 import { useFocusTarget, type FocusTarget } from '../hooks/useFocusTarget';
@@ -175,10 +175,16 @@ export function CorePage({ focus }: CorePageProps = {}) {
     else if (activeFile) saveFile.mutate({ filename: activeFile, content: editContent });
   };
 
+  // Stacked (a window of 1024 px or less) the pane sits under the whole list: a pick brings it up
+  // to the top of the frame, or the tap would seem to do nothing.
+  const detailRef = useRef<HTMLDivElement>(null);
   const select = (next: Selection) => {
     setSelected(next);
     setIsEditing(false);
     setViewTab('preview');
+    if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 1024px)').matches) {
+      requestAnimationFrame(() => detailRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+    }
   };
 
   if (isLoading) return <div className="loading">{t('common.loading')}</div>;
@@ -288,7 +294,6 @@ export function CorePage({ focus }: CorePageProps = {}) {
       );
       return (
         <div className="core-page mv-phone" data-testid="core-phone-home">
-          <div className="mv-pnav"><span style={{ width: 44 }} /><h2>Core</h2><span style={{ width: 44 }} /></div>
           <div className="mv-pcap">The agent's start</div>
           <div className="mv-pgroup">{row('start', 'What the agent reads', startTotal !== undefined ? `${startTotal.toLocaleString('en-US')} tok` : null, () => select({ kind: 'start' }))}</div>
           <div className="mv-pcap">Memory</div>
@@ -308,10 +313,8 @@ export function CorePage({ focus }: CorePageProps = {}) {
 
     return (
       <div className="core-page">
-        <div className="mv-head">
-          <h1>Core</h1>
-          <p>What every agent knows before its first word, and the records it is built from.</p>
-        </div>
+        {/* The shell's page bar already titles the page "Core": the page adds only its line. */}
+        <p className="mv-lede">What every agent knows before its first word, and the records it is built from.</p>
         <div className="core-layout">
           <div className="core-list">
             <div className="core-list-group">The agent's start</div>
@@ -353,7 +356,7 @@ export function CorePage({ focus }: CorePageProps = {}) {
               </button>
             ))}
           </div>
-          <div className={`core-detail${memoryPane ? ' core-detail--mv' : ''}`}>
+          <div ref={detailRef} className={`core-detail${memoryPane ? ' core-detail--mv' : ''}`}>
             {memoryPane === 'start' && <StartView onRecord={openRecord} />}
             {memoryPane === 'records' && <RecordsView focusId={focusRecord} onFocused={() => setFocusRecord(null)} />}
             {memoryPane === 'rules' && <RulesView />}
