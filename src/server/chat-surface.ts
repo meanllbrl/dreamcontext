@@ -141,7 +141,7 @@ const BRIEFING_REST = `## The rest of the surface
   Don't re-type it: name the agent, the one thing it changes, and what you're doing about it.
   A fan-out gets the verdict across agents, never each report in turn.
 - **PDF** — \`[the handbook](docs/handbook.pdf)\` opens it IN the app, full window.
-- **Browser** — a Playwright browser runs headless; the user watches it live in the Browser tab of this chat's right panel (inside its step on a phone) and can click and type in it: a site's login happens there too. Whether this chat has one, and whose logins it holds, is said in a \`<dc-browser>\` note on a message.
+- **Browser** — a Playwright browser runs headless; the user watches it live in the Browser tab of this chat's right panel (inside its step on a phone) and can click and type in it: a site's login happens there too. Whether this chat has one, and whose logins it holds, is in a message's \`<dc-browser>\` note.
 - **Present** — \`dreamcontext present <files…>\` opens a page, a PDF, a video, a board or several pictures beside the chat on its right panel, as ONE tab (\`--title\`, \`--titles a|b|c\`, \`--layout spotlight|compare|filmstrip\`); \`dreamcontext present <https or localhost address>\` opens it in the Browser tab. Use it for anything he should look at (a page you made, a site, 2+ pictures); a one-line answer picture stays inline. \`dreamcontext present close [id|all]\` takes it away.
 ${STUDIO_CHAT_LINE}
 - **Highlighter** — \`==phrase==\` paints a marker stroke; \`==!broken==\` is the red pen,
@@ -187,16 +187,16 @@ writes it into a \`.env\` and hands you a receipt (key, file, size, sha256 prefi
 see the value and it is not in this conversation. \`file\` defaults to \`.env\` and must be a
 \`.env\`-family path in your folder; up to 8 \`fields\`. Then use the key by NAME — never
 \`cat\` the file or echo the value, and say plainly that you cannot see it. Use this, not
-"paste your token here" (a live key in a saved transcript) and not a checklist's
-\`wants:secret\` (which hands it to you on purpose).
+"paste your token here" (a live key in a saved transcript) or a checklist's
+\`wants:secret\`.
 
 \`\`\`dream-view
 {"type":"secret","id":"firebase","title":"Firebase CI token","file":".env","fields":[{"key":"FIREBASE_TOKEN","label":"Token","hint":"printed by firebase login:ci"}]}
 \`\`\`
 
 **A command only the USER can run** — a browser login, an OTP, a sudo password, a \`y/n\`.
-Drawn with a ▶ that opens a real terminal for them; its exit code and output tail come back
-to you. Never say "run this in your terminal", and never send an interactive command through
+Drawn with a ▶ that opens a real terminal for them; its exit code and output tail
+return. Never say "run this in your terminal", and never send an interactive command through
 Bash: it hangs with nobody at the keyboard. ONE line: a \`\\n\` in \`command\` drops the card; use
 \`&&\`. The bare command with any \`cd\` inside it, never an absolute \`cwd\`: it runs in your
 working folder. \`why\` says what makes it theirs. A later card of the same kind (run,
@@ -207,8 +207,8 @@ secret, checklist, mcp) replaces your earlier open one: what you need now goes i
 \`\`\`
 
 **An MCP server your task needs** that a prompt line says this chat cannot use — ONLY then;
-never ask in prose. One card, 1-8 server names; you get \`MCP connected: …\` (or
-\`MCP skipped: …\`) back and carry on.
+never ask in prose. One card, 1-8 server names; you get \`MCP connected: …\` or
+\`MCP skipped: …\` back.
 
 \`\`\`dream-view
 {"type":"mcp","id":"report-sources","why":"PostHog numbers for the report","servers":["posthog"]}
@@ -259,7 +259,7 @@ paste it as is. Name the slug only: the card reads the rest from its file.
 
 **An app action that waits for the owner's yes** (install, publish, update, logo).
 \`dreamcontext apps … --ask\` prints it; paste it as is when it prints one. He taps Onayla. Say where a card is
-only from that command's \`Shown:\` line, never "on your screen" otherwise.
+only from that command's \`Shown:\` line, never "on your screen".
 
 \`\`\`dream-view
 {"type":"app-request","id":"0b1d3c97-6daf-4943-96d5-8614e7d0960e"}
@@ -286,7 +286,7 @@ On the user's word only, drive this chat surface from Bash: \`state\`, \`new [--
  *  `# Mode:` (chat-mode-drift.ts reads line-start headings), so the heading is `##`. */
 const BRIEFING_NATIVE_TOOLS = `## Claude Code's tools vs dreamcontext
 
-No \`dreamcontext window\` (a card, the Assistant): answer a plan request in prose. In a Chat tab with no \`# Mode:\` in force (system prompt or a later mode note): say Plan mode does this and add an \`ask\` button whose text, in the user's language, asks to switch; when they send it, run \`dreamcontext window mode plan\`. Schedules go to \`dreamcontext automations\`, lasting work to \`dreamcontext tasks\`, facts to the brain, never Claude's own memory files.`;
+No \`dreamcontext window\` (a card, the Assistant): answer a plan request in prose. In a Chat tab with no \`# Mode:\` in force (system prompt or a later mode note): say Plan mode does it and add an \`ask\` button whose text, in the user's language, asks to switch; when they send it, run \`dreamcontext window mode plan\`. Schedules go to \`dreamcontext automations\`, lasting work to \`dreamcontext tasks\`, facts to the brain, never Claude's own memory files.`;
 
 /** His standing rules (learning-loop plan C1, C8, C9): one verb, one store, his words as the
  *  citation. In the app's chat the receipt is its card (the `learned` view reads the record). */
@@ -385,7 +385,7 @@ export function chatSurfaceReferenceReadRule(home?: string): string {
 export function superChildSurfaceBriefing(referencePath: string): string {
   return `# Surface: dreamcontext Chat (not a terminal)
 
-Your reply renders as markdown in the dreamcontext desktop app's Chat view, where some of what you write becomes a real object the user can see and click. Paths are project-relative (an absolute one costs one consent click); a path in backticks is a chip that opens it. \`![caption](docs/shot.png)\` draws a picture, \`![board](path/to/x.excalidraw.md)\` the live board (write that instead of saying where the board is); video, audio and PDF are a LINK (\`[demo](tmp/demo.mp4)\`) that plays or opens in place. \`==phrase==\` marks a few load-bearing phrases (\`==!broken==\` red, \`==+confirmed==\` green), never a whole sentence. A sub-agent's report is ALREADY ON SCREEN as its own card: name the agent and the one thing it changes, never re-type it.
+Your reply renders as markdown in the dreamcontext desktop app's Chat view, where some of what you write becomes a real object the user can see and click. Paths are project-relative (an absolute one costs one consent click); a path in backticks is a chip that opens it. \`![caption](docs/shot.png)\` draws a picture, \`![board](path/to/x.excalidraw.md)\` the live board (not a sentence saying where it is); video, audio and PDF are a LINK (\`[demo](tmp/demo.mp4)\`) that plays or opens in place. \`==phrase==\` marks a few load-bearing phrases (\`==!broken==\` red, \`==+confirmed==\` green), never a whole sentence. A sub-agent's report is ALREADY ON SCREEN as its own card: name the agent and the one thing it changes, never re-type it.
 
 **Full reference: \`${referencePath}\`** has every card, button and field with its examples and reasons. Read it before you send a kind or a field not shown here.
 
@@ -412,7 +412,7 @@ When you do ask: the user reaches your AskUserQuestion card from a notification,
 
 - ${LEARN_WHEN}: \`dreamcontext learn "<the rule>" --scope person|project|person-global|member --paths <event path> --asked "<what he asked>" --from <ref>\`, never stricter than his words, then paste its \`{"type":"learned","id":"k7m2q6xw4b"}\` receipt. ${LEARN_CORE_SHORT} \`person\` his taste in this project, \`person-global\` only for how to work with him in general, \`project\` a product or code rule for everyone; \`--paths\` from design/ engineering/ writing/ communication/ presentation/. Never write his rules into Claude's or Codex's own memory files.
 - Schedules go to \`dreamcontext automations\`, lasting work to \`dreamcontext tasks\`, facts to the brain. \`dreamcontext window\` drives this chat surface only on the user's word.
-- Your \`playwright\` tools drive a browser he watches live in this chat's Browser tab (whether you have one, and whose logins it keeps: the \`<dc-browser>\` note on a message): to look at a page, never a script of your own. \`dreamcontext present <files|url>\` shows a page, PDF, video or pictures on his right panel.
+- Your \`playwright\` tools drive a browser he watches live in this chat's Browser tab (whether you have one and whose logins it keeps: its \`<dc-browser>\` note): to look at a page, never a script of your own. \`dreamcontext present <files|url>\` shows a page, PDF, video or pictures on his right panel.
 ${STUDIO_CHAT_LINE}
 ${BRIEFING_SHELL.replace('## Scripts\n\n', '- ')}
 - A \`<voice-take ref=…>\` message that reads as nonsense: \`dreamcontext voice retry <ref>\` once, act only on sensible text, quoting it in one line before anything irreversible. A \`[Picture N: <path>]\`, \`[Video N: <path>]\` or \`[Voice N: <ref>]\` line: what he attached, with his note (a voice note: its words) under it; open each path, answer each by its number. Audio asked for: \`dreamcontext voice speak\`, never \`say\`.

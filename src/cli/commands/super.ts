@@ -1,6 +1,7 @@
 import { Command } from 'commander';
 import { SUPER_CONDITION_HELP } from '../../lib/automations/condition.js';
 import { sandboxRefusalHint } from '../../lib/sandbox-hint.js';
+import { inheritedJobTool } from '../../lib/session-id.js';
 import { closeSync, lstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isLayoutRender, layoutRenderWarning } from '../../lib/whiteboards/render-mark.js';
@@ -291,7 +292,7 @@ export function registerSuperCommand(program: Command): void {
     if ((o.fast || o.full) && !o.worktree) return { error: '--fast and --full need --worktree: the lane lives in the worktree' };
     return o.fast ? { laneIntent: 'fast' } : o.full ? { laneIntent: 'full' } : {};
   };
-  const jobBody = (o: JobOpts) => { const lane = laneOf(o); return { prompt: o.prompt, brief: o.brief, mode: o.mode, model: o.model, effort: o.effort, ...(o.risk !== undefined ? { risk: o.risk } : {}), ...(o.ownerWords !== undefined ? { ownerWords: o.ownerWords } : {}), worktree: o.worktree, slug: o.slug, base: o.base, task: o.task, mcp: o.mcp, tool: o.tool ?? (process.env.DREAMCONTEXT_AGENT_TOOL === 'codex' ? 'codex' : undefined), ...(o.job !== undefined ? { job: o.job } : {}), ...('laneIntent' in lane ? lane : {}) }; };
+  const jobBody = (o: JobOpts) => { const lane = laneOf(o); return { prompt: o.prompt, brief: o.brief, mode: o.mode, model: o.model, effort: o.effort, ...(o.risk !== undefined ? { risk: o.risk } : {}), ...(o.ownerWords !== undefined ? { ownerWords: o.ownerWords } : {}), worktree: o.worktree, slug: o.slug, base: o.base, task: o.task, mcp: o.mcp, tool: o.tool ?? inheritedJobTool(), ...(o.job !== undefined ? { job: o.job } : {}), ...('laneIntent' in lane ? lane : {}) }; };
 
   job(s.command('delegate')
     .description(`Start a child chat in THIS project and open its card; returns its session id. At the cap (${MAX_LIVE_CHILDREN} live children, the only limit), the job is kept in the pool (\`held\`). With --worktree/--slug, refused (\`worktree_busy\`, naming the child) while a live child already works in that worktree`)

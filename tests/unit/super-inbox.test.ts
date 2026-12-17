@@ -30,7 +30,7 @@ import {
   OWNER_LEASE_MS, READOPT_GRACE_MS, emptySuperState, type SuperQueueItem, type SuperState,
 } from '../../src/lib/super/types.js';
 import {
-  SUPER_DELIVER_TIMEOUT_MS, _resetSuperInbox, _superInboxDrained, attachSuperInbox, deliveryBlocker, expectChild, hungTool, hungToolLine, nextBatch, noteChildStartFailed, noteOwnerActivity, setRow, startFailedDraft, takeStartError,
+  HELD_NOTICE_OPEN, SUPER_DELIVER_TIMEOUT_MS, _resetSuperInbox, _superInboxDrained, attachSuperInbox, deliveryBlocker, expectChild, hungTool, hungToolLine, nextBatch, noteChildStartFailed, noteOwnerActivity, setRow, startFailedDraft, takeStartError,
   pumpSuper, startSuperInbox, superAttentionRows, superEventText, superQueueHead, superTurnEnded, writeSuper, type SuperEventFrame, type SuperInbox,
 } from '../../src/lib/super/inbox.js';
 import { resetWindowControl } from '../../src/lib/window-control.js';
@@ -487,13 +487,17 @@ describe('a delivered question never stalls (M1)', { timeout: 30_000 }, () => {
     expect(await byReq('req-q1')).toMatchObject({ state: 'delivered', attempts: 1 });
     expect((await byReq('req-q2'))?.state).toBe('delivered');
     // The batch's end settles both: Q1 escalates (second attempt), Q2 goes back to pending. Q1
-    // is now open with the owner, so nothing else is delivered (the single-question rule).
+    // is now open with the owner, so Q2 is not delivered (the single-question rule): the Super
+    // only gets the one notice that it waits behind his card (831b629c8, 2026-12-13), no question.
     busy = false;
     superTurnEnded(SUPER);
     await vi.waitFor(async () => expect((await byReq('req-q1'))?.state).toBe('escalated'), W);
     await _superInboxDrained();
     expect(await byReq('req-q2')).toMatchObject({ state: 'pending', attempts: 1 });
-    expect(sent).toHaveLength(2);
+    expect(sent).toHaveLength(3);
+    expect(sent[2].text).toContain(`${HELD_NOTICE_OPEN} items=1>`);
+    expect(sent[2].text).toContain('child=c2 waits=behind-open-card');
+    expect(sent[2].text).not.toContain('question=req-q2');
     expect((await readSuperState(root)).queue.filter((q) => q.state === 'delivered')).toEqual([]);
   });
 

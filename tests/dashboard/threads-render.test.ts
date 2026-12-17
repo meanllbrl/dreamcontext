@@ -16,6 +16,10 @@ vi.mock('../../dashboard/src/context/I18nContext.js', () => ({
   useI18n: () => ({ locale: 'en', setLocale: () => {}, t: (key: string) => key }),
   I18nProvider: ({ children }: { children: unknown }) => children,
 }));
+// A post's files open in BrainFileViewer (dfa0a2685), whose chat cards reach RunCard's
+// InlineTerminal and xterm, a browser-only module (`self`). No Threads row draws a terminal:
+// stand it in, as the other card render tests do.
+vi.mock('../../dashboard/src/components/sleepy/chat/InlineTerminal.js', () => ({ InlineTerminal: () => null }));
 // MarkdownPreview writes its HTML in a layout effect (never run by a server render): stand it in
 // with one that records exactly what each Threads row hands it.
 vi.mock('../../dashboard/src/components/core/MarkdownPreview.js', () => ({

@@ -63,7 +63,7 @@ export function usePhoneEdgeBack(o: { enabled: boolean; hostRef: RefObject<HTMLE
         if (settleTimer !== null) { window.clearTimeout(settleTimer); settleTimer = null; }
         // The page under the finger holds still for the rest of the drag (CSS on this flag), in
         // place of a preventDefault: see PASSIVE below.
-        document.documentElement.setAttribute('data-edge-pull', '');
+        document.body.setAttribute('data-edge-pull', '');
       }
       const dt = e.timeStamp - d.lastAt;
       if (dt > 0) d.v = (t.clientX - d.lastX) / dt;
@@ -81,7 +81,7 @@ export function usePhoneEdgeBack(o: { enabled: boolean; hostRef: RefObject<HTMLE
       const cancelled = e.type === 'touchcancel';
       drag = null;
       if (!d?.locked) return;
-      document.documentElement.removeAttribute('data-edge-pull');
+      document.body.removeAttribute('data-edge-pull');
       const t = e.changedTouches[0];
       const dx = (t?.clientX ?? d.lastX) - d.x;
       const el = host();
@@ -110,7 +110,7 @@ export function usePhoneEdgeBack(o: { enabled: boolean; hostRef: RefObject<HTMLE
       document.removeEventListener('touchend', end, true);
       document.removeEventListener('touchcancel', end, true);
       if (settleTimer !== null) window.clearTimeout(settleTimer);
-      document.documentElement.removeAttribute('data-edge-pull');
+      document.body.removeAttribute('data-edge-pull');
       clear();
     };
   }, [o.enabled, o.hostRef]);

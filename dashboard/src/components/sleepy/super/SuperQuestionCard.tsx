@@ -8,6 +8,7 @@ import { OwnerCardSlot } from './OwnerCardSlot';
 import { ownerCardItemsOf, placeOwnerCards } from './cardPlacement';
 import { superItemDraftKey, surveyDraftKey } from '../chat/surveyDrafts';
 import { RemotePermission } from './SuperPermissionCard';
+import { MoreWaiting } from './MoreWaiting';
 import { useI18n } from '../../../context/I18nContext';
 import { useAgent } from '../../../hooks/useAgents';
 import { requestOpenAgents } from '../../../lib/openAgents';
@@ -90,7 +91,7 @@ function BehindLine({ item, behind }: { item: SuperQueueItem; behind?: readonly 
   const text = after.length === 1
     ? t('super.question.behindOne').replace('{name}', after[0].name)
     : t('super.question.behindMany').replace('{n}', String(after.length));
-  return <div className="super-question-behind" data-testid="super-question-behind">{text}</div>;
+  return <MoreWaiting under>{text}</MoreWaiting>;
 }
 
 function OpenAsk({ item, superSession, child, remote, reads, behind }: {

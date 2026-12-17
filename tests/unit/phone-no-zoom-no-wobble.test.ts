@@ -36,8 +36,10 @@ describe('double-tap zoom is off', () => {
 
 describe('no automatic focus zoom: fields are 16px on a touch phone', () => {
   const re = (extra: string) => new RegExp(`@media \\(hover: none\\) and \\(pointer: coarse\\) and \\(max-width: 960px\\)\\s*\\{[^}]*textarea:not\\(\\.excalidraw-wysiwyg\\),\\s*\\[contenteditable="true"\\]${extra}[^}]*select\\s*\\{\\s*font-size:\\s*16px\\s*!important`, "s");
-  it('phoneGlass.css: also the composer mirror, and the two bigger titles keep their own size', () => {
-    const css = read('dashboard/src/styles/phoneGlass.css');
+  // In global.css: a touch-device rule, not a glass one (phoneGlass.css is all under
+  // body[data-phone-glass], phone-glass-scope.test.ts).
+  it('global.css: also the composer mirror, and the two bigger titles keep their own size', () => {
+    const css = read('dashboard/src/styles/global.css');
     expect(css).toMatch(re(':not\\(\\.detail-title\\),\\s*\\.chat-cmp-hl,\\s*'));
     expect(css).toContain(':not(.odp-title-input)');
   });

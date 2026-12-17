@@ -169,11 +169,14 @@
 .std-thread-status[data-state="done"] { color: var(--color-success, var(--color-accent-ink)); }
 
 /* ─── the agent is working on a sent comment: its pin / box glows, its row is tinted ─── */
-@keyframes std-glow { 0%, 100% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 50%, transparent), 0 0 14px 4px color-mix(in srgb, var(--color-accent) 40%, transparent); } 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--color-accent) 22%, transparent), 0 0 30px 10px color-mix(in srgb, var(--color-accent) 24%, transparent); } }
-.std-pin[data-work], .std-region[data-work] { animation: std-glow 1.8s ease-in-out infinite; }
+/* The glow is drawn once, on a layer whose OPACITY breathes (a box-shadow keyframe repaints every
+   frame; the motion contract, css-motion-guard.test.ts). */
+@keyframes std-glow { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+.std-pin[data-work], .std-region[data-work] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 50%, transparent); }
+.std-pin[data-work]::after, .std-region[data-work]::after { content: ''; position: absolute; inset: -2px; border-radius: inherit; pointer-events: none; box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent) 30%, transparent), 0 0 24px 8px color-mix(in srgb, var(--color-accent) 36%, transparent); animation: var(--dc-motion-status-name, std-glow) 1.8s ease-in-out infinite; animation-play-state: var(--dc-motion-play, running); }
 .dsn-thread[data-work="working"] { background: linear-gradient(90deg, color-mix(in srgb, var(--color-accent) 16%, transparent), transparent 75%); box-shadow: inset 3px 0 0 var(--color-accent); }
 .dsn-thread[data-work="done"] { box-shadow: inset 3px 0 0 var(--color-success, #2fae78); }
-@media (prefers-reduced-motion: reduce) { .std-pin[data-work], .std-region[data-work] { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .std-pin[data-work]::after, .std-region[data-work]::after { animation: none; } }
 /* A zoomed video draws over the room the transport sits in: the transport stays on top and usable. */
 .std-transport { position: relative; z-index: 4; padding: 0 var(--space-2); border-radius: var(--radius-md); background: var(--color-bg-secondary); }
 
@@ -186,6 +189,6 @@
 /* ─── the edit bar's handle (foot of the stage) and the spinning render icon ─── */
 .std-bar-handle { align-self: center; display: inline-flex; align-items: center; gap: var(--space-1); padding: 2px var(--space-3); border: 0; border-radius: var(--radius-md); background: transparent; color: var(--color-text-secondary); font: inherit; font-size: var(--font-size-xs); cursor: pointer; }
 .std-bar-handle:hover, .std-bar-handle:focus-visible { background: var(--color-bg-secondary); color: var(--color-text); }
-.std-spin { animation: std-spin 0.9s linear infinite; }
+.std-spin { animation: var(--dc-motion-status-name, std-spin) 0.9s linear infinite; animation-play-state: var(--dc-motion-play, running); }
 @keyframes std-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .std-spin { animation: none; } }

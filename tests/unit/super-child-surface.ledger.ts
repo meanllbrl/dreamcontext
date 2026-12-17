@@ -9,7 +9,7 @@
 
 /** Reworded: the unit's opening (normalized) -> the phrase in the lean text that now carries it. */
 export const REWORDED: ReadonlyArray<readonly [string, string]> = [
-  ["browser — a playwright browser runs headless;", "your `playwright` tools drive a browser he watches live in this chat's browser tab (whether you have one, and whose logins it keeps"],
+  ["browser — a playwright browser runs headless;", "your `playwright` tools drive a browser he watches live in this chat's browser tab (whether you have one and whose logins it keeps"],
   ["present — `dreamcontext present <files…>`", "`dreamcontext present <files|url>` shows a page, pdf, video or pictures on his right panel"],
   ["paths are project-relative (an absolute", "paths are project-relative (an absolute one costs one consent click)"],
   ["your default is markdown: sentences, a l", "a `dream-html` block only when it is clearer than the words"],
@@ -32,7 +32,7 @@ export const REWORDED: ReadonlyArray<readonly [string, string]> = [
   ["picture, clip, sound — `![caption](docs/", "`![caption](docs/shot.png)` draws a picture"],
   ["video and audio must be a link, `[demo](", "video, audio and pdf are a link (`[demo](tmp/demo.mp4)`) that plays or opens in place"],
   ["excalidraw board — `![board](path/to/x.e", "`![board](path/to/x.excalidraw.md)` the live board"],
-  ["write that instead of saying where the b", "write that instead of saying where the board is"],
+  ["write that instead of saying where the b", "not a sentence saying where it is"],
   ["a path in backticks is already a chip th", "a path in backticks is a chip that opens it"],
   ["a sub-agent's report is already on scree", "a sub-agent's report is already on screen as its own card"],
   ["don't re-type it: name the agent, the on", "name the agent and the one thing it changes, never re-type it"],
@@ -107,7 +107,6 @@ export const TO_REFERENCE: readonly string[] = [
   "his word adds a detail to a rule you hav",
   "a question he asks is never a rule.",
   "on telegram a link to a local picture, v",
-  "use it.",
   "test: delete the block and keep the pros",
   "clear, not clever.",
   "such a card comes back to you.",

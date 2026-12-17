@@ -137,11 +137,11 @@ body[data-phone-glass] [data-phone-cmp] .chat-cmp { padding: 6px 10px calc(env(s
    textarea and a contenteditable both get it). Owner, 2026-12-11: "klavye ile test arası mesafe var". */
 body[data-phone-glass] .window-chrome[data-keyboard='true'] .agent-surface[data-mobile] .chat-cmp,
 body[data-phone-glass] .window-chrome[data-keyboard='true'] [data-phone-cmp] .chat-cmp { padding-bottom: 0; }
-/* The keyboard is closing (`html[data-kb-closing]`, useAppViewport): the window is gliding down
+/* The keyboard is closing (`body[data-kb-closing]`, useAppViewport): the window is gliding down
    with it, and the gap under the card grows back over the same time, instead of in one frame
    when the viewport finally reports the close (owner 2026-12-11, "küt diye değil"). */
-html[data-kb-closing] body[data-phone-glass] .window-chrome .agent-surface[data-mobile] .chat-cmp,
-html[data-kb-closing] body[data-phone-glass] .window-chrome [data-phone-cmp] .chat-cmp {
+body[data-phone-glass][data-kb-closing] .window-chrome .agent-surface[data-mobile] .chat-cmp,
+body[data-phone-glass][data-kb-closing] .window-chrome [data-phone-cmp] .chat-cmp {
   padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
   transition: padding-bottom var(--pg-dur-kb) var(--pg-ease-standard);
 }
@@ -358,7 +358,7 @@ body[data-phone-glass] .pg-rec-lock {
   color: var(--pg-ink);
   pointer-events: none;
 }
-body[data-phone-glass] .pg-rec-lock-arrow { color: var(--pg-ink-muted); font-size: 14px; line-height: 1; animation: pg-rec-nudge 1.4s ease-in-out infinite; }
+body[data-phone-glass] .pg-rec-lock-arrow { color: var(--pg-ink-muted); font-size: 14px; line-height: 1; animation: var(--dc-motion-status-name, pg-rec-nudge) 1.4s ease-in-out infinite; animation-play-state: var(--dc-motion-play, running); }
 /* The preview's waveform, from the take's own tape; played bars turn violet. */
 body[data-phone-glass] .pg-rec-peaks { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 2px; height: 28px; overflow: hidden; }
 body[data-phone-glass] .pg-rec-peaks i { flex: 1 1 0; max-width: 3px; min-width: 2px; border-radius: 2px; background: var(--pg-ink-faint); }
@@ -560,7 +560,7 @@ body[data-phone-glass] .pg-present-preview-cell :is(img, video) { display: block
 body[data-phone-glass] .pg-present-preview[data-count='1'] :is(img, video) { object-fit: contain; height: auto; }
 /* A picture on its way (a report's first draw takes a moment, once): a quiet 4:3 block that
    breathes, the picture laid over it unseen until it is drawn. */
-body[data-phone-glass] .pg-present-preview-skeleton { display: block; width: 100%; aspect-ratio: 4 / 3; background: var(--pg-fill); animation: pg-preview-breathe 1.4s ease-in-out infinite; }
+body[data-phone-glass] .pg-present-preview-skeleton { display: block; width: 100%; aspect-ratio: 4 / 3; background: var(--pg-fill); animation: var(--dc-motion-status-name, pg-preview-breathe) 1.4s ease-in-out infinite; animation-play-state: var(--dc-motion-play, running); }
 body[data-phone-glass] .pg-present-preview-cell img[data-state='loading'] { position: absolute; inset: 0; opacity: 0; }
 body[data-phone-glass] .pg-present-preview-cell img[data-state='ready'] { animation: pg-preview-in var(--pg-dur-fade) ease-out; }
 @keyframes pg-preview-breathe { 50% { opacity: 0.55; } }

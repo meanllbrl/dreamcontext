@@ -23,7 +23,7 @@ function selectors(css: string): string[] {
     if (ch === '{') {
       const head = buf.trim();
       buf = '';
-      if (head.startsWith('@')) { atDepth.push(depth); } else if (head) out.push(...head.split(',').map((s) => s.trim()).filter(Boolean));
+      if (head.startsWith('@')) { atDepth.push(depth); } else if (head) out.push(...topLevel(head));
       depth += 1;
       continue;
     }
@@ -34,7 +34,38 @@ function selectors(css: string): string[] {
   return out.filter((s) => !/^(from|to|\d+%)$/.test(s));
 }
 
+/** A selector list split at its OWN commas: one inside `:is(img, video)` is part of a selector. */
+function topLevel(list: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of list) {
+    if (ch === '(' || ch === '[') depth += 1;
+    else if (ch === ')' || ch === ']') depth -= 1;
+    if (ch === ',' && depth === 0) { out.push(cur); cur = ''; continue; }
+    cur += ch;
+  }
+  out.push(cur);
+  return out.map((s) => s.trim()).filter(Boolean);
+}
+
 const SCOPE = /^(:root\[data-light='true'\]\s+)?body\[data-phone-glass(?:='(?:phone|tablet)')?\]/;
+
+/** Scoped: it starts with the scope, or it is a whole `:where(…)` / `:is(…)` (zero or chosen
+ *  specificity) whose every member starts with it. */
+function scoped(s: string): boolean {
+  if (SCOPE.test(s)) return true;
+  const m = /^:(?:where|is)\((.*)\)$/s.exec(s);
+  if (!m) return false;
+  // The group must span the selector: its `(` closes only at the end (not `:is(a) .b:is(c)`).
+  let depth = 0;
+  for (const ch of m[1]) {
+    if (ch === '(') depth += 1;
+    else if (ch === ')') { depth -= 1; if (depth < 0) return false; }
+  }
+  const members = topLevel(m[1]);
+  return members.length > 0 && members.every((x) => SCOPE.test(x));
+}
 
 describe('phone glass CSS scope', () => {
   it('has files to check', () => {
@@ -42,7 +73,7 @@ describe('phone glass CSS scope', () => {
   });
   for (const f of FILES) {
     it(`${f}: every selector under body[data-phone-glass]`, () => {
-      const bad = selectors(readFileSync(f, 'utf8')).filter((s) => !SCOPE.test(s));
+      const bad = selectors(readFileSync(f, 'utf8')).filter((s) => !scoped(s));
       expect(bad).toEqual([]);
     });
     it(`${f}: no literal colour (tokens only)`, () => {

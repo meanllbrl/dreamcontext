@@ -12,8 +12,11 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { compactUnigramTrie } from '../../src/lib/embeddings/lean-model.js';
 
+// The developer's real home: the run itself has an empty one (tests/setup/run-tmp.ts).
+const REAL_HOME = process.env.DREAMCONTEXT_TEST_REAL_HOME ?? homedir();
+
 const MODEL = 'Xenova/multilingual-e5-small';
-const cacheDir = join(homedir(), '.dreamcontext', 'models');
+const cacheDir = join(REAL_HOME, '.dreamcontext', 'models');
 const have = existsSync(join(cacheDir, MODEL, 'tokenizer.json'));
 
 describe.skipIf(!have)('the e5 tokenizer after trie compaction (real model files)', () => {

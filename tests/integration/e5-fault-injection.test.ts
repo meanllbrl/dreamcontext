@@ -13,8 +13,11 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+// The developer's real home: the run itself has an empty one (tests/setup/run-tmp.ts).
+const REAL_HOME = process.env.DREAMCONTEXT_TEST_REAL_HOME ?? homedir();
+
 const MODEL = 'Xenova/multilingual-e5-small';
-const REAL_MODEL = join(homedir(), '.dreamcontext', 'models', MODEL);
+const REAL_MODEL = join(REAL_HOME, '.dreamcontext', 'models', MODEL);
 const have = existsSync(join(REAL_MODEL, 'onnx', 'model_quantized.onnx')) && existsSync(join(REAL_MODEL, 'tokenizer.json'));
 const CLI = join(__dirname, '..', '..', 'dist', 'index.js');
 const realHome = process.env.HOME;

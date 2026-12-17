@@ -10,6 +10,9 @@ import { buildCorpusCached, resetCorpusCacheMemo } from '../../src/lib/recall-co
 import { writeDigest } from '../../src/lib/session-digest.js';
 import { manifestPath, readBuckets, readManifest, rewriteBuckets, writeManifest } from './_shard-fixture.js';
 
+// The developer's real home: the run itself has an empty one (tests/setup/run-tmp.ts).
+const REAL_HOME = process.env.DREAMCONTEXT_TEST_REAL_HOME ?? homedir();
+
 // The corpus cache may only ever make buildCorpus FASTER. Every test here pins that: the
 // cached corpus is deep-equal to a plain build, whatever happened to the vault since the
 // cache was written.
@@ -228,7 +231,7 @@ describe('buildCorpusCached: invalidation', () => {
 // The real thing: a copy of the frozen dc eval vault, with every derived channel
 // (changelog JSON, memory sections, automation runs, whiteboards, digests) present.
 // Skipped on machines without the frozen eval roots.
-const FROZEN_DC = join(homedir(), '.dreamcontext', 'eval-frozen', 'dc-20261007', '_dream_context');
+const FROZEN_DC = join(REAL_HOME, '.dreamcontext', 'eval-frozen', 'dc-20261007', '_dream_context');
 
 describe.skipIf(!existsSync(FROZEN_DC))('buildCorpusCached on a copy of the real frozen dc vault', () => {
   it('is deep-equal to buildCorpus cold and warm, and ranks identically', () => {

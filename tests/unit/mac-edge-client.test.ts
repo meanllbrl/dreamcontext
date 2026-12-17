@@ -120,6 +120,7 @@ describe('edgeOrigin (the verify seam)', () => {
   it('is the real edge unless HOME is a scratch folder and the URL is a loopback http one', () => {
     expect(edgeOrigin({}, home)).toBe(EDGE_ORIGIN);
     expect(edgeOrigin({ DREAMCONTEXT_EDGE_URL: 'http://127.0.0.1:8787' }, home)).toBe('http://127.0.0.1:8787');
+    // The developer's real home (the run itself has a scratch HOME, tests/setup/run-tmp.ts).
     expect(edgeOrigin({ DREAMCONTEXT_EDGE_URL: 'http://127.0.0.1:8787' }, process.env.DREAMCONTEXT_TEST_REAL_HOME ?? homedir())).toBe(EDGE_ORIGIN);
     expect(edgeOrigin({ DREAMCONTEXT_EDGE_URL: 'https://evil.example.com' }, home)).toBe(EDGE_ORIGIN);
     expect(edgeOrigin({ DREAMCONTEXT_EDGE_URL: 'not a url' }, home)).toBe(EDGE_ORIGIN);

@@ -28,11 +28,16 @@ export default function setup(): () => void {
   // the developer's real home (memory-bench-leak's owner-data scan) reads DREAMCONTEXT_TEST_REAL_HOME.
   const savedHome = process.env.HOME;
   if (savedHome && !process.env.DREAMCONTEXT_TEST_REAL_HOME) process.env.DREAMCONTEXT_TEST_REAL_HOME = savedHome;
-  const home0 = join(run, 'home');
-  mkdirSync(home0, { recursive: true });
-  // The real path: macOS tmp is a symlink (/var -> /private/var), and code that compares a realpath'd
-  // folder with a path under HOME (acceptableWorktree) must see the same spelling.
-  const home = realpathSync(home0);
+  mkdirSync(join(run, 'home'), { recursive: true });
+  // Its real path (macOS: /var -> /private/var), so a path a test builds under HOME and resolves
+  // (realpathSync) still sits under homedir(): the super worktree check compares the two.
+  const home = realpathSync(join(run, 'home'));
+  // Playwright looks for its browsers under HOME; the installed ones are in the developer's home.
+  if (savedHome && !process.env.PLAYWRIGHT_BROWSERS_PATH) {
+    const cache = process.platform === 'darwin' ? join(savedHome, 'Library', 'Caches', 'ms-playwright')
+      : process.platform === 'linux' ? join(savedHome, '.cache', 'ms-playwright') : null;
+    if (cache) process.env.PLAYWRIGHT_BROWSERS_PATH = cache;
+  }
   // Commits a test makes without its own identity still work (CI's runner has none either way).
   writeFileSync(join(home, '.gitconfig'), '[user]\n\tname = dreamcontext test\n\temail = test@dreamcontext.invalid\n');
   process.env.HOME = home;
