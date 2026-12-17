@@ -153,7 +153,12 @@ function weightOrder(a: RuleView, b: RuleView): number {
 /** One line per rule: its headline and id; a hot rule (said again lately) also carries its text. */
 export function shortForm(v: RuleView): string {
   const where = v.scope === 'me' ? '' : v.scope === 'member' ? ', yours' : ', this project';
-  if (v.hot && v.text && v.text !== v.headline) return `- ${v.headline} [${v.id}, said again${where}]: ${v.text}`;
+  if (v.hot && v.text && v.text !== v.headline) {
+    // A headline cut from the text's own first words says nothing the text does not: print the text once.
+    const cut = v.headline.endsWith('…') ? v.headline.slice(0, -1) : null;
+    if (cut && v.text.replace(/\s+/g, ' ').trim().startsWith(cut)) return `- ${v.text} [${v.id}, said again${where}]`;
+    return `- ${v.headline} [${v.id}, said again${where}]: ${v.text}`;
+  }
   if (v.hot) return `- ${v.headline} [${v.id}, said again${where}]`;
   return `- ${v.headline} [${v.id}${where}]`;
 }

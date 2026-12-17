@@ -4337,16 +4337,21 @@ export function registerHookCommand(program: Command): void {
                 // matches strongly still prints, one line each, marked as not judged (step I2).
                 const unjudged = r.hits.length === 0 && UNJUDGED_OUTCOMES.has(r.outcome) && !lasting
                   ? unjudgedStrongHits(prompt, buildCorpusCached(root), heldOrPrinted(seen), seen.passedOver) : [];
-                if (r.hits.length > 0) {
-                  emitPromptBlock('recall', renderJudgedBlock(r.hits, judged.label).join('\n'));
-                  hadRecallHits = true;
-                } else if (unjudged.length > 0) {
-                  emitPromptBlock('recall', renderUnjudgedBlock(unjudged).join('\n'));
-                  hadRecallHits = true;
-                }
                 // Passed over only when the judge decided: a failed or late judge looked at nothing. What
                 // printed unjudged is never marked delivered: a later judge still has it as a candidate.
-                markSessionRecall(recallSid, r.hits.map((h) => h.key), r.outcome === 'picked' ? r.shown : []);
+                // A pick counts as delivered only when the fitted turn kept it (at least its path): a
+                // recall the fit dropped stays a candidate for the next judge (2026-12-17: 4 dropped turns).
+                const markJudged = (): void => markSessionRecall(recallSid, r.hits.map((h) => h.key), r.outcome === 'picked' ? r.shown : []);
+                if (r.hits.length > 0) {
+                  emitPromptBlock('recall', renderJudgedBlock(r.hits, judged.label).join('\n'), undefined, markJudged);
+                  hadRecallHits = true;
+                } else {
+                  markJudged();
+                  if (unjudged.length > 0) {
+                    emitPromptBlock('recall', renderUnjudgedBlock(unjudged).join('\n'));
+                    hadRecallHits = true;
+                  }
+                }
                 markSessionUnjudged(recallSid, unjudged.map((h) => docKey(h.doc)));
                 if (unjudged.length === 0 && failed && (JUDGE_FALLBACK === 'search' || lasting)) judged = null;
               }

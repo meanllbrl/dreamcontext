@@ -12,7 +12,7 @@ import {
   SINGLE_HOOK_BUDGET_TOKENS, SUBAGENT_BRIEFING_BUDGET_TOKENS, SUBAGENT_BRIEFING_MAX_CHARS, DEFAULT_SNAPSHOT_BUDGET_TOKENS,
 } from '../../src/lib/snapshot-budget.js';
 import {
-  fitPromptContext, hookSettingsRoot, promptOverflowNote, sessionStartPartsInstalled, splitHookOutput, takeSessionStartPart,
+  fitPromptContext, markShownBlocks, recallPathsOnly, hookSettingsRoot, promptOverflowNote, sessionStartPartsInstalled, splitHookOutput, takeSessionStartPart,
   writePromptOverflow, writeSessionStartParts, writeStdoutSync, readStdinSync, type PromptBlock,
 } from '../../src/lib/hook-delivery.js';
 import { HOOK_SPECS, hookCommand } from '../../src/cli/commands/install-skill.js';
@@ -245,6 +245,35 @@ describe('fitPromptContext', () => {
     const { text } = fitPromptContext([must('rule'), { kind: 'recall', text: 'kept recall' }, peers, big, gate]);
     expect(text).not.toContain('peer 70');
     expect(text).toContain('kept recall');
+  });
+
+  it('a recall the rules crowd out keeps its header and paths before it goes, and counts as shown', () => {
+    const rules = must(`Before you answer him:\n${Array.from({ length: 34 }, (_, i) => `- rule ${i} ${'r'.repeat(250)}`).join('\n')}`);
+    let shown = 0;
+    const rec: PromptBlock = {
+      kind: 'recall',
+      text: ['', '— Memory recall (Haiku, top 3) —', ...[0, 1, 2].flatMap((i) => [`  [knowledge] knowledge/k${i}.md  (12k chars)`, `    Why: ${'w'.repeat(150)}`, `    > ${'q'.repeat(200)}`])].join('\n'),
+      onShown: () => { shown++; },
+    };
+    const fit = fitPromptContext([rules, rec, gate]);
+    expect(fit.text.length).toBeLessThanOrEqual(HOOK_OUTPUT_MAX_CHARS);
+    expect(fit.overflow).toBeNull();
+    expect(fit.text).toContain('— Memory recall (Haiku, top 3) —');
+    for (let i = 0; i < 3; i++) expect(fit.text).toContain(`  [knowledge] knowledge/k${i}.md  (12k chars)`);
+    expect(fit.text).not.toContain('w'.repeat(150));
+    expect(fit.text).toContain('rule 33');
+    markShownBlocks([rules, rec, gate], fit);
+    expect(shown).toBe(1);
+  });
+
+  it('a recall that goes whole is never counted as shown', () => {
+    let shown = 0;
+    const rec: PromptBlock = { kind: 'recall', text: '\n— Memory recall (Haiku, top 1) —\n  [task] state/t.md  (3k chars)', onShown: () => { shown++; } };
+    const fit = fitPromptContext([must(`parked\n${lines(100)}`), rec, gate]);
+    expect(fit.text).not.toContain('state/t.md');
+    markShownBlocks([rec], fit);
+    expect(shown).toBe(0);
+    expect(recallPathsOnly('no path here')).toBeNull();
   });
 
   it('a block that goes entirely never goes silently: the full text stays, by path', () => {
