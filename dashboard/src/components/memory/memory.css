@@ -172,3 +172,10 @@ body[data-phone] .mv-row2 { grid-template-columns: 1fr; }
 body[data-phone] .mv-scrim { padding-top: 24px; }
 body[data-phone] .mv-ta, body[data-phone] .mv-in, body[data-phone] .mv-search input { font-size: 16px; }
 body[data-phone] .mv-kreach .mv-sp { display: none; }
+
+/* A memory view in the Core detail: its card fills the column beside the list; stacked under the
+   list (≤1024 px, a narrow window) it keeps a screen's height instead of collapsing to nothing. */
+.core-detail--mv { display: flex; min-height: 0; }
+@media (max-width: 1024px) {
+  .core-detail--mv { flex: none; height: 85vh; }
+}

@@ -353,7 +353,7 @@ export function CorePage({ focus }: CorePageProps = {}) {
               </button>
             ))}
           </div>
-          <div className="core-detail" style={memoryPane ? { display: 'flex', minHeight: 0 } : undefined}>
+          <div className={`core-detail${memoryPane ? ' core-detail--mv' : ''}`}>
             {memoryPane === 'start' && <StartView onRecord={openRecord} />}
             {memoryPane === 'records' && <RecordsView focusId={focusRecord} onFocused={() => setFocusRecord(null)} />}
             {memoryPane === 'rules' && <RulesView />}
