@@ -57,7 +57,7 @@ export interface PushPayload {
 }
 
 export interface PushNotifierDeps {
-  /** The projects a hands-free run pushes for (empty = off: no iOS notification). */
+  /** The projects that get an iOS notification (`phonePushVaults`: the phone's and a run's; empty = none). */
   exposed: () => readonly string[];
   /** The projects the phone app carries (the phone link's, hands-free on or off): a device with
    *  the app in front gets their notices in-app. Absent = only `exposed`. */
@@ -95,7 +95,7 @@ export interface PushNotifierDeps {
   /** The same for a CHILD: is the Super that owns it (main, or a member) answering him on Telegram
    *  now? Absent = never. */
   childTelegramCarries?: (childSessionId: string) => boolean;
-  /** An in-app notice with no push to fall back to (hands-free off) was never taken by the app:
+  /** An in-app notice with no push to fall back to (the phone holds no subscription) was never taken by the app:
    *  what Telegram held back while the app was in front may go there now. */
   inAppMissed?: () => void;
   /** Which phones have the app in front, and their in-app queue (`phone-front.ts`). A device in
@@ -293,7 +293,7 @@ export class PushNotifier {
     return this.deliver(key, THREAD_PRIORITY_SESSION, { kind: 'thread', vault: p.vault, conversationId: null, title: clip(p.author || 'Threads', 80), body: 'Priority' });
   }
 
-  /** Can a notice of this project reach a phone at all: an iOS notification (a hands-free run's
+  /** Can a notice of this project reach a phone at all: an iOS notification (`exposed`
    *  project) or the banner of an app in front (a project the phone carries). */
   private reaches(vault: string): boolean {
     if (!vault) return false;
@@ -313,7 +313,7 @@ export class PushNotifier {
    * The devices a notice for this chat goes to: signed in (others pruned), not showing it. A
    * device whose app is in front gets it in-app (no iOS notification on top of the app he is
    * in, owner 2026-12-11), subscribed or not; any other subscribed device gets the push, under
-   * the rate limit. A project no hands-free run pushes for reaches the apps in front only, with
+   * the rate limit. A project outside `exposed` reaches the apps in front only, with
    * no push to fall back to.
    */
   private targetsFor(sessionId: string, vault: string): Targets {

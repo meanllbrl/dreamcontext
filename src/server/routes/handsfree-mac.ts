@@ -544,7 +544,7 @@ export function armPushNotifier(): PushNotifier {
     telegramCarries: (sid) => superTelegramCarries(sid),
     childTelegramCarries: (sid) => childTelegramCarries(sid),
     front: phoneFront,
-    // Hands-free off has no push behind the banner: the app went without taking a notice, so what
+    // A phone with no subscription has no push behind the banner: the app went without taking a notice, so what
     // still waits on him goes to Telegram as the `away` route sends it.
     inAppMissed: () => { if (!phoneInFront()) { try { telegramHub()?.flushAway(); } catch { /* best-effort */ } } },
     send: (sub, payload) => (pushSendOverride ?? ((x, p) => sendPush(x, p, { vapid: macVapid(), contact: macPublicOrigin() ?? 'mailto:handsfree@dreamcontext.ai' })))(sub, payload),
