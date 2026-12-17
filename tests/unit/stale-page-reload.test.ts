@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { compareVersions, staleReloadStep } from '../../dashboard/src/lib/stalePageReload.js';
 import { hasUnsentText } from '../../dashboard/src/lib/unsentText.js';
 import { publishPendingVoice, subscribePendingVoice } from '../../dashboard/src/lib/voice/pendingVoice.js';
+import { FREE_NOTE, memberDrafts } from '../../dashboard/src/components/sleepy/super/memberDrafts.js';
 
 const base = { server: '0.50.6', page: '0.50.5', triedFor: null, unsent: false, busy: false };
 
@@ -37,6 +38,13 @@ describe('staleReloadStep (telefon-eski-sayfa)', () => {
   it('a chat nothing draws any more (a respawned or closed session) never holds the page', () => {
     const gone = {};
     publishPendingVoice(gone, [{ id: 'v3', audio: { ms: 900 }, status: 'failed', at: 3, retryable: true }], null);
+    expect(hasUnsentText()).toBe(false);
+  });
+  it('a note left for a member with words in it holds the reload', () => {
+    expect(hasUnsentText()).toBe(false);
+    memberDrafts.setNote('proj:doc', FREE_NOTE, { text: 'daha kısa yaz' });
+    expect(hasUnsentText()).toBe(true);
+    memberDrafts.clearNote('proj:doc', FREE_NOTE);
     expect(hasUnsentText()).toBe(false);
   });
   it('compareVersions orders dotted versions', () => {
