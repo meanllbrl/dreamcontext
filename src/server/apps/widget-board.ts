@@ -47,7 +47,7 @@ import { listApps, projectOfRecord, type AppRecord } from '../../lib/apps/regist
 import { WIDGET_SIZES, type WidgetDoc, type WidgetSize } from '../../lib/apps/widget/doc.js';
 import {
   boardSlots, dcEntryForKey, dcLabOf, dcSeeded, dcSourceKey, dcVaultOf, dcVaultRoot, DC_WIDGET_SIZES, isDcWidgetId, isThreadsDc, LAB_WIDGET_ID, labSourceKey,
-  AGENTS_SCRIPT_V, isOldCopy, markDcSeeded, markThreadsSeeded, materializeWidgetMap, newWidgetKey, placeDcWidget, readWidgetStore, reorderNamed, setDcKey, setWidgetSize, threadsSeeded, THREADS_ID,
+  isOldCopy, SIGNIN_SCRIPT_V, markDcSeeded, markThreadsSeeded, materializeWidgetMap, newWidgetKey, placeDcWidget, readWidgetStore, reorderNamed, setDcKey, setWidgetSize, threadsSeeded, THREADS_ID,
   THREADS_SIZES, THREADS_SOURCE, unplaceByKey, unplaceDcWidget, type DcWidgetId, type ScriptV, type WidgetEntry, type WidgetStore,
 } from '../../lib/apps/widget/store.js';
 import type { FaceLook } from '../../lib/threads/widget-rows.js';
@@ -68,6 +68,7 @@ import { agendaRowLabel, agendaRowsFromDigest, dcWidgetDoc } from '../../lib/sup
 import { appWidgets, declStates, widgetBoardFace } from './widget-service.js';
 import { gonePage, installPage, pageLang, sendPage } from './widget-install-page.js';
 import { bumpWidgets } from './widget-stamp.js';
+import { attachWidgetGrant } from '../handsfree-auth.js';
 
 /** The Super's title as the phone's Agenda names its own rows (C5). */
 export const SUPER_TITLE = 'Super Agent';
@@ -328,7 +329,7 @@ function threadsItem(slotSize: BoardItem['size'] | undefined, entry: WidgetEntry
     fetchedAt: model ? new Date(deps.now()).toISOString() : null,
     error: model ? null : { code: 'read_failed', text: THREADS_WORDS.failed },
     count: model ? model.faces.reduce((n, f) => n + f.n, 0) : 0, agents: model,
-    installed: !!entry.keySha256, oldCopy: isOldCopy(entry, AGENTS_SCRIPT_V), every: DC_EVERY,
+    installed: !!entry.keySha256, oldCopy: isOldCopy(entry, SIGNIN_SCRIPT_V), every: DC_EVERY,
   };
 }
 
@@ -372,7 +373,7 @@ export async function buildBoard(c: Caller, opts: { seed?: boolean } = {}): Prom
     const lab = dcLabOf(entry);
     if (lab) {
       if (slot.id !== LAB_WIDGET_ID) continue;
-      const base = { source: 'dc' as const, key: slot.source, id: LAB_WIDGET_ID, state: 'on' as const, doc: null, image: null, error: null, installed: !!entry.keySha256, oldCopy: isOldCopy(entry), every: DC_EVERY };
+      const base = { source: 'dc' as const, key: slot.source, id: LAB_WIDGET_ID, state: 'on' as const, doc: null, image: null, error: null, installed: !!entry.keySha256, oldCopy: isOldCopy(entry, SIGNIN_SCRIPT_V), every: DC_EVERY };
       const v = vaults.find((x) => x.root === lab.vault);
       if (!v) {
         const size = slot.size ?? 'medium';
@@ -401,7 +402,7 @@ export async function buildBoard(c: Caller, opts: { seed?: boolean } = {}): Prom
         source: 'dc', key: slot.source, vault: v.name, id: slot.id, title: DC_WORDS[slot.id].title,
         size: sizeOf(slot.size, sizes), sizes, state: f.enabled ? 'on' : 'super_off', doc: d.doc, image: null,
         fetchedAt: new Date(deps.now()).toISOString(), error: null, rows: d.rows, count: d.count,
-        installed: !!entry.keySha256, oldCopy: isOldCopy(entry), every: DC_EVERY,
+        installed: !!entry.keySha256, oldCopy: isOldCopy(entry, SIGNIN_SCRIPT_V), every: DC_EVERY,
       });
       continue;
     }
@@ -420,7 +421,7 @@ export async function buildBoard(c: Caller, opts: { seed?: boolean } = {}): Prom
       id: w.decl.id, title: w.decl.title, size: sizeOf(slot.size, sizes), sizes,
       state: rec.stoppedByOwner ? 'stopped' : w.state === 'changed' ? 'changed' : 'on',
       doc: face.doc, image: face.image, fetchedAt: face.fetchedAt, error: face.error,
-      installed: !!entry.keySha256, oldCopy: isOldCopy(entry), every: w.decl.every,
+      installed: !!entry.keySha256, oldCopy: isOldCopy(entry, SIGNIN_SCRIPT_V), every: w.decl.every,
     });
   }
   return { items, homeScreen: { dc: deps.fixedHost() ? 'ok' : 'no_fixed_host' } };
@@ -887,6 +888,8 @@ async function answerRows(req: IncomingMessage, res: ServerResponse, pathname: s
   const hit = key ? dcEntryForKey(store, key) : null;
   if (!hit) { failed(ip); gone(res); return; }
   if (!m) { gone(res); return; }
+  // A sign-in grant rides every keyed answer, so the widget's tap lands signed in (Safari has its own cookies).
+  attachWidgetGrant(res, key);
   // Each key answers only its own source: the Threads key `threads`/`summary`, an insight's key
   // `insight`/`summary`; a vault's key never answers `threads` or `insight`.
   if (isThreadsDc(hit.entry.dc)) { await threadsRows(res, hit.entry, m[1]); return; }

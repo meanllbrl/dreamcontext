@@ -301,6 +301,20 @@ describe('a Home Screen tap survives the sign-in (TW-AC9)', () => {
     }
   });
 
+  it('an agent\'s chat and the Chats list survive the sign-in (the agents widget\'s taps)', () => {
+    for (const h of ['#chat/Orbit%20Garden/super', '#chat/Orbit%20Garden/member/darwin', '#chats']) expect(landingPath(h), h).toBe(`/${h}`);
+    for (const h of ['#chat/a/b', '#chat//super', '#chat/x/member/Darwin', '#chats/x', '#chat/x/super/y']) expect(landingPath(h), h).toBe('/');
+  });
+
+  it('a widget\'s grant rides the page and is spent with no form shown; a bad one is dropped', () => {
+    const G = 'Gr4nt_abcdefghijklmnopqrstuvwxyz0123456789';
+    const { html } = renderMacLoginPage('en', { revoked: false, qrFailed: false, grant: G, fixedHost: true });
+    expect(html).toContain(`"grant":"${G}"`);
+    expect(html).toContain('send({grant:d.grant}');
+    const bad = renderMacLoginPage('en', { revoked: false, qrFailed: false, grant: 'x"><script>', fixedHost: true });
+    expect(bad.html).toContain('"grant":null');
+  });
+
   it('the page script restores the kept hash in every place it leaves', () => {
     const { html } = renderMacLoginPage('en', { revoked: false, qrFailed: false, fixedHost: true });
     expect(html).toContain('function home(){return \'/\'+deep(kept);}');

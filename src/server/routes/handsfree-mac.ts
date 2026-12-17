@@ -39,7 +39,7 @@ import { finishIsOwnerNews } from '../../lib/assistant/notch-inbox.js';
 import { sessionSpeaker } from '../../lib/agent-identity.js';
 import { MacModeError, MacSession, type MacSessionDeps } from '../../lib/handsfree/mac/session.js';
 import { isValidHostname } from '../../lib/handsfree/mac/tunnel.js';
-import { MAC_THERMAL_STATES, type MacErrorCode, type MacThermalState } from '../../lib/handsfree/mac/contract.js';
+import { MAC_THERMAL_STATES, type MacErrorCode, type MacThermalState, type MacTunnelMode } from '../../lib/handsfree/mac/contract.js';
 import { PHONE_LOG_INTERVAL_MS, PHONE_LOG_MAX_BYTES, parsePhoneLog, writePhoneLog } from '../../lib/handsfree/mac/phone-log.js';
 import { isScratchHome } from '../../lib/scratch-home.js';
 
@@ -169,7 +169,10 @@ export function verifyThermalReading(log: string): MacThermalState {
  */
 function verifyFakeTunnelSeam(): Partial<MacSessionDeps> {
   if (process.env.DREAMCONTEXT_MAC_VERIFY_FAKE_TUNNEL !== '1') return {};
+  // `..._FAKE_TUNNEL_MODE=fixed`: the stand-in plays a fixed address (the Home Screen widgets' host).
+  const fixed = process.env.DREAMCONTEXT_MAC_VERIFY_FAKE_TUNNEL_MODE === 'fixed';
   return {
+    ...(fixed ? { setHostMode: (m: MacTunnelMode | null) => setMacHostMode(m ? 'fixed' : null) } : {}),
     ensureBinary: async () => '/usr/bin/true',
     probe: async () => true,
     makeSupervisor: (o, e) => ({

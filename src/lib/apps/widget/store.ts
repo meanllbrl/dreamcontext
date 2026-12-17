@@ -30,12 +30,15 @@ export interface WidgetConsent {
 }
 
 /** A Home Screen script's version (phone-script PHONE_SCRIPT_VERSION). */
-export type ScriptV = 1 | 2 | 3 | 4;
+export type ScriptV = 1 | 2 | 3 | 4 | 5;
 /** The first version whose copy opens dreamcontext on a tap (phone-script `tap`). */
 export const TAP_SCRIPT_V = 3 as const;
 /** The first version that draws the agents widget (names, round photos, chat links; threads-sohbet-listesi).
  *  An older copy still draws initials from the answer's compat field; the board asks for ONE re-add. */
 export const AGENTS_SCRIPT_V = 4 as const;
+/** The first version whose taps land signed in (a widget sign-in grant on every link): an older
+ *  copy opens Safari's password page, so the board asks for ONE re-add. The current version. */
+export const SIGNIN_SCRIPT_V = 5 as const;
 
 /** A Home Screen copy installed before the tap link: a tap on it opens Scriptable, not dreamcontext. */
 export const isOldCopy = (e: WidgetEntry | undefined, need: ScriptV = TAP_SCRIPT_V): boolean => !!e?.keySha256 && (e.scriptV ?? 1) < need;
@@ -113,7 +116,7 @@ export function readWidgetStore(home: string): WidgetStore {
         on: e.on === true,
         ...(typeof e.keySha256 === 'string' && HEX64.test(e.keySha256) ? { keySha256: e.keySha256 } : {}),
         ...(typeof e.since === 'string' && !Number.isNaN(Date.parse(e.since)) ? { since: e.since } : {}),
-        ...(e.scriptV === 1 || e.scriptV === 2 || e.scriptV === 3 || e.scriptV === 4 ? { scriptV: e.scriptV } : {}),
+        ...(e.scriptV === 1 || e.scriptV === 2 || e.scriptV === 3 || e.scriptV === 4 || e.scriptV === 5 ? { scriptV: e.scriptV } : {}),
         ...readDc(hash, e.dc),
       };
       // "No map" = the own property is absent; `widgets: {}` is a map (strict arm, nothing served).
@@ -306,7 +309,7 @@ export function keyHash(key: string): string {
 }
 
 /** Store the hash of the key a phone just received (the previous phone's key stops working) and the script version it got; the map is kept. */
-export function setWidgetKey(home: string, hash: string, key: string, scriptV: ScriptV = AGENTS_SCRIPT_V): boolean {
+export function setWidgetKey(home: string, hash: string, key: string, scriptV: ScriptV = SIGNIN_SCRIPT_V): boolean {
   assertAppHash(hash);
   const store = readWidgetStore(home);
   const e = store[hash];
@@ -463,7 +466,7 @@ export function setDcKey(home: string, of: DcOf, key: string): boolean {
   const store = readWidgetStore(home);
   const e = store[k];
   if (!e?.dc || !e.on) return false;
-  store[k] = { ...e, keySha256: keyHash(key), scriptV: AGENTS_SCRIPT_V };
+  store[k] = { ...e, keySha256: keyHash(key), scriptV: SIGNIN_SCRIPT_V };
   write(home, store);
   return true;
 }

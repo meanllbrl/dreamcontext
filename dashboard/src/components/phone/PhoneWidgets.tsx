@@ -27,7 +27,7 @@ export interface BoardItemView {
   source: 'dc' | 'app';
   key: string;
   vault: string;
-  app?: { hash: string; slug: string; name: string; vault: string; installed: boolean; scriptV: 1 | 2 | 3 | null };
+  app?: { hash: string; slug: string; name: string; vault: string; installed: boolean; scriptV: number | null };
   id: string;
   title: string;
   size: WidgetSize;
