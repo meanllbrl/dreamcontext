@@ -77,7 +77,7 @@ export function registerEmbedCommand(program: Command): void {
         process.once('exit', () => { clearInterval(touch); try { rmSync(claim, { force: true }); } catch { /* best effort */ } });
       }
       if (opts.ifPresent && !embeddingCacheUsable(root)) {
-        info('No embedding cache in this vault — nothing to refresh (enable hybrid recall first).');
+        info('No embedding cache in this vault — nothing to refresh (run `dreamcontext embed refresh` without --if-present to build it).');
         return;
       }
       if (!(await embeddingsAvailable())) {
@@ -148,7 +148,7 @@ export function registerEmbedCommand(program: Command): void {
         if (opts.json) {
           console.log(JSON.stringify({ verdict: 'unknown', reason: 'no-embedding-cache' }));
         } else {
-          info('No embedding cache in this vault — semantic dedup skipped (enable hybrid recall first). Fall back to keyword recall.');
+          info('No embedding cache in this vault — semantic dedup skipped (run `dreamcontext embed refresh` once to download the model). The near-duplicate check runs on keywords.');
         }
         return;
       }
