@@ -167,6 +167,11 @@ describe('AC6: guide engineering/release, then push', () => {
     // A parent path serves its children.
     bash('s-3', 'dreamcontext guide engineering');
     expect(push('s-3').refuse).toBeNull();
+    // Words after the path narrow the longer files; the path is still served (guide-daraltma C6).
+    expect(bash('s-3w', 'dreamcontext guide engineering/release beta')).toEqual({ refuse: null, inject: null });
+    expect(push('s-3w').refuse).toBeNull();
+    bash('s-3q', 'dreamcontext guide engineering/release "beta release"');
+    expect(push('s-3q').refuse).toBeNull();
   });
 
   it('guide chained with the push in one call is still refused', () => {

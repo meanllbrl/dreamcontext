@@ -26,7 +26,7 @@ import { realPath } from './real-path.js';
 import { frontmatterList } from './frontmatter.js';
 import { MEMORY_ROOTS, loadWhenFor, normalizePath, pathCovers, splitPaths } from './memory-paths.js';
 import {
-  bulletId, bulletTitle, isMemorySeverity, readLinks, recordOrder, slugKey, splitBullets,
+  bulletId, bulletTitle, fileSummary, isMemorySeverity, readLinks, recordOrder, slugKey, splitBullets,
   type MemoryLink, type MemoryRecord, type MemoryScope, type MemorySeverity, type MemoryType,
 } from './memory-record.js';
 import { readRuleRecords } from './memory-rules-channel.js';
@@ -289,6 +289,7 @@ function fileRecord(contextRoot: string, rel: string, realRoot: string | null, n
   const { type, archived } = fileType(rel, data);
   const slug = basename(rel, '.md');
   const title = String(data.name ?? data.title ?? data.claim ?? slug).trim() || slug;
+  const summary = fileSummary(data.description, body);
   return makeRecord({
     id,
     title,
@@ -306,6 +307,7 @@ function fileRecord(contextRoot: string, rel: string, realRoot: string | null, n
     source: { file: rel },
     status: archived ? 'archived' : 'active',
     text: body.trim(),
+    ...(summary ? { summary } : {}),
   });
 }
 
@@ -523,9 +525,11 @@ function sourceSignature(contextRoot: string, gate: string | null, home: string)
 }
 
 interface CachedIndex { v: number; key: string; sig: string; gate: string | null; records: MemoryRecord[] }
-const CACHE_VERSION = 2;
-/** The cache is keyed by engine too: a V1 brain keeps 8a99127b4's version 1, so a move to V2 never reads a V1 answer. */
-function cacheVersionFor(contextRoot: string): number { return isMemoryV2(contextRoot) ? CACHE_VERSION : 1; }
+// 3 and 4 (plan guide-daraltma D13): file records carry `summary`; a cache an older build wrote is never served.
+const CACHE_VERSION = 3;
+const V1_CACHE_VERSION = 4;
+/** The cache is keyed by engine too: V1 and V2 never share a version, so a move to V2 never reads a V1 answer. */
+function cacheVersionFor(contextRoot: string): number { return isMemoryV2(contextRoot) ? CACHE_VERSION : V1_CACHE_VERSION; }
 const memo = new Map<string, CachedIndex>();
 
 function cachedRecords(contextRoot: string, opts: MemoryIndexOpts): MemoryRecord[] {

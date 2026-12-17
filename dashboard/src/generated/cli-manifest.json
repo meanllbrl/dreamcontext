@@ -2605,9 +2605,9 @@
     },
     {
       "path": "guide",
-      "desc": "What the memory says for an event path, before the work (e.g. guide design/ui, guide engineering/release)",
+      "desc": "What the memory says for an event path, before the work: rules in full, longer files as one line; words after the path narrow the longer files (e.g. guide design/ui, guide engineering/release beta)",
       "args": [
-        "[paths...]"
+        "[args...]"
       ]
     },
     {
