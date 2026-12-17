@@ -22,6 +22,9 @@ import {
   NOTIFY_SOUND_OK,
   type BuildNotifierResult,
 } from '../../lib/automations/notifier.js';
+import { sessionMember } from '../../lib/agents/session-member.js';
+import { sendOwnerNotice } from '../../lib/telegram/owner-notice.js';
+import { callMac, MacCliError } from './handsfree-mac.js';
 
 /**
  * `dreamcontext notify <title> [body]` — post a routable macOS banner from anywhere.
@@ -49,6 +52,7 @@ export interface NotifyCliOptions {
   link?: string;
   sessionStdin?: boolean;
   sound?: string;
+  owner?: boolean;
 }
 
 /** The fields of a Claude Code hook payload this command reads. */
@@ -200,6 +204,70 @@ export function runNotify(title: string, body: string | undefined, opts: NotifyC
     : { posted: false, ...composed, reason: 'the notifier did not accept the banner', exitCode: 1 };
 }
 
+// ─── --owner: reach the owner everywhere (owner 2026-12-17) ─────────────────
+
+/** One channel's outcome: reached, or why not (never dropped silently). */
+export interface ChannelOutcome { channel: 'phone' | 'telegram' | 'mac'; reached: boolean; detail: string }
+
+export interface PhoneNoticeReply { push: number; pushed: number; inApp: number; inAppCovered?: boolean; why: string | null }
+
+export interface OwnerDeps extends NotifyDeps {
+  env?: NodeJS.ProcessEnv;
+  /** POSTs the notice to the running app's phone push (`/api/handsfree/mac/notify`). */
+  phone?: (body: { vault: string; title: string; body: string; member: string | null }) => Promise<PhoneNoticeReply>;
+  telegram?: typeof sendOwnerNotice;
+}
+
+/**
+ * `notify --owner`: an agent reaching the owner on purpose (a reminder, a report), whatever he last
+ * wrote to. One call: (1) the phone app (in-app when it is in front, an iOS notification when not),
+ * (2) the Telegram bot (the member's own, else the project's), skipped only when the phone app in
+ * front already showed it, (3) the Mac banner. Exit 0 when at least one channel reached him.
+ */
+export async function runNotifyOwner(title: string, body: string | undefined, opts: NotifyCliOptions, deps: OwnerDeps = {}): Promise<{ channels: ChannelOutcome[]; exitCode: 0 | 1; refused?: string }> {
+  const home = deps.home ?? homedir();
+  const cwd = deps.cwd ?? process.cwd();
+  const text = (body ?? '').trim();
+  if (!title.trim()) return { channels: [], exitCode: 1, refused: 'the title is empty' };
+  if (opts.sound !== undefined && opts.sound !== 'none' && !SOUND_RE.test(opts.sound)) return { channels: [], exitCode: 1, refused: `"${opts.sound}" is not a system sound name` };
+  let vault: Vault | null;
+  try { vault = resolveVault(opts, cwd, home, null); } catch (err) {
+    if (err instanceof NotifyUsageError) return { channels: [], exitCode: 1, refused: err.message };
+    throw err;
+  }
+  const channels: ChannelOutcome[] = [];
+  if (!vault) {
+    for (const channel of ['phone', 'telegram'] as const) channels.push({ channel, reached: false, detail: 'no registered project here (pass --vault)' });
+  } else {
+    const contextRoot = join(vault.path, '_dream_context');
+    const member = sessionMember(deps.env ?? process.env, contextRoot, home)?.slug ?? null;
+    let shownInApp = false;
+    try {
+      const r = await (deps.phone ?? ((b) => callMac<PhoneNoticeReply>('POST', 'notify', b, home)))({ vault: vault.name, title: title.trim(), body: text, member });
+      // Telegram is skipped only when the open app surely shows it (or falls back to its push).
+      shownInApp = r.inApp > 0 && r.inAppCovered === true;
+      if (r.why) channels.push({ channel: 'phone', reached: false, detail: r.why });
+      else if (r.inApp > 0) channels.push({ channel: 'phone', reached: true, detail: 'shown in the open phone app' });
+      else if (r.pushed > 0) channels.push({ channel: 'phone', reached: true, detail: `notification sent to ${r.pushed} phone${r.pushed === 1 ? '' : 's'}` });
+      else channels.push({ channel: 'phone', reached: false, detail: 'the push service did not take it' });
+    } catch (err) {
+      const raw = (err as Error)?.message ?? 'error';
+      const msg = err instanceof MacCliError && err.code === 'no_app' ? 'the dreamcontext app is not running on this Mac'
+        : /^No route/.test(raw) ? 'the running dreamcontext app is older than this CLI (update the app)' : raw;
+      channels.push({ channel: 'phone', reached: false, detail: msg });
+    }
+    if (shownInApp) {
+      channels.push({ channel: 'telegram', reached: false, detail: 'skipped: the phone app is open and showed it' });
+    } else {
+      const t = await (deps.telegram ?? sendOwnerNotice)({ contextRoot, member, title, body: text, home });
+      channels.push(t.sent ? { channel: 'telegram', reached: true, detail: `sent by ${t.bot}` } : { channel: 'telegram', reached: false, detail: t.why });
+    }
+  }
+  const mac = runNotify(title, text, vault ? { vault: vault.name, sound: opts.sound } : { sound: opts.sound }, deps);
+  channels.push(mac.posted ? { channel: 'mac', reached: true, detail: 'banner posted' } : { channel: 'mac', reached: false, detail: mac.reason ?? 'not posted' });
+  return { channels, exitCode: channels.some((c) => c.reached) ? 0 : 1 };
+}
+
 /** Read and parse a Claude Code hook payload from stdin (bounded). */
 export async function readHookPayload(stream: NodeJS.ReadableStream = process.stdin): Promise<HookPayload | null> {
   const chunks: Buffer[] = [];
@@ -229,7 +297,23 @@ export function registerNotifyCommand(program: Command): void {
     .option('--link <url>', 'An explicit dreamcontext:// link to open when clicked')
     .option('--session-stdin', 'Read a Claude Code hook payload (session_id, cwd) from stdin')
     .option('--sound <name>', `System sound name, or "none" (default: ${NOTIFY_SOUND_OK})`)
+    .option('--owner', 'Reach the owner everywhere: the phone app, Telegram and the Mac banner (for an agent: a reminder, a report)')
     .action(async (title: string, body: string | undefined, opts: NotifyCliOptions) => {
+      if (opts.owner) {
+        if (opts.session || opts.automation || opts.link || opts.sessionStdin || opts.file) {
+          error('--owner takes only a title, a body, --vault and --sound.');
+          process.exitCode = 1;
+          return;
+        }
+        const r = await runNotifyOwner(title, body, opts);
+        if (r.refused) error(`Nothing was sent: ${r.refused}.`);
+        for (const c of r.channels) {
+          const line = `${c.channel === 'phone' ? 'Phone' : c.channel === 'telegram' ? 'Telegram' : 'Mac'}: ${c.detail}`;
+          if (c.reached) success(line); else info(chalk.yellow(`not reached, ${line}`));
+        }
+        process.exitCode = r.exitCode;
+        return;
+      }
       let hookPayload: HookPayload | null = null;
       if (opts.sessionStdin) {
         if (process.stdin.isTTY) {

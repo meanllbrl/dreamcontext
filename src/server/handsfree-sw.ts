@@ -567,7 +567,8 @@ self.addEventListener('push', (event) => {
   const url = landingUrl(p.url, self.location.origin);
   event.waitUntil(self.registration.showNotification(title, {
     body: typeof p.body === 'string' ? p.body : '',
-    tag: String(p.conversationId || 'dreamcontext') + ':' + String(p.kind || ''),
+    // An agent's notice (dreamcontext notify --owner) never replaces the one before it: each stays.
+    tag: String(p.conversationId || 'dreamcontext') + ':' + String(p.kind || '') + (p.kind === 'notice' ? ':' + Date.now() : ''),
     icon: '/icons/icon-192.png',
     badge: '/icons/icon-192.png',
     data: { url, kind: typeof p.kind === 'string' ? p.kind : '' },

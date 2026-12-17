@@ -32,6 +32,7 @@ import { recordAccountRejection } from '../claude-limit-rejections.js';
 import type { ProbeOutcome } from '../claude-usage-probe.js';
 import { levelBrief } from '../agents/permission.js';
 import { LIGHT_JOB_BLOCK, lightRunArgs, runLeavesNoSession } from './light-run.js';
+import { OWNER_REACH_LINE } from '../owner-reach.js';
 import { pickToolRunAccount, toolRunAccountArg, type CodexPick } from './codex-account.js';
 import type { HeadlessTool } from '../t3-bridge/headless-envelope.js';
 import { linkedWritableRoots } from '../t3-bridge/roots.js';
@@ -818,6 +819,9 @@ export function composePrompt(
   /** The member's Slack identity line (`slackIdentityBlock`): a Slack MCP tool posts as the owner,
    *  its result goes through its own app. Absent or '' ⇒ the prompt is exactly what it was. */
   slack?: string | null,
+  /** A scheduled fire (no ask, board, task, app or light run): the REACHING THE OWNER line joins
+   *  (owner 2026-12-17). Absent ⇒ the prompt is exactly what it was. */
+  scheduled?: boolean,
 ): string {
   const parts = [
     buildPreamble(m, projectRoot, fireAt, outputPath, board?.scope ?? null, board?.scope ? null : board?.home ?? null), '', m.prompt.trim(),
@@ -872,6 +876,9 @@ export function composePrompt(
   if (light) parts.push('', LIGHT_JOB_BLOCK);
   if (phone) parts.push('', `TELEGRAM: what you post and your result also reach the owner's phone through Telegram. ${TELEGRAM_WRITING_RULE}`);
   if (slack) parts.push('', slack);
+  // A scheduled fire: how to reach the owner wherever he is (owner 2026-12-17). Its result already
+  // reaching his Telegram (`phone`) is not repeated through the tool.
+  if (scheduled) parts.push('', `REACHING THE OWNER: ${OWNER_REACH_LINE}${phone ? ' Your result itself already reaches his Telegram: use it only for something beyond the result.' : ''}`);
   // The assigned task: DATA under its own fresh nonce, after every approved block
   // and before the owner's live note.
   if (task) parts.push('', buildTaskAssignmentBlock(task, newTurnNonce()));
@@ -3429,6 +3436,8 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
       !opts.ask && !opts.app && !opts.task && !opts.board && !opts.override?.light && !taskStep && (manifest as AutomationManifest).target !== 'super'
         ? slackIdentityBlock({ contextRoot, slug, agent: manifest.agent || null, post: (manifest as AutomationManifest).post ?? [], ...(home ? { home } : {}) })
         : '',
+      // The same scheduled-fire test as the phone and Slack lines (a home board's turn does not count).
+      !opts.ask && !opts.app && !opts.task && !opts.board && !opts.override?.light && !taskStep,
     );
 
     // Steps 7–12 — spawn (detached, own process group), wire the host, collect,
