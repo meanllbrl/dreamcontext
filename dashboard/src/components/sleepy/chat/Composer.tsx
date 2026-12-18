@@ -43,7 +43,7 @@ import { agentFileUrl, peerLogoUrl } from '../../../api/client';
 import { usePeerMentions } from '../../../hooks/usePeerMentions';
 import { DEFAULT_CHAT_MODE, type ChatMode } from '../../../lib/chatModes';
 import { chatDefaultPatch, onAgentSettings, patchAgentSettings, readAgentSettings, savedChatDefault, savesDefault } from '../../../lib/agentSettings';
-import { accountChipName, accountChipOrg } from '../../../lib/optionalTools';
+import { claudeAccountOptions, toolAccountOptions } from './accountOptions';
 import { useIsNewShell } from '../../../lib/uxMode';
 import { savedDefaultReceipt } from './defaultReceipt';
 import { MemberAutonomy } from '../../aiteam/AutonomyChip';
@@ -1523,33 +1523,10 @@ export function Composer({
   }, [isCodex, claudeUsageRes, codexRes, activeAccountId]);
   // The connected accounts, fetched HERE for the same reason the usage limits are: they are
   // machine-global, one shared cache entry serves every pane, and threading them down through
-  // three layers would buy nothing. `sessionPercent` comes off each account's OWN cached
-  // reading — which is what makes a NON-ACTIVE account's usage visible without switching to
-  // it. An account with nothing cached carries `null`, drawn as "—" and never as 0%, because
-  // 0% would read as "plenty left" about a number we do not have.
+  // three layers would buy nothing. The mapping (and why "—" is never 0%) is accountOptions.ts.
   const accountsRes = useClaudeAccounts(connected && !isCodex).data ?? null;
   const accounts = useMemo<AccountOption[]>(
-    () => (isCodex
-      ? (codexRes?.accounts ?? []).map((a) => ({
-        id: a.id,
-        email: accountChipName(session.tool, a, t, '~/.codex'),
-        organizationName: accountChipOrg(session.tool, a),
-        preferred: a.preferred,
-        state: a.state,
-        sessionPercent: a.limits.find((l) => l.key === 'session')?.percent ?? null,
-      }))
-      : (accountsRes?.accounts ?? []).map((a) => ({
-        id: a.id,
-        email: a.email,
-        organizationName: a.organizationName,
-        preferred: a.preferred,
-        state: a.state,
-        ...(a.signedInAs ? { signedInAs: a.signedInAs } : {}),
-        sessionPercent: a.limits.find((l) => l.key === 'session')?.percent ?? null,
-        ...(a.noSessionWindow
-          ? { noSessionWindow: true, weeklyPercent: a.limits.find((l) => l.key === 'weekly')?.percent ?? null }
-          : {}),
-      }))),
+    () => (isCodex ? toolAccountOptions(session.tool, codexRes?.accounts, t) : claudeAccountOptions(accountsRes?.accounts)),
     [isCodex, session.tool, codexRes, accountsRes, t],
   );
   // Re-derived when a reading changes or every 30 s (the staleness check reads the clock),
