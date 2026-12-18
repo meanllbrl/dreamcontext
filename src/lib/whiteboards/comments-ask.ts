@@ -2,7 +2,7 @@ import { listComments, type BoardComment, type CommentBy } from './comments.js';
 import { boardFileRelPath } from './files.js';
 import { readWhiteboard } from './store.js';
 import { cleanName } from './text-guard.js';
-import { DESIGN_POINTER, boardDesignOf, designElementsOf, designRoleOf, directUses, isDesignBoard, libraryName, masterEntryOf, parseRef, resolveTheme, useKey, type BoardDesign, type DesignUse } from './design.js';
+import { DESIGN_POINTER, boardDesignRole, boardDesignOf, designElementsOf, designRoleOf, directUses, isDesignBoard, libraryName, masterEntryOf, parseRef, resolveTheme, useKey, type BoardDesign, type DesignUse } from './design.js';
 import { loadLibraries } from './design-libraries.js';
 import { studioCommentPlace } from '../studio/ask.js';
 
@@ -155,6 +155,11 @@ export function commentsForAgent(root: string, slug: string, ids: readonly strin
       const file = boardFileRelPath(root, slug, el.fileId);
       if (file) on.file = file;
     }
+    if (boardDesignRole(frontmatter) === 'flow' && on.design && c.elementId) {
+      on.design += ` · card ${c.elementId}` + (c.size ? ` · ${c.size}` : '');
+      if (c.ox !== undefined && c.oy !== undefined) on.design += ` · card offset (${c.ox}, ${c.oy})`;
+      if (c.w && c.h) on.design += ` · region ${c.w}×${c.h}`;
+    }
     return on;
   };
   const comments = picked.map((c): AskComment => ({
@@ -171,8 +176,14 @@ export function commentsForAgent(root: string, slug: string, ids: readonly strin
     replies: c.replies.map((r) => ({ author: cleanName(r.author) || 'Someone', guest: r.by === 'guest', by: r.by, at: r.at, text: r.text })),
   }));
   const anyGuest = comments.some((c) => c.guest || c.replies.some((r) => r.guest));
-  const pointer = studio ? studio.pointer : marked ? DESIGN_POINTER : null;
-  return { rules: [ASK_RULES, ...(anyGuest ? ASK_GUEST_RULES : [])], comments, unknown, reply: askReplyLine(slug), ...(pointer ? { pointer } : {}) };
+  const flow = boardDesignRole(frontmatter) === 'flow';
+  const pointer = studio ? studio.pointer : flow
+    ? 'Studio flow: read skill-design/design-board.md. Comments may span screens. Match each card, variant, theme and device separately. Use dreamcontext design status and design master for screen changes.'
+    : marked ? DESIGN_POINTER : null;
+  const reply = flow && !studio
+    ? `Reply under each comment: dreamcontext whiteboard comments reply ${slug} <id> --as "<your name>" "<what changed>". Leave resolution to the owner.`
+    : askReplyLine(slug);
+  return { rules: [ASK_RULES, ...(anyGuest ? ASK_GUEST_RULES : [])], comments, unknown, reply, ...(pointer ? { pointer } : {}) };
 }
 
 /** The same list as plain lines (no colour: an agent reads it). */
