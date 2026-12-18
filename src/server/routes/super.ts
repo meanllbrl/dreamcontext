@@ -88,7 +88,7 @@ import { childDefaultEffort } from '../../lib/model-facts.js';
 import { JOB_EFFORTS as EFFORTS, JOB_MODES as MODES, firstLine, oneLine, parseJob, promptHash, type Job } from '../../lib/super/jobs.js';
 import { checkMigrationDue, clearMigrationStarting, isMigrationStarting, migrationChildBrief, migrationChildPrompt, noteMigrationStarting, openMigrationWork, readDueMigrations } from '../../lib/super/migration-event.js';
 import { adoptChat, adoptableChats, disableSuper, enableSuper } from '../../lib/super/handover.js';
-import { findLiveChat, stopLiveChat } from './agent-chat-live.js';
+import { findLiveChat, holdChatEnding, stopLiveChat } from './agent-chat-live.js';
 import { stageMediaFrame } from '../../lib/super/phone-mirror.js';
 import { imageAspects, setAspect } from '../../lib/super/image-aspect.js';
 import { askShowState, recordAskShow } from '../../lib/super/ask-show.js';
@@ -2845,7 +2845,10 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
         // written before the pending entry is dropped, and that entry outlasts the late answer's
         // handling, so one of the two always shows it).
         const fresh = await readSuperState(root, c.superId, superSanitizeOpts());
-        const twin = Object.entries(fresh.children).find(([sid, ch]) => sid !== succeeds && (ch.jobKey ?? (ch.sleep ? 'sleep' : undefined)) === jobKey && (isLiveChat(sid) || childIsLive(fresh, sid)));
+        // An ended child holds no job: a process running it again is the owner's own chat
+        // (ownersChat), never the Super's worker (field 2026-12-02: a forced end that came back
+        // refused every delegate of its job, --force too).
+        const twin = Object.entries(fresh.children).find(([sid, ch]) => sid !== succeeds && ch.endedAt === undefined && (ch.jobKey ?? (ch.sleep ? 'sleep' : undefined)) === jobKey && (isLiveChat(sid) || childIsLive(fresh, sid)));
         if (twin) {
           refuse(res, 409, 'already_running', `child ${twin[0]} already runs this job${job.sleep ? ' (one sleep at a time)' : ''}: message it with \`dreamcontext super send ${twin[0]} "<text>"\`, or wait for it; pass --force only to run the same job twice on purpose`, { child: twin[0] });
           return;
@@ -4831,6 +4834,13 @@ interface EndResult { child: string; ended: boolean; reason?: string; message?: 
  * record arrives).
  */
 async function endChild(c: SuperCaller, sid: string, force: boolean): Promise<EndResult> {
+  // Held as ending from before the park until the record says ended (holdChatEnding): the closed
+  // tab is never reopened by the window in between.
+  const release = holdChatEnding(sid);
+  try { return await endChildHeld(c, sid, force); } finally { release(); }
+}
+
+async function endChildHeld(c: SuperCaller, sid: string, force: boolean): Promise<EndResult> {
   const ch = c.state.children[sid];
   if (!ch || sid === c.state.session) return { child: sid, ended: false, reason: 'unknown_child', message: 'not one of your children' };
   if (ch.endedAt !== undefined && !isLiveChat(sid)) return { child: sid, ended: true, reason: 'already' };
@@ -4896,10 +4906,13 @@ export async function endSucceededChild(contextRoot: string, sid: string): Promi
   const s = await readSuperState(contextRoot, superSanitizeOpts());
   const ch = s.children[sid];
   if (!ch?.succeededBy || ch.endedAt !== undefined || ch.adopted) return false;
-  const outcome = await parkChat(sid, 'super-end', { end: true }, END_PARK_CONTEXT).catch((): ParkOutcome => 'refused');
-  if (outcome !== 'parked' && outcome !== 'drained' && outcome !== 'already') return false;
-  await recordEnded(contextRoot, sid);
-  return true;
+  const release = holdChatEnding(sid);
+  try {
+    const outcome = await parkChat(sid, 'super-end', { end: true }, END_PARK_CONTEXT).catch((): ParkOutcome => 'refused');
+    if (outcome !== 'parked' && outcome !== 'drained' && outcome !== 'already') return false;
+    await recordEnded(contextRoot, sid);
+    return true;
+  } finally { release(); }
 }
 
 /** Tests only. */
@@ -4927,10 +4940,13 @@ export async function retireChildren(contextRoot: string, sids: readonly string[
   for (const sid of sids) {
     if (!due(await readSuperState(contextRoot, superSanitizeOpts()), sid)) continue;
     if (isLiveChat(sid)) {
-      const outcome = await parkChat(sid, 'super-retire', { end: true }, END_PARK_CONTEXT).catch((): ParkOutcome => 'refused');
-      if (outcome !== 'parked' && outcome !== 'drained' && outcome !== 'already') continue;
-      // Its tab is closed now: recorded like `super end`, never left half ended.
-      if (await recordEnded(contextRoot, sid)) ended.push(sid);
+      const release = holdChatEnding(sid);
+      try {
+        const outcome = await parkChat(sid, 'super-retire', { end: true }, END_PARK_CONTEXT).catch((): ParkOutcome => 'refused');
+        if (outcome !== 'parked' && outcome !== 'drained' && outcome !== 'already') continue;
+        // Its tab is closed now: recorded like `super end`, never left half ended.
+        if (await recordEnded(contextRoot, sid)) ended.push(sid);
+      } finally { release(); }
       continue;
     }
     if (await recordEnded(contextRoot, sid, (s) => due(s, sid))) ended.push(sid);

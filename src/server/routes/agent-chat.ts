@@ -189,7 +189,7 @@ import { deliverHubResult, deliverSuperResult, deliverWindowResult, mintWindowTo
 import { dropChatStage, noteChatBrowserTabs, noteChatTurnEnd, registerChatBrowser } from '../chat-panel.js';
 import { runningAutomations, unreadAutomationPosts } from '../assistant-inbox.js';
 import {
-  CUT_KILL_GRACE_MS, detachBusyCapMs, detachIdleMs, findLiveChat, liveChatsSnapshot, markLiveChatDraining, markTurnEnded, markTurnStarted, registerLiveChat,
+  CUT_KILL_GRACE_MS, chatEndingHeld, detachBusyCapMs, detachIdleMs, findLiveChat, liveChatsSnapshot, markLiveChatDraining, markTurnEnded, markTurnStarted, registerLiveChat,
   signalGroup, unregisterLiveChat, wsPingMs, type LiveChatEntry,
 } from './agent-chat-live.js';
 import { codexHistoryFor } from '../../lib/t3-bridge/codex-history-route.js';
@@ -1654,7 +1654,11 @@ export async function handleAgentLiveChats(req: IncomingMessage, res: ServerResp
   const visible = (vault: string | null): boolean => !phone || (vault !== null && isMacExposed(vault));
   const registry = listChats();
   // K4: a run a tab holds on the Mac is no chat of the phone's.
-  const snapshot = liveChatsSnapshot().filter((e) => !phone || !phoneReadsAsRun(join(e.projectRoot, '_dream_context'), [e.conversationId]));
+  // A child a Super end is closing reads as finishing, never running: the window would reopen
+  // its just-closed tab before the record says ended (holdChatEnding, field 2026-12-02).
+  const snapshot = liveChatsSnapshot()
+    .filter((e) => !phone || !phoneReadsAsRun(join(e.projectRoot, '_dream_context'), [e.conversationId]))
+    .map((e) => (!e.draining && chatEndingHeld(e.conversationId) ? { ...e, draining: true as const } : e));
   const chats: LiveChatWire[] = snapshot
     .filter((e) => !e.draining)
     .map((e) => {
@@ -2198,6 +2202,26 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
         try { ws.close(MAC_CLOSE_HANDED_OVER, 'handed_over'); } catch { /* gone */ }
         cut();
       };
+      // An ENDED Super child, or one a Super end is closing right now (holdChatEnding), is never
+      // resumed by an automatic open (`reattach=passive`: a backoff reconnect, a reload restore,
+      // the window's adopt sweep on a late `live-chats` answer). Field 2026-12-02: a forced end's
+      // closed tab came back that way and the ended child ran on, holding its job. An explicit
+      // open (the owner's Resume, `super resume`) is not passive and still reopens it.
+      const ids = resumeId ? [...new Set([resumeId, resumeId.toLowerCase()])] : [];
+      const endingNow = (): boolean => ids.some((id) => chatEndingHeld(id));
+      const endedChild = (): boolean => ids.some((id) => superOfEnded(id) !== null);
+      /** Refused with an error the window reads as an end: it closes the tab's socket for good
+       *  (no reconnect loop), and nothing was spawned or bound. */
+      const refuseRevive = (ws: import('ws').WebSocket): void => {
+        settleSupersede(false);
+        releaseOpening();
+        appendOpenLog('chat_revive_refused', { session: resumeId.slice(0, 8), why: endingNow() ? 'ending' : 'ended' });
+        ws.on('error', () => { /* the close is what counts */ });
+        try { ws.send(JSON.stringify({ type: 'dc_meta', subtype: 'error', code: 'child_ended', message: 'Not reopened: this job was ended. Open it from Past chats to continue it.' })); } catch { /* gone */ }
+        try { ws.close(); } catch { /* gone */ }
+        const t = setTimeout(() => { try { ws.terminate(); } catch { /* gone */ } }, 1000);
+        t.unref?.();
+      };
       wss.handleUpgrade(req, socket, head, (ws) => {
         // Always the MAIN server's port (a phone listener passes it in): where the agent's own CLI
         // calls back, never through the tunnel. Learned before EVERY spawn below, the reattach
@@ -2208,6 +2232,8 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
         if (port) setWindowControlBase(`http://127.0.0.1:${port}`);
         if (deviceTag) tagDeviceSocket(ws, deviceTag);
         socketLoopback.set(ws, !phone && isLoopback(req));
+        // A Super end is closing this child right now: no automatic open binds or resumes it.
+        if (passive && endingNow()) { refuseRevive(ws); return; }
         if (adoptable && passive) {
           void passiveAdopt(adoptable, ws, () => childNow() !== null).then((outcome) => {
             if (outcome === 'handed_over') { toWatch(ws, childNow()); return; }
@@ -2215,6 +2241,8 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
             if (outcome !== 'unadoptable') { releaseOpening(); return; }
             const child = childNow();
             if (child) { toWatch(ws, child); return; }
+            // Nothing to adopt any more: an ended child is never resumed by an automatic open.
+            if (endingNow() || endedChild()) { refuseRevive(ws); return; }
             startChatSession(ws, projectRoot, { bypass, sessionId: '', resumeId, model, modelSource, effort, mode, account, initialPrompt: '', deferPrompt: false, vault: vault ?? undefined, fromAssistant, reattachFallback: true, ...(card ? { card } : {}), ...(chatAgent ? { agent: chatAgent } : {}), ...(leanMcp ? { leanMcp } : {}), ...(firstReadChild ? { firstRead: true } : {}), ...(memberCrew ? { memberCrew, memberCrewCap } : {}), ...toolOpt });
             releaseOpening();
           });
@@ -2226,6 +2254,7 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
         // A reattach that found nothing to adopt (the child exited while the client was away)
         // resumes the conversation in a new process — and never re-submits an opening prompt.
         if (reattach) {
+          if (passive && endedChild()) { refuseRevive(ws); return; }
           startChatSession(ws, projectRoot, { bypass, sessionId: '', resumeId, model, modelSource, effort, mode, account, initialPrompt: '', deferPrompt: false, vault: vault ?? undefined, fromAssistant, reattachFallback: true, ...(card ? { card } : {}), ...(chatAgent ? { agent: chatAgent } : {}), ...(leanMcp ? { leanMcp } : {}), ...(firstReadChild ? { firstRead: true } : {}), ...(memberCrew ? { memberCrew, memberCrewCap } : {}), ...toolOpt });
           releaseOpening();
           return;

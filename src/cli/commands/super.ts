@@ -271,7 +271,7 @@ export function registerSuperCommand(program: Command): void {
     .description(`Start a child chat in THIS project and open its card; returns its session id. At the cap (${MAX_LIVE_CHILDREN} live children, the only limit), the job is kept in the pool (\`held\`). With --worktree/--slug, refused (\`worktree_busy\`, naming the child) while a live child already works in that worktree`)
     .option('--prompt <text>', 'The child\'s first message, complete and self-contained; a longer brief is a file you write with the Write tool, named here in one line')
     .option('--from <pool id>', 'Start a job the pool kept (`super pool list`), exactly as it was kept')
-    .option('--force', 'With --from: start a job whose earlier start went unconfirmed')
+    .option('--force', 'Run the same job twice on purpose (a live child already runs it: `already_running`); with --from, also start a job whose earlier start went unconfirmed')
     .option('--succeeds <child>', 'It takes this child\'s work over (a context handoff): the card, brief and task pass to it, and the old child is ended (told to stop first if busy)')
     .option('--note <line>', 'Its Now line on the owner\'s agenda, linked to this child: it moves to Done by itself when the job is done, ended or gone')
     .option('--origin <ref>', ORIGIN_HELP)
@@ -295,7 +295,7 @@ export function registerSuperCommand(program: Command): void {
       if (!o.prompt) return usage('give --prompt, or --from <pool id>');
       const lane = laneOf(o);
       if ('error' in lane) return usage(lane.error);
-      return run('delegate', { ...jobBody(o), succeeds: o.succeeds, ...note, ...origin, ...outward, ...forWho });
+      return run('delegate', { ...jobBody(o), succeeds: o.succeeds, ...(o.force === true ? { force: true } : {}), ...note, ...origin, ...outward, ...forWho });
     });
 
   s.command('open <kind> [refs...]')
