@@ -5,7 +5,7 @@
  * Components), a screen, the live prototype, a component, the theme, a flow's canvas (the board
  * editor itself, composer included) and the empty state. Approved drawing: `design-sekmesi-8-aralik-jakob`.
  */
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useApi, useVault } from '../context/VaultContext';
 import { useI18n } from '../context/I18nContext';
 import { useFocusTarget, type FocusTarget } from '../hooks/useFocusTarget';
@@ -24,7 +24,7 @@ import { useDesignState } from './design/useDesign';
 import { ComponentPage, ThemePage } from './design/SystemPages';
 import { FlowOverview } from './design/studio/FlowOverview';
 import {
-  NARROW_PX, OVERVIEW, assetCrumbFolder, componentTree, designOfFlow, designsOf, flowOf, fmt, parseViewId, playOrder, screenOf, screenTitle, viewId,
+  NARROW_PX, OVERVIEW, assetCrumbFolder, componentTree, designOfFlow, designsOf, flowOf, fmt, parseViewId, reviewView, screenOf, screenTitle, viewId,
   type DesignStateDto, type DesignView, type LibraryFilter,
 } from './design/designModel';
 import { LibraryPage } from './design/studio/LibraryPage';
@@ -48,7 +48,10 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
   const [pageRef, pageBox] = useBox<HTMLDivElement>();
   const narrow = phone || (pageBox.w > 0 && pageBox.w < NARROW_PX);
   // Opened without a target, the page returns to where he was in this project (kept while the app runs).
-  const [view, setView] = useState<DesignView>(() => parseViewId(focus?.id ?? recallView(vault)));
+  const [requested, setView] = useState<DesignView>(() => parseViewId(focus?.id ?? recallView(vault)));
+  const design = useDesignState();
+  const state = design.data;
+  const view = useMemo(() => reviewView(state, requested), [state, requested]);
   useEffect(() => { rememberView(vault, viewId(view)); }, [vault, view]);
   // The Home's search and the tree's "Seni bekleyen" open the Library with these set.
   const [preset, setPreset] = useState<LibraryPreset | null>(null);
@@ -59,8 +62,6 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
   const [libKey, setLibKey] = useState(0);
   const go = useCallback((v: DesignView) => { setPreset(null); setLibKey((k) => k + 1); setView(v); }, []);
   const onKind = useCallback((filter: LibraryFilter) => setView({ kind: 'library', filter }), []);
-  const design = useDesignState();
-  const state = design.data;
   const [commenting, setCommenting] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [bar, setBar] = useState<HTMLDivElement | null>(null);
@@ -147,13 +148,13 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
         ? <div className="dsn-overview"><ComponentsGrid state={s} go={go} /></div>
         : view.tab === 'screens' ? <LibraryPage filter="screen" go={go} />
         : <HomePage state={s} go={go} onSearch={(q) => openLibrary({ q })} onWaiting={() => openLibrary({ waiting: true })} />;
-      case 'flow': return <FlowOverview key={view.flow} state={s} flow={view.flow} go={go} />;
+      case 'flow': return <div className="dsn-overview"><FlowOverview state={s} flow={view.flow} go={go} /></div>;
       case 'canvas': return <FlowCanvas key={view.flow} slug={view.flow} go={go} state={s} />;
       case 'archive': return <FlowCanvas key={view.slug} slug={view.slug} go={go} state={s} />;
       case 'screen':
       case 'proto':
         return (
-          <ScreenStage key={`${view.kind}`} state={s} flow={view.flow} screenKey={view.key} mode={view.kind === 'proto' ? 'proto' : 'page'}
+          <ScreenStage key={view.kind === 'screen' ? 'review:' + view.flow : 'proto'} state={s} flow={view.flow} screenKey={view.key} mode={view.kind === 'proto' ? 'proto' : 'page'}
             commenting={commenting} setCommenting={setCommenting} theme={theme} setTheme={setTheme} go={go} barSlot={bar} narrow={narrow} />
         );
       case 'component': return <ComponentPage state={s} name={view.name} go={go} commenting={commenting} setCommenting={setCommenting} barSlot={bar} narrow={narrow} />;
@@ -193,7 +194,7 @@ function crumbsOf(s: DesignStateDto, v: DesignView, project: string, t: T, asset
     case 'screen':
     case 'proto': {
       const f = screenOf(s, v.flow, v.key);
-      const out: Crumb[] = [root, ...designCrumb(s, v.flow), { label: areaName(f?.flow.title ?? v.flow), to: { kind: 'flow', flow: v.flow } }];
+      const out: Crumb[] = [root, ...designCrumb(s, v.flow), { label: areaName(f?.flow.title ?? v.flow) }];
       out.push(v.kind === 'proto' ? { label: f ? screenTitle(f.screen) : v.key, to: { kind: 'screen', flow: v.flow, key: v.key } } : { label: f ? screenTitle(f.screen) : v.key });
       return out;
     }
@@ -223,14 +224,7 @@ function HeadActions({ s, v, go, nf }: { s: DesignStateDto; v: DesignView; go: (
     </>;
   }
   if (v.kind === 'flow') {
-    const f = flowOf(s, v.flow);
-    const order = playOrder(f);
-    const withComments = order.find((x) => x.commentCount > 0) ?? order[0];
-    return <>
-      <button type="button" className="dsn-btn" disabled={!withComments} onClick={() => withComments && go({ kind: 'screen', flow: v.flow, key: withComments.key })}>{t('studio.comment')} {f?.openComments ? <span className="dsn-btn-n">{f.openComments}</span> : null}</button>
-      <button type="button" className="dsn-btn" onClick={() => go({ kind: 'canvas', flow: v.flow })} data-testid="dsn-open-canvas">{t('studio.openCanvas')}</button>
-      <button type="button" className="dsn-btn dsn-btn--primary" disabled={!order[0]} onClick={() => order[0] && go({ kind: 'proto', flow: v.flow, key: order[0].key })} data-testid="dsn-flow-present">▷ {t('studio.present')}</button>
-    </>;
+    return <button type="button" className="dsn-btn" onClick={() => go({ kind: 'canvas', flow: v.flow })} data-testid="dsn-open-canvas">{t('studio.openCanvas')}</button>;
   }
   if (v.kind === 'component') {
     const m = s.system?.masters.find((x) => x.name === v.name);

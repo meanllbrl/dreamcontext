@@ -47,7 +47,7 @@ export type DeviceSize = 'phone' | 'tablet' | 'desktop';
 export type DesignView =
   | { kind: 'overview'; tab: OverviewTab }
   | { kind: 'flow'; flow: string }
-  /** A flow's board itself (D10 takvim: the flow opens its overview; this is "Open in canvas"). */
+  /** A flow’s underlying board, reached with "Open in canvas". */
   | { kind: 'canvas'; flow: string }
   | { kind: 'screen'; flow: string; key: string }
   | { kind: 'proto'; flow: string; key: string }
@@ -175,6 +175,31 @@ export function flowOf(s: DesignStateDto | undefined, slug: string): StateFlow |
 /** A flow's screens in play order: its groups in order, each by step. */
 export function playOrder(f: StateFlow | undefined): StateScreen[] {
   return f ? f.groups.flatMap((g) => g.screens) : [];
+}
+
+/** Every entry point, including a restored flow link, opens the review directly.
+ * Keep the flow view for empty boards, which still need their canvas action. */
+export function reviewView(state: DesignStateDto | undefined, requested: DesignView): DesignView {
+  if (requested.kind !== 'flow') return requested;
+  const first = playOrder(flowOf(state, requested.flow))[0];
+  return first ? { kind: 'screen', flow: requested.flow, key: first.key } : requested;
+}
+
+/** A flow review spans screen variants, device layouts and themes. Board notes and
+ * comments on a master outside these screens never go into the batch. */
+export function reviewTargets(order: readonly StateScreen[]) {
+  const targets = new Map<string, { screen: StateScreen; size: DeviceSize; theme: 'light' | 'dark' }>();
+  for (const screen of order) {
+    for (const size of DEVICE_SIZES) {
+      const layout = layoutAt(screen, size);
+      if (!layout) continue;
+      for (const id of layout.cardIds) {
+        const theme = layout.cards.find(c => c.id === id)?.theme?.includes('dark') ? 'dark' : 'light';
+        targets.set(id, { screen, size, theme });
+      }
+    }
+  }
+  return targets;
 }
 
 export function screenOf(s: DesignStateDto | undefined, flow: string, key: string): { flow: StateFlow; screen: StateScreen; group: string } | null {
@@ -392,6 +417,7 @@ export const PROTO_BRIDGE = `(function () {
     if (d.type === 'dc-proto-mode') { mode = d.mode === 'comment' ? 'comment' : 'nav'; document.documentElement.style.cursor = mode === 'comment' ? 'crosshair' : ''; }
     else if (d.type === 'dc-proto-flash') flash();
     // C4 takvim: the comment layer over the frame takes the wheel and the finger; it scrolls the page through here.
+    else if (d.type === 'dc-proto-scrollto') { var y = Number(d.y); if (isFinite(y)) window.scrollTo(0, Math.max(0, y)); }
     else if (d.type === 'dc-proto-scrollby') { var dy = Number(d.dy); if (isFinite(dy)) window.scrollBy(0, Math.max(-4000, Math.min(4000, dy))); }
   });
   document.addEventListener('click', function (e) {

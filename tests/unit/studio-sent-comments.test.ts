@@ -92,7 +92,7 @@ describe('a design send names where its comments sit', () => {
     expect(studioCommentsMessage('asset', 'acme-ad', ['caaaaaa1'], 'x', 'theme')).not.toContain(' at=');
   });
   it('screens, parts and theme each send their view', () => {
-    expect(read('dashboard/src/pages/design/ScreenStage.tsx')).toContain("'design', `screen:${flow}/${screenKey}`)");
+    expect(read('dashboard/src/pages/design/ScreenStage.tsx')).toContain("'design', `screen:${flow}/${screenKey}`,");
     const sys = read('dashboard/src/pages/design/SystemPages.tsx');
     expect(sys).toContain("'design', `component:${name}`)");
     expect(sys).toContain("'design', 'theme')");

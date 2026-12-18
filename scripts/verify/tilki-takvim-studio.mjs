@@ -72,7 +72,7 @@ const openFlow = async (page) => {
     await page.locator('[data-testid^="dsn-design-"]').first().click().catch(() => {});
     await sleep(1200);
   }
-  if (await page.locator('[data-testid="dsn-flow-overview"]').first().isVisible().catch(() => false)) return true;
+  if (await page.locator('[data-testid="dsn-review"]').first().isVisible().catch(() => false)) return true;
   for (const sel of [row, card]) {
     if (await page.locator(sel).first().isVisible().catch(() => false)) { await page.locator(sel).first().click(); await sleep(1500); return true; }
   }
@@ -108,16 +108,15 @@ async function steps(page, w) {
     const tag = `${w.name}${dark ? '-dark' : ''}`;
     await openStudio(page);
 
-    // 3: the flow opens its overview (groups in order), the board is "Open in canvas".
+    // 3: the flow opens its review (groups in order), the board is "Open in canvas".
     if (!(await openFlow(page))) miss("could not open the flow", w);
-    if (!(await seen(page, '[data-testid="dsn-flow-overview"]'))) miss('the flow did not open its overview', w);
-    const groups = await page.locator('[data-testid="dsn-flow-group"] h3').allTextContents();
+    if (!(await seen(page, '[data-testid="dsn-review"]'))) miss('the flow did not open its review', w);
+    const groups = await page.locator('[data-testid="dsn-flow-tab-screens"] optgroup').evaluateAll(nodes => nodes.map(n => n.label));
     if (groups.length !== 4 || !/^1 · /.test(groups[0] ?? '')) miss(`flow groups: ${JSON.stringify(groups)}`, w);
     if (await page.getByText('Other', { exact: true }).count()) miss('an "Other" group is shown', w);
     await shot(page, w, 1);
 
-    // 2: a screen tile opens the screen page with its title.
-    await page.locator('[data-testid="dsn-flow-group"] .std-tile').first().click();
+    // 2: the first screen is already selected.
     await sleep(1800);
     if (!(await seen(page, '.dsn-device-screen'))) miss('the screen page did not open', w);
     const crumbs = (await page.locator('.dsn-crumbs').first().textContent().catch(() => '')) ?? '';
