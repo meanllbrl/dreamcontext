@@ -1,4 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { readTaskHead } from '../agents/task-jobs.js';
+import { statusKind } from '../task-status.js';
+import { loadStatuses } from '../overrides.js';
 import { realpathSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { eligible, realResolver, scriptForm, type EligibleCtx, type Resolver } from '../grants/eligible.js';
@@ -5524,6 +5527,13 @@ function settleDraft(s: SuperState, sid: string, now: number, root?: string, gat
   // A turn that ended only to wait on its own background work, handing back nothing new: no
   // `done`, no result owed (owner 2026-12-12). Its row keeps working; the sweep reads it again.
   const ended = turnEndOf(e, turnEndedAt);
+  // Its task is still open: progress. The turn stays unread, so the one `done` that follows the
+  // task's review or completion carries what every held turn said.
+  if (!stuck && taskStillOpen(s, sid, root, ch, e, ended, now)) {
+    if (ch.waitSince === undefined && Number.isFinite(ended)) { ch.waitSince = ended; changed = true; }
+    if (setRow(ch, 'working', undefined, now)) changed = true;
+    return { added: false, changed };
+  }
   if (!stuck && waitsOnBackground(ch, sid, e, ended, now, gate)) {
     if (ch.waitTurnEnd !== ended) { ch.waitTurnEnd = ended; ch.turnReadAt = ended; ch.waitSince ??= ended; changed = true; }
     if (setRow(ch, 'working', undefined, now)) changed = true;
@@ -5609,6 +5619,31 @@ function waitsOnBackground(ch: SuperChild, sid: string, e: ChatEntry | null, end
   if (now - (ch.waitSince ?? ended) >= WAIT_RESULT_MAX_MS) return false;
   if (ch.waitTurnEnd === ended) return true;
   return !gate.handedBack(sid, ch.turnReadAt ?? 0);
+}
+
+/**
+ * A child that works on a task is done when its TASK says so, not when a turn ends (owner 2026-12-18:
+ * one job said `done` 12 times). While the task is open (todo, planned, in progress: any status
+ * that is not review, done or cancelled) a turn end is progress: the row keeps working, no `done`
+ * item, and `turnReadAt` does not move, so the turns it wrote stay unread and the one `done` that
+ * comes with the task's review or completion carries all of them. A task whose status is not known,
+ * or a child with no task, keeps the old rule. Past WAIT_RESULT_MAX_MS from the first held end the
+ * end is delivered anyway (a child that never moves its task is never kept from the Super).
+ */
+function taskStillOpen(s: SuperState, sid: string, key: string | undefined, ch: SuperChild, e: ChatEntry | null, ended: number, now: number): boolean {
+  if (!key || !ch.task) return false;
+  // A turn that owes a result is never held: a plan child's end (the develop starts from it), an
+  // answer to a message written to it (`super send`, `super answer`, his text) and an outward
+  // action it completed (`sent`) all go out at once.
+  if (planQuestion(s, sid) || (ch.sent?.length ?? 0) > 0) return false;
+  if (e?.lastTurn?.prompted) return false;
+  try {
+    const root = rootOf(key);
+    const status = readTaskHead(root, ch.task)?.data.status;
+    const kind = statusKind(loadStatuses(root), status);
+    if (kind !== 'open' && kind !== 'active') return false;
+  } catch { return false; }
+  return now - (ch.waitSince ?? ended) < WAIT_RESULT_MAX_MS;
 }
 
 function turnEndedSince(e: ChatEntry | null, at: number): boolean {

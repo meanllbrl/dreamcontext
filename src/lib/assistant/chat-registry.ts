@@ -1367,7 +1367,9 @@ export function registerChat(init: {
       alive();
       // A new turn: an interrupt asked for while nothing ran belongs to no turn.
       if (e.status !== 'working' && e.status !== 'asking') { interruptAsked = false; limitAsked = false; }
-      if (text.trim() && !text.trimStart().startsWith('/')) { if (sentOnce || e.lastTurn) promptedTurn = true; sentOnce = true; }
+      // A slash message (`/goal-skill ...`) is a message too: it starts a model turn that answers it. A
+      // local command's own result never ends a turn (`isLocalCommandFrame`), so it holds nothing.
+      if (text.trim()) { if (sentOnce || e.lastTurn) promptedTurn = true; sentOnce = true; }
       if (!e.title && text.trim()) e.title = messageLine(text, 80);
       if (text.trim() && !text.trimStart().startsWith('/')) messagesOwed += 1;
       // A send the server noted for an agent (`super send`, an agent's `window send` into the
