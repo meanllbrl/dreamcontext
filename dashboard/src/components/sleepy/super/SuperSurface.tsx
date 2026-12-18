@@ -78,7 +78,6 @@ import { revealCardFile } from '../../../lib/reveal';
 import { useApi } from '../../../context/VaultContext';
 import { localDay } from './agendaGroups';
 import { TodayTerminals, terminalAsks, type TodayJob, type TodayMember } from './TodayJobs';
-import { AccessCards } from '../../access/AccessCards';
 import { useAccessCards } from '../../../api/access';
 import { usePageTabs } from './usePageTabs';
 import { presentName, slideLabels, stepIndex, type PageTab } from './presentTabs';
@@ -1524,7 +1523,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
   // stage), the member's AI Team stage, never a row that does nothing.
   const showApproval = (key: string) => {
     if (showApprovalRow(key, rootRef.current ?? document)) return;
-    const it = approvals.find((a) => a.key === key);
+    const it = approvals.find((a) => a.keys.includes(key));
     if (it) requestOpenAgents({ slug: it.member });
   };
   // The approval card takes room above the centre chat like a member's top area: the chat is
@@ -2019,9 +2018,9 @@ export function SuperSurface(props: SuperSurfaceProps) {
               )}
             />
             {approvalsTop && (
-              <div className="super-member-top" ref={memberTopRef} data-testid="super-approvals-top">
-                <AccessCards cards={accessCards} />
-                {(approvals.length > 0 || appCards.length > 0 || approvalNote !== '') && <SuperApprovalBand items={approvals} appCards={appCards} onOpenApp={appPopup.reopen} superId={superId} toast={approvalNote} onToast={setApprovalNote} />}
+              <div className="super-member-top super-wait-top" ref={memberTopRef} data-testid="super-approvals-top">
+                {/* One band for everything that waits on him, an access card alone included (D10). */}
+                <SuperApprovalBand items={approvals} appCards={appCards} accessCards={accessCards} onOpenApp={appPopup.reopen} superId={superId} toast={approvalNote} onToast={setApprovalNote} />
               </div>
             )}
             {appPopup.shown && (

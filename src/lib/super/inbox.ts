@@ -21,7 +21,7 @@ import {
 } from '../../server/owner-receipts.js';
 import { listVaults } from '../vaults.js';
 import { globalTeamContextRoot } from '../global-team/home.js';
-import { getAutomation, getRunTarget } from '../automations/store.js';
+import { getAutomation, getRunTarget, listAutomations } from '../automations/store.js';
 import { approvalCardFacts, schedulerInstalled } from '../automations/approval-card.js';
 import { checkApproval } from '../automations/registry.js';
 import { formatLocalFire } from '../automations/schedule.js';
@@ -2355,7 +2355,9 @@ function scheduleItemLines(root: string, item: SuperQueueItem): string[] {
   const head = `- item=${item.id} event=schedule automation=${slug}${item.fire ? ` at=${fireClock(item.fire)}` : ''}`;
   const job = slug ? scheduleJob(rootOf(root), slug) : null;
   if (!job || !job.ok) return [`${head} state=${job ? job.reason : 'gone'}`];
-  return [head, `  job: ${quotedJob(job.job)}`, ...schedulePostLines(slug, job.manifest.post).map((l) => `  ${l}`), ...scheduleDataLines(item.conditionData).map((l) => `    ${l}`)];
+  // The once-told tidy note (onay-paneli D5), as it was fixed when the item was queued.
+  const tidy = item.tidy ?? [];
+  return [head, `  job: ${quotedJob(job.job)}`, ...schedulePostLines(slug, job.manifest.post).map((l) => `  ${l}`), ...scheduleDataLines(item.conditionData).map((l) => `    ${l}`), ...tidy.map((l) => `  ${l}`)];
 }
 
 /** A member decision (`member=`), its live state read at delivery: approved here, on or off. */
