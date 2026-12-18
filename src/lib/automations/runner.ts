@@ -50,7 +50,7 @@ import {
 import { inspectSleepLock } from '../sleep-consolidation.js';
 import { readSleepState } from '../../cli/commands/sleep.js';
 import { approvalFields, approvedTarget, conditionNeedsWitness, getApproval, manifestConditionSha, manifestHash, renderApprovalReview, type ApprovalEntry } from './registry.js';
-import { buildRoutinePosts, slackIdentityBlock } from './routine-posts.js';
+import { buildRoutinePosts, noteUndelivered, slackIdentityBlock } from './routine-posts.js';
 import { boundConditionData, CONDITION_ERROR_PREFIX, conditionEnv, conditionWakes, killCondition, runCondition } from './condition.js';
 import { agentNotPickedMessage, jobAgentPicked, pickedAgents } from '../agent-pick.js';
 import { claimPendingNotice } from '../agents/pending-change.js';
@@ -2735,6 +2735,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
       if (!scheduled || (manifest as AutomationManifest).target === 'super') return;
       if (superRunQuiet(contextRoot, slug, fireIso)) return;
       const entries = readThreadRun(contextRoot, slug, fireIso);
+      const verified = verifiedRunPosts(entries, fireIso, runPostKey);
       forwardSink.send = buildRoutineForward({
         contextRoot, slug, title: manifest.title, agent: manifest.agent, approvalHash: manifestHash(manifest as AutomationManifest),
         // The run's approved manifest (only an approved one runs): `reply` stamped with his consent.
@@ -2746,19 +2747,27 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
         resultText: params.status === 'ok' && params.document ? params.summary ?? null : null,
         reviewPending: !!params.reviewCardId && !forwardQuestion,
         question: params.reviewCardId ? forwardQuestion : null,
-        scheduled, runId: fireIso, entries, verified: verifiedRunPosts(entries, fireIso, runPostKey),
+        scheduled, runId: fireIso, entries, verified,
         home, log: logFn,
         ...(params.approvalNeeded ? { approvalNeeded: params.approvalNeeded } : {}),
         ...(params.accountWait ? { accountWait: params.accountWait } : {}),
       });
-      // slack-izin-profili C5: the `ok` summary also to the approved groups and channels (`post`).
+      // slack-izin-profili C5: the `ok` summary also to the approved groups and channels (`post`),
+      // with the files the run itself posted (its stamped `automations post --file`, never a file a
+      // thread write from elsewhere added). What did not land is written into the run's thread.
+      const files = [...new Set(entries.filter((e) => verified.has(e.id)).flatMap((e) => e.files ?? []))];
       const posts = buildRoutinePosts({
         contextRoot, slug, title: manifest.title, agent: manifest.agent ?? null, post: (manifest as AutomationManifest).post ?? [],
         status: params.status, summary: params.status === 'ok' && params.document ? params.summary ?? null : null, home, log: logFn,
+        ...(files.length ? { files } : {}),
       });
       if (posts) {
         const fwd = forwardSink.send;
-        forwardSink.send = async () => { if (fwd) await fwd().catch(() => undefined); await posts().catch(() => undefined); };
+        forwardSink.send = async () => {
+          if (fwd) await fwd().catch(() => undefined);
+          const report = await posts().catch(() => null);
+          if (report) noteUndelivered(contextRoot, slug, fireIso, report, 'runner');
+        };
       }
     } catch (err) {
       logFn(`automation "${slug}": telegram forward skipped: ${(err as Error).message}`);

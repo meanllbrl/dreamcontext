@@ -1,7 +1,7 @@
 import { isTaskStepRunOf } from '../../lib/agents/task-delivery.js';
 import { inheritedJobTool } from '../../lib/session-id.js';
 import { Command } from 'commander';
-import { dirname } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { getApp } from '../../lib/apps/registry.js';
@@ -123,6 +123,7 @@ import {
   type ConditionWitness,
 } from '../../lib/automations/registry.js';
 import { postSuperRoutineResult } from '../../lib/automations/post-grants.js';
+import { noteUndelivered } from '../../lib/automations/routine-posts.js';
 import { CONDITION_HELP, conditionEnv, runCondition, visibleScript, conditionWakes } from '../../lib/automations/condition.js';
 import { withConditionValidity } from '../../lib/agents/compose.js';
 import { agentDriven } from '../../lib/agent-filing-guard.js';
@@ -1903,7 +1904,7 @@ export function registerAutomationsCommand(program: Command): void {
     .argument('<slug>', 'Automation slug')
     .argument('<text>', 'What is IMPORTANT about this run, in skimmable markdown (one list item per line)')
     .description('Post to this automation\'s channel (a run calls this about itself)')
-    .option('--file <path>', 'Brain-relative path to attach (repeatable, max 4)', collectFile, [])
+    .option('--file <path>', 'Brain-relative path to attach (repeatable, max 4): it also goes to the routine\'s places (Slack, Telegram) with the text, so put the text and every file in ONE post; a file that does not go is named with why', collectFile, [])
     .option('--kv <pair>', `A key=value summary row (repeatable, max ${THREAD_SUMMARY_MAX_ROWS})`, collectKv, [])
     .option('--run <id>', 'The run this belongs to (default: this run, from the environment)')
     .option('--title <text>', `Threads: the post's title, plain text (at most ${THREADS_TITLE_MAX} characters; the run's first post only)`)
@@ -1935,6 +1936,14 @@ export function registerAutomationsCommand(program: Command): void {
         // the human will read.
         if (opts.kv.length > THREAD_SUMMARY_MAX_ROWS) {
           error(`A summary carries at most ${THREAD_SUMMARY_MAX_ROWS} rows — you gave ${opts.kv.length}.`);
+          process.exitCode = 1;
+          return;
+        }
+        // A file that is not there is refused before anything is written: a post that lists it
+        // would read as sent, in the thread and in every place the result goes.
+        const missing = opts.file.map((f) => f.trim()).filter((f) => f && !existsSync(resolve(root, f)));
+        if (missing.length) {
+          error(`No such file: ${missing.join(', ')} (a --file path is relative to the brain folder, _dream_context/).`);
           process.exitCode = 1;
           return;
         }
@@ -2000,10 +2009,23 @@ export function registerAutomationsCommand(program: Command): void {
         // indistinguishable from one that was never written to.
         const pruned = pruneThreads(root, slug);
         if (pruned > 0) console.log(chalk.dim(`  pruned ${pruned} day file${pruned === 1 ? '' : 's'} past retention.`));
-        // slack-uye-botlari C5: a Super routine's handed-over fire also reaches its places, once.
-        const outward = await postSuperRoutineResult(root, manifest, text);
-        if (outward === 'sent') console.log(chalk.dim("  also sent to this routine's places."));
-        else if (outward === 'failed') console.error(chalk.dim("  not sent to this routine's places."));
+        // slack-uye-botlari C5: a Super routine's handed-over fire also reaches its places, once,
+        // with the post's files. What did not land is said here AND in the thread, never only "sent".
+        const outward = await postSuperRoutineResult(root, manifest, text, { ...(entry.files?.length ? { files: entry.files } : {}) });
+        if (outward.outcome === 'sent') {
+          const missed = noteUndelivered(root, slug, runId, outward.report, 'cli');
+          for (const r of outward.report) {
+            if (r.text && !r.notSent.length) console.log(chalk.dim(`  also sent to ${r.place}${r.sent.length ? ` with ${r.sent.join(', ')}` : ''}.`));
+          }
+          for (const line of missed) console.error(chalk.yellow(`  ${line}`));
+          if (missed.length) process.exitCode = 1;
+        } else if (outward.outcome === 'spent') {
+          console.error(chalk.yellow("  not sent to this routine's places: this run's result already went out with an earlier post (one post per run). Put the text and every --file in ONE post."));
+          if (entry.files?.length) process.exitCode = 1;
+        } else if (outward.outcome === 'failed') {
+          console.error(chalk.yellow("  not sent to this routine's places."));
+          process.exitCode = 1;
+        }
       } catch (err) {
         handleAutomationsError(err);
       }

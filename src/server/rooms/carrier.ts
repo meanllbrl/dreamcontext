@@ -91,7 +91,7 @@ export interface RoomCarrier {
   file(f: { file: UploadFile; photo: boolean }, thread?: string): Promise<RoomFileSent>;
   /** A voice note into the room; false when it did not land. Never called when `voices` is false. */
   voice(v: { caption: string; ogg: Buffer; seconds: number }, thread?: string): Promise<boolean>;
-  /** The carrier sends files and voice notes (Telegram yes, Slack v1 no). */
+  /** The carrier sends files and voice notes (Telegram: a voice note; Slack: an audio file). */
   readonly files: boolean;
   readonly voices: boolean;
 }
