@@ -62,9 +62,9 @@ export function DrawerFactsBridge({ vault, drawerVisible, onFacts }: {
         // Main Super's count, the server's one rule (okunmadi-sayisi C8); absent from an older server.
         publishServerUnread(vault, typeof summary?.mainUnread === 'number' ? summary.mainUnread : null);
       }),
-      // While the drawer is on screen the rows tick: main's count of a project whose pane is not
+      // While the drawer is on screen and the window in front (the drawer's own light-mode policy) the rows tick: main's count of a project whose pane is not
       // mounted has no other event to rise at (a counted reply moves no record kind it watches).
-      () => (drawerVisible && getWindowActivity().visible ? DRAWER_POLL_MS : null),
+      () => (drawerVisible && getWindowActivity().focused ? DRAWER_POLL_MS : null),
     );
     poller.current = p;
     // While the drawer shows, a move of what the rows read re-reads them (this tab may be hidden,
