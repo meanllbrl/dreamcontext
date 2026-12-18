@@ -138,3 +138,22 @@ export function causeNext(c: FailCause | null, fix = 'the app settings'): string
     default: return 'Try once more in a minute; if it fails again, tell the owner it failed and give this reason.';
   }
 }
+
+const VOICE_REASONS: Record<string, string> = {
+  no_key: 'no voice key is set up on this Mac (Settings › Voice)',
+  too_long: 'the text is too long to speak in one voice',
+  nothing_speakable: 'nothing in the text can be spoken',
+  no_ffmpeg: 'ffmpeg is not installed on this Mac',
+  failed: 'the voice could not be made',
+};
+
+/**
+ * Why a spoken summary was not made, in one line an agent can act on: the reason, each cause
+ * (`speakSummary`'s `why`) and the next step. Shared by every place a voice falls back to text
+ * (a room's `room say`, a routine's Slack and Telegram post), so none says only "failed".
+ */
+export function voiceFailureWhy(r: { reason: string; why?: readonly FailCause[] }): string {
+  const words = VOICE_REASONS[r.reason] ?? cleanDetail(r.reason);
+  if (!r.why?.length) return words;
+  return `${words}: ${r.why.map(causeLine).join('; ')}. ${causeNext(decidingCause(r.why), 'Settings › Voice')}`;
+}

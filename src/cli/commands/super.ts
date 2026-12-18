@@ -156,6 +156,8 @@ function print(r: CallResult, verb?: string): void {
     const sent = Array.isArray(result.sent) && result.sent.length ? result.sent.join(', ') : 'nothing';
     process.stderr.write(`NOT SENT: ${parts.join('; ')}. Sent now: ${sent}. A new say of this request posts only what did not go.\n`);
   }
+  // `room say` whose voice went as text: said with why, never a bare "voice" in `sent`.
+  if (result && typeof result.voiceAsText === 'string') process.stderr.write(`VOICE WENT AS TEXT: ${result.voiceAsText}. Its words are in the room as text; do not tell anyone a voice was sent.\n`);
   // A start still waiting for the window is NOT started, and not failed either: said as such.
   if (result && result.started === false && result.pending === true) process.stderr.write(`CHILD NOT STARTED YET: waiting for the window to open it (by ${typeof result.until === 'number' ? new Date(result.until).toLocaleTimeString() : 'its deadline'}); never tell the owner it started\n`);
   else if (result && result.started === false) process.stderr.write(`CHILD DID NOT START: ${String(result.startError)}\n`);

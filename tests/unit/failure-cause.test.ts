@@ -3,7 +3,15 @@
  * redacted piece of its message, and the next step; never a secret.
  */
 import { describe, expect, it } from 'vitest';
-import { causeFromError, causeFromHttp, causeLine, causeNext, decidingCause } from '../../src/lib/failure-cause.js';
+import { causeFromError, causeFromHttp, causeLine, causeNext, decidingCause, voiceFailureWhy } from '../../src/lib/failure-cause.js';
+
+describe('voiceFailureWhy', () => {
+  it('names the reason, each cause and the next step', () => {
+    expect(voiceFailureWhy({ reason: 'no_key' })).toMatch(/Settings › Voice/);
+    const w = voiceFailureWhy({ reason: 'failed', why: [{ step: 'rate_limit', status: 429, detail: 'Too many requests', what: 'fish-audio/s3-pro:free' }] });
+    expect(w).toBe('the voice could not be made: fish-audio/s3-pro:free: rate limited (HTTP 429: Too many requests). Wait a minute, then try once more; if it fails again, tell the owner it is rate limited.');
+  });
+});
 
 describe('failure-cause', () => {
   it('reads the step from the HTTP status and keeps the provider message', () => {
