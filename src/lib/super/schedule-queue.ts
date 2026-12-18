@@ -130,6 +130,11 @@ function readTold(scope: string, home: string): Record<string, number> {
   return out;
 }
 
+/** The tidy keys (`unnamed:<id>`, `copies:<ids>`) already told in this scope (onay-paneli D5). */
+export function toldTidy(scope: string, home: string = homedir()): string[] {
+  return Object.keys(readTold(scope, home)).flatMap((k) => { const m = /^tidy@(.+)#tidy$/.exec(k); return m ? [m[1]] : []; });
+}
+
 export function wasTold(scope: string, key: string, home: string = homedir()): boolean {
   return readTold(scope, home)[key] !== undefined;
 }

@@ -46,6 +46,14 @@ describe('criterion 5: copies are one row, one Review, one approval', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].changed).toBe(true);
     expect(rows[0].keepsWorking).toBeUndefined();
+    // Decline never reaches the three that keep running (owner 2026-11-08).
+    expect(rows[0].running).toEqual(four.slice(1).map((c) => c.slug));
+  });
+
+  it('Decline on a folded row skips every copy that keeps running, and the row says how many run', () => {
+    const band = src('components/sleepy/super/SuperApprovalBand.tsx');
+    expect(band).toMatch(/const running = new Set\(item\.running \?\? \[\]\);\s*for \(const s of item\.slugs\) \{ if \(running\.has\(s\)\) continue;/);
+    expect(band).toContain("t('super.waiting.someRunning')");
   });
 
   it('after a partial approve (a refetch lists fewer copies) the rest are still one row', () => {

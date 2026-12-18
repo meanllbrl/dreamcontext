@@ -21,7 +21,7 @@ let contextRoot: string;
 let home: string;
 const FIRE = new Date('2026-11-10T06:00:00.000Z');
 
-interface Sink { said: string[]; enqueued: Array<{ slug: string; tidy: boolean }>; injected: string[] }
+interface Sink { said: string[]; enqueued: Array<{ slug: string; tidy: boolean; lines?: readonly string[] }>; injected: string[] }
 const sink = (): Sink => ({ said: [], enqueued: [], injected: [] });
 
 function deps(s: Sink, over: Partial<ScheduleDeps> & { bound?: boolean } = {}): ScheduleDeps {
@@ -31,7 +31,7 @@ function deps(s: Sink, over: Partial<ScheduleDeps> & { bound?: boolean } = {}): 
     now: () => FIRE.getTime() + 60_000,
     banner: (_t, b) => { s.said.push(b); },
     superState: async () => ({ enabled: true, session: 'sess-super' }),
-    enqueue: async (_root, slug, _fire, _data, tidy) => { s.enqueued.push({ slug, tidy: !!tidy }); return true; },
+    enqueue: async (_root, slug, _fire, _data, tidy) => { s.enqueued.push({ slug, tidy: !!tidy?.length, ...(tidy?.length ? { lines: tidy } : {}) }); return true; },
     hub: () => (over.bound ? {
       superBindingOfVault: () => ab,
       ownerAway: () => true,
@@ -159,6 +159,24 @@ describe('criterion 3: the title is its name, never the job', () => {
   });
 });
 
+describe('one meaning of copy: folding loses nothing', () => {
+  function sched(slug: string, at: string, extra: Record<string, unknown> = {}): void {
+    createAutomation(contextRoot, { slug, title: 'Kuyruk', days: 'daily', at, prompt: 'Kuyruğu kontrol et', target: 'super', ...extra } as never);
+  }
+  it('other days, a condition, another reply or a few-times job are not copies; the add refusal agrees', async () => {
+    sched('super-is-0900-aaaaaa', '09:00');
+    sched('super-is-1100-bbbbbb', '11:00', { days: ['sat', 'sun'] });
+    sched('super-is-1200-cccccc', '12:00', { condition: 'test -f x' });
+    sched('super-is-1300-dddddd', '13:00', { reply: 'telegram' });
+    expect(scheduleTwins(listAutomations(contextRoot)).size).toBe(0);
+    const s = sink();
+    const weekend = await scheduleVerb(contextRoot, { op: 'add', job: 'Kuyruğu kontrol et', name: 'Hafta sonu', at: '10:00', days: 'sat,sun', reply: 'telegram' }, deps(s));
+    expect(weekend.ok).toBe(true);
+    const few = await scheduleVerb(contextRoot, { op: 'add', job: 'Kuyruğu kontrol et', name: 'Üç sabah', at: '07:00', times: '3' }, deps(s));
+    expect(few.ok).toBe(true);
+  });
+});
+
 describe('criterion 4: unnamed schedules and copies are told once', () => {
   function legacy(slug: string, at: string, job = 'Kuyruğu kontrol et'): void {
     const m = createAutomation(contextRoot, { slug, title: job, days: 'daily', at, prompt: job, target: 'super' });
@@ -189,7 +207,8 @@ describe('criterion 4: unnamed schedules and copies are told once', () => {
     await sweepProject(contextRoot, deps(s));
     due('super-is-0430-bbbbbb');
     await sweepProject(contextRoot, deps(s));
-    expect(s.enqueued).toEqual([{ slug: 'super-is-0245-aaaaaa', tidy: true }, { slug: 'super-is-0430-bbbbbb', tidy: false }]);
+    expect(s.enqueued.map((e) => [e.slug, e.tidy])).toEqual([['super-is-0245-aaaaaa', true], ['super-is-0430-bbbbbb', false]]);
+    expect(s.enqueued[0].lines?.join('\n')).toContain('copies of one job: super-is-0245-aaaaaa, super-is-0430-bbbbbb');
     expect(listScheduleItems(scopeOfContextRoot(contextRoot), home)).toHaveLength(0);
   });
 
@@ -202,6 +221,28 @@ describe('criterion 4: unnamed schedules and copies are told once', () => {
     // Renamed by the Super: tidy now, nothing more to tell.
     expect((await scheduleVerb(contextRoot, { op: 'change', id: 'super-is-0245-aaaaaa', name: 'Kuyruk' }, deps(s))).ok).toBe(true);
     expect(scheduleTidy(listAutomations(contextRoot))).toBeNull();
+  });
+
+  it('named after the note, the copies question is never asked again; nor when another unnamed one comes', async () => {
+    legacy('super-is-0245-aaaaaa', '02:45');
+    legacy('super-is-0430-bbbbbb', '04:30');
+    const s = sink();
+    due('super-is-0245-aaaaaa');
+    await sweepProject(contextRoot, deps(s));
+    expect(s.enqueued[0].lines?.join('\n')).toMatch(/no short name[\s\S]*copies of one job/);
+    for (const id of ['super-is-0245-aaaaaa', 'super-is-0430-bbbbbb']) expect((await scheduleVerb(contextRoot, { op: 'change', id, name: 'Kuyruk' }, deps(s))).ok).toBe(true);
+    legacy('super-is-0900-dddddd', '09:00', 'Yeni iş');
+    due('super-is-0430-bbbbbb');
+    await sweepProject(contextRoot, deps(s));
+    const second = s.enqueued[1].lines?.join('\n') ?? '';
+    expect(second).toContain('no short name (the owner sees the job\'s first words): super-is-0900-dddddd.');
+    expect(second).not.toContain('copies of one job');
+  });
+
+  it('a smaller part of a told set is not news', () => {
+    legacy('super-is-0245-aaaaaa', '02:45');
+    legacy('super-is-0430-bbbbbb', '04:30');
+    expect(scheduleTidy(listAutomations(contextRoot), ['copies:super-is-0245-aaaaaa,super-is-0430-bbbbbb,super-is-0615-cccccc', 'unnamed:super-is-0245-aaaaaa', 'unnamed:super-is-0430-bbbbbb'])).toBeNull();
   });
 });
 

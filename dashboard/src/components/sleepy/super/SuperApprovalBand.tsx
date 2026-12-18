@@ -180,7 +180,8 @@ function ApprovalRow({ item, superId, open, onOpen, onDone }: {
     when,
     item.kind === 'routine' && item.memberTitle !== item.title ? item.memberTitle : null,
     what,
-    item.keepsWorking ? t('super.waiting.keepsRunning') : null,
+    item.keepsWorking ? t('super.waiting.keepsRunning')
+      : item.running?.length ? t('super.waiting.someRunning').replace('{k}', String(item.running.length)).replace('{n}', String(copies)) : null,
   ];
   const toggle = () => {
     // Every opening re-reads: the row stays mounted between openings, so a cached copy would show.
@@ -311,7 +312,9 @@ function RoutineReview({ item, what, superId, onClose, onDone }: ReviewProps) {
         // THE approve every door uses, once per copy, each with the hash of what was shown for it.
         for (const p of plan!) { await approveRoutine.mutateAsync({ slug: p.slug, shownHash: p.shownHash, sessionId }); done += 1; }
       } else {
-        for (const s of item.slugs) { await api.post(`/automations/${encodeURIComponent(s)}/reject`, { sessionId }); done += 1; }
+        // Never a copy that keeps running on its approved version (owner 2026-11-08): only the rest.
+        const running = new Set(item.running ?? []);
+        for (const s of item.slugs) { if (running.has(s)) continue; await api.post(`/automations/${encodeURIComponent(s)}/reject`, { sessionId }); done += 1; }
       }
       onClose();
       onDone(t(decision === 'approved' ? 'super.approvals.approved' : 'super.approvals.declined').replace('{name}', item.title));
@@ -355,7 +358,7 @@ function ReviewFoot({ item, busy, ready, error, onDecide }: {
   return (
     <>
       <div className="super-wait-foot">
-        <span className="super-wait-note">{item.keepsWorking ? t('super.waiting.runsOnApproved') : ''}</span>
+        <span className="super-wait-note">{item.keepsWorking || item.running?.length ? t('super.waiting.runsOnApproved') : ''}</span>
         {/* Declining switches the member off or takes its approval back: never on one that keeps
             working while a newer version waits (owner 2026-11-08). Review and approve only. */}
         {!item.keepsWorking && (

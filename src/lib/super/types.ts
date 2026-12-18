@@ -1249,9 +1249,9 @@ export interface SuperQueueItem {
   fire?: string;
   /** A `schedule` item's condition output (kosullu-otomasyon C6): data the turn fences. */
   conditionData?: string;
-  /** A `schedule` item that carries the once-told tidy note (onay-paneli D5); its lines are read
-   *  from the schedules at delivery, never stored. */
-  tidy?: boolean;
+  /** A `schedule` item that carries the once-told tidy note (onay-paneli D5): its lines, fixed
+   *  when it was queued (what was marked told is what is said). */
+  tidy?: string[];
   /** A `member` item: the kind of the member's item it mirrors (`answers` names that item). */
   of?: MemberItemOf;
   /** An OWN item (K1): its `sessionId` is the record's own session. Only on `question`,

@@ -29,6 +29,9 @@ export interface SuperApproval {
   changed: boolean;
   /** It keeps working on the version the owner approved; only the newer one waits (owner 2026-11-08). */
   keepsWorking?: boolean;
+  /** The copies that keep running on their approved version meanwhile (a routine only): Decline
+   *  never reaches them (owner 2026-11-08), whatever the other copies wait for. */
+  running?: string[];
   /** Every copy this row stands for (onay-paneli D6: copies of one routine are ONE row, ONE
    *  Review, ONE approval, in every state). `[slug]` for a lone item. */
   slugs: string[];
@@ -66,7 +69,7 @@ export function superApprovals(agents: readonly AgentFields[] | undefined, autom
 /**
  * Copies of one routine (the server's `twinGroup`: the same job text) become ONE row: its key is
  * the first copy's, it carries every copy's key and slug, it reads as changed or new if any copy
- * does and as running meanwhile only when every copy does. Never unfolded, whatever differs.
+ * does and as running meanwhile only when every copy does; `running` names the copies that do. Never unfolded, whatever differs.
  */
 function foldCopies(items: SuperApproval[], automations: readonly AutomationFields[] | undefined): SuperApproval[] {
   const groupOf = new Map((automations ?? []).filter((m) => m.twinGroup).map((m) => [m.slug, m.twinGroup as string]));
@@ -83,7 +86,8 @@ function foldCopies(items: SuperApproval[], automations: readonly AutomationFiel
     const head = out[i];
     const slugs = [...head.slugs, ...it.slugs].sort();
     const first = slugs[0];
-    const { keepsWorking: _k, ...lead } = first === head.slug ? head : it;
+    const { keepsWorking: _k, running: _r, ...lead } = first === head.slug ? head : it;
+    const running = [...(head.running ?? []), ...(it.running ?? [])].sort();
     out[i] = {
       ...lead,
       key: `routine:${first}`,
@@ -94,6 +98,7 @@ function foldCopies(items: SuperApproval[], automations: readonly AutomationFiel
       times: { ...head.times, ...it.times },
       change: head.change ?? it.change ?? null,
       ...(head.keepsWorking && it.keepsWorking ? { keepsWorking: true } : {}),
+      ...(running.length ? { running } : {}),
     };
   }
   return out;
@@ -122,7 +127,7 @@ function listApprovals(agents: readonly AgentFields[] | undefined, automations: 
     out.push({
       key: `routine:${m.slug}`, kind: 'routine', slug: m.slug, title: m.title || m.slug,
       memberTitle: nameOf.get(owner) ?? m.agentTitle ?? owner, member: owner, changed: m.approved || changedReason(m.approvalReason),
-      ...(m.approved ? { keepsWorking: true } : {}),
+      ...(m.approved ? { keepsWorking: true, running: [m.slug] } : {}),
       slugs: [m.slug], keys: [`routine:${m.slug}`],
       ...(m.cadenceLabel ? { cadence: m.cadenceLabel } : {}),
       times: { [m.slug]: timesOf(m.schedule) },

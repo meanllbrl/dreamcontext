@@ -33,9 +33,9 @@ import { countEvent, newQueueId, pumpSuper, superVaultName, writeSuper } from '.
 import { agentDisplayName } from '../lib/agent-identity.js';
 import { isRotating } from '../lib/super/fresh-session.js';
 import {
-  claimScheduleFire, listScheduleItems, markTold, releaseScheduleFire, removeScheduleItem, toldKey, wasTold, type ScheduleItem, type ToldWhat,
+  claimScheduleFire, listScheduleItems, markTold, releaseScheduleFire, removeScheduleItem, toldKey, toldTidy, wasTold, type ScheduleItem, type ToldWhat,
 } from '../lib/super/schedule-queue.js';
-import { fireClock, jobKey, scheduleJob, scheduleTidy, scheduleTurnText, scheduleTwins, unnamedSchedule } from '../lib/super/schedule-job.js';
+import { copyIdentity, copyKeyOf, fireClock, jobKey, scheduleJob, scheduleTidy, scheduleTurnText, scheduleTwins, unnamedSchedule } from '../lib/super/schedule-job.js';
 import { isConditionData } from '../lib/automations/condition.js';
 import {
   ONCE_CATCHUP_HOURS, SCHEDULE_SLUG_PREFIX, localDate, onceSlot, readRunLimit, resolveOnceDate, runsLeft, type RunLimit,
@@ -67,7 +67,7 @@ export interface ScheduleDeps {
   /** The Super's on/off and session (tests inject one). */
   superState?: (contextRoot: string) => Promise<{ enabled: boolean; session: string | null }>;
   /** Puts the `schedule` item into the Super inbox and pumps it (tests inject one). */
-  enqueue?: (contextRoot: string, slug: string, fireIso: string, data?: string, tidy?: boolean) => Promise<boolean>;
+  enqueue?: (contextRoot: string, slug: string, fireIso: string, data?: string, tidy?: readonly string[]) => Promise<boolean>;
 }
 
 /** Tells the owner one line about a Super automation: through the Super bot when bound, else a
@@ -203,15 +203,14 @@ async function handOver(contextRoot: string, scope: string, item: ScheduleItem, 
   // A rotating Super (between /clear and its first turn) takes nothing on the owner path: the
   // inbox holds it until the fresh session has read its handoff.
   // Unnamed or copied schedules (D5) ride on this turn, told once per set, marked only once it went.
-  const tidy = scheduleTidy(listAutomations(contextRoot));
-  const tidyKey = tidy ? toldKey('tidy', tidy.key, 'tidy') : null;
-  const tellTidy = !!tidyKey && !wasTold(scope, tidyKey, home);
-  const told = () => { if (tellTidy) markTold(scope, tidyKey!, (deps.now ?? Date.now)(), home); };
+  // The lines are fixed here and travel with the turn, so what is marked told is what is said.
+  const tidy = scheduleTidy(listAutomations(contextRoot), toldTidy(scope, home));
+  const told = () => { for (const k of tidy?.keys ?? []) markTold(scope, toldKey('tidy', k, 'tidy'), (deps.now ?? Date.now)(), home); };
   if (wantsTelegram && bound && !isRotating(session)) {
-    const ref = await hub!.injectText(ab!, hub!.syntheticUpdateId(), scheduleTurnText(item.slug, item.fireIso, job, item.data, post, tellTidy ? tidy!.lines : undefined), session, { kind: 'schedule' });
+    const ref = await hub!.injectText(ab!, hub!.syntheticUpdateId(), scheduleTurnText(item.slug, item.fireIso, job, item.data, post, tidy?.lines), session, { kind: 'schedule' });
     if (ref) { told(); removeScheduleItem(scope, item, home); return true; }
   }
-  const queued = await (deps.enqueue ?? ((root, slug, fireIso, data, withTidy) => enqueueSchedule(root, slug, fireIso, deps, data, withTidy)))(contextRoot, item.slug, item.fireIso, item.data, tellTidy);
+  const queued = await (deps.enqueue ?? ((root, slug, fireIso, data, withTidy) => enqueueSchedule(root, slug, fireIso, deps, data, withTidy)))(contextRoot, item.slug, item.fireIso, item.data, tidy?.lines);
   // The Super went off between the check and the queue: the item stays and waits for it.
   if (!queued) { releaseScheduleFire(scope, item.slug, item.fireIso, home); return false; }
   told();
@@ -220,12 +219,12 @@ async function handOver(contextRoot: string, scope: string, item: ScheduleItem, 
 }
 
 /** The Mac door: a `schedule` item in the Super inbox, delivered when the Super is idle. */
-async function enqueueSchedule(contextRoot: string, slug: string, fireIso: string, deps: ScheduleDeps, data?: string, tidy?: boolean): Promise<boolean> {
+async function enqueueSchedule(contextRoot: string, slug: string, fireIso: string, deps: ScheduleDeps, data?: string, tidy?: readonly string[]): Promise<boolean> {
   let queued = false;
   await writeSuper(contextRoot, (s) => {
     if (!s.enabled || !s.session) return;
     queued = true;
-    s.queue.push({ id: newQueueId(), sessionId: s.session, kind: 'schedule', state: 'pending', createdAt: (deps.now ?? Date.now)(), automation: slug, fire: fireIso, ...(isConditionData(data) && data ? { conditionData: data } : {}), ...(tidy ? { tidy: true } : {}) });
+    s.queue.push({ id: newQueueId(), sessionId: s.session, kind: 'schedule', state: 'pending', createdAt: (deps.now ?? Date.now)(), automation: slug, fire: fireIso, ...(isConditionData(data) && data ? { conditionData: data } : {}), ...(tidy?.length ? { tidy: [...tidy] } : {}) });
     countEvent(s);
   });
   if (!queued) return false;
@@ -523,13 +522,15 @@ export async function scheduleVerb(contextRoot: string, b: Record<string, unknow
     if (headless && reply === 'auto') return bad('invalid_args', 'a --headless job has no Super to follow him: --reply telegram or mac');
     const cond = conditionPatch(b);
     if (typeof cond === 'string') return bad('invalid_args', cond);
-    // One job is one schedule (onay-paneli D2): a recurring copy of an enabled one is refused, its
-    // time goes onto the existing schedule instead. A one-off of the same job is never a copy.
-    if (!timing.onceOn) {
-      const target = headless ? undefined : 'super';
-      const twin = listAutomations(contextRoot).find((o) => o.slug.startsWith(SCHEDULE_SLUG_PREFIX) && o.enabled && !readRunLimit(o).onceOn
-        && jobKey(o.prompt) === jobKey(job) && (o.condition ?? null) === (typeof cond.condition === 'string' ? cond.condition : null)
-        && (o.target === 'super' ? 'super' : undefined) === target);
+    // One job is one schedule (onay-paneli D2): a copy of an enabled recurring one (copyKeyOf: same
+    // text, condition, target, reply and days, no run limit) is refused, its time goes onto the
+    // existing schedule. A one-off, a few-times job or other days is never a copy.
+    if (!timing.onceOn && !timing.maxRuns) {
+      const mine = copyIdentity({
+        job, condition: typeof cond.condition === 'string' ? cond.condition : null, wake: cond.conditionWake !== false,
+        target: headless ? null : 'super', reply: headless ? (reply === 'telegram' ? 'telegram' : null) : (reply ?? 'auto'), days,
+      });
+      const twin = listAutomations(contextRoot).find((o) => copyKeyOf(o) === mine);
       if (twin) {
         return { ...bad('duplicate_job', `this job is already scheduled as ${twin.slug} (${scheduleWhen(twin, readRunLimit(twin))}): add the time to it with \`dreamcontext super schedule change ${twin.slug} --at ${[...weeklyTimes(twin), ...times].join(',')}\``, 409), existing: twin.slug } as ScheduleVerbResult;
       }
