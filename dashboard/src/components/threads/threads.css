@@ -104,6 +104,12 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
 .threads-window .th-main-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .threads-window .th-stream { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
 .threads-window .th-stream-inner { margin-top: auto; padding-bottom: 8px; }
+/* The browser's own scroll anchoring stays off for the lists and their rows (owner 18 Dec, "thread
+   detayını açınca ekran kayıyor"): when a thread panel narrows the feed, WebKit moved the offset
+   itself before the scroll engine could keep the place (`useHoldPlace`). As in the chat pane, the
+   engine's is the only anchoring. */
+.threads-window .th-stream, .threads-window .th-stream-inner, .threads-window .th-stream-inner > *,
+.threads-window .th-pchat-stream, .threads-window .th-pchat-inner, .threads-window .th-pchat-inner > * { overflow-anchor: none; }
 .threads-window .th-empty { margin: 24px 20px; color: var(--color-text-tertiary); font-size: var(--font-size-base); }
 .threads-window .th-failed {
   display: flex; align-items: center; gap: 8px; margin: 12px 20px 0; padding: 8px 12px; border-radius: var(--radius-md);

@@ -23,6 +23,9 @@ import {
   scrollByPx,
   setScrollTop,
   viewEdgeOf,
+  captureRowAnchor,
+  heldTop,
+  boxChanged,
   type DragDismissState,
 } from '../../dashboard/src/hooks/useChatScroller';
 import { answerAfterOwn } from '../../dashboard/src/components/sleepy/super/superScroll';
@@ -409,5 +412,37 @@ describe('after his send a phone stays at the bottom until the answer\'s start (
   it('only the phone takes it; a computer keeps rule C (his own message)', () => {
     const pane = read('dashboard/src/components/sleepy/ChatPane.tsx');
     expect(pane).toMatch(/if \(scrollMirrorsWait\(\) && own >= 0\) \{\s*i = answerAfterOwn\(rows\.length, own\);\s*if \(i < 0\) return null;\s*\} else i = ownAnchorIndex\(spans, own, el\.clientHeight, RAIL_CLEARANCE\);/);
+  });
+});
+
+describe('a Threads list keeps its place when its box changes (owner 18 Dec: "thread detayını açınca ekran kayıyor")', () => {
+  it('the row he was on goes back to the height he saw it at', () => {
+    // A panel opened: his row moved 300 px down the content (the posts above it wrapped longer).
+    expect(heldTop(1000, 40, 340)).toBe(1300);
+    expect(heldTop(1000, 40, 40)).toBe(1000);
+    expect(heldTop(10, 200, 0)).toBe(0);
+  });
+  it('the reader\'s row is the first one whose bottom is below the view\'s top', () => {
+    const row = (top: number, bottom: number) => ({ getBoundingClientRect: () => ({ top, bottom }) });
+    const rows = [row(-300, 80), row(80, 180), row(180, 400)];
+    const el = { firstElementChild: { children: rows }, getBoundingClientRect: () => ({ top: 100 }) } as unknown as HTMLElement;
+    const a = captureRowAnchor(el);
+    expect(a?.row).toBe(rows[1]);
+    expect(a?.offset).toBe(-20);
+    const empty = { firstElementChild: { children: [] }, getBoundingClientRect: () => ({ top: 0 }) } as unknown as HTMLElement;
+    expect(captureRowAnchor(empty)).toBeNull();
+  });
+  it('a scroll that comes with a box of another size is the layout\'s, not his (WebKit fires it before the observer)', () => {
+    expect(boxChanged({ w: 1171, h: 700 }, 611, 700)).toBe(true);
+    expect(boxChanged({ w: 1171, h: 700 }, 1171, 700)).toBe(false);
+    expect(boxChanged(null, 611, 700)).toBe(false);
+    expect(read('dashboard/src/hooks/useChatScroller.ts')).toContain('if (!el || !noteAnchor(true)) return;');
+    expect(read('dashboard/src/components/threads/threads.css')).toMatch(/\.th-stream-inner > \*,[\s\S]{0,140}overflow-anchor: none;/);
+  });
+  it('both Threads lists get it through the one opening hook, which notes the row after its own writes', () => {
+    const hook = read('dashboard/src/hooks/useChatScroller.ts');
+    expect(hook).toContain('const noteAnchor = useHoldPlace(ref, atBottom);');
+    expect(hook).toMatch(/ro\.observe\(el\);\s*if \(el\.firstElementChild\) ro\.observe\(el\.firstElementChild\);/);
+    expect(hook).toMatch(/if \(atBottom\.current\) followBottom\(el, \{ drawn: true \}\);\s*noteAnchor\(\);/);
   });
 });
