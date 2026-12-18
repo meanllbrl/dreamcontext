@@ -10,6 +10,7 @@ import { checkApproval } from '../automations/registry.js';
 import { postOf, type AutomationManifest } from '../automations/types.js';
 import { randomBytes } from 'node:crypto';
 import { isConditionData } from '../automations/condition.js';
+import { SCHEDULE_SLUG_PREFIX } from './schedule-limit.js';
 
 export const SCHEDULE_TURN_PREFIX = '[super schedule]';
 
@@ -63,6 +64,59 @@ export function quotedJob(job: string): string {
 }
 
 /** The Telegram-side turn (the Mac side is a `schedule` line inside a `[super events]` batch). */
-export function scheduleTurnText(slug: string, fireIso: string, job: string, data?: string, post?: readonly string[]): string {
-  return [`${SCHEDULE_TURN_PREFIX} automation=${slug} at=${fireClock(fireIso)}`, `job: ${quotedJob(job)}`, ...schedulePostLines(slug, post), ...scheduleDataLines(data), SCHEDULE_LINE].join('\n');
+export function scheduleTurnText(slug: string, fireIso: string, job: string, data?: string, post?: readonly string[], tidy?: readonly string[]): string {
+  return [`${SCHEDULE_TURN_PREFIX} automation=${slug} at=${fireClock(fireIso)}`, `job: ${quotedJob(job)}`, ...schedulePostLines(slug, post), ...scheduleDataLines(data), ...(tidy ?? []), SCHEDULE_LINE].join('\n');
+}
+
+// ─── Names and copies (onay-paneli D5, D6) ────────────────────────────────────
+
+/** A job's text as copies are compared: trimmed, whitespace folded, case-folded. */
+export function jobKey(job: string): string {
+  return job.trim().replace(/\s+/g, ' ').toLocaleLowerCase('tr');
+}
+
+/** A schedule whose title is only its job's opening words (the default before `--name`). */
+export function unnamedSchedule(m: Pick<AutomationManifest, 'title' | 'prompt'>): boolean {
+  const job = m.prompt.trim();
+  const title = m.title.trim();
+  return title === job || title === `${job.slice(0, 59)}…`;
+}
+
+/**
+ * Copies of one job among the Super's schedules: each copy's slug → the first slug (sorted) of
+ * its group. A schedule with no copy is absent. The same job text is the same job (D6).
+ */
+export function scheduleTwins(ms: readonly Pick<AutomationManifest, 'slug' | 'prompt'>[]): Map<string, string> {
+  const groups = new Map<string, string[]>();
+  for (const m of ms) {
+    if (!m.slug.startsWith(SCHEDULE_SLUG_PREFIX)) continue;
+    const k = jobKey(m.prompt);
+    if (!k) continue;
+    groups.set(k, [...(groups.get(k) ?? []), m.slug]);
+  }
+  const out = new Map<string, string>();
+  for (const slugs of groups.values()) {
+    if (slugs.length < 2) continue;
+    const first = [...slugs].sort()[0];
+    for (const s of slugs) out.set(s, first);
+  }
+  return out;
+}
+
+/**
+ * What the Super is told once about its schedules that have no own name or are copies of one job
+ * (existing installs, D5): the key the told-ledger keeps (the sorted ids, so a new set is news
+ * again and the same set never is) and the lines its turn carries. Null when all are tidy.
+ */
+export function scheduleTidy(ms: readonly AutomationManifest[]): { key: string; lines: string[] } | null {
+  const own = ms.filter((m) => m.slug.startsWith(SCHEDULE_SLUG_PREFIX));
+  const unnamed = own.filter((m) => unnamedSchedule(m)).map((m) => m.slug).sort();
+  const twins = scheduleTwins(own);
+  const groups = new Map<string, string[]>();
+  for (const [slug, first] of twins) groups.set(first, [...(groups.get(first) ?? []), slug].sort());
+  if (!unnamed.length && !groups.size) return null;
+  const lines = ['tidy (told once): some of your schedules need tidying; do this before the job above, in passing.'];
+  if (unnamed.length) lines.push(`  no short name (the owner sees the job's first words): ${unnamed.join(', ')}. Name each yourself, 2-5 words in his language, with \`dreamcontext super schedule change <id> --name "<name>"\`: cosmetic, never a question to him.`);
+  for (const ids of groups.values()) lines.push(`  copies of one job: ${ids.join(', ')}. Ask him in one line whether to fold them into one schedule; only on his yes, \`change ${ids[0]} --at <every time, comma list>\` and \`cancel\` the others.`);
+  return { key: [...unnamed, ...[...groups.values()].flat()].sort().join(','), lines };
 }

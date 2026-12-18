@@ -113,7 +113,8 @@ export function listScheduleScopes(home: string = homedir()): string[] {
 
 // ─── The told-ledger ─────────────────────────────────────────────────────────
 
-export type ToldWhat = 'missed' | 'off' | 'unapproved' | 'no-bot' | 'delivered' | 'failed';
+/** `tidy`: the once-told note about unnamed or copied schedules (onay-paneli D5), kept for good. */
+export type ToldWhat = 'missed' | 'off' | 'unapproved' | 'no-bot' | 'delivered' | 'failed' | 'tidy';
 
 export function toldKey(slug: string, fireIso: string, what: ToldWhat): string {
   return `${slug}@${fireIso}#${what}`;
@@ -138,7 +139,8 @@ export function markTold(scope: string, key: string, now = Date.now(), home: str
   const told = readTold(scope, home);
   if (told[key] !== undefined) return false;
   const kept: Record<string, number> = {};
-  for (const [k, at] of Object.entries(told)) if (now - at < TOLD_KEEP_MS) kept[k] = at;
+  // A tidy note is told once, ever (never again two weeks later); fire notices age out.
+  for (const [k, at] of Object.entries(told)) if (now - at < TOLD_KEEP_MS || k.endsWith('#tidy')) kept[k] = at;
   kept[key] = now;
   writeTelegramJson(join(scheduleDir(scope, home), 'told.json'), { v: 1, told: kept }, home);
   return true;
