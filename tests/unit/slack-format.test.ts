@@ -7,14 +7,23 @@ const md = (s: string) => markdownToSlack(s);
 
 describe('markdownToSlack (slack-bicim)', () => {
   it('bold, italic, strike', () => {
-    expect(md('**kalın** ve *italik* ve _italik_ ve ~~çizik~~')).toBe('*kalın* ve _italik_ ve _italik_ ve ~çizik~');
+    expect(md('**kalın** ve *italik* ve _italik_ ve ~~çizik~~')).toBe('*kalın* ve *italik* ve _italik_ ve ~çizik~');
     expect(md('__kalın__')).toBe('*kalın*');
+    // The 18 Dec report: a Slack-style star label and a starred paragraph must stay bold, never slant.
+    expect(md('- *17 Ara tam gün (UTC):* düşük\n\n*Kısmen. Düşüşün çoğu iOS kaynaklı, kalanı Android ve web tarafında.*'))
+      .toBe('• *17 Ara tam gün (UTC):* düşük\n\n*Kısmen. Düşüşün çoğu iOS kaynaklı, kalanı Android ve web tarafında.*');
+    // A whole sentence wrapped in underscores is not drawn italic; a short stress still is.
+    expect(md('_Kısmen. Düşüşün çoğu iOS kaynaklı, kalanı Android ve web tarafında görüldü._')).toBe('Kısmen. Düşüşün çoğu iOS kaynaklı, kalanı Android ve web tarafında görüldü.');
+    expect(md('bu _çok_ önemli')).toBe('bu _çok_ önemli');
+    // A link's address is never touched by a mark rule.
+    expect(md('[a](https://e.com/_reports/2026/december/weekly-summary-for-the-whole-team-final_)'))
+      .toBe('<https://e.com/_reports/2026/december/weekly-summary-for-the-whole-team-final_|a>');
     expect(md('***ikisi***')).toBe('*_ikisi_*');
   });
   it('a mark touching a Turkish suffix keeps its boundary', () => {
     expect(md("**DAU**'da")).toBe("*DAU*'da");
     expect(md('**DAU**lar')).toBe(`*DAU*${ZW}lar`);
-    expect(md('*önemli*dir')).toBe(`_önemli_${ZW}dir`);
+    expect(md('*önemli*dir')).toBe(`*önemli*${ZW}dir`);
   });
   it('a heading keeps a # that is part of a word', () => {
     expect(md('## Neden C#')).toBe('*Neden C#*');
