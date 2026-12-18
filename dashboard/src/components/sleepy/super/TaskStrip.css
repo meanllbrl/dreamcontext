@@ -362,6 +362,8 @@
    One row atom for everything (WaitingRow): a neutral icon tile, the name, one meta line, Review.
    No warning tint, no check mark; the only filled button is Approve, inside an open Review. */
 .super-wait-top { max-height: 40%; overflow: hidden; }
+/* An open Review shows its text and Approve whole (approved drawing a-dark-review): the band grows. */
+.super-wait-top:has(.super-wait-row[data-open='true']) { max-height: 75%; }
 .super-wait {
   display: flex;
   flex-direction: column;

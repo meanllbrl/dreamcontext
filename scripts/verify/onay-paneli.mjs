@@ -178,6 +178,12 @@ async function main() {
     ok('P2 Approve comes on once every copy is read fresh', await until(page, async () => approve.isEnabled().catch(() => false), 15000));
     ok('P2 one text drawn for three identical copies', (await copyRow.locator('[data-testid="super-approval-version"]').count()) === 1, String(await copyRow.locator('[data-testid="super-approval-version"]').count()));
     ok('P2 the only filled button is Approve', (await band.locator('.agent-btn--primary').count()) === 1);
+    await page.waitForTimeout(500);
+    {
+      const a = await approve.boundingBox();
+      const list = await band.locator('.super-wait-list').boundingBox();
+      ok('P2 Approve is in view inside the band once Review opens', !!a && !!list && a.y >= list.y && a.y + a.height <= list.y + list.height + 1, JSON.stringify([a, list]));
+    }
     await shot(page, '1280-dark-review');
     await copyRow.locator('.super-wait-review').click();
 
@@ -208,7 +214,12 @@ async function main() {
     ok('P4 the Super set a one-off schedule', await until(page, async () => reports().some((r) => r.kind === 'scheduled'), 30000));
     const sched = reports().find((r) => r.kind === 'scheduled');
     ok('P4 schedule add went through', sched?.status === 0, JSON.stringify(sched));
-    ok('P4 its first schedule turn carried the tidy note and it named the copies', await until(page, async () => reports().some((r) => r.kind === 'tidied'), 200000),
+    // On a Mac the automations clock fires the job (launchd runs `automations tick`); here the check runs it.
+    let lastTick = 0;
+    ok('P4 its first schedule turn carried the tidy note and it named the copies', await until(page, async () => {
+      if (Date.now() - lastTick > 15000) { lastTick = Date.now(); dc(['automations', 'tick']); }
+      return reports().some((r) => r.kind === 'tidied');
+    }, 200000),
       JSON.stringify(reports().filter((r) => r.kind === 'events').map((r) => r.text.slice(0, 400))));
     const tidied = reports().find((r) => r.kind === 'tidied');
     ok('P4 the note named exactly the three copies', JSON.stringify([...(tidied?.ids ?? [])].sort()) === JSON.stringify([...copySlugs].sort()), JSON.stringify(tidied?.ids));
@@ -217,6 +228,7 @@ async function main() {
       await copyRow.innerText().catch(() => ''));
     ok('P4 still waiting (a name never approves)', (await Promise.all(copySlugs.map(routine))).every((r) => r?.approved === false));
     await applyTheme(page, 'dark');
+    await page.waitForTimeout(600);
     await shot(page, '1280-dark-named');
 
     // P5
@@ -228,7 +240,16 @@ async function main() {
       await btn.click();
       return until(page, async () => (await row.count()) === 0, 15000);
     };
-    ok('P5 Decline scout (inside Review)', await decide('agent:scout', 'decline'));
+    // Scout keeps working on its approved version while the edit waits: no Decline there (owner 2026-11-08).
+    ok('P5 a member that keeps working has no Decline', await (async () => {
+      const row = band.locator('.super-wait-row[data-super-approval~="agent:scout"]');
+      await row.locator('.super-wait-review').click();
+      await until(page, async () => row.locator('[data-testid="super-approval-approve"]').isEnabled().catch(() => false), 15000);
+      const none = (await row.locator('[data-testid="super-approval-decline"]').count()) === 0;
+      await row.locator('.super-wait-review').click();
+      return none;
+    })());
+    ok('P5 Approve scout', await decide('agent:scout', 'approve'));
     ok('P5 Approve gantt', await decide('agent:gantt', 'approve'));
     ok('P5 Approve sabah-ozeti', await decide('routine:sabah-ozeti', 'approve'));
     ok('P5 Approve haftalik-rapor', await decide('routine:haftalik-rapor', 'approve'));

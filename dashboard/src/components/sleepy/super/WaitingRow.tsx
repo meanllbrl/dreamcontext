@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 
 /**
@@ -28,9 +28,17 @@ export function WaitingRow({ icon, name, meta, open, onToggle, keys, testId, rev
   extra?: Record<string, string>;
 }) {
   const { t } = useI18n();
+  const rowRef = useRef<HTMLDivElement>(null);
+  // An opened Review comes into view inside the band's own scroll (never the page's).
+  useEffect(() => {
+    if (!open) return undefined;
+    const id = requestAnimationFrame(() => rowRef.current?.scrollIntoView?.({ block: 'nearest' }));
+    return () => cancelAnimationFrame(id);
+  }, [open]);
   const parts = meta.filter((m): m is string => typeof m === 'string' && m.length > 0);
   return (
     <div
+      ref={rowRef}
       className="super-wait-row"
       data-open={open ? 'true' : undefined}
       data-super-approval={keys?.length ? keys.join(' ') : undefined}
