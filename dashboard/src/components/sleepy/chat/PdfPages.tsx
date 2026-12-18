@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
+import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
 
 /**
  * The phone's own PDF reader (owner 2026-12-18, an iPhone screen recording of a report PDF).
@@ -197,9 +197,11 @@ export function PdfPages({ src, label, onError }: { src: string; label: string; 
     setZoom(to);
   }, []);
 
-  // Pinch. The fingers are read as touches on the scroller: a pointer stream is
-  // cancelled by the native scroll. The touchmove that stops the browser is attached only while two
-  // fingers are down, so a plain scroll never waits on the main thread.
+  // Pinch. The fingers are read as touches on the scroller: a pointer stream is cancelled by the
+  // native scroll. The non-passive touchmove is there from the start (WebKit decides a touch
+  // sequence's passivity when it begins, so one added mid-gesture could not stop the scroll); it
+  // returns at once for one finger, and the drawing runs in pdf.js's short slices, so a scroll
+  // never waits long on it.
   useEffect(() => {
     const el = scrollRef.current;
     const column = columnRef.current;
@@ -226,7 +228,6 @@ export function PdfPages({ src, label, onError }: { src: string; label: string; 
       column.style.transform = `translate(${pinch.dx}px, ${pinch.dy}px) scale(${pinch.k})`;
     };
     const endPinch = () => {
-      el.removeEventListener('touchmove', onMove);
       if (!pinch) return;
       const p = pinch;
       pinch = null;
@@ -241,12 +242,12 @@ export function PdfPages({ src, label, onError }: { src: string; label: string; 
       pinch = { d0: s.d || 1, ox: el.scrollLeft + s.x, oy: el.scrollTop + s.y, sx: s.x, sy: s.y, k: 1, dx: 0, dy: 0 };
       column.style.transformOrigin = `${pinch.ox}px ${pinch.oy}px`;
       column.setAttribute('data-pinching', 'true');
-      el.addEventListener('touchmove', onMove, { passive: false });
     };
     const onEnd = (e: TouchEvent) => { if (pinch && e.touches.length < 2) endPinch(); };
     // WebKit's own gesture events: this surface zooms itself, the app never does.
     const stopGesture = (e: Event) => { if (e.cancelable) e.preventDefault(); };
     el.addEventListener('touchstart', onStart, { passive: true });
+    el.addEventListener('touchmove', onMove, { passive: false });
     el.addEventListener('touchend', onEnd);
     el.addEventListener('touchcancel', endPinch);
     el.addEventListener('gesturestart', stopGesture, { passive: false });
@@ -314,33 +315,41 @@ function PdfPage({ doc, index, width, height, draw }: { doc: PDFDocumentProxy; i
     }
     let cancelled = false;
     let task: RenderTask | null = null;
+    let off: HTMLCanvasElement | null = null;
+    let held: PDFPageProxy | null = null;
     // A zoom just changed: wait a beat, so a burst of commits draws once.
     const timer = window.setTimeout(() => {
       void doc.getPage(index + 1).then((page) => {
         if (cancelled) return;
+        held = page;
         const base = page.getViewport({ scale: 1 });
         const ratio = renderRatio(width, height, window.devicePixelRatio || 1);
         const viewport = page.getViewport({ scale: (width / base.width) * ratio });
         // Draw off screen, then swap: the old picture stays up while the sharper one is made.
-        const off = document.createElement('canvas');
+        off = document.createElement('canvas');
         off.width = Math.floor(viewport.width);
         off.height = Math.floor(viewport.height);
         task = page.render({ canvas: off, viewport });
         return task.promise.then(() => {
-          if (cancelled) return;
+          if (cancelled || !off) return;
           canvas.width = off.width;
           canvas.height = off.height;
           canvas.getContext('2d')?.drawImage(off, 0, 0);
-          off.width = 0;
-          off.height = 0;
           setDrawn(true);
         });
-      }).catch(() => { /* cancelled or a broken page: it stays blank, the rest still draw */ });
+      }).catch(() => { /* cancelled or a broken page: it stays blank, the rest still draw */ }).finally(() => {
+        release(off);
+        off = null;
+        // The decoded images and operator list stay in pdf.js until the page is cleaned up: a
+        // scanned PDF would grow without bound as it scrolls (iOS closes a tab that holds too much).
+        held?.cleanup();
+      });
     }, drawnOnce(canvas) ? 120 : 0);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
       task?.cancel();
+      release(off);
     };
   }, [doc, index, width, height, draw]);
 
@@ -349,6 +358,12 @@ function PdfPage({ doc, index, width, height, draw }: { doc: PDFDocumentProxy; i
       <canvas ref={canvasRef} className="pdf-page-canvas" aria-hidden />
     </div>
   );
+}
+
+function release(canvas: HTMLCanvasElement | null): void {
+  if (!canvas) return;
+  canvas.width = 0;
+  canvas.height = 0;
 }
 
 function drawnOnce(canvas: HTMLCanvasElement): boolean {

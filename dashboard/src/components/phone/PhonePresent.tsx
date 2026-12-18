@@ -209,6 +209,7 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
     let busy = false;
     let timer: number | null = null;
     let scroller: HTMLElement | null = null;
+    let target: EventTarget | null = null;
     const shownSlide = () => trackRef.current?.querySelector<HTMLElement>(':scope > section:not([data-place])') ?? null;
     const shownFrame = () => shownSlide()?.querySelector<HTMLIFrameElement>('iframe') ?? null;
     const z = createSlideZoom({
@@ -251,6 +252,18 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
         node = node.parentElement;
       }
       return null;
+    };
+    /** Whether something under the finger still scrolls sideways in the swipe's direction (a PDF
+     *  zoomed in its own reader): then the swipe is that scroll, and turns the page only at its edge. */
+    const scrollsSideways = (el: EventTarget | null, dx: number): boolean => {
+      let node = el instanceof HTMLElement ? el : null;
+      while (node && node !== stage) {
+        if (node.scrollWidth > node.clientWidth + 1 && /(auto|scroll)/.test(getComputedStyle(node).overflowX)) {
+          if (dx < 0 ? node.scrollLeft < node.scrollWidth - node.clientWidth - 1 : node.scrollLeft > 0) return true;
+        }
+        node = node.parentElement;
+      }
+      return false;
     };
     const move = (x: number, y: number, ms: number) => {
       const tr = trackRef.current;
@@ -295,6 +308,7 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
       mode = null;
       tracking = true;
       scroller = scrollerOf(e.target);
+      target = e.target;
     };
     const onMove = (e: TouchEvent) => {
       if (z.active()) {
@@ -311,7 +325,7 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
       if (mode === null) {
         if (Math.abs(dx) < PAGE_SLOP_PX && Math.abs(dy) < PAGE_SLOP_PX) return;
         const sideways = Math.abs(dx) > Math.abs(dy);
-        if (sideways && live.current.n >= 2) mode = 'x';
+        if (sideways && live.current.n >= 2 && !scrollsSideways(target, dx)) mode = 'x';
         else if (!sideways && dy > 0 && (!scroller || scroller.scrollTop <= 0)) mode = 'y';
         else { tracking = false; return; }
       }
