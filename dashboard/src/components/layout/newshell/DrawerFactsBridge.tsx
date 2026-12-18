@@ -5,7 +5,7 @@ import { useAgentFeed, useAutomations } from '../../../hooks/useAutomations';
 import { identitiesOf, membersOf } from '../../../hooks/useDrawerProjects';
 import { AGENT_SURFACE_EXPANDED_EVENT } from '../../../lib/agentSettings';
 import { DRAWER_SURFACE_EVENT, type DrawerSurfaceState } from '../../../lib/drawerIntents';
-import { onWindowActivity } from '../../../lib/windowActivity';
+import { getWindowActivity, onWindowActivity } from '../../../lib/windowActivity';
 import { startPulsedPoll, type PulsedPoll } from '../../../lib/pulsedPoll';
 import { buildRoster, ekipPulseKey, type EkipSummary, type TeamAgent } from '../../aiteam/teamModel';
 import { useVaultSuperRecords } from '../../sleepy/super/superRecordStore';
@@ -62,7 +62,9 @@ export function DrawerFactsBridge({ vault, drawerVisible, onFacts }: {
         // Main Super's count, the server's one rule (okunmadi-sayisi C8); absent from an older server.
         publishServerUnread(vault, typeof summary?.mainUnread === 'number' ? summary.mainUnread : null);
       }),
-      () => null,
+      // While the drawer is on screen the rows tick: main's count of a project whose pane is not
+      // mounted has no other event to rise at (a counted reply moves no record kind it watches).
+      () => (drawerVisible && getWindowActivity().visible ? DRAWER_POLL_MS : null),
     );
     poller.current = p;
     // While the drawer shows, a move of what the rows read re-reads them (this tab may be hidden,
@@ -76,6 +78,9 @@ export function DrawerFactsBridge({ vault, drawerVisible, onFacts }: {
     const offSeen = rereadOnMemberSeen(vault, () => p.poke());
     return () => { p.stop(); if (poller.current === p) poller.current = null; offFocus(); offSeen(); offMoves(); };
   }, [api, drawerVisible, agentSet, vault]);
+  // The server count dies with the reader that keeps it fresh: an evicted or closed project falls
+  // back to its pane's count (none), never a stale number on the drawer, rail or tabs.
+  useEffect(() => () => publishServerUnread(vault, null), [vault]);
   const firstPulse = useRef(true);
   useEffect(() => {
     // The mount's own read already covers the first key.
