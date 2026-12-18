@@ -73,7 +73,7 @@ import { escapeHtml, markedOnly, redactSecrets, showsAsWritten, splitReplySectio
 import { SILENT, cardAbout, closedCardHtml, jobStatusHtml, noticeHtml, permissionHtml, voiceEchoHtml, type NoticeKind } from '../../lib/telegram/system-lines.js';
 import {
   API_DOWN_LINE, HELD_CAP_MS, limitLine, limitTextReset, nextOccurrence, resetClock, NOTICE_ONCE_MS, OWNER_ACTIVE_MS, TEXT_GRACE_MS, agendaPinHtml, asksForText, dayOf, isApiErrorText, isNight,
-  mergeHeld, nightDigestMarkdown, picturesOnly, statusBlocks, voiceFromText, chatterRemains, isOnlyMarks, type StatusBlock,
+  mergeHeld, nightDigestMarkdown, statusBlocks, voiceDayAnswer, voiceOffMark, chatterRemains, isOnlyMarks, type StatusBlock,
 } from './sade.js';
 import { formatAskCardMessages, formatAskQuestionHtml, withDrawingNotes } from '../../lib/telegram/ask-format.js';
 import { appendAskLog } from './ask-log.js';
@@ -1578,13 +1578,17 @@ export class TelegramHub implements TelegramHubApi {
   }
 
   /** `sendAnswer`, also saying whether a voice was sent (its block, or a voice day's own words). */
-  private async sendAnswerSpoken(...[ab, md, sessionId, reply, blocks, replyRefs = []]: Parameters<TelegramHub['sendAnswer']>): Promise<{ landed: boolean; voiced: boolean }> {
+  private async sendAnswerSpoken(...[ab, raw, sessionId, reply, blocks, replyRefs = []]: Parameters<TelegramHub['sendAnswer']>): Promise<{ landed: boolean; voiced: boolean; voiceOff: boolean }> {
+    // The Super's own off switch (`<!-- voice:off -->`): he asked for text in words the matcher
+    // missed; the voice day ends before this answer goes, so this answer is text already.
+    const { text: md, off: voiceOff } = voiceOffMark(raw);
+    if (voiceOff) this.voiceDays.delete(ab.key);
     let { text, voice } = voiceAnswer(md);
     // A voice day (he asked for voice there today): an answer with no block speaks its own words,
-    // its one bold line beside it (Doc 2026-11-21, item 7).
+    // its bold line and every web link beside it (Doc 2026-11-21, item 7; a voice never says a link).
     if (!voice && this.voiceDayOn(ab)) {
-      const spoken = voiceFromText(text);
-      if (spoken) { voice = spoken.voice; text = `**${spoken.line.replace(/\*/g, '')}**${picturesOnly(text)}`; }
+      const spoken = voiceDayAnswer(text);
+      if (spoken) { voice = spoken.voice; text = spoken.text; }
     }
     let landed = false;
     // The result and its pictures as one message (owner 2026-11-25, "sonuç albümün yazısı"): only
@@ -1592,10 +1596,10 @@ export class TelegramHub implements TelegramHubApi {
     const album = text.trim() && blocks === 'hub' && this.answerAlbum && !this.replyParamsFor(ab, reply?.answers)
       ? await this.answerAlbum(ab, text, sessionId ?? '').catch(() => null) : null;
     if (album !== null) {
-      if (reply) this.noteReply(ab, album, { ref: reply.ref, quote: reply.quote === md ? text : reply.quote ?? text, from: 'super' });
+      if (reply) this.noteReply(ab, album, { ref: reply.ref, quote: reply.quote === raw ? text : reply.quote ?? text, from: 'super' });
       landed = true;
     } else if (text.trim()) {
-      await this.sendMarkdown(ab, text, reply ? { ...reply, quote: reply.quote === md ? text : reply.quote } : undefined, blocks, 'answer');
+      await this.sendMarkdown(ab, text, reply ? { ...reply, quote: reply.quote === raw ? text : reply.quote } : undefined, blocks, 'answer');
       landed = true;
     }
     if (text.trim() && album === null) await this.answerExtras?.(ab, text, sessionId ?? '').catch(() => {});
@@ -1606,7 +1610,7 @@ export class TelegramHub implements TelegramHubApi {
       });
       landed = spoke || landed;
     }
-    return { landed, voiced: !!voice };
+    return { landed, voiced: !!voice, voiceOff };
   }
 
   /** `sendAnswer` for a Super text of these turns: once it returns, an answer that had a voice to
@@ -1614,7 +1618,8 @@ export class TelegramHub implements TelegramHubApi {
    *  (the voice reply lands its voice or its line + text; a text send that throws never reached
    *  it), read at turn end. */
   private async answerFor(turns: readonly TgTurn[], ...args: Parameters<TelegramHub['sendAnswer']>): Promise<boolean> {
-    const { landed, voiced } = await this.sendAnswerSpoken(...args);
+    const { landed, voiced, voiceOff } = await this.sendAnswerSpoken(...args);
+    if (voiceOff) for (const t of turns) t.wantsVoice = false;
     if (voiced) {
       for (const t of turns) t.voiced = true;
       const sid = args[2];
