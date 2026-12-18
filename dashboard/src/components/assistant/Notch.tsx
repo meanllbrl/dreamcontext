@@ -1862,8 +1862,8 @@ export function Notch() {
           session={session}
           actions={actions}
           modelConfig={modelConfig}
-          model={session.model || modelConfig.defaultModel}
-          effort={session.effort || modelConfig.defaultEffort}
+          model={session.model}
+          effort={session.effort}
           mode="assistant"
           permissionMode={autonomy === 'bypass' ? 'bypass' : 'auto'}
           canSignInInApp={false}
