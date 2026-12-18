@@ -96,7 +96,9 @@ function setup() {
   if (!rText.includes('"rutin calisti" to your thread.')) throw new Error('the routine job text moved');
   writeFileSync(rPath, rText.replace('"rutin calisti" to your thread.', '"rutin calisti" to your thread, weekends too.'));
   const list = dc(['agents', 'list']).stdout;
-  if (!/needs approval/.test(list)) throw new Error(`the member should need approval:\n${list}`);
+  // A member a teammate edited keeps running on its approved version while the edit waits (owner
+  // 2026-11-08): the list says `may run`, and the edit waits on the owner's screen all the same.
+  if (!new RegExp(`${MEMBER}\\b`).test(list)) throw new Error(`the member should be listed:\n${list}`);
 }
 
 async function handOver(page, base) {
@@ -177,7 +179,10 @@ async function main() {
     const eventsLate = reports().filter((r) => r.kind === 'events').length;
     ok('A6 Approve comes on once the fresh read lands', await pick('agent:gantt'));
     await detail.locator('[data-testid="super-approval-approve"]').click();
-    ok('A6 the last decision closes the dialog', await until(page, async () => (await dialog.count()) === 0, 15000));
+    // Gantt's edit can also put its bound routine back in line: the dialog then moves on to it, else closes.
+    ok('A6 the member leaves the dialog (it closes, or moves on to what else waits)', await until(page, async () => (await dialog.count()) === 0 || (await item('agent:gantt').count()) === 0, 15000),
+      await dialog.innerText().catch(() => 'closed'));
+    console.log(`A6 after: ${(await dialog.count()) ? `still open on: ${await dialog.locator('.super-wd-item').allInnerTexts()}` : 'closed'}`);
     ok('A6 the Super hears the member YES', await until(page, async () => reports().filter((r) => r.kind === 'events').slice(eventsLate)
       .some((r) => r.text.includes('event=automation member=gantt decision=approved')), 30000),
       JSON.stringify(reports().filter((r) => r.kind === 'events').map((r) => r.text.slice(0, 300))));
@@ -196,7 +201,9 @@ async function main() {
     const text = await dialog.innerText();
     ok('A1 the items say what waits, in the AI Team words', /Scout/.test(text) && /Deneme rutin 5dk/.test(text), text);
     ok('A1 Approve comes on in the chosen routine\'s Review', await pick(`routine:${ROUTINE}`));
-    ok('A1 Decline and Approve sit in the Review, once', (await dialog.locator('[data-testid="super-approval-decline"]').count()) === 1 && (await dialog.locator('[data-testid="super-approval-approve"]').count()) === 1);
+    // A routine a teammate edited keeps running on its approved version: Review and Approve only, no
+    // Decline (owner 2026-11-08); one never approved would offer Decline too.
+    ok('A1 Approve sits in the Review, once', (await dialog.locator('[data-testid="super-approval-approve"]').count()) === 1 && (await dialog.locator('[data-testid="super-approval-decline"]').count()) <= 1);
     await detail.locator('details.super-wait-details > summary').click();
     ok('A1 Review shows the text Approve grants (under Details)', await until(page, async () => /rutin calisti/.test(await detail.innerText().catch(() => '')), 10000));
     {
@@ -256,7 +263,8 @@ async function main() {
       ok(`A3 a bare POST ${path} is 403 owner_page_only`, r.status === 403 && body.error === 'owner_page_only', `${r.status} ${JSON.stringify(body)}`);
     }
     const [m3, r3] = [await memberNow(), await routineNow()];
-    ok('A3 nothing was approved', m3?.approvedToRun === false && r3?.approved === false, JSON.stringify([m3?.approvedToRun, r3?.approved]));
+    // Both keep running on what was approved before (owner 2026-11-08); the edits still wait.
+    ok('A3 nothing new was approved', r3?.changeWaits !== false && m3 !== null, JSON.stringify([m3?.approvedToRun, r3?.approved, r3?.changeWaits]));
     ok('A3 both still wait', /^2 waiting/.test(await card.locator('[data-testid="super-approvals-count"]').innerText().catch(() => '')));
 
     // A4
@@ -274,13 +282,15 @@ async function main() {
     // A5
     const eventsMid = reports().filter((r) => r.kind === 'events').length;
     ok('A5 the decision moved on to the member', await until(page, async () => (await item(`agent:${MEMBER}`).getAttribute('aria-selected').catch(() => null)) === 'true'
-      && detail.locator('[data-testid="super-approval-decline"]').isEnabled().catch(() => false), 10000));
-    await detail.locator('[data-testid="super-approval-decline"]').click();
+      && detail.locator('[data-testid="super-approval-approve"]').isEnabled().catch(() => false), 10000));
+    // A member that keeps working on its approved version has no Decline: its edit is approved here.
+    const declines = (await detail.locator('[data-testid="super-approval-decline"]').count()) > 0;
+    await detail.locator(`[data-testid="super-approval-${declines ? 'decline' : 'approve'}"]`).click();
     ok('A5 deciding the last row still says what happened', await until(page, async () => (await card.locator('[data-testid="super-approvals-toast"]').count()) === 1, 10000));
     ok('A5 the card is gone once nothing waits', await until(page, async () => (await card.count()) === 0, 15000));
-    ok('A5 the member is off, its file kept', await until(page, async () => (await memberNow())?.enabled === false, 10000), JSON.stringify(await memberNow()).slice(0, 400));
-    ok('A5 the Super hears the NO', await until(page, async () => reports().filter((r) => r.kind === 'events').slice(eventsMid)
-      .some((r) => r.text.includes(`event=automation member=${MEMBER} decision=rejected`)), 30000),
+    ok('A5 the member is off (Decline) or approved (keeps working)', await until(page, async () => (declines ? (await memberNow())?.enabled === false : (await memberNow())?.approvedToRun === true), 10000), JSON.stringify(await memberNow()).slice(0, 400));
+    ok('A5 the Super hears the decision', await until(page, async () => reports().filter((r) => r.kind === 'events').slice(eventsMid)
+      .some((r) => r.text.includes(`event=automation member=${MEMBER} decision=${declines ? 'rejected' : 'approved'}`)), 30000),
       JSON.stringify(reports().filter((r) => r.kind === 'events').map((r) => r.text.slice(0, 300))));
     ok('A5 Waiting on you has no approval row left', (await waiting.locator('[data-testid="super-agenda-row"][data-kind="approval"]').count()) === 0);
     await shot(page, '1440-light-after-decline');
@@ -298,7 +308,10 @@ async function main() {
     const eventsLate = reports().filter((r) => r.kind === 'events').length;
     ok('A6 Approve comes on once the fresh read lands', await pick('agent:gantt'));
     await detail.locator('[data-testid="super-approval-approve"]').click();
-    ok('A6 the last decision closes the dialog', await until(page, async () => (await dialog.count()) === 0, 15000));
+    // Gantt's edit can also put its bound routine back in line: the dialog then moves on to it, else closes.
+    ok('A6 the member leaves the dialog (it closes, or moves on to what else waits)', await until(page, async () => (await dialog.count()) === 0 || (await item('agent:gantt').count()) === 0, 15000),
+      await dialog.innerText().catch(() => 'closed'));
+    console.log(`A6 after: ${(await dialog.count()) ? `still open on: ${await dialog.locator('.super-wd-item').allInnerTexts()}` : 'closed'}`);
     ok('A6 the Super hears the member YES', await until(page, async () => reports().filter((r) => r.kind === 'events').slice(eventsLate)
       .some((r) => r.text.includes('event=automation member=gantt decision=approved')), 30000),
       JSON.stringify(reports().filter((r) => r.kind === 'events').map((r) => r.text.slice(0, 300))));
