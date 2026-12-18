@@ -179,6 +179,13 @@ describe('criterion 8: one line over the chat, a dialog, and a key lands on its 
     expect(band).toContain('setSel(key ?? (narrow ? null : firstDecidable));');
   });
 
+  it('the list is always what the server says waits: nothing decided is hidden by the screen', () => {
+    // A Decline that skips a running copy leaves the item waiting under the same key: it must stay.
+    const band = src('components/sleepy/super/SuperApprovalBand.tsx');
+    expect(band).not.toMatch(/setGone|const \[gone/);
+    expect(band).toContain("const routines = items.filter((it) => it.kind === 'routine');");
+  });
+
   it('a decision moves on to the next item, and the last one closes the dialog', () => {
     const band = src('components/sleepy/super/SuperApprovalBand.tsx');
     expect(band).toMatch(/const next = order\.slice\(at \+ 1\)\.find\(decidable\)/);

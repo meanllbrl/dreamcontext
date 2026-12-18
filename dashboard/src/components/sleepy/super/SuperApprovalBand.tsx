@@ -65,22 +65,17 @@ export function SuperApprovalBand({ items, appCards = [], accessCards = [], onOp
   const [open, setOpen] = useState(false);
   const [sel, setSel] = useState<string | null>(null);
   const [step, setStep] = useState<'list' | 'detail'>('list');
-  // Decided here, not yet gone from the next read: hidden meanwhile so the list does not lag.
-  const [gone, setGone] = useState<readonly string[]>([]);
   const ref = useRef<HTMLDivElement>(null);
 
-  const members = items.filter((it) => it.kind === 'agent' && !gone.includes(it.key));
-  const routines = items.filter((it) => it.kind === 'routine' && !gone.includes(it.key));
-  const access = accessCards.filter((c) => !gone.includes(`acc:${c.id}`));
-  const apps = appCards.filter((id) => !gone.includes(`app:${id}`));
+  // The list is always what the server says waits: a decided item leaves with the next read, and
+  // one still waiting after a Decline (a copy that keeps running) stays (reviewer, 2026-12-18).
+  const members = items.filter((it) => it.kind === 'agent');
+  const routines = items.filter((it) => it.kind === 'routine');
+  const access = accessCards;
+  const apps = appCards;
   const order = [...access.map((c) => `acc:${c.id}`), ...apps.map((id) => `app:${id}`), ...members.map((m) => m.key), ...routines.map((r) => r.key)];
   const count = order.length;
   const decidable = (k: string) => !k.startsWith('app:');
-  // A hidden key comes back off the list once the next read no longer has it.
-  useEffect(() => {
-    const live = new Set([...accessCards.map((c) => `acc:${c.id}`), ...appCards.map((id) => `app:${id}`), ...items.map((it) => it.key)]);
-    setGone((g) => (g.some((k) => !live.has(k)) ? g.filter((k) => live.has(k)) : g));
-  }, [items, appCards, accessCards]);
 
   // The chosen item, only ever one he picked (or the dialog opened on, or a decision moved to): an
   // item that arrives or leaves meanwhile never swaps the Review under his cursor (reviewer M2).
@@ -111,7 +106,6 @@ export function SuperApprovalBand({ items, appCards = [], accessCards = [], onOp
 
   /** After a decision on `key`: the next item that can be decided here, else the dialog closes. */
   const advance = (key: string) => {
-    setGone((g) => (g.includes(key) ? g : [...g, key]));
     const at = order.indexOf(key);
     const next = order.slice(at + 1).find(decidable) ?? order.slice(0, Math.max(at, 0)).reverse().find(decidable) ?? null;
     if (!next) { setOpen(false); return; }
