@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, readFileSync, 
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execSync, spawnSync } from 'node:child_process';
+import { newEventId, projectStoreRef, writeStore } from '../../src/lib/rules-store.js';
 import { analyzeTranscript, scoreSession } from '../../src/cli/commands/hook.js';
 import {
   DEBT_DROWSY,
@@ -1390,6 +1391,31 @@ describe('hook user-prompt-submit (integration)', () => {
     expect(note).not.toMatch(/Before (you act|acting)/);
     runWithStdin('hook session-start', JSON.stringify({ session_id: 'once-1', source: 'compact' }), tmpDir, env);
     expect(ask('the project identity once more please')).toContain(DISPATCH_PREAMBLE_MARKER);
+  });
+
+  it('a hot rule\'s text rides once per session, its headline after, and in full again after a compaction', () => {
+    writeSleep(ctx, { debt: 2, sessions: [], bookmarks: [], triggers: [], knowledge_access: {}, dashboard_changes: [] });
+    const T0 = '2026-11-02T09:00:00.000Z';
+    const again = new Date(Date.now() - 86_400_000).toISOString();
+    writeStore(projectStoreRef(ctx, fakeHome), { version: 1, rules: [{
+      id: 'hotrule234', scope: 'project', created: { at: T0, by: 'owner', person: '' },
+      events: [
+        { eid: newEventId(), at: T0, op: 'create', by: 'owner', conversation: 'c1', status: 'active', headline: 'Never merge without…',
+          text: 'Never merge without his word: merge, push and tag wait for him', quotes: [{ text: 'never merge', turn: 't1', via: 'composer', occasion: 'o1' }] },
+        { eid: newEventId(), at: again, op: 'same', by: 'owner', conversation: 'c2', quotes: [{ text: 'again', turn: 't2', via: 'composer', occasion: 'o2' }] },
+      ],
+    }] });
+    const env = { ...process.env, DREAMCONTEXT_SKILLS_HOOK: '0' };
+    const ask = (prompt: string) => runWithStdin('hook user-prompt-submit', JSON.stringify({ session_id: 'rules-once-1', prompt }), tmpDir, env);
+    const TEXT = 'merge, push and tag wait for him';
+    expect(ask('what is the status of the export')).toContain(TEXT);
+    const second = ask('and the invoices');
+    expect(second).toContain('- Never merge without… [hotrule234, said again, this project]');
+    expect(second).not.toContain(TEXT);
+    runWithStdin('hook session-start', JSON.stringify({ session_id: 'rules-once-1', source: 'compact' }), tmpDir, env);
+    expect(ask('the export once more')).toContain(TEXT);
+    // Another session holds nothing yet.
+    expect(runWithStdin('hook user-prompt-submit', JSON.stringify({ session_id: 'rules-once-2', prompt: 'status' }), tmpDir, env)).toContain(TEXT);
   });
 
   it('the judged default delivers the picks once per context, and again after a compaction', () => {

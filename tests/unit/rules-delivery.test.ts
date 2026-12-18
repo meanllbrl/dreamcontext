@@ -3,12 +3,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  ensureMeFile, newEventId, newRuleId, personalStoreRef, projectStoreRef, writeStore,
+  deriveRule, ensureMeFile, newEventId, newRuleId, personalStoreRef, projectStoreRef, writeStore,
   type AtTag, type RuleEvent, type RuleRecord, type RuleScope,
 } from '../../src/lib/rules-store.js';
 import {
   DISPATCH_RULES_OPEN, actKind, actRefusal, appendToDispatch, deliverForTurn, foldLines, helperLines,
-  momentLines, preferencesBlock, promptSurface,
+  momentLines, preferencesBlock, promptSurface, ruleTextKey,
 } from '../../src/lib/rules-delivery.js';
 import { firstActInSession } from '../../src/lib/hook-delivery.js';
 import { HOOK_OUTPUT_MAX_CHARS } from '../../src/lib/snapshot-budget.js';
@@ -96,6 +96,37 @@ describe('rules-delivery: by position (P1, sub-agent, dispatch)', () => {
     expect(text).toContain(`${h.id}, said again, this project]: Merge, push, tag only when he says so`);
     expect(text).not.toContain(plain.id);
     expect(d.matched).toEqual([]);
+  });
+
+  it('a hot rule\'s text rides once per session: a later turn carries its headline, an edited rule its text again', () => {
+    const h = rule('project', 'Never merge without…', { hot: true, text: 'Never merge without his word: merge, push and tag wait for him' });
+    const plain = rule('me', 'Numbers first', { at: 'report' });
+    seed([plain], [h]);
+    const first = deliverForTurn(ctx, { surface: 'owner', prompt: 'durum nedir' }, { home, now: NOW, textShown: () => false });
+    expect(momentLines(first)).toContain(`${h.id}, said again, this project]: Never merge without his word`);
+    expect(first.texts).toEqual([ruleTextKey(deriveRule(h, NOW))]);
+    const held = new Set(first.texts);
+    const later = deliverForTurn(ctx, { surface: 'owner', prompt: 'devam' }, { home, now: NOW, textShown: (k) => held.has(k) });
+    const text = momentLines(later)!;
+    expect(text).toContain(`- Never merge without… [${h.id}, said again, this project]`);
+    expect(text).not.toContain('merge, push and tag wait for him');
+    expect(text).toContain(plain.id);
+    expect(later.texts).toEqual([]);
+    // He says it again: a new saying, printed in full on the next turn.
+    h.events.push({ eid: newEventId(), at: '2026-11-05T09:00:00.000Z', op: 'same', by: 'owner', conversation: 'c3', quotes: [{ text: 'again', turn: 't-3', via: 'composer', occasion: 'o3' }] });
+    seed([plain], [h]);
+    expect(momentLines(deliverForTurn(ctx, { surface: 'owner', prompt: 'x' }, { home, now: NOW, textShown: (k) => held.has(k) }))).toContain('merge, push and tag wait for him');
+    // A sub-agent and a dispatch never pass textShown: a fresh context gets the text.
+    expect(helperLines(deliverForTurn(ctx, { surface: 'child' }, { home, now: NOW }))).toContain('merge, push and tag wait for him');
+  });
+
+  it('a hot text folded out of the turn is not marked shown', () => {
+    const hots = Array.from({ length: 6 }, (_, i) => rule('me', `Hot rule ${i}`, { hot: true, text: `Hot rule ${i}: ${'a long reason why this matters to him '.repeat(4)}` }));
+    seed(hots);
+    const d = deliverForTurn(ctx, { surface: 'owner', prompt: 'x' }, { home, now: NOW, max: 700, textShown: () => false });
+    const lines = [...d.always, ...d.moment];
+    expect(lines.at(-1)).toMatch(/more:/);
+    expect(d.texts).toHaveLength(lines.length - 1);
   });
 
   it('a sub-agent start and a dispatch carry every always and hot rule, not report ones', () => {

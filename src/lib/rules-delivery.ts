@@ -42,6 +42,8 @@ export interface Delivery {
   matched: string[];
   /** Characters of all three arrays as printed. */
   chars: number;
+  /** {@link ruleTextKey} of each rule printed WITH its text (mark them shown once the turn keeps them). */
+  texts?: string[];
   /** How many rules and pattern cards were considered. */
   considered: number;
 }
@@ -56,7 +58,15 @@ export interface DeliveryOpts {
   member?: DeliveryMember | null;
   /** Room for the turn's lines (default {@link TURN_LINES_MAX_CHARS}); the host's limit, never a count. */
   max?: number;
+  /**
+   * Whether this session's context already holds the rule's text ({@link ruleTextKey}); such a rule
+   * rides as its headline. Absent: every hot rule carries its text (a sub-agent, a dispatch, no session).
+   */
+  textShown?: (key: string) => boolean;
 }
+
+/** A rule's text as a session holds it: an edit (a new saying, a new text) makes it new again. */
+export const ruleTextKey = (v: Pick<RuleView, 'id' | 'changed_at'>): string => `${v.id}@${v.changed_at}`;
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
@@ -150,10 +160,16 @@ function weightOrder(a: RuleView, b: RuleView): number {
 
 // ─── Short form and the host limit ──────────────────────────────────────────
 
-/** One line per rule: its headline and id; a hot rule (said again lately) also carries its text. */
-export function shortForm(v: RuleView): string {
+/** Whether {@link shortForm} prints this rule's text (a hot rule whose text says more than its headline). */
+const carriesText = (v: RuleView): boolean => v.hot && !!v.text && v.text !== v.headline;
+
+/**
+ * One line per rule: its headline and id; a hot rule (said again lately) also carries its text,
+ * unless `withText` is false (the session already holds it: its headline keeps it in view).
+ */
+export function shortForm(v: RuleView, withText = true): string {
   const where = v.scope === 'me' ? '' : v.scope === 'member' ? ', yours' : ', this project';
-  if (v.hot && v.text && v.text !== v.headline) return `- ${v.headline} [${v.id}, said again${where}]: ${v.text}`;
+  if (withText && carriesText(v)) return `- ${v.headline} [${v.id}, said again${where}]: ${v.text}`;
   if (v.hot) return `- ${v.headline} [${v.id}, said again${where}]`;
   return `- ${v.headline} [${v.id}${where}]`;
 }
@@ -224,7 +240,7 @@ export function preferencesBlock(contextRoot: string, opts: DeliveryOpts & { max
     if (opts.member && r.active.some((v) => isOwnMemberRule(v, opts.member))) {
       L.push(`The lines marked "yours" are how YOU (${opts.member.slug}) work, in every project: his corrections of your own work.`);
     }
-    L.push(...foldLines(r.active.map(shortForm), opts.max ?? PREFERENCES_BLOCK_MAX_CHARS, moreLine(opts.member)));
+    L.push(...foldLines(r.active.map((v) => shortForm(v)), opts.max ?? PREFERENCES_BLOCK_MAX_CHARS, moreLine(opts.member)));
   }
   if (r.proposed.length > 0) {
     const ids = r.proposed.map((v) => v.id).join(', ');
@@ -267,13 +283,23 @@ export function deliverForTurn(root: string, input: DeliverInput, opts: Delivery
     || isOwnMemberRule(v, opts.member)
     || namesLanguage(v)
     || ((input.surface === 'owner' || input.surface === 'finished') && (v.at_tag === 'report' || v.at_tag === 'ask'))));
-  const lines = foldLines([...always, ...rest].map(shortForm), opts.max ?? TURN_LINES_MAX_CHARS, moreLine(opts.member));
-  return sized({
-    always: lines.slice(0, Math.min(always.length, lines.length)),
-    moment: lines.slice(Math.min(always.length, lines.length)),
-    matched: [],
-    considered: r.active.length,
-  });
+  // A hot text rides once per session (a compaction forgets it, see textShown); after that the headline
+  // keeps the rule in view at a fraction of the room, so recall is not pushed out by the same text again.
+  const views = [...always, ...rest];
+  const withText = views.map((v) => carriesText(v) && !opts.textShown?.(ruleTextKey(v)));
+  const more = moreLine(opts.member);
+  const lines = foldLines(views.map((v, i) => shortForm(v, withText[i])), opts.max ?? TURN_LINES_MAX_CHARS, more);
+  const folded = lines.length > 0 && lines.at(-1) === more(views.length - lines.length + 1);
+  const kept = folded ? lines.length - 1 : lines.length;
+  return {
+    ...sized({
+      always: lines.slice(0, Math.min(always.length, lines.length)),
+      moment: lines.slice(Math.min(always.length, lines.length)),
+      matched: [],
+      considered: r.active.length,
+    }),
+    texts: views.slice(0, kept).filter((_, i) => withText[i]).map(ruleTextKey),
+  };
 }
 
 /** The P1 text for an owner turn or a finished-work event; null when no rule rides. */
@@ -364,7 +390,7 @@ export function newSinceLines(root: string | null, session: string, opts: Delive
   try { r = rulesInForce(root, opts); } catch { return null; }
   const fresh = r.active.filter((v) => v.changed_at > since);
   if (fresh.length === 0) return null;
-  return ['New since this session started (in force now):', ...foldLines(fresh.map(shortForm), 2_000, moreLine(opts.member))].join('\n');
+  return ['New since this session started (in force now):', ...foldLines(fresh.map((v) => shortForm(v)), 2_000, moreLine(opts.member))].join('\n');
 }
 
 // ─── Before something that cannot be taken back (D16d) ──────────────────────

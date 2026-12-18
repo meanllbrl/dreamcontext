@@ -14,6 +14,7 @@ import {
 import {
   fitPromptContext, hookSettingsRoot, promptOverflowNote, sessionStartPartsInstalled, splitHookOutput, takeSessionStartPart,
   writePromptOverflow, writeSessionStartParts, writeStdoutSync, readStdinSync, type PromptBlock,
+  markRuleTexts, markSessionRecall, resetSessionOnce, sessionRecall, sessionRuleTexts,
 } from '../../src/lib/hook-delivery.js';
 import { HOOK_SPECS, hookCommand } from '../../src/cli/commands/install-skill.js';
 
@@ -313,5 +314,19 @@ describe('readStdinSync', () => {
   it('is null on a terminal and empty on an empty pipe', () => {
     expect(readStdinSync(() => { throw new Error('must not read'); }, () => true)).toBeNull();
     expect(readStdinSync(() => 0, () => false)).toBe('');
+  });
+});
+
+describe('rule texts a session holds', () => {
+  it('kept per session next to the recall markers, and forgotten by a session start or compaction', () => {
+    expect(sessionRuleTexts('sess-a', home).size).toBe(0);
+    markSessionRecall('sess-a', ['knowledge/a.md'], [], home);
+    markRuleTexts('sess-a', ['abcdefghij@2026-11-04T09:00:00.000Z'], home);
+    expect([...sessionRuleTexts('sess-a', home)]).toEqual(['abcdefghij@2026-11-04T09:00:00.000Z']);
+    expect(sessionRecall('sess-a', home).inContext.has('knowledge/a.md')).toBe(true);
+    expect(sessionRuleTexts('sess-b', home).size).toBe(0);
+    expect(sessionRuleTexts('', home).size).toBe(0);
+    resetSessionOnce('sess-a', home);
+    expect(sessionRuleTexts('sess-a', home).size).toBe(0);
   });
 });
