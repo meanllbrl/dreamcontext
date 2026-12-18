@@ -29,10 +29,19 @@ export function WaitingRow({ icon, name, meta, open, onToggle, keys, testId, rev
 }) {
   const { t } = useI18n();
   const rowRef = useRef<HTMLDivElement>(null);
-  // An opened Review comes into view inside the band's own scroll (never the page's).
+  // An opened Review comes into view by scrolling the band's list only: the band's head (its
+  // title and fold) never scrolls away, and nothing outside the band moves.
   useEffect(() => {
     if (!open) return undefined;
-    const id = requestAnimationFrame(() => rowRef.current?.scrollIntoView?.({ block: 'nearest' }));
+    const id = requestAnimationFrame(() => {
+      const row = rowRef.current;
+      const list = row?.closest<HTMLElement>('.super-wait-list');
+      if (!row || !list) return;
+      const top = row.offsetTop; // the list is the offset parent (position: relative)
+      const bottom = top + row.offsetHeight;
+      if (top < list.scrollTop || row.offsetHeight > list.clientHeight) list.scrollTop = top;
+      else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+    });
     return () => cancelAnimationFrame(id);
   }, [open]);
   const parts = meta.filter((m): m is string => typeof m === 'string' && m.length > 0);

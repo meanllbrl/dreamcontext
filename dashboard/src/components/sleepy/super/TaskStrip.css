@@ -406,7 +406,7 @@
   font-weight: var(--font-weight-semibold);
 }
 /* Past 40% of the column the list scrolls inside; the heading stays. */
-.super-wait-list { min-height: 0; overflow: auto; overscroll-behavior: contain; container-type: inline-size; }
+.super-wait-list { min-height: 0; overflow: auto; overscroll-behavior: contain; container-type: inline-size; position: relative; }
 .super-wait-list[hidden] { display: none; }
 .super-wait-row { border-top: 1px solid var(--color-border); }
 .super-wait-row[data-open='true'] { background: color-mix(in srgb, var(--color-text) 3%, var(--color-bg-secondary)); }
