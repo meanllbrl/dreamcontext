@@ -47,6 +47,7 @@ import {
   phoneSttGate, PHONE_MAX_STT_BYTES, PHONE_MAX_STT_SECONDS, wavSeconds,
 } from '../../lib/voice/limits.js';
 import { speakable } from '../../lib/voice/speakable.js';
+import { causeFromError, causeFromHttp, type FailCause } from '../../lib/failure-cause.js';
 import { spellNumbersForSpeech } from '../../lib/voice/spokenNumbers.js';
 import {
   wavFromPcm16, normalizeSpeech, pcmSeconds, PCM16_SAMPLE_RATE, resamplePcm16,
@@ -805,6 +806,18 @@ export interface SynthResult {
   trimmedMs?: number;
   /** The model that produced `pcm`. */
   model?: string;
+  /** Not spoken: why, each model that was tried and failed (provider status, its message, a
+   *  timeout, no network), in the order tried. Redacted; never the key. */
+  why?: FailCause[];
+}
+
+/** A model the chat chain could not resolve, as a cause. */
+export function causeOfResolution(r: { reason: string; detail?: string; status?: number }): FailCause {
+  const detail = r.detail ? { detail: r.detail } : {};
+  if (r.reason === 'no_match') return { step: 'model', ...detail, what: 'OpenRouter' };
+  if (r.status !== undefined) return { ...causeFromHttp(r.status, ''), ...detail, what: 'OpenRouter' };
+  // A test's bare `{ reason }` (or a catalogue that could not be reached at all).
+  return { step: r.reason === 'unreachable' ? 'network' : 'provider', ...(r.detail ? detail : { detail: r.reason }), what: 'OpenRouter' };
 }
 
 /** The model that spoke the most recent chunk, for the status route. Null until one has. */
@@ -879,6 +892,9 @@ export async function synthChunk(o: {
   const { spoken, prev, key, tailMs } = o;
   const gone = { signal: o.gone };
   const direct = o.direct ?? directChain(undefined);
+  // Every failure on the way, kept so a chunk that is not spoken says why (owner 2026-12-18).
+  const why: FailCause[] = [];
+  const failed = (outcome: SynthOutcome, rest: Omit<SynthResult, 'outcome' | 'why'>): SynthResult => ({ outcome, ...rest, ...(why.length ? { why } : {}) });
 
   /**
    * The direct chain: each model in turn, the first that returns audio wins. ANY failure (a 429
@@ -892,6 +908,7 @@ export async function synthChunk(o: {
     // The sticky model cooling too: any healthy model still beats the slower chat chain.
     const stuck = direct.slice(Math.max(0, from)).filter((m) => !cooling(m));
     const live = stuck.length ? stuck : direct.filter((m) => !cooling(m));
+    if (!live.length) why.push({ step: 'provider', detail: 'every voice model failed in the last minutes and is resting', what: direct.join(', ') });
     for (const [i, model] of live.entries()) {
       if (gone.signal.aborted) return null;
       const input = model.startsWith('fish-audio/') ? spellNumbersForSpeech(spoken) : spoken;
@@ -908,6 +925,7 @@ export async function synthChunk(o: {
         if (!r.ok) {
           const text = await r.text().catch(() => '');
           logUpstream('tts-direct', r.status, text, key);
+          why.push(causeFromHttp(r.status, text, { secret: key, what: model }));
           // A 400 is about this line, except a voice the provider no longer has ("Reference not
           // found", measured on Fish): that fails every line alike, so the model cools long and the
           // next model's pinned voice reads the rest, rather than every chunk asking again.
@@ -920,12 +938,13 @@ export async function synthChunk(o: {
         const type = r.headers?.get('content-type') ?? null;
         if (type && !/^audio\//i.test(type)) {
           logUpstream('tts-direct', r.status, `not audio: ${type}`, key);
+          why.push({ step: 'provider', status: r.status, detail: `sent ${type}, not audio`, what: model });
           coolDown(model, null, null);
           continue;
         }
         const raw = Buffer.from(await r.arrayBuffer());
         const even = raw.subarray(0, raw.length - (raw.length % 2));
-        if (even.length === 0) { coolDown(model, null, null); continue; }
+        if (even.length === 0) { why.push({ step: 'provider', status: r.status, detail: 'sent no audio', what: model }); coolDown(model, null, null); continue; }
         directCooldown.delete(model);
         // A fallback sticks; the top of a full chain speaking again ends it (a one-model chain, the
         // summary re-speaking with its pinned model, leaves it alone).
@@ -936,6 +955,7 @@ export async function synthChunk(o: {
         if (gone.signal.aborted) return null;
         // A timeout or a dropped connection: the next chunks skip this model for a minute.
         coolDown(model, null, null);
+        why.push(causeFromError(err, { secret: key, what: model }));
         console.error(`[voice:tts] ${model} failed`, err instanceof Error ? err.message : 'error');
       }
     }
@@ -962,7 +982,7 @@ export async function synthChunk(o: {
   let resolved = o.modelId;
   if (!resolved) {
     const m = await resolveModel('speech', { key });
-    if (!m.ok) return { outcome: 'failed', retried: false };
+    if (!m.ok) { why.push(causeOfResolution(m)); return failed('failed', { retried: false }); }
     resolved = m.id;
   }
   const chatModel: string = resolved;
@@ -996,7 +1016,9 @@ export async function synthChunk(o: {
             body: JSON.stringify({ model: candidate, input: spoken, voice, response_format: 'pcm' }),
           });
           if (!r.ok) {
-            logUpstream('tts-fallback', r.status, await r.text().catch(() => ''), key);
+            const text = await r.text().catch(() => '');
+            logUpstream('tts-fallback', r.status, text, key);
+            why.push(causeFromHttp(r.status, text, { secret: key, what: candidate }));
             continue;
           }
           // Not audio = a failure, as on the direct chain; brought to 24 kHz like every other path.
@@ -1006,6 +1028,7 @@ export async function synthChunk(o: {
           return resamplePcm16(raw.subarray(0, raw.length - (raw.length % 2)), directPcmRate(candidate, type));
         } catch (err) {
           if (gone.signal.aborted) return null;
+          why.push(causeFromError(err, { secret: key, what: candidate }));
           console.error('[voice:tts] fallback failed', err);
         }
       }
@@ -1034,8 +1057,10 @@ export async function synthChunk(o: {
       }),
     });
     if (!upstream.ok) {
-      logUpstream('tts', upstream.status, await upstream.text().catch(() => ''), key);
-      throw new Error(`upstream ${upstream.status}`);
+      const text = await upstream.text().catch(() => '');
+      logUpstream('tts', upstream.status, text, key);
+      why.push(causeFromHttp(upstream.status, text, { secret: key, what: chatModel }));
+      throw Object.assign(new Error(`upstream ${upstream.status}`), { counted: true });
     }
     return collectStreamedAudio(upstream, key);
   };
@@ -1058,8 +1083,9 @@ export async function synthChunk(o: {
   } catch (err) {
     // Nobody is waiting for this chunk any more: the slot goes back now, not in seconds.
     if (gone.signal.aborted) return { outcome: 'abandoned', retried };
-    console.error('[voice:tts] request failed', err);
-    return { outcome: 'failed', retried };
+    console.error('[voice:tts] request failed', err instanceof Error ? err.message : 'error');
+    if (!(err as { counted?: boolean })?.counted) why.push(causeFromError(err, { secret: key, what: chatModel }));
+    return failed('failed', { retried });
   }
   if (gone.signal.aborted) return { outcome: 'abandoned', retried };
   if (!readVerbatim(spoken, speech.transcript)) {
@@ -1071,7 +1097,8 @@ export async function synthChunk(o: {
     const rescued = await speakWithRealTts();
     if (gone.signal.aborted) return { outcome: 'abandoned', retried };
     if (!rescued || rescued.length === 0) {
-      return { outcome: 'dropped-not-read', retried, ratio: Number(verbatimRatio(spoken, speech.transcript).toFixed(2)) };
+      why.push({ step: 'provider', detail: 'the chat model answered the line instead of reading it, twice', what: chatModel });
+      return failed('dropped-not-read', { retried, ratio: Number(verbatimRatio(spoken, speech.transcript).toFixed(2)) });
     }
     console.info(`[voice:tts] ${pcmSeconds(rescued).toFixed(1)}s spoken by the fallback`);
     lastSpokenModel = AUDIO_MODELS.speechFallback[0];
@@ -1080,7 +1107,7 @@ export async function synthChunk(o: {
   // The model answered in text only (a refusal, or nothing to say): skipped like an
   // unspeakable chunk.
   const pcm = speech.audio;
-  if (pcm.length === 0) return { outcome: 'dropped-no-audio', retried };
+  if (pcm.length === 0) { why.push({ step: 'provider', detail: 'answered in text only, no audio', what: chatModel }); return failed('dropped-no-audio', { retried }); }
   // NORMALISED BEFORE IT IS WRAPPED: the only point where the answer can be made louder
   // (`normalizeSpeech`). The seam first: the model's half-second tail cut to a breath.
   const trimmed = trimSpeechTail(pcm, tailMs);
