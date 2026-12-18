@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { BACKGROUND_SILENT_MS, _resetChatRegistry, registerChat, type ChatHandle } from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex } from '../../src/lib/super/store.js';
 import { DONE_SETTLE_MS, STALE_SWEEP_MS, emptySuperState } from '../../src/lib/super/types.js';
-import { BACKGROUND_WAKE_MS, WAIT_RESULT_MAX_MS, _resetSuperInbox, _superInboxDrained, attachSuperInbox, startSuperInbox, type SuperEventFrame, type SuperInbox } from '../../src/lib/super/inbox.js';
+import { BACKGROUND_WAKE_MS, WAIT_RESULT_MAX_MS, writeSuper, _resetSuperInbox, _superInboxDrained, attachSuperInbox, startSuperInbox, type SuperEventFrame, type SuperInbox } from '../../src/lib/super/inbox.js';
 import { handedBack, transcriptHandedBack } from '../../src/lib/super/review-gate.js';
 import { resetWindowControl } from '../../src/lib/window-control.js';
 
@@ -310,5 +310,69 @@ describe('a turn that answers someone is never held, shells open or not (owner 2
     await advance(DONE_SETTLE_MS + 3_000, 1_000);
     expect(doneTexts(delivered)).toHaveLength(1);
     expect((await state()).children[SID].row).toBe('working');
+  });
+});
+
+describe('a child with a task is done when its task says so (owner 2026-12-18: one job said done 12 times)', { timeout: 60_000 }, () => {
+  const setTask = (status: string) => writeFileSync(join(root, 'state', 'is-x.md'), `---\nid: is-x\nname: is x\nstatus: ${status}\n---\n`);
+  const withTask = async () => {
+    const r = await boot(jsonl(text('Başladım.', Date.now() - 1000)));
+    setTask('in_progress');
+    await writeSuper(root, (d) => { d.children[SID].task = 'is-x'; });
+    return r;
+  };
+  const turn = async (h: ChatHandle, t: string) => {
+    say(h, t);
+    h.observe({ type: 'result' });
+    await advance(DONE_SETTLE_MS + 3_000, 1_000);
+  };
+
+  it('turn ends while the task is in progress are progress; the review status gives ONE done carrying the unread turns', async () => {
+    const { h, delivered } = await withTask();
+    for (let i = 0; i < 4; i += 1) await turn(h, `Ara rapor ${i}.`);
+    await advance(2 * STALE_SWEEP_MS, 5_000);
+    expect(doneTexts(delivered)).toHaveLength(0);
+    expect((await state()).children[SID].row).toBe('working');
+    setTask('in_review');
+    await turn(h, 'Bitti, inceleme bekliyor.');
+    await advance(2 * STALE_SWEEP_MS, 5_000);
+    expect(doneTexts(delivered)).toHaveLength(1);
+    expect((await state()).children[SID].row).toBe('done');
+  });
+
+  it('a prompted turn (a message starting with a slash too) is a result even while the task is open, and an error turn is never swallowed', async () => {
+    const { h, delivered } = await withTask();
+    h.userSent('/goal-skill devam');
+    await turn(h, 'Cevabım şu.');
+    await advance(2 * STALE_SWEEP_MS, 5_000);
+    expect(doneTexts(delivered)).toHaveLength(1);
+    say(h, 'Hata.');
+    h.observe({ type: 'result', is_error: true });
+    await advance(DONE_SETTLE_MS + 3_000, 1_000);
+    await advance(2 * STALE_SWEEP_MS, 5_000);
+    expect((await state()).queue.some((q) => q.sessionId === SID && q.kind === 'stuck')).toBe(true);
+  });
+
+  it('the wake turn after a prompted answer is no progress: the answer is not hidden behind it', async () => {
+    const { h, delivered } = await withTask();
+    h.userSent('Şunu sorayım.');
+    say(h, 'Cevap.');
+    h.observe({ type: 'result' });
+    // Its done has not reached the Super yet when the CLI wakes it by itself.
+    await advance(1_000, 500);
+    await turn(h, 'Uyandım, devam.');
+    await advance(2 * STALE_SWEEP_MS, 5_000);
+    expect(doneTexts(delivered).length).toBeGreaterThanOrEqual(1);
+    expect((await state()).children[SID].row).toBe('done');
+  });
+
+  it('a task nobody moves does not hold the child for good: the end is delivered after the wait limit', async () => {
+    const { h, delivered } = await withTask();
+    await turn(h, 'Ara rapor.');
+    expect(doneTexts(delivered)).toHaveLength(0);
+    await advance(WAIT_RESULT_MAX_MS + 60_000, 30_000);
+    await turn(h, 'Hâlâ aynı.');
+    await advance(2 * STALE_SWEEP_MS, 5_000);
+    expect(doneTexts(delivered)).toHaveLength(1);
   });
 });

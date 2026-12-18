@@ -55,6 +55,9 @@ A red full suite earns none: while its record is red, a second full run exits 77
 \`dreamcontext builder test --failed\`, which reruns only its files. Exit 77 = NOTHING ran: read the result you have, or
 change the code. \`--because "<why>"\` is not part of a normal run: only a repeat on unchanged
 code needs it, once per run and command, recorded in \`builder budget\`; past it you stop and ask the owner.
+Whenever this recipe says to stop and tell the owner, first run
+\`dreamcontext tasks status "$S" in_review "<why you stopped>"\`: the Super hears a finished job
+by its task, so a stop that leaves the task in progress reads as work still going.
 A check that already passed on the same code does not run again: \`builder heavy\` and \`builder test\`
 print its receipt (when, the command, its log) and exit 0 at once, and a type check also reuses one across
 Markdown and version-only changes. \`--fresh\` runs it anyway. Give \`builder heavy\` the check alone: a
