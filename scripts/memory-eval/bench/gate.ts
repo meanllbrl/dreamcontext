@@ -2,9 +2,10 @@
 // runs, on the train-only gate slice, twice each, interleaved; writes the private receipt (per-case
 // rows, under the store) and the public one (aggregate numbers only, eval/memory-gate/RECEIPT.json).
 //
-//   vite-node scripts/memory-eval/bench/gate.ts --candidate <tree> [--reference <tree>] [--runs 2]
+//   vite-node --script scripts/memory-eval/bench/gate.ts --candidate <tree> [--reference <tree>] [--runs 2]
 //       [--parallel 4] [--cap 6] [--confirm] [--public <path>]
-//   vite-node scripts/memory-eval/bench/gate.ts --freeze-slice [--per-case-ms 8000] [--parallel 4] [--budget-min 15]
+//   vite-node --script scripts/memory-eval/bench/gate.ts --freeze-slice [--per-case-ms 8000] [--parallel 4] [--budget-min 15]
+//   vite-node --script scripts/memory-eval/bench/gate.ts --freeze-when-lines
 //
 // Exports (stable):
 //   buildGateSlice(cases, o)     the slice's case ids: every train incident case, then the train cases of every
@@ -19,6 +20,9 @@
 // The candidate is built by buildOf (so the receipt's hash is the hash of the code that ran, and a dirty
 // matched file refuses). The reference is the exam's pinned B (pinnedBuild) unless --reference names a tree. The allowed
 // difference per metric is the spread in <store>/baseline.json (W3). Held cases never enter (D8).
+// The judge's "needed when" lines come from the exam's frozen copy (--freeze-when-lines; the gate refuses
+// without one), and its answers are pinned per input and run index (shim step 7), so a verdict moves only
+// when the code changes what memory delivers (eval/memory-gate/README.md, "What the gate holds still").
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -30,7 +34,8 @@ import {
   type Build, type Case, type KindName, type PublicReceipt, type ReceiptKind, type ScoreRow, type TurnClone,
 } from './schema.js';
 import {
-  TURN_MAX_USD, buildOf, entryShaOf, packageVersion, pinnedBuild, replayRuns, rootOfBuild, type ReplayOptions, type ReplayRow,
+  TURN_MAX_USD, buildOf, entryShaOf, freezeWhenLines, frozenWhenLinesDir, frozenWhenVaults, packageVersion, pinnedBuild, replayRuns, rootOfBuild, whenLinesShaOf,
+  type ReplayOptions, type ReplayRow,
 } from './replay.js';
 import { kindsOf, scoreBuild, unpaired } from './score.js';
 
@@ -41,6 +46,7 @@ export const slicePath = (store: string): string => join(store, 'gate-slice.json
 export const receiptPath = (store: string, memoryHash: string): string => join(store, 'receipts', `${memoryHash}.json`);
 
 export class HeldCaseRefused extends Error {}
+export class WhenLinesNotFrozen extends Error {}
 
 /** An owner correction (a file or rule he had to supply): always in the slice. */
 const isCorrection = (c: Case): boolean =>
@@ -176,6 +182,19 @@ export async function runGate(o: GateOptions): Promise<GateResult | null> {
   const slice = readGateSlice(store, train);
   const setSha = setShaOf(store);
   if (baseline.setSha !== setSha) log(`note: the baseline was measured on set ${baseline.setSha.slice(0, 12)}, the set is now ${setSha.slice(0, 12)}`);
+  // The judge reads each candidate's "needed when" lines. The gate reads the exam's frozen copy, never the
+  // live store that sleep rewrites (1 Dec: a rewrite between two gate runs flipped a verdict with no code
+  // change), and binds its sha into the private receipt.
+  const whenDir = frozenWhenLinesDir(store);
+  const whenSha = whenLinesShaOf(whenDir);
+  if (!whenSha) throw new WhenLinesNotFrozen(`${whenDir} holds no freeze: freeze the needed-when lines first (gate.ts --freeze-when-lines).`);
+  // Every slice vault must be in the freeze (frozen, or recorded as having no store): a vault the slice
+  // gained after the freeze would otherwise be judged without its lines, silently.
+  const frozenVaults = frozenWhenVaults(whenDir) ?? {};
+  const unfrozen = [...new Set(slice.map((c) => c.vault))].filter((v) => !(v in frozenVaults));
+  if (unfrozen.length) throw new WhenLinesNotFrozen(`the needed-when freeze does not cover the slice vault(s) ${unfrozen.join(', ')}: freeze again (gate.ts --freeze-when-lines).`);
+  // Pinned judge answers (shim step 7), one folder per frozen exam: a new set or a new freeze samples afresh.
+  const pinned = join(store, 'judge-pinned', `${setSha.slice(0, 16)}-${whenSha.slice(0, 16)}`);
   const sliceFile = readGateSliceFile(store);
   const spread: Spread = sliceFile?.spread ?? baseline.spread;
   if (sliceFile?.spread) log(`gate: tolerance = B's spread on the slice itself (from ${sliceFile.spreadFrom ?? '?'})`);
@@ -191,7 +210,10 @@ export async function runGate(o: GateOptions): Promise<GateResult | null> {
   const reference = o.builds?.reference ?? (o.reference ? await buildOf(o.reference, { store }) : pinnedBuild(store));
   log(`gate: candidate ${candidate.id} (${candidate.memoryHash.slice(0, 12)}) against ${reference.id}`);
 
-  const rows = await replayRuns({ builds: [reference, candidate], cases: slice, runs, guard, store, parallel: o.parallel ?? 4, ...(o.cloneOf ? { cloneOf: o.cloneOf } : {}), ...(o.replayOptions ? { options: o.replayOptions } : {}), log });
+  const options = { pinned, whenLinesFrozen: whenDir, ...(o.replayOptions ?? {}) };
+  const rows = await replayRuns({ builds: [reference, candidate], cases: slice, runs, guard, store, parallel: o.parallel ?? 4, ...(o.cloneOf ? { cloneOf: o.cloneOf } : {}), options, log });
+  const pinnedCalls = rows.reduce((s, r) => s + (r.reusedCalls ?? 0), 0);
+  if (pinnedCalls) log(`gate: ${pinnedCalls} judge call(s) met an input already answered in the same run index and got that answer (pinned)`);
   // Paired: a case a hook failed on in any run of either build leaves every metric of both (problems still gate).
   const skip = unpaired(slice, [reference, candidate].flatMap((b) => Array.from({ length: runs }, (_, r) => rowsOf(rows, b, r))));
   if (skip.size) log(`gate: ${skip.size} case(s) left out of the metrics of both builds (a problem row in some run): ${[...skip].join(', ')}`);
@@ -214,7 +236,7 @@ export async function runGate(o: GateOptions): Promise<GateResult | null> {
     memoryHash: candidate.memoryHash, commit: candidate.commit,
     candidate: { id: candidate.id, identity: buildIdentity(candidate) },
     reference: { id: reference.id, identity: buildIdentity(reference), version: refVersion, entrySha: refEntry },
-    setSha, slice: slice.map((c) => c.id), runs, spread,
+    setSha, whenSha, slice: slice.map((c) => c.id), runs, spread,
     scores: { candidate: candRows, reference: refRows },
     verdicts: comparison.verdicts, failures: comparison.failures,
     rows, spendUsd,
@@ -260,8 +282,16 @@ async function main(): Promise<void> {
     console.log(`gate slice frozen: ${f.ids.length} train cases (${ids.filter((id) => isIncident(train.find((c) => c.id === id)!)).length} incident, ${train.filter(isCorrection).length} owner corrections) -> ${slicePath(store)}`);
     return;
   }
+  if (a.has('freeze-when-lines')) {
+    const train = readCases(store, { half: 'train', caller: 'gate-freeze' });
+    const vaults = readGateSlice(store, train).map((c) => c.vault);
+    const f = freezeWhenLines(frozenWhenLinesDir(store), vaults);
+    for (const [v, st] of Object.entries(f.vaults)) console.log(`  ${v}: ${st === 'frozen' ? 'frozen' : 'NO STORE (its cases judge without needed-when lines, as live)'}`);
+    console.log(`needed-when lines frozen: sha ${f.sha.slice(0, 16)} -> ${frozenWhenLinesDir(store)} (pinned judge answers start afresh under this sha)`);
+    return;
+  }
   const candidate = a.str('candidate');
-  if (!candidate) { console.error('usage: gate.ts --candidate <tree> [--reference <tree>] [--runs 2] [--parallel 4] [--cap 6] [--confirm] | --freeze-slice'); process.exit(2); }
+  if (!candidate) { console.error('usage: gate.ts --candidate <tree> [--reference <tree>] [--runs 2] [--parallel 4] [--cap 6] [--confirm] | --freeze-slice | --freeze-when-lines'); process.exit(2); }
   const r = await runGate({
     candidate, ...(a.has('reference') ? { reference: a.str('reference') } : {}),
     runs: a.num('runs', 2), parallel: a.num('parallel', 4), capUsd: a.num('cap', 6), confirm: a.has('confirm'),

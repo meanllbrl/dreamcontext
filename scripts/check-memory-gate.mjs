@@ -58,7 +58,7 @@ export const PATTERNS = Object.freeze({
 
 export const RECEIPT_REL = join('eval', 'memory-gate', 'RECEIPT.json');
 export const STORE_EPOCH = 'bench-202611';
-export const GATE_COMMAND = 'vite-node scripts/memory-eval/bench/gate.ts --candidate .';
+export const GATE_COMMAND = 'vite-node --script scripts/memory-eval/bench/gate.ts --candidate .';
 export const WAIVER_ENV = 'DREAMCONTEXT_MEMORY_GATE_WAIVER';
 
 const isObj = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
