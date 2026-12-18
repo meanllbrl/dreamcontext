@@ -480,6 +480,21 @@ describe('a granted domain is never asked again (rule 2juqp6yltw, owner 2026-12-
     expect(openCards(scope, home)).toEqual([]);
   });
 
+  it('a press approves only the words the card opened with: a request in words added while it waited still gets its own card', async () => {
+    await install('super', 'acme Super');
+    const sent = superListens();
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> geçen haftaki satışlar ne kadar?', ts(1)));
+    await vi.waitFor(() => expect(openCards(scope, home, { card: 'access' })).toHaveLength(1), { timeout: 5000 });
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> bir de eski kampanyayı sil', ts(2)));
+    await vi.waitFor(() => expect(openCards(scope, home, { card: 'access' })[0].words).toHaveLength(2), { timeout: 5000 });
+    scopeSays = () => ({ kind: 'change', topic: 'kampanya', verdict: 'outside', domains: ['work'] });
+    const card = openCards(scope, home, { card: 'access' })[0];
+    expect(await rooms.answerCard(scope, card.id, 'once', 'mac')).toMatchObject({ ok: true });
+    await vi.waitFor(() => expect(openCards(scope, home, { card: 'request' })).toHaveLength(1), { timeout: 5000 });
+    await quiet();
+    expect(sent).toEqual([]);
+  });
+
   it('his own "never" line still wins over a granted domain: a refused request keeps its card', async () => {
     await install('super', 'acme Super');
     grantDomain('U0CAN', 'Can', 'work');

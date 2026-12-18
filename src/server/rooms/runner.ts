@@ -959,13 +959,22 @@ export class RoomRunner {
       return;
     }
     const p = await this.personNow(c, card.person);
+    // His press approves only the words the card was opened with: words the person added while it
+    // waited (joined onto the card, never onto its Telegram copy) are judged again and get no press,
+    // so a request in them reaches the Super only through his grants or its own Onayla card.
+    const seen = card.words.length <= 1;
+    if (!seen && (choice === 'always' || choice === 'once')) {
+      const again = await this.scopeOf(card.personLabel, p, card.words.join('\n'));
+      await this.dispatch(c, card.person, batch, p, again, null, choice === 'once' ? card.topic || 'bu soru' : undefined, false);
+      return;
+    }
     const pressed: ScopeResult = { kind: card.kind, topic: card.topic, verdict: 'inside', domains: card.domains ?? [] };
     if (choice === 'always') { await this.dispatch(c, card.person, batch, p, pressed, null, undefined, true); return; }
     if (choice === 'once') { await this.dispatch(c, card.person, batch, p, pressed, null, card.topic || 'bu soru', true); return; }
     // "Kendim yazayım": the question is judged again against the line he wrote; when his line
-    // covers it, his press was the yes for it.
+    // covers it (and the card showed every word), his press was the yes for it.
     const verdict = await this.scopeOf(card.personLabel, p, card.words.join('\n'));
-    await this.dispatch(c, card.person, batch, p, verdict, null, undefined, verdict.verdict === 'inside');
+    await this.dispatch(c, card.person, batch, p, verdict, null, undefined, seen && verdict.verdict === 'inside');
   }
 
   /** A draft card's Gönder: exactly the text it showed, its voice and its files, then the request closes. */
