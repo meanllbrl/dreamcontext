@@ -52,7 +52,8 @@ import { RegionOutline, useRegionCapture } from './RegionOutline';
 import { quickEditScope, type QuickScope, type Region, type ScopeElement } from './quickEditLogic';
 import { findAgent, useAgents } from '../../hooks/useAgents';
 import { AgentAvatar } from '../agents/AgentAvatar';
-import { BoardDesignContext } from './BoardDesignContext';
+import { BoardDesignContext, DesignZoomContext } from './BoardDesignContext';
+import { createDesignZoom } from './designStill';
 import { nextBoardDesign } from './boardDesign';
 import type { DesignElementLike } from '../../lib/whiteboardDesign';
 import './WhiteboardCanvas.css';
@@ -190,6 +191,9 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
   // The board's design (C6): recomputed only when the scene changed, the state object kept when
   // the design signature did not move (so design cards re-render only on a design edit).
   const [boardDesign, setBoardDesign] = useState(() => nextBoardDesign(null, initialScene.elements as unknown as readonly DesignElementLike[]));
+  // The zoom a far design card reads to draw its still picture (designStill.ts), outside state.
+  const [designZoom] = useState(createDesignZoom);
+  useEffect(() => () => designZoom.dispose(), [designZoom]);
   const designVersion = useRef<number>(-1);
   const [sizePicker, setSizePicker] = useState<SizePickerState | null>(null);
   /** The selection is only widgets: Excalidraw's properties panel and link popup are hidden. */
@@ -328,6 +332,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
   const handleApi = useCallback((api: ExcalidrawImperativeAPI) => {
     apiRef.current = api;
     setReadyApi(api);
+    { const st = api.getAppState(); designZoom.set({ zoom: st.zoom.value, scrollX: st.scrollX, scrollY: st.scrollY }); }
     unsubscribers.current.forEach((off) => off());
     unsubscribers.current = [
       ...subscribeWidgetSnapping(api),
@@ -410,6 +415,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
   // ── saves: content changes only ───────────────────────────────────────────────────────────
   const handleChange = useCallback((elements: readonly OrderedExcalidrawElement[], appState: AppState) => {
     leaveWhole.onAppState(elements, appState);
+    designZoom.set({ zoom: appState.zoom.value, scrollX: appState.scrollX, scrollY: appState.scrollY });
     // Before every early return: `applyRemoteElements` pre-sets `lastVersion`, and a CLI edit
     // arriving that way must still redraw the design cards.
     const dv = getSceneVersion(elements);
@@ -718,6 +724,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
       <TopRightContext.Provider value={topRight ?? null}>
       <div ref={wrapRef} className={widgetsOnly ? 'wb-canvas-wrap wb-canvas-wrap--widgets-selected' : 'wb-canvas-wrap'}>
         <BoardDesignContext.Provider value={boardDesign}>
+        <DesignZoomContext.Provider value={designZoom}>
         <Excalidraw
           excalidrawAPI={handleApi}
           initialData={initial.data as never}
@@ -729,6 +736,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
           renderTopRightUI={renderTopRightUI}
           UIOptions={UI_OPTIONS}
         />
+        </DesignZoomContext.Provider>
         </BoardDesignContext.Provider>
         {workBox && view && <WorkOutline box={workBox} view={view} label={tx('whiteboard.chat.superDot', 'Super is working here')} />}
         {view && memberMarks?.map((m) => (
