@@ -193,7 +193,7 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
     else if (k === 'r' && mode === 'proto') restart();
     else if (k === 'Escape') {
       if (draft && escAction(draft.text) === 'close') cancel();
-      else if (draft) { /* typed text stays: Esc only leaves the field */ }
+      // A typed draft stays in the store and never blocks leaving: Esc steps on (the draft is kept).
       else if (commenting) setCommenting(false);
       else if (mode === 'proto') go({ kind: 'screen', flow, key: screenKey });
       else {

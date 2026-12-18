@@ -26,6 +26,12 @@ describe('unsent comment drafts', () => {
     expect(escAction('  ')).toBe('close');
     expect(escAction('')).toBe('close');
   });
+  it('a typed draft never blocks the Esc chain: the stage source has no dead branch for it', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync('dashboard/src/pages/design/ScreenStage.tsx', 'utf8');
+    expect(src).toContain("if (draft && escAction(draft.text) === 'close') cancel();\n      // ");
+    expect(src).toContain('else if (commenting) setCommenting(false);');
+  });
   it('the send button is hidden with no open comment', () => {
     expect(showSend(0)).toBe(false);
     expect(showSend(2)).toBe(true);
