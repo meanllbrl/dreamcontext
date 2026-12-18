@@ -36,6 +36,7 @@ import { clearPanelBrowser, panelLiveKey, setPanelBrowser } from './super/panelB
 import { createNotifyCoalescer } from './chat/notifyCoalescer';
 import { leanMcpParam, superEventText } from './super/superHandover';
 import { createChildAlarmGate } from './super/childAlarm';
+import { turnAnswersOwner } from './super/superUnread';
 import { readSuperDigest, type SuperDigestWire, type SuperId } from '../../lib/superTypes';
 import { dropSettledSurveyDrafts } from './chat/surveyDrafts';
 import { recordPhoneEvent } from '../../lib/phoneConnLog';
@@ -2443,7 +2444,9 @@ export function createChatSession(
         speech?.flushTurn();
         // Finished while the owner was not looking -> flag the dock's attention badge,
         // mirroring agentSession.ts's onSettle (no chime here — only a fresh question chimes).
-        if (!session.seen && !session.attention) session.attention = true;
+        // Only an answer to a prompt he typed (okunmadi-sayisi C10): a turn the server or the app
+        // opened by itself (a run report, a continue, a super event) tells him nothing new.
+        if (!session.seen && !session.attention && turnAnswersOwner(conv.items)) session.attention = true;
         return;
       }
       case 'prompt-echo': {

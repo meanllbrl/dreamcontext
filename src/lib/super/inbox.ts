@@ -49,7 +49,8 @@ import { announceOwnerHead, holdOwnerRing, muteOwnerRing, releaseOwnerRing, seed
 import { clearFresh, hasFreshLatch, isRotating, onRotatingChanged } from './fresh-session.js';
 import { readHandoffRecord, type HandoffRecord } from '../context-watch.js';
 import { memberCallState, ownerWords } from '../agents/team-roster.js';
-import { markSeen, noteReply } from './read-marks.js';
+import { markSeen, noteLine, noteReply } from './read-marks.js';
+import { countsSoFar, turnCounts, type NoticeOrigin } from './notice.js';
 import { lastLineOf } from './last-line.js';
 import { agentTaskById } from '../../migrations/index.js';
 import { migrationEventLine } from './migration-ids.js';
@@ -71,7 +72,7 @@ import {
   CHILD_ARRIVE_MS, DONE_SETTLE_MS, MAX_START_ERROR, STOPPED_SETTLE_MS, MAX_BATCH, MAX_CONTAINERS, MAX_FLOAT, MAX_WAIT_KEY, MAX_OWNER_BATCHES, OWNER_LEASE_MS, READOPT_GRACE_MS, READOPT_RESUME_GRACE_MS, STALE_SWEEP_MS, SUPER_PERMISSION_GRACE_MS,
   SUPER_FRAME_STATE, floatCount, leaveGroups, AGENDA_REF, AGENDA_SIZE, MEMBER_CARD_DEFAULTS, MEMBER_CARD_REFS, missingMemberCards,
   MEMBER_ITEM_OF, type MemberItemOf, type ChildRow, type QueueKind, type StuckReason, type SuperChild, type SuperContainer, type SuperEventKind,
-  MAX_HELD, MAX_MAIN_BATCHES, MSG_REF_RE, MAX_OWED_MSG_GIST, PAD_ID_RE, aboutHeads, msgRef as msgRefOf, splitPageContext, type SuperHeldEvent, type SuperOwed, type SuperId, type SuperQueueItem, type SuperState, type SuperStateView, type SuperWorkOrigin,
+  MAX_HELD, MAX_MAIN_BATCHES, MAX_COUNT_BATCHES, MSG_REF_RE, MAX_OWED_MSG_GIST, PAD_ID_RE, aboutHeads, msgRef as msgRefOf, splitPageContext, type SuperHeldEvent, type SuperOwed, type SuperId, type SuperQueueItem, type SuperState, type SuperStateView, type SuperWorkOrigin,
   ROUTINE_FACT_RE, SAFETY_REWRITE_REASON, isSafetyRefusal, type GrantOffer, type GrantSize, type RefusalFact,
   MAX_OWNER_RESULT_TEXT, MAX_REQUEST_RESULT, MAX_REQUEST_TEXT, THREAD_HANDOFF_RE, MAX_PROGRESS_JOBS, TEAM_SAID_NOTES, type ProgressJob, type TeamJobStatus, type SuperTeamJob, type TeamSaidNote, type OwnerCardHandle, type OwnerDeliverOutcome, type OwnerDeliveryState, type OwnerReceiptEntry, type OwnerResultFact,
 } from './types.js';
@@ -998,8 +999,10 @@ export async function writeSuper(
   // One key per super: a root naming main, or a member's (its key, or the root and its id).
   const key = contextRoot.includes('\u0000') ? contextRoot : superKey(contextRoot, id);
   const superId = parseSuperKey(key).superId;
+  let padEntered = false;
   const draftRules = (draft: SuperState): SuperState => {
     const before = new Map(draft.queue.map((q) => [q.id, q.state]));
+    const padBefore = new Map((draft.pad ?? []).map((p) => [p.id, p.section]));
     const out = fn(draft) ?? draft;
     // The owed ledger starts with the first write after the upgrade (never on a read).
     stampOwedSince(out, Date.now());
@@ -1025,10 +1028,14 @@ export async function writeSuper(
     settleAskShows(out, ownerHead(out, nowW), nowW, laterKeys(out, nowW));
     // A Now line about a job follows that job (pad.ts): every write sees the rows it moved.
     settlePad(out);
+    // A line of his agenda entered Done or Waiting, not by his own hand (okunmadi-sayisi C2):
+    // the Super's turn that carries it is news for him.
+    padEntered = (out.pad ?? []).some((p) => (p.section === 'done' || p.section === 'waiting') && p.by !== 'owner' && padBefore.get(p.id) !== p.section);
     return out;
   };
   const sanitize = { ...superSanitizeOpts(), ...(opts.onDemoted ? { onDemoted: opts.onDemoted } : {}), ...(opts.onPadRefused ? { onPadRefused: opts.onPadRefused } : {}) };
   const next = await updateSuperState(key, draftRules, sanitize);
+  if (padEntered) agendaMovedKeys.add(key);
   afterSuperWrite(key, next);
   return next;
 }
@@ -4658,6 +4665,12 @@ async function pumpOnce(key: string): Promise<void> {
     for (const q of items) { const f = superFirst.get(q.id); if (f) f.batch = batch; }
     turnOrigins.set(session, turnOrigin);
     openBatch.set(session, { batch, inboxId: inbox.id, root: key, ...(solo && items[0].kind === 'recap' ? { recap: true as const } : {}) });
+    // Where this turn comes from, for its unread verdict (okunmadi-sayisi C2): an owed turn answers
+    // his messages it names; a recap, hand-over or fresh session is never news; the rest is an event.
+    const soloKind = solo ? items[0].kind : null;
+    if (owedTurn) noteNoticeDelivery(session, 'owed', owedNow.map((d) => d.ref), batch);
+    else if (soloKind === 'recap' || soloKind === 'handover' || soloKind === 'fresh') noteNoticeDelivery(session, soloKind);
+    else noteNoticeDelivery(session, 'event', [], batch);
     // Carried BEFORE the record write, so an end arriving while it waits still finds it; a
     // carried item the write did not mark `delivered` is skipped when settled.
     carried.set(key, [...(carried.get(key) ?? []), ...items.map((q) => ({ itemId: q.id, inboxId: inbox.id, seq, batch }))]);
@@ -4825,22 +4838,117 @@ export function setOwnerWatchProbe(fn: () => string | null): void {
   watchedSession = fn;
 }
 
+// ─── The unread verdict (plan okunmadi-sayisi C2, C3) ───────────────────────────
+// One verdict per Super turn, decided ONCE on its idle edge by whichever listener reads it first
+// (read marks, phone push, Mac notch): `counts` raises the count and rings, `silent` only keeps
+// the row's last line fresh. The rule itself is notice.ts.
+
+/** Where a super session's turns come from, set at each delivery and kept until the next one (D4):
+ *  a turn that starts with no delivery (a task notification, a late answer) is its continuation. */
+interface NoticeTurn { origin: NoticeOrigin; refs: string[]; batch?: string; fresh: boolean }
+const noticeTurns = new Map<string, NoticeTurn>();
+/** Supers (by key) whose agenda had a line enter Done or Waiting since their last turn end. */
+const agendaMovedKeys = new Set<string>();
+/** Owner messages (and card answers) that already raised the count once, per super key (D3). */
+const countedRefs = new Map<string, string[]>();
+export const MAX_COUNTED_REFS = 200;
+/** Each super session's newest verdict, by the turn end it decided. */
+const turnVerdicts = new Map<string, { at: string; counts: boolean }>();
+
+/** A delivery into a super session: its origin and the refs it answers (C2). A write that is no
+ *  delivery (a server continue, a run report) never calls this: the last origin's refs carry on. */
+export function noteNoticeDelivery(sessionId: string, origin: NoticeOrigin, refs: readonly string[] = [], batch?: string): void {
+  noticeTurns.set(sessionId, { origin, refs: [...refs], ...(batch ? { batch } : {}), fresh: true });
+}
+
+function refCounted(key: string, ref: string): boolean {
+  return (countedRefs.get(key) ?? []).includes(ref);
+}
+
+function noticeFactsOf(sessionId: string): { key: string; origin: NoticeOrigin; refs: string[]; batch?: string; agendaMoved: boolean; mainWork: boolean } | null {
+  const root = superKeyOfSession(sessionId);
+  if (!root) return null;
+  const key = keyOf(root);
+  const t = noticeTurns.get(sessionId);
+  // A turn no delivery started inherits the last delivery's refs (D4).
+  const origin: NoticeOrigin = t?.fresh ? t.origin : 'continuation';
+  return {
+    key, origin, refs: t?.refs ?? [], ...(t?.fresh && t.batch ? { batch: t.batch } : {}),
+    agendaMoved: agendaMovedKeys.has(key),
+    mainWork: idOf(key) !== 'main' && isMainWork(memberTurnOrigin(sessionId)),
+  };
+}
+
+/** Does the running turn count so far (Telegram's sound, decided at emit time, C7)? */
+export function superTurnCountsSoFar(sessionId: string): boolean {
+  const f = noticeFactsOf(sessionId);
+  if (!f) return false;
+  if (idOf(f.key) === 'main' && !superEntry(f.key).enabled) return false;
+  return countsSoFar({ ...f, uncounted: (r) => !refCounted(f.key, r) });
+}
+
 /**
- * A Super's own turn ended (plan r4 D7): a turn that was not interrupted is one more reply for
- * its unread count (the Team row's, and the phone list's), seen at once when he watched it
- * arrive. A member's turn counts when it was the owner's work (never main's); main's own Super
- * counts a turn that wrote text (2026-12-11: its phone row had no count, no line). The origin is
- * taken BEFORE any await.
+ * The verdict of the super session's turn that ended (C3): decided once per turn end, synchronously,
+ * by the first reader; every later reader of the same end gets the same answer. Not a super
+ * session, or no ended turn: null.
+ */
+export function superTurnVerdict(sessionId: string): boolean | null {
+  const entry = getChat(sessionId);
+  const lt = entry?.lastTurn;
+  if (!lt) return null;
+  const at = `${lt.endedAt}#${lt.resultSeq}`;
+  const have = turnVerdicts.get(sessionId);
+  if (have && have.at === at) return have.counts;
+  const f = noticeFactsOf(sessionId);
+  if (!f) return null;
+  let counts = false;
+  if (!lt.interrupted && !(idOf(f.key) === 'main' && !superEntry(f.key).enabled)) {
+    counts = turnCounts({ ...f, wrote: lt.wrote === true, uncounted: (r) => !refCounted(f.key, r) });
+  }
+  turnVerdicts.set(sessionId, { at, counts });
+  // The turn is over: its agenda move is spent, its delivery is no longer fresh (D4).
+  if (!lt.interrupted) agendaMovedKeys.delete(f.key);
+  const t = noticeTurns.get(sessionId);
+  if (t) t.fresh = false;
+  if (counts) {
+    const have2 = countedRefs.get(f.key) ?? [];
+    const add = f.refs.filter((r) => !have2.includes(r));
+    if (add.length) countedRefs.set(f.key, [...have2, ...add].slice(-MAX_COUNTED_REFS));
+    // A server-opened turn (an event, an owed answer) that counts draws its unread line on the Mac too (C4).
+    if (f.batch) { const b = f.batch; void track(writeSuper(f.key, (s) => { noteCountBatch(s, b); })); }
+  }
+  return counts;
+}
+
+/** Append a batch id to the ring of event turns that raised the count (C4). */
+export function noteCountBatch(s: SuperState, batch: string): void {
+  const have = s.countBatches ?? [];
+  if (have.includes(batch)) return;
+  s.countBatches = [...have, batch].slice(-MAX_COUNT_BATCHES);
+}
+
+/**
+ * A Super's own turn ended (plan r4 D7, okunmadi-sayisi C3): a turn whose verdict counts is one
+ * more reply for its unread count (the Team row's, the phone list's, the Mac drawer's), seen at
+ * once when he watched it arrive; a silent one only keeps the row's last line fresh (D8). A
+ * member's turn for main is neither. The verdict is taken BEFORE any await.
  */
 export function noteMemberTurnEnd(superRoot: string, entry: Pick<ChatEntry, 'sessionId' | 'status' | 'lastTurn' | 'lastAssistantText'>, from: string | undefined, now = Date.now()): Promise<unknown> | null {
   if (entry.status !== 'idle' || from !== 'working') return null;
   const { root, superId } = parseSuperKey(superRoot);
   if (entry.lastTurn?.interrupted) return null;
   if (superId === 'main' && !superEntry(superRoot).enabled) return null;
-  if (superId === 'main' ? entry.lastTurn?.wrote !== true : isMainWork(memberTurnOrigin(entry.sessionId))) return null;
-  const seen = watchedSession() === entry.sessionId;
+  if (superId !== 'main' && isMainWork(memberTurnOrigin(entry.sessionId))) return null;
+  const counts = superTurnVerdict(entry.sessionId) === true;
   // The Team list row's line (ekip-penceresi-v2 C8): this reply's last line, read now.
   const line = lastLineOf(entry.lastAssistantText?.[entry.lastAssistantText.length - 1]);
+  if (!counts) {
+    return noteLine(root, superId, now, line).catch((err: unknown) => {
+      console.warn(`[super] ${root} ${superId}: the last line of ${entry.sessionId} was not kept: ${(err as Error)?.message ?? err}`);
+      return null;
+    });
+  }
+  const seen = watchedSession() === entry.sessionId;
   return noteReply(root, superId, now, seen, line).catch((err: unknown) => {
     // Loud, never silent: the banner went out but the Team count will not rise for this reply.
     console.warn(`[super] ${root} ${superId}: the reply of ${entry.sessionId} was not counted: ${(err as Error)?.message ?? err}`);
@@ -6910,6 +7018,7 @@ export async function _superInboxDrained(): Promise<void> {
 export function _openEventTurnForTests(sessionId: string, batch: string, root: string, recap = false): void {
   markSuperEventTurn(sessionId, true);
   openBatch.set(sessionId, { batch, inboxId: 'test', root, ...(recap ? { recap: true as const } : {}) });
+  noteNoticeDelivery(sessionId, recap ? 'recap' : 'event', [], batch);
 }
 
 export function _resetSuperInbox(): void {
@@ -6933,6 +7042,10 @@ export function _resetSuperInbox(): void {
   carried.clear();
   turnsEnded.clear();
   openBatch.clear();
+  noticeTurns.clear();
+  agendaMovedKeys.clear();
+  countedRefs.clear();
+  turnVerdicts.clear();
   eventTurns.clear();
   escalatedTurns.clear();
   leases.clear();

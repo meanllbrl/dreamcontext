@@ -3598,6 +3598,8 @@ export function ChatPane({
     fold: !!superCtx,
     ownerBatches: superCtx?.ownerBatches ?? NO_BATCHES,
     mainBatches: superCtx?.mainBatches ?? NO_BATCHES,
+    // Absent on a phone mirror's context: the old rule (every event turn) stays there.
+    ...(superCtx?.countBatches ? { countBatches: superCtx.countBatches } : {}),
     breaks: conversationBreaks,
     openQuestions: superQuestionView?.open ?? NO_QUESTIONS,
     scrollRef,

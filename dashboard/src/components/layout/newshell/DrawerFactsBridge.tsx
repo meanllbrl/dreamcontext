@@ -9,7 +9,7 @@ import { onWindowActivity } from '../../../lib/windowActivity';
 import { startPulsedPoll, type PulsedPoll } from '../../../lib/pulsedPoll';
 import { buildRoster, ekipPulseKey, type EkipSummary, type TeamAgent } from '../../aiteam/teamModel';
 import { useVaultSuperRecords } from '../../sleepy/super/superRecordStore';
-import { rereadOnMemberSeen } from '../../sleepy/super/superUnreadStore';
+import { publishServerUnread, rereadOnMemberSeen } from '../../sleepy/super/superUnreadStore';
 import { DRAWER_POLL_MS, headlessRowsOf, type DrawerFacts } from './drawerModel';
 import { kindsOfEndpoints, onKindsMoved } from '../../../lib/changeFeedHub';
 
@@ -56,7 +56,12 @@ export function DrawerFactsBridge({ vault, drawerVisible, onFacts }: {
   const poller = useRef<PulsedPoll | null>(null);
   useEffect(() => {
     const p = startPulsedPoll(
-      (current) => api.get<{ members?: unknown }>('/agent/sessions?summary=1').then((summary) => { if (current()) setMembers(membersOf(summary)); }),
+      (current) => api.get<{ members?: unknown; mainUnread?: unknown }>('/agent/sessions?summary=1').then((summary) => {
+        if (!current()) return;
+        setMembers(membersOf(summary));
+        // Main Super's count, the server's one rule (okunmadi-sayisi C8); absent from an older server.
+        publishServerUnread(vault, typeof summary?.mainUnread === 'number' ? summary.mainUnread : null);
+      }),
       () => null,
     );
     poller.current = p;

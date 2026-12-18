@@ -44,7 +44,7 @@ import { readSuperState, superIdOfMember } from '../../lib/super/store.js';
 import { ensureMemberSuper, type MemberBirth } from '../../lib/super/member-birth.js';
 import { memberScope } from '../../lib/agents/scope.js';
 import type { SuperId, SuperState } from '../../lib/super/types.js';
-import { isOwnerProse, OWNER_PROSE_MIN_CHARS, superKnownLanguage, superTurnFolds, superTurnMark, type SuperTurnMark } from '../../lib/super/inbox.js';
+import { isOwnerProse, OWNER_PROSE_MIN_CHARS, superKnownLanguage, superTurnCountsSoFar, superTurnFolds, superTurnMark, superTurnVerdict, type SuperTurnMark } from '../../lib/super/inbox.js';
 import { telegramHold } from '../../lib/super/owner-text-gate.js';
 import { noteUndelivered } from '../../lib/super/undelivered.js';
 import type { OwnerLanguage } from '../../lib/super/owner-language.js';
@@ -79,6 +79,7 @@ import { formatAskCardMessages, formatAskQuestionHtml, withDrawingNotes } from '
 import { appendAskLog } from './ask-log.js';
 import { asksForVoice, voiceAnswer } from '../../lib/telegram/voice-block.js';
 import { sendVoiceSummary } from './voice-reply.js';
+import { quietly, withQuiet } from './quiet.js';
 import type { SpeakSummaryResult } from '../voice-speak.js';
 import { cleanOwnerText, inboundTurnText, pickInboundMedia, saveInbound } from '../../lib/telegram/inbound.js';
 import { parseReaction, shortQuote, telegramReactionNotes } from '../../lib/telegram/reactions.js';
@@ -267,6 +268,10 @@ export interface HubDeps {
   speakSummary?: (text: string) => Promise<SpeakSummaryResult>;
   /** The owner's language for a Super session (default inbox.ts `superKnownLanguage`; tests inject). */
   ownerLanguage?: (sessionId: string) => OwnerLanguage | null;
+  /** Does the Super's running turn count for him so far (notice.ts)? Tests set it; default: the inbox's. */
+  turnCountsSoFar?: (sessionId: string) => boolean;
+  /** The ended turn's verdict (notice.ts); tests set it. */
+  turnVerdict?: (sessionId: string) => boolean | null;
   /** How long a Super text waits for a tool call or its end before it goes (default `TEXT_GRACE_MS`). */
   textGraceMs?: number;
   /** How often the agenda pins and the night's results are looked at (default 30 s; 0 = never, tests call `tickSade`). */
@@ -421,7 +426,7 @@ export class TelegramHub implements TelegramHubApi {
   /** Per Super chat, its newest short unmarked text of his Telegram turn (finding 5): sent at the
    *  turn's end only if nothing came after it; a later text means it was a step between tools.
    *  Dies on the next text, the turn's end or the chat's death. */
-  private tails = new Map<string, { text: string; turns: TgTurn[]; inputs: { telegram: Set<string>; mac: boolean } | undefined; mark: SuperTurnMark; turn: number; cards: number }>();
+  private tails = new Map<string, { text: string; turns: TgTurn[]; inputs: { telegram: Set<string>; mac: boolean } | undefined; mark: SuperTurnMark; turn: number; cards: number; counts?: boolean }>();
   /** Where the owner's LATEST message to a binding's agent came from is NOT kept here: it is the
    *  agent's one record in `lib/owner-channel.ts` (owner 8 Dec 2026, per agent: Telegram, the
    *  phone app or the Mac). `injectText` marks `telegram`; his phone and Mac words mark theirs in
@@ -893,7 +898,7 @@ export class TelegramHub implements TelegramHubApi {
   // ── Sending ──
 
   async send(ab: ActiveBinding, html: string, extra: Obj = {}): Promise<{ message_id: number; text?: string }> {
-    const sent = await (ab.transport.sendMessage(ab.binding.chatId, html, extra) as Promise<{ message_id: number; text?: string }>);
+    const sent = await (ab.transport.sendMessage(ab.binding.chatId, html, withQuiet(extra)) as Promise<{ message_id: number; text?: string }>);
     // What a reaction to it quotes (reactions.ts): the first words Telegram shows, memory only.
     if (Number.isSafeInteger(sent?.message_id) && typeof sent.text === 'string' && sent.text.trim()) {
       this.sentQuotes.set(msgKey(ab, sent.message_id), shortQuote(sent.text));
@@ -1984,10 +1989,12 @@ export class TelegramHub implements TelegramHubApi {
       // The turn's last short text, if it still is the last: his answer. Queued after every text
       // of the turn, so it is read once they all went their way.
       const sid = entry.sessionId;
+      // The turn is over: its own verdict (notice.ts) decides the held tail's sound.
+      const verdict = (this.deps.turnVerdict ?? superTurnVerdict)(sid);
       this.queueSend(sid, async () => {
         const tail = this.tails.get(sid);
         this.tails.delete(sid);
-        return tail ? this.onAssistantText(sid, tail.text, { turns: tail.turns, inputs: tail.inputs, mark: tail.mark, turn: tail.turn, cards: tail.cards, tail: true }) : false;
+        return tail ? this.onAssistantText(sid, tail.text, { turns: tail.turns, inputs: tail.inputs, mark: tail.mark, turn: tail.turn, cards: tail.cards, tail: true, counts: verdict ?? tail.counts ?? true }) : false;
       });
       // After everything this turn sent (in line with its sends): a card it buried comes back.
       const span = this.turnSpans.get(entry.sessionId);
@@ -2654,8 +2661,15 @@ export class TelegramHub implements TelegramHubApi {
     }
   }
 
-  /** True when a message of this text landed on Telegram. */
-  async onAssistantText(sessionId: string, whole: string, at?: { turns: TgTurn[]; inputs: { telegram: Set<string>; mac: boolean } | undefined; mark?: SuperTurnMark; turn?: number; cards?: number; tail?: boolean }): Promise<boolean> {
+  /** True when a message of this text landed on Telegram. A text of a turn that does not count for
+   *  him so far (notice.ts, okunmadi-sayisi C7) goes without sound; the decision is taken now, at
+   *  emit time (a held tail keeps the one taken when it was written). */
+  async onAssistantText(sessionId: string, whole: string, at?: { turns: TgTurn[]; inputs: { telegram: Set<string>; mac: boolean } | undefined; mark?: SuperTurnMark; turn?: number; cards?: number; tail?: boolean; counts?: boolean }): Promise<boolean> {
+    const counts = at?.counts ?? (this.deps.turnCountsSoFar ?? superTurnCountsSoFar)(sessionId);
+    return quietly(!counts, () => this.onAssistantTextNow(sessionId, whole, at ? { ...at, counts } : { turns: this.turnsOf(sessionId), inputs: this.turnInputs.get(sessionId), counts }));
+  }
+
+  private async onAssistantTextNow(sessionId: string, whole: string, at?: { turns: TgTurn[]; inputs: { telegram: Set<string>; mac: boolean } | undefined; mark?: SuperTurnMark; turn?: number; cards?: number; tail?: boolean; counts?: boolean }): Promise<boolean> {
     // A new text: the short one held before it was a step between tools, never his answer.
     if (!at?.tail) this.tails.delete(sessionId);
     const turns = at?.turns ?? this.turnsOf(sessionId);
@@ -2705,7 +2719,7 @@ export class TelegramHub implements TelegramHubApi {
     // the command ... Allowing.", Doc's report finding 5) until the turn proves it the last word:
     // it waits for the turn's end and goes, by the rules below, only if nothing came after it.
     if (!at?.tail && !isOwnerProse(text) && !sections.some((s) => s.refs.length)) {
-      if (text.trim()) this.tails.set(sessionId, { text, turns, inputs, mark, turn, cards });
+      if (text.trim()) this.tails.set(sessionId, { text, turns, inputs, mark, turn, cards, ...(at?.counts !== undefined ? { counts: at.counts } : {}) });
       return false;
     }
     // A short event line about a running job updates its status message, never a new bubble.
