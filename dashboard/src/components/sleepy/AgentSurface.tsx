@@ -8388,8 +8388,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
                     tool={chatToolFor(activeMeta.claudeId) ?? ''}
                     actions={parkedActions}
                     modelConfig={modelConfig}
-                    model={activeMeta.parked.model || activeMeta.launch?.model || modelConfig.defaultModel}
-                    effort={activeMeta.parked.effort || activeMeta.launch?.effort || modelConfig.defaultEffort}
+                    model={activeMeta.parked.model || activeMeta.launch?.model || ''}
+                    effort={activeMeta.parked.effort || activeMeta.launch?.effort || ''}
                     mode={activeMeta.mode ?? DEFAULT_CHAT_MODE}
                     permissionMode={chatPermissionMode}
                     bypass={activeMeta.bypass}
@@ -8810,9 +8810,11 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
           modelConfig={modelConfig}
           // `||`, not `??`: a chat session's `model`/`effort` start as EMPTY STRINGS (they
           // are only filled once `system:init` reports what the CLI actually picked), and
-          // `??` lets '' through — which is what left the composer's pill reading "—".
-          model={sessionModel[cs.id] || cs.model || modelConfig.defaultModel}
-          effort={sessionEffort[cs.id] || cs.effort || modelConfig.defaultEffort}
+          // `??` lets '' through — which is what left the composer's pill reading "—". Still
+          // empty here: only ChatPaneHost knows the chat's tool, so only it picks a default
+          // (`paneModelChoice`); Claude's default here once named a Codex chat "opus".
+          model={sessionModel[cs.id] || cs.model || ''}
+          effort={sessionEffort[cs.id] || cs.effort || ''}
           // Provenance for a conversation this app did not have: set only for a tab opened
           // from an automation's run history. Keyed by conversation uuid so it survives the
           // tab-id swap every resume path performs. Undefined for every ordinary chat, which

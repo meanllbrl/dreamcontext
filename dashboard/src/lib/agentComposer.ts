@@ -222,6 +222,29 @@ export const FALLBACK_MODEL_CONFIG: ModelConfig = {
   defaultEffort: 'high',
 };
 
+/** A chat on another tool (Codex, Antigravity) whose own list has not arrived: nothing to offer
+ *  and, above all, no Claude default standing in for a model that tool never ran. */
+export const NO_TOOL_MODEL_CONFIG: ModelConfig = { models: [], efforts: [], defaultModel: '', defaultEffort: '' };
+
+/**
+ * The list, model and effort a chat pane shows, chosen by the tool the chat runs on (owner
+ * 2026-12-18: a Codex chat's Chat info read "opus"). The surface hands over what the chat
+ * reported or saved, EMPTY when it has nothing yet; only here, where the tool is known, does an
+ * empty value fall to a default, and only to that tool's own. A model the list no longer offers
+ * is kept and shown by name (D9).
+ */
+export function paneModelChoice(o: {
+  onOtherTool: boolean;
+  /** The other tool's own list, null until it arrives. */
+  toolConfig: ModelConfig | null;
+  claudeConfig: ModelConfig;
+  model: string;
+  effort: string;
+}): { config: ModelConfig; model: string; effort: string } {
+  const config = o.onOtherTool ? (o.toolConfig ?? NO_TOOL_MODEL_CONFIG) : o.claudeConfig;
+  return { config, model: o.model || config.defaultModel, effort: o.effort || config.defaultEffort };
+}
+
 /** The model families this app knows how to talk about. Ordered longest-lived first only by
  *  accident — nothing depends on the order, `modelFamily` takes the first substring hit. */
 const MODEL_FAMILIES = ['opus', 'sonnet', 'haiku', 'fable'] as const;

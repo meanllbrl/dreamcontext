@@ -3132,7 +3132,8 @@ export function Composer({
   // ONLY disconnection disables the textarea — it must stay focusable while Claude
   // works (a disabled textarea drops focus to <body>, killing surface-level chords).
   const disabled = !canWrite;
-  const modelLabel = modelLabelFor(modelConfig, model);
+  // A chat on another tool whose list has not come names its tool, never an invented model.
+  const modelLabel = modelLabelFor(modelConfig, model) || toolLabel(session.tool);
   // This Mac's Eco Plus, live (Settings → Chat → Tasarruf modu): the chip's tag and the menu's line.
   const [ecoPlus, setEcoPlus] = useState(() => readAgentSettings().ecoPlus);
   useEffect(() => onAgentSettings((c) => setEcoPlus(c.ecoPlus)), []);

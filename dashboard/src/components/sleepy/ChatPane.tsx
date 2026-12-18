@@ -4117,7 +4117,7 @@ export function ChatPane({
           <PhoneChatInfo
             title={phoneInfo.title}
             avatar={<PhoneAvatar kind={phoneInfo.avatar} initial={phoneInfo.initial} src={phoneInfo.picture} keep={phoneInfo.keep} size={56} />}
-            modelLabel={bare ? undefined : modelLabelFor(modelConfig, model)}
+            modelLabel={bare ? undefined : (modelLabelFor(modelConfig, model) || toolName)}
             onModel={bare ? undefined : () => openComposerModel(session.claudeId)}
             branch={bare ? null : <CheckoutChips shelf={shelf} onOpenUrl={openExternalUrl} />}
             items={conv.items}
