@@ -439,6 +439,7 @@ export const TEST_TMP_PREFIXES: readonly string[] = [
   'dc-guard-scope-',
   'dc-guest-elsewhere-',
   'dc-guest-journal-',
+  'dc-guest-outside-',
   'dc-handoff-frames-',
   'dc-handoff-frames-home-',
   'dc-headless-',
