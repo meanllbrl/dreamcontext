@@ -123,7 +123,7 @@ describe('app card pop-up wiring', () => {
 
   it('the band draws one line per app card, never the full card over the chat', () => {
     expect(band).not.toMatch(/<AppRequestCard\b/);
-    expect(band).toContain('data-testid="super-app-row"');
+    expect(band).toContain('testId="super-app-row"');
     expect(band).toMatch(/onOpenApp\?\.\(id\)/);
   });
 

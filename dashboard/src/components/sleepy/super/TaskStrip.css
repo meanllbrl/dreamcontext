@@ -358,40 +358,95 @@
 }
 .phone-member-chip:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
 
-/* ── The Super's approval card (owner 2026-11-06): what waits for his approval, above the chat ── */
-.super-approvals { display: flex; flex-direction: column; gap: var(--space-2); }
-.super-approvals .aiteam-approval { max-height: none; overflow: visible; padding: 0; }
-.super-approvals-head {
+/* ── Waiting for you (onay-paneli option A, owner 2026-12-18): one compact list over the chat ──
+   One row atom for everything (WaitingRow): a neutral icon tile, the name, one meta line, Review.
+   No warning tint, no check mark; the only filled button is Approve, inside an open Review. */
+.super-wait-top { max-height: 40%; overflow: hidden; }
+.super-wait {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 0 1 auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-secondary);
+  overflow: hidden;
+}
+.super-wait-head {
+  flex: none;
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin: 0;
-  font-size: var(--font-size-sm);
-  font-weight: 600;
+  height: 36px;
+  padding: 0 var(--space-3) 0 var(--space-4);
+  border: 0;
+  background: none;
   color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  text-align: left;
+  cursor: pointer;
 }
+.super-wait-head:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; border-radius: var(--radius-lg); }
+.super-wait-chev { margin-left: auto; color: var(--color-text-secondary); transition: transform 0.15s ease; }
+.super-wait[data-folded='true'] .super-wait-chev { transform: rotate(180deg); }
 .super-approvals-n {
   display: inline-grid;
   place-items: center;
   min-width: 20px;
   height: 20px;
-  padding: 0 var(--space-1);
+  padding: 0 6px;
   border-radius: var(--radius-full);
-  background: var(--color-warning-subtle);
-  color: var(--color-warning-ink);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-ink);
   font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
 }
-.super-approvals .aiteam-approval-line { flex-wrap: wrap; }
-.super-approvals .aiteam-approval-text { flex: 1 1 220px; }
-.super-approval-actions { display: inline-flex; flex-wrap: wrap; flex-shrink: 0; gap: var(--space-2); margin-left: auto; }
-.super-approval-error { margin: 0; padding: 0 var(--space-3) var(--space-2); }
-.super-approval-row[data-flash='true'] { outline: 2px solid var(--color-warning); outline-offset: 1px; }
-/* A folded chat (a presentation's composer bar) keeps its height for the composer: the card waits
+/* Past 40% of the column the list scrolls inside; the heading stays. */
+.super-wait-list { min-height: 0; overflow: auto; overscroll-behavior: contain; container-type: inline-size; }
+.super-wait-list[hidden] { display: none; }
+.super-wait-row { border-top: 1px solid var(--color-border); }
+.super-wait-row[data-open='true'] { background: color-mix(in srgb, var(--color-text) 3%, var(--color-bg-secondary)); }
+.super-wait-row[data-flash='true'] { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.super-wait-line { display: flex; align-items: center; gap: var(--space-3); min-height: 40px; padding: var(--space-1) var(--space-2) var(--space-1) var(--space-4); }
+.super-wait-tile {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-md);
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-secondary);
+  font-size: 10px;
+  font-weight: var(--font-weight-semibold);
+}
+.super-wait-txt { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--space-3); white-space: nowrap; overflow: hidden; }
+.super-wait-name { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); color: var(--color-text); }
+.super-wait-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--font-size-xs); line-height: 1.45; color: var(--color-text-secondary); }
+.super-wait-dot { padding: 0 6px; color: var(--color-text-tertiary); }
+.super-wait-review { flex: none; }
+.super-wait-body { padding: 0 var(--space-4) var(--space-4) calc(var(--space-4) + 24px + var(--space-3)); display: flex; flex-direction: column; gap: var(--space-2); }
+.super-wait-what { margin: 0; font-size: var(--font-size-sm); line-height: 1.5; color: var(--color-text); }
+.super-wait-at { margin: var(--space-1) 0 0; font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); color: var(--color-text-secondary); }
+.super-wait-version { display: flex; flex-direction: column; gap: var(--space-1); }
+.super-wait .super-wait-pre { margin: 0; max-height: 168px; overflow: auto; }
+.super-wait-foot { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-1); }
+.super-wait-note { flex: 1; min-width: 0; font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+.super-wait-toast { margin: 0; padding: var(--space-2) var(--space-4); border-top: 1px solid var(--color-border); }
+.super-approval-error { margin: 0; }
+/* An access, draft or request card as a row's Review: its body as it is, without its own frame. */
+.super-wait .acc-card--row { padding: 0; border: 0; background: none; }
+/* Narrow (the phone, a slim column): the meta wraps under the name, Review stays on the right (D13). */
+@container (max-width: 480px) {
+  .super-wait-line { align-items: center; gap: 10px; padding: var(--space-3); }
+  .super-wait-tile { width: 32px; height: 32px; font-size: 13px; }
+  .super-wait-txt { flex-direction: column; align-items: flex-start; gap: 2px; white-space: normal; }
+  .super-wait-name { max-width: 100%; }
+  .super-wait-meta { overflow: visible; }
+  .super-wait-body { padding: 0 var(--space-3) var(--space-3); }
+}
+/* A folded chat (a presentation's composer bar) keeps its height for the composer: the band waits
    for the chat to unfold; Waiting on you and the queue head still point at it. */
 .super-centre[data-chat='bar'] [data-testid='super-approvals-top'] { display: none; }
-/* Above the chat the card shares 60% of the column: the text scrolls in its own box so Approve,
-   under it, stays in view without scrolling the card. */
-.super-approvals .aiteam-approval-pre { max-height: 160px; }
-/* App cards waiting in this project: the chat's own card, stacked (owner 2026-11-13). */
-.super-approvals-apps { display: flex; flex-direction: column; gap: var(--space-2); }
-.super-approvals-apps .chat-viewcard { margin: 0; }

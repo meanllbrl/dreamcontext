@@ -6,6 +6,7 @@ import { RequestError } from '../api/client';
 import { phoneAllows } from '../lib/phoneSurface';
 import { pollMs } from '../lib/windowActivity';
 import type { ScheduleSlot } from '../../../src/lib/automations/types.js';
+import type { PendingChange } from './useAgents';
 import { bumpPhotoEpoch } from '../components/agents/photoEpoch';
 import { shrinkPhoto } from '../lib/shrinkPhoto';
 
@@ -123,6 +124,10 @@ export interface AutomationSummary {
   approvalReason: ApprovalReason | null;
   /** Approved, running on its last approved text, while a newer version waits for the owner's card. Optional: an older server sends none. */
   changeWaits?: boolean;
+  /** What waits, said by name (onay-paneli D8): only while a change waits. Optional: an older server sends none. */
+  pendingChange?: PendingChange | null;
+  /** Copies of one Super schedule's job (onay-paneli C2): the first slug of the group, else null. */
+  twinGroup?: string | null;
   cache: AutomationCacheSummary | null;
   review: 'off' | 'agent' | 'output';
   /** The question currently holding this automation, if any (either an
