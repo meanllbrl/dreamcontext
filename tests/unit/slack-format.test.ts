@@ -15,6 +15,9 @@ describe('markdownToSlack (slack-bicim)', () => {
     // A whole sentence wrapped in underscores is not drawn italic; a short stress still is.
     expect(md('_Kısmen. Düşüşün çoğu iOS kaynaklı, kalanı Android ve web tarafında görüldü._')).toBe('Kısmen. Düşüşün çoğu iOS kaynaklı, kalanı Android ve web tarafında görüldü.');
     expect(md('bu _çok_ önemli')).toBe('bu _çok_ önemli');
+    // A link's address is never touched by a mark rule.
+    expect(md('[a](https://e.com/_reports/2026/december/weekly-summary-for-the-whole-team-final_)'))
+      .toBe('<https://e.com/_reports/2026/december/weekly-summary-for-the-whole-team-final_|a>');
     expect(md('***ikisi***')).toBe('*_ikisi_*');
   });
   it('a mark touching a Turkish suffix keeps its boundary', () => {

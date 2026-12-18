@@ -52,8 +52,12 @@ function inline(raw: string): string {
   });
   s = escapeSlack(s);
   // Markdown autolink `<https://…>` (escaped above) is a link again.
-  s = s.replace(/&lt;(https?:\/\/[^\s<>|]{1,500}?)&gt;/g, '<$1>');
-  const link = (label: string, url: string) => `<${url}|${label.replace(/\|/g, '/')}>`;
+  s = s.replace(/&lt;(https?:\/\/[^\s<>|]{1,500}?)&gt;/g, (_m, url: string) => { codes.push(`<${url}>`); return `${CODE}${codes.length - 1}${CODE}`; });
+  // A link's address is set aside like code, so no mark rule below can eat a `_` or `*` inside it.
+  const link = (label: string, url: string) => {
+    codes.push(`<${url}|`);
+    return `${CODE}${codes.length - 1}${CODE}${label.replace(/\|/g, '/')}>`;
+  };
   // A picture on the web reads as its link; a local one stays as written.
   s = s.replace(/!\[([^\]\n]{0,200})\]\((https?:\/\/[^\s()<>|]{1,500})\)/g, (_m, alt: string, url: string) => link(alt || url, url));
   s = s.replace(/\[([^\]\n]{1,200})\]\((https?:\/\/[^\s()<>|]{1,500})\)/g, (_m, label: string, url: string) => link(label, url));
