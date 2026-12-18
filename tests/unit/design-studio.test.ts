@@ -10,11 +10,12 @@ import { tmpdir } from 'node:os';
 import { mutateWhiteboard, readWhiteboard } from '../../src/lib/whiteboards/store.js';
 import { createFlow, initSystem } from '../../src/lib/whiteboards/design-roles.js';
 import { upsertMaster, upsertTheme } from '../../src/lib/whiteboards/design-ops.js';
+import { commentsForAgent } from '../../src/lib/whiteboards/comments-ask.js';
 import { designState } from '../../src/lib/whiteboards/design-state.js';
 import { designCardPage, designSpecimen, designThemes, tokenGroup } from '../../src/lib/whiteboards/design-pages.js';
 import { addComment, listComments } from '../../src/lib/whiteboards/comments.js';
 import {
-  OVERVIEW, componentTree, drawWidth, followGo, frameChrome, frameOf, parseViewId, pinToPoint, pointToPin, readProtoMessage,
+  OVERVIEW, reviewTargets, componentTree, drawWidth, followGo, frameChrome, frameOf, parseViewId, pinToPoint, pointToPin, readProtoMessage,
   sizeOfWidth, viewId, type DesignStateDto, type DesignView, type StateMaster, type StateScreen,
 } from '../../dashboard/src/pages/design/designModel';
 import { tabsModel, TAB_PAGES } from '../../dashboard/src/components/layout/newshell/railModel';
@@ -207,5 +208,28 @@ describe("the server's drawn pages", () => {
     const list = listComments(root, flow);
     expect(list.find((c) => c.text === 'tablet')?.size).toBe('tablet');
     expect(list.find((c) => c.text === 'odd')?.size).toBeUndefined();
+  });
+});
+
+describe('flow review', () => {
+  it('identifies screen, theme and device for each note in the same send', async () => {
+    const { flow } = await fixture();
+    const [a, b] = (designState(root) as unknown as DesignStateDto).flows[0].groups[0].screens;
+    const targets = reviewTargets([a, b]);
+    const first = a.cards.find(c => c.theme === 'dark')!;
+    const last = b.cards.find(c => c.theme === 'light')!;
+    expect(targets.get(first.id)).toMatchObject({ screen: { key: a.key }, size: 'phone', theme: 'dark' });
+    expect(targets.get(last.id)).toMatchObject({ screen: { key: b.key }, size: 'desktop', theme: 'light' });
+    expect(targets.has('not-a-screen')).toBe(false);
+    const [c1, c2] = await Promise.all([first, last].map((c, i) =>
+      addComment(root, flow, { text: 'Note '+i, elementId: c.id, ox: 12, oy: 58, size: i ? 'desktop' : 'phone' })));
+    const batch = commentsForAgent(root, flow, [c1.id, c2.id]);
+    for (const [id, card, size] of [[c1.id, first.id, 'phone'], [c2.id, last.id, 'desktop']]) {
+      expect(batch.comments.find(c => c.id === id)?.on?.design).toContain('card '+card+' · '+size+' · card offset (12, 58)');
+    }
+    expect(batch.reply).toContain('Leave resolution to the owner');
+    expect(batch.pointer).toContain('span screens');
+    const folded = reviewTargets([{ ...a, devices: { desktop: b } }]);
+    expect(folded.get(last.id)).toMatchObject({ screen: { key: a.key }, size: 'desktop' });
   });
 });

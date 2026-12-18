@@ -116,6 +116,51 @@
 .dsn-stage { flex: 1; min-height: 0; display: flex; }
 .dsn-stage-main { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); overflow: hidden; }
 .dsn-stage[data-mode='proto'] .dsn-stage-main { background: var(--color-bg-tertiary); }
+.dsn-stage[data-mode='page'] { min-width: 0; width: 100%; }
+.dsn-review {
+  position: relative; display: flex; align-items: center; flex: 1; min-height: 0; width: 100%;
+  gap: var(--space-6); padding: var(--space-2); overflow-x: auto; overflow-y: hidden;
+  overscroll-behavior-x: contain; scroll-snap-type: x proximity; scrollbar-width: thin;
+}
+.dsn-review-screen { flex: none; display: flex; flex-direction: column; gap: var(--space-2); scroll-snap-align: center; }
+.dsn-review-screen:only-child { margin-inline: auto; }
+.dsn-review-screen[data-selected] .dsn-device { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.dsn-review-name {
+  border: 0; background: none; font: inherit; cursor: pointer; text-align: left; padding: 0;
+  color: var(--color-text-secondary); min-height: 24px; width: 0; min-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.dsn-review-screen[data-selected] .dsn-review-name, .dsn-review-name:hover { color: var(--color-accent-ink); }
+.dsn-review .std-overlay[data-commenting] { touch-action: pan-x; }
+.dsn-stage:not([data-commenting]) .dsn-review .std-overlay[data-commenting] { cursor: pointer; }
+.dsn-stage[data-mode='page'] .dsn-comments[data-sheet][data-open='true'] .dsn-sheet-toggle .dsn-meta { display: none; }
+.dsn-stage[data-mode='page'] .dsn-sheet-toggle { flex-shrink: 0; white-space: nowrap; }
+.dsn-stage[data-mode='page'] .dsn-comments[data-sheet] .dsn-comments-list { flex-basis: auto; }
+.dsn-stage[data-mode='page'] .dsn-review-draft .dsn-draft button { width: 32px; height: 32px; }
+.dsn-stage[data-mode='page'] .dsn-review-draft .dsn-draft button:disabled { opacity: .45; }
+.dsn-review-draft { padding: var(--space-3); border-top: 1px solid var(--color-border); overflow-wrap: anywhere; }
+.dsn-review-draft b { display: block; margin-bottom: var(--space-2); }
+.dsn-review-draft .dsn-draft, .dsn-proto-draft .dsn-draft { position: static; box-shadow: none; }
+.dsn-review-draft .dsn-draft input { font-size: 16px; }
+.dsn-proto-draft { position: absolute; z-index: 2; }
+.dsn-stage[data-mode='page'] .dsn-comments { min-width: 0; overflow-wrap: anywhere; }
+.dsn-stage[data-mode='page'] .dsn-thread-meta { flex-wrap: wrap; }
+.dsn-stage[data-mode='page'] .dsn-steps, .dsn-stage[data-mode='page'] .dsn-step-pill { max-width: 100%; }
+.dsn-stage[data-mode='page'] .dsn-step-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dsn-stage[data-mode='page'][data-narrow] .dsn-stage-top .dsn-meta { display: none; }
+.dsn-comments[data-sheet][data-open='false'] .dsn-review-draft { display: none; }
+.dsn-flow-nav { align-self: center; }
+.dsn-flow-nav .dsn-seg-btn { padding-inline: var(--space-2); }
+.dsn-flow-nav label { position: relative; display: inline-flex; align-items: center; gap: 4px; }
+.dsn-flow-nav label:first-child, .dsn-flow-nav label:hover { background: var(--color-bg-secondary); color: var(--color-text); }
+.dsn-flow-nav label:focus-within { outline: 2px solid var(--color-accent); }
+.dsn-flow-nav label:has(select:disabled) { opacity: .55; }
+.dsn-flow-nav select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; cursor: pointer; }
+.dsn-review-sizes { display: flex; align-items: center; gap: var(--space-2); }
+.dsn-review-sizes .dsn-meta { display: none; }
+.dsn-review-zoom { flex: none; cursor: pointer; }
+.dsn-stage[data-mode='page'] .dsn-step-pill { min-width: 0; white-space: nowrap; }
+.dsn-stage[data-mode='page'] .dsn-step-pill button { flex: none; }
 .dsn-stage-top { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); }
 .dsn-device { position: relative; flex-shrink: 0; background: var(--color-bg-secondary); }
 .dsn-device--phone { border: 1px solid var(--color-border-hover); border-radius: 40px; box-shadow: var(--shadow-lg); }

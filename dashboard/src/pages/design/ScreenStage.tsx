@@ -1,12 +1,7 @@
 /**
- * A screen on its stage: the screen page (a3: big preview, size switch, pins, its comments), the
- * live prototype (d, d2, d3: Phone | Tablet | Desktop, Comment, theme; hotspots lead on; ← → Esc C R)
- * and comment mode (e: a click leaves a pin on that screen's card, with its size). One component, so
- * the three never drift. Comments are the flow board's own (`<flow>.comments.json`).
- *
- * Narrow (a phone, a narrow pane): the prototype fills the screen in the app's FullscreenOverlay
- * (under the app bar, so the window's own controls stay free; focus trapped; Esc steps back), and
- * the comments are a bottom sheet over the stage (a peeking head that opens), so the screen keeps its size.
+ * Screen review and Present share the same device, pins and coordinate transforms.
+ * Review keeps drafts by card and a single flow-wide list. Present follows links
+ * and shows only the current screen's threads.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -14,15 +9,16 @@ import { useVault } from '../../context/VaultContext';
 import { useI18n } from '../../context/I18nContext';
 import { useBoardComments, type BoardComment } from '../../hooks/useBoardComments';
 import { FullscreenOverlay } from '../../components/layout/FullscreenOverlay';
+import { FlowOverview } from './studio/FlowOverview';
 import { DesignFrame, type DesignFrameHandle } from './DesignFrame';
 import { EditBarHandle, ViewerChromeButtons, useViewerChrome } from './studio/Gallery';
 import { CommentOverlay, isRegion, type Pt } from './studio/CommentOverlay';
-import { CommentGlyph, CommentsPanel, useSendComments } from './studio/CommentsPanel';
+import { CommentGlyph, CommentDraft, CommentsPanel, useSendComments } from './studio/CommentsPanel';
 import { useCardPage } from './useDesign';
-import { useEscCancel } from './studio/useEscCancel';
+import { requestElementFocus } from '../../lib/boardElementFocus';
 import {
-  DEVICE_SIZES, cardFor, commentSize, drawWidth, layoutAt, fmt, followGo, frameChrome, frameOf, pinToPoint, playOrder, pointToPin,
-  screenOf, screenTitle, sizeOfWidth, type DesignStateDto, type DesignView, type DeviceSize, type ProtoMessage,
+  DEVICE_SIZES, OVERVIEW, designOfFlow, cardFor, commentSize, drawWidth, layoutAt, fmt, followGo, frameChrome, frameOf, pinToPoint, playOrder, pointToPin,
+  reviewTargets, screenOf, screenTitle, type StateScreen, type StateCard, sizeOfWidth, type DesignStateDto, type DesignView, type DeviceSize, type ProtoMessage,
 } from './designModel';
 
 /** An element's size, kept current; a callback ref, so a remounted element (a portal) is followed. */
@@ -42,9 +38,6 @@ export function useBox<T extends HTMLElement>(): [(el: T | null) => void, { w: n
 
 function RestartGlyph() {
   return <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden><path d="M3 8a5 5 0 1 0 1.6-3.7M3 2.5v3h3" /></svg>;
-}
-function SendGlyph() {
-  return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>;
 }
 function MoonGlyph() {
   return <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden><path d="M13.5 9.6A5.8 5.8 0 0 1 6.4 2.5a5.8 5.8 0 1 0 7.1 7.1Z" /></svg>;
@@ -73,124 +66,126 @@ export interface StageProps {
  * A draft comment: where it was left (design px at the drawn width, scroll included; a region's
  * corner and its size), what is typed, and why the last post failed.
  */
-interface Draft { x: number; y: number; w?: number; h?: number; text: string; busy: boolean; error: string | null }
+interface Draft { pin?: { ox: number; oy: number }; designWidth: number; x: number; y: number; w?: number; h?: number; text: string; busy: boolean; error: string | null }
 
 export function ScreenStage({ state, flow, screenKey, mode, commenting, setCommenting, theme, setTheme, go, barSlot, narrow }: StageProps) {
-  const { isActive } = useVault();
+  const { isActive, vault } = useVault();
   const { t } = useI18n();
   const found = screenOf(state, flow, screenKey);
   const screen = found?.screen ?? null;
-  const own = sizeOfWidth(screen?.size?.[0]);
+
+  const order = useMemo(() => playOrder(found?.flow), [found?.flow]);
+  const targets = useMemo(() => reviewTargets(order), [order]);
+  const review = mode === 'page';
+  const at = order.findIndex(s => s.key === screenKey);
   const [picked, setPicked] = useState<DeviceSize | null>(null);
-  // The sizes this screen is really drawn at (owner, 2026-12-09: Tablet showed the phone, taller):
-  // its own and its device layouts. Another size is never offered as a stretched phone.
-  const drawnAt = DEVICE_SIZES.filter((s) => s === own || (s !== 'phone' && !!screen?.devices?.[s]));
+  const own = sizeOfWidth(screen?.size?.[0]);
+  const drawnAt = DEVICE_SIZES.filter(s => screen && layoutAt(screen, s));
   const size = picked && drawnAt.includes(picked) ? picked : own;
-  // Blocker 11: the chosen device's layout of this screen when it has one (one frame, device pills).
-  const shownLayout = screen ? (layoutAt(screen, size) ?? screen) : null;
-  const card = shownLayout ? cardFor(shownLayout, theme) : null;
-  const page = useCardPage(flow, card?.id ?? null, state.rev);
+  const card = screen && cardFor(layoutAt(screen, size) ?? screen, theme);
   const comments = useBoardComments(flow);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const target = (c: BoardComment) => c.elementId ? targets.get(c.elementId) : undefined;
+  const mine = comments.comments.filter(c => {
+    const to = target(c);
+    return to && (review || to.screen.key === screenKey);
+  });
+  const open = mine.filter(c => !c.resolvedAt);
+  const resolved = mine.filter(c => c.resolvedAt);
+  const countBy = (s: DeviceSize) => open.filter(c => target(c)?.screen.key === screenKey && commentSize(c, target(c)!.size) === s).length;
   const [focusId, setFocusId] = useState<string | null>(null);
-  // The frame's scroll top (design px): the pin layer moves with the page.
-  const [scrollY, setScrollY] = useState(0);
-  // Narrow: the comments sheet peeks; a tap on its head (or a new comment) opens it.
+  const [jump, setJump] = useState<BoardComment | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const frame = useRef<DesignFrameHandle | null>(null);
-  const history = useRef<{ flow: string; key: string }[]>([]);
   const [stageRef, box] = useBox<HTMLDivElement>();
-  // Full screen: the button or F on any size (the same chrome the image and video viewers use), and a
-  // phone's prototype always. The comments column and the bottom bar fold the same way, remembered here.
+  const [toolsRef, tools] = useBox<HTMLDivElement>();
+  const [zoom, setZoom] = useState(100);
   const chrome = useViewerChrome(isActive, typingIn);
-  const full = (narrow && mode === 'proto') || chrome.full;
-
-  // A new screen: the size it was picked at stays (owner, comment #9), the draft goes.
-  // The scroll top resets with the screen; a size switch keeps the same document, so its scroll stays.
-  useEffect(() => { setDraft(null); setScrollY(0); }, [flow, screenKey]);
-  useEffect(() => { setDraft(null); }, [size]);
-  useEscCancel(!!draft, () => setDraft(null));
-  // The mode reaches the frame on a toggle and on every new document (its `dc-proto-ready`).
-  const postMode = () => frame.current?.post({ type: 'dc-proto-mode', mode: commenting ? 'comment' : 'nav' });
-  useEffect(() => { postMode(); }, [commenting]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const ids = useMemo(() => new Set([...(screen?.cardIds ?? []), ...Object.values(screen?.devices ?? {}).flatMap((d) => d?.cardIds ?? [])]), [screen]);
-  const mine = comments.comments.filter((c) => c.elementId && ids.has(c.elementId));
-  const open = mine.filter((c) => !c.resolvedAt);
-  const resolved = mine.filter((c) => !!c.resolvedAt);
-  const countBy = (s: DeviceSize) => open.filter((c) => commentSize(c, own) === s).length;
-
-  const drawW = screen ? drawWidth(screen, size) : 390;
-  const designH = page.data?.size?.[1] ?? 844;
-  const frameKind = frameOf(drawW);
-  const { bezel, head } = frameChrome(frameKind);
-  // Narrow: the sheet's peeking head sits over the stage's foot, so the screen fits above it.
-  const sheetPeek = narrow && (mode === 'page' || commenting) ? 60 : 0;
-  const fitW = Math.max(120, box.w - (narrow ? 16 : 48) - bezel * 2);
-  const fitH = Math.max(160, box.h - (narrow ? 84 : 96) - sheetPeek - bezel * 2 - head);
-  const drawnSize = sizeOfWidth(drawW);
-  const viewH = drawnSize === 'phone' ? Math.min(designH, 844) : drawnSize === 'tablet' ? 1112 : 900;
-  const scale = Math.min(1, fitW / drawW, fitH / viewH);
-  // The draft sits on the stage, outside the scaled and clipped screen: unscaled at every size,
-  // never wider than the stage, and pulled back inside it near an edge, so Post always shows.
-  const deviceRef = useRef<HTMLDivElement>(null);
-  const draftBox = (d: Draft) => {
-    const dev = deviceRef.current;
-    const w = Math.max(120, Math.min(248, box.w - 16));
-    const x = (dev?.offsetLeft ?? 0) + bezel + d.x * scale;
-    const y = (dev?.offsetTop ?? 0) + bezel + head + (d.y - scrollY) * scale;
-    const tall = d.error ? 104 : 52;
-    return { width: w, left: Math.max(8, Math.min(x, box.w - w - 8)), top: Math.max(8, Math.min(y, box.h - tall - sheetPeek)) };
-  };
-  const shownPage = useMemo(() => (page.data ? { ...page.data, size: [drawW, viewH] as [number, number] } : undefined), [page.data, drawW, viewH]);
-
-  const sender = useSendComments(flow, screen ? screenTitle(screen) : screenKey, `screen=${flow}/${screenKey} size=${size}`, undefined, 'design', `screen:${flow}/${screenKey}`);
-  // D7 takvim: the comment layer over the frame. Its pixels are the scaled screen's; design px are
-  // those over the scale, the page's scroll added. A region keeps its size in the same units.
-  const designW = page.data?.size?.[0] ?? card?.w ?? drawW;
-  const onPick = (from: Pt, to: Pt) => {
-    if (!commenting || scale <= 0) return;
-    const region = isRegion(from, to);
-    const x = Math.min(from.x, region ? to.x : from.x) / scale;
-    const y = Math.min(from.y, region ? to.y : from.y) / scale + scrollY;
-    const box = region ? { w: Math.abs(to.x - from.x) / scale, h: Math.abs(to.y - from.y) / scale } : {};
-    // A new spot keeps what was typed (a failed post's text is never lost to a second gesture).
-    setDraft((d) => (d?.busy ? d : { x, y, ...box, text: d?.text ?? '', busy: false, error: null }));
-  };
-  const scrollBy = (dy: number) => { if (scale > 0) frame.current?.post({ type: 'dc-proto-scrollby', dy: dy / scale }); };
-
-  const order = playOrder(found?.flow);
-  const at = order.findIndex((s) => s.key === screenKey);
-  const step = (d: number) => {
-    const next = order[at + d];
-    if (next) go({ kind: mode === 'proto' ? 'proto' : 'screen', flow, key: next.key });
-  };
-  const restart = () => { history.current = []; if (order[0]) go({ kind: 'proto', flow, key: order[0].key }); };
-
-  const pinOf = (c: BoardComment) => {
-    if (commentSize(c, own) !== size || c.ox === undefined || c.oy === undefined) return null;
-    const cc = screen?.cards.find((k) => k.id === c.elementId);
-    if (!cc || !page.data) return null;
-    return pinToPoint({ ox: c.ox, oy: c.oy }, drawW, cc, page.data.size, page.data.hasUx);
-  };
-
-  // DesignFrame keeps the newest handler in a ref: a plain function is enough.
-  const onMessage = (m: ProtoMessage) => {
-    if (m.type === 'dc-proto-ready') { postMode(); return; }
-    if (m.type === 'dc-proto-key') { onKey(m.key); return; }
-    if (m.type === 'dc-proto-point') {
-      // A new spot keeps what was typed (a failed post's text is never lost to a second click).
-      if (commenting) setDraft((d) => (d?.busy ? d : { x: m.x, y: m.y, text: d?.text ?? '', busy: false, error: null }));
-      return;
+  const full = (narrow && !review) || chrome.full;
+  const sheetPeek = narrow && (review || commenting) ? 60 : 0;
+  const history = useRef<{ flow: string; key: string }[]>([]);
+  const rail = useRef<HTMLDivElement>(null);
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const draft = card ? drafts[card.id] : undefined;
+  const changeDraft = (id: string, next: Draft | null) => setDrafts(prev => {
+    const copy = { ...prev };
+    if (next) copy[id] = next;
+    else delete copy[id];
+    return copy;
+  });
+  const cancel = () => { if (card && !draft?.busy) changeDraft(card.id, null); };
+  const leave = async () => {
+    if (!draft || !card || draft.busy) return;
+    const text = draft.text.trim();
+    if (!text) { cancel(); return; }
+    const { pin, w, h, designWidth } = draft;
+    const region = w && h && screen ? { w: Math.max(1, Math.round(w * designWidth / drawWidth(screen, size))), h: Math.max(1, Math.round(h)) } : {};
+    changeDraft(card.id, { ...draft, busy: true, error: null });
+    try {
+      const c = await comments.add({ text, elementId: card.id, ...(pin ? { ox: Math.max(0, pin.ox), oy: Math.max(0, pin.oy) } : {}), size, ...region });
+      changeDraft(card.id, null);
+      if (c) { setFocusId(c.id); setSheetOpen(true); }
+    } catch (e) {
+      changeDraft(card.id, { ...draft, busy: false, error: (e as Error).message || t('studio.notReady') });
     }
-    if (m.type === 'dc-proto-scroll') { setScrollY(m.y); return; }
-    if (m.type === 'dc-proto-miss') { if (mode === 'proto') frame.current?.post({ type: 'dc-proto-flash' }); return; }
+  };
+  const select = (key: string) => {
+    if (key !== screenKey) go({ kind: review ? 'screen' : 'proto', flow, key });
+  };
+  const focus = (c: BoardComment) => {
+    const to = target(c);
+    if (!to) return;
+    setFocusId(c.id);
+    setJump({ ...c });
+    setPicked(commentSize(c, to.size));
+    setTheme(to.theme);
+    select(to.screen.key);
+    if (narrow) setSheetOpen(false);
+  };
+  const step = (d: number) => { setJump(null); const next = order[at + d]; if (next) select(next.key); };
+  const restart = () => { history.current = []; if (order[0]) go({ kind: 'proto', flow, key: order[0].key }); };
+  // Centre an explicit selection. After a manual pan, keep the scroll position and
+  // select the closest screen once the gesture ends.
+  const panned = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const strip = rail.current;
+    if (!strip) return;
+    const child = strip.children[at] as HTMLElement | undefined;
+    if (child && panned.current !== screenKey) strip.scrollLeft = child.offsetLeft + (child.offsetWidth - strip.clientWidth) / 2;
+    panned.current = null;
+  }, [at, screenKey, box.w, box.h, tools.h, zoom, full, picked, flow, jump]);
+  const panTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(panTimer.current), [flow, screenKey, picked, box.w, box.h, tools.h, zoom]);
+  const onPan = () => {
+    window.clearTimeout(panTimer.current);
+    panTimer.current = window.setTimeout(() => {
+      const strip = rail.current;
+      if (!strip) return;
+      const centre = strip.scrollLeft + strip.clientWidth / 2;
+      const active = strip.children[at] as HTMLElement | undefined;
+      if (active && active.offsetLeft >= strip.scrollLeft - 1 && active.offsetLeft + active.offsetWidth <= strip.scrollLeft + strip.clientWidth + 1) return;
+      let distance = Infinity, best = at;
+      Array.from(strip.children).forEach((node, i) => {
+        const el = node as HTMLElement;
+        const d = Math.abs(el.offsetLeft + el.offsetWidth / 2 - centre);
+        if (d < distance) { best = i; distance = d; }
+      });
+      if (strip.scrollLeft <= 1) best = 0;
+      else if (strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 1) best = order.length - 1;
+      if (best !== at && order[best]) { panned.current = order[best].key; select(order[best].key); }
+    }, 140);
+  };
+  const label = review ? found?.flow.title ?? flow : screen ? screenTitle(screen) : screenKey;
+  const send = useSendComments(flow, label, '', undefined, 'design', `screen:${flow}/${screenKey}`, null,
+    review ? c => target(c)?.screen.key : undefined);
+
+  const navigate = (m: ProtoMessage) => {
+    if (m.type === 'dc-proto-key') { onKey(m.key); return true; }
     if (m.type === 'dc-proto-go' && mode === 'proto') {
       const tgt = followGo(state, flow, m.go);
-      if (tgt === 'back') { const prev = history.current.pop(); if (prev) go({ kind: 'proto', ...prev }); return; }
+      if (tgt === 'back') { const prev = history.current.pop(); if (prev) go({ kind: 'proto', ...prev }); return true; }
       if (tgt) { history.current.push({ flow, key: screenKey }); go({ kind: 'proto', flow: tgt.flow, key: tgt.key }); }
-      else frame.current?.post({ type: 'dc-proto-flash' });
+      else return false;
     }
+    return true;
   };
 
   function onKey(k: 'ArrowLeft' | 'ArrowRight' | 'Escape' | 'c' | 'r') {
@@ -199,10 +194,13 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
     else if (k === 'c') setCommenting(!commenting);
     else if (k === 'r' && mode === 'proto') restart();
     else if (k === 'Escape') {
-      if (draft) setDraft(null);
+      if (draft) cancel();
       else if (commenting) setCommenting(false);
       else if (mode === 'proto') go({ kind: 'screen', flow, key: screenKey });
-      else go({ kind: 'flow', flow });
+      else {
+        const design = designOfFlow(state, flow);
+        go(design && design.sections.length > 1 ? { kind: 'design', id: design.id } : OVERVIEW);
+      }
     }
   }
   useEffect(() => {
@@ -218,26 +216,6 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
     return () => window.removeEventListener('keydown', on);
   });
 
-  // Post: the draft stays until the server has the comment; a failure keeps the text and says why.
-  const leave = async () => {
-    const d = draft;
-    if (!d || d.busy) return;
-    const text = d.text.trim();
-    if (!text) { setDraft(null); return; }
-    if (!card || !page.data) { setDraft({ ...d, error: t('studio.notReady') }); return; }
-    const pin = pointToPin(d, drawW, card, page.data.size, page.data.hasUx);
-    // A region: its width scaled like x (to the card's design width), its height kept like y.
-    const region = typeof d.w === 'number' && typeof d.h === 'number' && d.w > 0 && d.h > 0
-      ? { w: Math.max(1, Math.round(d.w * (designW / Math.max(1, drawW)))), h: Math.max(1, Math.round(d.h)) } : {};
-    setDraft({ ...d, busy: true, error: null });
-    try {
-      const c = await comments.add({ text, elementId: card.id, ox: Math.max(0, pin.ox), oy: Math.max(0, pin.oy), size, ...region });
-      setDraft(null);
-      if (c) { setFocusId(c.id); setSheetOpen(true); }
-    } catch (e) {
-      setDraft((cur) => (cur ? { ...cur, busy: false, error: (e as Error).message || t('studio.notReady') } : cur));
-    }
-  };
   // The bar: the screen page's actions, or the prototype's (size, Comment, theme). Full screen draws it on the stage.
   const sizeSeg = (<>
     <div className="dsn-seg" role="tablist" aria-label={t('studio.size')}>
@@ -261,48 +239,42 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   );
   const bar = mode === 'proto' ? <>{sizeSeg}{commentBtn}<span className="dsn-bar-end">{moon}</span>{!narrow && <ViewerChromeButtons c={chrome} narrow t={t} />}</> : (<>
     {commentBtn}
-    <button type="button" className="dsn-btn" onClick={() => go({ kind: 'canvas', flow })} data-testid="dsn-open-canvas">{t('studio.openCanvas')}</button>
+    <button type="button" className="dsn-btn" onClick={() => { if (card) requestElementFocus(vault, flow, [card.id]); go({ kind: 'canvas', flow }); }} data-testid="dsn-open-canvas">{t('studio.openCanvas')}</button>
     <button type="button" className="dsn-btn dsn-btn--primary" onClick={() => go({ kind: 'proto', flow, key: screenKey })} data-testid="dsn-present">▷ {t('studio.present')}</button>
     <ViewerChromeButtons c={chrome} narrow={narrow} t={t} />
   </>);
 
   if (!found || !screen) return <div className="dsn-empty-note">{t('studio.screenGone')}</div>;
-  const showPanel = (mode === 'page' || commenting) && (narrow || commenting || (chrome.side && !chrome.full));
+  const showPanel = (mode === 'page' || commenting) && (narrow || commenting || !!draft || (chrome.side && !chrome.full));
 
+  const currentDraft = draft ?? { x: 0, y: 0, designWidth: 0, text: '', busy: false, error: null };
+  const editor = (review || draft) && card && (
+    <CommentDraft key={card.id} draft={currentDraft} onPost={() => void leave()} onCancel={cancel}
+      passive={review && !draft?.pin} onText={text => changeDraft(card.id, { ...currentDraft, text })} />
+  );
+  const device = (item: StateScreen, index: number) => {
+    const selected = item.key === screenKey;
+    const layout = (picked && layoutAt(item, picked)) || item;
+    const current = cardFor(layout, theme);
+    const applied = picked && layout !== item ? picked : sizeOfWidth(item.size?.[0]);
+    return <ScreenDevice key={item.key} flow={flow} rev={state.rev} screen={item} card={current} size={applied} zoom={zoom} toolsHeight={tools.h}
+      index={index} review={review} selected={selected} box={box} narrow={narrow} sheetPeek={sheetPeek}
+      commenting={commenting} focusId={focusId} jump={selected && jump?.elementId === current?.id ? jump : null} open={open} navigate={navigate} onSelect={() => select(item.key)}
+      draft={current ? drafts[current.id] : undefined} onMark={id => { select(item.key); setFocusId(id); setSheetOpen(true); }}
+      onDraft={(id, d) => { select(item.key); changeDraft(id, d); setSheetOpen(true); }}
+      editor={review ? null : editor} />;
+  };
   const stage = (
-    <div className="dsn-stage" data-mode={mode} data-narrow={narrow ? '' : undefined} data-full={full ? '' : undefined} data-testid={full ? 'dsn-proto-full' : undefined}>
+    <div className="dsn-stage" data-commenting={commenting ? '' : undefined} data-mode={mode} data-narrow={narrow ? '' : undefined} data-full={full ? '' : undefined} data-testid={full ? 'dsn-proto-full' : undefined}>
       {!full && barSlot && createPortal(bar, barSlot)}
       <div className="dsn-stage-main" ref={stageRef} style={sheetPeek ? { paddingBottom: sheetPeek + 8 } : undefined}>
-        {mode === 'page' && <div className="dsn-stage-top">{sizeSeg}</div>}
-        {mode === 'proto' && <p className="dsn-hint">{commenting ? t('studio.hintComment') : t('studio.hintTap')}</p>}
-        <div ref={deviceRef} className={`dsn-device dsn-device--${frameKind}`} style={{ padding: bezel }} data-testid="dsn-device" data-frame={frameKind}>
-          {frameKind === 'window' && <div className="dsn-window-bar" style={{ width: Math.round(drawW * scale) }}><i /><i /><i /></div>}
-          <div className="dsn-device-screen" style={{ width: Math.round(drawW * scale), height: Math.round(viewH * scale) }}>
-            <DesignFrame ref={frame} page={shownPage} width={drawW} fitW={drawW * scale} fitH={viewH * scale} bridge interactive title={screenTitle(screen)} onMessage={onMessage} />
-            <CommentOverlay commenting={commenting} busy={draft?.busy} onPick={onPick} onScrollBy={scrollBy} testId="dsn-overlay"
-              onMark={(id) => { setFocusId(id); setSheetOpen(true); }}
-              draftBox={draft && typeof draft.w === 'number' && typeof draft.h === 'number' ? { x: draft.x * scale, y: (draft.y - scrollY) * scale, w: draft.w * scale, h: draft.h * scale } : null}
-              marks={open.flatMap((c, i) => {
-                const p = pinOf(c);
-                if (!p) return [];
-                const k = designW > 0 ? drawW / designW : 1;
-                const region = typeof c.w === 'number' && typeof c.h === 'number' ? { w: c.w * k * scale, h: c.h * scale } : {};
-                return [{ id: c.id, n: i + 1, x: p.x * scale, y: (p.y - scrollY) * scale, ...region, focus: focusId === c.id, label: fmt(t('studio.commentN'), { n: i + 1 }) }];
-              })} />
-          </div>
-        </div>
-        {draft && (
-          <form className="dsn-draft" style={draftBox(draft)} data-testid="dsn-draft" data-error={draft.error ? '' : undefined} onSubmit={(e) => { e.preventDefault(); void leave(); }}>
-            <div className="dsn-draft-row">
-              <input name="t" autoFocus placeholder={t('studio.addComment')} aria-label={t('studio.comment')} value={draft.text} disabled={draft.busy}
-                onChange={(e) => { const v = e.target.value; setDraft((d) => (d ? { ...d, text: v } : d)); }}
-                />
-              <button type="submit" aria-label={t('studio.post')} disabled={draft.busy}><SendGlyph /></button>
-            </div>
-            {draft.error && <p className="dsn-draft-error" role="alert" title={draft.error}>{t('studio.notSent')}</p>}
-          </form>
-        )}
-        {mode === 'proto' && (narrow || chrome.bar) && (
+        {review && <div className="dsn-stage-top" ref={toolsRef}>
+          <FlowOverview state={state} flow={flow} go={go} />
+          <div className="dsn-review-sizes">{sizeSeg}{moon}</div>
+        </div>}
+        {!review && <p className="dsn-hint">{commenting ? t('studio.hintComment') : t('studio.hintTap')}</p>}
+        {review ? <div className="dsn-review" ref={rail} onScroll={onPan} data-testid="dsn-review">{order.map(device)}</div> : device(screen, at)}
+        {(review || narrow || chrome.bar) && (
           <div className="dsn-steps">
             <div className="dsn-step-pill">
               <button type="button" onClick={() => step(-1)} disabled={at <= 0} aria-label={t('studio.prev')}>‹</button>
@@ -310,17 +282,24 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
               <span className="dsn-step-name">{screenTitle(screen)}</span>
               <button type="button" onClick={() => step(1)} disabled={at >= order.length - 1} aria-label={t('studio.next')}>›</button>
             </div>
-            {!commenting && <button type="button" className="dsn-icon-btn" onClick={restart} title={t('studio.restart')} aria-label={t('studio.restartLabel')}><RestartGlyph /></button>}
+            {review && <select className="dsn-picker dsn-review-zoom" aria-label={t('std.zoom')} data-testid="dsn-review-zoom"
+              value={zoom} onChange={e => setZoom(Number(e.target.value))}>
+              {[100, 75, 50, 35].map(n => <option key={n} value={n}>{n}%</option>)}
+            </select>}
+            {!review && !commenting && <button type="button" className="dsn-icon-btn" onClick={restart} title={t('studio.restart')} aria-label={t('studio.restartLabel')}><RestartGlyph /></button>}
           </div>
         )}
         {mode === 'proto' && !narrow && !full && <EditBarHandle c={chrome} t={t} />}
       </div>
       {showPanel && (
-        <CommentsPanel open={open} resolved={resolved} focusId={focusId} send={sender} narrow={narrow} sheetOpen={sheetOpen} setSheetOpen={setSheetOpen}
+        <CommentsPanel open={open} resolved={resolved} focusId={focusId} send={send} flowReview={review} narrow={narrow} sheetOpen={sheetOpen} setSheetOpen={setSheetOpen}
           onResolve={(id) => void comments.act(id, 'resolve')}
-          other={(c) => commentSize(c, own) !== size}
-          onFocus={(c) => { setFocusId(c.id); const cs = commentSize(c, own); if (cs !== size) setPicked(cs === own ? null : cs); }}
-          meta={(c) => <>{fmt(t('studio.onScreen'), { screen: screenTitle(screen) })} <span className="dsn-chip">{t(`studio.size.${commentSize(c, own)}`)}</span></>} />
+          composer={review && editor && (!narrow || sheetOpen) ? <div className="dsn-review-draft"><b>{screenTitle(screen)}</b>{editor}</div> : null}
+          onFocus={focus}
+          meta={c => {
+            const to = target(c)!;
+            return <>{fmt(t('studio.onScreen'), { screen: screenTitle(to.screen) })} <span className="dsn-chip">{t(`studio.size.${commentSize(c, to.size)}`)}</span></>;
+          }} />
       )}
     </div>
   );
@@ -329,4 +308,130 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   return full
     ? <FullscreenOverlay label={screenTitle(screen)} actions={<div className="dsn-full-actions">{bar}</div>} onClose={() => (chrome.full ? chrome.setFull(false) : onKey('Escape'))}>{stage}</FullscreenOverlay>
     : stage;
+}
+
+interface DeviceProps {
+  flow: string; rev: string; screen: StateScreen; card: StateCard | null; size: DeviceSize;
+  index: number; zoom: number; toolsHeight: number; selected: boolean; review: boolean; commenting: boolean; narrow: boolean;
+  box: { w: number; h: number }; sheetPeek: number; focusId: string | null;
+  open: BoardComment[]; jump: BoardComment | null; draft?: Draft; editor: React.ReactNode;
+  onSelect: () => void; onMark: (id: string) => void; navigate: (message: ProtoMessage) => boolean;
+  onDraft: (id: string, draft: Draft) => void;
+}
+
+/** Only visible neighbours need a live document. The fixed-size shells keep the
+ * scroll track stable even on a flow with hundreds of screens. */
+function ScreenDevice({ flow, rev, screen, card, size, index, zoom, toolsHeight, selected, review, commenting, narrow, box, sheetPeek, focusId, jump, open, draft, editor, onSelect, onMark, navigate, onDraft }: DeviceProps) {
+  const { t } = useI18n();
+  const slot = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const el = slot.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), { root: el.parentElement, rootMargin: '0px 100px' });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [review]);
+  const mounted = !review || selected || near;
+  const page = useCardPage(flow, mounted ? card?.id ?? null : null, rev);
+  const frame = useRef<DesignFrameHandle | null>(null);
+  const [scrollY, setScrollY] = useState(0);
+  useEffect(() => { setScrollY(0); }, [card?.id, mounted]);
+  const postMode = () => frame.current?.post({ type: 'dc-proto-mode', mode: commenting ? 'comment' : 'nav' });
+  useEffect(() => { postMode(); }, [commenting]); // eslint-disable-line react-hooks/exhaustive-deps
+  const drawW = drawWidth(screen, size);
+  const designH = layoutAt(screen, size)?.size?.[1] ?? 844;
+  const frameKind = frameOf(drawW);
+  const { bezel, head } = frameChrome(frameKind);
+  const fitW = Math.max(120, box.w - (narrow ? 16 : 48) - bezel * 2);
+  const fitH = Math.max(160, box.h - (review ? toolsHeight + 128 : (narrow ? 84 : 96)) - sheetPeek - bezel * 2 - head);
+  const drawnSize = sizeOfWidth(drawW);
+  const viewH = drawnSize === 'phone' ? Math.min(designH, 844) : drawnSize === 'tablet' ? 1112 : 900;
+  const scale = Math.min(1, fitW / drawW, fitH / viewH) * (review ? zoom / 100 : 1);
+  // The draft sits on the stage, outside the scaled and clipped screen: unscaled at every size,
+  // never wider than the stage, and pulled back inside it near an edge, so Post always shows.
+  const deviceRef = useRef<HTMLDivElement>(null);
+  const draftBox = (d: Draft) => {
+    const dev = deviceRef.current;
+    const w = Math.max(120, Math.min(248, box.w - 16));
+    const x = (dev?.offsetLeft ?? 0) + bezel + d.x * scale;
+    const y = (dev?.offsetTop ?? 0) + bezel + head + (d.y - scrollY) * scale;
+    const tall = d.error ? 104 : 52;
+    return { width: w, left: Math.max(8, Math.min(x, box.w - w - 8)), top: Math.max(8, Math.min(y, box.h - tall - sheetPeek)) };
+  };
+  const shownPage = useMemo(() => (page.data && !page.isPlaceholderData ? { ...page.data, size: [drawW, viewH] as [number, number] } : undefined), [page.data, page.isPlaceholderData, drawW, viewH]);
+
+  const place = (x: number, y: number, region: { w?: number; h?: number } = {}) => {
+    if (!card || !shownPage || draft?.busy) return;
+    const pin = pointToPin({ x, y }, drawW, card, page.data?.size ?? null, shownPage.hasUx);
+    onDraft(card.id, { x, y, pin, designWidth: designW, ...region, text: draft?.text ?? '', busy: false, error: null });
+  };
+  const designW = page.data?.size?.[0] ?? card?.w ?? drawW;
+  const onPick = (from: Pt, to: Pt) => {
+    if (!commenting) { onSelect(); return; }
+    if (scale <= 0) return;
+    const region = isRegion(from, to);
+    const x = Math.min(from.x, region ? to.x : from.x) / scale;
+    const y = Math.min(from.y, region ? to.y : from.y) / scale + scrollY;
+    const box = region ? { w: Math.abs(to.x - from.x) / scale, h: Math.abs(to.y - from.y) / scale } : {};
+    // A new spot keeps what was typed (a failed post's text is never lost to a second gesture).
+    place(x, y, box);
+  };
+  const scrollBy = (dy: number) => { if (scale > 0) frame.current?.post({ type: 'dc-proto-scrollby', dy: dy / scale }); };
+
+  const pinOf = (c: BoardComment) => {
+    if (c.elementId !== card?.id || commentSize(c, size) !== size || c.ox === undefined || c.oy === undefined) return null;
+    if (!card || !page.data) return null;
+    // Board-level notes on this screen use the card's header corner, outside the document.
+    if (c.ox === card.w && c.oy === 0) return null;
+    return pinToPoint({ ox: c.ox, oy: c.oy }, drawW, card, page.data.size, page.data.hasUx);
+  };
+
+  const reveal = () => {
+    if (!jump || !shownPage) return;
+    const p = pinOf(jump);
+    if (p && (p.y < scrollY || p.y > scrollY + viewH)) {
+      frame.current?.post({ type: 'dc-proto-scrollto', y: Math.max(0, p.y - viewH / 2) });
+    }
+  };
+  // Scroll on an explicit jump or a newly loaded document, never while manually scrolling.
+  useEffect(() => { reveal(); }, [jump]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // DesignFrame keeps the newest handler in a ref: a plain function is enough.
+  const onMessage = (m: ProtoMessage) => {
+    if (m.type === 'dc-proto-ready') { postMode(); reveal(); return; }
+    if (m.type === 'dc-proto-key') { navigate(m); return; }
+    if (m.type === 'dc-proto-point') {
+      // A new spot keeps what was typed (a failed post's text is never lost to a second click).
+      if (commenting) place(m.x, m.y);
+      return;
+    }
+    if (m.type === 'dc-proto-scroll') { setScrollY(m.y); return; }
+    if (m.type === 'dc-proto-miss') { if (!review) frame.current?.post({ type: 'dc-proto-flash' }); return; }
+
+    if (!navigate(m)) frame.current?.post({ type: 'dc-proto-flash' });
+  };
+  const device = (
+    <div ref={deviceRef} className={`dsn-device dsn-device--${frameKind}`} style={{ padding: bezel }} data-testid={selected ? "dsn-device" : undefined} data-frame={frameKind}>
+      {frameKind === 'window' && <div className="dsn-window-bar" style={{ width: Math.round(drawW * scale) }}><i /><i /><i /></div>}
+      <div className="dsn-device-screen" style={{ width: Math.round(drawW * scale), height: Math.round(viewH * scale) }}>
+        {mounted && <DesignFrame ref={frame} page={shownPage} width={drawW} fitW={drawW * scale} fitH={viewH * scale} bridge interactive={!review} title={screenTitle(screen)} onMessage={onMessage} />}
+        <CommentOverlay commenting={review || commenting} busy={draft?.busy} onPick={onPick} onScrollBy={scrollBy} testId={selected ? "dsn-overlay" : "dsn-peer-overlay"}
+          onMark={onMark}
+          draftBox={draft && typeof draft.w === 'number' && typeof draft.h === 'number' ? { x: draft.x * scale, y: (draft.y - scrollY) * scale, w: draft.w * scale, h: draft.h * scale } : null}
+          marks={!mounted ? [] : open.flatMap((c, i) => {
+            const p = pinOf(c);
+            if (!p) return [];
+            const k = designW > 0 ? drawW / designW : 1;
+            const region = typeof c.w === 'number' && typeof c.h === 'number' ? { w: c.w * k * scale, h: c.h * scale } : {};
+            return [{ id: c.id, n: i + 1, x: p.x * scale, y: (p.y - scrollY) * scale, ...region, focus: focusId === c.id, label: fmt(t('studio.commentN'), { n: i + 1 }) }];
+          })} />
+      </div>
+    </div>
+  );
+  if (!review) return <>{device}{editor && draft && <div className="dsn-proto-draft" style={draftBox(draft)}>{editor}</div>}</>;
+  return <div className="dsn-review-screen" ref={slot} data-selected={selected ? '' : undefined} data-screen={screen.key}>
+    <button className="dsn-review-name" type="button" onClick={onSelect} aria-pressed={selected}>{index + 1} · {screenTitle(screen)}</button>
+    {device}
+  </div>;
 }
