@@ -1,78 +1,54 @@
-import { useEffect, useRef, type ReactNode } from 'react';
-import { useI18n } from '../../../context/I18nContext';
+import type { ReactNode } from 'react';
 
 /**
- * ONE ROW of "Waiting for you" (onay-paneli D7, approved drawing A): everything the band holds
- * (a person's request, an app, an AI Team member, a routine) is this atom. A kind icon in a
- * neutral tile, the name in bold, one meta line (kind · cadence or source · what changed), and
- * one Review button. No warning tint, no check mark. Review opens the body inline, under the row.
+ * ATOMS of "Waiting for you" (onay-paneli, approved pop-up drawing popup-maket.html): a kind icon
+ * in a neutral tile, and ONE list item of the dialog. Everything that waits on him (a person's
+ * request, an app, an AI Team member, a routine) is the same item: the tile, the name in bold, one
+ * meta line (what changed, when). No warning tint, no check mark.
  *
- * `keys` are every key this row answers to (a folded routine carries each copy's, D12), written
- * space-separated so `showApprovalRow` finds any of them.
+ * An item is an `option` of the dialog's list: the shared haptics engine gives a pick its
+ * selection tick, so no screen wires its own.
  */
 export type WaitingIcon = 'routine' | 'app' | 'member' | { initials: string };
 
-export function WaitingRow({ icon, name, meta, open, onToggle, keys, testId, reviewTestId, children, extra }: {
+export function WaitingItem({ icon, name, meta, selected, onPick, keys, testId, extra }: {
   icon: WaitingIcon;
   name: string;
   /** The meta line's parts, joined with a dot. */
   meta: readonly (string | null | undefined | false)[];
-  open: boolean;
-  onToggle: () => void;
+  selected: boolean;
+  onPick: () => void;
+  /** Every key this item answers to (a folded routine carries each copy's, D12). */
   keys?: readonly string[];
   testId?: string;
-  reviewTestId?: string;
-  /** The review body: what changed, the text, the actions. */
-  children?: ReactNode;
-  /** Data attributes a row kind keeps for its own callers (e.g. `data-app-request`). */
+  /** Data attributes an item kind keeps for its own callers (e.g. `data-app-request`). */
   extra?: Record<string, string>;
 }) {
-  const { t } = useI18n();
-  const rowRef = useRef<HTMLDivElement>(null);
-  // An opened Review comes into view by scrolling the band's list only: the band's head (its
-  // title and fold) never scrolls away, and nothing outside the band moves.
-  useEffect(() => {
-    if (!open) return undefined;
-    const id = requestAnimationFrame(() => {
-      const row = rowRef.current;
-      const list = row?.closest<HTMLElement>('.super-wait-list');
-      if (!row || !list) return;
-      const top = row.offsetTop; // the list is the offset parent (position: relative)
-      const bottom = top + row.offsetHeight;
-      if (top < list.scrollTop || row.offsetHeight > list.clientHeight) list.scrollTop = top;
-      else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
-    });
-    return () => cancelAnimationFrame(id);
-  }, [open]);
   const parts = meta.filter((m): m is string => typeof m === 'string' && m.length > 0);
   return (
-    <div
-      ref={rowRef}
-      className="super-wait-row"
-      data-open={open ? 'true' : undefined}
+    <button
+      type="button"
+      role="option"
+      aria-selected={selected}
+      className="super-wd-item"
+      onClick={onPick}
       data-super-approval={keys?.length ? keys.join(' ') : undefined}
       data-testid={testId}
       {...extra}
     >
-      <div className="super-wait-line">
-        <span className="super-wait-tile" aria-hidden="true"><WaitingGlyph icon={icon} /></span>
-        <span className="super-wait-txt">
-          <b className="super-wait-name">{name}</b>
-          {parts.length > 0 && (
-            <span className="super-wait-meta">
-              {parts.map((p, i) => (
-                <span key={i}>{i > 0 && <span className="super-wait-dot" aria-hidden="true">·</span>}{p}</span>
-              ))}
-            </span>
-          )}
-        </span>
-        <button type="button" className="agent-btn super-wait-review" aria-expanded={open} onClick={onToggle} data-testid={reviewTestId}>
-          {t(open ? 'aiteam.approval.hide' : 'aiteam.approval.review')}
-        </button>
-      </div>
-      {open && children && <div className="super-wait-body" data-approval-review>{children}</div>}
-    </div>
+      <WaitingTile icon={icon} />
+      <span className="super-wd-item-txt">
+        <b className="super-wd-item-name">{name}</b>
+        {parts.length > 0 && <span className="super-wd-item-meta">{parts.join(' · ')}</span>}
+      </span>
+      <svg className="super-wd-item-chev" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M6 4l4 4-4 4" /></svg>
+    </button>
   );
+}
+
+/** The kind's icon in its neutral tile; `size` grows it for the detail's head. */
+export function WaitingTile({ icon, size = 'sm' }: { icon: WaitingIcon; size?: 'xs' | 'sm' | 'lg' }): ReactNode {
+  return <span className={`super-wait-tile super-wait-tile--${size}`} aria-hidden="true"><WaitingGlyph icon={icon} /></span>;
 }
 
 function WaitingGlyph({ icon }: { icon: WaitingIcon }) {

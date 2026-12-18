@@ -1,7 +1,8 @@
 /**
- * onay-paneli (dashboard lane): copies of one routine are ONE row, ONE Review and ONE approval in
- * every state; every row is the same compact atom; access, request and draft cards are rows of the
- * same band with the app's English labels; the band folds and a key lands on a folded row.
+ * onay-paneli (dashboard lane): copies of one routine are ONE item, ONE Review and ONE approval in
+ * every state; every item is the same compact atom; access, request and draft cards are items of the
+ * same dialog with the app's English labels; the waiting band is ONE line that opens a dialog
+ * (popup-maket.html), and a key from the agenda opens the dialog on its item.
  */
 import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -15,7 +16,7 @@ vi.mock('../../dashboard/src/context/VaultContext.js', () => ({
 }));
 
 const { superApprovals, copyVersions, approvePlan, copyTimes, agendaApprovals } = await import('../../dashboard/src/components/sleepy/super/superApprovals.js');
-const { WaitingRow, initialsOf } = await import('../../dashboard/src/components/sleepy/super/WaitingRow.js');
+const { WaitingItem, initialsOf } = await import('../../dashboard/src/components/sleepy/super/WaitingRow.js');
 const { accessRowMeta } = await import('../../dashboard/src/components/access/AccessCards.js');
 const { I18nProvider } = await import('../../dashboard/src/context/I18nContext.js');
 
@@ -94,27 +95,25 @@ describe('criterion 5: copies are one row, one Review, one approval', () => {
   });
 });
 
-describe('criterion 6: one compact row atom', () => {
-  const html = (open: boolean) => renderToStaticMarkup(createElement(I18nProvider, null, createElement(WaitingRow, {
-    icon: 'routine', name: 'Postdoc inbox check', meta: ['Routine', '4 copies, 00:00 · 04:00', null, 'its text changed'], open, onToggle: () => {},
+describe('criterion 6: one compact item atom', () => {
+  const html = (selected: boolean) => renderToStaticMarkup(createElement(I18nProvider, null, createElement(WaitingItem, {
+    icon: 'routine', name: 'Postdoc inbox check', meta: ['4 copies, 00:00 · 04:00', null, 'its text changed'], selected, onPick: () => {},
     keys: ['routine:a', 'routine:b'], testId: 'super-approval-row',
-  }, createElement('p', null, 'BODY'))));
+  })));
 
-  it('closed: icon tile, name, meta joined by dots, one Review; no tint, no check icon', () => {
+  it('an option of the list: icon tile, name, meta joined by dots; no tint, no check icon', () => {
     const h = html(false);
-    expect(h).toContain('class="super-wait-tile"');
-    expect(h).toContain('<b class="super-wait-name">Postdoc inbox check</b>');
-    expect(h).toContain('4 copies, 00:00 · 04:00');
-    expect(h).toMatch(/aria-expanded="false"[^>]*>Review</);
+    expect(h).toContain('role="option"');
+    expect(h).toContain('aria-selected="false"');
+    expect(h).toContain('class="super-wait-tile super-wait-tile--sm"');
+    expect(h).toContain('<b class="super-wd-item-name">Postdoc inbox check</b>');
+    expect(h).toContain('4 copies, 00:00 · 04:00 · its text changed');
     expect(h).toContain('data-super-approval="routine:a routine:b"');
-    expect(h).not.toContain('BODY');
     expect(h).not.toMatch(/warning|✓|aiteam-approval-mark/);
   });
 
-  it('open: the body sits under the row, and Hide replaces Review', () => {
-    const h = html(true);
-    expect(h).toContain('BODY');
-    expect(h).toMatch(/aria-expanded="true"[^>]*>Hide</);
+  it('the chosen item says so (the shared haptics engine ticks a pick through aria-selected)', () => {
+    expect(html(true)).toContain('aria-selected="true"');
   });
 
   it('Approve is the only filled button in a Review; no warning tint left in the band', () => {
@@ -124,6 +123,12 @@ describe('criterion 6: one compact row atom', () => {
     const block = css.slice(css.indexOf('/* ── Waiting for you'));
     expect(block).not.toMatch(/--color-warning/);
     expect(initialsOf('Alper Caymaz')).toBe('AC');
+  });
+
+  it('there is no approve-all: each Approve is the one in the chosen item\'s own Review', () => {
+    const band = src('components/sleepy/super/SuperApprovalBand.tsx');
+    expect(band).not.toMatch(/approveAll|'super\.waiting\.approveAll'/);
+    expect(src('context/I18nContext.tsx')).not.toMatch(/'super\.waiting\.approveAll'/);
   });
 });
 
@@ -154,24 +159,36 @@ describe('criterion 7: access, request and draft cards are rows with English lab
   });
 });
 
-describe('criterion 8: the band folds, scrolls inside, and a key lands on a folded row', () => {
-  it('the fold is remembered per project and the list is hidden when folded', () => {
+describe('criterion 8: one line over the chat, a dialog, and a key lands on its item', () => {
+  it('the band is one bar; Review opens the dialog, which a narrow window draws as a sheet', () => {
     const band = src('components/sleepy/super/SuperApprovalBand.tsx');
-    expect(band).toContain('dc.super.waiting.folded:${vault ??');
-    expect(band).toContain('hidden={folded}');
-    expect(band).toContain("addEventListener('super-waiting-unfold'");
-  });
-
-  it('past 40% of the column the list scrolls inside under its heading', () => {
+    expect(band).toContain('className="super-wait-bar"');
+    expect(band).toContain('<WaitingDialog');
+    expect(band).not.toContain('dc.super.waiting.folded');
+    const dialog = src('components/sleepy/super/WaitingDialog.tsx');
+    expect(dialog).toContain('aria-modal="true"');
+    expect(dialog).toContain("export const WAITING_SHEET_QUERY = '(max-width: 640px)'");
     const css = src('components/sleepy/super/TaskStrip.css');
-    expect(css).toMatch(/\.super-wait-top \{ max-height: 40%;/);
-    expect(css).toMatch(/\.super-wait-list \{ min-height: 0; overflow: auto;/);
+    expect(css).toMatch(/@media \(max-width: 640px\) \{\s*[\s\S]*?\.super-wd-scrim \{ align-items: flex-end;/);
+    expect(css).toMatch(/\.super-wd\[data-step='list'\] \.super-wd-det, \.super-wd\[data-step='detail'\] \.super-wd-list \{ display: none; \}/);
   });
 
-  it('showApprovalRow finds a key inside a folded row\'s key list and opens a folded band', () => {
+  it('a decision moves on to the next item, and the last one closes the dialog', () => {
+    const band = src('components/sleepy/super/SuperApprovalBand.tsx');
+    expect(band).toMatch(/const next = order\.slice\(at \+ 1\)\.find\(decidable\)/);
+    expect(band).toContain('if (!next) { setOpen(false); return; }');
+    expect(band).toContain('onClose: () => advance(chosenItem.key)');
+  });
+
+  it('the Super\'s own Esc stands back while the dialog is open', () => {
+    expect(src('components/sleepy/super/StageParts.tsx')).toMatch(/PRESENT_KEY_OWNERS = '[^']*\.super-wd-scrim'/);
+  });
+
+  it('showApprovalRow finds a key on the bar and opens the dialog on it', () => {
     const model = src('components/sleepy/super/superApprovals.ts');
-    expect(model).toContain('[data-super-approval~="${CSS.escape(key)}"]');
-    expect(model).toContain("dispatchEvent(new CustomEvent('super-waiting-unfold'))");
+    expect(model).toContain('[data-super-approval~="${CSS.escape(key)}"][data-super-waiting]');
+    expect(model).toContain("new CustomEvent('super-waiting-open', { detail: { key } })");
+    expect(src('components/sleepy/super/SuperApprovalBand.tsx')).toContain("addEventListener('super-waiting-open'");
     expect(src('components/sleepy/super/SuperSurface.tsx')).toContain('approvals.find((a) => a.keys.includes(key))');
   });
 });

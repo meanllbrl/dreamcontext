@@ -11,13 +11,15 @@
  * members a teammate edited, two routines a teammate edited, and three super-is-* copies of one
  * job with no own name (the shape this owner's brain has) = five rows.
  *
- *   P1  5 rows; the copies are ONE row ("3 copies, …"); shots 1280 and 390, dark and light.
- *   P2  the copies' Review reads each copy fresh, draws the one text once, Approve comes on.
- *   P3  the fold: folded stays folded after a reload; unfolding brings the rows back.
+ *   P1  ONE line over the chat: "5 waiting for your approval", the kinds, every copy key on it.
+ *   P2  Review opens the dialog: 5 items grouped, the copies ONE item; the copies' Review reads each
+ *       copy fresh, draws the one text once in the plain view (Job; raw lines folded), Approve on.
+ *   P3  Esc or a click outside closes it and decides nothing. 390: a sheet from the bottom, the
+ *       list, then the item alone, back to the list.
  *   P4  the Super's first schedule turn carries the once-told tidy note; the stand-in names the
- *       copies (`super schedule change <id> --name`) and the row shows the short name, still one row.
- *   P5  four decided -> 1 row left (shots 1280 dark, 390 dark); one Approve on the copies row
- *       approves all three; the band goes.
+ *       copies (`super schedule change <id> --name`) and the item shows the short name, still one.
+ *   P5  four decided in the dialog, each moving on to the next -> 1 left; one Approve on the copies
+ *       approves all three and closes the dialog; the band goes.
  *   No console errors, no failed requests.
  */
 import { spawnSync } from 'node:child_process';
@@ -158,56 +160,91 @@ async function main() {
     await until(page, async () => (await stage(page, 'main').count()) > 0, 15000);
 
     const band = page.locator('[data-testid="super-approvals"]');
-    const n = band.locator('.super-approvals-n');
-    const rows = band.locator('.super-wait-row');
-    const copyRow = band.locator(`.super-wait-row[data-super-approval~="routine:${copySlugs[0]}"]`);
+    const count = band.locator('[data-testid="super-approvals-count"]');
+    const dialog = page.locator('[data-testid="super-waiting-dialog"]');
+    const items = dialog.locator('.super-wd-item');
+    const item = (key) => dialog.locator(`.super-wd-item[data-super-approval~="${key}"]`);
+    const detail = dialog.locator('[data-testid="super-waiting-detail"]');
+    const approve = detail.locator('[data-testid="super-approval-approve"]');
+    const copyKey = `routine:${copySlugs[0]}`;
+    const openDialog = async () => {
+      if (!(await dialog.count())) await band.locator('[data-testid="super-approvals-open"]').click();
+      return until(page, async () => (await dialog.count()) === 1, 5000);
+    };
+    const closeDialog = async () => {
+      await page.keyboard.press('Escape');
+      return until(page, async () => (await dialog.count()) === 0, 3000);
+    };
+    const pickItem = async (key) => {
+      await item(key).click();
+      return until(page, async () => (await item(key).getAttribute('aria-selected')) === 'true' && approve.isEnabled().catch(() => false), 15000);
+    };
 
-    // P1
-    ok('P1 the band counts 5', await until(page, async () => (await n.innerText().catch(() => '')) === '5', 30000), await n.innerText().catch(() => 'no band'));
-    ok('P1 5 rows', (await rows.count()) === 5, String(await rows.count()));
-    const keys = (await copyRow.getAttribute('data-super-approval').catch(() => '')) ?? '';
-    ok('P1 the three copies are ONE row carrying every copy key', copySlugs.every((s) => keys.split(' ').includes(`routine:${s}`)), keys);
-    ok('P1 the row says 3 copies and every time', /3 copies, .*02:45.*04:30.*06:15/.test(await copyRow.innerText()), await copyRow.innerText());
-    ok('P1 no warning fill, no check icon on rows', (await band.locator('.super-wait-row .acc-warn, .super-wait-row svg.check').count()) === 0);
-    for (const theme of ['dark', 'light']) { await applyTheme(page, theme); await page.waitForTimeout(300); await shot(page, `1280-${theme}-5`); }
-
-    // P2
-    await applyTheme(page, 'dark');
-    await copyRow.locator('.super-wait-review').click();
-    const approve = copyRow.locator('[data-testid="super-approval-approve"]');
-    ok('P2 Approve comes on once every copy is read fresh', await until(page, async () => approve.isEnabled().catch(() => false), 15000));
-    ok('P2 one text drawn for three identical copies', (await copyRow.locator('[data-testid="super-approval-version"]').count()) === 1, String(await copyRow.locator('[data-testid="super-approval-version"]').count()));
-    ok('P2 the only filled button is Approve', (await band.locator('.agent-btn--primary').count()) === 1);
-    await page.waitForTimeout(500);
-    {
-      const a = await approve.boundingBox();
-      const list = await band.locator('.super-wait-list').boundingBox();
-      ok('P2 Approve is in view inside the band once Review opens', !!a && !!list && a.y >= list.y && a.y + a.height <= list.y + list.height + 1, JSON.stringify([a, list]));
-    }
-    await shot(page, '1280-dark-review');
-    await copyRow.locator('.super-wait-review').click();
-
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.waitForTimeout(800);
-    for (const theme of ['dark', 'light']) { await applyTheme(page, theme); await page.waitForTimeout(300); await shot(page, `390-${theme}-5`); }
-    ok('390 no sideways overflow', !(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)));
+    // P1: ONE line over the chat
+    ok('P1 the bar says 5 waiting', await until(page, async () => /^5 waiting/.test(await count.innerText().catch(() => '')), 30000), await count.innerText().catch(() => 'no bar'));
     {
       const b = await band.boundingBox();
-      const col = await stage(page, 'main').boundingBox();
-      ok('390 the band stays within 40% of the column (+ head)', !!b && !!col && b.height <= col.height * 0.4 + 60, JSON.stringify([b?.height, col?.height]));
+      ok('P1 the bar is one line high', !!b && b.height <= 50, JSON.stringify(b));
     }
+    ok('P1 the bar names what kinds wait', /2 AI Team members · 3 routines/.test(await band.innerText()), await band.innerText());
+    {
+      const keys = (await band.getAttribute('data-super-approval')) ?? '';
+      ok('P1 the bar answers to every copy\'s key', copySlugs.every((s) => keys.split(' ').includes(`routine:${s}`)), keys);
+    }
+    ok('P1 no warning fill, no check icon', (await band.locator('.acc-warn, svg.check').count()) === 0);
+    for (const theme of ['dark', 'light']) { await applyTheme(page, theme); await page.waitForTimeout(300); await shot(page, `1280-${theme}-bar`); }
+
+    // P2: the dialog
+    await applyTheme(page, 'dark');
+    ok('P2 Review opens the dialog', await openDialog());
+    ok('P2 5 items in it', (await items.count()) === 5, String(await items.count()));
+    ok('P2 the list is grouped AI Team, Routines', /AI Team[\s\S]*Routines/i.test(await dialog.locator('.super-wd-list').innerText()));
+    const copyText = await item(copyKey).innerText().catch(() => '');
+    ok('P2 the three copies are ONE item saying 3 copies and every time', /3 copies, .*02:45.*04:30.*06:15/.test(copyText), copyText);
+    ok('P2 a wide window chooses the first item at once', (await dialog.locator('.super-wd-item[aria-selected="true"]').count()) === 1);
+    ok('P2 Approve comes on once every copy is read fresh', await pickItem(copyKey));
+    ok('P2 one text drawn for three identical copies', (await detail.locator('[data-testid="super-approval-version"]').count()) === 1, String(await detail.locator('[data-testid="super-approval-version"]').count()));
+    ok('P2 the only filled button is Approve', (await dialog.locator('.agent-btn--primary').count()) === 1);
+    {
+      const sum = detail.locator('[data-testid="super-review-summary"]');
+      ok('P2 the plain view shows the Job', (await sum.count()) === 1 && /Job/.test(await sum.innerText()), await sum.innerText().catch(() => ''));
+      ok('P2 no raw field line is visible before Details opens', !(await detail.locator('details.super-wait-details pre').isVisible()) && !/outputInstructions|model:/.test(await sum.innerText()));
+      const a = await approve.boundingBox();
+      ok('P2 Approve is in view', !!a && a.y + a.height <= 820, JSON.stringify(a));
+    }
+    await page.waitForTimeout(300);
+    for (const theme of ['dark', 'light']) { await applyTheme(page, theme); await page.waitForTimeout(300); await shot(page, `1280-${theme}-dialog`); }
+    await applyTheme(page, 'dark');
+
+    // P3: closing never decides
+    ok('P3 Esc closes the dialog', await closeDialog());
+    ok('P3 still 5 waiting after Esc', /^5 waiting/.test(await count.innerText()));
+    await openDialog();
+    await page.mouse.click(8, 8);
+    ok('P3 a click outside closes it', await until(page, async () => (await dialog.count()) === 0, 3000));
+
+    // The phone: a sheet from the bottom, the list, then the item.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(800);
+    await shot(page, '390-dark-bar');
+    ok('390 the bar stays one line', ((await band.boundingBox())?.height ?? 99) <= 50, JSON.stringify(await band.boundingBox()));
+    await openDialog();
+    await page.waitForTimeout(400);
+    ok('390 the sheet starts on the list', (await dialog.getAttribute('data-step')) === 'list' && (await dialog.locator('.super-wd-list').isVisible()) && !(await detail.isVisible()));
+    {
+      const d = await dialog.boundingBox();
+      ok('390 the sheet sits on the bottom edge, full width', !!d && Math.abs(d.y + d.height - 844) <= 2 && d.width >= 388, JSON.stringify(d));
+    }
+    await shot(page, '390-dark-list');
+    ok('390 choosing an item shows it alone', await pickItem(copyKey) && (await dialog.getAttribute('data-step')) === 'detail' && !(await dialog.locator('.super-wd-list').isVisible()));
+    await page.waitForTimeout(300);
+    await shot(page, '390-dark-detail');
+    ok('390 no sideways overflow', !(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)));
+    await dialog.locator('[data-testid="super-waiting-back"]').click();
+    ok('390 back returns to the list', await until(page, async () => (await dialog.getAttribute('data-step')) === 'list', 3000));
+    await closeDialog();
     await page.setViewportSize({ width: 1280, height: 820 });
     await page.waitForTimeout(600);
-
-    // P3
-    await band.locator('[data-testid="super-approvals-fold"]').click();
-    ok('P3 folded hides the rows', await until(page, async () => !(await band.locator('.super-wait-list').isVisible()), 3000));
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await until(page, async () => (await band.count()) === 1, 30000);
-    await toMainStage(page).catch(() => {});
-    ok('P3 still folded after reopening', await until(page, async () => (await band.getAttribute('data-folded')) === 'true', 15000));
-    await band.locator('[data-testid="super-approvals-fold"]').click();
-    ok('P3 unfolding brings the rows back', await until(page, async () => band.locator('.super-wait-list').isVisible(), 3000));
 
     // P4
     await say(page, 'GO-SCHEDULE');
@@ -224,47 +261,39 @@ async function main() {
     const tidied = reports().find((r) => r.kind === 'tidied');
     ok('P4 the note named exactly the three copies', JSON.stringify([...(tidied?.ids ?? [])].sort()) === JSON.stringify([...copySlugs].sort()), JSON.stringify(tidied?.ids));
     ok('P4 each rename went through on a waiting routine', tidied?.steps?.every((s) => s.status === 0), JSON.stringify(tidied?.steps));
-    ok('P4 the row shows the short name, still one row', await until(page, async () => (await copyRow.locator('.super-wait-name').innerText().catch(() => '')) === SHORT && (await rows.count()) === 5, 20000),
-      await copyRow.innerText().catch(() => ''));
+    await openDialog();
+    ok('P4 the item shows the short name, still one item', await until(page, async () => (await item(copyKey).locator('.super-wd-item-name').innerText().catch(() => '')) === SHORT && (await items.count()) === 5, 20000),
+      await item(copyKey).innerText().catch(() => ''));
     ok('P4 still waiting (a name never approves)', (await Promise.all(copySlugs.map(routine))).every((r) => r?.approved === false));
-    await applyTheme(page, 'dark');
-    await page.waitForTimeout(600);
+    await page.waitForTimeout(400);
     await shot(page, '1280-dark-named');
 
     // P5
     const decide = async (key, how) => {
-      const row = band.locator(`.super-wait-row[data-super-approval~="${key}"]`);
-      await row.locator('.super-wait-review').click();
-      const btn = row.locator(`[data-testid="super-approval-${how}"]`);
-      await until(page, async () => btn.isEnabled().catch(() => false), 15000);
-      await btn.click();
-      return until(page, async () => (await row.count()) === 0, 15000);
+      if (!(await pickItem(key))) return false;
+      await detail.locator(`[data-testid="super-approval-${how}"]`).click();
+      return until(page, async () => (await item(key).count()) === 0, 15000);
     };
     // Scout keeps working on its approved version while the edit waits: no Decline there (owner 2026-11-08).
-    ok('P5 a member that keeps working has no Decline', await (async () => {
-      const row = band.locator('.super-wait-row[data-super-approval~="agent:scout"]');
-      await row.locator('.super-wait-review').click();
-      await until(page, async () => row.locator('[data-testid="super-approval-approve"]').isEnabled().catch(() => false), 15000);
-      const none = (await row.locator('[data-testid="super-approval-decline"]').count()) === 0;
-      await row.locator('.super-wait-review').click();
-      return none;
-    })());
+    ok('P5 a member that keeps working has no Decline', await pickItem('agent:scout') && (await detail.locator('[data-testid="super-approval-decline"]').count()) === 0);
     ok('P5 Approve scout', await decide('agent:scout', 'approve'));
+    {
+      const chosen = await dialog.locator('.super-wd-item[aria-selected="true"]').getAttribute('data-super-approval').catch(() => null);
+      ok('P5 after a decision the next item opens', !!chosen && !chosen.includes('agent:scout'), String(chosen));
+    }
     ok('P5 Approve gantt', await decide('agent:gantt', 'approve'));
     ok('P5 Approve sabah-ozeti', await decide('routine:sabah-ozeti', 'approve'));
     ok('P5 Approve haftalik-rapor', await decide('routine:haftalik-rapor', 'approve'));
-    ok('P5 1 row left', await until(page, async () => (await n.innerText().catch(() => '')) === '1' && (await rows.count()) === 1, 15000), await n.innerText().catch(() => ''));
+    ok('P5 1 item left', await until(page, async () => /^1 waiting/.test(await count.innerText().catch(() => '')) && (await items.count()) === 1, 15000), await count.innerText().catch(() => ''));
+    await closeDialog();
     await page.waitForTimeout(4500); // the last toast fades
     await shot(page, '1280-dark-1');
     await applyTheme(page, 'light');
     await shot(page, '1280-light-1');
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.waitForTimeout(600);
     await applyTheme(page, 'dark');
-    await shot(page, '390-dark-1');
-    await page.setViewportSize({ width: 1280, height: 820 });
-    await page.waitForTimeout(600);
-    ok('P5 one Approve approves all three copies', await decide(`routine:${copySlugs[0]}`, 'approve'));
+    await openDialog();
+    ok('P5 one Approve approves all three copies', await decide(copyKey, 'approve'));
+    ok('P5 the last decision closes the dialog', await until(page, async () => (await dialog.count()) === 0, 15000));
     ok('P5 every copy approved on this Mac', await until(page, async () => (await Promise.all(copySlugs.map(routine))).every((r) => r?.approved === true), 15000),
       JSON.stringify(await Promise.all(copySlugs.map(async (s) => [s, (await routine(s))?.approved]))));
     ok('P5 the band goes once nothing waits', await until(page, async () => (await band.count()) === 0, 15000));

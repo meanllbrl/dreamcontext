@@ -358,41 +358,35 @@
 }
 .phone-member-chip:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
 
-/* ── Waiting for you (onay-paneli option A, owner 2026-12-18): one compact list over the chat ──
-   One row atom for everything (WaitingRow): a neutral icon tile, the name, one meta line, Review.
-   No warning tint, no check mark; the only filled button is Approve, inside an open Review. */
-.super-wait-top { max-height: 40%; overflow: hidden; }
-/* An open Review shows its text and Approve whole (approved drawing a-dark-review): the band grows. */
-.super-wait-top:has(.super-wait-row[data-open='true']) { max-height: 75%; }
+/* ── Waiting for you (onay-paneli, owner 2026-12-18, popup-maket.html A/B/C) ──
+   A: ONE line over the chat (kind tiles, "5 waiting for your approval", what kinds, Review).
+   B: Review opens a dialog: the grouped list left, the chosen item's plain Review right.
+   C: on a narrow window the dialog is a sheet from the bottom, one step at a time.
+   No warning tint, no check mark; the only filled button is Approve. */
+.super-wait-top { flex: none; }
 .super-wait {
   display: flex;
   flex-direction: column;
-  min-height: 0;
-  flex: 0 1 auto;
+  flex: none;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-bg-secondary);
   overflow: hidden;
 }
-.super-wait-head {
-  flex: none;
+.super-wait-bar {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  height: 36px;
-  padding: 0 var(--space-3) 0 var(--space-4);
-  border: 0;
-  background: none;
-  color: var(--color-text);
-  font: inherit;
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  text-align: left;
+  gap: var(--space-3);
+  min-height: 40px;
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
   cursor: pointer;
 }
-.super-wait-head:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; border-radius: var(--radius-lg); }
-.super-wait-chev { margin-left: auto; color: var(--color-text-secondary); transition: transform 0.15s ease; }
-.super-wait[data-folded='true'] .super-wait-chev { transform: rotate(180deg); }
+.super-wait-stack { flex: none; display: flex; }
+.super-wait-stack .super-wait-tile { border: 2px solid var(--color-bg-secondary); box-sizing: content-box; }
+.super-wait-stack .super-wait-tile + .super-wait-tile { margin-left: -7px; }
+.super-wait-title { flex: none; font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); color: var(--color-text); white-space: nowrap; }
+.super-wait-sum-line { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+.super-wait-review { flex: none; height: 28px; }
 .super-approvals-n {
   display: inline-grid;
   place-items: center;
@@ -405,50 +399,160 @@
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-semibold);
 }
-/* Past 40% of the column the list scrolls inside; the heading stays. */
-.super-wait-list { min-height: 0; overflow: auto; overscroll-behavior: contain; container-type: inline-size; position: relative; }
-.super-wait-list[hidden] { display: none; }
-.super-wait-row { border-top: 1px solid var(--color-border); }
-.super-wait-row[data-open='true'] { background: color-mix(in srgb, var(--color-text) 3%, var(--color-bg-secondary)); }
-.super-wait-row[data-flash='true'] { outline: 2px solid var(--color-accent); outline-offset: -2px; }
-.super-wait-line { display: flex; align-items: center; gap: var(--space-3); min-height: 40px; padding: var(--space-1) var(--space-2) var(--space-1) var(--space-4); }
 .super-wait-tile {
   flex: none;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   display: grid;
   place-items: center;
   border-radius: var(--radius-md);
   background: var(--color-bg-tertiary);
   color: var(--color-text-secondary);
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: var(--font-weight-semibold);
 }
-.super-wait-txt { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--space-3); white-space: nowrap; overflow: hidden; }
-.super-wait-name { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); color: var(--color-text); }
-.super-wait-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--font-size-xs); line-height: 1.45; color: var(--color-text-secondary); }
-.super-wait-dot { padding: 0 6px; color: var(--color-text-tertiary); }
-.super-wait-review { flex: none; }
-.super-wait-body { padding: 0 var(--space-4) var(--space-4) calc(var(--space-4) + 24px + var(--space-3)); display: flex; flex-direction: column; gap: var(--space-2); }
-.super-wait-what { margin: 0; font-size: var(--font-size-sm); line-height: 1.5; color: var(--color-text); }
-.super-wait-at { margin: var(--space-1) 0 0; font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); color: var(--color-text-secondary); }
-.super-wait-version { display: flex; flex-direction: column; gap: var(--space-1); }
-.super-wait .super-wait-pre { margin: 0; max-height: 168px; overflow: auto; }
-.super-wait-foot { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-1); }
-.super-wait-note { flex: 1; min-width: 0; font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+.super-wait-tile--xs { width: 20px; height: 20px; font-size: 9px; }
+.super-wait-tile--xs svg { width: 12px; height: 12px; }
+.super-wait-tile--lg { width: 36px; height: 36px; font-size: 13px; }
+.super-wait-tile--lg svg { width: 18px; height: 18px; }
 .super-wait-toast { margin: 0; padding: var(--space-2) var(--space-4); border-top: 1px solid var(--color-border); }
-.super-approval-error { margin: 0; }
-/* An access, draft or request card as a row's Review: its body as it is, without its own frame. */
-.super-wait .acc-card--row { padding: 0; border: 0; background: none; }
-/* Narrow (the phone, a slim column): the meta wraps under the name, Review stays on the right (D13). */
-@container (max-width: 480px) {
-  .super-wait-line { align-items: center; gap: 10px; padding: var(--space-3); }
-  .super-wait-tile { width: 32px; height: 32px; font-size: 13px; }
-  .super-wait-txt { flex-direction: column; align-items: flex-start; gap: 2px; white-space: normal; }
-  .super-wait-name { max-width: 100%; }
-  .super-wait-meta { overflow: visible; }
-  .super-wait-body { padding: 0 var(--space-3) var(--space-3); }
-}
-/* A folded chat (a presentation's composer bar) keeps its height for the composer: the band waits
+.super-wait > .super-wait-toast:first-child { border-top: 0; }
+/* A folded chat (a presentation's composer bar) keeps its height for the composer: the bar waits
    for the chat to unfold; Waiting on you and the queue head still point at it. */
 .super-centre[data-chat='bar'] [data-testid='super-approvals-top'] { display: none; }
+
+/* B: the dialog */
+.super-wd-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-6);
+  background: rgba(8, 8, 14, 0.55);
+  animation: super-wd-fade 160ms ease-out;
+}
+[data-theme='light'] .super-wd-scrim { background: rgba(20, 20, 30, 0.28); }
+.super-wd {
+  width: 900px;
+  max-width: 100%;
+  height: 600px;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-xl);
+  overflow: hidden;
+  outline: none;
+  animation: super-wd-rise 180ms ease-out;
+}
+.super-wd-grab { display: none; }
+.super-wd-head { flex: none; display: flex; align-items: center; gap: var(--space-2); height: 52px; padding: 0 var(--space-2) 0 var(--space-5); border-bottom: 1px solid var(--color-border); }
+.super-wd-title { margin: 0; font-size: var(--font-size-base); font-weight: var(--font-weight-semibold); color: var(--color-text); }
+.super-wd-x { margin-left: auto; width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: var(--radius-md); background: none; color: var(--color-text-secondary); cursor: pointer; }
+.super-wd-x:hover { background: var(--color-bg-tertiary); color: var(--color-text); }
+.super-wd-back { display: none; }
+.super-wd-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 300px 1fr; }
+.super-wd-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-2); border-right: 1px solid var(--color-border); }
+.super-wd-group + .super-wd-group { margin-top: var(--space-1); }
+.super-wd-group-label { margin: 0; padding: var(--space-2) var(--space-3) var(--space-1); font-size: 11px; font-weight: var(--font-weight-semibold); letter-spacing: 0.02em; text-transform: uppercase; color: var(--color-text-tertiary); }
+.super-wd-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.super-wd-item:hover { background: color-mix(in srgb, var(--color-text) 4%, transparent); }
+.super-wd-item[aria-selected='true'] { background: var(--color-accent-soft); }
+.super-wd-item:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.super-wd-item-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.super-wd-item-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); }
+.super-wd-item-meta { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+.super-wd-item[aria-selected='true'] .super-wd-item-meta { color: var(--color-accent-ink); }
+.super-wd-item-chev { display: none; color: var(--color-text-tertiary); }
+.super-wd-det { min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; }
+.super-wd-det-in { flex: 1; display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-5) var(--space-6) 0; }
+.super-wd-det-head { display: flex; align-items: center; gap: var(--space-3); }
+.super-wd-det-txt { min-width: 0; }
+.super-wd-det-name { margin: 0; font-size: var(--font-size-lg); font-weight: var(--font-weight-semibold); color: var(--color-text); }
+.super-wd-det-meta { margin: 2px 0 0; font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+.super-wd .super-wait-what { margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--color-bg-tertiary); font-size: var(--font-size-sm); line-height: 1.5; color: var(--color-text); }
+.super-wd .super-wait-at { margin: 0; font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); color: var(--color-text-secondary); }
+.super-wd .super-wait-version { display: flex; flex-direction: column; gap: var(--space-2); }
+.super-wd .super-wait-pre { margin: 0; max-height: 240px; overflow: auto; }
+/* Decline and Approve stay at the bottom of the detail while its text scrolls. */
+.super-wd .super-wait-foot {
+  position: sticky;
+  bottom: 0;
+  margin: auto calc(-1 * var(--space-6)) 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-6);
+  border-top: 1px solid var(--color-border);
+  background: var(--color-bg-elevated);
+}
+.super-wd .super-wait-note { flex: 1; min-width: 0; font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+.super-wd .super-approval-error { margin: 0 0 var(--space-3); }
+.super-wd .acc-card--row { padding: 0 0 var(--space-5); border: 0; background: none; }
+
+/* A Review's plain view: Job, When, Condition; the raw approval text folds under Details. */
+.super-wait-sum { display: flex; flex-direction: column; gap: var(--space-4); padding-bottom: var(--space-4); }
+.super-wait-sec { display: flex; flex-direction: column; gap: var(--space-1); }
+.super-wait-sec-label { margin: 0; font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); color: var(--color-text-secondary); }
+.super-wait-sec-text { margin: 0; font-size: var(--font-size-sm); line-height: 1.55; color: var(--color-text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.super-wait-details > summary { cursor: pointer; font-size: var(--font-size-xs); color: var(--color-text-secondary); margin-bottom: var(--space-2); }
+
+@keyframes super-wd-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes super-wd-rise { from { opacity: 0; transform: translateY(8px) scale(0.99); } to { opacity: 1; transform: none; } }
+@keyframes super-wd-up { from { transform: translateY(100%); } to { transform: none; } }
+
+/* C: the phone (and any window this narrow): a sheet from the bottom, the list, then the item. */
+@media (max-width: 640px) {
+  .super-wait-sum-line { display: none; }
+  .super-wait-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .super-wd-scrim { align-items: flex-end; padding: 0; }
+  .super-wd {
+    width: 100%;
+    height: auto;
+    max-height: 90dvh;
+    border-radius: 20px 20px 0 0;
+    border-bottom: 0;
+    animation: super-wd-up 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .super-wd[data-step='detail'] { height: 90dvh; }
+  .super-wd-grab { display: block; flex: none; width: 38px; height: 5px; margin: var(--space-2) auto 0; border-radius: var(--radius-full); background: var(--color-border-hover); }
+  .super-wd-head { height: 48px; border-bottom: 0; padding-left: var(--space-4); }
+  .super-wd[data-step='detail'] .super-wd-title, .super-wd[data-step='detail'] .super-wd-head .super-approvals-n { display: none; }
+  .super-wd-back { display: inline-flex; align-items: center; gap: 2px; padding: var(--space-1) var(--space-1) var(--space-1) 0; border: 0; background: none; color: var(--color-accent-ink); font: inherit; font-size: var(--font-size-base); cursor: pointer; }
+  .super-wd-body { display: flex; flex-direction: column; }
+  .super-wd[data-step='list'] .super-wd-det, .super-wd[data-step='detail'] .super-wd-list { display: none; }
+  .super-wd-list { border-right: 0; padding: 0 0 calc(var(--space-6) + env(safe-area-inset-bottom)); }
+  .super-wd-group-label { padding: var(--space-3) var(--space-4) var(--space-1); }
+  .super-wd-item { padding: var(--space-3) var(--space-4); border-radius: 0; border-top: 1px solid var(--color-border); }
+  .super-wd-item[aria-selected='true'] { background: none; }
+  .super-wd-item[aria-selected='true'] .super-wd-item-meta { color: var(--color-text-secondary); }
+  .super-wd-item .super-wait-tile { width: 32px; height: 32px; }
+  .super-wd-item-name { font-size: var(--font-size-base); }
+  .super-wd-item-meta { font-size: var(--font-size-sm); }
+  .super-wd-item-chev { display: block; }
+  .super-wd-det { flex: 1; }
+  .super-wd-det-in { padding: var(--space-1) var(--space-4) 0; }
+  .super-wd .super-wait-foot { margin: auto calc(-1 * var(--space-4)) 0; padding: var(--space-3) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom)); }
+  .super-wd .super-wait-foot .agent-btn { flex: 1; height: 44px; font-size: var(--font-size-base); border-radius: 12px; }
+  .super-wd .super-wait-note { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .super-wd-scrim, .super-wd { animation: none; }
+}

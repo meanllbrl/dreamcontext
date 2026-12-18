@@ -206,23 +206,15 @@ export function superApprovalSentence(it: SuperApproval, t: (k: string) => strin
 }
 
 /**
- * Bring a row of the Super's approval card into view and flash it. False when no such row is on
- * screen: not drawn, or drawn on a stage that is folded away or behind another tab, so the caller
- * falls back (AI Team) instead of a button that does nothing.
+ * Open the Super's "Waiting for you" dialog on the item holding `key`. False when the bar is not on
+ * screen (not drawn, or on a stage that is folded away or behind another tab), so the caller falls
+ * back (AI Team) instead of a button that does nothing.
  */
 export function showApprovalRow(key: string, root: ParentNode = document): boolean {
-  // A folded row carries every copy's key, space-separated (D12): `~=` finds the key among them.
-  const el = root.querySelector<HTMLElement>(`[data-super-approval~="${CSS.escape(key)}"]`);
-  if (!el) return false;
-  // A folded band opens first: a key that lands must land on a row he can see (D10, D12).
-  // The list is shown at once (the measure below needs its box); the band's state follows.
-  el.closest<HTMLElement>('[hidden]')?.removeAttribute('hidden');
-  el.closest<HTMLElement>('[data-super-waiting]')?.dispatchEvent(new CustomEvent('super-waiting-unfold'));
-  el.scrollIntoView({ block: 'nearest' });
-  if (!onScreen(el)) return false;
-  el.dataset.flash = 'true';
-  window.setTimeout(() => { delete el.dataset.flash; }, 1600);
-  el.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
+  // The bar carries every key it holds, space-separated (a folded routine, D12): `~=` finds it.
+  const el = root.querySelector<HTMLElement>(`[data-super-approval~="${CSS.escape(key)}"][data-super-waiting]`);
+  if (!el || !onScreen(el)) return false;
+  el.dispatchEvent(new CustomEvent('super-waiting-open', { detail: { key } }));
   return true;
 }
 
