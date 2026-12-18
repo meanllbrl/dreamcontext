@@ -88,17 +88,46 @@ export function acquireFileLock(
  */
 export async function acquireFileLockWithin(
   lockPath: string,
-  opts: { waitMs: number; staleMs: number; pollMs?: number; now?: () => number; verifyPidLiveness?: boolean },
+  opts: {
+    waitMs: number;
+    staleMs: number;
+    pollMs?: number;
+    now?: () => number;
+    verifyPidLiveness?: boolean;
+    /**
+     * Wait out a queue that moves: `waitMs` then counts from the last time the lock changed hands
+     * (one holder released it and another took it), never longer than `maxWaitMs` in all. Many
+     * writers taking turns on one file keep each other waiting longer than `waitMs` without any of
+     * them being stuck; a holder that sits still is still given up on after `waitMs`.
+     */
+    whileMoving?: { maxWaitMs: number };
+  },
 ): Promise<boolean> {
   const now = opts.now ?? Date.now;
   const pollMs = opts.pollMs ?? 25;
-  const deadline = now() + Math.max(0, opts.waitMs);
+  const start = now();
+  const waitMs = Math.max(0, opts.waitMs);
+  const hardStop = opts.whileMoving ? start + Math.max(waitMs, opts.whileMoving.maxWaitMs) : start + waitMs;
+  let deadline = start + waitMs;
+  let holder = opts.whileMoving ? lockHolder(lockPath) : null;
   const lockOpts = opts.verifyPidLiveness ? { verifyPidLiveness: true } : undefined;
   for (;;) {
     if (acquireFileLock(lockPath, now(), opts.staleMs, lockOpts)) return true;
+    if (opts.whileMoving) {
+      const seen = lockHolder(lockPath);
+      if (seen !== holder) {
+        holder = seen;
+        deadline = Math.min(hardStop, now() + waitMs);
+      }
+    }
     if (now() >= deadline) return false;
     await new Promise((r) => { setTimeout(r, pollMs); });
   }
+}
+
+/** Who holds the lock right now, as its file's bytes (pid and time); null when there is none. */
+function lockHolder(lockPath: string): string | null {
+  try { return readFileSync(lockPath, 'utf-8'); } catch { return null; }
 }
 
 /**
