@@ -458,6 +458,24 @@ describe('a room request (D6, D7, criterion 5)', () => {
     expect(groupTexts().some((t) => t.includes('ajandada'))).toBe(false);
   });
 
+  it('the group card has the Slack card\'s "Hep yap"; pressed, the domain is the person\'s for good and the next request asks nobody (rule 2juqp6yltw)', async () => {
+    const sent: string[] = [];
+    reg.registerChat({ sessionId: SID, conversationId: null, vault: 'acme', mode: 'super' });
+    reg.registerChatInjector(SID, { sessionId: SID, chatRegistryId: SID, sendOwnerText: vi.fn(async (t: string) => { sent.push(t); return { ok: true as const }; }), interrupt: vi.fn() });
+    await asked();
+    const card = lastCard();
+    const labels = (card.params.reply_markup as { inline_keyboard: { text: string }[][] }).inline_keyboard.flat().map((b) => b.text);
+    expect(labels).toEqual(['Onayla', 'Reddet', 'Hep yap: Ürün ve belgeler']);
+    press(card, 2);
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    const cards = tg.calls.filter((x) => x.method === 'sendMessage' && x.params.reply_markup).length;
+    answers.push({ say: '', request: { summary: 'Bir işi daha tamamlandı yapmak.' } });
+    tg.push(TOKEN, groupMsg(CAN, 'şunu da tamamlandı yap', { at: true }));
+    await vi.waitFor(() => expect(sent).toHaveLength(2), { timeout: 5000 });
+    expect(tg.calls.filter((x) => x.method === 'sendMessage' && x.params.reply_markup).length).toBe(cards);
+    expect(privateTexts().some((t) => t.includes('sormadan başladım'))).toBe(true);
+  });
+
   it('Onayla injects ONE turn into the bot\'s own Super, then the group hears it; a second press injects nothing', async () => {
     const sent: string[] = [];
     reg.registerChat({ sessionId: SID, conversationId: null, vault: 'acme', mode: 'super' });

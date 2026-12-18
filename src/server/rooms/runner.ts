@@ -56,7 +56,7 @@ import { speakSummary, type SpeakSummaryResult } from '../voice-speak.js';
 import { VOICE_DEADLINE_MS } from '../telegram/voice-reply.js';
 import { ROOM_SCHEMA, readRoomAnswer, roomSystemPrompt, roomUserMessage, type RoomAnswer } from '../../lib/telegram/room-prompt.js';
 import {
-  ROOM_LINES, approvedTurnText, asShown, authorLabel, batchWords, consentable, foldBatch, redactPaths, requestIdFrom, roomCard, stripHidden, type RoomLine,
+  ROOM_LINES, approvedTurnText, asShown, authorLabel, batchWords, consentable, foldBatch, oneLine, redactPaths, requestIdFrom, roomCard, stripHidden, type RoomLine,
 } from '../../lib/telegram/rooms.js';
 import { TG_UPLOAD_MAX_BYTES, type ButtonRecord } from '../../lib/telegram/contract.js';
 import { identityFor } from '../telegram/identity.js';
@@ -65,10 +65,10 @@ import { telegramOwnText, type ActiveBinding, type TelegramHub } from '../telegr
 import type { SuperId } from '../../lib/super/types.js';
 import { knownMcpServers } from '../../lib/super/lean-mcp.js';
 import { ACCESS_SCOPE_RE, personOf, readAccess, writeAccess, type AccessLine } from '../../lib/access/profiles.js';
-import { gateVerdict, judgeLines, missingDomains, scopeLines, type DomainMap } from '../../lib/access/domains.js';
+import { coveredByGrants, domainNames, gateVerdict, isDomainId, judgeLines, missingDomains, scopeLines, type DomainId, type DomainMap, type MessageDomain } from '../../lib/access/domains.js';
 import { EGRESS_FAILED, SCOPE_FAILED, type ScopeResult } from '../../lib/access/judge.js';
 import {
-  CHOICE_LABELS, accessCardButtons, accessCardHtml, accessChoiceLabel, draftCardButtons, draftCardHtml, draftShowsWhole, requestCardButtons, typedPromptHtml, type AccessButtonChoice,
+  CHOICE_LABELS, accessCardButtons, accessCardHtml, accessChoiceLabel, alwaysDoLabel, draftCardButtons, draftCardHtml, draftShowsWhole, requestCardButtons, typedPromptHtml, type AccessButtonChoice,
 } from '../../lib/access/card-text.js';
 import { claudeJudge, judged, type AccessJudge } from '../access/judge-run.js';
 import {
@@ -201,7 +201,12 @@ export interface RoomDeps {
 
 type VoiceNote = { file_id?: string; file_size?: number; duration?: number };
 /** A member's request still waiting on the owner's card (open or held). His own never waits. */
+/** A request's catalog domains (what its card's "Hep yap" grants); anything else read is dropped. */
+const requestDomains = (q: Pick<RoomRequest, 'domains'>): DomainId[] => (q.domains ?? []).filter(isDomainId);
 const waitsOnOwner = (q: RoomRequest): boolean => (q.status === 'open' || q.status === 'held') && !q.own;
+/** What a person's request carries to {@link RoomRunner.newRequest}: the domains its message names
+ *  (the scope judge's) and whether the owner's press on a card just approved these very words. */
+interface RequestGrant { domains: readonly MessageDomain[]; pressed: boolean }
 /** A waiting item of a room, in arrival order: a person's text, their voice note (heard in the
  *  drain), or work an owner's card answer queued behind the room's running turn. */
 type Who = { authorId: number; author: string; personId: string; thread?: string };
@@ -594,16 +599,24 @@ export class RoomRunner {
     return { ...judge, verdict: gateVerdict(judge, p) };
   }
 
-  /** An allowed person's message, its verdict known: Onayla, a refusal, the owner, or an answer. */
-  private async dispatch(c: RoomCarrier, personId: string, batch: RoomLine[], p: PersonNow, verdict: ScopeResult, st: RoomState | null, once?: string): Promise<void> {
+  /**
+   * An allowed person's message, its verdict known: Onayla, a refusal, the owner, or an answer.
+   * `pressed`: the owner just answered a card that showed these words (Always, Just this question,
+   * or his own line that now covers them): that press is his yes for this request too, so a
+   * request to do something never gets a second card behind it.
+   */
+  private async dispatch(c: RoomCarrier, personId: string, batch: RoomLine[], p: PersonNow, verdict: ScopeResult, st: RoomState | null, once?: string, pressed = false): Promise<void> {
     const last = batch[batch.length - 1];
-    if (verdict.kind === 'change') { await this.newRequest(c, batch, verdict.topic); return; }
+    // A refusal (a refused domain, or one of his own "never" lines) is never covered by a grant:
+    // such a request keeps its card, as before.
+    const grant: RequestGrant = verdict.verdict === 'refused' ? { domains: [], pressed: false } : { domains: verdict.domains ?? [], pressed };
+    if (verdict.kind === 'change') { await this.newRequest(c, batch, verdict.topic, undefined, grant); return; }
     if (verdict.verdict === 'refused') { await c.line(ROOM_LINES.cannotShare, last.thread); return; }
     if (verdict.verdict !== 'inside' && once === undefined) {
       await this.openAccessCard(c, personId, last.author, [asShown(batchWords(batch))], verdict, p, false, last.thread);
       return;
     }
-    await this.answerTurn(c, personId, batch, p, st, once);
+    await this.answerTurn(c, personId, batch, p, st, once, grant);
   }
 
   /** A silenced person hears the fixed line once per room, then nothing. */
@@ -634,7 +647,7 @@ export class RoomRunner {
 
   /** The room agent answers ONE person (G3a): their own session, their lines, the ticked tools;
    *  its `say` passes the egress judge (G1); its `request` becomes the Onayla card. */
-  private async answerTurn(c: RoomCarrier, personId: string, batch: RoomLine[], p: PersonNow, st: RoomState | null, once?: string): Promise<void> {
+  private async answerTurn(c: RoomCarrier, personId: string, batch: RoomLine[], p: PersonNow, st: RoomState | null, once?: string, grant?: RequestGrant): Promise<void> {
     const ab = c.agent;
     const last = batch[batch.length - 1];
     const thread = last.thread;
@@ -675,7 +688,7 @@ export class RoomRunner {
       if (!run.answer) { await c.line(ROOM_LINES.cannotAnswer, thread); return; }
       const paths = this.privatePaths(root, brainReal);
       if (run.answer.request) {
-        await this.newRequest(c, batch, redactPaths(run.answer.request.summary, paths));
+        await this.newRequest(c, batch, redactPaths(run.answer.request.summary, paths), undefined, grant);
         return;
       }
       const say = redactPaths(run.answer.say, paths).trim();
@@ -897,6 +910,7 @@ export class RoomRunner {
     const typed = choice === 'typed' ? (text ?? '').trim() : '';
     if (choice === 'typed' && !typed) return { ok: false, error: 'invalid' };
     if (choice === 'approve' || choice === 'reject') return this.answerRequestCard(scope, cardId, choice, via);
+    if (choice === 'always' && getCard(scope, cardId, this.hub.home)?.card === 'request') return this.answerRequestCard(scope, cardId, choice, via);
     const card = claimCard(scope, cardId, choice, via, this.hub.home, this.hub.now());
     if (!card) return { ok: false, error: 'stale' };
     // The copy's bot (presses, the close, his saved line's echo); the room by the card's agent.
@@ -946,11 +960,12 @@ export class RoomRunner {
     }
     const p = await this.personNow(c, card.person);
     const pressed: ScopeResult = { kind: card.kind, topic: card.topic, verdict: 'inside', domains: card.domains ?? [] };
-    if (choice === 'always') { await this.dispatch(c, card.person, batch, p, pressed, null); return; }
-    if (choice === 'once') { await this.dispatch(c, card.person, batch, p, pressed, null, card.topic || 'bu soru'); return; }
-    // "Kendim yazayım": the question is judged again against the line he wrote.
+    if (choice === 'always') { await this.dispatch(c, card.person, batch, p, pressed, null, undefined, true); return; }
+    if (choice === 'once') { await this.dispatch(c, card.person, batch, p, pressed, null, card.topic || 'bu soru', true); return; }
+    // "Kendim yazayım": the question is judged again against the line he wrote; when his line
+    // covers it, his press was the yes for it.
     const verdict = await this.scopeOf(card.personLabel, p, card.words.join('\n'));
-    await this.dispatch(c, card.person, batch, p, verdict, null);
+    await this.dispatch(c, card.person, batch, p, verdict, null, undefined, verdict.verdict === 'inside');
   }
 
   /** A draft card's Gönder: exactly the text it showed, its voice and its files, then the request closes. */
@@ -986,20 +1001,31 @@ export class RoomRunner {
 
   // ── Requests (C5, D6, D7, D9) ──
 
-  private async newRequest(c: RoomCarrier, batch: RoomLine[], summary: string, arrivedAt?: number): Promise<void> {
+  /**
+   * A request to do something reaches the Super. The owner's own goes at once; a person's goes at
+   * once too when the owner already said yes (rule 2juqp6yltw): he just pressed a card that showed
+   * these words, or the person's granted domains cover every domain the request names. Only then
+   * no card: anything else (an `other` domain, a domain not granted, no domain read) gets the
+   * Onayla card, whose "Hep yap" grants the missing domains for good.
+   */
+  private async newRequest(c: RoomCarrier, batch: RoomLine[], summary: string, arrivedAt?: number, grant?: RequestGrant): Promise<void> {
     const ab = c.agent;
     const last = batch[batch.length - 1];
     const thread = last.thread;
     const sup = ab.superRef();
     if (!sup) { await c.line(ROOM_LINES.cannotAnswer, thread); return; }
     const owner = await ab.ownerName();
-    const record = readRoom(ab.scope, ab.target, c.key, this.hub.home);
     // The owner's own words (every line of the batch from his bound carrier account, by id): his
     // message IS the approval. No card, no "özelden sordum": the turn goes to his Super now, never
     // behind a member's request waiting on him. A member's line in the batch keeps the card.
     const own = batch.every((l) => c.isOwner(l.personId ?? tgPerson(l.authorId)));
-    // D9: a member's request waits behind every one not yet answered (open or held), in order.
-    const held = !own && record.requests.some(waitsOnOwner);
+    // The person's standing yes, read now (a card answered a moment ago has already written it).
+    const asker = !own && grant ? await this.personNow(c, last.personId ?? tgPerson(last.authorId)) : null;
+    const byGrant = !!asker && asker.status === 'allowed' && (grant!.pressed || coveredByGrants(grant!.domains, asker));
+    const record = readRoom(ab.scope, ab.target, c.key, this.hub.home);
+    // D9: a member's request waits behind every one not yet answered (open or held), in order;
+    // one the owner already said yes to waits on nobody.
+    const held = !own && !byGrant && record.requests.some(waitsOnOwner);
     const req: RoomRequest = {
       id: this.mintId(record),
       status: held ? 'held' : 'open',
@@ -1020,6 +1046,11 @@ export class RoomRunner {
     if (thread) req.thread = thread;
     if (own && last.msgId) req.msgId = last.msgId;
     if (last.context) req.context = last.context;
+    // His standing yes: written only here, by the check above, never by a judge or a room agent.
+    if (byGrant) req.pressed = { via: 'grant', at: Date.now() };
+    // What the card's "Hep yap" would grant: the request's grantable domains the person lacks.
+    const missing = !own && !byGrant && grant ? missingDomains(grant.domains, asker) : [];
+    if (missing.length) req.domains = missing;
     // An own request left open by a restart mid-delivery has nobody to close it: it goes too.
     // An answered request stays FOLLOW_UP_KEEP_MS (its words are already gone): a later result of
     // the same job ("I'll tell you when it is done") still lands in its thread.
@@ -1029,6 +1060,15 @@ export class RoomRunner {
     if (own) {
       // In flight from here: no re-offer sends a card for it while it is delivered.
       this.inFlight.add(req.id);
+      void ab.enqueue(() => this.deliver(c, req.id, c.title() ?? '', owner))
+        .finally(() => this.inFlight.delete(req.id));
+      return;
+    }
+    if (byGrant) {
+      // No card: the room hears it started (on delivery), the owner only hears what started and why.
+      this.inFlight.add(req.id);
+      const named = (grant!.domains.filter(isDomainId) as DomainId[]);
+      if (!grant!.pressed) await ab.notice('info', ROOM_LINES.grantedRequest(oneLine(last.author), oneLine(c.title() ?? ''), domainNames(named, 'tr'), req.summary === '—' ? oneLine(req.words, 200) : req.summary)).catch(() => undefined);
       void ab.enqueue(() => this.deliver(c, req.id, c.title() ?? '', owner))
         .finally(() => this.inFlight.delete(req.id));
       return;
@@ -1092,7 +1132,9 @@ export class RoomRunner {
     const ab = c.ab;
     const { messages } = roomCard(req, c.title() ?? '');
     for (const m of messages.slice(0, -1)) await this.hub.send(ab, m);
-    const recId = await this.hub.sendButtons(ab, messages[messages.length - 1], [['Onayla', 'Reddet']], { kind: 'room-request', requestId: req.id, singleUse: true }, { chatId: c.key });
+    // THE same buttons as a Slack channel's card (Onayla / Reddet, and "Hep yap" when it can grant).
+    const { rows } = requestCardButtons({ domains: requestDomains(req) });
+    const recId = await this.hub.sendButtons(ab, messages[messages.length - 1], rows, { kind: 'room-request', requestId: req.id, singleUse: true }, { chatId: c.key });
     const mid = this.hub.buttonMessageId(recId);
     const record = readRoom(ab.scope, ab.target, c.key, this.hub.home);
     const q = record.requests.find((x) => x.id === req.id);
@@ -1112,6 +1154,7 @@ export class RoomRunner {
       id: newCardId(), card: 'request', bot: c.agent.key, target: c.agent.target, room: c.key, roomTitle: title, carrier: c.kind,
       person: req.personId ?? tgPerson(req.authorId), personLabel: req.authorLabel, isNew: false, firstInRoom: false,
       words: [req.words], topic: '', kind: 'change', summary: req.summary, requestId: req.id, wordsHash: requestHash(req),
+      ...(requestDomains(req).length ? { domains: requestDomains(req) } : {}),
       ...(req.thread ? { thread: req.thread } : {}), at: this.hub.now(),
     };
     putCard(scope, card, this.hub.home);
@@ -1119,12 +1162,20 @@ export class RoomRunner {
     if (!copy) return;
     const { messages } = roomCard(req, title);
     try { for (const m of messages.slice(0, -1)) await this.hub.send(copy, m); } catch { return; }
-    const { rows, choices } = requestCardButtons();
+    const { rows, choices } = requestCardButtons({ domains: card.domains });
     await this.sendCopy(c.agent, card, messages[messages.length - 1], rows, choices);
   }
 
-  /** Onayla / Reddet on a request card, from the Mac (owner key) or its Telegram copy (presser-checked). */
-  private async answerRequestCard(scope: string, cardId: string, choice: 'approve' | 'reject', via: 'telegram' | 'mac'): Promise<{ ok: true; label: string } | { ok: false; error: 'stale' | 'invalid' }> {
+  /** "Hep yap": the request's domains become the person's for good (his press is the proof), and
+   *  the person is allowed. The next request in those domains goes without a card. */
+  private grantRequestDomains(scope: string, person: string, domains: readonly DomainId[]): void {
+    const proof = { owner: true as const, via: 'card' as const };
+    for (const d of domains) writeAccess(scope, { op: 'domain', person, domain: d, state: 'grant' }, proof, this.hub.home);
+    if (domains.length) writeAccess(scope, { op: 'status', person, status: 'allowed' }, proof, this.hub.home);
+  }
+
+  /** Onayla / Reddet / Hep yap on a request card, from the Mac (owner key) or its Telegram copy (presser-checked). */
+  private async answerRequestCard(scope: string, cardId: string, choice: 'approve' | 'reject' | 'always', via: 'telegram' | 'mac'): Promise<{ ok: true; label: string } | { ok: false; error: 'stale' | 'invalid' }> {
     const open = getCard(scope, cardId, this.hub.home);
     if (!open || open.card !== 'request' || open.answered || !open.requestId) return { ok: false, error: 'stale' };
     const c = this.registry.find(open.bot, open.room);
@@ -1135,7 +1186,8 @@ export class RoomRunner {
     if (!req || req.status !== 'open' || requestHash(req) !== open.wordsHash) return { ok: false, error: 'stale' };
     const card = claimCard(scope, cardId, choice, via, this.hub.home, this.hub.now());
     if (!card) return { ok: false, error: 'stale' };
-    const label = CHOICE_LABELS[choice];
+    const label = choice === 'always' ? alwaysDoLabel(card.domains ?? []) : CHOICE_LABELS[choice];
+    if (choice === 'always') this.grantRequestDomains(scope, card.person, card.domains ?? []);
     const copyAb = this.hub.active.get(copyBotOf(card) as never) ?? null;
     if (via === 'mac' && copyAb && card.tg) await this.hub.closeAnswered(copyAb, card.tg.messageId, closedCardHtml(`✓ ${label} (Mac)`, cardAbout(`${card.personLabel} · ${card.roomTitle}`))).catch(() => false);
     const owner = await c.agent.ownerName();
@@ -1201,7 +1253,12 @@ export class RoomRunner {
         await this.promoteHeld(c);
         return '✗ Reddedildi';
       }
-      if (idx !== 0) return ROOM_LINES.cardStale;
+      // idx 2 is "Hep yap" (only on a card that named grantable domains): Onayla, plus the
+      // request's domains become the person's for good.
+      const always = idx === 2 ? requestDomains(req) : [];
+      if (idx !== 0 && !always.length) return ROOM_LINES.cardStale;
+      const person = req.personId ?? tgPerson(req.authorId);
+      if (always.length) this.grantRequestDomains(ab.scope, person, always);
       // G0: his press on the card that showed these words, marked by THIS handler only.
       req.pressed = { via: 'telegram', at: Date.now() };
       writeRoom(ab.scope, ab.target, record, this.hub.home);
@@ -1209,7 +1266,7 @@ export class RoomRunner {
       delivering = true;
       void c.agent.enqueue(() => this.deliver(c, id, title, owner))
         .finally(() => this.inFlight.delete(id));
-      return '✓ Onaylandı, iletiliyor';
+      return always.length ? `✓ ${alwaysDoLabel(always)}, iletiliyor` : '✓ Onaylandı, iletiliyor';
     } finally {
       if (!delivering) this.inFlight.delete(id);
     }
@@ -1271,7 +1328,8 @@ export class RoomRunner {
     if (notice) now.ownNoticed = true;
     writeRoom(ab.scope, ab.target, now, this.hub.home);
     // His own: a reaction on his message says it started; only when it does not land is it said in words.
-    if (!cur.own) await c.line(ROOM_LINES.approved(owner), cur.thread);
+    // A request his granted domains covered had no card: the room hears it started, not a press.
+    if (!cur.own) await c.line(cur.pressed?.via === 'grant' ? ROOM_LINES.started : ROOM_LINES.approved(owner), cur.thread);
     else if (!(cur.msgId && await c.react(cur.msgId).catch(() => false))) await c.line(ROOM_LINES.started, cur.thread);
     if (notice) await c.line(ROOM_LINES.ownVisible, cur.thread);
     this.inFlight.delete(requestId);

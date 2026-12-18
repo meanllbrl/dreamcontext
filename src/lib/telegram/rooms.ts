@@ -39,6 +39,10 @@ export const ROOM_LINES = {
   /** Said once per group, with his first own message there: his answers here are public to it. */
   ownVisible: 'Not: bu grupta bana yazdıklarına verdiğim cevapları gruptaki herkes görür. Gizli bir şey için bana özelden yaz.',
   refused: (owner: string) => `${owner} onaylamadı.`,
+  /** The owner's info line when a request went without a card: the person's granted domains cover
+   *  it (rule 2juqp6yltw: a granted domain is never asked again; he only hears what was done). */
+  grantedRequest: (person: string, room: string, domains: string, summary: string) =>
+    `${person} (${room}) istedi, ${domains} izni verdiğin için sormadan başladım: ${summary}`,
   notDelivered: 'Şu an iletemedim, tekrar soracağım.',
   ownerOnly: (owner: string) => `Bu komutu yalnız ${owner} kullanabilir.`,
   /** The toast a press by anyone but the owner gets (G3, ≤ 200 chars). */

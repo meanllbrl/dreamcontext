@@ -5,10 +5,10 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  DOMAINS, DOMAIN_IDS, gateVerdict, isDomainId, judgeLines, missingDomains, scopeLines, type DomainMap, type GatePerson, type MessageDomain,
+  DOMAINS, DOMAIN_IDS, coveredByGrants, gateVerdict, isDomainId, judgeLines, missingDomains, scopeLines, type DomainMap, type GatePerson, type MessageDomain,
 } from '../../src/lib/access/domains.js';
 import { linesBlock, type ScopeVerdict } from '../../src/lib/access/judge.js';
-import { accessCardButtons, accessCardHtml } from '../../src/lib/access/card-text.js';
+import { accessCardButtons, accessCardHtml, requestCardButtons } from '../../src/lib/access/card-text.js';
 
 const at = 1;
 const grant = (...ids: (keyof DomainMap)[]): DomainMap => Object.fromEntries(ids.map((id) => [id, { state: 'grant', source: 'card', at }]));
@@ -99,5 +99,25 @@ describe('the Telegram card (D7, criterion 8)', () => {
   it('no domain: no Always, no Domain line, no topic', () => {
     expect(accessCardButtons({ domains: [], isNew: false })).toEqual({ rows: [['Yalnız bu soruya', 'Kendim yazayım'], ['Verme']], choices: ['once', 'typed', 'deny'] });
     expect(accessCardHtml({ ...view, domains: [] })).not.toContain('Domain');
+  });
+});
+
+describe('a granted domain is never asked again (rule 2juqp6yltw)', () => {
+  it('covers a request when every domain it names is granted; never `other`, an empty read, or a missing one', () => {
+    expect(coveredByGrants(['data'], person(grant('data')))).toBe(true);
+    expect(coveredByGrants(['data', 'work'], person(grant('data', 'work')))).toBe(true);
+    expect(coveredByGrants(['data', 'work'], person(grant('data')))).toBe(false);
+    expect(coveredByGrants(['data.revenue'], person(grant('data')))).toBe(false);
+    expect(coveredByGrants(['other'], person(grant('data')))).toBe(false);
+    expect(coveredByGrants(['data', 'other'], person(grant('data')))).toBe(false);
+    expect(coveredByGrants([], person(grant('data')))).toBe(false);
+    expect(coveredByGrants(undefined, person(grant('data')))).toBe(false);
+    expect(coveredByGrants(['data'], null)).toBe(false);
+  });
+
+  it('the request card (Slack and Telegram alike) offers "Hep yap" after Onayla / Reddet only when it has a domain to grant', () => {
+    expect(requestCardButtons()).toEqual({ rows: [['Onayla', 'Reddet']], choices: ['approve', 'reject'] });
+    expect(requestCardButtons({ domains: [] }).choices).toEqual(['approve', 'reject']);
+    expect(requestCardButtons({ domains: ['data'] })).toEqual({ rows: [['Onayla', 'Reddet'], ['Hep yap: Veri ve analitik']], choices: ['approve', 'reject', 'always'] });
   });
 });
