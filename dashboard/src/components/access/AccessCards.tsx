@@ -59,6 +59,8 @@ function AccessCard({ card }: { card: AccessCardView }) {
   const join = (key: 'what' | 'short') => ids.map((id) => t(`access.domain.${id}.${key}`)).join(' + ');
   const access = card.card === 'access';
   const label = (c: { choice: CardChoice; label: string }): string => {
+    // A request card's standing yes, the same option a Telegram copy carries ("Hep yap").
+    if (card.card === 'request' && c.choice === 'always') return t('access.choice.alwaysDo').replace('{domain}', names);
     if (!access) return c.label;
     if (c.choice === 'always') return t('access.choice.always').replace('{domain}', names);
     if (c.choice === 'deny') return card.isNew ? t('access.choice.deny.new') : ids.length ? t('access.choice.deny.known').replace('{domain}', names) : t('access.choice.deny.plain');
@@ -70,6 +72,7 @@ function AccessCard({ card }: { card: AccessCardView }) {
       if (card.isNew) return t('access.card.deny.new').replace('{name}', first);
       return ids.length ? t('access.card.deny.domain').replace('{name}', first).replace('{what}', join('short')) : t('access.card.deny.plain');
     }
+    if (c === 'always' && card.card === 'request') return t('access.card.always.request').replace('{name}', first).replace('{what}', join('short'));
     if (c === 'always') {
       // A Data grant leaves its sub-domains asking unless the card grants them too (D2).
       const subs = ids.includes('data') && !ids.includes('data.revenue') && !ids.includes('data.spend') ? ` ${t('access.card.always.subs')}` : '';
@@ -85,7 +88,7 @@ function AccessCard({ card }: { card: AccessCardView }) {
         <span>{` · ${where}${card.isNew && card.card === 'access' ? ` · ${t('access.card.firstTime')}` : ''}`}</span>
       </p>
       {card.words.length > 0 && <p className="acc-card-words">{card.words.join('\n')}</p>}
-      {access && ids.length > 0 && (
+      {(access || card.card === 'request') && ids.length > 0 && (
         <p className="acc-card-topic" data-testid="acc-card-domain">
           {t('access.card.domain')} <b className="acc-card-domain">{names}</b>
           {` · ${ids.map((id) => lowerFirst(t(`access.domain.${id}.desc`))).join(' · ')}`}

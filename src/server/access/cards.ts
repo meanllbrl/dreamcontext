@@ -172,7 +172,7 @@ export function claimCard(scope: string, id: string, choice: CardChoice, via: 't
   const c = cards.find((x) => x.id === id);
   if (!c || c.answered) return null;
   const fits = c.card === 'access' ? ['always', 'once', 'typed', 'deny'].includes(choice)
-    : c.card === 'request' ? ['approve', 'reject'].includes(choice) : ['send', 'drop'].includes(choice);
+    : c.card === 'request' ? ['approve', 'reject', 'always'].includes(choice) : ['send', 'drop'].includes(choice);
   if (!fits) return null;
   // "Always" grants the card's domains: a card with none (only `other`, a failed judge, or a card
   // from before domains) has nothing to grant.

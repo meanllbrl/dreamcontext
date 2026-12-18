@@ -22,9 +22,21 @@ export const CHOICE_LABELS: Record<AccessButtonChoice, string> = {
   reject: 'Reddet',
 };
 
-/** A room request card's two buttons (slack-uye-botlari C2): the same words as a Telegram group's. */
-export function requestCardButtons(): { rows: string[][]; choices: AccessButtonChoice[] } {
-  return { rows: [[CHOICE_LABELS.approve, CHOICE_LABELS.reject]], choices: ['approve', 'reject'] };
+/**
+ * A room request card's buttons, THE one set for a Slack channel and a Telegram group alike:
+ * Onayla / Reddet, plus "Hep yap: <domain>" on a row of its own when the request names grantable
+ * domains the person does not have yet (rule 2juqp6yltw). Its index stays after Onayla / Reddet,
+ * so a press on an older two-button card still means what it showed.
+ */
+export function requestCardButtons(o: { domains?: readonly DomainId[] } = {}): { rows: string[][]; choices: AccessButtonChoice[] } {
+  const domains = o.domains ?? [];
+  if (!domains.length) return { rows: [[CHOICE_LABELS.approve, CHOICE_LABELS.reject]], choices: ['approve', 'reject'] };
+  return { rows: [[CHOICE_LABELS.approve, CHOICE_LABELS.reject], [alwaysDoLabel(domains)]], choices: ['approve', 'reject', 'always'] };
+}
+
+/** "Hep yap: Veri ve analitik": a request card's standing yes for its domains. */
+export function alwaysDoLabel(domains: readonly DomainId[]): string {
+  return `Hep yap: ${buttonDomains(domains)}`;
 }
 
 /** A card's domains on a button: the full name for one, short names for several ("Veri + Gelir"). */

@@ -253,8 +253,13 @@ export interface RoomRequest {
   /** G0: the owner pressed Onayla on the card that showed these words. Written ONLY by the
    *  Telegram card handler after the presser check, or the Mac request card's answer with the owner
    *  key (slack-uye-botlari C2); honoured only when `at` is after this
-   *  process started and the record's hash is the one this process wrote. */
-  pressed?: { via: 'telegram' | 'mac'; at: number };
+   *  process started and the record's hash is the one this process wrote. `grant`: no card went,
+   *  the person's granted domains cover every domain the request names (rule 2juqp6yltw: a domain
+   *  the owner granted is never asked again); written only by the room runner's own check. */
+  pressed?: { via: 'telegram' | 'mac' | 'grant'; at: number };
+  /** The catalog domains the request names (the scope judge's, never `other`): what a request
+   *  card's "Always" grants. Absent on a request from before. */
+  domains?: string[];
   /** An own request only: ONLY what he typed or said (no forward, quote, replied-to or shared
    *  message, no file line), for the owner-words ledger; gone once delivered. */
   ownWords?: string;
@@ -333,8 +338,9 @@ function isRoomFile(v: unknown, chatId: RoomKey): v is RoomFile & { roomHash?: s
         && (x.thread === undefined || (typeof x.thread === 'string' && /^\d{1,12}\.\d{1,8}$/.test(x.thread)))
         && (x.context === undefined || typeof x.context === 'string')
         && (x.ownWords === undefined || typeof x.ownWords === 'string')
+        && (x.domains === undefined || (Array.isArray(x.domains) && x.domains.length <= 8 && (x.domains as unknown[]).every((d) => typeof d === 'string' && /^[a-z.]{1,24}$/.test(d))))
         && (x.saidHash === undefined || (typeof x.saidHash === 'string' && /^[0-9a-f]{64}$/.test(x.saidHash)))
-        && (pressed === undefined || (!!pressed && typeof pressed === 'object' && (pressed.via === 'telegram' || pressed.via === 'mac') && typeof pressed.at === 'number' && Object.keys(pressed).length === 2));
+        && (pressed === undefined || (!!pressed && typeof pressed === 'object' && (pressed.via === 'telegram' || pressed.via === 'mac' || pressed.via === 'grant') && typeof pressed.at === 'number' && Object.keys(pressed).length === 2));
     });
 }
 
