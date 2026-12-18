@@ -237,7 +237,7 @@ export type ModelKind = keyof typeof MODEL_PREFERENCES;
 /** Resolution either names a live model id, or says precisely what is missing. */
 export type ModelResolution =
   | { ok: true; id: string }
-  | { ok: false; reason: 'no_key' | 'unreachable' | 'no_match'; detail: string };
+  | { ok: false; reason: 'no_key' | 'unreachable' | 'no_match'; detail: string; status?: number };
 
 interface CacheEntry { at: number; value: ModelResolution }
 
@@ -290,6 +290,7 @@ export async function resolveModel(
         ok: false,
         reason: 'unreachable',
         detail: 'The OpenRouter model catalogue could not be read.',
+        status: res.status,
       });
     }
     const body = (await res.json()) as { data?: Array<{ id?: unknown }> };

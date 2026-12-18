@@ -5,8 +5,10 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { speakToFile, MAX_FILE_CHARS } from '../../src/server/voice-file.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { speakToFile, failedVoice, MAX_FILE_CHARS } from '../../src/server/voice-file.js';
+import { clearDirectCooldown, clearStickyFallback } from '../../src/server/routes/agent-voice.js';
+import { clearModelCache } from '../../src/lib/voice/openrouter.js';
 import { MAX_SUMMARY_CHARS, type SpeakDeps } from '../../src/server/voice-speak.js';
 import { VoiceGate } from '../../src/lib/voice/limits.js';
 
@@ -59,5 +61,31 @@ describe('speakToFile', () => {
     expect(await speakToFile('Merhaba.', join(dir, 'ses.txt'), { deps: d })).toMatchObject({ ok: false, reason: 'bad_format' });
     expect(await speakToFile('Merhaba.', join(dir, 'ses.mp3'), { deps: d, ffmpeg: null })).toMatchObject({ ok: false, reason: 'no_ffmpeg' });
     expect(spoke).toBe(0);
+  });
+});
+
+describe('speakToFile: a failed voice says why (owner 2026-12-18)', () => {
+  afterEach(() => { vi.unstubAllGlobals(); clearDirectCooldown(); clearStickyFallback(); clearModelCache(); });
+
+  it('names each model, the provider status and its message, and the next step; never the key', async () => {
+    clearDirectCooldown(); clearStickyFallback(); clearModelCache();
+    const key = 'sk-or-v1-secretsecretsecret';
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { message: `Insufficient credits for ${key}` } }), { status: 402 })) as unknown as typeof globalThis.fetch);
+    const out = join(dir, 'ses.wav');
+    const r = await speakToFile('Merhaba.', out, { deps: deps({ key: () => key, synth: undefined, ttsModel: () => undefined }) });
+    expect(r).toMatchObject({ ok: false, reason: 'failed' });
+    if (r.ok) return;
+    expect(r.cause?.length).toBeGreaterThan(0);
+    expect(r.cause?.[0]).toMatch(/out of credit \(HTTP 402: Insufficient credits/);
+    expect(r.message).toMatch(/HTTP 402/);
+    expect(r.next).toMatch(/Retrying will not help/);
+    expect(JSON.stringify(r)).not.toContain('secretsecret');
+    expect(existsSync(out)).toBe(false);
+  });
+
+  it('a voice that failed with no known cause still says so plainly', () => {
+    const r = failedVoice(undefined);
+    expect(r.message).toMatch(/no cause was reported/);
+    expect(r.cause).toBeUndefined();
   });
 });

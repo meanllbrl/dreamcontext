@@ -2023,7 +2023,7 @@ export function registerAutomationsCommand(program: Command): void {
           console.error(chalk.yellow("  not sent to this routine's places: this run's result already went out with an earlier post (one post per run). Put the text and every --file in ONE post."));
           if (entry.files?.length) process.exitCode = 1;
         } else if (outward.outcome === 'failed') {
-          console.error(chalk.yellow("  not sent to this routine's places."));
+          console.error(chalk.yellow(`  not sent to this routine's places: ${outward.why ?? 'no cause was reported'}`));
           process.exitCode = 1;
         }
       } catch (err) {

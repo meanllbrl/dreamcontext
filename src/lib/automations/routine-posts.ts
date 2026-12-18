@@ -17,6 +17,7 @@
  * (`SlackWeb.uploadFile`). What did not go is never silent: the closure returns, place by place,
  * what landed and why the rest did not, and `noteUndelivered` writes that into the run's thread.
  */
+import { causeFromError, voiceFailureWhy, type FailCause } from '../failure-cause.js';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { bindingDir, readBinding, readTelegramJson, scopeOfContextRoot, writeTelegramJson } from '../telegram/config.js';
@@ -178,13 +179,13 @@ export function buildRoutinePosts(input: RoutinePostInput): (() => Promise<Routi
     const clean = redactSecrets(split.text).slice(0, 3500);
     const spoken = split.voice?.text.trim() ? { title: redactSecrets(split.voice.title ?? '').trim(), text: redactSecrets(split.voice.text).trim() } : null;
     const spokenText = spoken ? (spoken.title ? `${spoken.title}\n${spoken.text}` : spoken.text) : '';
-    let ogg: Promise<{ ok: true; ogg: Buffer; seconds: number } | { ok: false; reason: string }> | null = null;
+    let ogg: Promise<{ ok: true; ogg: Buffer; seconds: number } | { ok: false; reason: string; why?: FailCause[] }> | null = null;
     const voiceOf = () => (ogg ??= (async () => {
       try {
         if (input.speak) return await input.speak(spoken!.text);
         const { speakSummary } = await import('../../server/voice-speak.js');
         return await speakSummary(spoken!.text, { home, signal: AbortSignal.timeout(120_000) });
-      } catch (e) { return { ok: false as const, reason: (e as Error)?.message ?? 'failed' }; }
+      } catch (e) { return { ok: false as const, reason: 'failed', why: [causeFromError(e, { what: 'the voice' })] }; }
     })());
     const VOICE = 'the voice summary';
     let slackRead: ReturnType<typeof readSlackApps> | null = null;
@@ -208,7 +209,7 @@ export function buildRoutinePosts(input: RoutinePostInput): (() => Promise<Routi
         try { await t.sendMessage(group.chatId, html, {}); } catch (e) { r.text = false; r.textWhy = `Telegram refused it (${err(e)})`; input.log?.(`routine post ${input.slug}: ${err(e)}`); }
         if (spoken) {
           const v = await voiceOf();
-          let why = v.ok ? '' : `it could not be spoken (${v.reason}); its words went as text`;
+          let why = v.ok ? '' : `its words went as text: ${voiceFailureWhy(v)}`;
           if (v.ok) {
             try { await t.sendVoice(group.chatId, { name: 'ozet.ogg', data: v.ogg, contentType: 'audio/ogg' }, { caption: voiceCaptionHtml(spoken), duration: Math.round(v.seconds) }); r.sent.push(VOICE); }
             catch (e) { why = `Telegram refused it (${err(e)}); its words went as text`; }
@@ -250,7 +251,7 @@ export function buildRoutinePosts(input: RoutinePostInput): (() => Promise<Routi
       // A spoken summary: an audio file, the way a room's `room say` uploads it.
       if (spoken) {
         const v = await voiceOf();
-        let why = v.ok ? '' : `it could not be spoken (${v.reason}); its words went as text`;
+        let why = v.ok ? '' : `its words went as text: ${voiceFailureWhy(v)}`;
         if (v.ok) {
           const u = await web.uploadFile(app.botToken, channel, { name: SLACK_VOICE_FILE, data: v.ogg, contentType: 'audio/ogg' });
           if (u.ok) r.sent.push(VOICE);

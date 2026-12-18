@@ -24,7 +24,8 @@ import { CLAUSE_TAIL_MS, SENTENCE_TAIL_MS, PCM16_SAMPLE_RATE, wavFromPcm16 } fro
 import { logVoiceEvent } from '../lib/voice/voiceLog.js';
 import { pcmToOggOpus } from '../lib/voice/encode.js';
 import { redactSecrets } from '../lib/telegram/format.js';
-import { synthChunk, lineContinues, type SynthResult } from './routes/agent-voice.js';
+import { synthChunk, lineContinues, causeOfResolution, type SynthResult } from './routes/agent-voice.js';
+import { causeLine, cleanDetail, type FailCause } from '../lib/failure-cause.js';
 
 /** D4: about 3 minutes of speech at most. */
 export const MAX_SUMMARY_CHARS = 3000;
@@ -38,7 +39,7 @@ const GATE_STEP_MS = 250;
 
 export type SpeakSummaryResult =
   | { ok: true; ogg: Buffer; seconds: number; wav?: Buffer }
-  | { ok: false; reason: 'no_key' | 'too_long' | 'nothing_speakable' | 'no_ffmpeg' | 'failed' };
+  | { ok: false; reason: 'no_key' | 'too_long' | 'nothing_speakable' | 'no_ffmpeg' | 'failed'; why?: FailCause[] };
 
 export interface SpeakDeps {
   key?: () => string | null;
@@ -89,7 +90,7 @@ export async function speakSummary(text: string, opts: { signal?: AbortSignal; h
   const startedAt = Date.now();
   const clean = redactSecrets(text ?? '').trim();
   const done = (r: SpeakSummaryResult, extra: Record<string, unknown> = {}): SpeakSummaryResult => {
-    log({ kind: 'tts', outcome: `summary-${r.ok ? 'ok' : r.reason}`, chars: clean.length, genMs: Date.now() - startedAt, ...(r.ok ? { seconds: Number(r.seconds.toFixed(1)) } : {}), ...extra });
+    log({ kind: 'tts', outcome: `summary-${r.ok ? 'ok' : r.reason}`, chars: clean.length, genMs: Date.now() - startedAt, ...(r.ok ? { seconds: Number(r.seconds.toFixed(1)) } : {}), ...(!r.ok && r.why?.length ? { why: r.why.map(causeLine) } : {}), ...extra });
     return r;
   };
   if (clean.length > (opts.maxChars ?? MAX_SUMMARY_CHARS)) return done({ ok: false, reason: 'too_long' });
@@ -105,7 +106,7 @@ export async function speakSummary(text: string, opts: { signal?: AbortSignal; h
     const model = await (d.model ?? ((k: string) => resolveModel('speech', { key: k, home })))(key);
     // A missing key is the setup line; a model that cannot be reached or found is "hazırlanamadı"
     // (`/tts` reads `no_match` as setup; here the failure line suits a vanished model better).
-    if (!model.ok) return done({ ok: false, reason: model.reason === 'no_key' ? 'no_key' : 'failed' });
+    if (!model.ok) return done(model.reason === 'no_key' ? { ok: false, reason: 'no_key' } : { ok: false, reason: 'failed', why: [causeOfResolution(model)] });
     modelId = model.id;
   }
   const voice = (d.voice ?? (() => readVoiceConfig(home).voice || DEFAULT_VOICE))();
@@ -122,6 +123,11 @@ export async function speakSummary(text: string, opts: { signal?: AbortSignal; h
   const results: (SynthResult | null)[] = new Array(chunks.length).fill(null);
   let failed = false;
   let next = 0;
+  // Why the voice was not made: this Mac's own limiter, or each provider failure a chunk met.
+  const why: FailCause[] = [];
+  const note = (c: FailCause): void => {
+    if (why.length < 6 && !why.some((w) => w.step === c.step && w.status === c.status && w.what === c.what && w.detail === c.detail)) why.push(c);
+  };
 
   const one = async (i: number, chain: readonly string[] = direct): Promise<void> => {
     // A slot of the Mac's own gate, per chunk (never bypassed). Busy: wait a little; rate: fail.
@@ -130,7 +136,12 @@ export async function speakSummary(text: string, opts: { signal?: AbortSignal; h
       if (failed || gone.signal.aborted) return;
       const v = gate.acquire();
       if (v === 'ok') break;
-      if (v === 'rate' || Date.now() > until) { failed = true; gone.abort(); return; }
+      if (v === 'rate' || Date.now() > until) {
+        note(v === 'rate'
+          ? { step: 'rate_limit', detail: 'this Mac\'s own voice limit for the last minutes is used up', what: 'this Mac' }
+          : { step: 'busy', detail: `no free slot in ${GATE_WAIT_MS / 1000} s`, what: 'this Mac' });
+        failed = true; gone.abort(); return;
+      }
       await sleep(GATE_STEP_MS);
     }
     try {
@@ -140,8 +151,12 @@ export async function speakSummary(text: string, opts: { signal?: AbortSignal; h
         tailMs: lineContinues(chunk) ? CLAUSE_TAIL_MS : SENTENCE_TAIL_MS, gone: gone.signal,
       });
       results[i] = r;
-      if (r.outcome !== 'spoken' && r.outcome !== 'spoken-by-fallback') { failed = true; gone.abort(); }
-    } catch {
+      if (r.outcome !== 'spoken' && r.outcome !== 'spoken-by-fallback') {
+        if (r.outcome !== 'abandoned') for (const c of r.why ?? [{ step: 'provider' as const, detail: r.outcome }]) note(c);
+        failed = true; gone.abort();
+      }
+    } catch (err) {
+      note({ step: 'provider', detail: cleanDetail(err instanceof Error ? err.message : 'error', key) });
       failed = true;
       gone.abort();
     } finally {
@@ -185,13 +200,15 @@ export async function speakSummary(text: string, opts: { signal?: AbortSignal; h
   // How often a longer chunk was answered instead of read (retried, or spoken by the fallback).
   const retried = results.filter((r) => r?.retried || r?.outcome === 'spoken-by-fallback').length;
   if (failed || gone.signal.aborted || results.some((r) => !r?.pcm)) {
-    return done({ ok: false, reason: 'failed' }, { chunks: chunks.length, outcomes, retried, models, respoken });
+    // Stopped from outside (the caller's deadline) with nothing else known: that is the reason.
+    if (!why.length && opts.signal?.aborted) note({ step: 'timeout', detail: 'the whole voice took longer than allowed' });
+    return done({ ok: false, reason: 'failed', ...(why.length ? { why } : {}) }, { chunks: chunks.length, outcomes, retried, models, respoken });
   }
   const pcm = Buffer.concat(results.map((r) => r!.pcm!));
   const seconds = pcm.length / (PCM16_SAMPLE_RATE * 2);
   // The Mac chat's card plays the SAME speech as a WAV (WKWebView has no Ogg/Opus): no ffmpeg.
   if (opts.format === 'wav') return done({ ok: true, ogg: Buffer.alloc(0), wav: wavFromPcm16(pcm), seconds }, { chunks: chunks.length, retried, models, respoken, format: 'wav' });
   const enc = await (d.encode ?? pcmToOggOpus)(pcm);
-  if (!enc.ok) return done({ ok: false, reason: enc.reason === 'ffmpeg_missing' ? 'no_ffmpeg' : 'failed' }, { chunks: chunks.length, retried, models, respoken });
+  if (!enc.ok) return done(enc.reason === 'ffmpeg_missing' ? { ok: false, reason: 'no_ffmpeg' } : { ok: false, reason: 'failed', why: [{ step: 'convert', detail: 'ffmpeg could not encode the voice', what: 'ffmpeg' }] }, { chunks: chunks.length, retried, models, respoken });
   return done({ ok: true, ogg: enc.ogg, seconds }, { chunks: chunks.length, retried, models, respoken });
 }

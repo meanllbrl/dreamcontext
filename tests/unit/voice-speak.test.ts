@@ -127,14 +127,14 @@ describe('speakSummary', () => {
   it('any chunk not spoken fails the whole voice: nothing is encoded', async () => {
     let encoded = false;
     const { deps } = fakeDeps({ encode: async () => { encoded = true; return { ok: true, ogg: Buffer.from('OggS') }; } }, (_a, i) => (i === 1 ? 'dropped-not-read' : 'spoken'));
-    expect(await speakSummary(LONG, { deps })).toEqual({ ok: false, reason: 'failed' });
+    expect(await speakSummary(LONG, { deps })).toMatchObject({ ok: false, reason: 'failed', why: [{ step: 'provider', detail: 'dropped-not-read' }] });
     expect(encoded).toBe(false);
   });
 
   it('a rate-limited gate fails the voice, never a voice cut short', async () => {
     const gate = new VoiceGate({ concurrency: 3, perWindow: 1, windowMs: 60_000 });
     const { deps, calls } = fakeDeps({ gate });
-    expect(await speakSummary(LONG, { deps })).toEqual({ ok: false, reason: 'failed' });
+    expect(await speakSummary(LONG, { deps })).toMatchObject({ ok: false, reason: 'failed', why: [{ step: 'rate_limit', what: 'this Mac' }] });
     expect(calls.length).toBeLessThanOrEqual(1);
     expect(gate.state.inFlight).toBe(0);
   });
@@ -143,7 +143,7 @@ describe('speakSummary', () => {
     expect(await speakSummary('Merhaba.', { deps: fakeDeps({ key: () => null }).deps })).toEqual({ ok: false, reason: 'no_key' });
     const legacy = { ttsModel: () => 'legacy' };
     expect(await speakSummary('Merhaba.', { deps: fakeDeps({ ...legacy, model: async () => ({ ok: false, reason: 'no_key' }) }).deps })).toEqual({ ok: false, reason: 'no_key' });
-    expect(await speakSummary('Merhaba.', { deps: fakeDeps({ ...legacy, model: async () => ({ ok: false, reason: 'unreachable' }) }).deps })).toEqual({ ok: false, reason: 'failed' });
+    expect(await speakSummary('Merhaba.', { deps: fakeDeps({ ...legacy, model: async () => ({ ok: false, reason: 'unreachable' }) }).deps })).toMatchObject({ ok: false, reason: 'failed', why: [{ step: 'network' }] });
   });
 
   it('legacy passes the resolved chat model and no direct chain; the default path speaks even when the chat catalogue is down', async () => {

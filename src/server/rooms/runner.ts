@@ -54,6 +54,7 @@ import type { UploadFile } from '../../lib/telegram/transport.js';
 import { voiceAnswer } from '../../lib/telegram/voice-block.js';
 import { cardAbout, closedCardHtml, voiceCaptionHtml } from '../../lib/telegram/system-lines.js';
 import { speakSummary, type SpeakSummaryResult } from '../voice-speak.js';
+import { causeFromError, voiceFailureWhy } from '../../lib/failure-cause.js';
 import { VOICE_DEADLINE_MS } from '../telegram/voice-reply.js';
 import { ROOM_SCHEMA, readRoomAnswer, roomSystemPrompt, roomUserMessage, type RoomAnswer } from '../../lib/telegram/room-prompt.js';
 import {
@@ -219,7 +220,7 @@ interface RoomState {
  *  parts an earlier say of it already put there (skipped, never twice); `notSent` with `why`: the
  *  parts the room did not take and the reason; the request stays open for a say of only those parts. `pendingReview`: a non-owner's result went
  *  to the owner as a draft card first (G1b). */
-export type RoomSayResult = { ok: true; group: string; sent?: string[]; alreadySent?: string[]; notSent?: string[]; why?: Record<string, string>; pendingReview?: true } | { ok: false; status: number; error: string; message: string };
+export type RoomSayResult = { ok: true; group: string; sent?: string[]; alreadySent?: string[]; notSent?: string[]; why?: Record<string, string>; pendingReview?: true; /** The voice went as TEXT: why (never a bare "voice sent"). */ voiceAsText?: string } | { ok: false; status: number; error: string; message: string };
 
 /** Telegram's limit for one message, after the HTML escape. */
 const TG_TEXT_MAX = 4096;
@@ -1298,6 +1299,7 @@ export class RoomRunner {
     const before = new Set(followUp ? [] : req.said ?? []);
     const skipped: string[] = [];
     const sent: string[] = [];
+    let voiceAsText: string | undefined;
     try {
       if (say) {
         if (before.has('text')) skipped.push('text');
@@ -1308,7 +1310,10 @@ export class RoomRunner {
         if (before.has('voice')) skipped.push('voice');
         else {
           const how = await this.speakTo(c, spoken, req.thread);
-          if (how) { landed.push(`${how === 'voice' ? '🔊' : '🔊✎'} ${spoken.text}`); sent.push('voice'); }
+          if (how) {
+            landed.push(`${how.how === 'voice' ? '🔊' : '🔊✎'} ${spoken.text}`); sent.push('voice');
+            if (how.how === 'text') voiceAsText = how.why;
+          }
           else { notSent.push('voice'); why.voice = `${carrierName(c.kind)} did not take the voice`; }
         }
       }
@@ -1339,7 +1344,7 @@ export class RoomRunner {
     const quote = splitEscaped(landed.join('\n\n'), 3800 - head.length);
     await ab.echo(`${head}\n<blockquote>${quote[0] ?? ''}${quote.length > 1 ? '…' : ''}</blockquote>`).catch(() => undefined);
     if (!notSent.length) await this.promoteHeld(c);
-    return { ok: true, group: title, sent, ...(skipped.length ? { alreadySent: skipped } : {}), ...(notSent.length ? { notSent, why } : {}) };
+    return { ok: true, group: title, sent, ...(skipped.length ? { alreadySent: skipped } : {}), ...(notSent.length ? { notSent, why } : {}), ...(voiceAsText ? { voiceAsText } : {}) };
   }
 
   /** A result's text into the room, as many messages as it needs; true only when every one landed. */
@@ -1352,21 +1357,24 @@ export class RoomRunner {
    * chat hears), sent as a voice message. Anything that stops the voice sends its words as text
    * instead, and the owner hears why privately: a voice asked for never ends in silence.
    */
-  private async speakTo(c: RoomCarrier, v: { title: string; text: string }, thread?: string): Promise<'voice' | 'text' | false> {
+  private async speakTo(c: RoomCarrier, v: { title: string; text: string }, thread?: string): Promise<{ how: 'voice' } | { how: 'text'; why: string } | false> {
     let r: SpeakSummaryResult = { ok: false, reason: 'failed' };
+    // Why its words went as text instead, for the agent that said it (owner 2026-12-18).
+    let why = `${carrierName(c.kind)} rooms take no voice here`;
     if (c.voices) {
       c.typing('record_voice');
       try {
         const speak = this.deps.speak ?? this.hub.deps.speakSummary ?? ((t: string) => speakSummary(t, { home: this.hub.home, signal: AbortSignal.timeout(VOICE_DEADLINE_MS) }));
         r = await speak(v.text);
-      } catch { r = { ok: false, reason: 'failed' }; }
-      if (r.ok && await c.voice({ caption: voiceCaptionHtml(v), ogg: r.ogg, seconds: r.seconds }, thread)) return 'voice';
+      } catch (e) { r = { ok: false, reason: 'failed', why: [causeFromError(e, { what: 'the voice' })] }; }
+      if (r.ok && await c.voice({ caption: voiceCaptionHtml(v), ogg: r.ogg, seconds: r.seconds }, thread)) return { how: 'voice' };
+      why = r.ok ? `the voice was made but ${carrierName(c.kind)} did not take the audio` : voiceFailureWhy(r);
     }
     const asText = await this.sendLong(c, v.title ? `${v.title}\n${v.text}` : v.text, thread);
     if (!asText) return false;
     // Told only when its words truly went as text (a refused text is a part not sent).
     if (c.voices && (r.ok || r.reason !== 'nothing_speakable')) await c.agent.notice('warn', ROOM_LINES.voiceAsText(c.title() ?? '')).catch(() => undefined);
-    return 'text';
+    return { how: 'text', why };
   }
 
   /** A Telegram group stops (unbound, kicked, "Gruptan çıkar"). */

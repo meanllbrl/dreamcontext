@@ -86,7 +86,8 @@ export function registerVoiceCommand(program: Command): void {
       const { speakToFile } = await import('../../server/voice-file.js');
       const r = await speakToFile(words, opts.out, { signal: AbortSignal.timeout(10 * 60_000) });
       if (!r.ok) {
-        process.stderr.write(`${JSON.stringify({ error: r.reason, message: r.message }, null, 2)}\n`);
+        // A failed voice says why (each cause) and what to do next, never only "it failed".
+        process.stderr.write(`${JSON.stringify({ error: r.reason, message: r.message, ...(r.cause ? { cause: r.cause } : {}), ...(r.next ? { next: r.next } : {}) }, null, 2)}\n`);
         process.exitCode = 1;
         return;
       }

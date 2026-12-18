@@ -1013,10 +1013,19 @@ describe('a result in the group speaks and shows, as in his private chat (owner 
   it('a voice that cannot be made sends its words as text, and the owner hears why privately', async () => {
     speakWith(async () => ({ ok: false, reason: 'no_key' }));
     const id = await approvedId();
-    expect(await rooms.say({ root, superId: 'main' }, id, '```dream-voice\nİki iş bitti.\n```')).toEqual({ ok: true, group: 'Ürün ekibi', sent: ['voice'] });
+    // The agent that said it is told the voice went as text, and why (owner 2026-12-18).
+    expect(await rooms.say({ root, superId: 'main' }, id, '```dream-voice\nİki iş bitti.\n```')).toEqual({ ok: true, group: 'Ürün ekibi', sent: ['voice'], voiceAsText: 'no voice key is set up on this Mac (Settings › Voice)' });
     expect(groupTexts()).toContain('İki iş bitti.');
     expect(groupSends().some((c) => c.method === 'sendVoice')).toBe(false);
     await vi.waitFor(() => expect(privateTexts().some((t) => t.includes('sesli mesaj gidemedi'))).toBe(true));
+  });
+
+  it('a voice the provider refused says the status and the next step to the agent', async () => {
+    speakWith(async () => ({ ok: false, reason: 'failed', why: [{ step: 'rate_limit', status: 429, detail: 'Too many requests', what: 'fish-audio/s3-pro:free' }] }));
+    const id = await approvedId();
+    const r = await rooms.say({ root, superId: 'main' }, id, '```dream-voice\nİki iş bitti.\n```');
+    expect(r).toMatchObject({ ok: true, sent: ['voice'] });
+    expect(r.ok && r.voiceAsText).toMatch(/rate limited \(HTTP 429: Too many requests\)\. Wait a minute/);
   });
 
   it('--file posts a picture or a file into the group; a symlink, a file outside or an .env is refused before anything goes', async () => {

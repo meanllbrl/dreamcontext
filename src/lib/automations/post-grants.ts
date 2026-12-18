@@ -24,6 +24,7 @@ import { readJsonUnder, scopeOfContextRoot, writeJsonUnder } from '../telegram/c
 import { checkApproval } from './registry.js';
 import { buildRoutinePosts, type RoutinePlaceResult, type RoutinePostInput } from './routine-posts.js';
 import { postOf, type AutomationManifest } from './types.js';
+import { causeFromError, causeLine, causeNext } from '../failure-cause.js';
 
 /** How long a handed-over fire may post. */
 export const POST_GRANT_TTL_MS = 6 * 3_600_000;
@@ -131,7 +132,7 @@ export async function postSuperRoutineResult(
   manifest: AutomationManifest,
   text: string,
   opts: Pick<RoutinePostInput, 'home' | 'fetchImpl' | 'slackFetch' | 'log' | 'files'> & { now?: number } = {},
-): Promise<{ outcome: 'sent' | 'none' | 'spent' | 'failed'; report: RoutinePlaceResult[] }> {
+): Promise<{ outcome: 'sent' | 'none' | 'spent' | 'failed'; report: RoutinePlaceResult[]; why?: string }> {
   const none = { outcome: 'none' as const, report: [] };
   const places = postOf(manifest.post ?? []);
   if (manifest.target !== 'super' || places.length === 0) return none;
@@ -143,5 +144,9 @@ export async function postSuperRoutineResult(
   if (!grant) return { outcome: spentPostGrant(scope, manifest.slug, now, home) ? 'spent' : 'none', report: [] };
   const send = buildRoutinePosts({ contextRoot, slug: manifest.slug, title: manifest.title, agent: null, post: places, status: 'ok', summary: text, home, ...(opts.files?.length ? { files: opts.files } : {}), ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}), ...(opts.slackFetch ? { slackFetch: opts.slackFetch } : {}), ...(opts.log ? { log: opts.log } : {}) });
   if (!send) return none;
-  try { return { outcome: 'sent', report: await send() }; } catch { return { outcome: 'failed', report: [] }; }
+  try { return { outcome: 'sent', report: await send() }; } catch (err) {
+    // Never a bare "failed": the step, the status or system message, and what to do next.
+    const c = causeFromError(err, { what: 'the routine\'s places' });
+    return { outcome: 'failed', report: [], why: `${causeLine(c)}. ${causeNext(c)}` };
+  }
 }

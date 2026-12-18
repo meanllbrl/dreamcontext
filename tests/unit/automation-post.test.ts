@@ -178,7 +178,7 @@ describe('buildRoutinePosts', () => {
     const report = await buildRoutinePosts(input({ post: ['slack:C0URUN'], summary, speak }))!();
     expect(slack.uploads()).toEqual([]);
     expect(slack.posts().map((x) => x.text)).toEqual(['*Günlük özet*\nDAU 1.240.', 'Bugün kullanıcılar yüzde dört arttı.']);
-    expect(report[0].notSent).toEqual([{ name: 'the voice summary', why: 'it could not be spoken (no_key); its words went as text' }]);
+    expect(report[0].notSent).toEqual([{ name: 'the voice summary', why: 'its words went as text: no voice key is set up on this Mac (Settings › Voice)' }]);
   });
 
   it('a room\'s spoken summary reaches Slack as an audio file through the room carrier (room say)', async () => {
