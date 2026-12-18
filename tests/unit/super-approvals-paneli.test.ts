@@ -190,6 +190,8 @@ describe('criterion 8: one line over the chat, a dialog, and a key lands on its 
     const band = src('components/sleepy/super/SuperApprovalBand.tsx');
     expect(band).toMatch(/const next = order\.slice\(at \+ 1\)\.find\(decidable\)/);
     expect(band).toContain('if (!next) { setOpen(false); return; }');
+    // A decision that lands after he picked another item leaves his pick alone.
+    expect(band).toContain('if (selRef.current !== key) return;');
     expect(band).toContain('onClose: () => advance(chosenItem.key)');
   });
 

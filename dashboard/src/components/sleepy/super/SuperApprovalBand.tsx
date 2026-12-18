@@ -80,6 +80,8 @@ export function SuperApprovalBand({ items, appCards = [], accessCards = [], onOp
   // The chosen item, only ever one he picked (or the dialog opened on, or a decision moved to): an
   // item that arrives or leaves meanwhile never swaps the Review under his cursor (reviewer M2).
   const current = sel && order.includes(sel) ? sel : null;
+  const selRef = useRef(sel);
+  selRef.current = sel;
   const shownStep = narrow && step === 'detail' && current ? 'detail' : 'list';
 
   const firstDecidable = order.find(decidable) ?? null;
@@ -104,8 +106,11 @@ export function SuperApprovalBand({ items, appCards = [], accessCards = [], onOp
   // Nothing left: the dialog goes with the last item.
   useEffect(() => { if (open && count === 0) setOpen(false); }, [open, count]);
 
-  /** After a decision on `key`: the next item that can be decided here, else the dialog closes. */
+  /** After a decision on `key`: the next item that can be decided here, else the dialog closes.
+   *  Only while that item is still the chosen one: one he picked while the decision was on its way
+   *  stays his (reviewer, 2026-12-18). The ref is the chosen item as of the last render. */
   const advance = (key: string) => {
+    if (selRef.current !== key) return;
     const at = order.indexOf(key);
     const next = order.slice(at + 1).find(decidable) ?? order.slice(0, Math.max(at, 0)).reverse().find(decidable) ?? null;
     if (!next) { setOpen(false); return; }
