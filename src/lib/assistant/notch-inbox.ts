@@ -6,7 +6,7 @@ import { readAccountRejections } from '../claude-limit-rejections.js';
 import { getChat, onChatChange, type ChatChange, type ChatEntry } from './chat-registry.js';
 import { isDelegatedSession } from './delegations.js';
 import { isSuperChild, superOfSession } from '../super/store.js';
-import { isHandedOverSuperSession, isMainWork, memberTurnOrigin, setOwnerWatchProbe, takeSuperEscalation } from '../super/inbox.js';
+import { isHandedOverSuperSession, isMainWork, memberTurnOrigin, setOwnerWatchProbe, superTurnVerdict, takeSuperEscalation } from '../super/inbox.js';
 import { memberOfSuperId } from '../super/store.js';
 import { getAgent } from '../agents/store.js';
 import { agentDisplayName } from '../agent-identity.js';
@@ -188,6 +188,9 @@ function clearFinishTimer(sessionId: string): void {
 export function finishIsOwnerNews(e: Pick<ChatEntry, 'sessionId' | 'conversationId' | 'origin'>): boolean {
   if (e.origin === 'assistant' || isDelegatedSession(e.sessionId)) return false;
   if (isSuperChild(e.sessionId) || (!!e.conversationId && isSuperChild(e.conversationId))) return false;
+  // A Super's turn rings only when it counts for him (notice.ts, plan okunmadi-sayisi C5/C6): an
+  // answer to his message, an agenda line entering Done or Waiting. The verdict is the server's one.
+  if (superTurnVerdict(e.sessionId) === false) return false;
   return true;
 }
 
@@ -206,7 +209,11 @@ function onChange({ entry, from }: ChatChange): void {
   if (entry.status === 'gone') { clearFinishTimer(id); takeSuperEscalation(id); return; }
   // idle: a turn ended. Only a turn that was running is a finish (not a restored tab settling).
   if (entry.status !== 'idle' || from !== 'working') return;
-  if (!finishIsOwnerNews(entry)) return;
+  if (!finishIsOwnerNews(entry)) {
+    // A silent Super turn that escalated a question: its escalation is spent with it.
+    if (isHandedOverSuperSession(id)) takeSuperEscalation(id);
+    return;
+  }
   clearFinishTimer(id);
   if (isHandedOverSuperSession(id)) {
     // A member's Super finishing a turn of main Super's work (`main:*`, plan-r10 1) is not his news.

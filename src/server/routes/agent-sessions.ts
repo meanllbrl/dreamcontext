@@ -15,6 +15,7 @@ import { isAutomationBoundSession } from '../../lib/automations/session-registry
 import { isSafeAutomationSlug } from '../../lib/automations/store.js';
 import { CHAT_MODES, type ChatMode } from '../chat-modes.js';
 import { readSuperState } from '../../lib/super/store.js';
+import { readReadMarks, unseenReplies } from '../../lib/super/read-marks.js';
 import { memberSummaries, memberSuperSessions } from '../../lib/super/member-summary.js';
 import type { SuperMemberSummary } from '../../lib/super/types.js';
 import { superSanitizeOpts } from '../../lib/super/inbox.js';
@@ -849,7 +850,10 @@ export async function handleAgentSessionsGet(
     // `memberHeld`: every session a member Super holds (its own, its children, its former ones).
     // A window reads only main's record at load, so this is how a restored tab of a member's
     // child stays out of its chat windows (field 2026-11-18: a member's helper became a tab).
-    sendJson(res, 200, { ...rosterSummary(saved, superUnread ? emptySuperState() : superState, childRunsNow, memberSessions), members, memberHeld: [...memberSessions] });
+    // Main Super's unread count, the phone list's own number (okunmadi-sayisi C8): the Mac drawer,
+    // rail and page tabs read it here, whether or not a Super pane is mounted.
+    const mainUnread = !superUnread && superState.enabled ? unseenReplies(await readReadMarks(contextRoot).catch(() => null)) : 0;
+    sendJson(res, 200, { ...rosterSummary(saved, superUnread ? emptySuperState() : superState, childRunsNow, memberSessions), members, memberHeld: [...memberSessions], mainUnread });
     return;
   }
   const body = surfaceBody(saved, (id) => isAutomationBoundSession(id, home) !== null);

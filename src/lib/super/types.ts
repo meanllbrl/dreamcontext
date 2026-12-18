@@ -1918,6 +1918,10 @@ export interface SuperState {
   /** Batch ids of a member Super's turns that were main Super's work (`main:*`): the owner's unread
    *  skips them. A ring of MAX_MAIN_BATCHES beside `ownerBatches`. Absent = none. */
   mainBatches?: string[];
+  /** Batch ids of event turns whose verdict raised the owner's unread count (notice.ts, plan
+   *  okunmadi-sayisi C4): the Mac's unread line counts an event turn only when it is here. A ring
+   *  of MAX_COUNT_BATCHES. Absent = none. */
+  countBatches?: string[];
   /** What the Super still owes the owner (owed.ts): every open debt, the newest MAX_OWED_CLOSED
    *  closed ones. Absent = none. */
   owed?: SuperOwed[];
@@ -2566,6 +2570,8 @@ export const MAX_POOL_BYTES = 524_288;
 export const MAX_OWNER_BATCHES = 100;
 /** `mainBatches`' ring (a member Super's main-origin turns). */
 export const MAX_MAIN_BATCHES = 100;
+/** `countBatches`' ring (event turns that raised the unread count). */
+export const MAX_COUNT_BATCHES = 100;
 /** `super ask`: at most this many options, each at most this many characters (refused, never cut). */
 export const MAX_ASK_OPTIONS = 4;
 export const MAX_ASK_OPTION = 24;

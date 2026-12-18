@@ -234,6 +234,23 @@ export function noteReply(contextRoot: string, id: SuperId, at: number, seen: bo
   });
 }
 
+/**
+ * A silent Super turn ended at `at` (plan okunmadi-sayisi Decision 8): the row's last line and its
+ * sort time stay current, the count does not rise. A turn with no text changes nothing.
+ */
+export function noteLine(contextRoot: string, id: SuperId, at: number, line?: string | null): Promise<SuperReadMarks | null> {
+  const text = line ? clipLine(line) : null;
+  if (!text) return Promise.resolve(null);
+  const path = marksPath(contextRoot, id);
+  return serial(path, async () => {
+    const cur = (await loadFile(path)) ?? { since: at, read: [] };
+    if (cur.lastLine && cur.lastLine.at > at) return cur;
+    const next: SuperReadMarks = { ...cur, lastLine: { text, at } };
+    await saveFile(path, next);
+    return next;
+  });
+}
+
 /** He has seen the Super's (main's or a member's) chat up to `now`: `seenAt` only ever rises. */
 export function markSeen(contextRoot: string, id: SuperId, now: number = Date.now()): Promise<SuperReadMarks | null> {
   const path = marksPath(contextRoot, id);

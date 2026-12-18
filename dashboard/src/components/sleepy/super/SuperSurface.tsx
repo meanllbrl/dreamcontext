@@ -1338,7 +1338,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
     return out;
   }, [state.queue]);
   const requestKey = Object.entries(requestTexts).map(([id, r]) => `${id}:${r.kind}:${r.text.length}`).join(',');
-  const batchKey = `${state.ownerBatches.join(',')}|${(state.mainBatches ?? []).join(',')}|${requestKey}`;
+  const batchKey = `${state.ownerBatches.join(',')}|${(state.mainBatches ?? []).join(',')}|${(state.countBatches ?? []).join(',')}|${requestKey}`;
   const titleForRef = useRef(props.titleFor);
   titleForRef.current = props.titleFor;
   // Published once the stage has landed, never mid-flight: a change re-renders the centre's
@@ -1350,10 +1350,11 @@ export function SuperSurface(props: SuperSurfaceProps) {
       ownerBatches: state.ownerBatches,
       // A member's turns for main Super: "Super için" on its stage, never unread (plan-r10 1).
       ...(state.mainBatches?.length ? { mainBatches: state.mainBatches } : {}),
+      countBatches: state.countBatches ?? [],
       ...(Object.keys(requestTexts).length ? { requests: requestTexts } : {}),
       titleFor: (c) => titleForRef.current(c),
     }, `${batchKey}\u0002${titleKey}`);
-  }, [superId, batchKey, titleKey, state.ownerBatches, state.mainBatches, requestTexts, motion]);
+  }, [superId, batchKey, titleKey, state.ownerBatches, state.mainBatches, state.countBatches, requestTexts, motion]);
   // The agenda and the question band read the same record and the children's live sessions (0 requests).
   // A member waiting on him (a `member` mirror) is named by its title, read from the roster.
   const agendaRoster = useAgents({ enabled: !member && (state.queue.some((q) => q.kind === 'member' && q.state !== 'done') || (state.teamToday?.length ?? 0) > 0) }).data;

@@ -26,6 +26,7 @@ import { injectedTurnOf, mergeMarks, ownerWroteAt, readFloor, readMarksOf, SERVE
 import { humanTurn, isServerContinuationText, SERVER_CONTINUATION_OPENINGS } from '../../src/lib/usage-readers.js';
 import { handoffContinuePrompt } from '../../src/lib/context-watch.js';
 import { isOwnSend } from '../../dashboard/src/components/sleepy/chat/ownSend.js';
+import { turnAnswersOwner } from '../../dashboard/src/components/sleepy/super/superUnread.js';
 import type { LiveChatsWire, SuperChatWire } from '../../dashboard/src/components/handsfree/macContract.js';
 import type { StackTab } from '../../dashboard/src/components/sleepy/phoneStack.js';
 import type { SuperState } from '../../src/lib/super/types.js';
@@ -211,5 +212,15 @@ describe('main\'s replies are counted for the phone list', () => {
     expect(noteOwnerWrote('s', '   ')).toBeNull();
     // A session that is no Super's moves nothing.
     expect(noteOwnerWrote('not-a-super', 'Selam')).toBeNull();
+  });
+});
+
+describe('a chat window\'s dot answers only a prompt he typed (okunmadi-sayisi C10)', () => {
+  it('a typed prompt flags; a server-written or super-event opening does not', () => {
+    expect(turnAnswersOwner([{ kind: 'user', text: 'fix the login' }, { kind: 'text', text: 'Done.' }])).toBe(true);
+    expect(turnAnswersOwner([{ kind: 'user', text: 'fix it' }, { kind: 'user', text: '[ran in chat] report', serverPrompt: true }])).toBe(false);
+    expect(turnAnswersOwner([{ kind: 'user', text: '[dreamcontext server] The owner allowed it' }])).toBe(false);
+    expect(turnAnswersOwner([{ kind: 'user', text: 'x', superEvent: 'done' }])).toBe(false);
+    expect(turnAnswersOwner([])).toBe(false);
   });
 });

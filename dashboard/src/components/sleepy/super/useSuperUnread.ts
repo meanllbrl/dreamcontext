@@ -64,7 +64,7 @@ const spanOf = (el: HTMLElement): Span => {
  * Painting takes no layout room: a read never moves a row.
  * `enabled` false: nothing runs, no request, no timer.
  */
-export function useSuperUnread({ enabled, vault, superId = 'main', api, items, fold, ownerBatches, mainBatches, breaks, openQuestions, scrollRef, contentRef, dividerLabel, isPinned, isGliding, landed = () => true, hidden = null }: {
+export function useSuperUnread({ enabled, vault, superId = 'main', api, items, fold, ownerBatches, mainBatches, countBatches, breaks, openQuestions, scrollRef, contentRef, dividerLabel, isPinned, isGliding, landed = () => true, hidden = null }: {
   enabled: boolean;
   /** The project the rail's count goes to; null = this pane publishes none. */
   vault: string | null;
@@ -76,6 +76,8 @@ export function useSuperUnread({ enabled, vault, superId = 'main', api, items, f
   ownerBatches: readonly string[];
   /** A member's turns for main Super: never unread for the owner. */
   mainBatches?: readonly string[];
+  /** Event turns that raised his count (server notice.ts); absent = every event turn counts. */
+  countBatches?: readonly string[];
   /** Where a new conversation opens after a handoff (unreadUnits `breaks`). */
   breaks?: ReadonlySet<string>;
   openQuestions: ReadonlyArray<{ id: string; createdAt: number }>;
@@ -165,8 +167,8 @@ export function useSuperUnread({ enabled, vault, superId = 'main', api, items, f
   }, [flush]);
 
   const units = useMemo(
-    () => (enabled ? unreadUnits(items, { fold, ownerBatches, openQuestions, ...(mainBatches?.length ? { mainBatches } : {}), ...(breaks?.size ? { breaks } : {}) }) : []),
-    [enabled, items, fold, ownerBatches, mainBatches, openQuestions, breaks],
+    () => (enabled ? unreadUnits(items, { fold, ownerBatches, openQuestions, ...(mainBatches?.length ? { mainBatches } : {}), ...(countBatches ? { countBatches } : {}), ...(breaks?.size ? { breaks } : {}) }) : []),
+    [enabled, items, fold, ownerBatches, mainBatches, countBatches, openQuestions, breaks],
   );
   // His own newest message is a read line too: writing is reading what came before (2026-12-11).
   const ownerAt = useMemo(() => (enabled ? ownerWroteAt(items) : 0), [enabled, items]);
@@ -212,7 +214,9 @@ export function useSuperUnread({ enabled, vault, superId = 'main', api, items, f
       .then((raw) => {
         const got = readMarksOf(raw);
         if (got) setMarks((m) => (m ? mergeMarks(m, got) : got));
-        if (vault && superId !== 'main') noteMemberSeen(vault);
+        // Every count drawn from the server's summary (a member's Team row, main's drawer row,
+        // rail and page tabs since okunmadi-sayisi C8) re-reads it now.
+        if (vault) noteMemberSeen(vault);
       })
       .catch(() => { seenSent.current = ''; });
   };

@@ -874,6 +874,9 @@ export interface SuperState {
   member?: string;
   /** A member Super's main-origin turns (the owner's unread skips them). Absent = none. */
   mainBatches?: string[];
+  /** Event turns whose verdict raised his unread count (server notice.ts, okunmadi-sayisi C4):
+   *  the pane's Unread line counts an event turn only when it is here. Absent = none. */
+  countBatches?: string[];
   /** What the Super still owes the owner (server owed.ts): open debts and the newest closed. */
   owed?: SuperOwed[];
   /** The stage's presentation queue (server types.ts `PresentQueue`). Absent = none. */
@@ -1402,6 +1405,7 @@ export function readSuperStateView(v: unknown): SuperStateView | null {
     isRecord(p) && typeof p.id === 'string' && typeof p.title === 'string' && typeof p.createdAt === 'number') : [];
   const ownerBatches = Array.isArray(v.ownerBatches) ? v.ownerBatches.filter((b): b is string => typeof b === 'string') : [];
   const mainBatches = Array.isArray(v.mainBatches) ? v.mainBatches.filter((b): b is string => typeof b === 'string') : [];
+  const countBatches = Array.isArray(v.countBatches) ? v.countBatches.filter((b): b is string => typeof b === 'string') : [];
   const held = Array.isArray(v.held) ? v.held.filter((h): h is SuperHeldEvent => isRecord(h) && typeof h.item === 'string'
     && typeof h.child === 'string' && typeof h.at === 'number' && (h.kind === 'question' || h.kind === 'done' || h.kind === 'stuck' || h.kind === 'gone')) : [];
   // The agenda notepad: a known section, a string line, a number time (absent in an older push).
@@ -1428,6 +1432,7 @@ export function readSuperStateView(v: unknown): SuperStateView | null {
     ...(Array.isArray(v.released) ? { released: v.released.filter((x): x is string => typeof x === 'string') } : {}),
     ownerBatches,
     ...(mainBatches.length ? { mainBatches } : {}),
+    ...(countBatches.length ? { countBatches } : {}),
     ...(typeof v.member === 'string' && v.member ? { member: v.member } : {}),
     ...(held.length ? { held } : {}),
     ...(pad.length ? { pad } : {}),
