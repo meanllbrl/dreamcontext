@@ -482,6 +482,7 @@
 .super-wd-item[aria-selected='true'] .super-wd-item-meta { color: var(--color-accent-ink); }
 .super-wd-item-chev { display: none; color: var(--color-text-tertiary); }
 .super-wd-det { min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; }
+.super-wd-empty { margin: auto; padding: var(--space-6); font-size: var(--font-size-sm); color: var(--color-text-secondary); text-align: center; }
 .super-wd-det-in { flex: 1; display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-5) var(--space-6) 0; }
 .super-wd-det-head { display: flex; align-items: center; gap: var(--space-3); }
 .super-wd-det-txt { min-width: 0; }

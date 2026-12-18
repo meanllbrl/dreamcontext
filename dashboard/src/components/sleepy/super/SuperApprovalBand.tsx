@@ -82,15 +82,18 @@ export function SuperApprovalBand({ items, appCards = [], accessCards = [], onOp
     setGone((g) => (g.some((k) => !live.has(k)) ? g.filter((k) => live.has(k)) : g));
   }, [items, appCards, accessCards]);
 
-  // The chosen item: the one picked while it still waits; on a wide window the first decidable one.
-  const current = sel && order.includes(sel) ? sel : (narrow ? null : order.find(decidable) ?? null);
+  // The chosen item, only ever one he picked (or the dialog opened on, or a decision moved to): an
+  // item that arrives or leaves meanwhile never swaps the Review under his cursor (reviewer M2).
+  const current = sel && order.includes(sel) ? sel : null;
   const shownStep = narrow && step === 'detail' && current ? 'detail' : 'list';
 
+  const firstDecidable = order.find(decidable) ?? null;
   const openAt = useCallback((key: string | null) => {
-    setSel(key);
+    // A wide window opens on an item at once (the list sits beside it); the sheet opens on the list.
+    setSel(key ?? (narrow ? null : firstDecidable));
     setStep(key ? 'detail' : 'list');
     setOpen(true);
-  }, []);
+  }, [narrow, firstDecidable]);
   // "Review here" from the agenda or the job bar: open the dialog on the item holding that key.
   useEffect(() => {
     const el = ref.current;
@@ -157,7 +160,7 @@ export function SuperApprovalBand({ items, appCards = [], accessCards = [], onOp
 
   const chosenAccess = current?.startsWith('acc:') ? access.find((c) => `acc:${c.id}` === current) : undefined;
   const chosenItem = current ? items.find((it) => it.key === current) : undefined;
-  let detail: ReactNode = null;
+  let detail: ReactNode = <p className="super-wd-empty">{t('super.waiting.choose')}</p>;
   if (chosenAccess) {
     detail = (
       <div className="super-wd-det-in" key={current}>

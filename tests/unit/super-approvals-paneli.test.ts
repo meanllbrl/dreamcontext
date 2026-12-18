@@ -173,6 +173,12 @@ describe('criterion 8: one line over the chat, a dialog, and a key lands on its 
     expect(css).toMatch(/\.super-wd\[data-step='list'\] \.super-wd-det, \.super-wd\[data-step='detail'\] \.super-wd-list \{ display: none; \}/);
   });
 
+  it('the chosen item is only ever one he picked: an item arriving never swaps the Review', () => {
+    const band = src('components/sleepy/super/SuperApprovalBand.tsx');
+    expect(band).toContain('const current = sel && order.includes(sel) ? sel : null;');
+    expect(band).toContain('setSel(key ?? (narrow ? null : firstDecidable));');
+  });
+
   it('a decision moves on to the next item, and the last one closes the dialog', () => {
     const band = src('components/sleepy/super/SuperApprovalBand.tsx');
     expect(band).toMatch(/const next = order\.slice\(at \+ 1\)\.find\(decidable\)/);
@@ -182,6 +188,10 @@ describe('criterion 8: one line over the chat, a dialog, and a key lands on its 
 
   it('the Super\'s own Esc stands back while the dialog is open', () => {
     expect(src('components/sleepy/super/StageParts.tsx')).toMatch(/PRESENT_KEY_OWNERS = '[^']*\.super-wd-scrim'/);
+    // The classic shell's fold and the filtered chat's Esc owners too (reviewer M1).
+    const surface = src('components/sleepy/AgentSurface.tsx');
+    expect(surface).toMatch(/const ESC_OWNERS = \[[\s\S]*?'\.super-wd-scrim'/);
+    expect(surface).toContain(".app-popup-scrim, .super-wd-scrim')) return;");
   });
 
   it('showApprovalRow finds a key on the bar and opens the dialog on it', () => {
