@@ -1,5 +1,5 @@
 /**
- * Text going into Slack (slack-izin-profili S3, slack-bicim): agents write ordinary Markdown, and
+ * Text going into Slack (slack-izin-profili S3, slack-bicim): agents write Markdown or Slack's own marks (`*x*` is bold, as in Slack), and
  * this is the ONE place it becomes Slack's own `mrkdwn` (the Telegram twin is
  * `../telegram/format.ts`). Escaped first, so nothing can become a mention (`<!channel>`, `<@U…>`)
  * or a link the writer did not mean; then the Markdown marks are turned into Slack's: bold,
@@ -29,6 +29,8 @@ const ITAL = '';
 const STRK = '';
 const MARKS_RE = /[-]/g;
 const ZWSP = '​';
+/** The longest span still drawn italic: past it the writer meant a sentence, not a stress. */
+const ITALIC_MAX = 60;
 
 /**
  * Slack draws `*x*` / `_x_` / `~x~` only when the mark does not touch a letter on its outside
@@ -59,8 +61,13 @@ function inline(raw: string): string {
   s = s.replace(/\*\*\*(?=\S)([^*\n]*?\S)\*\*\*/g, `${BOLD}${ITAL}$1${ITAL}${BOLD}`);
   s = s.replace(/\*\*(?=\S)([^\n]*?\S)\*\*/g, `${BOLD}$1${BOLD}`);
   s = s.replace(/(^|[^\p{L}\p{N}_])__(?=\S)([^\n]*?\S)__(?![\p{L}\p{N}_])/gu, `$1${BOLD}$2${BOLD}`);
-  s = s.replace(/(^|[^\p{L}\p{N}*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?!\*)/gu, `$1${ITAL}$2${ITAL}`);
-  s = s.replace(/(^|[^\p{L}\p{N}_])_(?=\S)([^_\n]*?\S)_(?![\p{L}\p{N}_])/gu, `$1${ITAL}$2${ITAL}`);
+  // A single star is Slack's own bold, and the way agents write emphasis for Slack: read it as bold
+  // (as Markdown italic it turned whole paragraphs and every list label italic).
+  s = s.replace(/(^|[^\p{L}\p{N}*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?!\*)/gu, `$1${BOLD}$2${BOLD}`);
+  // Italic is `_x_`, for a short phrase only: a long span wrapped in it is a whole sentence drawn
+  // slanted, so its marks are dropped.
+  s = s.replace(/(^|[^\p{L}\p{N}_])_(?=\S)([^_\n]*?\S)_(?![\p{L}\p{N}_])/gu, (_m, a: string, body: string) =>
+    body.length > ITALIC_MAX ? `${a}${body}` : `${a}${ITAL}${body}${ITAL}`);
   s = s.replace(/~~(?=\S)([^~\n]*?\S)~~/g, `${STRK}$1${STRK}`);
   s = closeMark(s, BOLD, '*');
   s = closeMark(s, ITAL, '_');
