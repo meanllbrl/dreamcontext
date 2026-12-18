@@ -178,7 +178,7 @@ export function commentsForAgent(root: string, slug: string, ids: readonly strin
   const anyGuest = comments.some((c) => c.guest || c.replies.some((r) => r.guest));
   const flow = boardDesignRole(frontmatter) === 'flow';
   const pointer = studio ? studio.pointer : flow
-    ? 'Studio flow: read skill-design/design-board.md. Comments may span screens. Match each card, variant, theme and device separately. Use dreamcontext design status and design master for screen changes.'
+    ? 'Studio flow: read skill-design/design-board.md. Comments may span screens. Match each card, variant, theme and device separately. Use dreamcontext design status and design master for screen changes; change design cards only through `dreamcontext whiteboard design`.'
     : marked ? DESIGN_POINTER : null;
   const reply = flow && !studio
     ? `Reply under each comment: dreamcontext whiteboard comments reply ${slug} <id> --as "<your name>" "<what changed>". Leave resolution to the owner.`
