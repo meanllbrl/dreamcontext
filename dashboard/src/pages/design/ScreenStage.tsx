@@ -13,6 +13,7 @@ import { FlowOverview } from './studio/FlowOverview';
 import { DesignFrame, type DesignFrameHandle } from './DesignFrame';
 import { EditBarHandle, ViewerChromeButtons, useViewerChrome } from './studio/Gallery';
 import { CommentOverlay, isRegion, type Pt } from './studio/CommentOverlay';
+import { loadDrafts, putDraft, watchDrafts, escAction } from './studio/commentDrafts';
 import { CommentGlyph, CommentDraft, CommentsPanel, useSendComments } from './studio/CommentsPanel';
 import { useCardPage } from './useDesign';
 import { requestElementFocus } from '../../lib/boardElementFocus';
@@ -103,14 +104,11 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   const sheetPeek = narrow && (review || commenting) ? 60 : 0;
   const history = useRef<{ flow: string; key: string }[]>([]);
   const rail = useRef<HTMLDivElement>(null);
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [drafts, setDrafts] = useState<Record<string, Draft>>(() => loadDrafts<Draft>(flow));
   const draft = card ? drafts[card.id] : undefined;
-  const changeDraft = (id: string, next: Draft | null) => setDrafts(prev => {
-    const copy = { ...prev };
-    if (next) copy[id] = next;
-    else delete copy[id];
-    return copy;
-  });
+  // The store is the truth (a post finishing after a remount still clears its draft); the stage mirrors it.
+  useEffect(() => { setDrafts(loadDrafts<Draft>(flow)); return watchDrafts(flow, () => setDrafts(loadDrafts<Draft>(flow))); }, [flow]);
+  const changeDraft = (id: string, next: Draft | null) => putDraft(flow, id, next);
   const cancel = () => { if (card && !draft?.busy) changeDraft(card.id, null); };
   const leave = async () => {
     if (!draft || !card || draft.busy) return;
@@ -194,7 +192,8 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
     else if (k === 'c') setCommenting(!commenting);
     else if (k === 'r' && mode === 'proto') restart();
     else if (k === 'Escape') {
-      if (draft) cancel();
+      if (draft && escAction(draft.text) === 'close') cancel();
+      else if (draft) { /* typed text stays: Esc only leaves the field */ }
       else if (commenting) setCommenting(false);
       else if (mode === 'proto') go({ kind: 'screen', flow, key: screenKey });
       else {

@@ -16,6 +16,7 @@ import { commentSig, readSent, recordFor, keepSent, unsentComments, withSent, re
 import { commentsLive, commentsTrackKey, parseCommentsTrack, presenceFor, type CommentsTrack } from '../../../components/whiteboard/commentsAskLogic';
 import '../../../components/whiteboard/BoardComments.css';
 import { useEscCancel } from './useEscCancel';
+import { escAction, showSend } from './commentDrafts';
 import { fmt } from '../designModel';
 
 /** The one comment icon of every Studio page (neutral, the text colour). */
@@ -147,7 +148,8 @@ export function SendCommentsButton({ open, send, testId, landedName }: { open: r
       </div>
     );
   }
-  const done = open.length > 0 && todo.length === 0;
+  if (!showSend(open.length)) return null;
+  const done = todo.length === 0;
   const label = sendButtonLabel(t, { sending: send.sending, done, count: todo.length, target: done ? send.lastTarget : send.target });
   return (
     <div className="dsn-comments-foot">
@@ -175,13 +177,16 @@ export function CommentDraft({ passive = false, draft, onText, onPost, onCancel,
   const { t } = useI18n();
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => { if (!passive) input.current?.focus(); }, [passive]);
-  useEscCancel(!passive || !!draft.text, onCancel);
+  const [focused, setFocused] = useState(false);
+  // Esc never drops typed text (it only leaves the field); an empty composer closes. Discard is the ✕.
+  useEscCancel(!passive ? (!draft.text.trim() || focused) : (!!draft.text && focused), () => { if (escAction(draft.text) === 'blur') input.current?.blur(); else onCancel(); });
   return (
     <form className="dsn-draft" style={style} data-testid={testId} data-error={draft.error ? '' : undefined} onSubmit={(e) => { e.preventDefault(); onPost(); }}>
       <div className="dsn-draft-row">
         <input name="t" ref={input} placeholder={t('studio.addComment')} aria-label={t('studio.comment')} value={draft.text} disabled={draft.busy}
-          onChange={(e) => onText(e.target.value)}
+          onChange={(e) => onText(e.target.value)} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
           />
+        {draft.text && !draft.busy && <button type="button" aria-label={t('studio.discard')} title={t('studio.discard')} data-testid={`${testId}-discard`} onClick={onCancel}>✕</button>}
         <button type="submit" aria-label={t('studio.post')} disabled={draft.busy || !draft.text.trim()}>↑</button>
       </div>
       {draft.error && <p className="dsn-draft-error" role="alert" title={draft.error}>{t('studio.notSent')}</p>}
