@@ -15,7 +15,7 @@
  * `window` is defined BEFORE React Query loads: query-core decides `isServer` at import time.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -88,10 +88,9 @@ describe('explicit refetchIntervals (source scan)', () => {
     expect(pane).toMatch(/<CouncilLivePanel claudeId=\{session\.claudeId\} enabled=\{live\} busy=\{live && session\.busy\}/);
   });
 
-  it('the upgrade badge polls only while an upgrade runs, and skips its tick while the window is hidden', () => {
-    const src = read('dashboard/src/components/layout/UpdateBadge.tsx');
-    const start = src.slice(src.indexOf('const startPolling'), src.indexOf('}, [api, applyStatus, stopPolling]);'));
-    expect(start).toMatch(/setInterval\(\(\) => \{\s*(\/\/[^\n]*\n\s*)*if \(getWindowActivity\(\)\.hidden\) return;/);
+  it('the header has no npm-fed upgrade badge: nothing polls a version feed from the shell', () => {
+    expect(existsSync(join(ROOT, 'dashboard/src/components/layout/UpdateBadge.tsx'))).toBe(false);
+    expect(existsSync(join(ROOT, 'dashboard/src/hooks/useVersionCheck.ts'))).toBe(false);
   });
 });
 

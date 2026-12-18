@@ -243,7 +243,7 @@ describe('the device shell\'s chrome', () => {
   it('the controls draw only what the phone may read', () => {
     const src = read('dashboard/src/components/layout/newshell/NewShellControls.tsx');
     expect(src).toMatch(/phoneAllows\('GET', '\/api\/sleep'\) && <SleepDebtTracker/);
-    expect(src).toMatch(/phoneAllows\('GET', '\/api\/launcher\/upgrade\/status'\) && <UpdateBadge/);
+    expect(src).not.toMatch(/UpdateBadge/);
   });
 });
 
