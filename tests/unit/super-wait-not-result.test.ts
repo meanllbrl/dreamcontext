@@ -353,6 +353,19 @@ describe('a child with a task is done when its task says so (owner 2026-12-18: o
     expect((await state()).queue.some((q) => q.sessionId === SID && q.kind === 'stuck')).toBe(true);
   });
 
+  it('the wake turn after a prompted answer is no progress: the answer is not hidden behind it', async () => {
+    const { h, delivered } = await withTask();
+    h.userSent('Şunu sorayım.');
+    say(h, 'Cevap.');
+    h.observe({ type: 'result' });
+    // Its done has not reached the Super yet when the CLI wakes it by itself.
+    await advance(1_000, 500);
+    await turn(h, 'Uyandım, devam.');
+    await advance(2 * STALE_SWEEP_MS, 5_000);
+    expect(doneTexts(delivered).length).toBeGreaterThanOrEqual(1);
+    expect((await state()).children[SID].row).toBe('done');
+  });
+
   it('a task nobody moves does not hold the child for good: the end is delivered after the wait limit', async () => {
     const { h, delivered } = await withTask();
     await turn(h, 'Ara rapor.');

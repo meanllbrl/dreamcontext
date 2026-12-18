@@ -5636,7 +5636,10 @@ function taskStillOpen(s: SuperState, sid: string, key: string | undefined, ch: 
   // answer to a message written to it (`super send`, `super answer`, his text) and an outward
   // action it completed (`sent`) all go out at once.
   if (planQuestion(s, sid) || (ch.sent?.length ?? 0) > 0) return false;
-  if (e?.lastTurn?.prompted) return false;
+  // Also the wake turn right after one: an answer whose `done` never reached the Super (or is not
+  // read yet) must not hide behind it (the same rule as `waitsOnBackground`).
+  const prompted = e?.promptedEndedAt ? Date.parse(e.promptedEndedAt) : Number.NaN;
+  if (e?.lastTurn?.prompted || (Number.isFinite(prompted) && prompted > (ch.turnReadAt ?? 0))) return false;
   try {
     const root = rootOf(key);
     const status = readTaskHead(root, ch.task)?.data.status;
