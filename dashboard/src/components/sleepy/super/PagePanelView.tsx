@@ -221,7 +221,7 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
                   <span key={tab.key} className="super-page-tabwrap" role="presentation" data-active={activeKey === tab.key ? 'true' : undefined}
                     onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setMenu({ key: tab.key, at: { x: e.clientX, y: e.clientY } }); }}
                     onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); tabs.close(tab.key, 'one'); } }}>
-                    <button type="button" role="tab" className="super-page-tab" aria-selected={activeKey === tab.key} data-testid="super-page-tab"
+                    <button type="button" role="tab" className="super-page-tab" aria-selected={activeKey === tab.key} data-testid="super-page-tab" aria-description={activeKey === tab.key && head?.readOnly ? t('super.focus.readOnly') : undefined}
                       data-card={tab.cards[0]} data-kind={tab.kind} data-queued={tab.queued ? 'true' : undefined} onClick={() => pick(tab.key)}>
                       {tab.kind === 'present' && tab.cards.length >= 2 && <span className="super-page-tab-glyph"><StackGlyph /></span>}
                       <span className="super-page-tab-name" title={name}>{name}</span>
