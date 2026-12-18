@@ -74,7 +74,7 @@ import { MAX_OUTWARD, RULE_GONE_LINE, RULE_ID_RE, isRuleGrant, messageCovers, ou
 import { locateRule } from './learned.js';
 import { isRotating } from '../../lib/super/fresh-session.js';
 import { clearReadMarks } from '../../lib/super/read-marks.js';
-import { linkLineRef, ownerLine, padJobOver, padRolledOff, padStale, padStatus, withPadStatus, withoutTwins } from '../../lib/super/pad.js';
+import { linkLineRef, ownerLine, padJobOver, unlinkIfJobOver, padRolledOff, padStale, padStatus, withPadStatus, withoutTwins } from '../../lib/super/pad.js';
 import { tryOwnerMark } from '../../lib/super/owner-marks.js';
 import { agendaDays, agendaDoneOn, okDay, localDay } from '../../lib/super/pad-archive.js';
 import { hasOwnerKey } from '../owner-key.js';
@@ -2056,7 +2056,7 @@ function putPadNote(s: SuperState, asked: PadSection, text: string, forChild?: s
     if (!forChild || (same.for === forChild && (!later || same.then === 'waiting'))) return same;
     // The same Waiting line given its job now: it sits with that job again until it ends.
     const { by: _b, why: _w, toldAt: _t, ...rest } = same;
-    const linked: SuperPadItem = later ? { ...rest, section: 'now', for: forChild, then: 'waiting', at: Date.now() } : { ...same, for: forChild };
+    const linked: SuperPadItem = later ? { ...rest, section: 'now', for: forChild, then: 'waiting', at: Date.now() } : { ...(same.by === 'auto' ? rest : same), for: forChild };
     s.pad = pad.map((p) => (p.id === same.id ? linked : p));
     return linked;
   }
@@ -3693,7 +3693,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
         // Kept by the Super: a line the server moved is its own now (like `note done`), so the
         // "moved by itself" notice is never told again; the owner's hand mark stays.
         const { toldAt: _t, by, why: _w, ...rest } = p;
-        note = { ...rest, ...(by === 'owner' ? { by } : {}), at: Date.now() };
+        note = { ...unlinkIfJobOver(s, rest), ...(by === 'owner' ? { by } : {}), at: Date.now() };
         return note;
       });
     });
@@ -3736,7 +3736,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       if (!have) return;
       // The super set it itself: no longer the server's move. His own line keeps `by: 'owner'`.
       const { why: _w, toldAt: _t, by, ...mine } = have;
-      note = { ...withPadStatus(mine, status as PadStatus, Date.now()), ...(ownerLine(have) && by ? { by } : {}) };
+      note = { ...unlinkIfJobOver(s, withPadStatus(mine, status as PadStatus, Date.now())), ...(ownerLine(have) && by ? { by } : {}) };
       s.pad = [...(s.pad ?? []).filter((p) => p.id !== id), note];
     });
     if (!note) { refuse(res, 404, 'unknown_note', 'no such note (`dreamcontext super state` lists the pad)'); return; }

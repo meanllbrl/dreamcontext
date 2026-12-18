@@ -1966,17 +1966,17 @@ export interface SuperPadItem {
   /** When it was written, or moved to its section, or kept (`super note keep`) (ms). */
   at: number;
   /** The job this line is about (`note add now --for <child>`, `delegate --note`): a child's
-   *  session id. While the line is the server's to move, it follows that job: Done once the job
-   *  is done, ended or gone; back to Now when it works again (owner 2026-10-27: "the agenda
-   *  goes stale"). */
+   *  session id. While the line is the server's to move, it follows that job: when the job is
+   *  done, ended or gone it stays where it is, marked `by: 'auto'` for the super to close or keep
+   *  (a job ending is not the owner's outcome, 2026-12-02); the mark goes when it works again. */
   for?: string;
   /** `waiting` (`note add waiting --for <child>`, owner 2026-11-27: "henüz bitmeyen iş waiting
    *  on you'da duruyor"): what he does once that job ends. Stored as a Now line about the job,
    *  so it waits on the job, never on him; when the job ends the server moves it to Waiting
    *  (`by: 'auto'`) instead of Done. Only with `for`. */
   then?: 'waiting';
-  /** Who last moved it, when not the super: `auto` = the server, because its job finished
-   *  (`why`); `owner` = the owner by hand in the card, after which the server never moves it. */
+  /** Who last moved or marked it, when not the super: `auto` = the server, because its job
+   *  finished (`why`; a Now line stays in Now, marked, a Waiting-after-the-job line moved); `owner` = the owner by hand in the card, after which the server never moves it. */
   by?: 'auto' | 'owner';
   why?: PadAutoWhy;
   /** When an event batch last told the super about this line (its auto move or its stale flag). */
