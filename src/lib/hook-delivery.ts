@@ -496,6 +496,24 @@ function addRecallMarkers(sessionId: string, add: readonly string[], home: strin
   } catch { /* the next turn may deliver a file again: a repeat costs tokens, a loss costs the file */ }
 }
 
+// ─── Rule texts already in this session's context ───────────────────────────
+//
+// The same marker file, so the same reset forgets them: after a compaction a hot rule's text prints
+// in full again on the next turn. `rule:text:<id>@<changed_at>` (an edited rule is new again).
+
+const RULE_TEXT = 'rule:text:';
+
+/** The rule texts ({@link ruleTextKey}) this session's context already holds. Empty with no session id. */
+export function sessionRuleTexts(sessionId: string, home: string = homedir()): Set<string> {
+  if (!sessionId.replace(/[^\w-]/g, '')) return new Set();
+  return new Set(readSeen(seenFile(sessionId, home)).filter((k) => k.startsWith(RULE_TEXT)).map((k) => k.slice(RULE_TEXT.length)));
+}
+
+/** Record the rule texts a turn kept (call it from the block's `onShown`). Best effort. */
+export function markRuleTexts(sessionId: string, keys: readonly string[], home: string = homedir()): void {
+  addRecallMarkers(sessionId, keys.map((k) => RULE_TEXT + k), home);
+}
+
 /** The owner's previous turn in this session (the judge reads it). Survives a compaction; swept with the markers. */
 function prevTurnFile(sessionId: string, home: string): string {
   return join(home, '.dreamcontext', 'prompt-seen', `${sessionId.replace(/[^\w-]/g, '')}.turn.json`);

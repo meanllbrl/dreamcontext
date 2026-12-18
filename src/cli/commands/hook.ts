@@ -30,7 +30,7 @@ import { dirname, resolve, join, extname, basename, relative, sep } from 'node:p
 import { resolveContextRoot } from '../../lib/context-path.js';
 import { detectDrawIntent, drawDirective, excalidrawHandWriteRefusal } from '../../lib/draw-intent.js';
 import {
-  enterHookProject, firstActInSession, firstInSession, fitPromptContext, markShownBlocks, hookContextRoot, hookSettingsRoot, promptOverflowNote, sessionStartPartsInstalled, splitHookOutput,
+  enterHookProject, firstActInSession, firstInSession, fitPromptContext, markRuleTexts, markShownBlocks, sessionRuleTexts, hookContextRoot, hookSettingsRoot, promptOverflowNote, sessionStartPartsInstalled, splitHookOutput,
   resetSessionOnce, takeSessionStartPart, writePromptOverflow, writeSessionStartParts, writeStdoutSync, readStdinSync,
   markSessionRecall, markSessionUnjudged, readPrevOwnerTurn, sessionRecall, writePrevOwnerTurn, markSessionWork, sessionWork,
   SESSION_START_PART_HOOK, type PromptBlock, type PromptBlockKind, type SessionRecall,
@@ -4110,10 +4110,13 @@ export function registerHookCommand(program: Command): void {
         const surface = promptSurface(rawPrompt);
         if (surface !== 'machine') {
           const member = sessionMember(process.env, root);
-          const lines = momentLines(deliverForTurn(root, { ...input, surface }, { member }));
-          if (lines) console.log(lines);
-          // D5: a rule written while this session was open, on its very next turn.
           const sidNow = typeof input.session_id === 'string' ? input.session_id : '';
+          // A hot rule's text once per session: later turns carry its headline (marked only when kept).
+          const held = sidNow ? sessionRuleTexts(sidNow) : new Set<string>();
+          const d = deliverForTurn(root, { ...input, surface }, { member, textShown: (k) => held.has(k) });
+          const lines = momentLines(d);
+          if (lines) emitPromptBlock('must', lines, undefined, sidNow && d.texts?.length ? () => markRuleTexts(sidNow, d.texts!) : undefined);
+          // D5: a rule written while this session was open, on its very next turn.
           const fresh = sidNow ? newSinceLines(root, sidNow, { member }) : null;
           if (fresh) console.log(fresh);
         }
