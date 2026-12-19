@@ -45,7 +45,7 @@ import { join } from 'node:path';
 import { getChat, onChatChange, onRequestAnswered, pendingRequest, type ChatEntry } from '../../lib/assistant/chat-registry.js';
 import { announces, noteTelegramSend, offerOwnerItemsToTelegram, setOwnerQuestionSinks } from '../../lib/super/owner-question.js';
 import { readSuperState, superIdOfMember, updateSuperState } from '../../lib/super/store.js';
-import { answerChildQuestion, answerOwnerItem, memberMirrorTarget, superAnswerText, shownKeyOf } from '../../lib/super/answer.js';
+import { answerChildQuestion, answerOwnerItem, memberMirrorTarget, recordStepAnswer, superAnswerText, shownKeyOf } from '../../lib/super/answer.js';
 import { answerMemberPick, pickLine, sizeLine } from './member-picks.js';
 import { memberTitle, itemCall } from '../../lib/super/inbox.js';
 import { askSpecFromLegacy, isReadKind, OWNER_CARD_TELEGRAM_LINE, OWNER_CARD_TELEGRAM_RUN_MAC_LINE, type GrantOffer, type GrantSize, type RefusalFact, type SuperAskSpec, type SuperQueueItem } from '../../lib/super/types.js';
@@ -853,6 +853,9 @@ async function onQueueButton(hub: TelegramHub, ab: ActiveBinding, rec: ButtonRec
   if (!item || !s.enabled || !s.session) return LINES.stale;
   const questions = Array.isArray(d.questions) ? (d.questions as { question: string }[]) : [{ question }];
   const text = superAnswerText(item, questions, { [question]: label });
+  // A step card (K4): his authorised tap is recorded on the card by the server before its text
+  // goes; the text itself never approves anything.
+  if (item.step) await recordStepAnswer(root, 'main', item.id, { kind: 'question', answers: { [question]: label } });
   const ok = await hub.injectText(ab, hub.syntheticUpdateId(), text, s.session);
   return ok ? `✓ ${label}` : null;
 }

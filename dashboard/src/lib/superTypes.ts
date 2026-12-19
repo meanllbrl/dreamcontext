@@ -447,6 +447,9 @@ export interface SuperQueueItem {
   /** An `ask` in AskUserQuestion's own shape (server `cleanAskSpec`): drawn with the same card a
    *  normal agent's question gets. An older record has only `ownerText`/`options`. */
   ask?: SuperAskSpec;
+  /** An `ask` opened with `--step` (K4): the exact command its first option approves, and his
+   *  answer as the server recorded it. Its card answers through the owner-answer route. */
+  step?: { command: string; label: string; ok?: { at: number; by: 'tap' | 'words'; ref?: string }; no?: true; used?: number };
   /** An `ended` item's last brief of the child. */
   brief?: string;
   /** An `approval` item's AI Team member (agent slug). */

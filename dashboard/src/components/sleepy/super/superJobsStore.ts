@@ -82,6 +82,9 @@ export function useSuperEventContext(sessionId: string | null): SuperEventContex
  *  the stage is up; null = no live record (taken back): the cards are static. */
 export interface SuperQuestionView {
   open: readonly SuperQueueItem[];
+  /** The record these items live in (`recordOf`: a member's slug, else main's), for an answer
+   *  that goes through the owner-answer route (a step card, K4). Absent = main's. */
+  record?: string;
   /** MAIN's chat only: AI Team members waiting on the owner (`member` mirrors), each drawn as a
    *  card that opens that member (`openMemberMirrors`). */
   members?: readonly SuperQueueItem[];

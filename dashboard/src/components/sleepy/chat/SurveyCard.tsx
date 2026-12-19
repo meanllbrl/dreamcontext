@@ -84,7 +84,7 @@ export type SurveyHost = Pick<ChatSession, 'answer' | 'answerQuestion'>;
 /** The answered card: what was asked about, and what was chosen (or that it was sent back as
  *  unclear). Also what the Super Agent's chat draws where the owner's answer to its question
  *  sits in the transcript (super/SuperQuestionCard.tsx), so both read the same. */
-export function SurveyReceipt({ title, unclear, already, values, asker }: { title?: string; unclear: boolean; already?: boolean; values: readonly string[]; asker?: SurveyAsker }) {
+export function SurveyReceipt({ title, unclear, already, values, asker, note }: { title?: string; unclear: boolean; already?: boolean; values: readonly string[]; asker?: SurveyAsker; note?: string }) {
   const t = useOwnerCardT();
   const { vault: projectName } = useVaultId();
   // ONE quiet line, no frame (D9): who asked, what he chose, and what it was about.
@@ -104,6 +104,7 @@ export function SurveyReceipt({ title, unclear, already, values, asker }: { titl
         {title && <span className="chat-surveycard-sep" aria-hidden>·</span>}
         {title && <span className="chat-surveycard-receipt-about">{title}</span>}
       </div>
+      {note && <p className="chat-surveycard-receipt-note" role="status">{note}</p>}
     </div>
   );
 }
@@ -136,7 +137,7 @@ function HeadLine({ who, asker, about, pill }: { who: string; asker?: SurveyAske
  *  stage): the card names it in one line, and a click brings it into view. */
 export interface SurveyRead { id: string; title: string; onOpen: () => void }
 
-export function SurveyCard({ item, session, draftKey, connected, reads, asker, notSent }: {
+export function SurveyCard({ item, session, draftKey, connected, reads, asker, notSent, receiptNote }: {
   item: PendingQuestion;
   /** A team member asks (MemberAskCard): its face and name replace the project, with its Open. */
   asker?: SurveyAsker;
@@ -152,6 +153,9 @@ export function SurveyCard({ item, session, draftKey, connected, reads, asker, n
   /** The last answer was handed off and came back refused (the phone's route): the footer says
    *  so, the picks stay, and another tap sends again. Never a silent card that just reappears. */
   notSent?: boolean;
+  /** One line under the receipt once it is sent: what his answer did not do (a step card's pick
+   *  from a window that cannot prove it is his went as a message and approved nothing). */
+  receiptNote?: string;
 }) {
   const { t } = useI18n();
   // Which project is asking (owner 2026-11-24: a question read as if it came from another project).
@@ -391,7 +395,7 @@ export function SurveyCard({ item, session, draftKey, connected, reads, asker, n
   const about = item.title || (total === 1 ? questions[0]?.header ?? '' : '');
   const who = asker?.name || projectName || '';
 
-  if (submitted) return <SurveyReceipt title={item.title} unclear={submitted === 'unclear'} already={submitted === 'already'} values={values} asker={asker} />;
+  if (submitted) return <SurveyReceipt title={item.title} unclear={submitted === 'unclear'} already={submitted === 'already'} values={values} asker={asker} note={receiptNote} />;
 
   // The footer's hint names only a key that works now (C3): before any pick the number keys,
   // after a pick or a word ⌘↵. Shown on a pointer device while the card has focus (CSS).

@@ -5165,7 +5165,8 @@
         "--body",
         "--show",
         "--for",
-        "--step"
+        "--step",
+        "--approve"
       ]
     },
     {
@@ -5206,6 +5207,7 @@
         "--origin",
         "--outward",
         "--rule",
+        "--card",
         "--for",
         "--brief",
         "--mode",
@@ -5389,6 +5391,7 @@
         "--origin",
         "--outward",
         "--rule",
+        "--card",
         "--brief",
         "--mode",
         "--model",
@@ -5687,7 +5690,9 @@
         "--effort",
         "--origin",
         "--target",
-        "--task"
+        "--task",
+        "--outward",
+        "--card"
       ]
     },
     {

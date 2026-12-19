@@ -55,7 +55,7 @@ import { pushFrame, tokensOfSession } from '../window-control.js';
 import { announceOwnerHead, holdOwnerRing, muteOwnerRing, releaseOwnerRing, seedOwnerHead, serverBannered } from './owner-question.js';
 import { clearFresh, hasFreshLatch, isRotating, onRotatingChanged } from './fresh-session.js';
 import { readHandoffRecord, type HandoffRecord } from '../context-watch.js';
-import { memberCallState, ownerWords } from '../agents/team-roster.js';
+import { memberCallState, ownerWords, withoutTelegramQuotes } from '../agents/team-roster.js';
 import { markSeen, noteLine, noteReply } from './read-marks.js';
 import { countsSoFar, turnCounts, type NoticeOrigin } from './notice.js';
 import { lastLineOf } from './last-line.js';
@@ -71,6 +71,8 @@ import {
   closeByMarks, closeStepsByCard, closeStepsReached, closeStepsSent, cutGist, decideOwed, dropDebt, mergeSent, openDebts, openMessageDebt, openResultDebt, openStepDebt, owedClock, owedForMessage, owedRef, owedStillOpen, replyMarkRefs, noteSaid, saidHead, stampOwedSince,
   type OwedEnd,
 } from './owed.js';
+import { recordStepWords } from './step-card.js';
+import { requestOutwardLine } from './outward.js';
 import {
   MAIN_CLOSED_GRACE_MS, childWorktree, dropSuperIndex, isSuperChild, keyOfRef, superHasOpenMainRequest, listMemberSupers, memberOfSuperId, okMember, parseSuperKey, primeSuperIndex, readSuperState, superEntry, superIdOfMember, superKey, superOfChild, superOfEnded, superOfSession,
   updateSuperState, type SanitizeOpts,
@@ -1607,6 +1609,10 @@ function ownerLanguageOf(key: string, state: SuperState): OwnerLanguage | null {
   const k = keyOf(key);
   return ownerLanguageRule(rootOf(k)) ?? ownerLanguages.get(k) ?? state.ownerLanguage ?? languageOfKey(k);
 }
+/** His language for a line the server writes onto a card of this Super's (a step card, K4). */
+export function superLanguageOf(root: string, superId: SuperId, state: SuperState): OwnerLanguage | null {
+  return ownerLanguageOf(superKey(root, superId), state);
+}
 
 /** The Super Agent escalated a question to the owner in the turn now running (`super queue
  *  ask`). That turn's end is no separate ping: the queue head already raised the ONE alarm. */
@@ -2027,6 +2033,23 @@ export function superAsksBeside(sessionId: string, abouts: readonly AgendaAbout[
   return questionsBeside(s, abouts).map((q) => q.id);
 }
 
+/**
+ * What his own words speak to, for a step card (K4), decided ONCE here. A message written ABOUT
+ * something (any header: a Telegram reply, an agenda line, a note, a card) speaks only to the open
+ * card it names, never to whatever else is open; a plain message speaks to every question open
+ * beside it. `recordStepWords` acts only when that is exactly one, and takes an approval back on a
+ * no only from a plain message. Main's chat only.
+ */
+export function superStepTargets(sessionId: string, abouts: readonly AgendaAbout[] = []): { targets: string[]; plain: boolean } {
+  const none = { targets: [], plain: false };
+  const root = superKeyOfSession(sessionId);
+  if (!root || idOf(keyOf(root)) !== 'main') return none;
+  const s = lastStates.get(keyOf(root));
+  if (!s || !s.enabled || s.session !== sessionId) return none;
+  if (abouts.length) return { targets: asksAnswered(s, abouts), plain: false };
+  return { targets: questionsBeside(s, abouts).map((q) => q.id), plain: true };
+}
+
 // ─── The owed ledger: what opens and closes it from outside the pump ─────────────
 
 /** His message, without its reference headers and page block: what a `msg` debt's gist says. */
@@ -2080,7 +2103,12 @@ export function ownerGist(text: string, lang: OwnerLanguage | null = null): stri
  * The owner's message was WRITTEN into a Super session (typed, phone, dock, a card answer; never a
  * slash command): one `msg` debt, closed only by a section under its ref (or a part ref).
  */
-export function superOwnerOwes(sessionId: string, text: string, now = Date.now(), tgRef?: string | null, pictures: readonly string[] = [], asks: readonly string[] = []): Promise<void> {
+export function superOwnerOwes(
+  sessionId: string, text: string, now = Date.now(), tgRef?: string | null, pictures: readonly string[] = [], asks: readonly string[] = [],
+  /** His OWN words, proven by the server (`superOwnerWordsOf`), with the questions they speak to
+   *  (`superStepTargets`): only these may approve or refuse a step card (K4). Null: no proof. */
+  stepWords: { targets: readonly string[]; plain: boolean } | null = null,
+): Promise<void> {
   const root = superKeyOfSession(sessionId);
   if (!root || typeof text !== 'string' || !text.trim() || text.startsWith('/')) return Promise.resolve();
   // "Unclear? Ask again" / "Already answered": the Super answers it with a new card or by acting,
@@ -2102,6 +2130,17 @@ export function superOwnerOwes(sessionId: string, text: string, now = Date.now()
     // His questions open beside it (`superAsksBeside`): the Super decides on each before this closes.
     const open = asks.filter((id) => s.queue.some((q) => q.id === id && q.state !== 'done'));
     if (open.length) d.asks = [...new Set(open)].slice(0, 20);
+    // K4: his plain yes / no in his own proven words is recorded on a step card here, once, at
+    // intake (never derived later, never from a card answer's text, which any window send can forge:
+    // a card pick is recorded by the surface that proved it, answer.ts).
+    // A reply ABOUT one card (a Telegram ↩ on the card's own message) carries that message as a
+    // quoted block: his words are what is left (cut from the whole text, before the gist's length
+    // cap can split the quote). A plain message keeps its quote, so a ↩ the hub could not map to a
+    // card reads as more than a yes and records nothing.
+    if (stepWords && !text.trimStart().startsWith('[super answer]')) {
+      const words = stepWords.plain ? d.gist ?? '' : ownerGist(withoutTelegramQuotes(text), languageOfKey(keyOf(root)));
+      recordStepWords(s, words, stepWords.targets, ref, now, stepWords.plain);
+    }
   }));
 }
 
@@ -2907,6 +2946,8 @@ function requestItemLines(vault: string, item: SuperQueueItem): string[] {
     wrapUntrusted(vault, `${REQUEST_FROM}: ${item.text ?? ''}`),
     // His own message this job answers, as his chat recorded it (D7c): server-built, outside the fence.
     ...(item.kind === 'request' && item.owner ? [ownerRelayBlock(item.owner)] : []),
+    // An outward step the owner approved rides the job itself (K4): server-built, outside the fence.
+    ...(item.kind === 'request' && item.outward ? [requestOutwardLine(item.id, item.outward)] : []),
   ];
 }
 
