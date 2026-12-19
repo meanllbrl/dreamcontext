@@ -8,7 +8,8 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-export const SPEND_CAP_USD = 135;
+// 135 -> 165 (owner, 2026-12-19 card: "Sınırı ~30 $ artır, bitir, sonra kur").
+export const SPEND_CAP_USD = 165;
 export const SPEND_LEDGER = process.env.TALIMAT_YUKU_SPEND_LEDGER
   ?? join(homedir(), '.dreamcontext', 'eval-frozen', 'talimat-yuku', 'spend.jsonl');
 
