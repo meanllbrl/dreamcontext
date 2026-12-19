@@ -474,7 +474,11 @@ export type GrantFn = (build: Build, brainRoot: string, home: string, consent: L
  */
 export const defaultGrant: GrantFn = async (build, brainRoot, home, consent) => {
   const tree = isTreeBuild(build) ? rootOfBuild(build) : REPO;
-  const m = (await import(pathToFileURL(join(tree, 'src', 'lib', 'recall-cloud-config.ts')).href)) as {
+  const file = join(tree, 'src', 'lib', 'recall-cloud-config.ts');
+  // Cloud recall left the product (b10333480, 2026-12-17): a build without the module has no consent
+  // to grant. Importing it anyway failed every consent case as a harness problem (gate 2026-12-19: 49 of 52 out).
+  if (!existsSync(file)) return;
+  const m = (await import(pathToFileURL(file).href)) as {
     grantVaultConsent(root: string, c: { tier: string; rerankModel: string | null; surface: string }, home: string): unknown;
   };
   m.grantVaultConsent(brainRoot, { tier: consent.tier, rerankModel: consent.rerankModel, surface: 'cli' }, home);
