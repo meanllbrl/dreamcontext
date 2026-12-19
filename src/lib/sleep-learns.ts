@@ -25,6 +25,8 @@ import {
   RulesStoreError, type RuleRecord, type RuleView, type StoreRef,
 } from './rules-store.js';
 import { personGate } from './person-gate.js';
+import { isMemoryV2 } from './memory-version.js';
+import { liveRecords, loadFold } from './records-store.js';
 import { keyPath } from './real-path.js';
 
 // ─── Tool errors ────────────────────────────────────────────────────────────
@@ -188,12 +190,35 @@ export function repeatedErrors(t: ToolErrorTally, knownIssues: string = ''): Rep
 }
 
 /** The Known Issues section of the memory file ('' when there is none). */
-export function knownIssuesText(contextRoot: string): string {
+function knownIssuesFileText(contextRoot: string): string {
   try {
     const memory = readFileSync(join(contextRoot, 'core', '2.memory.md'), 'utf-8');
     const m = /^## Known Issues\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(memory);
     return m ? m[1]! : '';
   } catch { return ''; }
+}
+
+/**
+ * What is already known: the Known Issues section of the memory file, and on a V2 brain also the
+ * live fact records (the notes moved there and leave the file). An item in both shows once; a
+ * V1 brain reads the file alone.
+ */
+export function knownIssuesText(contextRoot: string): string {
+  const file = knownIssuesFileText(contextRoot);
+  if (!isMemoryV2(contextRoot)) return file;
+  try {
+    const seen = new Set(file.split('\n').map((l) => l.replace(/^[\s>*-]+/, '').trim().toLowerCase()).filter(Boolean));
+    const lines: string[] = [];
+    for (const r of liveRecords(loadFold(contextRoot).fold)) {
+      if (r.kind !== 'fact' || r.status !== 'live') continue;
+      const line = r.text.replace(/\s*\n\s*/g, ' ').trim();
+      const k = line.toLowerCase();
+      if (!line || seen.has(k)) continue;
+      seen.add(k);
+      lines.push(`- ${line}`);
+    }
+    return lines.length ? `${file.replace(/\s+$/, '')}\n${lines.join('\n')}\n` : file;
+  } catch { return file; }
 }
 
 // ─── Owner words ────────────────────────────────────────────────────────────
