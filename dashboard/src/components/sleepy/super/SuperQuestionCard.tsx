@@ -102,11 +102,22 @@ function StepAsk({ item, record, superSession, reads, behind }: {
   const answer = useOwnerAnswer(record, item, 'chat');
   const [attempt, setAttempt] = useState(0);
   const [lastText, setLastText] = useState<string | null>(null);
+  /** A text to the Super that wrote nothing: the card comes back and says so (as `OpenAsk`). */
+  const [notSent, setNotSent] = useState(false);
+  const send = (text: string) => {
+    setNotSent(false);
+    if (!sendToSuper(superSession, text)) { setNotSent(true); setAttempt((a) => a + 1); }
+  };
   // Refused (not the "answered elsewhere" one): the card comes back answerable, or, with no owner
-  // key here, his answer goes as text so it is never lost.
+  // key here, his answer goes as text once (it grants nothing) so it is never lost.
   useEffect(() => {
     if (!answer.note || answer.note === 'owner.answer.answered') return;
-    if (answer.fallback && lastText) { sendToSuper(superSession, lastText); return; }
+    if (answer.fallback && lastText) {
+      setLastText(null);
+      setNotSent(false);
+      if (!sendToSuper(superSession, lastText)) { setNotSent(true); setAttempt((a) => a + 1); }
+      return;
+    }
     setAttempt((a) => a + 1);
   }, [answer.note, answer.fallback, lastText, superSession]);
   const pending = askPendingOf(item);
@@ -122,16 +133,16 @@ function StepAsk({ item, record, superSession, reads, behind }: {
       answer.submit({ kind: 'question', answers });
       return true;
     },
+    // "Unclear" / "Already answered" approve nothing: they go to the Super the way its other cards
+    // send them (re-ask with `super ask`, never AskUserQuestion), and the card waits as before.
     answer: (_requestId, opts) => {
-      const text = opts.message === ALREADY_ANSWERED_MESSAGE ? superAlreadyText(item) : superUnclearText(item, opts.message ?? '');
-      setLastText(text);
-      answer.submit({ kind: 'ask', text: opts.message || 'Unclear, ask again.' });
+      send(opts.message === ALREADY_ANSWERED_MESSAGE ? superAlreadyText(item) : superUnclearText(item, opts.message ?? '').replace('`dreamcontext super ask --json`', '`dreamcontext super ask --step "<the same command>" --json`'));
       return true;
     },
   };
   return (
     <div data-testid="super-question-card" data-state="open" data-item={item.id} data-kind={item.kind} data-step="true">
-      <SurveyCard key={`${item.id}:${attempt}`} item={pending} session={host} reads={reads} draftKey={superItemDraftKey(item.id)} notSent={!!answer.note && !answer.fallback && answer.note !== 'owner.answer.answered'} />
+      <SurveyCard key={`${item.id}:${attempt}`} item={pending} session={host} reads={reads} draftKey={superItemDraftKey(item.id)} notSent={notSent || (!!answer.note && !answer.fallback && answer.note !== 'owner.answer.answered')} />
       <BehindLine item={item} behind={behind} />
     </div>
   );

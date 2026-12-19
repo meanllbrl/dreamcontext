@@ -5232,7 +5232,7 @@ export function startChatSession(
     const asksBeside = isSuper && ownWords && words !== null && stillOpen ? superAsksBeside(chatRegistryId, abouts) : [];
     // K4: his own proven words (never an agent's window send, a room message or a server turn) and
     // the questions they speak to: only these may approve or refuse a step card, at intake.
-    const stepWords = isSuper && ownWords && words !== null ? { targets: superStepTargets(chatRegistryId, abouts) } : null;
+    const stepWords = isSuper && ownWords && words !== null ? superStepTargets(chatRegistryId, abouts) : null;
     // What it still owes him from before rides every message of his (owed.ts), a block the replay drops.
     const owedBlock = isSuper && !text.startsWith('/') ? superOwedBlock(chatRegistryId, text, tgRef) : null;
     if (owedBlock) content.push({ type: 'text', text: owedBlock });

@@ -2011,16 +2011,21 @@ export function superAsksBeside(sessionId: string, abouts: readonly AgendaAbout[
   return questionsBeside(s, abouts).map((q) => q.id);
 }
 
-/** The open questions his own words speak to, for a step card (K4): the ones his message is
- *  written about (a Telegram reply to the card, an agenda line's "write about this"), else every
- *  question open beside it. `recordStepWords` acts only when that is exactly one. Main's chat only. */
-export function superStepTargets(sessionId: string, abouts: readonly AgendaAbout[] = []): string[] {
+/**
+ * What his own words speak to, for a step card (K4), decided ONCE here. A message written ABOUT
+ * something (any header: a Telegram reply, an agenda line, a note, a card) speaks only to the open
+ * card it names, never to whatever else is open; a plain message speaks to every question open
+ * beside it. `recordStepWords` acts only when that is exactly one, and takes an approval back on a
+ * no only from a plain message. Main's chat only.
+ */
+export function superStepTargets(sessionId: string, abouts: readonly AgendaAbout[] = []): { targets: string[]; plain: boolean } {
+  const none = { targets: [], plain: false };
   const root = superKeyOfSession(sessionId);
-  if (!root || idOf(keyOf(root)) !== 'main') return [];
+  if (!root || idOf(keyOf(root)) !== 'main') return none;
   const s = lastStates.get(keyOf(root));
-  if (!s || !s.enabled || s.session !== sessionId) return [];
-  const named = asksAnswered(s, abouts);
-  return named.length ? named : questionsBeside(s, abouts).map((q) => q.id);
+  if (!s || !s.enabled || s.session !== sessionId) return none;
+  if (abouts.length) return { targets: asksAnswered(s, abouts), plain: false };
+  return { targets: questionsBeside(s, abouts).map((q) => q.id), plain: true };
 }
 
 // ─── The owed ledger: what opens and closes it from outside the pump ─────────────
@@ -2080,7 +2085,7 @@ export function superOwnerOwes(
   sessionId: string, text: string, now = Date.now(), tgRef?: string | null, pictures: readonly string[] = [], asks: readonly string[] = [],
   /** His OWN words, proven by the server (`superOwnerWordsOf`), with the questions they speak to
    *  (`superStepTargets`): only these may approve or refuse a step card (K4). Null: no proof. */
-  stepWords: { targets: readonly string[] } | null = null,
+  stepWords: { targets: readonly string[]; plain: boolean } | null = null,
 ): Promise<void> {
   const root = superKeyOfSession(sessionId);
   if (!root || typeof text !== 'string' || !text.trim() || text.startsWith('/')) return Promise.resolve();
@@ -2103,7 +2108,7 @@ export function superOwnerOwes(
     // K4: his plain yes / no in his own proven words is recorded on a step card here, once, at
     // intake (never derived later, never from a card answer's text, which any window send can forge:
     // a card pick is recorded by the surface that proved it, answer.ts).
-    if (stepWords && !text.trimStart().startsWith('[super answer]')) recordStepWords(s, d.gist ?? '', stepWords.targets, ref, now);
+    if (stepWords && !text.trimStart().startsWith('[super answer]')) recordStepWords(s, d.gist ?? '', stepWords.targets, ref, now, stepWords.plain);
   }));
 }
 

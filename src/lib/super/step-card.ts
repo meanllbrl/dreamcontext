@@ -70,6 +70,8 @@ export function stepCard(spec: SuperAskSpec, raw: unknown, lang: OwnerLanguage |
   // "wait" into a yes, and a twin label would make his pick ambiguous.
   if (consentOf(label) === 'deny' || consentOf(label.split(/[\s,.;:!-]+/)[0] ?? '') === 'deny') return bad(`the FIRST option approves the command, so it cannot read as a no («${label}»): put the approval first (e.g. "Birleştir"), the no after it`);
   if (q[0].options.slice(1).some((o) => o.label === label)) return bad('the approval label must be unique on the card');
+  // Only the first option approves: another that reads as a yes ("Tamam") would mislead his tap.
+  if (q[0].options.slice(1).some((o) => consentOf(o.label) === 'allow')) return bad('only the FIRST option approves the command: the other options cannot read as a yes (e.g. "Bekle", "Sonra")');
   const head = stepBodyLine(label, command, lang);
   const body = spec.body ? `${head}\n\n${spec.body}` : head;
   if ([...body].length > MAX_BODY) return bad(`the card's body with the command is over ${MAX_BODY} characters: shorten its body`);
@@ -112,11 +114,12 @@ export function applyStepAnswer(item: Pick<SuperQueueItem, 'step'>, answer: Owne
  * His own proven words (never a card answer's text, never the Super's) arrived while his questions
  * `beside` were open (inbox.ts `superOwnerOwes`). Recorded once, at intake:
  *  - a plain yes approves a step card only when that card is the ONE question open beside it;
- *  - a plain no refuses that card, or takes back the one approval of a step card no job used yet
- *    when nothing else is open beside it.
+ *  - a plain no refuses that card, or, in a message about nothing (no header) with nothing open
+ *    beside it, takes back the one approval of a step card no job used yet.
+ * `beside` is what `superStepTargets` read: a message about something else names only that card.
  * Anything else records nothing. Mutates `s`.
  */
-export function recordStepWords(s: Pick<SuperState, 'queue'>, words: string, beside: readonly string[], ref: string | undefined, now = Date.now()): void {
+export function recordStepWords(s: Pick<SuperState, 'queue'>, words: string, beside: readonly string[], ref: string | undefined, now = Date.now(), plain = true): void {
   const said = consentOf(words);
   if (!said) return;
   // `beside` was read while they were open, at his message's intake; the one his message answers
@@ -130,7 +133,7 @@ export function recordStepWords(s: Pick<SuperState, 'queue'>, words: string, bes
     st.no = true;
     return;
   }
-  if (said !== 'deny' || open.length) return;
+  if (said !== 'deny' || open.length || !plain) return;
   // "hayır" after his yes, nothing else open: the one unused approval goes back.
   const live = s.queue.filter((q) => q.kind === 'ask' && q.step?.ok && q.step.used === undefined && q.createdAt < now);
   if (live.length !== 1) return;

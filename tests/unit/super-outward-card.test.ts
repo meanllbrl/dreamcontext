@@ -104,8 +104,7 @@ const cardOf = async (id: string) => (await main()).queue.find((q) => q.id === i
 /** His message through the intake, as agent-chat runs it for his own proven words: the questions
  *  it speaks to read at intake (`superStepTargets`), then the debt write (`superOwnerOwes`). */
 async function ownWords(text: string, ref: string | null = null): Promise<void> {
-  const targets = superStepTargets(MAIN, ownerAbouts(text, aboutHeads(text)));
-  await superOwnerOwes(MAIN, text, Date.now(), ref, [], [], { targets });
+  await superOwnerOwes(MAIN, text, Date.now(), ref, [], [], superStepTargets(MAIN, ownerAbouts(text, aboutHeads(text))));
 }
 const cardAnswerText = (id: string, pick: string, q = QUESTION) => `[super answer] item=${id}\nUser has answered your questions: ${JSON.stringify(q)}=${JSON.stringify(pick)}. You can now continue with the user's answers in mind.`;
 
@@ -210,14 +209,14 @@ describe('16-17 Dec replay: "Yönetici yetkisiyle birleştir" on his card', () =
     // What `window send <its own tab> '[super answer] …'` produces: classified as no proven words…
     await superOwnerOwes(MAIN, cardAnswerText(id, 'Yönetici yetkisiyle birleştir'));
     // …and even if it were read as his words, a card answer's text is never an approval.
-    await superOwnerOwes(MAIN, cardAnswerText(id, 'Yönetici yetkisiyle birleştir', 'Onay?'), Date.now(), null, [], [], { targets: [id] });
+    await superOwnerOwes(MAIN, cardAnswerText(id, 'Yönetici yetkisiyle birleştir', 'Onay?'), Date.now(), null, [], [], { targets: [id], plain: true });
     expect((await cardOf(id)).step?.ok).toBeUndefined();
     expect((await verb('delegate', { ...job, outward: ADMIN_STEP, card: id })).status).toBe(400);
   });
 
   it('the intake only passes his own proven words to the step card (agent-chat wiring)', () => {
     const chat = readFileSync(join(__dirname, '../../src/server/routes/agent-chat.ts'), 'utf-8');
-    expect(chat).toMatch(/const stepWords = isSuper && ownWords && words !== null \? \{ targets: superStepTargets\(chatRegistryId, abouts\) \} : null;/);
+    expect(chat).toMatch(/const stepWords = isSuper && ownWords && words !== null \? superStepTargets\(chatRegistryId, abouts\) : null;/);
     expect(chat).toMatch(/superOwnerOwes\(chatRegistryId, text, Date\.now\(\), tgRef, ownerPicturePaths\(text, contextRoot\), asksBeside, stepWords\)/);
     // A room message (Slack) is never his consent (`superOwnerWordsOf`), so `words` is null for it.
     expect(chat).toMatch(/if \(turn\.telegram === 'room-request'\) return null;/);
@@ -267,6 +266,22 @@ describe('18 Dec replay: "onay veriyorum" while the step card is open', () => {
     expect((await cardOf(a)).step).toMatchObject({ no: true });
     expect((await cardOf(a)).step?.ok).toBeUndefined();
     expect((await verb('delegate', { ...job, outward: PLAIN_STEP, card: a })).status).toBe(400);
+  });
+
+  it('a yes written ABOUT something else (a reply, an agenda line) never lands on the open step card', async () => {
+    const id = await stepAsk(PLAIN_STEP, ['Birleştir', 'Bekle'], Q77);
+    // His agenda line "write about this" on a task, then a reply to another card already closed.
+    expect(superStepTargets(MAIN, [{ kind: 'task', id: 'orbit-pricing' }])).toEqual({ targets: [], plain: false });
+    await superOwnerOwes(MAIN, 'evet', Date.now(), null, [], [], { targets: [], plain: false });
+    await superOwnerOwes(MAIN, 'evet bunu yap', Date.now(), null, [], [], superStepTargets(MAIN, [{ kind: 'item', id: 'q-closed-old' }]));
+    expect((await cardOf(id)).step?.ok).toBeUndefined();
+    // Written about THIS card (his Telegram reply to it): it lands.
+    expect(superStepTargets(MAIN, [{ kind: 'item', id }])).toEqual({ targets: [id], plain: false });
+    await superOwnerOwes(MAIN, 'onay veriyorum', Date.now(), null, [], [], superStepTargets(MAIN, [{ kind: 'item', id }]));
+    expect((await cardOf(id)).step?.ok).toMatchObject({ by: 'words' });
+    // A no about something else never takes it back.
+    await superOwnerOwes(MAIN, 'hayır', Date.now(), null, [], [], { targets: [], plain: false });
+    expect((await cardOf(id)).step?.ok).toMatchObject({ by: 'words' });
   });
 
   it('a yes written before the card was born is no answer to it, and the debt ledger never approves', () => {
@@ -321,6 +336,7 @@ describe('refused, whatever the wording', () => {
     expect(stepCard({ questions: [{ question: 'a?', options: [{ label: 'x' }, { label: 'y' }] }, { question: 'b?', options: [] }] }, PLAIN_STEP)).toMatchObject({ ok: false });
     expect(stepCard({ questions: [{ question: 'a?', multiSelect: true, options: [{ label: 'x' }, { label: 'y' }] }] }, PLAIN_STEP)).toMatchObject({ ok: false });
     expect(stepCard({ questions: [{ question: 'a?', options: [{ label: 'x' }, { label: 'x' }] }] }, PLAIN_STEP)).toMatchObject({ ok: false });
+    expect(stepCard({ questions: [{ question: 'a?', options: [{ label: 'Birleştir' }, { label: 'Tamam' }] }] }, PLAIN_STEP)).toMatchObject({ ok: false });
     expect(stepCard({ questions: [{ question: 'a?', options: [{ label: 'x' }, { label: 'y' }] }], body: 'b'.repeat(MAX_ASK_BODY) }, PLAIN_STEP)).toMatchObject({ ok: false });
   });
 
