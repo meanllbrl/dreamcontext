@@ -1,14 +1,14 @@
 {
-  "memoryHash": "81afb2fb1c30deac3cf2393c7192e055747b98d5724fb8c79aac9283499b1c30",
-  "commit": "f46c68c8e3635c53f07c07a6f7fbef0927600c30",
+  "memoryHash": "f84d4d5649c4a6b9a07ce133bc036bfa41ca155302f8a0927f8eee653f01174d",
+  "commit": "6cd5dcc09ed197f52c76914f844ddb4b8eae843f",
   "verdict": "pass",
-  "at": "2026-12-19T02:45:35.694Z",
+  "at": "2026-12-19T10:57:57.587Z",
   "setSha": "e8ba27c2560a8af35006cbefc8958d59f2f1b42f1e1cfe75a0157c9a5a348cee",
   "reference": {
     "version": "0.50.6",
-    "entrySha": "405465fb8dee25c378742242499847d0e292893d2b906254e91f8b91c72160d8"
+    "entrySha": "ecf4f86859c5f55713f0aecc64c2656b4afc6370073786f6a05f169e4a9d92de"
   },
-  "digest": "f6fc0690b38b2d25d6ac141c10bfdcd354c03c7ec312e70879bd028fde5632e7",
+  "digest": "cf5fdd762353388053eb7e5bce94a5e704308e9a719078366e3f1840b0867999",
   "kinds": {
     "all": {
       "cases": 52,
@@ -165,5 +165,5 @@
       "precision": 1
     }
   },
-  "spendUsd": 0.36
+  "spendUsd": 0
 }
