@@ -208,7 +208,7 @@ export function leadInGroupLines(markdown: string): Set<number> {
 
 /**
  * `markdown` with every top-level note written as a paragraph turned into a top-level bullet, when it
- * is one: a paragraph that opens with bold (`**Lead** (date): body`, Tilki's memory file), or a
+ * is one: a paragraph that opens with bold (`**Lead** (date): body`, a real project's memory file), or a
  * lead-in paragraph ending with a colon whose tight list follows (at most one blank line between).
  * `- ` goes before its first line and two spaces before each of its other lines; a lead-in's list is
  * indented into it, so the lead-in and its items become ONE note. No word changes; every bullet that
@@ -265,7 +265,7 @@ export function paragraphNotesAsBullets(markdown: string): { text: string; conve
 
 /**
  * Write {@link paragraphNotesAsBullets} into `core/2.memory.md`, so the move tags, carries and takes
- * out a paragraph note like any bullet (Tilki, 19 Dec: none of its nine notes was a bullet, so the
+ * out a paragraph note like any bullet (a real project, 19 Dec: none of its nine notes was a bullet, so the
  * move carried nothing and still said "carried"). Called by the press after its backup. Never throws;
  * returns how many notes it turned into bullets.
  */
