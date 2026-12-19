@@ -58,6 +58,7 @@ import { cardCovers, messageCovers, outwardLine, requestOutwardLine, sanitizeOut
 import { cardGrant, recordStepWords, stepAnswerOf, stepCard } from '../../src/lib/super/step-card.js';
 import { _resetOwnerAnswers, answerOwnerItem, recordStepAnswer } from '../../src/lib/super/answer.js';
 import { mintWindowToken, resetWindowControl } from '../../src/lib/window-control.js';
+import { quotedData } from '../../src/lib/telegram/inbound.js';
 import { handleSuperVerb, setTeamAskRouteForTest } from '../../src/server/routes/super.js';
 import { createAgent } from '../../src/lib/agents/store.js';
 import { _resetDelegating } from '../../src/lib/super/delegating.js';
@@ -275,9 +276,16 @@ describe('18 Dec replay: "onay veriyorum" while the step card is open', () => {
     await superOwnerOwes(MAIN, 'evet', Date.now(), null, [], [], { targets: [], plain: false });
     await superOwnerOwes(MAIN, 'evet bunu yap', Date.now(), null, [], [], superStepTargets(MAIN, [{ kind: 'item', id: 'q-closed-old' }]));
     expect((await cardOf(id)).step?.ok).toBeUndefined();
-    // Written about THIS card (his Telegram reply to it): it lands.
+    // A Telegram ↩ the hub could not map to a card (no header, the replied message quoted): the
+    // quote is more than a yes, so nothing is recorded.
+    const quote = `\n\n${quotedData('Yanıtlanan mesaj', `Kitup PR 77 birleştirilsin mi? ${'Ödeme ekranı düzeltmesi hazır. '.repeat(14)}`)}`;
+    // (Another quote: the same text again would be one resubmitted message, one debt.)
+    await superOwnerOwes(MAIN, `onay veriyorum\n\n${quotedData('Yanıtlanan mesaj', 'Dünkü rapor hazır.')}`, Date.now(), null, [], [], { targets: [id], plain: true });
+    expect((await cardOf(id)).step?.ok).toBeUndefined();
+    // Written about THIS card (his Telegram ↩ on the card's own message, which arrives quoted, the
+    // quote past the gist's 300 characters): his words land.
     expect(superStepTargets(MAIN, [{ kind: 'item', id }])).toEqual({ targets: [id], plain: false });
-    await superOwnerOwes(MAIN, 'onay veriyorum', Date.now(), null, [], [], superStepTargets(MAIN, [{ kind: 'item', id }]));
+    await superOwnerOwes(MAIN, `onay veriyorum${quote}`, Date.now(), null, [], [], superStepTargets(MAIN, [{ kind: 'item', id }]));
     expect((await cardOf(id)).step?.ok).toMatchObject({ by: 'words' });
     // A no about something else never takes it back.
     await superOwnerOwes(MAIN, 'hayır', Date.now(), null, [], [], { targets: [], plain: false });

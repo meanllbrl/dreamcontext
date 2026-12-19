@@ -5154,7 +5154,8 @@
         "--options",
         "--body",
         "--show",
-        "--for"
+        "--for",
+        "--step"
       ]
     },
     {
@@ -5195,6 +5196,7 @@
         "--origin",
         "--outward",
         "--rule",
+        "--card",
         "--for",
         "--brief",
         "--mode",
@@ -5376,6 +5378,7 @@
         "--origin",
         "--outward",
         "--rule",
+        "--card",
         "--brief",
         "--mode",
         "--model",
@@ -5555,6 +5558,7 @@
       "args": [],
       "valueFlags": [
         "--job",
+        "--name",
         "--at",
         "--in",
         "--days",
@@ -5574,11 +5578,12 @@
     },
     {
       "path": "super schedule change",
-      "desc": "Change a scheduled job (only what you name); refused with changed_elsewhere when it was edited outside you",
+      "desc": "Change a scheduled job (only what you name); --name, --at and --days always work, anything else is refused with changed_elsewhere while a change waits for his approval",
       "args": [
         "<id>"
       ],
       "valueFlags": [
+        "--name",
         "--job",
         "--at",
         "--days",
@@ -5668,7 +5673,9 @@
         "--brief",
         "--model",
         "--effort",
-        "--origin"
+        "--origin",
+        "--outward",
+        "--card"
       ]
     },
     {

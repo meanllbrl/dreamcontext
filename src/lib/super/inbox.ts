@@ -51,7 +51,7 @@ import { pushFrame, tokensOfSession } from '../window-control.js';
 import { announceOwnerHead, holdOwnerRing, muteOwnerRing, releaseOwnerRing, seedOwnerHead, serverBannered } from './owner-question.js';
 import { clearFresh, hasFreshLatch, isRotating, onRotatingChanged } from './fresh-session.js';
 import { readHandoffRecord, type HandoffRecord } from '../context-watch.js';
-import { memberCallState, ownerWords } from '../agents/team-roster.js';
+import { memberCallState, ownerWords, withoutTelegramQuotes } from '../agents/team-roster.js';
 import { markSeen, noteLine, noteReply } from './read-marks.js';
 import { countsSoFar, turnCounts, type NoticeOrigin } from './notice.js';
 import { lastLineOf } from './last-line.js';
@@ -2108,7 +2108,14 @@ export function superOwnerOwes(
     // K4: his plain yes / no in his own proven words is recorded on a step card here, once, at
     // intake (never derived later, never from a card answer's text, which any window send can forge:
     // a card pick is recorded by the surface that proved it, answer.ts).
-    if (stepWords && !text.trimStart().startsWith('[super answer]')) recordStepWords(s, d.gist ?? '', stepWords.targets, ref, now, stepWords.plain);
+    // A reply ABOUT one card (a Telegram ↩ on the card's own message) carries that message as a
+    // quoted block: his words are what is left (cut from the whole text, before the gist's length
+    // cap can split the quote). A plain message keeps its quote, so a ↩ the hub could not map to a
+    // card reads as more than a yes and records nothing.
+    if (stepWords && !text.trimStart().startsWith('[super answer]')) {
+      const words = stepWords.plain ? d.gist ?? '' : ownerGist(withoutTelegramQuotes(text), languageOfKey(keyOf(root)));
+      recordStepWords(s, words, stepWords.targets, ref, now, stepWords.plain);
+    }
   }));
 }
 
