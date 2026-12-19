@@ -1644,7 +1644,11 @@ export const CONTEXT_GATE_REMINDER =
 export const CONTEXT_GATE_NO_SKILLS =
   'If this work rests on a decision, rule or constraint in a recalled file, read only that section (`dreamcontext memory read <file> --sections "A|B"`, never the whole file); check for an existing task before opening one.';
 
-const contextGateLine = (): string => (process.env.DREAMCONTEXT_SKILLS_HOOK === '0' ? CONTEXT_GATE_NO_SKILLS : CONTEXT_GATE_REMINDER);
+/** {@link CONTEXT_GATE_REMINDER} in a non-Claude tool's words (`--format codex`): no Skill tool, so it opens the SKILL.md. */
+export const CONTEXT_GATE_OTHER_TOOL =
+  'If this work rests on a decision, rule or constraint in a recalled file, read only that section (`dreamcontext memory read <file> --sections "A|B"`, never the whole file); OPEN the SKILL.md of any skill in your skill list that fits this turn; check for an existing task before opening one.';
+
+const contextGateLine = (): string => (process.env.DREAMCONTEXT_SKILLS_HOOK === '0' ? CONTEXT_GATE_NO_SKILLS : hookTool() !== null ? CONTEXT_GATE_OTHER_TOOL : CONTEXT_GATE_REMINDER);
 
 /** One project skill a turn falls in (`namedProjectSkills`), by name. A non-Claude tool has no Skill tool: it opens the file (by its folder). */
 export function skillNameLine(skill: { name: string; dir: string }, otherTool: boolean): string {

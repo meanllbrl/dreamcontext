@@ -30,7 +30,7 @@ export function voiced(text: string, form: EventForm): string {
 
 /** The last line of every `[super events]` turn. Silence is the rule for events: the owner
  *  reads the job list, and an event turn shows him as one line. A model asked to write "nothing
- *  to the owner" still wrote him a one-line note (in this note's language, Tilki 2026-10-21), so
+ *  to the owner" still wrote him a one-line note (in this note's language, field 2026-10-21), so
  *  the rule says no text at all, in so many words. */
 export const BATCH_LAST_LINE = [
   'These events already updated the job list the owner reads; he sees this turn as ONE line unless it gives him an awaited=owner result, and every result of an awaited=owner job is one, the second and later ones too.',
