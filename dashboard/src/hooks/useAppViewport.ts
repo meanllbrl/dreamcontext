@@ -114,7 +114,13 @@ export function bezierEase(x1: number, y1: number, x2: number, y2: number): (t: 
     return at(y1, y2, s);
   };
 }
-const keyboardCurve = bezierEase(0.4, 0, 0.2, 1);
+const keyboardCurve = bezierEase(0.35, 0, 0.35, 1);
+
+/** The send commit can consume an entire animation before its first paint.
+ * Start at that paint, and do not skip a large part of the slide on a busy frame. */
+export function keyboardProgress(elapsed: number, delta: number): number {
+  return Math.min(KEYBOARD_CLOSE_MS, elapsed + Math.max(0, Math.min(delta, 1000 / 30)));
+}
 
 /** A text field the keyboard is up for. */
 function typesText(el: EventTarget | null): boolean {
@@ -174,7 +180,7 @@ export function useAppViewport(enabled: boolean): void {
     // stood at the old height over a blank strip for the whole slide and then dropped in one frame.
     // The field losing the focus is the slide's start: from there the window glides to the
     // keyboard-down box on the keyboard's own timing, and holds it until the viewport agrees.
-    let closing: { from: AppBox; to: AppBox; start: number; frame: number; until: number } | null = null;
+    let closing: { from: AppBox; to: AppBox; last?: number; elapsed: number; frame: number; until: number } | null = null;
     let holdTimer = 0;
     let flagTimer = 0;
     /** `settled`: the viewport agreed. The flag then stays a moment longer: `data-keyboard` drops
@@ -195,7 +201,7 @@ export function useAppViewport(enabled: boolean): void {
         // The glide runs to its end whatever the viewport reports meanwhile (an early report would
         // drop the window mid-slide); after it, a viewport still saying "keyboard up" is its late
         // report, and the glide's box stands until it agrees.
-        if (now < closing.start + KEYBOARD_CLOSE_MS) return;
+        if (closing.elapsed < KEYBOARD_CLOSE_MS && now < closing.until) return;
         const stillUp = readKeyboard(window).up;
         if (stillUp && now < closing.until) return;
         // Settled down: the flag outlives data-keyboard. Still up (it came back): drop it now.
@@ -206,7 +212,9 @@ export function useAppViewport(enabled: boolean): void {
     };
     const glide = (now: number) => {
       if (!closing) return;
-      const p = keyboardCurve(Math.min(1, (now - closing.start) / KEYBOARD_CLOSE_MS));
+      closing.elapsed = keyboardProgress(closing.elapsed, now - (closing.last ?? now));
+      closing.last = now;
+      const p = keyboardCurve(closing.elapsed / KEYBOARD_CLOSE_MS);
       const { from, to } = closing;
       const h = from.h + (to.h - from.h) * p;
       const top = from.top + (to.top - from.top) * p;
@@ -224,7 +232,8 @@ export function useAppViewport(enabled: boolean): void {
       const to = measure(true);
       if (Math.abs(to.h - shown.h) < 1 && Math.abs(to.top - shown.top) < 1) return;
       flags.dataset.kbClosing = '';
-      closing = { from: shown, to, start: performance.now(), frame: 0, until: performance.now() + 1200 };
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      closing = { from: shown, to, elapsed: reduced ? KEYBOARD_CLOSE_MS : 0, frame: 0, until: performance.now() + 1200 };
       closing.frame = requestAnimationFrame(glide);
       // A viewport that never reports the close (no event comes) is read again once the hold ends.
       window.clearTimeout(holdTimer);

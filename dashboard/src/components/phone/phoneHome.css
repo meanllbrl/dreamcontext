@@ -159,6 +159,13 @@ body[data-phone-glass] .pg-page > .pg-home-pane { animation: none; }
 body[data-phone-glass] .pg-pen-gap { width: 44px; height: 44px; flex: none; }
 
 /* The search field's clear. */
+body[data-phone-glass] .pg-search-bar { display: flex; align-items: center; gap: 8px; }
+body[data-phone-glass] .pg-search-bar .pg-search { flex: 1; min-width: 0; }
+body[data-phone-glass] .pg-search-bar > span { color: var(--pg-ink-muted); font-size: 13px; }
+body[data-phone-glass] .pg-search-bar > button {
+  min-height: 44px; background: none; border: 0; color: var(--pg-primary-ink);
+  font: 600 14px var(--font-family-text); padding: 0 2px; white-space: nowrap;
+}
 body[data-phone-glass] .pg-search-x {
   flex: none;
   display: grid;

@@ -164,11 +164,11 @@ export function keepBottomEdge(bottomBefore: number, heightNow: number): number 
  * DOES THE FOLLOW GLIDE, OR LAND? (owner 2026-12-13: "önce yukarıdan kayıyor sonra tekrar yukarı
  * dönüp tekrar kayıyor"). A glide is for growth he is watching arrive: an answer being written, a
  * step, the reply to what he just sent. Everything else lands in the same frame, before it is
- * painted: an opening, a history landing, a picture that finishes loading in a chat at rest, a
- * distance longer than the view. A glide already running is re-aimed, never cut.
+ * painted: an opening, a history landing or a picture loading in a chat at rest.
+ * A glide already running is re-aimed, including growth taller than the viewport.
  */
 export function followGlides(input: { distance: number; view: number; busy: boolean; sinceSendMs: number; gliding: boolean }): boolean {
-  if (input.distance <= 0 || input.view <= 0 || input.distance > input.view) return false;
+  if (input.distance <= 0 || input.view <= 0) return false;
   return input.gliding || input.busy || input.sinceSendMs < FOLLOW_AFTER_SEND_MS;
 }
 /** After his send the answer's first rows may land before the turn reads as busy. */

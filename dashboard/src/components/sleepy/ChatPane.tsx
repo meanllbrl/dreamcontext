@@ -738,6 +738,12 @@ function riseFromComposer(scroller: HTMLElement | null, itemId: string): void {
   // keyframe would show them for the length of the motion.
   const parts = Array.from(row.children).filter((p): p is HTMLElement => p instanceof HTMLElement
     && !p.matches('.chat-m-hoverbar, .pg-swipe-reply'));
+  // The pinned list already carries the bubble with the closing keyboard.
+  // A second upward transform would reverse its direction in the first frames.
+  if (document.body.hasAttribute('data-kb-closing')) {
+    for (const p of parts) p.animate([{ opacity: 0.55 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
+    return;
+  }
   const from = { transform: 'translateY(28px) scale(0.94)', transformOrigin: 'bottom right', opacity: '0.35' };
   // Drawn at the start pose from this commit on, and moved from the first frame that is painted:
   // a send's own work (the Working state, the header) can hold the first paint back, and a motion
@@ -1236,7 +1242,7 @@ export function ChatPane({
       // A view he took is never pulled back: setStick(false) stops this glide (the one release
       // point). The follow's own stop does not, so its last glide lands on the cap.
       (from, to) => !glideRef.current && shouldWrite(from, to, inputAt(), performance.now()),
-      (top) => { prevTopRef.current = top; restoreTopRef.current = top; });
+      (top) => { prevTopRef.current = top; restoreTopRef.current = top; }, 'live');
   }, []);
   /** A phone that follows: the browser's own pull-back of the offset (a row at the end giving way
    *  to its stand-in, `glideFrom`) is put back before it is drawn, and before anything notes the
@@ -1444,6 +1450,7 @@ export function ChatPane({
     catchUpTimerRef.current = window.setTimeout(() => { if (stickRef.current && !fingerDownRef.current) scrollToBottom(); }, INPUT_QUIET_MS + 20);
   };
   const fingersDown = (e: React.TouchEvent) => {
+    stopGlide(scrollRef.current);
     const f = fingersRef.current;
     // A finger that went away unseen (stale) is no finger: start counting afresh.
     if (!fingerDownRef.current) { f.ids.clear(); f.moved = false; }

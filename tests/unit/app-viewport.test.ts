@@ -4,7 +4,16 @@
  * screen edge in both Home Screen installs, and right on the keyboard when it is up.
  */
 import { describe, it, expect } from 'vitest';
-import { appBox, bezierEase, boxShrinkOf, keyboardGapOf, undoPageScroll } from '../../dashboard/src/hooks/useAppViewport.js';
+import { appBox, bezierEase, boxShrinkOf, keyboardGapOf, undoPageScroll, keyboardProgress, KEYBOARD_CLOSE_MS } from '../../dashboard/src/hooks/useAppViewport.js';
+
+it('a delayed paint cannot spend the whole keyboard close in one frame', () => {
+  let elapsed = keyboardProgress(0, 0);
+  expect(elapsed).toBe(0);
+  elapsed = keyboardProgress(elapsed, 400);
+  expect(elapsed).toBeLessThan(KEYBOARD_CLOSE_MS / 5);
+  for (let i = 0; i < 15; i++) elapsed = keyboardProgress(elapsed, 16);
+  expect(elapsed).toBe(KEYBOARD_CLOSE_MS);
+});
 
 // iPhone Pro: 874 pt tall, a 62 pt top safe area.
 const S = 874;

@@ -10,6 +10,7 @@
  * markdown) with Mac mode on over the loopback stand-in tunnel; Chromium as an iPhone at 390x844.
  *   rows    the Super's and two running chats' lines carry no `**` and no ```
  *   current no older-page banner when the page matches the server
+ *   touch   reorder the live list between touchStart and touchEnd on a cached row
  *   reload  a server that reports a newer version (its /api/health answer rewritten) makes the page
  *           reload itself once, with no tap; that reload cannot help here (the server is not really
  *           newer), so the banner then shows the PHONE words, never Cmd+R
@@ -24,7 +25,7 @@ import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const SCRATCH = join(realpathSync(tmpdir()), 'dreamcontext-verify-phone-eski-sayfa');
+const SCRATCH = join(realpathSync(tmpdir()), 'dreamcontext-verify-phone-eski-sayfa-' + process.pid);
 const HOME = join(SCRATCH, 'home');
 const PROJ = join(SCRATCH, 'proj');
 const SPAWNS = join(HOME, 'spawns.log');
@@ -85,8 +86,8 @@ const REPLY = {
 };
 const T = {
   formerTab: 'Design sekmesi',
-  formerLive: 'Bunu fixler misin',
-  ownerLive: 'Codex hesabı',
+  formerLive: 'Release notes',
+  ownerLive: 'Invoice export',
   ownerTab: 'Sabah notları',
 };
 
@@ -188,11 +189,24 @@ try {
   const phoneOrigin = new URL(started.json.url).origin;
 
   browser = await chromium.launch();
-  const look = async (name, newer) => {
+  const look = async (name, newer, touch = false) => {
     const qr = (await mac(port, 'POST', 'qr')).json.url;
     console.log(`\n· ${name}`);
     const ctx = await browser.newContext({ ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, colorScheme: 'dark' });
     const page = await ctx.newPage();
+    let flip = false, release;
+    const gate = new Promise(resolve => { release = resolve; });
+    if (touch) await page.route('**/api/agent/live-chats*', async route => {
+      const response = await route.fetch();
+      const json = await response.json();
+      for (const chat of json.chats) {
+        const invoice = chat.conversationId === OWNER_LIVE;
+        chat.updatedAt = Date.now() + (invoice !== flip ? 300000 : 120000);
+        chat.lastLine = invoice ? (flip ? 'Invoice sent.' : 'Invoice ready.') : 'Release ready.';
+      }
+      if (flip) await gate;
+      await route.fulfill({ response, json });
+    });
     let loads = 0;
     page.on('load', () => { loads++; });
     page.on('console', (m) => { if (m.type() === 'error') errors.push(`${name}: ${m.text().slice(0, 200)}`); });
@@ -215,6 +229,58 @@ try {
     if (await back.count()) await back.first().click().catch(() => {});
     const list = page.locator('.pg-page:not([aria-hidden]) [data-testid="pg-list"]');
     await until(async () => (await list.locator('.pg-chat-row', { hasText: T.ownerLive }).count()) === 1, 20000);
+    if (touch) {
+      const first = list.locator('.pg-chat-row').first();
+      const latest = page.getByTestId('pg-latest');
+      await page.waitForTimeout(750);
+      flip = true;
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await first.waitFor({ state: 'visible', timeout: 12000 });
+      report.check('cached first row is the invoice', (await first.innerText()).includes(T.ownerLive));
+      await page.screenshot({ path: join(OUT, 'cached.png') });
+      const { x, y, width, height } = await first.boundingBox();
+      const finger = await ctx.newCDPSession(page);
+      await finger.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x + width / 2, y: y + height / 2 }] });
+      release();
+      const updated = await until(() => latest.isVisible(), 1000, 15);
+      const row = await first.innerText();
+      await finger.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      report.check('new preview and old position during touch', updated && row.includes(T.ownerLive) && row.includes('Invoice sent.'), row);
+      const header = page.getByTestId('pg-nav-header');
+      report.check('release opens the invoice', await until(async () => (await header.allTextContents()).join('').includes(T.ownerLive), 6000));
+      await page.waitForTimeout(450);
+      await page.screenshot({ path: join(OUT, 'tap.png') });
+      const note = page.getByTestId('phone-bag-note').filter({ visible: true }).first();
+      const details = note.locator('[aria-expanded]');
+      const compact = (await note.boundingBox())?.height;
+      await details.tap({ timeout: 4000 });
+      report.check('bag details expand on request', compact <= 52 && (await note.boundingBox()).height > compact, String(compact));
+      await note.getByRole('button', { name: 'OK' }).tap();
+      report.check('OK dismisses the note', await until(() => note.isHidden(), 2000));
+      await back.first().tap();
+      await page.locator('.pg-home-host[data-shown="true"]').waitFor({ timeout: 4000 });
+      await page.waitForTimeout(600);
+      report.check('return to the list accepts the new sort', await until(async () => (await first.innerText()).includes(T.formerLive), 5000));
+      // Simulate a warm foreground change with the order reversed again.
+      const visibility = state => page.evaluate(value => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value });
+        document.dispatchEvent(new Event('visibilitychange'));
+      }, state);
+      const foregroundFetch = page.waitForResponse(r => r.url().includes('/api/agent/live-chats'), { timeout: 8000 }).catch(() => null);
+      await visibility('hidden');
+      flip = false;
+      await page.waitForTimeout(150);
+      await visibility('visible');
+      report.check('foreground refresh reaches the Mac', !!await foregroundFetch);
+      const pending = await until(() => latest.isVisible(), 4000);
+      await page.screenshot({ path: join(OUT, 'resume.png') });
+      report.check('Show latest offered for changed order', pending, (await list.allTextContents()).join(' ').slice(0, 240));
+      report.check('warm resume preserves the top row', (await first.innerText()).includes(T.formerLive));
+      if (pending) await latest.tap();
+      report.check('Show latest applies the new sort', (await first.innerText()).includes(T.ownerLive) && await latest.isHidden());
+      await ctx.close();
+      return;
+    }
     const banner = page.getByTestId('stale-page-banner');
     if (newer) {
       report.check(`${name}: the page reloaded itself with no tap`, await until(async () => loads >= 2, 20000), `loads=${loads}`);
@@ -236,6 +302,7 @@ try {
     await page.screenshot({ path: join(OUT, newer ? 'result-2.png' : 'result-1.png') });
     await ctx.close();
   };
+  await look('touch', false, true);
   await look('current', false);
   await look('newer server', true);
   report.check('no console error', errors.length === 0, errors.join('\n      '));

@@ -1473,7 +1473,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     newShell && !deviceShell && !navMode ? sidebarOpen : [], mountedNames, drawerVisible,
     newShell && !deviceShell ? (navMode ? projectOrder : drawerFolded) : [], drawerHidden);
   // The Mac's running chats, for the chat rows of projects this window has not mounted.
-  const { live: liveChats, answered: liveAnswered } = useDrawerChats({ activeVault, drawerVisible: drawerVisible || homeDocked, enabled: newShell });
+  const { live: liveChats, answered: liveAnswered, refreshState } = useDrawerChats({ activeVault, drawerVisible: drawerVisible || homeDocked, enabled: newShell });
   // A device shell's one published fact: memoized on the read and the tabs, a constant elsewhere.
   const deviceChats = useMemo<DeviceChats>(() => {
     if (!deviceShell) return NO_DEVICE_CHATS;
@@ -2371,6 +2371,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
                   shown={homeShown}
                   chats={deviceChats}
                   live={liveChats}
+                  refreshState={refreshState}
                   projects={projectOrder.length ? projectOrder : (activeVault ? [activeVault] : [])}
                   layout={phoneLayout}
                   readVault={activeVault}

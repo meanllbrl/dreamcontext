@@ -18,7 +18,13 @@ body[data-phone-glass] .agent-surface[data-mobile] .agent-overlay-head {
 body[data-phone-glass] .agent-surface[data-mobile] .agent-overlay-head[hidden] { display: none; }
 /* A notice under the header (the bag note): inset like the home's notices, never edge to edge. */
 body[data-phone-glass] .pg-bag-note { flex: 0 0 auto; align-self: stretch; box-sizing: border-box; width: calc(100% - 24px); min-width: 0; margin: 0 12px 8px; }
-body[data-phone-glass] .pg-bag-note .pg-notice { min-width: 0; max-width: 100%; box-sizing: border-box; }
+body[data-phone-glass] .pg-bag-note .pg-notice { min-width: 0; max-width: 100%; box-sizing: border-box; padding: 2px 8px; gap: 6px; }
+body[data-phone-glass] .pg-bag-note .pg-notice-i { width: 26px; height: 26px; }
+body[data-phone-glass] .pg-bag-note .pg-notice-details {
+  border: 0; background: none; color: var(--pg-primary-ink); font: 500 13px var(--font-family-text);
+  min-height: 44px; padding: 0 4px;
+}
+body[data-phone-glass] .pg-bag-note .pg-notice-t small { padding-bottom: 6px; }
 
 /* ─── Sticky day chip (D15) ─── */
 body[data-phone-glass] .pg-day-chip {
