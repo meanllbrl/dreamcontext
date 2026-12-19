@@ -11,6 +11,7 @@
  *  - the prompt hook still strips every server-written line from the owner's words.
  * Fictional words throughout; HOME is a temp dir.
  */
+import { whereBriefLine } from '../../src/lib/super/where.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 vi.hoisted(() => {
@@ -104,7 +105,7 @@ describe('delegate --outward: his own message named the push, PR or deploy', () 
     expect(p).toContain('Never force-push');
     expect(p).toContain('never merge into the default branch');
     expect(p).toContain('leave him a `dream-view` run card with that exact command');
-    expect(p.endsWith(job.prompt)).toBe(true);
+    expect(p.endsWith(`${job.prompt}\n\n${whereBriefLine(undefined)}`)).toBe(true);
     expect((await readSuperState(root)).children['child-1']).toMatchObject({ awaited: true, origin: msgRef(ASK) });
   });
 
