@@ -68,8 +68,11 @@ describe('event note forms (D1, K3)', () => {
     for (const moved of [BATCH_LAST_LINE, AWAITED_LINE, PAD_KEEP_LINE, OWNER_VOICE]) expect(t).not.toContain(moved);
     for (const p of [BATCH_POINTER, AWAITED_POINTER, PAD_POINTER]) {
       expect(t).toContain(p);
-      expect(p.length).toBeLessThanOrEqual(160);
+      // The awaited pointer keeps its marker clause whole (events E05, 2026-12-19): a longer line.
+      expect(p.length).toBeLessThanOrEqual(p === AWAITED_POINTER ? 330 : 160);
     }
+    expect(AWAITED_POINTER).toMatch(/ALWAYS/);
+    expect(AWAITED_SHORT).toMatch(/ALWAYS/);
     expect(dataLines(t)).toEqual(dataLines(full));
     expect(dataLines(t).length).toBeGreaterThan(2);
     expect(t.length).toBeLessThan(full.length / 2);
