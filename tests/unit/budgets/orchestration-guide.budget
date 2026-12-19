@@ -54,3 +54,4 @@
 450 guide/yavaslik-kok # ship each finished branch at once as its own cut, install:cut builds itself (2026-12-13, measured 45,382)
 260 guide/brief-tartisma # weigh paragraph and the open-direction talk merged into one (2026-12-13, measured 45,707)
 360 guide/kurulum-beta-0506 # beta 0.50.6 cut: the merged branches' guide rows together (2026-12-17, measured 46,064)
+570 guide/zamanlama-tek-is # a08c5adca (onay-paneli, 2026-12-18): one schedule per job, --name, duplicate_job, change while pending, twinOf copies (measured 46,634; ledgered 2026-12-19)

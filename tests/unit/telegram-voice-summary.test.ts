@@ -228,7 +228,9 @@ describe('the briefings', () => {
 });
 
 describe('one door', () => {
-  it('sendVoice is called only by the voice reply and the hub group result', () => {
+  // A third door (c71cc5521, 18 Dec, owner: a routine's spoken summary reaches its group): a routine
+  // post speaks only its own `dream-voice` block (voiceAnswer), the same "only the block speaks" rule.
+  it('sendVoice is called only by the voice reply, the hub group result and a routine post', () => {
     const hits: string[] = [];
     const walk = (dir: string): void => {
       for (const n of readdirSync(dir)) {
@@ -238,6 +240,6 @@ describe('one door', () => {
       }
     };
     walk(join(__dirname, '../../src'));
-    expect(hits.sort()).toEqual(['src/lib/telegram/transport.ts', 'src/server/telegram/hub.ts', 'src/server/telegram/voice-reply.ts']);
+    expect(hits.sort()).toEqual(['src/lib/automations/routine-posts.ts', 'src/lib/telegram/transport.ts', 'src/server/telegram/hub.ts', 'src/server/telegram/voice-reply.ts']);
   });
 });
