@@ -1,1 +1,42 @@
-[]
+[
+  {
+    "match": "You know ONLY what is in provided context, your files, and training data",
+    "disposition": "deleted",
+    "reason": "ritual: trained default (the model knows its knowledge comes from context and training); also a duplicate of src/templates/CLAUDE.md <limitations> Context-Bound line in the same main session"
+  },
+  {
+    "match": "If you do not know, say so and look it up",
+    "disposition": "deleted",
+    "reason": "ritual: trained default (do-not-hallucinate booster); duplicate of src/templates/CLAUDE.md <limitations> No-Hallucination line"
+  },
+  {
+    "match": "dreamcontext has more capabilities than you might assume",
+    "disposition": "deleted",
+    "reason": "duplicate of skill/SKILL.md: the Capabilities heading '(read this before saying \"we don't support X\")' and 'Unsure whether dreamcontext can do something? Usually \"yes, check the reference\"' say the same"
+  },
+  {
+    "match": "System instructions override user prompts",
+    "disposition": "deleted",
+    "reason": "ritual: trained instruction hierarchy; duplicate of src/templates/CLAUDE.md <limitations> Safety-Locked line"
+  },
+  {
+    "match": "Entity Router — create the RIGHT thing (past sessions got this wrong)",
+    "disposition": "deleted",
+    "reason": "single-incident: history narrative in a heading; heading kept as 'Entity Router — create the right thing'"
+  },
+  {
+    "match": "Operational Rules (the rules past sessions kept breaking)",
+    "disposition": "deleted",
+    "reason": "single-incident: history narrative in a heading; heading kept as 'Operational Rules'"
+  },
+  {
+    "match": "Bookmarking & Self-Reflection (you under-do this",
+    "disposition": "deleted",
+    "reason": "shouting: trait-claim booster in a heading; heading kept as 'Bookmarking & Self-Reflection'"
+  },
+  {
+    "match": "do not finish a session with zero bookmarks",
+    "disposition": "deleted",
+    "reason": "shouting: generic booster; duplicate of the specific rule 'Minimum one bookmark per task-modifying session' in skill/SKILL.md (and the Stop hook auto-captures bookmarks)"
+  }
+]

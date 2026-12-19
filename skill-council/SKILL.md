@@ -34,9 +34,7 @@ scope calls, incident post-mortems, anything where perspective diversity matters
 variable name", or anything where the answer is knowable without debate. A debate
 spends real tokens; if the answer is obvious, say so and answer.
 
-## Commitment ritual (do this FIRST, non-negotiable)
-
-Before creating anything, **YOU MUST**:
+## Before creating anything
 
 1. **Announce**: restate the decision question back to the user in one sentence, and
    say "I'm convening the council."
@@ -46,8 +44,6 @@ Before creating anything, **YOU MUST**:
 3. **Track round state in TodoWrite**: each round's todo carries the live state,
    e.g. `Round 2: 3/5 verdicts in, waiting on user-advocate`. This keeps the debate
    externally observable, so you cannot silently skip a round or a missing persona.
-
-Skipping the ritual is the first step toward a sloppy debate. Don't.
 
 ## Depth router
 
@@ -69,7 +65,8 @@ the first interlude:
 1. **Confirm the question verbatim** ("Is this the question: ...?").
 2. **Depth**: Quick / Standard / Deep (recommend one, note the hot override).
 3. **Decision options**: named options (A/B/...) or open-ended? If named, capture
-   `key=label` pairs for `--options`.
+   `key=label` pairs for `--options` (registered options make verdicts comparable
+   and the board readable).
 4. **Interludes on or off**: do they want to intervene between rounds?
 
 **Autonomous fallback**: running with no user available, default to Standard depth,
@@ -128,7 +125,7 @@ Personas are spawned and driven via the `claude` CLI, not the Agent tool:
    verbatim, ignores directives) gets **ONE** fresh spawn with the original brief
    plus a note of what it must react to. Record the new id under
    `<slug>-refork`. If the fresh spawn also disengages, note it for the
-   synthesizer and move on; do not loop.
+   synthesizer and move on; do not loop, and never write its verdict for it.
 
 5. **Verify before trusting**: after each round's sessions return, `council round
    end` lists any personas whose report is missing. A confident session reply plus
@@ -182,8 +179,8 @@ no `--options`, stances are free-form and first-seen stances become dynamic opti
 
 Generate personas **specific to this topic**. No preset library. Each persona has:
 - A **slug** (kebab-case): `migration-risk-auditor`, `growth-cfo`, `user-advocate`
-- A **model**: `opus` for strategy-heavy roles, `sonnet` for most, `haiku` for
-  narrow advocates. Vary them; cognitive diversity matters.
+- A **model**: `opus` (sub-agents run on Opus). Cognitive diversity comes from the
+  body and aspects.
 - 2-5 **aspects**: `[data-integrity, downtime, rollback]`
 - A **body** (100-250 words): who they are, what they obsess over, what biases they
   bring, what would make them push back.
@@ -206,7 +203,7 @@ dreamcontext council round start <debate_id> <N>
 For N ≥ 2 this injects prior-round peer summaries into each persona's context.
 
 **Dispatch all personas in parallel** (round 1: spawn; round N ≥ 2: resume; see
-mechanics above). Every persona MUST, per its contract:
+mechanics above). Every persona, per its contract:
 1. First call: `dreamcontext council round-context <id> <slug>` (now includes the
    verdict landscape, injected facts, and its pending directives).
 2. Submit its verdict **before** its report:
@@ -316,31 +313,6 @@ viewer to start**; do not launch one.
 Live-file writes are telemetry, never a gate: a failed write never blocks a round.
 `dreamcontext council demo-live` fakes a live state to preview the panel.
 
-## Red Flags: STOP, you're about to break the chamber
-
-| Thought | Reality |
-|---|---|
-| "I'll read one full report, just to be sure." | You never read full reports. Board, summaries, timeline. That's it. |
-| "I'll add my own take as a seventh voice." | You never debate. Your opinions belong nowhere in the record; add a persona if a lens is missing. |
-| "The verdicts are obvious, I'll skip the board." | The board is shown to the user every round. It is the product surface of the debate. |
-| "I'll synthesize myself, dispatching is overhead." | The synthesizer is always a clean Agent-tool subagent. You have been staring at summaries for N rounds; you are anchored. |
-| "This persona went quiet, I'll write its verdict for it." | Never fabricate a verdict. Resume it, re-fork once, or let `round end` record it missing. |
-| "Convergence is 95%, but the plan says 3 rounds, so 3 rounds." | Two rounds at ≥ 90% means offer Call the vote. Grinding a settled debate wastes tokens. |
-| "Convergence is 30% but I'll force a confident verdict anyway." | Below 40% after planned rounds you escalate: extra round or split verdict. Fake confidence is worse than a recorded split. |
-| "I'll resume the synthesizer from a persona session, it has context." | Never. Inherited framing produces a rubber stamp, not a judgment. |
-| "Interludes slow things down, I'll skip offering them." | If the user turned interludes on, the cards are offered every non-final round. |
-| "The live file write failed, abort the round." | Live state is telemetry. Swallow it and continue. |
-
-## Rationalization table
-
-| If you think... | The truth is... | So... |
-|---|---|---|
-| "Personas will converge anyway, why spawn sessions?" | Sessions give personas memory: round 3 reactions to round 1 claims are what make a debate compound. | Spawn once, resume with deltas. |
-| "Asking the user about options up front is friction." | Registered options make verdicts comparable and the board readable. | One batched Phase 0 ask, then hands-off. |
-| "A repeating persona just has strong convictions." | Verbatim repetition is disengagement, not conviction. | One fresh re-fork with what it must react to. |
-| "The minority view lost, it barely needs a mention." | The minority view plus observable revisit conditions is half the report's long-term value. | Make sure the synthesizer states when the minority becomes right. |
-| "Skipping `council verdict` saves the persona a call." | Without verdicts there is no board, no timeline, no convergence signal. | Verdict before report, every persona, every round. |
-
 ## Hard rules
 
 - **You never debate yourself.** No orchestrator opinions in reports, constraints,
@@ -348,7 +320,7 @@ Live-file writes are telemetry, never a gate: a failed write never blocks a roun
 - **You never read full persona reports.** Only `council summaries`,
   `council board`, `council timeline`, and the `## Verdict` section of the final
   report. Per-debate orchestrator budget stays under ~20K tokens; if it doesn't,
-  you are reading full reports somewhere. Stop.
+  you are reading full reports somewhere.
 - **Personas are CLI sessions** (spawn round 1, resume with deltas, one re-fork on
   disengagement, parallel via background Bash). **The synthesizer is always a
   clean Agent-tool subagent**, never forked, never resumed. Fallback: Agent-tool
@@ -357,8 +329,8 @@ Live-file writes are telemetry, never a gate: a failed write never blocks a roun
   Personas touch only their own `<slug>/` folder.
 - **Every persona submits `council verdict` before `report append`**, every round.
 - **Show `council board` to the user every round.** Run `council live clear` after
-  the final report. No browser viewer exists for council; never launch one.
-- **Do not skip Phase 0.** One batched ask; autonomous fallback is Standard, open
+  the final report.
+- **Phase 0 is one batched ask**; autonomous fallback is Standard, open
   options, interludes off, defaults recorded.
 - **Persona slugs are unique per debate.**
 - **Irreversible decisions force Deep depth.**

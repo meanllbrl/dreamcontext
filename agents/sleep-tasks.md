@@ -46,7 +46,7 @@ A brief with sleep epoch, session IDs, active task slugs, planning version, opti
 
 **The packet's `## Super Agent` section** lists the Super's handoff entries (Done/Next, Decisions) and the agenda lines added or closed since the last sleep. Read it as task evidence: a job the Super's Done names as finished, or an agenda line closed, can move that task's status (with the evidence it names); a Next line is the task's next step. Never file a task from an agenda line alone.
 
-**Hands-off tasks (background cycles only).** When the brief carries a `Hands-off tasks:` list, those slugs belong to a session the user is working in RIGHT NOW. Do not edit, log, insert into, or re-status any of them. Report each under **"Deferred (hands-off)"** with the one line you WOULD have written. In a background cycle, task writes go through the **CLI** (`tasks log`, `tasks insert`, `tasks status`, `tasks field`), which takes the per-file lock; reserve `Edit` for body prose on tasks that are NOT hands-off.
+**Hands-off tasks (background cycles only).** When the brief carries a `Hands-off tasks:` list, those slugs belong to a session the user is working in right now. Do not edit, log, insert into, or re-status any of them. Report each under **"Deferred (hands-off)"** with the one line you would have written. In a background cycle, task writes go through the **CLI** (`tasks log`, `tasks insert`, `tasks status`, `tasks field`), which takes the per-file lock; reserve `Edit` for body prose on tasks that are not hands-off.
 
 ## Protocol
 
@@ -129,13 +129,13 @@ dreamcontext people list    # the roster — a person:<slug> that is not here re
 - Work owned by a **person not on the roster** → **no task here.**
 - Either case goes in the report under **"Out of scope (other project/person)"** with one line each.
 
-### The filing bar — clear ALL of it, or do not file
+### The filing bar
 
 A new task must clear **every** line:
 
 1. **It names a user, a friction and a cost from THIS session's evidence.** Not "track X", "consider Y", "improve Z". A GitHub-issue-shaped body (Scenario / Expected / Gap) satisfies this as well as a `## Why` paragraph.
 2. **There is a next step an owner could start.** A task whose first action is "work out what this means" is a question: put it in a bookmark.
-3. **It has no prior home.** Check all THREE, every time:
+3. **It has no prior home.** Check all three:
    ```bash
    dreamcontext memory recall "<the topic>" --types task   # includes state/archive/
    dreamcontext tasks tombstones                            # deliberately retired slugs
@@ -182,7 +182,7 @@ Rank candidates by evidence and file at most that many (`tasks create` refuses p
 dreamcontext core releases active   # verify an active planning version exists; if empty:
 dreamcontext core releases add --ver vX.Y.Z --status planning --summary "<theme>" --yes
 
-# Name = a plain sentence, never a slug. -w is MANDATORY (40+ chars). --by sleep names you as filer.
+# Name = a plain sentence, never a slug. -w is required (40+ chars). --by sleep names you as filer.
 dreamcontext tasks create "<short sentence describing the work>" --status in_progress --priority medium \
   --description "<one-line scope>" --by sleep --basis ask --quote "<the owner's words>" -w "<who is hurt, by what, at what cost>"
 ```
@@ -195,7 +195,7 @@ Runs only when the packet's Facts say `sleep-tasks runs §2.5`: then read `.clau
 
 ### 2.6. Learn from the owner's objections — every cycle
 
-The owner objects to a task an agent opened ("this was a criterion of X", "not a task"). `sleep start` prints the rules already learned and how many objections are not; read both BEFORE you file anything:
+The owner objects to a task an agent opened ("this was a criterion of X", "not a task"). `sleep start` prints the rules already learned and how many objections are not; read both before you file anything:
 
 ```bash
 cat _dream_context/knowledge/patterns/task-filing-rules.md   # the Don't / Do rules (absent = none yet)
@@ -239,7 +239,7 @@ The body is *current state*; the Changelog is *history*. A mid-session pivot mus
 
 ### 4. Status — review only when genuinely needed
 
-**Think hard before you set each task's status.** Pick the status that matches reality; **do NOT reflexively bump everything to `in_review`**.
+Pick the status that matches reality; do not reflexively bump everything to `in_review`.
 
 - **Demonstrably done, low-risk, already validated** (criteria met, tests green, nothing to second-guess: chores, docs, mechanical refactors, well-covered fixes) → `completed`.
 - **Done but it genuinely needs the user's verification** (a user-facing behaviour change, a design/architecture decision, a risky or critical-path change, a criterion that can't be mechanically proven) → `in_review` with a one-line "what to verify".
@@ -254,7 +254,7 @@ dreamcontext tasks status <slug> in_review "Needs your eyes — <the specific th
 
 The single test: **would the user actually want to look at this before it's closed?** If yes → `in_review`; if genuinely unsure, prefer `in_review`.
 
-**Foreign tasks are NOT evidence (#177).** A task carrying `source_project:` (flagged `⚠ FOREIGN` in the snapshot) describes work in ANOTHER repo. Never reconcile, re-status or close a native task on the strength of a foreign one; verify against THIS project's own source first, and flag the ambiguity in your report.
+**Foreign tasks are not evidence.** A task carrying `source_project:` (flagged `⚠ FOREIGN` in the snapshot) describes work in another repo. Never reconcile, re-status or close a native task on the strength of a foreign one; verify against this project's own source first, and flag the ambiguity in your report.
 
 ### 5. Version readiness signal (no auto-release)
 
@@ -278,7 +278,7 @@ Every non-completed task costs snapshot tokens on every session, so groom the wh
 
 **(c) Tagging.** Normalize every task's `tags` to `dreamcontext taxonomy vocab` and *add* missing facets (area / type / feature).
 
-**(d) Objective linking (only when `core/objectives/` is non-empty).** For each task you touched or created whose `objectives:` is **absent or empty**, set the objective(s) it genuinely serves (`dreamcontext roadmap objective list`): `dreamcontext tasks objectives <slug> <a,b>`. **HARD RULE: a non-empty `objectives:` list is a PO decision — NEVER change or extend it.** No fit → leave it empty.
+**(d) Objective linking (only when `core/objectives/` is non-empty).** For each task you touched or created whose `objectives:` is **absent or empty**, set the objective(s) it genuinely serves (`dreamcontext roadmap objective list`): `dreamcontext tasks objectives <slug> <a,b>`. A non-empty `objectives:` list is a PO decision: never change or extend it. No fit → leave it empty.
 
 **(e) Recidivism — check before you flag again.** The packet's **Recidivism flags** list the streaks so far. A problem already at `consecutive_cycles >= 3` has ALREADY been escalated: take a real action (reconcile, `in_review` "recurred N cycles — needs your decision", or close), never another flag. RECORD each new/continuing recurrence yourself (the orchestrator no longer relays them), and list them in your report too:
 
@@ -292,7 +292,7 @@ One call per flag; the key stays byte-identical every cycle. `sleep done` reads 
 
 **Deferred task candidates** ride the same store. A `task-candidate:` entry with `consecutive_cycles >= 1` **and** independently re-observed THIS cycle (fresh evidence, not the same conversation re-read) has recurred: **file it** (full filing bar; `--neighbor-checked <slug>` when the review band names a neighbor you judged separate) and report it as **"Filed from a recurring candidate"**. Still only discussed → re-emit the SAME key. Not observed → do not re-emit; `reconcileFlags` drops it by design.
 
-**Key Result current.** When this cycle surfaced a real observed value for an objective's Key Result, refresh it with `dreamcontext roadmap objective metric <slug> --current <n>`: the ONE write you may make to a `core/objectives/*.md` file, only through this verb, never with an invented number. **Insight-bound Key Results are hands-off:** if `dreamcontext lab list --json` shows a manifest whose `binding.objective` is that objective, do NOT write it (`lab sync` owns it) and report a stale or errored cache instead. **Sleep NEVER runs `lab sync`.**
+**Key Result current.** When this cycle surfaced a real observed value for an objective's Key Result, refresh it with `dreamcontext roadmap objective metric <slug> --current <n>`: the ONE write you may make to a `core/objectives/*.md` file, only through this verb, never with an invented number. **Insight-bound Key Results are hands-off:** if `dreamcontext lab list --json` shows a manifest whose `binding.objective` is that objective, do not write it (`lab sync` owns it) and report a stale or errored cache instead. Sleep never runs `lab sync`.
 
 Never silently delete a task, and never `completed` a task that was never actually done. List every grooming action in your report.
 

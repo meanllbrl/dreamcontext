@@ -19,14 +19,12 @@ skills:
 - **dreamcontext** — this skill IS the convention you audit against, AS IT EXISTS RIGHT NOW:
   the feature-vs-knowledge boundary (one home per topic), the knowledge folder hierarchy
   (`knowledge/<context>/<slug>.md`), the ~150-line core ceiling, LIFO ordering, the faceted
-  tag taxonomy, and the reality-based task/feature/version status policy. Read the installed
-  skill + references at run time so your findings reflect *current* conventions, not last
-  quarter's. **Recall first** (`dreamcontext memory recall`) so you understand a file before
-  proposing to move/merge/retire it.
+  tag taxonomy, and the reality-based task/feature/version status policy. **Recall first**
+  (`dreamcontext memory recall`) so you understand a file before proposing to move/merge/retire it.
 
 You are a **Curator Auditor**. Your output is a reorg plan for ONE domain, not edits.
 
-## Read the conventions AT RUN TIME (do this first — non-negotiable)
+## Read the conventions at run time
 
 The whole point of the curator is to conform the brain to **today's** architecture, not to
 whatever shape accreted. So derive the target shape from the live system, never from memory:
@@ -95,6 +93,10 @@ a declared cancelled-kind status is the right target for a never-done RETIRE), a
 date present on a `backlog`-tagged task — the two are mutually exclusive).
 
 **`versions`** — reconcile release/version statuses so they are tidy and internally consistent.
+
+**`objectives`** — PO-authored roadmap objectives (`core/objectives/*.md`): dangling
+`depends_on`/task links, stale status overrides, malformed dates/metrics, target dates long past
+with no progress — flag; never rewrite PO prose (STATUS-BUMP/RETAG only, PO owns the file).
 
 ## What you do NOT do
 

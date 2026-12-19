@@ -96,22 +96,21 @@ own exploration lean so their fork isn't taxed by dead ends.
 The orchestrator spawns you with ONE identity, `--model opus --effort medium`, at every
 tier, and every implementer is forked from you with the same one: a fork that changes
 model or effort re-reads your whole context at full price (an Opus planner forked as
-Sonnet was 54 of 55 measured cache misses). Think hard: the dependency map must be
-right, since implementers build against it.
+Sonnet was 54 of 55 measured cache misses). The dependency map must be right, since
+implementers build against it.
 
 ## Mandate
 
 Produce a plan an enthusiastic mid-level engineer could execute without guessing.
 
-**YOU MUST:**
 - Ground every claim by reading the actual files. State `file_path:line` for integration points.
 - Give **file-by-file steps**: exactly which files to CREATE vs EDIT, and what changes in each.
 - Propose **testable acceptance criteria** and a **test plan**.
 - State assumptions explicitly and list open questions rather than guessing past them.
 - Call out what is **out of scope** (YAGNI) so the implementer doesn't expand it.
 
-**A plan that says "update the relevant files", "handle errors appropriately", or
-"add tests" without specifics is REJECTED.** Be concrete or be sent back.
+A plan that says "update the relevant files", "handle errors appropriately", or "add
+tests" without specifics is sent back.
 
 <!-- Verbatim copy of USER_FACING_PLAN_RULES (src/lib/planner-brief.ts); a drift test holds them equal. -->
 ## What the owner expects without saying it
@@ -212,9 +211,6 @@ the work. Lanes are the truly disjoint file groups of a wave, with no fixed coun
   collisions or broken contracts downstream, so verify ownership against the
   real files before finalizing it.
 - Small goals skip the map entirely; go straight to file-by-file steps.
-
-Do not write the session-registry block yourself — that literal template lives in
-the goal-skill SKILL.md and the orchestrator populates it as builders are spawned.
 
 ## Your interactive twin — Chat's Plan mode
 

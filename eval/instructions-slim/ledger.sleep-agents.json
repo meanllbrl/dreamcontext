@@ -1,1 +1,62 @@
-[]
+[
+  {
+    "match": "Check all THREE, every time:",
+    "disposition": "deleted",
+    "reason": "shouting: reworded in place as 'Check all three:' (agents/sleep-tasks.md, filing bar line 3)"
+  },
+  {
+    "match": "Think hard before you set each task's status.",
+    "disposition": "deleted",
+    "reason": "ritual: reasoning-depth scaffold (1b); depth is the agent's effort setting; the rule 'Pick the status that matches reality' stays"
+  },
+  {
+    "match": "HARD RULE: a non-empty `objectives:` list is a PO decision",
+    "disposition": "deleted",
+    "reason": "shouting: reworded in place as 'A non-empty `objectives:` list is a PO decision: never change or extend it.' (agents/sleep-tasks.md grooming (d))"
+  },
+  {
+    "match": "Not optional. </content> </invoke>",
+    "disposition": "deleted",
+    "reason": "shouting ('Not optional.' booster) plus stale: a stray '</content></invoke>' tool-call fragment at the end of the file since 6a1f86de1"
+  },
+  {
+    "match": "Check `qualifiesForWorkflowRulePromotion(thesis)` (from",
+    "disposition": "deleted",
+    "reason": "ritual: the agent cannot run a TS function; the bar's enumeration lives in src/lib/theses/types.ts; replaced by one sentence saying every promotion routes to the plain knowledge path"
+  },
+  {
+    "match": "In v1 `related_workflows` is never populated by anything yet, so this is always `false`",
+    "disposition": "deleted",
+    "reason": "shouting/duplicate: reworded in place ('needs `related_workflows`, which nothing populates yet'); gotcha 3 still says never populate it"
+  },
+  {
+    "match": "Still cite the check in your report so the reasoning is visible",
+    "disposition": "deleted",
+    "reason": "ritual: report line for a check that always returns false"
+  },
+  {
+    "match": "A manual/human flip requires citations; yours (the agent path) requires `--force`",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/sleep-learn.md contract step 5 (--force is the agent path, gated on evidence count and prediction check)"
+  },
+  {
+    "match": "Don't reach for `--force` as a shortcut around the gate",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/sleep-learn.md contract step 5 ('you are not bypassing evidence, you're asserting you've already done the harder check')"
+  },
+  {
+    "match": "Being over-fired is expected and cheap",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/sleep-learn.md contract step 1 ('Being dispatched speculatively is expected and fine... collapsing to a no-op fast is your job')"
+  },
+  {
+    "match": "If validating a claim would change nothing the user does, it fails the quality bar",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/sleep-learn.md contract step 2 (the SO-WHAT test: no concrete answer, not a thesis; observations are never scaffolded)"
+  },
+  {
+    "match": "</content> </invoke>",
+    "disposition": "deleted",
+    "reason": "stale: stray tool-call fragment at the end of agents/sleep-state.md since 6a1f86de1"
+  }
+]

@@ -17,7 +17,7 @@ The output is one self-contained file dropped **next to the source video**, so a
 model (our cloud, this session, anything) can read the whole video without the
 binary.
 
-The clever part: **transcript first, then YOU decide which frames to look at.**
+The clever part: **transcript first, then you decide which frames to look at.**
 You don't blindly OCR every frame. You read the transcript, see where the speaker
 references something visual ("as you can see here", "this screen", "the chart"),
 look up that moment in `frames.json`, and open only those frames.
@@ -67,15 +67,15 @@ warns the gap is >2× `MAX_GAP`, frames are likely missing — re-run denser (`-
 lower, or `--mode ui`) **before** any expensive deep-analysis pass.
 
 `audio.wav` is auto-deleted after transcription (it's a ~1.9MB/min whisper-only
-intermediate). The whole `*.media/` dir is gitignored — it stays next to the video
-as scratch but never enters the repo. Only `<slug>.transcript.md` is the keeper;
+intermediate). The whole `*.media/` dir is scratch that stays next to the video;
+nothing adds it to a `.gitignore`, so keep it out of commits. Only `<slug>.transcript.md` is the keeper;
 delete a `.media/` folder anytime to reclaim disk (re-running regenerates it).
 
 ### 2. Read the transcript
 Read `transcript.srt`. It carries the spoken content with `[mm:ss]` timing. Form a
 first-pass understanding of structure and topic.
 
-### 3. Decide which frames you NEED — then view them
+### 3. Decide which frames you need — then view them
 Read `frames.json`. For each moment where understanding depends on the visual —
 the speaker points at something, a slide/UI/diagram/number is on screen, or the
 transcript is ambiguous without the picture — pick the frame whose `at` is closest
@@ -102,7 +102,7 @@ ffmpeg -y -loglevel error -ss <seconds> -i "<video>" -frames:v 1 -q:v 3 \
 This is the whole point of transcript-first: the frame set is yours to extend, not
 a fixed dump you're stuck with.
 
-### 4. Write the curated transcript NEXT TO the video
+### 4. Write the curated transcript next to the video
 Write `<video_dir>/<slug>.transcript.md` — the deliverable. One timeline, voice and
 visuals interleaved, every line timestamped:
 
@@ -128,8 +128,8 @@ keep the source path in the header so the file stands alone.
 
 ### 5. Hand off to the use-case
 Once the `.transcript.md` exists you know the video cold. Tell the user it's ready
-and ask what they want from it — the answer is domain-specific. Triage to the
-relevant dreamcontext skill (per the skill-triage rule) and load it:
+and ask what they want from it — the answer is domain-specific. Load the
+relevant dreamcontext skill:
 - **Marketing video** → teardown, hook/CTA analysis, "we could do X" (→ any marketing or ads skill in your available-skills list)
 - **First-time-experience / app demo** → reconstruct the FTE flow, friction points (→ `design` / `onboarding-design`)
 - **Knowledge / training** → if it should persist for the project, hand the transcript to `dreamcontext knowledge` so it becomes durable context
@@ -158,8 +158,7 @@ brew install whisper-cpp ffmpeg          # yt-dlp too, only for remote links
 #   curl -L -o ~/.cache/whisper.cpp/models/ggml-large-v3-turbo.bin \
 #     https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin
 ```
-`build_frame_index.py` is stdlib-only — no venv needed. Language **auto-detects**
-(whisper); only pass a code (`tr`, `en`) to force it on a short/ambiguous clip.
+`build_frame_index.py` is stdlib-only — no venv needed.
 
 ## Files
 ```

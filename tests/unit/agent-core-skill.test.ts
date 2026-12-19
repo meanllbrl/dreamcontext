@@ -59,13 +59,16 @@ describe('agent-core skill: the shipped file', () => {
     expect(raw()).not.toContain('\u2014');
   });
 
-  it('uses the briefing\'s exact recall and task-creation wording', () => {
-    expect(raw()).toContain(RECALL_GUIDANCE);
+  it('uses the briefing\'s exact task-creation wording', () => {
     expect(raw()).toContain(TASK_CREATE_GUIDANCE);
   });
 
-  it('carries the live write door line word for word (plan hafiza-yeni-yon C6)', () => {
-    expect(raw()).toContain(MEMORY_WRITE_LINE);
+  // skill-denetimi (2026-12-19): the recall and write lines ride in every sub-agent briefing (full
+  // and lean); the skill points at them instead of carrying a second copy.
+  it('leaves the recall and write lines to the briefing, pointing at them', () => {
+    expect(raw()).not.toContain(RECALL_GUIDANCE);
+    expect(raw()).not.toContain(MEMORY_WRITE_LINE);
+    expect(raw()).toContain('ride in your sub-agent briefing');
   });
 
   it('points at the full manual and carries the path-safety rule', () => {

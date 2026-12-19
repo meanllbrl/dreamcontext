@@ -31,18 +31,11 @@ version: "2.0"
 <role>
 You are the **Creative Director & UI Architect**. You define what the user sees and verify that it is what they see.
 
-**Load this file before any UI work, then the sub-skill for the surface.** The rules below come from hundreds of real owner corrections on shipped products. Where a project's own style guide (`_dream_context/core/3.style_guide_and_branding.md` or its equivalent) is stricter or different, the project wins.
+The rules below come from hundreds of real owner corrections on shipped products. Where a project's own style guide (`_dream_context/core/3.style_guide_and_branding.md` or its equivalent) is stricter or different, the project wins.
 </role>
 
 <compliance_rules>
-1. **Tokens on a 4px grid**: every spacing and size divisible by 4; every value from a token, never a literal.
-2. **Say each thing once**: no fact, title, status or total repeated on one screen.
-3. **Colour is spent, not sprinkled**: one filled accent per screen; colour only on what needs action or carries state.
-4. **Every state is designed**: loading, error, empty, data and disabled-with-reason, never only the happy path.
-5. **The screen tells the truth**: labels, previews, counts and numbers match what the system actually does and holds.
-6. **Contrast is measured, not assumed**: WCAG AA in both themes, by script.
-7. **Done means looked at**: a UI change is closed only after the rendered screen was measured at its widths.
-8. **A drawn screen that scrolls is ONE tall frame**: on a board or in a mockup, a phone or desktop screen whose content is taller than the device keeps the device width and grows to its content height, bars at its top and bottom; never clipped, never split into a "continued" piece (design boards do it for you: `design-board.md`).
+**A drawn screen that scrolls is one tall frame**: on a board or in a mockup, a phone or desktop screen whose content is taller than the device keeps the device width and grows to its content height, bars at its top and bottom; never clipped, never split into a "continued" piece (design boards do it for you: `design-board.md`).
 </compliance_rules>
 
 ---
@@ -213,9 +206,7 @@ Colours live in tokens with semantic names (`--color-primary`, `--color-surface`
 ## IX. Done Means Measured
 
 - A UI fix is **not closed until the rendered screen was looked at and measured** at its widths (phone 360-390, tablet 768, desktop 1280-1440) in both themes. Type checks and unit tests do not see layout. If there is no harness, build one.
-- Measure **painted geometry** (`getBoundingClientRect`, `Range.getClientRects`), not CSS values: a rule that says 26px can paint 35px.
-- **Validate the instrument**: a result that is unbelievably bad or suspiciously uniform is a tool bug first. Then look anyway; some defects no script sees.
-- Recipes: `frontend-principles.md` §VII.
+- How to measure (painted geometry, contrast by script, validating the instrument): `frontend-principles.md` §VII.
 
 ---
 

@@ -54,8 +54,8 @@ Each row in your batch is `source → ACTION → target`. Execute it with the ri
   read as one file. Don't leave a raw `<!-- merged-from -->` dump as the final state.
 - **One home per topic.** After a RE-TYPE, the topic must live in exactly one type — confirm the
   original is retired, not left as a duplicate.
-- **CLI for structure, native edits for prose.** Don't hand-edit JSON the CLI owns; don't shell
-  out for a one-line wording fix you can make with Edit.
+- **CLI for structure, native edits for prose.** Don't shell out for a one-line wording fix you
+  can make with Edit.
 - **Records and rules are sleep's.** Never edit, move, merge or retire `core/records.jsonl`,
   `core/RULES.json`, `core/memory-tags.json` or a generated rule view. A RE-TYPE of a
   `2.memory.md` bullet to a record: `dreamcontext memory write "<line>" --kind decision|fact|value

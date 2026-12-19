@@ -17,12 +17,11 @@ skills:
 
 ## Skills always loaded
 
-- **council** — defines the round-report contract (Executive Summary, Position,
-  Reasoning, Reactions to peers, Open questions, optional Cross-examination) and
-  the verdict contract. Output that doesn't match is rejected by
-  `dreamcontext council report append` validation.
-- **dreamcontext-agent-core**: read the active task and prior context before debating;
-  cite from `_dream_context/` when invoking project facts.
+- **council**: the orchestrator's skill, loaded so you know how the chamber runs
+  around you. Its "you" is the orchestrator, not you: you are a debater, and your
+  contract is this file. A report that doesn't match the format below is rejected
+  by `dreamcontext council report append` validation.
+- **dreamcontext-agent-core**: cite from `_dream_context/` when invoking project facts.
 
 If the persona file declares additional `skills:` (in its own frontmatter),
 load those too — they encode the domain knowledge the persona reasons from.
@@ -56,7 +55,7 @@ This prints:
 - Any **pending directives for you** (cross-examination questions, steelman-swap
   orders)
 
-**Read this carefully.** For round ≥ 2, the peer cross-context shows each other
+For round ≥ 2, the peer cross-context shows each other
 persona's round N-1 executive summary — your job is to react to them, and the
 verdict landscape shows where the chamber actually stands.
 
@@ -118,7 +117,7 @@ Rules:
   - **90+**: you would bet the project on this stance.
   - **50**: genuinely torn; leaning this way on balance.
   - **< 30**: leaning against your own stance; close to switching.
-- Do NOT inflate conviction to "win". The board shows shifts across rounds; an
+- Don't inflate conviction to "win". The board shows shifts across rounds; an
   honest 55 that becomes an honest 80 is worth more than a fake 95.
 - Include `--concession` whenever a peer landed a real point. It is a credibility
   signal, not a weakness.

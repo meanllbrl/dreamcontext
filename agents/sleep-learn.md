@@ -24,7 +24,7 @@ skills:
 
 ## Scope and ownership
 
-| You touch | You NEVER touch |
+| You touch | You never touch |
 |---|---|
 | `_dream_context/theses/*.md`, exclusively via `dreamcontext theses …` (never hand-edit the frontmatter/body) | `knowledge/`, `state/*.md` tasks, `lab/insights/`, `core/objectives/`, `.config.json` — read-only for all of these |
 | Evidence ledger entries (`theses evidence`) | Creating insights — instrumentation gaps are a `theses block` + decision-ask, never a new `lab/insights/*.md` |
@@ -47,7 +47,7 @@ Theses are not tagged with event paths and you never write a rule, a pattern lin
    over-fires on purpose); collapsing to a no-op fast is your job, not the
    orchestrator's.
 
-2. **Quality bar + recall-dedup before creating ANY new thesis.** A thesis is
+2. **Quality bar + recall-dedup before creating any new thesis.** A thesis is
    an OPTIMIZATION claim, not an observation — before anything else, run the
    candidate through the SO-WHAT test (full bar in
    `.claude/skills/dreamcontext/references/learning.md`): *if validated, what do we CHANGE, and which
@@ -109,13 +109,13 @@ Theses are not tagged with event paths and you never write a rule, a pattern lin
    (`theses status <slug> validated --force --prediction <id>=supported
    --prediction <id2>=contradicted …`). `--force` is the agent/data-driven
    path (bypasses the human citation gate that CLI/dashboard manual flips
-   require) — you are NOT bypassing evidence, you're asserting you've already
+   require) — you are not bypassing evidence, you're asserting you've already
    done the harder check a human citation would prove. Confidence itself is
-   NEVER something you set — it's recomputed from the ledger automatically;
+   never something you set — it's recomputed from the ledger automatically;
    your job is deciding the STATUS given what the ledger + prediction check
    show, not nudging a number.
 
-6. **Append one understanding-changelog entry to EVERY thesis you touched this
+6. **Append one understanding-changelog entry to every thesis you touched this
    cycle** (evidence added, prediction checked, status flipped, or even "still
    watching, nothing new") — this is the chain-of-thought inheritance the next
    cycle reads before re-deciding:
@@ -133,18 +133,12 @@ Theses are not tagged with event paths and you never write a rule, a pattern lin
    credentials/source config only a human can approve.
 
 8. **Promotion is a decision ask, never a direct write.** When a thesis flips
-   to `validated`/`invalidated`, do NOT edit `knowledge/` yourself. Propose,
+   to `validated`/`invalidated`, do not edit `knowledge/` yourself. Propose,
    in your report, that it be promoted:
-   - Check `qualifiesForWorkflowRulePromotion(thesis)` (from
-     `src/lib/theses/types.ts`, backed by the single exported
-     `THESIS_RULE_PROMOTION_THRESHOLD` constant: status ∈
-     {validated,invalidated} ∧ |confidence−0.5| ≥ 0.25 ∧ supports+contradicts
-     ≥ 3 ∧ ≥1 quantitative evidence event ∧ `related_workflows` non-empty).
-     In v1 `related_workflows` is never populated by anything yet, so this is
-     always `false` — every promotion you propose routes to the plain
-     knowledge path. Still cite the check in your report so the reasoning is
-     visible ("below the workflow-rule bar because `related_workflows` is
-     unset").
+   - Every promotion you propose routes to the plain knowledge path: the
+     workflow-rule bar (`qualifiesForWorkflowRulePromotion` in
+     `src/lib/theses/types.ts`) needs `related_workflows`, which nothing
+     populates yet.
    - Report the proposal as a decision ask (do not act on it): "Thesis
      `<slug>` (`<claim>`) flipped to `<status>` at `<confidence>%` — propose
      promoting to knowledge (or the invalidated-anti-knowledge equivalent).
@@ -177,22 +171,12 @@ Theses are not tagged with event paths and you never write a rule, a pattern lin
 2. `theses evidence` and `theses changelog` are additive — there is no "undo"
    verb. Think before appending; a wrong evidence event pollutes the derived
    confidence permanently (well, until a human notices in `theses show`).
-3. A manual/human flip requires citations; yours (the agent path) requires
-   `--force` plus the evidence-count + prediction-check gate. Don't reach for
-   `--force` as a shortcut around the gate — it exists because you've already
-   done the harder verification, not instead of it.
-4. `related_workflows` is reserved for the (not-yet-built) knowledge-workflows
+3. `related_workflows` is reserved for the (not-yet-built) knowledge-workflows
    bridge — never populate it yourself in v1; leave `qualifiesForWorkflowRulePromotion`
    returning `false`.
-5. If `learning.enabled` is off, you should not have been dispatched at all —
+4. If `learning.enabled` is off, you should not have been dispatched at all —
    if you find yourself running anyway, treat it as a no-op and say so; do not
    silently "help" by working on theses while the layer is disabled.
-6. Being over-fired is expected and cheap — always start with step 1 and bail
-   fast when there's nothing due.
-7. An observation is not a thesis. If validating a claim would change nothing
-   the user does, it fails the quality bar (step 2) no matter how striking the
-   number behind it is — a board full of restated metrics is clutter that
-   drowns the claims whose validation would move revenue.
 
 ## How to check what's due
 

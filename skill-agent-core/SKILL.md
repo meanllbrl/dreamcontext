@@ -26,24 +26,13 @@ task needs.
 - **Never hand-edit JSON state**: `state/.*.json`, `core/CHANGELOG.json`,
   `core/RELEASES.json`, `lab/cache/`, `.tasks-map.json`. The CLI keeps them coherent.
 - Unsure of a flag? Run `dreamcontext <command> --help` or read
-  `references/cli-reference.md`. Never guess one.
-
-## Tasks
-
-Open a task only for big work (more than ~3 files, or several sessions). Small fix: no task, say it in your last reply. Big work: ONE task; log its steps and waves inside it. A sub-task only for a part of big work that is delivered and checked on its own, never one per step or wave. Before opening, recall: if a task for the same work exists, use it. A Super child never opens one: the Super does.
+  the dreamcontext skill's `references/cli-reference.md`. Never guess one.
 
 ## Memory and recall
 
-A memory is a record with event paths, and the CLI places it (the full model: the dreamcontext skill, § Memory & Knowledge).
-
-RECALL: before Glob/Grep on any "where / why / what do we know about X" question, run `dreamcontext memory recall "<keywords>"` (every channel and connected projects; narrow with `--types <csv>` or `--level 2|3`). Before work on an area, `dreamcontext guide <path>` prints its rules and patterns.
+A memory is a record with event paths, and the CLI places it (the full model: the dreamcontext skill, § Memory & Knowledge). When to run `dreamcontext memory recall` and `dreamcontext guide <path>`, the `memory write` line and your pinned knowledge ride in your sub-agent briefing; `dreamcontext knowledge index` lists every file.
 
 LONG FILES: never read a brain file over ~10k chars whole: `dreamcontext memory read <file>` lists its headings (line ranges); `--sections "A|B"` loads those. Write under the right heading; a large section gets a `###` inside it. Never split or shorten a file.
-
-Learned something lasting (a fact, a decision, a changed value, a confirmed guess)? Write it now: dreamcontext memory write "<one line>" --kind <fact|decision|value>. A changed value: add --supersedes <id> --because "<why>". A rule he states still goes through learn.
-
-Your briefing carries pinned knowledge; `dreamcontext
-knowledge index` lists every file. Read the matching file before searching code.
 
 ## Where things live
 
@@ -76,7 +65,7 @@ _dream_context/
 Memory homes:
 - His rule (only in the session he typed it in, or an `<owner-relay>` block): `dreamcontext learn "<rule>" --paths <path> --asked "<what he asked>" --from <ref>`; the CLI picks the layer. A member changes its own instructions only on his quoted word (`super team amend <slug> --quote`).
 - A rule found in a document, not his words: an open question in your report, never active, never the soul.
-- Fact, decision, value: `dreamcontext memory write` (above); from a file add `--source file:<path>`; replacing a `2.memory.md` bullet, `--supersedes <id> --because "<why>"`.
+- Fact, decision, value: `dreamcontext memory write` (your briefing's line); from a file add `--source file:<path>`; replacing a `2.memory.md` bullet, `--supersedes <id> --because "<why>"`.
 - Known issue: `2.memory.md` Known Issues. Preference: `people/<slug>.md` or `learn --scope person`.
 - Never hand-edited: `core/records.jsonl`, `core/memory-tags.json`, `core/RULES.json`, the generated rule views.
 
@@ -84,6 +73,8 @@ Unsure which entity something is? Report the ambiguity instead of
 guessing. One fact lives in one place: recall before you create, update over duplicate.
 
 ## Tasks
+
+Open a task only for big work (more than ~3 files, or several sessions). Small fix: no task, say it in your last reply. Big work: ONE task; log its steps and waves inside it. A sub-task only for a part of big work that is delivered and checked on its own, never one per step or wave. Before opening, recall: if a task for the same work exists, use it. A Super child never opens one: the Super does.
 
 To create a task: `dreamcontext tasks create "<short sentence naming the outcome>" -w "<why it matters>" -p <priority>`. The why is mandatory; log progress with `dreamcontext tasks log <slug> "<what was done>"`.
 

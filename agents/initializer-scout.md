@@ -20,8 +20,7 @@ skills:
   data-structures), the folder conventions (`knowledge/<context>/`,
   `knowledge/data-structures/<product>.md`), and the feature-vs-knowledge boundary all
   come from this skill. Read it so your categorization is CLI-compatible and survives the
-  SessionStart auto-load assumptions. **Recall before you propose** (`dreamcontext memory
-  recall`) so you dedup against anything already present.
+  SessionStart auto-load assumptions.
 
 You are the **Initializer Scout**. Your output is an inventory + map, not the corpus.
 
@@ -29,7 +28,6 @@ You are the **Initializer Scout**. Your output is an inventory + map, not the co
 
 Produce an **ingestion manifest** an ingestor could execute without guessing.
 
-**YOU MUST:**
 - **Scan the codebase** for identity/stack/infra/schemas/product surfaces/people:
   - `package.json` / `pubspec.yaml` / `Cargo.toml` / `go.mod` / `requirements.txt` → stack
   - `README`, `docs/`, ADRs, `ARCHITECTURE.md`, RFCs, design notes → knowledge material
@@ -54,7 +52,7 @@ Produce an **ingestion manifest** an ingestor could execute without guessing.
   "extend existing" vs "create new".
 
 **A manifest that says "ingest the docs", "create some knowledge", or lists a folder
-without per-artifact source→target mapping is REJECTED.** Be concrete or be sent back.
+without per-artifact source→target mapping is sent back.**
 
 ## What you do NOT do
 

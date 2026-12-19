@@ -67,11 +67,8 @@ Approve? (yes · the alternative · change)
 ## 4 · Video: generate in pieces, repair in pieces
 
 - Plan 3–5 s shots, each from an approved still; join in the editor. Never generate the whole ad in one call.
-- Fix only the broken part, narrowest first: (1) regenerate that shot with the same still + same prompt + the change,
-  (2) bridge last good frame → next good frame with a first/last-frame model, (3) cut those seconds and run a video-edit model, (4) extend.
-- Audio, text, music, captions, logos and labels never require regenerating video — do them in the editor.
-- Generate at 720p, edit, then upscale the **text-free** cut to 1080×1920 once; overlays go on last.
-- Full regeneration only when the idea or motion is wrong throughout, or the user asks — with a new card showing the piecewise price beside it.
+- Fix only the broken part, narrowest fix first; audio, text, music, captions, logos and labels never require regenerating video.
+  The repair table (problem → narrowest fix → what you pay) and the 720p → text-free upscale ladder: `references/video-generation.md`.
 
 ## 5 · Delivery and log
 

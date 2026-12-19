@@ -89,7 +89,7 @@ New formats are built on top of the kit. Write a new component only when the kit
 
 These are defaults; if the user deliberately wants something else, do that.
 
-- **Structure:** hook (first 1–3 s, one idea, big text) → body → end card. **The end card enters AFTER
+- **Structure:** hook (first 1–3 s, one idea, big text) → body → end card. **The end card enters after
   the voice-over and captions end**; it never talks over speech.
 - **Brand assets come from the user:** logo, closing video, product footage go in `public/`. Never
   generate a logo with an image model, never pull a real brand's logo from the web. If no closing video
@@ -151,13 +151,12 @@ costs model credits. So the user edits **in Studio, without rendering**. When so
 Rules:
 - **Never full-render to check.** Preview is in Studio. If a frame check is needed, grab 1–3 frames of the
   changed scene only (`--frames`). The full render happens **once**, after the user says "done".
-- **Never regenerate an existing asset.** Every project keeps a `generation.json`: each scene's prompt,
+- **Never regenerate an asset from scratch.** Every project keeps a `generation.json`: each scene's prompt,
   reference image, model, file and cost. To regenerate one scene, take its prompt from there, add only the
   requested change, pass the same reference image — the character stays consistent.
 - **New file next to the old one** (`k3-v2.mp4`). Only that `src` changes in the code. Rolling back is free.
-- **Plan card and approval before spending credits:** before every paid generation (even one scene) show a
-  plan card (scene, model, count, unit price, total, and a cheaper option that does the same job if one
-  exists) and get the user's explicit approval. The user picks the video model.
+- **Cost card and approval before spending credits:** before every paid generation (even one scene) show
+  the cost card from `image-generation-craft` §1 and get the user's explicit approval. The user picks the video model.
 - If the VO changes, recompute captions with `scripts/captions.mjs`. Shift scene timings to the new VO in
   Studio or code; don't regenerate the visuals.
 

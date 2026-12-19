@@ -41,7 +41,8 @@ finding (a knowledge file, a feedback item) at the end — but only with the use
 normal CLI. It is not a writer.
 
 **Recall is the engine; the corpus index + peer connections are the substrate.** Every wave starts
-from `dreamcontext memory recall` (BM25 + Haiku intent extraction over the curated corpus), which
+from `dreamcontext memory recall` (BM25 over the curated corpus; `--judge` adds one Haiku pass that
+keeps only the files that answer), which
 already spans readable peers and namespaces cross-vault hits `<vault>::<type>/<slug>`. You are not
 grepping a blind filesystem — you are mining a pre-indexed, cross-project brain.
 
@@ -58,7 +59,7 @@ grepping a blind filesystem — you are mining a pre-indexed, cross-project brai
 just run one `dreamcontext-explore`. Reserve the full fan-out for a genuinely large or multi-project
 tagged corpus where one agent and one answer leave the question half-answered.
 
-## Commitment ritual (do this FIRST)
+## Before you start
 
 1. **Announce**: tell the user you're running deep research — that it fans out read-only searchers
    across the whole corpus and any connected peer vaults, verifies the key claims, and ends in a
@@ -116,7 +117,8 @@ the planner and the synthesizer.
 ### Phase 4 — Adversarial verification (the gate)
 
 - For each **load-bearing claim** (the ones the answer actually rests on), dispatch a
-  `dreamcontext-explore` **verifier** whose job is to *check the claim against its cited source* —
+  `dreamcontext-explore` **verifier** with `model: opus` (checking a claim is judgment; Haiku only
+  locates) whose job is to *check the claim against its cited source* —
   open the file, confirm the source says what the claim says, and look for a more recent doc that
   supersedes it. Default to **"unverified"** when the source doesn't actually support the claim.
 - Drop or downgrade claims that don't survive. A plausible-but-uncited assertion does not enter the
@@ -157,8 +159,6 @@ A **synthesized, cited report** — never a raw hit dump. The minimum bar:
 - **Stay in the decisions/knowledge lane.** For raw code *structure* ("who calls this function?")
   the code-graph lane (graphify) owns it — deep research synthesizes curated decisions/knowledge, it
   is not an AST indexer.
-- **Scale to the corpus.** Don't fan out 10 agents at a 12-file single-project brain. Match the
-  machinery to the data.
 
 ## Relationship to the rest of dreamcontext
 
