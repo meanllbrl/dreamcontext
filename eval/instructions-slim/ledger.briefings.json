@@ -18,5 +18,10 @@
     "match": "he sees an event turn as one line: write no text there but a reply if he wrote to you",
     "disposition": "deleted",
     "reason": "talimat-yuku C2: the same rule is the Events section's first rule lines (eventsPromptRules: one line unless an awaited=owner result; no text but an awaited result, the finding before an escalated question, or a reply when he writes; each result under its <!-- re:<ref> --> with origin=)."
+  },
+  {
+    "match": "his answer, or a number he gives a member's job",
+    "disposition": "deleted",
+    "reason": "talimat-yuku C2b (2026-12-19 cut over 10ca0c092): the bullet keeps the verb, --quote and the --note rule in your words; --last, --chat <session>#<ms> from agents scorecard show, --general --job and 'his words as the note only when he dictates it' are the guide's §4 rating rows ('He rates a member's run in words', 'His answer'), one flag per row, so no single window holds the whole old sentence."
   }
 ]
