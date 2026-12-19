@@ -121,22 +121,41 @@ export function buildDenylist(o: { home: string; repo: string; store?: string; b
   if (o.store && existsSync(join(o.store, 'set.json'))) {
     const casesFile = join(o.store, 'cases.jsonl');
     const raw = existsSync(casesFile) ? readFileSync(casesFile, 'utf-8') : '';
+    const sessionsOf = new Map<string, Set<string>>();
     for (const row of raw.split('\n')) {
       if (!row.trim()) continue;
-      let c: { raw?: unknown; prior?: Array<{ text?: unknown }> };
+      let c: { id?: unknown; session?: unknown; raw?: unknown; prior?: Array<{ text?: unknown }> };
       try { c = JSON.parse(row); } catch { continue; }
+      const session = String(c.session ?? c.id ?? '');
       const texts = [c.raw, ...(Array.isArray(c.prior) ? c.prior.map((p) => p?.text) : [])];
       for (const t of texts) {
         if (typeof t !== 'string') continue;
-        for (const l of t.split('\n')) { const s = l.trim(); if (s.length >= MIN_LINE && isOwnWords(s)) lines.add(s); }
+        for (const l of t.split('\n')) {
+          const s = l.trim();
+          if (s.length < MIN_LINE || !isOwnWords(s)) continue;
+          lines.add(s);
+          let set = sessionsOf.get(s);
+          if (!set) { set = new Set(); sessionsOf.set(s, set); }
+          set.add(session);
+        }
       }
     }
+    // A line that rides into FRAME_SESSIONS or more different sessions is text the product injects
+    // into every turn (the Super briefing, a hook block), not a sentence he typed: he does not type
+    // the same 24+ character line in three sessions. His learned rules are the exception: they are
+    // injected into every session too, yet they ARE his words, and each carries its `[<id>]` mark.
+    for (const [l, set] of sessionsOf) if (set.size >= FRAME_SESSIONS && !RULE_MARK.test(l)) lines.delete(l);
     // A line the base tree already holds is public product text (a task-notification frame, a
     // pasted hook line), not his words.
     if (o.baseRef && lines.size) for (const l of publicLines(o.repo, o.baseRef, [...lines])) lines.delete(l);
   }
   return { words: [...words], lines: [...lines], patterns: [TR_MOBILE] };
 }
+
+/** A case line seen in this many different sessions is an injected frame, not typed words. */
+const FRAME_SESSIONS = 3;
+/** A learned-rule line as the snapshot injects it ends in its id: `… [ldhaczm4ik]` (also `[id, said again]`). */
+const RULE_MARK = /\[[a-z0-9]{10}(?:,[^\]]*)?\]\s*$|\[[a-z0-9]{10}[,\]…]/;
 
 /** At least this many natural-language words (letters only, 3+ letters) for a line to be his words. */
 const MIN_NATURAL_WORDS = 4;
@@ -178,6 +197,8 @@ function publicLines(repo: string, baseRef: string, candidates: readonly string[
 
 // ─── counting ───────────────────────────────────────────────────────────────
 
+/** Letters and digits only: the same sentence re-wrapped, re-quoted or split into string pieces still matches. */
+const flatten = (s: string): string => s.replace(/[^\p{L}\p{N}]+/gu, '');
 const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const wordRes = new Map<string, RegExp>();
 function wordRe(w: string): RegExp {
@@ -243,6 +264,7 @@ const shown = (label: string): string => (label.startsWith('line:') ? `a case li
  */
 export function scanLeaks(o: { repo: string; base: string; range: string; deny: Denylist; publicRef?: string }): LeakReport {
   let dump: string | null = null;
+  let flat: string | null = null;
   const publicText = (): string => {
     if (dump === null) {
       const r = spawnSync('git', ['-C', o.repo, 'grep', '-h', '-I', '--no-color', '-e', '', o.publicRef!, '--'], { encoding: 'utf-8', maxBuffer: 1 << 30, env: gitEnv() });
@@ -252,7 +274,10 @@ export function scanLeaks(o: { repo: string; base: string; range: string; deny: 
   };
   const isPublic = (token: string, inMessage = false): boolean => {
     if (!o.publicRef) return false;
-    if (token.startsWith('line:')) return publicText().includes(token.slice(5));
+    if (token.startsWith('line:')) {
+      const line = token.slice(5);
+      return publicText().includes(line) || (flat !== null || (flat = flatten(publicText())), flat.includes(flatten(line)));
+    }
     if (inMessage && token.startsWith('word:')) return wordRe(token.slice(5)).test(publicText());
     return false;
   };
@@ -482,6 +507,30 @@ describe('SG1 scanner proof', () => {
     expect(isOwnWords('<status>completed</status>')).toBe(false);
     expect(isOwnWords('const rows = readJsonl(join(store, "cases.jsonl")).filter((r) => r.half === "train");')).toBe(false);
     expect(isOwnWords('hediye paketi ödeme adımında görünmüyor, yarın sabaha kadar düzelt')).toBe(true);
+  });
+
+  it('a line injected into three or more sessions is a frame, not typed words; a learned-rule line stays, and so does a line seen in two sessions', () => {
+    const store = join(dir, 'store');
+    mkdirSync(store, { recursive: true });
+    writeFileSync(join(store, 'set.json'), '{}');
+    const frame = 'The briefing says every child question waits behind an open card';
+    const rule = '- The blue gift paper must ship before friday or the launch slips [abcde12345]';
+    const twice = 'kerem pasted this same long sentence into two different sessions once';
+    const rows = ['s1', 's2', 's3', 's4'].map((session, i) => ({
+      id: `c${i}`, session, raw: `${frame}\n${rule}\n${i < 2 ? twice : 'something else entirely different here today'}`, prior: [],
+    }));
+    writeFileSync(join(store, 'cases.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+    const d = buildDenylist({ home, repo, store });
+    expect(d.lines).toContain(rule);
+    expect(d.lines).toContain(twice);
+    expect(d.lines).not.toContain(frame);
+  });
+
+  it('with publicRef: a case line the published tree holds re-wrapped over several lines is no gain', () => {
+    writeFileSync(join(repo, 'guide.md'), 'the parcel for the blue\n  warehouse never came\n');
+    const b = commit('guide');
+    writeFileSync(join(repo, 'copy.md'), 'the parcel for the blue warehouse never came\n');
+    expect(scanLeaks({ repo, base: b, range: `${b}..HEAD`, deny, publicRef: b }).gains).toEqual([]);
   });
 
   it('reads no store lines when the store has no set.json', () => {
