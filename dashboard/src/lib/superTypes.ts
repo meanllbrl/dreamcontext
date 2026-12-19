@@ -925,7 +925,11 @@ function readPresentQueue(v: unknown): PresentQueue | undefined {
  *  (super-types-mirror.test.ts): the agenda's "Cevaplanmadı" rows read it. */
 export interface SuperOwed {
   id: string;
-  kind: 'msg' | 'result';
+  kind: 'msg' | 'result' | 'step';
+  target?: 'draft' | 'test' | 'live' | 'device';
+  where?: 'draft' | 'test' | 'live' | 'device' | 'unknown';
+  unchecked?: string;
+  card?: string;
   ref: string;
   parts?: string[];
   seq: number;
@@ -938,7 +942,7 @@ export interface SuperOwed {
   nudges: number;
   parked?: 'stop' | 'limit';
   parkedAt?: number;
-  closed?: { at: number; by: 'mark' | 'owner' | 'takeback' };
+  closed?: { at: number; by: 'mark' | 'owner' | 'takeback' | 'done' };
 }
 /** Mirrors OWED_NUDGES and OWED_PARK_MS (server types.ts). */
 export const OWED_NUDGES = 2;
@@ -966,12 +970,20 @@ export function readOwed(raw: unknown, max = 200): SuperOwed[] {
   const out: SuperOwed[] = [];
   for (const d of raw) {
     if (out.length >= max) break;
-    if (!isRecord(d) || typeof d.id !== 'string' || (d.kind !== 'msg' && d.kind !== 'result') || typeof d.ref !== 'string') continue;
+    if (!isRecord(d) || typeof d.id !== 'string' || (d.kind !== 'msg' && d.kind !== 'result' && d.kind !== 'step') || typeof d.ref !== 'string') continue;
     if (typeof d.seq !== 'number' || typeof d.at !== 'number' || typeof d.gist !== 'string' || typeof d.nudges !== 'number') continue;
     const o: SuperOwed = { id: d.id, kind: d.kind, ref: d.ref, seq: d.seq, at: d.at, gist: d.gist, nudges: d.nudges };
     if (d.parked === 'stop' || d.parked === 'limit') { o.parked = d.parked; if (typeof d.parkedAt === 'number') o.parkedAt = d.parkedAt; }
     if (Array.isArray(d.sent)) o.sent = d.sent.filter((x): x is string => typeof x === 'string');
-    if (isRecord(d.closed) && typeof d.closed.at === 'number' && (d.closed.by === 'mark' || d.closed.by === 'owner' || d.closed.by === 'takeback')) o.closed = { at: d.closed.at, by: d.closed.by };
+    if (isRecord(d.closed) && typeof d.closed.at === 'number' && (d.closed.by === 'mark' || d.closed.by === 'owner' || d.closed.by === 'takeback' || d.closed.by === 'done')) o.closed = { at: d.closed.at, by: d.closed.by };
+    // A last-step debt's place (K2), as the server sanitized it.
+    if (d.kind === 'step') {
+      const place = (v: unknown): v is NonNullable<SuperOwed['target']> => v === 'draft' || v === 'test' || v === 'live' || v === 'device';
+      if (place(d.target)) o.target = d.target;
+      if (place(d.where) || d.where === 'unknown') o.where = d.where;
+      if (typeof d.unchecked === 'string') o.unchecked = d.unchecked;
+      if (typeof d.card === 'string') o.card = d.card;
+    }
     if (typeof d.item === 'string') o.item = d.item;
     if (typeof d.child === 'string') o.child = d.child;
     out.push(o);
