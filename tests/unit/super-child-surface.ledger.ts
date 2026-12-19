@@ -151,4 +151,8 @@ export const TO_REFERENCE: readonly string[] = [
   "`--help` has the rest.",
   "no `dreamcontext window` (a card, the as",
   "in a chat tab with no `# mode:` in force",
+  // notify --owner (89ddeddd1, 17 Dec; ledgered 19 Dec, kirmizi-testler): a Super child reports to its Super,
+  // which reaches the owner; the line rides the reference for the rare child that must.
+  "something the owner must see now while h",
+  "`dreamcontext notify --owner \"<title>\" \"",
 ];

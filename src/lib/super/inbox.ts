@@ -4975,7 +4975,7 @@ export function superTurnCountsSoFar(sessionId: string): boolean {
 /**
  * The verdict of the super session's turn that ended (C3): decided once per turn end, synchronously,
  * by the first reader; every later reader of the same end gets the same answer. Not a super
- * session, or no ended turn: null.
+ * session, the main Super with its mode off, or no ended turn: null.
  */
 export function superTurnVerdict(sessionId: string): boolean | null {
   const entry = getChat(sessionId);
@@ -4986,8 +4986,11 @@ export function superTurnVerdict(sessionId: string): boolean | null {
   if (have && have.at === at) return have.counts;
   const f = noticeFactsOf(sessionId);
   if (!f) return null;
+  // Mode off: the main Super's session is an ordinary chat again, with no Super verdict (its turn
+  // is a notch row as any chat's; finishSuperTurn already skips it).
+  if (idOf(f.key) === 'main' && !superEntry(f.key).enabled) return null;
   let counts = false;
-  if (!lt.interrupted && !(idOf(f.key) === 'main' && !superEntry(f.key).enabled)) {
+  if (!lt.interrupted) {
     counts = turnCounts({ ...f, wrote: lt.wrote === true, uncounted: (r) => !refCounted(f.key, r) });
   }
   turnVerdicts.set(sessionId, { at, counts });

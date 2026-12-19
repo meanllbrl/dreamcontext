@@ -262,7 +262,10 @@
 .pdf-page-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .pdf-page:not([data-drawn]) .pdf-page-canvas { opacity: 0; }
 .pdf-page[data-drawn] .pdf-page-canvas { opacity: 1; transition: opacity 160ms ease-out; }
-.pdf-page--skeleton { animation: pdf-page-pulse 1.2s ease-in-out infinite alternate; }
+.pdf-page--skeleton {
+  animation: var(--dc-motion-status-name, pdf-page-pulse) 1.2s ease-in-out infinite alternate;
+  animation-play-state: var(--dc-motion-play, running);
+}
 @keyframes pdf-page-pulse { from { opacity: 0.55; } to { opacity: 0.9; } }
 @media (prefers-reduced-motion: reduce) {
   .pdf-page--skeleton { animation: none; }

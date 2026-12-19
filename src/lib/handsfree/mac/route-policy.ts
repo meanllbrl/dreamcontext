@@ -112,6 +112,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/handsfree/mac/tunnel/fixed': deny(MAC_ADMIN),
   'DELETE /api/handsfree/mac/tunnel/fixed': deny(MAC_ADMIN),
   'POST /api/handsfree/mac/uninstall': deny(MAC_ADMIN),
+  'POST /api/handsfree/mac/notify': deny('laptop-only: `dreamcontext notify --owner` on this Mac pushes an agent\'s notice to the phones; a phone never sends one'),
   'POST /api/admin/shutdown': deny(SERVER_ADMIN),
   // Live links: opening a public link is the owner's own click on the laptop; the list, the
   // reveal and the close stay there too (shares are this Mac's, never the phone's).

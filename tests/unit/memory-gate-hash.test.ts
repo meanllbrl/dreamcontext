@@ -168,9 +168,12 @@ describe('the import closure (class: memory-hash-coverage)', () => {
     // placement and the PreToolUse detectors are memory the hook itself serves).
     // 663 with the V1 copies (plan hafiza-v2-ayar: src/lib/memory-v1/* is the hook's own path on a
     // brain with no V2 mark, so it is memory the hook serves too).
-    // 706 on the talimat-yuku cut over 10ca0c092 (705 there): its event rules and telegram-turn block
-    // ride the hook's finished turn; ask-rules left the closure.
-    expect(n).toBeLessThan(720);
+    // 705 on the 19 Dec cut: routine posts' dynamic import of the Mac's TTS (c71cc5521) pulled the voice
+    // and phone-server layer in (+45); server/voice-speak.ts is EXCLUDEd with its reason. 654 after it
+    // (ratings, the read note, section map, owner reach: memory the hook serves). The talimat-yuku cut
+    // adds about one (its event rules and telegram-turn block ride the hook's finished turn; ask-rules
+    // left the closure).
+    expect(n).toBeLessThan(700);
   });
 });
 

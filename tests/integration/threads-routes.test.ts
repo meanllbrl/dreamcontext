@@ -80,8 +80,10 @@ beforeEach(() => {
 });
 afterEach(() => { setOwnerKey(null); setMacExposedVaults([]); _resetSuperInbox(); rmSync(projects, { recursive: true, force: true }); });
 
+// A Priority post: since okunmadi-sayisi (dd02fa3ba, owner 18 Dec) only his posts, Priority ones and
+// questions raise the unread count, and these tests are about that count and its read marks.
 function post(root: string, vaultName: string, title: string): string {
-  const e = appendPostEntry(root, '_super', { role: 'agent', title, text: 'Body of the report.' });
+  const e = appendPostEntry(root, '_super', { role: 'agent', title, text: 'Body of the report.', priority: 'priority' });
   return `${vaultName}:_super:${e.runId}`;
 }
 
