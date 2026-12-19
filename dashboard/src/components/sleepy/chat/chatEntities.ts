@@ -1581,16 +1581,21 @@ export function movesWithContent(node: Element): boolean {
 }
 
 /**
- * How far the agenda filter's settle motion (ChatPane.css, `data-thread-anim`) has moved this
- * node's row down right now, in layout px; 0 outside it. Positions are read through it so a hold
- * or a jump measured mid-motion lands where the row will rest, not where it is passing.
+ * How far a motion has moved this node down right now, in layout px; 0 outside one. Two move rows
+ * by transform: the agenda filter's settle motion (ChatPane.css, `data-thread-anim`) moves a ROW,
+ * and the keyboard's close (useAppViewport `glideFrom`, 2026-12-19) moves the whole CONTENT
+ * (`.chat-scroll-inner`) for 220 ms. Positions are read through it so a hold or a jump measured
+ * mid-motion lands where the row will rest, not where it is passing.
  */
 export function settleShiftOf(node: Element): number {
   // A measured stand-in (tests, a detached shape) has no `closest`: nothing moves it.
   if (typeof node.closest !== 'function' || typeof getComputedStyle !== 'function') return 0;
   const row = node.closest('.chat-scroll-inner[data-thread-anim] > *');
-  if (!row) return 0;
-  const t = getComputedStyle(row).transform;
+  const content = node.closest('.chat-scroll-inner');
+  return (row ? translateYOf(row) : 0) + (content ? translateYOf(content) : 0);
+}
+function translateYOf(el: Element): number {
+  const t = getComputedStyle(el).transform;
   if (!t || t === 'none') return 0;
   const m = /matrix(3d)?\(([^)]+)\)/.exec(t);
   if (!m) return 0;

@@ -143,13 +143,14 @@ body[data-phone-glass] [data-phone-cmp] .chat-cmp { padding: 6px 10px calc(env(s
    textarea and a contenteditable both get it). Owner, 2026-12-11: "klavye ile test arası mesafe var". */
 body[data-phone-glass] .window-chrome[data-keyboard='true'] .agent-surface[data-mobile] .chat-cmp,
 body[data-phone-glass] .window-chrome[data-keyboard='true'] [data-phone-cmp] .chat-cmp { padding-bottom: 0; }
-/* The keyboard is closing (`body[data-kb-closing]`, useAppViewport): the window is gliding down
-   with it, and the gap under the card grows back over the same time, instead of in one frame
-   when the viewport finally reports the close (owner 2026-12-11, "küt diye değil"). */
+/* The keyboard is closing (`body[data-kb-closing]`, useAppViewport): the window takes its
+   keyboard-down size in one write and the card slides down to it by transform, so the gap under
+   the card is back at once, inside that slide (owner 2026-12-11, "küt diye değil"). Never a
+   transition on the padding: it resized the list under it every frame (owner 2026-12-19,
+   "kapanış takılıyor"). */
 body[data-phone-glass][data-kb-closing] .window-chrome .agent-surface[data-mobile] .chat-cmp,
 body[data-phone-glass][data-kb-closing] .window-chrome [data-phone-cmp] .chat-cmp {
   padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
-  transition: padding-bottom var(--pg-dur-kb) var(--pg-ease-standard);
 }
 /* With no room under it, the card's drop shadow would be cut flat at the window's edge: keep only
    its edge lines while the keyboard is up. */

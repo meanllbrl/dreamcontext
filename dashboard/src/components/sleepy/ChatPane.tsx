@@ -20,7 +20,7 @@ import { ClaudeUpdateChatNotice } from '../settings/SystemDependencies';
 import { anchorsBySession, launchedSessionIds, withTeammates } from './chat/teammates';
 import { modelLabelFor, type ModelConfig } from '../../lib/agentComposer';
 import { usePhoneGlass } from '../../hooks/usePhoneLayout';
-import { keyboardShrink } from '../../hooks/useAppViewport';
+import { glideFrom as kbCloseGlideFrom, keyboardShrink } from '../../hooks/useAppViewport';
 import { PhoneChatInfo, openComposerModel, publishSuperDoor, usePhonePaneEvent, type PhoneChatIdentity } from '../phone/PhoneChatInfo';
 import { PendingVoiceBubbles } from './chat/PendingVoiceBubbles';
 import { usePendingVoice } from '../../lib/voice/pendingVoice';
@@ -2422,6 +2422,13 @@ export function ChatPane({
       undoPullBack(el);
       if (stickRef.current) scrollToBottom();
       else holdAnchorSteady();
+      // The keyboard closing (useAppViewport wrote the taller box once): the rows just moved down
+      // by however far the view kept its bottom edge. They are drawn where they were and slide
+      // there with the composer, on the compositor (owner 2026-12-19, "kapanış takılıyor").
+      if (was && boxH > was.h && document.body.hasAttribute('data-kb-closing') && scrollMirrorsWait()
+        && performance.now() - inputAt() >= INPUT_QUIET_MS) {
+        kbCloseGlideFrom(content, (was.bottom - was.h) - el.scrollTop);
+      }
       noteViewEdge(el);
       // Content growing below a resting view moves no offset and fires no scroll event. A view
       // that follows counts as at the end: on a phone the follow glides a few frames behind the

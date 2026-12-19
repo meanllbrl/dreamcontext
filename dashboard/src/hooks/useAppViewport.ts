@@ -103,23 +103,38 @@ export function undoPageScroll(win: Pick<Window, 'scrollX' | 'scrollY' | 'scroll
  *  2026-12-12 16:12 recording): the keys vanish in one frame and the form bar slides down in about
  *  170-200 ms; at 280 ms the composer trailed the bar and a blank band showed under it. */
 export const KEYBOARD_CLOSE_MS = 220;
-/** A cubic-bezier(x1, y1, x2, y2) easing as a function of time (0..1), solved by bisection. */
-export function bezierEase(x1: number, y1: number, x2: number, y2: number): (t: number) => number {
-  const at = (a: number, b: number, s: number) => 3 * a * s * (1 - s) ** 2 + 3 * b * s * s * (1 - s) + s ** 3;
-  return (t) => {
-    if (t <= 0) return 0;
-    if (t >= 1) return 1;
-    let lo = 0; let hi = 1; let s = t;
-    for (let i = 0; i < 24; i++) { s = (lo + hi) / 2; if (at(x1, x2, s) < t) lo = s; else hi = s; }
-    return at(y1, y2, s);
-  };
-}
-const keyboardCurve = bezierEase(0.35, 0, 0.35, 1);
+export const KEYBOARD_CLOSE_EASE = 'cubic-bezier(0.35, 0, 0.35, 1)';
+const KB_CLOSE_ANIM = 'kb-close';
 
-/** The send commit can consume an entire animation before its first paint.
- * Start at that paint, and do not skip a large part of the slide on a busy frame. */
-export function keyboardProgress(elapsed: number, delta: number): number {
-  return Math.min(KEYBOARD_CLOSE_MS, elapsed + Math.max(0, Math.min(delta, 1000 / 30)));
+/**
+ * THE CLOSE IS A MOVE, NOT A RESIZE PER FRAME (owner 2026-12-19 23:02, ScreenRecording: "açılış
+ * mükemmel, kapanış takılıyor"). The close used to grow `--app-h` on <html> every frame for 220 ms.
+ * A custom property on the root restyles the whole page, every frame resized the window and the
+ * chat list (its observer re-pinned the scroll each time), and on his iPhone each such frame took
+ * ~130 ms: the composer stood still while the keys left, then came down in six visible steps over
+ * ~0.8 s with the list jumping under it. The open never had this: it writes the box ONCE.
+ * So the close does the same: the box is written once, at its keyboard-down size, and what that
+ * moved (the composer here, the chat list in ChatPane) is drawn back where it was and slides into
+ * its new place by `transform`, which the compositor runs off the main thread.
+ *
+ * `glideFrom(el, dy)`: `el` has just been laid out `dy` px lower than it was painted; it is shown
+ * where it was, then slides home. The inline transform holds that first pose even if the first
+ * paint is late; the animation overrides it, and it is cleared once the animation is running.
+ */
+export function glideFrom(el: HTMLElement, dy: number): void {
+  if (Math.abs(dy) < 1 || typeof el.animate !== 'function') return;
+  // Reduced motion: everything lands in its new place at once, the composer and the rows alike.
+  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  const from = `translateY(${Math.round(-dy)}px)`;
+  el.style.transform = from;
+  const a = el.animate([{ transform: from }, { transform: 'none' }], { duration: KEYBOARD_CLOSE_MS, easing: KEYBOARD_CLOSE_EASE });
+  a.id = KB_CLOSE_ANIM;
+  requestAnimationFrame(() => { if (el.style.transform === from) el.style.transform = ''; });
+}
+/** The keyboard came back mid-close: every close slide stops where the layout already is. */
+function stopCloseGlides(): void {
+  const all = typeof document.getAnimations === 'function' ? document.getAnimations() : [];
+  for (const a of all) if (a.id === KB_CLOSE_ANIM) a.cancel();
 }
 
 /** A text field the keyboard is up for. */
@@ -178,52 +193,34 @@ export function useAppViewport(enabled: boolean): void {
     // THE KEYBOARD'S CLOSE (owner 2026-12-11, "klavye küt diye kapanıyor"): iOS slides the keyboard
     // down but reports the visual viewport's new height only once the slide is OVER, so the window
     // stood at the old height over a blank strip for the whole slide and then dropped in one frame.
-    // The field losing the focus is the slide's start: from there the window glides to the
-    // keyboard-down box on the keyboard's own timing, and holds it until the viewport agrees.
-    let closing: { from: AppBox; to: AppBox; last?: number; elapsed: number; frame: number; until: number } | null = null;
+    // The field losing the focus is the slide's start: there the window takes its keyboard-down box
+    // in ONE write (as the open does), what moved slides home by transform (`glideFrom`, 2026-12-19),
+    // and the box is held until the viewport agrees.
+    let closing: { until: number } | null = null;
     let holdTimer = 0;
     let flagTimer = 0;
     /** `settled`: the viewport agreed. The flag then stays a moment longer: `data-keyboard` drops
      *  in a React commit after this frame, and the composer's gap must not be 0 for a frame between. */
     const endClose = (settled = false) => {
       if (!closing) return;
-      cancelAnimationFrame(closing.frame);
       window.clearTimeout(holdTimer);
       closing = null;
       window.clearTimeout(flagTimer);
       if (settled) flagTimer = window.setTimeout(() => { if (!closing) delete flags.dataset.kbClosing; }, 300);
-      else delete flags.dataset.kbClosing;
+      else { stopCloseGlides(); delete flags.dataset.kbClosing; }
     };
     const write = () => {
       raf = 0;
       if (closing) {
-        const now = performance.now();
-        // The glide runs to its end whatever the viewport reports meanwhile (an early report would
-        // drop the window mid-slide); after it, a viewport still saying "keyboard up" is its late
-        // report, and the glide's box stands until it agrees.
-        if (closing.elapsed < KEYBOARD_CLOSE_MS && now < closing.until) return;
+        // A viewport still saying "keyboard up" is its late report: the keyboard-down box stands
+        // until it agrees (an early write would lift the window back over the sliding keys).
         const stillUp = readKeyboard(window).up;
-        if (stillUp && now < closing.until) return;
+        if (stillUp && performance.now() < closing.until) return;
         // Settled down: the flag outlives data-keyboard. Still up (it came back): drop it now.
         endClose(!stillUp);
       }
       shown = measure(false);
       put(shown);
-    };
-    const glide = (now: number) => {
-      if (!closing) return;
-      closing.elapsed = keyboardProgress(closing.elapsed, now - (closing.last ?? now));
-      closing.last = now;
-      const p = keyboardCurve(closing.elapsed / KEYBOARD_CLOSE_MS);
-      const { from, to } = closing;
-      const h = from.h + (to.h - from.h) * p;
-      const top = from.top + (to.top - from.top) * p;
-      // `--app-bottom` places a fixed layer against the layout viewport AS IT IS NOW: on a Home
-      // Screen app iOS keeps it short by the keyboard until its late report, so it is read per frame.
-      const box = { h, top, bottom: window.innerHeight - (top + h) };
-      put(box);
-      if (p < 1) closing.frame = requestAnimationFrame(glide);
-      else { shown = box; schedule(); }
     };
     const onFocusOut = (e: FocusEvent) => {
       // Focus moving to another field keeps the keyboard; only a real close glides.
@@ -231,10 +228,16 @@ export function useAppViewport(enabled: boolean): void {
       endClose();
       const to = measure(true);
       if (Math.abs(to.h - shown.h) < 1 && Math.abs(to.top - shown.top) < 1) return;
-      flags.dataset.kbClosing = '';
       const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-      closing = { from: shown, to, elapsed: reduced ? KEYBOARD_CLOSE_MS : 0, frame: 0, until: performance.now() + 1200 };
-      closing.frame = requestAnimationFrame(glide);
+      // Where each visible composer card is painted now, read before the one write moves it.
+      const cards = reduced ? [] : Array.from(document.querySelectorAll<HTMLElement>('.chat-cmp-card'))
+        .filter((c) => c.getClientRects().length > 0);
+      const before = cards.map((c) => c.getBoundingClientRect().top);
+      flags.dataset.kbClosing = '';
+      shown = to;
+      put(to);
+      closing = { until: performance.now() + 1200 };
+      cards.forEach((c, i) => glideFrom(c, c.getBoundingClientRect().top - before[i]));
       // A viewport that never reports the close (no event comes) is read again once the hold ends.
       window.clearTimeout(holdTimer);
       holdTimer = window.setTimeout(schedule, 1250);
@@ -243,6 +246,8 @@ export function useAppViewport(enabled: boolean): void {
     const onFocusIn = (e: FocusEvent) => {
       if (!typesText(e.target)) return;
       if (closing) { endClose(); schedule(); }
+      // The keyboard is coming back: a close slide still running (the viewport agreed early) stops.
+      stopCloseGlides();
       // A field again inside the flag's tail: the keyboard is coming up, its gap is 0 from now.
       window.clearTimeout(flagTimer);
       delete flags.dataset.kbClosing;

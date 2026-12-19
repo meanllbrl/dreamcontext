@@ -2719,7 +2719,7 @@ describe('contentTopOf: a row\'s start in scroll pixels', () => {
 
   it('a row passing through the agenda filter\'s settle motion is read where it will rest', () => {
     // The motion moves the row 8px down at its start (ChatPane.css chat-thread-settle-*).
-    const moving = { getBoundingClientRect: () => box(172, 10), closest: () => ({}) } as unknown as Element;
+    const moving = { getBoundingClientRect: () => box(172, 10), closest: (s: string) => (s.includes('data-thread-anim') ? {} : null) } as unknown as Element;
     const still = { getBoundingClientRect: () => box(164, 10), closest: () => null } as unknown as Element;
     vi.stubGlobal('getComputedStyle', () => ({ transform: 'matrix(1, 0, 0, 1, 0, 8)' }));
     try {
@@ -2732,3 +2732,19 @@ describe('contentTopOf: a row\'s start in scroll pixels', () => {
   });
 });
 
+
+describe('a row is read where it rests while the keyboard close slides the whole content', () => {
+  const box = (top: number, height: number) => ({ top, height }) as DOMRect;
+  const scroller = { offsetHeight: 500, scrollTop: 7000, getBoundingClientRect: () => box(100, 500) } as unknown as HTMLElement;
+  it('the content\'s own translateY (useAppViewport glideFrom) is taken out', () => {
+    // The slide draws the content 240 px higher at its start.
+    const sliding = { getBoundingClientRect: () => box(164 - 240, 10), closest: (s: string) => (s === '.chat-scroll-inner' ? {} : null) } as unknown as Element;
+    vi.stubGlobal('getComputedStyle', () => ({ transform: 'matrix(1, 0, 0, 1, 0, -240)' }));
+    try {
+      expect(settleShiftOf(sliding)).toBe(-240);
+      expect(contentTopOf(sliding, scroller)).toBe(7064);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

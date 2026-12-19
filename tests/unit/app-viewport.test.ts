@@ -4,16 +4,8 @@
  * screen edge in both Home Screen installs, and right on the keyboard when it is up.
  */
 import { describe, it, expect } from 'vitest';
-import { appBox, bezierEase, boxShrinkOf, keyboardGapOf, undoPageScroll, keyboardProgress, KEYBOARD_CLOSE_MS } from '../../dashboard/src/hooks/useAppViewport.js';
-
-it('a delayed paint cannot spend the whole keyboard close in one frame', () => {
-  let elapsed = keyboardProgress(0, 0);
-  expect(elapsed).toBe(0);
-  elapsed = keyboardProgress(elapsed, 400);
-  expect(elapsed).toBeLessThan(KEYBOARD_CLOSE_MS / 5);
-  for (let i = 0; i < 15; i++) elapsed = keyboardProgress(elapsed, 16);
-  expect(elapsed).toBe(KEYBOARD_CLOSE_MS);
-});
+import { readFileSync } from 'node:fs';
+import { appBox, boxShrinkOf, glideFrom, keyboardGapOf, undoPageScroll, KEYBOARD_CLOSE_EASE, KEYBOARD_CLOSE_MS } from '../../dashboard/src/hooks/useAppViewport.js';
 
 // iPhone Pro: 874 pt tall, a 62 pt top safe area.
 const S = 874;
@@ -98,21 +90,66 @@ describe('undoPageScroll', () => {
   });
 });
 
-// The keyboard's close is followed on its own curve (owner 2026-12-11, "küt diye değil").
-describe('bezierEase', () => {
-  const ease = bezierEase(0.4, 0, 0.2, 1);
-  it('starts at 0, ends at 1 and never goes back', () => {
-    expect(ease(0)).toBe(0);
-    expect(ease(1)).toBe(1);
-    let last = 0;
-    for (let t = 0.05; t < 1; t += 0.05) { const v = ease(t); expect(v).toBeGreaterThanOrEqual(last); last = v; }
+
+// The close is ONE box write and a compositor slide (owner 2026-12-19, "kapanış takılıyor": a
+// per-frame `--app-h` restyled the page and resized the list every frame, ~130 ms each on his iPhone).
+describe('the keyboard close', () => {
+  const src = readFileSync('dashboard/src/hooks/useAppViewport.ts', 'utf8');
+  it('never animates the window box frame by frame', () => {
+    expect(src).not.toMatch(/requestAnimationFrame\(glide\)/);
+    const close = src.slice(src.indexOf('const onFocusOut'), src.indexOf('const onFocusIn'));
+    expect(close.match(/put\(/g)).toHaveLength(1);
+    expect(close).toContain('glideFrom(c,');
   });
-  it('starts gently and lands softly', () => {
-    expect(ease(0.1)).toBeLessThan(0.1);
-    expect(ease(0.9)).toBeGreaterThan(0.9);
-    expect(ease(0.5)).toBeGreaterThan(0.6);
+  it('the list rows ride the same slide', () => {
+    const pane = readFileSync('dashboard/src/components/sleepy/ChatPane.tsx', 'utf8');
+    expect(pane).toMatch(/data-kb-closing[\s\S]{0,200}kbCloseGlideFrom\(content, \(was\.bottom - was\.h\) - el\.scrollTop\)/);
   });
-  it('is linear for a linear curve', () => {
-    expect(bezierEase(0, 0, 1, 1)(0.3)).toBeCloseTo(0.3, 3);
+  it('the gap under the card never transitions (it resized the list every frame)', () => {
+    const css = readFileSync('dashboard/src/components/phone/phoneChat.css', 'utf8');
+    expect(css).not.toMatch(/transition:\s*padding-bottom/);
+  });
+
+  const fakeEl = () => {
+    const calls: { frames: Keyframe[]; opts: KeyframeAnimationOptions }[] = [];
+    const el = { style: { transform: '' }, animate: (frames: Keyframe[], opts: KeyframeAnimationOptions) => { calls.push({ frames, opts }); return { id: '' }; } };
+    return { el: el as unknown as HTMLElement, calls };
+  };
+  const g = globalThis as { requestAnimationFrame?: (cb: () => void) => number };
+  it('glideFrom draws the element where it was and slides it home on the keyboard curve', () => {
+    const before = g.requestAnimationFrame;
+    const queued: (() => void)[] = [];
+    g.requestAnimationFrame = (cb) => { queued.push(cb); return 1; };
+    try {
+      const { el, calls } = fakeEl();
+      glideFrom(el, 240);
+      expect(el.style.transform).toBe('translateY(-240px)');
+      expect(calls).toHaveLength(1);
+      expect(calls[0].frames).toEqual([{ transform: 'translateY(-240px)' }, { transform: 'none' }]);
+      expect(calls[0].opts).toEqual({ duration: KEYBOARD_CLOSE_MS, easing: KEYBOARD_CLOSE_EASE });
+      queued.forEach((f) => f());
+      expect(el.style.transform).toBe('');
+    } finally { g.requestAnimationFrame = before; }
+  });
+  it('glideFrom leaves an element that did not move alone', () => {
+    const { el, calls } = fakeEl();
+    glideFrom(el, 0.4);
+    expect(calls).toHaveLength(0);
+    expect(el.style.transform).toBe('');
+  });
+});
+
+describe('the keyboard close, reviewed', () => {
+  it('glideFrom does nothing under reduced motion (the list and the composer land together)', () => {
+    const g = globalThis as { window?: unknown };
+    const before = g.window;
+    g.window = { matchMedia: (q: string) => ({ matches: q.includes('reduce') }) };
+    try {
+      const calls: unknown[] = [];
+      const el = { style: { transform: '' }, animate: () => { calls.push(1); return { id: '' }; } } as unknown as HTMLElement;
+      glideFrom(el, 300);
+      expect(calls).toHaveLength(0);
+      expect(el.style.transform).toBe('');
+    } finally { g.window = before; }
   });
 });
