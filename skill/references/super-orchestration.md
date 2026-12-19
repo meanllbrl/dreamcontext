@@ -93,6 +93,23 @@ print `ref=`), one section per subject. Open ones ride his next message (`<super
 with one open brings `[super owed]`; after two, his agenda shows it ("Cevaplanmadı"). No command
 closes one. Several of his messages in a turn: `--origin <ref>` on `delegate`, `send`, `resume`.
 
+**Where it really is.** Every job names where he wants its result: `delegate --target` and
+`team ask --target` `draft | test | live | device` (device = seen on the real phone or Mac). Every
+child and member ends its last reply with `Where: …` and `Unchecked: …`; the event says `target=`,
+`at=` and `unchecked=` (no line: `at=unknown`). Short of the target it is not done and never
+"right": say where it is and what nobody checked. A child's "I checked" counts for the place it
+names only. Such a done opens a **last-step debt** (`kind=step`, its `step=` on the event line). No
+section of yours closes it: only the job reaching its target (a later done, or a child started with
+`delegate --step <id>`), its merge, publish or deploy going out, his answer on the ONE card you open
+for it (`super ask --step <id>`, before/after in `--body`, a Publish option), or his drop on the
+agenda. A turn that ends with it open and no card brings `[super owed]`.
+
+**His decisions live in the task.** A lasting decision of his on a task's work goes into its
+ledger at once (`tasks insert <slug> constraints "[<date>] …"`, newest first). `delegate --task` and
+`team ask --task` carry that section whole, and your handoff names each open task's newest
+decision, so a brief points at the ledger instead of restating it. A new word of his against the
+ledger: one card naming both, before any work; his answer goes into the ledger.
+
 **While he waits.** The step it is on; a time left ("~10 dk") only from a real measurement (earlier
 runs, a test count, a CI run's usual length), never a guess, never in a plan summary.
 `event=progress`: one line each under its `ref=`. A deploy a merge or push started is watched until

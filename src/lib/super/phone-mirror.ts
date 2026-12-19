@@ -542,7 +542,7 @@ export interface SuperDigest {
   names: Record<string, string>;
   /** The OPEN debts (owed.ts), so the phone draws "Cevaplanmadı" the way the desktop does. The
    *  phone only reads them: no drop door is there. */
-  owed: Array<{ id: string; kind: 'msg' | 'result'; ref: string; seq: number; at: number; gist: string; nudges: number; parked?: 'stop' | 'limit'; parkedAt?: number;
+  owed: Array<{ id: string; kind: 'msg' | 'result' | 'step'; ref: string; seq: number; at: number; gist: string; nudges: number; parked?: 'stop' | 'limit'; parkedAt?: number;
     /** A result's job (ajanda-filtre C5: the owed row's thread). */
     child?: string }>;
   /** The rows in Later now (task bekleyen-sonra C5): the phone leaves the pad lines among them out
@@ -659,8 +659,8 @@ export function superDigest(state: SuperDigestSource, opts: { titles?: DigestTit
     const name = childDigestName(state, sid);
     if (name) names[sid] = name;
   }
-  const owed = (state.owed ?? []).filter((d) => d.closed === undefined && (d.kind === 'msg' || d.kind === 'result')).slice(-DIGEST_MAX_OWED).map((d) => ({
-    id: digestText(d.id, 12), kind: d.kind as 'msg' | 'result', ref: digestText(d.ref, 6), seq: d.seq, at: d.at, gist: digestText(d.gist, DIGEST_MAX_OWED_GIST), nudges: d.nudges,
+  const owed = (state.owed ?? []).filter((d) => d.closed === undefined && (d.kind === 'msg' || d.kind === 'result' || d.kind === 'step')).slice(-DIGEST_MAX_OWED).map((d) => ({
+    id: digestText(d.id, 12), kind: d.kind as 'msg' | 'result' | 'step', ref: digestText(d.ref, 6), seq: d.seq, at: d.at, gist: digestText(d.gist, DIGEST_MAX_OWED_GIST), nudges: d.nudges,
     ...(d.parked === 'stop' || d.parked === 'limit' ? { parked: d.parked, ...(typeof d.parkedAt === 'number' ? { parkedAt: d.parkedAt } : {}) } : {}),
     ...(typeof d.child === 'string' && d.child ? { child: digestText(d.child, 80) } : {}),
   }));

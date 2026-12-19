@@ -36,6 +36,7 @@ import { disableSuper } from '../../src/lib/super/handover.js';
 import { resetCapacityForTests } from '../../src/lib/super/capacity.js';
 import { DEV_SERVER_LINE, handleSuperVerb, startOrigin } from '../../src/server/routes/super.js';
 import { deliverSuperResult, mintWindowToken, resetWindowControl } from '../../src/lib/window-control.js';
+import { whereBriefLine } from '../../src/lib/super/where.js';
 
 let dir: string;
 let root: string;
@@ -212,7 +213,7 @@ describe('delegate --from', () => {
     expect(r.status).toBe(200);
     expect(result(r)).toMatchObject({ sessionId: CHILD_SID, from: id });
     // Exactly as kept, behind the delivery preamble every delegated child gets (jarvis K10).
-    expect(commands()[0].args).toMatchObject({ prompt: `${DEV_SERVER_LINE}\n\nPooled job.` });
+    expect(commands()[0].args).toMatchObject({ prompt: `${DEV_SERVER_LINE}\n\nPooled job.\n\n${whereBriefLine(undefined)}` });
     const s = await readSuperState(root);
     expect(s.pool).toEqual([]);
     expect(s.children[CHILD_SID]).toMatchObject({ row: 'working' });

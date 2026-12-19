@@ -21,7 +21,9 @@ import { handoffKey, writeHandoffRecord, type HandoffRecord } from '../../lib/co
 import { superHandoffContext } from '../../lib/super/handoff-task.js';
 import { briefState } from '../../lib/super/state-brief.js';
 import { buildAskBody, collectOption, showBody, type AskCliOpts } from '../../lib/super/ask-cli.js';
-import { SUPER_HANDOFF_REL, renderSuperHandoffEntry, superHandoffTask, writeSuperHandoff } from '../../lib/super/handoff-file.js';
+import { SUPER_HANDOFF_REL, liveTaskSlugs, renderSuperHandoffEntry, superHandoffTask, writeSuperHandoff } from '../../lib/super/handoff-file.js';
+import { handoffTaskLines } from '../../lib/super/task-decisions.js';
+import { superStatePath } from '../../lib/super/store.js';
 import { locateHandoffSession, writeHandoffArtifacts } from './handoff-artifacts.js';
 
 /**
@@ -281,20 +283,22 @@ export function registerSuperCommand(program: Command): void {
     .option('--worktree <repo>', 'Give it its own worktree of this linked repo, on branch super/<slug>')
     .option('--slug <slug>', 'The worktree and branch name (a-z, 0-9, -)')
     .option('--base <ref>', 'The commit the worktree starts from (default: the repo\'s HEAD)')
-    .option('--task <slug>', 'Link its row to this task (state/<slug>.md)')
+    .option('--task <slug>', 'Link its row to this task (state/<slug>.md); the task\'s "Constraints & Decisions" section (the owner\'s decision ledger) rides the brief whole')
+    .option('--target <place>', 'Where the owner wants the result: draft | test | live | device (seen on the real phone or Mac). A done short of it opens a last-step debt only the step itself, his card answer or his drop closes')
+    .option('--step <owed id>', 'The last-step debt (kind=step, o<n>) this job carries out: its done at that debt\'s target closes it')
     .option('--mcp <names>', 'The MCP servers the job depends on, comma-separated (`super state` lists them), checked to exist and to be signed in; every child starts with the project\'s whole MCP set anyway')
     .option('--tool <tool>', 'The tool the child runs on: claude, codex or antigravity. Defaults to codex in a Codex chat, otherwise claude')
     .option('--job <kind>', 'sleep: the brain-sleep child; the only delegated child that may run `sleep start`')
     .option('--fast', 'With --worktree: a one-screen look or copy job with nothing on the never-list (price, shown amount, payment, paywall, trial, A/B, redirect, analytics, auth, data, endpoint, store): one short read and a before and an after screenshot. The diff still decides; money never takes it. The fast lane takes at most TWO browser runs (before and after) and refuses more: a brief that asks for /verify, a browser script or a recording must use --full, not --fast. A fast child the lane refuses ends its turn naming the step; answer with `super update <child> --full`')
     .option('--full', 'With --worktree: the owner asked for full verification (tam doğrula); the whole chain whatever the diff');
-  type JobOpts = { prompt?: string; brief?: string; mode: string; model?: string; effort?: string; risk?: string; ownerWords?: string; worktree?: string; slug?: string; base?: string; task?: string; mcp?: string; tool?: string; job?: string; fast?: boolean; full?: boolean };
+  type JobOpts = { prompt?: string; brief?: string; mode: string; model?: string; effort?: string; risk?: string; ownerWords?: string; worktree?: string; slug?: string; base?: string; task?: string; target?: string; step?: string; mcp?: string; tool?: string; job?: string; fast?: boolean; full?: boolean };
   /** The lane flags, checked here: both together, or either without a worktree, is a usage error. */
   const laneOf = (o: JobOpts): { laneIntent?: 'fast' | 'full' } | { error: string } => {
     if (o.fast && o.full) return { error: '--fast and --full together: pick one' };
     if ((o.fast || o.full) && !o.worktree) return { error: '--fast and --full need --worktree: the lane lives in the worktree' };
     return o.fast ? { laneIntent: 'fast' } : o.full ? { laneIntent: 'full' } : {};
   };
-  const jobBody = (o: JobOpts) => { const lane = laneOf(o); return { prompt: o.prompt, brief: o.brief, mode: o.mode, model: o.model, effort: o.effort, ...(o.risk !== undefined ? { risk: o.risk } : {}), ...(o.ownerWords !== undefined ? { ownerWords: o.ownerWords } : {}), worktree: o.worktree, slug: o.slug, base: o.base, task: o.task, mcp: o.mcp, tool: o.tool ?? inheritedJobTool(), ...(o.job !== undefined ? { job: o.job } : {}), ...('laneIntent' in lane ? lane : {}) }; };
+  const jobBody = (o: JobOpts) => { const lane = laneOf(o); return { prompt: o.prompt, brief: o.brief, mode: o.mode, model: o.model, effort: o.effort, ...(o.risk !== undefined ? { risk: o.risk } : {}), ...(o.ownerWords !== undefined ? { ownerWords: o.ownerWords } : {}), worktree: o.worktree, slug: o.slug, base: o.base, task: o.task, ...(o.target !== undefined ? { target: o.target } : {}), ...(o.step !== undefined ? { step: o.step } : {}), mcp: o.mcp, tool: o.tool ?? inheritedJobTool(), ...(o.job !== undefined ? { job: o.job } : {}), ...('laneIntent' in lane ? lane : {}) }; };
 
   job(s.command('delegate')
     .description(`Start a child chat in THIS project and open its card; returns its session id. At the cap (${MAX_LIVE_CHILDREN} live children, the only limit), the job is kept in the pool (\`held\`). With --worktree/--slug, refused (\`worktree_busy\`, naming the child) while a live child already works in that worktree`)
@@ -481,8 +485,12 @@ export function registerSuperCommand(program: Command): void {
     .option('--effort <level>', 'This job only: low | medium | high | xhigh | max')
     .option('--light', 'A small read-only job: the run gets read tools only (no command, write, send or web tool; MCP tools only those the agent names in read_tools:), skips the member\'s start-up reading, and defaults to haiku at low effort')
     .option('--origin <ref>', ORIGIN_HELP)
-    .action((member: string, job: string, o: { brief?: string; origin?: string; model?: string; effort?: string; light?: boolean }) => run('team-ask', {
+    .option('--target <place>', 'Where the owner wants the result: draft | test | live | device; a done short of it opens a last-step debt')
+    .option('--task <slug>', 'The task this job works for: its "Constraints & Decisions" section (the owner\'s decision ledger) rides the job whole')
+    .action((member: string, job: string, o: { brief?: string; origin?: string; model?: string; effort?: string; light?: boolean; target?: string; task?: string }) => run('team-ask', {
       member, text: job, brief: o.brief,
+      ...(o.target !== undefined ? { target: o.target } : {}),
+      ...(o.task !== undefined ? { task: o.task } : {}),
       ...(o.origin !== undefined ? { origin: o.origin } : {}),
       ...(o.model !== undefined ? { model: o.model } : {}),
       ...(o.effort !== undefined ? { effort: o.effort } : {}),
@@ -678,10 +686,11 @@ export function registerSuperCommand(program: Command): void {
     .option('--show <cards...>', 'The cards the Mac stage presents with the question (default: the pictures its option previews\' <img src> point at; nothing else is guessed, so name a picture you opened before with --show); the server presents them and puts them back after his answer. The phone app has no stage: what he must read to answer goes in --body too')
     .option('--no-show', 'Present no cards with the question')
     .option('--for <item|owner>', FOR_HELP)
-    .action((text: string | undefined, o: AskCliOpts & { for?: string }) => {
+    .option('--step <owed id>', 'The last-step debt (kind=step) this card asks him about: his answer, whatever he picks, closes it; while the card waits on him the debt does not nudge you')
+    .action((text: string | undefined, o: AskCliOpts & { for?: string; step?: string }) => {
       let body: Record<string, unknown>;
       try { body = buildAskBody(text, o); } catch (err) { usage((err as Error).message); return; }
-      return run('ask', o.for !== undefined ? { ...body, for: o.for } : body);
+      return run('ask', { ...body, ...(o.for !== undefined ? { for: o.for } : {}), ...(o.step !== undefined ? { step: o.step } : {}) });
     });
 
   s.command('merge <children...>')
@@ -731,6 +740,18 @@ export function registerSuperCommand(program: Command): void {
     .action((child: string) => run('worktree-remove', { child }));
 }
 
+/** K3: each open task the Super's live jobs run for, with its newest decision (main's record; a
+ *  member's Super names none). Never throws: no record, no lines. */
+function handoffTasks(root: string, superId: string): string[] {
+  if (superId !== 'main') return [];
+  try {
+    const p = superStatePath(root);
+    const st = lstatSync(p, { throwIfNoEntry: false });
+    if (!st || !st.isFile() || st.isSymbolicLink()) return [];
+    return handoffTaskLines(root, liveTaskSlugs(JSON.parse(readFileSync(p, 'utf-8'))));
+  } catch { return []; }
+}
+
 /** `super handoff`: the gate, then the file, the record, the digest and the log — in that order,
  *  and nothing at all while a part is missing or this is not the handed-over super session. */
 export function superHandoff(noteParts: string[], opts: HandoffFields, env: NodeJS.ProcessEnv = process.env): void {
@@ -750,7 +771,7 @@ export function superHandoff(noteParts: string[], opts: HandoffFields, env: Node
   }
   const now = new Date();
   try {
-    writeSuperHandoff(root, [renderSuperHandoffEntry(now.toISOString(), opts, noteParts.join(' '))], now, ctx.superId ?? 'main');
+    writeSuperHandoff(root, [renderSuperHandoffEntry(now.toISOString(), opts, noteParts.join(' '), handoffTasks(root, ctx.superId ?? 'main'))], now, ctx.superId ?? 'main');
   } catch (err) {
     error(`Handoff refused: the handoff file could not be written (${(err as Error).message}). Retry in a moment.`);
     process.exitCode = 1;

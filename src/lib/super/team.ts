@@ -14,6 +14,7 @@ import { countEvent, newQueueId } from './inbox.js';
 import { makeRoom } from './room.js';
 import { owedClock } from './owed.js';
 import { memberTeamCardId, superEntry, superIdOfMember } from './store.js';
+import { parseWhere, whereFields, type Where } from './where.js';
 
 /**
  * A team job that is a `request` in the member's own Super (plan-r10 1, Wave 2): its card and
@@ -777,17 +778,10 @@ export function teamItemLines(contextRoot: string, vault: string, s: Pick<SuperS
   if (asked) lines.push(wrapUntrusted(vault, `Question: ${firstLine(asked.question, 300)}`));
   const lastLine = q.kind === 'question' ? teamJobLive(contextRoot, job, live).lastLine : row.lastLine;
   if (q.kind === 'done') {
-    // The answer itself, so the super can relay it without a second call: the member's final post
-    // first (an answered question's resolution line leads when that is how it ended).
-    let answer = q.posts?.upto ? itemPosts(contextRoot, s, job, q.posts) : q.posts?.after ? '' : teamJobAnswer(contextRoot, job, live);
-    if (q.partial) { if (answer) lines.push(...answerLines(vault, job, answer)); return lines; }
-    // A run's final message is in its document, never a post: it leads, so no post cuts it out.
-    // The resumed turn said its all in earlier events: the first turn's document is not news.
-    const staleDoc = q.posts?.after !== undefined && !answer && jobQuestions(contextRoot, job, live).some((x) => x.state === 'answered');
-    if (job.jobKind === 'run' && !staleDoc) answer = withDocument(contextRoot, job, live, answer);
-    if (q.posts?.after && !answer && !end.lastLine) { lines.push('  (No new answer: what it said reached you in an earlier event.)'); return lines; }
-    if (end.lastLine && !answer.includes(end.lastLine)) answer = answer ? `${end.lastLine}\n\n${answer}` : end.lastLine;
-    if (!answer) answer = lastLine;
+    const answer = doneAnswer(contextRoot, s, job, q, live, end, lastLine);
+    if (answer === null) { lines.push('  (No new answer: what it said reached you in an earlier event.)'); return lines; }
+    // Where it stands against its target (K1): read from the WHOLE answer, never the cut excerpt.
+    if (!q.partial) { const w = whereFields(job.target, parseWhere(answer)); if (w) lines[0] = `${lines[0]}${w}`; }
     if (answer) lines.push(...answerLines(vault, job, answer));
     return lines;
   }
@@ -795,6 +789,34 @@ export function teamItemLines(contextRoot: string, vault: string, s: Pick<SuperS
   // A stuck claimed the posts it ended on: they are delivered here or never.
   if (q.kind === 'stuck' && q.posts?.upto) lines.push(...answerLines(vault, job, itemPosts(contextRoot, s, job, q.posts)));
   return lines;
+}
+
+/**
+ * A team `done` item's whole answer, so the super can relay it without a second call: the member's
+ * final post first (an answered question's resolution line leads when that is how it ended). Null:
+ * a resumed turn that said nothing new. Shared by the event line and the step check (K1, K2).
+ */
+function doneAnswer(contextRoot: string, s: Pick<SuperState, 'team'>, job: SuperTeamJob, q: SuperQueueItem, live: LiveSayJob | null, end: ReturnType<typeof teamJobEnding>, lastLine: string): string | null {
+  let answer = q.posts?.upto ? itemPosts(contextRoot, s, job, q.posts) : q.posts?.after ? '' : teamJobAnswer(contextRoot, job, live);
+  if (q.partial) return answer;
+  // A run's final message is in its document, never a post: it leads, so no post cuts it out.
+  // The resumed turn said its all in earlier events: the first turn's document is not news.
+  const staleDoc = q.posts?.after !== undefined && !answer && jobQuestions(contextRoot, job, live).some((x) => x.state === 'answered');
+  if (job.jobKind === 'run' && !staleDoc) answer = withDocument(contextRoot, job, live, answer);
+  if (q.posts?.after && !answer && !end.lastLine) return null;
+  if (end.lastLine && !answer.includes(end.lastLine)) answer = answer ? `${end.lastLine}\n\n${answer}` : end.lastLine;
+  return answer || lastLine;
+}
+
+/** Where a finished team job's answer says its result stands (K1): its status lines, read whole.
+ *  Null for anything but a final done. */
+export function teamDoneWhere(contextRoot: string, s: Pick<SuperState, 'team'>, q: SuperQueueItem): Where | null {
+  const job = s.team.find((j) => j.id === q.team);
+  if (!job || q.kind !== 'done' || q.partial) return null;
+  if (job.request) return parseWhere(q.text ?? '');
+  const live = liveSource ? liveSource(contextRoot, job) : null;
+  const row = teamJobStatus(contextRoot, job, live);
+  return parseWhere(doneAnswer(contextRoot, s, job, q, live, teamJobEnding(contextRoot, job, live), row.lastLine) ?? '');
 }
 
 /** The posts one item delivers: its last first, as `teamJobAnswer` reads a whole answer. */
@@ -822,6 +844,7 @@ function requestJobLines(contextRoot: string, vault: string, s: Pick<SuperState,
   }
   // Its watch concluded it (the member left the AI Team): the server's own line, nothing to fence.
   if (q.kind === 'stuck' && job.concluded) lines.push(`  ${CONCLUDED_LINES[job.concluded]} The job is closed; nothing more will come of it.`);
+  if (q.kind === 'done' && !q.partial) { const w = whereFields(job.target, parseWhere(q.text ?? '')); if (w) lines[0] = `${lines[0]}${w}`; }
   if (q.text) lines.push(...answerLines(vault, job, q.text));
   return lines;
 }

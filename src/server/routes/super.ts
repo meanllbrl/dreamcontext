@@ -74,7 +74,9 @@ import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
 import type { OwnerAnswerRequest, OwnerAnswerResult } from '../../lib/super/types.js';
 import { superPushMark, superPushedSince } from '../../lib/super/inbox.js';
 import { dropOwed, freshInFlight, isMainWork, isSuperEventTurn, noteMemberOff, memberTurnOrigin, noteMemberToMain, noteRequestDone, openRequests, retireMemberSuper, setMemberTitleSource, superOwnerMsgAt, superOwnerMsgEntry, superOwnerMsgRef, superOwnerMsgWords, superTurnOrigin, sweepOrphanFresh } from '../../lib/super/inbox.js';
-import { owedClock, ownerMessageGist, settleAsks } from '../../lib/super/owed.js';
+import { linkStepCard, owedClock, ownerMessageGist, settleAsks } from '../../lib/super/owed.js';
+import { WHERE_TARGETS, isWhereTarget, whereBriefLine, type WhereTarget } from '../../lib/super/where.js';
+import { taskDecisionsBlock } from '../../lib/super/task-decisions.js';
 import { MAX_OUTWARD, RULE_GONE_LINE, RULE_ID_RE, isRuleGrant, messageCovers, outwardLine, ruleCovers, type OutwardGrant } from '../../lib/super/outward.js';
 import { locateRule } from './learned.js';
 import { isRotating } from '../../lib/super/fresh-session.js';
@@ -1239,6 +1241,8 @@ async function keepInPool(root: string, job: Job, extra: { held?: boolean; note?
       id: newPoolId(), title: job.title, prompt: job.prompt, hash, createdAt: Date.now(),
       ...(extra.note ? { note: extra.note } : {}),
       ...(job.task ? { task: job.task } : {}),
+      ...(job.target ? { target: job.target } : {}),
+      ...(job.step ? { step: job.step } : {}),
       ...(job.mode !== 'basic' ? { mode: job.mode } : {}),
       ...(job.model ? { model: job.model } : {}), ...(job.effort ? { effort: job.effort } : {}),
       ...(job.worktree ? { worktree: job.worktree } : {}), ...(job.slug ? { slug: job.slug } : {}), ...(job.base ? { base: job.base } : {}),
@@ -1580,7 +1584,9 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
     const deadline = sentAt + answerMs + lateMs;
     // D8, D9: his reference pictures, copied for this child (S3 checked again at the copy).
     const refs = extra.context?.pictures.length ? copyRefPictures(root, job.slug && /^[a-z0-9][a-z0-9-]{0,60}$/.test(job.slug) ? job.slug : fromRow?.id ?? sid0, extra.context.pictures) : null;
-    firstPrompt = `${wt ? `${worktreePreamble(wt, outward)}\n\n` : ''}${outward ? `${outwardLine(outward)}\n\n` : ruleGone ? `${RULE_GONE_LINE}\n\n` : ''}${refs ? referenceLines(refs) : ''}${DEV_SERVER_LINE}\n\n${childFacts(root, wt?.path, job.laneIntent)}${job.prompt}`;
+    firstPrompt = `${wt ? `${worktreePreamble(wt, outward)}\n\n` : ''}${outward ? `${outwardLine(outward)}\n\n` : ruleGone ? `${RULE_GONE_LINE}\n\n` : ''}${refs ? referenceLines(refs) : ''}${DEV_SERVER_LINE}\n\n${childFacts(root, wt?.path, job.laneIntent)}${job.prompt}\n\n${whereBriefLine(job.target)}`;
+    // K3: the task's decision ledger rides whole, never a brief's summary of it.
+    if (job.task) { const ledger = taskDecisionsBlock(root, vaultNameOf(root), job.task); if (ledger) firstPrompt = `${firstPrompt}\n\n${ledger}`; }
     // His rules for this job ride at the end of the first prompt (plan hiz-kural-cocuklara D2): his
     // general rules, the member's own, and every project rule the brief is about. Any error: none.
     try {
@@ -1769,6 +1775,8 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
         ...(job.tool ? { tool: job.tool } : {}),
         ...(wt ? { worktree: wt.path, branch: wt.branch, repo: wt.repo } : {}),
         ...(job.task ? { task: job.task } : {}),
+        ...(job.target ? { target: job.target } : {}),
+        ...(job.step ? { step: job.step } : {}),
         ...(job.sleep ? { sleep: true as const } : {}),
         jobKey: jobKeyOf(job),
         ...(awaited ? { awaited: true as const } : {}),
@@ -2652,9 +2660,25 @@ setMemberTitleSource((root, slug) => {
  * record is born on the first request; the 21st open request is 429 `member_queue_full`. Main's
  * record gets a team job naming the request: the member's ONE card reads the member's record.
  */
+/**
+ * A member's request text with what binds it (K1, K3): the place he wants the result and the
+ * task's whole decision ledger. A ledger that would push the request past MAX_REQUEST_TEXT is
+ * named by its path instead, never cut silently. Exported for tests.
+ */
+export function teamJobText(root: string, vault: string, text: string, target: WhereTarget | undefined, task: string | undefined): string {
+  const parts = [text];
+  if (target) parts.push(whereBriefLine(target));
+  if (task) {
+    const ledger = taskDecisionsBlock(root, vault, task);
+    const pointer = `The owner's decisions for task ${task} bind this job: read _dream_context/state/${task}.md, section "Constraints & Decisions", before you start.`;
+    if (ledger) parts.push(parts.join('\n\n').length + ledger.length + 2 <= MAX_REQUEST_TEXT ? ledger : pointer);
+  }
+  return parts.join('\n\n');
+}
+
 async function teamAskRequest(
   c: SuperCaller, b: Record<string, unknown>, res: ServerResponse, member: string, text: string,
-  originRef: string | undefined, light: boolean, override: SpawnModelOverride | null,
+  originRef: string | undefined, light: boolean, override: SpawnModelOverride | null, bind: { target?: WhereTarget; task?: string } = {},
 ): Promise<void> {
   const root = c.who.contextRoot;
   const vault = vaultNameOf(root);
@@ -2724,6 +2748,7 @@ async function teamAskRequest(
     id: newTeamJobId(), member, runId: new Date().toISOString(), jobKind: 'run', queued: false,
     brief: oneLine(str(b.brief) ?? firstLine(text, MAX_BRIEF)).slice(0, MAX_BRIEF), startedAt: Date.now(),
     request: requestId, open: true,
+    ...(bind.target ? { target: bind.target } : {}), ...(bind.task ? { task: bind.task } : {}),
     ...(followUp ? { followUpOf: followUp.id, by: 'super' as const } : {}),
     ...(used.model ? { model: used.model } : {}), ...(used.effort ? { effort: used.effort } : {}), ...(light ? { light: true as const } : {}),
     ...(ownersTurn(c) || originRef ? { awaited: true as const } : {}),
@@ -4783,6 +4808,11 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     }
     const origin = jobOrigin(c, b);
     if (origin.error) { refuse(res, 400, 'invalid_args', origin.error); return; }
+    // K1, K3: where he wants its result, and the task whose decision ledger it carries.
+    const target = str(b.target);
+    if (target !== undefined && !isWhereTarget(target)) { refuse(res, 400, 'invalid_args', `--target must be one of ${WHERE_TARGETS.join(' | ')}`); return; }
+    const task = str(b.task);
+    if (task !== undefined && !(await taskFileOk(root, task))) { refuse(res, 404, 'unknown_task', `no task "${task}" in this project (state/<slug>.md)`); return; }
     // Refused before anything starts, queues or reaches the thread. `model` / `effort` are this
     // job's alone: they ride its spawn, never the member's file, and no hash sees them.
     const light = b.light === true;
@@ -4793,7 +4823,16 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       : picked.override && { ...picked.override, oneJob: true as const };
     // Live (plan-r10 1, Wave 3): a request in the member's OWN Super. The headless say chain below
     // is reached only when a test selects it (`setTeamAskRouteForTest('say')`).
-    if (teamAskRoute === 'request') { await teamAskRequest(c, b, res, member, text, origin.ref, light, override); return; }
+    if (teamAskRoute === 'request') {
+      // The member reads the composed text (target line, ledger): that is what must fit, never cut by the store.
+      const full = teamJobText(root, vault, text, target as WhereTarget | undefined, task);
+      if (full.length > MAX_REQUEST_TEXT) {
+        refuse(res, 400, 'text_too_long', `the job with its target line and the task's decisions is ${full.length} characters; at most ${MAX_REQUEST_TEXT} reach a member, so nothing was sent. Write the long part to a file (\`_dream_context/tmp/super-prompts/<slug>/brief.md\`) and give the member a short job naming that path`);
+        return;
+      }
+      await teamAskRequest(c, b, res, member, full, origin.ref, light, override, { ...(target ? { target: target as WhereTarget } : {}), ...(task ? { task } : {}) });
+      return;
+    }
     // The member's conversation: its chain root, continued when it can be (`continueBlock`).
     const chain = memberRoot(c.state, member);
     let r: SayResult | null = null;
@@ -5460,6 +5499,12 @@ async function askOwner(c: SuperCaller, b: Record<string, unknown>, res: ServerR
   // its routing by audience is Wave 2 step A2.
   const askFor = workForArg(c, b);
   if ('error' in askFor) { refuse(res, askFor.status, askFor.error, askFor.message); return; }
+  // K2: the last-step debt this card asks him about; it must be open, and is linked as the card opens.
+  const step = str(b.step);
+  if (step !== undefined && !(c.state.owed ?? []).some((d) => d.id === step && d.kind === 'step' && d.closed === undefined)) {
+    refuse(res, 404, 'unknown_step', '--step names no open last-step debt (a kind=step line\'s owed=<id>)');
+    return;
+  }
   // Its audience (plan-r10 1): a member's question goes where the turn's work came from (`--for`
   // overrides): the owner, or main Super for a request it gave. One open ask per audience.
   const audience = c.superId === 'main' ? 'owner' : (askFor.origin ?? superTurnOrigin(session));
@@ -5554,6 +5599,7 @@ async function askOwner(c: SuperCaller, b: Record<string, unknown>, res: ServerR
       ...(ownerTalk ? { ownerTalk: true as const } : {}),
     });
     pushed = true;
+    if (step) linkStepCard(s, step, id);
     noteOwnerBatch(s, batch ?? undefined);
     shown = applyAskShow(s, id, prep, c.who.contextRoot, now);
     // The report cards it shows: his card points at them, "To read: <card> →" (owner 2026-10-30).

@@ -14,6 +14,7 @@ import { parseViewBlock } from '../chat-view-spec.js';
 import type { OwnerLanguage } from './owner-language.js';
 import { MAX_TASK_SLUG_LENGTH } from '../task-slug.js';
 import type { OutwardGrant } from './outward.js';
+import type { WhereAt, WhereTarget } from './where.js';
 
 export const SUPER_STATE_VERSION = 1 as const;
 
@@ -1011,6 +1012,12 @@ export interface SuperChild {
   toldAt?: number;
   /** When a written `progress` delivery last named it, epoch ms (C3). */
   progressAt?: number;
+  /** Where the owner wants its result (`delegate --target`, where.ts): a done short of it opens a
+   *  step debt (K2). Absent = none named. */
+  target?: WhereTarget;
+  /** The step debt this child was started to carry out (`delegate --step <owed id>`): its done at
+   *  that debt's target closes it. */
+  step?: string;
 }
 
 /** Ended children the record keeps (newest first); older ones drop out of it, except one that
@@ -1696,6 +1703,10 @@ export interface SuperTeamJob {
   awaited?: true;
   /** The owner message it answers (`msgRef`): every awaited=owner event of it says `origin=<ref>`. */
   origin?: string;
+  /** Where the owner wants its result (`team ask --target`, where.ts K1): a done short of it opens a step debt. */
+  target?: WhereTarget;
+  /** The task it works for (`team ask --task`): its decision ledger rode the brief (K3). */
+  task?: string;
   /** The model and effort this job runs on: its own (`team ask --model/--effort`), else the
    *  member's settings at the time. Recorded, never written to the member. */
   model?: string;
@@ -1821,6 +1832,9 @@ export const JOB_RISKS = ['security', 'money', 'migration', 'contract'] as const
 export type JobRisk = typeof JOB_RISKS[number];
 
 export interface SuperPoolItem {
+  /** Where the owner wants its result, and the step debt it carries out (K1, K2). */
+  target?: WhereTarget;
+  step?: string;
   id: string;
   title: string;
   prompt: string;
@@ -1987,7 +2001,16 @@ export const LATER_MAX_ENTRIES = 200;
 export interface SuperOwed {
   /** `o<seq>`. */
   id: string;
-  kind: 'msg' | 'result';
+  /** `step` (K2): a job finished short of the place the owner wants it (`target`): the last
+   *  step (publish, merge, deploy, look on the phone) is owed. No section of the Super closes it;
+   *  only the step really done, his answer on the card linked to it (`card`), or his drop. */
+  kind: 'msg' | 'result' | 'step';
+  /** A `step` debt: where he wants it, where it stands, and what nobody looked at. */
+  target?: WhereTarget;
+  where?: WhereAt;
+  unchecked?: string;
+  /** A `step` debt: the Super's card that asks him for that step (`super ask --step <id>`). */
+  card?: string;
   /** The reference a section closes it with (`msgRef`, the child's origin, or a synthetic one). */
   ref: string;
   /** A multi-part message's part refs: a section under any of them closes it too. */
@@ -2012,7 +2035,8 @@ export interface SuperOwed {
   /** Left open by an end he stopped (`stop`) or a limit refused (`limit`): shown after OWED_PARK_MS. */
   parked?: 'stop' | 'limit';
   parkedAt?: number;
-  closed?: { at: number; by: 'mark' | 'owner' | 'takeback' };
+  /** `done`: a step debt whose step went (the job reached its target, or its push or deploy went). */
+  closed?: { at: number; by: 'mark' | 'owner' | 'takeback' | 'done' };
   /** A `msg` debt: his questions that were open beside this message (queue ids: the Super's own
    *  `ask`, a child's question put to him). The Super reads his words against each and decides:
    *  they answer it (`super queue answer`) or not (`super queue keep`). While one is undecided and
