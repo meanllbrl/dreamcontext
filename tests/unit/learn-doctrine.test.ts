@@ -183,10 +183,10 @@ describe('C10: what the Super passes on', () => {
     ['SUPER_BRIEF_TEXT', SUPER_BRIEF_TEXT],
   ];
   for (const [name, b] of briefs) {
-    // 9f47eeb78 (18 Dec): his lasting decision lives in the task ledger; a brief points at it, an `Owner:` line only with no task.
-    it(`${name}: his decision is in the task ledger (or under Owner:), the Super's reading never narrows it`, () => {
-      expect(b, name).toMatch(phrase('His lasting decision on a task goes into its ledger'));
-      expect(b, name).toMatch(phrase('(no task: an `Owner:` line). Your reading never narrows his.'));
+    it(`${name}: his decision is quoted under Owner:, the Super's reading apart and never softer`, () => {
+      expect(b, name).toMatch(phrase("His lasting decision on a task goes into its ledger"));
+      expect(b, name).toMatch(phrase('(no task: an `Owner:` line)'));
+      expect(b, name).toMatch(phrase('Your reading never narrows his'));
       expect(b, name).toMatch(phrase('A new word of his against the ledger: ONE card that names both'));
     });
     it(`${name}: an approved text not sent yet is a file under state/.super/approved/ (main's only)`, () => {
