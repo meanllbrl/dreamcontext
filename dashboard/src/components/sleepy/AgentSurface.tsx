@@ -209,7 +209,7 @@ import { SUPER_PAGE_MEMBER_EVENT, SUPER_PAGE_MEMBER_SHOW_EVENT, SUPER_PAGE_OPEN_
 import { hostSuperRelay } from '../../lib/superWindowRelay';
 import { chatWindowPanes, pageCorner, sessionHome, superLanding, superOwnedIds, superPaneReattach, superRowMarks, busyChildren } from './super/sessionHome';
 import { JobBar } from './super/JobBar';
-import { ownerRowKind, publishSessionGrantItems, type SessionGrantItems } from './super/ownerAnswer';
+import { ownerRowKind, publishSessionGrantItems, recordOf, type SessionGrantItems } from './super/ownerAnswer';
 import { memberWaitCounts } from '../aiteam/teamModel';
 import { IconButton, chatStatus } from './super/SuperContainer';
 import { DockChip } from './AgentDock';
@@ -4320,13 +4320,13 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     publishSuperQuestions(
       superQuestionSid,
       {
-        open: openSuperQuestions, ...(isMain ? { members: mainMemberMirrors } : {}), superSession: superChatSession, sessionFor: chatByClaudeId, readsOf,
+        open: openSuperQuestions, record: recordOf({ member: superState?.member }), ...(isMain ? { members: mainMemberMirrors } : {}), superSession: superChatSession, sessionFor: chatByClaudeId, readsOf,
         cards: superSlotCards, titleFor: slotTitleFor, pausedFor: slotPausedFor,
         behind: superBehind.map((q) => ({ id: q.id, name: slotTitleFor(q.sessionId) })),
       },
-      `${superQuestionKey}\u0004${superChatSession?.id ?? ''}\u0006${isMain ? memberMirrorKey : ''}\u0007${slotCardKey(superSlotCards)}\u0007${slotPausedKey}\u0008${superBehindKey}`,
+      `${superQuestionKey}\u0004${superChatSession?.id ?? ''}\u0005${superState?.member ?? ''}\u0006${isMain ? memberMirrorKey : ''}\u0007${slotCardKey(superSlotCards)}\u0007${slotPausedKey}\u0008${superBehindKey}`,
     );
-  }, [superBehind, superBehindKey, superQuestionSid, superQuestionKey, superQueue, superState?.session, openSuperQuestions, superChatSession, chatByClaudeId, readsOf, activeSuperId, mainMemberMirrors, memberMirrorKey, superSlotCards, slotTitleFor, slotPausedFor, slotPausedKey]);
+  }, [superBehind, superBehindKey, superQuestionSid, superQuestionKey, superQueue, superState?.session, superState?.member, openSuperQuestions, superChatSession, chatByClaudeId, readsOf, activeSuperId, mainMemberMirrors, memberMirrorKey, superSlotCards, slotTitleFor, slotPausedFor, slotPausedKey]);
   // Withdrawn with this surface (a project going cold): no card keeps a dead session.
   useEffect(() => () => {
     if (publishedQuestionSid.current) publishSuperQuestions(publishedQuestionSid.current, null);

@@ -559,6 +559,10 @@ const MACHINE_BLOCK_RE = /<task-notification>[\s\S]*?(?:<\/task-notification>|$)
  */
 export const TELEGRAM_QUOTED_LABELS = ['Yanıtlanan mesaj', 'Alıntı', 'Başka sohbetten yanıt'] as const;
 const TELEGRAM_QUOTED_RE = new RegExp(`(^|\\n)(?:${TELEGRAM_QUOTED_LABELS.join('|')}): "(?:[^"\\\\\\n]|\\\\.)*"`, 'g');
+/** Text minus the Telegram quoted blocks above (what he replied to is not what he said). */
+export function withoutTelegramQuotes(text: string): string {
+  return text.replace(TELEGRAM_QUOTED_RE, '$1').trim();
+}
 /** The dock's page header (`[On page tasks view="…"]`): where he stood, not what he asked. */
 const PAGE_HEADER_RE = /\[On page [^\]\n]*\]/g;
 /** An absolute or home path: a file name the turn carries, not a word he searched for. */

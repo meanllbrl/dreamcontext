@@ -23,6 +23,7 @@ import { addToOutbox } from './outbox.js';
 import { sameShellCommand } from './owner-wait.js';
 import { eligible } from '../grants/eligible.js';
 import { canonicalInput } from '../grants/canonical.js';
+import { applyStepAnswer } from './step-card.js';
 import { listGrants, newGrantId, removeGrant, writeGrant } from '../grants/store.js';
 import { GRANT_MAX_MS, MEMBER_NO_EXPIRY, type Grant, type GrantScope } from '../grants/types.js';
 import {
@@ -616,6 +617,19 @@ function allowedAlready(root: string, itemId: string): boolean {
   return listGrants(projectOfRoot(root)).some((g) => g.item === itemId);
 }
 
+/**
+ * His pick on a step card arrived through a surface the server proved his but that delivers the
+ * answer to the Super as text (a Telegram callback, K4): recorded on the card here, by the server,
+ * before that text is written. The chat text itself never records an approval.
+ */
+export async function recordStepAnswer(root: string, superId: SuperId, itemId: string, answer: OwnerAnswer): Promise<void> {
+  if (!QUEUE_ID_RE.test(itemId)) return;
+  await writeSuper(root, superId, (s) => {
+    const ask = s.queue.find((q) => q.id === itemId && q.kind === 'ask' && q.state !== 'done');
+    if (ask) applyStepAnswer(ask, answer);
+  });
+}
+
 /** The owner's answer to a `question` or `ask` as the words the asker reads. */
 function askAnswerText(item: SuperQueueItem, answer: OwnerAnswer): string {
   if (answer.kind === 'ask') return `${SUPER_ANSWER_PREFIX} item=${item.id}\nThe owner answered your question in his own words: ${JSON.stringify(answer.text.trim())}. You can now continue with his answer in mind.`;
@@ -749,6 +763,9 @@ async function answerLocked(root: string, superId: SuperId, req: OwnerAnswerRequ
         const ask = s.queue.find((q) => q.id === item.id && q.kind === 'ask' && q.state !== 'done');
         if (!s.session || !ask || s.queue.some((q) => q.kind === 'reply' && q.answers === ask.id && q.state !== 'done')) return;
         s.queue.push({ id: newQueueId(), sessionId: s.session, kind: 'reply', state: 'pending', createdAt: Date.now(), text, answers: ask.id, workOrigin: 'owner' });
+        // A step card (K4): HIS answer is recorded on it here, by the server, as what grants (or
+        // refuses) its command; the Super only reads it (`--outward … --card <id>`).
+        applyStepAnswer(ask, a);
         queued = true;
       });
       if (!queued) return fail('already_answered', MSG.answered);

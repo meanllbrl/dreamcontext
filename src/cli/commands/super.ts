@@ -257,6 +257,9 @@ const ORIGIN_HELP = 'The owner message this job answers (its <owner-msg ref>); o
 const RULE_HELP = 'With --outward: the id of his ACTIVE standing rule that reads "staging\'e kendin push et" (instead of --origin); it covers only one plain `git push <remote> <ref>:staging`: no flag, no `&&`/`;`/`|`, redirection, quotes or substitution; a PR, a deploy or anything else is refused (outward_out_of_scope)';
 const OUTWARD_HELP = 'The push, PR or deploy the owner\'s OWN message named, in one line (e.g. "push release/x to origin, open a PR to development"); the child may run exactly that, never a force-push or a default-branch merge. Needs his message: his turn, or --origin <ref>. Kept with the job: its pool row and a --succeeds successor carry it';
 
+/** `--card <id>` (K4): the step card he approved, instead of --origin or --rule. */
+const CARD_HELP = 'With --outward: the id of your step card (`super ask --approve "<command>"`) the owner approved by picking its first option (or a plain yes to it); --outward must be exactly the command the card showed. One card, one job; only his tap passes a `gh pr merge <n> … --admin`. Refused until he answered: `outward_needs_owner`';
+
 const KINDS = 'chat | insight | task | knowledge | whiteboard | board | web | image | pdf | video | studio | browser | team | agenda';
 
 export function registerSuperCommand(program: Command): void {
@@ -310,9 +313,10 @@ export function registerSuperCommand(program: Command): void {
     .option('--origin <ref>', ORIGIN_HELP)
     .option('--outward <step>', OUTWARD_HELP)
     .option('--rule <id>', RULE_HELP)
+    .option('--card <id>', CARD_HELP)
     .option('--for <item|owner>', FOR_HELP)
     .option('--migration', 'The project\'s Super Agent only: start the ONE migration session for the agent migration work an update left (its `migration` event). The server builds its prompt and brief; refused with --prompt, --from, --worktree, --slug, --succeeds, --mcp or --tool'))
-    .action(async (o: JobOpts & { from?: string; force?: boolean; succeeds?: string; note?: string; origin?: string; outward?: string; rule?: string; for?: string; migration?: boolean }) => {
+    .action(async (o: JobOpts & { from?: string; force?: boolean; succeeds?: string; note?: string; origin?: string; outward?: string; rule?: string; card?: string; for?: string; migration?: boolean }) => {
       const behind = serverBehindLine(await serverVersion(), dreamcontextVersion());
       if (behind) process.stderr.write(behind);
       const note = o.note !== undefined ? { note: o.note } : {};
@@ -323,7 +327,7 @@ export function registerSuperCommand(program: Command): void {
         return run('delegate', { migration: true, model: o.model, effort: o.effort, ...note, ...origin });
       }
       const forWho = o.for !== undefined ? { for: o.for } : {};
-      const outward = { ...(o.outward !== undefined ? { outward: o.outward } : {}), ...(o.rule !== undefined ? { rule: o.rule } : {}) };
+      const outward = { ...(o.outward !== undefined ? { outward: o.outward } : {}), ...(o.rule !== undefined ? { rule: o.rule } : {}), ...(o.card !== undefined ? { card: o.card } : {}) };
       if (o.from) return run('delegate', { from: o.from, force: o.force === true, succeeds: o.succeeds, ...note, ...origin, ...outward, ...forWho, ...(o.risk !== undefined ? { risk: o.risk } : {}), ...(o.ownerWords !== undefined ? { ownerWords: o.ownerWords } : {}) });
       if (!o.prompt) return usage('give --prompt, or --from <pool id>');
       const lane = laneOf(o);
@@ -487,11 +491,15 @@ export function registerSuperCommand(program: Command): void {
     .option('--origin <ref>', ORIGIN_HELP)
     .option('--target <place>', 'Where the owner wants the result: draft | test | live | device; a done short of it opens a last-step debt')
     .option('--task <slug>', 'The task this job works for: its "Constraints & Decisions" section (the owner\'s decision ledger) rides the job whole')
-    .action((member: string, job: string, o: { brief?: string; origin?: string; model?: string; effort?: string; light?: boolean; target?: string; task?: string }) => run('team-ask', {
+    .option('--outward <step>', 'An outward step the owner approved that this job must run (his message: his turn or --origin; or --card): it rides the request, and the member passes exactly it to its child (`delegate --for <item> --outward`)')
+    .option('--card <id>', CARD_HELP)
+    .action((member: string, job: string, o: { brief?: string; origin?: string; model?: string; effort?: string; light?: boolean; target?: string; task?: string; outward?: string; card?: string }) => run('team-ask', {
       member, text: job, brief: o.brief,
       ...(o.target !== undefined ? { target: o.target } : {}),
       ...(o.task !== undefined ? { task: o.task } : {}),
       ...(o.origin !== undefined ? { origin: o.origin } : {}),
+      ...(o.outward !== undefined ? { outward: o.outward } : {}),
+      ...(o.card !== undefined ? { card: o.card } : {}),
       ...(o.model !== undefined ? { model: o.model } : {}),
       ...(o.effort !== undefined ? { effort: o.effort } : {}),
       ...(o.light ? { light: true } : {}),
@@ -584,13 +592,14 @@ export function registerSuperCommand(program: Command): void {
     .option('--note <line>', 'Your note on its row')
     .option('--origin <ref>', ORIGIN_HELP)
     .option('--outward <step>', OUTWARD_HELP)
-    .option('--rule <id>', RULE_HELP))
-    .action((o: JobOpts & { note?: string; origin?: string; outward?: string; rule?: string }) => {
+    .option('--rule <id>', RULE_HELP)
+    .option('--card <id>', CARD_HELP))
+    .action((o: JobOpts & { note?: string; origin?: string; outward?: string; rule?: string; card?: string }) => {
       const lane = laneOf(o);
       if ('error' in lane) return usage(lane.error);
       return run('pool-add', {
         ...jobBody(o), note: o.note, ...(o.origin !== undefined ? { origin: o.origin } : {}), ...(o.outward !== undefined ? { outward: o.outward } : {}),
-        ...(o.rule !== undefined ? { rule: o.rule } : {}),
+        ...(o.rule !== undefined ? { rule: o.rule } : {}), ...(o.card !== undefined ? { card: o.card } : {}),
       });
     });
   p.command('remove <id>')
@@ -687,10 +696,11 @@ export function registerSuperCommand(program: Command): void {
     .option('--no-show', 'Present no cards with the question')
     .option('--for <item|owner>', FOR_HELP)
     .option('--step <owed id>', 'The last-step debt (kind=step) this card asks him about: his answer, whatever he picks, closes it; while the card waits on him the debt does not nudge you')
-    .action((text: string | undefined, o: AskCliOpts & { for?: string; step?: string }) => {
+    .option('--approve <command>', 'A step card (K4): the exact outward command his approval runs (e.g. "gh pr merge 242 --squash --admin"). The server writes it word for word into the card and makes its FIRST option the approval; his pick is recorded on the card. Then `delegate --outward "<the same command>" --card <item>`. One single-choice question, at least two options')
+    .action((text: string | undefined, o: AskCliOpts & { for?: string; step?: string; approve?: string }) => {
       let body: Record<string, unknown>;
       try { body = buildAskBody(text, o); } catch (err) { usage((err as Error).message); return; }
-      return run('ask', { ...body, ...(o.for !== undefined ? { for: o.for } : {}), ...(o.step !== undefined ? { step: o.step } : {}) });
+      return run('ask', { ...body, ...(o.for !== undefined ? { for: o.for } : {}), ...(o.step !== undefined ? { step: o.step } : {}), ...(o.approve !== undefined ? { approve: o.approve } : {}) });
     });
 
   s.command('merge <children...>')

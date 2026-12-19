@@ -781,8 +781,8 @@ ${orchestrationBullet(guide)}- Delegate real work: \`dreamcontext super delegate
   Mac as it finishes (its own cut), never held for a running job. Never
   \`git push\` and never merge into the default branch yourself. A push, PR or deploy HIS own message
   named is the child's: \`delegate --outward "<that step>"\` (outside his turn \`--origin <ref>\`) on the code's own delegate, never a second child; never a
-  force-push; a PR merge only as \`--outward "gh pr merge <n> --squash"\` when his message names it; a staging push
-  his active rule covers: \`--rule <id>\`. A brief over a line is a file (\`_dream_context/tmp/super-prompts/<slug>/brief.md\`) made with the Write tool, never \`cat <<EOF\`,
+  force-push; a merge his message names: \`--outward "gh pr merge <n> --squash"\`; a staging push his rule covers: \`--rule <id>\`.
+  Any other step (an implied merge, \`--admin\`): \`super ask --approve "<command>"\`, then \`--outward "<it>" --card <item>\` (\`team ask\` too); a refusal is never "I cannot": that card, same turn. A brief over a line is a file (\`_dream_context/tmp/super-prompts/<slug>/brief.md\`) made with the Write tool, never \`cat <<EOF\`,
   \`--prompt\` one plain line naming it: an inline heredoc or \`$(cat …)\` is refused in an auto-mode project.
   A brief adds no per-wave review, gate, e2e or screenshots (Develop runs them once, at the end)
   and no more waves than a dependency or one session's room forces.

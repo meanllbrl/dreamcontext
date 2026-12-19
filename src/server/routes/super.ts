@@ -72,12 +72,13 @@ import { allowByOwnerWords } from '../../lib/super/owner-consent.js';
 import { getAgent } from '../../lib/agents/store.js';
 import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
 import type { OwnerAnswerRequest, OwnerAnswerResult } from '../../lib/super/types.js';
-import { superPushMark, superPushedSince } from '../../lib/super/inbox.js';
+import { superLanguageOf, superPushMark, superPushedSince } from '../../lib/super/inbox.js';
 import { dropOwed, freshInFlight, isMainWork, isSuperEventTurn, noteMemberOff, memberTurnOrigin, noteMemberToMain, noteRequestDone, openRequests, retireMemberSuper, setMemberTitleSource, superOwnerMsgAt, superOwnerMsgEntry, superOwnerMsgRef, superOwnerMsgWords, superTurnOrigin, sweepOrphanFresh } from '../../lib/super/inbox.js';
 import { linkStepCard, owedClock, ownerMessageGist, settleAsks } from '../../lib/super/owed.js';
 import { WHERE_TARGETS, isWhereTarget, whereBriefLine, type WhereTarget } from '../../lib/super/where.js';
 import { taskDecisionsBlock } from '../../lib/super/task-decisions.js';
-import { MAX_OUTWARD, RULE_GONE_LINE, RULE_ID_RE, isRuleGrant, messageCovers, outwardLine, ruleCovers, type OutwardGrant } from '../../lib/super/outward.js';
+import { MAX_OUTWARD, RULE_GONE_LINE, RULE_ID_RE, isCardGrant, isRuleGrant, messageCovers, outwardLine, ruleCovers, type OutwardGrant } from '../../lib/super/outward.js';
+import { cardGrant, claimStep, releaseStep, stepCard, type AskStep, type GrantClaim } from '../../lib/super/step-card.js';
 import { locateRule } from './learned.js';
 import { isRotating } from '../../lib/super/fresh-session.js';
 import { clearReadMarks } from '../../lib/super/read-marks.js';
@@ -927,15 +928,33 @@ function liveGrant(root: string, o: OutwardGrant | undefined): { grant?: Outward
  *  (`origin`, his turn's or `--origin`) the record holds (a ref from a child, a page or a guess is
  *  no word of his). Checked once, here; the grant then lives with its job (outward.ts). Absent =
  *  no grant; present but empty, several lines or too long = refused, never read as none. */
-function outwardGrant(c: SuperCaller, b: Record<string, unknown>, ref: string | undefined): { grant?: OutwardGrant } | { error: string; message: string } {
+function outwardGrant(c: SuperCaller, b: Record<string, unknown>, ref: string | undefined): { grant?: OutwardGrant; claim?: GrantClaim } | { error: string; message: string } {
   if (b.outward === undefined || b.outward === null) {
     if (b.rule !== undefined && b.rule !== null) return { error: 'invalid_args', message: '--rule goes with --outward "<step>": the staging step his standing rule covers' };
+    if (b.card !== undefined && b.card !== null) return { error: 'invalid_args', message: '--card goes with --outward "<the exact command the card showed>": without it the job would start with no grant' };
     return {};
   }
   if (typeof b.outward !== 'string' || /[\r\n]/.test(b.outward) || !oneLine(b.outward)) return { error: 'invalid_args', message: '--outward is one non-empty line: the push, PR or deploy his message named' };
   const step = oneLine(b.outward);
   if (step.length > MAX_OUTWARD) return { error: 'invalid_args', message: `--outward is at most ${MAX_OUTWARD} characters: the step alone, the job goes in the prompt` };
   const why = 'a push, PR or deploy is the owner\'s word only: ';
+  // K4: a step card he approved (`super ask --approve`): his recorded answer on it grants exactly its command.
+  if (b.card !== undefined && b.card !== null) {
+    if (b.rule !== undefined && b.rule !== null) return { error: 'invalid_args', message: '--card and --rule are two sources: give one' };
+    const id = typeof b.card === 'string' ? b.card.trim() : '';
+    if (!QUEUE_ID_RE.test(id)) return { error: 'invalid_args', message: '--card <id> names your step card (the item `super ask --approve` answered)' };
+    const r = cardGrant(c.state, id, step);
+    return 'error' in r ? r : { grant: r.grant, claim: { kind: 'card', id } };
+  }
+  // K4: a member's child, given the step its request carries (`team ask --outward`): exactly that
+  // step, to ONE child (the claim is taken when the job is recorded).
+  if (c.superId !== 'main' && typeof b.for === 'string' && b.rule === undefined) {
+    const reqItem = c.state.queue.find((q) => q.id === b.for && q.kind === 'request' && q.state !== 'done');
+    if (reqItem?.outward && reqItem.outward.step === step) {
+      if (reqItem.outwardUsed !== undefined) return { error: 'outward_needs_owner', message: CLAIM_TAKEN };
+      return { grant: reqItem.outward, claim: { kind: 'request', id: reqItem.id } };
+    }
+  }
   // D5: one of his ACTIVE standing rules covers a staging step (S1, S2): never a merge, never prod.
   if (b.rule !== undefined && b.rule !== null) {
     const id = typeof b.rule === 'string' ? b.rule.trim() : '';
@@ -956,8 +975,26 @@ function outwardGrant(c: SuperCaller, b: Record<string, unknown>, ref: string | 
   return { grant: { step, ref, ...(words ? { words } : {}), ...(v.merge ? { merge: v.merge } : {}) } };
 }
 
+const CLAIM_TAKEN = 'that approval already went to a job: one card (or one request), one step; ask him again for another';
+
+/** Take a grant's step card (or a member request's step) for ONE job, inside the record's locked
+ *  write, so two calls at once never both pass (K4). The stamp, or null when already taken. */
+async function takeClaim(root: string, superId: SuperId, claim: GrantClaim | undefined): Promise<number | null | undefined> {
+  if (!claim) return undefined;
+  let stamp: number | null = null;
+  await writeSuper(root, superId, (s) => { stamp = claimStep(s, claim); });
+  return stamp;
+}
+
+/** A job refused after it took the claim, with no record carrying the grant: the claim goes back. */
+async function giveBackClaim(root: string, superId: SuperId, claim: GrantClaim | undefined, stamp: number | null | undefined): Promise<void> {
+  if (!claim || typeof stamp !== 'number') return;
+  await writeSuper(root, superId, (s) => releaseStep(s, claim, stamp));
+}
+
 /** What a view shows of a grant: its source and limits, the step fenced (never his words). */
 function outwardView(vault: string, o: OutwardGrant): Record<string, unknown> {
+  if (isCardGrant(o)) return { source: 'card', card: o.card, by: o.by, step: wrapUntrusted(vault, o.step), ...(o.merge ? { merge: o.merge } : {}) };
   return isRuleGrant(o)
     ? { source: 'rule', rule: o.rule, step: wrapUntrusted(vault, o.step) }
     : { source: 'msg', ref: o.ref, step: wrapUntrusted(vault, o.step), ...(o.merge ? { merge: o.merge } : {}) };
@@ -2678,7 +2715,7 @@ export function teamJobText(root: string, vault: string, text: string, target: W
 
 async function teamAskRequest(
   c: SuperCaller, b: Record<string, unknown>, res: ServerResponse, member: string, text: string,
-  originRef: string | undefined, light: boolean, override: SpawnModelOverride | null, bind: { target?: WhereTarget; task?: string } = {},
+  originRef: string | undefined, light: boolean, override: SpawnModelOverride | null, bind: { target?: WhereTarget; task?: string } = {}, outward?: OutwardGrant, claim?: GrantClaim,
 ): Promise<void> {
   const root = c.who.contextRoot;
   const vault = vaultNameOf(root);
@@ -2721,6 +2758,9 @@ async function teamAskRequest(
   let queued = false;
   let repeatedReq: string | null = null;
   const sameText = foldCard(text);
+  // One card, one step (K4): taken in the record's lock before the request carries it.
+  const stamp = await takeClaim(root, c.superId, claim);
+  if (stamp === null) { refuse(res, 409, 'outward_needs_owner', CLAIM_TAKEN); return; }
   await writeSuper(root, memberId, (s) => {
     // D6: the same job to the same member, still open, is that job: never a second one.
     const twin = s.queue.find((q) => q.kind === 'request' && q.global !== true && q.state !== 'done' && typeof q.text === 'string' && foldCard(q.text) === sameText);
@@ -2729,11 +2769,13 @@ async function teamAskRequest(
     s.queue.push({
       id: requestId, sessionId: s.session, kind: 'request', state: 'pending', createdAt: Date.now(), text,
       ...(relayed ? { owner: relayed } : {}),
+      ...(outward ? { outward } : {}),
       ...(override?.model ? { model: override.model } : {}), ...(override?.effort ? { effort: override.effort } : {}),
       ...(light ? { light: true as const } : {}),
     });
     queued = true;
   });
+  if (!queued) await giveBackClaim(root, c.superId, claim, stamp);
   if (repeatedReq) {
     const job = c.state.team.find((j) => j.request === repeatedReq);
     ok(res, { ...(job ? { job: job.id } : {}), member, request: repeatedReq, id: repeatedReq, repeated: true, note: 'that job is already open with this member: nothing was sent again' });
@@ -3301,7 +3343,12 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
         if (!v.ok) { refuse(res, 400, v.error, v.message); return; }
         if (!v.skipped) { job.model = v.model; job.effort = v.effort; context = withPolicy(context, v, ow.grant ?? (context?.origin ? { ref: context.origin.ref, words: context.origin.words, at: context.origin.at } : null)); }
       }
+      // One card, one step (K4): the grant is taken in the record's lock before the job is recorded.
+      const claim = named.grant ? named.claim : undefined;
+      const stamp = await takeClaim(root, c.superId, claim);
+      if (stamp === null) { refuse(res, 409, 'outward_needs_owner', CLAIM_TAKEN); return; }
       await delegateJob(c, res, root, job, fromRow, succeeds, note, origin.ref, childOrigin, outward, { context });
+      if (res.statusCode >= 400) await giveBackClaim(root, c.superId, claim, stamp);
     } finally {
       // Released whatever happened (r2-E5): a refusal leaves the row for the next try.
       releaseJob(claimKey, jobKey);
@@ -4031,7 +4078,10 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     const v = childPolicy({ tool: job.tool, mode: job.mode, model: job.model, effort: job.effort, risk: rk.risk, full: b.full === true || job.laneIntent === 'full', ownerAsked: !!ow.grant }, jobWords(context, null, ow.grant));
     if (!v.ok) { refuse(res, 400, v.error, v.message); return; }
     if (!v.skipped) { job.model = v.model; job.effort = v.effort; context = withPolicy(context, v, ow.grant ?? (context?.origin ? { ref: context.origin.ref, words: context.origin.words, at: context.origin.at } : null)); }
+    const stamp = await takeClaim(root, c.superId, named.claim);
+    if (stamp === null) { refuse(res, 409, 'outward_needs_owner', CLAIM_TAKEN); return; }
     const kept = await keepInPool(root, job, { note, ...(named.grant ? { outward: named.grant } : {}), context }, c.superId);
+    if ('error' in kept) await giveBackClaim(root, c.superId, named.claim, stamp);
     if ('error' in kept) { refuse(res, 409, 'pool_full', `the pool is full (at most ${MAX_POOL} jobs, ${MAX_POOL_BYTES / 1024} KB); the job was NOT kept`); return; }
     ok(res, { pooled: kept.id, reused: kept.reused });
   },
@@ -4823,6 +4873,10 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       : picked.override && { ...picked.override, oneJob: true as const };
     // Live (plan-r10 1, Wave 3): a request in the member's OWN Super. The headless say chain below
     // is reached only when a test selects it (`setTeamAskRouteForTest('say')`).
+    // K4: an outward step the owner approved rides the job to the member (its message, rule or step card).
+    const named = outwardGrant(c, b, origin.ref);
+    if ('error' in named) { refuse(res, 400, named.error, named.message); return; }
+    if (named.grant && teamAskRoute !== 'request') { refuse(res, 400, 'invalid_args', '--outward rides a request to the member only'); return; }
     if (teamAskRoute === 'request') {
       // The member reads the composed text (target line, ledger): that is what must fit, never cut by the store.
       const full = teamJobText(root, vault, text, target as WhereTarget | undefined, task);
@@ -4830,7 +4884,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
         refuse(res, 400, 'text_too_long', `the job with its target line and the task's decisions is ${full.length} characters; at most ${MAX_REQUEST_TEXT} reach a member, so nothing was sent. Write the long part to a file (\`_dream_context/tmp/super-prompts/<slug>/brief.md\`) and give the member a short job naming that path`);
         return;
       }
-      await teamAskRequest(c, b, res, member, full, origin.ref, light, override, { ...(target ? { target: target as WhereTarget } : {}), ...(task ? { task } : {}) });
+      await teamAskRequest(c, b, res, member, full, origin.ref, light, override, { ...(target ? { target: target as WhereTarget } : {}), ...(task ? { task } : {}) }, named.grant, named.claim);
       return;
     }
     // The member's conversation: its chain root, continued when it can be (`continueBlock`).
@@ -5534,6 +5588,17 @@ async function askOwner(c: SuperCaller, b: Record<string, unknown>, res: ServerR
     }
     spec = askSpecFromLegacy(raw, legacy);
   }
+  // K4: `--approve "<command>"`: the card shows the exact command and its FIRST option approves it;
+  // his answer is recorded on the card by the server (step-card.ts), never by the Super.
+  let approveStep: AskStep | undefined;
+  if (b.approve !== undefined && b.approve !== null) {
+    // A member's question to the Super Agent approves nothing: a step card goes to the owner.
+    if (toMain) { refuse(res, 400, 'invalid_step', 'a step card is the owner\'s: ask it with `--for owner`'); return; }
+    const r = stepCard(spec, b.approve, superLanguageOf(c.who.contextRoot, c.superId, c.state));
+    if (!r.ok) { refuse(res, 400, r.error, r.message); return; }
+    spec = r.spec;
+    approveStep = r.step;
+  }
   // A card stands alone on the phone and in Telegram (owner 2026-12-15): one that points "above"
   // or "in the tab" carries what it points at in its body, or it is refused naming the fix.
   const away = askPointsAway(spec);
@@ -5595,6 +5660,7 @@ async function askOwner(c: SuperCaller, b: Record<string, unknown>, res: ServerR
     s.queue.push({
       id, sessionId: session, kind: 'ask', state: 'escalated', ownerText: raw, createdAt: now,
       ...(options.length ? { options } : {}), ...(batch ? { batch } : {}), ask: spec,
+      ...(approveStep ? { step: approveStep } : {}),
       ...(askFor.origin ? { workOrigin: askFor.origin } : {}),
       ...(ownerTalk ? { ownerTalk: true as const } : {}),
     });
