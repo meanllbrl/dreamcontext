@@ -143,49 +143,9 @@
     "reason": "duplicate of the code standard (Nothing ships on a red test)"
   },
   {
-    "match": "read the actual files it depends on - verify its claims are true",
-    "disposition": "deleted",
-    "reason": "duplicate of src/lib/plan-review-rules.ts (Verify each claim against the code ... read every file it cites)"
-  },
-  {
-    "match": "for each problem, give file:line evidence and a concrete fix",
-    "disposition": "deleted",
-    "reason": "duplicate of src/lib/plan-review-rules.ts finding format (file:line or a quote, optional Suggestion)"
-  },
-  {
-    "match": "return a first line of exactly solid or needs_work",
-    "disposition": "deleted",
-    "reason": "duplicate of src/lib/plan-review-rules.ts (First line exactly SOLID or NEEDS_WORK, the pragmatist: PROPOSALS)"
-  },
-  {
-    "match": "you re-state each of your own open ids that is still open, close each one",
-    "disposition": "deleted",
-    "reason": "duplicate of src/lib/plan-review-rules.ts (re-state / closed: lines, class is the invariant)"
-  },
-  {
-    "match": "return needs_work for unverified integration assumptions",
-    "disposition": "deleted",
-    "reason": "duplicate of agents/goal-plan-reviewer.md Major ladder (an integration claim the real code contradicts, a criterion that cannot be tested)"
-  },
-  {
-    "match": "do not invent problems to look thorough",
-    "disposition": "deleted",
-    "reason": "duplicate of src/lib/plan-review-rules.ts (Do not invent problems; confidence over coverage)"
-  },
-  {
-    "match": "if the plan is genuinely solid through your lens, say solid and stop",
-    "disposition": "deleted",
-    "reason": "duplicate of agents/goal-plan-reviewer.md Verdict (With none, the verdict is SOLID)"
-  },
-  {
     "match": "think hard: the dependency map must be right",
     "disposition": "deleted",
     "reason": "shouting/thinking-steering prose (1b); reworded in place without 'Think hard'"
-  },
-  {
-    "match": "be concrete or be sent back",
-    "disposition": "deleted",
-    "reason": "shouting; reworded in place (... without specifics is sent back)"
   },
   {
     "match": "do not write the session-registry block yourself",
