@@ -297,6 +297,8 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       // rev 41 (2026-11-12, gece-duzeltme B7): the guide is lookup only (its delegate line is back to the
       // frozen wording, the no-task rule moved to its own bullet).
       '- Before you split work, read the orchestration guide: .claude/skills/dreamcontext/references/super-orchestration.md.',
+      // kitup-kokler (2026-12-19): `--target live|test|device|draft` joined the delegate options line.
+      '  (`--mode plan|develop`, `--task <slug>`). Keep your own turns short; end your turn after delegating.',
       // rev 59 (2026-11-22, iyilesme-360 D19): the effort rows now name `--risk` and the refusals.
       '- Effort: plan `high`; `xhigh` only for a critical plan whose risk is edge cases (contract, money,',
       '  data migration, security design), never develop. Develop `medium`; `high` for security, money',
@@ -353,6 +355,8 @@ describe('T07: a team-less Super\'s spawn prompt differs from the frozen 0.36.1 
       '- He sees an event turn as one line: write no text there but a reply if he wrote to you, the',
       expect.stringContaining('  question you escalate, a job waiting on him, and, when an event says `awaited=owner`'),
       '  every one, the second and later too.',
+      // kitup-kokler (2026-12-19): a job short of its target= is not done; the Done line was rewritten.
+      "- Done: use the result and end the child if its job is finished. Handover: write each child's",
       // 2026-11-27 (panel-tarayici-akici): a child's pinned dev server opens as a tab of his browser.
       "- The server opens a child's dev-server site and its live browser as cards by itself; you see",
       '  them in `super state`. Do not reopen or describe them. A child says its dev server runs but',
