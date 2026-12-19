@@ -20,8 +20,10 @@
  * for him. A hand edit of a view is not applied and not lost: it is copied aside and the caller
  * is told to use `learn edit`.
  *
- * Text is checked at write AND at render (G3): a synced or hand-edited store passes the same check
- * or the rule is skipped and listed as invalid. Every path is checked (G2): no symlink, contained.
+ * Text is checked at write AND at render (G3). At write every check runs, lengths included. At
+ * render only safety counts (a <tag>, empty text): a synced or hand-edited rule that is merely long
+ * is still delivered whole; one that fails is listed as invalid and named by doctor and sleep, never
+ * dropped quietly. Every path is checked (G2): no symlink, contained.
  */
 import { createHash, randomBytes } from 'node:crypto';
 import {
@@ -226,13 +228,19 @@ export function oneLine(s: string): string {
   return s.replace(/\s+/g, ' ').trim();
 }
 
-/** Why these fields cannot be a rule, or null. The same check runs at write and at render. */
-export function validateRuleText(f: { headline?: string; text?: string; says?: string[]; when?: string }): string | null {
+/**
+ * Why these fields cannot be a rule, or null. At write (the default) every check runs, lengths
+ * included, so a long rule is refused with a message saying so. At render (`render: true`) only
+ * what makes a rule unsafe or empty counts: a stored rule that is merely long (a hand edit, a
+ * teammate's sync, a translation) is still delivered whole, never dropped for its length, and a
+ * stray line break is folded to a space, never a reason to drop it.
+ */
+export function validateRuleText(f: { headline?: string; text?: string; says?: string[]; when?: string }, opts: { render?: boolean } = {}): string | null {
   const check = (label: string, v: string | undefined, max: number): string | null => {
     if (v === undefined) return null;
-    if (/[\r\n]/.test(v)) return `${label} must be one line`;
+    if (!opts.render && /[\r\n]/.test(v)) return `${label} must be one line`;
     if (TAG_RE.test(v)) return `${label} must not carry <tags>`;
-    if (v.length > max) return `${label} is ${v.length} chars, at most ${max}`;
+    if (!opts.render && v.length > max) return `${label} is ${v.length} chars, at most ${max}: say it shorter (his own words stay in --quote)`;
     return null;
   };
   if (f.headline !== undefined && !f.headline.trim()) return 'headline is empty';
@@ -997,13 +1005,42 @@ export function deriveRule(rec: RuleRecord, now: Date = new Date()): RuleView {
     v.hot_until = new Date(hot.until).toISOString();
     v.hot = now.getTime() < hot.until;
   }
+  // A stored rule is never dropped for its length (G3 at render checks safety only): the text is
+  // delivered whole, folded to one line; only the headline, a display line, is cut to its limit.
+  v.text = oneLine(v.text);
+  v.when = oneLine(v.when);
+  v.says = v.says.map(oneLine).filter(Boolean);
+  v.headline = headlineFrom(v.headline);
   // No event wrote a severity: derive it here, once, for every reader (delivery and the index alike).
   if (!v.severity) v.severity = ruleSeverity(v, PROJECT_OWNER.has(rec) ? PROJECT_OWNER.get(rec) : rec.scope === 'project' ? null : undefined);
   if (v.status === 'active' || v.status === 'proposed') {
-    const why = !first ? 'no create event' : validateRuleText({ headline: v.headline, text: v.text, says: v.says, when: v.when || undefined });
+    const why = !first ? 'no create event' : validateRuleText({ headline: v.headline, text: v.text, says: v.says, when: v.when || undefined }, { render: true });
     if (why) { v.status = 'invalid'; v.invalid_reason = why; }
   }
   return v;
+}
+
+export interface InvalidRule { id: string; scope: RuleScope; member?: string; reason: string }
+
+/**
+ * Every rule a caller in `contextRoot` can see that is NOT delivered because it is invalid, plus
+ * each store that cannot be read. Doctor and sleep say these out loud: a rule is never lost quietly.
+ */
+export function invalidRules(contextRoot: string | null, home: string = homedir(), now: Date = new Date()): { rules: InvalidRule[]; unreadable: string[] } {
+  const rules: InvalidRule[] = [];
+  const unreadable: string[] = [];
+  for (const ref of visibleStores(contextRoot, home).refs()) {
+    let store: RulesStoreFile;
+    try { store = readStore(ref); } catch (e) {
+      unreadable.push(`${ref.member ? `member ${ref.member.slug}` : ref.scope} (${(e as Error).message})`);
+      continue;
+    }
+    for (const v of deriveAll(store, now)) {
+      if (v.status !== 'invalid' || v.moved_to) continue;
+      rules.push({ id: v.id, scope: v.scope, ...(v.member ? { member: v.member } : {}), reason: v.invalid_reason ?? 'invalid' });
+    }
+  }
+  return { rules, unreadable };
 }
 
 /** Every phrase a rule can be matched on (D7): headline, `when`, each `says`, each stored quote. */

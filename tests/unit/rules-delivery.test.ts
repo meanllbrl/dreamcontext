@@ -63,6 +63,14 @@ describe('rules-delivery: session start (criterion 7 as replaced)', () => {
     expect(block.split('\n').filter((l) => l.includes(p.id))).toHaveLength(1);
   });
 
+  it('a rule over the length limits is still in the block (it was dropped silently before 2026-12-19)', () => {
+    const head = 'Write every report to him in plain Turkish, numbers first, no jargon at all';
+    const long = rule('me', head, { text: `${head}. `.repeat(5).trim() });
+    seed([long]);
+    const block = preferencesBlock(ctx, { home, now: NOW })!;
+    expect(block).toContain(`[${long.id}`);
+  });
+
   it('nothing stored: no block; an unreadable store says so and never reads as empty', () => {
     expect(preferencesBlock(ctx, { home, now: NOW })).toBeNull();
     writeFileSync(join(ctx, 'core', 'RULES.json'), '{ not json');

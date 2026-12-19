@@ -37,6 +37,7 @@ import { inspectJsonArray } from '../../lib/json-file.js';
 import { readSetupConfig, isLearningEnabled } from '../../lib/setup-config.js';
 import { hasInvalidSleepThresholds } from '../../lib/sleep-consolidation.js';
 import { isKnownSleepModel } from '../../lib/sleep-settings.js';
+import { invalidRules } from '../../lib/rules-store.js';
 import { hasPeopleLayout, listPeople, personFilePath } from '../../lib/people-store.js';
 import { resolveActivePerson } from '../../lib/people-resolve.js';
 import { readFrontmatter } from '../../lib/frontmatter.js';
@@ -1110,6 +1111,29 @@ export function checkLab(root: string): CheckResult[] {
 }
 
 /**
+ * His rules that are NOT delivered: an invalid rule (a <tag> in it, empty text) or a store that
+ * cannot be read. Said out loud so no rule of his is lost quietly; silent when every rule is fine.
+ */
+export function checkRules(root: string, home?: string): CheckResult[] {
+  let found: ReturnType<typeof invalidRules>;
+  try { found = invalidRules(root, home); } catch (e) {
+    return [{ name: 'Rules', status: 'warn', message: `could not read the rules stores: ${(e as Error).message}` }];
+  }
+  const out: CheckResult[] = [];
+  for (const r of found.rules) {
+    const where = r.member ? `member ${r.member}` : r.scope === 'me' ? 'his preferences' : 'this project';
+    out.push({
+      name: 'Rules', status: 'warn', code: 'doctor/rule-not-delivered', subject: { id: r.id, scope: r.scope, ...(r.member ? { member: r.member } : {}) },
+      message: `rule ${r.id} (${where}) is NOT delivered to agents: ${r.reason}. Fix it with \`dreamcontext learn edit ${r.id}\``,
+    });
+  }
+  for (const u of found.unreadable) {
+    out.push({ name: 'Rules', status: 'warn', code: 'doctor/rules-store-unreadable', message: `rules store ${u} cannot be read: none of its rules is delivered` });
+  }
+  return out;
+}
+
+/**
  * Validate the OPTIONAL theses (proactive learning layer) store. Silent when
  * the layer is disabled AND `theses/` has never been created — a fresh
  * project makes zero doctor noise for an opt-in layer nobody has touched yet.
@@ -2012,6 +2036,7 @@ export function registerDoctorCommand(program: Command): void {
         ...checkLab(root),
         ...checkMemoryVersion(root),
         ...checkTheses(root),
+        ...checkRules(root),
         checkAntigravity(),
 
         // Snapshot health. Core files FIRST so the snapshot-size message's

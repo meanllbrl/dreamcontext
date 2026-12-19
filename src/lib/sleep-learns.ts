@@ -21,7 +21,7 @@ import { readOwnerTurns, occasion, type OwnerTurnLine } from './owner-words.js';
 import { detectRememberIntent } from './remember-intent.js';
 import { ACT_REFUSAL_LEAD } from './rules-delivery.js';
 import {
-  deriveChanges, deriveAll, eventsOf, personStoreRef, personalStoreRef, projectStoreRef, readStore, supersedeFlags, weeklySayings,
+  deriveChanges, deriveAll, eventsOf, invalidRules, personStoreRef, personalStoreRef, projectStoreRef, readStore, supersedeFlags, weeklySayings,
   RulesStoreError, type RuleRecord, type RuleView, type StoreRef,
 } from './rules-store.js';
 import { personGate } from './person-gate.js';
@@ -272,6 +272,19 @@ export function ownerWordsBlock(contextRoot: string, since: string | null, opts:
   const from = !since ? undefined : since < weekAgo ? since : weekAgo;
   const notes: string[] = [];
   const { views } = storeViews(contextRoot, home, notes);
+  // A rule that is not delivered is said out loud, never left to drop quietly (doctor says it too).
+  try {
+    const bad = invalidRules(contextRoot, home);
+    for (const r of bad.rules) {
+      notes.push(`Rule ${r.id} (${r.member ? `member ${r.member}` : r.scope === 'me' ? 'his preference' : 'this project'}) is INVALID and NOT delivered to agents (${r.reason}): leave an alert naming it; it is fixed with \`dreamcontext learn edit ${r.id}\`, never by rewriting his words.`);
+    }
+    for (const u of bad.unreadable) {
+      if (!u.startsWith('member ')) continue; // the personal and project stores are noted by storeViews
+      notes.push(`The rules store of ${u} cannot be read: none of its rules is delivered; leave an alert naming it.`);
+    }
+  } catch (e) {
+    notes.push(`Could not check the rules stores for undelivered rules (${(e as Error).message}): run \`dreamcontext doctor\`.`);
+  }
   const cited = new Set(views.flatMap((v) => v.cited_turns));
   // A relay line (D7c) carries a turn already here into a member's conversation: never a second saying.
   const lines: OwnerTurnLine[] = readOwnerTurns({ home, vault: dirname(contextRoot), ...(from ? { since: from } : {}) }).filter((t) => !t.relay_of)
