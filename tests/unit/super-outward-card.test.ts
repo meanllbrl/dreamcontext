@@ -427,3 +427,13 @@ describe('the approval rides the job to a member (18 Dec: the member could not s
     expect(String(second.json.message)).toContain('already went to a job');
   });
 });
+
+describe('the Super is told to open the card, not to say "I cannot" (K4d)', () => {
+  it('its briefing names super ask --step, the --card form, and the card in the same turn as a refusal', async () => {
+    const { superBriefing } = await import('../../src/server/chat-modes.js');
+    const brief = superBriefing();
+    expect(brief).toContain('super ask --step "<command>"');
+    expect(brief).toContain('--outward "<it>" --card <item>');
+    expect(brief).toMatch(/a refusal is never "I cannot": that card, same turn/);
+  });
+});
