@@ -95,7 +95,17 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   const countBy = (s: DeviceSize) => open.filter(c => target(c)?.screen.key === screenKey && commentSize(c, target(c)!.size) === s).length;
   const [focusId, setFocusId] = useState<string | null>(null);
   const [jump, setJump] = useState<BoardComment | null>(null);
-  const [sheetOpen, setSheetOpen] = useState(false);
+  // The review starts folded, independently of image/video viewer preferences.
+  // Only explicit actions open it. A saved draft or a pending post never forces it open.
+  const [panelOpen, setPanelOpen] = useState(false);
+  const toggleComment = () => {
+    setCommenting(!commenting);
+    if (review) setPanelOpen(!commenting);
+  };
+  const togglePanel = () => {
+    if (panelOpen) setCommenting(false);
+    setPanelOpen(!panelOpen);
+  };
   const [stageRef, box] = useBox<HTMLDivElement>();
   const [toolsRef, tools] = useBox<HTMLDivElement>();
   const [zoom, setZoom] = useState(100);
@@ -120,7 +130,7 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
     try {
       const c = await comments.add({ text, elementId: card.id, ...(pin ? { ox: Math.max(0, pin.ox), oy: Math.max(0, pin.oy) } : {}), size, ...region });
       changeDraft(card.id, null);
-      if (c) { setFocusId(c.id); setSheetOpen(true); }
+      if (c) setFocusId(c.id);
     } catch (e) {
       changeDraft(card.id, { ...draft, busy: false, error: (e as Error).message || t('studio.notReady') });
     }
@@ -136,7 +146,7 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
     setPicked(commentSize(c, to.size));
     setTheme(to.theme);
     select(to.screen.key);
-    if (narrow) setSheetOpen(false);
+    if (narrow) setPanelOpen(false);
   };
   const step = (d: number) => { setJump(null); const next = order[at + d]; if (next) select(next.key); };
   const restart = () => { history.current = []; if (order[0]) go({ kind: 'proto', flow, key: order[0].key }); };
@@ -189,11 +199,12 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   function onKey(k: 'ArrowLeft' | 'ArrowRight' | 'Escape' | 'c' | 'r') {
     if (k === 'ArrowLeft') step(-1);
     else if (k === 'ArrowRight') step(1);
-    else if (k === 'c') setCommenting(!commenting);
+    else if (k === 'c') toggleComment();
     else if (k === 'r' && mode === 'proto') restart();
     else if (k === 'Escape') {
       if (draft && escAction(draft.text) === 'close') cancel();
       // A typed draft stays in the store and never blocks leaving: Esc steps on (the draft is kept).
+      else if (review && panelOpen) togglePanel();
       else if (commenting) setCommenting(false);
       else if (mode === 'proto') go({ kind: 'screen', flow, key: screenKey });
       else {
@@ -227,7 +238,7 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
     {drawnAt.length < DEVICE_SIZES.length && <span className="dsn-meta" data-testid="dsn-size-only">{fmt(t('studio.sizeOnly'), { size: drawnAt.map((s) => t(`studio.size.${s}`).toLocaleLowerCase()).join(' · ') })}</span>}
   </>);
   const commentBtn = (
-    <button type="button" className="dsn-btn" data-on={commenting ? '' : undefined} aria-pressed={commenting} onClick={() => setCommenting(!commenting)} title={t('studio.commentKey')} data-testid="dsn-comment">
+    <button type="button" className="dsn-btn" data-on={commenting ? '' : undefined} aria-pressed={commenting} onClick={toggleComment} title={t('studio.commentKey')} data-testid="dsn-comment">
       <CommentGlyph /> <span className="dsn-btn-label">{t('studio.comment')}</span> {mode === 'page' && open.length > 0 ? <span className="dsn-btn-n">{open.length}</span> : !narrow && <kbd>C</kbd>}
     </button>
   );
@@ -240,11 +251,11 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
     {commentBtn}
     <button type="button" className="dsn-btn" onClick={() => { if (card) requestElementFocus(vault, flow, [card.id]); go({ kind: 'canvas', flow }); }} data-testid="dsn-open-canvas">{t('studio.openCanvas')}</button>
     <button type="button" className="dsn-btn dsn-btn--primary" onClick={() => go({ kind: 'proto', flow, key: screenKey })} data-testid="dsn-present">▷ {t('studio.present')}</button>
-    <ViewerChromeButtons c={chrome} narrow={narrow} t={t} />
+    <ViewerChromeButtons c={{ ...chrome, side: panelOpen, toggleSide: togglePanel }} narrow={narrow} t={t} />
   </>);
 
   if (!found || !screen) return <div className="dsn-empty-note">{t('studio.screenGone')}</div>;
-  const showPanel = (mode === 'page' || commenting) && (narrow || commenting || !!draft || (chrome.side && !chrome.full));
+  const showPanel = review ? narrow || panelOpen : commenting;
 
   const currentDraft = draft ?? { x: 0, y: 0, designWidth: 0, text: '', busy: false, error: null };
   const editor = (review || draft) && card && (
@@ -259,8 +270,8 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
     return <ScreenDevice key={item.key} flow={flow} rev={state.rev} screen={item} card={current} size={applied} zoom={zoom} toolsHeight={tools.h}
       index={index} review={review} selected={selected} box={box} narrow={narrow} sheetPeek={sheetPeek}
       commenting={commenting} focusId={focusId} jump={selected && jump?.elementId === current?.id ? jump : null} open={open} navigate={navigate} onSelect={() => select(item.key)}
-      draft={current ? drafts[current.id] : undefined} onMark={id => { select(item.key); setFocusId(id); setSheetOpen(true); }}
-      onDraft={(id, d) => { select(item.key); changeDraft(id, d); setSheetOpen(true); }}
+      draft={current ? drafts[current.id] : undefined} onMark={id => { select(item.key); setFocusId(id); setPanelOpen(true); }}
+      onDraft={(id, d) => { select(item.key); changeDraft(id, d); setPanelOpen(true); }}
       editor={review ? null : editor} />;
   };
   const stage = (
@@ -291,9 +302,9 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
         {mode === 'proto' && !narrow && !full && <EditBarHandle c={chrome} t={t} />}
       </div>
       {showPanel && (
-        <CommentsPanel open={open} resolved={resolved} focusId={focusId} send={send} flowReview={review} narrow={narrow} sheetOpen={sheetOpen} setSheetOpen={setSheetOpen}
+        <CommentsPanel open={open} resolved={resolved} focusId={focusId} send={send} flowReview={review} narrow={narrow} sheetOpen={panelOpen} setSheetOpen={setPanelOpen}
           onResolve={(id) => void comments.act(id, 'resolve')}
-          composer={review && editor && (!narrow || sheetOpen) ? <div className="dsn-review-draft"><b>{screenTitle(screen)}</b>{editor}</div> : null}
+          composer={review && editor && (!narrow || panelOpen) ? <div className="dsn-review-draft"><b>{screenTitle(screen)}</b>{editor}</div> : null}
           onFocus={focus}
           meta={c => {
             const to = target(c)!;

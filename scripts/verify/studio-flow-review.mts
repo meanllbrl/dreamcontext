@@ -41,7 +41,13 @@ try {
       await id('dsn-review-zoom').selectOption('100');
       await id('dsn-flow-tab-screens').selectOption('cart');
       await page.locator('[data-screen="cart"][data-selected]').waitFor();
+      const folded = async () => phone
+        ? (await id('dsn-sheet-toggle').getAttribute('aria-expanded')) === 'false'
+        : !(await id('dsn-comments').isVisible());
+      assert(await folded(), 'review should start folded even with existing threads');
       await id('dsn-comment').click();
+      await id('dsn-draft').waitFor();
+      if (phone) await id('dsn-sheet-toggle').click();
       const strip = id('dsn-review');
       assert(await strip.evaluate(el => el.scrollWidth > el.clientWidth));
       const pin = async (text:string) => {
@@ -57,6 +63,11 @@ try {
       if (!phone) {
         const input = id('dsn-draft').locator('input');
         await input.fill('Draft on Cart');
+        await id('std-fold-side').click();
+        assert(await folded());
+        assert.equal(await id('dsn-comment').getAttribute('aria-pressed'), 'false');
+        await page.keyboard.press('c');
+        assert.equal(await input.inputValue(), 'Draft on Cart');
         await page.locator('[data-screen="delivery"] .dsn-review-name').click();
         assert.equal(await input.inputValue(),'');
         await page.locator('[data-screen="cart"] .dsn-review-name').click();
@@ -70,7 +81,11 @@ try {
       if (phone) await id('dsn-sheet-toggle').click();
       await page.locator('.dsn-thread',{hasText:first}).click();
       await page.locator('[data-screen="cart"][data-selected] .dsn-pin[data-focus]').waitFor();
-      if (phone) await id('dsn-sheet-toggle').click();
+      if (!phone) await id('std-fold-side').click();
+      assert(await folded());
+      assert.equal(await id('dsn-comment').locator('.dsn-btn-n').textContent(), phone ? '2' : '4');
+      await page.locator('[data-screen="cart"] .dsn-pin[data-focus]').click();
+      await page.locator('.dsn-thread[data-focus]', {hasText:first}).waitFor();
       assert.equal(await page.locator('.dsn-thread').count(),phone ? 2 : 4);
       await page.screenshot({path:join(process.cwd(),'tmp','review-'+w.name+'.png')});
       await id('dsn-send-comments').click();
@@ -81,6 +96,7 @@ try {
       await id('dsn-send-comments-status').waitFor();
       assert.equal(await id('dsn-send-comments').count(),0);
       if(phone) await id('dsn-sheet-toggle').click();
+      else await id('dsn-comment').click();
       await id('dsn-present').click();
       await page.locator('.dsn-stage[data-mode="proto"]').waitFor();
       assert.equal(await strip.count(),0);
