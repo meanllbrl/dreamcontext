@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { buildGuardIndex, guardTestsFor } from './path-guard-tests.js';
 
 /**
  * `dreamcontext builder test`: the lead's wave-end check, run once after every lane of the
@@ -13,7 +14,8 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
  *                      something it imports). With no task: the red files a whole-suite run left
  *                      in its record (lib/suite-record.ts), with their own config, plus the tests
  *                      related to what changed since (builder-sessions.ts builderTestRecords).
- *   --also <tests>     test files `related` cannot see (they read files by path, not import).
+ *   --also <tests>     test files `related` cannot see. Guard tests that read a changed file by
+ *                      path join on their own (addPathGuards, lib/path-guard-tests.ts).
  *
  * Every failure gets a KEY (test file + name + first message line, or tsc code + file + line)
  * and the lane that owns its file, so the lead resumes the right builder with exactly that
@@ -92,6 +94,37 @@ export function planChecks(root: string, changed: string[], also: string[] = [])
   }
   for (const f of also) add(f, 'explicit');
   return { tsc: [...tsc].sort(), tests: [...tests.values()] };
+}
+
+/**
+ * Add the guard tests that read `changed` BY PATH (lib/path-guard-tests.ts) to each test
+ * package's explicit list: `related` follows imports only, so a briefing, a manifest, a hash
+ * table or a CSS file never selected the test that pins it. Returns what was added (repo-relative).
+ */
+export function addPathGuards(root: string, plan: TestPlan, changed: string[]): string[] {
+  if (changed.length === 0) return [];
+  const pkgs = new Set(plan.tests.map((t) => t.pkg));
+  if (detectRunner(root) != null) pkgs.add('.');
+  const added: string[] = [];
+  for (const pkg of pkgs) {
+    const pkgDir = resolve(root, pkg);
+    const guards = guardTestsFor(buildGuardIndex(root, pkgDir), changed);
+    if (guards.length === 0) continue;
+    let entry = plan.tests.find((t) => t.pkg === pkg);
+    if (!entry) {
+      const runner = detectRunner(pkgDir);
+      if (!runner) continue;
+      entry = { pkg, runner, related: [], explicit: [] };
+      plan.tests.push(entry);
+    }
+    for (const g of guards) {
+      const local = rel(pkgDir, resolve(root, g));
+      if (local.startsWith('..') || entry.explicit.includes(local)) continue;
+      entry.explicit.push(local);
+      added.push(g);
+    }
+  }
+  return added;
 }
 
 /**

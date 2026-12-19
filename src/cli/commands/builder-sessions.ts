@@ -1,6 +1,6 @@
 import { ecoPlusInEffect } from '../../lib/context-watch.js';
 import { Command } from 'commander';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -64,6 +64,7 @@ import {
   ownerOf,
   parseTestReport,
   parseTscErrors,
+  addPathGuards,
   planChecks,
   readTestState,
   statePath,
@@ -820,6 +821,23 @@ export interface TestOptions {
 
 const MAX_PRINTED_FAILURES = 25;
 
+/**
+ * `builder guards`: the tests that read the given files by path (lib/path-guard-tests.ts), one per
+ * line. `npm run install:cut` runs them over what the cut changes since each installed build.
+ */
+export async function builderGuards(deps: SessionDeps, files: string[], opts: { since?: string }): Promise<number> {
+  const root = deps.root();
+  const changed = new Set(normalizeOwns(root, files));
+  if (opts.since) {
+    const r = spawnSync('git', ['-C', root, 'diff', '--name-only', '--diff-filter=d', '--end-of-options', opts.since, 'HEAD'], { encoding: 'utf-8' });
+    if (r.status !== 0) throw new BuilderInputError(`--since ${opts.since}: ${(r.stderr || 'not a commit here').trim()}`);
+    for (const f of r.stdout.split('\n').filter(Boolean)) changed.add(f);
+  }
+  const plan: TestPlan = { tsc: [], tests: [] };
+  for (const g of addPathGuards(root, plan, [...changed])) deps.print(g);
+  return 0;
+}
+
 /** Past this, `related` was a central file's whole import graph, not "the tests it touched". */
 const RELATED_TEST_CEILING = 1500;
 
@@ -905,6 +923,8 @@ async function builderTestWave(deps: SessionDeps, slug: string, wave: TestWave, 
 
   markPhase(root, wave === 'final' ? 'end' : `w${wave}`, slug, deps.now());
   const plan: TestPlan = planChecks(root, related, also);
+  const guards = addPathGuards(root, plan, related);
+  if (guards.length) deps.print(`path guards: ${guards.length} test file(s) read these files by path, run by name: ${guards.join(', ')}`);
   if (opts.tscOnly?.length) plan.tsc = [...new Set([...plan.tsc, ...opts.tscOnly])].sort();
   if (opts.failed) {
     plan.tsc = [...new Set([...plan.tsc, ...state.tscFailed])].sort();
@@ -1112,7 +1132,10 @@ export async function builderTestRecords(deps: SessionDeps, opts: { related?: st
     // is merely not on disk stays required, so it reads as missing and keeps the record red.
     const gone = r.files.filter((f) => deleted.has(f));
     for (const f of gone) deps.print(`${name}: ${f} is deleted since the red, listed as such`);
-    const explicit = [...new Set([...r.files.filter((f) => !gone.includes(f)), ...cli, ...extraAlso])].sort();
+    // Guard tests that read a changed file by path (any file, not only code: a briefing, a CSS file).
+    const changedNow = [...new Set([...diff.filter((d) => d.status !== 'D').map((d) => d.path), ...extraRelated])];
+    const guards = addPathGuards(top, { tsc: [], tests: [] }, changedNow);
+    const explicit = [...new Set([...r.files.filter((f) => !gone.includes(f)), ...cli, ...guards, ...extraAlso])].sort();
     // The build is judged on the tree this rerun starts from, and held to its bytes to the end.
     const proof = cli.length > 0 && distGateApplies(top, r.config) ? distProof(top, now) : null;
     if (proof) {
@@ -1129,7 +1152,7 @@ export async function builderTestRecords(deps: SessionDeps, opts: { related?: st
       codes.push(r.state === 'green' ? RECORD_GREEN_EXIT : RECORD_INCOMPLETE_EXIT);
       continue;
     }
-    deps.print(`${name}: rerunning ${explicit.length} file(s) by name (${r.files.length - gone.length} red${cli.length ? `, ${cli.length} CLI-spawn` : ''}) + tests related to ${related.length} changed file(s) since ${base!.slice(0, 12)}`);
+    deps.print(`${name}: rerunning ${explicit.length} file(s) by name (${r.files.length - gone.length} red${cli.length ? `, ${cli.length} CLI-spawn` : ''}${guards.length ? `, ${guards.length} path guard(s)` : ''}) + tests related to ${related.length} changed file(s) since ${base!.slice(0, 12)}`);
     const tag = `${r.id}-${Date.now()}`;
     const failureFiles: string[] = [];
     const redIds: BaseRedTest[] = [];
@@ -1270,6 +1293,13 @@ export function registerBuilderSessionCommands(cmd: Command, deps: SessionDeps =
     .option('--merge <revs...>', 'On an integration branch: check only what these merges changed (a merge commit or a range like dev..HEAD): related tests of the files the merge itself made, a type-check of what it brought')
     .description(`Wave-end check through the heavy lock: exit 0 green, 1 failures (key + owning lane), ${HEAVY_LOCK_BUSY_EXIT} a check did not run. With --failed and no task: 0 green (the record closes, kept), 1 still red, ${RECORD_INCOMPLETE_EXIT} incomplete or no record, ${RECORD_BUILD_FIRST_EXIT} build first`)
     .action((slug: string | undefined, opts: TestOptions) => run(deps, () => builderTest(deps, slug, opts)));
+
+  cmd
+    .command('guards')
+    .argument('[files...]', 'Changed files, repo-relative')
+    .option('--since <rev>', 'Add every file changed between <rev> and HEAD')
+    .description('The guard tests that read these files by path (related follows imports only and never selects them), one per line; builder test --related adds them on its own')
+    .action((files: string[], opts: { since?: string }) => run(deps, () => builderGuards(deps, files, opts)));
 
   cmd
     .command('status')
