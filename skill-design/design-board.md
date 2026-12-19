@@ -167,6 +167,7 @@ A project has ONE design system board and one board per flow; the Design tab sho
   `--variant default` for its own). `design status` names a nav part that leads nowhere
   (`nav-unlinked`).
 - Opening a flow goes straight to side-by-side review. Screens jumps to a screen, Parts lists the components used here, Theme opens the design tokens and Present starts the prototype. One send can include comments on different screens.
+- Review starts with comments folded. Comment (C) opens the panel for marking, and a pin opens its thread. Folding keeps drafts. The badge counts open comments across the flow.
   Match each comment's card ID to its screen, variant, theme and device with `design status --json`.
   Read the whole batch before changing shared parts. Answer each thread and leave resolution to the owner.
 - The owner comments on a screen in the prototype; the comment lands on the flow board under that
