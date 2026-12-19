@@ -33,7 +33,7 @@ export type MemoryCardFace =
   | { kind: 'loading' }
   | { kind: 'v1'; notice: MemoryCardNotice; message?: string }
   | { kind: 'moving' }
-  | { kind: 'v2'; since?: string; by: string; chat: boolean; canOpen: boolean; warning?: string; problem?: string };
+  | { kind: 'v2'; since?: string; by: string; chat: boolean; canOpen: boolean; warning?: string; problem?: string; outcome?: { verdict: 'carried' | 'partial' | 'nothing'; line: string } };
 
 const asNotice = (code: string): MemoryCardNotice =>
   code === 'sleeping' || code === 'busy' || code === 'backup_failed' || code === 'mark_blocked' ? code : 'failed';
@@ -54,6 +54,7 @@ export function memoryCardFace(data: MemoryVersionPayload | undefined, refusal: 
       canOpen: data.session === 'super' || data.session === 'app',
       ...(warning ? { warning } : {}),
       ...(problem ? { problem } : {}),
+      ...(data.outcome ? { outcome: { verdict: data.outcome.verdict, line: data.outcome.line } } : {}),
     };
   }
   // The press's own refusal first (newest), then the server's: a stored one lasts only while its cause does.
@@ -106,6 +107,13 @@ export function MemoryVersionCardView({ face, confirmOpen, onMove, onRetry, onCo
     body = (
       <>
         <p className="mv-line">{fillVars(t(face.chat ? 'memoryVersion.done' : 'memoryVersion.doneNoChat'), vars)}</p>
+        {face.outcome && (
+          <p
+            className={`mv-line${face.outcome.verdict === 'nothing' ? ' mv-line--error' : face.outcome.verdict === 'partial' ? ' mv-line--warn' : ''}`}
+            data-testid="memory-version-outcome"
+            {...(face.outcome.verdict === 'carried' ? {} : { role: 'alert' })}
+          >{face.outcome.line.replace(/^Outcome: /, '')}</p>
+        )}
         {face.warning && <p className="mv-line mv-line--warn">{fillVars(t('memoryVersion.warning'), { message: face.warning })}</p>}
         {face.problem && <p className="mv-line mv-line--error" role="alert" data-testid="memory-version-problem">{face.problem}</p>}
       </>

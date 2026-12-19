@@ -66,6 +66,8 @@ export interface MemoryV2Report {
   backupBytes: number;
   /** Live records already in `core/records.jsonl` before the press (written while the brain was V1). */
   recordsBefore: number;
+  /** Notes of `core/2.memory.md` the move carried into records (absent on a report written before this step existed). */
+  recordsMoved?: number;
   /** A step after the mark that did not finish (healed by the next press or SessionStart). */
   warnings?: string[];
 }
@@ -79,6 +81,8 @@ export interface MemoryVersionPayload extends MemoryVersionInfo {
   press?: string;
   error?: { code: string; message: string };
   report?: MemoryV2Report;
+  /** What the move really did, counted now (V2 only): the verdict and its one line. */
+  outcome?: { verdict: 'carried' | 'partial' | 'nothing'; line: string; recordsMoved: number; notesLeft: number; recordsNow: number };
   /** Who finishes the move: a Super child, a chat tab the card opens, or nobody (yet). */
   session?: 'super' | 'app' | 'none';
   /** The server-built settle prompt, only with `session: 'app'` and only until claimed. */

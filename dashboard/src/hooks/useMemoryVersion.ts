@@ -33,6 +33,8 @@ export interface MemoryVersionPayload {
   press?: string;
   error?: { code: string; message: string };
   report?: MemoryV2Report;
+  /** What the move really did, counted by the server now (mirrors src/lib/memory-version.ts). */
+  outcome?: { verdict: 'carried' | 'partial' | 'nothing'; line: string; recordsMoved: number; notesLeft: number; recordsNow: number };
   session?: 'super' | 'app' | 'none';
   prompt?: string;
   ownVersion: string;

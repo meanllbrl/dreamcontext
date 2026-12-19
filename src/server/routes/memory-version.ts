@@ -21,6 +21,7 @@ import { resolveActivePerson } from '../../lib/people-resolve.js';
 import { readPeople } from '../../lib/people-store.js';
 import { dreamcontextVersion } from '../../lib/manifest.js';
 import { compareVersions } from '../../lib/version-check.js';
+import { moveOutcome } from '../../lib/memory-v2-outcome.js';
 
 /**
  * Memory version routes (plan hafiza-v2-ayar C5, D6, D7, D11).
@@ -117,6 +118,10 @@ export function memoryVersionView(root: string): MemoryVersionPayload & { byName
   if (info.problem && phase !== 'moving') out.error = { code: 'mark_blocked', message: markProblemMessage(info.problem) };
   const byName = personName(root, info.by);
   if (byName) out.byName = byName;
+  if (info.version === 2) {
+    const o = moveOutcome(root, stored, undefined, { light: true });
+    out.outcome = { verdict: o.verdict, line: o.line, recordsMoved: o.recordsMoved, notesLeft: o.notesLeft, recordsNow: o.recordsNow };
+  }
   if (info.version === 2 && stored) {
     out.report = plain(stored);
     // Only the Mac that pressed finishes the move: a synced report on a teammate's Mac offers nothing.

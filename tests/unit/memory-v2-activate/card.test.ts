@@ -176,6 +176,16 @@ describe('the card states (drawing-settings.html)', () => {
       .toContain('Moved, with a warning: the skills were busy');
   });
 
+  it('the move\'s real outcome is on the card; nothing carried reads as an error, never as moved', () => {
+    const line = 'Outcome: NOTHING CARRIED. The switch is on V2 but no memory note became a record and nothing was tagged: 0 notes became records (2 live records now), 18 notes still only in core/2.memory.md, 0 tagged, 49 left for sleep\'s tagging at the press. This is not a finished move.';
+    const face = memoryCardFace({ ...v2, outcome: { verdict: 'nothing', line, recordsMoved: 0, notesLeft: 18, recordsNow: 2 } }, null, false);
+    expect(face).toMatchObject({ kind: 'v2', outcome: { verdict: 'nothing' } });
+    const out = html(face);
+    expect(text(out)).toContain('NOTHING CARRIED');
+    expect(out).toContain('mv-line--error');
+    expect(out).toContain('role="alert"');
+  });
+
   it('no off control anywhere, no em dash', () => {
     for (const face of [{ kind: 'v1', notice: null }, { kind: 'moving' }, memoryCardFace(v2, null, false)] as Face[]) {
       const t = text(html(face, face.kind === 'v1'));

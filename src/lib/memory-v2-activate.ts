@@ -16,10 +16,12 @@ import { mergedHelperOverride, writeBrainLocal } from './setup-config.js';
 import { inspectSleepLock, SLEEP_LOCK_STALE_MS, type SleepState } from './sleep-consolidation.js';
 import { AUTO_SLEEP_TIMEOUT_MS, autoSleepLockPath } from './auto-sleep-runner.js';
 import {
-  MEMORY_V2_SETTLE_ID, MEMORY_V2_SETTLE_TITLE, MEMORY_V2_SETTLE_WORK_STEP, MEMORY_V2_VERSION, backupBrain, pressedAtValue, tagPass,
+  MEMORY_V2_SETTLE_ID, MEMORY_V2_SETTLE_TITLE, MEMORY_V2_SETTLE_WORK_STEP, MEMORY_V2_VERSION, backupBrain, markNotesMoveDone, pressedAtValue, tagPass,
   thisMacPressedAt, type TagPassOpts,
 } from '../migrations/0.50.4-memory-v2.js';
 import { migrateVault, runChanges } from '../cli/commands/memory-tag.js';
+import { bumpMemoryIndexKey } from './memory-index.js';
+import { moveNotesToRecords, notesCarried } from './memory-v2-notes.js';
 
 /**
  * Turning a project's memory on to V2 (plan hafiza-v2-ayar D6, C4): ONE function, run by the
@@ -70,7 +72,7 @@ export interface ActivateOpts {
   onStep?: (step: ActivateStep) => void;
 }
 
-export type ActivateStep = 'locked' | 'backup' | 'tag' | 'report' | 'mark' | 'post-mark';
+export type ActivateStep = 'locked' | 'backup' | 'tag' | 'notes' | 'report' | 'mark' | 'post-mark';
 
 export type ActivateResult =
   | {
@@ -546,10 +548,22 @@ async function press(root: string, opts: ActivateOpts, home: string, now: Date, 
   closeBackupManifest(backupDir, pressId);
   const leftForSleep = pass.detected ? untaggedCount(root, home, now, opts.migrate) : pass.leftForSleep;
 
+  // 4b. The memory notes into records (plan v2-tasima-kok): V2's one home of a decision or a known
+  // issue. Inert on V1 (no V1 reader opens the store); a rerun after a stop writes nothing twice.
+  step('notes');
+  try {
+    const notes = moveNotesToRecords(root, { now, home, run: pass.run ?? pressId });
+    if (notes.moved.length > 0) bumpMemoryIndexKey(root, home);
+  } catch (e) {
+    return refuse('failed', `the notes were not carried into records: ${(e as Error).message}`);
+  }
+
   // 5. Inert writes: the gitattributes line, the report with the pass, the settle sighting.
   step('report');
   ensureRecordsUnionLine(root);
-  const report = moveReport({ ...facts, backupDir, leftForSleep, pass });
+  // Counted from the store, so an earlier press of this move that stopped after carrying some counts too.
+  const report: StoredReport = { ...moveReport({ ...facts, backupDir, leftForSleep, pass }), recordsMoved: notesCarried(root) };
+  markNotesMoveDone(root, `Carried ${report.recordsMoved} memory notes into records at the press.`);
   writeStoredReport(root, report);
   writeSettleWork(root, now);
 
