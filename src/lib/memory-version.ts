@@ -68,6 +68,12 @@ export interface MemoryV2Report {
   recordsBefore: number;
   /** Notes of `core/2.memory.md` the move carried into records (absent on a report written before this step existed). */
   recordsMoved?: number;
+  /** Notes written as bold-lead paragraphs the press turned into bullets before carrying them (no word changed). */
+  notesBulleted?: number;
+  /** Carried notes the move took out of `core/2.memory.md` (their words stay in the store and the backup). */
+  notesRemoved?: number;
+  /** The old cloud index files the press moved into a backup folder (`dir`, absolute), and their size in bytes. */
+  archived?: { files: string[]; bytes: number; dir: string };
   /** A step after the mark that did not finish (healed by the next press or SessionStart). */
   warnings?: string[];
 }

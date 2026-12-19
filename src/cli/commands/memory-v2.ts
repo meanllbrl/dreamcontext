@@ -1,4 +1,5 @@
 import type { Command } from 'commander';
+import { join } from 'node:path';
 import { ensureContextRoot } from '../../lib/context-path.js';
 import { memoryVersion } from '../../lib/memory-version.js';
 import { folderBytes, memoryV2PressedAt, readStoredReport, type StoredReport } from '../../lib/memory-v2-activate.js';
@@ -55,11 +56,16 @@ export function memoryV2StatusLines(
     lines.push('No move report on this Mac (the move was made on another one).');
     return lines;
   }
-  if (typeof report.recordsMoved === 'number') lines.push(`Memory notes carried into records: ${report.recordsMoved} (their bullets in core/2.memory.md stay until sleep removes them).`);
+  if (typeof report.recordsMoved === 'number') {
+    const para = report.notesBulleted ? ` (${report.notesBulleted} written as paragraphs, made list items first, no word changed)` : '';
+    const out = `${para}${report.notesRemoved ? `; ${report.notesRemoved} taken out of core/2.memory.md, their words kept in the records` : ''}`;
+    lines.push(`Memory notes carried into records: ${report.recordsMoved}${out}.`);
+  }
   else lines.push('Memory notes carried into records: not yet (the next `dreamcontext update` carries them).');
   lines.push(`Tagged in the move: ${report.tagged} rules and notes.`);
   lines.push(`Left for the first V2 sleep: ${report.leftForSleep}.`);
   if (report.recordsBefore > 0) lines.push(`Records already kept before the move: ${report.recordsBefore}.`);
+  if (report.archived?.files.length) lines.push(`Old cloud search index moved into ${join(report.archived.dir, 'brain', '.embeddings')}: ${report.archived.files.join(', ')} (${(report.archived.bytes / 1024 / 1024).toFixed(1)} MB; nothing reads it since cloud search left recall).`);
   lines.push(...backupAndUndoLines(report, bytes));
   lines.push('The move to V2 itself cannot be turned off.');
   for (const w of report.warnings ?? []) lines.push(`Warning: ${w}`);
