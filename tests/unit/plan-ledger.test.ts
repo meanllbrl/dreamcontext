@@ -392,6 +392,8 @@ describe('stops', () => {
     expect(settledLines('## Settled after review\n- settled: r3-critic-2 | each <button> in Sidebar now carries its label\n').get('r3-critic-2')).toMatch(/<button>/);
     expect(changesLines(plan, 'split')).toEqual([]);
     expect(noteLines('sweep: alpha | <every sibling path you checked> | <the one place you fixed it>\nsweep: beta | a.ts, b.ts | lib/gate.ts', 'sweep', 3).map((p) => p[0])).toEqual(['beta']);
+    // A command quoted in a code span keeps its own slot (`run <the same command>`): it is what the note names, not the template.
+    expect(noteLines('sweep: gamma | a.ts | `dreamcontext x <the same command>` reruns it\nsweep: alpha | a.ts | <the one place you fixed it>', 'sweep', 3).map((p) => p[0])).toEqual(['gamma']);
   });
 
   it('a settled problem raised again after an owner addition is a new open finding, and the next ceiling settles again', async () => {

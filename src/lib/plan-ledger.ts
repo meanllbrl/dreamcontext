@@ -723,11 +723,13 @@ export function changesLines(planText: string, prefix: 'redesign' | 'split'): st
  * (`<what was cut>`, `<the one place you fixed it>`, `<what the plan now does and why>`), so a
  * part holding one, anywhere and with anything around it, is not filled in. Code a filled line
  * names is not a placeholder: a generic or a tag is one word (`Promise<void>`, `<button>`) or
- * carries a comma or a capital (`Map<string, Gate>`).
+ * carries a comma or a capital (`Map<string, Gate>`). Text inside a backtick code span is what the
+ * note QUOTES (a command with its own `<the same command>` slot), never the CLI's template: the
+ * printed placeholders are never backticked, so they are looked for outside the spans.
  */
 export function isTemplatePart(part: string): boolean {
   const p = part.trim();
-  return p.length === 0 || /<[a-z]+ [a-z ]+>/.test(p);
+  return p.length === 0 || /<[a-z]+ [a-z ]+>/.test(p.replace(/`[^`]*`/g, ''));
 }
 
 /**

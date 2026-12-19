@@ -419,7 +419,8 @@ describe('buildFeed — the whole channel', () => {
     expect(before.unreadBySlug.digest).toBe(2);
     expect(before.messages.filter((m) => m.unread)).toHaveLength(2);
 
-    markThreadRead(contextRoot, 'digest', before.messages[0].newestId as string, home);
+    // The fixture's clock is FEED_NOW: the watermark file prunes rows older than its TTL by the real clock, which the fixed September entries outlive.
+    markThreadRead(contextRoot, 'digest', before.messages[0].newestId as string, home, FEED_NOW.getTime());
     const after = buildFeed(contextRoot, { now: FEED_NOW, home });
     expect(after.unreadBySlug.digest).toBe(1);
     expect(after.messages.filter((m) => m.unread)).toHaveLength(1);
