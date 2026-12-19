@@ -184,9 +184,10 @@ describe('C10: what the Super passes on', () => {
   ];
   for (const [name, b] of briefs) {
     it(`${name}: his decision is quoted under Owner:, the Super's reading apart and never softer`, () => {
-      expect(b, name).toMatch(phrase("His decision goes into a child's brief under an `Owner:` line, distilled, never pasted."));
-      expect(b, name).toMatch(phrase('never narrows, softens or contradicts his'));
-      expect(b, name).toMatch(phrase('the brief says both, and that his word decides'));
+      expect(b, name).toMatch(phrase("His lasting decision on a task goes into its ledger"));
+      expect(b, name).toMatch(phrase('(no task: an `Owner:` line)'));
+      expect(b, name).toMatch(phrase('Your reading never narrows his'));
+      expect(b, name).toMatch(phrase('A new word of his against the ledger: ONE card that names both'));
     });
     it(`${name}: an approved text not sent yet is a file under state/.super/approved/ (main's only)`, () => {
       const approved = phrase('save it as a file under `_dream_context/state/.super/approved/` when he approves it');
