@@ -77,7 +77,27 @@ function stageTools(root: string, cli: string): { shimDir: string; cli: string }
   return { shimDir, cli: join(distDir, 'index.js') };
 }
 
-function prepare(root: string, id: string, cli: string, shimDir: string): Vault {
+/** The children a note names, as `super state` / `super read` show them: the shim answers with the
+ *  same jobs the note is about (2026-12-19: an empty state made the Super read every question as
+ *  already gone). */
+export function noteChildren(prompt: string): Array<Record<string, unknown>> {
+  const out: Array<Record<string, unknown>> = [];
+  const lines = prompt.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^- item=(\S+) child=(\S+) event=(\S+).*?status=(\S+)/.exec(lines[i]);
+    if (!m) continue;
+    const c: Record<string, unknown> = { sessionId: m[2], status: m[4], event: m[3], item: m[1] };
+    for (let j = i + 1; j < lines.length && lines[j].startsWith('<untrusted-project-output'); j++) {
+      const t = lines[j].replace(/^<untrusted-project-output[^>]*>/, '').replace(/<\/untrusted-project-output>$/, '');
+      const k = /^(Brief|Question|Options|Last reply): (.*)$/.exec(t);
+      if (k) c[k[1] === 'Last reply' ? 'lastLine' : k[1].toLowerCase()] = k[2];
+    }
+    out.push(c);
+  }
+  return out;
+}
+
+function prepare(root: string, id: string, cli: string, shimDir: string, children: Array<Record<string, unknown>> = []): Vault {
   const dir = mkdtempSync(join(root, `${id}-`));
   const proj = join(dir, 'proj'); const evalDir = join(proj, '.eval'); const bin = join(dir, 'bin'); const home = join(dir, 'home');
   cpSync(join(HERE, 'fixture'), proj, { recursive: true });
@@ -91,7 +111,7 @@ function prepare(root: string, id: string, cli: string, shimDir: string): Vault 
   const real = [join(homedir(), 'projects'), join(homedir(), '.claude-worktrees'), join(homedir(), '.dreamcontext')];
   writeFileSync(join(proj, '.claude', 'settings.json'), `${JSON.stringify(scratchSettings(real), null, 2)}\n`);
   writeFileSync(join(evalDir, 'config.json'), JSON.stringify({
-    machine: 'ok', children: [], home, nodeBin: process.execPath, cliEntry: cli,
+    machine: 'ok', children, home, nodeBin: process.execPath, cliEntry: cli,
     refusedVerbs: REFUSED_VERBS, refusedPairs: REFUSED_PAIRS, realGit: '/usr/bin/git',
   }));
   writeFileSync(join(evalDir, 'turn.txt'), '1');
@@ -170,8 +190,8 @@ export async function main(argv: string[]): Promise<void> {
           run = a.repeat + 1;
           break;
         }
-        const v = prepare(root, sc.id, tools.cli, tools.shimDir);
         const input = composedInput(a.render, sc);
+        const v = prepare(root, sc.id, tools.cli, tools.shimDir, noteChildren(input.prompt));
         const stream = await runClaude(eventsClaudeArgs(input.prompt, input.system), v);
         const parsed = parseStream(stream);
         spent += parsed.costUsd;

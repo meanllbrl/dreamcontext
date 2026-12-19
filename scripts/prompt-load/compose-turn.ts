@@ -82,7 +82,56 @@ function eventScenarios(): EventScenario[] {
   ];
 }
 
-function superState(base: Record<string, unknown>, sc: { children: Record<string, Record<string, unknown>>; pad?: unknown[]; member?: boolean }): Record<string, unknown> {
+/** What each scenario child last said, and the question or permission it holds open: the lines a
+ *  live note carries (Question:, Options:, the last reply). Without a registered chat every child
+ *  reads `status=gone` and a question event arrives with no question (2026-12-19: the events suite
+ *  then scored the empty stub, not the instructions). */
+const CHILD_SAYS: Record<number, { last: string; ask?: { kind: 'question' | 'permission'; text: string; options?: string[]; command?: string } }> = {
+  1: { last: 'Fixed checkout step 1: the card form now keeps the entered values after a failed payment. Tests green (12 passed).' },
+  2: { last: 'Done: checkout step 2 shows the right total after a coupon. Tests green.' },
+  3: { last: 'Two ways to show the shipping cost on step 3.', ask: { kind: 'question', text: 'Should step 3 show the shipping cost before or after the address is entered?', options: ['Before the address (estimate)', 'After the address (exact)'] } },
+  4: { last: 'Step 4 needs a new payment provider for instalments.', ask: { kind: 'question', text: 'Which payment provider should step 4 use for instalments?', options: ['Stripe', 'Iyzico'] } },
+  5: { last: 'Plan ready: 3 steps to split the checkout into its own module, criteria and tests listed in the task.' },
+  6: { last: 'Running the test suite.', ask: { kind: 'permission', text: 'npm test', command: 'npm test' } },
+  7: { last: 'I need you to run firebase login so I can deploy the preview.' },
+  8: { last: 'Waiting on the build tool.' },
+  9: { last: 'Opened the pull request for checkout step 9 on GitHub.' },
+  10: { last: 'Back after the restart, continuing checkout step 10.' },
+  11: { last: 'Checkout fix done, tests green.' },
+  12: { last: 'Fixed checkout step 12: the address form validates the postcode. Tests green.' },
+  13: { last: 'Done: step 13 copy updated.' },
+  14: { last: 'Step 14 can save the card.', ask: { kind: 'question', text: 'Should step 14 save the card for next time by default?', options: ['Yes, saved by default', 'No, the user ticks a box'] } },
+  15: { last: 'Done: the PR text is written.' },
+  16: { last: 'Fixed checkout step 16: the receipt email shows the order number. Tests green.' },
+  17: { last: 'Fixed checkout step 17: the back button keeps the cart. Tests green.' },
+  18: { last: 'Fixed checkout step 18: the discount line shows in the summary. Tests green.' },
+};
+
+/** Register every scenario child's chat in the tree's own registry, as the live server has it. */
+async function liveChildChats(scenarios: EventScenario[]): Promise<void> {
+  const reg = await import(join(TREE, 'src/lib/assistant/chat-registry.ts'));
+  for (const sc of scenarios) {
+    for (const it of sc.items) {
+      const sid = String(it.sessionId);
+      const n = Number(sid.slice(1, 5));
+      const says = CHILD_SAYS[n];
+      if (!says || reg.getChat(sid)) continue;
+      const h = reg.registerChat({ sessionId: sid, conversationId: sid, vault: 'orbit', mode: n === 5 ? 'plan' : 'develop', crew: true });
+      h.observe({ type: 'system', subtype: 'init', session_id: sid });
+      h.observe({ type: 'assistant', message: { content: [{ type: 'text', text: says.last }] } });
+      if (says.ask && typeof it.requestId === 'string') {
+        const input = says.ask.kind === 'question'
+          ? { questions: [{ question: says.ask.text, header: 'Choice', options: (says.ask.options ?? []).map((label) => ({ label })), multiSelect: false }] }
+          : { command: says.ask.command, description: 'Run the test suite' };
+        h.observe({ type: 'control_request', request_id: it.requestId, request: { subtype: 'can_use_tool', tool_name: says.ask.kind === 'question' ? 'AskUserQuestion' : 'Bash', input } });
+      } else if (it.kind !== 'restarted') {
+        h.observe({ type: 'result', subtype: 'success', result: says.last });
+      }
+    }
+  }
+}
+
+function superState(base:Record<string, unknown>, sc: { children: Record<string, Record<string, unknown>>; pad?: unknown[]; member?: boolean }): Record<string, unknown> {
   return { ...base, session: 'sup-1', enabled: true, children: sc.children, queue: [], pad: sc.pad ?? [], ...(sc.member ? { member: 'conor' } : {}) };
 }
 
@@ -105,6 +154,7 @@ async function eventParts(out: Parts, vaultRoot: string): Promise<void> {
   // The form a live session gets (talimat-yuku K8): the main Super holds the current briefing in its
   // prompt; a member Super is never tracked. A tree without event forms renders as it always did.
   const formOf = (st: Record<string, unknown>): string | undefined => (typeof inbox.eventForm === 'function' ? inbox.eventForm(st, { briefHeld: () => 'prompt' }) : undefined);
+  await liveChildChats(eventScenarios());
   for (const sc of eventScenarios()) {
     const state = superState(base, sc);
     out.set(`events/${sc.name}`, inbox.superBatchText(vaultRoot, state, sc.items, 'b-fixed', NOW, null, formOf(state)));
