@@ -24,7 +24,8 @@ import { sanitizeModel } from '../claude-args.js';
 import { capAskShows } from './ask-show.js';
 import { OWNER_WAIT_KINDS, type OwnerWaitKind } from './owner-wait.js';
 import { parseMcpNames } from './lean-mcp.js';
-import { sanitizeOutward } from './outward.js';
+import { MAX_OUTWARD, cardCovers, sanitizeOutward } from './outward.js';
+import type { AskStep } from './step-card.js';
 import { isSafeAutomationSlug } from '../agents/slot.js';
 import { renameWithRetry } from '../fs-retry.js';
 import { readFileCached } from '../live-data/file-cache.js';
@@ -657,6 +658,8 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
       ...(q.kind === 'permission' && q.toSuper === true ? { toSuper: true as const } : {}),
       ...(options.length ? { options } : {}),
       ...(askSpec && askSpec.ok ? { ask: askSpec.spec } : {}),
+      ...(isAsk ? cleanAskStep(q.step) : {}),
+      ...(isRequest && sanitizeOutward(q.outward) ? { outward: sanitizeOutward(q.outward)! } : {}),
       ...(read.length ? { read } : {}),
       ...(text ? { text } : {}),
       ...(isNote && q.ownerAsked === true ? { ownerAsked: true as const } : {}),
@@ -2084,4 +2087,22 @@ export function sanitizeJobContext(raw: unknown): JobContext | undefined {
     };
   }
   return out.origin || out.pictures.length || out.policy ? out : undefined;
+}
+
+/** A step card's record (K4, step-card.ts), re-checked whole: a command no card may show, or an
+ *  answer of the wrong shape, drops the step (the card then grants nothing), never widens it. */
+function cleanAskStep(raw: unknown): { step?: AskStep } {
+  if (!isRecord(raw) || typeof raw.command !== 'string' || typeof raw.label !== 'string') return {};
+  const command = raw.command;
+  if (!command || command.length > MAX_OUTWARD || /[\u0000-\u001f\u007f]/.test(command) || !cardCovers(command).ok) return {};
+  const label = askLine(raw.label);
+  if (!label || label !== raw.label || [...label].length > 60) return {};
+  const step: AskStep = { command, label };
+  const ok = raw.ok;
+  if (isRecord(ok) && finite(ok.at) !== undefined && (ok.by === 'tap' || ok.by === 'words')) {
+    step.ok = { at: ok.at as number, by: ok.by, ...(typeof ok.ref === 'string' && MSG_REF_RE.test(ok.ref) ? { ref: ok.ref } : {}) };
+  }
+  if (raw.no === true && !step.ok) step.no = true;
+  if (finite(raw.used) !== undefined) step.used = raw.used as number;
+  return { step };
 }

@@ -14,6 +14,7 @@ import { parseViewBlock } from '../chat-view-spec.js';
 import type { OwnerLanguage } from './owner-language.js';
 import { MAX_TASK_SLUG_LENGTH } from '../task-slug.js';
 import type { OutwardGrant } from './outward.js';
+import type { AskStep } from './step-card.js';
 
 export const SUPER_STATE_VERSION = 1 as const;
 
@@ -1141,6 +1142,12 @@ export interface SuperQueueItem {
   /** An `ask` in AskUserQuestion's own shape (`cleanAskSpec`): the chat draws it with the same
    *  card a normal agent's question gets. An older record has only `ownerText`/`options`. */
   ask?: SuperAskSpec;
+  /** An `ask` opened with `--step` (K4, step-card.ts): the exact command its first option approves,
+   *  and his answer as the server recorded it. Kept after the card closes (the grant reads it). */
+  step?: AskStep;
+  /** A `request` that carries an outward step the owner approved (`team ask --outward`, K4): the
+   *  member passes it on to the child that runs it (`delegate --for <item> --outward`). */
+  outward?: OutwardGrant;
   /** Process exits that ended a turn carrying it (server-only, plan r4 D10). */
   exits?: number;
   /** An `ended` item's record of the child's last brief (who and when are `sessionId` and

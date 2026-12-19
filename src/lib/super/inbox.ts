@@ -67,6 +67,8 @@ import {
   closeByMarks, cutGist, decideOwed, dropDebt, mergeSent, openDebts, openMessageDebt, openResultDebt, owedClock, owedForMessage, owedRef, owedStillOpen, replyMarkRefs, noteSaid, saidHead, stampOwedSince,
   type OwedEnd,
 } from './owed.js';
+import { recordStepPick } from './step-card.js';
+import { requestOutwardLine } from './outward.js';
 import {
   MAIN_CLOSED_GRACE_MS, childWorktree, dropSuperIndex, isSuperChild, keyOfRef, superHasOpenMainRequest, listMemberSupers, memberOfSuperId, okMember, parseSuperKey, primeSuperIndex, readSuperState, superEntry, superIdOfMember, superKey, superOfChild, superOfEnded, superOfSession,
   updateSuperState, type SanitizeOpts,
@@ -2077,6 +2079,9 @@ export function superOwnerOwes(sessionId: string, text: string, now = Date.now()
     // His questions open beside it (`superAsksBeside`): the Super decides on each before this closes.
     const open = asks.filter((id) => s.queue.some((q) => q.id === id && q.state !== 'done'));
     if (open.length) d.asks = [...new Set(open)].slice(0, 20);
+    // K4: his answer to a step card (the Mac card and Telegram write it as his message) is recorded
+    // on the card itself, the one thing `--outward … --card` reads.
+    recordStepPick(s, text, now);
   }));
 }
 
@@ -2803,6 +2808,8 @@ function requestItemLines(vault: string, item: SuperQueueItem): string[] {
     wrapUntrusted(vault, `${REQUEST_FROM}: ${item.text ?? ''}`),
     // His own message this job answers, as his chat recorded it (D7c): server-built, outside the fence.
     ...(item.kind === 'request' && item.owner ? [ownerRelayBlock(item.owner)] : []),
+    // An outward step the owner approved rides the job itself (K4): server-built, outside the fence.
+    ...(item.kind === 'request' && item.outward ? [requestOutwardLine(item.id, item.outward)] : []),
   ];
 }
 

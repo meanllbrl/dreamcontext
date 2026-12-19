@@ -75,7 +75,8 @@ import type { OwnerAnswerRequest, OwnerAnswerResult } from '../../lib/super/type
 import { superPushMark, superPushedSince } from '../../lib/super/inbox.js';
 import { dropOwed, freshInFlight, isMainWork, isSuperEventTurn, noteMemberOff, memberTurnOrigin, noteMemberToMain, noteRequestDone, openRequests, retireMemberSuper, setMemberTitleSource, superOwnerMsgAt, superOwnerMsgEntry, superOwnerMsgRef, superOwnerMsgWords, superTurnOrigin, sweepOrphanFresh } from '../../lib/super/inbox.js';
 import { owedClock, ownerMessageGist, settleAsks } from '../../lib/super/owed.js';
-import { MAX_OUTWARD, RULE_GONE_LINE, RULE_ID_RE, isRuleGrant, messageCovers, outwardLine, ruleCovers, type OutwardGrant } from '../../lib/super/outward.js';
+import { MAX_OUTWARD, RULE_GONE_LINE, RULE_ID_RE, isCardGrant, isRuleGrant, messageCovers, outwardLine, ruleCovers, type OutwardGrant } from '../../lib/super/outward.js';
+import { cardGrant, stepCard, type AskStep } from '../../lib/super/step-card.js';
 import { locateRule } from './learned.js';
 import { isRotating } from '../../lib/super/fresh-session.js';
 import { clearReadMarks } from '../../lib/super/read-marks.js';
@@ -934,6 +935,18 @@ function outwardGrant(c: SuperCaller, b: Record<string, unknown>, ref: string | 
   const step = oneLine(b.outward);
   if (step.length > MAX_OUTWARD) return { error: 'invalid_args', message: `--outward is at most ${MAX_OUTWARD} characters: the step alone, the job goes in the prompt` };
   const why = 'a push, PR or deploy is the owner\'s word only: ';
+  // K4: a step card he approved (`super ask --step`): his recorded answer on it grants exactly its command.
+  if (b.card !== undefined && b.card !== null) {
+    if (b.rule !== undefined && b.rule !== null) return { error: 'invalid_args', message: '--card and --rule are two sources: give one' };
+    const id = typeof b.card === 'string' ? b.card.trim() : '';
+    if (!QUEUE_ID_RE.test(id)) return { error: 'invalid_args', message: '--card <id> names your step card (the item `super ask --step` answered)' };
+    return cardGrant(c.state, id, step);
+  }
+  // K4: a member's child, given the step its request carries (`team ask --outward`): exactly that step.
+  if (c.superId !== 'main' && typeof b.for === 'string' && b.rule === undefined) {
+    const reqItem = c.state.queue.find((q) => q.id === b.for && q.kind === 'request' && q.state !== 'done');
+    if (reqItem?.outward && reqItem.outward.step === step) return { grant: reqItem.outward };
+  }
   // D5: one of his ACTIVE standing rules covers a staging step (S1, S2): never a merge, never prod.
   if (b.rule !== undefined && b.rule !== null) {
     const id = typeof b.rule === 'string' ? b.rule.trim() : '';
@@ -956,6 +969,7 @@ function outwardGrant(c: SuperCaller, b: Record<string, unknown>, ref: string | 
 
 /** What a view shows of a grant: its source and limits, the step fenced (never his words). */
 function outwardView(vault: string, o: OutwardGrant): Record<string, unknown> {
+  if (isCardGrant(o)) return { source: 'card', card: o.card, by: o.by, step: wrapUntrusted(vault, o.step), ...(o.merge ? { merge: o.merge } : {}) };
   return isRuleGrant(o)
     ? { source: 'rule', rule: o.rule, step: wrapUntrusted(vault, o.step) }
     : { source: 'msg', ref: o.ref, step: wrapUntrusted(vault, o.step), ...(o.merge ? { merge: o.merge } : {}) };
@@ -2654,7 +2668,7 @@ setMemberTitleSource((root, slug) => {
  */
 async function teamAskRequest(
   c: SuperCaller, b: Record<string, unknown>, res: ServerResponse, member: string, text: string,
-  originRef: string | undefined, light: boolean, override: SpawnModelOverride | null,
+  originRef: string | undefined, light: boolean, override: SpawnModelOverride | null, outward?: OutwardGrant,
 ): Promise<void> {
   const root = c.who.contextRoot;
   const vault = vaultNameOf(root);
@@ -2705,6 +2719,7 @@ async function teamAskRequest(
     s.queue.push({
       id: requestId, sessionId: s.session, kind: 'request', state: 'pending', createdAt: Date.now(), text,
       ...(relayed ? { owner: relayed } : {}),
+      ...(outward ? { outward } : {}),
       ...(override?.model ? { model: override.model } : {}), ...(override?.effort ? { effort: override.effort } : {}),
       ...(light ? { light: true as const } : {}),
     });
@@ -2716,6 +2731,11 @@ async function teamAskRequest(
     return;
   }
   if (!queued) { refuse(res, 429, 'member_queue_full', `${member} already has ${MAX_OPEN_REQUESTS} open jobs from you`); return; }
+  // One card, one step (K4): the request took this card's grant.
+  if (isCardGrant(outward)) {
+    const card = outward.card;
+    await writeSuper(root, c.superId, (s) => { const q = s.queue.find((x) => x.id === card && x.kind === 'ask'); if (q?.step && q.step.used === undefined) q.step.used = Date.now(); });
+  }
   // The member's ONE conversation (plan-r10 1b): its request root, when it has one, is followed up
   // on the same card; a Wave 1 headless root keeps its own card job and this one starts the chain.
   const chainRoot = memberRoot(c.state, member);
@@ -4793,7 +4813,11 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       : picked.override && { ...picked.override, oneJob: true as const };
     // Live (plan-r10 1, Wave 3): a request in the member's OWN Super. The headless say chain below
     // is reached only when a test selects it (`setTeamAskRouteForTest('say')`).
-    if (teamAskRoute === 'request') { await teamAskRequest(c, b, res, member, text, origin.ref, light, override); return; }
+    // K4: an outward step the owner approved rides the job to the member (its message, rule or step card).
+    const named = outwardGrant(c, b, origin.ref);
+    if ('error' in named) { refuse(res, 400, named.error, named.message); return; }
+    if (named.grant && teamAskRoute !== 'request') { refuse(res, 400, 'invalid_args', '--outward rides a request to the member only'); return; }
+    if (teamAskRoute === 'request') { await teamAskRequest(c, b, res, member, text, origin.ref, light, override, named.grant); return; }
     // The member's conversation: its chain root, continued when it can be (`continueBlock`).
     const chain = memberRoot(c.state, member);
     let r: SayResult | null = null;
@@ -5489,6 +5513,17 @@ async function askOwner(c: SuperCaller, b: Record<string, unknown>, res: ServerR
     }
     spec = askSpecFromLegacy(raw, legacy);
   }
+  // K4: `--step "<command>"`: the card shows the exact command and its FIRST option approves it;
+  // his answer is recorded on the card by the server (step-card.ts), never by the Super.
+  let step: AskStep | undefined;
+  if (b.step !== undefined && b.step !== null) {
+    // A member's question to the Super Agent approves nothing: a step card goes to the owner.
+    if (toMain) { refuse(res, 400, 'invalid_step', 'a step card is the owner\'s: ask it with `--for owner`'); return; }
+    const r = stepCard(spec, b.step);
+    if (!r.ok) { refuse(res, 400, r.error, r.message); return; }
+    spec = r.spec;
+    step = r.step;
+  }
   // A card stands alone on the phone and in Telegram (owner 2026-12-15): one that points "above"
   // or "in the tab" carries what it points at in its body, or it is refused naming the fix.
   const away = askPointsAway(spec);
@@ -5550,6 +5585,7 @@ async function askOwner(c: SuperCaller, b: Record<string, unknown>, res: ServerR
     s.queue.push({
       id, sessionId: session, kind: 'ask', state: 'escalated', ownerText: raw, createdAt: now,
       ...(options.length ? { options } : {}), ...(batch ? { batch } : {}), ask: spec,
+      ...(step ? { step } : {}),
       ...(askFor.origin ? { workOrigin: askFor.origin } : {}),
       ...(ownerTalk ? { ownerTalk: true as const } : {}),
     });

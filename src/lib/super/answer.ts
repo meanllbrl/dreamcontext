@@ -23,6 +23,7 @@ import { addToOutbox } from './outbox.js';
 import { sameShellCommand } from './owner-wait.js';
 import { eligible } from '../grants/eligible.js';
 import { canonicalInput } from '../grants/canonical.js';
+import { stepAnswerOf } from './step-card.js';
 import { listGrants, newGrantId, removeGrant, writeGrant } from '../grants/store.js';
 import { GRANT_MAX_MS, MEMBER_NO_EXPIRY, type Grant, type GrantScope } from '../grants/types.js';
 import {
@@ -749,6 +750,13 @@ async function answerLocked(root: string, superId: SuperId, req: OwnerAnswerRequ
         const ask = s.queue.find((q) => q.id === item.id && q.kind === 'ask' && q.state !== 'done');
         if (!s.session || !ask || s.queue.some((q) => q.kind === 'reply' && q.answers === ask.id && q.state !== 'done')) return;
         s.queue.push({ id: newQueueId(), sessionId: s.session, kind: 'reply', state: 'pending', createdAt: Date.now(), text, answers: ask.id, workOrigin: 'owner' });
+        // A step card (K4): HIS answer is recorded on it here, by the server, as what grants (or
+        // refuses) its command; the Super only reads it (`--outward … --card <id>`).
+        if (ask.step && !ask.step.ok && !ask.step.no) {
+          const said = stepAnswerOf(ask.step, a);
+          if (said && 'ok' in said) ask.step.ok = said.ok;
+          else if (said) ask.step.no = true;
+        }
         queued = true;
       });
       if (!queued) return fail('already_answered', MSG.answered);
