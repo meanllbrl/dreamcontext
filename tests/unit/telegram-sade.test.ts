@@ -201,7 +201,10 @@ describe('D12: the limit form, anchored (iyilesme-360)', () => {
 describe('the pin and Later (bekleyen-sonra C10)', () => {
   it('a line in Later leaves the pin; one quiet 💤 line counts what waits for later; past its time it is back', async () => {
     const { agendaPinHtml } = await import('../../src/server/telegram/sade.js');
-    const now = Date.now();
+    // A fixed noon: the test moves the clock by 8M ms, and a Waiting line from an earlier day is
+    // unconfirmed (`padUnconfirmed`), so a run after ~21:47 crossed midnight and failed.
+    const noon = new Date(); noon.setHours(12, 0, 0, 0);
+    const now = noon.getTime();
     const pad = [
       { id: 'n1', section: 'now' as const, text: 'Acme raporu', at: now },
       { id: 'n2', section: 'waiting' as const, text: 'Acme fiyatını seç', at: now },

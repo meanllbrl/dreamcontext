@@ -397,7 +397,7 @@ const KIT_TABS = `(function () {
 
 /**
  * A HUG DOC NEVER COLLAPSES TO ITS PADDING (owner 2026-12-19, "bu maketi dreamcontext açamadı":
- * a Tilki mockup drawn 24 px wide, "Ece Kaya" one letter per line).
+ * a mockup drawn 24 px wide, "Ece Kaya" one letter per line).
  *
  * `.dc-doc--hug` takes its width from its content (`max-inline-size: max-content`). A box with
  * `container-type: inline-size` (or `size`) is size-contained: its max-content width is its own

@@ -490,7 +490,9 @@ describe('every judge names its model and effort, in both recipes', () => {
     for (const judge of ['reviewer', 'review-security', 'review-edge-cases', 'review-frontend', 'review-cloud-functions', 'goal-plan-reviewer', 'goal-validator']) {
       expect(fm(judge), judge).toMatch(/^model: opus\neffort: high$/m);
     }
-    expect(fm('review-router')).toMatch(/^model: sonnet\neffort: low$/m);
+    // 2026-12-19 (6abfc6309, sub-agent model rule): the definition itself runs on Opus; the recipe still
+    // names Sonnet on the dispatch, which overrides it. The effort is what this test pins.
+    expect(fm('review-router')).toMatch(/^model: opus\neffort: low$/m);
   });
 });
 
