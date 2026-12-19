@@ -297,7 +297,7 @@ function byNeed(now: number): (a: Ticket, b: Ticket) => number {
 export type Running = Readonly<Record<string, number>>;
 
 /**
- * Who goes next. The line is shared by every project on the Mac (owner, 2026-12-13: a Tilki
+ * Who goes next. The line is shared by every project on the Mac (owner, 2026-12-13: a Acme
  * one-screen job waited behind another project's builds), so turns go round the projects: the
  * next place goes to the project running and already placed the fewest, its own most needy job
  * first (the starving by age, then the smallest, then the first to ask); a tie goes to the

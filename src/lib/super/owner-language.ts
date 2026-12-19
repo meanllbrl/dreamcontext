@@ -1,5 +1,5 @@
 /**
- * The owner's language, said to the Super Agent in so many words (owner 2026-11-08, Tilki: he
+ * The owner's language, said to the Super Agent in so many words (owner 2026-11-08, Acme: he
  * wrote Turkish, the Super answered in English, then kept English through the next event turn
  * and its handoff).
  *

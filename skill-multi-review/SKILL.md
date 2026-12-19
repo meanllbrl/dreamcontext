@@ -37,7 +37,7 @@ If there are no changes, say so and stop.
 
 ### 1. Dispatch the router
 
-Dispatch **one** `review-router` sub-agent (model sonnet, effort low: it only
+Dispatch **one** `review-router` sub-agent (model opus, effort low: it only
 classifies) with the diff in its prompt. It returns
 a dispatch plan (JSON) with:
 

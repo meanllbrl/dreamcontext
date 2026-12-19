@@ -25,7 +25,7 @@
  * planted token in a file and in a commit message and passes without them.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -352,6 +352,12 @@ export function publishedBase(repo: string): string | null {
 
 // ─── the real check ─────────────────────────────────────────────────────────
 
+/** The tracked files the package ships as code or prompt text: src, dashboard/src, agents, `skill` and every `skill-*` folder. */
+export function shippedFiles(repo: string): string[] {
+  const roots = ['src', 'dashboard/src', 'agents', 'skill', ...readdirSync(repo).filter((n) => n.startsWith('skill-'))];
+  return git(repo, ['ls-files', '-z', '--', ...roots]).split('\0').filter((f) => f && existsSync(join(repo, f)));
+}
+
 // The developer's real home: the run itself has an empty one (tests/setup/run-tmp.ts), and this
 // scan is about what is on THIS machine.
 const HOME = process.env.DREAMCONTEXT_TEST_REAL_HOME ?? homedir();
@@ -366,6 +372,20 @@ describe('SG1: no owner data in the repo', () => {
     const r = scanLeaks({ repo: ROOT, base, range: `${ref}..HEAD`, deny, publicRef: ref });
     expect(r.gains, `files that gained a denylisted token against ${ref}`).toEqual([]);
     expect(r.messages, `commit messages in ${ref}..HEAD that hold a denylisted token`).toEqual([]);
+  }, 120_000);
+
+  // The gains check above only sees a file that CHANGED, so a name that was already in shipped source
+  // stayed for good (a connected project's name sat in code comments after it was spread by them).
+  // This one reads every shipped file whole: the app code, the dashboard, the agent definitions and
+  // every skill folder the package ships. Names only: case lines are the owner's words in sessions,
+  // which a fixture or a product prompt may legitimately hold.
+  it.skipIf(!HAS_REGISTRY)('no shipped source file (src, dashboard/src, agents, skill folders) holds a denylisted name', () => {
+    const deny = buildDenylist({ home: HOME, repo: ROOT });
+    const hits = shippedFiles(ROOT).flatMap((file) => {
+      const text = textOf(readFileSync(join(ROOT, file)));
+      return [...countTokens(text, { ...deny, lines: [], patterns: [] }).keys()].map((token) => ({ file, token }));
+    });
+    expect(hits, 'shipped files that name a denylisted word: use a synthetic name (knowledge/patterns/synthetic-fixtures-for-published-artifacts.md)').toEqual([]);
   }, 120_000);
 
   if (!HAS_REGISTRY || !BASE_REF) {

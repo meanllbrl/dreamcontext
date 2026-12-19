@@ -6,7 +6,7 @@ import { shownQuestion } from './question-text.js';
 import { getChat, pendingRequest } from '../assistant/chat-registry.js';
 
 /**
- * A question the Super Agent puts to the owner REACHES him (Tilki, 2026-10-21: three `super
+ * A question the Super Agent puts to the owner REACHES him (Acme, 2026-10-21: three `super
  * queue ask`s in one morning sat as a line in the job bar while the agent told him "I asked
  * you"). The job bar draws the question and rings once, but only while the Super stage is
  * mounted, and the turn that escalated is no notch row or banner of its own. So the announcement

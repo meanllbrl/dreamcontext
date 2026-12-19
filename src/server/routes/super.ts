@@ -313,7 +313,7 @@ function storeRefusal(res: ServerResponse, err: unknown): void {
   sendError(res, 500, 'super_state_unreadable', 'The Super Agent state could not be read.');
 }
 
-/** What `delivered: "queued"` means, said in the answer itself (owner 2026-11-08, Tilki): the
+/** What `delivered: "queued"` means, said in the answer itself (owner 2026-11-08, Acme): the
  *  Super read "queued" as "it has it" and told the owner "I passed this to the plan job" while
  *  the message sat behind the child's open question until he answered it. Last in the answer, so
  *  a `tail` of it still shows this line. */
@@ -4790,7 +4790,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
   },
 
   'team-cancel': async (c, b, res) => {
-    // `super team cancel <job>` (Tilki 2026-11-21: a deleted member's job read "working" for 16
+    // `super team cancel <job>` (Acme 2026-11-21: a deleted member's job read "working" for 16
     // days and nothing could close it): the Super closes a job it gave, open or never ended. Its
     // member's request closes with it when its record holds one; nothing is deleted.
     const id = str(b.job);

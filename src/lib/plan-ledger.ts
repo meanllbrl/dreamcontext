@@ -32,7 +32,7 @@ export const PLAN_BUDGET_BASE = 3;
 /**
  * A plan with no risk in it (no auth, money, secrets, data migration, outbound message or hot
  * path) gets ONE critic and ONE round, then its planner settles what is open (2026-12-06, owner:
- * "çok fazla insan token tüketimi ve yavaşlık konusunda şikayet ediyor"). Measured on Tilki's
+ * "çok fazla insan token tüketimi ve yavaşlık konusunda şikayet ediyor"). Measured on Acme's
  * calendar redesign: the plan phase took 19% of the work's 174 M tokens, its reviewers 11 M, and
  * the W8 plan ran 3 rounds of 2-3 opus lenses for a screen with no money or data path in it.
  * Risk plans keep the critic + second lens and PLAN_BUDGET_BASE rounds.

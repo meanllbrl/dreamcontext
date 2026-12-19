@@ -5143,7 +5143,7 @@ export function startChatSession(
       });
     }
     // ...and names the language he writes in (owner-language.ts): a briefing rule hundreds of
-    // thousands of tokens back lost to English notes and tool output (Tilki 2026-11-08).
+    // thousands of tokens back lost to English notes and tool output (Acme 2026-11-08).
     if (isSuper && !text.startsWith('/')) {
       const lang = serverContinue ? superKnownLanguage(chatRegistryId) : superOwnerLanguage(chatRegistryId, text);
       content.push({ type: 'text', text: ownerLanguageBlock(lang) });

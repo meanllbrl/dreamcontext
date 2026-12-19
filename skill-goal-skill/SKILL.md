@@ -324,7 +324,7 @@ Safety rules the planner must apply when building the map:
   cost. A reviewer flags a line that does not fit the work as Major.
 - **Lanes are the truly disjoint file groups** of a wave, with no fixed count. The map
   exists only for M/L tiers — S is one serial implement, no map.
-- **Split only where it pays** (2026-12-06: Tilki's calendar redesign split into W1-W7 and
+- **Split only where it pays** (2026-12-06: Acme's calendar redesign split into W1-W7 and
   then 9 sub-waves, each closing on e2e, a 25-state pixel gate, screenshots and a reviewer;
   52% of its 14.5 active hours went to proving). A new wave only where a real dependency
   forces an order; a new child only where one session cannot hold the work (big jobs handed

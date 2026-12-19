@@ -524,7 +524,7 @@ export interface BackgroundShell {
 }
 
 /** A background shell that wrote no output for this long is no longer background work (owner
- *  2026-12-03, Tilki e387893b: a `tail -f` Monitor over a job that had ended held a finished child
+ *  2026-12-03, Acme e387893b: a `tail -f` Monitor over a job that had ended held a finished child
  *  as `background` and `super end` refused it). The same bar as the Super's BACKGROUND_QUIET_MS:
  *  ten minutes is past any pause a running build or test run leaves between two lines of output,
  *  and a watch that has nothing to say for that long is not what the child waits on. */
