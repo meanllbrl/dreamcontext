@@ -199,4 +199,12 @@ describe('the move outcome: counted by code, never a fixed "moved"', () => {
     expect(o).toMatchObject({ verdict: 'partial', notesLeft: 1 });
     expect(o.line).not.toMatch(/stayed files/);
   });
+
+  it('after the notes step finished, a note sleep writes later is new prose, never "partly carried"', () => {
+    writeMemoryV2Mark(root, { by: OWNER, now: new Date('2026-12-19T10:00:00.000Z') });
+    clearMemoryVersionCache();
+    runNotesMove(root, { home });
+    writeFileSync(join(root, MEMORY_REL), `${MEMORY}- **A known issue sleep wrote after the move** (2026-12-20)\n`);
+    expect(moveOutcome(root, { tagged: 0, leftForSleep: 0 }, home, { light: true })).toMatchObject({ verdict: 'carried', recordsMoved: 4, notesLeft: 0 });
+  });
 });

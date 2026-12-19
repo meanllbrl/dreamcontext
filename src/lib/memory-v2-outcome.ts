@@ -7,6 +7,7 @@ import { notesCarried } from './memory-v2-notes.js';
 import { bulletSuperseded, liveRecords, loadFold } from './records-store.js';
 import { rulesView } from './memory-view.js';
 import type { MemoryV2Report } from './memory-version.js';
+import { notesMoveMarked } from '../migrations/0.50.4-memory-v2.js';
 
 /**
  * What the move to V2 really did, counted by code (plan v2-tasima-kok, owner 19 Dec): the one line
@@ -75,7 +76,9 @@ function notesStillProse(root: string): number {
  */
 export function moveOutcome(root: string, report: Pick<MemoryV2Report, 'tagged' | 'leftForSleep'> | null, home: string = homedir(), opts: { light?: boolean } = {}): MoveOutcome {
   const recordsMoved = notesCarried(root);
-  const notesLeft = (() => { try { return notesStillProse(root); } catch { return 0; } })();
+  // Once the notes step finished (its ledger marker), every note there at the move was carried: a
+  // bullet written after it (sleep still writes Known Issues) is new prose, never "not carried".
+  const notesLeft = (() => { try { return notesMoveMarked(root) ? 0 : notesStillProse(root); } catch { return 0; } })();
   let recordsNow = 0;
   try { recordsNow = liveRecords(loadFold(root).fold).filter((r) => r.kind !== 'alert' && r.kind !== 'check').length; } catch { recordsNow = 0; }
   const coreFiles = (() => { try { return readdirSync(join(root, 'core')).filter((n) => /^\d+\..+\.md$/.test(n) && n !== '0.soul.md' && `core/${n}` !== MEMORY_REL).length; } catch { return 0; } })();
