@@ -1,5 +1,36 @@
 # Prompt load: before / after (talimat-yuku, criterion 4)
 
+## 2026-12-19: the install branch against the installed cut 10ca0c092
+
+Base: the installed cut `10ca0c092` (`/tmp/talimat-yuku/base1219`); after: `super/kurulum-talimat-yuku`
+at `6cd5dcc09` (with fix/kirmizi-testler and fix/related-koruma). Both rendered with the same
+composer, whose event scenarios now register live child chats (`177e6802c`): a note carries the
+child's Question, Options and last reply as the live server writes it, so event turns are larger
+than the 10 Dec table on both sides. Tokens are chars / 3.3.
+
+| turn kind | before chars | before ~tok | after chars | after ~tok | delta |
+|---|---:|---:|---:|---:|---:|
+| Main Super event turn (server note + hook) | 4984 | 1510 | 1537 | 466 | -69% |
+| Main Super event turn, awaited result (note + hook) | 6659 | 2018 | 1882 | 570 | -72% |
+| Main Super event turn, mixed batch (note + hook) | 7488 | 2269 | 2711 | 822 | -64% |
+| Member Super event turn (note + hook) | 4944 | 1498 | 4555 | 1380 | -8% |
+| Super owner turn, Mac (hook) | 1131 | 343 | 1075 | 326 | -5% |
+| Super owner turn, phone-bound, first of session (hook + telegram-turn block) | 1131 | 343 | 6014 | 1822 | +432% |
+| Large recap, 220 children (note) | 38975 | 11811 | 2067 | 626 | -95% |
+| Normal / Develop owner turn (hook) | 3241 | 982 | 2153 | 652 | -34% |
+| Task notification (hook) | 1131 | 343 | 1075 | 326 | -5% |
+| Session start (hook) | 3201 | 970 | 3124 | 947 | -2% |
+| Super system prompt (surface + Super) | 56572 | 17143 | 49726 | 15068 | -12% |
+| Develop system prompt (surface + Develop) | 22581 | 6843 | 22581 | 6843 | 0% |
+
+Targets: main Super event turn <= 700 tok met for a single result (466 / 570); the mixed batch is
+822, over by the child's question, options and last replies (data lines, identical on both sides),
+its instructions alone being under the target. Large recap 626 (<= 1,500), normal owner turn 652
+(<= 2,000). The phone-bound first turn grows by the Telegram block that left the system prompt (once
+per session, then a pointer).
+
+## 2026-12-10: against ac3a775cf
+
 Rendered with `scripts/prompt-load/compose.ts` on base `ac3a775cf` (`tmp/prompt-load/base`) and on
 `super/talimat-yuku-dev` after C1-C7 and the C4 fix (`tmp/prompt-load/current`, dist built from
 2689e4afc: finished turns keep the `always` and hot rule lines again, +207 chars), then
