@@ -122,7 +122,7 @@ export function buildGuardIndex(root: string, pkgDir = root): GuardIndex {
 }
 
 /** The guard tests (repo-relative, sorted) that read any of `changed` (repo-relative) by path. */
-export function guardTestsFor(index: GuardIndex, changed: string[]): string[] {
+export function guardTestsFor(index: GuardIndex, changed: string[], o: { keepChanged?: boolean } = {}): string[] {
   const want = new Set(changed.map(toPosix));
   const out = new Set<string>();
   for (const [test, fs] of index.files) for (const f of fs) if (want.has(f)) { out.add(test); break; }
@@ -130,7 +130,9 @@ export function guardTestsFor(index: GuardIndex, changed: string[]): string[] {
     if (out.has(test)) continue;
     for (const d of ds) if ([...want].some((c) => c.startsWith(`${d}/`))) { out.add(test); break; }
   }
-  // A changed test file runs as itself through `vitest related`; listing it twice is noise.
-  for (const c of want) out.delete(c);
+  // A changed test file runs as itself through `vitest related`; listing it twice is noise. A
+  // caller with no related run (install:cut) keeps it, and adds the changed guards themselves.
+  if (o.keepChanged) { for (const c of want) if (index.files.has(c) || index.dirs.has(c)) out.add(c); }
+  else for (const c of want) out.delete(c);
   return [...out].sort();
 }

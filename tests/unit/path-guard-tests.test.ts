@@ -57,6 +57,13 @@ describe('path guard index', () => {
     expect(guardTestsFor(idx, ['dashboard/src/a/overlays.css', 'tests/unit/motion.test.ts'])).toEqual([]);
   });
 
+  it('with no related run (install:cut), a changed guard test stays, and a changed guard alone is listed', () => {
+    const idx = buildGuardIndex(root);
+    expect(guardTestsFor(idx, ['dashboard/src/a/overlays.css', 'tests/unit/motion.test.ts'], { keepChanged: true })).toEqual(['tests/unit/motion.test.ts']);
+    expect(guardTestsFor(idx, ['tests/unit/briefing.test.ts'], { keepChanged: true })).toEqual(['tests/unit/briefing.test.ts']);
+    expect(guardTestsFor(idx, ['tests/unit/imports.test.ts'], { keepChanged: true })).toEqual([]);
+  });
+
   it('addPathGuards puts them on the root package\'s explicit list', () => {
     const plan = { tsc: [], tests: [] as { pkg: string; runner: 'vitest' | 'jest'; related: string[]; explicit: string[] }[] };
     expect(addPathGuards(root, plan, ['skill/references/super-briefing.md'])).toEqual(['tests/unit/briefing.test.ts']);

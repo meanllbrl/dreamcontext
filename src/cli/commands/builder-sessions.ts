@@ -53,7 +53,7 @@ import { HEAVY_CANCELLED_EXIT, asForegroundJob } from '../../lib/heavy-jobs.js';
 import { ensureDepsBeforeHeavy } from '../../lib/worktree-deps.js';
 import { contentTree, describeHit, distFingerprint, dropReceipt, findReceipt, planArgvReceipt, receiptState, receiptsDir, writeReceipt } from '../../lib/check-receipt.js';
 import {
-  branchOf, buildCommand, cliSpawnTests, distGateApplies, distProof, distProofHeld, judgeSuiteRun, pinTree, recordToplevel, seedDist, splitBaseRed, suiteRecordsHere, summaryFromReport, treeDiff, writeSuiteRecord,
+  branchOf, buildCommand, cliSpawnTests, inSuite, distGateApplies, distProof, distProofHeld, judgeSuiteRun, pinTree, recordToplevel, seedDist, splitBaseRed, suiteRecordsHere, summaryFromReport, treeDiff, writeSuiteRecord,
   type BaseRedTest,
 } from '../../lib/suite-record.js';
 import { countRelatedTests, countTestFiles, jobKey, queueOf, safeLabel } from '../../lib/heavy-queue.js';
@@ -834,7 +834,7 @@ export async function builderGuards(deps: SessionDeps, files: string[], opts: { 
     for (const f of r.stdout.split('\n').filter(Boolean)) changed.add(f);
   }
   const plan: TestPlan = { tsc: [], tests: [] };
-  for (const g of addPathGuards(root, plan, [...changed])) deps.print(g);
+  for (const g of addPathGuards(root, plan, [...changed], { keepChanged: true })) deps.print(g);
   return 0;
 }
 
@@ -1134,7 +1134,7 @@ export async function builderTestRecords(deps: SessionDeps, opts: { related?: st
     for (const f of gone) deps.print(`${name}: ${f} is deleted since the red, listed as such`);
     // Guard tests that read a changed file by path (any file, not only code: a briefing, a CSS file).
     const changedNow = [...new Set([...diff.filter((d) => d.status !== 'D').map((d) => d.path), ...extraRelated])];
-    const guards = addPathGuards(top, { tsc: [], tests: [] }, changedNow);
+    const guards = inSuite(top, addPathGuards(top, { tsc: [], tests: [] }, changedNow), r.config);
     const explicit = [...new Set([...r.files.filter((f) => !gone.includes(f)), ...cli, ...guards, ...extraAlso])].sort();
     // The build is judged on the tree this rerun starts from, and held to its bytes to the end.
     const proof = cli.length > 0 && distGateApplies(top, r.config) ? distProof(top, now) : null;

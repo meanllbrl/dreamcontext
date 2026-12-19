@@ -101,14 +101,14 @@ export function planChecks(root: string, changed: string[], also: string[] = [])
  * package's explicit list: `related` follows imports only, so a briefing, a manifest, a hash
  * table or a CSS file never selected the test that pins it. Returns what was added (repo-relative).
  */
-export function addPathGuards(root: string, plan: TestPlan, changed: string[]): string[] {
+export function addPathGuards(root: string, plan: TestPlan, changed: string[], o: { keepChanged?: boolean } = {}): string[] {
   if (changed.length === 0) return [];
   const pkgs = new Set(plan.tests.map((t) => t.pkg));
   if (detectRunner(root) != null) pkgs.add('.');
   const added: string[] = [];
   for (const pkg of pkgs) {
     const pkgDir = resolve(root, pkg);
-    const guards = guardTestsFor(buildGuardIndex(root, pkgDir), changed);
+    const guards = guardTestsFor(buildGuardIndex(root, pkgDir), changed, o);
     if (guards.length === 0) continue;
     let entry = plan.tests.find((t) => t.pkg === pkg);
     if (!entry) {
