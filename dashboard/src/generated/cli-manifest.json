@@ -1419,6 +1419,16 @@
       ]
     },
     {
+      "path": "builder guards",
+      "desc": "The guard tests that read these files by path (related follows imports only and never selects them), one per line; builder test --related adds them on its own",
+      "args": [
+        "[files...]"
+      ],
+      "valueFlags": [
+        "--since"
+      ]
+    },
+    {
       "path": "builder heavy",
       "desc": "Run a type-check, build, test run or browser verify script in its line: a short check through a fast slot, anything else holding this checkout's heavy lock (each worktree has its own) and one of the machine's heavy slots (every repo together: as many as its cores and free memory allow, at most 2 while the load is past the cores, 1 past twice the cores; short checks have their own 2 fast slots; serious or critical heat or critical memory pressure: one step for the whole machine, short checks included), smaller first; a check that already passed on the same code prints its receipt instead of running (exit: the command's, 75 = the wait ran out, nothing ran, the place is kept, 78 = the line was still full after the wait, so the check goes on in the background: NOT passed yet, run the --wait <id> line it printed, or 77 = past the repeat limit or a RED full-suite record (rerun its files: builder test --failed), nothing ran, 5 = a full suite, or a browser check of the built app, needs a fresh build first; a verify script's 78 = HARNESS, it stopped in its own setup, and the run is not counted). A whole-suite run keeps a record of its red files",
       "args": [

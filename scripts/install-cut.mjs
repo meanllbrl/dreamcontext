@@ -6,7 +6,9 @@
 //   2. the build's stamp is not the pinned commit;
 //   3. an installed CLI has no readable stamp and no `--installed-from <npm>=<ref>` names it (D7);
 //   4. the report is not the receipt (from, the asked set, one row each, no errors), or an
-//      installed build would lose work and the owner gave no `--accept-drop "<why>"`.
+//      installed build would lose work and the owner gave no `--accept-drop "<why>"`;
+//   5. a path guard test is red: the tests that read a file the cut changes since an installed
+//      build BY PATH (`dreamcontext builder guards --since <installed>`), which `related` never picks.
 // Then: the app-open note, `npm pack`, HEAD still pinned, `npm i -g --prefix <its prefix> <tarball>`
 // with EVERY npm that had the package (PATH, every nvm node, brew: not Mac-specific), each run
 // with ITS OWN node and a clean env (an inherited `npm_config_prefix` from `npm run` made every
@@ -212,6 +214,24 @@ export async function installCut({ cwd = process.cwd(), argv = process.argv.slic
     const st = JSON.parse(readFileSync(stampFile, 'utf-8'));
     st.acceptedDrops = { why: args.acceptDrop, at: new Date().toISOString(), rows: dropping.map((x) => ({ npm: x.npm, installed: x.installed, groups: x.groups.map((g) => g.name) })) };
     writeFileSync(stampFile, JSON.stringify(st, null, 2) + '\n');
+  }
+
+  // 4b. The path guards: tests that read a file this cut changes BY PATH (a briefing, a manifest,
+  // a hash table, a CSS file). `vitest related` follows imports only and never picks them, so
+  // branches merged green while they were red (18 red files on the installed cut, 2026-12-19).
+  // Run over what changed since each installed build, with the CLI just built; red stops here.
+  const guards = new Set();
+  for (const sha of new Set(found.map((f) => f.sha))) {
+    const g = run(process.execPath, ['dist/index.js', 'builder', 'guards', '--since', sha], { cwd, timeout: 5 * 60_000 });
+    if (g.code !== 0) return stop(`builder guards --since ${sha.slice(0, 12)} failed${g.stderr.trim() ? ` (${g.stderr.trim().slice(0, 300)})` : ''}`);
+    for (const line of g.stdout.split('\n')) if (/\.test\.[cm]?[tj]sx?$/.test(line.trim())) guards.add(line.trim());
+  }
+  // --passWithNoTests: on Windows every guard may sit on the skip list (tests/windows-skip.ts);
+  // nothing to run is not a red.
+  if (guards.size > 0) {
+    log(`install:cut: ${guards.size} path guard test file(s) read what this cut changes; running them`);
+    const t = run('npx', ['vitest', 'run', '--maxWorkers=2', '--passWithNoTests', ...[...guards].sort()], { cwd, inherit: true, timeout: 20 * 60_000 });
+    if (t.code !== 0) return stop('path guard tests are red (above): fix them on a branch, merge, and run install:cut again');
   }
 
   // 5. Install the tarball with each npm that had the package.

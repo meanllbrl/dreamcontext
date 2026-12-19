@@ -131,6 +131,24 @@ describe('installCut', () => {
     expect(r.code).toBe(0);
   });
 
+  it('the path guards over what changed since the installed build run before the install; red stops it', async () => {
+    for (const red of [false, true]) {
+      const base = stubRun();
+      const run = (cmd: string, args: string[], o?: { env?: Record<string, string> }) => {
+        if (args[1] === 'builder' && args[2] === 'guards') { base.calls.push({ cmd, args }); return { code: 0, stdout: 'tests/unit/css-motion-guard.test.ts\n', stderr: '' }; }
+        if (cmd === 'npx' && args[0] === 'vitest') { base.calls.push({ cmd, args }); return { code: red ? 1 : 0, stdout: '', stderr: '' }; }
+        return base.run(cmd, args, o);
+      };
+      const out: string[] = [];
+      const code = await installCut({ cwd, argv: [], run, log: (l: string) => out.push(l), warn: (l: string) => out.push(l), npms: ['/n/npm'] });
+      expect(base.calls.find((c) => c.args[2] === 'guards')!.args).toEqual(['dist/index.js', 'builder', 'guards', '--since', OLD]);
+      expect(base.calls.find((c) => c.cmd === 'npx')!.args).toContain('tests/unit/css-motion-guard.test.ts');
+      expect(code).toBe(red ? 1 : 0);
+      expect(base.calls.some((c) => c.args[0] === 'pack')).toBe(!red);
+      if (red) expect(out.join('\n')).toMatch(/path guard tests are red/);
+    }
+  });
+
   it('a drop stops it with every group named; --accept-drop installs and writes the why into the stamp', async () => {
     const dropping = report({ rows: [{ npm: '/n/npm', installed: OLD, source: 'stamp', groups: [{ name: 'super/telegram-fix', commits: [{ sha: 'c'.repeat(40), subject: 'fix tg cards' }] }] }] });
     let r = await go(stubRun({ returns: dropping }));
