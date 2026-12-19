@@ -132,6 +132,15 @@ describe('the phone glide: short and time based (owner 2026-12-13, "kayma hızı
     for (let i = 1; i < steps.length - 1; i++) expect(steps[i]).toBeLessThanOrEqual(steps[i - 1] + 0.001);
     expect(Math.min(...steps.slice(0, -1))).toBeGreaterThanOrEqual(4);
   });
+  it('live content one pixel taller than the viewport does not jump, even after a slow frame', () => {
+    for (const dt of [8, 17, 50, 250]) {
+      const step = glideStep(0, 500, 500, dt, 'live');
+      expect(step).toBeGreaterThan(0);
+      expect(step).toBeLessThan(500);
+      expect(glideStep(0, 501, 500, dt, 'live')).toBe(step);
+      expect(glideStep(0, 1800, 500, dt, 'live')).toBe(step);
+    }
+  });
   it('farther than one screen lands at once: an opening, a history landing, a re-home (r1)', () => {
     expect(glideStep(0, 6000, 700)).toBe(6000);
     expect(glideStep(5200, 6000, 700)).toBe(6000);

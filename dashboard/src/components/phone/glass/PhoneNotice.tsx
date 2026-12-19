@@ -4,7 +4,8 @@ import { PgIcon, type PgIconName } from './icons';
  * A thin glass strip under the header (pwa-01 `notice`) for what blocks live work: which side is
  * off, what still works, the one action. Never a modal. Waking shows progress.
  */
-export function PhoneNotice({ tone = 'asleep', title, body, action, onAction, actionDisabled, onClose, closeLabel, pct, icon = 'laptop', testId = 'pg-notice' }: {
+export function PhoneNotice({ tone = 'asleep', title, body, disclosure, action, onAction, actionDisabled, onClose, closeLabel, pct, icon = 'laptop', testId = 'pg-notice' }: {
+  disclosure?: { expanded: boolean; label: string; toggle: () => void };
   tone?: 'asleep' | 'waking' | 'error' | 'info';
   title: string;
   body?: string;
@@ -26,6 +27,7 @@ export function PhoneNotice({ tone = 'asleep', title, body, action, onAction, ac
         {body ? <small>{body}</small> : null}
         {tone === 'waking' && typeof pct === 'number' ? <i className="pg-notice-bar"><i style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} /></i> : null}
       </span>
+      {disclosure && <button type="button" className="pg-notice-details" aria-expanded={disclosure.expanded} onClick={disclosure.toggle}>{disclosure.label}</button>}
       {action && onAction ? <button type="button" className="pg-notice-a" onClick={onAction} disabled={actionDisabled}>{action}</button> : null}
       {onClose ? (
         <button type="button" className="pg-notice-x" onClick={onClose} aria-label={closeLabel ?? 'Close'} data-testid={`${testId}-close`}>

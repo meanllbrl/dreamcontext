@@ -35,6 +35,7 @@ import { useThreadsUnread } from '../../hooks/useThreads';
 import { threadsCountLabel, type ThreadsTarget } from '../threads/threadsModel';
 import { PHONE_PREPARE_COLD_MS } from '../../lib/revealGate';
 import './phoneHome.css';
+import { useChatOrder } from './useChatOrder';
 
 /** The strip's `All` key (a project is never named this: project names are folder names). */
 export const STRIP_ALL = '*all';
@@ -78,7 +79,8 @@ export function rowIntent(r: PhoneRow): DrawerIntent {
  * chats only through `onIntent` with the existing intents; it holds the tab, the strip, the search
  * and the pen's last project.
  */
-export function PhoneHome({ chats, live, projects, layout, readVault, memberNames, shellNotice, onIntent, onReorder, onThreads, onThreadsAt, onDeepLink, threads: threadsTab, shown: onScreen = true, now: nowProp }: {
+export function PhoneHome({ chats, live, refreshState, projects, layout, readVault, memberNames, shellNotice, onIntent, onReorder, onThreads, onThreadsAt, onDeepLink, threads: threadsTab, shown: onScreen = true, now: nowProp }: {
+  refreshState?: 'offline' | 'updating';
   chats: DeviceChats;
   live: LiveChatsWire | undefined;
   projects: readonly string[];
@@ -272,9 +274,12 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   // on Apps never rebuilds the Chats pages out of sight (their scroll is kept for the way back).
   const chatsSearching = searching && tab === 'chats';
   const paging = !chatsSearching;
+  const order = useChatOrder(shown, onScreen && tab === 'chats' && paging ? selected : null);
+  const pressedRow = useRef<Element | null>(null);
+  const rowOf = (target: EventTarget) => target instanceof Element ? target.closest('.pg-chat-row-wrap') : null;
   const pages = useMemo(
-    () => (paging ? keys.map((k) => ({ key: k, rows: rowsOf(all, k === STRIP_ALL ? null : k) })) : []),
-    [paging, keys, all],
+    () => (paging ? keys.map((k) => ({ key: k, rows: k === selected ? order.rows : rowsOf(all, k === STRIP_ALL ? null : k) })) : []),
+    [paging, keys, all, selected, order.rows],
   );
   const pagerRef = useRef<HTMLDivElement>(null);
   const selectedRef = useRef(selected);
@@ -353,7 +358,13 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
           ? <PhoneNotice tone="waking" title={t('phone.mac.waking')} />
           : null;
 
+  const showLatest = () => {
+    order.accept();
+    const page = pagerRef.current?.querySelector<HTMLElement>('.pg-page:not([aria-hidden])');
+    if (page) page.scrollTop = 0;
+  };
   const searchField = (
+    <div className="pg-search-bar">
     <label className="pg-search">
       <PgIcon name="search" size={18} />
       <input
@@ -373,6 +384,12 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
         </button>
       ) : null}
     </label>
+    {order.changed ? (
+      <button type="button" data-testid="pg-latest" onClick={showLatest}>{t('phone.search.latest')}</button>
+    ) : tab === 'chats' && !searching && all.length > 0 && refreshState ? (
+      <span role="status">{refreshState === 'offline' ? t('phone.search.offline') : t('phone.search.updating')}</span>
+    ) : null}
+    </div>
   );
 
   const tabLabels = { chats: t('phone.tabs.chats'), widgets: t('phone.tabs.widgets'), apps: t('phone.tabs.apps'), bar: t('phone.tabs.bar') };
@@ -393,7 +410,15 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
     : tab === 'chats' && pen ? <GlassButton icon="compose" label={t('phone.pen')} variant="glass-accent" onClick={newChat} testId="pg-pen" /> : <span className="pg-pen-gap" aria-hidden="true" />;
 
   return (
-    <div className="pg-home" data-layout={layout} data-tab={tab} data-testid="pg-home" data-opening={opening ?? undefined}>
+    <div className="pg-home" data-layout={layout} data-tab={tab} data-testid="pg-home" data-opening={opening ?? undefined}
+      onPointerDownCapture={e => { pressedRow.current = rowOf(e.target); }}
+      onPointerCancelCapture={() => { pressedRow.current = null; }}
+      onClickCapture={e => {
+        // A removed row can retarget a touch click to its neighbour. Keyboard activation has no pointer.
+        const down = pressedRow.current;
+        pressedRow.current = null;
+        if (e.detail && down && down !== rowOf(e.target)) { e.preventDefault(); e.stopPropagation(); }
+      }}>
       <PhoneAppHeader
         mac={<PhoneMacDisc disc={disc} />}
         search={widgets ? <h1 className="pg-wd-h1">{t('phone.widgets.title')}</h1> : searchField}

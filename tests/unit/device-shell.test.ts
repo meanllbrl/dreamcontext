@@ -188,7 +188,8 @@ describe('History on a device shell', () => {
   it('the live read keeps its last answer across a project switch and a failed poll (review W2 M1)', () => {
     const src = read('dashboard/src/hooks/useDrawerChats.ts');
     expect(src).toMatch(/placeholderData: keepPreviousData/);
-    expect(src).toMatch(/answered: data !== undefined/);
+    expect(src).toContain('const answered = data !== undefined && (isPlaceholderData ? everAnswered.current : dataUpdatedAt > 0)');
+    expect(src).toContain('return { live: data, answered,');
   });
 
   it('a device shell draws no way into Settings (review W2 M2)', () => {

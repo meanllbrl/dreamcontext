@@ -114,12 +114,14 @@ const FRAME_MAX_MS = 50;
  *  growth he can see glides. Else it closes 1 - e^(-dt / FOLLOW_TAU_MS) of the distance (at least
  *  GLIDE_MIN_STEP), and lands exactly within GLIDE_LAND_PX: a line is there in under 100 ms, a
  *  screenful in under FOLLOW_SETTLE_MS, and no step is ever the whole of a line. */
-export function glideStep(from: number, to: number, view = 0, dt = FRAME_MS): number {
+export function glideStep(from: number, to: number, view = 0, dt = FRAME_MS, mode: 'landing' | 'live' = 'landing'): number {
   const d = to - from;
   const a = Math.abs(d);
-  if (a <= GLIDE_LAND_PX || (view > 0 && a > view)) return to;
+  if (a <= GLIDE_LAND_PX || (mode === 'landing' && view > 0 && a > view)) return to;
   const share = 1 - Math.exp(-Math.min(FRAME_MAX_MS, Math.max(1, dt)) / FOLLOW_TAU_MS);
-  return from + Math.sign(d) * Math.min(a, Math.max(GLIDE_MIN_STEP, a * share));
+  // A tall live card crossing the viewport boundary must not turn a glide into a jump.
+  const distance = view > 0 ? Math.min(a, view) : a;
+  return from + Math.sign(d) * Math.min(a, Math.max(GLIDE_MIN_STEP, distance * share));
 }
 
 interface Glide { frame: number; at: number; target: number; canWrite: (from: number, to: number) => boolean; onStep?: (top: number) => void }
@@ -134,6 +136,7 @@ export function glideScrollTo(
   target: number,
   canWrite: (from: number, to: number) => boolean = () => true,
   onStep?: (top: number) => void,
+  mode: 'landing' | 'live' = 'landing',
 ): void {
   let g = glides.get(el);
   if (!g) { g = { frame: 0, at: 0, target, canWrite, onStep }; glides.set(el, g); }
@@ -150,7 +153,7 @@ export function glideScrollTo(
     if (!el.isConnected || !run.canWrite(el.scrollTop, to)) { run.at = 0; return; }
     // Reduced motion: no glide, the list lands (C5).
     const from = glideFrom(el.scrollTop, el.scrollHeight - el.clientHeight, el.clientHeight, viewEdgeOf(el));
-    el.scrollTop = reducedMotion() ? to : glideStep(from, to, el.clientHeight, dt);
+    el.scrollTop = reducedMotion() ? to : glideStep(from, to, el.clientHeight, dt, mode);
     noteViewEdge(el);
     run.onStep?.(el.scrollTop);
     if (Math.abs(to - el.scrollTop) >= 1) run.frame = requestAnimationFrame(tick);

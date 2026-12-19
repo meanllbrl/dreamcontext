@@ -6,6 +6,16 @@
  * more (History lists them).
  */
 import { describe, it, expect } from 'vitest';
+import { inReadingOrder } from '../../dashboard/src/components/phone/useChatOrder.js';
+
+it('uses live rows in the order the reader saw, removing closed chats and appending new ones', () => {
+  const latest = [{ key: 'new' }, { key: 'b' }, { key: 'a', line: 'updated' }];
+  const rows = inReadingOrder(latest, ['a', 'gone', 'b']);
+  expect(rows).toEqual([latest[2], latest[1], latest[0]]);
+  expect(rows[0]).toBe(latest[2]);
+  expect(inReadingOrder(latest, [])).toBe(latest);
+  expect(inReadingOrder([], ['gone'])).toEqual([]);
+});
 import { chatTailOf, homeRows, newlyWaiting, swipeTarget, HOME_SECTIONS } from '../../dashboard/src/components/sleepy/phoneHome.js';
 import { readFileSync } from 'node:fs';
 import { buildDrawerRows, deviceChatsOf, deviceWaitingCount } from '../../dashboard/src/components/layout/newshell/drawerModel.js';
