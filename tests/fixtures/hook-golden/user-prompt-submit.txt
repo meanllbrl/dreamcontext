@@ -14,6 +14,6 @@ There are two good reasons to keep going: the task is nearly done, or the state 
     Why: The checkout has three steps: cart, address, payment.
     > The checkout has three steps: cart, address, payment.
 
-If this work rests on a decision, rule or constraint in a recalled file, read that section; load the skill that fits this turn; check for an existing task before opening one.
+If this work rests on a decision, rule or constraint in a recalled file, read only that section (`dreamcontext memory read <file> --sections "A|B"`, never the whole file); load the skill that fits this turn; check for an existing task before opening one.
 
 --- stderr ---

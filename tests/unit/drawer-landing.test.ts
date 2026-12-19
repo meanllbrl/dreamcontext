@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildDrawerRows, teamRowsOf, type DrawerProjectInput } from '../../dashboard/src/components/layout/newshell/drawerModel';
 import { buildRoster, type TeamAgent } from '../../dashboard/src/components/aiteam/teamModel';
-import { arrivalCovers, landsOnChat } from '../../dashboard/src/lib/drawerIntents';
+import { arrivalCovers, landsOnChat, runsOnKeptFacts, tappedChatOnScreen } from '../../dashboard/src/lib/drawerIntents';
 
 const src = (p: string) => readFileSync(join(__dirname, '..', '..', p), 'utf-8');
 const project = (name: string, o: Partial<DrawerProjectInput> = {}): DrawerProjectInput => ({
@@ -128,10 +128,10 @@ describe('a project is a job, the first project is the only job', () => {
     expect(launcher).toContain("setOnboarding(data && vaults.length === 0 ? 'first-run' : adding ? 'new-project' : 'setup')");
   });
   it('the Mac step never traps a first run: it has no Mac step', () => {
-    expect(src('dashboard/src/pages/onboarding/handoffPlan.ts')).toContain("if (purpose === 'first-run') return ['welcome', 'project'];");
+    expect(src('dashboard/src/lib/handoffPlan.ts')).toContain("if (purpose === 'first-run') return ['welcome', 'project'];");
   });
   it('a project another window holds comes forward there, by the window that holds it', () => {
-    expect(src('dashboard/src/pages/LauncherRoot.tsx')).toMatch(/const holder = findWindowForVault\(name\);\s*if \(holder && await focusWindow\(holder\)\) \{\s*if \(start\) await emitStartIntent\(name, start\);\s*return;/);
+    expect(src('dashboard/src/components/layout/LauncherRoot.tsx')).toMatch(/const holder = findWindowForVault\(name\);\s*if \(holder && await focusWindow\(holder\)\) \{\s*if \(start\) await emitStartIntent\(name, start\);\s*return;/);
   });
   it('an unread roster is no answer', () => {
     expect(src('dashboard/src/components/sleepy/AgentSurface.tsx')).toContain('if (!rosterUnread) setRosterKnown(true)');
@@ -143,14 +143,65 @@ describe('a project is a job, the first project is the only job', () => {
     expect(flow).toContain("landHere(name, start ?? 'existing');");
     // The first-run launcher lands a Super landing with no open-window intent beside it: the two
     // raced and the panes could win over the stage.
-    expect(src('dashboard/src/pages/LauncherRoot.tsx')).toContain("initialIntent={landed.how === 'super-landing' ? undefined : landed.how ? { kind: 'open-window' } : { kind: 'new-window' }}");
+    expect(src('dashboard/src/components/layout/LauncherRoot.tsx')).toContain("initialIntent={landed.how === 'super-landing' ? undefined : landed.how ? { kind: 'open-window' } : { kind: 'new-window' }}");
     // …and the drawer's New project neither: it only brings the project forward.
     expect(src('dashboard/src/components/layout/WindowChrome.tsx')).toContain("const landing: DrawerIntent | null = how === 'super-landing' ? null : how ? { kind: 'open-window' } : { kind: 'new-window' };");
     expect(src('dashboard/src/components/layout/WindowChrome.tsx')).toContain('if (intent) setPendingDrawerIntents(');
   });
   it('from the drawer: a task, no steps, and Cancel', () => {
     expect(src('dashboard/src/components/layout/newshell/NewProjectFlow.tsx')).toContain('purpose="new-project"');
-    expect(src('dashboard/src/pages/onboarding/handoffPlan.ts')).toContain("if (purpose === 'new-project') return ['project'];");
+    expect(src('dashboard/src/lib/handoffPlan.ts')).toContain("if (purpose === 'new-project') return ['project'];");
     expect(flow).toContain("{task ? t('onboarding.cancel') : t('onboarding.skip')}");
+  });
+});
+
+// sohbet-anlik-acilis: a phone tap on an existing chat runs on the kept facts, never the roster's round trips.
+describe('runsOnKeptFacts', () => {
+  const row = { kind: 'chat', id: 'c1' } as never;
+  it('a phone chat row opens on what the phone keeps', () => {
+    expect(runsOnKeptFacts({ kind: 'open-chat', row }, true)).toBe(true);
+  });
+  it('the Mac, and anything that may start a chat, still waits for the live answer', () => {
+    expect(runsOnKeptFacts({ kind: 'open-chat', row }, false)).toBe(false);
+    for (const intent of [{ kind: 'new-window' }, { kind: 'new-tab' }, { kind: 'super' }, { kind: 'open-session', sessionId: 's' }, { kind: 'member', slug: 'm', title: 'M' }] as const) {
+      expect(runsOnKeptFacts(intent, true)).toBe(false);
+    }
+  });
+  it('the surface asks it before the roster and the live capabilities', () => {
+    const surface = src('dashboard/src/components/sleepy/AgentSurface.tsx');
+    expect(surface).toMatch(/const kept = runsOnKeptFacts\(drawerIntent\.intent, isMacPhoneSurface\(\)\) && caps !== null && superKnownRef\.current;/);
+    expect(surface).toMatch(/const ready = kept \|\| \(/);
+  });
+  it('a landing on kept facts is not marked loading while the roster is on its way', () => {
+    const surface = src('dashboard/src/components/sleepy/AgentSurface.tsx');
+    expect(surface).toMatch(/setKeptLanding\(kept\);/);
+    expect(surface).toMatch(/\(!keptLanding && \(!settingsReady \|\| !rosterKnown\)\)/);
+  });
+});
+
+// sohbet-anlik-acilis flow 14: the chat already under the home opens with no skeleton over it.
+describe('tappedChatOnScreen', () => {
+  const tab = (id: string) => ({ kind: 'open-chat', row: { kind: 'open', row: { kind: 'tab', id } } }) as never;
+  const facts = { chatOpen: true, superSelected: false, activeChatId: 'c1' };
+  it('the tab on screen, the chat area open: no opening layer', () => {
+    expect(tappedChatOnScreen(tab('c1'), facts)).toBe(true);
+  });
+  it('another tab, a closed chat area, the Super stage or a member over it, nothing reported: the layer stands in', () => {
+    expect(tappedChatOnScreen(tab('c2'), facts)).toBe(false);
+    expect(tappedChatOnScreen(tab('c1'), { ...facts, chatOpen: false })).toBe(false);
+    expect(tappedChatOnScreen(tab('c1'), { ...facts, superSelected: true })).toBe(false);
+    expect(tappedChatOnScreen(tab('c1'), { ...facts, member: 'scout' })).toBe(false);
+    expect(tappedChatOnScreen(tab('c1'), { ...facts, activeChatId: undefined })).toBe(false);
+    expect(tappedChatOnScreen(tab('c1'), undefined)).toBe(false);
+  });
+  it('a Mac chat or a Super row is never taken for the tab on screen', () => {
+    expect(tappedChatOnScreen({ kind: 'open-chat', row: { kind: 'open', row: { kind: 'mac', id: 'c1' } } } as never, facts)).toBe(false);
+    expect(tappedChatOnScreen({ kind: 'open-chat', row: { kind: 'super', row: {} } } as never, facts)).toBe(false);
+    expect(tappedChatOnScreen({ kind: 'super' }, facts)).toBe(false);
+  });
+  it('the window asks it only for the project on screen', () => {
+    const chrome = src('dashboard/src/components/layout/WindowChrome.tsx');
+    expect(chrome).toMatch(/const onScreen = !elsewhere && tappedChatOnScreen\(intent, drawerFactsRef\.current\[vault\]\);/);
+    expect(chrome).toMatch(/const opens = !!face && !homeDocked && !onScreen;/);
   });
 });

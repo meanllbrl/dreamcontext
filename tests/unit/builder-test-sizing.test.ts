@@ -46,6 +46,18 @@ describe('builder test sizes --related before it runs (OR-1)', () => {
     expect((err as Error).message).not.toMatch(/src\/leaf\.ts \(/);
   });
 
+  it('names each file with its share of the suite, even when none is wide alone', async () => {
+    const err = await builderTest(deps(), 'demo', { wave: '1', related: ['src/hub.ts', 'src/leaf.ts'] }).catch((e: Error) => e);
+    expect((err as Error).message).toMatch(/src\/hub\.ts \(\d+ test files, \d+% of the suite\)/);
+    expect((err as Error).message).toMatch(/drop that file from --related and name its own tests with --also/);
+  });
+
+  it('wideRelatedMessage names the biggest files when they widen the set together', () => {
+    const m = wideRelatedMessage('.', 201, [{ file: 'src/a.ts', tests: 120 }, { file: 'src/b.ts', tests: 100 }], 400);
+    expect(m).toContain('src/a.ts (120 test files, 30% of the suite)');
+    expect(m).not.toContain('one of the files you gave');
+  });
+
   it('refuses before a --failed rerun too, and with no task', async () => {
     await expect(builderTest(deps(), 'demo', { wave: '1', failed: true, related: ['src/hub.ts'] })).rejects.toThrow(/Nothing was run/);
     await expect(builderTest(deps(), undefined, { failed: true, related: ['src/hub.ts'] })).rejects.toThrow(/Nothing was run/);

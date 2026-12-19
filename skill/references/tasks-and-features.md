@@ -192,7 +192,7 @@ dreamcontext tasks create <name> --start 2026-06-25 --due 2026-07-01
 
 ## People & assignees (multi-person)
 
-**The roster lives in `_dream_context/people/people.json`** (since 0.23.0 — `dreamcontext config people` is a redirect that writes nothing). Every person also has a constitution at `people/<slug>.md`. Full surface → [cli-reference.md](cli-reference.md#people--who-works-in-this-vault).
+**The roster lives in `_dream_context/people/people.json`** (since 0.23.0; the old config command for people writes nothing). Every person also has a constitution at `people/<slug>.md`. Full surface → [cli-reference.md](cli-reference.md#people--who-works-in-this-vault).
 
 Single-person projects ignore most of this. For teams:
 ```bash
@@ -752,7 +752,7 @@ Lanes are selections, so switching the funnel re-applies them to the new funnel.
 
 A metric that returns the same value for two different windows ignores the date filter: leave it out.
 
-**Refresh.** `lab sync` alone brings no new data (the script reads a file). Refresh = pull the queries again → build the snapshot → `lab data check` → `lab data write`. A scheduled refresh is an automation (`dreamcontext automations create --agent <member>`) whose prompt follows this contract:
+**Refresh.** `lab sync` alone brings no new data (the script reads a file). Refresh = pull the queries again → build the snapshot → `lab data check` → `lab data write`. A scheduled refresh is an automation (`dreamcontext automations create <slug> --title "<title>" --agent <member>`) whose prompt follows this contract:
 
 1. Record the current `pulled_at` (`dreamcontext lab data check <slug> --json`).
 2. If `kb_chart_query` is not among your tools, make the FIRST line of your final message `RUN FAILED: KB tools missing (kb_chart_query)` and write nothing.
@@ -929,7 +929,7 @@ New tasks without `--version` auto-attach to the active planning version, so wor
 
 `dreamcontext init` asks whether the project is a monorepo with multiple products and records the list in `state/.config.json` under `multiProduct: string[] | false`. When products are configured:
 
-- **Per-product data structures**: `knowledge/data-structures/<product>.md` (single-product → `default.md`). Body format is a single ` ```sql ` fenced block with `-- ...` comments (the dashboard highlights it). Recall-indexed, owned by `sleep-product`.
+- **Per-product data structures**: `knowledge/data-structures/<product>.md` (single-product → `default.md`). Body format is a single ` ```sql ` fenced block with `-- ...` comments (the dashboard highlights it). Recall-indexed, owned by the sleep coordinator (its Product section).
 - **Per-product knowledge**: `knowledge/products/<product>.md`. Cross-cutting knowledge stays at top-level `knowledge/`.
 - **Tasks** may carry `product: <name>` in frontmatter; CLI/dashboard surface a product filter.
 - **Feature PRDs** may carry `product: <name>` (still in the flat `knowledge/features/` directory).
@@ -964,7 +964,7 @@ SKILL.md keeps one line per capability and one home per rule. This is the fuller
 
    - **Know feature vs knowledge.** A **feature** (`knowledge/features/<name>.md` — typed knowledge, `type: feature`; the `dreamcontext features` CLI is a deprecated compat alias) is product documentation — what a capability *is*, its user stories + acceptance criteria — updated only at sleep. **Knowledge** (`knowledge/…`) is other durable material: research, decisions, rationale, domain/technical context. In-progress work lives in a **task**, never in a feature or knowledge file.
    - **Never create a knowledge file for something that is a feature**, and never keep a knowledge copy of content that already lives in a feature (or vice-versa). If a topic is a feature, the feature is its home — knowledge may *reference* it, not duplicate it. Don't have both a feature and a knowledge doc covering the same thing.
-   - **Never duplicate knowledge.** If two docs overlap, merge into one and point the other at it. Fragmented near-duplicate knowledge and duplicate tasks are the top failure modes — `sleep-product` dedupes, but don't create the mess.
+   - **Never duplicate knowledge.** If two docs overlap, merge into one and point the other at it. Fragmented near-duplicate knowledge and duplicate tasks are the top failure modes — the sleep coordinator dedupes, but don't create the mess.
 5. **Big work needs a task; small work needs none, and don't fork tasks.** Small = 1-3 files, one clear fix, no plan round: no task, its progress in your reply and the branch's commits, the release note lists it. Bigger work gets ONE task, its waves logged inside it; a sub-task only for a part of big work that is delivered and checked on its own, never one per step or wave. FIRST check the auto-loaded snapshot (and `dreamcontext memory recall "<keywords>" --types task`) for one that already covers it: if found, **extend it** — broaden its scope, add an acceptance criterion or a sub-step — rather than creating a near-duplicate. Create a new task only for a genuinely separate concern. In a terminal session, after a plan is approved (ExitPlanMode), offer to save it as — or fold it into — a task; that is the terminal case. In Chat, planning is dreamcontext's Plan mode, which ends by creating the task. The sleep agent flags untracked work and merges duplicates.
    **When the user drops, cancels or says no to a piece of work that has NO task yet, record it:** `dreamcontext tasks decline "<topic>" --reason "<why not>"` — otherwise the next sleep cycle only sees that it was *discussed* and may file it as a task. Work that DID become a task is cancelled or deleted instead (that already leaves a tombstone). Details → [tasks-and-features.md](references/tasks-and-features.md).
 

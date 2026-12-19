@@ -60,6 +60,24 @@
 
 /* ── The stage (plan-r8 F4) ─────────────────────────────────────────────────
    Everything is placed absolutely from `planStage`; nothing here sizes a card. */
+/* Every Super stage shares ONE grid cell (AgentSurface's `.super-stages`): the one on screen and
+   the ones kept warm behind it (warmStages.ts). A warm one is pushed under its stacking context
+   (`z-index: -1`): the shown stage and the page around it paint over it and take every click.
+   Never `order` (WebKit, the Mac app's engine, paints positioned grid items in DOM order), and
+   never `visibility`, `display`, `inert` or `pointer-events`: inherited (or dropping the layout),
+   they restyle every row of the warm stage's chat at each switch (22-60 ms for 40 turns at a 4x
+   slower CPU, growing with the conversation). The shown stage gets no z-index of its own, so its
+   menus and popovers stack exactly as before. A stage's DOM never moves. */
+.super-stages {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.super-stages > .super-surface { grid-area: 1 / 1; min-width: 0; }
+.super-stages > .super-surface[data-warm] { z-index: -1; }
+
 .super-surface {
   flex: 1 1 auto;
   min-height: 0;
@@ -1182,7 +1200,6 @@
   .super-queue-head[data-kind='owner'] .super-queue-needs,
   .super-queue-head[data-kind='member'] .super-queue-needs { display: none; }
 }
-.super-queue-more { flex: none; font-size: var(--font-size-xs); color: var(--color-text-tertiary); padding-right: 8px; white-space: nowrap; }
 .super-queue-full {
   display: none;
   position: absolute;
@@ -1335,13 +1352,14 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin: 4px auto;
-  padding: 0 12px;
-  height: 24px;
+  margin: 10px auto;
+  padding: 0 14px;
+  height: 26px;
   border-radius: var(--radius-full);
-  background: var(--color-accent-soft);
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-xs);
+  background: color-mix(in srgb, var(--color-text) 5%, transparent);
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-2xs, 11px);
+  letter-spacing: 0.01em;
   width: fit-content;
 }
 .super-event-chip-mark { color: var(--color-accent); }

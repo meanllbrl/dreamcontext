@@ -67,7 +67,7 @@ function editIn(line: string, fill: Record<string, string>) {
     return r ? (r[1] ?? r[2])!.replace(/\\(["\\$`])/g, '$1') : undefined;
   };
   const slot = (v?: string) => v?.replace(SLOT_TEXT, fill.text!).replace(SLOT_HEADLINE, fill.headline!).replace(SLOT_QUOTE, fill.quote!).replace(SLOT_WHY, fill.why!);
-  return { id: m[1]!, flags: { base: take('base'), text: slot(take('text')), headline: slot(take('headline')), quote: take('quote') ? [slot(take('quote'))!] : undefined, why: slot(take('why')) } };
+  return { id: m[1]!, flags: { base: take('base'), text: slot(take('text')), headline: slot(take('headline')), quote: take('quote') ? [slot(take('quote'))!] : undefined, asked: slot(take('asked')), why: slot(take('why')) } };
 }
 
 describe('every printed step runs (I2)', () => {

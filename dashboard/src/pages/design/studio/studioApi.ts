@@ -6,6 +6,8 @@
 import { useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi, useVault } from '../../../context/VaultContext';
+import type { ApiClient } from '../../../api/client';
+import { revealPath } from '../../../lib/reveal';
 
 export type LibraryKind = 'all' | 'screen' | 'image' | 'video';
 export type AssetKind = 'image' | 'video';
@@ -103,7 +105,7 @@ export interface AssetState {
   kind: AssetKind;
   view: 'problem' | 'no-version' | 'rendering' | 'failed' | 'ready';
   copy: ViewCopy;
-  asset: { kind?: AssetKind; home?: 'local' | 'repo'; size?: [number, number]; tags?: string[]; problem?: string; fix?: string };
+  asset: { kind?: AssetKind; home?: 'local' | 'repo'; size?: [number, number]; tags?: string[]; folders?: string[]; movedTo?: string; problem?: string; fix?: string };
   project?: { path: string; composition: string };
   /** The version shown by default: the pinned one, else the newest. */
   current?: number | null;
@@ -114,6 +116,8 @@ export interface AssetState {
   openComments: number;
   layers: LayerState | null;
   phone: string | null;
+  /** C7 studio-yapi: the design screen this image moved to (opening it opens the screen). */
+  moved?: { flow: string; key: string };
 }
 
 export interface ModelRow {
@@ -169,16 +173,28 @@ export function useLibrary(q: string, kind: LibraryKind, folder: string | null =
   });
 }
 
-export function useAsset(slug: string) {
+/** Show an asset's file (the version asked for, else the one shown) in the file manager. Resolves to a line to show when it did not go. */
+export async function revealAssetFile(api: ApiClient, slug: string, n?: number | null): Promise<string | null> {
+  try {
+    const r = await api.get<{ path: string }>(`/studio/assets/${encodeURIComponent(slug)}/path${n ? `?n=${n}` : ''}`);
+    return await revealPath(api, r.path, 'reveal');
+  } catch (e) {
+    return (e as Error).message || 'the file could not be found';
+  }
+}
+
+export function useAsset(slug: string, enabled = true) {
   const api = useApi();
   const { vault, isActive } = useVault();
   return useQuery({
     queryKey: [...studioKey(vault), 'asset', slug],
     queryFn: () => api.get<AssetState>(`/studio/assets/${encodeURIComponent(slug)}`),
+    enabled: enabled && slug !== '',
     // A render in progress: its progress line moves, and the new version opens when it is done.
-    // A version Claude adds (a render from the CLI, a fix) shows up without a reload.
+    // A version Claude adds (a render from the CLI, a fix) shows up without a reload: the change
+    // hub re-reads it when the project's `studio` kind moves (C4), no 5 s timer.
     // A project in the background does not poll.
-    refetchInterval: (q) => (!isActive ? false : q.state.data?.view === 'rendering' ? 1500 : 5000),
+    refetchInterval: (q) => (isActive && q.state.data?.view === 'rendering' ? 1500 : false),
   });
 }
 
@@ -189,8 +205,8 @@ export function useStudioRefresh() {
   return useCallback(() => qc.invalidateQueries({ queryKey: studioKey(vault) }), [qc, vault]);
 }
 
-/** The open asset's name, for the head's path (the same cache the asset page reads). */
-export function useAssetTitle(slug: string | null): string | null {
+/** The asset's title, folders and the screen it moved to (one read, the same query as the page's). */
+export function useAssetInfo(slug: string | null): { title: string; folders: string[]; moved: { flow: string; key: string } | null } | null {
   const api = useApi();
   const { vault } = useVault();
   const q = useQuery({
@@ -198,5 +214,7 @@ export function useAssetTitle(slug: string | null): string | null {
     queryFn: () => api.get<AssetState>(`/studio/assets/${encodeURIComponent(slug ?? '')}`),
     enabled: !!slug,
   });
-  return slug ? q.data?.title ?? null : null;
+  if (!slug || !q.data) return null;
+  return { title: q.data.title, folders: q.data.asset.folders ?? [], moved: q.data.moved ?? null };
 }
+

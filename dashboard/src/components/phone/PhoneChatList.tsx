@@ -1,9 +1,11 @@
+import type { ReactNode } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import { highlight, queryTokens } from '../sleepy/phoneList';
-import { phoneRowTitle, type PhoneRow } from '../sleepy/phoneHome';
+import { phoneRowMark, phoneRowTitle, type PhoneRow } from '../sleepy/phoneHome';
 import { PhoneAvatar, PhoneChatRow } from './glass/PhoneChatRow';
 import { memberPictureUrl, superPictureUrl } from './phonePictures';
 import { memberPictureKey, superPictureKey } from './keptPictures';
+import { messageLine } from '../../../../src/lib/message-preview.js';
 
 /** One past chat the header search found ("Earlier chats", D11). */
 export interface EarlierHit { id: string; vault: string; title: string; preview: string; updatedAt: number }
@@ -35,13 +37,24 @@ export function rowTimeLabel(ts: number | null, now: number, yesterday: string, 
   }
 }
 
-const rowState = (r: PhoneRow): 'asking' | 'working' | 'idle' =>
-  (r.section === 'waiting' ? 'asking' : r.section === 'working' ? 'working' : 'idle');
-
 /** The text with every query word marked (the phone list's own highlight, never innerHTML). */
 function Marked({ text, words }: { text: string; words: readonly string[] }) {
   if (!words.length) return <>{text}</>;
   return <>{highlight(text, words).map((p, i) => (p.hit ? <mark key={i} className="pg-hit">{p.text}</mark> : <span key={i}>{p.text}</span>))}</>;
+}
+
+/** A row's picture: the list draws it, and the tapped chat's header draws the same one while it
+ *  lands (PhoneChatOpening), so the face never changes between the two. */
+export function rowAvatar(r: PhoneRow, title: string, logos?: Record<string, number>, size?: number): ReactNode {
+  return (
+    <PhoneAvatar
+      kind={r.kind === 'super' ? 'super' : r.kind === 'member' ? 'member' : 'chat'}
+      initial={title}
+      src={r.kind === 'super' ? superPictureUrl({ logos }, r.vault) : r.kind === 'member' ? memberPictureUrl(r.vault, r.slug, r.photo) : null}
+      keep={r.kind === 'super' ? superPictureKey(r.vault) : r.kind === 'member' ? memberPictureKey(r.vault, r.slug) : null}
+      {...(size ? { size } : {})}
+    />
+  );
 }
 
 /**
@@ -70,8 +83,8 @@ export function PhoneChatList({
   const { t, locale } = useI18n();
   const words = queryTokens(query);
   const searching = words.length > 0;
-  const superTitle = t('phone.row.super');
   const untitled = t('phone.row.untitled');
+  // A project's main agent is named by its project: its row never adds the project beside it.
   if (loading && !rows.length && !searching) {
     return (
       <div className="pg-list" data-testid="pg-list-loading" aria-busy="true">
@@ -94,26 +107,21 @@ export function PhoneChatList({
   return (
     <div className="pg-list" data-testid="pg-list">
       {rows.map((r) => {
-        const title = phoneRowTitle(r, superTitle, untitled);
-        const state = rowState(r);
+        const title = phoneRowTitle(r, untitled);
+        const { state, unread } = phoneRowMark(r);
         const tab = r.kind === 'open' && r.row.kind === 'tab';
         return (
           <PhoneChatRow
             key={r.key}
             testId={`pg-row-${r.key}`}
-            avatar={<PhoneAvatar
-              kind={r.kind === 'super' ? 'super' : r.kind === 'member' ? 'member' : 'chat'}
-              initial={title}
-              src={r.kind === 'super' ? superPictureUrl({ logos }, r.vault) : r.kind === 'member' ? memberPictureUrl(r.vault, r.slug, r.photo) : null}
-              keep={r.kind === 'super' ? superPictureKey(r.vault) : r.kind === 'member' ? memberPictureKey(r.vault, r.slug) : null}
-            />}
+            avatar={rowAvatar(r, title, logos)}
             name={<Marked text={title} words={words} />}
-            {...(showProject ? { project: r.vault } : {})}
+            {...(showProject && r.kind !== 'super' ? { project: r.vault } : {})}
             time={rowTimeLabel(r.updatedAt, now, t('phone.row.yesterday'), locale)}
-            line={<Marked text={r.line} words={words} />}
+            line={<Marked text={messageLine(r.line, 300)} words={words} />}
             state={state}
             stateWord={state === 'asking' ? t('phone.row.asking') : state === 'working' ? t('phone.row.working') : undefined}
-            unread={r.kind === 'member' ? r.unread : 0}
+            unread={unread}
             highlight={opening === r.key}
             onOpen={() => onOpen(r)}
             {...(tab ? { onClose: () => onClose(r), closeLabel: t('phone.row.close') } : {})}

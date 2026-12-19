@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useI18n } from '../../../context/I18nContext';
-import { usePendingVoice } from '../../../lib/voice/pendingVoice';
+import { usePendingVoice, type PendingVoice, type PendingVoiceActions } from '../../../lib/voice/pendingVoice';
 import { clockOf } from '../../../lib/voice/liveTake';
 import { usePhoneGlass } from '../../../hooks/usePhoneLayout';
 import { PhoneVoiceBubble } from '../../phone/PhoneVoiceBubble';
+import { RefRuns, refMirrorSegments } from './ComposerRefLayer';
+import { stripTokens } from './composerRefs';
 
 /**
  * The voice messages the owner sent whose words are still being written out (owner 2026-12-07:
@@ -20,6 +22,7 @@ export function PendingVoiceBubbles({ session }: { session: object }) {
   return (
     <>
       {items.map((p) => {
+        if (p.held) return <HeldBubble key={p.id} p={p} actions={actions} />;
         const busy = p.status === 'transcribing';
         const note = busy ? (p.detail || t('voice.note.transcribing'))
           : p.status === 'garbled' ? t('voice.note.garbled')
@@ -74,4 +77,44 @@ function AudioOf({ blob }: { blob: Blob }) {
     return () => { URL.revokeObjectURL(made); };
   }, [blob]);
   return url ? <audio controls preload="metadata" src={url} style={{ display: 'block', marginTop: 6, maxWidth: '100%' }} /> : null;
+}
+
+/**
+ * A message he sent while one of its voice chips was still being written out (owner 2026-12-12:
+ * send never waits): his words with every chip where he put it, drawn as the box drew them, at once. It reaches the agent
+ * whole once every voice chip has its words; one not understood or not written out keeps
+ * everything, with Try again and "send without the voice".
+ */
+function HeldBubble({ p, actions }: { p: PendingVoice; actions: PendingVoiceActions | null }) {
+  const { t } = useI18n();
+  const held = p.held;
+  if (!held) return null;
+  const hasWords = !!stripTokens(held.draft).trim() || held.chips.some((c) => c.kind !== 'page' && c.kind !== 'about');
+  const busy = p.status === 'transcribing';
+  const note = busy ? (p.queued || typeof p.text === 'string' ? '' : t('voice.note.transcribing'))
+    : p.status === 'garbled' ? t('voice.note.garbled')
+      : p.text ? t('voice.pending.unsent') : t('voice.pending.failed');
+  return (
+    <div className="chat-msg-user-row" data-testid="pending-voice" data-held="" data-status={p.status} aria-live="polite">
+      <div className="chat-msg-user-bubble chat-held-bubble">
+        {hasWords ? <p className="chat-held-words" data-testid="held-words"><RefRuns segments={refMirrorSegments(held.draft.trim(), [], held.chips)} sent /></p> : null}
+        {note ? <span className="chat-held-note" data-testid="pending-voice-note" title={!busy && p.detail ? p.detail : undefined}>{note}</span> : null}
+        {!busy && actions ? (
+          <span className="chat-queue-actions" role="group">
+            <button type="button" className="chat-queue-btn" onClick={() => actions.remove(p.id)} data-testid="pending-voice-remove">
+              {t('voice.pending.remove')}
+            </button>
+            {!p.text && actions.dropVoice ? (
+              <button type="button" className="chat-queue-btn" onClick={() => actions.dropVoice?.(p.id)} data-testid="pending-voice-drop">
+                {t('voice.held.dropVoice')}
+              </button>
+            ) : null}
+            <button type="button" className="chat-queue-btn accent" onClick={() => actions.retry(p.id)} data-testid="pending-voice-retry">
+              {t('voice.pending.retry')}
+            </button>
+          </span>
+        ) : null}
+      </div>
+    </div>
+  );
 }

@@ -2,10 +2,10 @@
    (PhoneMemberStage.tsx). Moved here from PhoneAgenda.css when the agenda left the phone
    (plan pwa-liquid-glass D22). Tokens only; the entrance is one-shot and rests under reduced
    motion. */
-.phone-agenda-layer { position: fixed; inset: 0; bottom: var(--app-bottom, 0px); z-index: 40; display: flex; flex-direction: column; justify-content: flex-end; }
+.phone-agenda-layer { position: fixed; left: 0; right: 0; top: var(--app-top, 0px); height: var(--app-h, 100dvh); z-index: 40; display: flex; flex-direction: column; justify-content: flex-end; }
 .phone-agenda-backdrop { position: absolute; inset: 0; /* Dims in both themes: the palette's charcoal, never the (light in dark) text colour. */
   background: color-mix(in srgb, var(--color-ink) 55%, transparent);
-  animation: phone-sheet-scrim-in 380ms cubic-bezier(0.32, 0.72, 0, 1); }
+  animation: phone-sheet-scrim-in var(--pg-dur-sheet) var(--pg-ease-spring); }
 .phone-agenda-sheet {
   position: relative;
   box-sizing: border-box;
@@ -13,14 +13,13 @@
   flex-direction: column;
   max-height: 82vh;
   max-height: 82dvh;
-  padding-bottom: env(safe-area-inset-bottom, 0px);
   background: var(--color-bg-elevated);
   color: var(--color-text);
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   box-shadow: var(--shadow-lg);
   /* An iOS sheet: it rises from below the screen's edge on the iOS sheet curve; a drag moves it
      with the finger (PhoneSheet.tsx sets the transform), and every close slides it back down. */
-  animation: phone-sheet-in 380ms cubic-bezier(0.32, 0.72, 0, 1);
+  animation: phone-sheet-in var(--pg-dur-sheet) var(--pg-ease-spring);
   will-change: transform;
 }
 @keyframes phone-sheet-in { from { transform: translate3d(0, 100%, 0); } to { transform: none; } }
@@ -47,7 +46,30 @@
   cursor: pointer;
 }
 .phone-agenda-close:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
-.phone-agenda-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-2) var(--space-2) var(--space-3); }
+/* The sheet focuses its ✕ when it opens (PhoneSheet.tsx). iPhone Safari counts that programmatic
+   focus as :focus-visible even after a finger tap, so a keyboard ring sat on the ✕ of every sheet a
+   tap opened. A touch screen keeps no ring there; a keyboard Mac keeps it. */
+@media (hover: none) and (pointer: coarse) {
+  .phone-agenda-close:focus-visible { outline: none; }
+}
+/* The sheet's one scroller (PhoneSheet.tsx wraps every body in it). It runs to the sheet's bottom
+   edge, so the list fills the sheet and scrolls under the home bar; its padding keeps the last line
+   above that bar. Its own bounce stays inside (`contain`), never the page or the chat behind. A
+   screen's content is plain blocks in it, never a second scroller. */
+.phone-sheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overscroll-behavior-x: none;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.phone-sheet-body > * { flex-shrink: 0; }
+.phone-agenda-body { padding: var(--space-2) var(--space-2) var(--space-3); }
 
 .phone-job-head { display: flex; align-items: center; gap: var(--space-2); }
 .phone-job-back { margin-left: calc(var(--space-2) * -1); }

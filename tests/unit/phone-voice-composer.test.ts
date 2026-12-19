@@ -69,4 +69,11 @@ describe('the phone composer\'s mic', () => {
     expect(capture).toMatch(/if \(maxMsRef\.current && ms >= maxMsRef\.current && !pausedAtRef\.current\) \{\s*if \(atMaxRef\.current === 'pause'\) pauseRef\.current\(\);\s*else stopRef\.current\(\);/);
     expect(capture).toMatch(/stopRef\.current = stop;/);
   });
+
+  it('a press keeps his caret in his box: the voice chip goes in where he stopped typing (2026-12-12)', () => {
+    // Emptying the document's ranges set the focused field's caret to 0 (selectionchange), so the
+    // chip landed before his first word; painted proof: scripts/verify/composer-inline-ek.mjs.
+    const down = composer.slice(composer.indexOf('const glassMicDown'), composer.indexOf('const glassMicMove'));
+    expect(down).toMatch(/if \(ta && document\.activeElement === ta\) \{[\s\S]*?ta\.setSelectionRange\(end, end\);\s*\} else window\.getSelection\(\)\?\.removeAllRanges\(\);/);
+  });
 });

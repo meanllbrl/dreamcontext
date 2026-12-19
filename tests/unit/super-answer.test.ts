@@ -168,13 +168,18 @@ describe('super answer — questions only, current only', () => {
     expect(commands()).toHaveLength(0);
   });
 
-  it('a stale request (answered, or another one pending) is refused (409)', async () => {
-    makeVault();
+  it('a stale request is refused (409); an id that was never this child\'s is named (404)', async () => {
+    makeVault({ queue: [{ id: 'q-1', sessionId: 'c1', kind: 'question', requestId: 'req-new', state: 'delivered', createdAt: 1 }] });
     const c1 = reg('c1');
     ask(c1, 'req-new');
-    expect((await verb('answer', { child: 'c1', requestId: 'req-old', choices: ['x'] })).status).toBe(409);
+    const unknown = await verb('answer', { child: 'c1', requestId: 'req-old', choices: ['x'] });
+    expect(unknown.status).toBe(404);
+    expect(unknown.json.error).toBe('unknown_question');
+    expect(String(unknown.json.message)).toContain('req-new');
     c1.answered('req-new');
-    expect((await verb('answer', { child: 'c1', requestId: 'req-new', choices: ['x'] })).status).toBe(409);
+    const stale = await verb('answer', { child: 'c1', requestId: 'req-new', choices: ['x'] });
+    expect(stale.status).toBe(409);
+    expect(stale.json.error).toBe('stale_request');
     expect(commands()).toHaveLength(0);
   });
 

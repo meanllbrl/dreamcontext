@@ -114,7 +114,8 @@ describe('auto-switch restart', () => {
 describe('every chat respawn carries what was waiting to be sent', () => {
   const surface = code(read(SURFACE));
   const resume = callbackBody(surface, 'resumeChatSession');
-  const carry = surface.slice(surface.indexOf('function carryQueueInto'), surface.indexOf('function carryQueueInto') + 400);
+  const carryAt = surface.indexOf('function carryQueueInto');
+  const carry = surface.slice(carryAt, surface.indexOf('\n}\n', carryAt) + 2);
 
   it('reads the outgoing queue BEFORE dispose', () => {
     const readAt = resume.indexOf('cs.getModel().queued');
@@ -131,7 +132,7 @@ describe('every chat respawn carries what was waiting to be sent', () => {
 
   it('enqueues the held turns AHEAD of the old queue, and never sends', () => {
     const heldAt = carry.indexOf('for (const text of held) next.enqueue(text, { resubmit: true })');
-    const queuedAt = carry.indexOf('for (const text of queued.texts) next.enqueue(text)');
+    const queuedAt = carry.indexOf('for (const r of queued.rows) next.enqueue(r.text');
     expect(heldAt).toBeGreaterThan(-1);
     expect(queuedAt).toBeGreaterThan(heldAt);
     expect(carry.includes('.send('), 'send() cannot reach a CONNECTING socket').toBe(false);

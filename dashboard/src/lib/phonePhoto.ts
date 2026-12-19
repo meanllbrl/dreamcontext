@@ -13,7 +13,7 @@
  */
 
 export const PHONE_PHOTO_MAX_EDGE = 2560;
-export const PHONE_PHOTO_QUALITY = 0.9;
+export const PHONE_PHOTO_QUALITY = 0.82;
 export const PHONE_PHOTOS_PER_MESSAGE = 6;
 
 /** The size a `w`×`h` picture is drawn at so its long edge is at most `max` (never enlarged). */

@@ -190,7 +190,8 @@ describe('the composer and the server use it', () => {
     // …and whether the turn is his own words (a member's chat: only they close its card, 2026-11-15).
     expect(chat).toMatch(/superAnswerDigest\(chatRegistryId, Date\.now\(\), abouts, ownWords\)/);
     expect(chat).toMatch(/superOwnerSpoke\(chatRegistryId, Date\.now\(\), held\?\.items \?\? \[\], abouts, midTurn, ownWords, text\)/);
-    expect(chat).toMatch(/superAskStillOpen\(chatRegistryId, abouts, ownWords\)/);
+    // …and whether those words are proven his (715f794c6: child text stays fenced).
+    expect(chat).toMatch(/superAskStillOpen\(chatRegistryId, abouts, ownWords, words !== null\)/);
     // `midTurn` is read before his own turn is counted, or every message would look mid-turn
     // and keep the 15 s lease (verify run 2026-10-27).
     const writer = chat.slice(chat.indexOf('const writeOwnerTurn = '));
@@ -236,7 +237,10 @@ describe('the strip above a sent message', () => {
 
     const transcript = read('dashboard/src/components/sleepy/chat/TranscriptItem.tsx');
     // splitAbout (2026-10-23) reads the agenda block exactly as splitAgendaAbout did, and a reply.
-    expect(transcript).toMatch(/const paged = splitPageContext\(item\.text\);\s*const split = splitAbout\(paged\.text\);/);
+    // A room request (2026-12, a Slack/Telegram room's row) draws only the room's words; any
+    // other message is read whole from item.text, exactly as before.
+    expect(transcript).toMatch(/const room = useMemo\(\(\) => parseRoomRequest\(item\.text\), \[item\.text\]\);\s*const shown = room \? room\.words : item\.text;/);
+    expect(transcript).toMatch(/const paged = splitPageContext\(shown\);\s*const split = splitAbout\(paged\.text\);/);
     expect(transcript).toMatch(/: about && <AgendaAboutStrip about=\{about\}/);
     expect(transcript).toMatch(/copyText\(item\.text\)/);
     // ↩ hands over the item; ChatPane quotes its text outside a Super view, as before.

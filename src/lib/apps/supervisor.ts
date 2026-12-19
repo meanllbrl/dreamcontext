@@ -1085,6 +1085,23 @@ export function allRuntimes(): AppRuntime[] {
   return [...runtimes.values()];
 }
 
+/** Bumped when a list field computed off the reply lands (the unpublished check): the Apps list's next read differs. */
+let appsListRevision = 0;
+export function bumpAppsListRevision(): void { appsListRevision++; }
+
+/**
+ * The in-memory half of the `apps` change number (plan yeniden-indirme-kok C2): every field the
+ * Apps list reads from a runtime (state, rev, error, warnings, live windows, port fallback) plus
+ * the off-reply revision. Cheap: no I/O, a handful of runtimes.
+ */
+export function appsRuntimeStamp(): string {
+  const parts = [String(appsListRevision)];
+  for (const [hash, r] of [...runtimes].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    parts.push(`${hash}:${r.state}:${r.rev}:${r.lastError ?? ''}:${r.warnings.length}:${r.liveWindows()}:${r.portFallback ? 1 : 0}:${r.rec.stoppedByOwner ? 1 : 0}`);
+  }
+  return parts.join('|');
+}
+
 export function forgetRuntime(hash: string): void {
   const r = runtimes.get(hash);
   r?.stop();

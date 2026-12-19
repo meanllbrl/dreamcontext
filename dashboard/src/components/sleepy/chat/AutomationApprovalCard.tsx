@@ -18,6 +18,7 @@ export interface ApprovalCardFacts {
   slug: string;
   title: string;
   agentTitle: string | null;
+  agent: string | null;
   does: string;
   cadence: string;
   mode: 'sched' | 'call';
@@ -106,7 +107,7 @@ export function AutomationApprovalCard({ spec, session, report }: {
   const [decided, setDecided] = useState<'approved' | 'rejected' | null>(null);
   const approveRoutine = useApproveAutomation();
   // The live names of the groups and channels it posts to; ids until (or unless) the read is in.
-  const places = useRoutineTargets((q.data?.card.post?.length ?? 0) > 0);
+  const places = useRoutineTargets((q.data?.card.post?.length ?? 0) > 0, q.data?.card.agent || 'super');
 
   const decide = useCallback(async (decision: 'approved' | 'rejected') => {
     const f = q.data?.card;

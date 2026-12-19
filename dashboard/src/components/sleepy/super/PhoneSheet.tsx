@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import './PhoneSheet.css';
+import { setScrollTop } from '../../../hooks/useChatScroller';
 
 const FOCUSABLE = 'button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
 /** A finger must travel this far before the sheet decides it is a drag (a tap stays a tap). */
@@ -13,8 +14,8 @@ const CLOSE_MAX_PX = 140;
 const FLICK_PX_PER_MS = 0.5;
 /** How long the slide out takes (the CSS `--sheet-out` below matches it). */
 export const SHEET_OUT_MS = 280;
-/** The iOS sheet curve: a fast start that settles softly. */
-const SHEET_EASE = 'cubic-bezier(0.32, 0.72, 0, 1)';
+/** The iOS sheet curve: a fast start that settles softly (the phone's token, tokens.css). */
+export const SHEET_EASE = 'var(--pg-ease-spring)';
 
 /**
  * Where a released drag goes (pure, tested): `close` slides the sheet out, `back` springs it to rest.
@@ -108,9 +109,11 @@ export function PhoneSheet({ testId, label, labelledBy, className, focusKey, han
   const dismissRef = useRef(dismiss);
   dismissRef.current = dismiss;
 
-  // Open: focus the close button.
+  // Open: focus the close button. A new view in the same sheet starts at its top.
   useEffect(() => {
     sheetRef.current?.querySelector<HTMLElement>('.phone-agenda-close:not(.phone-job-back)')?.focus({ preventScroll: true });
+    const body = sheetRef.current?.querySelector<HTMLElement>(':scope > .phone-sheet-body');
+    if (body) setScrollTop(body, 0);
   }, [focusKey]);
 
   // Escape closes; Tab stays inside (aria-modal). The surface's own Esc yields to the layer.
@@ -158,6 +161,8 @@ export function PhoneSheet({ testId, label, labelledBy, className, focusKey, han
     /** null: not decided yet; true: the sheet follows the finger; false: this touch scrolls. */
     let dragging: boolean | null = null;
     let tracking = false;
+    /** This touch has nothing to scroll: every move of it is kept from the page under the sheet. */
+    let holding = false;
     /** The scroller the touch began in (its top decides whether a downward pull is a drag). */
     let scroller: HTMLElement | null = null;
 
@@ -170,6 +175,7 @@ export function PhoneSheet({ testId, label, labelledBy, className, focusKey, han
       return null;
     };
     const onStart = (e: TouchEvent) => {
+      holding = false;
       if (leaving.current || e.touches.length !== 1) { tracking = false; return; }
       const t = e.touches[0];
       startY = lastY = t.clientY;
@@ -182,6 +188,7 @@ export function PhoneSheet({ testId, label, labelledBy, className, focusKey, han
       scroller = inGrip ? null : scrollerOf(e.target);
     };
     const onMove = (e: TouchEvent) => {
+      if (holding) { if (e.cancelable) e.preventDefault(); return; }
       if (!tracking) return;
       const t = e.touches[0];
       if (!t) return;
@@ -193,7 +200,13 @@ export function PhoneSheet({ testId, label, labelledBy, className, focusKey, han
         const vertical = Math.abs(dy) > Math.abs(dx);
         const atTop = !scroller || scroller.scrollTop <= 0;
         dragging = vertical && dy > 0 && atTop;
-        if (!dragging) { tracking = false; return; }
+        if (!dragging) {
+          tracking = false;
+          // An upward push with nothing to scroll would reach the page under the sheet and bounce
+          // it: the sheet keeps it (a list that scrolls keeps its own bounce, `overscroll-behavior`).
+          if (vertical && !scroller && e.cancelable) { e.preventDefault(); holding = true; }
+          return;
+        }
         sheet.style.animation = 'none';
         if (scrimRef.current) scrimRef.current.style.animation = 'none';
       }
@@ -252,7 +265,9 @@ export function PhoneSheet({ testId, label, labelledBy, className, focusKey, han
             <span className="phone-agenda-grip-bar" aria-hidden />
             {handle}
           </div>
-          {children}
+          {/* The sheet's ONE scroller (owner 2026-12-11): it runs to the sheet's bottom edge and its
+              content ends above the home bar, so no screen adds a scroller or a dead strip of its own. */}
+          <div className="phone-sheet-body" data-testid={`${testId}-body`}>{children}</div>
         </div>
       </div>
     </DismissCtx.Provider>,

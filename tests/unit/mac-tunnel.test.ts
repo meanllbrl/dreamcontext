@@ -1,6 +1,8 @@
 // Mac mode's tunnel manager (AC3 binary + URL, AC12 watchdog, AC16 fixed address + env isolation).
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import http from 'node:http';
+import https from 'node:https';
+import { EventEmitter } from 'node:events';
 import net from 'node:net';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -11,7 +13,7 @@ import { gzipSync } from 'node:zlib';
 import {
   ArchiveRefused, HostnameInUseError, QUICK_DNS_GRACE_MS, TunnelSupervisor, probeReachable, resolveFreshName, zoneServers, cloudflaredEnv, ensureCloudflared, fixedConfigYaml, readCloudflaredFromTgz, setupFixedTunnel,
   startTunnel, startWatchdog, watchdogScript, writeFixedConfig, loadCloudflaredPins, type CloudflaredPins, type CommandRunner, type RunningTunnel,
-  APP_PROBE_PATH, leaseProbeTarget,
+  APP_PROBE_PATH, leaseProbeTarget, getWithFreshDns,
 } from '../../src/lib/handsfree/mac/tunnel.js';
 import { DownloadError } from '../../src/lib/onboarding/download.js';
 
@@ -545,5 +547,46 @@ describe('a lease\'s ingress and probe target (C2, C4)', () => {
     expect(leaseProbeTarget({ hosts: [app], baseHostname: base, phone, apps })).toEqual({ url: `https://${app}`, path: APP_PROBE_PATH, header: 'X-App-Probe', nonce: 'a' });
     expect(leaseProbeTarget({ hosts: [base, app], baseHostname: base, phone: null, apps })).toMatchObject({ url: `https://${app}`, path: '/__share/probe' });
     expect(leaseProbeTarget({ hosts: [base], baseHostname: base, phone: null, apps })).toBeNull();
+  });
+
+  it('the Slack host: an exact rule BEFORE the App wildcard, 503 while it has no listener (slack-uye-botlari H1)', () => {
+    const host = 'slackhst.dreamcontext.app';
+    const y = fixedConfigYaml(rec, '/c', null, { appPort: 45000, slack: { host, port: 47000 } });
+    expect(y).toContain(`ingress:\n  - hostname: ${host}\n    service: http://127.0.0.1:47000\n  - hostname: "*.dreamcontext.app"\n    service: http://127.0.0.1:45000\n  - service: http_status:404\n`);
+    const down = fixedConfigYaml(rec, '/c', null, { appPort: 45000, slack: { host, port: null } });
+    expect(down).toContain(`  - hostname: ${host}\n    service: http_status:503\n  - hostname: "*.dreamcontext.app"`);
+    expect(fixedConfigYaml(rec, '/c', null, { slack: { host, port: 47000 } })).toContain(`  - hostname: ${host}\n    service: http://127.0.0.1:47000\n  - service: http_status:404\n`);
+    expect(() => fixedConfigYaml(rec, '/c', null, { slack: { host: 'bad host', port: 1 } })).toThrow('invalid slack rule');
+    expect(() => fixedConfigYaml(rec, '/c', null, { slack: { host, port: 70000 } })).toThrow('invalid slack rule');
+  });
+
+  it('the Slack host is never probed as an App host; a Slack-only lease asks /slack/probe', () => {
+    const base = 'abcdefghij.dreamcontext.app';
+    const host = 'slackhst.dreamcontext.app';
+    const apps = { nonce: 'a', header: 'X-App-Probe' };
+    const slack = { host, nonce: 's', header: 'X-Dreamcontext-Mac-Probe' };
+    expect(leaseProbeTarget({ hosts: [host], baseHostname: base, phone: null, apps, slack })).toEqual({ url: `https://${host}`, path: '/slack/probe', header: slack.header, nonce: 's' });
+    expect(leaseProbeTarget({ hosts: [host, 'abcdefghij-abcd2345.dreamcontext.app'], baseHostname: base, phone: null, apps, slack })).toMatchObject({ path: APP_PROBE_PATH });
+    expect(leaseProbeTarget({ hosts: [base], baseHostname: base, phone: null, apps, slack })).toBeNull();
+  });
+});
+
+describe('getWithFreshDns opens its own connection per ask (owner report 2026-12-13)', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('never rides the shared keep-alive agent: a socket opened before the tunnel connected is never reused', async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    vi.spyOn(https, 'request').mockImplementation(((opts: Record<string, unknown>) => {
+      seen.push(opts);
+      const req = new EventEmitter() as EventEmitter & { end: () => void; destroy: () => void };
+      req.end = () => { queueMicrotask(() => req.emit('error', Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }))); };
+      req.destroy = () => {};
+      return req;
+    }) as never);
+    const st = { zone: async () => null, at: async () => 'ETIMEOUT', system: async () => '203.0.113.7', stageMs: 5 };
+    await expect(getWithFreshDns('https://abcdefghij.dreamcontext.app/api/health', 'x-probe', 1000, st)).rejects.toThrow('refused');
+    expect(seen).toHaveLength(1);
+    expect(seen[0].agent).toBe(false);
+    expect(seen[0].servername).toBe('abcdefghij.dreamcontext.app');
   });
 });

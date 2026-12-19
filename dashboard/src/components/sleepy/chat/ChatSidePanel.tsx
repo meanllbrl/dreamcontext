@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useI18n } from '../../../context/I18nContext';
 import { useApi, useVaultId } from '../../../context/VaultContext';
 import { tr } from '../../../lib/assignToAgent';
-import { agentFileUrl } from '../../../api/client';
+import { agentFileUrl, THUMB_SMALL } from '../../../api/client';
 import { revealCardFile } from '../../../lib/reveal';
 import { fileRefOf } from '../super/panelActions';
 import { openPresentWindow } from '../../../lib/desktop';
@@ -19,7 +19,7 @@ import { PanelBrowser, tabName } from '../super/PanelBrowser';
 import type { ImportTarget } from '../super/BrowserImportSheet';
 import { CloseGlyph, PresentBar, PresentThumbs, type Slide } from '../super/PresentTabParts';
 import { PAGE, panelBounds, type PagePanel } from '../super/superPage';
-import { stepIndex, type PageTab } from '../super/presentTabs';
+import { slideLabels, stepIndex, type PageTab } from '../super/presentTabs';
 import { readPanelWant, writePanelWant, type PanelSlot } from '../super/panelWidthStore';
 import { readBrowserLive, subscribeBrowserLive } from './browserLiveStore';
 import { addAttachments, nextAttachmentId } from './composerScratch';
@@ -85,11 +85,12 @@ const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia
 
 /** The presentation's pictures as the bar, the strip and the viewers read them. */
 function slidesOf(p: ChatPanelPresentation, vault: string | null, session: string): Slide[] {
-  return p.cards.map((c) => ({
+  const labels = slideLabels(p.cards.map((c) => c.title));
+  return p.cards.map((c, i) => ({
     id: c.path,
-    label: c.title,
+    label: labels[i],
     title: c.title,
-    ...(c.kind === 'image' ? { thumb: agentFileUrl(vault, c.path, { raw: true, session }) } : { glyph: c.kind === 'pdf' ? 'PDF' : c.kind === 'video' ? '▶' : c.kind === 'board' ? '◇' : '▤' }),
+    ...(c.kind === 'image' ? { thumb: agentFileUrl(vault, c.path, { raw: true, session, thumb: THUMB_SMALL }) } : { glyph: c.kind === 'pdf' ? 'PDF' : c.kind === 'video' ? '▶' : c.kind === 'board' ? '◇' : '▤' }),
   }));
 }
 
@@ -522,9 +523,10 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
   const detach = (p: ChatPanelPresentation) => {
     if (!vault) return;
     const at = Math.max(0, p.cards.findIndex((c) => c.path === (slides[p.id] ?? '')));
+    const labels = slideLabels(p.cards.map((c) => c.title));
     void openPresentWindow(vault, `chat:${key}:${p.id}`, {
       name: p.title,
-      slides: p.cards.map((c) => ({ id: c.path, title: c.title, label: c.title, path: c.path })),
+      slides: p.cards.map((c, i) => ({ id: c.path, title: c.title, label: labels[i], path: c.path })),
       pair: !!pairs[p.id],
       at,
     }, () => undefined).then(() => closeTab(p.id)).catch((err) => console.warn('[chat-panel] could not open the presentation window:', err));

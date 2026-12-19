@@ -77,6 +77,12 @@ export interface Rating {
   stars: number;
   note?: string;
   noteFold?: string;
+  /** The note is the recording agent's short reading of his rating (what happened, why those stars),
+   *  not his words. Absent: the note is his own words. */
+  noteBy?: 'agent';
+  /** His exact words the reading read (with `noteBy: agent`). Its own field: `quote` is the proof of
+   *  the current stars and moves on with a stars-only re-rate; the reading stays with what it read. */
+  noteQuote?: string;
   firstAt: string;
   at: string;
   by: RatedBy;
@@ -87,6 +93,9 @@ export interface Rating {
   status: string;
   project: ProjectRef;
   draft?: ModelState & { noteFold: string };
+  /** His note read short (plan puan-hafiza, rule v3s7civbqy): what an agent's prompt shows when the
+   *  note has no lesson, never his sentence. Valid only while its noteFold is the note's. */
+  gist?: NoteGist;
   /** What the rating is about (plan serbest-puan); absent: a run, as every older rating. */
   subject?: 'chat' | 'general';
   /** Where his rating came from (W3 E5); only Telegram is shown. */
@@ -122,10 +131,22 @@ export interface Correction {
   id: string;
   note: string;
   noteFold: string;
+  /** As on a rating: the note is the agent's reading of his words, not the words. */
+  noteBy?: 'agent';
+  /** His exact words the reading read (with `noteBy: agent`). */
+  noteQuote?: string;
   quoteTurn: string;
   at: string;
   draft?: ModelState & { noteFold: string };
+  gist?: NoteGist;
   incident?: Incident;
+}
+
+/** A note read short by the model: one indirect sentence, for the note it was written from. */
+export interface NoteGist {
+  text: string;
+  noteFold: string;
+  at: string;
 }
 
 /** W3 C10: the one Telegram message that carries a run's stars. */
@@ -248,8 +269,20 @@ function contextRootOf(projectRoot: string): string {
   return join(projectRoot, '_dream_context');
 }
 
-/** The member and where its card lives, or `unknown_member`. */
-export function resolveScorecard(projectRoot: string, member: string, home?: string): { manifest: AgentManifest; scope: ScorecardScope } {
+/**
+ * The project's Super Agent as a scorecard subject (plan super-yildiz D1): ONE more card of the
+ * project's own file, keyed `super`, with no manifest. No AI Team member can take the name
+ * (`createAgent` and rename refuse it), so the key never names two things.
+ */
+export const SUPER_SUBJECT = 'super';
+
+export function isSuperSubject(member: string): boolean {
+  return member === SUPER_SUBJECT;
+}
+
+/** The member and where its card lives, or `unknown_member`. The Super has no manifest (null). */
+export function resolveScorecard(projectRoot: string, member: string, home?: string): { manifest: AgentManifest | null; scope: ScorecardScope } {
+  if (isSuperSubject(member)) return { manifest: null, scope: scopeFor(projectRoot, SUPER_SUBJECT, 'project', home) };
   if (!isSafeAutomationSlug(member)) throw new ScorecardRefused('unknown_member', 404, `No member "${member}".`);
   let manifest: AgentManifest | null = null;
   try { manifest = getAgent(contextRootOf(projectRoot), member, home); } catch { manifest = null; }
@@ -455,12 +488,22 @@ function cleanRating(r: Rating): void {
   if (r.via !== undefined && r.via !== 'mac' && r.via !== 'telegram' && r.via !== 'super') delete r.via;
   if (r.judged !== undefined && r.judged !== true) delete r.judged;
   if (r.viaSuper !== undefined && r.viaSuper !== true) delete r.viaSuper;
+  if (r.noteBy !== undefined && r.noteBy !== 'agent') delete r.noteBy;
+  if (r.noteQuote !== undefined && !isStr(r.noteQuote)) delete r.noteQuote;
   if (r.corrections !== undefined) {
     const list = Array.isArray(r.corrections) ? r.corrections.filter((x) => x && isStr(x.id) && isStr(x.note) && isStr(x.noteFold) && isStr(x.quoteTurn) && isStr(x.at)) : [];
-    for (const x of list) { x.note = x.note.slice(0, SCORECARD_LIMITS.noteChars); cleanIncidentOf(x); }
+    for (const x of list) { x.note = x.note.slice(0, SCORECARD_LIMITS.noteChars); if (x.noteBy !== undefined && x.noteBy !== 'agent') delete x.noteBy; if (x.noteQuote !== undefined && !isStr(x.noteQuote)) delete x.noteQuote; cleanIncidentOf(x); cleanGistOf(x); }
     if (list.length) r.corrections = list; else delete r.corrections;
   }
   cleanIncidentOf(r);
+  cleanGistOf(r);
+}
+
+/** A gist kept only in its written shape (three strings), else dropped. */
+function cleanGistOf(o: { gist?: NoteGist }): void {
+  const g = o.gist as Partial<NoteGist> | undefined;
+  if (g === undefined) return;
+  if (!g || typeof g !== 'object' || !isStr(g.text) || !g.text.trim() || !isStr(g.noteFold) || !isStr(g.at)) delete o.gist;
 }
 
 /** An incident line kept only in its written shape (strings, a string list of jobs), else dropped. */
@@ -594,7 +637,8 @@ export function withScorecard<T>(
   opts: WithScorecardOpts = {},
 ): T | undefined {
   const { manifest, scope } = resolveScorecard(projectRoot, member, opts.home);
-  assertOwned(manifest, manifest.title || member);
+  // The Super is this Mac's own (its card is machine-local): no manifest names another owner.
+  if (manifest) assertOwned(manifest, manifest.title || member);
   return withScorecardAt(scope, mutate);
 }
 
@@ -622,7 +666,7 @@ export function withScorecardAt<T>(scope: ScorecardScope, mutate: (card: MemberC
 /** Move a damaged (or any) file aside so the card starts fresh. The owner's tap only. */
 export function startFresh(projectRoot: string, member: string, home?: string, now: Date = new Date()): { movedTo: string | null } {
   const { manifest, scope } = resolveScorecard(projectRoot, member, home);
-  assertOwned(manifest, manifest.title || member);
+  if (manifest) assertOwned(manifest, manifest.title || member);
   if (!exists(scope.file)) return { movedTo: null };
   const release = lockFile(scope);
   try {

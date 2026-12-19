@@ -1,10 +1,20 @@
 /**
- * Plan hafiza-sureci C3: with a model host installed (the dashboard server), every e5 and nano
+ * Plan hafiza-sureci C3: with a model host installed (the dashboard server), every e5
  * call goes to the host, the in-process loader is never reached (a path that reaches it throws
  * `model_host_violation`), the download runs through the host, and the status reads the disk plus
  * the host's own progress. Without a host, nothing changes.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll } from 'vitest';
+
+// The in-process embedder records e5's health under HOME (embeddings/health.ts): never the developer's real one.
+const realHome = process.env.HOME;
+const fakeHome = mkdtempSync(join(tmpdir(), 'dc-model-host-home-'));
+process.env.HOME = fakeHome;
+afterAll(() => { process.env.HOME = realHome; rmSync(fakeHome, { recursive: true, force: true }); });
 
 const fake = vi.hoisted(() => ({ imports: 0 }));
 vi.mock('@huggingface/transformers', () => {
@@ -26,21 +36,19 @@ import {
   type EmbedModelStatus,
   type ModelHost,
 } from '../../src/lib/embeddings/embedder.js';
-import { nanoEmbedQuery, setNanoLoader } from '../../src/lib/embeddings/nano.js';
 
 function hostStub(over: Partial<ModelHost> = {}) {
   const calls: string[] = [];
   const host: ModelHost = {
     embedQuery: async (t) => { calls.push(`q:${t}`); return new Float32Array([0.5]); },
     embedPassages: async (ts, onProgress) => { calls.push(`p:${ts.length}`); onProgress?.(ts.length, ts.length); return ts.map(() => new Float32Array([0.25])); },
-    nanoEmbedQuery: async (t) => { calls.push(`n:${t}`); return new Float32Array([0.75]); },
     modelDownload: async () => { calls.push('d'); return getEmbedModelStatus(); },
     ...over,
   };
   return { host, calls };
 }
 
-afterEach(() => { setModelHost(null); setNanoLoader(null); });
+afterEach(() => { setModelHost(null); });
 
 describe('model host', () => {
   it('sends e5 queries and passages to the host and never imports the runtime', async () => {
@@ -59,14 +67,6 @@ describe('model host', () => {
   it('a path that reaches the in-process loader throws model_host_violation', async () => {
     setModelHost(hostStub().host);
     await expect(embeddingsAvailable()).rejects.toThrow(/model_host_violation/);
-  });
-
-  it('sends nano queries to the host when the model is on disk, else null as before', async () => {
-    const { host, calls } = hostStub();
-    setModelHost(host);
-    // The nano model is not on disk in this home: null, the host is not asked (today's behaviour).
-    expect(await nanoEmbedQuery('orbit', { home: '/nonexistent-home' })).toBeNull();
-    expect(calls).toEqual([]);
   });
 
   it('the download goes to the host; the status shows its progress while it runs, then the disk', async () => {

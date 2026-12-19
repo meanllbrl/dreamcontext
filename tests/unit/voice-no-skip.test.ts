@@ -250,7 +250,7 @@ beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'dc-noskip-'));
   vi.stubEnv('HOME', home);
   vi.stubEnv('DREAMCONTEXT_DESKTOP', '1');
-  writeVoiceConfig({ openRouterKey: 'sk-or-test' }, home);
+  writeVoiceConfig({ openRouterKey: 'sk-or-test', ttsModel: 'legacy' }, home); // the chat-model path these pin
   clearModelCache();
   ttsGate.reset();
   adoptVoicePrefs(null);

@@ -47,7 +47,7 @@ ${chalk.bold('System')}
   ${chalk.magentaBright('transcript')}        Process session transcripts
   ${chalk.magentaBright('doctor')}            Validate _dream_context/ structure and report issues
   ${chalk.magentaBright('feedback')}          File a gap/bug as a GitHub issue to the dreamcontext project
-  ${chalk.magentaBright('notify')}            Post a macOS banner whose click opens the exact chat or page
+  ${chalk.magentaBright('notify')}            Post a macOS banner whose click opens the exact chat or page (--owner: phone, Telegram and Mac)
 
 ${chalk.bold('Dashboard')}
   ${chalk.magentaBright('dashboard')}         Open the web dashboard in your browser

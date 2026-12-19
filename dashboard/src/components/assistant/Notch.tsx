@@ -69,7 +69,8 @@ import './notch.css';
  * `notch_wanted`), and it is "Now" alone, with no conversation behind it.
  */
 
-export const ASSISTANT_VAULT = '__assistant__';
+import { ASSISTANT_VAULT } from './assistantVault';
+export { ASSISTANT_VAULT };
 
 /** Collapsed pill's height without a notch, logical px (assistant.rs seats the first frame at
  *  300 x 38 before this page re-seats it to the quiet pill). */
@@ -1861,8 +1862,8 @@ export function Notch() {
           session={session}
           actions={actions}
           modelConfig={modelConfig}
-          model={session.model || modelConfig.defaultModel}
-          effort={session.effort || modelConfig.defaultEffort}
+          model={session.model}
+          effort={session.effort}
           mode="assistant"
           permissionMode={autonomy === 'bypass' ? 'bypass' : 'auto'}
           canSignInInApp={false}

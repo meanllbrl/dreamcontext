@@ -4,7 +4,7 @@
  * `/api/threads/say` records what was sent (`window.__said`). `?theme=dark|light`.
  * The microphone: WebKit has no fake device, so `getUserMedia` answers a quiet oscillator.
  */
-import { detailFor, feedFor, unread } from './feed';
+import { addUnread, detailFor, feedFor, markRead, unread } from './feed';
 
 const w = window as unknown as Record<string, unknown>;
 const params = new URLSearchParams(location.search);
@@ -21,6 +21,7 @@ const targets = [
 
 const said: unknown[] = [];
 w.__said = said;
+w.__addUnread = addUnread;
 const realFetch = window.fetch.bind(window);
 window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -31,7 +32,13 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (path.startsWith('/api/threads/say')) { said.push(JSON.parse(String(init?.body ?? 'null'))); return json({ ok: true, handoffs: [] }, 202); }
   // `?view=window` (telefon A): the whole Threads window over a sample feed.
   if (path.startsWith('/api/threads/unread')) return json(unread);
-  if (path.startsWith('/api/threads/read')) return json({ ok: true });
+  if (path.startsWith('/api/threads/read')) {
+    ((window as unknown as { __seen?: string[] }).__seen ??= []).push(String(init?.body ?? ''));
+    // `?slowread=1`: the server answers 1.5 s later (a slow tunnel), so a mark that waits for it shows.
+    if (params.get('slowread') === '1') await new Promise((r) => setTimeout(r, 1500));
+    markRead(String(init?.body ?? ''));
+    return json({ ok: true });
+  }
   if (path === '/api/threads' || path.startsWith('/api/threads?')) return json(feedFor(new URL(url, location.href).searchParams));
   if (path.startsWith('/api/threads/')) {
     const ref = decodeURIComponent(path.slice('/api/threads/'.length).split('?')[0]);

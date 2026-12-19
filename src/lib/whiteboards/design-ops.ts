@@ -654,6 +654,31 @@ export function placeUses(board: Whiteboard, req: UseRequest): { ids: string[]; 
   return { ids, replaced: false };
 }
 
+/**
+ * C3 studio-yapi: every use card of a master (on this board) takes the master's new design size
+ * (its width kept, its height by the new aspect) and drops a measured fit height, so the frame
+ * follows a picture rewritten at another size. Returns the ids changed.
+ */
+export function fitUsesToSize(board: Whiteboard, master: string, size: readonly [number, number]): string[] {
+  const out: string[] = [];
+  for (const el of liveElements(board.elements)) {
+    if (designRoleOf(el) !== 'use') continue;
+    const dc = widgetPayloadOf(el) as unknown as Record<string, unknown>;
+    const use = dc.use as DesignUse;
+    if (use.master !== master || use.lib) continue;
+    const w = typeof el.width === 'number' && el.width > 0 ? el.width : size[0];
+    const h = Math.round((w * size[1]) / size[0]) + DESIGN_HEAD_H;
+    if (dc.fit === undefined && el.height === h) continue;
+    replaceAt(board, el.id, (e, d) => {
+      const next: WidgetPayload = { ...d };
+      delete (next as unknown as Record<string, unknown>).fit;
+      return { ...withDc(e, next), height: h };
+    });
+    out.push(el.id);
+  }
+  return out;
+}
+
 // ─── init ───────────────────────────────────────────────────────────────────
 
 export interface InitOptions {

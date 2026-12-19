@@ -43,7 +43,8 @@ Bulk is one command, never a loop: `shift`, `update --moves`, `design show --all
 
 ## 3. Five design rules
 
-1. Use a builder; never hand-roll rectangles and text when one fits.
+1. Use a builder; never hand-roll rectangles and text when one fits. A database, a figure, a
+   file icon is a `piece`; a yes/no fork a flow `branch` (`kit --topic pieces`).
 2. Visual first: a flow, a funnel, a device, a chart before a sentence.
 3. Text for a glance: a width on every block, the conclusion first, under ~4 lines.
 4. No overlap: flow with `stack` / `row` / `panel`, never hand-place.

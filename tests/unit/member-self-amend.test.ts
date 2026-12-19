@@ -97,8 +97,9 @@ describe('a member corrects its own instructions from his feedback', () => {
     expect(approved('doctor-daily', 'automation')).toBe(true);
     expect(allPendingQuestions(root)).toHaveLength(0);
     const [row] = listAmendments(project, 'doctor');
-    expect(row).toMatchObject({ by: 'super', session: DOCTOR_SUPER, quote: HIS_WORDS });
-    expect(row.why).toContain(HIS_WORDS);
+    expect(row).toMatchObject({ by: 'super', session: DOCTOR_SUPER });
+    expect(row.quote).toBeUndefined(); // his words are the proof, never stored (v3s7civbqy)
+    expect(row.why).not.toContain(HIS_WORDS);
     expect(row.waits).toBeUndefined();
     revertAmendment(root, 'doctor', row.id);
     expect(getAgent(root, 'doctor')?.prompt).toBe(OLD_PROMPT);
@@ -138,10 +139,10 @@ describe('a member corrects its own instructions from his feedback', () => {
   it('its briefing tells it how, and that it is itself only', () => {
     const brief = superMemberSection({ slug: 'doctor', title: 'Doctor', field: 'logs' });
     expect(brief).toContain('dreamcontext super team amend doctor --why');
-    expect(brief).toContain('--quote "<his exact words>"');
+    expect(brief).toContain('--asked "<what he asked>" --from <ref>');
     expect(brief).toContain('Yourself only');
     // D11/D7/D8: his correction is its member rule; a relayed one is his word; the amend prints AMENDED.
-    expect(brief).toContain('--scope member --quote "<his exact words>"');
+    expect(brief).toContain('--scope member --paths <event path> --asked "<what he asked>" --from <ref>');
     expect(brief).toContain('<owner-relay>');
     expect(brief).toContain('AMENDED <id>');
   });

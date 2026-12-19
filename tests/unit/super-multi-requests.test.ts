@@ -559,8 +559,9 @@ describe('window, sessions, summary', () => {
     expect({ ...m, pending: 0, lastAt: 0 }).toEqual({ ...without, pending: 0, lastAt: 0 });
     // No record yet: nothing waits.
     expect(summarizeMember('rota', null, { global: false, enabled: true, approval: false }).pending).toBe(0);
-    // The phone's row carries the owner-facing facts only.
-    expect(Object.keys(phoneMemberRow(m)).sort()).toEqual(['approval', 'asking', 'enabled', 'global', 'lastAt', 'ownerWorking', 'slug', 'superOnly', 'unread']);
+    // The phone's row carries the owner-facing facts only, plus the member's Super conversation it
+    // opens at once (2026-12-08, one row per member chat).
+    expect(Object.keys(phoneMemberRow(m)).sort()).toEqual(['approval', 'asking', 'enabled', 'global', 'lastAt', 'ownerWorking', 'session', 'slug', 'superOnly', 'unread']);
   });
 
   it('summary members[].pending follows a real team ask: 1 while it waits for the member\'s Super, 0 once delivered', async () => {

@@ -1,6 +1,13 @@
 import { closeSleepRun, openSleepRun } from '../../lib/usage-records.js';
+import { dispatchGroupOnMemoryVersion } from '../../lib/memory-v1/dispatch.js';
+import { holdMemoryMoveGuard, memoryMoveInProgress, MEMORY_MOVING_LINE } from '../../lib/memory-v1/move-guard.js';
 import { Command } from 'commander';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { readMachineIdentity } from '../../lib/machine-id.js';
+import { readPeople } from '../../lib/people-store.js';
+import { projectOwnerSlug } from '../../lib/person-gate.js';
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { resolveGitHubCredential } from '../../lib/git-sync/auth-store.js';
 import { homedir } from 'node:os';
@@ -27,10 +34,45 @@ import {
 import { applySleepSpecialistOverrides } from '../../lib/install-agents.js';
 import { resolveTombstone, readTombstones } from '../../lib/task-tombstones.js';
 import {
-  currentAutoSleepFingerprint,
   readAutoSleepSidecar,
   liveAutoSleepJob,
+  currentSleepScore,
+  dueChecks,
+  readSleepChecks,
+  reviewSignals,
+  unreviewedEvents,
+  sleepBands,
+  isCheckDue,
+  eidsAtCommit,
+  parseCheckedSpec,
+  checkedEvents,
+  checkAlertId,
+  alertFamilyOf,
+  planSleepAlert,
+  planCheckAdd,
+  alertWriteSource,
+  reviewMarkEvent,
+  previousCoordinator,
+  macsThatSleptToday,
+  HELD_CLOSES_ALERT_ID,
+  HELD_RULES_ALERT_ID,
+  BRAIN_SYNC_ALERT_ID,
+  type AlertOccasion,
+  type SleepCheck,
 } from '../../lib/auto-sleep.js';
+import {
+  appendRecordEvents,
+  loadFold,
+  newEid,
+  recordsDamageLine,
+  writeRecord,
+  recordKey,
+  type Fold,
+  type RecordEvent,
+} from '../../lib/records-store.js';
+import { isThesisEvery, setThesisCheck } from '../../lib/theses/store.js';
+import { alertAddressee } from '../../lib/memory-place.js';
+import { resolveAutoSleep, autoSleepOffBlock, triggerNumber, DEFAULT_SLEEP_TRIGGER } from '../../lib/setup-config.js';
 import { runAutoSleep, cancelAutoSleep } from '../../lib/auto-sleep-runner.js';
 import { dreamcontextVersion } from '../../lib/manifest.js';
 import { isDelegatedSuperChild } from '../../lib/super/handoff-task.js';
@@ -42,20 +84,15 @@ import { resolveBrainSyncToken, resolveBrainSyncEnabled } from '../../lib/git-sy
 import { isPerProjectToken } from '../../lib/git-sync/token-fallback.js';
 import { renderBrainSyncResult } from './brain.js';
 import { buildCorpusCached } from '../../lib/recall-corpus-cache.js';
-import { embeddingCacheUsable } from '../../lib/embeddings/store.js';
-import { recallCloudStatus } from '../../lib/recall-cloud-config.js';
-import { spawnCloudIndexRefresh } from '../../lib/recall-cloud-index-spawn.js';
 import { claudeInstalled } from '../../lib/claude-launch.js';
 import { envTextTool } from '../../lib/tool-text.js';
 import { agentSessionOf } from '../../lib/agent-filing-guard.js';
-import { registerRecallCloudCommands } from './recall-cloud.js';
 import { loadProjectVocabulary, auditCorpus, ensureTaxonomyFile, taxonomyAuditable } from '../../lib/taxonomy.js';
 import { runTaxonomyFix, isFixExcluded } from './taxonomy.js';
 import {
   specialistDispatchTable,
   renderDispatchTable,
   createPhaseTimer,
-  spawnEmbeddingRefresh,
   readTaskQueueDepth,
   isSyncAuthFailure,
   isTokenRefused,
@@ -81,9 +118,17 @@ import {
   CURATOR_TASK_SLUG,
 } from '../../lib/sleep-flags.js';
 import { loadStatuses } from '../../lib/overrides.js';
-import { learnedThisSleep } from '../../lib/sleep-learns.js';
+import { heldRuleIds, learnedThisSleep } from '../../lib/sleep-learns.js';
+import { buildMemoryIndex, hasTaggedRecord } from '../../lib/memory-index.js';
+import { awaitsTagging } from '../../lib/memory-record.js';
+import { personGate } from '../../lib/person-gate.js';
+import {
+  clearSleepMemoryRun, currentSleepMemoryRun, ensurePreMigrate, ensureUpdateNotice, markRunReported, memoryTaggingBrief,
+  moveToPersonOffers, openSleepMemoryRun, runChanges, runReportLines,
+} from './memory-tag.js';
 import { pruneOwnerWords } from '../../lib/owner-words.js';
-import { buildSleepPacket, renderSleepPacket, renderSleepBoard, writeSleepPacket, PACKET_MD_REL, PACKET_BOARD_REL, type SleepPacket } from '../../lib/sleep-packet.js';
+import { buildSleepPacket, renderSleepPacket, renderSleepBoard, writeSleepPacket, PACKET_MD_REL, PACKET_BOARD_REL, PACKET_JSON_REL, type SleepPacket } from '../../lib/sleep-packet.js';
+import { spawnGistSweep } from '../../lib/agents/scorecard-judge.js';
 import { getActivePlanningVersion } from '../../lib/active-version.js';
 import { getExistingReleases } from '../../lib/release-discovery.js';
 import { resolveLinkedRepos } from '../../lib/linked-repos.js';
@@ -119,6 +164,7 @@ import {
   clearPrivateDerivationMarker,
 } from '../../lib/automations/consumption.js';
 import { listAutomations } from '../../lib/automations/store.js';
+import { outwardSyncBlocked } from '../../lib/outward-sync-gate.js';
 import {
   sleepinessLevel,
   sleepinessRange,
@@ -271,6 +317,34 @@ export function readSleepState(root: string): SleepState {
   } catch {
     return freshDefaults();
   }
+}
+
+/**
+ * The migration notices no human has been shown yet: kept until a human session's start rendered them
+ * after they were queued ({@link markMigrationNoticesShown}). A session that merely stopped later is not
+ * proof: the session that ran the install, an automation or a Super child stop after them too.
+ * Notices with no time: seen. Pure.
+ */
+export function keepUnseenMigrationNotices(state: Pick<SleepState, 'pendingMigrationNotices' | 'pendingMigrationNoticesAt' | 'pendingMigrationNoticesShownAt'>): string[] {
+  const at = state.pendingMigrationNoticesAt ? Date.parse(state.pendingMigrationNoticesAt) : NaN;
+  if (Number.isNaN(at) || state.pendingMigrationNotices.length === 0) return [];
+  const shown = state.pendingMigrationNoticesShownAt ? Date.parse(state.pendingMigrationNoticesShownAt) : NaN;
+  return !Number.isNaN(shown) && shown >= at ? [] : [...state.pendingMigrationNotices];
+}
+
+/**
+ * A human session's start just showed the pending migration notices: stamp it, so the next `sleep start`
+ * may clear them. Called by the SessionStart hook for a session nobody spawned. Never throws.
+ */
+export function markMigrationNoticesShown(root: string, nowISO: string = new Date().toISOString()): void {
+  try {
+    withSleepStateLock(root, () => {
+      const s = readSleepState(root);
+      if (s.pendingMigrationNotices.length === 0) return;
+      s.pendingMigrationNoticesShownAt = nowISO;
+      writeSleepState(root, s);
+    });
+  } catch { /* the notice is shown again next time: never a cost to the session */ }
 }
 
 /**
@@ -431,6 +505,27 @@ function pendingSignals(root: string, state: SleepState): { outputs: number; app
  * SL-1 — gather everything the sleep packet needs and build it. Read-only. The review-kind
  * tasks are read in full (criteria and changelog); every other task only as its listing row.
  */
+/**
+ * The coordinator's inputs (D10): the record fold, the events no review covers yet and the
+ * checklist split into due and not due. Never throws: a broken store leaves the packet without them.
+ */
+export function coordinatorInputs(root: string, state: SleepState, now: Date = new Date()): {
+  fold?: Fold; unreviewed?: RecordEvent[]; recordsDamage?: string | null; recordsCommit?: string | null; checks?: { due: SleepCheck[]; notDue: number };
+} {
+  try {
+    // The commit first: an event written while the rest is read is then outside it, never inside unseen.
+    const recordsCommit = brainHead(root);
+    const { fold, read } = loadFold(root);
+    const signals = reviewSignals(root, fold, state);
+    const unreviewed = unreviewedEvents(fold, state, signals.reviewed);
+    const all = readSleepChecks(root, fold);
+    const due = dueChecks(all, now);
+    return { fold, unreviewed, recordsDamage: recordsDamageLine(read), recordsCommit, checks: { due, notDue: all.length - due.length } };
+  } catch {
+    return {};
+  }
+}
+
 export async function collectSleepPacket(root: string, opts: { filingRules?: string[]; outputs?: number; appFindings?: number } = {}): Promise<SleepPacket> {
   const state = readSleepState(root);
   const projectRoot = dirname(root);
@@ -470,6 +565,7 @@ export async function collectSleepPacket(root: string, opts: { filingRules?: str
     automationOutputs: opts.outputs ?? signals!.outputs,
     appFindings: opts.appFindings ?? signals!.appFindings.reduce((a, b) => a + b.count, 0),
     learning: isLearningEnabled(readSetupConfig(projectRoot)),
+    ...coordinatorInputs(root, state),
   });
 }
 
@@ -478,13 +574,158 @@ export const PRD_COMPACT_MIN_CHARS = 20_000;
 export const PRD_COMPACT_DAYS = 30;
 export const PRD_COMPACT_KEEP = 5;
 
-/** The steps after the specialists that need judgment, printed by `sleep start` (SL-3). */
+/** The text and model the coordinator ran on, for the review mark (a change is named in the report). */
+export function coordinatorIdentity(projectRoot: string): { sha: string | null; model: string | null } {
+  let sha: string | null = null;
+  try {
+    const file = join(projectRoot, '.claude', 'agents', 'sleep-coordinator.md');
+    if (existsSync(file)) sha = createHash('sha256').update(readFileSync(file, 'utf-8').replace(/\r\n/g, '\n')).digest('hex').slice(0, 12);
+  } catch { sha = null; }
+  let model: string | null = null;
+  try { model = specialistDispatchTable(projectRoot).find((r) => r.name === 'sleep-coordinator')?.model ?? null; } catch { model = null; }
+  return { sha, model };
+}
+
+function brainHead(root: string): string | null {
+  try {
+    return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000 }).trim() || null;
+  } catch { return null; }
+}
+
+/**
+ * What this cycle's packet showed the coordinator (end review: the mark covers exactly that): the
+ * commit it was built on, the event ids it listed, and whether the list was capped. Null when the
+ * packet on disk is not this cycle's (another epoch) or cannot be read.
+ */
+export function readCyclePacketView(root: string, epoch: string | null): { commit: string | null; shown: Set<string>; capped: boolean } | null {
+  try {
+    const file = join(root, PACKET_JSON_REL);
+    if (!existsSync(file) || lstatSync(file).isSymbolicLink()) return null;
+    const p = JSON.parse(readFileSync(file, 'utf-8')) as Partial<SleepPacket>;
+    if ((p.epoch ?? null) !== (epoch ?? null) || !p.records || !Array.isArray(p.records.events)) return null;
+    const shown = new Set(p.records.events.map((e) => e.eid).filter((x): x is string => typeof x === 'string'));
+    const commit = typeof p.records.commit === 'string' && p.records.commit ? p.records.commit : null;
+    return { commit, shown, capped: (p.records.more ?? 0) > 0 };
+  } catch { return null; }
+}
+
+/**
+ * What `sleep done` writes to the record store (D9, D10, D11, D21), and the report lines:
+ * the checked items (record checks as `checked` events, theses in their frontmatter), a finding as
+ * one alert per item and window, the coordinator's alerts, the held closes and held rules, and the
+ * review mark. Every alert goes through {@link planSleepAlert}: one open alert per purpose,
+ * updated in place, and a later occasion gets a new one once he answered the last.
+ */
+export async function writeSleepRecords(root: string, o: {
+  epoch: string | null;
+  checked: readonly string[];
+  alerts: readonly string[];
+  agentAlerts: readonly string[];
+  heldRules?: readonly string[];
+  run?: string;
+  now?: Date;
+}): Promise<string[]> {
+  const now = o.now ?? new Date();
+  const at = now.toISOString();
+  const lines: string[] = [];
+  const { fold } = loadFold(root);
+  const all = readSleepChecks(root, fold);
+  const byId = new Map(all.map((c) => [c.id, c]));
+  let roster = false;
+  try { roster = Object.keys(readPeople(root)).length > 0; } catch { roster = false; }
+  let ownerSlug: string | null = null;
+  try { ownerSlug = projectOwnerSlug(root); } catch { ownerSlug = null; }
+  let sleepPerson: string | null = null;
+  try { sleepPerson = personGate(root); } catch { sleepPerson = null; }
+  const person = alertAddressee({ roster, ownerSlug, sleepPerson });
+  let noted = false;
+  const placeAlert = (family: string, text: string, mode: AlertOccasion, target: string): void => {
+    const t = text.trim();
+    if (!t) return;
+    const plan = planSleepAlert(loadFold(root).fold, family, t, mode);
+    if (plan.action === 'noop') return;
+    writeRecord(root, { id: plan.id, kind: 'alert', text: t, by: 'sleep', alert: { for: target }, ...(o.run ? { run: o.run } : {}), source: alertWriteSource(plan.id, t) }, { now });
+    const who = target === 'agents' ? 'any agent' : target.replace(/^person:/, '');
+    lines.push(`Alert for ${who}${plan.action === 'update' ? ' (updated)' : ''}: ${t.split('\n')[0]!.slice(0, 160)} (${plan.id})`);
+    if (target !== 'agents' && person.note && !noted) { lines.push(person.note); noted = true; }
+  };
+  const personAlert = (family: string, text: string, mode: AlertOccasion): void => placeAlert(family, text, mode, person.for);
+
+  // D9: the checked items. An `each` item's occasion is this sleep run.
+  const cycle = o.run ?? o.epoch ?? at;
+  const recordChecks: string[] = [];
+  for (const raw of o.checked) {
+    const spec = parseCheckedSpec(raw);
+    if (!spec) { lines.push(`--checked "${raw}": not an id; skipped.`); continue; }
+    const c = byId.get(spec.id);
+    if (!c) { lines.push(`--checked ${spec.id}: no such checklist item; skipped.`); continue; }
+    if (c.source === 'record') recordChecks.push(c.id);
+    else setThesisCheck(root, c.id.replace(/^thesis:/, ''), { lastCheckedAt: at });
+    if (spec.found) personAlert(checkAlertId(c.id, c.every, now, cycle), `${c.text}\nFound: ${spec.found}`, 'once');
+  }
+  if (recordChecks.length > 0) appendRecordEvents(root, checkedEvents(recordChecks, at, newEid, o.run));
+  if (o.checked.length > 0) lines.push(`Checked: ${o.checked.length} item(s).`);
+
+  // D11: the coordinator's alerts. The same text while one is open is that alert; "Ready to close"
+  // is one alert whose list is updated, never a new one per sleep.
+  for (const text of o.alerts) {
+    const { family, mode } = alertFamilyOf(text);
+    personAlert(family, text, mode);
+  }
+  for (const text of o.agentAlerts) {
+    const { family, mode } = alertFamilyOf(text);
+    placeAlert(family, text, mode, 'agents');
+  }
+
+  // D21: what older sleeps held for his word is one open alert per purpose; a later list with
+  // something new reaches him after he answered the last one.
+  try {
+    const backend = getTaskBackend(root);
+    const statuses = loadStatuses(root);
+    const reviewKeys = new Set(statuses.filter((d) => d.kind === 'review').map((d) => d.key));
+    const held: string[] = [];
+    for (const t of await backend.list({ all: true, statuses })) {
+      if (!reviewKeys.has(t.status)) continue;
+      const full = await backend.get(basename(t.file, '.md')).catch(() => null);
+      if (full && /confirm close/i.test(full.body ?? '')) held.push(basename(t.file, '.md'));
+    }
+    if (held.length > 0) {
+      personAlert(HELD_CLOSES_ALERT_ID, `These tasks look done and wait for you to close them: ${held.sort().join(', ')}. Close each one that is done (\`dreamcontext tasks status <slug> completed\`), or say what is left.`, 'content');
+    }
+  } catch { /* the next sleep looks again */ }
+  if (o.heldRules && o.heldRules.length > 0) {
+    personAlert(HELD_RULES_ALERT_ID, `Rules an earlier sleep proposed and held for you: ${[...o.heldRules].sort().join(', ')}. Keep or drop each (\`dreamcontext learn keep <id>\` or \`dreamcontext learn drop <id>\`).`, 'content');
+  }
+
+  // D8: the review mark. It names the commit the packet was built on and the events the packet
+  // listed; a capped packet keeps the previous commit, so what it did not list stays unreviewed.
+  const view = readCyclePacketView(root, o.epoch);
+  const head = brainHead(root) ?? 'none';
+  const commit = view ? (view.capped ? (fold.reviewed?.commit ?? 'none') : (view.commit ?? 'none')) : head;
+  const projectRoot = dirname(root);
+  const ident = coordinatorIdentity(projectRoot);
+  let mac: string | null = null;
+  try { mac = readMachineIdentity().name; } catch { mac = null; }
+  const before = previousCoordinator(fold);
+  const after = loadFold(root).fold;
+  const atCommit = commit === 'none' ? null : eidsAtCommit(root, commit);
+  appendRecordEvents(root, [reviewMarkEvent({ fold: after, commit, at, epoch: o.epoch, eid: newEid(), ...(o.run ? { run: o.run } : {}), atCommit, shown: view?.shown ?? null, coordinator: { ...ident, mac } }) as RecordEvent]);
+  lines.push(`Review mark: brain commit ${commit.slice(0, 12)}.`);
+  if (view?.capped) lines.push('The packet listed only part of the unreviewed events: the rest stay for the next sleep.');
+  if (before && ((before.sha && ident.sha && before.sha !== ident.sha) || (before.model && ident.model && before.model !== ident.model))) {
+    lines.push(`The sleep coordinator changed since the last sleep: ${before.sha !== ident.sha ? 'its instructions' : ''}${before.sha !== ident.sha && before.model !== ident.model ? ' and ' : ''}${before.model !== ident.model ? `its model (${before.model ?? 'none'} to ${ident.model ?? 'none'})` : ''}.`);
+  }
+  const macs = macsThatSleptToday(loadFold(root).fold, now);
+  if (macs.length > 0) lines.push(`Slept today on: ${macs.join(', ')}.`);
+  return lines;
+}
+
+/** The steps after the coordinator, printed by `sleep start` (SL-3, D10). */
 export function remainingChecklist(): string[] {
   return [
-    'After the specialists (their reports record flags and asks themselves: `sleep flag add|none`, `sleep asks set`):',
-    '  1. `dreamcontext reflect`: promote a candidate only when it is load-bearing.',
-    '  2. `dreamcontext sleep done "<summary>"` (+ `--product-ran` when sleep-product ran). It runs the roadmap refresh, the feature-link audit, PRD compaction, `mk rem-sleep` and the council count itself.',
-    '  3. Report: relay what `sleep done` printed (escalations, ready-to-close, link drift, slipping objectives, unpromoted debates).',
+    'After the sleep coordinator (it records flags and asks itself: `sleep flag add|none`, `sleep asks set`):',
+    '  1. `dreamcontext sleep done "<summary>"` with the `--checked` and `--alert` lines the coordinator returned. It writes the checked events, the alerts and the review mark, then runs the roadmap refresh, the feature-link audit, PRD compaction, `mk rem-sleep` and the council count itself.',
+    '  2. Report: relay what `sleep done` printed (escalations, ready-to-close, link drift, slipping objectives, alerts raised). Never ask the owner anything: what a person must decide is an alert.',
   ];
 }
 
@@ -515,7 +756,7 @@ export async function runSleepTail(root: string, say: { info: (m: string) => voi
     if (fixable + drops + human > 0) {
       say.warn(
         `Feature links: ${fixable} to add or canonicalize, ${drops} to drop (a task file missing or claimed by another feature), ${human} for a human. ` +
-        'Review and fix with `dreamcontext doctor --heal-links` (sleep does not drop links on its own).',
+        'The sleep coordinator runs `dreamcontext doctor --heal-links` for the safe ones; what is left for a human goes to an alert (never a question).',
       );
     }
   } catch (err) {
@@ -593,6 +834,10 @@ export async function runPostSleepTaskSync(root: string): Promise<void> {
       let report;
       try {
         report = await backend.sync('both', syncOpts);
+        if (report.skipped === 'held') {
+          info(`Task sync: skipped, ${report.heldReason}.`);
+          return;
+        }
         // SL-7 — a token the remote refused OUTRIGHT (nothing moved, every
         // error a credential refusal) will be refused again: no retry, no
         // wording that reads as a completion. One task's 403 (a GitHub rate
@@ -682,7 +927,20 @@ export async function runPostSleepBrainSync(root: string): Promise<void> {
     const result = await runBrainSync({ cwd: root, mode: 'auto', headless: true, autoResolve: true });
     renderBrainSyncResult(result);
     if (result.action === 'awaiting-agent' || result.action === 'already-awaiting-agent') {
-      warn('Brain sync paused on a team merge — run /dream-sync to reconcile (it will resume or continue as needed).');
+      // D11/D12: no person is asked to run anything; the next agent session settles it from an alert.
+      // One open alert for a paused merge, whatever HEAD is; a later pause after it was settled is a new one.
+      const text = 'Brain sync paused on a team merge: the next agent session runs /dream-sync to settle it.';
+      let id: string = BRAIN_SYNC_ALERT_ID;
+      try {
+        const plan = planSleepAlert(loadFold(root).fold, BRAIN_SYNC_ALERT_ID, text, 'generation');
+        id = plan.id;
+        if (plan.action !== 'noop') {
+          writeRecord(root, { id, kind: 'alert', text, by: 'sleep', alert: { for: 'agents' }, source: alertWriteSource(id, text) });
+        }
+        warn(`Brain sync paused on a team merge: an alert for the next agent session holds it (${id}).`);
+      } catch {
+        warn('Brain sync paused on a team merge: the next agent session runs /dream-sync to settle it.');
+      }
     }
     // C2 (M3): a merge that touched task files flags the mirrors out of date; the
     // task sync that runs right after this in the same child clears the flag.
@@ -701,6 +959,14 @@ export async function runPostSleepBrainSync(root: string): Promise<void> {
 }
 
 export function registerSleepCommand(program: Command): void {
+  registerSleepCommandTree(program);
+  // Plan hafiza-v2-ayar C2: on a V1 brain every `sleep` verb runs 8a99127b4's command
+  // (memory-v1/sleep.ts), and a V2-only verb (`sleep check`) is refused.
+  const sleep = program.commands.find((c) => c.name() === 'sleep');
+  if (sleep) dispatchGroupOnMemoryVersion(sleep, async () => (await import('../../lib/memory-v1/sleep.js')).registerSleepCommand);
+}
+
+function registerSleepCommandTree(program: Command): void {
   const sleep = program
     .command('sleep')
     .description('Track sleep debt and consolidation state');
@@ -716,7 +982,11 @@ export function registerSleepCommand(program: Command): void {
       const level = sleepinessLevel(state.debt, t);
       const range = sleepinessRange(state.debt, t);
 
+      const score = currentSleepScore(root, state);
+      const auto_ = resolveAutoSleep(readBrainLocal(dirname(root)));
       console.log(header('Sleep State'));
+      console.log(`  Score:      ${chalk.bold(String(score.score))} ${chalk.dim(`of ${auto_.trigger}`)} ${chalk.magentaBright(sleepinessLevel(score.score, sleepBands(auto_.trigger)))}`);
+      console.log(chalk.dim(`              sessions ${score.parts.sessions} · brain diff ${score.parts.brainDiff} · owner words ${score.parts.ownerWords} · checks ${score.parts.checks}`));
       console.log(`  Debt:       ${chalk.bold(String(state.debt))} ${chalk.dim(`(${range})`)} ${chalk.magentaBright(level)}`);
       console.log(`  Last sleep: ${state.last_sleep ? chalk.white(state.last_sleep) : chalk.dim('never')}`);
       if (state.last_sleep_summary) {
@@ -852,6 +1122,13 @@ export function registerSleepCommand(program: Command): void {
       }
 
       try {
+        // Plan hafiza-v2-ayar D6.2: a press of "Move to V2" is running on this brain; a sleep
+        // started now would review a brain that is being rewritten under it.
+        if (memoryMoveInProgress(root)) {
+          error(MEMORY_MOVING_LINE);
+          process.exitCode = 1;
+          return;
+        }
         // Read for the DECISIONS below (lock inspection, depth). Deliberately
         // unlocked: this read is only used to decide, and the mutation itself
         // re-reads under the lock a few lines down.
@@ -897,9 +1174,10 @@ export function registerSleepCommand(program: Command): void {
         }, resolveSleepThresholds(readSetupConfig(dirname(root))?.sleep));
         state.consolidation_depth = decision.depth;
 
-        // Clear any pending migration notices from the previous cycle so the
-        // snapshot note is surfaced exactly once per sleep cycle.
-        state.pendingMigrationNotices = [];
+        // Clear the previous cycle's migration notices once a session has seen them (one stopped after
+        // they were queued); notices queued by a catch-up since his last session stay for his next one.
+        state.pendingMigrationNotices = keepUnseenMigrationNotices(state);
+        if (state.pendingMigrationNotices.length === 0) { delete state.pendingMigrationNoticesAt; delete state.pendingMigrationNoticesShownAt; }
 
         // Run all pending structural migrations via the versioned registry.
         const projectRoot = dirname(root);
@@ -917,7 +1195,8 @@ export function registerSleepCommand(program: Command): void {
           }
         }
         if (codeNotices.length > 0) {
-          state.pendingMigrationNotices = codeNotices;
+          state.pendingMigrationNotices = [...state.pendingMigrationNotices, ...codeNotices];
+          state.pendingMigrationNoticesAt = new Date().toISOString();
         }
 
         // Due agent work runs in its OWN session (the Super's migration child),
@@ -936,17 +1215,33 @@ export function registerSleepCommand(program: Command): void {
         // is not clobbered, then applies only the fields this command owns.
         // Deliberately narrow — migrations above can take longer than the
         // lock's stale TTL, and holding it across them would invite a reclaim.
-        const startStateLock = withSleepStateLock(root, () => {
+        // The epoch is stamped under the move lock (no wait): a press that re-checks "is a sleep
+        // running" either sees this epoch or holds the lock first and this start refuses.
+        const releaseMoveGuard = holdMemoryMoveGuard(root);
+        if (!releaseMoveGuard) {
+          error(MEMORY_MOVING_LINE);
+          process.exitCode = 1;
+          return;
+        }
+        let startStateLock: ReturnType<typeof withSleepStateLock>;
+        try {
+          startStateLock = withSleepStateLock(root, () => {
           const fresh = readSleepState(root);
           fresh.consolidation_depth = state.consolidation_depth;
           fresh.pendingMigrationNotices = state.pendingMigrationNotices;
+          if (state.pendingMigrationNoticesAt) fresh.pendingMigrationNoticesAt = state.pendingMigrationNoticesAt;
+          else delete fresh.pendingMigrationNoticesAt;
+          if (state.pendingMigrationNotices.length === 0) delete fresh.pendingMigrationNoticesShownAt;
           fresh.sleep_started_at = state.sleep_started_at;
           // A fresh epoch starts with a fresh filing budget. `sleep done` clears
           // it too; doing it at BOTH ends means a crashed cycle cannot leave a
           // stale count holding the next cycle's cap down.
           fresh.cycle_tasks_filed = [];
           writeSleepState(root, fresh);
-        });
+          });
+        } finally {
+          releaseMoveGuard();
+        }
         if (!startStateLock.locked) {
           error('Sleep state is busy — refusing to stamp the epoch on a stale read. Retry in a moment.');
           process.exitCode = 1;
@@ -991,7 +1286,7 @@ export function registerSleepCommand(program: Command): void {
         if (automationOutputs.outputs.length > 0 || automationOutputs.skipped.length > 0) {
           const slugs = [...new Set(automationOutputs.outputs.map((o) => o.slug))].sort();
           const slugSuffix = slugs.length > 0 ? ` (${slugs.join(', ')})` : '';
-          say.info(`Automation outputs pending consolidation: ${automationOutputs.outputs.length}${slugSuffix}. Fire sleep-product, then close with \`sleep done --product-ran\` (without it these outputs stay pending for the next cycle).`);
+          say.info(`Automation outputs pending consolidation: ${automationOutputs.outputs.length}${slugSuffix}. The coordinator reads them in its Product section; \`sleep done\` counts them consumed when it ran.`);
           // No silent caps: every dropped file is named, never just absent.
           for (const s of automationOutputs.skipped) {
             say.warn(`  skipped ${s.slug} (${s.reason}): ${s.path}`);
@@ -999,7 +1294,7 @@ export function registerSleepCommand(program: Command): void {
         }
 
         // What this project's apps learned (plan-veri K4): a COUNT per app, never the text. A
-        // non-empty list fires sleep-product, which alone reads the text (`apps learn-list`).
+        // non-empty list is read by the coordinator's Product section, which alone reads the text (`apps learn-list`).
         let appFindings: Array<{ slug: string; count: number }> = [];
         try {
           appFindings = listApps(homedir(), dirname(root))
@@ -1007,7 +1302,7 @@ export function registerSleepCommand(program: Command): void {
             .filter((a) => a.count > 0);
         } catch { appFindings = []; }
         if (appFindings.length) {
-          say.info(`App findings waiting: app_findings=${appFindings.map((a) => a.slug).join(',')} (${appFindings.map((a) => `${a.slug}: ${a.count}`).join(', ')}). Fire sleep-product.`);
+          say.info(`App findings waiting: app_findings=${appFindings.map((a) => a.slug).join(',')} (${appFindings.map((a) => `${a.slug}: ${a.count}`).join(', ')}). The coordinator's Product section reads them.`);
         }
 
         // Pictures (task hafiza-resimleri…): the cycle's transcripts are read in the background
@@ -1019,7 +1314,7 @@ export function registerSleepCommand(program: Command): void {
         }
 
         // The task-filing rules learned from the owner's objections, and the objections no
-        // rule rests on yet: sleep-tasks reads the first before it files anything and distils
+        // rule rests on yet: the coordinator reads the first before it files anything and distils
         // the second into rules. An unreadable rules file or ledger is SAID, never read as
         // "no rules".
         const filingRules = filingRulesBrief(root);
@@ -1027,10 +1322,25 @@ export function registerSleepCommand(program: Command): void {
           if (line.startsWith('!')) say.warn(line.slice(1)); else say.info(line);
         }
 
+        // Memory v5 (plan kural-yeri decision 15): this cycle's tagging run. Sleep tags record by record
+        // through the CLI under one run id, so `memory undo <run>` reverses it; `me/rules.json` is copied
+        // aside once before the first run that may write it. Best-effort: a failure here tags nothing.
+        let memoryRun: { run: string; untagged: number; total: number } | null = null;
+        try {
+          const run = openSleepMemoryRun(root);
+          ensurePreMigrate();
+          const { records } = buildMemoryIndex(root, { gate: personGate(root) });
+          const untagged = records.filter((r) => r.status === 'active' && awaitsTagging(r)).length;
+          memoryRun = { run, untagged, total: records.length };
+          for (const line of memoryTaggingBrief(run, untagged, records.length)) say.info(line);
+        } catch (err) {
+          say.warn(`Memory tagging: no run this cycle (${(err as Error).message ?? err}).`);
+        }
+
         // SL-6 — the taxonomy pass is deterministic, so it runs HERE at zero tokens
-        // instead of as specialist turns at peak context: scaffold the vocabulary,
+        // instead of as agent turns at peak context: scaffold the vocabulary,
         // apply the safe alias rewrites (never inside knowledge/archive/), and hand
-        // sleep-product only what needs judgment, the orphan tags. Best-effort.
+        // the coordinator only what needs judgment, the orphan tags. Best-effort.
         let taxonomy: { created: boolean; rewrites: number; files: number; orphans: Array<{ tag: string; count: number }> } | null = null;
         try {
           const created = ensureTaxonomyFile(root);
@@ -1051,32 +1361,34 @@ export function registerSleepCommand(program: Command): void {
           say.info(
             `Taxonomy done${created ? ' (core/taxonomy.json created)' : ''}: ${fix.totalRewrites} tag(s) normalized in ${fix.files.length} file(s). ` +
             (orphans.length > 0
-              ? `${orphans.length} orphan tag(s) need a vocab decision; pass this list to sleep-product: ${head}${orphans.length > 12 ? ', …' : ''}.`
+              ? `${orphans.length} orphan tag(s) need a vocab decision; pass this list to the sleep coordinator: ${head}${orphans.length > 12 ? ', …' : ''}.`
               : 'No orphan tags.'),
           );
         } catch (err) {
           say.warn(`Taxonomy pass: skipped — ${(err as Error).message ?? err}`);
         }
 
-        // SL-12 — what each specialist runs on. The dispatcher passes exactly
+        // SL-12 — what the coordinator runs on. The dispatcher passes exactly
         // this; a habit of passing one model to every sub-agent would otherwise
         // override the pins the brain chose in Settings › Sleep.
         const dispatch = specialistDispatchTable(projectRoot);
         for (const line of renderDispatchTable(dispatch)) say.info(line);
 
         // SL-3 — an unfinished cycle's report is carried, never wiped: its observations are
-        // still observations. Then the steps left after the specialists.
+        // still observations. Then the steps left after the coordinator.
         const carried = readCycleReport(root);
         if (carried.reported_by.length > 0 || carried.asks) {
           say.info(`Carried from an unfinished cycle: ${carried.flags.length} flag(s) recorded by ${carried.reported_by.join(', ') || 'nobody'} (${CYCLE_REPORT_REL}); sleep done reads them with this cycle's.`);
         }
         for (const line of remainingChecklist()) say.info(line);
 
-        // SL-1 — the packet: what every specialist used to rebuild by hand (sessions oldest →
+        // SL-1 / D10 — the packet: what the coordinator reviews (sessions oldest →
         // newest with every owner-typed turn, the open board, ready-to-close, git, flags, and
-        // the facts that switch prompt sections off). Best-effort: without it the specialists
+        // the facts that switch prompt sections off). Best-effort: without it the coordinator
         // fall back to building their input themselves, and the line says so.
         let packetPath: string | null = null;
+        let packetSummary: Record<string, unknown> | null = null;
+        let due: SleepCheck[] = [];
         try {
           const packet = await collectSleepPacket(root, {
             filingRules: filingRules.lines,
@@ -1084,17 +1396,34 @@ export function registerSleepCommand(program: Command): void {
             appFindings: appFindings.reduce((a, b) => a + b.count, 0),
           });
           packetPath = writeSleepPacket(root, packet).md;
+          // His notes with no lesson yet get their short reading, in the background (rule v3s7civbqy);
+          // old notes too, so no new rating is needed (it starts nothing when none is pending).
+          spawnGistSweep(dirname(root));
           say.info(
-            `Sleep packet: _dream_context/${PACKET_MD_REL} (${packet.sessions.length} session(s) oldest to newest with the owner's turns, git, flags) ` +
-            `and _dream_context/${PACKET_BOARD_REL} (${packet.board.open.length} open task(s), ${packet.ready_to_close.length} ready to close). ` +
-            'Give both paths to every specialist (the board matters to sleep-tasks); they read them instead of rebuilding them.',
+            `Sleep packet: _dream_context/${PACKET_MD_REL} (${packet.records?.events.length ?? 0} unreviewed record event(s), ${packet.due?.length ?? 0} check(s) due, ` +
+            `${packet.sessions.length} session(s) oldest to newest, git, flags) and _dream_context/${PACKET_BOARD_REL} ` +
+            `(${packet.board.open.length} open task(s), ${packet.ready_to_close.length} ready to close). ` +
+            'Give both paths to the sleep coordinator; it reviews them instead of rebuilding them.',
           );
+          packetSummary = {
+            md: `_dream_context/${PACKET_MD_REL}`,
+            board: `_dream_context/${PACKET_BOARD_REL}`,
+            events: packet.records?.events.length ?? 0,
+            pairs: packet.records?.pairs.length ?? 0,
+            twins: packet.records?.twins.length ?? 0,
+            alerts_open: packet.records?.alerts_open.length ?? 0,
+            sessions: packet.sessions.length,
+            unwritten: packet.unwritten?.length ?? 0,
+          };
+          due = packet.due ?? [];
         } catch (err) {
-          say.warn(`Sleep packet: not written — ${(err as Error).message ?? err}. Specialists build their input by hand this cycle.`);
+          say.warn(`Sleep packet: not written — ${(err as Error).message ?? err}. The coordinator builds its input by hand this cycle.`);
         }
+        for (const c of due) say.info(`Check due: ${c.id} (every ${c.every}): ${c.text}`);
 
         if (asJson) {
           console.log(JSON.stringify({
+            mode: 'coordinator',
             epoch: state.sleep_started_at,
             depth: decision.depth,
             depthSource: decision.source,
@@ -1107,6 +1436,9 @@ export function registerSleepCommand(program: Command): void {
             taxonomy,
             dispatch,
             packet: packetPath,
+            packetSummary,
+            due,
+            memoryRun,
           }, null, 2));
         }
       } finally {
@@ -1116,21 +1448,21 @@ export function registerSleepCommand(program: Command): void {
       }
     });
 
-  // --- flag (SL-3: specialists record their own observations) ---
+  // --- flag (SL-3: the coordinator records its own observations) ---
   const flag = sleep
     .command('flag')
-    .description('Record a recurring problem this cycle observed (specialists run this themselves; sleep done reads it)');
+    .description('Record a recurring problem this cycle observed (the sleep coordinator runs this itself; sleep done reads it)');
   flag
     .command('add')
     .argument('<key>', 'Stable key, byte-identical every cycle: recurring-task:<slug>, ceiling-blocked:<file>, task-candidate:<topic>, …')
     .argument('<label...>', 'One line: what recurred and the evidence')
     .option('--task <slug>', 'The task this flag escalates (none for a task-candidate)')
-    .option('--by <specialist>', 'Who observed it (sleep-tasks, sleep-state, sleep-product, …)', 'agent')
+    .option('--by <who>', 'Who observed it (sleep-coordinator, agent, …)', 'agent')
     .action((key: string, labelParts: string[], opts: { task?: string; by: string }) => {
       const root = ensureContextRoot();
       const parsed = parseFlagOption(`${key}::${labelParts.join(' ')}${opts.task ? `::${opts.task}` : ''}`);
       if (!parsed || /\s/.test(parsed.key)) {
-        error('A flag needs a key without spaces and a label.', 'Example: dreamcontext sleep flag add recurring-task:fix-x "still todo after 3 cycles" --task fix-x --by sleep-tasks');
+        error('A flag needs a key without spaces and a label.', 'Example: dreamcontext sleep flag add recurring-task:fix-x "still todo after 3 cycles" --task fix-x --by sleep-coordinator');
         process.exitCode = 1;
         return;
       }
@@ -1140,7 +1472,7 @@ export function registerSleepCommand(program: Command): void {
   flag
     .command('none')
     .description('Say you looked and nothing recurred (so a cycle with no flags still counts as reported)')
-    .option('--by <specialist>', 'Who looked', 'agent')
+    .option('--by <who>', 'Who looked', 'agent')
     .action((opts: { by: string }) => {
       const root = ensureContextRoot();
       recordNoFlags(root, opts.by);
@@ -1163,13 +1495,13 @@ export function registerSleepCommand(program: Command): void {
       for (const f of kept) console.log(`  ${f.key} · ${f.consecutive_cycles} cycle(s) · ${f.label}`);
     });
 
-  // --- asks (SL-3: sleep-tasks records where the owner's asks landed) ---
+  // --- asks (SL-3: the coordinator records where the owner's asks landed) ---
   sleep
     .command('asks')
-    .description('Record where the owner\'s asks landed this cycle (sleep-tasks)')
+    .description('Record where the owner\'s asks landed this cycle (the sleep coordinator)')
     .command('set')
     .argument('<counts>', 'criterion=a,subtask=b,task=c,unplaced=d')
-    .option('--by <specialist>', 'Who placed them', 'sleep-tasks')
+    .option('--by <who>', 'Who placed them', 'sleep-coordinator')
     .action((raw: string, opts: { by: string }) => {
       const root = ensureContextRoot();
       const parsed = parseAsks(raw);
@@ -1220,13 +1552,31 @@ export function registerSleepCommand(program: Command): void {
     )
     .option(
       '--asks <counts>',
-      'Where the owner\'s asks landed this cycle (sleep-tasks report): criterion=a,subtask=b,task=c,unplaced=d',
+      'Where the owner\'s asks landed this cycle (the coordinator\'s report): criterion=a,subtask=b,task=c,unplaced=d',
     )
     .option(
       '--product-ran',
-      'sleep-product ran this cycle, so pending automation output counts as consumed (without it, that output stays pending)',
+      'The coordinator\'s Product section ran this cycle, so pending automation output counts as consumed (the coordinator\'s own report implies it)',
     )
-    .action(async (summaryParts: string[], opts: { flag: string[]; ackPrivateDerivation?: boolean; asks?: string; productRan?: boolean }) => {
+    .option(
+      '--checked <spec>',
+      'A checklist item this sleep checked: <id> or <id>::<what it found> (repeatable); a finding becomes one alert for the owner',
+      (value: string, previous: string[]) => previous.concat([value]),
+      [] as string[],
+    )
+    .option(
+      '--alert <text>',
+      'Something a person must decide, as an alert for them (repeatable); never a question in the chat',
+      (value: string, previous: string[]) => previous.concat([value]),
+      [] as string[],
+    )
+    .option(
+      '--agent-alert <text>',
+      'Something any agent may fix, as an alert for agents (repeatable)',
+      (value: string, previous: string[]) => previous.concat([value]),
+      [] as string[],
+    )
+    .action(async (summaryParts: string[], opts: { flag: string[]; ackPrivateDerivation?: boolean; asks?: string; productRan?: boolean; checked: string[]; alert: string[]; agentAlert: string[] }) => {
       const timer = createPhaseTimer();
       // The debt is recorded before any slow step runs, so nothing after it may hold
       // the command open: every step that waits on something outside this process
@@ -1249,7 +1599,7 @@ export function registerSleepCommand(program: Command): void {
         error('Summary is required.');
         return;
       }
-      // SL-3 — what the specialists recorded themselves this cycle (flags, ask counts).
+      // SL-3 — what the coordinator recorded itself this cycle (flags, ask counts).
       const cycleReport = readCycleReport(ensureContextRoot());
       if (opts.asks === undefined && cycleReport.asks) {
         const c = cycleReport.asks.counts;
@@ -1273,7 +1623,7 @@ export function registerSleepCommand(program: Command): void {
 
       // Change C privacy gate — MUST run here, before ANY write (the next
       // statement, writeSleepHistory, is the first mutation `sleep done`
-      // makes). A marker means sleep-product derived knowledge from a
+      // makes). A marker means the coordinator derived knowledge from a
       // PRIVATE automation's output this cycle: knowledge files are
       // brain-synced, so that derivation republishes private material
       // through a different door. Refusing BEFORE any mutation means a
@@ -1331,7 +1681,7 @@ export function registerSleepCommand(program: Command): void {
         history.unshift(buildHistoryEntry(previousDebt, result, summary, today_, epoch ?? null));
         writeSleepHistory(root, history);
 
-        // SL-9 — automation output counts as consumed only when sleep-product
+        // SL-9 — automation output counts as consumed only when the coordinator's Product section
         // ran (or nothing was pending). Counted BEFORE the boundary moves.
         const previousBoundary = outputsBoundary(fresh);
         const pendingOutputs = previousBoundary ? pendingOutputsSince(root, previousBoundary).outputs.length : 0;
@@ -1342,7 +1692,7 @@ export function registerSleepCommand(program: Command): void {
         finalState.outputs_consumed_at = nextOutputsBoundary({
           previous: previousBoundary,
           pendingCount: pendingOutputs,
-          productRan: !!opts.productRan,
+          productRan: !!opts.productRan || cycleReport.reported_by.includes('sleep-coordinator'),
           epoch,
           nowISO,
         });
@@ -1364,14 +1714,49 @@ export function registerSleepCommand(program: Command): void {
       } else {
         success(`Consolidation complete. Debt reset from ${previousDebt} to ${finalState.debt}.`);
       }
-      if (pendingOutputs > 0 && !opts.productRan) {
-        warn(`${pendingOutputs} automation output(s) were not consolidated this cycle (no --product-ran), so they stay pending for the next sleep.`);
+      if (pendingOutputs > 0 && !opts.productRan && !cycleReport.reported_by.includes('sleep-coordinator')) {
+        warn(`${pendingOutputs} automation output(s) were not consolidated this cycle (the coordinator did not report), so they stay pending for the next sleep.`);
+      }
+      // D9, D10, D11, D21: the checked items, the alerts and the review mark go into the record store.
+      let learned: string[] = [];
+      let learnedError: string | null = null;
+      try { learned = learnedThisSleep(root, epoch ?? null); } catch (err) { learnedError = (err as Error).message ?? String(err); }
+      try {
+        for (const line of await writeSleepRecords(root, {
+          epoch: epoch ?? null,
+          checked: opts.checked ?? [],
+          alerts: opts.alert ?? [],
+          agentAlerts: opts.agentAlert ?? [],
+          heldRules: heldRuleIds(root),
+          run: currentSleepMemoryRun(root)?.run,
+        })) info(line);
+      } catch (err) {
+        warn(`Review mark: not written (${(err as Error).message ?? err}). The next sleep reviews this cycle's records again.`);
       }
       // What this sleep learned (learning loop C5, C9): learned, proposed, repeated and escalated
-      // rules with their ids, the ones waiting for his word, and the week's repeat count. Then the
+      // rules with their ids (held ones are in one alert, never asked), and the week's repeat count. Then the
       // owner-words ledger's month files past their age go. Best-effort, like every tail step.
-      try { for (const line of learnedThisSleep(root, epoch ?? null)) info(line); } catch (err) {
-        warn(`Learned this sleep: not listed (${(err as Error).message ?? err}).`);
+      if (learnedError) warn(`Learned this sleep: not listed (${learnedError}).`);
+      else for (const line of learned) info(line);
+      // Memory v5 (decisions 16, 17): what this cycle's tagging run changed, each with its Undo, for the
+      // morning report; the soul's update notice once a record is tagged. Nothing waits for a yes.
+      try {
+        const cur = currentSleepMemoryRun(root);
+        if (cur) {
+          if (hasTaggedRecord(root, { gate: personGate(root) })) ensureUpdateNotice(root, cur.run);
+          const changes = runChanges(root, cur.run);
+          const offers = moveToPersonOffers(root, epoch ?? null);
+          const changed = changes.tags.length + changes.ruleTags.length + changes.moves.length + changes.dedupes.length > 0;
+          const first = changed ? markRunReported(root, cur.run) : false;
+          const lines = runReportLines(cur.run, changes, { first, offers });
+          if (lines.length > 0) {
+            info('Memory changes for the morning report (put these lines and blocks in it as they are):');
+            for (const line of lines) console.log(line);
+          }
+          clearSleepMemoryRun(root);
+        }
+      } catch (err) {
+        warn(`Memory changes: not listed (${(err as Error).message ?? err}).`);
       }
       try { pruneOwnerWords(); } catch { /* the next sleep prunes */ }
       timer.lap('state');
@@ -1385,7 +1770,7 @@ export function registerSleepCommand(program: Command): void {
           const passed = opts.flag
             .map(parseFlagOption)
             .filter((f): f is NonNullable<ReturnType<typeof parseFlagOption>> => f !== null);
-          // The specialists' own records plus anything passed by hand; one entry per key.
+          // The coordinator's own records plus anything passed by hand; one entry per key.
           const byKey = new Map<string, { key: string; label: string; task_slug: string | null }>();
           for (const f of cycleReport.flags) byKey.set(f.key, { key: f.key, label: f.label, task_slug: f.task_slug ?? null });
           for (const f of passed) byKey.set(f.key, f);
@@ -1395,7 +1780,7 @@ export function registerSleepCommand(program: Command): void {
           const nextFlags = reconcileFlags(prevFlags, observed, new Date().toISOString(), { reported });
           writeSleepFlags(root, nextFlags);
           if (!reported && prevFlags.length > 0) {
-            info(`No specialist reported flags this cycle: ${prevFlags.length} flag(s) kept as they were (streaks not advanced).`);
+            info(`The coordinator reported no flags this cycle: ${prevFlags.length} flag(s) kept as they were (streaks not advanced).`);
           } else if (observed.length > 0) {
             info(`Recidivism flags: ${observed.length} observed this cycle (${nextFlags.filter((f) => f.consecutive_cycles >= 2).length} recurring).`);
           }
@@ -1601,40 +1986,11 @@ export function registerSleepCommand(program: Command): void {
       }
       timer.lap('sync');
 
-      // Post-sleep embedding refresh (decision-embedding-layer: "eager during
-      // sleep"). Sleep just rewrote the corpus — the moment the mtime pre-filter
-      // is most likely to hide something — so run a FORCE refresh (content hash
-      // fully authoritative). Gated on an EXISTING cache: a vault that never
-      // enabled hybrid recall must never cold-start a 113 MB model download from
-      // `sleep done`. Best-effort by the same discipline as the syncs above.
-      //
-      // SL-11 — DETACHED, like the cloud refresh below: `sleep done` used to wait
-      // seconds on model load and embedding. The child runs the same forced
-      // refresh (`embed refresh --force --if-present`) and waits for the cache
-      // lock itself; recall refreshes lazily per query in the meantime.
-      try {
-        if (embeddingCacheUsable(root) && spawnEmbeddingRefresh(dirname(root))) {
-          info(chalk.dim('Embedding index refresh started in the background.'));
-        }
-      } catch (err) {
-        warn(`Embedding refresh: skipped — ${(err as Error).message ?? err}`);
-      }
-      timer.lap('embeddings');
-
-      // Cloud index refresh: only for a vault that consented to a cloud tier, detached and never
-      // awaited (the child enforces the throttle and the rolling spend cap itself).
-      try {
-        const spawned = spawnCloudIndexRefresh(root, 'sleep');
-        if (spawned.spawned) info(chalk.dim('Cloud recall index refresh started in the background.'));
-      } catch (err) {
-        warn(`Cloud index refresh: skipped — ${(err as Error).message ?? err}`);
-      }
-
       // The recall judge's "needed when" lines for new or changed files: one detached Haiku writer,
       // only where the judge runs (a judged mode, Claude, never under Codex or Antigravity).
       try {
         const mode = resolveRecallMode(root);
-        const judged = (mode === 'haiku' || mode === 'hybrid') && process.env.DREAMCONTEXT_RECALL_JUDGE !== 'off'
+        const judged = mode === 'haiku' && process.env.DREAMCONTEXT_RECALL_JUDGE !== 'off'
           && envTextTool() === null && agentSessionOf(process.env) !== 'codex' && agentSessionOf(process.env) !== 'brain-mcp'
           && claudeInstalled();
         if (judged) {
@@ -1682,6 +2038,14 @@ export function registerSleepCommand(program: Command): void {
     .description('Post-sleep brain sync then task sync, in that order (started in the background by sleep done)')
     .action(async () => {
       const root = ensureContextRoot();
+      // A copied brain, a sleep eval or DREAMCONTEXT_BRAIN_SYNC=0: nothing leaves this machine.
+      const held = outwardSyncBlocked(dirname(root));
+      if (held) {
+        info(`Post-sleep sync: skipped, ${held}.`);
+        // `sleep done` waits for this mark: held is a finished brain sync, not a dead child.
+        console.log(BRAIN_SYNC_DONE_MARK);
+        return;
+      }
       info(`Post-sleep sync started ${new Date().toISOString()}`);
       await runPostSleepBrainSync(root);
       console.log(BRAIN_SYNC_DONE_MARK);
@@ -1692,11 +2056,74 @@ export function registerSleepCommand(program: Command): void {
   // --- debt ---
   sleep
     .command('debt')
-    .description('Output current debt number (for programmatic use)')
-    .action(() => {
+    .description('Output current debt number (for programmatic use); --score prints the sleep score instead')
+    .option('--score', 'Print the sleep score (D8) instead of the session debt')
+    .action((opts: { score?: boolean }) => {
       const root = ensureContextRoot();
       const state = readSleepState(root);
-      console.log(String(state.debt));
+      console.log(String(opts.score ? currentSleepScore(root, state).score : state.debt));
+    });
+
+  // --- check (D9: the sleep checklist) ---
+  const check = sleep
+    .command('check')
+    .description('The sleep checklist: items a sleep checks every so often');
+  check
+    .command('add')
+    .argument('<text...>', 'What to check, in one line')
+    .option('--every <period>', 'How often: each (every sleep), or a number with h, d or w (3d, 12h, 2w)', 'each')
+    .action((textParts: string[], opts: { every: string }) => {
+      const root = ensureContextRoot();
+      const text = textParts.join(' ').trim();
+      if (!text) { error('A check needs its text.'); process.exitCode = 1; return; }
+      if (!isThesisEvery(opts.every)) {
+        error(`--every "${opts.every}" is not each or a number with h, d or w.`, 'Example: dreamcontext sleep check add "the nightly backup ran" --every 1d');
+        process.exitCode = 1;
+        return;
+      }
+      const every = opts.every.trim().toLowerCase();
+      // A removed check comes back as its next generation; a new --every updates the live one.
+      const plan = planCheckAdd(loadFold(root).fold, text, every);
+      if (plan.action !== 'noop') {
+        appendRecordEvents(root, [{
+          eid: newEid(), id: plan.id, ev: 'write', kind: 'check', text, key: recordKey('check', text), scope: 'project', every,
+          at: new Date().toISOString(), by: agentSessionOf(process.env) ? 'agent' : 'person:owner', source: `check:${plan.id}:${every}`,
+        }]);
+      }
+      success(`${plan.action === 'write' ? 'Added' : plan.action === 'update' ? 'Updated' : 'Already on the list'}: ${plan.id} (every ${every}).`);
+    });
+  check
+    .command('list')
+    .option('--json', 'Emit as JSON')
+    .option('--due', 'Only the items due now')
+    .action((opts: { json?: boolean; due?: boolean }) => {
+      const root = ensureContextRoot();
+      const { fold } = loadFold(root);
+      const now = new Date();
+      const all = readSleepChecks(root, fold);
+      const list = opts.due ? dueChecks(all, now) : all;
+      if (opts.json) { console.log(JSON.stringify(list.map((c) => ({ ...c, due: isCheckDue(c, now) })), null, 2)); return; }
+      console.log(header('Sleep checklist'));
+      if (list.length === 0) { console.log(chalk.dim('  none')); return; }
+      for (const c of list) {
+        console.log(`  ${isCheckDue(c, now) ? chalk.yellow('due ') : chalk.dim('wait')} ${c.id} · every ${c.every} · last ${c.lastCheckedAt ?? 'never'} · ${c.text}`);
+      }
+    });
+  check
+    .command('remove')
+    .argument('<id>', 'The check id (check:… or thesis:…)')
+    .action((id: string) => {
+      const root = ensureContextRoot();
+      const { fold } = loadFold(root);
+      if (id.startsWith('thesis:')) {
+        setThesisCheck(root, id.slice('thesis:'.length), { every: null });
+        success(`Removed ${id} from the checklist (the thesis stays).`);
+        return;
+      }
+      const r = fold.records.get(id);
+      if (!r || r.kind !== 'check' || r.status !== 'live') { error(`No live check ${id}.`, 'List them with `dreamcontext sleep check list`.'); process.exitCode = 1; return; }
+      appendRecordEvents(root, [{ eid: newEid(), id, ev: 'supersede', at: new Date().toISOString(), by: agentSessionOf(process.env) ? 'agent' : 'person:owner', because: 'removed from the checklist' }]);
+      success(`Removed ${id} from the checklist.`);
     });
 
   // --- history ---
@@ -1728,7 +2155,7 @@ export function registerSleepCommand(program: Command): void {
   // --- config ---
   const config = sleep
     .command('config')
-    .description('Show this brain\'s sleep settings (debt thresholds, specialist models, task cap)')
+    .description('Show this brain\'s sleep settings (debt thresholds, the coordinator\'s model, task cap)')
     .action(() => {
       const root = ensureContextRoot();
       const projectRoot = dirname(root);
@@ -1748,7 +2175,7 @@ export function registerSleepCommand(program: Command): void {
       console.log(`    Must Sleep:  ${chalk.bold(String(t.mustSleep))}${overridden('mustSleep')}`);
       console.log(chalk.dim(`    Derived: deep-authority ${t.deepAuthority} (×1.5), cooldown-override ${t.cooldownOverride} (×2)`));
 
-      console.log(`\n  ${chalk.bold('Specialists')}`);
+      console.log(`\n  ${chalk.bold('Sleep agent')}`);
       for (const name of SLEEP_SPECIALISTS) {
         const pinned = cfg?.specialists?.[name];
         const o = effectiveSpecialist(cfg, name);
@@ -1765,7 +2192,7 @@ export function registerSleepCommand(program: Command): void {
       console.log(`    Max new tasks per cycle: ${chalk.bold(String(cap))}${capMark}`);
       console.log(chalk.dim('    The curator self-healing chore is EXEMPT from this cap.'));
       console.log(chalk.dim('\n  Set with: dreamcontext sleep config set <key> <value>'));
-      console.log(chalk.dim('  Keys: thresholds.drowsy|sleepy|must-sleep · specialists.<name>.model|effort · max-new-tasks'));
+      console.log(chalk.dim('  Keys: thresholds.drowsy|sleepy|must-sleep · specialists.sleep-coordinator.model|effort · max-new-tasks'));
     });
 
   config
@@ -1813,43 +2240,26 @@ export function registerSleepCommand(program: Command): void {
   // --- auto (background consolidation, MACHINE-LOCAL) ---
   const auto = sleep
     .command('auto')
-    .description('Background consolidation for THIS machine (off by default)');
+    .description('Background consolidation for THIS machine (on by default)');
 
   auto
     .command('on')
-    .description('Let this machine consolidate the brain in the background when debt is high')
-    .option('--trigger <level>', 'must-sleep (default) or sleepy', 'must-sleep')
+    .description('Let this machine consolidate the brain in the background when the sleep score reaches the trigger (on by default)')
+    .option('--trigger <score>', `The score that starts a sleep (1 to 1000; default ${DEFAULT_SLEEP_TRIGGER})`)
     .action((opts: { trigger?: string }) => {
       const root = ensureContextRoot();
       const projectRoot = dirname(root);
-      const trigger = opts.trigger === 'sleepy' ? 'sleepy' : 'must-sleep';
-      if (opts.trigger && opts.trigger !== 'sleepy' && opts.trigger !== 'must-sleep') {
-        error('--trigger must be "must-sleep" or "sleepy".');
+      const local = readBrainLocal(projectRoot) ?? {};
+      const current = resolveAutoSleep(local);
+      const trigger = opts.trigger === undefined ? current.trigger : triggerNumber(opts.trigger);
+      if (trigger === null) {
+        error('--trigger must be a whole number from 1 to 1000.');
         process.exitCode = 1;
         return;
       }
-      const t = resolveSleepThresholds(readSetupConfig(projectRoot)?.sleep);
-      const at = trigger === 'sleepy' ? t.sleepy : t.mustSleep;
-
-      // Write the trigger FIRST: the fingerprint covers it, so a fingerprint
-      // computed before it is stored would be stale the instant it is saved.
-      const local = readBrainLocal(projectRoot) ?? {};
-      writeBrainLocal(projectRoot, {
-        ...local,
-        autoSleep: { enabled: true, trigger, approvedAt: new Date().toISOString(), approvedFingerprint: 'pending' },
-      });
-      const fingerprint = currentAutoSleepFingerprint(projectRoot);
-      writeBrainLocal(projectRoot, {
-        ...(readBrainLocal(projectRoot) ?? {}),
-        autoSleep: { enabled: true, trigger, approvedAt: new Date().toISOString(), approvedFingerprint: fingerprint },
-      });
-
-      success(`Auto sleep ON for this machine — triggers at debt ${at} (${trigger}).`);
-      console.log(chalk.dim('  What you just approved: the specialist model/effort map, the per-cycle task cap,'));
-      console.log(chalk.dim('  the trigger, and the current contents of the sleep agent files.'));
-      console.log(chalk.dim('  If any of those change, auto sleep PAUSES and asks you to re-approve.'));
-      console.log(chalk.dim(`  With defaults this runs at most ~3 cycles on the busiest day; each runs up to four specialists.`));
-      console.log(chalk.dim('  This setting is machine-local — it never rides to teammates.'));
+      writeBrainLocal(projectRoot, { ...local, autoSleep: { enabled: true, trigger } });
+      success(`Auto sleep ON for this machine: a sleep starts when the score reaches ${trigger}.`);
+      console.log(chalk.dim('  This setting is machine-local: it never rides to teammates.'));
     });
 
   auto
@@ -1859,51 +2269,44 @@ export function registerSleepCommand(program: Command): void {
       const root = ensureContextRoot();
       const projectRoot = dirname(root);
       const local = readBrainLocal(projectRoot) ?? {};
-      if (!local.autoSleep?.enabled) {
-        info('Auto sleep is already off for this machine.');
-        return;
-      }
-      writeBrainLocal(projectRoot, { ...local, autoSleep: { ...local.autoSleep, enabled: false } });
-      success('Auto sleep OFF — sleep directives return to normal.');
+      // Every off writer writes {enabled:false}: no block means on (D8), so "already off" never skips the write.
+      writeBrainLocal(projectRoot, { ...local, autoSleep: autoSleepOffBlock(local) });
+      success('Auto sleep OFF for this machine.');
     });
 
   auto
     .command('status')
-    .description('Show whether background sleep is armed, and any running job')
+    .description('Show whether background sleep is on, the score against its trigger, and any running job')
     .option('--json', 'Machine-readable output')
     .action((opts: { json?: boolean }) => {
       const root = ensureContextRoot();
       const projectRoot = dirname(root);
       const local = readBrainLocal(projectRoot);
-      const cfg = local?.autoSleep;
-      const fingerprint = currentAutoSleepFingerprint(projectRoot);
-      const stale = !!cfg?.enabled && cfg.approvedFingerprint !== fingerprint;
+      const auto_ = resolveAutoSleep(local);
+      const state = readSleepState(root);
+      const score = currentSleepScore(root, state);
       const job = readAutoSleepSidecar(root);
       const jobLive = !!liveAutoSleepJob(root);
 
       if (opts.json) {
-        console.log(JSON.stringify({ enabled: !!cfg?.enabled, trigger: cfg?.trigger ?? null, consentStale: stale, job, jobLive }, null, 2));
+        console.log(JSON.stringify({ enabled: auto_.enabled, trigger: auto_.trigger, unreadable: !!local?.autoSleep?.unreadable, score: score.score, parts: score.parts, consentStale: false, job, jobLive }, null, 2));
         return;
       }
 
       console.log(header('Auto Sleep (this machine)'));
-      if (!cfg?.enabled) {
+      if (!auto_.enabled) {
         console.log(`  ${chalk.dim('Off.')} Turn it on with \`dreamcontext sleep auto on\`.`);
-      } else if (stale) {
-        warn('PAUSED — the sleep settings changed since you approved them.');
-        console.log('  Review them with `dreamcontext sleep config`, then re-run `dreamcontext sleep auto on`.');
+        if (local?.autoSleep?.unreadable) console.log(chalk.dim('  The local setting could not be read, so it counts as off until it is written again.'));
       } else {
-        const t = resolveSleepThresholds(readSetupConfig(projectRoot)?.sleep);
-        const at = cfg.trigger === 'sleepy' ? t.sleepy : t.mustSleep;
-        console.log(`  ${chalk.green('Armed')} — starts at debt ${chalk.bold(String(at))} (${cfg.trigger}).`);
-        console.log(chalk.dim(`  Approved ${cfg.approvedAt}`));
+        console.log(`  ${chalk.green('On')}: starts when the score reaches ${chalk.bold(String(auto_.trigger))}.`);
       }
+      console.log(`  Score now: ${chalk.bold(String(score.score))} ${chalk.dim(`(sessions ${score.parts.sessions} · brain diff ${score.parts.brainDiff} · owner words ${score.parts.ownerWords} · checks ${score.parts.checks})`)}`);
       if (job) {
         const live = jobLive ? chalk.green('running') : chalk.dim(job.status);
         console.log(`\n  Last job: ${live} · started ${job.startedAt}${job.finishedAt ? ` · finished ${job.finishedAt}` : ''}`);
         if (job.summary) console.log(chalk.dim(`    ${job.summary.slice(0, 200)}`));
         if (job.error) console.log(chalk.red(`    ${job.error.slice(0, 200)}`));
-        if (jobLive) console.log(chalk.dim(`    pid ${job.pid} — stop it with \`dreamcontext sleep auto cancel\``));
+        if (jobLive) console.log(chalk.dim(`    pid ${job.pid}: stop it with \`dreamcontext sleep auto cancel\``));
       }
     });
 
@@ -1960,7 +2363,7 @@ export function registerSleepCommand(program: Command): void {
 
 // ─── Recall Command ───────────────────────────────────────────────────────
 
-export const RECALL_MODES = ['haiku', 'raw', 'hybrid', 'off'] as const;
+export const RECALL_MODES = ['haiku', 'raw', 'off'] as const;
 export type RecallMode = typeof RECALL_MODES[number];
 
 /**
@@ -1973,7 +2376,9 @@ export type RecallMode = typeof RECALL_MODES[number];
 export function resolveRecallMode(root: string): RecallMode {
   const env = process.env.DREAMCONTEXT_RECALL_MODE;
   if (env && (RECALL_MODES as readonly string[]).includes(env)) return env as RecallMode;
-  return readSleepState(root).recall_mode ?? 'haiku';
+  const stored: unknown = readSleepState(root).recall_mode;
+  // `hybrid` (the dense e5 and cloud modes, gone since 17 Dec) and anything unknown read as the default.
+  return typeof stored === 'string' && (RECALL_MODES as readonly string[]).includes(stored) ? stored as RecallMode : 'haiku';
 }
 
 /** Whether the question field is on when a vault sets nothing (off until the exam shows a gain). */
@@ -2004,29 +2409,21 @@ export function recallQuestionsWeight(env: NodeJS.ProcessEnv = process.env, fall
 export function registerRecallCommand(program: Command): void {
   const recall = program
     .command('recall')
-    .description('Control memory recall mode (haiku / raw / hybrid / off)');
+    .description('Control memory recall mode (haiku / raw / off)');
 
   recall
     .command('status')
     .description('Show current recall mode')
     .action(() => {
       const root = ensureContextRoot();
-      const state = readSleepState(root);
-      const mode = state.recall_mode ?? 'haiku';
+      const mode = resolveRecallMode(root);
       const labels: Record<RecallMode, string> = {
         haiku: `${chalk.green('haiku')} — a free local search, then Haiku picks the files each prompt needs`,
         raw: `${chalk.yellow('raw')} — BM25 keyword search only (no LLM call)`,
-        hybrid: `${chalk.cyan('hybrid')} — BM25 + dense embeddings (the vault's tier); on Claude, Haiku then picks the files each prompt needs (Codex and Antigravity: no model call)`,
         off: `${chalk.red('off')} — memory recall disabled`,
       };
       console.log(header('Memory Recall'));
       console.log(`  Mode: ${labels[mode]}`);
-      if (mode === 'hybrid') {
-        const cloud = recallCloudStatus(root);
-        const flag = cloud.consentSurface === 'dashboard' ? ' — granted from the dashboard' : '';
-        const stale = cloud.consent === 're-consent-required' ? ' — re-consent required' : '';
-        console.log(`  Tier: ${cloud.tier}${flag}${stale} (see \`dreamcontext recall cloud status\`)`);
-      }
     });
 
   recall
@@ -2063,17 +2460,6 @@ export function registerRecallCommand(program: Command): void {
     });
 
   recall
-    .command('hybrid')
-    .description('BM25 + dense embeddings on the vault tier; on Claude, Haiku then picks the files (no model call under Codex or Antigravity)')
-    .action(() => {
-      const root = ensureContextRoot();
-      const state = readSleepState(root);
-      state.recall_mode = 'hybrid';
-      writeSleepState(root, state);
-      success('Recall mode set to hybrid — BM25 + dense RRF fusion (experimental; falls back to BM25 if the embedding model is unavailable)');
-    });
-
-  recall
     .command('questions [action]')
     .description('The question field: judged recall also searches each file\'s "needed when" lines (on | off | fill | status; default status)')
     .action(async (action?: string) => {
@@ -2100,11 +2486,4 @@ export function registerRecallCommand(program: Command): void {
       console.log(`  ${recallQuestionsOn(root) ? chalk.green('on') : chalk.dim('off')}; ${pending} file(s) without lines for their current version (\`dreamcontext recall questions fill\`)`);
     });
 
-  registerRecallCloudCommands(recall, {
-    setHybrid: (root) => {
-      const state = readSleepState(root);
-      state.recall_mode = 'hybrid';
-      writeSleepState(root, state);
-    },
-  });
 }

@@ -138,6 +138,24 @@ describe('landPhoneRosterOnDesktop', () => {
     expect(readFileSync(phoneFile(), 'utf-8')).toBe(phone);
   });
 
+  // telefon-handsfree-ayir D5 (Superseded row "the landing cases that assert the phone roster is
+  // emptied"): a Return with the phone still linked COPIES; the move form above stays for link-down.
+  it('copy mode: the phone keeps its tabs (file and generation untouched), the desktop gains the missing ones once', async () => {
+    write(deskFile(), { sessions: [tab('Desk', { sessionId: uuid(1), pane: 0, active: true })], chatPermissionMode: 'bypass' });
+    write(phoneFile(), { sessions: [tab('Desk', { sessionId: uuid(1) }), tab('Phone chat', { sessionId: uuid(2) })], chatPermissionMode: 'auto', generation: 4 });
+    const phoneBefore = readFileSync(phoneFile(), 'utf-8');
+    expect(await landPhoneRosterOnDesktop(contextRoot, { copy: true })).toBe(1);
+    expect(readFileSync(phoneFile(), 'utf-8')).toBe(phoneBefore);
+    const desk = read(deskFile());
+    expect(ids(desk.sessions)).toEqual([uuid(1), uuid(2)]);
+    expect(desk.generation).toBe(1);
+    // A second copying Return finds the chat already on the desktop: nothing written.
+    const deskBefore = readFileSync(deskFile(), 'utf-8');
+    expect(await landPhoneRosterOnDesktop(contextRoot, { copy: true })).toBe(0);
+    expect(readFileSync(deskFile(), 'utf-8')).toBe(deskBefore);
+    expect(readFileSync(phoneFile(), 'utf-8')).toBe(phoneBefore);
+  });
+
   it('a desktop roster held by a writer past the wait throws; nothing moved', async () => {
     write(phoneFile(), { sessions: [tab('Phone chat', { sessionId: uuid(2) })], chatPermissionMode: 'auto' });
     writeFileSync(`${deskFile()}.lock`, JSON.stringify({ pid: process.pid, at: Date.now() }));

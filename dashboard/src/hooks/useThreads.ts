@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
+import { getChangeHub } from '../lib/changeFeedHub';
 import {
   detailPath, feedPath, targetsPath,
-  withCreatedChannel,
+  withCreatedChannel, withSeenCounted,
   type ChannelSel, type FeedFilterState, type FeedResult, type HandoffIntent, type ThreadDetail,
   type ThreadTarget, type UnreadSummary,
 } from '../components/threads/threadsModel';
@@ -20,6 +21,9 @@ import {
 export const threadsWrite = {
   /** `lastId` is the newest entry he was shown: an answer landing after it stays unread. */
   read: (ref: string, lastId?: string) => api.ownerPost<{ ok: boolean; ref: string; read: string }>('/threads/read', lastId ? { ref, lastId } : { ref }),
+  /** Posts he SAW in the feed, in one request: each up to the newest entry the feed showed. */
+  seen: (items: { ref: string; lastId: string }[]) =>
+    api.ownerPost<{ ok: boolean; read: { ref: string; read: string }[] }>('/threads/read', { items }),
   /** `intent` rides every say, a plain reply included: the server hands a reply with no mention
    *  to the post's author with THIS intent (Send as FYI is FYI there too). */
   /** `channel` with no `ref`: his own message in that channel (null = All). */
@@ -39,8 +43,10 @@ export function announceThreadsChanged(): void {
   try { window.dispatchEvent(new Event(THREADS_CHANGED_EVENT)); } catch { /* no window (tests) */ }
 }
 
-/** How often the window and the drawer row ask again: a new answer must raise the count without
- *  a reload (criterion 12). */
+/**
+ * The former interval of the window and the drawer row. Now only the fallback while the change
+ * hub fails: otherwise a new answer raises the count when the global `threads` kind moves (C5).
+ */
 export const THREADS_POLL_MS = 15_000;
 
 const keys = {
@@ -55,8 +61,6 @@ export function useThreadsUnreadQuery() {
   return useQuery({
     queryKey: keys.unread,
     queryFn: () => api.get<UnreadSummary>('/threads/unread'),
-    refetchInterval: THREADS_POLL_MS,
-    refetchOnWindowFocus: true,
     retry: false,
   });
 }
@@ -67,8 +71,6 @@ export function useThreadsFeed(sel: ChannelSel, filters: FeedFilterState, enable
     queryKey: keys.feed(path),
     queryFn: () => api.get<FeedResult>(path),
     enabled,
-    refetchInterval: THREADS_POLL_MS,
-    refetchOnWindowFocus: true,
     retry: false,
   });
 }
@@ -78,8 +80,6 @@ export function useThreadDetail(ref: string | null) {
     queryKey: keys.detail(ref ?? ''),
     queryFn: () => api.get<ThreadDetail>(detailPath(ref ?? '')),
     enabled: !!ref,
-    refetchInterval: THREADS_POLL_MS,
-    refetchOnWindowFocus: true,
     retry: false,
   });
 }
@@ -142,6 +142,50 @@ export function useMarkThreadRead() {
   });
 }
 
+/**
+ * Posts SEEN in the feed (on screen long enough, see `useSeenPosts`) are read without a click.
+ * The feed's own rows go read in place (their dot and bold clear, an Unreads-only list keeps
+ * them while he is reading), and every count refetches at once: the window's channel column,
+ * the drawer row and the phone's Threads row all read the same `GET /threads/unread`.
+ */
+export function useMarkThreadsSeen() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: threadsWrite.seen,
+    // The mark clears the moment the rows are seen, not a server round trip later: the rows go
+    // read in every cached feed and the window's counts drop by what went read (owner 2026-12-16,
+    // "Threads benim ekranda gördüklerim kadar okunmadığı işaretini güncellemeli").
+    onMutate: (items) => {
+      const fresh = markSeenInCache(qc, items);
+      if (fresh.length) qc.setQueryData<UnreadSummary>(keys.unread, (u) => withSeenCounted(u, fresh));
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.unread });
+      announceThreadsChanged();
+    },
+    // Not written: the server's own copy comes back (the rows stay unread there).
+    onError: () => {
+      void qc.invalidateQueries({ queryKey: ['threads', 'feed'] });
+      void qc.invalidateQueries({ queryKey: keys.unread });
+    },
+  });
+}
+
+/** The seen rows go read in every cached feed; returns the posts that were unread (one per ref). */
+function markSeenInCache(qc: ReturnType<typeof useQueryClient>, items: readonly { ref: string; lastId: string }[]): { ref: string; channel: string | null }[] {
+  const seen = new Map(items.map((i) => [i.ref, i.lastId]));
+  const went = new Map<string, string | null>();
+  qc.setQueriesData<FeedResult>({ queryKey: ['threads', 'feed'] }, (f) => (f ? {
+    ...f,
+    posts: f.posts.map((p) => {
+      if (!p.unread || !seen.has(p.ref) || p.lastId > (seen.get(p.ref) ?? '')) return p;
+      went.set(p.ref, p.channel ?? null);
+      return { ...p, unread: false };
+    }),
+  } : f));
+  return [...went].map(([ref, channel]) => ({ ref, channel }));
+}
+
 export function useThreadSay() {
   const invalidate = useInvalidateThreads();
   return useMutation({
@@ -168,9 +212,9 @@ export function useChannelOp() {
 
 /**
  * The drawer row's count, outside any query cache (the drawer is the window's, not a project's):
- * `GET /threads/unread` now, every {@link THREADS_POLL_MS}, on focus, and whenever the Threads
- * window says something moved. A failure keeps the last answer (a dropped poll never zeroes the
- * badge).
+ * `GET /threads/unread` now, whenever the change hub sees the global `threads` kind move, and
+ * whenever the Threads window says something moved. Only while the hub fails does it ask every
+ * {@link THREADS_POLL_MS}. A failure keeps the last answer (a dropped poll never zeroes the badge).
  */
 export function useThreadsUnread(enabled = true): UnreadSummary | null {
   const [summary, setSummary] = useState<UnreadSummary | null>(null);
@@ -185,13 +229,14 @@ export function useThreadsUnread(enabled = true): UnreadSummary | null {
       );
     };
     load();
-    const timer = window.setInterval(load, THREADS_POLL_MS);
-    window.addEventListener('focus', load);
+    const hub = getChangeHub();
+    const off = hub?.subscribe({ global: ['threads', 'agents', 'vaults'] }, load) ?? (() => undefined);
+    const timer = window.setInterval(() => { if (!hub || hub.isFailing) load(); }, THREADS_POLL_MS);
     window.addEventListener(THREADS_CHANGED_EVENT, load);
     return () => {
       live.current = false;
+      off();
       window.clearInterval(timer);
-      window.removeEventListener('focus', load);
       window.removeEventListener(THREADS_CHANGED_EVENT, load);
     };
   }, [enabled]);

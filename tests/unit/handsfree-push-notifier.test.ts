@@ -306,3 +306,37 @@ describe('the Threads Priority push (threads C8)', () => {
     expect(sent).toHaveLength(0);
   });
 });
+
+describe('notice words follow the owner\'s language (as the notch does)', () => {
+  const entry = (over: Record<string, unknown>) => ({ sessionId: 'x', conversationId: 'c', vault: 'proj', mode: 'basic', title: 'Plan', status: 'idle', lastAssistantText: [], pendingQuestion: null, updatedAt: '', lastFrameAt: '', toolsInFlight: 0, lastTurn: { endedAt: '', interrupted: false, resultSeq: 1 }, ...over }) as never;
+  it('a finished turn reads Turkish for a Turkish owner, English when unknown', () => {
+    expect(pushFor({ entry: entry({}), from: 'working' }, null, 'Turkish')!.payload.body).toBe('İşini bitirdi');
+    expect(pushFor({ entry: entry({}), from: 'working' })!.payload.body).toBe('Turn finished');
+  });
+  it('a question and a permission read Turkish too', () => {
+    const q = pushFor({ entry: entry({ status: 'asking', pendingQuestion: { requestId: 'r', text: '', isPermission: false } }), from: 'working' }, null, 'Turkish')!;
+    expect(q.payload).toMatchObject({ title: 'Claude soruyor · proj', body: 'Claude sana bir şey soruyor.' });
+    const p = pushFor({ entry: entry({ status: 'asking', pendingQuestion: { requestId: 'r', toolName: 'Bash', isPermission: true } }), from: 'working' }, null, 'Turkish')!;
+    expect(p.payload).toMatchObject({ title: 'İzin gerekiyor · proj', body: 'Claude Bash kullanmak istiyor' });
+  });
+});
+
+describe('a Super session is titled with the agent it speaks as (owner 2026-12-13, agent-identity.ts)', () => {
+  const entry = (over: Record<string, unknown>) => ({ sessionId: 'x', conversationId: 'c', vault: 'proj', mode: 'super', title: 'Super Agent', status: 'idle', lastAssistantText: [], pendingQuestion: null, updatedAt: '', lastFrameAt: '', toolsInFlight: 0, lastTurn: { endedAt: '', interrupted: false, resultSeq: 1 }, ...over }) as never;
+  it('the project\'s main agent: its turn and its question carry the project\'s name and who, never "Super"', () => {
+    const t = pushFor({ entry: entry({}), from: 'working' }, { name: 'proj', who: 'super' })!;
+    expect(t.payload).toMatchObject({ kind: 'turn', title: 'proj', body: 'Turn finished', who: 'super' });
+    const q = pushFor({ entry: entry({ status: 'asking', pendingQuestion: { requestId: 'r', text: 'Ship it?', isPermission: false } }), from: 'working' }, { name: 'proj', who: 'super' })!;
+    expect(q.payload).toMatchObject({ kind: 'question', title: 'proj', body: 'Ship it?', who: 'super' });
+    expect(JSON.stringify([t, q])).not.toMatch(/super agent/i);
+  });
+  it('a member: its own name (no `who` given reads as a member, as before); an ordinary chat is drawn with the project icon (who super), titled by a clean line', () => {
+    const m = pushFor({ entry: entry({ status: 'asking', pendingQuestion: { requestId: 'r', text: 'Which one?', isPermission: false } }), from: 'working' }, { name: 'Rota' })!;
+    expect(m.payload).toMatchObject({ title: 'Rota', who: 'member' });
+    const plain = pushFor({ entry: entry({ mode: 'basic', title: 'Plan' }), from: 'working' })!;
+    expect(plain.payload.title).toBe('Plan');
+    expect(plain.payload.who).toBe('super');
+    const pic = pushFor({ entry: entry({ mode: 'basic', title: '[Picture 1: /Users/me/projects/x/shot.png]' }), from: 'working' })!;
+    expect(pic.payload.title).toBe('📷 Photo');
+  });
+});

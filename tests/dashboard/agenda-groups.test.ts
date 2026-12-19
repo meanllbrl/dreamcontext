@@ -9,7 +9,7 @@
  *  - today's Done merge: route only, both, push only, each once, the push winning;
  *  - a past day's two lists; "X of Y done";
  *  - rowActions row by row (live open, live Done, archived today and earlier, question, owed,
- *    approval, task, recall, sync) and the phone's read-only answer;
+ *    approval, task, sync) and the phone's read-only answer;
  *  - the five-status mirror equals the server's padStatus.
  */
 import { describe, it, expect, vi } from 'vitest';
@@ -68,7 +68,6 @@ describe('groups by who acts next (criterion 3)', () => {
     const g = G.todayGroups(input({
       approvals: [{ key: 'agent:turing', kind: 'agent', slug: 'turing', title: 'Turing', memberTitle: 'Turing', member: 'turing', changed: false }] as never,
       taskRows: [{ id: 't1', kind: 'task-review', ref: 'task-a', agent: null, title: 'Review task a', actions: [], createdAt: new Date(at(7)).toISOString() }] as never,
-      recallRows: [{ id: 'r1', kind: 'recall-index-stopped', ref: '', agent: null, title: 'Index', actions: [], createdAt: new Date(at(6)).toISOString() }] as never,
       syncRows: [{ id: 's1', kind: 'brain-sync-paused', ref: '', agent: null, title: 'Sync', actions: [], createdAt: 'not a date' }] as never,
     }));
     // Only a line FINISHED on an earlier day is history; open ones stay where they act.
@@ -82,9 +81,9 @@ describe('groups by who acts next (criterion 3)', () => {
     expect(keys(g.mine)).toEqual(['n:n4']);
     expect(keys(g.done)).toEqual(['n:n6', 'n:n7']);
     expect(g.done[1].fromDay).toBe('2026-11-12');
-    // Waiting: question 14:30, Super's waiting line 12:00, owed 08:00, task 07:00, recall 06:00, then the untimed rows.
-    expect(keys(g.waiting)).toEqual(['q:q1', 'n:n3', 'o:o1', 't1', 'r1', 'agent:turing', 's1']);
-    expect(g.waiting.map((e) => e.kind)).toEqual(['question', 'line', 'owed', 'task', 'recall', 'approval', 'sync']);
+    // Waiting: question 14:30, Super's waiting line 12:00, owed 08:00, task 07:00, then the untimed rows.
+    expect(keys(g.waiting)).toEqual(['q:q1', 'n:n3', 'o:o1', 't1', 'agent:turing', 's1']);
+    expect(g.waiting.map((e) => e.kind)).toEqual(['question', 'line', 'owed', 'task', 'approval', 'sync']);
   });
 
   it('an earlier day\'s Super Waiting line not confirmed today is never in Waiting on you nor its count (owner 26 Nov)', () => {
@@ -187,7 +186,7 @@ describe('rowActions (C8): the one source of what a row may do', () => {
     expect(G.rowActions(ent('line', false, { section: 'done' }))).toEqual({ mark: 'check', menu: false, press: 'detail', hover: ['ask'], detail: 'readonly', remove: false });
     expect(G.rowActions(ent('question', false))).toEqual({ mark: 'icon', menu: false, press: 'legacy', hover: ['ask'], detail: 'none', remove: false });
     expect(G.rowActions(ent('owed', false)).hover).toEqual(['notNeeded', 'ask']);
-    for (const k of ['approval', 'task', 'recall', 'sync']) {
+    for (const k of ['approval', 'task', 'sync']) {
       expect(G.rowActions(ent(k, false)), k).toEqual({ mark: 'icon', menu: false, press: 'legacy', hover: [], detail: 'none', remove: false });
     }
   });

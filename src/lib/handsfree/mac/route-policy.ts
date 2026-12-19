@@ -28,7 +28,7 @@
  * never `request`: it is `cross:deny` unless it checks the value with `isMacExposed`.
  */
 
-import { MAC_PUBLIC_ROUTES } from './contract.js';
+import { MAC_PUBLIC_PREFIXES, MAC_PUBLIC_ROUTES } from './contract.js';
 
 export type RouteBody = 'json' | 'media' | 'sandboxed' | 'none';
 export type RouteScope = 'request' | 'none' | 'cross:filter' | 'cross:deny';
@@ -80,17 +80,22 @@ const STAGE = 'the remote stage, read and arrange only; the Mac window stays the
 export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   // Health and the phone's own sign-in
   'GET /api/health': agnostic('public: the build version only on a phone socket (and the reachability probe value); side-effect free'),
+  'GET /api/changes': filtered('change numbers per kind of data (no content): the registered projects exposed to the phone only, by name; side-effect free on the brain (a signed-in phone\'s ask is also its app-in-front beat and hands it its waiting in-app notices, phone-front.ts)'),
   'POST /api/handsfree/login': agnostic('public: the phone signs in (rate-limited, scrypt-gated)'),
   'POST /api/handsfree/logout': agnostic('the phone signs itself out (only its own device)'),
   'GET /api/handsfree/phone': agnostic('the phone\'s Mac chip (battery, sleep allowed, heat state, Bag mode and when the run started); side-effect free'),
   'GET /api/handsfree/push/key': agnostic('the VAPID public key the phone subscribes with; side-effect free'),
+  'GET /api/handsfree/push/subscription': agnostic('does the Mac hold this phone\'s own push subscription (device id from its cookie): yes/no, the VAPID public key and the endpoint\'s one-way tag, never the endpoint; side-effect free'),
   'PUT /api/handsfree/push/subscription': agnostic('the phone stores its own push subscription (device id from its cookie, never the body)'),
   'DELETE /api/handsfree/push/subscription': agnostic('the phone removes its own push subscription'),
+  'POST /api/handsfree/phone/away': agnostic('the phone says its app was hidden (its own device only): its waiting in-app notices go out as iOS notifications'),
   'POST /api/handsfree/phone-log': agnostic('the phone sends its own connection log to this Mac (signed-in phone only, 64 KB, shape-checked, no message text)'),
   'GET /api/handsfree/mac/status': deny(MAC_ADMIN),
   'POST /api/handsfree/mac/setup': deny(MAC_ADMIN),
   'POST /api/handsfree/mac/start': deny(MAC_ADMIN),
   'POST /api/handsfree/mac/stop': deny(MAC_ADMIN),
+  'POST /api/handsfree/mac/pair': deny(MAC_ADMIN),
+  'POST /api/handsfree/mac/pair/cancel': deny(MAC_ADMIN),
   'POST /api/handsfree/mac/qr': deny(MAC_ADMIN),
   'POST /api/handsfree/mac/password': deny(MAC_ADMIN),
   'GET /api/handsfree/mac/devices': deny(MAC_ADMIN),
@@ -168,12 +173,6 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'PUT /api/sleep/auto': allow(PROJECT_WRITE),
   'POST /api/sleep/auto/cancel': allow(PROJECT_WRITE),
 
-  // Local embeddings
-  'GET /api/embeddings/status': agnostic('read: whether the local model is installed; side-effect free'),
-  'POST /api/embeddings/download': deny(INSTALL),
-  'GET /api/embeddings/index/status': allow(READ),
-  'POST /api/embeddings/index': allow('builds this project\'s local recall index (no network)'),
-
   // Core and knowledge
   'GET /api/core': allow(READ),
   'GET /api/core/people': allow(READ),
@@ -199,14 +198,21 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/recall': allow('a recall query over this project; side-effect free'),
   'POST /api/agents/work/select': deny('laptop-only: a member\'s hook asks the running app'),
   'POST /api/recall/prompt': deny('laptop-only: an agent hook on this Mac hands its prompt recall to the running app (the phone has GET /api/recall)'),
-  'GET /api/recall/options': deny(SETTINGS),
-  'GET /api/recall/cloud/status': deny(SETTINGS),
-  'POST /api/recall/cloud/key': deny(SECRET),
-  'POST /api/recall/cloud/key/copy-voice': deny(SECRET),
-  'POST /api/recall/cloud/enable': deny(SETTINGS),
-  'POST /api/recall/cloud/disable': deny(SETTINGS),
-  'POST /api/recall/cloud/index': deny(SETTINGS),
-  'GET /api/recall/cloud/index/status': deny(SETTINGS),
+  // Memory version (plan hafiza-v2-ayar): the requires bar reads it on every surface; the move is pressed in Settings.
+  'GET /api/memory/version': allow(READ),
+  'POST /api/memory/v2': deny(SETTINGS),
+  'POST /api/memory/v2/claim': deny(SETTINGS),
+  // The new memory seen and written in the app (plan hafiza-v2-arayuz D11, D12): the phone reads it and
+  // writes a record, a rule or a file's reach through the same owner-only doors as the laptop.
+  'GET /api/memory/start': allow(READ),
+  'GET /api/memory/records': allow(READ),
+  'GET /api/memory/records/:id': allow(READ),
+  'GET /api/memory/rules': allow(READ),
+  'GET /api/memory/paths': allow(READ),
+  'POST /api/memory/records': allow(PROJECT_WRITE),
+  'POST /api/memory/records/:id/retire': allow(PROJECT_WRITE),
+  'POST /api/memory/rules': allow(PROJECT_WRITE),
+  'POST /api/memory/files/tags': allow(PROJECT_WRITE),
 
   // Brain sync (the Brain page reads; every write stays on the laptop)
   'POST /api/brain/auth/device/start': deny(SIGN_IN),
@@ -270,6 +276,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/launcher/self-update': deny(INSTALL),
   'GET /api/launcher/update-channel': deny(INSTALL),
   'POST /api/launcher/update-channel': deny(INSTALL),
+  'POST /api/launcher/app-update-check': deny(INSTALL),
   'POST /api/launcher/relaunch': deny(LAUNCHER),
   'GET /api/launcher/federation-graph': deny(OTHER_PROJECTS),
   'POST /api/launcher/connection': deny(OTHER_PROJECTS),
@@ -433,6 +440,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/agent/super-stage/seen': allow(`${STAGE}: the agenda's seen marks`),
   'POST /api/agent/super-wake': allow(`${CHAT}: starts a handed-over project's Super Agent that runs no process, the way a Telegram message does (the window's own gate; never a hand-over)`),
   'POST /api/agent/super-stage/pad': allow(`${STAGE}: the owner's status on one agenda line ({ id, status }), marked for his next message`),
+  'POST /api/agent/super-stage/later': allow(`${STAGE}: Later on one Waiting row of main's agenda ({ key, until } or { key, clear }), the Mac's own setLater checks`),
   'GET /api/agent/slash-commands': allow(`${CHAT}: the slash command list; side-effect free`),
   'GET /api/agent/chat-sessions': allow(`${CHAT}: this project's past chats; side-effect free`),
   'GET /api/agent/bg-output': allow(`${CHAT}: a background shell's output; side-effect free`),
@@ -517,17 +525,16 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/access/cards': deny(SECRET),
   'POST /api/access/cards/:id': deny(SECRET),
   'POST /api/access/change': deny(SECRET),
-  // The Slack app (one per Mac): its keys, pairing and which agent answers where. Setup and
-  // its reads stay on this Mac, like Telegram's.
+  // Slack (slack-uye-botlari): the configuration token, each agent's own app (add, mute,
+  // remove) and the channels it is in. Setup and its reads stay on this Mac, like Telegram's.
   'GET /api/slack': deny(SECRET),
-  'GET /api/slack/manifest': deny(SECRET),
   'GET /api/slack/targets': deny(SECRET),
-  'POST /api/slack/tokens': deny(SECRET),
-  'POST /api/slack/pairing': deny(SECRET),
-  'GET /api/slack/pairing/:id': deny(SECRET, 'cross:deny'),
-  'POST /api/slack/pairing/:id/confirm': deny(SECRET, 'cross:deny'),
-  'POST /api/slack/agent': deny(SECRET),
+  'POST /api/slack/config': deny(SECRET),
+  'POST /api/slack/add': deny(SECRET),
+  'POST /api/slack/mute': deny(SECRET),
+  'POST /api/slack/remove': deny(SECRET),
   'POST /api/slack/disconnect': deny(SECRET),
+  'POST /api/slack/host/retry': deny(SECRET),
   'POST /api/telegram-readopt/:id/start': deny(SECRET, 'cross:deny'),
   // The ONE voice route the phone reaches (task the-hands-free-phone-sends-a-voice-message…): its
   // take, recorded on the phone, transcribed by the engine the owner chose on this Mac (local
@@ -538,6 +545,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   // The phone's live take (owner 2026-12-05, a voice message is never lost): appended while it
   // is recorded, kept on this Mac as a file, transcribed in parts. Every route checks the take
   // belongs to the request project; a ref is 128 random bits, never a path; a per-socket gate.
+  'POST /api/agent/voice/chip-take': allow(`${CHAT}: keep a voice note attached to a message on this Mac before its words come, so a restart never loses it (a WAV, the phone's dictation cap)`),
   'POST /api/agent/voice/take': allow(`${CHAT}: open a live voice message on this Mac (kept as a file under ~/.dreamcontext/voice-notes)`),
   'PUT /api/agent/voice/take/:ref/chunk': allow(`${CHAT}: the next few seconds of a live voice message, appended at a byte offset (2 MB a piece, 3 hours a take)`),
   'GET /api/agent/voice/take/:ref': allow(`${CHAT}: what this Mac holds of a voice message and its transcript; side-effect free (a transcription a restart cut short is resumed by finish)`),
@@ -545,7 +553,11 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/agent/voice/take/:ref/audio': allow(`${CHAT}: play back a voice message the owner sent from this project (audio/wav, byte ranges); side-effect free`, 'media'),
   'DELETE /api/agent/voice/take/:ref': allow(`${CHAT}: throw away a voice message still being recorded (a sent one is kept)`),
   'POST /api/agent/voice/tts': deny(VOICE),
-  'POST /api/agent/voice/summary': deny(VOICE),
+  // An agent's `dream-voice` answer as a voice message on the phone too (owner 2026-12-12, "Dinleyemiyorum"):
+  // the audio goes back to the requester, never to this Mac's speaker; made once per text and
+  // stored, spent through this Mac's own `ttsGate`.
+  'POST /api/agent/voice/summary': agnostic(`${CHAT}: an agent's spoken answer (a dream-voice block), made once by this Mac's read-aloud model and stored; \`make: false\` only reads what is stored`),
+  'GET /api/agent/voice/summary/:id/audio': agnostic(`${CHAT}: play back a stored spoken answer (audio/wav, byte ranges, a 32-hex id); side-effect free`, 'media'),
   'POST /api/agent/voice/warm': deny(VOICE),
   // A chat's agent retranscribes its own take (`dreamcontext voice retry`): a CLI on this Mac,
   // never the phone. The handler refuses the phone socket too.
@@ -681,6 +693,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/automations/attention': allow(READ),
   'POST /api/automations/attention/ack': allow(PROJECT_WRITE),
   'GET /api/automations/threads': allow(READ),
+  'GET /api/automations/threads/unread': allow(READ),
   'POST /api/automations/threads/read': allow(PROJECT_WRITE),
   'POST /api/automations/threads/say': allow(PROJECT_WRITE),
   // Threads (plan threads C4): one feed across projects. On a phone every handler answers C2's
@@ -691,7 +704,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/threads/unread': filtered('read: the Threads unread count and channel counts over the exposed projects only; side-effect free'),
   'GET /api/threads/targets': filtered('read: the mention picker over the exposed projects, never a global agent on a phone; side-effect free'),
   'GET /api/threads/:ref': filtered('read: one post of an exposed project (the handler checks the ref\'s project with isMacExposed); side-effect free'),
-  'POST /api/threads/read': filtered('marks one post of an exposed project read on this Mac (the ref\'s project checked with isMacExposed)'),
+  'POST /api/threads/read': filtered('marks one post (or a batch seen in the feed) of an exposed project read on this Mac (one ref checked with isMacExposed; a batch only reaches posts of the phone view)'),
   'POST /api/threads/say': filtered(`${CHAT}: the owner's reply and hand-offs under a post; the post's project and every target's are checked with isMacExposed, global agents refused`),
   'POST /api/threads/channels': agnostic('the owner opens, renames or archives a Threads channel (a machine-level list of names, no project data)'),
   'GET /api/automations/reply-job/:id': allow(READ),
@@ -720,6 +733,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
 
   // Theses and learning
   'GET /api/theses': allow(READ),
+  'GET /api/theses/summary': allow(READ),
   'POST /api/theses': allow(PROJECT_WRITE),
   'POST /api/theses/:slug/predictions': allow(PROJECT_WRITE),
   'POST /api/theses/:slug/evidence': allow(PROJECT_WRITE),
@@ -754,6 +768,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/studio/assets/:slug/v/:n': allow('side-effect free read of a Studio version, a file inside this project: a raster image or a video (S1, sniffed, nosniff, never SVG)', 'media'),
   'GET /api/studio/assets/:slug/thumb/:n': allow('side-effect free read of a Studio poster, a file inside this project: a small JPEG (S1, nosniff)', 'media'),
   'GET /api/studio/assets/:slug/file': allow('side-effect free read of a Studio file, a file inside this project through S1: raster image, video or audio inside the asset\'s own folders (never SVG, nosniff)', 'media'),
+  'GET /api/studio/assets/:slug/path': deny('laptop-only: a path on the Mac\'s disk, for Show in Finder'),
   'POST /api/studio/assets/:slug/render': deny(STUDIO_MAC),
   'POST /api/studio/assets/:slug/layers/:id': deny(STUDIO_MAC),
   'POST /api/studio/brief': deny(STUDIO_MAC),
@@ -797,6 +812,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/taxonomy': allow(READ),
   'GET /api/changelog': allow(READ),
   'GET /api/releases': allow(READ),
+  'GET /api/releases/names': allow(READ),
   'GET /api/releases/unreleased': allow(READ),
   'GET /api/releases/active': allow(READ),
   'PUT /api/releases/active': allow(PROJECT_WRITE),
@@ -837,13 +853,23 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/apps/:slug/call': deny(WINDOW),
   'POST /api/apps/:slug/mcp-request': deny(SECRET),
   'POST /api/apps/:slug/schedules/:id': deny(WINDOW),
-  // Phone widgets: turned on and installed at the Mac (a key goes to a phone), read through their own listener.
+  // Phone widgets (widget-ekleme-2 G0, G1): the phone adds, previews and removes an App widget of the
+  // request project; consent and the install link (a key goes to a phone) need a KEPT phone (403 not_kept).
+  // The Mac sheet's status and refresh stay at the Mac.
   'GET /api/apps/:slug/widget': deny(LIVE_LINK),
-  'POST /api/apps/:slug/widget': deny(SECRET),
-  'POST /api/apps/:slug/widget/install': deny(SECRET),
+  'POST /api/apps/:slug/widget': allow('turns one App widget of this project off (the safe direction); the old {on:true} for a legacy App is a KEPT phone or the owner page only; the handler refuses a share socket'),
+  'POST /api/apps/:slug/widget/install': allow('a one-time Home Screen page for one App widget of this project; only a KEPT phone (403 not_kept), the key only in that page'),
   'POST /api/apps/:slug/widget/refresh': deny(LIVE_LINK),
-  'POST /api/apps/:slug/widget/preview': deny(LIVE_LINK),
-  'POST /api/apps/:slug/widget/consent': deny(SECRET),
+  'POST /api/apps/:slug/widget/preview': allow('one read of one App widget of this project for the Add sheet; nothing is kept for the phone'),
+  'POST /api/apps/:slug/widget/consent': allow("adds one App widget of this project to the board with the owner's consent to its declaration; only a KEPT phone (403 not_kept)"),
+  // The phone's Widgets board (widget-ekleme-2 C2, C6): every exposed project's widgets; the handler
+  // narrows every read and write to the projects exposed to the phone (isMacExposed).
+  'GET /api/widgets/board': filtered('the Widgets board: dreamcontext and App widgets of the exposed projects only, no key or key-bearing URL; side-effect free but for the one-time first-open seed of dreamcontext\'s two widgets'),
+  'POST /api/widgets/board': filtered('reorders widgets on the board; every named widget must be on the phone\'s own board (403 otherwise)'),
+  'POST /api/widgets/size': filtered('resizes one widget on the phone\'s own board to one of its allowed sizes'),
+  'GET /api/widgets/gallery': filtered('the Add widget list: dreamcontext and App widgets of the exposed projects only; side-effect free, runs no App tool'),
+  'POST /api/widgets/dc': filtered('adds or removes dreamcontext\'s own widget of a project the handler checks with isMacExposed'),
+  'POST /api/widgets/dc/install': filtered('a one-time Home Screen page for dreamcontext\'s widgets of an exposed project, on the fixed host only; KEPT phone only (403 not_kept)'),
   'DELETE /api/apps/:slug': deny(WINDOW),
   'GET /api/apps/shared': deny(WINDOW),
   'POST /api/apps/shared/accept': deny(WINDOW),
@@ -906,6 +932,7 @@ const PUBLIC_SET = new Set(MAC_PUBLIC_ROUTES);
 export function classifyMacRoute(method: string, pathname: string, match: RouteMatcher): MacRouteClass {
   const m = method.toUpperCase() === 'HEAD' ? 'GET' : method.toUpperCase();
   if (PUBLIC_SET.has(`${m} ${pathname}`)) return 'public';
+  if (!pathname.includes('..') && /\.[a-z0-9]+$/i.test(pathname) && MAC_PUBLIC_PREFIXES.some((x) => `${m} ${pathname}`.startsWith(x))) return 'public';
   if (pathname !== '/api' && !pathname.startsWith('/api/')) return 'device';
   let hit: { method: string; path: string } | null;
   try { hit = match(m, pathname); } catch { return 'unavailable'; }

@@ -7,7 +7,9 @@
  * the project on screen (`new ApiClient(activeVault)`), never the instance hook: a vault-less call is
  * refused on the phone once two projects are chosen (`phone_vault_required`). Read only where the
  * route answers (the Mac's own app window, the tunnel); everywhere else nothing is polled and the
- * drawer draws only the tabs the projects publish. The cadence is `drawerChatsPollMs`.
+ * drawer draws only the tabs the projects publish. WHERE it reads is `drawerChatsPollMs`; WHEN is
+ * the change hub (`live`, `supers`, `agents`: a chat registered, gone or changing status), with
+ * the former cadence only while the hub fails (W2 C12: no 3 s timer on the phone, no 15 s one here).
  */
 import { useRef } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
@@ -15,7 +17,7 @@ import { ApiClient } from '../api/client';
 import { isDesktop } from '../lib/desktop';
 import { isMacPhoneSurface } from '../lib/phoneSurface';
 import { lastKnownQuery } from '../lib/phoneLastKnown';
-import { pollMs, useWindowActivity } from '../lib/windowActivity';
+import { useWindowActivity } from '../lib/windowActivity';
 import type { LiveChatsWire } from '../components/handsfree/macContract';
 import { drawerChatsPollMs } from '../components/layout/newshell/drawerModel';
 import { rememberSuperMirrorIds } from '../components/sleepy/superMirrorIds';
@@ -47,7 +49,6 @@ export function useDrawerChats(o: { activeVault: string; drawerVisible: boolean;
     },
     initialDataUpdatedAt: kept.initialDataUpdatedAt,
     enabled: ms !== false,
-    refetchInterval: ms !== false ? () => pollMs(ms) : false,
     staleTime: 2_000,
     retry: false,
     // One answer covers every chosen project: a project switch keeps the last one on screen

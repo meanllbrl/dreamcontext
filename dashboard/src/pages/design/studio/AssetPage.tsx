@@ -11,8 +11,6 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useApi, useVault } from '../../../context/VaultContext';
 import { useI18n } from '../../../context/I18nContext';
 import { useBoardComments, noteCommentsRev, type BoardComment } from '../../../hooks/useBoardComments';
-import { commentsMessage } from '../../../components/whiteboard/commentsAskLogic';
-import { sendFromPageAwait } from '../../../lib/superPageBridge';
 import { LoadingSkeleton } from '../../../components/common/LoadingSkeleton';
 import { publishPageDetail, studioPlace } from '../../../lib/pageContext';
 import { useBox } from '../ScreenStage';
@@ -20,14 +18,24 @@ import { fmt, type DesignView } from '../designModel';
 import {
   commentSecond, dragRegion, fitSize, onFrame, regionOf, seekTarget, stepTime, storedT, timeLabel, timeMarks, toStage, toVersionPx, DEFAULT_FPS, type Box, type Size,
 } from './assetComments';
-import { mediaUrl, useAsset, useStudioRefresh, type AssetState, type VersionRow, type ViewButton } from './studioApi';
+import { mediaUrl, revealAssetFile, useAsset, useStudioRefresh, type AssetState, type VersionRow, type ViewButton } from './studioApi';
 import { StateBlock, whenLabel } from './LibraryPage';
 import { askAboutAsset } from './StudioAsk';
-import { ViewerChromeButtons, markSeen, useViewerChrome } from './Gallery';
+import { DownloadGlyph, FolderGlyph, SpinnerGlyph } from './ViewerGlyphs';
+import { EditBarHandle, ViewerChromeButtons, markSeen, useViewerChrome } from './Gallery';
 import { LayersView } from './LayersView';
 import { CommentOverlay } from './CommentOverlay';
-import { CommentGlyph } from './CommentsPanel';
+import { CommentGlyph, SendCommentsButton, ThreadStatus, useSendComments } from './CommentsPanel';
 import { LiveMix, type MixState } from './liveMix';
+import { ZoomControl } from './ZoomControl';
+import { revealLabel } from '../../../lib/reveal';
+import { usePanZoom, type View } from '../../../components/layout/usePanZoom';
+import { useEscCancel } from './useEscCancel';
+
+const FIT: View = { scale: 1, x: 0, y: 0 };
+const ZOOM_MIN = 0.5;
+const ZOOM_MAX = 8;
+const ZOOM_STEP = 1.25;
 
 interface Draft { at: { x: number; y: number }; box: Box | null; pt: { x: number; y: number }; t?: number; text: string; busy: boolean; error: string | null }
 
@@ -49,7 +57,7 @@ const typing = (el: EventTarget | null): boolean => {
   return n.tagName === 'TEXTAREA' || n.tagName === 'SELECT' || n.isContentEditable;
 };
 
-export function AssetPage({ slug, go, barSlot, narrow }: { slug: string; go: (v: DesignView) => void; barSlot: HTMLElement | null; narrow: boolean }) {
+export function AssetPage({ slug, comment, go, barSlot, narrow }: { slug: string; comment?: string; go: (v: DesignView) => void; barSlot: HTMLElement | null; narrow: boolean }) {
   const asset = useAsset(slug);
   const { t } = useI18n();
   const a = asset.data;
@@ -58,10 +66,10 @@ export function AssetPage({ slug, go, barSlot, narrow }: { slug: string; go: (v:
       ? <div className="std-state" data-testid="std-asset-missing"><h2>{t('std.assetGone')}</h2><p>{(asset.error as Error).message}</p><button type="button" className="dsn-btn" onClick={() => go({ kind: 'library', filter: 'all' })}>{t('std.backToLibrary')}</button></div>
       : <LoadingSkeleton shape="canvas" label={t('studio.loading')} />;
   }
-  return <AssetBody key={slug} a={a} barSlot={barSlot} narrow={narrow} />;
+  return <AssetBody key={slug} a={a} barSlot={barSlot} narrow={narrow} openAt={comment} />;
 }
 
-function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement | null; narrow: boolean }) {
+function AssetBody({ a, barSlot, narrow, openAt }: { a: AssetState; barSlot: HTMLElement | null; narrow: boolean; openAt?: string }) {
   const api = useApi();
   const qc = useQueryClient();
   const { vault, bus, isActive } = useVault();
@@ -76,10 +84,9 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
   const [mode, setMode] = useState<'watch' | 'layers'>('watch');
   const [commenting, setCommenting] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
+  useEscCancel(!!draft, () => setDraft(null));
   const [focusId, setFocusId] = useState<string | null>(null);
   const [filter, setFilter] = useState<'open' | 'resolved'>('open');
-  const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [layer, setLayer] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -136,7 +143,25 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
   // The stage: the version fitted into what is left of the pane.
   const [stageRef, stageBox] = useBox<HTMLDivElement>();
   const reserve = a.kind === 'video' ? 64 : 0;
-  const drawn: Size = own ? fitSize(own, { w: Math.max(0, stageBox.w - 32), h: Math.max(0, stageBox.h - 24 - reserve) }) : { w: 0, h: 0 };
+  // Memoised: the zoom hook and the key handlers below depend on its identity, a new object per render re-attaches them all.
+  const ownW = own?.w; const ownH = own?.h;
+  const drawn: Size = useMemo(() => (ownW && ownH ? fitSize({ w: ownW, h: ownH }, { w: Math.max(0, stageBox.w - 32), h: Math.max(0, stageBox.h - 24 - reserve) }) : { w: 0, h: 0 }), [ownW, ownH, stageBox.w, stageBox.h, reserve]);
+
+  // Zoom and pan (the viewers' shared hook): a pinch, Ctrl/Cmd + wheel, two-finger scroll and a drag
+  // move the canvas as one piece, so pins and boxes stay on the same spot of the asset at any zoom.
+  const boxEl = useRef<HTMLDivElement | null>(null);
+  const setBoxEl = useCallback((el: HTMLDivElement | null) => { boxEl.current = el; stageRef(el); }, [stageRef]);
+  const pz = usePanZoom({
+    stageRef: boxEl, content: drawn.w > 0 ? drawn : null, stage: stageBox.w > 0 ? stageBox : null,
+    minScale: ZOOM_MIN, maxScale: ZOOM_MAX, wheel: 'pan', fit: FIT, enabled: !!shown,
+  });
+  const { view, setView, zoomAround } = pz;
+  const actual = own && drawn.w > 0 ? Math.max(1, own.w / drawn.w) : 1;
+  const zoomed = Math.abs(view.scale - 1) > 0.01;
+  // Space held: a ref for the handlers and state so the layer redraws when it goes down and up.
+  const space = useRef(false);
+  const [spaceDown, setSpaceDown] = useState(false);
+  const toActual = (cx?: number, cy?: number) => zoomAround(() => (Math.abs(view.scale - actual) < 0.01 ? 1 : actual), cx, cy);
 
   // Live mix: built for the video and its audio layers, torn down when it goes. A mixer built again
   // (a layer write, another version, a new render) starts from the mix on screen, so what is shown
@@ -173,12 +198,21 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
     else video.current?.pause();
   }, []);
 
+  // Space held is let go when this viewer stops listening (another project, another asset).
+  useEffect(() => () => { space.current = false; setSpaceDown(false); }, [isActive, a.kind]);
+
   // Keys: Space plays, ← → a frame, Shift a second, C comments, Esc steps back. Only the project on
   // screen listens: a hidden one never plays or swallows a key.
   useEffect(() => {
     if (!isActive) return undefined;
     const on = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !typing(e.target)) {
+        if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomAround((s) => s * ZOOM_STEP); return; }
+        if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomAround((s) => s / ZOOM_STEP); return; }
+        if (e.key === '0') { e.preventDefault(); setView(FIT); return; }
+      }
       if (typing(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === '1') { e.preventDefault(); zoomAround(() => actual); return; }
       if (e.key === 'Escape') { if (draft) setDraft(null); else if (commenting) setCommenting(false); return; }
       if (e.key === 'c' || e.key === 'C') { e.preventDefault(); startComment(!commenting); return; }
       if (a.kind !== 'video' || !video.current) return;
@@ -189,9 +223,14 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
         seek(stepTime(v.currentTime, e.key === 'ArrowLeft' ? -1 : 1, { shift: e.shiftKey, fps, duration: v.duration || duration }));
       }
     };
+    // Space held pans a picture even in comment mode (a video keeps Space for play).
+    const down = (e: KeyboardEvent) => { if (e.key === ' ' && a.kind === 'image' && !typing(e.target) && !(e.target as HTMLElement | null)?.closest?.('button, a')) { space.current = true; setSpaceDown(true); e.preventDefault(); } };
+    const up = (e: KeyboardEvent) => { if (e.key === ' ') { space.current = false; setSpaceDown(false); } };
     window.addEventListener('keydown', on);
-    return () => window.removeEventListener('keydown', on);
-  }, [a.kind, commenting, draft, duration, fps, seek, startComment, toggle, isActive]);
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    return () => { window.removeEventListener('keydown', on); window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); };
+  }, [a.kind, actual, commenting, draft, duration, fps, seek, setView, startComment, toggle, isActive, zoomAround]);
 
   // Drawing a comment (the shared layer, D7 takvim): a drag is a region, a click is a point.
   const onPick = (from: { x: number; y: number }, to: { x: number; y: number }) => {
@@ -235,21 +274,27 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
       setShownN(c.version === base?.n ? null : c.version);
       return;
     }
+    // The player not ready yet (opened from a chat card): seek once its metadata arrives.
+    if (target !== null && (!video.current || video.current.readyState < 1)) { pendingSeek.current = target; return; }
     if (target !== null) seek(target);
   };
 
-  const send = async () => {
-    const msg = commentsMessage(slug, open.map((c) => c.id));
-    if (!msg || sending) return;
-    setSending(true);
-    try {
-      const r = await sendFromPageAwait(bus, msg, { show: false });
-      if (r.accepted) { setSent(fmt(t('studio.sentN'), { n: open.length })); return; }
-      // No Super to take it (off, closed, connecting): the same message starts a new chat.
-      const ok = vault ? await askAboutAsset(bus, vault, slug, a.title, msg) : false;
-      setSent(ok ? t('std.sentNewChat') : t('studio.notTaken'));
-    } catch { setSent(t('studio.notTaken')); } finally { setSending(false); }
-  };
+  // Opened from a sent-comments card in a chat: that comment in focus (its version, its second),
+  // its thread shown, once per comment asked for.
+  const openedAt = useRef<string | null>(null);
+  useEffect(() => {
+    if (!openAt || openedAt.current === openAt) return;
+    const c = comments.comments.find((x) => x.id === openAt);
+    if (!c) return;
+    openedAt.current = openAt;
+    setFilter(c.resolvedAt ? 'resolved' : 'open');
+    setSheetOpen(true);
+    focus(c);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the comment it waits for arrives
+  }, [openAt, comments.comments]);
+
+  const landedAt = latest?.at ? Date.parse(latest.at) : null;
+  const sender = useSendComments(slug, a.title, '', (msg) => (vault ? askAboutAsset(bus, vault, slug, a.title, msg) : Promise.resolve(false)), 'asset', undefined, Number.isFinite(landedAt) ? landedAt : null);
 
   const render = async (kind: 'preview' | 'export' = 'preview') => {
     setError(null);
@@ -277,7 +322,7 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
     else if (b.action === 'ask-claude') ask(`${a.copy.title}. ${a.copy.body}`);
   };
 
-  // The head bar: version, Watch | Layers, Comment, Generate, Render.
+  // The head bar: version, Watch | Layers, Comment, Ask Claude, then icons (Finder, Render, comments column, full screen). The edit bar's own handle sits at the foot.
   const bar = (
     <>
       {shown && <span className="dsn-chip" data-testid="std-version-chip">{versionName(a, shown)} · {whenLabel(shown.at, t)}</span>}
@@ -290,9 +335,12 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
         <CommentGlyph /> <span className="dsn-btn-label">{t('studio.comment')}</span> {open.length > 0 ? <span className="dsn-btn-n">{open.length}</span> : !narrow && <kbd>C</kbd>}
       </button>
       <button type="button" className="dsn-btn" onClick={askHere} title={t('std.askClaudeHint')} data-testid="std-ask-claude">{t('std.askClaude')}</button>
+      {shown && !a.phone && (
+        <button type="button" className="dsn-icon-btn" onClick={() => { setError(null); void revealAssetFile(api, slug, shown.n).then((err) => { if (err) setError(err); }); }} title={revealLabel()} aria-label={revealLabel()} data-testid="std-reveal"><FolderGlyph /></button>
+      )}
       {a.kind === 'video' && a.canRender && (
-        <button type="button" className="dsn-btn dsn-btn--primary" onClick={() => void render()} disabled={a.view === 'rendering'} title={a.project ? `${a.project.path} · ${a.project.composition}` : undefined} data-testid="std-render">
-          {a.view === 'rendering' ? t('std.rendering') : t('std.render')}
+        <button type="button" className="dsn-icon-btn" onClick={() => void render()} disabled={a.view === 'rendering'} aria-busy={a.view === 'rendering'} aria-label={a.view === 'rendering' ? t('std.rendering') : t('std.render')} title={a.view === 'rendering' ? t('std.rendering') : `${t('std.render')}${a.project ? ` · ${a.project.path} · ${a.project.composition}` : ''}`} data-testid="std-render">
+          {a.view === 'rendering' ? <SpinnerGlyph /> : <DownloadGlyph />}
         </button>
       )}
       <ViewerChromeButtons c={chrome} narrow={narrow} t={t} />
@@ -309,20 +357,20 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
     ? <StateBlock copy={a.copy} onAction={onAction} disabled={a.phone && a.copy.buttons.some((b) => b.action === 'render') ? a.phone : null} />
     : (
       <div className="std-stage-wrap">
-        <div className="std-canvas" style={{ width: drawn.w, height: drawn.h }} data-testid="std-canvas">
+        <div className="std-canvas" style={{ width: drawn.w, height: drawn.h, transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`, ['--zi' as string]: String(1 / view.scale) }} data-testid="std-canvas" data-scale={view.scale.toFixed(3)}>
           {a.kind === 'image'
             ? <img src={shownMedia!} alt={a.title} draggable={false} onLoad={(e) => setNatural({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
             : <video ref={video} src={shownMedia!} playsInline preload="auto" data-testid="std-video"
                 onLoadedMetadata={(e) => { setDuration(e.currentTarget.duration || 0); setNatural({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight }); const p = pendingSeek.current; pendingSeek.current = null; if (p !== null) seek(p); else setNow(e.currentTarget.currentTime); }}
                 onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)} onSeeked={(e) => setNow(e.currentTarget.currentTime)}
-                onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onClick={() => { if (!commenting) toggle(); }} />}
-          <CommentOverlay commenting={commenting && !!own} busy={draft?.busy} onPick={onPick} onMark={(id) => { const c = open.find((x) => x.id === id); if (c) focus(c); }}
+                onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} />}
+          <CommentOverlay commenting={commenting && !!own && !spaceDown} scale={view.scale} busy={draft?.busy} onPick={onPick} onMark={(id) => { const c = open.find((x) => x.id === id); if (c) focus(c); }}
             draftBox={draft?.box && own ? toStage(draft.box, drawn, own) : null}
             marks={own ? open.filter(onThisVersion).map((c) => {
               const n = numberOf.get(c.id) ?? 0;
               const r = regionOf(c);
               const b = toStage(r ?? { x: c.x, y: c.y, w: 0, h: 0 }, drawn, own, sizeOf(c.version));
-              return { id: c.id, n, x: b.x, y: b.y, ...(r ? { w: b.w, h: b.h } : {}), focus: focusId === c.id, label: fmt(t('studio.commentN'), { n }) };
+              return { id: c.id, n, x: b.x, y: b.y, ...(r ? { w: b.w, h: b.h } : {}), focus: focusId === c.id, work: sender.of(c) === 'working', label: fmt(t('studio.commentN'), { n }) };
             }) : []} />
           {draft && (
             <form className="dsn-draft std-draft" style={{ left: Math.min(draft.at.x + 8, Math.max(0, drawn.w - 260)), top: Math.min(draft.at.y + 8, Math.max(0, drawn.h - 48)) }} data-testid="std-draft" data-error={draft.error ? '' : undefined} onSubmit={(e) => { e.preventDefault(); void leave(); }}>
@@ -330,7 +378,7 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
                 {typeof draft.t === 'number' && <span className="dsn-meta">{timeLabel(draft.t, true)}</span>}
                 <input autoFocus placeholder={draft.box ? t('std.regionComment') : t('studio.addComment')} aria-label={t('studio.comment')} value={draft.text} disabled={draft.busy}
                   onChange={(e) => { const v = e.target.value; setDraft((d) => (d ? { ...d, text: v } : d)); }}
-                  onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setDraft(null); } }} />
+                  />
                 <button type="submit" aria-label={t('studio.post')} disabled={draft.busy}><SendGlyph /></button>
               </div>
               {draft.error && <p className="dsn-draft-error" role="alert" title={draft.error}>{t('std.notSent')}</p>}
@@ -366,7 +414,7 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
             const v = a.versions.find((x) => x.n === c.version);
             const other = typeof c.version === 'number' && c.version !== shown?.n;
             return (
-              <article key={c.id} className="dsn-thread" data-focus={focusId === c.id ? '' : undefined} data-other={other ? '' : undefined} onClick={() => focus(c)} data-testid={`std-thread-${c.id}`}>
+              <article key={c.id} className="dsn-thread" data-work={sender.of(c) ?? undefined} data-focus={focusId === c.id ? '' : undefined} data-other={other ? '' : undefined} onClick={() => focus(c)} data-testid={`std-thread-${c.id}`}>
                 <div className="dsn-thread-head"><span className="dsn-avatar">{c.author.charAt(0).toUpperCase()}<i>{filter === 'open' ? i + 1 : '·'}</i></span><b>{c.author}</b><time>{new Date(c.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time></div>
                 <p>{c.text}</p>
                 <div className="dsn-thread-meta">
@@ -374,6 +422,7 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
                   {v && <span className="dsn-chip">{fmt(t('std.onVersion'), { v: versionName(a, v) })}</span>}
                   {regionOf(c) && <span className="dsn-chip">{t('std.region')}</span>}
                   {c.layer && <span className="dsn-chip">{c.layer}</span>}
+                  <ThreadStatus s={sender.of(c)} />
                   {!c.resolvedAt && <button type="button" className="dsn-link" onClick={(e) => { e.stopPropagation(); void comments.act(c.id, 'resolve'); }}>{t('studio.resolve')}</button>}
                 </div>
                 {c.replies.map((r) => <div key={r.id} className="dsn-reply"><b>{r.by === 'agent' ? 'Claude' : r.author}</b><p>{r.text}</p></div>)}
@@ -381,14 +430,25 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
             );
           })}
         </div>
-        <div className="dsn-comments-foot">
-          <button type="button" className="dsn-btn dsn-btn--primary dsn-btn--block" disabled={open.length === 0 || sending} onClick={() => void send()} data-testid="std-send-comments">
-            {open.length === 1 ? t('studio.sendOne') : fmt(t('studio.sendN'), { n: open.length })}
-          </button>
-          <p className="dsn-hint">{sent ?? t('studio.answersHint')}</p>
-        </div>
+        <SendCommentsButton open={open} send={sender} testId="std-send-comments" landedName={latest ? versionName(a, latest) : undefined} />
       </aside>
     );
+
+  // A drag pans, except in comment mode (it draws there) unless Space is held on a picture.
+  const stageHandlers = {
+    ...pz.handlers,
+    onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
+      if ((commenting && !space.current) || (e.target as HTMLElement).closest('button, input, form, .std-transport')) return;
+      pz.handlers.onPointerDown?.(e);
+    },
+    // The pan holds the pointer, so a click lands on the stage: a click on the video still plays it.
+    onClick: (e: React.MouseEvent<HTMLElement>) => {
+      const v = video.current;
+      if (!v || commenting || pz.pressMoved() || (e.target as HTMLElement).closest('button, input, form, .std-transport')) return;
+      const r = v.getBoundingClientRect();
+      if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) toggle();
+    },
+  };
 
   return (
     <div className="dsn-stage std-asset" data-kind={a.kind} data-narrow={narrow ? '' : undefined} data-max={chrome.full ? '' : undefined} data-testid="std-asset">
@@ -404,12 +464,22 @@ function AssetBody({ a, barSlot, narrow }: { a: AssetState; barSlot: HTMLElement
         )}
         {error && <p className="dsn-error" role="alert">{error}</p>}
         {a.phone && !chrome.full && <div className="std-phone-ask" data-testid="std-phone-line"><button type="button" className="dsn-btn dsn-btn--primary" onClick={askHere}>{t('std.askClaude')}</button></div>}
-        <div className="std-stage-box" ref={stageRef}>{stage}</div>
+        <div className="std-stage-box" ref={setBoxEl} data-zoomed={zoomed ? '' : undefined} data-grabbing={pz.grabbing && zoomed ? '' : undefined} data-testid="std-stage-box"
+          {...stageHandlers}
+          onDoubleClick={(e) => { if (commenting || !shown) return; if (zoomed) setView(FIT); else toActual(e.clientX, e.clientY); }}>
+          {stage}
+          {!noVersion && own && (
+            <ZoomControl percent={Math.round(view.scale * (drawn.w > 0 && own ? drawn.w / own.w : 1) * 100)} fitted={!zoomed}
+              canOut={view.scale > ZOOM_MIN + 1e-3} canIn={view.scale < ZOOM_MAX - 1e-3}
+              onOut={() => zoomAround((s) => s / ZOOM_STEP)} onIn={() => zoomAround((s) => s * ZOOM_STEP)} onFit={() => setView(FIT)} onPercent={() => toActual()} />
+          )}
+        </div>
         {mode === 'layers' && a.kind === 'video' && a.layers && chrome.bar && !chrome.full && (
           <LayersView a={a} layers={a.layers} now={now} duration={duration || (a.layers.timeline ? a.layers.timeline.durationInFrames / a.layers.timeline.fps : 0)}
             selected={layer} onSelect={setLayer} mix={mix} setMix={setMix} onSeek={(s) => seek(s)} onAsk={ask} />
         )}
         {a.versions.length > 0 && chrome.bar && !chrome.full && <VersionStrip a={a} shownN={shown?.n ?? null} onPick={(n) => { setDraft(null); setShownN(n === base?.n ? null : n); }} vault={vault ?? null} />}
+        {!narrow && !chrome.full && (a.versions.length > 0 || (mode === 'layers' && !!a.layers)) && <EditBarHandle c={chrome} t={t} />}
       </div>
       {panel}
     </div>

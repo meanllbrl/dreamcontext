@@ -32,7 +32,13 @@ try {
 // before every tool call, and a gate past the hook's timeout lets the call through unchecked.
 // A dist without it (a copy made before it existed) runs the gate through the full CLI, as before.
 // Computed specifiers, so the bundler leaves `cli.js` and `gate.js` files of their own.
-if (gateStart(process.argv.slice(2))) {
+const argv = process.argv.slice(2);
+// The Read hook (plan baslik-okuma) loads its own tiny bundle too: it runs before every Read.
+if (argv[0] === 'hook' && argv[1] === 'read-note' && argv.length === 2) {
+  const note = new URL('./read-note.js', import.meta.url);
+  if (existsSync(note)) await import(note.href);
+  else await import(new URL('./cli.js', import.meta.url).href);
+} else if (gateStart(process.argv.slice(2))) {
   const gate = new URL('./gate.js', import.meta.url);
   if (existsSync(gate)) await import(gate.href);
   else await import(new URL('./cli.js', import.meta.url).href);

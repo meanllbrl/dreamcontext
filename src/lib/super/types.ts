@@ -45,6 +45,9 @@ export const MEMBER_CARD_DEFAULTS: Readonly<Record<MemberCardRef, { size: Contai
   scorecard: { size: 'medium', place: 'float' },
 };
 export const isMemberCardRef = (r: unknown): r is MemberCardRef => typeof r === 'string' && (MEMBER_CARD_REFS as readonly string[]).includes(r);
+/** The one member card MAIN's stage keeps (plan super-yildiz D8): the Super's own Scorecard, in
+ *  Others until his head chip opens it. Every other member card stays off main's record. */
+export const MAIN_MEMBER_CARD_REF: MemberCardRef = 'scorecard';
 
 /** The agenda card's one ref: there is one agenda per stage (owner 2026-10-22: "a card, not a
  *  column"). The hand-over opens it; the owner reopens it from the centre's head. */
@@ -904,6 +907,17 @@ export interface SuperChild {
   reviewNudgedAt?: number;
   /** The re-run turn could not be queued for it: its done says the nudge did not go out. */
   reviewNudgeFailed?: true;
+  /** The end (epoch ms) of the last turn the settle step read, a wait or a result: the next
+   *  turn's result is looked for in what the child wrote after it (inbox.ts `waitsOnBackground`). */
+  turnReadAt?: number;
+  /** The end (epoch ms) of a turn read as a WAIT: it ended with its own background work still
+   *  open and handed back nothing new, so it is no `done` and owes the owner nothing (owner
+   *  2026-12-12). Its row stays working until a turn hands back a result, that work closes, or
+   *  WAIT_RESULT_MAX_MS passes. */
+  waitTurnEnd?: number;
+  /** The end (epoch ms) of the FIRST turn held as a wait since the last result: WAIT_RESULT_MAX_MS
+   *  counts from it, so a chain of wake turns never restarts the limit. Cleared with a done. */
+  waitSince?: number;
   /** The task this job belongs to (`super brief --task`, `delegate --task`): a slug under state/. */
   task?: string;
   /** Why the row is `stuck`: an error turn, a working turn silent past the stale bar, or a child
@@ -1091,7 +1105,7 @@ rides its own one-item turn; the post and thread are quoted as data. `thread` na
 hand-off and its intent; `owner` is his relayed words. It stays open (delivered, `acceptedAt` once
 its turn ended = on it) until the Super's `threads reply` closes it (`closeThreadJob`).
  */
-export const QUEUE_KINDS = ['permission', 'question', 'done', 'gone', 'stuck', 'ask', 'recap', 'handover', 'ended', 'approval', 'fresh', 'owner', 'automation', 'request', 'reply', 'owed', 'restarted', 'schedule', 'member', 'nudge', 'routine', 'parked', 'owner-result', 'member-note', 'progress', 'migration', 'thread-job'] as const;
+export const QUEUE_KINDS = ['permission', 'question', 'done', 'gone', 'stuck', 'ask', 'recap', 'handover', 'ended', 'approval', 'fresh', 'owner', 'automation', 'request', 'reply', 'owed', 'restarted', 'schedule', 'member', 'nudge', 'routine', 'parked', 'owner-result', 'member-note', 'progress', 'migration', 'thread-job', 'project-result', 'start-failed'] as const;
 export type QueueKind = typeof QUEUE_KINDS[number];
 
 /** A thread-job's hand-off id. (Its post ref's shape is `splitRef` in threads/ref-shape.ts, the one
@@ -1187,7 +1201,7 @@ export interface SuperQueueItem {
   /** A `request` that answers one of his messages (plan global-uye-ogrenme C5): that message as the
    *  ASKING Super's conversation recorded it in the ledger (server-filled, never the Super's text).
    *  Shown to the member in an `<owner-relay>` block; one relay ledger line is written at delivery. */
-  owner?: { ref: string; turn: string; via: 'composer' | 'phone' | 'telegram'; own: string; at: string; vault: string; session: string };
+  owner?: { ref: string; turn: string; via: 'composer' | 'phone' | 'telegram' | 'slack'; own: string; at: string; vault: string; session: string };
   text?: string;
   /** A `request`'s per-job model, effort and light flag (`team ask --model/--effort/--light`):
    *  for the child the member opens for it, never the member's own. */
@@ -1239,6 +1253,9 @@ export interface SuperQueueItem {
   fire?: string;
   /** A `schedule` item's condition output (kosullu-otomasyon C6): data the turn fences. */
   conditionData?: string;
+  /** A `schedule` item that carries the once-told tidy note (onay-paneli D5): its lines, fixed
+   *  when it was queued (what was marked told is what is said). */
+  tidy?: string[];
   /** A `member` item: the kind of the member's item it mirrors (`answers` names that item). */
   of?: MemberItemOf;
   /** An OWN item (K1): its `sessionId` is the record's own session. Only on `question`,
@@ -1285,6 +1302,15 @@ export interface SuperQueueItem {
    *  Never a `workOrigin`: the note sits in MAIN's own record, where `main:*` would read as a member's
    *  work for main and fold the turn away from the owner. Server-written. */
   forRequest?: string;
+  /** A `request` the member's OWN chat in the Global team gave it (`super project`, owner 14 Dec:
+   *  "global team'deki agent neden iş yapamıyor veya paslayamıyor"): the owner's ask, run here as
+   *  this project's member; its `team done` goes back to that Global chat, never to main.
+   *  Server-written. */
+  global?: true;
+  /** A `project-result` item in a global member's Global team record: the project that ran the
+   *  job, its request there, and whether this is its result (`done`) or a note that it is still
+   *  open. Server-written. */
+  project?: { name: string; request: string; done: boolean };
   /** A `member-note` about a request of main's (`--for <item>`) whose team job answers an owner
    *  message: that message's ref, so the Super's text about it stands under it. Server-written. */
   origin?: string;
@@ -1899,6 +1925,10 @@ export interface SuperState {
   /** Batch ids of a member Super's turns that were main Super's work (`main:*`): the owner's unread
    *  skips them. A ring of MAX_MAIN_BATCHES beside `ownerBatches`. Absent = none. */
   mainBatches?: string[];
+  /** Batch ids of event turns whose verdict raised the owner's unread count (notice.ts, plan
+   *  okunmadi-sayisi C4): the Mac's unread line counts an event turn only when it is here. A ring
+   *  of MAX_COUNT_BATCHES. Absent = none. */
+  countBatches?: string[];
   /** What the Super still owes the owner (owed.ts): every open debt, the newest MAX_OWED_CLOSED
    *  closed ones. Absent = none. */
   owed?: SuperOwed[];
@@ -2358,6 +2388,9 @@ export interface SuperHeldEvent {
   child: string;
   kind: 'question' | 'done' | 'stuck' | 'gone' | 'owner';
   at: number;
+  /** The Super was told at once that it waits behind his open card (`heldNoticeBlock`): never
+   *  twice. Its full event still comes with his answer. */
+  noticed?: true;
 }
 export const MAX_HELD = 40;
 
@@ -2493,14 +2526,15 @@ export const MEMBER_CARD_IDS: Readonly<Record<MemberCardRef, string>> = {
  * card goes to Others once the stage already floats {@link MAX_FLOAT} items. Present cards are never
  * touched: the owner's layout stands.
  */
-export function missingMemberCards(state: { containers: readonly SuperContainer[]; groups?: readonly SuperGroup[] }): SuperContainer[] {
+export function missingMemberCards(state: { containers: readonly SuperContainer[]; groups?: readonly SuperGroup[] }, main = false): SuperContainer[] {
   const out: SuperContainer[] = [];
   const have = new Set(state.containers.filter((c) => c.kind === 'member').map((c) => c.ref));
   let floating = floatCount({ containers: state.containers, groups: state.groups ?? [] });
-  for (const ref of MEMBER_CARD_REFS) {
+  // Main's stage: the Super's Scorecard alone, in Others (his head chip brings it out).
+  for (const ref of main ? [MAIN_MEMBER_CARD_REF] : MEMBER_CARD_REFS) {
     if (have.has(ref)) continue;
     const d = MEMBER_CARD_DEFAULTS[ref];
-    const place: ContainerPlace = d.place === 'float' && floating >= MAX_FLOAT ? 'others' : d.place;
+    const place: ContainerPlace = main ? 'others' : d.place === 'float' && floating >= MAX_FLOAT ? 'others' : d.place;
     if (place === 'float') floating++;
     out.push({ id: MEMBER_CARD_IDS[ref], kind: 'member', ref, shape: 'square', ...(d.size !== 'small' ? { size: d.size } : {}), place });
   }
@@ -2543,6 +2577,8 @@ export const MAX_POOL_BYTES = 524_288;
 export const MAX_OWNER_BATCHES = 100;
 /** `mainBatches`' ring (a member Super's main-origin turns). */
 export const MAX_MAIN_BATCHES = 100;
+/** `countBatches`' ring (event turns that raised the unread count). */
+export const MAX_COUNT_BATCHES = 100;
 /** `super ask`: at most this many options, each at most this many characters (refused, never cut). */
 export const MAX_ASK_OPTIONS = 4;
 export const MAX_ASK_OPTION = 24;
@@ -2606,8 +2642,11 @@ export interface SuperAskQuestion {
   /** None = a question answered in words (the card's text box). */
   options: SuperAskOption[];
 }
-/** AskUserQuestion's input: `title`, `questions[]`, `metadata.source` (stored as `source`). */
-export interface SuperAskSpec { title?: string; questions: SuperAskQuestion[]; source?: string }
+/** AskUserQuestion's input: `title`, `questions[]`, `metadata.source` (stored as `source`), and
+ *  `body`: what the answer is about (a draft a send would send, word for word; the finding),
+ *  markdown drawn INSIDE the card on every surface (owner 2026-12-15: a card said "the draft is
+ *  right above" with nothing above it on his phone). */
+export interface SuperAskSpec { title?: string; questions: SuperAskQuestion[]; source?: string; body?: string }
 
 /** A picture an option preview points at: its raw `src` and the option's label. */
 export interface PreviewImage { src: string; label: string }
@@ -2657,6 +2696,8 @@ export const MAX_ASK_TITLE = 160;
 export const MAX_ASK_DESCRIPTION = 600;
 export const MAX_ASK_PREVIEW = 16_384;
 export const MAX_ASK_PREVIEWS = 32_768;
+/** A card's `body` (a draft of a few messages, a finding): it fits one Telegram message. */
+export const MAX_ASK_BODY = 3_000;
 
 const askObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -2727,7 +2768,36 @@ export function cleanAskSpec(raw: unknown): { ok: true; spec: SuperAskSpec } | {
   const meta = askObj(raw.metadata) ? raw.metadata : {};
   const rawSource = typeof raw.source === 'string' ? raw.source : meta.source;
   const source = typeof rawSource === 'string' && /^[a-z][a-z0-9-]{0,23}$/.test(rawSource) ? rawSource : undefined;
-  return { ok: true, spec: { ...(title.v ? { title: title.v } : {}), questions, ...(source ? { source } : {}) } };
+  // The body keeps its lines (a draft of several messages); only the ends are trimmed.
+  let body: string | undefined;
+  if (raw.body !== undefined && raw.body !== null) {
+    if (typeof raw.body !== 'string') return { ok: false, error: 'body is markdown text' };
+    const v = raw.body.replace(/\r\n?/g, '\n').trim();
+    if ([...v].length > MAX_ASK_BODY) return { ok: false, error: `body is at most ${MAX_ASK_BODY} characters (never cut): put a longer one in a report and give its gist here` };
+    if (v) body = v;
+  }
+  return { ok: true, spec: { ...(title.v ? { title: title.v } : {}), questions, ...(source ? { source } : {}), ...(body ? { body } : {}) } };
+}
+
+/** A card's text that points at ITSELF as where the content is ("Taslak bu kartın hemen üstünde",
+ *  "the draft is right above this card"): only "this card", never a layout question about cards,
+ *  drafts or previews ("Kartın altında bir not alanı olsun mu?", "the preview above the editor"). */
+const POINTS_AWAY_RES = [
+  /\bbu\s+kart(?:ın|in)\s+(?:hemen\s+)?(?:[üu]st[üu]nde|yukar[ıi]s[ıi]nda|alt[ıi]nda|a[şs]a[ğg][ıi]s[ıi]nda)(?!\p{L})/iu,
+  /\b(?:right\s+|just\s+)?(?:above|below)\s+this\s+(?:card|question)\b/i,
+];
+
+/**
+ * Owner 2026-12-15 (4 times in one day): a card that sends something says the draft is "right
+ * above" or "in the tab", and on his phone nothing is there. A card stands alone on every surface,
+ * so one whose title, question or description points away while it carries no `body` is refused,
+ * naming the fix. Null when it may go. Pure.
+ */
+export function askPointsAway(spec: SuperAskSpec): string | null {
+  if (spec.body) return null;
+  const texts = [spec.title ?? '', ...spec.questions.flatMap((q) => [q.question, q.description ?? ''])];
+  if (!texts.some((t) => POINTS_AWAY_RES.some((re) => re.test(t)))) return null;
+  return 'the card points at content outside itself ("above", "in the tab"), but he answers it cold on his phone and in Telegram, where nothing is above it and there is no stage: put what he decides on (the draft a send would send, word for word, or the finding) into the card with --body "<markdown>" (or "body" in --json), and say nothing about where it is';
 }
 
 /** The old `super ask "<text>" --options a|b`, in the same shape. */
@@ -2767,6 +2837,9 @@ export const SUPER_VERBS = [
   // Threads (C3): a Super (main or member) posts into its own vault's posts, or answers a post it
   // owns or holds an open thread-job for. Allowed for main and member records alike.
   'thread-post', 'thread-reply',
+  // A global member's own Global team chat runs a job in a project as that project's member
+  // (owner 14 Dec): its result comes back to the Global chat.
+  'project-ask',
 ] as const;
 export type SuperVerb = typeof SUPER_VERBS[number];
 
@@ -2837,8 +2910,9 @@ export const SUPER_SHOW_SECTION = `## Show, don't tell
  *  one: the rule must not ask for a short reply to every message the owner happened to say. */
 export const SUPER_VOICE_SECTION = `## Voice
 Only a message carrying an \`<owner-voice>\` block is read aloud: answer it in one or two short
-sentences, any detail on a card. Every other message, typed or dictated, is only read on screen:
-give it your usual reply, as long as it needs.
+sentences, any detail on a card. Every other message, typed or dictated, gets your usual reply,
+as long as it needs. Never open an answer with a \`dream-voice\` block here (only Telegram has one).
+A spoken file he asks for ("sesli anlat"): \`dreamcontext voice speak --file <text.md> --out <name>.mp3\`, never macOS \`say\`.
 A dictated \`<voice-take ref=…>\` message is nonsense: \`dreamcontext voice retry <ref>\`
 once (\`--language <code>\`), act only on sensible text, else ask him to say it again.`;
 
@@ -2883,4 +2957,7 @@ export interface SuperStateView extends SuperState {
    *  blocker: `no_socket`, `no_chat`, `busy`, `rotating`, `not_written`, …) and since when (ms).
    *  The pump keeps looking meanwhile. Absent: nothing waits that long. */
   blocked?: { reason: string; since: number };
+  /** The tool this super's own conversation lives in (plan codex-her-yerde D12), so the window
+   *  reopens it there: '' = the default tool. Absent: no conversation yet. */
+  tool?: string;
 }

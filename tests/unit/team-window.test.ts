@@ -19,7 +19,7 @@ import { memberIntent } from '../../dashboard/src/lib/drawerIntents.js';
 import { readManageMembersDetail, readOpenAgentsDetail } from '../../dashboard/src/lib/openAgents.js';
 import { newSeed, newPrompt } from '../../dashboard/src/components/aiteam/NewMemberPage.js';
 import type { DraftEntry } from '../../dashboard/src/components/aiteam/teamDrafts.js';
-import { routineFields, routineChanged } from '../../dashboard/src/components/aiteam/member/RoutinesSection.js';
+import { postOfFields, routineFields, routineChanged } from '../../dashboard/src/components/aiteam/member/RoutinesSection.js';
 import type { EkipMember, TeamRow } from '../../dashboard/src/components/aiteam/teamModel.js';
 import type { DrawerIntent } from '../../dashboard/src/lib/drawerIntents.js';
 
@@ -305,6 +305,14 @@ describe('review r1: a routine Save compares the saved schedule, not the editor 
     expect(routineChanged(o, routineFields({ ...weekly, schedule: { slots: [{ kind: 'weekly', days: ['mon', 'wed'], at: '10:00' }] } } as never, true))).toBe(true);
     expect(routineChanged(o, routineFields({ ...weekly, job: 'Other.' } as never, true))).toBe(true);
     expect(routineChanged(o, routineFields({ ...weekly, review: 'off' } as never, true))).toBe(true);
+  });
+  it('where the result goes (slack-uye-botlari drawing d): its post list is kept and compared', () => {
+    const o = routineFields({ ...weekly, post: ['slack:C0URUN'] } as never, true);
+    expect(postOfFields(o)).toEqual(['slack:C0URUN']);
+    expect(postOfFields(routineFields(weekly as never, true))).toEqual([]);
+    expect(routineChanged(o, routineFields({ ...weekly, post: ['slack:C0URUN'] } as never, true))).toBe(false);
+    expect(routineChanged(o, routineFields({ ...weekly, post: [] } as never, true))).toBe(true);
+    expect(postOfFields({ post: 'not json' })).toEqual([]);
   });
 });
 

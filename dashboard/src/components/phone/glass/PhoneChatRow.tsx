@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { PHONE_HOLD_CLASS, noContextMenu } from '../../../lib/phoneHold';
 import { keepPicture, keptPicture } from '../keptPictures';
+import { usePhoneKeepVersion } from '../../../lib/phoneKeep';
 
 /** The dreamcontext gem. */
 const Gem = () => <svg viewBox="0 0 24 24"><path d="M5 12.2 9.6 5.7a1.6 1.6 0 0 1 2.1-.45l8 4.7a2.2 2.2 0 0 1 0 3.8l-8 4.7a1.6 1.6 0 0 1-2.1-.45z" /></svg>;
@@ -16,7 +18,9 @@ export function PhoneAvatar({ kind, initial = '', size = 56, src = null, keep = 
   const [failed, setFailed] = useState<string | null>(null);
   const [kept, setKept] = useState<string | null>(() => (kind === 'chat' ? null : keptPicture(keep)));
   const tries = useRef(0);
-  useEffect(() => { setKept(kind === 'chat' ? null : keptPicture(keep)); }, [kind, keep]);
+  // Read again when the phone's kept store lands (it is read beside the first frame, lib/phoneKeep.ts).
+  const keptVersion = usePhoneKeepVersion();
+  useEffect(() => { setKept(kind === 'chat' ? null : keptPicture(keep)); }, [kind, keep, keptVersion]);
   // A failed fetch (a starved Mac, a cut link) is tried again, slower each time, never given up.
   useEffect(() => {
     if (!failed) return undefined;
@@ -115,13 +119,13 @@ export function PhoneChatRow({
       ) : null}
       <button
         type="button"
-        className={`pg-chat-row pg-chat-row--${state}${highlight ? ' pg-chat-row--hl' : ''}`}
+        className={`pg-chat-row pg-chat-row--${state}${highlight ? ' pg-chat-row--hl' : ''}${onClose ? ` ${PHONE_HOLD_CLASS}` : ''}`}
         style={dx ? { transform: `translateX(${dx}px)` } : undefined}
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
         onPointerCancel={onUp}
-        onContextMenu={onClose ? (e) => e.preventDefault() : undefined}
+        onContextMenu={onClose ? noContextMenu : undefined}
         onClick={(e) => {
           if (swiped.current) { swiped.current = false; e.preventDefault(); return; }
           if (dx !== 0) { e.preventDefault(); setDx(0); return; }

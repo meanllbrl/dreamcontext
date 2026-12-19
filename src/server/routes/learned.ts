@@ -18,7 +18,7 @@ import { sendError, sendJson, parseJsonBody } from '../middleware.js';
 import { refuseUnlessOwnerPage } from '../owner-page.js';
 import { detectOwnerLanguage } from '../../lib/super/owner-language.js';
 import {
-  RULE_ID_RE, RulesStoreError, deriveChanges, dropRule, editRule, eventsOf, headlineFrom, keepRule, locateIn, personalRulesVisible, revertEdit, undoRule, visibleStores,
+  RULE_ID_RE, RulesStoreError, deriveChanges, dropRule, editRule, eventsOf, headlineFrom, keepRule, locateIn, personalRulesVisible, revertEdit, undoMove, undoRule, visibleStores,
   type RuleLocator, type RuleRecord, type RuleView, type StatusChange, type StatusOpts, type StoreRef,
 } from '../../lib/rules-store.js';
 import { memberActiveRules } from '../../lib/member-rules-block.js';
@@ -27,7 +27,8 @@ import { isSafeAutomationSlug } from '../../lib/agents/slot.js';
 /** What the card shows: read from the record, never from the block the agent wrote. */
 export interface LearnedCardFacts {
   id: string;
-  scope: 'me' | 'project' | 'member';
+  /** `person`: the gated person's own rule in this project ("Your preference, in this project"). */
+  scope: 'me' | 'project' | 'member' | 'person';
   /** A member rule's member slug. */
   member: string | null;
   status: RuleView['status'];
@@ -149,8 +150,9 @@ export function cardLanguage(view: RuleView): 'tr' | 'en' {
 }
 
 /**
- * The card's locator (C1): this project, his personal store when this vault shows it, and every
- * member store on this Mac (each slug checked by `memberStoreRefs`). The CLI builds the same one.
+ * The card's locator (C1): this project, his personal store when this vault shows it, the gated
+ * person's own store (plan kural-yeri C5: never another person's), and every member store on this
+ * Mac (each slug checked by `memberStoreRefs`). The CLI builds the same one.
  */
 export function cardLocator(contextRoot: string, home?: string): RuleLocator {
   return visibleStores(contextRoot, home, { personal: personalRulesVisible(contextRoot, home).visible });
@@ -246,9 +248,9 @@ export async function handleLearnedRevert(
     const conversation = typeof body?.sessionId === 'string' ? body.sessionId.slice(0, 128) : 'card';
     const found = locateRule(contextRoot, params.id!);
     if (!found) { sendError(res, 404, 'not_found', `No rule ${params.id} here.`); return; }
-    const change = revertEdit(found.ref, params.id!, eid, { by: 'owner', conversation, owner: true });
+    const change = revertEdit(found.ref, found.rec.id, eid, { by: 'owner', conversation, owner: true });
     if (!change.ok) { sendError(res, 409, 'refused', change.reason); return; }
-    const after = locateRule(contextRoot, params.id!);
+    const after = locateRule(contextRoot, found.rec.id);
     const facts = after ? changeFacts(after.rec, eid, after.locate) : null;
     sendJson(res, 200, { card: learnedCardFacts(change.rule, found.replacedHeadline, null, found.replacedView, facts) });
   } catch (err) { storeError(res, err); }
@@ -268,8 +270,18 @@ function tapHandler(op: Tap) {
       const conversation = typeof body?.sessionId === 'string' ? body.sessionId.slice(0, 128) : 'card';
       const found = locateRule(contextRoot, params.id!);
       if (!found) { sendError(res, 404, 'not_found', `No rule ${params.id} here.`); return; }
+      // Undo of a moved rule (C12; the one helper `learn undo` uses too): it goes back to its old layer
+      // as a fresh record there (an older CLI reads it active too), never switched off. His own page.
+      if (op === 'undo') {
+        const back = undoMove(contextRoot, found.ref, found.rec, { by: 'owner', conversation, owner: true });
+        if (back) {
+          if (!back.ok) { sendError(res, 409, 'refused', back.reason); return; }
+          sendJson(res, 200, { card: learnedCardFacts(back.rule, null) });
+          return;
+        }
+      }
       // His tap on his own page: the owner's gate (a keep of a flagged member rule is his to make).
-      const change = TAPS[op](found.ref, params.id!, { by: 'owner', conversation }, { locate: found.locate, gate: { actor: { owner: true }, quote: { text: '', here: true } } });
+      const change = TAPS[op](found.ref, found.rec.id, { by: 'owner', conversation }, { locate: found.locate, gate: { actor: { owner: true }, quote: { text: '', here: true } } });
       if (!change.ok) { sendError(res, 409, 'refused', change.reason); return; }
       sendJson(res, 200, { card: learnedCardFacts(change.rule, found.replacedHeadline, change.restored ?? null, found.replacedView) });
     } catch (err) { storeError(res, err); }
@@ -317,7 +329,7 @@ export async function handleLearnedEdit(
   try {
     const found = locateRule(contextRoot, params.id!);
     if (!found) { sendError(res, 404, 'not_found', `No rule ${params.id} here.`); return; }
-    const change = editRule(found.ref, params.id!, { text, headline: headlineFrom(text) }, { by: 'owner', conversation: 'card', owner: true });
+    const change = editRule(found.ref, found.rec.id, { text, headline: headlineFrom(text) }, { by: 'owner', conversation: 'card', owner: true });
     // Saving the words it already has writes nothing: the card stays as it is.
     if (!change.ok && change.unchanged) { sendJson(res, 200, { card: learnedCardFacts(change.unchanged, found.replacedHeadline, null, found.replacedView) }); return; }
     if (!change.ok) { sendError(res, 409, 'refused', change.reason); return; }

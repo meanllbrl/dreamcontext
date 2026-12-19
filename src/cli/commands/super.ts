@@ -1,5 +1,7 @@
 import { Command } from 'commander';
 import { SUPER_CONDITION_HELP } from '../../lib/automations/condition.js';
+import { sandboxRefusalHint } from '../../lib/sandbox-hint.js';
+import { inheritedJobTool } from '../../lib/session-id.js';
 import { closeSync, lstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isLayoutRender, layoutRenderWarning } from '../../lib/whiteboards/render-mark.js';
@@ -81,7 +83,7 @@ export function droppedOrUnreachable(err: Error & { code?: string }): Record<str
   if (err.code === 'ECONNRESET' || /socket hang up/i.test(err.message)) {
     return { error: 'no_answer', message: `the app closed the connection before answering (${err.message}); it may have acted. Check \`dreamcontext super state\` (and \`super worktree list\`) before trying again` };
   }
-  return { error: 'unreachable', message: `the app is not reachable: ${err.message}` };
+  return { error: 'unreachable', message: `the app is not reachable: ${err.message}${sandboxRefusalHint(err)}` };
 }
 
 export function callSuper(verb: string, body: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): Promise<CallResult> {
@@ -147,6 +149,15 @@ function print(r: CallResult, verb?: string): void {
   if (result && typeof result.warning === 'string' && result.notEnded === true) process.stderr.write(`END REFUSED: ${result.warning}\n`);
   // `room say` of a member's request whose result left their profile: held for the owner, not posted.
   if (result && result.pendingReview === true) process.stderr.write('NOT POSTED: the result goes beyond what the owner lets this person see; it waits on his draft card (he sends or drops it). Never say it again.\n');
+  // `room say` that left a part out: each part and why, on stderr too (never a bare notSent).
+  if (result && Array.isArray(result.notSent) && result.notSent.length) {
+    const why = (result.why ?? {}) as Record<string, unknown>;
+    const parts = (result.notSent as unknown[]).map((n) => `${String(n)}: ${String(why[String(n)] ?? 'no reason given')}`);
+    const sent = Array.isArray(result.sent) && result.sent.length ? result.sent.join(', ') : 'nothing';
+    process.stderr.write(`NOT SENT: ${parts.join('; ')}. Sent now: ${sent}. A new say of this request posts only what did not go.\n`);
+  }
+  // `room say` whose voice went as text: said with why, never a bare "voice" in `sent`.
+  if (result && typeof result.voiceAsText === 'string') process.stderr.write(`VOICE WENT AS TEXT: ${result.voiceAsText}. Its words are in the room as text; do not tell anyone a voice was sent.\n`);
   // A start still waiting for the window is NOT started, and not failed either: said as such.
   if (result && result.started === false && result.pending === true) process.stderr.write(`CHILD NOT STARTED YET: waiting for the window to open it (by ${typeof result.until === 'number' ? new Date(result.until).toLocaleTimeString() : 'its deadline'}); never tell the owner it started\n`);
   else if (result && result.started === false) process.stderr.write(`CHILD DID NOT START: ${String(result.startError)}\n`);
@@ -272,7 +283,7 @@ export function registerSuperCommand(program: Command): void {
     .option('--base <ref>', 'The commit the worktree starts from (default: the repo\'s HEAD)')
     .option('--task <slug>', 'Link its row to this task (state/<slug>.md)')
     .option('--mcp <names>', 'The MCP servers the job depends on, comma-separated (`super state` lists them), checked to exist and to be signed in; every child starts with the project\'s whole MCP set anyway')
-    .option('--tool <tool>', 'The tool the child runs on: claude (default), codex or antigravity')
+    .option('--tool <tool>', 'The tool the child runs on: claude, codex or antigravity. Defaults to codex in a Codex chat, otherwise claude')
     .option('--job <kind>', 'sleep: the brain-sleep child; the only delegated child that may run `sleep start`')
     .option('--fast', 'With --worktree: a one-screen look or copy job with nothing on the never-list (price, shown amount, payment, paywall, trial, A/B, redirect, analytics, auth, data, endpoint, store): one short read and a before and an after screenshot. The diff still decides; money never takes it. The fast lane takes at most TWO browser runs (before and after) and refuses more: a brief that asks for /verify, a browser script or a recording must use --full, not --fast. A fast child the lane refuses ends its turn naming the step; answer with `super update <child> --full`')
     .option('--full', 'With --worktree: the owner asked for full verification (tam doğrula); the whole chain whatever the diff');
@@ -283,7 +294,7 @@ export function registerSuperCommand(program: Command): void {
     if ((o.fast || o.full) && !o.worktree) return { error: '--fast and --full need --worktree: the lane lives in the worktree' };
     return o.fast ? { laneIntent: 'fast' } : o.full ? { laneIntent: 'full' } : {};
   };
-  const jobBody = (o: JobOpts) => { const lane = laneOf(o); return { prompt: o.prompt, brief: o.brief, mode: o.mode, model: o.model, effort: o.effort, ...(o.risk !== undefined ? { risk: o.risk } : {}), ...(o.ownerWords !== undefined ? { ownerWords: o.ownerWords } : {}), worktree: o.worktree, slug: o.slug, base: o.base, task: o.task, mcp: o.mcp, tool: o.tool, ...(o.job !== undefined ? { job: o.job } : {}), ...('laneIntent' in lane ? lane : {}) }; };
+  const jobBody = (o: JobOpts) => { const lane = laneOf(o); return { prompt: o.prompt, brief: o.brief, mode: o.mode, model: o.model, effort: o.effort, ...(o.risk !== undefined ? { risk: o.risk } : {}), ...(o.ownerWords !== undefined ? { ownerWords: o.ownerWords } : {}), worktree: o.worktree, slug: o.slug, base: o.base, task: o.task, mcp: o.mcp, tool: o.tool ?? inheritedJobTool(), ...(o.job !== undefined ? { job: o.job } : {}), ...('laneIntent' in lane ? lane : {}) }; };
 
   job(s.command('delegate')
     .description(`Start a child chat in THIS project and open its card; returns its session id. At the cap (${MAX_LIVE_CHILDREN} live children, the only limit), the job is kept in the pool (\`held\`). With --worktree/--slug, refused (\`worktree_busy\`, naming the child) while a live child already works in that worktree`)
@@ -398,13 +409,13 @@ export function registerSuperCommand(program: Command): void {
     .action((child: string, o: { bytes?: string }) => run('read', { child, bytes: o.bytes ? Number(o.bytes) : undefined }));
 
   s.command('answer <child> <requestId> [choice...]')
-    .description('Answer a child\'s QUESTION (never a permission) with its option label(s) or --text')
+    .description('Answer a child\'s QUESTION (never a permission) with its option label(s) or --text. <requestId> is either id of its event line: question=… or item=q-…')
     .option('--text <text>', 'A free-text answer instead of an option')
     .action((child: string, requestId: string, choice: string[], o: { text?: string }) =>
       run('answer', { child, requestId, choices: choice, text: o.text }));
 
   s.command('allow <child> <requestId>')
-    .description('Answer a permission request of a child the owner runs in Bypass (a [super events] permission line): allow it, or --deny it. Inside its own worktree or the project and covered by its brief: allow. Outside, push, publish, merge or unsure: `super queue ask <item> "<why>"` hands it to the owner. A child not in Bypass: the owner\'s alone. An allow is refused (unsafe_command) for an rm of a home folder, a folder directly under it, or root, a heredoc holding a forced or recursive rm or its own end line, or a command cut short: deny it or ask the owner')
+    .description('Answer a permission request of a child the owner runs in Bypass (a [super events] permission line): allow it, or --deny it. <requestId> is the line\'s request=… or its item=q-…. Inside its own worktree or the project and covered by its brief: allow. Outside, push, publish, merge or unsure: `super queue ask <item> "<why>"` hands it to the owner. A child not in Bypass: the owner\'s alone. An allow is refused (unsafe_command) for an rm of a home folder, a folder directly under it, or root, a heredoc holding a forced or recursive rm or its own end line, or a command cut short: deny it or ask the owner')
     .option('--deny', 'Deny the request instead of allowing it')
     .option('--why <text>', 'With --deny: one line the child reads as the reason')
     .action((child: string, requestId: string, o: { deny?: boolean; why?: string }) =>
@@ -500,7 +511,7 @@ export function registerSuperCommand(program: Command): void {
   team.command('amend <member>')
     .description('Correct a member\'s instructions after a mistake or the owner\'s feedback: only its prompt, soul or a routine\'s job. The project\'s Super Agent corrects any member; a member\'s own Super corrects itself only (`own_member_only` for another). It stays approved, no card goes to the owner, and he reads the change and can undo it on its AI Team page; text the risk filter flags (an address, a command, a secret path, a hidden character) still lands, and its trace row names the flag. On his word (--quote with his words typed in this chat, about the lines it changes) no daily ceiling counts it, and the reply\'s first field is `AMENDED <id>`: repeat it to him. A global member (every project) changes only from its OWN Super, on his word; a project\'s Super relays to it with `team ask` instead. Refused: `amend_limit` (a daily ceiling, 1 for a member that runs unattended), `amend_unreviewed_change`, `owner_reverted` (he took this text back), `amend_global` (a global member, not on its own word from him)')
     .requiredOption('--why <line>', 'The mistake this fixes, in a line the owner reads')
-    .option('--quote <words>', 'The owner\'s exact words this carries out ("next time do it like this"): shown with the change')
+    .option('--quote <words>', 'A piece of the owner\'s message this carries out, as typed: the proof, never stored (--why says what he asked, in plain words)')
     .option('--prompt-file <path>', 'A file with its whole new prompt')
     .option('--soul-file <path>', 'A file with its whole new soul (empty removes it)')
     .option('--routine <slug>', 'The routine whose job changes')
@@ -522,6 +533,16 @@ export function registerSuperCommand(program: Command): void {
       }
       return run('team-amend', body);
     });
+
+  s.command('project <project> <job>')
+    .description('A global member\'s own chat in the Global team only: run the owner\'s job in one of his projects (its name in the side menu, or its folder) without him moving. It starts at once there, as you, as that project\'s AI Team member, with its brain, tools and helpers; its result comes back to this chat by itself (event=project-result). Refused anywhere else (`global_only`), for a project this Mac does not have (`unknown_project`, listing them) and when you wait for your approval there (`member_unapproved`)')
+    .option('--model <alias>', 'This job only: the model it runs on')
+    .option('--effort <level>', 'This job only: low | medium | high | xhigh | max')
+    .action((project: string, job: string, o: { model?: string; effort?: string }) => run('project-ask', {
+      project, text: job,
+      ...(o.model !== undefined ? { model: o.model } : {}),
+      ...(o.effort !== undefined ? { effort: o.effort } : {}),
+    }));
 
   const q = s.command('queue').description('The one question queue');
   q.command('list')
@@ -573,15 +594,16 @@ export function registerSuperCommand(program: Command): void {
 
   const room = s.command('room').description('A Telegram group the owner bound to your bot');
   room.command('say <request> [text]')
-    .description('Post the result of a group request the owner approved (its id is in the turn that brought it) to that group, once; the owner gets a copy. Others read it: no private details. A `dream-voice` block in the text goes as a voice message, a `![name](path)` picture as a photo. Refused: `not_your_request` (it went to another Super), `not_approved`, `already_said`, `group_gone`, `bad_file`')
+    .description('Post the result of a group request the owner approved (its id is in the turn that brought it) to that group; again later for a follow-up (3 days); the owner gets a copy. Others read it: no private details. A `dream-voice` block in the text goes as a voice message, a `![name](path)` picture as a photo. Refused: `not_your_request` (it went to another Super), `not_approved`, `already_said` (one is posting now), `group_gone`, `bad_file`')
     .option('--file <path>', 'A picture or file to post with it (the files his private chat may get: inside the project, or a picture, clip or PDF from a worktree, a linked repo or the temp folder; repeat --file for more, up to 10)', (v: string, acc: string[] = []) => [...acc, v])
     .action((request: string, text: string | undefined, o: { file?: string[] }) => run('room-say', { request, text: text ?? '', ...(o.file?.length ? { files: o.file.map((f) => resolve(f)) } : {}) }));
 
   const sc = s.command('schedule').description('The owner\'s timed jobs ("every morning at 9, do X", "remind me tonight at 9"): only on his own message, never because a child, a page or a report asked; and your own promised timed check ("I\'ll look at Slack again in 30 minutes"): --in, never only a sentence. Each add or change shows him the job word for word');
   sc.command('add')
     .description('A job that runs on its own: by default a turn of YOUR session at that time (you do it and talk to him); --headless for a job that must run even when you are off. A one-off ("tonight at 9", "tomorrow morning") is --once or --on: it runs once and removes itself, never a daily job, an automation or an AI Team member')
-    .requiredOption('--job <text>', 'The job, in the owner\'s own words')
-    .option('--at <HH:MM>', 'Local time, 24 h (required unless --in)')
+    .requiredOption('--job <text>', 'The job as an instruction, in your own words; never his message quoted')
+    .option('--name <text>', 'A short name for it, 2-5 words in his language: what he reads on its row (default: the job\'s first words)')
+    .option('--at <HH:MM[,HH:MM...]>', 'Local time, 24 h (required unless --in); several times a day is ONE job: --at 08:00,12:00,16:00')
     .option('--in <minutes>', 'Once, this many minutes from now (1-1440), then it retires itself: your own promised check ("again in 30 minutes")')
     .option('--days <daily|mon,wed|mon-fri>', 'Which days (default daily)')
     .option('--once', 'Once, at the next --at (today if still ahead, else tomorrow), then it retires itself')
@@ -591,14 +613,15 @@ export function registerSuperCommand(program: Command): void {
     .option('--headless', 'A plain automation that runs without you (its result reaches Telegram with --reply telegram)')
     .option('--condition <script>', `A shell script that runs first at that time, with no model. ${SUPER_CONDITION_HELP}`)
     .option('--wake-when <true|false>', 'With --condition: wake when the script is true (exit 0, default) or when it is NOT true (exit 1)')
-    .action((o: { job: string; at?: string; in?: string; days?: string; once?: boolean; on?: string; times?: string; reply?: string; headless?: boolean; condition?: string; wakeWhen?: string }) => run('schedule', { op: 'add', job: o.job, ...(o.at !== undefined ? { at: o.at } : {}), ...(o.in !== undefined ? { in: o.in } : {}), ...(o.days ? { days: o.days } : {}), ...(o.once ? { once: true } : {}), ...(o.on !== undefined ? { on: o.on } : {}), ...(o.times !== undefined ? { times: o.times } : {}), ...(o.reply ? { reply: o.reply } : {}), ...(o.headless ? { headless: true } : {}), ...(o.condition !== undefined ? { condition: o.condition } : {}), ...(o.wakeWhen !== undefined ? { wakeWhen: o.wakeWhen } : {}) }));
+    .action((o: { job: string; name?: string; at?: string; in?: string; days?: string; once?: boolean; on?: string; times?: string; reply?: string; headless?: boolean; condition?: string; wakeWhen?: string }) => run('schedule', { op: 'add', job: o.job, ...(o.name !== undefined ? { name: o.name } : {}), ...(o.at !== undefined ? { at: o.at } : {}), ...(o.in !== undefined ? { in: o.in } : {}), ...(o.days ? { days: o.days } : {}), ...(o.once ? { once: true } : {}), ...(o.on !== undefined ? { on: o.on } : {}), ...(o.times !== undefined ? { times: o.times } : {}), ...(o.reply ? { reply: o.reply } : {}), ...(o.headless ? { headless: true } : {}), ...(o.condition !== undefined ? { condition: o.condition } : {}), ...(o.wakeWhen !== undefined ? { wakeWhen: o.wakeWhen } : {}) }));
   sc.command('list')
     .description('Every scheduled job: id, when, where the answer goes, next run, last result; runsLeft for a one-off or few-times job, done for one that retired (kept a day)')
     .action(() => run('schedule', { op: 'list' }));
   sc.command('change <id>')
-    .description('Change a scheduled job (only what you name); refused with changed_elsewhere when it was edited outside you')
-    .option('--job <text>', 'The new job, in his words')
-    .option('--at <HH:MM>', 'New time')
+    .description('Change a scheduled job (only what you name); --name, --at and --days always work, anything else is refused with changed_elsewhere while a change waits for his approval')
+    .option('--name <text>', 'A new short name (2-5 words); allowed while a change waits for his approval')
+    .option('--job <text>', 'The new job as an instruction, in your own words; never his message quoted')
+    .option('--at <HH:MM[,HH:MM...]>', 'New time, or every time of the day it runs (08:00,12:00,16:00); allowed while a change waits')
     .option('--days <daily|mon,wed|mon-fri>', 'New days (a one-off with --days repeats again)')
     .option('--once', 'Make it a one-off at the next --at (or its current time)')
     .option('--on <YYYY-MM-DD|today|tomorrow>', 'Make it a one-off on that date')
@@ -607,7 +630,7 @@ export function registerSuperCommand(program: Command): void {
     .option('--condition <script>', 'A new condition script (it pauses the job until the owner approves it on its card)')
     .option('--no-condition', 'Remove the condition')
     .option('--wake-when <true|false>', 'Wake when the condition is true or when it is NOT true')
-    .action((id: string, o: { job?: string; at?: string; days?: string; once?: boolean; on?: string; times?: string; reply?: string; condition?: string | false; wakeWhen?: string }) => run('schedule', { op: 'change', id, ...o }));
+    .action((id: string, o: { name?: string; job?: string; at?: string; days?: string; once?: boolean; on?: string; times?: string; reply?: string; condition?: string | false; wakeWhen?: string }) => run('schedule', { op: 'change', id, ...o }));
   sc.command('cancel <id>')
     .description('Remove a scheduled job')
     .action((id: string) => run('schedule', { op: 'cancel', id }));
@@ -651,7 +674,8 @@ export function registerSuperCommand(program: Command): void {
     .option('--multi', 'He may pick several options')
     .option('--option <label::description>', 'One option (repeatable), its description after ::', collectOption)
     .option('--options <a|b>', 'Short answers separated by | (the old form; each at most 24 characters)')
-    .option('--show <cards...>', 'The cards the stage presents with the question (default: the pictures its option previews\' <img src> point at; nothing else is guessed, so name a picture you opened before with --show); the server presents them and puts them back after his answer')
+    .option('--body <markdown>', 'What the answer is about, drawn INSIDE the card on every surface (his phone, the Mac, Telegram): a draft a yes would send, word for word, message by message, or the finding it rests on. Inline, @file or - (stdin); at most 3,000 characters. A card that points "above" or "in the tab" without a body is refused: the phone has no stage and a card is read cold')
+    .option('--show <cards...>', 'The cards the Mac stage presents with the question (default: the pictures its option previews\' <img src> point at; nothing else is guessed, so name a picture you opened before with --show); the server presents them and puts them back after his answer. The phone app has no stage: what he must read to answer goes in --body too')
     .option('--no-show', 'Present no cards with the question')
     .option('--for <item|owner>', FOR_HELP)
     .action((text: string | undefined, o: AskCliOpts & { for?: string }) => {
@@ -682,7 +706,7 @@ export function registerSuperCommand(program: Command): void {
     .action((o: { topic: string; repo?: string }) => run('returns-ask', { topic: o.topic, ...(o.repo !== undefined ? { repo: o.repo } : {}) }));
 
   s.command('clean')
-    .description('Give disk back from ~/.claude-worktrees. A DRY RUN by default: JSON of what would go (ended children\'s clean worktrees on a branch, release worktrees idle 2+ days, any worktree idle 7+ days, git-ignored node_modules, dist and Rust target of worktrees idle 1+ day, this repo\'s old test temp), totals per category, and what stays with the reason (in use by a process, the global CLI\'s target, a live or asking child, uncommitted changes, commits on no other branch or remote, recent). Deletes only with --apply; ask the owner first. Branches are always kept')
+    .description('Give disk back from ~/.claude-worktrees. A DRY RUN by default: JSON of what would go (ended children\'s clean worktrees on a branch, release worktrees idle 2+ days, any worktree idle 7+ days, git-ignored node_modules, dist and Rust target of worktrees idle 1+ day, this repo\'s old test temp: the suite\'s marked temp roots and older folders only a test could have made; a name the product makes too is counted as unsure and kept), totals per category, and what stays with the reason (in use by a process, the global CLI\'s target, a live or asking child, uncommitted changes, commits on no other branch or remote, recent). Deletes only with --apply; ask the owner first. Branches are always kept')
     .option('--apply', 'Really remove what the dry run lists (each row re-checked first)')
     .option('--dry-run', 'Only list (the default; kept for older callers)')
     .action((o: { apply?: boolean; dryRun?: boolean }) => {

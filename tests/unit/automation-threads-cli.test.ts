@@ -144,6 +144,10 @@ describe('automations post — attachments stay inside the brain', () => {
   });
 
   it('attaches brain-relative paths, repeatably', async () => {
+    mkdirSync(join(contextRoot, 'automations', 'output', 'digest'), { recursive: true });
+    mkdirSync(join(contextRoot, 'knowledge'), { recursive: true });
+    writeFileSync(join(contextRoot, 'automations', 'output', 'digest', '2026-09-20.md'), '# report\n', 'utf-8');
+    writeFileSync(join(contextRoot, 'knowledge', 'wau.md'), '# wau\n', 'utf-8');
     await run([
       'automations', 'post', 'digest', 'the report',
       '--file', 'automations/output/digest/2026-09-20.md',
@@ -159,6 +163,13 @@ describe('automations post — attachments stay inside the brain', () => {
     const { code, out } = await run(['automations', 'post', 'digest', 'look at this', '--file', '../secret.md']);
     expect(code).toBe(1);
     expect(out).toContain('outside the brain');
+    expect(readThread(contextRoot, 'digest')).toEqual([]);
+  });
+
+  it('refuses a file that is not there, rather than listing it as attached', async () => {
+    const { code, out } = await run(['automations', 'post', 'digest', 'the report', '--file', 'tmp/rapor.pdf']);
+    expect(code).toBe(1);
+    expect(out).toContain('No such file: tmp/rapor.pdf');
     expect(readThread(contextRoot, 'digest')).toEqual([]);
   });
 

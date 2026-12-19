@@ -118,8 +118,17 @@ describe('machine-written turns are counted, never shown as the owner\'s', () =>
     expect(r.machine).toEqual({ 'repeat of the previous turn': 1, 'task notification': 1, 'super events': 1 });
   });
 
+  it('does not charge machine recaps or notices against the owner text budget', () => {
+    expect(cleanTurn('[super recap] item=q-1 children=40\n' + 'x'.repeat(12000))).toEqual({ machine: 'super recap' });
+    expect(cleanTurn('Tool loaded.')).toEqual({ machine: 'tool notice' });
+    expect(cleanTurn('[dreamcontext server] Not done yet')).toEqual({ machine: 'dreamcontext server' });
+    expect(cleanTurn('Explain [super recap]')).toEqual({ text: 'Explain [super recap]' });
+  });
+
   it('an unreadable transcript reads as no turns, never a throw', () => {
-    expect(readTypedTurns(join(dir, 'missing.jsonl'), null)).toEqual({ turns: [], machine: {} });
+    expect(readTypedTurns(join(dir, 'missing.jsonl'), null)).toEqual({
+      turns: [], machine: {}, problem: 'transcript could not be read',
+    });
   });
 
   it('turns since: the last consolidation that covered the session', () => {
@@ -207,16 +216,16 @@ describe('rendering and writing', () => {
 
   it('the facts switch whole prompt sections off (SL-14)', () => {
     const lines = factSwitches(packet().facts).join('\n');
-    expect(lines).toContain('sleep-tasks skips §2.5');
-    expect(lines).toContain('sleep-state skips Pass B.5');
-    expect(lines).toContain('sleep-product skips B7');
-    expect(lines).toContain('sleep-product skips B8');
+    expect(lines).toContain('Tasks skips §2.5');
+    expect(lines).toContain('State skips Pass B.5');
+    expect(lines).toContain('Product skips B7');
+    expect(lines).toContain('Product skips B8');
     expect(lines).toContain('skips grooming (d)');
     const multi = factSwitches({ ...packet().facts, people: 3, single_person: false, automation_outputs: 2, app_findings: 1, objectives: true }).join('\n');
-    expect(multi).toContain('sleep-tasks runs §2.5');
-    expect(multi).toContain('sleep-state runs Pass B.5');
+    expect(multi).toContain('Tasks runs §2.5');
+    expect(multi).toContain('State runs Pass B.5');
     // One person on the roster but a second git author: detection still runs.
-    expect(factSwitches({ ...packet().facts, git_authors: 2 }).join('\n')).toContain('sleep-state runs Pass B.5');
+    expect(factSwitches({ ...packet().facts, git_authors: 2 }).join('\n')).toContain('State runs Pass B.5');
     expect(multi).toContain('runs B7');
     expect(multi).toContain('runs B8');
   });

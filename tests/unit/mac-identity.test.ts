@@ -3,13 +3,13 @@
  * 0600 files written atomically, symlinks refused, an Ed25519 key that signs C1's strings.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPublicKey, verify } from 'node:crypto';
 import {
-  deleteEdgeRecord, deleteIdentity, EDGE_FILE, ensureIdentity, IDENTITY_FILE, macStoreDir, readEdgeRecord,
-  readIdentity, readStoreJson, writeEdgeRecord, writeStoreJson,
+  deleteEdgeRecord, deleteIdentity, EDGE_FILE, ensureIdentity, IDENTITY_FILE, IdentityUnreadableError, macStoreDir, readEdgeRecord,
+  readIdentity, readStoreJson, storeFileExists, writeEdgeRecord, writeStoreJson,
 } from '../../src/lib/handsfree/mac/identity.js';
 
 let home: string;
@@ -35,6 +35,25 @@ describe('identity.json', () => {
     const f = readStoreJson<{ v: 1; pub: string; priv: string }>(home, IDENTITY_FILE)!;
     writeStoreJson(home, IDENTITY_FILE, { ...f, pub: ensureIdentity(realpathSync(mkdtempSync(join(tmpdir(), 'dc-ident2-')))).pub });
     expect(readIdentity(home)).toBeNull();
+  });
+
+  it('an existing key that reads as nothing is never replaced (the key IS the address)', () => {
+    ensureIdentity(home);
+    const p = join(macStoreDir(home), IDENTITY_FILE);
+    // A tampered or torn file: readIdentity says null, but a new key would mean a new address.
+    writeFileSync(p, '{"v":1,"pub":"x","priv":"y"}');
+    expect(readIdentity(home)).toBeNull();
+    expect(storeFileExists(home, IDENTITY_FILE)).toBe(true);
+    expect(() => ensureIdentity(home)).toThrow(IdentityUnreadableError);
+    expect(readFileSync(p, 'utf8')).toBe('{"v":1,"pub":"x","priv":"y"}');
+    expect(readdirSync(macStoreDir(home)).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+    if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+      rmSync(p);
+      const id = ensureIdentity(home);
+      chmodSync(p, 0o000);
+      try { expect(() => ensureIdentity(home)).toThrow(IdentityUnreadableError); } finally { chmodSync(p, 0o600); }
+      expect(readIdentity(home)?.pub).toBe(id.pub);
+    }
   });
 
   it('deleteIdentity removes only the identity', () => {

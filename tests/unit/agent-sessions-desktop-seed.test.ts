@@ -47,6 +47,11 @@ describe('desktopSeed (pure)', () => {
     expect(desktopSeed(saved as never, { enabled: false, session: null })[0]).toMatchObject({ sessionId: 'id-1', tool: 'codex' });
   });
 
+  it('a Codex tab carries its model too, so the phone names it (was "opus", owner 2026-12-18)', () => {
+    const saved = { sessions: [{ title: 'c', bypass: false, minimized: false, size: 1, sessionId: 'id-1', kind: 'chat', pane: 0, tool: 'codex', model: 'gpt-6.3-astra' }] };
+    expect(desktopSeed(saved as never, { enabled: false, session: null })[0]).toMatchObject({ tool: 'codex', model: 'gpt-6.3-astra' });
+  });
+
   it('chat and agent tabs with a conversation, narrowed; never a terminal, an automation or the Super', () => {
     expect(desktopSeed(DESKTOP as never, { enabled: false, session: SUPER })).toEqual([
       { title: 'Plan', sessionId: A, pane: 0, kind: 'chat', bypass: false, active: true },

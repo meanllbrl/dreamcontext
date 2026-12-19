@@ -22,8 +22,12 @@ neither in the set nor on the script's `IGNORE` list.
 
 ## The receipt
 
-`RECEIPT.json` is written by the private exam's gate (`vite-node --script scripts/memory-eval/bench/gate.ts
---candidate .`). It is written on the owner's Mac, which holds the exam store
+`RECEIPT.json` is written by the private exam's gate. Run it as
+`dreamcontext builder heavy --detach -- npx vite-node --script scripts/memory-eval/bench/gate.ts --candidate . --confirm`
+and follow it with `dreamcontext builder heavy --wait <id>` (without `--confirm` it only prints the
+estimate). It takes about an hour; the gate declares its own 150-minute ceiling in its head, and a run
+cut off anyway resumes from `<store>/gate-journal/` when the same command is run again on the same
+commit (the receipt's `spendUsd` then counts the last start only). It is written on the owner's Mac, which holds the exam store
 (`~/.dreamcontext/eval-frozen/bench-202611/`). The gate builds the candidate tree. It then runs the exam's
 train-only gate slice against the build the owner runs today, and writes two files:
 

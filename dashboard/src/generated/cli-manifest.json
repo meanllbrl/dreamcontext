@@ -134,7 +134,7 @@
     },
     {
       "path": "agents rate",
-      "desc": "Rate a member, 1-5 stars, with an optional note that becomes a lesson. Rate one of its finished runs (--run, or --last: its newest; with --quote, the newest one that ended before the quoted words were said), one reply of its chat (--chat), or the member in general, tied to no job (--general). From an agent session it needs --quote with the owner's exact words, and one quote rates one thing. After the Super asked him about a job (its event line said rate=ask run=<key>), --run <key> takes his answer from this conversation since that ask, so a one-word answer (\"Dört.\") is his words. --judged (agent session, with --quote and --run): the stars are your reading of his correction; on a run he rated himself his stars stay (kept_owner_stars). A note from an agent on a run that already has his note is kept beside it as a correction, never in its place. --move <key> --to <general|chat:<session>#<ms>|<source>::<runId>> moves a rating he gave the wrong job (his own terminal only).",
+      "desc": "Rate a member, 1-5 stars, with an optional note that becomes a lesson. Rate one of its finished runs (--run, or --last: its newest; with --quote, the newest one that ended before the quoted words were said), one reply of its chat (--chat), or the member in general, tied to no job (--general). From an agent session it needs --quote with a piece of the owner's message as typed (the proof, never stored; --note says why, in your words), and one quote rates one thing. After the Super asked him about a job (its event line said rate=ask run=<key>), --run <key> takes his answer from this conversation since that ask, so a one-word answer (\"Dört.\") is his words. --judged (agent session, with --quote and --run): the stars are your reading of his correction; on a run he rated himself his stars stay (kept_owner_stars). A note from an agent on a run that already has his note is kept beside it as a correction, never in its place. --move <key> --to <general|chat:<session>#<ms>|<source>::<runId>> moves a rating he gave the wrong job (his own terminal only).",
       "args": [
         "<member>"
       ],
@@ -223,6 +223,11 @@
       "args": [
         "<member>"
       ]
+    },
+    {
+      "path": "agents scorecard gists",
+      "desc": "",
+      "args": []
     },
     {
       "path": "agents scorecard goal",
@@ -731,7 +736,7 @@
     },
     {
       "path": "apps widget",
-      "desc": "The app's phone widgets: status (default; each widget's state and warnings) or off (all, or one with --id). Sending one to the phone is the owner's click on the app's card",
+      "desc": "The app's phone widgets: status (default; each widget's state and warnings) or off (all, or one with --id). Adding one is the owner's tap: the app's card on the Mac, or + on the phone app's Widgets tab (a long press there sizes, moves, puts it on the iPhone Home Screen or removes it)",
       "args": [
         "<slug>",
         "[what]"
@@ -970,7 +975,7 @@
     },
     {
       "path": "automations",
-      "desc": "Scheduled headless claude runs — user-authored, ships fully disabled until installed and approved",
+      "desc": "Scheduled and on-call agent runs",
       "args": [],
       "group": true
     },
@@ -1009,8 +1014,11 @@
         "--at",
         "--mode",
         "--photo",
+        "--tool",
+        "--account",
         "--model",
         "--effort",
+        "--post",
         "--timeout",
         "--catchup",
         "--prompt-file",
@@ -1042,7 +1050,10 @@
         "--app-tools",
         "--condition",
         "--wake-when",
-        "--agent"
+        "--agent",
+        "--model",
+        "--effort",
+        "--post"
       ]
     },
     {
@@ -1185,7 +1196,7 @@
     },
     {
       "path": "automations session",
-      "desc": "Show the claude session a run actually had — its turns, tool calls, and errors",
+      "desc": "Show the session for a run, including turns, tool calls and errors",
       "args": [
         "<slug>"
       ],
@@ -1287,6 +1298,11 @@
       "desc": "Cloud collaboration — sync the whole project (code + brain) to your GitHub origin",
       "args": [],
       "group": true
+    },
+    {
+      "path": "brain adopt",
+      "desc": "Make THIS folder the brain's home for outward syncs (after you moved the project on purpose; a copy never syncs on its own)",
+      "args": []
     },
     {
       "path": "brain disable",
@@ -1414,6 +1430,7 @@
         "--tail",
         "--wait",
         "--max-run",
+        "--cancel",
         "--run-id"
       ]
     },
@@ -1857,11 +1874,12 @@
     },
     {
       "path": "core releases list",
-      "desc": "List recent releases",
+      "desc": "List the latest releases (default 5); older ones by --grep or `core releases show <version>`",
       "args": [],
       "valueFlags": [
         "-n",
-        "--count"
+        "--count",
+        "--grep"
       ]
     },
     {
@@ -2153,11 +2171,12 @@
     },
     {
       "path": "design flow create",
-      "desc": "A new flow board taking its theme from the system (refused without a system)",
+      "desc": "A new flow board taking its theme from the system, as a section of a design (refused without a system)",
       "args": [
         "<name>"
       ],
       "valueFlags": [
+        "--design",
         "--lang"
       ]
     },
@@ -2177,33 +2196,51 @@
     },
     {
       "path": "design link add",
-      "desc": "Make an element of a screen lead to another screen: selector #id, .class, tag, [attr=value] or text=<its text>; target <screen>, <screen>:<variant>, <flow>/<screen> or back",
+      "desc": "Make an element lead to a screen, checked first (a target that is no screen is refused). On a flow screen: <flow> <screen> <selector> <target>; on a picture screen: <flow> <screen> <target> --area x,y,w,h; on a design system part (every screen using it follows): <system> <part> <selector> <flow>/<screen>, --variant <role> for a part whose roles lead to different pages. Selector #id, .class, tag, [attr=value] or text=<its text>; target <screen>, <screen>:<variant>, <flow>/<screen> or back",
       "args": [
-        "<flow>",
-        "<screen>",
-        "<selector>",
-        "<target>"
+        "<board>",
+        "<master>",
+        "<selectorOrTarget>",
+        "[target]"
       ],
       "valueFlags": [
+        "--area",
+        "--layout",
+        "--variant",
+        "--item",
         "--nth"
       ]
     },
     {
+      "path": "design link rm",
+      "desc": "Remove a link area of a picture screen (its number, as design links lists them)",
+      "args": [
+        "<flow>",
+        "<screen>"
+      ],
+      "valueFlags": [
+        "--area",
+        "--layout"
+      ]
+    },
+    {
       "path": "design links",
-      "desc": "Every screen's prototype links (data-go) and where each leads; broken ones first",
+      "desc": "Every screen's prototype links (data-go) and where each leads, broken ones first; a picture screen's link areas by number and box (design link rm --area <n>)",
       "args": [
         "[flow]"
       ]
     },
     {
       "path": "design master",
-      "desc": "Upsert a master from an HTML file. One name: the design system (atoms, molecules, organisms). Board + name: that flow (screens). A reusable part is refused on a flow",
+      "desc": "Upsert a master from an HTML file. One name: the design system (atoms, molecules, organisms). Board + name: that flow (screens). A reusable part is refused on a flow. A capture of the real app is a picture screen: --picture",
       "args": [
         "<boardOrName>",
         "[name]"
       ],
       "valueFlags": [
         "--file",
+        "--picture",
+        "--picture-dark",
         "--level",
         "--ux",
         "--title",
@@ -2214,16 +2251,26 @@
       ]
     },
     {
+      "path": "design nav",
+      "desc": "Mark a design system part as navigation (tab bar, side menu, in-page tabs, back header): design status reports it while it leads nowhere; --clear unmarks it",
+      "args": [
+        "<part>"
+      ]
+    },
+    {
       "path": "design repair",
       "desc": "Give every design board (kind: design) that lost or never had its place (system or flow) that place in writing, as the Design tab already reads it; only adds the key, never deletes",
       "args": []
     },
     {
       "path": "design role",
-      "desc": "Give an existing board its place: system (refused when the project has one) or flow (takes the system's theme)",
+      "desc": "Give an existing board its place: system (refused when the project has one) or flow (takes the system's theme; a section of a design)",
       "args": [
         "<board>",
         "<role>"
+      ],
+      "valueFlags": [
+        "--design"
       ]
     },
     {
@@ -2339,7 +2386,7 @@
     },
     {
       "path": "embed",
-      "desc": "EXPERIMENTAL: manage the local embedding index used by hybrid recall",
+      "desc": "Manage the local embedding index the near-duplicate checks use",
       "args": [],
       "group": true
     },
@@ -2365,7 +2412,10 @@
     {
       "path": "embed refresh",
       "desc": "Bring the embedding index up to date with the corpus (embeds only changed chunks)",
-      "args": []
+      "args": [],
+      "valueFlags": [
+        "--claim"
+      ]
     },
     {
       "path": "embed status",
@@ -2560,6 +2610,13 @@
       ]
     },
     {
+      "path": "guide",
+      "desc": "What the memory says for an event path, before the work: rules in full, longer files as one line; words after the path narrow the longer files (e.g. guide design/ui, guide engineering/release beta)",
+      "args": [
+        "[args...]"
+      ]
+    },
+    {
       "path": "handsfree",
       "desc": "Hands-free mode: drive this laptop's sessions from your phone (Mac mode)",
       "args": [],
@@ -2725,6 +2782,14 @@
     {
       "path": "hook pre-tool-use",
       "desc": "Gate default sub-agents and heavy shell steps (called by Claude Code PreToolUse hook)",
+      "args": [],
+      "valueFlags": [
+        "--format"
+      ]
+    },
+    {
+      "path": "hook read-note",
+      "desc": "Add a long brain file's heading list to a whole Read of it (called by Claude Code PreToolUse, matcher Read)",
       "args": [],
       "valueFlags": [
         "--format"
@@ -3153,6 +3218,8 @@
       "group": true,
       "valueFlags": [
         "--scope",
+        "--asked",
+        "--from",
         "--quote",
         "--headline",
         "--says",
@@ -3163,7 +3230,13 @@
         "--supersedes",
         "--doc",
         "--member",
-        "--by"
+        "--by",
+        "--rating",
+        "--paths",
+        "--key",
+        "--load-when",
+        "--contradicts",
+        "--run"
       ]
     },
     {
@@ -3192,9 +3265,17 @@
         "--scope",
         "--member",
         "--base",
+        "--asked",
+        "--from",
         "--quote",
         "--why",
-        "--by"
+        "--by",
+        "--paths",
+        "--severity",
+        "--key",
+        "--load-when",
+        "--for",
+        "--run"
       ]
     },
     {
@@ -3232,6 +3313,17 @@
       "desc": "Every change of a rule, newest first: old -> new, why and his words",
       "args": [
         "<id>"
+      ]
+    },
+    {
+      "path": "learn move",
+      "desc": "Move a rule to another layer, keeping its id and his words (project, person, person-global)",
+      "args": [
+        "<id>"
+      ],
+      "valueFlags": [
+        "--to",
+        "--run"
       ]
     },
     {
@@ -3845,9 +3937,20 @@
     },
     {
       "path": "memory",
-      "desc": "Search and explore the project corpus (knowledge, features, tasks, memory)",
+      "desc": "Search and explore the project corpus (knowledge, features, tasks, memory); write what you learn as live records",
       "args": [],
       "group": true
+    },
+    {
+      "path": "memory dedupe",
+      "desc": "Remove a bullet whose principle a rule already holds (one home per principle; undo restores it)",
+      "args": [
+        "<bullet>"
+      ],
+      "valueFlags": [
+        "--keep",
+        "--run"
+      ]
     },
     {
       "path": "memory delete",
@@ -3857,12 +3960,46 @@
       ]
     },
     {
+      "path": "memory index",
+      "desc": "List every memory as one record (bullets, rules, files) with its event paths, type and scope",
+      "args": [],
+      "valueFlags": [
+        "--path",
+        "--type"
+      ]
+    },
+    {
       "path": "memory list",
       "desc": "List all docs in the memory corpus (every channel, or a --types subset)",
       "args": [],
       "valueFlags": [
         "--types",
         "--level"
+      ]
+    },
+    {
+      "path": "memory migrate",
+      "desc": "The first tagging pass with no agent: classify, move his clearly personal rules, dedupe; one run, one undo",
+      "args": [],
+      "valueFlags": [
+        "--run"
+      ]
+    },
+    {
+      "path": "memory raise",
+      "desc": "Take an alert left for you to ask about it in this chat (held while this chat is open)",
+      "args": [
+        "<id>"
+      ]
+    },
+    {
+      "path": "memory read",
+      "desc": "Read a brain file by its headings: no --sections lists them (line range, size); --sections \"A|B\" prints only those",
+      "args": [
+        "<file>"
+      ],
+      "valueFlags": [
+        "--sections"
       ]
     },
     {
@@ -3894,9 +4031,39 @@
       ]
     },
     {
+      "path": "memory resolve",
+      "desc": "Close an alert: answered by its person, or done by an agent",
+      "args": [
+        "<id>"
+      ]
+    },
+    {
       "path": "memory status",
       "desc": "Show corpus size and breakdown by type and importance level",
       "args": []
+    },
+    {
+      "path": "memory tag",
+      "desc": "Tag a bullet or file with the event paths it is loaded on (sleep's tagging pass)",
+      "args": [
+        "<id>"
+      ],
+      "valueFlags": [
+        "--paths",
+        "--severity",
+        "--links",
+        "--run"
+      ]
+    },
+    {
+      "path": "memory undo",
+      "desc": "Reverse one tagging run (or one item of it); later writes stay",
+      "args": [
+        "<run>"
+      ],
+      "valueFlags": [
+        "--item"
+      ]
     },
     {
       "path": "memory update",
@@ -3912,6 +4079,34 @@
         "-c",
         "--content",
         "--append"
+      ]
+    },
+    {
+      "path": "memory v2",
+      "desc": "The new memory (V2): see whether this project moved and what the move did",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "memory v2 status",
+      "desc": "Show this project's memory version and the move's report (read-only)",
+      "args": []
+    },
+    {
+      "path": "memory write",
+      "desc": "Write what you just learned (a fact, a decision, a changed value) as a live record, now",
+      "args": [
+        "<text...>"
+      ],
+      "valueFlags": [
+        "--kind",
+        "--paths",
+        "--supersedes",
+        "--because",
+        "--every",
+        "--for",
+        "--source",
+        "--scope"
       ]
     },
     {
@@ -4232,73 +4427,9 @@
     },
     {
       "path": "recall",
-      "desc": "Control memory recall mode (haiku / raw / hybrid / off)",
+      "desc": "Control memory recall mode (haiku / raw / off)",
       "args": [],
       "group": true
-    },
-    {
-      "path": "recall cloud",
-      "desc": "Opt-in cloud recall tiers (cloud-index, cloud): consent, key, index",
-      "args": [],
-      "group": true
-    },
-    {
-      "path": "recall cloud disable",
-      "desc": "Revoke consent for this vault; recall falls back to the local tier",
-      "args": []
-    },
-    {
-      "path": "recall cloud enable",
-      "desc": "Show what leaves this machine, then (at a terminal) enable the tier for this vault and set recall mode to hybrid",
-      "args": [
-        "<tier>"
-      ],
-      "valueFlags": [
-        "--rerank",
-        "--max-usd"
-      ]
-    },
-    {
-      "path": "recall cloud index",
-      "desc": "Build or refresh this vault's cloud index",
-      "args": [],
-      "valueFlags": [
-        "--max-usd"
-      ]
-    },
-    {
-      "path": "recall cloud key",
-      "desc": "Manage the recall API key (stored 0600; never printed)",
-      "args": [],
-      "group": true
-    },
-    {
-      "path": "recall cloud key clear",
-      "desc": "Remove the stored recall key",
-      "args": []
-    },
-    {
-      "path": "recall cloud key copy-voice",
-      "desc": "Copy the Voice OpenRouter key into cloud recall (at a terminal, after a confirm)",
-      "args": []
-    },
-    {
-      "path": "recall cloud key set",
-      "desc": "Store the key from a hidden prompt, or from an environment variable",
-      "args": [],
-      "valueFlags": [
-        "--from-env"
-      ]
-    },
-    {
-      "path": "recall cloud status",
-      "desc": "Show the tier, consent, key source, spend and index coverage (never the key)",
-      "args": []
-    },
-    {
-      "path": "recall hybrid",
-      "desc": "BM25 + dense embeddings on the vault tier; on Claude, Haiku then picks the files (no model call under Codex or Antigravity)",
-      "args": []
     },
     {
       "path": "recall off",
@@ -4539,7 +4670,7 @@
     },
     {
       "path": "sleep asks",
-      "desc": "Record where the owner's asks landed this cycle (sleep-tasks)",
+      "desc": "Record where the owner's asks landed this cycle (the sleep coordinator)",
       "args": [],
       "group": true
     },
@@ -4555,7 +4686,7 @@
     },
     {
       "path": "sleep auto",
-      "desc": "Background consolidation for THIS machine (off by default)",
+      "desc": "Background consolidation for THIS machine (on by default)",
       "args": [],
       "group": true
     },
@@ -4571,7 +4702,7 @@
     },
     {
       "path": "sleep auto on",
-      "desc": "Let this machine consolidate the brain in the background when debt is high",
+      "desc": "Let this machine consolidate the brain in the background when the sleep score reaches the trigger (on by default)",
       "args": [],
       "valueFlags": [
         "--trigger"
@@ -4579,7 +4710,7 @@
     },
     {
       "path": "sleep auto status",
-      "desc": "Show whether background sleep is armed, and any running job",
+      "desc": "Show whether background sleep is on, the score against its trigger, and any running job",
       "args": []
     },
     {
@@ -4591,8 +4722,36 @@
       ]
     },
     {
+      "path": "sleep check",
+      "desc": "The sleep checklist: items a sleep checks every so often",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "sleep check add",
+      "desc": "",
+      "args": [
+        "<text...>"
+      ],
+      "valueFlags": [
+        "--every"
+      ]
+    },
+    {
+      "path": "sleep check list",
+      "desc": "",
+      "args": []
+    },
+    {
+      "path": "sleep check remove",
+      "desc": "",
+      "args": [
+        "<id>"
+      ]
+    },
+    {
       "path": "sleep config",
-      "desc": "Show this brain's sleep settings (debt thresholds, specialist models, task cap)",
+      "desc": "Show this brain's sleep settings (debt thresholds, the coordinator's model, task cap)",
       "args": [],
       "group": true
     },
@@ -4613,7 +4772,7 @@
     },
     {
       "path": "sleep debt",
-      "desc": "Output current debt number (for programmatic use)",
+      "desc": "Output current debt number (for programmatic use); --score prints the sleep score instead",
       "args": []
     },
     {
@@ -4624,7 +4783,10 @@
       ],
       "valueFlags": [
         "--flag",
-        "--asks"
+        "--asks",
+        "--checked",
+        "--alert",
+        "--agent-alert"
       ]
     },
     {
@@ -4677,7 +4839,7 @@
     },
     {
       "path": "sleep eval run",
-      "desc": "Replay every round through the sleep-tasks specialist, one at a time, each in its own scratch vault",
+      "desc": "Replay every round through the sleep coordinator, one at a time, each in its own scratch vault",
       "args": [],
       "valueFlags": [
         "--rounds",
@@ -4702,7 +4864,7 @@
     },
     {
       "path": "sleep flag",
-      "desc": "Record a recurring problem this cycle observed (specialists run this themselves; sleep done reads it)",
+      "desc": "Record a recurring problem this cycle observed (the sleep coordinator runs this itself; sleep done reads it)",
       "args": [],
       "group": true
     },
@@ -4878,7 +5040,8 @@
         "--entry",
         "--timeline",
         "--home",
-        "--tags"
+        "--tags",
+        "--moved-to"
       ]
     },
     {
@@ -4955,7 +5118,7 @@
     },
     {
       "path": "super allow",
-      "desc": "Answer a permission request of a child the owner runs in Bypass (a [super events] permission line): allow it, or --deny it. Inside its own worktree or the project and covered by its brief: allow. Outside, push, publish, merge or unsure: `super queue ask <item> \"<why>\"` hands it to the owner. A child not in Bypass: the owner's alone. An allow is refused (unsafe_command) for an rm of a home folder, a folder directly under it, or root, a heredoc holding a forced or recursive rm or its own end line, or a command cut short: deny it or ask the owner",
+      "desc": "Answer a permission request of a child the owner runs in Bypass (a [super events] permission line): allow it, or --deny it. <requestId> is the line's request=… or its item=q-…. Inside its own worktree or the project and covered by its brief: allow. Outside, push, publish, merge or unsure: `super queue ask <item> \"<why>\"` hands it to the owner. A child not in Bypass: the owner's alone. An allow is refused (unsafe_command) for an rm of a home folder, a folder directly under it, or root, a heredoc holding a forced or recursive rm or its own end line, or a command cut short: deny it or ask the owner",
       "args": [
         "<child>",
         "<requestId>"
@@ -4966,7 +5129,7 @@
     },
     {
       "path": "super answer",
-      "desc": "Answer a child's QUESTION (never a permission) with its option label(s) or --text",
+      "desc": "Answer a child's QUESTION (never a permission) with its option label(s) or --text. <requestId> is either id of its event line: question=… or item=q-…",
       "args": [
         "<child>",
         "<requestId>",
@@ -4989,6 +5152,7 @@
         "--header",
         "--option",
         "--options",
+        "--body",
         "--show",
         "--for"
       ]
@@ -5006,7 +5170,7 @@
     },
     {
       "path": "super clean",
-      "desc": "Give disk back from ~/.claude-worktrees. A DRY RUN by default: JSON of what would go (ended children's clean worktrees on a branch, release worktrees idle 2+ days, any worktree idle 7+ days, git-ignored node_modules, dist and Rust target of worktrees idle 1+ day, this repo's old test temp), totals per category, and what stays with the reason (in use by a process, the global CLI's target, a live or asking child, uncommitted changes, commits on no other branch or remote, recent). Deletes only with --apply; ask the owner first. Branches are always kept",
+      "desc": "Give disk back from ~/.claude-worktrees. A DRY RUN by default: JSON of what would go (ended children's clean worktrees on a branch, release worktrees idle 2+ days, any worktree idle 7+ days, git-ignored node_modules, dist and Rust target of worktrees idle 1+ day, this repo's old test temp: the suite's marked temp roots and older folders only a test could have made; a name the product makes too is counted as unsure and kept), totals per category, and what stays with the reason (in use by a process, the global CLI's target, a live or asking child, uncommitted changes, commits on no other branch or remote, recent). Deletes only with --apply; ask the owner first. Branches are always kept",
       "args": []
     },
     {
@@ -5250,6 +5414,18 @@
       ]
     },
     {
+      "path": "super project",
+      "desc": "A global member's own chat in the Global team only: run the owner's job in one of his projects (its name in the side menu, or its folder) without him moving. It starts at once there, as you, as that project's AI Team member, with its brain, tools and helpers; its result comes back to this chat by itself (event=project-result). Refused anywhere else (`global_only`), for a project this Mac does not have (`unknown_project`, listing them) and when you wait for your approval there (`member_unapproved`)",
+      "args": [
+        "<project>",
+        "<job>"
+      ],
+      "valueFlags": [
+        "--model",
+        "--effort"
+      ]
+    },
+    {
       "path": "super queue",
       "desc": "The one question queue",
       "args": [],
@@ -5358,7 +5534,7 @@
     },
     {
       "path": "super room say",
-      "desc": "Post the result of a group request the owner approved (its id is in the turn that brought it) to that group, once; the owner gets a copy. Others read it: no private details. A `dream-voice` block in the text goes as a voice message, a `![name](path)` picture as a photo. Refused: `not_your_request` (it went to another Super), `not_approved`, `already_said`, `group_gone`, `bad_file`",
+      "desc": "Post the result of a group request the owner approved (its id is in the turn that brought it) to that group; again later for a follow-up (3 days); the owner gets a copy. Others read it: no private details. A `dream-voice` block in the text goes as a voice message, a `![name](path)` picture as a photo. Refused: `not_your_request` (it went to another Super), `not_approved`, `already_said` (one is posting now), `group_gone`, `bad_file`",
       "args": [
         "<request>",
         "[text]"
@@ -6433,9 +6609,17 @@
     },
     {
       "path": "voice",
-      "desc": "Dictation from inside a chat: retranscribe a voice message that reads as nonsense (only from a dreamcontext chat)",
+      "desc": "Voice: speak text into an audio file with dreamcontext's own voice (speak), retranscribe a dictated message (retry)",
       "args": [],
       "group": true
+    },
+    {
+      "path": "voice model",
+      "desc": "Print the path of the whisper.cpp model on this machine (any quantised variant counts; the best one wins). Exit 1 with the one command that fixes it when none exists",
+      "args": [],
+      "valueFlags": [
+        "--id"
+      ]
     },
     {
       "path": "voice retry",
@@ -6445,6 +6629,17 @@
       ],
       "valueFlags": [
         "--language"
+      ]
+    },
+    {
+      "path": "voice speak",
+      "desc": "Turn text into an audio file (.mp3, .m4a, .ogg, .opus, .wav) with dreamcontext's own voice, the one the app reads aloud with. The ONE way to make a spoken summary or \"sesli anlat\" file: never macOS say, never a TTS API directly. Exit 1 with the reason when it cannot",
+      "args": [
+        "[text]"
+      ],
+      "valueFlags": [
+        "--out",
+        "--file"
       ]
     },
     {

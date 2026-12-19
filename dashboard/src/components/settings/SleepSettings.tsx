@@ -6,111 +6,62 @@ import { useInstantSave, SaveMark } from './useInstantSave';
 import {
   useConfig,
   useUpdateConfig,
-  SLEEP_SPECIALISTS,
+  SLEEP_AGENT,
   SLEEP_MODEL_OPTIONS,
   SLEEP_EFFORT_OPTIONS,
+  sleepModelPatch,
+  sleepModelView,
   useSleepSpecialistDefaults,
-  type SleepSpecialist,
 } from '../../hooks/useConfig';
-import { useSleep, sleepThresholds, DEFAULT_SLEEP_THRESHOLDS } from '../../hooks/useSleep';
-import { useAutoSleep, useSetAutoSleep, useCancelAutoSleep, type AutoSleepTrigger } from '../../hooks/useAutoSleep';
+import { useAutoSleep, useSetAutoSleep, useCancelAutoSleep, DEFAULT_SLEEP_TRIGGER } from '../../hooks/useAutoSleep';
 import { Toggle } from './SettingRow';
 import { useAgentModelConfig } from '../../hooks/useAgentCapabilities';
 import { modelFamily, servedModelChoices } from '../../lib/agentComposer';
+import { useMemoryVersionNumber } from '../../memory-v1/version';
+import { SleepSettingsV1 } from './SleepSettingsV1';
 import './SleepSettings.css';
 
 /**
- * Settings › Sleep — the per-brain sleep tuning that used to be constants in
- * `src/lib/sleep-consolidation.ts` and hardcoded `model:` lines in the sleep agent
- * files.
+ * Settings › Sleep on either memory (plan hafiza-v2-ayar, lane C): a V1 project sees 8a99127b4's
+ * screen (SleepSettingsV1.tsx), a V2 project the one below.
+ */
+export function SleepSettings({ modelRow }: { modelRow?: JSX.Element } = {}): JSX.Element {
+  return useMemoryVersionNumber() === 2 ? <SleepSettingsV2 modelRow={modelRow} /> : <SleepSettingsV1 modelRow={modelRow} />;
+}
+
+/**
+ * Settings › Sleep (D20): background sleep is on by default; one number says when a sleep starts
+ * ("Sleep when the score reaches", default 100). The old debt ladder and its consent banner are
+ * gone: the score is computed from unreviewed work, and the bar's bands are fixed shares of it.
  *
- * Two things this screen is careful about:
- *
- *  - The ladder is validated BEFORE it is sent. A non-monotonic set is discarded
- *    WHOLE by the reader (never half-applied), so letting someone save one would
- *    mean a saved setting that silently does nothing. The server refuses it too;
- *    this just means they find out while typing rather than after.
- *  - These values are BRAIN-level and ride to teammates in `.config.json`. The
- *    machine-local switches (background auto-sleep) are a separate block, added
- *    by Workstream C, and say so on screen.
+ * The filing cap is BRAIN-level and rides to teammates in `.config.json`; the background switch
+ * and its trigger are machine-local, and the screen says so.
  */
 
-type Level = 'drowsy' | 'sleepy' | 'mustSleep';
-const LEVELS: Level[] = ['drowsy', 'sleepy', 'mustSleep'];
-
-const THRESHOLD_MIN = 1;
-const THRESHOLD_MAX = 1000;
+const TRIGGER_MIN = 1;
+const TRIGGER_MAX = 1000;
 const CAP_MAX = 50;
-
-/** Strictly ascending, or the whole ladder is ignored — mirrors validateThresholdLadder. */
-function ladderViolation(t: Record<Level, number>): Level | null {
-  if (!(t.drowsy < t.sleepy)) return 'sleepy';
-  if (!(t.sleepy < t.mustSleep)) return 'mustSleep';
-  return null;
-}
 
 /** A sleep specialist runs on an exact id; Fable is a deliberate opt-out of this picker. */
 const sleepPick = (m: { id: string; resolvedId?: string | null; efforts?: string[] }): string | null =>
   m.resolvedId && modelFamily(m.resolvedId) !== 'fable' ? m.resolvedId : null;
 
 /**
- * `modelRow` (the Settings window, new layout): the specialists' model is chosen with one
- * chip in Models, so the per-specialist selects give way to that row. Classic passes nothing
- * and keeps its table.
+ * `modelRow` (the Settings window, new layout): the sleep model is chosen with one chip in
+ * Models, so the selects give way to that row. Classic passes nothing and keeps its two selects.
+ * Both read and write through `sleepModelView` / `sleepModelPatch`: one source, so the two screens
+ * always show the model the sleep actually runs on.
  */
-export function SleepSettings({ modelRow }: { modelRow?: JSX.Element } = {}): JSX.Element {
+export function SleepSettingsV2({ modelRow }: { modelRow?: JSX.Element } = {}): JSX.Element {
   const { t } = useI18n();
   // D11: the exact ids Claude Code names today (the constant is first paint only); a saved id stays.
   const served = useAgentModelConfig().data;
   const { data: config } = useConfig();
   const { data: shippedDefaults } = useSleepSpecialistDefaults();
-  const { data: sleep } = useSleep();
   const updateConfig = useUpdateConfig();
 
-  const thresholdsSave = useInstantSave();
   const capSave = useInstantSave();
   const specialistSave = useInstantSave();
-
-  // The RESOLVED ladder in force (the server derives it), so the fields show
-  // what is actually running rather than only what was overridden.
-  const live = sleepThresholds(sleep);
-  const overrides = config?.sleep?.thresholds ?? {};
-
-  // Local draft so a half-typed ladder doesn't fire a write on every keystroke.
-  const [draft, setDraft] = useState<Record<Level, string> | null>(null);
-  const current: Record<Level, number> = {
-    drowsy: live.drowsy, sleepy: live.sleepy, mustSleep: live.mustSleep,
-  };
-  const shown: Record<Level, string> = draft ?? {
-    drowsy: String(current.drowsy), sleepy: String(current.sleepy), mustSleep: String(current.mustSleep),
-  };
-
-  const parsed: Record<Level, number> = {
-    drowsy: Number(shown.drowsy), sleepy: Number(shown.sleepy), mustSleep: Number(shown.mustSleep),
-  };
-  const rangeBad = LEVELS.find(
-    (l) => !Number.isInteger(parsed[l]) || parsed[l] < THRESHOLD_MIN || parsed[l] > THRESHOLD_MAX,
-  );
-  const orderBad = rangeBad ? null : ladderViolation(parsed);
-  const invalid = rangeBad ?? orderBad;
-  const dirty = LEVELS.some((l) => parsed[l] !== current[l]);
-
-  const saveThresholds = () => {
-    if (invalid || !dirty) return;
-    void thresholdsSave.save(async () => {
-      await updateConfig.mutateAsync({
-        sleep: { thresholds: { drowsy: parsed.drowsy, sleepy: parsed.sleepy, mustSleep: parsed.mustSleep } },
-      });
-      setDraft(null);
-    });
-  };
-
-  const resetThresholds = () => {
-    void thresholdsSave.save(async () => {
-      await updateConfig.mutateAsync({ sleep: { thresholds: null } });
-      setDraft(null);
-    });
-  };
 
   const cap = config?.sleep?.maxNewTasksPerCycle ?? 5;
   const capOverridden = config?.sleep?.maxNewTasksPerCycle !== undefined;
@@ -120,125 +71,48 @@ export function SleepSettings({ modelRow }: { modelRow?: JSX.Element } = {}): JS
     void capSave.save(() => updateConfig.mutateAsync({ sleep: { maxNewTasksPerCycle: n } }));
   };
 
-  const setSpecialist = (name: SleepSpecialist, field: 'model' | 'effort', value: string) => {
-    void specialistSave.save(() =>
-      updateConfig.mutateAsync({
-        sleep: { specialists: { [name]: { [field]: value === '' ? null : value } } as never },
-      }),
-    );
+  const setModel = (field: 'model' | 'effort', value: string) => {
+    void specialistSave.save(() => updateConfig.mutateAsync(sleepModelPatch(field, value)));
   };
+  const cur = sleepModelView(config?.sleep);
+  // What the installed agent file declares: what "Package default" resolves to, named in the option.
+  const shipped = shippedDefaults?.[SLEEP_AGENT];
+  const defaultLabel = (v: string | null | undefined) =>
+    v ? `${t('settings.sleep.package_default')} (${v})` : t('settings.sleep.package_default');
+  const sleepLabel = t('shell.sw.models.sleep');
 
   return (
     <>
-      <SettingGroup title={t('settings.sleep.thresholds')} note={t('settings.sleep.thresholds_note')}>
-        <div className="sleep-thresholds">
-          {LEVELS.map((level) => (
-            <label key={level} className="sleep-threshold-field">
-              <span className="sleep-threshold-label">
-                {t(`settings.sleep.level.${level}`)}
-                {/* Name the default. The field always carries the value in force,
-                    so the input's placeholder never renders — a default nobody
-                    can see is one nobody can decide against. */}
-                <span className="sleep-threshold-mark">
-                  {overrides[level] !== undefined
-                    ? t('settings.sleep.overridden')
-                    : t('settings.sleep.is_default').replace('{n}', String(DEFAULT_SLEEP_THRESHOLDS[level]))}
-                </span>
-              </span>
-              <input
-                className={`settings-text-input sleep-threshold-input${invalid === level ? ' sleep-threshold-input--bad' : ''}`}
-                type="number"
-                inputMode="numeric"
-                min={THRESHOLD_MIN}
-                max={THRESHOLD_MAX}
-                value={shown[level]}
-                placeholder={String(DEFAULT_SLEEP_THRESHOLDS[level])}
-                aria-invalid={invalid === level}
-                onChange={(e) => setDraft({ ...shown, [level]: e.target.value })}
-                onBlur={saveThresholds}
-                onKeyDown={(e) => { if (e.key === 'Enter') saveThresholds(); }}
-              />
-            </label>
-          ))}
-        </div>
-
-        {invalid && (
-          <p className="settings-test-err" role="alert">
-            ✗ {rangeBad
-              ? t('settings.sleep.err_range')
-              : t('settings.sleep.err_order')}
-          </p>
-        )}
-
-        <p className="sleep-derived">
-          {t('settings.sleep.derived')
-            .replace('{deep}', String(Math.round(current.mustSleep * 1.5)))
-            .replace('{cooldown}', String(current.mustSleep * 2))}
-        </p>
-
-        <div className="sleep-actions">
-          <button
-            type="button"
-            className="settings-btn"
-            disabled={!dirty || !!invalid || thresholdsSave.state.kind === 'saving'}
-            onClick={saveThresholds}
-          >
-            {t('settings.sleep.apply')}
-          </button>
-          <button
-            type="button"
-            className="settings-btn settings-btn--quiet"
-            disabled={Object.keys(overrides).length === 0}
-            onClick={resetThresholds}
-          >
-            {t('settings.sleep.reset')}
-          </button>
-          <SaveMark state={thresholdsSave.state} />
-        </div>
-      </SettingGroup>
-
       {modelRow ?? (
       <SettingGroup title={t('settings.sleep.specialists')} note={t('settings.sleep.specialists_note')}>
         <div className="sleep-specialists">
-          {/* Column headers — two unlabelled dropdowns per row left you guessing
-              which was the model and which the effort. */}
+          {/* Column headers: two unlabelled dropdowns left you guessing which was which. */}
           <div className="sleep-specialist-row sleep-specialist-head" aria-hidden="true">
             <span />
             <span className="sleep-col-head">{t('settings.sleep.col_model')}</span>
             <span className="sleep-col-head">{t('settings.sleep.col_effort')}</span>
           </div>
-          {SLEEP_SPECIALISTS.map((name) => {
-            const o = config?.sleep?.specialists?.[name];
-            // What the installed agent file declares — what "Package default"
-            // actually resolves to. A default you cannot see is one you cannot
-            // reason about, which is why it is named in the option itself.
-            const shipped = shippedDefaults?.[name];
-            const defaultLabel = (v: string | null | undefined) =>
-              v ? `${t('settings.sleep.package_default')} (${v})` : t('settings.sleep.package_default');
-            return (
-              <div key={name} className="sleep-specialist-row">
-                <code className="sleep-specialist-name">{name}</code>
-                <select
-                  className={`settings-text-input sleep-specialist-select${o?.model ? ' sleep-specialist-select--set' : ''}`}
-                  aria-label={`${name} model`}
-                  value={o?.model ?? ''}
-                  onChange={(e) => setSpecialist(name, 'model', e.target.value)}
-                >
-                  <option value="">{defaultLabel(shipped?.model)}</option>
-                  {servedModelChoices(served, SLEEP_MODEL_OPTIONS, o?.model ?? '', sleepPick).map((m) => <option key={m} value={m}>{m}</option>)}
-                </select>
-                <select
-                  className={`settings-text-input sleep-specialist-select${o?.effort ? ' sleep-specialist-select--set' : ''}`}
-                  aria-label={`${name} effort`}
-                  value={o?.effort ?? ''}
-                  onChange={(e) => setSpecialist(name, 'effort', e.target.value)}
-                >
-                  <option value="">{defaultLabel(shipped?.effort)}</option>
-                  {SLEEP_EFFORT_OPTIONS.map((e) => <option key={e} value={e}>{e}</option>)}
-                </select>
-              </div>
-            );
-          })}
+          <div className="sleep-specialist-row">
+            <span className="sleep-specialist-name">{sleepLabel}</span>
+            <select
+              className={`settings-text-input sleep-specialist-select${cur.model ? ' sleep-specialist-select--set' : ''}`}
+              aria-label={`${sleepLabel}: ${t('settings.sleep.col_model')}`}
+              value={cur.model}
+              onChange={(e) => setModel('model', e.target.value)}
+            >
+              <option value="">{defaultLabel(shipped?.model)}</option>
+              {servedModelChoices(served, SLEEP_MODEL_OPTIONS, cur.model, sleepPick).map((m) => <option key={m} value={m}>{m}</option>)}
+            </select>
+            <select
+              className={`settings-text-input sleep-specialist-select${cur.effort ? ' sleep-specialist-select--set' : ''}`}
+              aria-label={`${sleepLabel}: ${t('settings.sleep.col_effort')}`}
+              value={cur.effort}
+              onChange={(e) => setModel('effort', e.target.value)}
+            >
+              <option value="">{defaultLabel(shipped?.effort)}</option>
+              {SLEEP_EFFORT_OPTIONS.map((e) => <option key={e} value={e}>{e}</option>)}
+            </select>
+          </div>
         </div>
         <SaveMark state={specialistSave.state} />
       </SettingGroup>
@@ -279,67 +153,76 @@ export function SleepSettings({ modelRow }: { modelRow?: JSX.Element } = {}): JS
 
 
 /**
- * Background auto-sleep — MACHINE-LOCAL, and the screen says so.
- *
- * The three things a person needs before handing an unattended agent their
- * brain: what it costs, what "on" actually covers, and how to stop one that is
- * running. All three are on screen, not in a doc.
+ * Background auto-sleep: MACHINE-LOCAL, on by default (D8, D20), and the screen says so.
+ * One number starts a sleep; how to stop a running one is on screen, not in a doc.
  */
 function AutoSleepBlock(): JSX.Element {
   const { t } = useI18n();
-  const { data: auto } = useAutoSleep();
+  const { data: auto, isSuccess: loaded } = useAutoSleep();
   const setAuto = useSetAutoSleep();
   const cancel = useCancelAutoSleep();
   const save = useInstantSave();
 
-  const enabled = auto?.enabled ?? false;
-  const trigger: AutoSleepTrigger = auto?.trigger ?? 'must-sleep';
+  const enabled = auto?.enabled ?? true;
+  const trigger = auto?.trigger ?? DEFAULT_SLEEP_TRIGGER;
   const job = auto?.job ?? null;
   const live = auto?.jobLive ?? false;
+  const [draft, setDraft] = useState<string | null>(null);
+  const shown = draft ?? String(trigger);
+  const n = Number(shown);
+  const bad = !Number.isInteger(n) || n < TRIGGER_MIN || n > TRIGGER_MAX;
 
-  const set = (next: { enabled: boolean; trigger?: AutoSleepTrigger }) => {
+  const set = (next: { enabled: boolean; trigger?: number }) => {
     void save.save(() => setAuto.mutateAsync(next));
+  };
+  const saveTrigger = () => {
+    if (!loaded) return;
+    if (bad || n === trigger) { if (!bad) setDraft(null); return; }
+    void save.save(async () => { await setAuto.mutateAsync({ enabled, trigger: n }); setDraft(null); });
   };
 
   return (
     <SettingGroup title={t('settings.sleep.auto')} note={t('settings.sleep.auto_note')}>
-      {auto?.consentStale && (
-        <p className="settings-test-err" role="alert">
-          ✗ {t('settings.sleep.auto_stale')}
-        </p>
-      )}
-
       <SettingRow
         title={t('settings.sleep.auto_toggle')}
-        hint={t('settings.sleep.auto_toggle_hint')}
+        hint={auto?.unreadable ? t('settings.sleep.auto_unreadable') : t('settings.sleep.auto_toggle_hint')}
+        tone={auto?.unreadable ? 'warn' : 'default'}
         more={t('settings.sleep.auto_more')}
         control={
+          // Until the setting is read, the screen shows the defaults: a toggle then would write
+          // the default trigger over a custom one, so both controls wait for the read.
           <Toggle
             checked={enabled}
-            disabled={setAuto.isPending}
+            disabled={!loaded || setAuto.isPending}
             onChange={(next) => set({ enabled: next, trigger })}
           />
         }
         status={<SaveMark state={save.state} />}
       />
 
-      {enabled && (
-        <SettingRow
-          title={t('settings.sleep.auto_trigger')}
-          hint={t('settings.sleep.auto_trigger_hint')}
-          control={
-            <select
-              className="settings-text-input"
-              aria-label={t('settings.sleep.auto_trigger')}
-              value={trigger}
-              onChange={(e) => set({ enabled: true, trigger: e.target.value as AutoSleepTrigger })}
-            >
-              <option value="must-sleep">{t('settings.sleep.trigger.must')}</option>
-              <option value="sleepy">{t('settings.sleep.trigger.sleepy')}</option>
-            </select>
-          }
-        />
-      )}
+      <SettingRow
+        title={t('settings.sleep.auto_trigger')}
+        hint={t('settings.sleep.auto_trigger_hint')}
+        control={
+          <input
+            className={`settings-text-input sleep-cap-input${bad ? ' sleep-threshold-input--bad' : ''}`}
+            type="number"
+            inputMode="numeric"
+            min={TRIGGER_MIN}
+            max={TRIGGER_MAX}
+            value={shown}
+            disabled={!loaded}
+            placeholder={String(DEFAULT_SLEEP_TRIGGER)}
+            aria-label={t('settings.sleep.auto_trigger')}
+            aria-invalid={bad}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={saveTrigger}
+            onKeyDown={(e) => { if (e.key === 'Enter') saveTrigger(); }}
+          />
+        }
+        status={trigger === DEFAULT_SLEEP_TRIGGER ? undefined : <span className="sleep-threshold-mark">{t('settings.sleep.is_default').replace('{n}', String(DEFAULT_SLEEP_TRIGGER))}</span>}
+      />
+      {bad && <p className="settings-test-err" role="alert">✗ {t('settings.sleep.err_range')}</p>}
 
       {job && (
         <div className={`sleep-job${live ? ' sleep-job--live' : ''}`}>

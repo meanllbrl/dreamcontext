@@ -163,6 +163,9 @@ async function runJob(contextRoot: string, job: SyncJobState, direction: SyncDir
       job.error = cred?.source === 'project'
         ? "GitHub refused this project's own token. Sign in with GitHub in Settings → GitHub."
         : job.github.message;
+    } else if (report.skipped === 'held') {
+      job.status = 'error';
+      job.error = `task sync skipped: ${report.heldReason}.`;
     } else if (report.skipped === 'locked') {
       job.status = 'error';
       job.error = 'another sync held the lock for the whole wait window — try again.';

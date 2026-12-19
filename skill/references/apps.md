@@ -130,6 +130,27 @@ An app gives the owner's iPhone home screen one or more widgets (Scriptable). De
   picks its widget with Parameter = the id (empty = the first one). New widgets need no reinstall;
   a phone that has the pre-multi-widget script reinstalls once (the sheet says when).
 - Turning off is open to anyone: `dreamcontext apps widget <slug> off [--id <widget>]`.
+- **On the phone app** the owner has a **Widgets** tab (Chats · Widgets · Apps · Threads): one
+  board with dreamcontext's own widgets (**Waiting on you** and **Now**, the Agenda's rows of a
+  project's Super) and the App widgets he added, in his order. **+** opens Add widget (an App
+  widget's Add is the same consent as Telefona gönder); a **long press** gives Size, **Put on
+  iPhone Home Screen** (the same one-time Scriptable page, no QR; dreamcontext's own widgets only
+  while the Mac is on its fixed address) and Remove; keep holding and drag to move it. Tapping
+  Waiting on you opens the Agenda, an App widget opens the App. An agent never adds, orders or
+  installs a widget for him: these are his taps.
+- **Threads widget**: one for all projects, the agents' faces with their unread counts (Priority
+  orange), large adds the three newest posts. Tapping a face opens that agent's newest unread post;
+  its Home Screen copy (Scriptable **Parameter** `threads`) opens Safari at the fixed address on
+  that post, after sign-in if needed.
+- **Insight widgets**: Add widget → **Insight** → a project → one of its **Lab insights** (search on
+  top) puts that insight on the board at medium; any number, each its own project and insight. It
+  shows the Lab's synced cache (the same number as the Lab card), never a live query; while
+  dreamcontext runs the Mac keeps the board's insights synced at their TTL (a `refresh.auto: false`
+  insight only on a press). Its **↻** asks the Mac to sync that one insight now (`POST
+  /api/lab/sync`, force `user`): amber when the value is stale, failing or never synced. A tap
+  opens the Lab card in a sheet. On the iPhone Home Screen copy (no Parameter) the ↻ opens Safari
+  at the fixed address on that insight with `/yenile`, which runs the same refresh. To get a metric
+  there, make it a Lab insight first (`dreamcontext lab`); the widget follows it.
 
 **Shared apps.** An app installed from someone else lives in `<project>-apps/installed/<slug>/` and
 runs like the owner's own apps; the install screen says who wrote it. Its settings are on this Mac

@@ -69,6 +69,13 @@ export const LIMITS = {
   ackWaitMs: 5000,
 } as const;
 
+/**
+ * The most App keys one host set may carry (the edge's parse bound, and the ceiling of the
+ * `allowance` a Mac accepts). Only an edge that routes (`routes: true`) is asked for more than
+ * `appHostsPerSlug`; records stay capped at `appHostsPerSlug`.
+ */
+export const APP_KEYS_MAX = 100;
+
 /** An App's host key: 8 characters of base32 lowercase, minted once per App on a Mac. */
 export const APP_KEY_RE = /^[a-z2-7]{8}$/;
 
@@ -79,20 +86,31 @@ export type HostPool = typeof HOST_POOLS[number];
 /** The DNS label of an App host: one label, so `*.<zone>` Universal SSL covers it. */
 export const appHostLabel = (slug: string, key: string): string => `${slug}-${key}`;
 
-/** `POST /v1/lease` body. `base` defaults to true; `apps` are unique APP_KEY_RE keys, at most `appHostsPerSlug`. */
+/**
+ * `POST /v1/lease` body. `base` defaults to true; `apps` are unique APP_KEY_RE keys, at most
+ * `APP_KEYS_MAX` (an edge without routing refuses more than `appHostsPerSlug` with `400`).
+ */
 export interface LeaseRequest { base?: boolean; apps?: string[] }
+
+/**
+ * Zero-record routing (plan app-adres-sicaklik C2), on the grant and every hosts answer of an edge
+ * that routes: `routed` = the asked App keys the edge routes WITHOUT a record (live only while the
+ * base host is), `allowance` = how many live App addresses this Mac gets (the first `allowance`
+ * asked keys; a key past it gets neither a record nor `routed`). An older edge sends neither.
+ */
+export interface RoutedAnswer { routed?: string[]; allowance?: number }
 
 /**
  * The grant of `POST /v1/lease`. `hostname` is always the base hostname (also when `base` is
  * false); `hosts` lists every hostname now live. A base lease whose App hosts do not fit is still
  * granted, without them (the missing keys are absent from `hosts`).
  */
-export interface LeaseGrant { leaseId: string; hostname: string; hosts: string[]; accountTag: string; tunnelId: string; tunnelSecret: string }
+export interface LeaseGrant extends RoutedAnswer { leaseId: string; hostname: string; hosts: string[]; accountTag: string; tunnelId: string; tunnelSecret: string }
 
 /** `PUT /v1/lease/hosts` body (signed): the edge reconciles the lease to exactly this set. */
 export interface LeaseHostsRequest { leaseId: string; base: boolean; apps: string[] }
 /** `PUT /v1/lease/hosts` 200 answer. */
-export interface LeaseHostsResult { hosts: string[] }
+export interface LeaseHostsResult extends RoutedAnswer { hosts: string[] }
 /** The body of a pool refusal: `503` on `POST /v1/lease` (base pool), `409` on `PUT /v1/lease/hosts` and on an Apps-only `POST /v1/lease`. */
 export interface EdgeFullBody { error: 'edge_full'; pool: HostPool }
 

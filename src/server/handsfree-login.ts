@@ -3,10 +3,11 @@ import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { listVaults } from '../lib/vaults.js';
 import { clearDeviceCookieHeader, deviceCookieValue, deviceIdHash, hasValidDeviceSession, macHandsfreeAuth } from './handsfree-auth.js';
+import { splashLaunchLinks } from '../lib/handsfree/mac/splash-images.js';
 import { isPhoneSocket, macExposedVaults, macOnFixedHost } from './phone-origin.js';
 import { liveChatsSnapshot } from './routes/agent-chat-live.js';
 import {
-  MAC_LOGIN_TOKEN_PARAM, MAC_SURFACE_HEADER, PHONE_DB_KEY, PHONE_DB_NAME, PHONE_DB_STORE, PHONE_DB_VERSION, PHONE_PENDING_MAX, PHONE_WAKE_ON_LOAD_KEY, PHONE_WAKE_ON_LOAD_MS,
+  MAC_LOGIN_TOKEN_PARAM, MAC_SURFACE_HEADER, WIDGET_GRANT_PARAM, PHONE_DB_KEY, PHONE_DB_NAME, PHONE_DB_STORE, PHONE_DB_VERSION, PHONE_PENDING_MAX, PHONE_WAKE_ON_LOAD_KEY, PHONE_WAKE_ON_LOAD_MS,
   type MacPhonePayload,
 } from '../lib/handsfree/mac/contract.js';
 import { EDGE_ORIGIN } from '../lib/handsfree/mac/edge-contract.js';
@@ -250,12 +251,40 @@ const MAC_LOGIN_STRINGS = {
   },
 } as const;
 
+/**
+ * The deep links the sign-in page keeps (threads-widget D10, insight-widget D13, I7): a Home
+ * Screen widget opens the fixed address at one of these, and a phone with no session lands here
+ * first. Only a hash that matches one in full survives the sign-in, restored as `'/' + hash` after
+ * it (re-checked); never a full URL, never a `next=` parameter, anything else lands on `/` as
+ * before. The app re-checks a Threads ref's shape (threadsTargetFromHash) before opening anything.
+ */
+export const DEEP_LINK_WHITELIST: readonly RegExp[] = [
+  /^#threads\/(unread|post\/[A-Za-z0-9%._~!*'()-]{1,1200})$/,
+  /^#widgets\/insight\/[0-9a-f]{16}(\/yenile)?$/,
+  // A Home Screen widget's own tap (phone-script `tap`, dashboard phoneDeepLink WIDGET_LINK).
+  /^#widgets\/w\/[0-9a-f]{16}\/([a-z][a-z0-9-]{0,23})?$/,
+  // The agents widget: an agent's chat and the Chats list (dashboard phoneDeepLink CHAT_LINK).
+  /^#chat\/[A-Za-z0-9._%-]{1,240}\/(super|member\/[a-z0-9-]{1,80})$/,
+  /^#chats$/,
+];
+
+/** Where a signed-in phone goes (pure, the page script's own rule): `/` + a whitelisted hash, else `/`. */
+export function landingPath(hash: string): string {
+  return DEEP_LINK_WHITELIST.some((r) => r.test(hash)) ? `/${hash}` : '/';
+}
+
 const MAC_LOGIN_JS = `(function(){
   var d=JSON.parse(document.getElementById('dc-data').textContent);
+  var DEEP=[${DEEP_LINK_WHITELIST.map((r) => r.toString()).join(',')}];
+  function deep(h){for(var i=0;i<DEEP.length;i++){if(DEEP[i].test(h))return h;}return '';}
+  var kept=deep(String(location.hash||''));
+  function home(){return '/'+deep(kept);}
   var s=d.s;
   var form=document.getElementById('f'),input=document.getElementById('p'),btn=document.getElementById('go'),msg=document.getElementById('m'),tog=document.getElementById('t');
   var timer=null;
   function say(t,err){msg.textContent=t;msg.className='msg'+(err?' err':'');}
+  // A widget's grant hides the form while it signs in; any refusal brings it back.
+  function reveal(){if(d.grant){form.hidden=false;document.getElementById('shared').hidden=false;}}
   if(d.qr){say(s.qr,true);}
   tog.addEventListener('click',function(){var shown=input.type==='text';input.type=shown?'password':'text';tog.textContent=shown?s.show:s.hide;input.focus();});
   function countdown(key,ms){
@@ -272,11 +301,11 @@ const MAC_LOGIN_JS = `(function(){
     // A fixed host on Android: offer the install before going on (D6). Never on a quick host.
     if(d.fixed&&deferred&&!standalone()){
       form.hidden=true;document.getElementById('inst').hidden=false;
-      document.getElementById('ia').addEventListener('click',function(){deferred.prompt();deferred.userChoice.then(function(){location.replace('/');},function(){location.replace('/');});});
-      document.getElementById('ig').addEventListener('click',function(){location.replace('/');});
+      document.getElementById('ia').addEventListener('click',function(){deferred.prompt();deferred.userChoice.then(function(){location.replace(home());},function(){location.replace(home());});});
+      document.getElementById('ig').addEventListener('click',function(){location.replace(home());});
       return;
     }
-    location.replace('/');
+    location.replace(home());
   }
   // The wake key rides the sign-in (D7): made here, on an address that never changes, its public
   // half posted WITH the sign-in so the Mac sets it on the device this request pairs; the private
@@ -316,6 +345,7 @@ const MAC_LOGIN_JS = `(function(){
       .then(function(o){
         if(hang)clearTimeout(hang);
         if(o.status===200&&o.body&&o.body.ok){input.value='';say(s.checking,false);(k&&o.body.wake===true?keep(k):Promise.resolve()).then(landed);return;}
+        reveal();
         var e=o.body&&o.body.error;
         if(o.status===429){countdown(e==='busy'?'busy':'wait',o.body.retryAfterMs);return;}
         btn.disabled=false;
@@ -324,7 +354,7 @@ const MAC_LOGIN_JS = `(function(){
         if(!o.mac){say(s.network,true);return;}
         say(s.refused,true);
       })
-      .catch(function(){if(hang)clearTimeout(hang);btn.disabled=false;say(s.network,true);});
+      .catch(function(){if(hang)clearTimeout(hang);reveal();btn.disabled=false;say(s.network,true);});
   }
   form.addEventListener('submit',function(ev){
     ev.preventDefault();
@@ -337,7 +367,12 @@ const MAC_LOGIN_JS = `(function(){
     btn.disabled=true;say(s.pairing,false);
     send({token:d.token},function(o,e){if(e==='invalid_token'||o.status===401){say(s.qr,true);return true;}return false;});
   }
-  if(d.token){
+  if(d.grant){
+    // A Home Screen widget's tap: its grant signs this browser in, nothing is asked. A spent or
+    // stale grant just shows the form (the deep link stays kept).
+    form.hidden=true;document.getElementById('shared').hidden=true;
+    send({grant:d.grant},function(o,e){if(e==='invalid_token'){say('');return true;}return false;});
+  }else if(d.token){
     if(d.fixed&&iosSafari()&&!standalone()){
       // iPhone Safari on a fixed host: the token is NOT spent here. The manifest link carries it,
       // so the installed app's first launch spends it into the APP's own cookie jar.
@@ -358,9 +393,10 @@ const MAC_LOGIN_JS = `(function(){
 /** A QR token as the page may carry it (C5): base64url, 16-128 characters; anything else = none. */
 export const LOGIN_TOKEN_SHAPE_RE = /^[A-Za-z0-9_-]{16,128}$/;
 
-export function renderMacLoginPage(lang: Lang, opts: { revoked: boolean; qrFailed: boolean; token?: string | null; fixedHost?: boolean }): { html: string; csp: string } {
+export function renderMacLoginPage(lang: Lang, opts: { revoked: boolean; qrFailed: boolean; token?: string | null; grant?: string | null; fixedHost?: boolean }): { html: string; csp: string } {
   const s = MAC_LOGIN_STRINGS[lang];
   const token = opts.token && LOGIN_TOKEN_SHAPE_RE.test(opts.token) ? opts.token : null;
+  const grant = opts.grant && LOGIN_TOKEN_SHAPE_RE.test(opts.grant) ? opts.grant : null;
   const fixed = opts.fixedHost === true;
   // Only a fixed host's manifest carries the token (a quick host's app would be a dead icon).
   const manifest = fixed && token ? `/manifest.webmanifest?t=${token}` : '/manifest.webmanifest';
@@ -373,6 +409,7 @@ export function renderMacLoginPage(lang: Lang, opts: { revoked: boolean; qrFaile
 <meta name="apple-mobile-web-app-title" content="dreamcontext">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon-180.png">
+${splashLaunchLinks()}
 `;
   const body = `<header class="hf-hero">
 ${HANDSFREE_MARK_SVG}
@@ -402,7 +439,7 @@ ${HANDSFREE_MARK_SVG}
 </form>
 <p class="small" id="shared">${esc(s.shared)}</p>`;
   const db = { name: PHONE_DB_NAME, version: PHONE_DB_VERSION, store: PHONE_DB_STORE, key: PHONE_DB_KEY };
-  return page(lang, s.title, body, MAC_LOGIN_JS, jsonData({ s, qr: opts.qrFailed, token, fixed, db }), { head });
+  return page(lang, s.title, body, MAC_LOGIN_JS, jsonData({ s, qr: opts.qrFailed, token, grant, fixed, db }), { head });
 }
 
 /** Headers every Mac `/login` response carries: the token in the URL must never leak through
@@ -427,10 +464,12 @@ function handleMacLogin(req: IncomingMessage, res: ServerResponse, url: URL): vo
   }
   const raw = url.searchParams.get(MAC_LOGIN_TOKEN_PARAM);
   const token = raw !== null && LOGIN_TOKEN_SHAPE_RE.test(raw) ? raw : null;
+  const rawGrant = url.searchParams.get(WIDGET_GRANT_PARAM);
+  const grant = rawGrant !== null && LOGIN_TOKEN_SHAPE_RE.test(rawGrant) ? rawGrant : null;
   // A stale cookie is cleared; with a token in hand the page is a fresh pairing, not a sign-out.
-  const revoked = token === null && (url.searchParams.get('revoked') === '1' || cookie !== null);
+  const revoked = token === null && grant === null && (url.searchParams.get('revoked') === '1' || cookie !== null);
   const extra: Record<string, string> = { ...MAC_LOGIN_HEADERS, ...(cookie !== null ? { 'Set-Cookie': clearDeviceCookieHeader() } : {}) };
-  sendPage(res, 200, renderMacLoginPage(lang, { revoked, qrFailed: false, token, fixedHost: macOnFixedHost() }), extra);
+  sendPage(res, 200, renderMacLoginPage(lang, { revoked, qrFailed: false, token, grant, fixedHost: macOnFixedHost() }), extra);
 }
 
 /** The static manifest's fields (`dashboard/public/manifest.webmanifest`); the phone listener
@@ -493,28 +532,29 @@ export function redirectToMacChat(req: IncomingMessage, res: ServerResponse): bo
   return true;
 }
 
-let macPhoneSource: () => MacPhonePayload = () => ({ mode: 'mac', battery: { percent: null, charging: true }, sleepAllowed: false, thermal: { state: null, slowed: 0 }, bagMode: false, startedAt: null });
+let macPhoneSource: () => MacPhonePayload = () => ({ mode: 'mac', handsfree: false, battery: { percent: null, charging: true }, sleepAllowed: false, thermal: { state: null, slowed: 0 }, bagMode: false, startedAt: null });
 
 /** The Mac session registers the reader of its battery/sleep state for the phone's chip. */
 export function setMacPhoneSource(source: (() => MacPhonePayload) | null): void {
-  macPhoneSource = source ?? (() => ({ mode: 'mac', battery: { percent: null, charging: true }, sleepAllowed: false, thermal: { state: null, slowed: 0 }, bagMode: false, startedAt: null }));
+  macPhoneSource = source ?? (() => ({ mode: 'mac', handsfree: false, battery: { percent: null, charging: true }, sleepAllowed: false, thermal: { state: null, slowed: 0 }, bagMode: false, startedAt: null }));
 }
 
 // ─── Offline page ───────────────────────────────────────────────────────────
 
 const OFFLINE_STRINGS = {
   en: {
-    title: 'Your Mac is off · dreamcontext',
+    title: 'Your Mac cannot be reached · dreamcontext',
     eyebrow: 'Hands-free · dreamcontext',
     checking: 'Reaching your Mac…',
-    down: 'Your Mac is off right now',
-    lead: 'Hands-free is off, or the Mac is asleep or offline. Open the dreamcontext app on your Mac and start Hands-free again.',
-    leadCompose: 'Write and send: your Mac opens by itself.',
-    leadWake: 'You can open your Mac from here.',
-    leadNoKey: 'This phone cannot open your Mac by itself yet. Start Hands-free on your Mac once and open this app while it is on.',
+    down: 'Your Mac cannot be reached right now',
+    lead: 'The Mac is asleep, offline, or dreamcontext is closed. When the Mac is back, the app connects by itself.',
+    leadCompose: 'The Mac is asleep, offline, or dreamcontext is closed. When the Mac is back, the app connects by itself.',
+    leadWake: 'The Mac is asleep, offline, or dreamcontext is closed. When the Mac is back, the app connects by itself.',
+    leadNoKey: 'The Mac is asleep, offline, or dreamcontext is closed. When the Mac is back, the app connects by itself. To wake it from here, connect this phone again on the Mac.',
+    note: 'To stay connected with the lid closed, turn Hands-free on on the Mac.',
     placeholder: 'Write to your Mac…',
     send: 'Send',
-    to: 'When you send, your Mac opens and the message goes to your last chat: ',
+    to: 'Your message waits here and goes to your last chat when the Mac is back: ',
     wake: 'Open without a message (Wake)',
     sending: 'Sending…',
     starting: 'Your Mac is opening…',
@@ -548,17 +588,18 @@ const OFFLINE_STRINGS = {
     first: 'Checking…',
   },
   tr: {
-    title: 'Mac\'in kapalı · dreamcontext',
+    title: 'Mac\'ine ulaşılamıyor · dreamcontext',
     eyebrow: 'Eller serbest · dreamcontext',
     checking: 'Mac\'ine ulaşılıyor…',
-    down: 'Mac\'in şu an kapalı',
-    lead: 'Eller serbest kapalı ya da Mac uyuyor veya çevrimdışı. Mac\'inde dreamcontext uygulamasını açıp Eller serbest\'i yeniden başlat.',
-    leadCompose: 'Yaz, gönder: Mac kendiliğinden açılır.',
-    leadWake: 'Mac\'i buradan açabilirsin.',
-    leadNoKey: 'Bu telefon Mac\'i henüz kendiliğinden açamıyor. Mac\'te Eller serbest\'i bir kez başlat ve açıkken bu uygulamayı aç.',
+    down: 'Mac\'ine şu an ulaşılamıyor',
+    lead: 'Mac uyuyor, internetsiz ya da dreamcontext kapalı. Mac açılınca uygulama kendiliğinden bağlanır.',
+    leadCompose: 'Mac uyuyor, internetsiz ya da dreamcontext kapalı. Mac açılınca uygulama kendiliğinden bağlanır.',
+    leadWake: 'Mac uyuyor, internetsiz ya da dreamcontext kapalı. Mac açılınca uygulama kendiliğinden bağlanır.',
+    leadNoKey: 'Mac uyuyor, internetsiz ya da dreamcontext kapalı. Mac açılınca uygulama kendiliğinden bağlanır. Buradan uyandırmak için bu telefonu Mac\'te yeniden bağla.',
+    note: 'Kapak kapalıyken de bağlı kalsın istersen Mac\'te Eller serbest\'i aç.',
     placeholder: 'Mac\'e yaz…',
     send: 'Gönder',
-    to: 'Gönderince Mac açılır, mesajın son sohbetine gider: ',
+    to: 'Mesajın burada bekler, Mac açılınca son sohbetine gider: ',
     wake: 'Mesajsız aç (Uyandır)',
     sending: 'Gönderiliyor…',
     starting: 'Mac açılıyor…',
@@ -669,7 +710,7 @@ const OFFLINE_JS = `(function(){
     },function(){return {error:'network'};});
   }
   function text(){return rec.pending?rec.pending.text:'';}
-  function clearUi(){show(card,false);show(why,false);show(cf,false);show(bub,false);show(wakeB,false);show(prog,false);show(retry,false);sendB.disabled=false;wakeB.disabled=false;retryFn=null;}
+  function clearUi(){show($('nt'),false);show(card,false);show(why,false);show(cf,false);show(bub,false);show(wakeB,false);show(prog,false);show(retry,false);sendB.disabled=false;wakeB.disabled=false;retryFn=null;}
   function composer(line){
     if(!canCompose()){show(wakeB,canWake());return;}
     show(cf,true);if(!tx.value&&rec.pending)tx.value=rec.pending.text;
@@ -677,7 +718,7 @@ const OFFLINE_JS = `(function(){
     show(wakeB,true);
   }
   function setOff(){
-    phase='off';clearUi();h.textContent=s.down;
+    phase='off';clearUi();h.textContent=s.down;show($('nt'),true);
     // On the permanent address without a key, the page says how this phone gets one.
     lead.textContent=canCompose()?s.leadCompose:canWake()?s.leadWake:(slug&&!rec.wakeKey)?s.leadNoKey:s.lead;
     composer(null);
@@ -835,6 +876,7 @@ ${HANDSFREE_MARK_SVG}
 <p class="hf-eyebrow" id="eb">${esc(s.eyebrow)}</p>
 <h1 id="h">${esc(s.checking)}</h1>
 <p id="lead"></p>
+<p class="small" id="nt" hidden>${esc(s.note)}</p>
 </header>
 <section id="card" class="hf-card hf-note" hidden>
 <p id="cardp"></p>

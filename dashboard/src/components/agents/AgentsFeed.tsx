@@ -28,6 +28,7 @@ import {
 import '../sleepy/ChatPane.css';
 import '../sleepy/chat/composer.css';
 import './AgentsFeed.css';
+import { scrollSmooth, setScrollTop } from '../../hooks/useChatScroller';
 
 /**
  * THE CHANNEL. One feed, every agent, newest at the bottom — the reading order
@@ -201,14 +202,14 @@ export function AgentsFeed({
   const pin = useCallback(() => {
     const el = scrollRef.current;
     if (!el || el.clientHeight === 0) return;
-    el.scrollTop = el.scrollHeight;
+    setScrollTop(el, el.scrollHeight);
     prevTopRef.current = el.scrollTop;
     if (repinFrameRef.current) return;
     repinFrameRef.current = requestAnimationFrame(() => {
       repinFrameRef.current = 0;
       const now = scrollRef.current;
       if (!now || !stickRef.current || now.clientHeight === 0 || isAtBottom(now)) return;
-      now.scrollTop = now.scrollHeight;
+      setScrollTop(now, now.scrollHeight);
       prevTopRef.current = now.scrollTop;
     });
   }, []);
@@ -220,8 +221,7 @@ export function AgentsFeed({
     upIntentAtRef.current = -Infinity;
     setUnseen(0);
     if (!el) return;
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (smooth && !reduce) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    if (smooth) scrollSmooth(el, el.scrollHeight);
     else pin();
   }, [pin]);
 

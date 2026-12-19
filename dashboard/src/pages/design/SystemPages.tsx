@@ -73,7 +73,7 @@ function PartPage({ state, name, go, commenting, setCommenting, barSlot, narrow,
   const [ref, box] = useBox<HTMLDivElement>();
   const first = useSpecimen(name, themes[0] ?? null, state.rev);
   const comments = useBoardComments(system);
-  const sender = useSendComments(system, name, `part=${name}`);
+  const sender = useSendComments(system, name, `part=${name}`, undefined, 'design', `component:${name}`);
   const [draft, setDraft] = useState<PartDraft | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -233,7 +233,7 @@ export function ThemePage({ state, commenting, setCommenting, barSlot, narrow }:
   const data = themes.data;
   const system = state.system?.slug ?? '';
   const comments = useBoardComments(system);
-  const sender = useSendComments(system, t('studio.theme'), 'theme');
+  const sender = useSendComments(system, t('studio.theme'), 'theme', undefined, 'design', 'theme');
   const [draft, setDraft] = useState<ThemeDraft | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);

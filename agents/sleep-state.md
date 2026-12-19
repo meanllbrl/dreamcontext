@@ -155,6 +155,14 @@ Applies to `3.style_guide_and_branding.md`, `4.tech_stack.md`, `6.system_flow.md
 
 Runs only when the packet's Facts say `sleep-state runs Pass B.5`, or a session in the packet shows a second person: then read `.claude/skills/dreamcontext/references/sleep-conditional.md` § "sleep-state Pass B.5" and follow it. Otherwise a NO-OP: add nobody, pass no `--authors`, never delete a `people/<slug>.md`.
 
+### Pass T: Memory tagging (event paths)
+
+`sleep start` names this cycle's run id and the work list `dreamcontext memory index --untagged --json`. Yours: the bullets of `core/0.soul.md`, `core/2.memory.md` and `people/<slug>.md`, and every rule. One record at a time, through the CLI only, every write with `--run <run>`: a bullet `dreamcontext memory tag <id> --paths <path...> --run <run>`, a rule `dreamcontext learn edit <id> --paths <path...> --run <run>`. Pick the event the memory must be read at (`design/ui`, `engineering/release`, `communication/owner`…; a root alone when it covers the whole root). A record no path fits stays untagged: it is delivered as today. A pass cut off halfway resumes next sleep from the same list. **Never move prose into a store and never hand-edit `core/memory-tags.json`.** Nothing waits for a yes: `sleep done` lists every change with its Undo.
+
+- **Layer (decision 6).** A rule that is clearly the owner's own taste (his words, how to talk to him or present to him) goes to his layer: `dreamcontext learn move <id> --to person --run <run>`. Unsure: project, except paths under `communication/` and `presentation/`, which go to the person. A teammate's rule said for everyone stays project (the report offers "Kişiye taşı"). Person moves run only on the machine where that person passes the gate; on a teammate's machine leave his records alone.
+- **Contradictions (decisions 6, 7).** On the same path, under `communication/` and `presentation/` the person's rule wins, elsewhere the project's; otherwise his words win, and between two of his (or two of nobody's) the newer wins. The loser is superseded through `learn` (`--replaces`), never deleted.
+- **One home per principle.** A soul or memory bullet that says what a rule says: the rule keeps it, `dreamcontext memory dedupe <bullet id> --keep <rule id> --run <run>` removes the bullet (Undo restores it). Never the soul's Project Identity or positioning bullets.
+
 ### Pass C — Anti-bloat sweep + knowledge staleness flags
 
 #### C1. Anti-bloat sweep — ~4,000 char AND ~150 line ceiling per core file *and* per person constitution
@@ -226,6 +234,9 @@ The key stays byte-identical every cycle. `sleep done` reads what you recorded, 
 
 ### Repeated tool errors
 - <error>: Known Issues line written (<fix>) | no fix on record | block empty
+
+### Memory tagging (run <run>)
+- Tagged: <n> bullets, <n> rules · moved to a person layer: <ids> · deduped: <ids> · left untagged: <n> (why)
 
 ### Cross-domain mentions (for other specialists)
 - (none) | <what, for whom>

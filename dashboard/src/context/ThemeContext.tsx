@@ -22,19 +22,59 @@ function resolveTheme(theme: Theme): ResolvedTheme {
   return theme === 'system' ? getSystemTheme() : theme;
 }
 
-/** Paint the theme, and tell the phone's status bar: it takes its colour from `theme-color`. */
-function applyTheme(r: ResolvedTheme): void {
-  const root = document.documentElement;
+/**
+ * Paint the theme, and tell the phone what it is (owner 2026-12-12: a black strip under the
+ * clock). WebKit draws the canvas, the form controls and the ^ v check pill above the keyboard
+ * from the document's `color-scheme`, and the status bar from `theme-color`; index.html ships one
+ * per system scheme for the first paint, and here BOTH follow the theme the app resolved (its own
+ * pick may differ from the phone's), so neither falls back to the system's black or white.
+ *
+ * The keyboard's keys are NOT ours to colour: WebKit leaves the keyboard appearance at its
+ * default, so the keys follow the iPhone's Light/Dark setting (measured 13 Dec, iOS 26.5; see
+ * index.html). An app theme that differs from the iPhone's always gets the iPhone's keys.
+ */
+export function applyTheme(r: ResolvedTheme, doc: Document = document): void {
+  const root = doc.documentElement;
   root.setAttribute('data-theme', r);
+  root.style.colorScheme = r;
+  doc.querySelector('meta[name="color-scheme"]')?.setAttribute('content', r);
   const bg = getComputedStyle(root).getPropertyValue('--color-bg').trim();
-  if (bg) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bg);
+  if (bg) doc.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute('content', bg));
+}
+
+/**
+ * Where this surface keeps its theme pick. The phone has its OWN key (owner 2026-12-13: "Burada
+ * uygulamanın teması neyse klavyenin teması da o olmalı"). Until 4 Dec the phone copied the
+ * Mac's pick from the app-global file into `dreamcontext-theme`, so a Mac on Dark left the phone
+ * pinned to Dark it never chose, and the iPhone's keys (which follow the iPhone's Light/Dark,
+ * never the page: measured 13 Dec, iOS 26.5) came light under a dark app. The phone ignores that
+ * old copy and starts on System: the app then follows the iPhone, and so do the keys.
+ */
+export const THEME_KEY = 'dreamcontext-theme';
+export const PHONE_THEME_KEY = 'dreamcontext-phone-theme';
+
+export function themeKey(phone: boolean): string {
+  return phone ? PHONE_THEME_KEY : THEME_KEY;
+}
+
+/** True when a hand-picked theme differs from the iPhone's own Light/Dark: the keys then come in
+ *  the iPhone's colour, not the app's, and the phone's Theme row says so. */
+export function keysDifferFromTheme(theme: Theme, system: ResolvedTheme): boolean {
+  return theme !== 'system' && theme !== system;
+}
+
+export { getSystemTheme };
+
+/** The pick a surface opens on: its own stored pick, else System. */
+export function initialTheme(storage: Pick<Storage, 'getItem'>, phone: boolean): Theme {
+  const stored = storage.getItem(themeKey(phone));
+  return stored === 'light' || stored === 'dark' || stored === 'system' ? stored : 'system';
 }
 
 export function ThemeProvider({ children, forced }: { children: ReactNode; /** An app's frame: its own theme, never the app-global file's, never written to it. */ forced?: Theme }) {
   const [theme, setThemeState] = useState<Theme>(() => {
     if (forced) return forced;
-    const stored = localStorage.getItem('dreamcontext-theme') as Theme | null;
-    return stored || 'system';
+    return initialTheme(localStorage, isMacPhoneSurface());
   });
 
   const [resolved, setResolved] = useState<ResolvedTheme>(() => resolveTheme(theme));
@@ -42,7 +82,7 @@ export function ThemeProvider({ children, forced }: { children: ReactNode; /** A
   const setTheme = (newTheme: Theme) => {
     if (forced) return;
     setThemeState(newTheme);
-    localStorage.setItem('dreamcontext-theme', newTheme);
+    localStorage.setItem(themeKey(isMacPhoneSurface()), newTheme);
     // App-global too: the desktop app opens on a fresh port (an empty localStorage) every launch,
     // and dreamcontext App windows follow this file (src/server/routes/launcher.ts). The phone
     // keeps its own pick (the phone gate refuses this write: it is the Mac's setting).
@@ -59,7 +99,7 @@ export function ThemeProvider({ children, forced }: { children: ReactNode; /** A
       const t = raw?.theme;
       if (live && (t === 'light' || t === 'dark' || t === 'system')) {
         setThemeState(t);
-        localStorage.setItem('dreamcontext-theme', t);
+        localStorage.setItem(THEME_KEY, t);
       }
     }).catch(() => { /* offline or an older server */ });
     return () => { live = false; };

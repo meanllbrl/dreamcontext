@@ -12,6 +12,7 @@
 import { buildSandboxSrcdoc } from './sandboxHtml';
 import { pageDefaultCss } from './pageDefaultCss';
 import { SELECTION_BRIDGE } from './textSelection';
+import { FIT_WIDE_BRIDGE } from './fitWide';
 import { LINK_GUARD } from './htmlLocalAssets';
 import { ZOOM_BRIDGE } from '../components/layout/frameZoomBridge';
 import { CHAT_HTML_KIT_CSS, HEIGHT_BRIDGE, KIT_BEHAVIOUR } from '../components/sleepy/chat/chatHtmlKit';
@@ -25,6 +26,6 @@ export function buildReportSrcdoc(html: string, tokens: Record<string, string>, 
     tokens,
     scheme,
     overrideCss: canvasCss ? `${pageDefaultCss(true)}\n${canvasCss}` : pageDefaultCss(true),
-    headScript: `${HEIGHT_BRIDGE}\n${SELECTION_BRIDGE}\n${LINK_GUARD}\n${ZOOM_BRIDGE}\n${KIT_BEHAVIOUR}`,
+    headScript: `${HEIGHT_BRIDGE}\n${SELECTION_BRIDGE}\n${LINK_GUARD}\n${ZOOM_BRIDGE}\n${FIT_WIDE_BRIDGE}\n${KIT_BEHAVIOUR}`,
   });
 }

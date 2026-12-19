@@ -47,6 +47,12 @@
 /* The chip line height (composer.css, [data-chips]) is the box's own at rest, so a pick never changes the height. */
 .bsf-box .chat-cmp,
 .bsf-box .chat-cmp[data-chips] { --chat-cmp-lh: 1.95; }
+/* On a touch phone every field is 16px (phoneGlass.css: no focus zoom). This box's size, its
+   mirror and its minimum height all read --chat-cmp-fs, so they move together: no 2px drift. */
+@media (hover: none) and (pointer: coarse) and (max-width: 960px) {
+  .bsf-box .chat-cmp,
+  .bsf-box .chat-cmp[data-chips] { --chat-cmp-fs: 16px; }
+}
 .bsf-box .chat-cmp-body {
   /* One text line at rest (a chip is part of that line); grows only when the words need it. */
   --chat-cmp-min-h: calc(var(--chat-cmp-lh) * var(--chat-cmp-fs) + 16px);

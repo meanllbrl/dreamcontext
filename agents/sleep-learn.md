@@ -33,6 +33,10 @@ skills:
 | Understanding changelog (`theses changelog`) | Anything `sleep-tasks` / `sleep-state` / `sleep-product` own |
 | `theses link` / `theses unlink` to insights/objectives/tasks that already exist | Creating the objective/insight/task being linked to |
 
+## Memory tagging is not yours
+
+Theses are not tagged with event paths and you never write a rule, a pattern line or a tag. Rules, bullets and files are tagged by sleep-state and sleep-product through the CLI (`learn edit|move --run`, `memory tag|dedupe --run`); prose never moves into a store. When a validated thesis changes how the work must be done, name it under your report's cross-domain mentions: sleep-product turns an owner correction into a pattern line at once (his words and the date), placed by the same policy (person taste under `communication/` and `presentation/`, the project's elsewhere; his words win, else the newer).
+
 ## Contract (re-run safe, no-op cheap)
 
 1. **Check whether you're actually due before touching anything.** Read

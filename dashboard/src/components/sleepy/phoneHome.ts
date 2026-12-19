@@ -1,6 +1,8 @@
 import type { LiveChatWire, LiveChatsWire, SuperChatWire } from '../handsfree/macContract';
 import { foldCase, openRows, queryTokens, superRowFor, type OpenRow } from './phoneList';
 import type { StackTab } from './phoneStack';
+import { superAgentName } from '../../lib/agentName';
+import { messageLine } from '../../../../src/lib/message-preview.js';
 
 /**
  * Every chat row over the chosen projects, for a device shell's drawer and the phone's chat
@@ -42,6 +44,19 @@ export interface HomeInput {
   superHeld?: (conversationId: string) => boolean;
 }
 
+/**
+ * The conversation a row opens, as `vault<TAB>conversationId`, so the phone can read its tail into
+ * the kept store before the tap (super/superKept.ts `prefetchMemberTails`); '' when there is none
+ * to read ahead: a Codex or Antigravity chat (its history read names its tool; the tap reads it).
+ */
+export function chatTailOf(r: HomeRow): string {
+  if (r.kind === 'super') return r.row.tool || !r.row.conversationId ? '' : `${r.vault}\t${r.row.conversationId}`;
+  const o = r.row;
+  if (o.kind === 'mac') return o.chat.tool || !o.chat.conversationId ? '' : `${r.vault}\t${o.chat.conversationId}`;
+  const id = o.cids?.[0];
+  return id ? `${r.vault}\t${id}` : '';
+}
+
 /** Every row of every chosen project, in section order (waiting → working → idle);
  *  within a section the active project's rows first, then each project in its order. */
 export function homeRows(i: HomeInput): HomeRow[] {
@@ -54,7 +69,9 @@ export function homeRows(i: HomeInput): HomeRow[] {
     if (superRow) {
       rows.push({
         key: `super:${vault}`, vault, kind: 'super', row: superRow, title: '', line: superRow.lastLine ?? '',
-        section: superRow.live ? liveSection(superRow.state) : 'idle', updatedAt: superRow.updatedAt,
+        // The server's row state (its chat's own, raised by the record's facts, phone-mirror.ts
+        // `superRowState`): a question waits on him even while the Mac runs no Super chat.
+        section: liveSection(superRow.state), updatedAt: superRow.updatedAt,
       });
     }
     // Every conversation the Super owns, live or ended (`childIds`: the record's children and its
@@ -76,6 +93,31 @@ export function homeRows(i: HomeInput): HomeRow[] {
   }
   // Stable: within a section the projects keep their order and each project its own.
   return rows.sort((a, b) => HOME_SECTIONS.indexOf(a.section) - HOME_SECTIONS.indexOf(b.section));
+}
+
+/**
+ * The home row a notification about `conversationId` lands on (owner 2026-12-11: a tap opened a
+ * duplicate session instead of the chat it was about). A tap lands EXACTLY like a tap on that
+ * row of the list, never a path of its own:
+ *   • the Super's own conversation, or any of its children (a child's permission is allowed or
+ *     denied in the Super's chat) → that project's Super row (its mirror, never a resumed fork);
+ *   • a tab here holding it (live or roster id) → that tab;
+ *   • a chat the Mac runs → its row (adopted, as the list does).
+ * Null when no row holds it (an ended chat the Mac no longer runs). Matched case-blind. Pure.
+ */
+export function linkedHomeRow(rows: readonly HomeRow[], vault: string, conversationId: string): HomeRow | null {
+  const want = conversationId.toLowerCase();
+  const same = (id: string | null | undefined) => !!id && id.toLowerCase() === want;
+  for (const r of rows) {
+    if (r.vault !== vault) continue;
+    if (r.kind === 'super') {
+      const s = r.row;
+      if (same(s.conversationId) || (s.runningIds ?? []).some(same) || (s.childIds ?? []).some(same)) return r;
+    } else if (r.row.kind === 'tab') {
+      if ((r.row.cids ?? []).some(same)) return r;
+    } else if (same(r.row.chat.conversationId)) return r;
+  }
+  return null;
 }
 
 /** The OPEN rows a swipe moves through, in the list's order across projects. */
@@ -213,19 +255,33 @@ export function projectWaiting(rows: readonly PhoneRow[]): Record<string, number
   return out;
 }
 
-/** The title a phone row shows. */
-export function phoneRowTitle(r: PhoneRow, superTitle = 'Super Agent', untitled = 'New chat'): string {
+/**
+ * A phone row's end mark (2026-12-11): what it waits on, whether it works, how many replies he has
+ * not read. The SAME facts the Mac's side menu draws (`drawerModel` `RowMark`): the Super's from
+ * the server's row facts and read line, a member's from its summary, a tab's from its `attention`
+ * flag (the drawer's `flagged`). One rule, so the two lists never disagree. Pure.
+ */
+export function phoneRowMark(r: PhoneRow): { state: 'asking' | 'working' | 'idle'; unread: number } {
+  const state = r.section === 'waiting' ? 'asking' : r.section === 'working' ? 'working' : 'idle';
+  const unread = r.kind === 'member' ? r.unread
+    : r.kind === 'super' ? Math.max(0, r.row.unread ?? 0)
+      : r.row.kind === 'tab' && r.row.attention ? 1 : 0;
+  return { state, unread };
+}
+
+/** The title a phone row shows: a project's main agent is the project (`lib/agentName.ts`). */
+export function phoneRowTitle(r: PhoneRow, untitled = 'New chat'): string {
   if (r.kind === 'member') return r.name;
-  if (r.kind === 'super') return superTitle;
-  return r.title.trim() || untitled;
+  if (r.kind === 'super') return superAgentName(r.vault);
+  return messageLine(r.title, 200) || untitled;
 }
 
 /** The rows whose title, last line or project hold every word of `q` (D11), in their order. */
-export function searchRows(rows: readonly PhoneRow[], q: string, superTitle = 'Super Agent'): PhoneRow[] {
+export function searchRows(rows: readonly PhoneRow[], q: string): PhoneRow[] {
   const words = queryTokens(q);
   if (!words.length) return [...rows];
   return rows.filter((r) => {
-    const hay = foldCase(`${phoneRowTitle(r, superTitle)} ${r.line} ${r.vault}`);
+    const hay = foldCase(`${phoneRowTitle(r)} ${r.line} ${r.vault}`);
     return words.every((w) => hay.includes(w));
   });
 }

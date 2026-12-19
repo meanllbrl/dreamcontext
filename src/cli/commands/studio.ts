@@ -33,6 +33,8 @@ import { layerState, writeLayerField } from '../../lib/studio/layers.js';
 import { fmtTime } from '../../lib/studio/ask.js';
 import { cleanFolders } from '../../lib/studio/asset.js';
 import { suggestFolder } from '../../lib/studio/family.js';
+import { MOVED_TO_RE, movedAssets, movedRefusal, movedScreen } from '../../lib/studio/moved.js';
+import { designState } from '../../lib/whiteboards/design-state.js';
 import { listComments } from '../../lib/whiteboards/comments.js';
 import { resolveRecallMode } from './sleep.js';
 
@@ -67,6 +69,19 @@ function homeOrThrow(root: string, slug: string) {
   const home = resolveAssetHome(root, slug, row.asset);
   if (isProblem(home)) throw new Error(`${home.problem}. Fix: ${home.fix}`);
   return { row, asset: row.asset, home };
+}
+
+/** C7 studio-yapi: a write to a moved asset is refused with the command that writes its screen. */
+function refuseMoved(root: string, slug: string): void {
+  const row = readAsset(root, slug);
+  if (!row || isProblem(row.asset) || !row.asset.movedTo) return;
+  const why = movedRefusal(root, slug, row.asset);
+  if (why) throw new Error(why);
+}
+
+/** D8 studio-yapi: the folder a new asset with no folder and no family goes in. */
+export function defaultFolderOf(kind: StudioKind): string {
+  return kind === 'video' ? 'Videos' : 'Images';
 }
 
 async function importVersion(root: string, slug: string, file: string, meta: { from: 'import' | 'add'; prompt?: string; tags?: string[]; comment?: string; editedFrom?: number }): Promise<string> {
@@ -117,9 +132,13 @@ export function registerStudioCommand(program: Command): void {
       const tags = cleanTags(opts.tags ?? '');
       if (opts.folder !== undefined && !cleanFolders([opts.folder]).length) throw new Error('a folder name is 1-60 letters, digits, spaces, dots, dashes or apostrophes');
       // Filed on arrival (owner, 2026-12-09): a named folder, else the one its family sits in.
-      const folder = opts.folder !== undefined
+      // D8 studio-yapi: never on Home loose: no folder and no family = the kind's default folder.
+      const moved = movedAssets(root);
+      const suggested = opts.folder !== undefined
         ? cleanFolders([opts.folder])[0]
-        : suggestFolder(name, assetBoards(root).map((r) => ({ title: r.name, folders: isProblem(r.asset) ? [] : r.asset.folders ?? [] })));
+        : suggestFolder(name, assetBoards(root).filter((r) => !moved.has(r.slug)).map((r) => ({ title: r.name, folders: isProblem(r.asset) ? [] : r.asset.folders ?? [] })));
+      const defaulted = !suggested;
+      const folder = suggested ?? defaultFolderOf(opts.kind);
       const slug = await createAssetBoard(root, { name, kind: opts.kind, repo: opts.repo, dir: opts.dir, composition: opts.composition, entry: opts.entry, timeline: opts.timeline, tags, description: opts.description });
       if (folder) await patchStudio(root, slug, { folders: [folder] });
       const row = readAsset(root, slug)!;
@@ -133,7 +152,7 @@ export function registerStudioCommand(program: Command): void {
       }
       if (opts.json) { console.log(JSON.stringify({ slug, kind: opts.kind, version, problem, folder: folder ?? null }, null, 2)); return; }
       console.log(`${chalk.green('✓')} studio:${slug} (${opts.kind})${version ? ` ${version}` : ''} is in the Library${folder ? `, in folder "${folder}"` : ''}`);
-      if (!folder) console.log(`  not in a folder yet: dreamcontext studio folder add ${slug} "<its family>"`);
+      if (defaulted) console.log(`  filed in "${folder}" (no family folder): name its own with --folder "<folder>" or dreamcontext studio folder add ${slug} "<folder>"`);
       if (problem) console.log(chalk.yellow(`  ${problem}`));
       else if (!version) console.log(opts.kind === 'video' && opts.repo ? `  render it: dreamcontext studio render ${slug}` : `  add a version: dreamcontext studio version add ${slug} <file>`);
     }));
@@ -182,8 +201,22 @@ export function registerStudioCommand(program: Command): void {
     .option('--timeline <file>', 'The layer map (timeline.json)')
     .option('--home <home>', 'local | repo')
     .option('--tags <list>', 'What it shows, comma separated')
-    .action(run(async (slug: string, opts: { repo?: string; dir?: string; composition?: string; entry?: string; timeline?: string; home?: string; tags?: string }) => {
+    .option('--moved-to <flow/screen>', 'This image is a product screen that moved into its design (its screen is checked); "" clears it')
+    .action(run(async (slug: string, opts: { repo?: string; dir?: string; composition?: string; entry?: string; timeline?: string; home?: string; tags?: string; movedTo?: string }) => {
       const root = ensureContextRoot();
+      if (opts.movedTo !== undefined) {
+        const others = [opts.repo, opts.dir, opts.composition, opts.entry, opts.timeline, opts.home, opts.tags].some((v) => v !== undefined);
+        if (others) throw new Error('--moved-to goes alone');
+        const to = opts.movedTo.trim();
+        if (to) {
+          if (!MOVED_TO_RE.test(to)) throw new Error(`--moved-to is <flow>/<screen> (got '${to}')`);
+          if (!movedScreen(designState(root), to)) throw new Error(`${to} is not a screen (design links / design status list the screens); write the screen first`);
+        }
+        await patchStudio(root, slug, { movedTo: to || null });
+        console.log(`${chalk.green('✓')} studio:${slug} ${to ? `moved to ${to}: hidden from Home and the Library, opening it opens the screen` : 'is not moved any more'}`);
+        return;
+      }
+      refuseMoved(root, slug);
       const patch: Record<string, unknown> = opts.home === 'local'
         ? { home: 'local', repo: null, dir: null, composition: null, entry: null, timeline: null }
         : { repo: opts.repo, dir: opts.dir, composition: opts.composition, entry: opts.entry, timeline: opts.timeline, ...(opts.repo || opts.home === 'repo' ? { home: 'repo' } : {}) };
@@ -199,6 +232,7 @@ export function registerStudioCommand(program: Command): void {
     .option('--poster <seconds>', 'The second the poster and Library thumbnail are taken at')
     .action(run(async (slug: string, opts: { export?: boolean; wait?: boolean; poster?: string }) => {
       const root = ensureContextRoot();
+      refuseMoved(root, slug);
       if (opts.poster !== undefined) {
         const s = Number(opts.poster);
         if (!Number.isFinite(s) || s < 0) throw new Error('--poster is a second, e.g. 2.5');
@@ -226,6 +260,7 @@ export function registerStudioCommand(program: Command): void {
     .option('--from <n>', 'The version it edits (default: the current one); recorded as "edited from vN"')
     .action(run(async (slug: string, file: string, opts: { prompt?: string; tags?: string; comment?: string; from?: string }) => {
       const root = ensureContextRoot();
+      refuseMoved(root, slug);
       const { asset, home } = homeOrThrow(root, slug);
       let editedFrom: number | undefined;
       if (opts.from !== undefined) {
@@ -243,6 +278,7 @@ export function registerStudioCommand(program: Command): void {
     .description('Make a version the current one (what Studio shows first); a newer version added later takes over')
     .action(run(async (slug: string, raw: string) => {
       const root = ensureContextRoot();
+      refuseMoved(root, slug);
       const { home } = homeOrThrow(root, slug);
       const n = Number(String(raw).replace(/^[vr]/i, ''));
       const vs = listVersions(home);
@@ -290,6 +326,7 @@ export function registerStudioCommand(program: Command): void {
     .description('File an asset in a folder (made on first use)')
     .action(run(async (slug: string, name: string) => {
       const root = ensureContextRoot();
+      refuseMoved(root, slug);
       const { asset } = homeOrThrow(root, slug);
       const clean = cleanFolders([name]);
       if (!clean.length) throw new Error('a folder name is 1-60 letters, digits, spaces, dots, dashes or apostrophes');
@@ -300,6 +337,7 @@ export function registerStudioCommand(program: Command): void {
     .description('Take an asset out of a folder (the asset stays)')
     .action(run(async (slug: string, name: string) => {
       const root = ensureContextRoot();
+      refuseMoved(root, slug);
       const { asset } = homeOrThrow(root, slug);
       const left = (asset.folders ?? []).filter((f) => f.toLowerCase() !== name.trim().toLowerCase());
       await patchStudio(root, slug, { folders: left.length ? left : null });
@@ -310,7 +348,8 @@ export function registerStudioCommand(program: Command): void {
     .action(run((opts: { json?: boolean }) => {
       const root = ensureContextRoot();
       const by = new Map<string, string[]>();
-      for (const r of assetBoards(root)) if (!isProblem(r.asset)) for (const f of r.asset.folders ?? []) by.set(f, [...(by.get(f) ?? []), r.slug]);
+      const moved = movedAssets(root);
+      for (const r of assetBoards(root)) if (!isProblem(r.asset) && !moved.has(r.slug)) for (const f of r.asset.folders ?? []) by.set(f, [...(by.get(f) ?? []), r.slug]);
       const rows = [...by].map(([name, assets]) => ({ name, assets })).sort((a, b) => a.name.localeCompare(b.name, 'tr'));
       if (opts.json) { console.log(JSON.stringify(rows, null, 2)); return; }
       if (rows.length === 0) { console.log('No folder yet: dreamcontext studio folder add <asset> "<folder>"'); return; }

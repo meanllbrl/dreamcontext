@@ -9,6 +9,7 @@ import {
   SUBAGENT_BRIEFING_BUDGET_TOKENS, SUBAGENT_BRIEFING_MAX_CHARS, resolveSubagentBriefingBudget,
 } from '../../src/lib/snapshot-budget.js';
 import { RECALL_GUIDANCE, TASK_CREATE_GUIDANCE, BRIEFING_RECOVERY_NOTE } from '../../src/lib/agent-guidance.js';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
 
 /**
  * The SubagentStart briefing's budget ladder.
@@ -98,6 +99,8 @@ function buildLargeVault(base: string): LargeVault {
       `created_at: "2026-01-${String((i % 28) + 1).padStart(2, '0')}"`, '---', '', `Fictional task ${i}.`, '',
     ].join('\n'));
   }
+  // The guidance constants these tests read are memory V2's; a brain with no mark prints V1's.
+  writeMemoryV2Mark(context, { by: 'test' });
   return { context, pinned, patterns, features };
 }
 

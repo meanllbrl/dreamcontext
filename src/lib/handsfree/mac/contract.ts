@@ -46,6 +46,23 @@ export type ReattachValue = typeof REATTACH_EVICT | typeof REATTACH_PASSIVE;
  */
 export const HOLDER_PROBE_MS = 3000;
 
+// ─── The client's own liveness check (a phone coming back to the screen) ─────
+
+/** A browser cannot send a WebSocket ping, and iOS keeps a frozen app's dead socket `OPEN`:
+ *  coming back, the client sends `{type: APP_PING, n}` and the server answers at once with
+ *  `{type: '_meta', subtype: APP_PONG, n}`. No answer within {@link APP_PING_TIMEOUT_MS} =
+ *  a dead socket, replaced at once instead of waiting for its close. */
+export const APP_PING = 'app_ping';
+export const APP_PONG = 'app_pong';
+export const APP_PING_TIMEOUT_MS = 2500;
+
+/** The server's answer to an app ping frame, or null when `msg` is not one. */
+export function appPongFrame(msg: { type?: unknown; n?: unknown }): string | null {
+  if (msg.type !== APP_PING) return null;
+  const n = typeof msg.n === 'number' && Number.isFinite(msg.n) ? msg.n : 0;
+  return JSON.stringify({ type: '_meta', subtype: APP_PONG, n });
+}
+
 // ─── Status ─────────────────────────────────────────────────────────────────
 
 /** `fixed` = the owner's own domain ("Gelişmiş"); `lease` = the dreamcontext.app address (D2). */
@@ -121,7 +138,11 @@ export interface MacStatus {
   addressReason: MacAddressReason | null;
   /** The fixed address's hostname when one is set up, else null. */
   fixedHostname: string | null;
+  /** The phone link's URL whenever it is up, hands-free on or off (D11). */
   url: string | null;
+  /** The phone link (plan telefon-handsfree-ayir D11): up while a phone is paired and the app
+   *  runs, independent of hands-free. `reason` says why it is on quick or cannot come up. */
+  phone: MacPhoneLinkStatus;
   startedAt: string | null;
   battery: MacBattery;
   /** Sleep is allowed again (the battery threshold fired). */
@@ -137,6 +158,17 @@ export interface MacStatus {
   /** Bag mode: while Mac mode is on, the mode THIS run uses; while off, the remembered choice
    *  (what the panel's switch is pre-set from and what a start without the field uses). */
   bagMode: boolean;
+}
+
+/** The phone link as the panel's Telefon row shows it. */
+export interface MacPhoneLinkStatus {
+  phase: 'off' | 'starting' | 'up' | 'retrying';
+  url: string | null;
+  mode: MacTunnelMode | null;
+  reason: MacAddressReason | null;
+  /** The owner's "Telefon ekle" window is open (D10): its QR can be shown and used. The panel's
+   *  wait for the permanent address ends when this goes false. */
+  pairing: boolean;
 }
 
 /** One signed-in phone as the sheet lists it (never the session id). */
@@ -156,6 +188,9 @@ export interface MacDevice {
 /** The phone's own chip: GET /api/handsfree/phone on a phone socket. */
 export interface MacPhonePayload {
   mode: 'mac';
+  /** Hands-free is on (power, Telegram, push). The phone itself is connected either way; absent
+   *  (an older server, where the phone worked only during hands-free) reads as on. */
+  handsfree?: boolean;
   battery: MacBattery;
   sleepAllowed: boolean;
   thermal: MacThermal;
@@ -207,13 +242,15 @@ export interface LiveChatsWire {
 /** The work a Super Agent gave out, as the phone is told it: a name (the Mac's job card title, never
  *  the prompt), a state, no prompt or path. `done`: the Super ended it. `stopped`: not ended, but
  *  no process runs it (a crash, a park, a Mac restart). Either way its transcript reads. */
-export interface SuperJobWire { conversationId: string; title: string; state: 'working' | 'asking' | 'idle' | 'stopped' | 'done'; startedAt: number }
+export interface SuperJobWire { conversationId: string; title: string; state: 'working' | 'asking' | 'idle' | 'stopped' | 'done'; startedAt: number; lastLine?: string; updatedAt?: number }
 
 /** The Super Agent row of a handed-over project. `live` false: the Mac's window is not running
  *  it right now, so the phone cannot open it. `jobs`: what it runs and what it just finished.
  *  `runningIds`: its children that are not ended (a tab holding one is never the owner's row).
  *  `childIds`: every conversation it owns, for History; an adopted chat it ended is the owner's. */
-export interface SuperChatWire extends LiveChatWire { vault: string; live: boolean; jobs: SuperJobWire[]; runningIds: string[]; childIds: string[] }
+/** `unread`: the Super's replies he has not seen on any device (read-marks `unseenReplies`, the
+ *  same line its chat's Unread divider reads); absent = none. */
+export interface SuperChatWire extends LiveChatWire { vault: string; live: boolean; jobs: SuperJobWire[]; runningIds: string[]; childIds: string[]; unread?: number }
 
 // ─── Error codes ────────────────────────────────────────────────────────────
 
@@ -290,6 +327,19 @@ export const MAC_LOGIN_TOKEN_TTL_MS = 5 * 60_000;
 /** The QR carries `https://<url>/login?t=<token>`. */
 export const MAC_LOGIN_TOKEN_PARAM = 't';
 
+// ─── Widget sign-in grant (a Home Screen widget's tap) ─────────────────────
+
+/** iOS opens a widget's link in Safari, never in the Home Screen web app, and Safari keeps its
+ *  own cookies. So every keyed widget answer carries a single-use grant in this header, and the
+ *  widget's links go to `/login?g=<grant>#<deep link>`: the first tap signs Safari in (a kept
+ *  device), later taps ride that cookie. */
+export const WIDGET_GRANT_HEADER = 'X-Dreamcontext-Sign-In';
+export const WIDGET_GRANT_PARAM = 'g';
+/** A grant outlives several widget refreshes (iOS draws a widget late, and a tap uses the last drawing). */
+export const WIDGET_GRANT_TTL_MS = 12 * 60 * 60_000;
+/** Outstanding grants per widget key (one script copy feeds several Home Screen widgets). */
+export const WIDGET_GRANTS_PER_KEY = 8;
+
 /** Set on a PTY the server relays off the Mac (a run card from the phone or Telegram, plan H7):
  *  the CLI treats it as no terminal, so no terminal-only secret is printed into it. */
 export const RELAYED_PTY_ENV = 'DREAMCONTEXT_RELAYED_PTY';
@@ -311,6 +361,10 @@ export const MAC_PUBLIC_ROUTES: readonly string[] = [
   'GET /icons/icon-512.png',
   'GET /icons/apple-touch-icon-180.png',
 ];
+
+/** Public by prefix: the phone app's opening screen (launch images iOS fetches without a session,
+ *  the clip and its still). Fixed files drawn from the brand, nothing of the owner's. */
+export const MAC_PUBLIC_PREFIXES: readonly string[] = ['GET /splash/'];
 
 /** The only WebSockets the phone opens: the chat, and a run card's narrow terminal (plan H8:
  *  it reads only `session` + `card` and spawns only a pending record's argv). A free PTY, the
@@ -335,6 +389,8 @@ export const MAC_ROUTES = {
   fixedSetup: 'POST /api/handsfree/mac/tunnel/fixed',
   fixedRemove: 'DELETE /api/handsfree/mac/tunnel/fixed',
   uninstall: 'POST /api/handsfree/mac/uninstall',
+  pair: 'POST /api/handsfree/mac/pair',
+  pairCancel: 'POST /api/handsfree/mac/pair/cancel',
 } as const;
 
 // ─── The remote Super stage (hands-free sekmeler W1) ─────────────────────────

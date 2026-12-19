@@ -14,6 +14,9 @@ import { sanitizeModel } from './claude-args.js';
 import { offeredByAny, offeredIds } from './model-catalog.js';
 import { resolveSleepThresholds } from './sleep-consolidation.js';
 import { readSpecialistFrontmatter } from './sleep-specialist-frontmatter.js';
+import { isMemoryV2 } from './memory-version.js';
+import * as v1 from './memory-v1/sleep-settings.js';
+import type { SleepConfig as SleepConfigV1 } from './memory-v1/setup-config.js';
 
 /**
  * sleep-settings — the WRITE side of the per-brain sleep block, kept pure so the
@@ -430,6 +433,20 @@ export function readInstalledSpecialistDefaults(
   } catch {
     return {};
   }
+}
+
+/**
+ * {@link applySleepConfigPatch} by the project's memory version (plan hafiza-v2-ayar): a V1 brain validates
+ * against 8a99127b4's rules (the four sleep-* specialists), so `specialists.sleep-tasks.*` is accepted there.
+ * The writers that take a project (`PATCH /api/config`) call this one.
+ */
+export function applySleepConfigPatchFor(
+  projectRoot: string,
+  current: SleepConfig,
+  patch: Record<string, unknown>,
+): SleepConfigWrite | v1.SleepConfigWrite {
+  if (isMemoryV2(join(projectRoot, '_dream_context'))) return applySleepConfigPatch(current, patch);
+  return v1.applySleepConfigPatch(current as unknown as SleepConfigV1, patch);
 }
 
 /** Re-export so callers reading settings have one import for the whole block. */

@@ -20,6 +20,7 @@ import type { DrawerChatFact, DrawerWindowFact } from '../../../lib/drawerIntent
 import type { LiveChatWire, LiveChatsWire } from '../../handsfree/macContract';
 import { type OpenRow } from '../../sleepy/phoneList';
 import { homeRows, type HomeRow } from '../../sleepy/phoneHome';
+import { superAgentName } from '../../../lib/agentName';
 
 /** Team members the drawer lists by name: the ones with work. Everyone else is on AI Team. */
 export const LISTED_TEAM: ReadonlySet<TeamStatus> = new Set<TeamStatus>(['working', 'needs', 'approval']);
@@ -357,8 +358,8 @@ function deviceChildren(vault: string, d: DeviceDrawerInput, sel: { onChat: bool
     if (row.kind === 'super') {
       const sup = row.row;
       out.unshift({
-        // The product's name, the same in every language (`handsfree.super.title`).
-        kind: 'chat', id: `super:${vault}`, vault, title: 'Super Agent',
+        // A project's main agent is the project (owner 2026-12-13, `lib/agentName.ts`).
+        kind: 'chat', id: `super:${vault}`, vault, title: superAgentName(vault),
         state: sup.live ? (sup.state === 'asking' ? 'asking' : sup.state === 'working' ? 'working' : 'idle') : 'idle',
         flagged: false, selected: false, closable: false, row, ...(sup.live ? {} : { offline: true }),
       });
@@ -553,6 +554,15 @@ export function historyPickRefused(live: Pick<LiveChatsWire, 'supers' | 'drainin
   if ((live.parked ?? []).includes(conversationId)) return true;
   if ((live.supers ?? []).some((x) => x.conversationId === conversationId || x.childIds.includes(conversationId))) return true;
   return (live.draining ?? []).includes(conversationId);
+}
+
+/**
+ * A Super child the Mac's fresh answer names as ended (a child, not running): the phone never
+ * resumes it, from any open (a Stage job, a notification tap). A resume would start the ended job
+ * again on the Mac and list it as a loose chat. Pure.
+ */
+export function endedSuperChild(live: Pick<LiveChatsWire, 'supers'> | null | undefined, conversationId: string): boolean {
+  return (live?.supers ?? []).some((x) => x.childIds.includes(conversationId) && !x.runningIds.includes(conversationId));
 }
 
 /** A drawer intent a device shell's surface refuses: only the hand-over (the Super Agent button

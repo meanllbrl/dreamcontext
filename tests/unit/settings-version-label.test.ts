@@ -42,7 +42,8 @@ describe('GET /api/launcher/update-channel carries the label parts', () => {
   it('the app version wins, and a stamped commit is the build', async () => {
     process.env.DREAMCONTEXT_BUILD_COMMIT = '05cc9d31e';
     const v = await updateChannelView({ home: '/nonexistent-home', env: { DREAMCONTEXT_APP_VERSION: '0.50.1', DREAMCONTEXT_DESKTOP: '1' }, fetchRelease: async () => ({ tag_name: 'v0.50.0' }) });
-    expect(v).toMatchObject({ version: '0.50.1', appVersion: '0.50.1', build: '05cc9d31e', channel: 'stable' });
+    // No channel record and ahead of stable 0.50.0: the app follows beta.
+    expect(v).toMatchObject({ version: '0.50.1', appVersion: '0.50.1', build: '05cc9d31e', channel: 'beta' });
   });
 
   it('outside the app it names this CLI, and an unstamped or malformed build is null', async () => {

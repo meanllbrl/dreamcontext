@@ -7,6 +7,7 @@ import { t3EsbuildPlugin } from './scripts/t3-aliases.mjs';
 import { writeBuildStamp } from './scripts/build-stamp.mjs';
 import { corpusSourceStamp } from './scripts/corpus-source.mjs';
 import { buildFirstReadPlugin } from './scripts/build-first-read-plugin.mjs';
+import { distInputsHash, writeDistInputsStamp } from './scripts/dist-inputs.mjs';
 
 /**
  * The version to stamp INTO the bundle, read from package.json at build time.
@@ -56,6 +57,16 @@ function commitToStamp(): string {
   }
 }
 
+/** Read as EACH build starts (`--watch` evaluates this file once): an edit made while it builds
+ *  leaves that dist/ reading as stale. */
+let distInputs = '';
+const distInputsPlugin = {
+  name: 'dist-inputs',
+  setup(build: { onStart(cb: () => void): void }) {
+    build.onStart(() => { distInputs = distInputsHash(); });
+  },
+};
+
 export default defineConfig({
   // The CLI, and the T3 bridge child (Effect + the vendored provider layer), which only
   // `dreamcontext t3-chat` loads, so the CLI every hook starts stays as small as before. The
@@ -64,9 +75,10 @@ export default defineConfig({
   // cache, then imports `cli`, the CLI itself (src/cli/bin.ts says why it must come first).
   // `recall-worker`: the dashboard server's recall child (models, sharp, warm recall data), forked on
   // the first recall call and gone when idle (src/server/recall-worker/main.ts).
+  // `memory-v2-worker`: one memory V2 press from Settings, in its own process (src/server/memory-v2-worker/main.ts).
   // `gate`: the PreToolUse gate alone (src/cli/gate.ts), which bin.ts loads instead of `cli` for
   // `hook pre-tool-use`: it runs before every tool call, so it must not parse the whole CLI.
-  entry: { index: 'src/cli/bin.ts', cli: 'src/cli/index.ts', 't3-bridge':'src/lib/t3-bridge/main.ts', 't3-bridge-claude': 'src/lib/t3-bridge/main-claude.ts', 'recall-worker': 'src/server/recall-worker/main.ts', gate: 'src/cli/gate.ts' },
+  entry: { index: 'src/cli/bin.ts', cli: 'src/cli/index.ts', 't3-bridge':'src/lib/t3-bridge/main.ts', 't3-bridge-claude': 'src/lib/t3-bridge/main-claude.ts', 'recall-worker': 'src/server/recall-worker/main.ts', 'memory-v2-worker': 'src/server/memory-v2-worker/main.ts', gate: 'src/cli/gate.ts', 'read-note': 'src/cli/read-note.ts' },
   format: ['esm'],
   target: 'node22',
   // Keep `node:` on builtins: `node:sea` (T3's HostProcess) has no bare-name form.
@@ -130,7 +142,7 @@ export default defineConfig({
     /^micromark/,
   ],
   // `@t3tools/*` and `effect-codex-app-server/*` resolve into src/vendor/t3 (scripts/t3-aliases.mjs).
-  esbuildPlugins: [t3EsbuildPlugin],
+  esbuildPlugins: [t3EsbuildPlugin, distInputsPlugin],
   // node-pty is a NATIVE module — it cannot be bundled. It's an optionalDependency,
   // loaded via dynamic import() with graceful degradation (the agent terminal falls
   // back to "Open in Terminal"). Kept external so tsup never tries to inline the .node.
@@ -171,5 +183,7 @@ export default defineConfig({
     }
     // Which commit this dist came from (kesim-geri-donus K6): install:cut and `super returns` read it.
     writeBuildStamp('dist');
+    // What this dist was built from: a test run compares it and builds first when it differs.
+    writeDistInputsStamp('dist', distInputs);
   },
 });

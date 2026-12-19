@@ -69,7 +69,7 @@ describe('staging — every door stages inline and pending (the composer puts th
     const src = (f: string) => readFileSync(join(import.meta.dirname, '../../dashboard/src', f), 'utf8');
     expect(src('components/sleepy/chat/elementChip.ts')).toMatch(/kind: 'element'[\s\S]{0,400}inline: true,\s*pending: true/);
     const composer = src('components/sleepy/chat/Composer.tsx');
-    expect(composer.match(/kind: 'file', name, size: file\.size[^\n]*inline: true, pending: true/g)).toHaveLength(2);
+    expect(composer.match(/kind(?:: 'file')?, name, size: file\.size[^\n]*inline: true, pending: true/g)).toHaveLength(2);
     // The row above the text is gone: no attachment strip, no quote strip.
     expect(composer).not.toMatch(/className="chat-cmp-attachments"/);
     expect(composer).not.toMatch(/className="chat-cmp-quote"/);

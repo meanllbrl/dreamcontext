@@ -84,6 +84,9 @@ export const MEMBER_CARD_DEFAULTS: Readonly<Record<MemberCardRef, { size: Contai
   scorecard: { size: 'medium', place: 'float' },
 };
 
+/** MAIN's one member card (MIRROR of the server's `MAIN_MEMBER_CARD_REF`): the Super's Scorecard. */
+export const MAIN_MEMBER_CARD_REF: MemberCardRef = 'scorecard';
+
 /** Each member card's container id (MIRROR: `containerIdFor('member', ref)` on the server). */
 export const MEMBER_CARD_IDS: Readonly<Record<MemberCardRef, string>> = {
   routines: 'member-82c37c372770',
@@ -101,14 +104,15 @@ export function floatCount(state: { containers: readonly SuperContainer[]; group
 
 /** The member cards a stage lacks, at their defaults (MIRROR of the server's `missingMemberCards`):
  *  drawn by the window, never saved. Present cards are never touched. */
-export function missingMemberCards(state: { containers: readonly SuperContainer[]; groups?: readonly SuperGroup[] }): SuperContainer[] {
+export function missingMemberCards(state: { containers: readonly SuperContainer[]; groups?: readonly SuperGroup[] }, main = false): SuperContainer[] {
   const out: SuperContainer[] = [];
   const have = new Set(state.containers.filter((c) => c.kind === 'member').map((c) => c.ref));
   let floating = floatCount({ containers: state.containers, groups: state.groups ?? [] });
-  for (const ref of MEMBER_CARD_REFS) {
+  // Main's stage: the Super's Scorecard alone, in Others (his head chip brings it out).
+  for (const ref of main ? [MAIN_MEMBER_CARD_REF] : MEMBER_CARD_REFS) {
     if (have.has(ref)) continue;
     const d = MEMBER_CARD_DEFAULTS[ref];
-    const place: ContainerPlace = d.place === 'float' && floating >= MAX_FLOAT ? 'others' : d.place;
+    const place: ContainerPlace = main ? 'others' : d.place === 'float' && floating >= MAX_FLOAT ? 'others' : d.place;
     if (place === 'float') floating++;
     out.push({ id: MEMBER_CARD_IDS[ref], kind: 'member', ref, shape: 'square', ...(d.size !== 'small' ? { size: d.size } : {}), place });
   }
@@ -422,7 +426,7 @@ export type StuckReason = typeof STUCK_REASONS[number];
  *  An OWN item (`own`) is a question, permission or owner wait of the record's own session
  *  (MIRROR of src/lib/super/types.ts, uye-bildirim K1/K6/K7). `progress`: the server's note that
  *  the owner waits on jobs he has heard nothing about (super-sessiz-kalmaz), the Super's own. */
-export const QUEUE_KINDS = ['permission', 'question', 'done', 'gone', 'stuck', 'ask', 'recap', 'handover', 'ended', 'approval', 'fresh', 'owner', 'automation', 'request', 'reply', 'owed', 'restarted', 'schedule', 'member', 'nudge', 'routine', 'parked', 'owner-result', 'member-note', 'progress', 'migration', 'thread-job'] as const;
+export const QUEUE_KINDS = ['permission', 'question', 'done', 'gone', 'stuck', 'ask', 'recap', 'handover', 'ended', 'approval', 'fresh', 'owner', 'automation', 'request', 'reply', 'owed', 'restarted', 'schedule', 'member', 'nudge', 'routine', 'parked', 'owner-result', 'member-note', 'progress', 'migration', 'thread-job', 'project-result', 'start-failed'] as const;
 export type QueueKind = typeof QUEUE_KINDS[number];
 
 export const QUEUE_STATES = ['pending', 'delivered', 'escalated', 'done'] as const;
@@ -684,7 +688,8 @@ export type OwnerWaitKind = typeof OWNER_WAIT_KINDS[number];
 /** `super ask` in AskUserQuestion's shape (MIRROR of src/lib/super/types.ts). */
 export interface SuperAskOption { label: string; description?: string; preview?: string }
 export interface SuperAskQuestion { question: string; header?: string; description?: string; multiSelect?: boolean; options: SuperAskOption[] }
-export interface SuperAskSpec { title?: string; questions: SuperAskQuestion[]; source?: string }
+/** `body`: what the answer is about (a draft a yes would send, the finding), drawn inside the card. */
+export interface SuperAskSpec { title?: string; questions: SuperAskQuestion[]; source?: string; body?: string }
 
 /** One event that arrived while a question was open with the owner, held for the super agent
  *  and told with his answer (MIRROR of src/lib/super/types.ts `SuperHeldEvent`). The ajanda's
@@ -869,6 +874,9 @@ export interface SuperState {
   member?: string;
   /** A member Super's main-origin turns (the owner's unread skips them). Absent = none. */
   mainBatches?: string[];
+  /** Event turns whose verdict raised his unread count (server notice.ts, okunmadi-sayisi C4):
+   *  the pane's Unread line counts an event turn only when it is here. Absent = none. */
+  countBatches?: string[];
   /** What the Super still owes the owner (server owed.ts): open debts and the newest closed. */
   owed?: SuperOwed[];
   /** The stage's presentation queue (server types.ts `PresentQueue`). Absent = none. */
@@ -1195,6 +1203,9 @@ export interface SuperStateView extends SuperState {
   rotating?: boolean;
   /** Events have waited undelivered for a few minutes: why, and since when (ms). Absent: no. */
   blocked?: { reason: string; since: number };
+  /** The tool this super's own conversation lives in (D12): '' = the default tool. Absent: no
+   *  conversation yet. */
+  tool?: string;
 }
 
 export const SUPER_WINDOW_VERBS = ['delegate', 'answer', 'resume', 'allow'] as const;
@@ -1394,6 +1405,7 @@ export function readSuperStateView(v: unknown): SuperStateView | null {
     isRecord(p) && typeof p.id === 'string' && typeof p.title === 'string' && typeof p.createdAt === 'number') : [];
   const ownerBatches = Array.isArray(v.ownerBatches) ? v.ownerBatches.filter((b): b is string => typeof b === 'string') : [];
   const mainBatches = Array.isArray(v.mainBatches) ? v.mainBatches.filter((b): b is string => typeof b === 'string') : [];
+  const countBatches = Array.isArray(v.countBatches) ? v.countBatches.filter((b): b is string => typeof b === 'string') : [];
   const held = Array.isArray(v.held) ? v.held.filter((h): h is SuperHeldEvent => isRecord(h) && typeof h.item === 'string'
     && typeof h.child === 'string' && typeof h.at === 'number' && (h.kind === 'question' || h.kind === 'done' || h.kind === 'stuck' || h.kind === 'gone')) : [];
   // The agenda notepad: a known section, a string line, a number time (absent in an older push).
@@ -1420,6 +1432,7 @@ export function readSuperStateView(v: unknown): SuperStateView | null {
     ...(Array.isArray(v.released) ? { released: v.released.filter((x): x is string => typeof x === 'string') } : {}),
     ownerBatches,
     ...(mainBatches.length ? { mainBatches } : {}),
+    ...(countBatches.length ? { countBatches } : {}),
     ...(typeof v.member === 'string' && v.member ? { member: v.member } : {}),
     ...(held.length ? { held } : {}),
     ...(pad.length ? { pad } : {}),
@@ -1435,6 +1448,8 @@ export function readSuperStateView(v: unknown): SuperStateView | null {
     // Events waiting undelivered for minutes: why and since when. Any other shape = absent.
     ...(isRecord(v.blocked) && typeof v.blocked.reason === 'string' && typeof v.blocked.since === 'number'
       ? { blocked: { reason: v.blocked.reason, since: v.blocked.since } } : {}),
+    // D12: the tool its own conversation lives in ('' = the default tool); absent = none yet.
+    ...(typeof v.tool === 'string' ? { tool: v.tool } : {}),
   };
 }
 

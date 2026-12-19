@@ -87,9 +87,12 @@ describe('owner-only writes (S2, S3, criterion 5)', () => {
   }
   it('render, layers and briefs are denied on the phone; reads, folders and the current version are allowed', () => {
     const phoneWrites = new Set(['POST /api/studio/assets/:slug/folders', 'POST /api/studio/assets/:slug/current']);
+    // The one read the phone never gets: a version's path on the Mac's disk, for Show in Finder (2026-12-14).
+    const macOnlyReads = new Set(['GET /api/studio/assets/:slug/path']);
     for (const [k, v] of Object.entries(ROUTE_POLICY).filter(([k]) => k.includes('/api/studio'))) {
-      expect(v.allow).toBe(k.startsWith('GET ') || phoneWrites.has(k));
+      expect(v.allow, k).toBe((k.startsWith('GET ') && !macOnlyReads.has(k)) || phoneWrites.has(k));
     }
+    expect(ROUTE_POLICY['GET /api/studio/assets/:slug/path']?.allow).toBe(false);
     expect(Object.keys(ROUTE_POLICY).some((k) => k.includes('/api/studio/gen'))).toBe(false);
   });
 });

@@ -17,7 +17,7 @@ import type { DrawerIntent } from '../../../lib/drawerIntents';
 import { MEMBER_SUPER_PREFIX, SUPER_STATE_VERSION, missingMemberCards, parseSuperId, readSuperStateView, type SuperId, type SuperMemberSummary, type SuperStateView } from '../../../lib/superTypes';
 import type { AgentJob, Task, TaskAgentAction } from '../../../hooks/useTasks';
 import { jobWaitKey, type JobWaitKey } from '../../../lib/taskAgentJob';
-import { isDefaultTool } from '../../../lib/runtimeTools';
+import { findRuntimeTool, isDefaultTool, knownRuntimeTools, sameTool } from '../../../lib/runtimeTools';
 
 /** `m:<slug>` for a member slug (unchecked here: `parseSuperId` checks). */
 export function memberSuperId(slug: string): SuperId {
@@ -121,18 +121,63 @@ export function memberOpenRefusal(r: MemberOpen): MemberRefusal | null {
  *  an inherited xhigh). */
 export const MEMBER_SUPER_FALLBACK = { model: 'opus', effort: 'medium' } as const;
 
+/** What a Super starts on (plan codex-her-yerde D12): `tool` '' = the default tool. */
+export interface SuperStart { tool: string; model: string; effort: string; cannotLead: boolean }
+
 /**
- * The model and effort a member's Super chat spawns on: its manifest's (Super is Claude-only, so a
- * member whose tool is not Claude runs its Super on the project's Super default, Opus at medium,
- * explicit). A Claude member with no model of its own takes the same default.
+ * Whether `tool` can lead a Super, by its declared `superLeader`: a listed tool that leaves it
+ * undeclared is no. Before the tool list has arrived nothing is known, and unknown is never "no":
+ * a window opening cold must not move a Codex Super onto Claude (end review r1).
  */
-export function memberSuperSpawn(agent: { model?: string | null; effort?: string | null; tool?: string } | null | undefined): { model: string; effort: string } {
-  const claude = isDefaultTool(agent?.tool);
-  if (!claude) return { ...MEMBER_SUPER_FALLBACK };
-  return {
-    model: agent?.model || MEMBER_SUPER_FALLBACK.model,
-    effort: agent?.effort || MEMBER_SUPER_FALLBACK.effort,
-  };
+export function leadsSuper(tool: string): boolean {
+  if (knownRuntimeTools().length === 0) return true;
+  const c = findRuntimeTool(tool)?.capabilities.superLeader;
+  return !!c && c.state !== 'no';
+}
+
+/**
+ * D12: one rule for the tool a Super starts on, MIRRORED from `src/lib/super/start-tool.ts`
+ * (`superStartRule`; the dashboard cannot import it), pinned to one table by
+ * tests/unit/super-start-tool.test.ts. `livesOn`: the tool its conversation lives in ('' = the
+ * default tool), null when it has none yet; then the saved default decides. A tool that cannot lead
+ * starts on the default tool with the grey line; a model goes only to the tool it was saved with.
+ */
+export function superStartRule(o: {
+  livesOn: string | null;
+  saved: { tool: string; model: string; effort: string };
+  fallback: { model: string; effort: string };
+  leads?: (tool: string) => boolean;
+}): SuperStart {
+  const leads = o.leads ?? leadsSuper;
+  const want = o.livesOn !== null ? o.livesOn : o.saved.tool;
+  const savedOnDefault = isDefaultTool(o.saved.tool);
+  const onDefault = (cannotLead: boolean): SuperStart => ({
+    tool: '',
+    model: (savedOnDefault && o.saved.model) || o.fallback.model,
+    effort: (savedOnDefault && o.saved.effort) || o.fallback.effort,
+    cannotLead,
+  });
+  if (isDefaultTool(want)) return onDefault(false);
+  if (!leads(want)) return onDefault(true);
+  const same = !savedOnDefault && sameTool(o.saved.tool, want);
+  return { tool: want, model: same ? o.saved.model : '', effort: same ? o.saved.effort : '', cannotLead: false };
+}
+
+/**
+ * The tool, model and effort a member's Super chat spawns on (D12): the tool its conversation
+ * lives in (`livesOn`, from its record), else the member's own tool and model when that tool can
+ * lead a Super; otherwise the default tool on the member's own pair (a default-tool member) or the
+ * project's Super default (Opus at medium, explicit), with the grey line for a tool that cannot lead.
+ */
+export function memberSuperSpawn(
+  agent: { model?: string | null; effort?: string | null; tool?: string } | null | undefined,
+  livesOn: string | null = null,
+): SuperStart {
+  return superStartRule({
+    livesOn,
+    saved: { tool: agent?.tool ?? '', model: agent?.model ?? '', effort: agent?.effort ?? '' },
+    fallback: MEMBER_SUPER_FALLBACK,
+  });
 }
 
 /**

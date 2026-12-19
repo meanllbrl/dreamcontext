@@ -24,7 +24,23 @@ body[data-phone-glass] .pg-super-door .pg-super-door-n {
 /* ─── The sheet ─── */
 /* One height for both tabs, so the switch never makes the sheet jump. */
 body[data-phone-glass] .phone-agenda-sheet.pg-super-sheet { height: 82vh; height: 82dvh; }
-body[data-phone-glass] .pg-super-seg { display: flex; margin: 4px var(--space-2) var(--space-2) 0; }
+/* The head (telefon-ajanda-duzen D4): the title, then search and ✕ as 36 pt round buttons in a 44 pt
+   target; the switch runs the full width under it. */
+body[data-phone-glass] .pg-super-sheet .phone-agenda-grip { padding-right: 16px; }
+body[data-phone-glass] .pg-super-sheet .phone-agenda-head { position: relative; gap: 0; min-height: 44px; }
+body[data-phone-glass] .pg-super-sheet .phone-agenda-title { font: 700 22px/28px var(--font-family-text); letter-spacing: -0.01em; }
+body[data-phone-glass] .pg-super-sheet .phone-agenda-close,
+body[data-phone-glass] .pg-super-sheet .phone-agenda-head .agenda-find-cap { color: var(--pg-ink); }
+body[data-phone-glass] .pg-super-sheet .phone-agenda-close {
+  border-radius: var(--radius-full);
+  background: radial-gradient(circle closest-side, var(--pg-fill) calc(100% - 4.5px), transparent calc(100% - 4px));
+  margin-right: -4px;
+}
+body[data-phone-glass] .pg-super-sheet .phone-agenda-head .agenda-find { width: 44px; height: 44px; --find-h: 36px; }
+body[data-phone-glass] .pg-super-sheet .phone-agenda-head .agenda-find-cap { right: 4px; background: var(--pg-fill); }
+body[data-phone-glass] .pg-super-sheet .phone-agenda-head .agenda-find[data-state='open'] .agenda-find-cap { padding: 0 10px 0 12px; }
+body[data-phone-glass] .pg-super-sheet .phone-agenda-head .agenda-find-input { font-size: 17px; }
+body[data-phone-glass] .pg-super-seg { display: flex; margin: 8px 0 12px; }
 body[data-phone-glass] .pg-super-seg .pg-seg-b {
   flex: 1;
   display: inline-flex;
@@ -36,15 +52,19 @@ body[data-phone-glass] .pg-super-seg .pg-seg-b {
 }
 body[data-phone-glass] .pg-super-seg .pg-seg-b:focus-visible { outline: 2px solid var(--pg-primary); outline-offset: -2px; }
 body[data-phone-glass] .pg-super-seg-n { font-size: 13px; font-weight: 500; color: var(--pg-ink-muted); }
-/* Each tab scrolls on its own under the fixed head and switch (the sheet's drag reads this scroller). */
-body[data-phone-glass] :is(.pg-super-agenda, .pg-super-stage) {
-  flex: 1 1 auto;
+/* Each tab is plain content in the sheet's one scroller (PhoneSheet's `.phone-sheet-body`) under
+   the fixed head and switch: no scroller of its own, so the list runs to the sheet's bottom edge. */
+body[data-phone-glass] :is(.pg-super-agenda, .pg-super-stage) { padding: 0 16px 24px; }
+/* The agenda's rows run edge to edge and pad themselves (TodayColumn.css, the touch rows). */
+body[data-phone-glass] .pg-super-agenda { padding: 0 0 24px; }
+/* The notepad is the Mac's widget, which scrolls inside its own box; in the sheet it lays out at
+   its full height and the sheet scrolls it (a scroller inside a scroller stole the bottom strip). */
+body[data-phone-glass] .pg-super-agenda :is(.super-agenda, .agenda-col, .agenda-scroll) {
+  height: auto;
   min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 0 16px calc(env(safe-area-inset-bottom, 0px) + 24px);
+  flex: none;
+  overflow: visible;
 }
-body[data-phone-glass] .pg-super-agenda { padding: 0 4px calc(env(safe-area-inset-bottom, 0px) + 24px); }
 body[data-phone-glass] .pg-super-empty { margin: 32px 0; text-align: center; color: var(--pg-ink-muted); font-size: 15px; }
 
 /* ─── Stage rows ─── */
@@ -107,28 +127,29 @@ body[data-phone-glass] .pg-super-stage-tx b {
 body[data-phone-glass] .pg-super-stage-tx small { font-size: 13px; color: var(--pg-ink-muted); }
 body[data-phone-glass] .pg-super-stage-chev { color: var(--pg-ink-faint); flex: none; }
 
-/* ─── Agenda rows on the phone: no hover here, so a line's comment icon is always drawn, faint, on
-   the right (the desktop's decision A), 44 px to the thumb; the other hover actions stay on the Mac
-   (Done and the five statuses are the circle's menu). The sheet is drawn on the body. ─── */
-body[data-phone-glass] .pg-super-sheet .super-agenda-row[data-hover~='ask'] { padding-right: 48px; }
-body[data-phone-glass] .pg-super-sheet .super-agenda .agenda-hover {
-  display: inline-flex !important;
-  top: 50% !important;
-  bottom: auto !important;
-  right: 0;
-  transform: translateY(-50%);
-  padding: 0;
-  background: transparent;
+/* The Super's Scorecard in the Stage tab (plan super-yildiz D9): its row's star tile, and the
+   card itself with a back row to the list. */
+body[data-phone-glass] .pg-super-stage-thumb[data-what="scorecard"] { display: grid; place-items: center; }
+body[data-phone-glass] .pg-super-stage-thumb[data-what="scorecard"] em {
+  position: static;
+  background: none;
+  color: var(--color-accent, var(--pg-ink));
+  font-size: 24px;
+  line-height: 1;
 }
-body[data-phone-glass] .pg-super-sheet .agenda-hover-btn:not([data-action='ask']) { display: none; }
-body[data-phone-glass] .pg-super-sheet .super-agenda .agenda-hover-btn[data-action='ask'] {
-  width: 44px;
-  height: 44px !important;
-  padding: 0;
-  justify-content: center;
+body[data-phone-glass] .pg-super-score { display: flex; flex-direction: column; gap: 8px; }
+body[data-phone-glass] .pg-super-score-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 0 4px 0 0;
   border: 0;
-  background: transparent;
-  color: var(--pg-ink-muted);
+  background: none;
+  color: var(--pg-ink);
+  font-family: var(--font-family-text);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
 }
-body[data-phone-glass] .pg-super-sheet .agenda-hover-btn[data-action='ask'] > span { display: none; }
-body[data-phone-glass] .pg-super-sheet .agenda-hover-btn[data-action='ask'] svg { width: 20px; height: 20px; }

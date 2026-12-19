@@ -2,97 +2,71 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../context/VaultContext';
 import { isDesktop } from '../lib/desktop';
 import { pollMs } from '../lib/windowActivity';
-import type { SlackAppView, SlackAgent, SlackChannel } from '../../../src/lib/slack/contract.js';
+import type { SlackAgentStatus, SlackChannel, SlackHostView, SlackStatusView } from '../../../src/lib/slack/contract.js';
 
 /**
- * Settings › Slack, a member's Slack section and the routine dialog's places (slack-izin-profili
- * C3, C5): every Slack route the window calls, in ONE place. Shapes mirror
- * `src/server/routes/slack.ts`. No route ever returns a token: the two keys go out once in the
- * save POST and the page drops them as soon as it answers.
+ * Settings › Slack, a member's Slack section and the routine dialog's places (slack-uye-botlari
+ * C4 O2): every Slack route the window calls, in ONE place. Shapes mirror
+ * `src/server/routes/slack.ts`. No route ever returns a token: the configuration token pair goes
+ * out once in the save POST and the page drops it as soon as it answers.
  *
- * A change that lets an agent answer more (save the keys, confirm the pairing, switch an agent
- * ON, tick a channel) goes with the owner key (`ownerPost`); one that narrows (OFF, untick,
- * disconnect) and minting a pairing code go with the page's own headers.
+ * Every change (save the token, Add to Slack, mute or unmute a channel, Remove from Slack,
+ * Disconnect) goes with the owner key (`ownerPost`).
  */
 
-export type { SlackAppView, SlackAgent, SlackChannel };
-
-/** The socket's state as the hub reports it ('idle' = no hub or nothing saved yet). */
-export type SlackState = 'idle' | 'connecting' | 'open' | 'down' | 'disabled' | 'bad_token' | 'stopped';
-
-export interface SlackStatus {
-  app: SlackAppView | null;
-  tamper: boolean;
-  state: SlackState;
-  /** The channels the app is in; null when it is not connected or Slack could not list them. */
-  channels: SlackChannel[] | null;
-  manifestLink: string;
-  /** The app's name in Slack, how people mention it. */
-  appName: string;
-  /** Present with `?target=`: the agent asked about and whether it has its Telegram bot. */
-  target?: string;
-  bot?: boolean;
-}
-
-export interface SlackPairingStart { pairingId: string; code: string; expiresAt: number }
-export interface SlackPairingPreview {
-  pending: { userId: string; label: string; teamName: string } | null;
-  /** The minted code is still valid (not used, not expired). */
-  live: boolean;
-}
+export type { SlackAgentStatus, SlackChannel, SlackHostView, SlackStatusView };
 
 export interface RoutineTargets {
   groups: { chatId: number; title: string; bot: string }[];
-  /** null: the app is connected but Slack's channel list could not be read right now. */
+  /** The routine agent's own channels; null: it is in Slack but the list could not be read right now. */
   channels: SlackChannel[] | null;
+  /** The agent asked about and whether it has its own app in Slack. */
+  agent?: string;
+  inSlack?: boolean;
 }
 
-/** The Super's key in the app's agents (its Telegram binding's target). */
+/** The Super's key among the agents. */
 export const SUPER_TARGET = 'super';
 
 const enc = encodeURIComponent;
 
 export function slackRoutes(api: ReturnType<typeof useApi>) {
   return {
-    status: (target?: string) => api.get<SlackStatus>(`/slack${target ? `?target=${enc(target)}` : ''}`),
-    saveKeys: (botToken: string, appToken: string) => api.ownerPost<{ ok: true; app: SlackAppView }>('/slack/tokens', { botToken, appToken }),
-    mintPairing: () => api.post<SlackPairingStart>('/slack/pairing', {}),
-    pairing: (id: string) => api.get<SlackPairingPreview>(`/slack/pairing/${enc(id)}`),
-    confirmPairing: (id: string, userId: string) => api.ownerPost<{ ok: true; ownerLabel: string }>(`/slack/pairing/${enc(id)}/confirm`, { userId }),
-    switchAgent: (target: string, on: boolean) => {
-      const body = { target, on };
-      return on ? api.ownerPost<{ ok: true; agent: SlackAgent }>('/slack/agent', body) : api.post<{ ok: true; agent: SlackAgent }>('/slack/agent', body);
-    },
-    tickChannel: (target: string, channel: string, tick: boolean) => {
-      const body = { target, channel, tick };
-      return tick ? api.ownerPost<{ ok: true; agent: SlackAgent }>('/slack/agent', body) : api.post<{ ok: true; agent: SlackAgent }>('/slack/agent', body);
-    },
-    disconnect: () => api.post<{ ok: true }>('/slack/disconnect', {}),
-    targets: () => api.get<RoutineTargets>('/slack/targets'),
+    status: () => api.get<SlackStatusView>('/slack'),
+    saveConfig: (access: string, refresh: string) => api.ownerPost<{ ok: true }>('/slack/config', { access, refresh }),
+    /** Creates the agent's app when it has none and returns Slack's Allow page. */
+    add: (target: string) => api.ownerPost<{ ok: true; url: string }>('/slack/add', { target }),
+    mute: (target: string, channel: string, muted: boolean) => api.ownerPost<{ ok: true }>('/slack/mute', { target, channel, muted }),
+    remove: (target: string) => api.ownerPost<{ ok: true }>('/slack/remove', { target }),
+    disconnect: () => api.ownerPost<{ ok: true }>('/slack/disconnect', {}),
+    /** Try again: the Slack address starts anew now; the answer is its state. */
+    retryHost: () => api.ownerPost<{ host: SlackHostView }>('/slack/host/retry', {}),
+    targets: (target?: string) => api.get<RoutineTargets>(`/slack/targets${target ? `?target=${enc(target)}` : ''}`),
   };
 }
 
 export const SLACK_KEY = ['slack'] as const;
 
-/** The app, its socket and its channels; `target` adds whether that agent has its Telegram bot. */
-export function useSlackStatus(target?: string) {
+/** The Mac's Slack connection and this project's agents in Slack. */
+export function useSlackStatus() {
   const api = useApi();
   return useQuery({
-    queryKey: [...SLACK_KEY, 'status', target ?? ''],
-    queryFn: () => slackRoutes(api).status(target),
+    queryKey: [...SLACK_KEY, 'status'],
+    queryFn: () => slackRoutes(api).status(),
     retry: 0,
     enabled: isDesktop(),
-    // The socket connects and drops on its own; the page follows it.
-    refetchInterval: () => pollMs(5_000),
+    // An Allow pressed in the browser and the Slack address coming up land on their own.
+    // While the Slack address is on its way its steps move every few seconds.
+    refetchInterval: (q) => pollMs(q.state.data?.connected && !q.state.data.host.up && q.state.data.host.available ? 2_000 : 5_000),
   });
 }
 
-/** The places a routine's result can go (the routine dialog). */
-export function useRoutineTargets(enabled = true) {
+/** The places a routine's result can go (the routine dialog); `target` = the routine's agent. */
+export function useRoutineTargets(enabled = true, target?: string | null) {
   const api = useApi();
   return useQuery({
-    queryKey: [...SLACK_KEY, 'targets'],
-    queryFn: () => slackRoutes(api).targets(),
+    queryKey: [...SLACK_KEY, 'targets', target ?? ''],
+    queryFn: () => slackRoutes(api).targets(target ?? undefined),
     retry: 0,
     enabled: enabled && isDesktop(),
     staleTime: 30_000,
@@ -106,8 +80,18 @@ export function useInvalidateSlack(): () => Promise<void> {
   return () => qc.invalidateQueries({ queryKey: SLACK_KEY }).catch(() => undefined);
 }
 
-/** The agent that owns a channel, or null (one channel, one agent). */
-export function ownerOfChannel(app: SlackAppView | null | undefined, channel: string): string | null {
-  for (const [target, a] of Object.entries(app?.agents ?? {})) if (a.channels.some((c) => c.id === channel)) return target;
-  return null;
+/** One agent's record, or null (not in Slack yet). */
+export function agentOf(s: SlackStatusView | undefined, target: string): SlackAgentStatus | null {
+  return s?.agents.find((a) => a.target === target) ?? null;
 }
+
+/** The other installed agents that are in a channel too (the "also Atlas, Conor" chip). */
+export function othersIn(s: SlackStatusView | undefined, channel: string, target: string): SlackAgentStatus[] {
+  return (s?.agents ?? []).filter((a) => a.target !== target && a.state === 'installed' && (a.channels ?? []).some((c) => c.id === channel));
+}
+
+/** Slack's own link that opens an app (its bot) in the Slack app or the browser. */
+export const slackAppLink = (appId: string) => `https://slack.com/app_redirect?app=${enc(appId)}`;
+
+/** Slack's page listing the apps and the configuration tokens. */
+export const SLACK_APPS_PAGE = 'https://api.slack.com/apps';

@@ -278,3 +278,41 @@ describe('the done-child backstop (orchestration plan r5 D13)', () => {
     resetSuperIndex();
   });
 });
+
+describe('never park an unstarted chat (super-sonuc-kaybi, 2026-12-10)', () => {
+  beforeEach(() => _resetChatParkForTests());
+
+  it('hard pressure keeps a new chat with no transcript yet; once it has one it is parked as before', async () => {
+    // The incident: a new Super child, spawned ~3.5 min ago at load 70, turns:0, no transcript.
+    const { noteSuperState, resetSuperIndex } = await import('../../src/lib/super/store.js');
+    const { emptySuperState } = await import('../../src/lib/super/types.js');
+    resetSuperIndex();
+    noteSuperState('/vault/_dream_context', { ...emptySuperState(), session: 'sup', enabled: true, children: { kid: { sessionId: 'kid', brief: '', adopted: false, startedAt: 1 } } });
+    let started = false;
+    const kid = parkable('kid', 3.5, { unstarted: () => !started });
+    // An empty tab the owner opened (not a Super child) is still parked under pressure.
+    const blank = parkable('blank', 3.5, { unstarted: () => true });
+    expect((await sweepOnce(deps(today))).parked).toEqual(['blank']);
+    expect(kid.parked).toEqual([]);
+    expect(blank.parked).toEqual(['machine-hard']);
+    started = true;
+    expect((await sweepOnce(deps(today))).parked).toEqual(['kid']);
+    resetSuperIndex();
+  });
+
+  it('the done-child backstop never parks a delegated child that has not started', async () => {
+    const { noteSuperState, resetSuperIndex } = await import('../../src/lib/super/store.js');
+    const { emptySuperState } = await import('../../src/lib/super/types.js');
+    resetSuperIndex();
+    noteSuperState('/vault/_dream_context', { ...emptySuperState(), session: 'sup', enabled: true, children: { kid: { sessionId: 'kid', brief: '', adopted: false, startedAt: 1 } } });
+    const kid = parkable('kid', 30, { unstarted: () => true });
+    await sweepOnce(deps(quiet, { enabled: () => false }));
+    expect(kid.parked).toEqual([]);
+    resetSuperIndex();
+  });
+
+  it('super end (an explicit end) is not held by it', async () => {
+    parkable('kid', 0, { unstarted: () => true });
+    expect(await parkChat('kid', 'super-end', { end: true }, { pressure: 'none', end: true })).toBe('parked');
+  });
+});

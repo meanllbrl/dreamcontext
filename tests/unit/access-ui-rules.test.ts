@@ -5,7 +5,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { widens as serverWidens, type AccessStore, type AccessChange as ServerChange } from '../../src/lib/access/profiles.js';
-import { widens as pageWidens, tickedToolState, type AccessPeople } from '../../dashboard/src/lib/accessRules.js';
+import { DOMAIN_ROWS, widens as pageWidens, tickedToolState, type AccessPeople } from '../../dashboard/src/lib/accessRules.js';
+import { DOMAINS } from '../../src/lib/access/domains.js';
 
 const store: AccessStore = {
   v: 1,
@@ -15,8 +16,8 @@ const store: AccessStore = {
       { id: 'aaaaaaaa', kind: 'grant', text: 'uygulama metrikleri', source: 'card', at: 1 },
       { id: 'bbbbbbbb', kind: 'refusal', text: 'gelir', source: 'card', at: 1 },
     ] },
-    'tg:2': { id: 'tg:2', label: 'Ece', carrier: 'telegram', status: 'silent', since: 1, seen: [], lines: [] },
-    'tg:3': { id: 'tg:3', label: 'Ali', carrier: 'telegram', status: 'asked', since: 1, seen: [], lines: [] },
+    'tg:2': { id: 'tg:2', label: 'Ece', carrier: 'telegram', status: 'silent', since: 1, seen: [], lines: [], domains: { data: { state: 'grant', source: 'card', at: 1 }, 'data.spend': { state: 'refusal', source: 'page', at: 1 } } },
+    'tg:3': { id: 'tg:3', label: 'Ali', carrier: 'telegram', status: 'asked', since: 1, seen: [], lines: [], domains: { data: { state: 'grant', source: 'page', at: 1 } } },
   },
 };
 const page: AccessPeople = { people: Object.values(store.people), tools: store.tools, tamper: false };
@@ -31,11 +32,24 @@ const changes: ServerChange[] = [
   { op: 'tools', tools: [] },
   { op: 'tools', tools: ['mcp__neonbi__get_app_metrics'] },
   { op: 'tools', tools: ['mcp__neonbi__get_app_metrics', 'mcp__neonbi__update_budget'] },
+  // Every domain state from every current state, on an allowed, a silent and an asked person (SG1).
+  ...(['tg:1', 'tg:2', 'tg:3'] as const).flatMap((person) => (['data', 'data.revenue', 'data.spend'] as const)
+    .flatMap((domain) => (['ask', 'grant', 'refusal'] as const).map((state) => ({ op: 'domain' as const, person, domain, state })))),
 ];
 
 describe('the page\'s widen rule', () => {
   it('matches the server for every change the page can send', () => {
     for (const c of changes) expect(pageWidens(c as Parameters<typeof pageWidens>[0], page), JSON.stringify(c)).toBe(serverWidens(store, c));
+  });
+});
+
+describe('the page\'s domain rows', () => {
+  it('are the server catalog, in its order, with the same parents', () => {
+    expect(DOMAIN_ROWS.map((d) => [d.id, 'parent' in d ? d.parent : null])).toEqual(DOMAINS.map((d) => [d.id, 'parent' in d ? d.parent : null]));
+  });
+  it('an already granted domain on an asked person still widens (a grant there allows them)', () => {
+    expect(pageWidens({ op: 'domain', person: 'tg:3', domain: 'data', state: 'grant' }, page)).toBe(true);
+    expect(pageWidens({ op: 'domain', person: 'tg:2', domain: 'data', state: 'grant' }, page)).toBe(false);
   });
 });
 

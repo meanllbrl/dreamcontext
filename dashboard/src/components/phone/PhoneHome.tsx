@@ -7,7 +7,7 @@ import type { LiveChatsWire } from '../handsfree/macContract';
 import type { DeviceChats } from '../layout/newshell/drawerModel';
 import { fanOutHistory, historyPath, HISTORY_DEBOUNCE_MS, HISTORY_PER_VAULT } from '../layout/newshell/historyFanout';
 import { queryTokens } from '../sleepy/phoneList';
-import { activityRows, projectWaiting, rowsOf, searchRows, type PhoneMemberInput, type PhoneRow } from '../sleepy/phoneHome';
+import { activityRows, phoneRowTitle, projectWaiting, rowsOf, searchRows, type PhoneMemberInput, type PhoneRow } from '../sleepy/phoneHome';
 import { GlassButton } from './glass/GlassButton';
 import { PgIcon } from './glass/icons';
 import { PhoneAppHeader } from './glass/PhoneAppHeader';
@@ -16,11 +16,23 @@ import { PhoneReorderSheet } from './glass/PhoneReorderSheet';
 import { PhoneStrip } from './glass/PhoneStrip';
 import { PhoneTabBar, type PhoneTab } from './glass/PhoneTabBar';
 import { PhoneApps } from './PhoneApps';
-import { PhoneChatList, type EarlierHit, type EarlierState } from './PhoneChatList';
+import { PhoneWidgets } from './PhoneWidgets';
+import { PhoneWidgetGallery } from './PhoneWidgetGallery';
+import { chatLinkStep, parseDeepLink, type ChatDeepLink, type WidgetsDeepLink } from '../../lib/phoneDeepLink';
+
+/** How long a chat link waits for the Chats rows on a cold open before it gives up (stays on Chats). */
+const CHAT_LINK_WAIT_MS = 8_000;
+// The phone's shared glass rules (menus, info lists, their motion): components on the first
+// screen and in every part use them, so they land with the first screen, where PhoneSuperDoors
+// used to bring them in before the split.
+import './phoneChat.css';
+import { requestPhoneAgenda } from './phoneAgendaRequest';
+import { PhoneChatList, rowAvatar, type EarlierHit, type EarlierState } from './PhoneChatList';
+import type { PhoneOpeningFace } from './glass/PhoneChatOpening';
 import { PhoneMacDisc, useMacDisc } from './PhoneMacDisc';
 import { threadsRowState } from '../layout/newshell/ThreadsRow';
 import { useThreadsUnread } from '../../hooks/useThreads';
-import { threadsCountLabel } from '../threads/threadsModel';
+import { threadsCountLabel, type ThreadsTarget } from '../threads/threadsModel';
 import { PHONE_PREPARE_COLD_MS } from '../../lib/revealGate';
 import './phoneHome.css';
 
@@ -66,7 +78,7 @@ export function rowIntent(r: PhoneRow): DrawerIntent {
  * chats only through `onIntent` with the existing intents; it holds the tab, the strip, the search
  * and the pen's last project.
  */
-export function PhoneHome({ chats, live, projects, layout, readVault, memberNames, shellNotice, onIntent, onReorder, onThreads, shown: onScreen = true, now: nowProp }: {
+export function PhoneHome({ chats, live, projects, layout, readVault, memberNames, shellNotice, onIntent, onReorder, onThreads, onThreadsAt, onDeepLink, threads: threadsTab, shown: onScreen = true, now: nowProp }: {
   chats: DeviceChats;
   live: LiveChatsWire | undefined;
   projects: readonly string[];
@@ -77,11 +89,22 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   memberNames?: Readonly<Record<string, string>>;
   /** The window's own notice (a cap, an eviction, an open error). */
   shellNotice?: string | null;
-  onIntent: (vault: string, intent: DrawerIntent) => void;
+  /** `face`: a tapped row's header, drawn at once while its chat lands (PhoneChatOpening). */
+  onIntent: (vault: string, intent: DrawerIntent, face?: PhoneOpeningFace) => void;
   /** The chip strip's new project order (a drag or the Reorder sheet), saved on the Mac. */
   onReorder?: (order: string[]) => void;
   /** Threads (plan threads, W2): the phone's way into the Threads window. Absent: no entry. */
   onThreads?: () => void;
+  /** A Threads widget's tap (threads-widget T5): open that post, or Threads with Unreads on. */
+  onThreadsAt?: (target: ThreadsTarget) => void;
+  /** A Home Screen insight link arrived: the shell brings this home forward (over an open chat). */
+  onDeepLink?: () => void;
+  /** Threads as a page of the home (phone only, owner 12 Dec: the bar stays in Threads, Slack's
+   *  way). `page`: the Threads window, null until its first open; `ask`: bumped by the shell
+   *  whenever something opens Threads (a notice, a widget), which brings this tab; `inside`: a
+   *  thread or the box is open, the bar steps away; `onOn`: Threads is (or stops being) the tab.
+   *  Absent: the Threads tab is the door `onThreads` (an upright tablet). */
+  threads?: { page: React.ReactNode; ask: number; inside: boolean; onOn: (on: boolean) => void };
   /** On screen. The home stays mounted under an open chat (its pages, scroll and pictures kept,
    *  as Telegram keeps its list) and only slides away; false = it is behind the chat. */
   shown?: boolean;
@@ -89,8 +112,69 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
 }) {
   const { t } = useI18n();
   const disc = useMacDisc();
-  const [tab, setTabState] = useState<PhoneTab>(() => (readSession(TAB_KEY) === 'apps' ? 'apps' : 'chats'));
-  const setTab = (next: PhoneTab) => { setTabState(next); writeSession(TAB_KEY, next); };
+  const [tab, setTabState] = useState<PhoneTab>(() => {
+    const kept = readSession(TAB_KEY);
+    return kept === 'apps' || kept === 'widgets' ? kept : 'chats';
+  });
+  const [adding, setAdding] = useState(false);
+  // A tab's page is built the first time it is opened and then stays mounted (owner 2026-12-11,
+  // the sliding tab switch): a switch only slides, never rebuilds or reloads, and each page keeps
+  // its scroll. Apps and Widgets are not built before their first visit, so a cold open stays as light as before.
+  const [appsBuilt, setAppsBuilt] = useState(tab === 'apps');
+  const [widgetsBuilt, setWidgetsBuilt] = useState(tab === 'widgets');
+  // Threads is never the tab kept for a reload: its window mounts at its first open, so a cold
+  // start lands where it always did (Chats, Widgets or Apps).
+  const setTab = (next: PhoneTab) => { setTabState(next); if (next !== 'threads') writeSession(TAB_KEY, next); if (next === 'apps') setAppsBuilt(true); if (next === 'widgets') setWidgetsBuilt(true); };
+  // Something opened Threads (a notice, a widget, the tab itself through the shell): its tab.
+  const threadsAsk = threadsTab?.ask ?? 0;
+  useEffect(() => { if (threadsAsk > 0) setTabState('threads'); }, [threadsAsk]);
+  const threadsOnRef = useRef(threadsTab?.onOn);
+  threadsOnRef.current = threadsTab?.onOn;
+  const threadsOn = !!threadsTab && tab === 'threads';
+  useEffect(() => { threadsOnRef.current?.(threadsOn); }, [threadsOn]);
+  // The phone layout turning into an upright tablet's (Split View): no Threads page any more, so
+  // the home leaves that tab for Chats instead of showing an empty page.
+  const hasThreadsPage = !!threadsTab;
+  useEffect(() => { if (!hasThreadsPage && tab === 'threads') setTabState('chats'); }, [hasThreadsPage, tab]);
+  // The Threads tab's tap. A phone: the tab, its page as it was left (channel, scroll); the window
+  // is asked to open only on the first visit, or on a tap of the tab already on screen (iOS's own
+  // "back to the top": All, nothing open). A tablet: the door to the Threads window, as before.
+  const openThreadsTab = () => {
+    if (!threadsTab) { onThreads?.(); return; }
+    if (!threadsTab.page || tab === 'threads') onThreads?.();
+    setTab('threads');
+  };
+  // A Home Screen insight link (insight-widget D13): read at load and on every hash change, it
+  // opens the Widgets tab, and the hash leaves the address so a reload or a share never repeats it.
+  const [deepLink, setDeepLink] = useState<WidgetsDeepLink | null>(null);
+  // An agent's chat (threads-sohbet-listesi C5): the agents widget's face, a Threads conversation's
+  // chat button. It opens on the Chats tab the way a row tap does, once that row is known.
+  const [chatLink, setChatLink] = useState<ChatDeepLink | null>(null);
+  const deepRef = useRef(onDeepLink);
+  deepRef.current = onDeepLink;
+  useEffect(() => {
+    const read = () => {
+      const link = parseDeepLink(window.location.hash);
+      if (!link) return;
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+      setAdding(false);
+      if (link.kind === 'chat' || link.kind === 'chats') {
+        setTabState('chats');
+        writeSession(TAB_KEY, 'chats');
+        setChatLink(link.kind === 'chat' ? link : null);
+        deepRef.current?.();
+        return;
+      }
+      setTabState('widgets');
+      writeSession(TAB_KEY, 'widgets');
+      setWidgetsBuilt(true);
+      setDeepLink(link);
+      deepRef.current?.();
+    };
+    read();
+    window.addEventListener('hashchange', read);
+    return () => window.removeEventListener('hashchange', read);
+  }, []);
   const [stored, setStored] = useState<string>(() => readSession(STRIP_KEY) ?? STRIP_ALL);
   const selected = stored === STRIP_ALL || projects.includes(stored) ? stored : STRIP_ALL;
   const select = (key: string) => { setStored(key); writeSession(STRIP_KEY, key); };
@@ -106,11 +190,10 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   const all = useMemo(() => activityRows(chats.rows, live, members), [chats.rows, live, members]);
   const waiting = useMemo(() => projectWaiting(all), [all]);
   const totalWaiting = useMemo(() => Object.values(waiting).reduce((a, b) => a + b, 0), [waiting]);
-  const superTitle = t('phone.row.super');
   const shown = useMemo(() => {
     const scoped = searching && query.trim() ? all : rowsOf(all, selected === STRIP_ALL ? null : selected);
-    return searchRows(scoped, query, superTitle);
-  }, [all, selected, query, searching, superTitle]);
+    return searchRows(scoped, query);
+  }, [all, selected, query, searching]);
 
   // "Earlier chats" (D11): the past chats of every chosen project, debounced, a stale answer dropped.
   const [earlier, setEarlier] = useState<EarlierState | null>(null);
@@ -154,7 +237,28 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
     const timer = window.setTimeout(() => setOpening(null), PHONE_PREPARE_COLD_MS + 500);
     return () => window.clearTimeout(timer);
   }, [opening, onScreen]);
-  const open = (r: PhoneRow) => { setOpening(r.key); noteOpened(r.vault); onIntent(r.vault, rowIntent(r)); };
+  const open = (r: PhoneRow) => {
+    setOpening(r.key);
+    noteOpened(r.vault);
+    const title = phoneRowTitle(r, t('phone.row.untitled'));
+    onIntent(r.vault, rowIntent(r), { title, sub: r.vault, avatar: rowAvatar(r, title, chats.logos, 32) });
+  };
+  // A chat link opens its row exactly as a tap does; a cold open waits for the rows (at most
+  // CHAT_LINK_WAIT_MS), and a link to an agent this phone does not list leaves him on Chats.
+  const openRef = useRef(open);
+  openRef.current = open;
+  const rowsLoaded = chats.liveAnswered && all.length > 0;
+  useEffect(() => {
+    if (!chatLink) return;
+    const step = chatLinkStep(chatLink, all, rowsLoaded);
+    if (step.open) openRef.current(step.open);
+    if (step.done) setChatLink(null);
+  }, [chatLink, all, rowsLoaded]);
+  useEffect(() => {
+    if (!chatLink) return undefined;
+    const timer = window.setTimeout(() => setChatLink(null), CHAT_LINK_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [chatLink]);
   const close = (r: PhoneRow) => { if (r.kind === 'open' && r.row.kind === 'tab') onIntent(r.vault, { kind: 'close-chat', id: r.row.id }); };
   const openSession = (vault: string, id: string) => { noteOpened(vault); onIntent(vault, { kind: 'open-session', sessionId: id }); };
   const pen = penProject(selected, lastOpened, projects);
@@ -164,7 +268,10 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
   // The pages (owner 2026-12-06, his Telegram reference): one page per strip item side by side, a
   // native scroll-snap row the finger drags, the chip following the page under it. Kept mounted:
   // a page is never rebuilt on a switch (the old keyed pane flashed and reloaded every picture).
-  const paging = tab === 'chats' && !searching;
+  // Search turns the Chats page into its result list only while Chats is the tab: a search typed
+  // on Apps never rebuilds the Chats pages out of sight (their scroll is kept for the way back).
+  const chatsSearching = searching && tab === 'chats';
+  const paging = !chatsSearching;
   const pages = useMemo(
     () => (paging ? keys.map((k) => ({ key: k, rows: rowsOf(all, k === STRIP_ALL ? null : k) })) : []),
     [paging, keys, all],
@@ -182,18 +289,20 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
     const k = keysRef.current[pageAt(el)];
     if (k && k !== selectedRef.current) select(k);
   };
-  // A chip tap (or a stored pick) brings its page: smoothly while on screen, at once on entry.
+  // A chip tap (or a stored pick) brings its page: smoothly while on screen, at once on entry or
+  // while Chats is out of sight behind Apps (nothing to watch, and no in-between page to pass).
   const placed = useRef(false);
+  const chatsOn = tab === 'chats';
   useLayoutEffect(() => {
     const el = pagerRef.current;
     if (!el || !paging) { placed.current = false; return; }
     const want = Math.max(0, keys.indexOf(selected));
     if (pageAt(el) === want && placed.current) return;
     const left = want * el.clientWidth;
-    if (placed.current && typeof el.scrollTo === 'function') el.scrollTo({ left, behavior: 'smooth' });
+    if (placed.current && chatsOn && typeof el.scrollTo === 'function') el.scrollTo({ left, behavior: 'smooth' });
     else el.scrollLeft = left;
     placed.current = true;
-  }, [selected, keys, paging]);
+  }, [selected, keys, paging, chatsOn]);
   // A turn of the phone changes the page width: the page on screen stays.
   useEffect(() => {
     if (!paging) return undefined;
@@ -216,12 +325,13 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
     />
   );
 
-  // The Apps tab has no pages: a sideways swipe there still steps the strip (D7).
+  // The Apps tab and the search list have no pages: a sideways swipe there still steps the strip
+  // (D7). Only those two lists carry these handlers; the pager pages by its own scroll.
   const swipe = useRef<{ x: number; y: number; done: boolean } | null>(null);
   const onDown = (e: React.PointerEvent) => { swipe.current = { x: e.clientX, y: e.clientY, done: false }; };
   const onMove = (e: React.PointerEvent) => {
     const s = swipe.current;
-    if (!s || s.done || paging) return;
+    if (!s || s.done || tab === 'widgets') return;
     const dx = e.clientX - s.x;
     const dy = e.clientY - s.y;
     if (Math.abs(dx) > SWIPE_STRIP_PX && Math.abs(dx) > Math.abs(dy) * 1.5) {
@@ -265,18 +375,35 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
     </label>
   );
 
-  const tabLabels = { chats: t('phone.tabs.chats'), apps: t('phone.tabs.apps'), bar: t('phone.tabs.bar') };
+  const tabLabels = { chats: t('phone.tabs.chats'), widgets: t('phone.tabs.widgets'), apps: t('phone.tabs.apps'), bar: t('phone.tabs.bar') };
+  const widgets = tab === 'widgets';
+  // A widget's tap (widget-ekleme-2 C7): dreamcontext's own opens that project's Super with its
+  // Agenda up (at Now for `now`); a Super not handed over shows that project's chats instead.
+  const openAgenda = (vault: string, focus: 'waiting' | 'now') => {
+    noteOpened(vault);
+    requestPhoneAgenda(vault, focus);
+    onIntent(vault, { kind: 'super' });
+  };
+  const openChats = (vault: string) => {
+    setTab('chats');
+    if (projects.includes(vault)) select(vault);
+  };
+  const penSlot = widgets
+    ? <GlassButton icon="plus" label={t('phone.widgets.add')} variant="glass-accent" onClick={() => setAdding(true)} testId="pg-wd-add" />
+    : tab === 'chats' && pen ? <GlassButton icon="compose" label={t('phone.pen')} variant="glass-accent" onClick={newChat} testId="pg-pen" /> : <span className="pg-pen-gap" aria-hidden="true" />;
 
   return (
     <div className="pg-home" data-layout={layout} data-tab={tab} data-testid="pg-home" data-opening={opening ?? undefined}>
       <PhoneAppHeader
         mac={<PhoneMacDisc disc={disc} />}
-        search={searchField}
-        pen={tab === 'chats' && pen ? <GlassButton icon="compose" label={t('phone.pen')} variant="glass-accent" onClick={newChat} testId="pg-pen" /> : <span className="pg-pen-gap" aria-hidden="true" />}
+        search={widgets ? <h1 className="pg-wd-h1">{t('phone.widgets.title')}</h1> : searchField}
+        pen={penSlot}
         notice={notice}
-        strip={strip}
+        strip={widgets ? undefined : strip}
         searching={searching && tab === 'chats'}
       />
+      <div className="pg-tab-deck" data-testid="pg-tab-deck" data-tab={tab}>
+      <PhoneTabPage tab="chats" at={tab}>
       {paging ? (
         <div className="pg-pager" ref={pagerRef} onScroll={onPagerScroll} data-testid="pg-pager">
           {pages.map((pg) => (
@@ -301,22 +428,47 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
         </div>
       ) : (
         <div className="pg-home-scroll" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
-          <div className="pg-home-pane" key={`${tab}:${searching ? 'search' : selected}`}>
-            {tab === 'chats' ? (
-              <PhoneChatList
-                rows={shown}
+          <div className="pg-home-pane" key="chats:search">
+            <PhoneChatList
+              rows={shown}
+              logos={chats.logos}
+              showProject
+              loading={!chats.liveAnswered}
+              query={query}
+              earlier={earlierShown}
+              now={now}
+              opening={opening}
+              onOpen={open}
+              onClose={close}
+              onOpenSession={openSession}
+            />
+          </div>
+        </div>
+      )}
+      </PhoneTabPage>
+      <PhoneTabPage tab="widgets" at={tab}>
+        {widgetsBuilt ? (
+          <div className="pg-home-scroll">
+            <div className="pg-home-pane" key="widgets">
+              <PhoneWidgets
+                asleep={disc.state === 'asleep'}
+                onWake={disc.wakeTap}
+                onOpenAgenda={openAgenda}
+                onOpenChats={openChats}
+                onOpenThreads={onThreadsAt}
+                deepLink={deepLink}
+                onDeepLinkDone={() => setDeepLink(null)}
                 logos={chats.logos}
-                showProject
-                loading={!chats.liveAnswered}
-                query={query}
-                earlier={earlierShown}
                 now={now}
-                opening={opening}
-                onOpen={open}
-                onClose={close}
-                onOpenSession={openSession}
               />
-            ) : (
+            </div>
+          </div>
+        ) : null}
+      </PhoneTabPage>
+      <PhoneTabPage tab="apps" at={tab}>
+        {appsBuilt ? (
+          <div className="pg-home-scroll" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
+            <div className="pg-home-pane" key={`apps:${selected}`}>
               <PhoneApps
                 readVault={readVault}
                 projects={projects}
@@ -325,10 +477,19 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
                 asleep={disc.state === 'asleep'}
                 onAsleep={disc.wakeTap}
               />
-            )}
+            </div>
           </div>
-        </div>
-      )}
+        ) : null}
+      </PhoneTabPage>
+      </div>
+      {/* Threads, the last page (owner 12 Dec): its own glass header and box, so it covers the home's
+          header too; it slides in from the right like any tab, the bar staying put. */}
+      {threadsTab ? (
+        <PhoneTabPage tab="threads" at={tab} cover>
+          {threadsTab.page}
+        </PhoneTabPage>
+      ) : null}
+      {adding && widgets ?<PhoneWidgetGallery onClose={() => setAdding(false)} logos={chats.logos} /> : null}
       {sorting && onReorder ? (
         <PhoneReorderSheet
           projects={projects}
@@ -338,9 +499,40 @@ export function PhoneHome({ chats, live, projects, layout, readVault, memberName
         />
       ) : null}
       {onThreads
-        ? <PhoneTabBarWithThreads tab={tab} onTab={setTab} waiting={totalWaiting} labels={tabLabels} onThreads={onThreads} />
+        ? <PhoneTabBarWithThreads tab={tab} onTab={setTab} waiting={totalWaiting} labels={tabLabels} onThreads={openThreadsTab} away={threadsOn && threadsTab?.inside === true} />
         : <PhoneTabBar tab={tab} onTab={setTab} waiting={totalWaiting} labels={tabLabels} />}
     </div>
+  );
+}
+
+/** The order of the home's tab pages: a switch slides toward the higher index from the right. */
+const TAB_ORDER: readonly PhoneTab[] = ['chats', 'widgets', 'apps', 'threads'];
+
+/** How far a tab page sits from the screen, in page widths, pure: 0 on screen, -1 one page to
+ *  the left (the tab before the selected one), 1 to the right. */
+export function tabPageOffset(page: PhoneTab, at: PhoneTab): number {
+  return TAB_ORDER.indexOf(page) - TAB_ORDER.indexOf(at);
+}
+
+/**
+ * One page of the home's tab deck (owner 2026-12-11, the sliding tab switch): every page is laid
+ * side by side and moved with a transform only, so a tap on another tab slides the new page in
+ * from its side while the old one leaves the other way. Off screen it is hidden, inert and out of
+ * the accessibility tree, but stays mounted with its scroll.
+ */
+function PhoneTabPage({ tab, at, cover = false, children }: { tab: PhoneTab; at: PhoneTab; cover?: boolean; children: React.ReactNode }) {
+  const off = tabPageOffset(tab, at);
+  return (
+    <section
+      className={cover ? 'pg-tab-page pg-tab-page--cover' : 'pg-tab-page'}
+      data-page={tab}
+      data-on={off === 0 || undefined}
+      aria-hidden={off !== 0 || undefined}
+      inert={off !== 0}
+      style={{ '--pg-tab-off': off } as React.CSSProperties}
+    >
+      {children}
+    </section>
   );
 }
 

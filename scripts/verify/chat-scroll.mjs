@@ -444,7 +444,7 @@ async function runScenarios(chromium, base, report) {
     afterB.rows >= rowsBeforeB + WINDOW_STEP - 2, JSON.stringify({ before: rowsBeforeB, after: afterB.rows }));
 
   // ── C: pinned stream sheds rows in TRIM_SLACK chunks, never per-frame ───────────────
-  console.log('── C: a send's follow stops at the answer; after ↓ the stream stays pinned and trims in chunks');
+  console.log("── C: a send's follow stops at the answer; after ↓ the stream stays pinned and trims in chunks");
   const latest = vis('.chat-jump');
   if (await latest.count()) await latest.first().click();
   await page.waitForTimeout(600);

@@ -28,7 +28,9 @@ describe('the shell (WindowChrome, AgentSurface, ChatPane)', () => {
   const chrome = read('components/layout/WindowChrome.tsx');
   it('prepares another project out of sight on the glass phone too', () => {
     expect(chrome).toContain('(!deviceShell || glass) && vault !== activeRef.current');
-    expect(chrome).toMatch(/void trackedIntent\(vault, intent, \{ prepare: elsewhere \}\);\s*if \(!homeDocked && !elsewhere\) closeOverlay\(\);/);
+    expect(chrome).toMatch(/void trackedIntent\(vault, intent, \{ prepare: elsewhere \}\)/);
+    // A row tap on the phone moves on at once (`opens`); any other move elsewhere waits to land.
+    expect(chrome).toContain('if (!homeDocked && (!elsewhere || opens)) closeOverlay();');
   });
   it('turns the left-edge back on only for the phone with a chat on screen', () => {
     expect(chrome).toContain("usePhoneEdgeBack({ enabled: glass && phoneLayout === 'phone' && backMarkOn");

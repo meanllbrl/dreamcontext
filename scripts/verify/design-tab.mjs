@@ -155,7 +155,7 @@ for (dark of [false, true]) {
     const zoom = w.name === 'desktop' ? Number((await pg.locator('.excalidraw').getByText(/^\d+%$/).first().textContent().catch(() => '0')).replace('%', '')) : 100;
     if (!(zoom >= 25)) app.findings.push(`flow canvas opened at ${zoom}%, expected a readable 25% or more (${w.name})`);
     await shot(pg, w, 'c');
-    await pg.locator('[data-testid="dsn-flow-present"]').click();
+    await pg.locator('[data-testid="dsn-present"]').click();
     await sleep(1500);
     if (w.name === 'phone') {
       // The prototype fills the screen at a phone width: the app's overlay, edge to edge under the app bar.

@@ -1,3 +1,12 @@
+import { mkdirSync as mkdirForMark } from 'node:fs';
+import { join as joinForMark } from 'node:path';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
+
+/** This suite expects the new memory (plan hafiza-v2-ayar): its brain carries the V2 mark. */
+function markMemoryV2(contextRoot: string): void {
+  mkdirForMark(joinForMark(contextRoot, 'core'), { recursive: true });
+  writeMemoryV2Mark(contextRoot, { by: 'test' });
+}
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,6 +27,7 @@ beforeEach(() => {
   project = join(tmp, 'orchard');
   ctx = join(project, '_dream_context');
   mkdirSync(join(ctx, 'core'), { recursive: true });
+  markMemoryV2(ctx);
   mkdirSync(home, { recursive: true });
   ensureMeFile(home, 'gardener@example.com');
 });
@@ -93,7 +103,7 @@ describe('sleep packet: his words since the last sleep (C5)', () => {
 });
 
 describe('sleep done: learned this sleep (C5, C9)', () => {
-  it('lists learned, proposed and repeated rules since the epoch with ids, and the ones waiting for his word', () => {
+  it('lists learned, proposed and repeated rules since the epoch with ids; a proposed one is held in the one alert, never a question', () => {
     const epoch = '2026-11-03T00:00:00.000Z';
     const before = rec('Old rule', 't0', '2026-11-01T09:00:00.000Z');
     const learned = rec('Numbers first in a report', 't1', '2026-11-03T09:00:00.000Z');
@@ -105,9 +115,9 @@ describe('sleep done: learned this sleep (C5, C9)', () => {
     writeStore(projectStoreRef(ctx, home), { version: 1, rules: [repeated] });
     const out = learnedThisSleep(ctx, epoch, { home, now: new Date('2026-11-03T12:00:00Z') }).join('\n');
     expect(out).toContain(`${learned.id} · Numbers first in a report`);
-    expect(out).toMatch(new RegExp(`proposed \\(waits for his word\\):\\n\\s+- ${proposed.id}`));
+    expect(out).toMatch(new RegExp(`proposed \\(held in one alert for the owner\\):\\n\\s+- ${proposed.id}`));
     expect(out).toContain(`${repeated.id} · Plain Turkish · said again on 1 other occasion(s)`);
-    expect(out).toContain(`Waiting for his word: ${proposed.id}`);
+    expect(out).not.toContain('Waiting for his word');
     expect(out).not.toContain(before.id);
   });
 

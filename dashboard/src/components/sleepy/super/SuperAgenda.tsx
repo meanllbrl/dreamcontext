@@ -10,13 +10,13 @@ import { bandHeadFor, superNotepad, superUnanswered, type AgendaRow, type JobLoo
 import { showApprovalRow, superApprovalSentence, type SuperApproval } from './superApprovals';
 import { requestOpenAgents } from '../../../lib/openAgents';
 import { ownerSlotMounted, showOwnerSlot } from './superJobsStore';
-import { indexStopLine } from '../../../lib/indexStop';
 import type { SuperQueueItem } from '../../../lib/superTypes';
 import {
-  TODAY_GROUPS, aboutRowOf, agendaProgress, askTarget, askingCovered, bindJobs, claimsJob, dayGroups, filterEntries, holdOrder, jobAskRows, localDay, placeBeside, rowActions, shiftDay, smallEntries, todayGroups,
+  TODAY_GROUPS, aboutRowOf, agendaProgress, askTarget, askVerb, askingCovered, bindJobs, claimsJob, dayGroups, filterEntries, holdOrder, jobAskRows, laterOptions, localDay, phoneRowMenu, placeBeside, rowActions, shiftDay, smallEntries, todayGroups,
   type AgendaEntry, type AgendaFilter, type AgendaGroup, type DayGroup, type RowActions,
 } from './agendaGroups';
-import { AgendaRowView, type AgendaSize } from './AgendaRow';
+import { AgendaRowView, type AgendaSize, type AgendaTouch } from './AgendaRow';
+import type { MessageAction } from '../chat/PhoneMessageActions';
 import { AgendaStatusMenu, FloatLayer } from './AgendaStatusMenu';
 import { AgendaLaterMenu } from './AgendaLaterMenu';
 import { AgendaDetail, type DetailJob } from './AgendaDetail';
@@ -30,6 +30,7 @@ import { MemberDoneRow, MemberMark, TodayJobs, WorkRow, type JobAsk, type TodayJ
 import type { TodayCtl } from './TodayTabActions';
 import './SuperAgenda.css';
 import './TodayColumn.css';
+import { superAgentName } from '../../../lib/agentName';
 
 export type { AgendaSize } from './AgendaRow';
 
@@ -41,20 +42,6 @@ export interface ThreadPress {
   key: ThreadKey;
   /** A question or owner-card row: its card, brought into view after the filter lands. */
   focusItem?: string;
-}
-
-/** The row's machine detail (index-stop.ts writes JSON); an unreadable one still reads as a failed update. */
-function parseStopDetail(detail: string | undefined): { reason: string; asOf: string | null; estUsd: number | null } {
-  try {
-    const d = JSON.parse(detail ?? '') as { reason?: unknown; asOf?: unknown; estUsd?: unknown };
-    return {
-      reason: typeof d.reason === 'string' ? d.reason : 'failed',
-      asOf: typeof d.asOf === 'string' ? d.asOf : null,
-      estUsd: typeof d.estUsd === 'number' ? d.estUsd : null,
-    };
-  } catch {
-    return { reason: 'failed', asOf: null, estUsd: null };
-  }
 }
 
 /** The paused brain sync's reason (brain-auto-sync.ts writes it in `detail`); unknown reads as held. */
@@ -106,7 +93,11 @@ const toMidnight = (now: number) => { const d = new Date(now); d.setHours(24, 0,
  * Nothing polls: the record is pushed; a day's archived Done lines come from `loadDay` (today's
  * merge on open, on a day change and after a pad change).
  */
-export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wide = false, canShowChild, canOpenMember = true, remote = false, readOnly = false, onShowChild, onShowQuestion, onWriteAbout, onWriteAboutCard, onThread, threadRowKey = null, onPadStatus, onPadAdd, onPadRemove, loadDay, onDropOwed, loadDays, taskRows = [], onOpenTask, recallRows = [], syncRows = [], onUpdateIndex, indexUpdate = 'idle', approvals = [], onShowApproval, extra, working, onLater, teamMember, onOpenTeam, ctl, head, filter: filterOn = true, done: doneOn = true, beforeWork, afterWork, memberLook = false, emptyHint, only }: {
+export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wide = false, canShowChild, canOpenMember = true, remote = false, readOnly = false, onShowChild, onShowQuestion, onWriteAbout, onWriteAboutCard, onThread, threadRowKey = null, onPadStatus, onPadAdd, onPadRemove, loadDay, onDropOwed, loadDays, taskRows = [], onOpenTask, syncRows = [], approvals = [], onShowApproval, extra, working, onLater, teamMember, onOpenTeam, ctl, head, filter: filterOnProp = true, done: doneOn = true, scoreTab, beforeWork, afterWork, memberLook = false, emptyHint, only, touch = false }: {
+  /** The phone's sheet (telefon-ajanda-duzen C1, size `column` only): rows carry no buttons (no
+   *  gutter, no hover strip, no filter); a swipe left writes about a row and a long press opens its
+   *  own menu (phoneRowMenu). Absent: the Mac's column, unchanged. */
+  touch?: boolean;
   /** The record (the stage), or the phone's digest of it (PhoneAgenda): only these read. */
   state: Pick<SuperState, 'queue' | 'pad' | 'owed'> & Partial<Pick<SuperState, 'later' | 'containers' | 'team'>> & { teamToday?: readonly TeamTodayRow[]; children?: Readonly<Record<string, SuperChild>> };
   /** The Today column's day, search and add line, driven from the panel's tab row (C12).
@@ -152,10 +143,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
   readOnly?: boolean;
   taskRows?: OwnerInboxRow[];
   onOpenTask?: (slug: string) => void;
-  recallRows?: OwnerInboxRow[];
   syncRows?: OwnerInboxRow[];
-  onUpdateIndex?: (row: OwnerInboxRow) => void;
-  indexUpdate?: 'idle' | 'running' | 'failed';
   approvals?: SuperApproval[];
   onShowApproval?: (key: string) => void;
   /** His "Not needed" on an unanswered line; absent = read only. */
@@ -172,6 +160,8 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
   /** Today column, a member's page (plan uye-ekrani-jakob C5): drawn instead of the "Today" head
    *  (no title, no day nav, no find). Absent = the Super's head, unchanged. */
   head?: ReactNode;
+  /** Today column: one more tab in the filter strip, after Working (the Super's Scorecard). */
+  scoreTab?: ReactNode;
   /** Today column: the All / Waiting / Working filter (default on). */
   filter?: boolean;
   /** Today column: the "Done today" section (default on). */
@@ -191,6 +181,8 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
 }) {
   const { t, locale } = useI18n();
   const size: AgendaSize = sizeProp ?? (variant === 'tile' ? (wide ? 'medium' : 'small') : 'full');
+  // The phone's sheet has no filter pills: its section heads already carry the same counts (D3).
+  const filterOn = filterOnProp && !touch;
   const rootRef = useRef<HTMLDivElement | null>(null);
   // The card's head (owner 19 Nov: "çok kalabalık ve heavy"): inside a card, ONE header row is the
   // card's own head: ≡ Agenda on the left (the ≡ opens the day menu), search and list/board on the
@@ -305,7 +297,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
   };
   const groups = todayGroups({
     notepad: notepadShown, unanswered, pad, routeDone: dayData[today]?.done ?? null,
-    approvals, taskRows, recallRows, syncRows, children: state.children, now,
+    approvals, taskRows, syncRows, children: state.children, now,
     later: laterMap,
     askingSids: new Set((working?.jobs ?? []).filter((j) => j.asking).map((j) => j.sid)),
     teamToday: state.teamToday,
@@ -329,12 +321,14 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
 
   // The detail (one at a time), the status menu, medium's filter, the small card's add popover.
   const [selected, setSelected] = useState<string | null>(null);
-  const { bus: projectBus } = useVaultId();
+  const { bus: projectBus, vault: agendaVault } = useVaultId();
   // The filter strip's line name opens that line's detail here (agendaRowDetail).
   useEffect(() => {
     const on = (ev: Event) => {
       const key = (ev as CustomEvent).detail;
       if (typeof key !== 'string' || readOnly) return;
+      // A stage kept warm behind the shown one (warmStages.ts) leaves it to that one.
+      if (rootRef.current?.closest('[data-warm]')) return;
       setMenu(null);
       setSelected(key);
     };
@@ -528,6 +522,43 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     later: (anchor: HTMLElement) => setLaterMenu({ key: e.key, anchor, text: laterText(e) }),
     bringBack: () => { void putOff(e.key, null); },
   });
+  /** The phone row's gestures and long-press menu (C2, C3): only what this row can run there. */
+  const laterWord = (id: string) => t(`super.today.later${id === 'hour' ? 'Hour' : id === 'evening' ? 'Evening' : id === 'morning' ? 'Morning' : 'Week'}`);
+  // Built once per render, never per row.
+  const hhmm = touch ? new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hour12: false }) : null;
+  const weekday = touch ? new Intl.DateTimeFormat(locale, { weekday: 'short' }) : null;
+  const touchOf = (e: AgendaEntry, a: RowActions, h: { ask?: () => void; notNeeded?: () => void } = {}, source?: string): AgendaTouch | undefined => {
+    if (!touch || !hhmm || !weekday) return undefined;
+    const items = phoneRowMenu({ entry: e, actions: a }, { ask: !!h.ask, done: !!onPadStatus, notNeeded: !!h.notNeeded });
+    const later = (): MessageAction[] => laterOptions(Date.now()).map((o) => ({
+      key: `later-${o.id}`, label: laterWord(o.id), icon: 'clock',
+      hint: o.id === 'week' ? `${weekday.format(o.until)} ${hhmm.format(o.until)}` : hhmm.format(o.until),
+      // The list is built when it opens (a lazy sub), so the time shown is the one sent; a choice
+      // that has passed since (this evening, after 21:00) is not sent at all.
+      run: () => {
+        if (o.until <= Date.now()) return;
+        void putOff(e.key, o.until).then((ok) => { if (ok) setUndo({ kind: 'later', key: e.key, text: laterText(e) }); });
+      },
+    }));
+    const menu = items.map((k): MessageAction => {
+      if (k === 'ask') return { key: 'ask', label: t(askVerb(e) === 'answer' ? 'phone.agenda.answerAbout' : 'phone.agenda.writeAbout'), icon: 'reply', typing: true, run: () => h.ask?.() };
+      if (k === 'done') {
+        return {
+          key: 'done', label: t('super.agenda.status.done'), icon: 'done',
+          run: () => {
+            const r = e.row!;
+            const id = r.note as string;
+            const prev = r.status as PadStatus;
+            void setStatus(id, 'done').then((ok) => { if (ok) setUndo({ kind: 'done', id, prev, text: r.text }); });
+          },
+        };
+      }
+      if (k === 'later') return { key: 'later', label: t('super.today.later'), icon: 'clock', run: () => {}, sub: later };
+      if (k === 'bringBack') return { key: 'bringBack', label: t('super.today.bringBack'), icon: 'up', run: () => { void putOff(e.key, null); } };
+      return { key: 'notNeeded', label: t('super.agenda.owed.drop'), icon: 'close', danger: true, run: () => h.notNeeded?.() };
+    });
+    return { menu, ...(h.ask ? { onSwipe: h.ask } : {}), ...(source ? { source } : {}) };
+  };
   const rowOf = (e: AgendaEntry) => {
     const a = actionsOf(e);
     const lh = laterHover(e);
@@ -545,19 +576,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
           key={e.key} menuOpen={laterMenu?.key === e.key} mark={markQ} entry={e} actions={a} size={size} label={ap.title}
           line={backLine ?? superApprovalSentence(ap, t)}
           chips={<span className="super-agenda-chip" data-kind="approval">{t('super.jobs.chip.approval')}</span>}
-          time="" onPress={onShowApproval ? () => onShowApproval(ap.key) : undefined} onHover={lh}
-        />
-      );
-    }
-    if (e.kind === 'recall' && e.inbox) {
-      const r = e.inbox;
-      const line = indexStopLine(parseStopDetail(r.detail), t);
-      return (
-        <AgendaRowView
-          key={e.key} menuOpen={laterMenu?.key === e.key} mark={markQ} entry={e} actions={a} size={size} label={line} line={backLine}
-          chips={<span className="super-agenda-chip" data-kind="recall" data-state={indexUpdate}>{t(indexUpdate === 'running' ? 'super.agenda.index.running' : indexUpdate === 'failed' ? 'super.agenda.index.failed' : 'aiteam.inbox.update-index')}</span>}
-          time={rowTime(e.at)}
-          onPress={onUpdateIndex && indexUpdate !== 'running' ? () => onUpdateIndex(r) : undefined} onHover={lh}
+          time="" onPress={onShowApproval ? () => onShowApproval(ap.key) : undefined} onHover={lh} touch={touchOf(e, a)}
         />
       );
     }
@@ -570,7 +589,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
         <AgendaRowView
           key={e.key} menuOpen={laterMenu?.key === e.key} mark={markQ} entry={e} actions={a} size={size} label={line} line={backLine ?? (stuck?.place || undefined)}
           chips={<span className="super-agenda-chip" data-kind="sync">{tr(t, 'super.agenda.chip.sync', 'Brain sync')}</span>}
-          time={rowTime(e.at)} onHover={lh}
+          time={rowTime(e.at)} onHover={lh} touch={touchOf(e, a)}
         />
       );
     }
@@ -581,7 +600,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
           key={e.key} menuOpen={laterMenu?.key === e.key} mark={markQ} entry={e} actions={a} size={size} label={r.title} line={backLine ?? r.detail}
           chips={<span className="super-agenda-chip" data-kind="task">{tr(t, 'super.agenda.chip.task', 'Task')}</span>}
           time={rowTime(e.at)}
-          onPress={onOpenTask ? () => onOpenTask(r.ref) : undefined} onHover={lh}
+          onPress={onOpenTask ? () => onOpenTask(r.ref) : undefined} onHover={lh} touch={touchOf(e, a)}
         />
       );
     }
@@ -596,6 +615,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
           onPress={a.press === 'thread' && onThread ? () => pressThread(e, r) : undefined}
           threadOn={threadRowKey === e.key}
           onHover={{ ask: onWriteAbout ? () => onWriteAbout(r) : undefined, notNeeded: onDropOwed && r.owed ? () => onDropOwed(r.owed as string) : undefined }}
+          touch={touchOf(e, a, { ask: onWriteAbout ? () => onWriteAbout(r) : undefined, notNeeded: onDropOwed && r.owed ? () => onDropOwed(r.owed as string) : undefined })}
         />
       );
     }
@@ -622,6 +642,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
           onPress={questionPress(e)}
           threadOn={threadRowKey === e.key}
           onHover={{ ...lh, ask: onWriteAbout ? () => onWriteAbout(r) : undefined }}
+          touch={touchOf(e, a, { ask: onWriteAbout ? () => onWriteAbout(r) : undefined })}
         />
       );
     }
@@ -656,6 +677,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
         // The status icon always opens the five statuses (owner 26 Nov); it never closes a line itself.
         onMenu={a.menu && onPadStatus ? (anchor) => setMenu({ key: e.key, anchor }) : undefined}
         onHover={{ ...lh, ask, more: toggleDetail }}
+        touch={touchOf(e, a, { ask }, e.group === 'later' ? undefined : (r.author === 'owner' ? t('phone.agenda.yours') : t('phone.agenda.fromSuper').replace('{name}', () => superAgentName(agendaVault))))}
       />
     );
   };
@@ -687,6 +709,8 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
       // first and ended the filter, the detail still closes with it. Any other owner of Esc (a menu,
       // the add line, the find box) stops the key before it gets here.
       if (e.key !== 'Escape') return;
+      // Kept warm behind the shown stage (warmStages.ts): its Esc is not this one's.
+      if (rootRef.current?.closest('[data-warm]')) return;
       // A field the owner is typing in (the chat's box, a find box) keeps its own Esc.
       if ((document.activeElement as HTMLElement | null)?.closest('input, textarea, select, [contenteditable="true"], .agent-composer')) return;
       e.preventDefault();
@@ -1016,7 +1040,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
       return onWriteAboutCard ? { verb: 'write', onAsk: () => onWriteAboutCard(target.id, target.title) } : undefined;
     };
     const workRows = (rows: AgendaEntry[]) => rows.map((e) => (
-      <WorkRow key={e.key} title={e.row?.text ?? ''} jobs={agentsOf(e)} askOf={(j) => jobAsk(j, e)}
+      <WorkRow key={e.key} title={e.row?.text ?? ''} jobs={agentsOf(e)} askOf={(j) => jobAsk(j, e)} touch={touch}
         canOpen={(sid) => !!askOpen(sid) || working!.canOpen(sid)}
         onOpen={(sid) => { const answer = askOpen(sid); if (answer) answer(); else working!.onOpen(sid); }} />
     ));
@@ -1049,7 +1073,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     const browsing = !!past || !!results;
     const empty = !browsing && TODAY_GROUPS.every((g) => groups[g].length === 0) && counts.working === 0 && counts.waiting === 0 && laterRows.length === 0;
     return (
-      <div className="super-agenda today-col" {...common}>
+      <div className="super-agenda today-col" {...common} data-touch={touch ? 'true' : undefined}>
         {head}
         {ctl?.adding && canAddHere && !browsing && (
           <div className="today-addline" data-testid="today-addline">
@@ -1057,14 +1081,15 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
             <p className="today-addline-hint">{tr(t, 'super.today.addHint', 'Enter adds · Esc closes')}</p>
           </div>
         )}
-        {filterOn && !browsing && (
+        {(filterOn || !!scoreTab) && !browsing && (
           <div className="today-seg" role="group" aria-label={tr(t, 'super.agenda.view.label', 'View')}>
-            {(['all', 'waiting', 'working'] as const).map((f) => (
+            {filterOn && (['all', 'waiting', 'working'] as const).map((f) => (
               <button key={f} type="button" className="today-seg-btn" data-testid={`today-filter-${f}`} aria-pressed={colFilter === f} data-on={colFilter === f ? 'true' : undefined} onClick={() => setColFilter(f)}>
                 {tr(t, `super.today.filter.${f}`, f)}
                 {f !== 'all' && counts[f] > 0 && <em>{counts[f]}</em>}
               </button>
             ))}
+            {scoreTab}
           </div>
         )}
         <div className="today-scroll agenda-scroll" {...listHandlers}>
@@ -1075,7 +1100,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
               {empty && emptyHint !== null && <div className="super-agenda-empty">{emptyHint ?? t('super.agenda.emptyHint')}</div>}
               {shows('waiting') && counts.waiting > 0 && section('waiting', groupName('waiting'), counts.waiting, <>{withDetail(waitingRows)}{workRows(boundAsking)}{terms?.nWaiting ? terms.waiting : null}</>)}
               {shows('waiting') && undoLine}
-              {shows('working') && counts.working > 0 && section('working', memberLook ? tr(t, 'super.today.nowHead', 'Now') : tr(t, 'super.today.filter.working', 'Working'), counts.working, <>{workRows(boundWorking)}{working && loose.length > 0 && <TodayJobs jobs={loose} canOpen={working.canOpen} onOpen={working.onOpen} askOf={(j) => jobAsk(j)} />}{terms?.nWorking ? terms.working : null}</>)}
+              {shows('working') && counts.working > 0 && section('working', memberLook ? tr(t, 'super.today.nowHead', 'Now') : tr(t, 'super.today.filter.working', 'Working'), counts.working, <>{workRows(boundWorking)}{working && loose.length > 0 && <TodayJobs jobs={loose} canOpen={working.canOpen} onOpen={working.onOpen} askOf={(j) => jobAsk(j)} touch={touch} />}{terms?.nWorking ? terms.working : null}</>)}
               {shows('rest') && upNext.length > 0 && section('super', tr(t, 'super.today.upNext', 'Up next'), upNext.length, withDetail(upNext), memberLook && upNext[0]?.row?.text ? <span className="today-sec-note today-sec-first" data-testid="today-upnext-first">{'· '}{upNext[0].row.text}</span> : undefined)}
               {afterWork}
               {shows('rest') && laterRows.length > 0 && section('later', groupName('later'), laterRows.length, withDetail(laterRows), laterNote)}

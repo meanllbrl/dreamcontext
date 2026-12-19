@@ -96,7 +96,7 @@ function Preview({ preview }: { preview: TakePreview | null }) {
   };
   return (
     <div className="pg-rec-top">
-      <button type="button" className="pg-rec-play" onClick={toggle} disabled={!url} aria-label={playing ? t('phone.rec.stopPlay') : t('phone.rec.play')} data-testid="pg-rec-play">
+      <button type="button" className="pg-rec-play" data-haptic="light" onClick={toggle} disabled={!url} aria-label={playing ? t('phone.rec.stopPlay') : t('phone.rec.play')} data-testid="pg-rec-play">
         {playing ? <PauseIcon /> : <PlayIcon />}
       </button>
       <span className="pg-rec-peaks" aria-hidden>
@@ -147,22 +147,22 @@ export function PhoneRecorder({ face, elapsed, maxS, subscribeLevel, preview, on
           </>
         ) : (
           <>
-            <button type="button" className="pg-rec-cancel" onClick={onDelete} data-testid="pg-rec-cancel">
+            <button type="button" className="pg-rec-cancel" data-haptic="medium" onClick={onDelete} data-testid="pg-rec-cancel">
               <TrashIcon /><span>{t('phone.rec.delete')}</span>
             </button>
             {face === 'locked' ? (
-              <button type="button" className="pg-rec-round" onClick={onPause} aria-label={t('phone.rec.pause')} data-testid="pg-rec-pause">
+              <button type="button" className="pg-rec-round" data-haptic="light" onClick={onPause} aria-label={t('phone.rec.pause')} data-testid="pg-rec-pause">
                 <PauseIcon />
               </button>
             ) : atCap ? (
               // At the length cap there is nothing more to record: say so instead of a grey button.
               <span className="pg-rec-cap" data-testid="pg-rec-cap">{t('phone.rec.cap')}</span>
             ) : (
-              <button type="button" className="pg-rec-more" onClick={onResume} data-testid="pg-rec-more">
+              <button type="button" className="pg-rec-more" data-haptic="light" onClick={onResume} data-testid="pg-rec-more">
                 <MicIcon /><span>{t('phone.rec.more')}</span>
               </button>
             )}
-            <button type="button" className="chat-cmp-send is-enabled pg-rec-send" aria-label={sendLabel ?? t('phone.chat.send')} onClick={onSend} data-testid="pg-rec-send"><span aria-hidden>↑</span></button>
+            <button type="button" className="chat-cmp-send is-enabled pg-rec-send" data-haptic-press="" aria-label={sendLabel ?? t('phone.chat.send')} onClick={onSend} data-testid="pg-rec-send"><span aria-hidden>↑</span></button>
           </>
         )}
       </div>

@@ -39,17 +39,27 @@ describe('super CLI, a dropped call', () => {
       });
     });
     await new Promise<void>((done) => server!.listen(0, '127.0.0.1', () => done()));
-    const saved = { url: process.env.DREAMCONTEXT_WINDOW_URL, token: process.env.DREAMCONTEXT_WINDOW_TOKEN, out: process.stdout.write };
+    const saved = { url: process.env.DREAMCONTEXT_WINDOW_URL, token: process.env.DREAMCONTEXT_WINDOW_TOKEN, out: process.stdout.write, tool: process.env.DREAMCONTEXT_AGENT_TOOL };
     Object.assign(process.env, env(`http://127.0.0.1:${(server.address() as AddressInfo).port}`));
     process.stdout.write = (() => true) as typeof process.stdout.write;
     try {
+      delete process.env.DREAMCONTEXT_AGENT_TOOL;
       for (const force of [true, false]) {
         const program = new Command();
         program.exitOverride();
         registerSuperCommand(program);
         await program.parseAsync(['node', 'dreamcontext', 'super', 'delegate', '--prompt', 'Same job.', '--model', 'sonnet', ...(force ? ['--force'] : [])]);
       }
+      process.env.DREAMCONTEXT_AGENT_TOOL = 'codex';
+      for (const cmd of [['delegate'], ['delegate', '--tool', 'claude', '--model', 'opus'], ['pool', 'add']]) {
+        const program = new Command();
+        program.exitOverride();
+        registerSuperCommand(program);
+        await program.parseAsync(['node', 'dreamcontext', 'super', ...cmd, '--prompt', 'New job.']);
+      }
     } finally {
+      if (saved.tool === undefined) delete process.env.DREAMCONTEXT_AGENT_TOOL;
+      else process.env.DREAMCONTEXT_AGENT_TOOL = saved.tool;
       process.stdout.write = saved.out;
       for (const [k, v] of [['DREAMCONTEXT_WINDOW_URL', saved.url], ['DREAMCONTEXT_WINDOW_TOKEN', saved.token]] as const) {
         if (v === undefined) delete process.env[k]; else process.env[k] = v;
@@ -57,7 +67,9 @@ describe('super CLI, a dropped call', () => {
       process.exitCode = 0;
     }
     const delegates = bodies.filter((b) => b.url === '/api/super/v/delegate');
-    expect(delegates.map((d) => d.body.force)).toEqual([true, undefined]);
+    expect(delegates.map((d) => d.body.force)).toEqual([true, undefined, undefined, undefined]);
+    expect(delegates.map((d) => d.body.tool)).toEqual([undefined, undefined, 'codex', 'claude']);
+    expect(bodies.find(b => b.url === '/api/super/v/pool-add')?.body.tool).toBe('codex');
   });
 
   it('a refused connection is still unreachable', () => {

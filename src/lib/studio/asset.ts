@@ -43,6 +43,8 @@ export interface StudioAsset {
   current?: number;
   /** The poster second of a video (ms), `studio render --poster`. */
   posterMs?: number;
+  /** studio-yapi C7: the design screen this image moved to (`<flow>/<screen>`); the asset stays as its archive. */
+  movedTo?: string;
 }
 
 export interface StudioProblem { problem: string; fix: string }
@@ -107,6 +109,7 @@ export function readStudio(frontmatter: Record<string, unknown> | null | undefin
   if (folders.length) out.folders = folders;
   if (typeof s.current === 'number' && Number.isInteger(s.current) && s.current >= 1) out.current = s.current;
   if (typeof s.posterMs === 'number' && Number.isFinite(s.posterMs) && s.posterMs >= 0) out.posterMs = Math.round(s.posterMs);
+  if (typeof s.movedTo === 'string' && /^[a-z0-9][a-z0-9-]{0,63}\/[a-z0-9][a-z0-9-]{0,63}(?::[a-z0-9][a-z0-9-]{0,63})?$/.test(s.movedTo)) out.movedTo = s.movedTo;
   if (out.home === 'local') return out;
   if (out.kind !== 'video') return { problem: 'only a video lives in a project', fix: `dreamcontext studio set ${slug} --home local` };
   if (typeof s.repo !== 'string' || !(s.repo === REMOTION_HOME || REPO_RE.test(s.repo))) return { problem: 'invalid repo name', fix: `dreamcontext studio set ${slug} --repo <linked repo name | ~remotion>` };

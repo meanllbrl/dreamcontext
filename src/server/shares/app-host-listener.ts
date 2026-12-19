@@ -31,7 +31,7 @@ import type { GuestContext } from '../apps/gateway.js';
 import { clientIp, cookieOf } from './door.js';
 import { sha256Hex, type AppHostRecord, type AppHostSession, type AppHostStore } from './app-hosts.js';
 import {
-  createAppDoor, isDoorDocument, sendClosedPage, sendOffPage, sendOpenOncePage, sessionCookie,
+  createAppDoor, isDoorDocument, isRootTouchIcon, sendClosedPage, sendOffPage, sendOpenOncePage, sessionCookie,
   SESSION_COOKIE, type AppDoor, type AppDoorDeps, type DoorContext, type SessionState,
 } from './app-door.js';
 
@@ -414,7 +414,9 @@ export function createAppHostListener(deps: AppHostListenerDeps): AppHostListene
     const cookie = cookieOf(req, SESSION_COOKIE);
     const s = sessionOf(t, req);
     const state = sessionStateOf(t.record, s);
-    if (path.startsWith('/k/') || path.startsWith('/__share/')) {
+    // The host-root touch icons are the door's too: iOS asks for them with no session, and the App
+    // itself must never answer them with its login page.
+    if (path.startsWith('/k/') || path.startsWith('/__share/') || (isRootTouchIcon(path) && isRead(req))) {
       f.mode = path === '/__share/sw.js' ? 'sw' : isDoorDocument(path) ? 'door' : 'asset';
       const ctx: DoorContext = { key: t.key, appHash: t.record.appHash, host: t.host, origin: t.origin, record: t.record, session: s, state };
       await door.handle(ctx, req, res, url);

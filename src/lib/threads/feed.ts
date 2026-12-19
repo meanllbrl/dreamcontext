@@ -73,6 +73,9 @@ export interface FeedAuthor {
   /** A run's agent: the slug of the agent its automation calls (`agent: darwin`). Absent for every
    *  other kind, and for an automation that calls no agent. */
   agent?: string;
+  /** A run's agent is one of the GLOBAL agents of this project (its own posts carry kind `global`),
+   *  so the phone puts the run in that agent's one conversation. Absent: a member, or no agent. */
+  agentGlobal?: true;
   /** Its face, the one the Team page draws (absent for the Super). */
   face?: AgentFace;
   /** Its photo, as `GET /api/agents/:slug/photo` serves it: the agent's slug (a run's agent) and
@@ -124,7 +127,12 @@ export interface FeedHanded {
 export interface FeedSaid {
   kind: 'owner' | 'agent';
   at: string;
+  /** What was said, cut to {@link SAID_TEXT_MAX} (the phone's conversation draws it as a bubble). */
+  text?: string;
 }
+
+/** The longest `said` text the feed carries (the thread holds the rest). */
+export const SAID_TEXT_MAX = 2000;
 
 export interface FeedPost {
   ref: string;
@@ -178,6 +186,12 @@ export interface FeedOptions {
   home?: string;
   /** Tests: the clock for the legacy seeding (C6). */
   now?: Date;
+}
+
+/** The feed's view for a caller: a phone's exposed project names (its phone view), or null for the
+ *  Mac (every project). The Threads tab, its badge and the Threads widget all read through this. */
+export function threadsViewOpts(exposed: readonly string[] | null): Pick<FeedOptions, 'phone'> {
+  return exposed ? { phone: { exposed: [...exposed] } } : {};
 }
 
 export interface FeedResult {
@@ -338,8 +352,12 @@ class Names {
     const hit = this.faces.get(key);
     if (hit) return hit;
     let agent: string | undefined;
-    if (kind === 'run') { try { agent = getAutomation(root, slug, this.home)?.agent || undefined; } catch { agent = undefined; } }
-    const out: FeedAuthor = { kind, slug, name: this.of(root, slug, kind), ...(agent ? { agent } : {}), ...appFaceOf(root, slug, kind, this.home) };
+    let agentGlobal = false;
+    if (kind === 'run') {
+      try { agent = getAutomation(root, slug, this.home)?.agent || undefined; } catch { agent = undefined; }
+      if (agent) { try { agentGlobal = isGlobalAgentHere(root, agent, this.home); } catch { agentGlobal = false; } }
+    }
+    const out: FeedAuthor = { kind, slug, name: this.of(root, slug, kind), ...(agent ? { agent } : {}), ...(agentGlobal ? { agentGlobal: true as const } : {}), ...appFaceOf(root, slug, kind, this.home) };
     this.faces.set(key, out);
     return out;
   }
@@ -467,6 +485,22 @@ export function isNewsEntry(e: ThreadEntry): boolean {
   return !!e.event && RUN_NEWS_EVENTS.has(e.event);
 }
 
+/**
+ * Is this post his at all (okunmadi-sayisi C9, owner 18 Dec: the count rises only for what comes
+ * back to him)? A post he started or wrote in, a Priority post, or one that asks him (a needs-yes
+ * post, a run that asked). Any other post stays in the feed, read or not, and adds nothing.
+ */
+export function postCountsForOwner(first: ThreadEntry, entries: readonly ThreadEntry[]): boolean {
+  if (first.kind === 'user' || first.priority === 'priority' || first.postKind === 'needs-yes') return true;
+  return entries.some((e) => (e.kind === 'user' && e.text.trim() !== '') || (e.kind === 'system' && e.event === 'asked' && !e.handoff));
+}
+
+/** A news entry that counts for him: never a hand-off's `answered` line (C9), the answer itself is
+ *  the agent's words under it. A `refused` one still counts: what he handed reached no one. */
+export function isOwnerNewsEntry(e: ThreadEntry): boolean {
+  return isNewsEntry(e) && !(e.kind === 'system' && !!e.handoff && e.event !== 'refused');
+}
+
 /** Did the owner open this thread (his message is its first entry, written as the run id was
  *  minted)? A run whose earlier entries were pruned may start with his LATER reply: not opened by
  *  him, still the agent's post. An unreadable stamp reads as opened (fail toward not a post). */
@@ -556,10 +590,10 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
     });
     const rawReplies = (repliesTo.get(b.ref) ?? []).sort((x, y) => byIdAsc(x, y));
     const replies: (FeedReply | FeedHidden)[] = rawReplies.map((r): FeedReply | FeedHidden => (visible(r.project) ? r : { hidden: true, line: PHONE_HIDDEN_LINE }));
-    const counted = [
+    const counted = postCountsForOwner(b.first, [...b.own, ...rawReplies.flatMap((r) => r.entries)]) ? [
       ...b.counted.filter((e) => !(e.kind === 'system' && e.handoff && hiddenHandoffs.has(e.handoff))),
       ...rawReplies.filter((r) => visible(r.project)).flatMap((r) => r.entries),
-    ].filter(isNewsEntry);
+    ].filter(isOwnerNewsEntry) : [];
     const newest = maxEntry(counted);
     const lastVisible = maxEntry([
       ...b.own.filter((e) => !(e.kind === 'system' && e.handoff && hiddenHandoffs.has(e.handoff))),
@@ -586,7 +620,7 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
         handed,
         said: b.own
           .filter((e) => e !== b.first && ((e.kind === 'user' && e.text.trim() !== '') || (b.source === 'run' && e.kind === 'agent')))
-          .map((e): FeedSaid => ({ kind: e.kind === 'user' ? 'owner' : 'agent', at: e.at })),
+          .map((e): FeedSaid => ({ kind: e.kind === 'user' ? 'owner' : 'agent', at: e.at, text: e.text.slice(0, SAID_TEXT_MAX) })),
         last: lastVisible.at,
         lastId: lastVisible.id,
         ...(b.run ? { run: b.run } : {}),
@@ -675,6 +709,10 @@ function scanAll(opts: FeedOptions): { built: Built[]; failed: string[] } {
   const failed: string[] = [];
   const scans: VaultScan[] = [];
   for (const v of listVaults(home)) {
+    // A project whose folder or brain is gone (deleted, moved, a drive not mounted) has nothing
+    // to show: it is skipped, never a red "couldn't load" on every opening (owner review, 16 Dec).
+    // Only a brain that is there and cannot be read is reported.
+    if (!isDir(v.path) || !isDir(join(v.path, '_dream_context'))) continue;
     // A phone still reads the other vaults: a reply written there under an exposed post must show
     // as a hidden line, which it cannot be unless it is read. Only exposed vaults can fail on it.
     try {
@@ -684,6 +722,37 @@ function scanAll(opts: FeedOptions): { built: Built[]; failed: string[] } {
     }
   }
   return { built: assemble(scans, opts, home, nowMs), failed };
+}
+
+/** A day on this machine's clock (the day he saw both posts arrive). */
+function localDayOf(iso: string): string {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+/**
+ * The same report twice in one day (an agent's routine posting its title again, owner review 16
+ * Dec): only the newest shows. An older post of the same project, author, title and day goes,
+ * unless anyone answered or handed it on (his words there are never hidden). The feed and the
+ * counts both read through here, so they agree; a post's own page (a link to the older one) still
+ * opens it. `built` is newest first. Pure.
+ */
+export function dropSameDayRepeats<T extends { post: FeedPost }>(built: readonly T[]): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const b of built) {
+    const p = b.post;
+    const title = p.title.trim().toLowerCase();
+    // A question (needs-yes) is never folded: each one waits for his own answer.
+    const repeatable = p.source === 'post' && p.author.kind !== 'owner' && p.postKind !== 'needs-yes' && title !== '' && !p.titleInBody;
+    if (!repeatable) { out.push(b); continue; }
+    const key = `${p.project}\u0000${p.author.kind}:${p.author.slug}\u0000${p.channel ?? ''}\u0000${title}\u0000${localDayOf(p.at)}`;
+    const quiet = p.replies.length === 0 && p.handed.length === 0 && p.said.length === 0;
+    if (seen.has(key) && quiet) continue;
+    seen.add(key);
+    out.push(b);
+  }
+  return out;
 }
 
 function matches(p: FeedPost, f: FeedFilters | undefined): boolean {
@@ -712,7 +781,7 @@ function fromMatches(p: FeedPost, from: string): boolean {
 /** `GET /api/threads`: every post, newest first, filtered; a phone gets its phone view. */
 export function buildThreadsFeed(opts: FeedOptions = {}): FeedResult {
   const { built, failed } = scanAll(opts);
-  return { posts: built.map((b) => b.post).filter((p) => matches(p, opts.filters)), failed };
+  return { posts: dropSameDayRepeats(built).map((b) => b.post).filter((p) => matches(p, opts.filters)), failed };
 }
 
 export interface UnreadSummary {
@@ -729,7 +798,7 @@ export interface UnreadSummary {
 export function unreadSummary(opts: Omit<FeedOptions, 'filters'> = {}): UnreadSummary {
   const home = opts.home ?? homedir();
   const { built } = scanAll({ ...opts, filters: undefined });
-  const unread = built.map((b) => b.post).filter((p) => p.unread);
+  const unread = dropSameDayRepeats(built).map((b) => b.post).filter((p) => p.unread);
   return {
     count: unread.length,
     priority: unread.some((p) => p.priority === 'priority'),

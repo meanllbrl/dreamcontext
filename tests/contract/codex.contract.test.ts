@@ -13,6 +13,7 @@ import {
   classifyCodex, codexAdapter, codexModeFor, readRunDocument, runCodexHeadless,
 } from '../../src/lib/agent-runtime/adapters/codex/index.js';
 import { SHORT_READ_POLICY } from '../../src/lib/agent-runtime/contract.js';
+import { CODEX_READ_DENY_REFUSAL } from '../../src/lib/agent-runtime/adapters/codex/verbs.js';
 import { policyForSpec } from '../../src/lib/agent-runtime/core/policy-for-spec.js';
 import { baselineOf } from '../../src/lib/agent-runtime/core/surface-policy.js';
 import { HEADLESS_ENVELOPES, envelopeMode, type HeadlessSurface } from '../../src/lib/t3-bridge/headless-envelope.js';
@@ -39,7 +40,7 @@ describe('Codex adapter: relocated, not upgraded (D7)', () => {
   });
 
   it('maps a policy to a sandbox mode that is never full access, and refuses read denies', () => {
-    expect(codexModeFor(SHORT_READ_POLICY)).toEqual({ refused: 'Codex proved no read-denies (S3).' });
+    expect(codexModeFor(SHORT_READ_POLICY)).toEqual({ refused: CODEX_READ_DENY_REFUSAL });
     for (const mode of ['bypassPermissions', 'auto', 'acceptEdits', 'default', 'dontAsk', 'plan']) {
       const got = codexModeFor(baselineOf(mode, 'headless', 'automation'));
       expect('mode' in got, mode).toBe(true);
@@ -65,7 +66,7 @@ describe('Codex adapter: relocated, not upgraded (D7)', () => {
   it('refuses before spawning: a Claude-only surface, a fork, no Node', async () => {
     const spec = (surface: string) => ({ surface, cwd: '/p', projectRoot: '/p' });
     const board = await runCodexHeadless({ spec: spec('board-agent'), prompt: 'x', cwd: '/p' }, { node: null }).result;
-    expect(board.outcome).toEqual({ kind: 'error', text: 'Codex proved no read-denies (S3).' });
+    expect(board.outcome).toEqual({ kind: 'error', text: 'Pano ajanı kimlik bilgisi okuma yasağı taşır; Codex\'te bu yasağı yalnız kanca tutabilir, o yüzden Claude\'da çalışır.' });
     const fork = await runCodexHeadless({ spec: spec('automation'), prompt: 'x', cwd: '/p', fork: true }, { node: null }).result;
     expect(fork.outcome.kind).toBe('error');
     const noNode = await runCodexHeadless({ spec: spec('automation'), prompt: 'x', cwd: '/p' }, { node: null, cli: '/x/cli.js' }).result;

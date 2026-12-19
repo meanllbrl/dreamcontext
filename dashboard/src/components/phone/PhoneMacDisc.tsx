@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useI18n } from '../../context/I18nContext';
-import { useTheme } from '../../context/ThemeContext';
+import { getSystemTheme, keysDifferFromTheme, useTheme } from '../../context/ThemeContext';
 import { hasUnsentText } from '../../lib/unsentText';
 import { fill } from '../handsfree/HandsfreeParts';
 import { InstallApp } from '../handsfree/phone/InstallApp';
@@ -10,6 +10,7 @@ import { usePushOptIn, type PushOptInState } from '../handsfree/phone/PushOptIn'
 import { handOffToOffPage, usePhoneLink, type PhoneLink } from '../handsfree/phone/phoneState';
 import { PhoneSheet, PhoneSheetClose } from '../sleepy/super/PhoneSheet';
 import { PgIcon } from './glass/icons';
+import { PhoneHapticTest } from './PhoneHapticTest';
 
 export type MacDiscState = 'checking' | 'awake' | 'asleep' | 'waking';
 
@@ -37,19 +38,22 @@ export function unsentWords(root: ParentNode = document): string {
 }
 
 const PUSH_KEY: Record<Exclude<PushOptInState, 'hidden' | 'off'>, string> = {
-  on: 'handsfree.push.statusOn',
-  quick: 'handsfree.push.statusOff',
-  install: 'handsfree.push.statusOff',
-  blocked: 'handsfree.push.statusBlocked',
+  // The row's label already says "Notifications on this phone": the value is one word.
+  on: 'phone.disc.pushOn',
+  quick: 'phone.disc.pushOff',
+  install: 'phone.disc.pushOff',
+  blocked: 'phone.disc.pushBlocked',
 };
 
 /** Notifications in the disc's sheet: the state, or the one button that turns them on (the
  *  drawer foot's row, moved here unchanged in what it does). */
-function PushRow() {
+function PushRow({ handsfreeOff }: { handsfreeOff: boolean }) {
   const { t } = useI18n();
   const push = usePushOptIn();
   const { state } = push;
   if (state === 'hidden') return null;
+  // The open app always shows its notices; the locked phone's are hands-free's (D4): said where
+  // they are turned on.
   return (
     <div className="pg-disc-row" data-testid="push-optin" data-state={state}>
       <span className="pg-disc-row-l">{t('phone.disc.notifications')}</span>
@@ -61,6 +65,7 @@ function PushRow() {
       {state === 'quick' ? <p className="pg-disc-note" data-testid="push-needs-fixed">{t('handsfree.push.needsFixed')}</p> : null}
       {state === 'off' && push.quick ? <p className="pg-disc-note" data-testid="push-quick-note">{t('handsfree.push.quickNote')}</p> : null}
       {push.failed ? <p className="pg-disc-note" role="alert">{t('handsfree.push.failed')}</p> : null}
+      {handsfreeOff ? <p className="pg-disc-note" data-testid="pg-disc-push-note">{t('phone.disc.pushNote')}</p> : null}
     </div>
   );
 }
@@ -138,7 +143,11 @@ export function PhoneMacDisc({ disc }: { disc: MacDisc }) {
   const label = state === 'awake' ? t('phone.mac.awake') : state === 'asleep' ? t('phone.mac.asleep') : state === 'waking' ? t('phone.mac.waking') : t('phone.mac.checking');
   const chip = link.state ? phoneChipView(link.state) : null;
   const line = chip ? (chip.pct !== null ? fill(t(chip.key), { pct: chip.pct }) : t(chip.key)) : label;
-  const close = () => setOpen(false);
+  const hfOff = link.state?.handsfree === false;
+  // The haptic test is a second view of the same sheet (owner 2026-12-11: a place on the phone to
+  // feel each kind and see which engine ran).
+  const [view, setView] = useState<'main' | 'haptic'>('main');
+  const close = () => { setOpen(false); setView('main'); };
   return (
     <>
       <button type="button" className={`pg-glass-btn pg-mac-disc pg-mac-disc--${state}`} aria-label={`${t('phone.mac.label')}: ${label}`} title={label} onClick={tap} data-testid="pg-mac-disc" data-state={state}>
@@ -151,15 +160,18 @@ export function PhoneMacDisc({ disc }: { disc: MacDisc }) {
           className="pg-disc-sheet"
           label={t('phone.disc.more')}
           onClose={close}
+          focusKey={view}
           handle={(
             <div className="phone-agenda-head">
-              <div className="phone-agenda-titles"><h2 className="phone-agenda-title">{t('phone.mac.label')}</h2></div>
+              <div className="phone-agenda-titles"><h2 className="phone-agenda-title">{view === 'haptic' ? t('phone.haptic.title') : t('phone.mac.label')}</h2></div>
               <PhoneSheetClose testId="pg-disc-close" label={t('phone.present.close')} onClick={close} />
             </div>
           )}
         >
+          {view === 'haptic' ? <PhoneHapticTest onBack={() => setView('main')} /> : (
           <div className="pg-disc-body">
             <div className="pg-disc-state" data-testid="pg-disc-state"><i className={`pg-disc-state-dot pg-disc-state-dot--${chip?.mac ?? 'ok'}`} aria-hidden="true" />{line}</div>
+            {hfOff ? <p className="pg-disc-note" data-testid="pg-disc-hf-off-note">{t('phone.disc.hfOffNote')}</p> : null}
             <div className="pg-disc-row">
               <span className="pg-disc-row-l">{t('phone.disc.theme')}</span>
               <span className="pg-seg" role="radiogroup" aria-label={t('phone.disc.theme')}>
@@ -169,12 +181,19 @@ export function PhoneMacDisc({ disc }: { disc: MacDisc }) {
                   </button>
                 ))}
               </span>
+              {/* iOS colours the keyboard from the iPhone's Light/Dark, never the page (owner 2026-12-13). */}
+              {keysDifferFromTheme(theme, getSystemTheme()) ? <p className="pg-disc-note" data-testid="pg-theme-keys-note">{t('phone.disc.keysNote')}</p> : null}
             </div>
-            <PushRow />
+            <PushRow handsfreeOff={hfOff} />
+            <div className="pg-disc-row">
+              <span className="pg-disc-row-l">{t('phone.haptic.row')}</span>
+              <button type="button" className="pg-disc-btn" data-haptic="light" onClick={() => setView('haptic')} data-testid="pg-disc-haptic">{t('phone.haptic.try')}</button>
+            </div>
             <InstallApp />
             <div className="pg-disc-row pg-disc-row--log"><PhoneLogSend /></div>
             <p className="pg-disc-note" data-testid="pg-disc-voice">{t('phone.disc.voice')}</p>
           </div>
+          )}
         </PhoneSheet>
       ) : null}
     </>

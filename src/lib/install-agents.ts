@@ -3,7 +3,13 @@ import { basename, join } from 'node:path';
 import { findPackageDir } from './catalog.js';
 import { readManifest, writeManifest, recordFile, dreamcontextVersion } from './manifest.js';
 import type { PlatformId } from './platforms.js';
-import { readSetupConfig, isSleepSpecialist, effectiveSpecialist } from './setup-config.js';
+import { readSetupConfig, isSleepSpecialist, effectiveSpecialist, type SleepSpecialistConfig } from './setup-config.js';
+import {
+  effectiveSpecialist as effectiveSpecialistV1,
+  isSleepSpecialist as isSleepSpecialistV1,
+  readSetupConfig as readSetupConfigV1,
+} from './memory-v1/setup-config.js';
+import { isMemoryV2 } from './memory-version.js';
 import {
   applySpecialistFrontmatter,
   agentBaselineSha,
@@ -11,6 +17,19 @@ import {
   readSpecialistFrontmatter,
 } from './sleep-specialist-frontmatter.js';
 import type { SleepSpecialist } from './setup-config.js';
+
+/**
+ * Plan hafiza-v2-ayar C2: whose model/effort pins an agent file carries depends on the brain's
+ * memory version. V1 (no mark) pins the four sleep specialists exactly as 8a99127b4 did; V2 pins the
+ * one sleep-coordinator. Returns the override for `name` (undefined: none), or null when `name` is
+ * not a tunable specialist on this brain.
+ */
+function specialistOverride(projectRoot: string, name: string): SleepSpecialistConfig | undefined | null {
+  if (isMemoryV2(join(projectRoot, '_dream_context'))) {
+    return isSleepSpecialist(name) ? effectiveSpecialist(readSetupConfig(projectRoot)?.sleep, name) : null;
+  }
+  return isSleepSpecialistV1(name) ? effectiveSpecialistV1(readSetupConfigV1(projectRoot)?.sleep, name) : null;
+}
 
 /**
  * The one place `.claude/agents/*.md` is written from the package, and the per-brain sleep
@@ -66,10 +85,8 @@ export function installAgentForPlatform(
 
   const name = file.replace(/\.md$/, '');
   let content = source;
-  if (isSleepSpecialist(name)) {
-    const override = effectiveSpecialist(readSetupConfig(projectRoot)?.sleep, name);
-    content = applySpecialistFrontmatter(source, override);
-  }
+  const override = specialistOverride(projectRoot, name);
+  if (override !== null) content = applySpecialistFrontmatter(source, override);
 
   writeFileSync(dest, content, 'utf-8');
   return { relPath: `.claude/agents/${file}`, baselineSha };
@@ -97,14 +114,14 @@ export function installAgentForPlatform(
  */
 export function applySleepSpecialistOverrides(
   projectRoot: string,
-  changed: SleepSpecialist[],
+  /** The specialists whose setting changed: V2's coordinator, or a V1 brain's four (plan hafiza-v2-ayar C2). */
+  changed: readonly (SleepSpecialist | string)[],
 ): { updated: string[]; skipped: string[] } {
   const updated: string[] = [];
   const skipped: string[] = [];
   if (changed.length === 0) return { updated, skipped };
 
   const agentsSourceDir = findPackageDir('agents');
-  const config = readSetupConfig(projectRoot);
   const manifest = readManifest(projectRoot);
   let manifestDirty = false;
 
@@ -113,7 +130,8 @@ export function applySleepSpecialistOverrides(
     const dest = join(projectRoot, relPath);
     if (!existsSync(dest)) { skipped.push(relPath); continue; }
 
-    const override = effectiveSpecialist(config?.sleep, name);
+    // Per the brain's version; a name that is not a specialist there carries no override.
+    const override = specialistOverride(projectRoot, name) ?? undefined;
     try {
       const installed = readFileSync(dest, 'utf-8');
       const baselineSha = manifest?.files[relPath]?.baselineSha;

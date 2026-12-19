@@ -83,8 +83,9 @@ function matches(t: StartTag, sel: Sel, html: string): boolean {
 const escAttr = (v: string): string => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
 /** The HTML with the one matched element linked to `target`; `before` is the `data-go` it had. */
-export function addLink(html: string, selector: string, target: string, nth?: number): { html: string; before: string | null; tag: string } {
-  if (parseGo(target) === null) throw new WhiteboardValidationError(`'${target}' is not a link target: <screen>, <screen>:<variant>, <flow>/<screen> or back`);
+export function addLink(html: string, selector: string, target: string, nth?: number, opts: { prop?: boolean } = {}): { html: string; before: string | null; tag: string } {
+  // A per-variant link (studio-yapi C4) writes the prop it reads, `{{go-<item>}}`, never a target.
+  if (opts.prop ? !/^\{\{go-[a-z0-9][a-z0-9-]{0,35}\}\}$/.test(target) : parseGo(target) === null) throw new WhiteboardValidationError(`'${target}' is not a link target: <screen>, <screen>:<variant>, <flow>/<screen> or back`);
   const sel = parseSelector(selector);
   const hits = startTags(html).filter((t) => matches(t, sel, html));
   if (!hits.length) throw new WhiteboardValidationError(`no element matches '${selector}' on this screen`);

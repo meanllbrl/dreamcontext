@@ -29,14 +29,14 @@ import { runChildAlive } from '../../lib/automations/store.js';
 import { agentActivity, runIsActive, type AgentActivity } from '../automation-job.js';
 import { findLiveChat } from './agent-chat-live.js';
 import {
-  SCORECARD_LIMITS, ScorecardRefused, askState, effectiveState, projectKeyOfRun, readScorecard, runInProject, runKeyFor, sessionKeyOf, startFresh,
+  SCORECARD_LIMITS, ScorecardRefused, askState, effectiveState, isSuperSubject, projectKeyOfRun, readScorecard, runInProject, runKeyFor, sessionKeyOf, startFresh,
   withScorecard, type MemberCard, type Rating, type ScorecardScope,
 } from '../../lib/agents/scorecard.js';
 import {
-  addCriterion, assertNotRunning, clearGoal, goalCandidates, goalSeries, moveRating, openRequestCount, ownerBlockChars, rateRun, rateableRuns, removeCriterion,
+  addCriterion, assertNotRunning, clearGoal, goalCandidates, goalSeries, moveRating, openRequestCount, ownerBlockChars, rateRun, rateableRuns, refuseSuperExtra, removeCriterion,
   setGoal, setVerdict, trendOf, undoLesson, unwatchInsight, useLesson, watchInsight, watchView,
 } from '../../lib/agents/scorecard-ops.js';
-import { spawnScorecardJob, type SpawnScorecardFn } from '../../lib/agents/scorecard-judge.js';
+import { ownerRuleLines, spawnScorecardJob, type SpawnScorecardFn } from '../../lib/agents/scorecard-judge.js';
 import { markRated } from '../telegram/rate.js';
 import { recentChatReplies } from '../../lib/agents/scorecard-subjects.js';
 import { subjectOfKey } from '../../lib/agents/run-key.js';
@@ -178,8 +178,18 @@ export async function handleScorecardGet(req: IncomingMessage, res: ServerRespon
         replies = [];
       }
     }
+    // The Super's held lessons name his rule (`rule:<id>`, `dup:<id>`): the card quotes its words,
+    // read only and only for the ids its lessons name (plan super-yildiz D7).
+    let rules: Record<string, string> | undefined;
+    if (isSuperSubject(params.slug)) {
+      const named = new Set(card.lessons.flatMap((l) => (l.flags ?? []).map((f) => /^(?:rule|dup):(.+)$/.exec(f)?.[1]).filter((x): x is string => !!x)));
+      if (named.size > 0) {
+        try { rules = Object.fromEntries(ownerRuleLines(projectRoot).filter((r) => named.has(r.id)).map((r) => [r.id, r.text])); } catch { rules = undefined; }
+      }
+    }
     sendJson(res, 200, {
       card: { ...card, goal: undefined, watch: undefined, usedQuoteTurns: undefined, telegramAsks: undefined },
+      ...(rules ? { rules } : {}),
       runs,
       replies,
       toRate,
@@ -191,7 +201,7 @@ export async function handleScorecardGet(req: IncomingMessage, res: ServerRespon
       goal,
       goalRow: watched.goal,
       watch: watched.watch,
-      candidates: phone ? [] : goalCandidates(projectRoot),
+      candidates: phone || isSuperSubject(params.slug) ? [] : goalCandidates(projectRoot),
       phone,
       ...(read.damaged ? { damaged: read.damaged } : {}),
     });
@@ -236,6 +246,8 @@ export const handleScorecardRate = post('rates a member\'s run', (body, { params
   const r = rateRun(projectRoot, params.slug, {
     ...(run ? { run } : {}), ...(general ? { general: true } : {}), ...(chat ? { chat } : {}),
     stars, note: str(body.note), by: 'owner', via: 'mac',
+    // His Undo of a cleared agent reading: it comes back as the agent's, with the words it read.
+    ...(body.reading && typeof body.reading === 'object' ? { reading: { quote: str((body.reading as Record<string, unknown>).quote)?.slice(0, 500) } } : {}),
   });
   if (r.draft) spawnJob({ kind: 'draft', projectRoot, member: params.slug, run: r.runKey, ...(r.slot ? { slot: r.slot } : {}) });
   // The run's Telegram stars follow (W3 C12); never fails the route.
@@ -306,6 +318,7 @@ export const handleScorecardWatch = post('changes what a member watches', (body,
 /** Try again: the route refuses a live `running` itself, before any spawn (C5). */
 function retry(kind: 'check' | 'draft'): Handler {
   return post(kind === 'check' ? 'checks a run again' : 'writes a lesson again', (body, { params, projectRoot }) => {
+    if (kind === 'check') refuseSuperExtra(params.slug, 'checks');
     const run = str(body.run);
     if (!run) throw new ScorecardRefused('invalid_args', 400, 'Name the run.');
     const { card, scope } = readScorecard(projectRoot, params.slug);

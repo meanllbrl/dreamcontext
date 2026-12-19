@@ -1,7 +1,7 @@
 /**
  * Plan hafiza-sureci C1 (criterion 6): what the recall worker answers is, after the IPC channel's
  * structured clone (`serialization: 'advanced'` = v8 serialize) and the route's JSON, byte for byte
- * the body the route sent when it ran in the server. Timing fields aside (`ms`, `tookMs`, `timing`:
+ * the body the route sent when it ran in the server. Timing fields aside (`ms`, `tookMs`:
  * how long this run took). Models are off here (no download, no ONNX): BM25 and the corpus decide.
  * Fixture vault: fictional.
  */
@@ -21,8 +21,6 @@ vi.mock('../../src/lib/embeddings/embedder.js', async (orig) => ({
 
 import { handleRecallGet, handleRecallPromptPost } from '../../src/server/routes/recall.js';
 import { runRecallOp } from '../../src/server/recall-worker/ops.js';
-import { hybridPromptRecall, toWirePromptHit } from '../../src/cli/commands/hook.js';
-import { hybridVaultSearch, toWireQueryHit } from '../../src/cli/commands/memory.js';
 import { modelHost } from '../../src/lib/embeddings/embedder.js';
 
 let dir: string;
@@ -92,34 +90,24 @@ describe('the worker answers what the route sent in-process', () => {
       const r = await fetch(`http://127.0.0.1:${port}/api/recall?q=${encodeURIComponent(q)}&top=12`);
       const route = await r.json() as { hits: unknown[]; mode: string };
       expect(route.mode).toBe('bm25');
-      const worker = overWire(await runRecallOp('search', { root, query: q, types: null, minLevel: null, topK: 12, useHybrid: false }, ctx));
+      const worker = overWire(await runRecallOp('search', { root, query: q, types: null, minLevel: null, topK: 12 }, ctx));
       expect(JSON.stringify(worker)).toBe(JSON.stringify(route.hits));
     }
   });
 
-  it('promptRecall: the hook block body (label and hits)', async () => {
-    const prompt = 'checkout payment webhook retries';
-    const r = await hybridPromptRecall(prompt, root, 'local');
-    const inProcess = overWire({ label: r.label, timing: r.timing, hits: r.hits.map(toWirePromptHit) });
-    const worker = overWire(await runRecallOp('promptRecall', { root, prompt, tier: 'local', appChat: null }, ctx));
-    expect(JSON.stringify(untimed(worker))).toBe(JSON.stringify(untimed(inProcess)));
-  });
-
-  it('queryRecall: the memory recall body', async () => {
-    const prompt = 'billing ledger payment';
-    const r = await hybridVaultSearch(root, prompt, 10, undefined, undefined, 'local');
-    const inProcess = overWire({ kind: 'query', corpusSize: r.corpusSize, timing: r.timing, hits: r.hits.map(toWireQueryHit) });
-    const worker = overWire(await runRecallOp('queryRecall', { root, prompt, topK: 10, tier: 'local', appChat: null }, ctx));
-    expect(JSON.stringify(untimed(worker))).toBe(JSON.stringify(untimed(inProcess)));
-  });
-
-  it('refuses what is not its shape: no root, a relative root, an unknown tier', async () => {
+  it('refuses what is not its shape: no root, a relative root, not an object', async () => {
     const code = async (args: unknown) => { try { await runRecallOp('search', args, ctx); return 'ok'; } catch (e) { return (e as { code: string }).code; } };
     expect(await code({ query: 'x' })).toBe('bad_args');
     expect(await code({ root: 'relative/_dream_context', query: 'x' })).toBe('bad_args');
     expect(await code(null)).toBe('bad_args');
-    let tier = 'ok';
-    try { await runRecallOp('shortlist', { root, search: 'x', tier: 'everywhere', now: NOW.toISOString() }, ctx); } catch (e) { tier = (e as { code: string }).code; }
-    expect(tier).toBe('bad_args');
+  });
+
+  it('the route serves only a local shortlist: another tier or kind is 409 not_ready', async () => {
+    const status = async (body: unknown) => (await fetch(`http://127.0.0.1:${port}/api/recall/prompt`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    })).status;
+    expect(await status({ kind: 'shortlist', search: 'x', prev: null, root, tier: 'cloud', now: NOW.toISOString() })).toBe(409);
+    expect(await status({ kind: 'prompt', prompt: 'checkout', root, tier: 'local' })).toBe(409);
+    expect(await status({ kind: 'query', prompt: 'checkout', root, tier: 'local' })).toBe(409);
   });
 });

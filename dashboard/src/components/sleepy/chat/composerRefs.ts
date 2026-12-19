@@ -649,12 +649,18 @@ function cardChipsIn(
 // and a paste in another composer stages them again. `text/plain` stays readable for anywhere
 // else (Notes, Slack): the chips as their glyph and name, never invisible characters.
 
-const COPY_KINDS: readonly string[] = ['image', 'file', 'folder', 'ref', 'element', 'about', 'card'];
-const COPY_FIELDS = ['kind', 'name', 'url', 'path', 'text', 'size', 'note', 'inline', 'chip', 'cardKind'] as const;
-/** Only the fields a chip is made of, whatever else the payload held. */
+const COPY_KINDS: readonly string[] = ['image', 'video', 'voice', 'file', 'folder', 'ref', 'element', 'about', 'card'];
+const COPY_FIELDS = ['kind', 'name', 'url', 'path', 'text', 'size', 'note', 'inline', 'chip', 'cardKind', 'comment', 'ms'] as const;
+/** Only the fields a chip is made of, whatever else the payload held. A voice chip only with its
+ *  words (its take by ref when it has one): a copy never carries a recording still on its way. */
 const pick = (src: Attachment): Attachment => {
   const out: Record<string, unknown> = {};
   for (const f of COPY_FIELDS) if (src[f] !== undefined) out[f] = src[f];
+  if (typeof out.comment === 'string') out.comment = (out.comment as string).slice(0, 2000);
+  const v = src.voice;
+  if (src.kind === 'voice' && v && v.state === 'done' && typeof v.words === 'string' && v.words.trim()) {
+    out.voice = { ms: typeof v.ms === 'number' && Number.isFinite(v.ms) ? v.ms : 0, state: 'done', words: v.words, ...(typeof v.ref === 'string' ? { ref: v.ref } : {}) };
+  }
   return out as unknown as Attachment;
 };
 
@@ -691,7 +697,10 @@ export function copyPayload(
     const att = byId.get(t.id);
     // A picture or file carries its path in the words too: where the dreamcontext type cannot be
     // read (another origin, another app), the agent still reaches the file.
-    plain += att ? `${t.glyph === GLYPH_IMAGE ? '🖼' : t.glyph} ${(att.name || t.label).replace(/\s+/g, ' ')}${att.path && att.kind !== 'about' ? ` (${att.path})` : ''}` : asText(t);
+    // A voice note reads as what he said; a video as its glyph and name.
+    plain += !att ? asText(t)
+      : att.kind === 'voice' ? `🎙 ${(att.voice?.state === 'done' ? att.voice.words ?? '' : t.label).replace(/\s+/g, ' ')}`
+        : `${att.kind === 'video' ? '🎞' : t.glyph === GLYPH_IMAGE ? '🖼' : t.glyph} ${(att.name || t.label).replace(/\s+/g, ' ')}${att.path && att.kind !== 'about' ? ` (${att.path})` : ''}`;
     if (att && !refs.includes(att)) refs.push(att);
     pos = t.end;
   }
@@ -730,7 +739,9 @@ export function adoptCopied(
     text += raw.slice(pos, t.start);
     pos = t.end;
     const src = srcById.get(t.id);
-    const usable = src && !have.has(t.id) && (src.kind === 'about' || src.kind === 'card' || !!src.path || !!src.text);
+    // A voice note goes with its words (a copy never carries a recording still on its way).
+    const usable = src && !have.has(t.id) && (src.kind === 'about' || src.kind === 'card' || !!src.path || !!src.text
+      || (src.kind === 'voice' && src.voice?.state === 'done' && !!src.voice.words?.trim()));
     if (!usable) { text += raw.slice(t.start, t.end); continue; }
     let att = made.get(t.id);
     if (!att) {

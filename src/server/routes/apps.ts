@@ -45,7 +45,7 @@ import { closeGateway, existingGateway, gatewayFor, runningWindowCount } from '.
 import { forgetWidget } from '../apps/widget-service.js';
 import { readLauncherTheme } from './launcher.js';
 import { APP_ID_HEADER, APP_ID_RE, appRef, callerProjectRoot, getApp, getAppById, listApps, projectOfRecord, real, unregisterApp, updateApp, type AppRecord } from '../../lib/apps/registry.js';
-import { existingRuntime, forgetRuntime, noteOwnerStop, runtimeFor, type AppRuntime, GATEWAY_SECRET_HEADER } from '../../lib/apps/supervisor.js';
+import { bumpAppsListRevision, existingRuntime, forgetRuntime, noteOwnerStop, runtimeFor, type AppRuntime, GATEWAY_SECRET_HEADER } from '../../lib/apps/supervisor.js';
 import { readManifest, ACTION_METHODS, effectOf, toolTimeoutSec, type AppAction, type ToolEffect } from '../../lib/apps/manifest.js';
 import { decodeClaim, RUN_HEADER, type CallClaim } from '../../lib/apps/call-claim.js';
 import { handedOverChildRoot, isSuperChild, isSuperSessionId, superOfSession } from '../../lib/super/store.js';
@@ -62,6 +62,7 @@ import { unpublishedCached, unpublishedChanges } from '../../lib/apps/share/publ
 import { shareStatus } from './apps-share.js';
 import { iconIssue, isDefaultIconCached, servableIcon } from '../../lib/apps/icon.js';
 import { appLogoPath, appLogoStamp, clearAppLogo } from '../../lib/apps/app-logo.js';
+import { appIconSource } from '../../lib/apps/icon-source.js';
 import { icnsToPng } from '../../lib/apps/icns-raster.js';
 import { sendPhotoFile } from './automations.js';
 import { configureGatewayW3 } from '../apps/gateway-w3.js';
@@ -805,7 +806,8 @@ export async function shootAppWindow(projectRoot: string, slug: string): Promise
 
 /**
  * "A newer local version is not published yet" (D11). Read from the cache only, so the list stays
- * fast; a miss is computed after the reply (one app at a time) and the page's next poll shows it,
+ * fast; a miss is computed after the reply (one app at a time) and bumps the `apps` change
+ * number, so the page's next read (the change hub) shows it,
  * the last answer for the same publish standing until then.
  * Never an error on the list: a failure reads as nothing to publish.
  */
@@ -821,13 +823,18 @@ function unpublishedField(rec: AppRecord): { unpublished?: boolean } {
   }
   return value ? { unpublished: true } : {};
 }
+let unpublishedMoved = false;
 function drainUnpublished(): void {
   const rec = unpublishedQueue[0];
   if (!rec) return;
-  try { unpublishedChanges(home, rec); } catch { /* the list reads nothing */ }
+  const before = unpublishedCached(rec).value;
+  let now = before;
+  try { now = unpublishedChanges(home, rec); } catch { /* the list reads nothing */ }
+  if (now !== before) unpublishedMoved = true;
   unpublishedPending.delete(rec.hash);
   unpublishedQueue.shift();
-  if (unpublishedQueue.length) setImmediate(drainUnpublished);
+  if (unpublishedQueue.length) { setImmediate(drainUnpublished); return; }
+  if (unpublishedMoved) { unpublishedMoved = false; bumpAppsListRevision(); }
 }
 
 export async function handleAppsList(req: IncomingMessage, res: ServerResponse, _p: Params, contextRoot: string): Promise<void> {
@@ -1531,11 +1538,8 @@ export async function handleAppDelete(req: IncomingMessage, res: ServerResponse,
 export function appIconPath(contextRoot: string, slug: string, opts: { own?: boolean } = {}): string | null {
   const rec = getApp(home, projectRootOf(contextRoot), slug);
   if (!rec) return null;
-  // `own`: the app's own icon under the owner's logo (the Settings preview of "reset").
-  const logo = opts.own ? null : appLogoPath(home, rec.configId);
-  if (logo) return logo;
-  const m = readManifest(rec.root);
-  return m.ok ? servableIcon(m.manifest.icon) : null;
+  // The same source the phone's home-screen icon uses (icon-source.ts); an ICNS gets rasterised by the caller.
+  return servableIcon(appIconSource(home, rec, opts));
 }
 
 

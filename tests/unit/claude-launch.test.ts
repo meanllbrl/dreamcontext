@@ -26,11 +26,13 @@ import { builderArgv } from '../../src/lib/builder-spawn.js';
 import { roomAgentArgs } from '../../src/server/telegram/room-agent.js';
 import { judgeArgs } from '../../src/lib/access/judge.js';
 import { autoSleepClaudeArgs } from '../../src/lib/auto-sleep-runner.js';
+import { autoSleepClaudeArgs as autoSleepClaudeArgsV1 } from '../../src/lib/memory-v1/auto-sleep-runner.js';
 import { claudeArgs as sleepEvalArgs } from '../../src/lib/sleep-eval/runner.js';
 import { sleepEvalCandidateArgs } from '../../src/cli/commands/sleep-eval.js';
 import { askCommand } from '../../src/lib/cross-tool-ask.js';
 import { peerArgv } from '../../src/lib/peer-delivery.js';
 import { claudeArgv as judgeArgv } from '../../src/lib/recall-judge.js';
+import { claudeArgv as judgeArgvV1 } from '../../src/lib/memory-v1/recall-judge.js';
 import { queryExtractorArgs } from '../../src/lib/recall-query-extractor.js';
 import { usageProbeArgs } from '../../src/lib/claude-usage-probe.js';
 import { liveChildArgs } from '../../src/lib/mcp-live.js';
@@ -244,6 +246,7 @@ const CASES: Record<string, Argvs> = {
   'src/lib/automations/runner.ts#runAutomationInner': { flag: [() => buildApprovalQuestionArgs('P')] },
   'src/lib/automations/verdict.ts#spawnCodexResume': { 'not-claude': [() => ['/cli.js', ...codexRunArgs({ surface: 'verdict', prompt: 'P', resume: 't1' })]] },
   'src/lib/auto-sleep-runner.ts#runAutoSleep': { flag: [() => autoSleepClaudeArgs('P')] },
+  'src/lib/memory-v1/auto-sleep-runner.ts#runAutoSleep': { flag: [() => autoSleepClaudeArgsV1('P')] },
   'src/lib/sleep-eval/runner.ts#runRound': { flag: [() => sleepEvalArgs('P', 'sleep-state', 'opus', 'medium'), () => sleepEvalArgs('P', 'sleep-state', null, null)] },
   'src/cli/commands/sleep-eval.ts#candidateRunner': { scoped: [() => sleepEvalCandidateArgs('P')] },
   'src/lib/cross-tool-ask.ts#askCommand': {
@@ -254,6 +257,7 @@ const CASES: Record<string, Argvs> = {
   },
   'src/lib/peer-delivery.ts#runPeerHeadless': { flag: [() => [...peerArgv(), 'P'], () => [...peerArgv({ model: 'opus', effort: 'high' }), 'P']] },
   'src/lib/recall-judge.ts#runJudge': { scoped: [() => judgeArgv()] },
+  'src/lib/memory-v1/recall-judge.ts#runJudge': { scoped: [() => judgeArgvV1()] },
   'src/lib/recall-query-extractor.ts#makeClaudeExecutor': { scoped: [() => queryExtractorArgs('P', 'S')] },
   'src/lib/claude-usage-probe.ts#spawnUsageProbe': { flag: [() => usageProbeArgs()] },
   'src/lib/mcp-live.ts#startLiveChild': { flag: [() => liveChildArgs([join(home, 'a.json'), join(home, 'b.json')])] },

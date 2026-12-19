@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useState, type MutableRefObject, type RefObject } from 'react';
 import { GLIDE_MS, glideEase, glideFrom, type UnreadUnit } from './superUnread';
 import { lineHostOf } from './useSuperUnread';
+import { setScrollTop } from '../../../hooks/useChatScroller';
 
 /**
  * The scroll of an unread jump. Its own frames rather than the browser's smooth scroll: every
@@ -38,7 +39,7 @@ export function useUnreadJump({ scrollRef, rowOf, look, measureTop, landingOf, f
       measureTop(lineHostOf(row), scroller) - landingOf(jump.unit, row, scroller),
     ));
     const write = (top: number) => {
-      scroller.scrollTop = top;
+      setScrollTop(scroller, top);
       prevTopRef.current = scroller.scrollTop;
       restoreTopRef.current = scroller.scrollTop;
     };

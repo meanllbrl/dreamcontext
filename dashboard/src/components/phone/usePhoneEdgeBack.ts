@@ -61,8 +61,10 @@ export function usePhoneEdgeBack(o: { enabled: boolean; hostRef: RefObject<HTMLE
         if (dx < EDGE_BACK_LOCK_PX || dx < Math.abs(dy) * 1.2) return;
         d.locked = true;
         if (settleTimer !== null) { window.clearTimeout(settleTimer); settleTimer = null; }
+        // The page under the finger holds still for the rest of the drag (CSS on this flag), in
+        // place of a preventDefault: see PASSIVE below.
+        document.body.setAttribute('data-edge-pull', '');
       }
-      if (e.cancelable) e.preventDefault();
       const dt = e.timeStamp - d.lastAt;
       if (dt > 0) d.v = (t.clientX - d.lastX) / dt;
       d.lastX = t.clientX;
@@ -79,6 +81,7 @@ export function usePhoneEdgeBack(o: { enabled: boolean; hostRef: RefObject<HTMLE
       const cancelled = e.type === 'touchcancel';
       drag = null;
       if (!d?.locked) return;
+      document.body.removeAttribute('data-edge-pull');
       const t = e.changedTouches[0];
       const dx = (t?.clientX ?? d.lastX) - d.x;
       const el = host();
@@ -90,8 +93,15 @@ export function usePhoneEdgeBack(o: { enabled: boolean; hostRef: RefObject<HTMLE
       if (back) onBack.current();
       settleTimer = window.setTimeout(() => { settleTimer = null; clear(); }, EDGE_BACK_SETTLE_MS);
     };
+    // PASSIVE (owner 2026-12-12, "kayarken aşağı dönmeye karar veriyorum ... 3-4 kere aşağı
+    // kaydırma yapıyorum sonra tepki veriyor"): a non-passive touchmove on the DOCUMENT makes iOS
+    // hand every finger move in the whole app to the page's script and wait for its answer before
+    // it scrolls. While the main thread was busy (a streaming answer, a scroll's re-render) a new
+    // finger on the chat waited for it, so reversing a fling did nothing for a while. The drag
+    // never needs to cancel the scroll: once it locks sideways, `data-edge-pull` stops the page's
+    // scrollers in CSS instead.
     document.addEventListener('touchstart', start, { passive: true, capture: true });
-    document.addEventListener('touchmove', move, { passive: false, capture: true });
+    document.addEventListener('touchmove', move, { passive: true, capture: true });
     document.addEventListener('touchend', end, { passive: true, capture: true });
     document.addEventListener('touchcancel', end, { passive: true, capture: true });
     return () => {
@@ -100,6 +110,7 @@ export function usePhoneEdgeBack(o: { enabled: boolean; hostRef: RefObject<HTMLE
       document.removeEventListener('touchend', end, true);
       document.removeEventListener('touchcancel', end, true);
       if (settleTimer !== null) window.clearTimeout(settleTimer);
+      document.body.removeAttribute('data-edge-pull');
       clear();
     };
   }, [o.enabled, o.hostRef]);

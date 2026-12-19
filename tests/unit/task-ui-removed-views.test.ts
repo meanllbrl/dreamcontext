@@ -44,7 +44,7 @@ describe('removed task views', () => {
   it('the tag chip palette survives in an always-loaded stylesheet', () => {
     const css = readFileSync(join(ROOT, 'dashboard', 'src', 'styles', 'tags.css'), 'utf-8');
     expect(css).toMatch(/\.task-tag\[data-hue="9"\]/);
-    expect(readFileSync(join(ROOT, 'dashboard', 'src', 'App.tsx'), 'utf-8')).toContain("import './styles/tags.css';");
+    expect(readFileSync(join(ROOT, 'dashboard', 'src', 'main.tsx'), 'utf-8')).toContain("import './styles/tags.css';");
   });
 
   it('the board context menu no longer hands a task to an agent', () => {

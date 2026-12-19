@@ -5,8 +5,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import {
-  AGENDA_REF, isMemberCardRef, MAX_PAD, PAD_AUTO_WHY, PAD_ID_RE, PAD_SECTIONS, PAD_STAGES, cleanPadText, MAX_OWNER_MARKS_BYTES, OWNER_MARK_KEY_RE, OWNER_MARK_KINDS, type OwnerMark, CHILD_ROWS, CONTAINER_ID_RE, CONTAINER_KINDS, CONTAINER_PLACES, CONTAINER_SHAPES, MAX_BRIEF, MAX_WAIT_KEY, MAX_CONTAINERS, MAX_DISMISSED, MAX_ENDED_CHILDREN,
-  MAX_OWNER_BATCHES, MAX_MAIN_BATCHES, MAX_OWNER_TEXT, MAX_REQUEST_TEXT, MAX_REQUEST_RESULT, THREAD_HANDOFF_RE, MEMBER_SUPER_PREFIX, TEAM_JOB_CONCLUSIONS, TEAM_SAID_NOTES, type TeamJobConclusion, type TeamSaidNote, parseWorkOrigin, MAX_POOL, MAX_POOL_BYTES, MAX_POOL_PROMPT, MAX_QUEUE, MAX_REF, MAX_TEAM_JOBS, MAX_TITLE,
+  AGENDA_REF, isMemberCardRef, MAIN_MEMBER_CARD_REF, MAX_PAD, PAD_AUTO_WHY, PAD_ID_RE, PAD_SECTIONS, PAD_STAGES, cleanPadText, MAX_OWNER_MARKS_BYTES, OWNER_MARK_KEY_RE, OWNER_MARK_KINDS, type OwnerMark, CHILD_ROWS, CONTAINER_ID_RE, CONTAINER_KINDS, CONTAINER_PLACES, CONTAINER_SHAPES, MAX_BRIEF, MAX_WAIT_KEY, MAX_CONTAINERS, MAX_DISMISSED, MAX_ENDED_CHILDREN,
+  MAX_OWNER_BATCHES, MAX_MAIN_BATCHES, MAX_COUNT_BATCHES, MAX_OWNER_TEXT, MAX_REQUEST_TEXT, MAX_REQUEST_RESULT, THREAD_HANDOFF_RE, MEMBER_SUPER_PREFIX, TEAM_JOB_CONCLUSIONS, TEAM_SAID_NOTES, type TeamJobConclusion, type TeamSaidNote, parseWorkOrigin, MAX_POOL, MAX_POOL_BYTES, MAX_POOL_PROMPT, MAX_QUEUE, MAX_REF, MAX_TEAM_JOBS, MAX_TITLE,
   CONTAINER_SIZES, MAX_START_ERROR, MSG_REF_RE, POOL_ID_RE, QUEUE_ID_RE, QUEUE_KINDS, QUEUE_STATES, STUCK_REASONS, TASK_SLUG_RE, TEAM_JOB_ID_RE, VIEW_MODES, askLine, cleanAskOptions, cleanAskSpec, defaultShape, isMediaKind, MAX_HELD,
   MAX_OWED_CLOSED, MAX_OWED_MSG_GIST, MAX_OWED_OPEN, MAX_OWED_SAID, MAX_OWED_SAID_HEAD, MAX_SENT, MEMBER_ITEM_OF, OWED_ID_RE, SENT_RE, type SuperOwed,
   MAX_REFUSAL_INPUT, MAX_REFUSAL_REASON, REFUSAL_SOURCES, REFUSAL_WORD_RE, ROUTINE_FACT_RE, MAX_PROGRESS_JOBS, type ProgressJob, GRANT_SIZES, type GrantOffer, type GrantSize, type RefusalFact,
@@ -59,7 +59,7 @@ export const SUPER_STATE_REL = join('state', '.super-agent.json');
 export const MAX_FILE_BYTES = 2 * 1024 * 1024;
 
 export class SuperStoreRefused extends Error {
-  constructor(public readonly reason: 'symlink' | 'outside' | 'too_large', message: string) {
+  constructor(public readonly reason: 'symlink' | 'outside' | 'too_large' | 'borrowed_home', message: string) {
     super(message);
     this.name = 'SuperStoreRefused';
   }
@@ -352,6 +352,12 @@ function sanitizeChildren(raw: unknown, session: string | null, opts: SanitizeOp
     const nudged = finite(c.reviewNudgedAt);
     if (nudged !== undefined && nudged >= 0) child.reviewNudgedAt = nudged;
     if (nudged !== undefined && c.reviewNudgeFailed === true) child.reviewNudgeFailed = true;
+    const turnRead = finite(c.turnReadAt);
+    if (turnRead !== undefined && turnRead >= 0) child.turnReadAt = turnRead;
+    const waitEnd = finite(c.waitTurnEnd);
+    if (waitEnd !== undefined && waitEnd >= 0) child.waitTurnEnd = waitEnd;
+    const waitSince = finite(c.waitSince);
+    if (waitSince !== undefined && waitSince >= 0) child.waitSince = waitSince;
     if (typeof c.task === 'string' && TASK_SLUG_RE.test(c.task)) child.task = c.task;
     if (child.row === 'stuck' && oneOf(STUCK_REASONS, c.stuckReason)) child.stuckReason = c.stuckReason;
     if (child.row === 'stuck' && typeof c.startError === 'string') child.startError = c.startError.slice(0, MAX_START_ERROR);
@@ -518,6 +524,14 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
     if (isRoutine && (!routine || !fact)) continue;
     // A `member-note` (`super team tell`) names the member that wrote it and carries its text.
     const isNote = q.kind === 'member-note';
+    // A `project-result` (`super project`'s job, back in the Global team chat) names its project
+    // and request and carries its text; one missing any is dropped (nothing to say).
+    const isProjectResult = q.kind === 'project-result';
+    const project = isProjectResult && isRecord(q.project) && typeof q.project.name === 'string' && q.project.name.length > 0 && q.project.name.length <= MAX_TITLE
+      && typeof q.project.request === 'string' && QUEUE_ID_RE.test(q.project.request)
+      ? { name: stripControls(q.project.name), request: q.project.request, done: q.project.done === true }
+      : undefined;
+    if (isProjectResult && (!project || typeof q.text !== 'string' || !q.text.trim())) continue;
     const member = (q.kind === 'approval' || q.kind === 'automation' || isMirror || isRoutine || isNote) && typeof q.member === 'string' && okMember(q.member) ? q.member : undefined;
     if ((q.kind === 'approval' || isNote) && !member) continue;
     const mirrorOf = isMirror && oneOf(MEMBER_ITEM_OF, q.of) ? q.of : undefined;
@@ -532,7 +546,7 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
     // A scheduled job names its Super automation and the fire it answers for (super-rutin C3).
     const scheduled = q.kind === 'schedule' && typeof q.automation === 'string' && okMember(q.automation)
       && typeof q.fire === 'string' && Number.isFinite(Date.parse(q.fire))
-      ? { automation: q.automation, fire: new Date(Date.parse(q.fire)).toISOString(), ...(isConditionData(q.conditionData) && q.conditionData ? { conditionData: q.conditionData } : {}) }
+      ? { automation: q.automation, fire: new Date(Date.parse(q.fire)).toISOString(), ...(isConditionData(q.conditionData) && q.conditionData ? { conditionData: q.conditionData } : {}), ...(Array.isArray(q.tidy) && q.tidy.length && q.tidy.every((l: unknown) => typeof l === 'string') ? { tidy: [...q.tidy] as string[] } : {}) }
       : undefined;
     if (q.kind === 'schedule' && !scheduled) continue;
     // An owner item exists only for its wait (which card of the child he must act on).
@@ -581,8 +595,11 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
     if (isThreadJob && !thread) continue;
     // A team event about a member Super's job (its result, a note, its question to main) carries text too.
     const teamText = !!team && (q.kind === 'done' || q.kind === 'question');
-    const text = isRequest || isReply || teamText || isNote || isThreadJob ? cap(q.text, MAX_REQUEST_TEXT) : undefined;
-    if ((isRequest || isReply || isNote) && !text) continue;
+    // A `start-failed` event (plan delegate-hiz) names the Super's own session and says what happened.
+    const isStartFailed = q.kind === 'start-failed';
+    const text = isRequest || isReply || teamText || isNote || isThreadJob || isProjectResult || isStartFailed ? cap(q.text, MAX_REQUEST_TEXT) : undefined;
+    if ((isRequest || isReply || isNote || isStartFailed) && !text) continue;
+    if (isStartFailed && q.sessionId !== session) continue;
     const answers = (isReply || isMirror || (q.kind === 'question' && !!team)) && typeof q.answers === 'string' && QUEUE_ID_RE.test(q.answers) ? q.answers : undefined;
     const result = isRequest ? cap(q.result, MAX_REQUEST_RESULT) : undefined;
     const acceptedAt = isRequest || isThreadJob ? finite(q.acceptedAt) : undefined;
@@ -648,6 +665,8 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
       ...(isRequest && typeof q.model === 'string' && sanitizeModel(q.model) ? { model: q.model } : {}),
       ...(isRequest && typeof q.effort === 'string' && (JOB_EFFORTS as readonly string[]).includes(q.effort) ? { effort: q.effort } : {}),
       ...(isRequest && q.light === true ? { light: true as const } : {}),
+      ...(isRequest && q.global === true ? { global: true as const } : {}),
+      ...(project ? { project } : {}),
       ...(isRequest || isThreadJob ? cleanRelayedOwner(q.owner) : {}),
       ...(thread ? { thread } : {}),
       ...(result ? { result } : {}),
@@ -1067,11 +1086,11 @@ function sanitizeOwnerBatches(raw: unknown): string[] {
 }
 
 /** A member Super's main-origin batch ids: unique, newest MAX_MAIN_BATCHES kept. */
-function sanitizeMainBatches(raw: unknown): string[] {
+function sanitizeMainBatches(raw: unknown, max: number = MAX_MAIN_BATCHES): string[] {
   if (!Array.isArray(raw)) return [];
   const out: string[] = [];
   for (const b of raw) if (typeof b === 'string' && QUEUE_ID_RE.test(b) && !out.includes(b)) out.push(b);
-  return out.slice(-MAX_MAIN_BATCHES);
+  return out.slice(-max);
 }
 
 /** A child's or a debt's outward actions: labels of the fixed shape, unique, at most MAX_SENT. */
@@ -1156,7 +1175,7 @@ function sanitizeHeld(raw: unknown, queue: readonly SuperQueueItem[]): SuperHeld
     if (h.kind !== 'question' && h.kind !== 'done' && h.kind !== 'stuck' && h.kind !== 'gone' && h.kind !== 'owner') continue;
     const at = finite(h.at);
     if (at === undefined) continue;
-    out.push({ item: h.item, child: h.child, kind: h.kind, at });
+    out.push({ item: h.item, child: h.child, kind: h.kind, at, ...(h.noticed === true ? { noticed: true as const } : {}) });
   }
   return out.slice(-MAX_HELD);
 }
@@ -1198,6 +1217,7 @@ export function sanitizeSuperState(input: unknown, opts: SanitizeOpts = {}): Sup
   const since = finite(away.since);
   const events = finite(away.events);
   const mainBatches = sanitizeMainBatches(raw.mainBatches);
+  const countBatches = sanitizeMainBatches(raw.countBatches, MAX_COUNT_BATCHES);
   const member = typeof raw.member === 'string' && okMember(raw.member) ? raw.member : undefined;
   const owed = sanitizeOwed(raw.owed);
   const rawOwedSeq = finite(raw.owedSeq);
@@ -1252,6 +1272,7 @@ export function sanitizeSuperState(input: unknown, opts: SanitizeOpts = {}): Sup
     ...(pq.queue ? { presentQueue: pq.queue } : {}),
     ...(member ? { member } : {}),
     ...(mainBatches.length ? { mainBatches } : {}),
+    ...(countBatches.length ? { countBatches } : {}),
     ...(owed.length ? { owed } : {}),
     ...(owedSeq ? { owedSeq } : {}),
     ...(owedSince !== undefined && owedSince > 0 ? { owedSince } : {}),
@@ -1360,9 +1381,11 @@ function ownedBy(state: SuperState, id: SuperId): SuperState {
   const member = memberOfSuperId(id);
   if (member === null) {
     if (state.member !== undefined) delete state.member;
-    // Main's stage never shows a member's cards (plan r4 K4).
-    if (state.containers.some((c) => c.kind === 'member')) {
-      const gone = new Set(state.containers.filter((c) => c.kind === 'member').map((c) => c.id));
+    // Main's stage never shows a member's cards (plan r4 K4), save the Super's own Scorecard
+    // (plan super-yildiz D8: its head chip opens it).
+    const foreignCard = (c: SuperContainer) => c.kind === 'member' && c.ref !== MAIN_MEMBER_CARD_REF;
+    if (state.containers.some(foreignCard)) {
+      const gone = new Set(state.containers.filter(foreignCard).map((c) => c.id));
       state.containers = state.containers.filter((c) => !gone.has(c.id));
       state.groups = state.groups.map((g) => ({ ...g, cards: g.cards.filter((k) => !gone.has(k)) })).filter((g) => g.cards.length > 0);
     }
@@ -1381,9 +1404,9 @@ async function loadSuperState(contextRoot: string, opts: SanitizeOpts, id: Super
 /** A record file as parsed once per change: its JSON and whose it is. The verdict is fixed for one
  *  file stamp: `ownWrites` changes only with a write of ours (which changes the file, noted
  *  before its rename), and this process's binding never changes. Deep-frozen: shared. */
-interface ParsedRecord { parsed: unknown; verdict: 'mine' | 'legacy' | 'foreign' | null }
+interface ParsedRecord { parsed: unknown; verdict: 'mine' | 'legacy' | 'foreign' | 'borrowed' | null }
 
-async function loadSuperRecord(contextRoot: string, opts: SanitizeOpts, id: SuperId): Promise<{ state: SuperState; foreign: boolean }> {
+async function loadSuperRecord(contextRoot: string, opts: SanitizeOpts, id: SuperId): Promise<{ state: SuperState; foreign: boolean; borrowed?: boolean }> {
   const path = await assertContained(contextRoot, id);
   let rec: ParsedRecord;
   try {
@@ -1399,6 +1422,9 @@ async function loadSuperRecord(contextRoot: string, opts: SanitizeOpts, id: Supe
     throw err;
   }
   if (rec.verdict === 'foreign') return { state: ownedBy(emptySuperState(), id), foreign: true };
+  // The owner's live record seen from a borrowed HOME (record-binding.ts `homeIsBorrowed`): empty
+  // here, and never set aside or replaced (its write is refused in withSuperState).
+  if (rec.verdict === 'borrowed') return { state: ownedBy(emptySuperState(), id), foreign: false, borrowed: true };
   // Sanitized on every read (it depends on the clock and the caller's options), into objects of
   // its own: nothing of the shared parse may reach a caller that mutates the state.
   return { state: ownedBy(detachShared(sanitizeSuperState(rec.parsed, opts)), id), foreign: false };
@@ -1644,7 +1670,8 @@ export function withSuperState(
   const { root: contextRoot, superId: id } = splitSuperRoot(rootOrKey, idIn);
   const key = superKey(contextRoot, id);
   return withVaultLock(key, async () => {
-    const { state: draft, foreign } = await loadSuperRecord(contextRoot, opts, id);
+    const { state: draft, foreign, borrowed } = await loadSuperRecord(contextRoot, opts, id);
+    if (borrowed) throw new SuperStoreRefused('borrowed_home', 'this process runs under a HOME that is not its user\'s own; the Super record of this vault belongs to the app under the real HOME and is not changed from here');
     if (foreign) await setAsideForeign(contextRoot, id);
     const before = beforeWrite(draft);
     // `fn` mutates the draft in place: the archive hook diffs against this copy.
@@ -2026,7 +2053,7 @@ function cleanRelayedOwner(raw: unknown): { owner?: NonNullable<SuperQueueItem['
   const turn = s(o.turn, 128);
   const own = s(o.own, MAX_REQUEST_TEXT);
   const at = s(o.at, 40);
-  const via = o.via === 'composer' || o.via === 'phone' || o.via === 'telegram' ? o.via : null;
+  const via = o.via === 'composer' || o.via === 'phone' || o.via === 'telegram' || o.via === 'slack' ? o.via : null;
   if (!ref || !/^[0-9a-z]{6}$/.test(ref) || !turn || !own || !at || Number.isNaN(Date.parse(at)) || !via) return {};
   return { owner: { ref, turn, via, own, at, vault: s(o.vault, 4096) ?? '', session: s(o.session, 256) ?? '' } };
 }

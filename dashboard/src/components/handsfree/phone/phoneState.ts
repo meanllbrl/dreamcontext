@@ -14,6 +14,9 @@ import { MAC_THERMAL_STATES, PHONE_WAKE_ON_LOAD_KEY, type MacThermal } from '../
  */
 
 export interface PhoneState {
+  /** Hands-free is on (power, Telegram, notifications); the phone link is up either way (D11).
+   *  An older server (no field) reads as on. */
+  handsfree: boolean;
   battery: { percent: number | null; charging: boolean };
   sleepAllowed: boolean;
   thermal: MacThermal;
@@ -30,12 +33,13 @@ export interface PhoneState {
 /** A `GET /api/handsfree/phone` body → the chip's state; null when it is not a Mac payload.
  *  Every field is type-checked: an older server (no `thermal`) reads as not slowing anything. */
 export function parsePhonePayload(body: unknown): PhoneState | null {
-  const b = body as { mode?: string; battery?: { percent?: unknown; charging?: unknown }; sleepAllowed?: unknown; thermal?: { state?: unknown; slowed?: unknown }; bagMode?: unknown; startedAt?: unknown; fixedHost?: unknown; wake?: unknown } | null;
+  const b = body as { mode?: string; battery?: { percent?: unknown; charging?: unknown }; sleepAllowed?: unknown; handsfree?: unknown; thermal?: { state?: unknown; slowed?: unknown }; bagMode?: unknown; startedAt?: unknown; fixedHost?: unknown; wake?: unknown } | null;
   if (b?.mode !== 'mac') return null;
   const percent = typeof b.battery?.percent === 'number' ? b.battery.percent : null;
   const ts = b.thermal?.state;
   const slowed = b.thermal?.slowed;
   return {
+    handsfree: b.handsfree !== false,
     battery: { percent, charging: b.battery?.charging !== false },
     sleepAllowed: b.sleepAllowed === true,
     thermal: {
@@ -101,24 +105,77 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
   return null;
 }
 
+/**
+ * The page's own open (`/?vault=`) is asked to be kept, once per boot (telefon-kucuk-paket D5):
+ * the first open after sign-in came from the network, so the service worker keeps it here and the
+ * next open is the kept shell. The page's entry rides along: a shell of this build and landing that
+ * is already kept is skipped without asking the Mac.
+ */
+export function keepShellMessage(href: string, doc: Pick<Document, 'querySelector'>): { type: 'dc-keep'; url: string; entry?: string } | null {
+  let u: URL;
+  try { u = new URL(href); } catch { return null; }
+  if (u.pathname !== '/' || !u.searchParams.get('vault')) return null;
+  const src = doc.querySelector('script[type="module"][src^="/assets/"]')?.getAttribute('src') ?? null;
+  return { type: 'dc-keep', url: u.href, ...(src ? { entry: src } : {}) };
+}
+let keepAsked = false;
+async function askToKeepShell(): Promise<void> {
+  if (keepAsked || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+  keepAsked = true;
+  const msg = keepShellMessage(window.location.href, document);
+  if (!msg) return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    reg.active?.postMessage(msg);
+  } catch { /* the next boot asks again */ }
+}
+
 /** One poll at a time; a caller that arrives while one runs waits for that one's answer. */
 function poll(): Promise<void> {
   if (!inFlight) inFlight = pollOnce().finally(() => { inFlight = null; });
   return inFlight;
 }
 
+/** A poll that has not answered in this long is given up (a frozen app's request can hang). */
+export const POLL_TIMEOUT_MS = 8_000;
+/** Requests that got NO answer in a row before the Mac is shown as not answering. One is the
+ *  phone's own network waking a moment after the app (every return from the background on
+ *  LTE): it flipped the disc to "asleep" for a whole 30 s poll while the Mac was fine. */
+export const DROPS_BEFORE_UNREACHABLE = 2;
+/** After a dropped request the next poll comes this soon, not a full {@link POLL_MS} later. */
+export const DROP_RETRY_MS = 3_000;
+
+/** Pure: does this many dropped requests in a row mean the Mac is not answering? */
+export function dropsMeanUnreachable(streak: number): boolean {
+  return streak >= DROPS_BEFORE_UNREACHABLE;
+}
+
+/** Pure: how long until the next poll, given the dropped requests in a row. */
+export function nextPollDelay(streak: number): number {
+  return streak > 0 && streak <= DROPS_BEFORE_UNREACHABLE + 1 ? DROP_RETRY_MS : POLL_MS;
+}
+
+/** Requests in a row that got no answer at all (reset by any answer). */
+let dropStreak = 0;
+
 async function pollOnce(): Promise<void> {
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  const giveUp = ctl ? setTimeout(() => ctl.abort(), POLL_TIMEOUT_MS) : null;
   try {
-    const res = await fetch(ROUTE, { cache: 'no-store', credentials: 'same-origin' });
+    const res = await fetch(ROUTE, { cache: 'no-store', credentials: 'same-origin', ...(ctl ? { signal: ctl.signal } : {}) });
     const fromMac = res.headers.get('X-Dreamcontext-Surface') === 'mac';
+    dropStreak = 0;
     lastAnsweredNotMac = !fromMac;
     const state = res.status === 200 && fromMac ? parsePhonePayload(await res.json()) : null;
     // A 401 (signed out) keeps the last known state; the tunnel's own error page does not reach the Mac.
     emit(nextLink(link, { status: res.status, fromMac, state }));
   } catch {
-    /* the tunnel dropped it; the next poll retries */
+    /* no answer at all: the phone's network (often waking) or the tunnel; asked again soon */
     lastAnsweredNotMac = false;
-    emit(nextLink(link, { status: null, fromMac: false, state: null }));
+    dropStreak += 1;
+    if (dropsMeanUnreachable(dropStreak)) emit(nextLink(link, { status: null, fromMac: false, state: null }));
+  } finally {
+    if (giveUp) clearTimeout(giveUp);
   }
 }
 
@@ -128,7 +185,7 @@ function schedule(): void {
     timer = null;
     await poll();
     schedule();
-  }, POLL_MS);
+  }, nextPollDelay(dropStreak));
 }
 
 /**
@@ -173,12 +230,18 @@ function start(): void {
   // here, so a later reload into the off page (hands-free ended) never wakes the Mac by it.
   try { sessionStorage.removeItem(PHONE_WAKE_ON_LOAD_KEY); } catch { /* private mode */ }
   void registerServiceWorker();
+  void askToKeepShell();
   document.addEventListener('visibilitychange', onVisible);
+  // The network coming back, or a page restored from the back-forward cache, is a return too.
+  window.addEventListener('online', onVisible);
+  window.addEventListener('pageshow', onVisible);
   void poll().then(schedule);
 }
 
 function stop(): void {
   document.removeEventListener('visibilitychange', onVisible);
+  window.removeEventListener('online', onVisible);
+  window.removeEventListener('pageshow', onVisible);
   if (timer) clearTimeout(timer);
   timer = null;
 }

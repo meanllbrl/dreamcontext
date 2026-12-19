@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "eeeeeeeeee", "scope": "person", "person": "fixture-owner",
+      "created": { "at": "2026-01-01T00:00:00.000Z", "by": "owner", "person": "fixture-owner" },
+      "events": [
+        { "eid": "eeeeeeeeeeee", "at": "2026-01-01T00:00:00.000Z", "op": "create", "by": "owner", "conversation": "", "status": "active",
+          "headline": "Lead with the answer", "text": "Lead with the answer", "paths": ["communication/owner"], "person": "fixture-owner" }
+      ]
+    }
+  ]
+}

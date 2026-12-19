@@ -1,74 +1,83 @@
-import { StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
+/**
+ * The dispatcher (telefon-kucuk-paket C1, D1): one index.html, two entries. It holds the base CSS
+ * (so Vite writes ONE render-blocking stylesheet link on every surface, and the first painted frame
+ * is themed) and nothing of the app: it imports the phone entry on Mac mode's phone surface and the
+ * desk entry everywhere else.
+ */
 // Fonts ship IN the bundle (variable woff2 via @fontsource). They used to be a
 // render-blocking <link> to fonts.googleapis.com: first paint waited on a network
 // round-trip, and with no network the launcher sat blank for seconds.
 import '@fontsource-variable/inter';
 import '@fontsource-variable/plus-jakarta-sans';
 import '@fontsource-variable/jetbrains-mono';
-import { App } from './App';
+import './styles/global.css';
+import './styles/tags.css';
 // The phone's liquid glass (pwa-liquid-glass): every rule is scoped under body[data-phone-glass].
 import './styles/phoneGlass.css';
-import { installExternalLinkHandler } from './lib/externalLinks';
-import { installAppLinkListener } from './lib/appLink';
-import { sweepExpiredPins } from './lib/pinStore';
-import { sweepExpired as sweepExpiredChecklists } from './lib/checklistStore';
-import { checkEmbedFrame, isFramedByForeignParent } from './lib/frameGuard';
-import { hydratePhoneKeep } from './lib/phoneKeep';
+import { markBoot } from './lib/bootMarks';
+import { isMacPhoneSurface } from './lib/phoneSurface';
 
-// A link is the one thing on the page that can destroy the app: the desktop shell has
-// no back button, so following a URL in-place leaves nothing to return with. Install
-// the interceptor before the first render so no surface can be clicked without it.
-installExternalLinkHandler();
+markBoot('dc:dispatch');
 
-// THE JANITOR. Both TTL sweeps run here, once per boot, because `localStorage` is one
-// ~5MB quota shared by every project this origin has ever opened — and neither store has a
-// natural moment of its own to run in (a chat pane only ever sees its OWN conversation; the
-// checklist window only its own checklist). Left unwired, `dc.chatpins.v1.*` and
-// `dc.checklist.*` grow monotonically, and the failure when the quota is reached is SILENT
-// in the worst way: `setItem` throws, every writer's best-effort catch swallows it, and
-// persistence just stops working everywhere at once.
-//
-// Boot is the right moment — it is the only point at which no surface owns the data, so a
-// sweep can't race a live writer. Wrapped anyway: a janitor must never be the reason the app
-// fails to start (both sweeps are internally hardened, this is the belt on top of that).
-try {
-  const now = Date.now();
-  sweepExpiredPins(now);
-  sweepExpiredChecklists(now);
-  // Retired 0.41.14 with the What's New popup: its read marks have no reader left.
-  localStorage.removeItem('dreamcontext.dashboard.announcementsSeen');
-} catch (err) {
-  console.error('[boot] storage sweep failed (continuing):', err);
+/** How many boots in a row failed to load their entry (this tab, this session). */
+const FAILS_KEY = 'dc-entry-fails';
+
+function fails(): number {
+  try { return Number(window.sessionStorage.getItem(FAILS_KEY) ?? '0') || 0; } catch { return 0; }
+}
+function setFails(n: number): void {
+  try {
+    if (n > 0) window.sessionStorage.setItem(FAILS_KEY, String(n));
+    else window.sessionStorage.removeItem(FAILS_KEY);
+  } catch { /* private mode: the next boot counts from zero */ }
 }
 
-// `dreamcontext://` links (a clicked banner). Only the launcher and project windows act on
-// them — the installer checks the label — and it takes whatever the shell parked on a cold
-// launch, which is why it runs at boot rather than inside any one surface's mount.
-installAppLinkListener();
-
-// Inside the desktop shell the window uses the macOS "overlay" title-bar style:
-// the native title bar is transparent and the traffic-light buttons float over
-// our own header. Flag the document so the header can reserve room for them.
-// Windows/Linux keep the native title bar: no traffic lights, so `tauri-native-frame`
-// lets a header drop the gap it reserves for them.
-const isTauri = !!(window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
-if (isTauri && navigator.platform.toLowerCase().includes('mac')) {
-  document.documentElement.classList.add('tauri-overlay');
-} else if (isTauri) {
-  document.documentElement.classList.add('tauri-native-frame');
+/** Asks the service worker to forget its kept shell (at most ~1 s), so the next navigation goes to
+ *  the network as on a fresh install. */
+async function dropKeptShell(): Promise<void> {
+  const sw = typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined;
+  const ctl = sw?.controller;
+  if (!ctl) return;
+  await new Promise<void>((resolve) => {
+    const ch = new MessageChannel();
+    const timer = setTimeout(resolve, 1000);
+    ch.port1.onmessage = () => { clearTimeout(timer); resolve(); };
+    try { ctl.postMessage({ type: 'dc-drop-shell' }, [ch.port2]); } catch { clearTimeout(timer); resolve(); }
+  });
 }
 
-// Framed by a page of another origin (an approved web card redirecting its frame here, a site
-// clickjacking an "allow" button): draw nothing. The server's frame gate is the first wall;
-// this is the one an old WebKit without Fetch Metadata still meets.
-const draw = () => createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
-// The phone reads back the chats it kept (lib/phoneKeep.ts) first: its first frame then draws
-// what it saw before a reload. Never longer than a moment; a no-op on the desktop.
-if (!isFramedByForeignParent(window)) void hydratePhoneKeep().then(draw, draw);
-// The one framed page that draws: an app's own window, once the server vouches for its token.
-else void checkEmbedFrame(window).then((ok) => { if (ok) draw(); });
+/** The window's error screen (the same markup as App's ErrorBoundary), drawn without the app. */
+function showBroken(err: unknown): void {
+  (window as unknown as { __dcSplashDone?: () => void }).__dcSplashDone?.();
+  const root = document.getElementById('root');
+  if (!root) return;
+  const box = document.createElement('div');
+  box.className = 'error-boundary';
+  const h = document.createElement('h1');
+  h.textContent = 'Something went wrong.';
+  const p = document.createElement('p');
+  p.textContent = err instanceof Error ? err.message : String(err);
+  const b = document.createElement('button');
+  b.textContent = 'Reload';
+  b.onclick = () => { setFails(0); window.location.reload(); };
+  box.append(h, p, b);
+  root.replaceChildren(box);
+}
+
+/**
+ * A failed entry (its file gone after a rebuild, or a part the first render awaits): reload once;
+ * then drop the kept shell and reload again (the network brings the current build, or the offline
+ * page); then the error screen. The splash never stays forever.
+ */
+async function failed(err: unknown): Promise<void> {
+  console.error('[boot] the app did not load:', err);
+  const n = fails() + 1;
+  setFails(n);
+  if (n === 1) { window.location.reload(); return; }
+  if (n === 2) { await dropKeptShell(); window.location.reload(); return; }
+  setFails(0);
+  showBroken(err);
+}
+
+const entry = isMacPhoneSurface() ? import('./entries/phone') : import('./entries/desk');
+void entry.then((m) => m.start()).then(() => setFails(0), failed);

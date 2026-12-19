@@ -1,18 +1,17 @@
 /**
- * Which Slack events the agents ever act on (slack-izin-profili S2, D3, D4). Pure: the hub passes
- * every Socket Mode envelope's payload here and acts only on what comes back.
+ * Which Slack events an agent ever acts on (slack-uye-botlari C3 I2, D5). Pure: the hub passes each
+ * signed event of ONE agent's app here and acts only on what comes back.
  *
- * - Only this app's events of this workspace (`api_app_id`, `team_id`).
- * - Never a bot's message (any `bot_id`, the app's own user), an edit, a deletion or any other
- *   `subtype` (a mention broadcast to the channel from a thread, `thread_broadcast`, is the one
- *   subtype taken), nor a `hidden` one.
- * - A mention in a channel ticked for an agent that is ON → that agent's room. An unticked channel,
- *   or an agent switched off: nothing. Until the owner is paired, no room message at all.
- * - Any DM → only the pairing check (or one fixed line); never a turn.
+ * - Only that app's events (`api_app_id`) of the Mac's workspace (`team_id`).
+ * - Never a bot's message (any `bot_id`, an app's own user), an edit, a deletion or any other
+ *   `subtype` (`thread_broadcast` is the one subtype taken), nor a `hidden` one; never a DM.
+ * - A message that mentions THIS agent's bot, in a channel it is in and has not muted → its room.
+ * - A message with no mention of this agent starts nothing, in a thread it answered too (owner
+ *   2026-12-14); the thread's untagged messages reach the agent as context on its next mention.
+ * - A message with files (`file_share`) is taken like any other; its files are listed.
+ * - Until the owner installed his first agent (the workspace and owner are known), nothing.
  */
-import {
-  SLACK_CHANNEL_RE, SLACK_TEAM_RE, SLACK_TS_RE, SLACK_USER_RE, agentOfChannel, slackPerson, type SlackApp,
-} from './contract.js';
+import { SLACK_CHANNEL_RE, SLACK_TEAM_RE, SLACK_TS_RE, SLACK_USER_RE, slackPerson } from './contract.js';
 
 export interface SlackMessageLike {
   type?: string;
@@ -28,6 +27,54 @@ export interface SlackMessageLike {
   thread_ts?: string;
   channel?: string;
   channel_type?: string;
+  /** Files shared with the message (`file_share`): read with `files:read` from Slack's file host. */
+  files?: SlackFileLike[];
+  /** A message shared or forwarded into this one (`is_share`): its text, author and files. */
+  attachments?: { is_share?: boolean; is_msg_unfurl?: boolean; author_name?: string; author_subname?: string; text?: string; fallback?: string; files?: SlackFileLike[] }[];
+  /** `message_changed`: the message as edited, and as it was. */
+  message?: SlackMessageLike;
+  previous_message?: SlackMessageLike;
+}
+
+/** The text of a message shared or forwarded into this one, by its author ("Fatih: …"), at most 2000 characters. */
+export function sharedTextOf(m: SlackMessageLike, botUserId: string): string {
+  const out: string[] = [];
+  for (const a of Array.isArray(m.attachments) ? m.attachments : []) {
+    if (!a || typeof a !== 'object' || !(a.is_share || a.is_msg_unfurl)) continue;
+    const text = plainOfSlack(String(a.text ?? a.fallback ?? ''), botUserId);
+    const who = String(a.author_subname || a.author_name || '').slice(0, 60);
+    if (text) out.push(who ? `${who}: ${text}` : text);
+  }
+  return out.join('\n').slice(0, 2000);
+}
+
+export interface SlackFileLike {
+  id?: string;
+  name?: string;
+  mimetype?: string;
+  size?: number;
+  url_private_download?: string;
+  url_private?: string;
+  mode?: string;
+}
+
+/** A shared file the hub may download: Slack's own file host only, never an external or a deleted one. */
+export interface SlackSharedFile { id: string; name: string; size: number; url: string; mimetype: string }
+
+/** The files of a message worth reading (at most 10), each on Slack's file host. */
+export function sharedFilesOf(m: SlackMessageLike): SlackSharedFile[] {
+  const out: SlackSharedFile[] = [];
+  const shared = (Array.isArray(m.attachments) ? m.attachments : []).flatMap((a) => (a && Array.isArray(a.files) ? a.files : []));
+  const seen = new Set<string>();
+  for (const f of [...(Array.isArray(m.files) ? m.files : []), ...shared]) {
+    if (f && typeof f.id === 'string') { if (seen.has(f.id)) continue; seen.add(f.id); }
+    if (!f || typeof f !== 'object' || f.mode === 'tombstone' || f.mode === 'external') continue;
+    const url = typeof f.url_private_download === 'string' ? f.url_private_download : typeof f.url_private === 'string' ? f.url_private : '';
+    if (!/^https:\/\/files\.slack\.com\//.test(url) || typeof f.id !== 'string' || !/^F[A-Z0-9]{2,20}$/.test(f.id)) continue;
+    out.push({ id: f.id, name: String(f.name ?? f.id).slice(0, 120), size: typeof f.size === 'number' ? f.size : 0, url, mimetype: String(f.mimetype ?? '') });
+    if (out.length >= 10) break;
+  }
+  return out;
 }
 
 export interface SlackEventPayload {
@@ -36,6 +83,22 @@ export interface SlackEventPayload {
   api_app_id?: string;
   event?: SlackMessageLike;
   event_id?: string;
+  challenge?: string;
+}
+
+/** What admission needs to know about one agent and its neighbours on this Mac. */
+export interface AgentContext {
+  appId: string;
+  target: string;
+  botUserId: string;
+  muted: readonly string[];
+  teamId: string | null;
+  ownerUserId: string | null;
+  /** Every bot user of this Mac's agents in the workspace (a mention of another one is its own). */
+  ourBots: ReadonlySet<string>;
+  /** The agent (target) that answered last in this thread, or null. No longer admits a message
+   *  (only a mention does); kept for the thread bookkeeping callers still read. */
+  lastAnswerer: (channel: string, thread: string) => string | null;
 }
 
 export type Admitted =
@@ -51,12 +114,19 @@ export type Admitted =
     otherTeam: boolean;
     text: string;
     ts: string;
-    /** The thread the answer goes in: the message's thread, else the message itself (D4). */
+    /** The thread the answer goes in: the message's thread, else the message itself (D5). */
     thread: string;
-  }
-  | { kind: 'dm'; channel: string; user: string; team: string; text: string };
+    /** The message sits in a thread (not its parent): the thread so far is read as context. */
+    inThread: boolean;
+    /** Files shared with the message, and those of a message shared into it. */
+    files: SlackSharedFile[];
+    /** The text of a message shared or forwarded into it ('' when none): data, never his words. */
+    shared: string;
+    /** Only a mention starts a turn (owner 2026-12-14): an untagged thread message is context. */
+    via: 'mention';
+  };
 
-/** Slack's message text as plain words: the app's own mention removed, other mentions and links
+/** Slack's message text as plain words: the agent's own mention removed, other mentions and links
  *  readable, `&amp;`/`&lt;`/`&gt;` decoded (Slack escapes those three). */
 export function plainOfSlack(text: string, botUserId: string): string {
   return String(text ?? '')
@@ -73,9 +143,17 @@ export function plainOfSlack(text: string, botUserId: string): string {
     .trim();
 }
 
-/** The message mentions the app (catch-up reads whole channels and keeps only these). */
+/** The bot users a message mentions. */
+export function mentionedUsers(text: string | undefined): Set<string> {
+  const out = new Set<string>();
+  if (typeof text !== 'string') return out;
+  for (const m of text.matchAll(/<@([UW][A-Z0-9]{2,20})(?:\|[^>]*)?>/g)) out.add(m[1]);
+  return out;
+}
+
+/** The message mentions this bot (catch-up keeps these). */
 export function mentionsApp(text: string | undefined, botUserId: string): boolean {
-  return typeof text === 'string' && new RegExp(`<@${botUserId}(?:\\|[^>]*)?>`).test(text);
+  return mentionedUsers(text).has(botUserId);
 }
 
 /** The person's workspace: the message's `user_team`, else its `team` (never the envelope's). */
@@ -85,48 +163,50 @@ function teamOf(m: SlackMessageLike, fallback: string): string {
 }
 
 /** A channel message, live or read back by catch-up: the same checks either way. */
-export function admitChannelMessage(app: SlackApp, channel: string, m: SlackMessageLike): Admitted {
+export function admitChannelMessage(ctx: AgentContext, channel: string, m: SlackMessageLike): Admitted {
+  if (!ctx.teamId || !ctx.ownerUserId) return { kind: 'ignore', why: 'not_installed' };
   if (!SLACK_CHANNEL_RE.test(channel)) return { kind: 'ignore', why: 'not_a_channel' };
-  if (m.bot_id || m.app_id === app.appId) return { kind: 'ignore', why: 'bot' };
+  if (m.channel_type !== undefined && m.channel_type !== 'channel' && m.channel_type !== 'group') return { kind: 'ignore', why: 'not_a_channel' };
+  if (m.bot_id || (m.app_id !== undefined && m.app_id === ctx.appId)) return { kind: 'ignore', why: 'bot' };
   if (m.hidden) return { kind: 'ignore', why: 'hidden' };
-  if (m.subtype && m.subtype !== 'thread_broadcast') return { kind: 'ignore', why: 'subtype' };
+  if (m.subtype && m.subtype !== 'thread_broadcast' && m.subtype !== 'file_share') return { kind: 'ignore', why: 'subtype' };
   if (typeof m.user !== 'string' || !SLACK_USER_RE.test(m.user)) return { kind: 'ignore', why: 'no_user' };
-  if (m.user === app.botUserId) return { kind: 'ignore', why: 'own' };
+  if (m.user === ctx.botUserId || ctx.ourBots.has(m.user)) return { kind: 'ignore', why: 'own' };
   if (typeof m.ts !== 'string' || !SLACK_TS_RE.test(m.ts)) return { kind: 'ignore', why: 'no_ts' };
-  if (!app.ownerUserId) return { kind: 'ignore', why: 'not_paired' };
-  const target = agentOfChannel(app, channel);
-  if (!target) return { kind: 'ignore', why: 'unticked' };
-  if (!app.agents[target]?.on) return { kind: 'ignore', why: 'agent_off' };
-  const team = teamOf(m, app.teamId);
-  const text = plainOfSlack(m.text ?? '', app.botUserId);
-  if (!text) return { kind: 'ignore', why: 'empty' };
-  const thread = typeof m.thread_ts === 'string' && SLACK_TS_RE.test(m.thread_ts) ? m.thread_ts : m.ts;
+  if (ctx.muted.includes(channel)) return { kind: 'ignore', why: 'muted' };
+  const inThread = typeof m.thread_ts === 'string' && SLACK_TS_RE.test(m.thread_ts) && m.thread_ts !== m.ts;
+  const thread = inThread ? (m.thread_ts as string) : m.ts;
+  // Only a mention of THIS agent starts a turn, in a thread it started too (owner 2026-12-14: "kendi
+  // threadi de olsa sadece o etiketlendiğinde cevap oluşturmalı"). An untagged thread message is
+  // read back as the thread's context on the next mention (`threadContext`), never answered.
+  if (!mentionedUsers(m.text).has(ctx.botUserId)) return { kind: 'ignore', why: inThread ? 'untagged_thread' : 'not_for_this_agent' };
+  const text = plainOfSlack(m.text ?? '', ctx.botUserId);
+  const files = sharedFilesOf(m);
+  const shared = sharedTextOf(m, ctx.botUserId);
+  if (!text && !files.length && !shared) return { kind: 'ignore', why: 'empty' };
+  const team = teamOf(m, ctx.teamId);
   return {
-    kind: 'room', target, channel, user: m.user, team, personId: slackPerson(team, m.user),
-    owner: team === app.teamId && m.user === app.ownerUserId, otherTeam: team !== app.teamId,
-    text, ts: m.ts, thread,
+    kind: 'room', target: ctx.target, channel, user: m.user, team, personId: slackPerson(team, m.user),
+    owner: team === ctx.teamId && m.user === ctx.ownerUserId, otherTeam: team !== ctx.teamId,
+    text, ts: m.ts, thread, inThread, files, shared, via: 'mention',
   };
 }
 
-/** One Socket Mode `events_api` payload. */
-export function admitSlack(app: SlackApp, payload: SlackEventPayload): Admitted {
+/** One signed Events API payload for this agent's app. */
+export function admitSlack(ctx: AgentContext, payload: SlackEventPayload): Admitted {
   if (!payload || payload.type !== 'event_callback') return { kind: 'ignore', why: 'not_an_event' };
-  if (payload.api_app_id !== app.appId) return { kind: 'ignore', why: 'other_app' };
-  if (payload.team_id !== app.teamId) return { kind: 'ignore', why: 'other_team' };
+  if (payload.api_app_id !== ctx.appId) return { kind: 'ignore', why: 'other_app' };
+  if (!ctx.teamId || payload.team_id !== ctx.teamId) return { kind: 'ignore', why: 'other_team' };
   const e = payload.event;
   if (!e || typeof e !== 'object') return { kind: 'ignore', why: 'no_event' };
-  if (e.type === 'app_mention') return admitChannelMessage(app, String(e.channel ?? ''), e);
-  if (e.type === 'message' && e.channel_type === 'im') {
-    if (e.bot_id || e.app_id === app.appId || e.hidden || e.subtype) return { kind: 'ignore', why: 'bot' };
-    if (typeof e.user !== 'string' || !SLACK_USER_RE.test(e.user) || e.user === app.botUserId) return { kind: 'ignore', why: 'no_user' };
-    if (typeof e.channel !== 'string' || !/^D[A-Z0-9]{2,30}$/.test(e.channel)) return { kind: 'ignore', why: 'not_a_dm' };
-    return { kind: 'dm', channel: e.channel, user: e.user, team: teamOf(e, app.teamId), text: plainOfSlack(e.text ?? '', app.botUserId) };
+  if (e.type !== 'app_mention' && e.type !== 'message') return { kind: 'ignore', why: 'other_event' };
+  // An edit that ADDS this agent's mention is a mention (owner 2026-12-14): the edited message is
+  // taken as written now; an edit of a message that already mentioned it starts nothing again.
+  if (e.subtype === 'message_changed') {
+    const now = e.message;
+    if (!now || typeof now !== 'object') return { kind: 'ignore', why: 'subtype' };
+    if (mentionsApp(e.previous_message?.text, ctx.botUserId)) return { kind: 'ignore', why: 'already_tagged' };
+    return admitChannelMessage(ctx, String(e.channel ?? ''), { ...now, subtype: now.subtype === 'thread_broadcast' || now.subtype === 'file_share' ? now.subtype : undefined, ...(e.channel_type ? { channel_type: e.channel_type } : {}) });
   }
-  return { kind: 'ignore', why: 'other_event' };
-}
-
-/** `bagla <code>` (any case, extra spaces) → the code; anything else → null. */
-export function pairingCodeOf(text: string): string | null {
-  const m = /^\s*ba[gğ]la\s+([A-Za-z2-7]{20,40})\s*$/iu.exec(String(text ?? ''));
-  return m ? m[1].toUpperCase() : null;
+  return admitChannelMessage(ctx, String(e.channel ?? ''), e);
 }

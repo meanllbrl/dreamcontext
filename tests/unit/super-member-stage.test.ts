@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { RequestError } from '../../dashboard/src/api/client';
+import { rememberRuntimeTools, type RuntimeTool } from '../../dashboard/src/lib/runtimeTools';
 import { memberIntent } from '../../dashboard/src/lib/drawerIntents';
 import {
   coldMembers, memberOf, memberOpenRefusal, memberSuperId, memberSuperSpawn, openMemberSuper, readMemberHeld, readMemberSummaries, superIdOfIntent, unionSuperView,
@@ -18,7 +19,7 @@ import { applyLayoutPatch } from '../../dashboard/src/components/sleepy/super/su
 import { memberHelpersOf, teamChainOf, teamRequestsOf } from '../../dashboard/src/lib/superTypes';
 import { helperMeta, helperStatusKind, shortModel } from '../../dashboard/src/components/sleepy/super/TeamHelpers';
 import { COLD_RETRY_MS, PHONE_MEMBER_RETRY_MS, PHONE_MEMBER_START_MS, PHONE_MIRROR_WAIT_MS, coldRetryAt, coldWaiting, memberMirrorVerdict, memberPlaceholderState, memberRoutineQuestions, newRoutineCardId, phoneMemberOpen } from '../../dashboard/src/components/sleepy/super/memberStageModel';
-import { heldUntilPolled } from '../../dashboard/src/components/sleepy/super/useMemberSummaries';
+import { heldUntilPolled, memberPollDriver } from '../../dashboard/src/components/sleepy/super/useMemberSummaries';
 
 const src = (p: string) => readFileSync(join(__dirname, '..', '..', p), 'utf-8');
 const surface = src('dashboard/src/components/sleepy/AgentSurface.tsx');
@@ -87,8 +88,9 @@ describe('ensureSuperSession(session, superId)', () => {
     expect(drop).toMatch(/setSessionList\(\(prev\) => prev\.filter\(\(m\) => m\.id !== sid\)\);/);
     expect(drop).not.toMatch(/clearPins|closeSessionById/);
   });
-  it('main\'s spawn is byte-for-byte as before', () => {
-    expect(ensure).toMatch(/spawn\(false, session, !fresh, 'chat', '', superModel, true, '', false, superEffort, false, 'super', '', '', superPaneReattach\(fresh, isMacPhoneSurface\(\)\)\)/);
+  it('main\'s spawn keeps its argv, on the start rule\'s model and effort (plan codex-her-yerde D12)', () => {
+    expect(ensure).toMatch(/const start = superStartRule\(\{ livesOn: superLivesOn\(session, superId, fresh\), saved: \{ tool: superTool, model: superModel, effort: superEffort \}/);
+    expect(ensure).toMatch(/spawn\(false, session, !fresh, 'chat', '', start\.model, true, '', false, start\.effort, false, 'super', '', '', superPaneReattach\(fresh, isMacPhoneSurface\(\)\)\)/);
     expect(ensure).toMatch(/const ensureSuperSession = useCallback\(\(session: string, superId: SuperId = MAIN_SUPER\)/);
   });
   it('a member Super chat\'s pushes write its own record', () => {
@@ -100,15 +102,22 @@ describe('ensureSuperSession(session, superId)', () => {
 
 describe('the member\'s Super model', () => {
   it('its manifest model and effort', () => {
-    expect(memberSuperSpawn({ model: 'sonnet', effort: 'high', tool: 'claude' })).toEqual({ model: 'sonnet', effort: 'high' });
+    expect(memberSuperSpawn({ model: 'sonnet', effort: 'high', tool: 'claude' })).toEqual({ tool: '', model: 'sonnet', effort: 'high', cannotLead: false });
   });
-  it('a Codex or Antigravity member runs its Super on the project default, Opus at medium, explicit', () => {
-    expect(memberSuperSpawn({ model: 'gpt-5', effort: 'high', tool: 'codex' })).toEqual({ model: 'opus', effort: 'medium' });
-    expect(memberSuperSpawn({ model: null, effort: null, tool: 'antigravity' })).toEqual({ model: 'opus', effort: 'medium' });
+  it('a member whose listed tool cannot lead a Super runs it on the project default, Opus at medium, with the grey line', () => {
+    const tool = (id: string, superLeader?: 'no' | 'partial') => ({ id, label: id, ready: true, capabilities: superLeader ? { superLeader: { state: superLeader } } : {}, accounts: [], models: [] }) as RuntimeTool;
+    rememberRuntimeTools([tool('claude', 'partial'), tool('codex', 'no'), tool('antigravity')]);
+    try {
+      expect(memberSuperSpawn({ model: 'gpt-5', effort: 'high', tool: 'codex' })).toEqual({ tool: '', model: 'opus', effort: 'medium', cannotLead: true });
+      expect(memberSuperSpawn({ model: null, effort: null, tool: 'antigravity' })).toEqual({ tool: '', model: 'opus', effort: 'medium', cannotLead: true });
+    } finally { rememberRuntimeTools([]); }
+  });
+  it('before the tool list arrives the own tool of a member is never read as "cannot lead" (end review r1)', () => {
+    expect(memberSuperSpawn({ model: 'gpt-5', effort: 'high', tool: 'codex' })).toEqual({ tool: 'codex', model: 'gpt-5', effort: 'high', cannotLead: false });
   });
   it('a Claude member with none of its own takes the same default (never an inherited xhigh)', () => {
-    expect(memberSuperSpawn({ model: null, effort: null })).toEqual({ model: 'opus', effort: 'medium' });
-    expect(memberSuperSpawn(null)).toEqual({ model: 'opus', effort: 'medium' });
+    expect(memberSuperSpawn({ model: null, effort: null })).toEqual({ tool: '', model: 'opus', effort: 'medium', cannotLead: false });
+    expect(memberSuperSpawn(null)).toEqual({ tool: '', model: 'opus', effort: 'medium', cannotLead: false });
   });
 });
 
@@ -273,7 +282,8 @@ describe('observed run fixes (super-members.mjs)', () => {
     expect(surface).toMatch(/const memberStageState = useMemo\(\(\) => withMissingMemberCards\(superState, memberOf\(activeSuperId\) !== null\)/);
     expect(surface).toMatch(/const stageView = memberStageState \?\? memberPlaceholder;/);
     expect(surface).toMatch(/const handedOver = superView === 'super' && !!stageView && !isMobile;/);
-    expect(surface).toMatch(/\{handedOver && stageView && \(\s*<SuperSurface/);
+    // Mounted through warmStages (2026-12, a switch keeps the stage it left mounted and hidden).
+    expect(surface).toMatch(/\{handedOver && stageView \? warmStages\(activeSuperId, \(\s*<SuperSurface/);
     // The placeholder is a view only: never written to the record store.
     expect(surface).not.toMatch(/setSuperRecordFor\([^)]*memberPlaceholder/);
   });
@@ -339,7 +349,7 @@ describe('observed run fixes (super-members.mjs)', () => {
   });
 
   it('one stage mount per super: a switch carries no cue, motion or drag into another super', () => {
-    expect(surface).toMatch(/<SuperSurface\s*\/\/[^\n]*\n\s*key=\{activeSuperId\}/);
+    expect(surface).toMatch(/<SuperSurface\s*(?:\/\/[^\n]*\n\s*)+key=\{activeSuperId\}/);
   });
 
   it('the member head gives way before the buttons: nothing in the head row overlaps', () => {
@@ -393,7 +403,7 @@ describe('observed run fixes (super-members.mjs)', () => {
   });
 
   it('its questions are answerable there: the phone polls and answers the super it shows', () => {
-    expect(surface).toMatch(/usePhoneSuperQuestions\(\{ enabled: isMacPhoneSurface\(\) && !!vault, api: scopedApi, superId: activeSuperId, sessionFor: chatByClaudeId \}\);/);
+    expect(surface).toMatch(/usePhoneSuperQuestions\(\{ enabled: isMacPhoneSurface\(\) && !!vault, api: scopedApi, superId: activeSuperId, sessionFor: chatByClaudeId, vault \}\);/);
     const hook = src('dashboard/src/components/sleepy/super/usePhoneSuperQuestions.ts');
     expect(hook).toMatch(/superId === 'main' \? base : \{/);
     expect(hook).toMatch(/get: <T>\(path: string\) => base\.get<T>\(superRoute\(path, superId\)\)/);
@@ -460,6 +470,16 @@ describe('end review fixes', () => {
     expect(src('dashboard/src/components/sleepy/super/useMemberSummaries.ts')).toMatch(/refetchIntervalInBackground: true,/);
   });
 
+  it('W2: a shown window reads members on the hub; a hidden one and the Global team keep the 15 s timer', () => {
+    expect(memberPollDriver(true, 'big')).toBe('hub');
+    expect(memberPollDriver(false, 'big')).toBe('timer');
+    expect(memberPollDriver(true, '__global__')).toBe('timer');
+    expect(memberPollDriver(true, null)).toBe('timer');
+    const hook = src('dashboard/src/components/sleepy/super/useMemberSummaries.ts');
+    expect(hook).toMatch(/refetchInterval: driver === 'timer' \? pollMs\(MEMBER_POLL_MS\) : false,/);
+    expect(hook).toMatch(/onKindsMoved\(MEMBER_KINDS, vault,/);
+  });
+
   it('the head has no project switch (owner 2026-11-17): another project opens a member from its own Ekip list', () => {
     expect(surface).not.toMatch(/onSwitchProject|otherProjects/);
     expect(surface).not.toMatch(/setTimeout\(\(\) => requestOpenAgents/);
@@ -486,7 +506,7 @@ describe('end review fixes', () => {
   });
 
   it('M6: Esc closes "Üyeleri yönet", the Ekip list or an agent\'s Edit dialog, never the member\'s stage under it', () => {
-    expect(surface).toMatch(/if \(document\.querySelector\('\.tw-window, \.ns-team-list, \.aid-scrim, \.app-popup-scrim'\)\) return;/);
+    expect(surface).toMatch(/if \(document\.querySelector\('\.tw-window, \.ns-team-list, \.aid-scrim, \.app-popup-scrim, \.super-wd-scrim'\)\) return;/);
   });
 });
 
@@ -522,7 +542,7 @@ describe('the phone opens a member (super-members.mjs step i)', () => {
     expect(watch).toMatch(/if \(verdict === 'fall-back'\) \{\s*if \(meta\) dropMemberMirrorTab\(phoneMirror\.session\); else memberMirrorsRef\.current\.delete\(phoneMirror\.session\);\s*setPhoneMirror/);
   });
   it('its question cards are answerable in the mirror: the phone polls and answers the shown member', () => {
-    expect(surface).toMatch(/usePhoneSuperQuestions\(\{ enabled: isMacPhoneSurface\(\) && !!vault, api: scopedApi, superId: activeSuperId, sessionFor: chatByClaudeId \}\);/);
+    expect(surface).toMatch(/usePhoneSuperQuestions\(\{ enabled: isMacPhoneSurface\(\) && !!vault, api: scopedApi, superId: activeSuperId, sessionFor: chatByClaudeId, vault \}\);/);
   });
   it('the phone shows the member\'s view over its chats: name, its conversation read only, or why not', () => {
     // Shown unless the member's mirror tab stands (then the tab is the stage).
@@ -548,8 +568,8 @@ describe('the phone opens a member (super-members.mjs step i)', () => {
 
 describe('the phone mirror and the task strip look right (observed run 3)', () => {
   it("a member's mirror is named by the member: the tab title, the head's face and name, its placeholder", () => {
-    // The tab title: the member's name (main's stays "Super Agent").
-    expect(surface).toMatch(/resumePastSession\(\{ id: row\.conversationId, title: title \|\| 'Super Agent',/);
+    // The tab title: the member's name (main's is the project's main agent name, 2026-12).
+    expect(surface).toMatch(/resumePastSession\(\{ id: row\.conversationId, title: title \|\| superAgentName\(row\.vault\),/);
     // The phone head: the member's face and name when the tab on screen is a member's mirror.
     expect(surface).toMatch(/return cid \? memberMirrorsRef\.current\.get\(cid\) \?\? null : null;/);
     expect(surface).toMatch(/\{mobileMemberSlug && \(\s*<AgentAvatar of="agent" slug=\{mobileMemberSlug\}/);

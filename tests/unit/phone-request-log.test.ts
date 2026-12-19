@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { _setPhoneLogHomeForTests, loggedPath, timePhoneRequest } from '../../src/lib/phone-request-log';
+import { _setPhoneLogHomeForTests, lastPhoneRequestAt, loggedPath, timePhoneRequest } from '../../src/lib/phone-request-log';
 
 let home = '';
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'phone-log-')); _setPhoneLogHomeForTests(home); });
@@ -45,6 +45,14 @@ describe('phone request log', () => {
     timePhoneRequest(req, res);
     res.emit('close');
     expect(lines()[0]).toMatchObject({ status: 0, path: '/api/agent/capabilities' });
+  });
+
+  it('remembers when each host last came in (the lease keeper proof that a tunnel works), host case and port aside', () => {
+    const a = fake('/api/health');
+    (a.req as unknown as { headers: Record<string, string> }).headers = { host: 'AbcDefGhij.dreamcontext.app:443' };
+    timePhoneRequest(a.req, a.res, () => 5_000);
+    expect(lastPhoneRequestAt('abcdefghij.dreamcontext.app')).toBe(5_000);
+    expect(lastPhoneRequestAt('words.trycloudflare.com')).toBeNull();
   });
 
   it('the logged path never carries a query', () => {

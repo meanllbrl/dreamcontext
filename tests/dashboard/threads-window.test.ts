@@ -138,7 +138,8 @@ describe('the window bridge carries the owner key (build note, criterion 11 from
     const win = src('components/threads/ThreadsInstance.tsx');
     expect(win).toMatch(/createInstanceQueryClient\(\)/);
     expect(win).toMatch(/registerInstanceClient\(queryClient\)/);
-    expect(win).toMatch(/hidden=\{!shown\} inert=\{!shown\}/);
+    // A phone tab's page is shown and hidden by the home's tab page (its slide needs it drawn).
+    expect(win).toMatch(/hidden=\{tab \? undefined : !shown\} inert=\{tab \? undefined : !shown\}/);
     expect(win).toMatch(/data-testid="threads-instance"/);
   });
 });
@@ -340,7 +341,7 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
 
   it('an @word that names no one, or any @word before the targets load, stops the send', () => {
     const rows = mentionRows(targets, t);
-    expect(sayMentions('@Tilki look at this', rows, 'job')).toEqual({ mentions: [], refused: null, unknown: 'Tilki' });
+    expect(sayMentions('@Harbor look at this', rows, 'job')).toEqual({ mentions: [], refused: null, unknown: 'Harbor' });
     expect(sayMentions('@Ledgr typo', rows, 'job').unknown).toBe('Ledgr');
     expect(sayMentions('@Ledger run it', [], 'job', false).unknown).toBe('Ledger');
     expect(sayMentions('@Ledger run it', rows, 'job', false).unknown).toBe('Ledger');
@@ -440,6 +441,9 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
     expect(block).toMatch(/data-phone-cmp=\{glass \? 'true' : undefined\}/);
     expect(block).toMatch(/\{!glass && <button type="button" className=\{`th-sendcar/);
     expect(block).toMatch(/setTimeout\(\(\) => \{\s*swallowRef\.current = true;\s*setMenuOpen\(true\);/);
+    // The disc sends on pointerup, so the lift of a long press is stopped before it reaches it.
+    expect(block).toMatch(/root\.addEventListener\('pointerup', lift, true\)/);
+    expect(block).toMatch(/swallowRef\.current && disc\(e\)\) e\.stopPropagation\(\)/);
     const phoneCss = src('components/phone/phoneChat.css');
     expect(phoneCss).toMatch(/body\[data-phone-glass\] \[data-phone-cmp\] \.chat-cmp \{|body\[data-phone-glass\] \[data-phone-cmp\] \.chat-cmp,/);
     // Opening it marks the post read, and the count is refetched without a reload.
@@ -447,7 +451,8 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
     const hook = src('hooks/useThreads.ts');
     expect(hook).toMatch(/invalidateQueries\(\{ queryKey: \['threads'\] \}\)/);
     expect(hook).toMatch(/announceThreadsChanged\(\)/);
-    expect(hook).toMatch(/refetchOnWindowFocus: true/);
+    // Hub-bound since yeniden-indirme-kok: the change hub re-reads it when `threads` moves, no own poll.
+    expect(hook).not.toMatch(/refetchInterval: THREADS_POLL_MS/);
   });
 
   it('agentsChannelHost stays shared: TeamConversation still uses it, the panel reuses useAgentThreadHost', () => {
@@ -532,16 +537,43 @@ describe('the phone (criterion 16)', () => {
     expect(src('components/phone/PhoneHome.tsx')).not.toMatch(/pg-threads-entry/);
     expect(src('components/phone/PhoneHome.tsx')).toMatch(/<PhoneTabBar \{\.\.\.bar\} threads=\{\{ label: t\('threads\.row'\)/);
     expect(src('components/phone/glass/PhoneTabBar.tsx')).toMatch(/item\('threads', 'bell'/);
-    expect(src('components/layout/WindowChrome.tsx')).toMatch(/onThreads=\{openThreads\}\n\s+\/>/);
+    expect(src('components/layout/WindowChrome.tsx')).toMatch(/onThreads=\{openThreads\}\n\s+onThreadsAt=\{openThreadsAt\}/);
     expect(src('components/layout/WindowChrome.tsx')).toMatch(/phone=\{glass\}/);
   });
 
-  it('leaving Threads opened from the phone home shows the home again, never the chat under it', () => {
+  it('on a phone Threads is a page of the home: the bar stays (owner 12 Dec, Slack\'s way)', () => {
     const chrome = src('components/layout/WindowChrome.tsx');
-    // Only the phone's floating home: an upright tablet's home is docked beside the chat already.
+    // Only the phone's floating home: an upright tablet keeps the Threads window as its door.
     expect(chrome).toMatch(/floatingHomeRef\.current = glass && phoneLayout === 'phone';/);
-    expect(chrome).toMatch(/const openThreads = useCallback\(\(\) => \{\n\s+threadsFromHomeRef\.current = floatingHomeRef\.current;/);
-    expect(chrome).toMatch(/const leaveThreads = useCallback\(\(\) => \{\n\s+setThreadsShownState\(false\);\n\s+if \(threadsFromHomeRef\.current\) setFloatingOpen\(true\);/);
+    // Every open (the tab, a notice, a widget) brings the home forward and asks it for the tab.
+    expect(chrome).toMatch(/if \(floatingHomeRef\.current\) \{\n\s+setFloatingOpen\(true\);\n\s+setThreadsAsk\(\(n\) => n \+ 1\);\n\s+return;/);
+    // The window is the home's Threads page there, never the overlay over a chat.
+    expect(chrome).toMatch(/<ThreadsInstance tab shown=\{homeShown && threadsTabOn\}/);
+    expect(chrome).toMatch(/threadsNonce > 0 && !\(glass && phoneLayout === 'phone'\) && <Part of="threads" render=\{\(\{ ThreadsInstance \}\) => <ThreadsInstance shown=\{threadsShown\}/);
+    const win = src('components/threads/ThreadsInstance.tsx');
+    // No back on the tab's feed: the bar is the way out.
+    expect(win).toMatch(/back=\{tab \? null : \{ count: 0, onBack: back \}\}/);
+    // A conversation comes in over the list, a thread over the conversation (each kept mounted
+    // under the next); the edge drag pulls back the one under it.
+    expect(win).toMatch(/usePhoneEdgeBack\(\{ enabled: inside && shown && !\(list && chatRow && step === 'thread'\), hostRef: feedLayerRef, onBack: back \}\)/);
+    expect(win).toMatch(/usePhoneEdgeBack\(\{ enabled: !!\(list && chatRow && step === 'thread' && shown\), hostRef: chatLayerRef, onBack: back \}\)/);
+  });
+
+  it("on a phone tab Threads is WhatsApp's chat list: one row per agent, its conversation over it (threads-sohbet-listesi)", () => {
+    const win = src('components/threads/ThreadsInstance.tsx');
+    expect(win).toMatch(/const list = phone && tab;/);
+    // The list groups the whole feed itself: All, no filter.
+    expect(win).toMatch(/useThreadsFeed\(list \? 'all' : sel, list \? EMPTY_FILTERS : effective\)/);
+    expect(win).toMatch(/<PhoneThreadsList rows=\{agentRows\}/);
+    expect(win).toMatch(/<PhoneThreadsChat key=\{chatRow\.id\}/);
+    // The bar steps away inside a conversation too.
+    expect(win).toMatch(/const inside = tab && phone && \(step === 'thread' \|\| chatRow !== null\);/);
+    const chat = src('components/threads/PhoneThreadsChat.tsx');
+    // Seen = read, the feed's own rule, only while the conversation is in front.
+    expect(chat).toMatch(/useSeenPosts\(scrollRef, watching \? unreadSignature\(row\.posts\) : '', onSeen\)/);
+    // The reply goes under the newest post through the thread's own box; the chat button opens the agent's chat.
+    expect(chat).toMatch(/<ThreadSendBox place=\{\{ ref: target\.ref \}\}/);
+    expect(chat).toMatch(/window\.location\.hash = chatHash\(row\.vault, row\.kind === 'super' \? null : row\.slug\)/);
   });
 });
 
@@ -647,7 +679,7 @@ describe('wave check additions', () => {
     expect(sizes.has('--font-size-2xs')).toBe(false); // the AGENT tag stays at or above 11px
     expect(css).toMatch(/\.th-new span \{[^}]*color: var\(--color-error-ink\)/);
     // Initials sit on a tint darkened toward onyx (white text at 4.5:1 or better, both themes).
-    expect(css).toMatch(/\.th-tint-7 \{ background: color-mix\(in srgb, var\(--color-caution\) 50%, var\(--color-onyx\)\); \}/);
+    expect(css).toMatch(/\.th-tint-7 \{ background: var\(--agent-tint-7\); \}/);
   });
 
   it('Manage members with Threads in front waits for the project, like the Global window', () => {

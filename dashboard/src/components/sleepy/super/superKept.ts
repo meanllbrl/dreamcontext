@@ -204,13 +204,35 @@ export async function prefetchMemberTails(
       prefetchedChats.add(key);
       if (readKeptChatTranscript(vault, sid, s)) continue;
       api ??= makeApi(vault);
+      let kept = false;
       try {
         const r = await api.get<{ items?: unknown; appChat?: unknown }>(`/agent/chat-history?claudeId=${encodeURIComponent(sid)}`);
-        if (Array.isArray(r?.items)) keepChatTranscript(vault, sid, r.items as HistoryEntry[], { appChat: r.appChat === true }, s);
-      } catch { /* nothing kept: the tap reads the server */ }
+        if (Array.isArray(r?.items) && r.items.length) { keepChatTranscript(vault, sid, r.items as HistoryEntry[], { appChat: r.appChat === true }, s); kept = true; }
+      } catch { /* nothing kept yet: asked again below */ }
+      // An empty or failed read is not the chat's last word: a chat the Mac just started or resumed
+      // answers empty until its transcript is found (W4: ~13 s in the Simulator, the read landed in
+      // that window and was never asked again, so the first tap waited on the Mac). Asked again a few
+      // times, slower each time; the tap still reads the server whatever happens here.
+      if (!kept) retryTail(vault, sid, key, s, makeApi);
     }
   }
 }
 
+/** Waits before an empty tail read is asked again (then the tap reads the server, as before). */
+export const TAIL_RETRY_MS = [1500, 3000, 6000, 12000] as const;
+const tailTries = new Map<string, number>();
+const tailTimers = new Set<ReturnType<typeof setTimeout>>();
+function retryTail(vault: string, sid: string, key: string, s: StorageLike | null, makeApi: (vault: string) => Pick<ApiClient, 'get'>): void {
+  const n = tailTries.get(key) ?? 0;
+  if (n >= TAIL_RETRY_MS.length) return;
+  tailTries.set(key, n + 1);
+  const t = setTimeout(() => {
+    tailTimers.delete(t);
+    prefetchedChats.delete(key);
+    void prefetchMemberTails([{ vault, members: [{ session: sid }] }], s, makeApi);
+  }, TAIL_RETRY_MS[n]);
+  tailTimers.add(t);
+}
+
 /** Tests only: forget what was read and what this window kept. */
-export function resetSuperPrefetchForTests(): void { prefetched.clear(); prefetchedChats.clear(); resetPhoneKeepForTests(); }
+export function resetSuperPrefetchForTests(): void { prefetched.clear(); prefetchedChats.clear(); tailTries.clear(); for (const t of tailTimers) clearTimeout(t); tailTimers.clear(); resetPhoneKeepForTests(); }

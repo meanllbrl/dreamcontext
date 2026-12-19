@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import { readFileSync, existsSync, mkdirSync, rmSync, realpathSync, writeFileSync } from 'node:fs';
+import { readFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import matter from 'gray-matter';
@@ -7,7 +7,7 @@ import { installCoreForPlatform } from '../../src/cli/commands/install-skill.js'
 import { emptyManifest, type Manifest } from '../../src/lib/manifest.js';
 import { AGENT_CORE_SKILL } from '../../src/lib/catalog.js';
 import { loadSkillDocs } from '../../src/lib/recall.js';
-import { RECALL_GUIDANCE, TASK_CREATE_GUIDANCE } from '../../src/lib/agent-guidance.js';
+import { MEMORY_WRITE_LINE, RECALL_GUIDANCE, TASK_CREATE_GUIDANCE } from '../../src/lib/agent-guidance.js';
 
 /**
  * Spec for `dreamcontext-agent-core`: the small skill dreamcontext's own
@@ -28,7 +28,9 @@ import { RECALL_GUIDANCE, TASK_CREATE_GUIDANCE } from '../../src/lib/agent-guida
 const ROOT = join(__dirname, '..', '..');
 const SKILL_PATH = join(ROOT, 'skill-agent-core', 'SKILL.md');
 // 6,144 -> 6,500 (2026-11-22, local cut yerel-21kas-b): global-uye-ogrenme's member-rule rows (measured 6,471 on its own branch).
-const MAX_BYTES = 6_500;
+// 6,500 -> 6,700 (2026-12-15, hafiza-yeni-yon Lane L): the live write door line, MEMORY_WRITE_LINE (267 bytes + a blank line).
+// 6,700 -> 7,000 (2026-12-17, baslik-okuma): the long-files-by-heading line (owner rule 7wdrmcbi2l, ~260 bytes + a blank line).
+const MAX_BYTES = 7_000;
 
 const raw = (): string => readFileSync(SKILL_PATH, 'utf-8');
 
@@ -62,6 +64,10 @@ describe('agent-core skill: the shipped file', () => {
     expect(raw()).toContain(TASK_CREATE_GUIDANCE);
   });
 
+  it('carries the live write door line word for word (plan hafiza-yeni-yon C6)', () => {
+    expect(raw()).toContain(MEMORY_WRITE_LINE);
+  });
+
   it('points at the full manual and carries the path-safety rule', () => {
     const b = raw();
     expect(b).toContain('.claude/skills/dreamcontext/SKILL.md');
@@ -75,7 +81,8 @@ describe('agent-core skill: the shipped file', () => {
     const b = raw();
     expect(b).toContain('- Agent (who does the work');
     expect(b).toContain('dreamcontext agents create <slug>');
-    expect(b).toContain('dreamcontext automations create <slug> --agent <agent>');
+    // The call carries its required --title (instruction-commands-exist, plan hafiza-uyum-goc C2).
+    expect(b).toContain('dreamcontext automations create <slug> --title "<t>" --agent <agent>');
     expect(b).toContain('agents/      <slug>.md');
   });
 });
@@ -90,7 +97,8 @@ describe('agent-core skill: install wiring and recall exclusion', () => {
     mkdirSync(dir, { recursive: true });
     projectRoot = realpathSync(dir);
     manifest = emptyManifest();
-    await installCoreForPlatform('claude', projectRoot, manifest);
+    // The main tree is the V2 text; a project with no brain is V1 and gets the overlay (plan hafiza-v2-ayar D4).
+    await installCoreForPlatform('claude', projectRoot, manifest, { memoryVersion: 2 });
   });
 
   afterAll(() => {
@@ -102,6 +110,18 @@ describe('agent-core skill: install wiring and recall exclusion', () => {
     const installed = join(projectRoot, '.claude', 'skills', AGENT_CORE_SKILL, 'SKILL.md');
     expect(existsSync(installed)).toBe(true);
     expect(readFileSync(installed, 'utf-8')).toBe(raw());
+  });
+
+  it('a V1 project gets the V1 overlay copy byte for byte (plan hafiza-v2-ayar D4)', async () => {
+    const v1Root = realpathSync(mkdtempSync(join(tmpdir(), 'ac-agent-core-v1-')));
+    try {
+      await installCoreForPlatform('claude', v1Root, emptyManifest(), { memoryVersion: 1 });
+      const overlay = join(ROOT, 'assets', 'memory-v1', 'skill-agent-core', 'SKILL.md');
+      const expected = existsSync(overlay) ? readFileSync(overlay, 'utf-8') : raw();
+      expect(readFileSync(join(v1Root, '.claude', 'skills', AGENT_CORE_SKILL, 'SKILL.md'), 'utf-8')).toBe(expected);
+    } finally {
+      rmSync(v1Root, { recursive: true, force: true });
+    }
   });
 
   it('is recorded in the manifest as kind `core`', () => {

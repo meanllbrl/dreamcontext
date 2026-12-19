@@ -580,7 +580,8 @@ export function useSyncStatus() {
     queryKey: ['tasks-sync-status'],
     queryFn: () => api.get<{ status: SyncStatus }>('/tasks/sync-status'),
     select: (d) => d.status,
-    refetchInterval: () => pollMs(30_000),
+    // No timer: the ledger, queue, conflicts and config it reads are `tasks`/`vault` files, so the
+    // change hub re-reads it when one moves (W2 C12; the former 30 s only while the hub fails).
   });
 }
 

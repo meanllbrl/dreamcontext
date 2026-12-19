@@ -20,7 +20,7 @@ vi.mock('../../dashboard/src/context/I18nContext.js', () => ({
 let glass = true;
 vi.mock('../../dashboard/src/hooks/usePhoneLayout.js', () => ({ usePhoneGlass: () => glass }));
 
-const { publishPendingVoice, readPendingVoice } = await import('../../dashboard/src/lib/voice/pendingVoice.js');
+const { dropPendingVoice, publishPendingVoice, readPendingVoice } = await import('../../dashboard/src/lib/voice/pendingVoice.js');
 const { canRetryTake, PHONE_MAX_TAKE_MS } = await import('../../dashboard/src/lib/voice/useVoiceCapture.js');
 const { PendingVoiceBubbles } = await import('../../dashboard/src/components/sleepy/chat/PendingVoiceBubbles.js');
 
@@ -117,8 +117,9 @@ describe('the composer sends the voice message first', () => {
     const effect = body.slice(body.indexOf('SENT FIRST (owner 2026-12-07). A take'));
     expect(effect).toContain("voice.state !== 'transcribing' || !voice.audio");
     expect(effect).toContain("if (takeModeRef.current !== 'send') return;");
-    // An empty box only: the one test `onTranscript` asks too (owner 2026-12-08: a box holding anything is dictation).
-    expect(effect).toContain('if (boxHoldsSomething(`${draftAtTakeRef.current}${liveRef.current.draft}`, scratch.attachments, liveRef.current.quote)) return;');
+    // An empty box only: a box holding anything takes the take as a voice CHIP on its row (owner 2026-12-12).
+    expect(effect).toContain('if (boxHoldsSomething(`${draftAtTakeRef.current}${liveRef.current.draft}`, scratch.attachments, liveRef.current.quote)');
+    expect(effect).toContain("kind: 'voice'");
     expect(effect).toContain("status: 'transcribing'");
   });
   it('its words go as that message, before any box logic, and never touch the box', () => {
@@ -158,6 +159,28 @@ describe('the composer sends the voice message first', () => {
     expect(takeBack).toContain('if (refused) { done(false); return; }');
     expect(takeBack).toMatch(/sent\(\);\s*done\(true\);/);
   });
+  it('the bubble leaves in the same tick its message lands, and that message is a voice bubble at once', () => {
+    // One bubble off the bus, its listeners told now (never a frame with two copies), the rest
+    // and the buttons kept; an id that is not there tells nobody.
+    const key = {};
+    const mk = (id: string) => ({ id, audio: { blob, ms: 1 }, status: 'transcribing' as const, at: 1, retryable: true });
+    publishPendingVoice(key, [mk('pv-1'), mk('pv-2')], actions);
+    dropPendingVoice(key, 'pv-1');
+    expect(readPendingVoice(key).map((p) => p.id)).toEqual(['pv-2']);
+    expect(renderToStaticMarkup(createElement(PendingVoiceBubbles, { session: key }))).not.toBe('');
+    const same = readPendingVoice(key);
+    dropPendingVoice(key, 'pv-9');
+    expect(readPendingVoice(key)).toBe(same);
+    dropPendingVoice({}, 'pv-1');
+    expect(composer).toContain('if (ok) dropPendingVoice(session, id);');
+    // The take just sent is known before its item is drawn (this phone's copy or the Mac's file).
+    const bubble = readFileSync('dashboard/src/components/phone/PhoneVoiceBubble.tsx', 'utf8');
+    expect(bubble).toContain("useState<BubbleTake | null>(() => (on ? sentTakes.get(item.voiceTake?.ref ?? '') ?? null : null));");
+    expect(bubble).toContain('if (live) setTake(found ?? sentTakes.get(ref) ?? null);');
+    const sent = composer.indexOf('noteTakeSent({ ref: take.ref');
+    expect(sent).toBeGreaterThan(composer.indexOf('session.armVoiceTake?.(message, take.ref);'));
+    expect(sent).toBeLessThan(composer.indexOf('void putTake(take.ref'));
+  });
   it('words the chat refused keep their take ref, and Try again sends them linked to the recording', () => {
     const send = composer.slice(composer.indexOf('const sendVoiceWords = useCallback'), composer.indexOf('const onTranscript'));
     expect(send).toContain("text, ...(take ? { take } : {}) } : p)");
@@ -166,7 +189,7 @@ describe('the composer sends the voice message first', () => {
     expect(retry).toContain("status: 'transcribing' as const, queued: true");
     const flush = composer.slice(composer.indexOf('IN SPOKEN ORDER'), composer.indexOf('const removePendingVoice'));
     expect(flush).toContain('takeAudioRef.current = take ? { ...p.audio, ref: take } : null;');
-    expect(flush).toContain('sendVoiceWords(id, text, take);');
+    expect(flush).toContain('sendVoiceWords(id, text, take, !!p.held);');
   });
 });
 

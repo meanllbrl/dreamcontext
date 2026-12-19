@@ -192,18 +192,15 @@ function invalidateAgent(queryClient: QueryClient, slug?: string): void {
 }
 
 /** The roster. `enabled: false` reads nothing (a surface that only sometimes needs it). */
-export function useAgents(opts: { enabled?: boolean; pollEveryMs?: number } = {}) {
+export function useAgents(opts: { enabled?: boolean } = {}) {
   const api = useApi();
   return useQuery({
     queryKey: ['agents'],
     queryFn: () => api.get<{ agents: AgentSummary[] }>('/agents').then((r) => r.agents),
     retry: 0,
+    // Refreshed by the change hub when its kinds move; a hidden project's drawer rows re-read
+    // it through `onKindsMoved` (DrawerFactsBridge), never on a timer (W2 C10).
     enabled: opts.enabled ?? true,
-    // The new shell's drawer keeps a hidden project's team rows fresh while it is on screen
-    // (D5); every other caller keeps the instance's default cadence.
-    ...(opts.pollEveryMs ? {
-      refetchInterval: () => pollMs(opts.pollEveryMs ?? 0),
-    } : {}),
   });
 }
 
@@ -600,8 +597,6 @@ export interface OwnerInboxRow {
     // Task jobs (AI Team v2 C1): each dies when its task moves on. `ref` is the task slug.
     | 'task-start-missed' | 'task-orphaned' | 'task-stopped' | 'task-blocked' | 'task-plan'
     | 'task-question' | 'task-stalled' | 'task-review' | 'task-stuck'
-    // The automatic cloud recall index stopped updating: `update-index` runs it (embeddings/index-stop.ts).
-    | 'recall-index-stopped'
     // The 24-hour background brain sync stopped on something only the owner settles (brain-auto-sync.ts).
     | 'brain-sync-paused';
   ref: string;
@@ -610,8 +605,7 @@ export interface OwnerInboxRow {
   detail?: string;
   actions: ('start' | 'ignore' | 'adopt' | 'dismiss' | 'start-all' | 'review'
     | 'start-now' | 'reschedule' | 'stop' | 'let-finish' | 'continue' | 'take-over'
-    | 'approve-plan' | 'change-plan' | 'one-more-round' | 'cancel' | 'open-task' | 'complete' | 'send-back'
-    | 'update-index')[];
+    | 'approve-plan' | 'change-plan' | 'one-more-round' | 'cancel' | 'open-task' | 'complete' | 'send-back')[];
   createdAt: string;
 }
 
@@ -640,7 +634,7 @@ export function useOwnerInbox() {
     queryKey: ['agents', 'inbox'],
     queryFn: () => api.get<{ rows: OwnerInboxRow[] }>('/agents/inbox').then((r) => r.rows),
     retry: 0,
-    refetchInterval: () => pollMs(30_000),
+    // Hub-bound (the agents and automations kinds): no timer (W2 C10).
   });
 }
 

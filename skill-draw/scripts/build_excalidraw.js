@@ -33,6 +33,7 @@ const TYPO = require('./lib/typography.js');
 const STYLE = require('./lib/style.js');
 const CHARTS = require('./lib/charts.js');
 const WF = require('./lib/wireframe.js');
+const PIECES = require('./lib/pieces.js');
 
 // ---------- composite element types (declarative surface) ----------
 // Every entry maps a spec `type` to a builder that returns an ElementSpec[]. The expander runs BEFORE
@@ -58,12 +59,14 @@ const COMPOSITES = {
   device: WF.device, appBar: WF.appBar, tabBar: WF.tabBar, icon: WF.icon, iconButton: WF.iconButton,
   listRow: WF.listRow, toggle: WF.toggle, segmented: WF.segmented, slider: WF.slider,
   searchField: WF.searchField, roundRect: WF.roundRect,
+  // ready-made parts from public Excalidraw libraries (lib/pieces/*.json; `whiteboard kit --pieces`)
+  piece: PIECES.piece,
 };
 // Layout composites take `items` (child specs) rather than scalar props, so they expand differently.
 const LAYOUTS = { stack: STYLE.stack, row: STYLE.row, panel: STYLE.panel };
 // Every `type` a spec element may carry. `dreamcontext whiteboard kit` lists these and a test holds
 // its reference to them, so a builder added here is never missing from the whiteboard's kit.
-const PRIMITIVE_TYPES = ['text', 'image', 'rectangle', 'ellipse', 'diamond', 'line', 'arrow', 'frame'];
+const PRIMITIVE_TYPES = ['text', 'image', 'rectangle', 'ellipse', 'diamond', 'line', 'arrow', 'freedraw', 'frame'];
 const SPEC_TYPES = [...PRIMITIVE_TYPES, ...Object.keys(COMPOSITES), ...Object.keys(LAYOUTS)];
 // The types whose `items` are child specs (a spec checker walks into them).
 // A screen (`device`, `windowFrame`) holds child specs in `items` too, so a checker walks into it.
@@ -225,6 +228,9 @@ function sizeText(text, fontSize, fixedWidth, lineHeight, font) {
 // 0 = precise, 1 = the hand-drawn default, 2 = loose.
 function withRoughness(spec, el) {
   if (spec && spec.roughness != null) el.roughness = spec.roughness;
+  // A library piece carries a tilt and a transparency of its own (a rotated stamp, a faded figure).
+  if (spec && typeof spec.angle === 'number') el.angle = spec.angle;
+  if (spec && typeof spec.opacity === 'number') el.opacity = spec.opacity;
   return el;
 }
 
@@ -619,6 +625,20 @@ function buildExcalidraw(spec) {
         endArrowhead: type === 'arrow' ? (e.endArrow || 'arrow') : (e.endArrow || null),
       });
       elements.push(withRoughness(e, el));
+    } else if (type === 'freedraw') {
+      // A hand-drawn stroke (the stick-figure scenes are drawn this way): points like a line, no fill.
+      const pts = (e.points && e.points.length ? e.points : [[0, 0], [1, 1]]);
+      const xs = pts.map((p) => p[0]); const ys = pts.map((p) => p[1]);
+      const minX = Math.min(...xs); const minY = Math.min(...ys);
+      const el = baseEl(rng, 'freedraw', (e.x || 0) + minX, (e.y || 0) + minY, Math.max(...xs) - minX, Math.max(...ys) - minY, {
+        strokeColor: e.strokeColor || '#1e1e1e',
+        strokeWidth: e.strokeWidth != null ? e.strokeWidth : 2,
+        points: pts.map((p) => [p[0] - minX, p[1] - minY]),
+        pressures: [],
+        simulatePressure: true,
+        lastCommittedPoint: null,
+      });
+      elements.push(withRoughness(e, el));
     } else if (type === 'frame') {
       const el = baseEl(rng, 'frame', e.x || 0, e.y || 0, e.width || 600, e.height || 400, {
         strokeColor: '#bbb', backgroundColor: 'transparent', name: e.name || 'Frame', roundness: null,
@@ -774,6 +794,11 @@ function main(args) {
   console.log(`OK  ${res.outPath}\n    elements=${res.elements} images=${res.images} texts=${res.texts} overlaps=${res.overlaps} buriedText=${res.buriedText} longLines=${res.longLines} wallOfText=${res.wallOfText}\n    vaultRoot=${res.vaultRoot}`);
 }
 
-module.exports = { buildExcalidraw, lane, grid, thumbHeight, SPEC_TYPES, LAYOUT_TYPES, main };
+/** Every `piece` with its size and library (source, authors, licence); `whiteboard kit --pieces` prints it. */
+function pieceCatalog() {
+  return [...PIECES.catalog().values()].map((p) => ({ name: p.name, w: p.w, h: p.h, library: p.lib.library, source: p.lib.source, authors: p.lib.authors, license: p.lib.license, attribution: p.lib.attribution }));
+}
+
+module.exports = { buildExcalidraw, lane, grid, thumbHeight, SPEC_TYPES, LAYOUT_TYPES, pieceCatalog, main };
 
 if (require.main === module) main(process.argv.slice(2));

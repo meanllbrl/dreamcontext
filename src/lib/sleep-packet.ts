@@ -1,5 +1,6 @@
 /**
- * sleep-packet — everything the sleep specialists used to rebuild by hand, built once by the CLI.
+ * sleep-packet — everything the sleep coordinator reviews, built once by the CLI (plan
+ * hafiza-yeni-yon D10: code detects, the one agent reviews only what code found).
  *
  * SL-1 (overnight audit, 2026-11-12): sleep-tasks spent 68% of its run before its first write
  * re-deriving its own input (a throwaway Python script over `transcript distill` for the owner's
@@ -24,9 +25,11 @@
  * Read-only: building a packet writes nothing but the packet itself (see `writeSleepPacket`).
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { readTranscriptText } from './codex-rollout.js';
 import { humanTurnText } from './transcript-records.js';
+import { cleanTurn, queuedCommandText } from './owner-turn-text.js';
 import { slugify } from './id.js';
 import { resolveTranscript } from './transcript-locate.js';
 import { readSleepFlags, type SleepFlag } from './sleep-flags.js';
@@ -39,6 +42,9 @@ import {
   type OwnerWordsBlock, type RepeatedError, type ToolError,
 } from './sleep-learns.js';
 import { renderSuperBlocks, superBlocks, type SuperBlock } from './sleep-super.js';
+import { ratingsPacketBlock, renderRatingsBlock, type RatingsBlock } from './sleep-ratings.js';
+import { stemSimilarity, textSimilarity, type Fold, type FoldPair } from './records-store.js';
+import type { SleepCheck } from './auto-sleep.js';
 
 /** Where `sleep start` writes the packet, relative to `_dream_context/` (gitignored `tmp/`). */
 export const PACKET_DIR_REL = 'tmp/sleep';
@@ -152,61 +158,102 @@ export interface SleepPacket {
   facts: PacketFacts;
   /** His own words since the last sleep, from the owner-words ledger (learning loop C5). */
   owner_words?: OwnerWordsBlock;
+  /** His ratings since the last sleep and each rated agent's older not-liked ones (plan puan-hafiza D6). */
+  ratings?: RatingsBlock;
   /** Tool errors seen in two or more sessions on two or more days (D16a). */
   repeated_errors?: RepeatedError[];
   /** The Super Agent's own handoff entries and agenda changes since the last sleep (sleep-super.ts). */
   super?: SuperBlock[];
+  /** The live record store since the synced review mark (D10): what the coordinator reviews first. */
+  records?: PacketRecords;
+  /** Checklist items due this sleep (D9), oldest-checked first. */
+  due?: SleepCheck[];
+  /** Checklist items not due yet (skipped this sleep). */
+  not_due?: number;
+  /** Repos with commits since the last sleep and no record or PRD written about them ("built, not written"). */
+  unwritten?: string[];
+}
+
+/** One record event the review mark does not cover yet. */
+export interface PacketEvent { eid: string; id: string; ev: string; at: string; by: string; session?: string; kind?: string; text?: string; supersedes?: string; because?: string }
+
+/** Two live records whose texts read alike (a twin the write door let through). */
+export interface PacketTwin { a: string; b: string; similarity: number; a_text: string; b_text: string }
+
+export interface PacketRecords {
+  /** The synced review mark: the brain commit the last sleep reviewed, or null when none ran. */
+  mark: { commit: string; at: string; by: string } | null;
+  /** The brain commit this packet was built on: the review mark of this cycle names it (null: no git). */
+  commit?: string | null;
+  /** Unreviewed events, oldest first (capped; `more` counts the rest, which stay unreviewed). */
+  events: PacketEvent[];
+  more: number;
+  /** Pairs the fold settled by itself (same key, or two successors): settle each for good. */
+  pairs: FoldPair[];
+  twins: PacketTwin[];
+  /** Open alerts (each stays until the person answers). */
+  alerts_open: Array<{ id: string; for: string; text: string; raised: boolean }>;
+  /** Prose bullets a live record superseded: remove them from their file (idempotent). */
+  superseded_bullets: Array<{ id: string; by: string | null }>;
+  /** A damaged store line, when there is one. */
+  damage: string | null;
+}
+
+/** Events listed whole in the packet; the rest are counted. */
+export const PACKET_EVENTS_MAX = 200;
+/** Live records at least this alike are listed as twins (the write door merges at 0.8). */
+export const PACKET_TWIN_MIN = 0.5;
+/** ...or at least this alike by stems (a suffix or a rephrasing; plan hafiza-olcum-araclarla B8). */
+export const PACKET_TWIN_STEM_MIN = 0.6;
+const PACKET_TWINS_MAX = 40;
+const PACKET_EVENT_TEXT = 240;
+
+/** The record part of the packet (D10). Pure. */
+export function packetRecords(fold: Fold, unreviewed: readonly import('./records-store.js').RecordEvent[], damage: string | null = null, commit: string | null = null): PacketRecords {
+  const kinds = new Set(['write', 'confirm', 'supersede', 'resolve', 'checked']);
+  const list = unreviewed.filter((e) => kinds.has(e.ev));
+  const events: PacketEvent[] = list.slice(0, PACKET_EVENTS_MAX).map((e) => ({
+    eid: e.eid, id: e.id, ev: e.ev, at: e.at, by: e.by,
+    ...(e.session ? { session: e.session } : {}),
+    ...(e.kind ? { kind: e.kind } : {}),
+    ...(e.text ? { text: e.text.length > PACKET_EVENT_TEXT ? `${e.text.slice(0, PACKET_EVENT_TEXT)}…` : e.text } : {}),
+    ...(e.supersedes ? { supersedes: e.supersedes } : {}),
+    ...(e.because ? { because: e.because } : {}),
+  }));
+  const live = [...fold.records.values()].filter((r) => r.status === 'live' && r.kind !== 'alert' && r.kind !== 'check');
+  const twins: PacketTwin[] = [];
+  for (let i = 0; i < live.length && twins.length < PACKET_TWINS_MAX; i++) {
+    for (let j = i + 1; j < live.length && twins.length < PACKET_TWINS_MAX; j++) {
+      const a = live[i]!;
+      const b = live[j]!;
+      if (a.scope !== b.scope) continue;
+      const word = textSimilarity(a.text, b.text);
+      const stem = word >= PACKET_TWIN_MIN ? 0 : stemSimilarity(a.text, b.text);
+      const sim = Math.max(word, stem);
+      if (word >= PACKET_TWIN_MIN || stem >= PACKET_TWIN_STEM_MIN) twins.push({ a: a.id, b: b.id, similarity: Math.round(sim * 100) / 100, a_text: a.text.slice(0, 160), b_text: b.text.slice(0, 160) });
+    }
+  }
+  const alerts = [...fold.records.values()].filter((r) => r.kind === 'alert' && r.status === 'open')
+    .map((r) => ({ id: r.id, for: r.alert?.for ?? 'agents', text: r.text.slice(0, 300), raised: !!r.raised }));
+  return {
+    mark: fold.reviewed ? { commit: fold.reviewed.commit, at: fold.reviewed.at, by: fold.reviewed.by } : null,
+    commit,
+    events,
+    more: Math.max(0, list.length - events.length),
+    pairs: fold.pairs,
+    twins,
+    alerts_open: alerts,
+    superseded_bullets: [...fold.supersededBullets.entries()].map(([id, v]) => ({ id, by: v.by ?? null })),
+    damage,
+  };
 }
 
 // ─── Owner turns ─────────────────────────────────────────────────────────────
 
-/**
- * Harness blocks that ride inside a typed user record: CLAUDE.md and hook reminders, slash
- * command echoes, local command output, the app's own context blocks, and the blocks the Super
- * Agent's server wraps around his message (`<owner-language>`, `<dc-browser>`, `<super-owed>`, …:
- * they used to fill a Super session's turn budget, so his own words were the part cut). Their
- * text is not the owner's, so the packet strips them and keeps what is left. Blocks that carry his
- * words (`<owner-relay>`, `<owner-block>`, `<owner-file-…>`) are kept.
- */
-const INJECTED_BLOCK = /<(system-reminder|command-name|command-message|local-command-stdout|local-command-stderr|local-command-caveat|dreamcontext-[a-z-]+|ide_[a-z_]+|dc-browser|owner-language|owner-voice|telegram-turn|super-(?:owed|ask-still-open|ask-closed|while-you-asked|agent-note|brief|undelivered|agenda-moved|owner-marks|team|tools|models))(?:\s[^>]*)?>[\s\S]*?<\/\1>/g;
-/** What the owner typed after a slash command: kept, as `/cmd <args>`. */
-const COMMAND_ARGS = /<command-args>([\s\S]*?)<\/command-args>/g;
-/** A turn the server or the app wrote on the user role: never an owner ask. */
-const MACHINE_PREFIX = /^\[(super events|delegated-session event)\]/;
-
-/** What the owner wrote in a turn's text, or the machine kind when none of it is theirs. */
-export function cleanTurn(text: string): { text: string } | { machine: string } {
-  const trimmed = text.trim();
-  const prefix = MACHINE_PREFIX.exec(trimmed);
-  if (prefix) return { machine: prefix[1] };
-  // A sub-agent's completion ping (its full report rides inside): the harness's, never the owner's.
-  if (/<task-notification\b/i.test(trimmed)) return { machine: 'task notification' };
-  const command = /<command-name>\s*([^<\s]+)\s*<\/command-name>/.exec(trimmed);
-  // The arguments of a slash command are what the owner typed (`/develop fix the login bug`):
-  // they stay, prefixed with the command, while the echo tags around them go.
-  const withArgs = trimmed.replace(COMMAND_ARGS, (_m, args: string) => {
-    const a = args.trim();
-    return a ? ` ${command ? `${command[1]} ` : ''}${a} ` : ' ';
-  });
-  const rest = withArgs.replace(INJECTED_BLOCK, ' ').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-  if (!rest) return { machine: command ? `command ${command[1]}` : 'harness block' };
-  if (MACHINE_PREFIX.test(rest)) return { machine: MACHINE_PREFIX.exec(rest)![1] };
-  return { text: rest };
-}
-
-/** The owner's words a mid-turn message carried (`attachment{type:'queued_command'}`), or null. */
-export function queuedCommandText(rec: Record<string, unknown>): string | null {
-  const att = rec.attachment as { type?: unknown; prompt?: unknown } | undefined;
-  if (rec.type !== 'attachment' || !att || att.type !== 'queued_command') return null;
-  const p = att.prompt;
-  const blocks = typeof p === 'string' ? [p] : Array.isArray(p)
-    ? p.map((b) => (b && typeof b === 'object' && (b as { type?: unknown }).type === 'text' && typeof (b as { text?: unknown }).text === 'string' ? (b as { text: string }).text : ''))
-    : [];
-  const text = blocks.map((t) => t.trim()).filter(Boolean).join('\n').trim();
-  return text || null;
-}
+export { cleanTurn, queuedCommandText } from './owner-turn-text.js';
 
 export interface TypedTurns {
+  problem?: string;
   turns: PacketTurn[];
   /** Turns set aside as machine-written, counted by kind (named in the packet, never silent). */
   machine: Record<string, number>;
@@ -223,9 +270,9 @@ export interface TypedTurns {
 export function readTypedTurns(path: string, since: string | null): TypedTurns {
   let raw: string;
   try {
-    raw = readFileSync(path, 'utf-8');
+    raw = readTranscriptText(path, { toolResults: true });
   } catch {
-    return { turns: [], machine: {} };
+    return { turns: [], machine: {}, problem: 'transcript could not be read' };
   }
   const sinceMs = since ? Date.parse(since) : NaN;
   const turns: PacketTurn[] = [];
@@ -338,7 +385,9 @@ export function packetSessions(contextRoot: string, state: SleepState, history: 
     } else {
       const loc = resolveTranscript(s.transcript_path, { sessionId: s.session_id });
       if (!loc.mainPath) problem = `transcript not found (${s.transcript_path})`;
-      else ({ turns, machine, errors } = readTypedTurns(loc.mainPath, since));
+      else {
+        ({ turns, machine, errors, problem = null } = readTypedTurns(loc.mainPath, since));
+      }
     }
     const digestRel = `state/.session-digests/${s.session_id}.md`;
     const digestAbs = join(contextRoot, digestRel);
@@ -528,6 +577,13 @@ export interface PacketInputs {
   now?: Date;
   /** Where the owner-words ledger, the rules stores and the tool-error tally live (tests). */
   home?: string;
+  /** The coordinator's inputs (D10): the fold, the events no review covers, the checklist. */
+  fold?: Fold;
+  unreviewed?: readonly import('./records-store.js').RecordEvent[];
+  recordsDamage?: string | null;
+  /** The brain commit the inputs were read at (null: no git). */
+  recordsCommit?: string | null;
+  checks?: { due: SleepCheck[]; notDue: number };
 }
 
 export function buildSleepPacket(i: PacketInputs): SleepPacket {
@@ -536,6 +592,15 @@ export function buildSleepPacket(i: PacketInputs): SleepPacket {
   // while it ran (a commit, his words, a handoff) reaches this packet instead of none.
   const since = packetBoundary(i.state);
   const sessions = packetSessions(i.contextRoot, i.state, i.history);
+  // D10: a session whose agent already wrote what it learned is listed by its last reply only;
+  // its typed turns are not reviewed again.
+  const wrote = new Set<string>();
+  for (const e of i.fold?.events ?? []) if ((e.ev === 'write' || e.ev === 'confirm') && e.session && e.by !== 'sleep') wrote.add(e.session);
+  for (const s of sessions) {
+    if (!wrote.has(s.id)) continue;
+    s.machine_turns = { ...s.machine_turns, ...(s.turns.length ? { 'typed turns left out: this session wrote its own records': s.turns.length } : {}) };
+    s.turns = [];
+  }
   const capped = capTurnsEvenly(sessions);
   const open = boardRows(i.tasks, i.statuses);
   const counts: Record<string, number> = {};
@@ -548,6 +613,9 @@ export function buildSleepPacket(i: PacketInputs): SleepPacket {
   // best-effort: a broken ledger or tally never stops the packet, and the block says what it has.
   let ownerWords: OwnerWordsBlock | undefined;
   try { ownerWords = ownerWordsBlock(i.contextRoot, since, { home: i.home }); } catch { ownerWords = undefined; }
+  // His ratings (D6): read from this Mac's scorecard, never the ledger. Best-effort, like his words.
+  let ratings: RatingsBlock | null = null;
+  try { ratings = ratingsPacketBlock(i.contextRoot, { since, ...(i.home ? { home: i.home } : {}), now }); } catch { ratings = null; }
   let repeated: RepeatedError[] | undefined;
   try {
     const file = toolErrorTallyFile(i.contextRoot, i.home);
@@ -559,6 +627,16 @@ export function buildSleepPacket(i: PacketInputs): SleepPacket {
   } catch { repeated = undefined; }
   let superFiles: SuperBlock[] | undefined;
   try { superFiles = superBlocks(i.contextRoot, since); } catch { superFiles = undefined; }
+  let records: PacketRecords | undefined;
+  if (i.fold) {
+    try { records = packetRecords(i.fold, i.unreviewed ?? i.fold.events, i.recordsDamage ?? null, i.recordsCommit ?? null); } catch { records = undefined; }
+  }
+  // Built, not written (D10): a code repo moved since the last sleep and nothing was written about it.
+  const wroteSomething = (records?.events ?? []).some((e) => (e.ev === 'write' || e.ev === 'supersede') && e.by !== 'sleep');
+  const prdTouched = git.some((g) => g.status.some((l) => /knowledge\/features\//.test(l)));
+  const unwritten = wroteSomething || prdTouched ? [] : git
+    .filter((g) => !g.problem && g.log.length > 0)
+    .map((g) => `${g.repo}: ${g.log.length}${g.more > 0 ? '+' : ''} commit(s) since the last sleep, no record or PRD written about them`);
   return {
     generated_at: now.toISOString(),
     epoch: i.state.sleep_started_at ?? null,
@@ -587,8 +665,12 @@ export function buildSleepPacket(i: PacketInputs): SleepPacket {
       depth: i.state.consolidation_depth ?? null,
     },
     ...(ownerWords ? { owner_words: ownerWords } : {}),
+    ...(ratings ? { ratings } : {}),
     ...(repeated ? { repeated_errors: repeated } : {}),
     ...(superFiles ? { super: superFiles } : {}),
+    ...(records ? { records } : {}),
+    ...(i.checks ? { due: i.checks.due, not_due: i.checks.notDue } : {}),
+    ...(i.fold ? { unwritten } : {}),
   };
 }
 
@@ -602,20 +684,66 @@ function hasMarkdown(dir: string): boolean {
 
 // ─── Rendering ───────────────────────────────────────────────────────────────
 
-/** The section switches a packet's facts turn on (SL-14), one line each. */
+/** The coordinator sections a packet's facts switch on or off (SL-14), one line each. */
 export function factSwitches(f: PacketFacts): string[] {
   const out: string[] = [];
-  if (f.single_person) out.push(`Single-person brain (${f.people} on the roster): sleep-tasks skips §2.5 (person tags).`);
-  else out.push(`Multi-person brain (${f.people} on the roster): sleep-tasks runs §2.5.`);
-  // Detection is how a second person is first noticed, so B.5 is skipped only when nothing hints at one.
-  if (f.single_person && f.git_authors <= 1) out.push(`One git author since the last sleep: sleep-state skips Pass B.5 (people detection) unless a session shows a second person.`);
-  else out.push(`${f.git_authors} git author(s) since the last sleep: sleep-state runs Pass B.5.`);
-  if (f.automation_outputs === 0) out.push('No automation output pending: sleep-product skips B7.');
-  else out.push(`${f.automation_outputs} automation output(s) pending: sleep-product runs B7.`);
-  if (f.app_findings === 0) out.push('No app findings: sleep-product skips B8.');
-  else out.push(`App findings waiting (${f.app_findings}): sleep-product runs B8.`);
-  out.push(f.objectives ? 'Objectives exist: sleep-tasks runs grooming (d).' : 'No objectives: sleep-tasks skips grooming (d).');
+  if (f.single_person) out.push(`Single-person brain (${f.people} on the roster): Tasks skips §2.5 (person tags).`);
+  else out.push(`Multi-person brain (${f.people} on the roster): Tasks runs §2.5 (each task's person).`);
+  // Detection is how a second person is first noticed, so it is skipped only when nothing hints at one.
+  if (f.single_person && f.git_authors <= 1) out.push(`One git author since the last sleep: State skips Pass B.5 (people detection) unless a session shows a second person.`);
+  else out.push(`${f.git_authors} git author(s) since the last sleep: State runs Pass B.5 (people detection).`);
+  if (f.automation_outputs === 0) out.push('No automation output pending: Product skips B7.');
+  else out.push(`${f.automation_outputs} automation output(s) pending: Product runs B7.`);
+  if (f.app_findings === 0) out.push('No app findings: Product skips B8.');
+  else out.push(`App findings waiting (${f.app_findings}): Product runs B8.`);
+  out.push(f.objectives ? 'Objectives exist: Tasks runs grooming (d) against them.' : 'No objectives: Tasks skips grooming (d).');
+  out.push(f.learning ? 'Learning is on: Learning re-tests the theses that are due.' : 'Learning is off: skip Learning.');
   return out;
+}
+
+/** The record half of the packet, rendered (D10): what code found for the coordinator to settle. */
+export function renderPacketRecords(p: SleepPacket): string[] {
+  const L: string[] = [];
+  const r = p.records;
+  if (r) {
+    L.push(`## Live records since the review mark (${r.mark ? `commit ${r.mark.commit.slice(0, 12)}, ${r.mark.at}` : 'no review yet'})`);
+    if (r.damage) L.push(`WARNING: ${r.damage}`);
+    L.push(r.events.length ? 'eid · record · event · when · by · text' : 'No unreviewed record events.');
+    for (const e of r.events) {
+      L.push(`- ${e.eid} · ${e.id} · ${e.ev}${e.kind ? ` ${e.kind}` : ''} · ${e.at} · ${e.by}${e.session ? ` (session ${e.session})` : ''}${e.text ? ` · ${e.text.replace(/\s+/g, ' ')}` : ''}${e.supersedes ? ` · supersedes ${e.supersedes}${e.because ? ` because ${e.because}` : ''}` : ''}`);
+    }
+    if (r.more > 0) L.push(`(${r.more} more event(s) not listed: they stay unreviewed and the next sleep lists them)`);
+    L.push('');
+    L.push(`## Pairs the fold settled (${r.pairs.length}): keep one record, supersede the other for good`);
+    if (r.pairs.length === 0) L.push('none');
+    for (const x of r.pairs) L.push(`- kept ${x.kept} (${x.keptAt}) · dropped ${x.dropped} (${x.droppedAt}) · ${x.why}`);
+    L.push('');
+    L.push(`## Near twins (${r.twins.length}): merge when they say the same thing`);
+    if (r.twins.length === 0) L.push('none');
+    for (const t of r.twins) L.push(`- ${t.a} ~ ${t.b} (${t.similarity}): "${t.a_text.replace(/\s+/g, ' ')}" / "${t.b_text.replace(/\s+/g, ' ')}"`);
+    L.push('');
+    L.push(`## Superseded prose bullets (${r.superseded_bullets.length}): remove each from its file`);
+    if (r.superseded_bullets.length === 0) L.push('none');
+    for (const b of r.superseded_bullets) L.push(`- ${b.id}${b.by ? ` → ${b.by}` : ''}`);
+    L.push('');
+    L.push(`## Open alerts (${r.alerts_open.length}): never close one; only the person answers it`);
+    if (r.alerts_open.length === 0) L.push('none');
+    for (const a of r.alerts_open) L.push(`- ${a.id} · for ${a.for}${a.raised ? ' · raised' : ''} · ${a.text.replace(/\s+/g, ' ')}`);
+    L.push('');
+  }
+  if (p.due) {
+    L.push(`## Checks due this sleep (${p.due.length}; ${p.not_due ?? 0} not due, skipped)`);
+    if (p.due.length === 0) L.push('none');
+    for (const c of p.due) L.push(`- ${c.id} · every ${c.every} · last ${c.lastCheckedAt ?? 'never'} · ${c.text.replace(/\s+/g, ' ')}`);
+    L.push('');
+  }
+  if (p.unwritten) {
+    L.push(`## Built, not written (${p.unwritten.length})`);
+    if (p.unwritten.length === 0) L.push('none');
+    for (const u of p.unwritten) L.push(`- ${u}`);
+    L.push('');
+  }
+  return L;
 }
 
 function fence(text: string): string {
@@ -628,8 +756,9 @@ export function renderSleepPacket(p: SleepPacket): string {
   L.push('# Sleep packet');
   L.push('');
   L.push(`Built ${p.generated_at} · epoch ${p.epoch ?? 'none'} · since ${p.since ?? 'never consolidated'} · depth ${p.facts.depth ?? 'n/a'} · active version ${p.active_version ?? 'NONE (create one before filing)'}`);
-  L.push(`Read this instead of rebuilding it: sessions, owner turns, git and flags are here; the task board is in ${PACKET_BOARD_REL.split('/').pop()} next to it (sleep-tasks reads both). Sessions run OLDEST → NEWEST: a later session overrides an earlier one. "Since" is the last cycle's START, so what was written while that cycle ran is here too and may already be consolidated: skip what the brain already holds.`);
+  L.push(`Read this instead of rebuilding it: live records, checks, sessions, owner turns, git and flags are here; the task board is in ${PACKET_BOARD_REL.split('/').pop()} next to it. Sessions run OLDEST → NEWEST: a later session overrides an earlier one. A session that wrote its own records shows its last reply only. "Since" is the last cycle's START, so what was written while that cycle ran is here too and may already be consolidated: skip what the brain already holds.`);
   L.push('');
+  L.push(...renderPacketRecords(p));
   L.push('## Facts (sections they switch)');
   for (const s of factSwitches(p.facts)) L.push(`- ${s}`);
   L.push('');
@@ -654,6 +783,7 @@ export function renderSleepPacket(p: SleepPacket): string {
     });
   }
   if (p.owner_words) { L.push(''); L.push(...renderOwnerWords(p.owner_words)); }
+  if (p.ratings) { L.push(''); L.push(...renderRatingsBlock(p.ratings)); }
   if (p.super) { L.push(''); L.push(...renderSuperBlocks(p.super, p.since)); }
   if (p.repeated_errors) { L.push(''); L.push(...renderRepeatedErrors(p.repeated_errors)); }
   L.push('');
@@ -683,13 +813,13 @@ export function renderSleepPacket(p: SleepPacket): string {
   return L.join('\n');
 }
 
-/** The board half of the packet: the open board, ready to close, stale reviews (sleep-tasks). */
+/** The board half of the packet: the open board, ready to close, stale reviews (the coordinator's Tasks section). */
 export function renderSleepBoard(p: SleepPacket): string {
   const L: string[] = [];
   const counts = Object.entries(p.board.counts).map(([k, v]) => `${k} ${v}`).join(' · ');
   L.push('# Sleep packet: task board');
   L.push('');
-  L.push(`Built ${p.generated_at}. Your BOARD MAP: hold it for the whole pass instead of \`tasks list --all --json\`.`);
+  L.push(`Built ${p.generated_at}. Your BOARD MAP: hold it for the whole pass instead of \`tasks list --all --json\`. A task here that looks done is closed by evidence or becomes an owner alert; never a question.`);
   L.push('');
   L.push(`## Open board (${p.board.open.length} open; all statuses: ${counts || 'none'})`);
   L.push('slug | status | updated | version | name (only where it says more than the slug)');

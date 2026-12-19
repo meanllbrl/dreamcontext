@@ -12,7 +12,7 @@ import type { ChatSession } from '../chatSession';
  *  the server. `learned-routes.test.ts` pins the key set. */
 export interface LearnedCardFacts {
   id: string;
-  scope: 'me' | 'project' | 'member';
+  scope: 'me' | 'project' | 'member' | 'person';
   /** A member rule's member slug. */
   member: string | null;
   status: 'active' | 'proposed' | 'superseded' | 'undone' | 'invalid';
@@ -50,8 +50,29 @@ const GLYPH: Record<LearnedCardFacts['status'], string> = { active: '✓', propo
 
 const SLOT = (s: string, vars: Record<string, string>) => s.replace(/\{(\w+)\}/g, (_, k: string) => vars[k] ?? '');
 
-/** The line the agent reads after his tap (English, like every receipt a card posts). */
+/** The label of each scope (exhaustive: a new scope is a type error here, never another's label). */
+const SCOPE_LABEL: Record<LearnedCardFacts['scope'], string> = {
+  me: 'chat.learned.scope.me',
+  person: 'chat.learned.scope.person',
+  project: 'chat.learned.scope.project',
+  member: 'chat.learned.scope.member',
+};
+
+/** Where a rule lives, in the agent's words (the receipt's English). */
+const SCOPE_WHERE: Record<LearnedCardFacts['scope'], string> = {
+  me: 'his preferences for every project',
+  person: 'his preferences in this project',
+  project: 'this project\'s rules',
+  member: 'the member\'s own rules',
+};
+
+/**
+ * The line the agent reads after his tap (English, like every receipt a card posts). It says what
+ * the server did, read from the card it sent back: an Undo that answers with an ACTIVE rule was the
+ * Undo of a move (C12), so the rule went back to its old layer and is still in force.
+ */
 export function tapReport(f: LearnedCardFacts, tap: Tap): string {
+  if (tap === 'undo' && f.status === 'active') return `[learned rule moved back · ${f.id}] The owner tapped Undo on "${f.headline}" on its card: it went back to ${SCOPE_WHERE[f.scope] ?? 'its old place'} and is still in force. Follow it as before.`;
   if (tap === 'undo') return `[learned rule undone · ${f.id}] The owner undid "${f.headline}" on its card.${f.restored ? ` The rule it replaced is back: "${f.restored}".` : ''} Do not learn it again from the same words.`;
   if (tap === 'revert') return `[learned change undone · ${f.id}] The owner undid one change of "${f.headline}" on its card: the rule is in force as it was before that change. Do not make the same change again from the same words.`;
   if (tap === 'keep') return `[learned rule kept · ${f.id}] The owner kept "${f.headline}" on its card: it is in force now.`;
@@ -80,17 +101,30 @@ export function LearnedCard({ spec, session, report }: {
     retry: false,
   });
   const [phase, setPhase] = useState<Phase>('idle');
+  /** The server's own reason when it declined the tap (409 `refused`): retrying would not help. */
+  const [declined, setDeclined] = useState<string | null>(null);
+  /** His Undo moved the rule back to its old layer (the card came back active). */
+  const [movedBack, setMovedBack] = useState(false);
 
   const tap = useCallback(async (op: Tap) => {
     if (phase === 'busy' || !q.data) return;
     setPhase('busy');
+    setDeclined(null);
     try {
       const path = op === 'revert' && q.data.card.change ? `revert/${encodeURIComponent(q.data.card.change.eid)}` : op;
-      const res = await api.post<{ card: LearnedCardFacts }>(`/learned/${encodeURIComponent(spec.id)}/${path}`, { sessionId: session?.claudeId });
+      // The card the server last sent names the record in force (a move-undo gives it a fresh id).
+      const res = await api.post<{ card: LearnedCardFacts }>(`/learned/${encodeURIComponent(q.data.card.id || spec.id)}/${path}`, { sessionId: session?.claudeId });
       queryClient.setQueryData(key, res);
       setPhase('idle');
+      setMovedBack(op === 'undo' && res.card.status === 'active');
       report?.(tapReport(res.card, op));
     } catch (err) {
+      if (err instanceof RequestError && err.code === 'refused' && err.status === 409) {
+        // The server said why it will not do it: show that, never "try again".
+        setDeclined(err.message);
+        setPhase('idle');
+        return;
+      }
       setPhase(err instanceof RequestError && err.code === 'owner_page_only' ? 'refused' : 'failed');
       // The rule may have moved under the card (undone in another window): show its real state,
       // and drop the "try again" line once there is nothing left to retry.
@@ -119,7 +153,7 @@ export function LearnedCard({ spec, session, report }: {
 
   return (
     <ScopedLocale locale={q.data.card.lang === 'tr' ? 'tr' : 'en'}>
-      <LearnedCardBody f={q.data.card} phase={phase} tap={tap} />
+      <LearnedCardBody f={q.data.card} phase={phase} tap={tap} declined={declined} movedBack={movedBack} />
     </ScopedLocale>
   );
 }
@@ -144,7 +178,9 @@ function Marked({ segs }: { segs: Array<{ t: string; m: boolean }> }) {
  * change card (an edit receipt's eid) draws old -> new with the changed words marked, why, his words
  * and Geri al of that one change.
  */
-function LearnedCardBody({ f, phase, tap }: { f: LearnedCardFacts; phase: Phase; tap: (op: Tap) => Promise<void> }) {
+function LearnedCardBody({ f, phase, tap, declined = null, movedBack = false }: {
+  f: LearnedCardFacts; phase: Phase; tap: (op: Tap) => Promise<void>; declined?: string | null; movedBack?: boolean;
+}) {
   const { t, locale } = useI18n();
   const c = f.change;
   // Keep and Drop are laptop-only routes: on the phone they are never drawn, the card says where.
@@ -157,7 +193,7 @@ function LearnedCardBody({ f, phase, tap }: { f: LearnedCardFacts; phase: Phase;
     : '';
   const scope = f.scope === 'member' && f.member
     ? SLOT(t('chat.learned.scope.memberNamed'), { member: f.member })
-    : t(f.scope === 'me' ? 'chat.learned.scope.me' : f.scope === 'member' ? 'chat.learned.scope.member' : 'chat.learned.scope.project');
+    : t(SCOPE_LABEL[f.scope] ?? 'chat.learned.scope.project');
   // The rule's own state first: "Güncellendi" only while the rule is in force and the change stands.
   const state: string = !c || f.status !== 'active' ? f.status : c.reverted || c.op === 'revert' ? 'undone' : 'changed';
   const stateLabel = state === 'changed' && c?.op === 'replace' ? t('chat.learned.state.replacedNew') : t(`chat.learned.state.${state}`);
@@ -186,7 +222,7 @@ function LearnedCardBody({ f, phase, tap }: { f: LearnedCardFacts; phase: Phase;
       {said && (
         <details className="chat-learnedcard-words">
           <summary>{t('chat.learned.yourWords')}{date ? ` · ${date}` : ''}</summary>
-          <blockquote className="chat-learnedcard-quote">“{said.text}”</blockquote>
+          <blockquote className="chat-learnedcard-quote">{said.text}</blockquote>
         </details>
       )}
       {!c && f.again && f.status === 'active' && <p className="chat-learnedcard-note">{t('chat.learned.again')}</p>}
@@ -194,6 +230,8 @@ function LearnedCardBody({ f, phase, tap }: { f: LearnedCardFacts; phase: Phase;
         ? <p className="chat-learnedcard-note">{SLOT(t('chat.learned.restored'), { old: f.restored })}</p>
         : f.replaced && <p className="chat-learnedcard-note">{SLOT(t('chat.learned.replaced'), { old: f.replaced })}</p>)}
       {c?.reverted && <p className="chat-learnedcard-note">{t('chat.learned.reverted')}</p>}
+      {!c && movedBack && f.status === 'active' && <p className="chat-learnedcard-note">{t('chat.learned.movedBack')}</p>}
+      {declined && <p className="chat-learnedcard-error">{declined}</p>}
       {phase === 'refused' && <p className="chat-learnedcard-error">{t('chat.learned.refused')}</p>}
       {phase === 'failed' && <p className="chat-learnedcard-error">{t('chat.learned.failed')}</p>}
       {(undoRule || decide || canRevert) && (

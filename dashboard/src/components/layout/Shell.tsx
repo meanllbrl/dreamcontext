@@ -7,6 +7,7 @@ import { useVault, useApi, emitInstance, useInstanceEvent } from '../../context/
 import { useQueryClient } from '@tanstack/react-query';
 import { prefetchTaskBoard } from '../../hooks/useTasks';
 import { LANDING_CAP_MS, startsUnderFirstChat, useCoveredPageHold } from './useCoveredPageHold';
+import { PageCoveredContext, isCovered } from '../../lib/pageCovered';
 import { readScopedRaw, writeScopedRaw } from '../../lib/scopedStorage';
 import { useRailGlide } from './useRailGlide';
 import { publishPage } from '../../lib/pageContext';
@@ -20,9 +21,12 @@ import { CHAT_MOVE_MAX_MS } from './navRecorder';
 import { useChrome } from './WindowChrome';
 import { readDeviceShell, useIsNewShell } from '../../lib/uxMode';
 import { DEVICE_HIDDEN_PAGES } from './newshell/railModel';
+import { isDesktop } from '../../lib/desktop';
+import { MENU_CHECK_UPDATES_EVENT, requestUpdateCheck } from '../../lib/updateCheckRequest';
 import { NewShellControls } from './newshell/NewShellControls';
 import type { SettingsWindowFocus } from '../settings/window/SettingsWindow';
 import { lazyWithReload } from '../../lib/lazyWithReload';
+import { VALID_PAGES, isShellPage } from '../../lib/shellPage';
 import './Shell.css';
 
 /** The Settings window loads the first time it opens: it is a third of a megabyte of script the
@@ -30,16 +34,13 @@ import './Shell.css';
 const SettingsWindow = lazyWithReload('SettingsWindow', () => import('../settings/window/SettingsWindow').then((m) => ({ default: m.SettingsWindow })));
 
 const ACTIVE_PAGE_STORAGE_KEY = 'dreamcontext.dashboard.activePage';
-const VALID_PAGES: readonly Page[] = ['tasks', 'roadmap', 'hypotheses', 'lab', 'automations', 'agents', 'core', 'knowledge', 'sleep', 'brain', 'council', 'settings', 'whiteboards', 'design', 'relations', 'stats', 'apps'];
 /** Pages only the new shell offers: classic never lands on one, even from a stored value. */
 /** How many times the background render of a picked page may be restarted before it is forced. */
 const LANDING_ATTEMPTS = 3;
 const NEW_SHELL_ONLY_PAGES: readonly Page[] = ['relations'];
 
-/** A page name this shell knows (a window landing's page is checked against it). */
-export function isShellPage(p: unknown): p is Page {
-  return typeof p === 'string' && (VALID_PAGES as readonly string[]).includes(p);
-}
+// The page names live apart (lib/shellPage.ts) so a first screen checks one without this file.
+export { isShellPage };
 
 /** A chat closing this soon after a navigation is that navigation's doing (it collapses the
  *  chat), never a separate act of the owner's. */
@@ -287,6 +288,29 @@ export function Shell({ children, sidebarCollapsed, onToggleSidebar, preparing =
     if (isOpen) stopChatRetries();
   });
   useInstanceEvent('dreamcontext-navigate', stopChatRetries);
+  // The app menu's "Check for Updates…" (desktop/src-tauri/src/app_menu.rs): the project on
+  // screen in this window opens Settings › General, where the Software update card runs the check.
+  const activeRef = useRef(isActive);
+  activeRef.current = isActive;
+  useEffect(() => {
+    if (!isDesktop()) return;
+    let off: (() => void) | null = null;
+    let gone = false;
+    void (async () => {
+      try {
+        const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+        const fn = await getCurrentWebviewWindow().listen(MENU_CHECK_UPDATES_EVENT, () => {
+          if (!activeRef.current) return;
+          requestUpdateCheck();
+          navigate('settings', 'general');
+        });
+        if (gone) fn(); else off = fn;
+      } catch {
+        // No shell to listen to (a browser tab): the menu item does not exist there either.
+      }
+    })();
+    return () => { gone = true; off?.(); };
+  }, [navigate]);
   // A window move landing on this project's Chat (C5): the chat expands as it stands.
   useInstanceEvent<{ page?: unknown }>(DRAWER_PAGE_EVENT, (detail) => {
     if (detail?.page === 'chat') startChatLadder();
@@ -453,6 +477,8 @@ export function Shell({ children, sidebarCollapsed, onToggleSidebar, preparing =
   const queryClient = useQueryClient();
   const api = useApi();
   const [startsCovered] = useState(() => startsUnderFirstChat(newShell, isActive, preparing !== null));
+  // The page under the expanded Chat stays mounted but stops its own polls (C6).
+  const pageCovered = isCovered({ surface: 'page', chatOpen });
   const pageHeld = useCoveredPageHold({ startsCovered, chatOpen, nonce, shownNonce: shownNav.nonce },
     () => { if (activePageRef.current === 'tasks') prefetchTaskBoard(queryClient, api); });
   const drawnNav = useMemo(() => (pageHeld ? { ...shownNav, pageHeld: true } : shownNav), [pageHeld, shownNav]);
@@ -508,7 +534,7 @@ export function Shell({ children, sidebarCollapsed, onToggleSidebar, preparing =
         />
         <div className="shell-body">
           <main className="shell-main" data-region="page" ref={mainRef}>
-            {children(drawnNav)}
+            <PageCoveredContext.Provider value={pageCovered}>{children(drawnNav)}</PageCoveredContext.Provider>
           </main>
         </div>
         <CommandPalette
@@ -535,7 +561,7 @@ export function Shell({ children, sidebarCollapsed, onToggleSidebar, preparing =
         <Sidebar activePage={activePage} onNavigate={handleSidebarNavigate} collapsed={sidebarCollapsed} />
         <div className="sidebar-glide" ref={glideRef} aria-hidden="true"><div className="sidebar-glide-slab" /></div>
         <main className="shell-main" ref={mainRef}>
-          {children(drawnNav)}
+          <PageCoveredContext.Provider value={pageCovered}>{children(drawnNav)}</PageCoveredContext.Provider>
         </main>
       </div>
       <CommandPalette

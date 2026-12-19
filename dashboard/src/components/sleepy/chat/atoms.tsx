@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { writeClipboard } from '../../../lib/clipboard';
 import {
   toolGlyph, formatTokenCount, formatDuration, avatarHue, splitInlineCode, pathChipLabel,
   type SubAgentRun,
@@ -147,14 +148,13 @@ export function CopyButton({
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
   const copy = () => {
-    void navigator.clipboard?.writeText(text).then(
-      () => {
-        setCopied(true);
-        if (timer.current) clearTimeout(timer.current);
-        timer.current = setTimeout(() => setCopied(false), 1400);
-      },
-      () => { /* clipboard unavailable — the label simply doesn't change */ },
-    );
+    // Clipboard unavailable: the label simply doesn't change (the phone buzzes the error).
+    void writeClipboard(text).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(() => setCopied(false), 1400);
+    });
   };
 
   return (

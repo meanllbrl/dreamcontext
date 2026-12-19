@@ -12,6 +12,9 @@ tail_consumers = []
 routes = [
   { pattern = "edge.dreamcontext.app", custom_domain = true },
   { pattern = "dreamcontext.app", custom_domain = true },
+  # Zero-record App routing: every `<slug>-<key>` and `<slug>` host passes the Worker (route.ts);
+  # anything not routed goes on to its own record untouched.
+  { pattern = "*.dreamcontext.app/*", zone_name = "dreamcontext.app" },
 ]
 
 [observability]
@@ -34,6 +37,12 @@ APP_HOSTS_FULL = "40"
 APP_HOSTS_PER_SLUG = "10"
 APP_HOSTS_PER_NET = "10"
 HOST_UPDATES_PER_SLUG_DAY = "200"
+# Zero-record App routing (src/route.ts). APP_ALLOWANCE: live App addresses per Mac (D12; owner
+# 2026-12-13: 25). ROUTE_KEYS: App host labels routed without a record, `*` = every `<slug>-<key>`
+# (the wide route; needs Workers Paid, the `*.dreamcontext.app/*` route below, and
+# MIN_CLIENT_VERSION at the routing build, else an older Mac's App hosts lose their records).
+APP_ALLOWANCE = "25"
+ROUTE_KEYS = "*"
 
 [[d1_databases]]
 binding = "DB"

@@ -354,7 +354,9 @@ export function AutomationDetailPanel({ summary, autoOpenLatestRun, onClose, onT
 
   const automation = detail.data?.automation ?? null;
   // The live names of the groups and channels a `post:` names (ids until the read is in).
-  const places = useRoutineTargets((automation?.post?.length ?? 0) > 0);
+  // A member routine's channels are its member's own app's (slack-uye-botlari), else the Super's.
+  const placesAgent = summary.agent && summary.agent !== summary.slug ? summary.agent : 'super';
+  const places = useRoutineTargets((automation?.post?.length ?? 0) > 0, placesAgent);
   const approved = detail.data?.approved ?? summary.approved;
   const approvalReason = detail.data?.approvalReason ?? summary.approvalReason;
   const foreignRuns = detail.data?.foreignRuns ?? null;

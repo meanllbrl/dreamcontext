@@ -50,7 +50,7 @@ export interface Attachment {
    *  `card` is a stage card dropped on the Super chat (owner 2026-10-31): `text` is the exact
    *  words the send writes where its chip stands (`@card:<id> “<title>”`, unchanged on the wire),
    *  `name` its title, `url` an image card's picture, `cardKind` what card it is (its icon). */
-  kind: 'image' | 'file' | 'folder' | 'ref' | 'element' | 'about' | 'page' | 'card';
+  kind: 'image' | 'video' | 'voice' | 'file' | 'folder' | 'ref' | 'element' | 'about' | 'page' | 'card';
   name: string;
   /** Image attachments only — an object URL for the pasted `File` blob, so the chip shows
    *  the picture itself while its bytes are still on their way to disk. Revoked when the entry
@@ -76,6 +76,9 @@ export interface Attachment {
   failed?: boolean;
   /** `file` from the hands-free phone: its size in bytes, so the chip reads "report.pdf · 1.2 MB". */
   size?: number;
+  /** A phone video made smaller before it went: the size it was picked at, so the chip reads
+   *  "48 MB → 9 MB" in every state (uploading, waiting for the Mac, sent). */
+  sizeBefore?: number;
   /** What a failed chip says instead of the generic refusal (a phone photo this browser could
    *  not decode, a photo the phone's caps refused). */
   note?: string;
@@ -97,6 +100,60 @@ export interface Attachment {
   chip?: string;
   /** `card` only: the card's kind (`chat`, `image`, `task`, `group`…), the icon its chip wears. */
   cardKind?: string;
+  /** A note kept on a picture, video or voice chip by a draft written while attachments sat on a
+   *  row above the text (12 Dec, reversed the same day): it goes first among the words after the
+   *  chip. A chip in the text has no note of its own: the words he writes after it are its note.
+   *  At most {@link MAX_CHIP_NOTE} characters. */
+  comment?: string;
+  /** `video` only: its length in ms, read from the file once its first frame is drawn. */
+  ms?: number;
+  /** `voice` only: the take this chip owns (owner 2026-12-12: a take spoken while the box holds
+   *  anything is a chip on the row at once, never words typed into the box). */
+  voice?: VoiceChip;
+}
+
+/** A voice chip's take: its length, where its words are, and its ref once the Mac wrote it. */
+export interface VoiceChip {
+  ms: number;
+  /** `transcribing`: the words are on their way; `done`: `words` are there; `garbled` / `failed`:
+   *  kept with its audio, Try again; `lost`: restored with no audio, no ref and no words. */
+  state: 'transcribing' | 'done' | 'garbled' | 'failed' | 'lost';
+  ref?: string;
+  words?: string;
+  /** What a garbled pass heard, or why it failed. */
+  detail?: string;
+  /** Its recording kept on THIS device (the phone voice store, `vc_<hex>`), from its first second:
+   *  a restart before its words brings it back with Try again, never lost (rule isme3ydlzb). */
+  local?: string;
+  /** Its recording kept on the MAC (`vt_<hex>`, POST /api/agent/voice/chip-take), from its first
+   *  second: the page's own storage does not outlive a restart of the desktop app (its origin
+   *  changes every launch), this does. Never the ref its words bind with (`ref`). */
+  saved?: string;
+}
+
+/** A voice chip's key in the device's voice store. */
+export const VOICE_LOCAL_RE = /^vc_[0-9a-f]{16,32}$/;
+
+/** A chip's own note, at most this many characters. */
+export const MAX_CHIP_NOTE = 2000;
+
+/**
+ * What he ATTACHES: a photo, a video, a voice note, a file, a folder. Each is a chip IN his text at
+ * the caret, like everything else in the box (owner 2026-10-30, again 2026-12-12 z6ksi9: "tüm
+ * dosyalar composer'da inline olacak"), so the words he writes after it are about it.
+ */
+export function isAttachedKind(kind: Attachment['kind']): boolean {
+  return kind === 'image' || kind === 'video' || kind === 'voice' || kind === 'file' || kind === 'folder';
+}
+
+const VIDEO_NAME_RE = /\.(mp4|webm|mov|m4v)$/i;
+const IMAGE_NAME_RE_ALL = /\.(png|jpe?g|gif|webp|bmp|svg|heic|heif|avif)$/i;
+
+/** What a picked or pasted file is on the row: a photo, a video, or any other file. */
+export function attachedKindOf(name: string, type = ''): 'image' | 'video' | 'file' {
+  if (type.startsWith('image/') || IMAGE_NAME_RE_ALL.test(name)) return 'image';
+  if (type.startsWith('video/') || VIDEO_NAME_RE.test(name)) return 'video';
+  return 'file';
 }
 
 export interface ComposerScratch {
@@ -165,7 +222,29 @@ export function subscribeScratch(convId: string, fn: (s: ComposerScratch) => voi
 export function addAttachments(convId: string, added: Attachment[]): void {
   if (!added.length) return;
   const cur = readScratch(convId);
-  commit(convId, { ...cur, attachments: [...cur.attachments, ...added] });
+  commit(convId, { ...cur, attachments: [...cur.attachments, ...added.map(atCaret)] });
+}
+
+/** The ONE door every attached thing goes through: a chip in the text, its token put in at the
+ *  caret by the composer (whichever entry point staged it: a paste, a drop, the picker, the phone,
+ *  a side panel, a voice take, a draft kept while the row existed). */
+export function atCaret(a: Attachment): Attachment {
+  if (!isAttachedKind(a.kind) || a.inline) return a;
+  return { ...a, inline: true, pending: true };
+}
+
+/** Change one staged chip (its note, a voice chip's take, a video's length). A no-op for a chip
+ *  that has gone. */
+export function patchAttachment(convId: string, id: string, patch: Partial<Attachment>): boolean {
+  const cur = readScratch(convId);
+  if (!cur.attachments.some((a) => a.id === id)) return false;
+  commit(convId, { ...cur, attachments: cur.attachments.map((a) => (a.id === id ? { ...a, ...patch } : a)) });
+  return true;
+}
+
+/** A chip's note as it is kept: one string, at most {@link MAX_CHIP_NOTE} characters. */
+export function clampNote(note: string): string {
+  return note.length > MAX_CHIP_NOTE ? note.slice(0, MAX_CHIP_NOTE) : note;
 }
 
 /**
@@ -183,6 +262,25 @@ export function settleAttachment(convId: string, id: string, path: string | null
   // A picture cut mid-upload waits in `recent` for a paste back: it settles there too.
   if (cur.attachments.some((a) => a.id === id)) commit(convId, { ...cur, attachments: cur.attachments.map(settle) });
   else if (cur.recent?.some((a) => a.id === id)) commit(convId, { ...cur, recent: cur.recent.map(settle) });
+}
+
+/** The chip is still staged (in the box, or cut and waiting in `recent` for a paste back). */
+export function attachmentStaged(convId: string, id: string): boolean {
+  const cur = readScratch(convId);
+  return cur.attachments.some((a) => a.id === id) || !!cur.recent?.some((a) => a.id === id);
+}
+
+/** An uploading chip waits for the Mac (`note` says so) or tries again (`note` null): it stays
+ *  `uploading` either way, so a send waits for it instead of going without it. */
+export function setUploadWaiting(convId: string, id: string, note: string | null): void {
+  const cur = readScratch(convId);
+  const set = (a: Attachment) => {
+    if (a.id !== id) return a;
+    const { note: _old, ...rest } = a;
+    return note ? { ...rest, note } : rest;
+  };
+  if (cur.attachments.some((a) => a.id === id)) commit(convId, { ...cur, attachments: cur.attachments.map(set) });
+  else if (cur.recent?.some((a) => a.id === id)) commit(convId, { ...cur, recent: cur.recent.map(set) });
 }
 
 /**
@@ -213,13 +311,16 @@ const IMAGE_NAME_RE = /\.(png|jpe?g|gif|webp|bmp|svg)$/i;
  */
 export function stageUpload(convId: string, file: File, upload: (f: File) => Promise<string | null>): void {
   const id = nextAttachmentId();
-  const isImage = file.type.startsWith('image/') || IMAGE_NAME_RE.test(file.name);
-  const name = file.name || (isImage ? 'Pasted image' : 'Pasted file');
+  const kind = attachedKindOf(file.name, file.type);
+  const isImage = kind === 'image' || IMAGE_NAME_RE.test(file.name);
+  const name = file.name || (isImage ? 'Pasted image' : kind === 'video' ? 'Video' : 'Pasted file');
   let url: string | undefined;
   if (isImage) { try { url = URL.createObjectURL(file); } catch { /* no DOM */ } }
   // A chip in the text, where the caret is (the composer puts its token in): a picture with its
-  // thumbnail, any other file with its icon.
-  addAttachments(convId, [{ id, kind: isImage ? 'image' : 'file', name, url, uploading: true, inline: true, pending: true }]);
+  // thumbnail, a video with its first frame and length (drawn from these very bytes,
+  // `videoFrameHook`), any other file with its icon.
+  addAttachments(convId, [{ id, kind: isImage ? 'image' : kind, name, url, uploading: true, inline: true, pending: true }]);
+  if (kind === 'video') videoFrameHook?.(convId, id, file);
   // Never an upload that holds the chip (and a send waiting on it) forever: bytes the page could
   // not read (a dragged screenshot thumbnail) settle as not attached at STAGE_UPLOAD_TIMEOUT_MS,
   // and a path that still arrives later attaches the chip after all.
@@ -228,6 +329,15 @@ export function stageUpload(convId: string, file: File, upload: (f: File) => Pro
   const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), STAGE_UPLOAD_TIMEOUT_MS); });
   void job.then((path) => { if (timer !== undefined) clearTimeout(timer); if (path) settleAttachment(convId, id, path); });
   trackUpload(convId, Promise.race([job, late]).then((path) => { settleAttachment(convId, id, path); }));
+}
+
+/**
+ * Draws a staged video's first frame and reads its length (the composer sets it: it needs a DOM).
+ * Out of this module so root vitest loads it with no `<video>`.
+ */
+let videoFrameHook: ((convId: string, id: string, src: Blob | string) => void) | null = null;
+export function setVideoFrameHook(fn: ((convId: string, id: string, src: Blob | string) => void) | null): void {
+  videoFrameHook = fn;
 }
 
 /** A tab as a file drop sees it: its live session (none while parked) and its roster entry. */
@@ -282,7 +392,7 @@ export function unattachedInText(draft: string, staged: readonly Attachment[]): 
     if (t.glyph !== GLYPH_IMAGE) continue;
     const a = byId.get(t.id);
     if (!a) { lost += 1; continue; }
-    if ((a.kind !== 'image' && a.kind !== 'file') || a.path) continue;
+    if ((a.kind !== 'image' && a.kind !== 'video' && a.kind !== 'file') || a.path) continue;
     if (a.uploading) waiting = true;
     else lost += 1;
   }
@@ -313,6 +423,13 @@ export function stagePicked(
   const baseName = (p: string) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
   for (const p of paths) {
     const id = nextAttachmentId();
+    // A video is its own path (the agent opens the file he picked): its first frame is drawn from
+    // the same-origin route the picture chips load (`preview`), so the canvas is never tainted.
+    if (kind === 'file' && attachedKindOf(p) === 'video') {
+      addAttachments(convId, [{ id, kind: 'video', path: p, name: baseName(p), inline: true, pending: true }]);
+      videoFrameHook?.(convId, id, preview(p));
+      continue;
+    }
     if (kind !== 'file' || !PICKED_PICTURE_RE.test(p)) {
       addAttachments(convId, [{ id, kind, path: p, name: baseName(p), inline: true, pending: true }]);
       continue;
@@ -360,8 +477,17 @@ export function dropSentAttachments(convId: string, opts: { keepAbout?: boolean;
 
 /** A chip a send carries: one with a path, a picked element, an About line or a stage card (its
  *  block or its words are the content). */
-export function wasSent(a: Pick<Attachment, 'path' | 'kind' | 'text'>): boolean {
+export function wasSent(a: Pick<Attachment, 'path' | 'kind' | 'text'> & { voice?: VoiceChip }): boolean {
+  // A voice chip goes with its words, or holds the message until they come (`voicePending`); one
+  // with no audio left (`lost`) carries nothing.
+  if (a.kind === 'voice') return !!a.voice && a.voice.state !== 'lost';
   return !!a.path || ((a.kind === 'element' || a.kind === 'about' || a.kind === 'card') && !!a.text);
+}
+
+/** A voice chip whose words are not there (still coming, or not understood): a send holds the
+ *  message until they are (`Composer` → `pendingVoice.ts`), never sends it half. */
+export function voicePending(a: Pick<Attachment, 'kind'> & { voice?: VoiceChip }): boolean {
+  return a.kind === 'voice' && !!a.voice && a.voice.state !== 'done' && a.voice.state !== 'lost';
 }
 
 /**
@@ -536,6 +662,8 @@ export function composeOutgoing(
   text: string, attachments: readonly Attachment[], quote: string | null, quotePath: (p: string) => string,
   opts: { superView?: boolean } = {},
 ): { message: string; quoted: string; slash: boolean } {
+  // Every attached thing is a chip in his words (owner 2026-12-12 z6ksi9) and goes where it
+  // stands, his words after it its note (`composeInline`).
   const out = composeBody(text, attachments, quote, quotePath, opts);
   const page = out.slash ? undefined : attachments.find((a) => a.kind === 'page' && !!a.text);
   const sent = page?.text && out.quoted.trim() ? { ...out, message: `${out.message.trimEnd()}\n\n${page.text}` } : out;
@@ -577,6 +705,30 @@ export function disarmTypedSend(): void {
 export function typedOwnFor(text: string): string | null {
   return typedSend && typedSend.message === text.trim() ? typedSend.own : null;
 }
+
+/** Per-kind marker numbers of one message (each kind counts from 1). */
+type MarkerCount = { image: number; video: number; voice: number };
+
+/**
+ * A picture's, video's or voice note's marker line and the words that go under it before his own
+ * (a voice note: what he said; a kept note from the 12 Dec row). Only a chip that carries something
+ * gets a number: a picture or a video with a path, a voice note with its words. Null otherwise.
+ */
+function markerOf(a: Attachment, n: MarkerCount, quotePath: (p: string) => string): { marker: string; said: string } | null {
+  const kept = (a.comment ?? '').trim();
+  if (a.kind === 'image' && a.path) return { marker: `[Picture ${++n.image}: ${quotePath(a.path)}]`, said: kept };
+  if (a.kind === 'video' && a.path) return { marker: `[Video ${++n.video}: ${quotePath(a.path)}]`, said: kept };
+  if (a.kind === 'voice' && a.voice?.state === 'done' && a.voice.words?.trim()) {
+    // Its recording kept on the Mac from its first second (`saved`) is what the agent replays;
+    // else the take its words came from; an old Mac with neither still sends its words.
+    const tref = [a.voice.saved, a.voice.ref].find((r) => !!r && VOICE_REF_RE.test(r));
+    return { marker: `[Voice ${++n.voice}: ${tref ?? 'words'}]`, said: [a.voice.words.trim(), kept].filter(Boolean).join('\n\n') };
+  }
+  return null;
+}
+
+/** A take's ref as the Mac writes it (`src/lib/voice/voiceLog.ts` TAKE_REF_RE). */
+export const VOICE_REF_RE = /^vt_[0-9a-f]{32}$/;
 
 function composeBody(
   draft: string, staged: readonly Attachment[], quote: string | null, quotePath: (p: string) => string,
@@ -685,7 +837,7 @@ function composeInline(
   const tidy = (w: string) => stripTokens(w).trim();
   const head = foldAttachments(guard(tidy(text.slice(0, spans[0].start))), rest, quotePath);
   const opening = quote ? `${blockquote(quote)}${head ? `\n\n${head}` : ''}` : head;
-  let n = 0;
+  const n: MarkerCount = { image: 0, video: 0, voice: 0 };
   const parts = spans.map((t, i) => {
     const att = byId.get(t.id) as Attachment;
     const words = guard(tidy(text.slice(t.end, i + 1 < spans.length ? spans[i + 1].start : text.length)));
@@ -698,9 +850,17 @@ function composeInline(
       const both = [block, words].filter(Boolean).join('\n\n');
       return { message: both, quoted: both };
     }
-    const line = !att.path ? ''
-      : att.kind === 'image' ? `[Picture ${++n}: ${quotePath(att.path)}]`
-        : att.kind === 'ref' ? att.path : quotePath(att.path);
+    // A picture, a video, a voice note (owner 2026-12-12 z6ksi9): its marker line, then what he
+    // said in it (a voice note), then the words he wrote after it, so the agent knows which
+    // words are about which one.
+    const mark = markerOf(att, n, quotePath);
+    if (mark) {
+      const note = [mark.said, words].filter(Boolean).join('\n\n');
+      const both = note ? `${mark.marker}\n${note}` : mark.marker;
+      return { message: both, quoted: both };
+    }
+    const line = !att.path || att.kind === 'image' || att.kind === 'video' || att.kind === 'voice' ? ''
+      : att.kind === 'ref' ? att.path : quotePath(att.path);
     const both = [line, words].filter(Boolean).join('\n');
     return { message: both, quoted: both };
   });
@@ -774,8 +934,37 @@ export function dropScratch(convId: string): void {
 }
 
 function revoke(a: Attachment): void {
-  if (a.kind !== 'image' || !a.url) return;
+  // A picture's preview, a video's first frame, a voice chip's audio: each an object URL of this run.
+  if (!a.url || !a.url.startsWith('blob:')) return;
   try { URL.revokeObjectURL(a.url); } catch { /* already gone / no DOM */ }
+}
+
+/** Free a preview made for a chip that has gone meanwhile (a video's first frame drawn late). */
+export function freePreview(url: string): void {
+  if (!url.startsWith('blob:')) return;
+  try { URL.revokeObjectURL(url); } catch { /* already gone / no DOM */ }
+}
+
+/** Release a held message's chips (it was sent, or he removed it): their object URLs go. */
+export function releaseChips(chips: readonly Attachment[]): void {
+  chips.forEach(revoke);
+}
+
+/**
+ * The box goes into a message held for its voice chips' words (owner 2026-12-12: send never
+ * waits): every chip it carries leaves the box WITHOUT its object URL revoked (the held bubble
+ * draws and plays them; `releaseChips` frees them once it is sent), and the quote clears. What a
+ * send would leave (the page chip, a chip that could not be attached) stays. Returns the chips taken.
+ */
+export function takeForHold(convId: string): Attachment[] {
+  const cur = readScratch(convId);
+  const taken = cur.attachments.filter((a) => a.kind !== 'page' && wasSent(a));
+  (cur.recent ?? []).forEach((a) => { if (!cur.attachments.some((x) => x.id === a.id)) revoke(a); });
+  commit(convId, { attachments: cur.attachments.filter((a) => !taken.includes(a)), quote: null });
+  // The page he wrote it from goes with it, as a send of the box would carry it; its chip stays
+  // in the box for the next message (it is never his to remove by sending).
+  const page = cur.attachments.filter((a) => a.kind === 'page' && !!a.text).map((a) => ({ ...a }));
+  return [...taken, ...page];
 }
 
 /** Test seam: forget everything without revoking (jsdom-free unit tests own their own URLs). */

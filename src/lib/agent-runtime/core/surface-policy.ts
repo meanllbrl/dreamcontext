@@ -615,16 +615,16 @@ const isStrArr = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) 
 const isAbsArr = (v: unknown): v is string[] => isStrArr(v) && v.every((x) => isAbsolute(x));
 const oneOf = <T extends string>(v: unknown, list: readonly T[]): v is T => typeof v === 'string' && (list as readonly string[]).includes(v);
 
-/** `DREAMCONTEXT_SURFACE` read back: the schema checked, every failure `SHORT_READ_POLICY`. */
-export function parseSurfacePolicy(raw: string | undefined | null): SurfacePolicy {
-  if (typeof raw !== 'string' || !raw.trim()) return shortPolicy();
+/** `DREAMCONTEXT_SURFACE` read back with its schema checked, or null when it is missing or malformed. */
+function readSurfacePolicy(raw: string | undefined | null): SurfacePolicy | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
   let v: Record<string, unknown>;
   try {
     const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return shortPolicy();
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
     v = parsed as Record<string, unknown>;
   } catch {
-    return shortPolicy();
+    return null;
   }
   const write = v.write as Record<string, unknown> | null | undefined;
   const shell = v.shell as Record<string, unknown> | null | undefined;
@@ -639,7 +639,7 @@ export function parseSurfacePolicy(raw: string | undefined | null): SurfacePolic
     && typeof v.network === 'boolean' && typeof v.mcp === 'boolean' && typeof v.subagents === 'boolean'
     && Array.isArray(v.denied) && v.denied.every((d) => oneOf(d, DENIED_ORDER))
     && oneOf(v.unlisted, ['deny', 'ask', 'allow'] as const);
-  if (!ok) return shortPolicy();
+  if (!ok) return null;
   // A headless run never keeps `ask` (D18).
   const unlisted = v.run === 'headless' && v.unlisted === 'ask' ? 'deny' : v.unlisted as SurfacePolicy['unlisted'];
   return clonePolicy({
@@ -651,4 +651,14 @@ export function parseSurfacePolicy(raw: string | undefined | null): SurfacePolic
     network: v.network as boolean, mcp: v.mcp as boolean, subagents: v.subagents as boolean,
     denied: v.denied as DeniedKind[], unlisted,
   });
+}
+
+/** `DREAMCONTEXT_SURFACE` read back: the schema checked, every failure `SHORT_READ_POLICY`. */
+export function parseSurfacePolicy(raw: string | undefined | null): SurfacePolicy {
+  return readSurfacePolicy(raw) ?? shortPolicy();
+}
+
+/** Does `raw` read back as a policy (not the short policy a failure falls to)? The Codex gate refuses harder without one (S-C4). */
+export function surfacePolicyReadable(raw: string | undefined | null): boolean {
+  return readSurfacePolicy(raw) !== null;
 }

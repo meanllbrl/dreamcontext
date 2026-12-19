@@ -7,7 +7,7 @@
  * working folder), with the picture as a base64 image block on stream-json input.
  *
  * Egress: the picture leaves the Mac only when the vault's recall mode already sends to Anthropic
- * (`haiku`, `hybrid`). Under `raw` or `off` (nothing leaves) and under DREAMCONTEXT_MEDIA_CAPTION=0
+ * (`haiku`). Under `raw` or `off` (nothing leaves) and under DREAMCONTEXT_MEDIA_CAPTION=0
  * no model is called: the record is described by the words around it and its file name
  * (`caption_by: words`), which recall still searches.
  */
@@ -22,12 +22,12 @@ import { normalizeSubject, readPictureFile, recordPicture, updateRecord, type Me
 export const MAX_INLINE_BYTES = 3_500_000;
 export const CAPTION_TIMEOUT_MS = 60_000;
 
-export type RecallModeLike = 'haiku' | 'raw' | 'hybrid' | 'off';
+export type RecallModeLike = 'haiku' | 'raw' | 'off';
 
 /** May a picture be sent to the caption model under this recall mode and env? */
 export function captionAllowed(mode: RecallModeLike, env: NodeJS.ProcessEnv = process.env): boolean {
   if (env.DREAMCONTEXT_MEDIA_CAPTION === '0') return false;
-  return mode === 'haiku' || mode === 'hybrid';
+  return mode === 'haiku';
 }
 
 export const CAPTION_PROMPT = `You describe ONE picture for a project's memory, so a later search by meaning finds it.

@@ -11,7 +11,7 @@
  *
  * Removal happens only through {@link AppHostStore.remove}, called by the two App removal sites.
  */
-import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import {
   chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync,
   realpathSync, renameSync, rmSync, writeSync,
@@ -92,6 +92,8 @@ export interface AppHostRecord {
   share: AppHostShare | null;
   sessions: AppHostSession[];
   tickets: AppHostTicket[];
+  /** The key of this App's home-screen tokens ({@link AppHostStore.homeToken}); made on first use. */
+  homeSecret?: string;
 }
 
 export class AppHostStoreError extends Error {
@@ -104,6 +106,7 @@ export class AppHostStoreError extends Error {
 export const sha256Hex = (v: string): string => createHash('sha256').update(v, 'utf8').digest('hex');
 const secret = (): string => randomBytes(32).toString('base64url');
 const newChain = (): string => randomBytes(9).toString('base64url');
+const homeMac = (homeSecret: string, key: string, chain: string): string => createHmac('sha256', homeSecret).update(`home|${key}|${chain}`, 'utf8').digest('base64url');
 
 /** `n` chars of lowercase base32 (256 % 32 = 0: unbiased). */
 export function randomBase32(n: number): string {
@@ -184,10 +187,12 @@ export function parseAppHostRecord(v: unknown): AppHostRecord | null {
   if (!validShare(v.share)) return null;
   if (!Array.isArray(v.sessions) || !v.sessions.every(validSession)) return null;
   if (!Array.isArray(v.tickets) || !v.tickets.every(validTicket)) return null;
+  if (v.homeSecret !== undefined && (typeof v.homeSecret !== 'string' || !SECRET_RE.test(v.homeSecret))) return null;
   return {
     v: 1, key: v.key, appHash: v.appHash, cookiePrefix: v.cookiePrefix,
     share: v.share as AppHostShare | null,
     sessions: v.sessions as AppHostSession[], tickets: v.tickets as AppHostTicket[],
+    ...(v.homeSecret ? { homeSecret: v.homeSecret as string } : {}),
   };
 }
 
@@ -548,6 +553,37 @@ export class AppHostStore {
     return this.mintTicket(key, { chain, kind: 'owner', purpose: 'owner-open', deviceId });
   }
 
+  // ─── the home-screen token ───
+
+  /**
+   * The token an installed App's start_url carries (owner 2026-12-10: an App on the home screen opens
+   * with no link, every time). A home-screen web app has its own cookie jar, so its first launch, and
+   * any launch after iOS dropped that jar, needs a credential in the URL; an install ticket (an hour
+   * for the owner, a day for a guest, single-use) is gone by then. This one is `<chain>.<hmac>`: no
+   * write per use, stable for the chain, and it dies with the chain (Çıkar, Linki yenile for a guest,
+   * a revoked device, 90 days unused), because {@link homeSession} needs a live session of the chain.
+   */
+  homeToken(key: string, chain: string): string {
+    if (!CHAIN_RE.test(chain)) throw new AppHostStoreError('bad_input', 'bad chain');
+    let r = this.all().get(key);
+    if (!r) throw new AppHostStoreError('not_found', `no app host ${key}`);
+    if (!r.homeSecret) r = this.mutate(key, (rr) => { rr.homeSecret ??= secret(); });
+    return `${chain}.${homeMac(r.homeSecret!, key, chain)}`;
+  }
+
+  /** The newest live session of the chain a home token names (no write), or null. */
+  homeSession(key: string, token: string | null): AppHostSession | null {
+    const m = token ? /^([A-Za-z0-9_-]{12})\.([A-Za-z0-9_-]{43})$/.exec(token) : null;
+    const r = m ? this.all().get(key) : undefined;
+    if (!m || !r?.homeSecret) return null;
+    const want = Buffer.from(homeMac(r.homeSecret, key, m[1]));
+    const got = Buffer.from(m[2]);
+    if (got.length !== want.length || !timingSafeEqual(got, want)) return null;
+    const now = this.deps.now();
+    const s = r.sessions.filter((x) => x.chain === m[1] && x.expiresAt > now).sort((a, b) => b.lastSeen - a.lastSeen)[0];
+    return s ? { ...s } : null;
+  }
+
   /** The live ticket a value names (no write), or null. */
   peekTicket(key: string, value: string | null): AppHostTicket | null {
     if (!value || !SECRET_RE.test(value)) return null;
@@ -658,9 +694,13 @@ export function desiredAppHosts(input: DesiredAppHostsInput): DesiredAppHosts {
   return { keys: ordered.slice(0, cap).map(([k]) => k), reasons, cut: ordered.slice(cap).map(([k]) => k) };
 }
 
-/** True when the OTHER Apps' open shares alone already fill the cap (the open route's `409 host_cap`). */
+/**
+ * True when the OTHER Apps' open shares and widgets alone already fill the cap (the open route's
+ * `409 host_cap`, "past the allowance"): only those are never cut for this App. Below that the App
+ * enters and the coldest owner or warm App leaves.
+ */
 export function hostCapReached(input: DesiredAppHostsInput, appHash: string): boolean {
   const cap = input.cap ?? APP_HOSTS_PER_SLUG;
-  const open = input.records.filter((r) => r.appHash !== appHash && r.share?.open && !input.stopped.has(r.appHash)).length;
-  return open >= cap;
+  const held = input.records.filter((r) => r.appHash !== appHash && ((r.share?.open && !input.stopped.has(r.appHash)) || input.widgetOn.has(r.appHash))).length;
+  return held >= cap;
 }

@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync, readFileSync, statSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync, readFileSync, statSync, rmSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 /**
@@ -33,14 +33,18 @@ export function acquireFileLock(
   nowMs: number,
   staleMs: number,
   /** `meta`: extra fields the lock file carries for whoever reads who holds it. */
-  opts?: { verifyPidLiveness?: boolean; meta?: Record<string, string> },
+  /** `throwRefused`: a create refused with no lock file there (EPERM, EACCES, EROFS: a read-only
+   *  folder, a sandbox) throws that error instead of reading as "held", so a writer that waits
+   *  never reports a refused write as another process writing. Opt-in; every other caller is unchanged. */
+  opts?: { verifyPidLiveness?: boolean; meta?: Record<string, string>; throwRefused?: boolean },
 ): boolean {
   mkdirSync(dirname(lockPath), { recursive: true });
   const tryCreate = (): boolean => {
     try {
       writeFileSync(lockPath, JSON.stringify({ ...opts?.meta, pid: process.pid, at: nowMs }) + '\n', { flag: 'wx' });
       return true;
-    } catch {
+    } catch (err) {
+      if (opts?.throwRefused && (err as NodeJS.ErrnoException)?.code !== 'EEXIST' && !existsSync(lockPath)) throw err;
       return false;
     }
   };

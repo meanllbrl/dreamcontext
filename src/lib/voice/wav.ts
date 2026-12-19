@@ -44,6 +44,49 @@ export function pcmSeconds(pcm: Buffer, sampleRate: number = PCM16_SAMPLE_RATE):
   return pcm.length / 2 / sampleRate;
 }
 
+/**
+ * Resample mono PCM16 to `toRate` (24 kHz by default), so every model's speech meets the rest
+ * of the pipeline at the one rate it assumes (`openrouter.ts` `DIRECT_PCM_RATES`).
+ *
+ * Linear interpolation; when DOWNsampling, each output sample first averages the input
+ * samples it spans, a box low-pass that keeps the content above the new Nyquist from folding
+ * back as hiss. Plenty for speech, and pure arithmetic (no ffmpeg on this path). Same rate in
+ * = the same Buffer out.
+ */
+export function resamplePcm16(pcm: Buffer, fromRate: number, toRate: number = PCM16_SAMPLE_RATE): Buffer {
+  const n = Math.floor(pcm.length / 2);
+  if (fromRate === toRate || n === 0 || !(fromRate > 0) || !(toRate > 0)) return pcm;
+  const ratio = fromRate / toRate;
+  const outN = Math.max(1, Math.floor(n / ratio));
+  const out = Buffer.alloc(outN * 2);
+  const at = (i: number): number => pcm.readInt16LE(Math.min(n - 1, Math.max(0, i)) * 2);
+  const half = ratio > 1 ? ratio / 2 : 0;
+  for (let k = 0; k < outN; k++) {
+    const pos = k * ratio;
+    let v: number;
+    if (half > 0) {
+      // Average over [pos - half, pos + half], ends weighted by their overlap.
+      const lo = pos - half;
+      const hi = pos + half;
+      let sum = 0;
+      let w = 0;
+      for (let i = Math.floor(lo); i <= Math.ceil(hi); i++) {
+        const weight = Math.max(0, Math.min(i + 1, hi) - Math.max(i, lo));
+        if (weight <= 0) continue;
+        sum += at(i) * weight;
+        w += weight;
+      }
+      v = w > 0 ? sum / w : at(Math.round(pos));
+    } else {
+      const i = Math.floor(pos);
+      const f = pos - i;
+      v = at(i) * (1 - f) + at(i + 1) * f;
+    }
+    out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(v))), k * 2);
+  }
+  return out;
+}
+
 // ─── Making the answer as loud as it can honestly be ───────────────────────────────────
 
 /**

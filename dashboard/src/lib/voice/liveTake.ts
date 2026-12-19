@@ -78,6 +78,8 @@ export function claimLiveTake(ref: string): boolean {
   return true;
 }
 export function releaseLiveTake(ref: string): void { claimed.delete(ref); }
+/** Said on `window` when a take left mid-recording is on the Mac and free to be offered again. */
+export const LIVE_TAKE_RELEASED = 'dc:live-take-released';
 
 /**
  * The unfinished take a composer of chat `conv` in `vault` offers: its own chat's newest one
@@ -159,6 +161,8 @@ export class LiveTakeUpload {
   private closed = false;
   /** Stopped waiting (the page went away): nothing deleted, the next launch picks it up. */
   private halted = false;
+  /** Its composer went away mid-take (`leave`): nothing more is recorded into it. */
+  private left = false;
   private fails = 0;
   private wake: (() => void) | null = null;
   private opening: Promise<string | null> | null = null;
@@ -244,7 +248,7 @@ export class LiveTakeUpload {
   }
 
   push(data: Uint8Array): void {
-    if (this.closed || data.length === 0) return;
+    if (this.closed || this.left || data.length === 0) return;
     const piece = { at: this.queued, data };
     this.queued += data.length;
     this.pieces.push(piece);
@@ -330,6 +334,31 @@ export class LiveTakeUpload {
     }
     forgetLive(ref);
     return status;
+  }
+
+  /**
+   * The composer recording this take went away mid-take: its chat was left, the page lives on
+   * (2026-12-13). `halt()` there lost what had not gone yet, the whole take when it was under
+   * {@link LIVE_CHUNK_MS}, and kept the take claimed by this page, so its chat never offered it.
+   * Now nothing more is recorded into it, every piece it holds still goes to the Mac (kept on the
+   * phone meanwhile), and then its loops stop and the claim is let go: the chat offers it again
+   * (send or delete, {@link LIVE_TAKE_RELEASED}). Never sent, never deleted.
+   */
+  leave(): void {
+    if (this.closed || this.left) return;
+    this.left = true;
+    if (this.queued === 0) { this.halt(); return; }
+    void (async () => {
+      for (let n = 1; !this.closed && !this.settled; n++) {
+        await this.drain();
+        if (!this.closed && !this.settled) await this.sleep(backoffMs(n));
+      }
+      const ref = this.ref;
+      this.halt();
+      if (!ref) return;
+      releaseLiveTake(ref);
+      try { globalThis.dispatchEvent?.(new Event(LIVE_TAKE_RELEASED)); } catch { /* no window */ }
+    })();
   }
 
   /** The owner threw it away: nothing more is sent, the Mac drops what it holds. */

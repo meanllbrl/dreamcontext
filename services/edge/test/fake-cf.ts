@@ -54,6 +54,10 @@ function takeFailure(op: string): number | null {
 
 export async function fakeCf(req: Request): Promise<Response> {
   const url = new URL(req.url);
+  // A user-content host the Worker passed on (route.ts): the origin, echoing what reached it.
+  if (url.hostname.endsWith('.dreamcontext.app')) {
+    return new Response(JSON.stringify({ origin: url.hostname, path: url.pathname, cookie: req.headers.get('cookie'), authorization: req.headers.get('authorization') }), { status: 200, headers: { 'Content-Type': 'application/json', 'x-fake-origin': '1' } });
+  }
   if (url.hostname !== FAKE_CF_HOST) return new Response('fake-cf: unexpected outbound host', { status: 599 });
   const p = url.pathname;
   const m = req.method;

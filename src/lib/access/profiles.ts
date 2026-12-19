@@ -6,8 +6,10 @@
  * room's working folder (a room agent never reads it). A person is a carrier identity
  * (`tg:<userId>` | `slack:<teamId>:<userId>`), a label, a status (`asked` · `allowed` · `silent`)
  * and lines in the owner's own words: a grant ("gelir hariç uygulama metrikleri verilebilir") or a
- * refusal ("gelir verilmez"). The store also holds the data tools the owner ticked for answering
- * people (D9).
+ * refusal ("gelir verilmez"). Since plan izin-domain a person's permission is granted by DOMAIN
+ * (`domains.ts`: Data & analytics, Revenue, Spend, Work & status, Product & docs), each `grant` or
+ * `refusal` (absent = ask); a card never writes a topic line again, old ones stay valid as written.
+ * The store also holds the data tools the owner ticked for answering people (D9).
  *
  * THE one writer is {@link writeAccess}. A change goes through only with a proof: the owner's press
  * on a card (Telegram, presser-checked; the Mac, with the owner key), his captured next private text
@@ -25,6 +27,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readJsonUnder, writeJsonUnder } from '../telegram/config.js';
 import { HIDDEN_CHARS } from '../hidden-chars.js';
+import { isDomainId, type DomainId, type DomainMap } from './domains.js';
 
 export const PERSON_ID_RE = /^(?:tg:\d{1,20}|slack:[TE][A-Z0-9]{2,20}:[UW][A-Z0-9]{2,20})$/;
 /** A project scope, or `global` (a global AI Team member's bot keeps its own people), as Telegram's. */
@@ -35,6 +38,9 @@ export const TOOL_NAME_RE = /^mcp__[a-z0-9_-]{1,40}__[A-Za-z0-9_.-]{1,80}$/;
 /** A line in the owner's words: one sentence, never a page. */
 export const LINE_MAX = 300;
 export const LABEL_MAX = 64;
+/** An agent a person asked: `super` or a member slug, the room carrier's own target name. */
+export const AGENT_TARGET_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const ASKED_MAX = 6;
 
 export type PersonStatus = 'asked' | 'allowed' | 'silent';
 export type LineSource = 'card' | 'typed' | 'page';
@@ -55,9 +61,14 @@ export interface Person {
   lines: AccessLine[];
   /** Where the person was seen (`<room title>` as the carrier shows it), newest first. */
   seen: string[];
+  /** The agents the person wrote to (`super` or a member's slug), newest first. Older files lack it. */
+  asked?: string[];
   since: number;
   /** A Slack user of another workspace (Slack Connect). */
   otherTeam?: true;
+  /** The person's domain states (plan izin-domain C2); absent = ask for every domain. Kept inside
+   *  `people`, so the file's hash covers it. */
+  domains?: DomainMap;
 }
 
 export interface AccessStore {
@@ -97,13 +108,29 @@ function isLine(v: unknown): v is AccessLine {
     && (l.source === 'card' || l.source === 'typed' || l.source === 'page') && typeof l.at === 'number';
 }
 
+/** The domains as the gate reads them: an unknown id (an older or newer binary's) or a bad entry is
+ *  dropped, never adopted and never a tamper (the next write of this binary leaves it out). */
+function cleanDomains(v: unknown): DomainMap | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const out: DomainMap = {};
+  for (const [k, e] of Object.entries(v as Record<string, unknown>)) {
+    const x = e as Record<string, unknown> | null;
+    if (!isDomainId(k) || !x || typeof x !== 'object') continue;
+    if ((x.state !== 'grant' && x.state !== 'refusal') || (x.source !== 'card' && x.source !== 'typed' && x.source !== 'page') || typeof x.at !== 'number') continue;
+    out[k] = { state: x.state, source: x.source, at: x.at };
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 function isPerson(id: string, v: unknown): v is Person {
   const p = v as Record<string, unknown> | null;
   return !!p && p.id === id && PERSON_ID_RE.test(id) && typeof p.label === 'string' && p.label.length <= LABEL_MAX
     && (p.carrier === 'telegram' || p.carrier === 'slack') && (p.status === 'asked' || p.status === 'allowed' || p.status === 'silent')
     && Array.isArray(p.lines) && (p.lines as unknown[]).every(isLine)
     && Array.isArray(p.seen) && (p.seen as unknown[]).every((s) => typeof s === 'string' && s.length <= 80)
-    && typeof p.since === 'number' && (p.otherTeam === undefined || p.otherTeam === true);
+    && (p.asked === undefined || (Array.isArray(p.asked) && (p.asked as unknown[]).every((a) => typeof a === 'string' && AGENT_TARGET_RE.test(a))))
+    && typeof p.since === 'number' && (p.otherTeam === undefined || p.otherTeam === true)
+    && (p.domains === undefined || (!!p.domains && typeof p.domains === 'object' && !Array.isArray(p.domains)));
 }
 
 function isStore(v: unknown): v is AccessStore & { hash?: string } {
@@ -138,6 +165,11 @@ export function readAccess(scope: string, home: string = homedir()): AccessRead 
   const known = written.get(file);
   if (typeof hash !== 'string' || hash !== hashOf(store) || (known !== undefined && known !== hash)) return { store: emptyAccess(), tamper: true };
   if (known === undefined) written.set(file, hash);
+  // AFTER the hash check: only the domains this binary knows, in a well-formed entry, are read.
+  for (const p of Object.values(store.people)) {
+    const d = cleanDomains(p.domains);
+    if (d) p.domains = d; else delete p.domains;
+  }
   return { store, tamper: false };
 }
 
@@ -158,12 +190,14 @@ export type AccessProof =
   | { owner: false; via: 'observed' };
 
 export type AccessChange =
-  | { op: 'seen'; person: string; label: string; carrier: 'telegram' | 'slack'; where: string; otherTeam?: boolean }
+  | { op: 'seen'; person: string; label: string; carrier: 'telegram' | 'slack'; where: string; agent?: string; otherTeam?: boolean }
   | { op: 'add-line'; person: string; kind: 'grant' | 'refusal'; text: string }
   | { op: 'remove-line'; person: string; line: string }
   | { op: 'status'; person: string; status: PersonStatus }
   | { op: 'delete'; person: string }
-  | { op: 'tools'; tools: string[] };
+  | { op: 'tools'; tools: string[] }
+  /** A domain's state (plan izin-domain C2): `ask` clears it. */
+  | { op: 'domain'; person: string; domain: DomainId; state: 'ask' | 'grant' | 'refusal' };
 
 export type AccessWriteResult = { ok: true; store: AccessStore; line?: AccessLine } | { ok: false; error: 'owner_required' | 'not_found' | 'invalid' };
 
@@ -179,6 +213,15 @@ export function widens(store: AccessStore, c: AccessChange): boolean {
     case 'status': return c.status === 'allowed' && store.people[c.person]?.status !== 'allowed';
     case 'delete': return false;
     case 'tools': return c.tools.some((t) => !store.tools.includes(t));
+    case 'domain': {
+      // SG1: a grant widens when it is new OR the person is still `asked` (a grant there allows
+      // them); lifting a refusal widens. A refusal, or clearing a grant, narrows.
+      const p = store.people[c.person];
+      const cur = p?.domains?.[c.domain]?.state;
+      if (c.state === 'grant') return cur !== 'grant' || p?.status === 'asked';
+      if (c.state === 'ask') return cur === 'refusal';
+      return false;
+    }
   }
 }
 
@@ -205,17 +248,20 @@ export function writeAccess(scope: string, change: AccessChange, proof: AccessPr
       if (!PERSON_ID_RE.test(change.person)) return { ok: false, error: 'invalid' };
       const label = cleanLabel(change.label) || change.person;
       const where = cleanLabel(change.where).slice(0, 80);
+      const agent = change.agent && AGENT_TARGET_RE.test(change.agent) ? change.agent : '';
       const p = store.people[change.person];
       if (!p) {
         store.people[change.person] = {
-          id: change.person, label, carrier: change.carrier, status: 'asked', lines: [], seen: where ? [where] : [], since: now,
+          id: change.person, label, carrier: change.carrier, status: 'asked', lines: [], seen: where ? [where] : [],
+          ...(agent ? { asked: [agent] } : {}), since: now,
           ...(change.otherTeam ? { otherTeam: true as const } : {}),
         };
       } else {
-        const same = p.label === label && (!where || p.seen[0] === where);
+        const same = p.label === label && (!where || p.seen[0] === where) && (!agent || p.asked?.[0] === agent);
         if (same) return { ok: true, store };
         p.label = label;
         if (where) p.seen = [where, ...p.seen.filter((s) => s !== where)].slice(0, 6);
+        if (agent) p.asked = [agent, ...(p.asked ?? []).filter((a) => a !== agent)].slice(0, ASKED_MAX);
       }
       break;
     }
@@ -250,6 +296,25 @@ export function writeAccess(scope: string, change: AccessChange, proof: AccessPr
     case 'tools': {
       if (!change.tools.every((t) => TOOL_NAME_RE.test(t))) return { ok: false, error: 'invalid' };
       store.tools = [...new Set(change.tools)].sort();
+      break;
+    }
+    case 'domain': {
+      // SG2: a known domain and one of the three states, nothing else.
+      if (!isDomainId(change.domain) || !['ask', 'grant', 'refusal'].includes(change.state)) return { ok: false, error: 'invalid' };
+      const p = store.people[change.person];
+      if (!p) return { ok: false, error: 'not_found' };
+      const cur = p.domains?.[change.domain];
+      if (change.state === 'ask') {
+        // Idempotent: clearing an absent domain changes nothing.
+        if (!cur) return { ok: true, store };
+        const rest = { ...p.domains };
+        delete rest[change.domain];
+        if (Object.keys(rest).length) p.domains = rest; else delete p.domains;
+      } else {
+        p.domains = { ...p.domains, [change.domain]: { state: change.state, source: proof.via === 'observed' ? 'page' : proof.via, at: now } };
+        // A domain the owner granted is his yes to answering this person at all (as a grant line).
+        if (p.status === 'asked' && change.state === 'grant') p.status = 'allowed';
+      }
       break;
     }
   }

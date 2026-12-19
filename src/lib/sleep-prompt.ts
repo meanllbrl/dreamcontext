@@ -15,30 +15,26 @@ import { isSafeTaskSlug } from './task-backend/local.js';
  */
 
 /**
- * WHICH specialists a sleep cycle dispatches, as one sentence. Every surface that
- * asks for a sleep (the hook's directive, the Sleep buttons, the background
- * dispatcher) states the roster through this clause, so a specialist added or
- * retired changes all of them at once. `tests/unit/sleep-roster-lockstep.test.ts`
- * pins every surface to it. Newline-free: a bare `\n` submits early in readline.
+ * WHICH agent a sleep dispatches, as one phrase (plan hafiza-yeni-yon D10: one coordinator). Every
+ * surface that asks for a sleep (the Sleep buttons, the background dispatcher, the flow line) states
+ * it through this clause, so the roster can never differ between them.
+ * `tests/unit/sleep-roster-lockstep.test.ts` pins every surface to it. Newline-free: a bare `\n`
+ * submits early in readline.
  */
 export const SLEEP_ROSTER_CLAUSE =
-  'sleep-tasks + sleep-state always; sleep-product and sleep-learn only when ' +
-  'their signals fire (sleep-product: knowledge/feature/research signals, or `sleep start` ' +
-  'reports automation output or app findings; sleep-learn: learning is enabled and a thesis is due)';
+  'exactly one sub-agent, sleep-coordinator, which reviews the sleep packet `sleep start` writes ' +
+  'and may hand one oversized item (a PRD rewrite) to one more sub-agent';
 
 /** The consolidation request itself. Mirrored in dashboard/src/lib/sleepAgent.ts. */
 export const SLEEP_AGENT_PROMPT =
-  'Think hard. Run a full dreamcontext memory consolidation ("sleep") for THIS project ' +
-  'now, fully autonomously — do NOT ask any questions. Follow the project\'s dreamcontext ' +
-  'sleep flow: pin the epoch with `dreamcontext sleep start`, reconcile the task / changelog ' +
-  '/ knowledge / feature files to current truth (prefer updating existing entities over ' +
-  'creating new ones), then close the cycle with `dreamcontext sleep done "<one-paragraph ' +
-  'summary>"` (add --product-ran when sleep-product ran) to reset the debt. ' +
-  'I am explicitly requesting the sub-agent fan-out: dispatch ' +
-  `the sleep specialists as PARALLEL sub-agents via the Agent tool (${SLEEP_ROSTER_CLAUSE}), ` +
-  'each on the model `sleep start` prints for it and with the sleep packet paths it prints (the specialists read the packet instead of rebuilding their input), ' +
-  'do NOT run those passes inline in your own ' +
-  'context. When finished, reply with a SHORT Markdown summary of what was consolidated.';
+  'Run a dreamcontext memory consolidation ("sleep") for THIS project now, fully on its own: ' +
+  'never ask a question; anything a person must decide becomes an alert record for them. ' +
+  'Run `dreamcontext sleep start --json`, then dispatch via the Agent tool ' +
+  `${SLEEP_ROSTER_CLAUSE}, ` +
+  'on the model `sleep start` prints for it and with the packet path it prints. I am explicitly ' +
+  'requesting that one sub-agent; do NOT run its review inline in your own context. Then close the ' +
+  'cycle with `dreamcontext sleep done "<one-paragraph summary>"` plus the `--checked` and `--alert` ' +
+  'lines the coordinator returns. When finished, reply with a SHORT Markdown summary of what was consolidated.';
 
 /**
  * The block that makes a cycle safe to run UNATTENDED while the user works.
@@ -64,8 +60,8 @@ export function buildAutoSleepPreamble(handsOffSlugs: string[]): string {
     safe.length > 0
       ? [
           'HANDS-OFF TASKS — the user is working in these RIGHT NOW. Do not edit, log, insert',
-          'into, or re-status them, and pass this list to sleep-tasks in its brief. Report each',
-          'one as "Deferred (hands-off)" instead:',
+          'into, or re-status them, and pass this list to the sleep coordinator in its brief. Report',
+          'each one as "Deferred (hands-off)" instead:',
           ...safe.map((s) => `  - ${s}`),
         ].join('\n')
       : 'HANDS-OFF TASKS: none — no task is currently in play in a foreground session.',

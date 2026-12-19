@@ -12,7 +12,11 @@
  * Block types a later Mac sends that this script does not know are skipped, so new blocks need no
  * reinstall; the script never updates itself (D14).
  */
-import { WIDGET_LIMITS } from './doc.js';
+import { WIDGET_ID_RE, WIDGET_LIMITS } from './doc.js';
+import { AGENT_TINT_HEX, FIGURE_DRAW, FIGURE_FRAME, FIGURE_TONE_HEX } from '../../agents/figure-draw.js';
+
+/** The agent figures and tones the Threads faces draw (static, ours: no answer data reaches it). */
+const FIG_JSON = JSON.stringify({ draw: FIGURE_DRAW, frame: FIGURE_FRAME, tones: FIGURE_TONE_HEX, tints: AGENT_TINT_HEX });
 
 export interface PhoneScriptInput {
   /** `https://<host>`: the App's permanent host (fixed) or the quick tunnel. */
@@ -27,10 +31,34 @@ export interface PhoneScriptInput {
   name: string;
   /** The App key, for the addresses and the cache files' names ([0-9a-f]). */
   appKey: string;
+  /**
+   * The widget an empty Parameter draws: the one the owner pressed "Put on iPhone Home Screen" on.
+   * Absent: the summary address, which answers the first widget that is on.
+   */
+  first?: string;
+  /**
+   * The phone app's fixed address (`https://<host>`): a tap on the widget opens dreamcontext there,
+   * at this widget (`#widgets/w/<appKey>/<id>`), never Scriptable (owner 2026-12-12). Absent (no
+   * fixed address): the widget sets no link of its own.
+   */
+  tap?: string | null;
 }
 
-/** The script's version: the install page records it (D14). */
-export const PHONE_SCRIPT_VERSION = 2 as const;
+/** The script's version: the install page records it (D14). 3 = the copy sets its own tap link
+ *  (`tap`, owner 2026-12-12); an older copy opens Scriptable on a tap and must be added again.
+ *  4 = the agents widget (names, round photos, a tap opens that agent's chat).
+ *  5 = every tap lands signed in (the answer's sign-in grant on each link, `go`). */
+export const PHONE_SCRIPT_VERSION = 5 as const;
+
+/** A tap origin the script takes (else the copy sets no link of its own). */
+const tapTaken = (tap: string | null | undefined): tap is string => typeof tap === 'string' && /^https:\/\/[a-z0-9.-]+(:\d+)?$/.test(tap);
+
+/**
+ * The version an install records for the script it handed out: 3 only when that script really got
+ * the tap link. A copy made on a temporary address has none, so it records 2 and the board tells
+ * the owner to add it again once the fixed address is back (review r2).
+ */
+export const scriptVersionFor = (tap: string | null | undefined): 2 | typeof PHONE_SCRIPT_VERSION => (tapTaken(tap) ? PHONE_SCRIPT_VERSION : 2);
 
 /** The script's name in Scriptable, as the install page tells the owner to save it. */
 export function phoneScriptName(name: string): string {
@@ -42,16 +70,20 @@ export function phoneScript(i: PhoneScriptInput): string {
   if (!/^https:\/\/[a-z0-9.-]+(:\d+)?$/.test(i.origin)) throw new Error('bad widget url');
   if (!/^[A-Za-z0-9_-]{20,128}$/.test(i.key)) throw new Error('bad widget key');
   if (!/^[0-9a-f]{16}$/.test(i.appKey)) throw new Error('bad app key');
+  if (i.first !== undefined && !WIDGET_ID_RE.test(i.first)) throw new Error('bad widget id');
+  const tap = tapTaken(i.tap) ?`${i.tap}/#widgets/w/${i.appKey}/` : '';
   const base = i.fixed ? `${i.origin}/__widget/` : `${i.origin}/w/${i.appKey}/`;
-  const url0 = i.fixed ? `${i.origin}/__widget/summary.json` : `${i.origin}/w/${i.appKey}.json`;
-  const lim = { rows: WIDGET_LIMITS.rowsPerSize, rowsText: WIDGET_LIMITS.rowsPerSizeText };
-  const cfg = JSON.stringify({ base, url0, key: i.key, every: i.every, name: i.name, appKey: i.appKey, lim })
+  const url0 = i.first ? `${base}${i.first}.json` : i.fixed ? `${i.origin}/__widget/summary.json` : `${i.origin}/w/${i.appKey}.json`;
+  const lim = { rows: WIDGET_LIMITS.rowsPerSize, rowsText: WIDGET_LIMITS.rowsPerSizeText, sparkMin: WIDGET_LIMITS.spark.min };
+  // `origin` is a plain string: Scriptable has no URL global, and the insight widget's links are built from it (D12).
+  const cfg = JSON.stringify({ origin: i.origin, base, url0, key: i.key, every: i.every, name: i.name, appKey: i.appKey, first: i.first ?? '', tap, lim })
     .replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   // The comment line takes letters, digits, spaces and . _ - only (a line separator would end it).
   return `// dreamcontext widget: ${phoneScriptName(i.name).replace(/[^\p{L}\p{N} ._-]/gu, '')}
 // Made by dreamcontext on your Mac. It reads this App's widgets from your Mac and nothing else.
 // Each home-screen widget: Edit Widget, Parameter = the widget's name (empty = the first one).
 const CFG = ${cfg};
+const FIG = ${FIG_JSON};
 ${PHONE_BODY}`;
 }
 
@@ -70,7 +102,9 @@ const PARAM = String((typeof args !== 'undefined' && args && args.widgetParamete
 // G1: the Parameter only picks a widget id; anything else makes no request and names no file.
 const BAD_PARAM = PARAM !== '' && !ID_RE.test(PARAM);
 const URL0 = PARAM && !BAD_PARAM ? CFG.base + PARAM + '.json' : CFG.url0;
-const cachePath = fm.joinPath(fm.documentsDirectory(), PARAM && !BAD_PARAM ? 'dc-widget-' + CFG.appKey + '-' + PARAM + '.json' : 'dc-widget-' + CFG.appKey + '.json');
+// The kept copy is per widget: an empty Parameter draws CFG.first when the page named one.
+const WID = PARAM && !BAD_PARAM ? PARAM : (CFG.first || '');
+const cachePath = fm.joinPath(fm.documentsDirectory(), WID ? 'dc-widget-' + CFG.appKey + '-' + WID + '.json' : 'dc-widget-' + CFG.appKey + '.json');
 
 function ago(ms) {
   const m = Math.max(0, Math.round(ms / 60000));
@@ -81,6 +115,27 @@ function ago(ms) {
   return Math.round(h / 24) + ' gün önce';
 }
 
+// A widget's tap opens Safari (iOS never opens the Home Screen web app from a link), and Safari
+// keeps its own cookies: every answer carries a single-use sign-in grant, and a link to the phone
+// address goes through /login?g= with it, so the first tap signs Safari in and lands on the item.
+let GRANT = '';
+const TAP_ORIGIN = (/^https:\/\/[a-z0-9.-]+(:\d+)?/.exec(typeof CFG.tap === 'string' ? CFG.tap : '') || [''])[0];
+function grantOf(r) {
+  try {
+    const h = (r && r.response && r.response.headers) || {};
+    for (const k in h) {
+      if (String(k).toLowerCase() === 'x-dreamcontext-sign-in') { const v = String(h[k]); return /^[A-Za-z0-9_-]{16,128}$/.test(v) ? v : ''; }
+    }
+  } catch (e) { /* no grant */ }
+  return '';
+}
+/** A link to the phone address, signed in when this drawing has a grant; any other link as is. */
+function go(u) {
+  if (!GRANT || !TAP_ORIGIN || typeof u !== 'string') return u;
+  const m = /^(https:\/\/[a-z0-9.-]+(?::\d+)?)\/(#.*)?$/.exec(u);
+  return m && m[1] === TAP_ORIGIN ? m[1] + '/login?g=' + GRANT + (m[2] || '') : u;
+}
+
 async function load() {
   try {
     const r = new Request(URL0);
@@ -89,15 +144,16 @@ async function load() {
     r.timeoutInterval = 10;
     const j = await r.loadJSON();
     const code = r.response ? r.response.statusCode : 0;
+    if (code === 200) GRANT = grantOf(r);
     if (code === 200 && j && j.v === 1) {
       // Only an answer with a summary replaces the kept copy: a "not read yet" or a failed read
       // is drawn over the last good one, never instead of it.
-      if (j.doc) {
+      if (j.doc || j.agents) {
         fm.writeString(cachePath, JSON.stringify(j));
         return { snap: j, live: true, code: code };
       }
       const kept = readCache();
-      if (kept && kept.doc) return { snap: kept, live: true, code: code, error: j.error || null };
+      if (kept && (kept.doc || kept.agents)) return { snap: kept, live: true, code: code, error: j.error || null };
       return { snap: j, live: true, code: code, error: j.error || null };
     }
     return { snap: readCache(), live: false, code: code };
@@ -489,15 +545,361 @@ function drawBlocks(res, family, P, imgs) {
   return w;
 }
 
+// ─── Shared drawing for the agents widget ───
+
+const ORIGIN = (/^https:\/\/[a-z0-9.-]+(:\d+)?/.exec(CFG.base) || [''])[0];
+// A badge's count on red; the "waits on you" mark on orange in onyx ink (white on it is 2.2:1).
+const RED = '#ff3b30', ORANGE = '#ff9f0a', WHITE = '#ffffff', ONYX = '#202023';
+
+/** A circle as a polygon, clockwise (cw) or not: a hole when drawn the other way round a rect. */
+function circlePts(p, cx, cy, r, cw) {
+  const n = 48;
+  for (let i = 0; i <= n; i++) {
+    const a = (cw ? i : n - i) / n * Math.PI * 2;
+    const pt = new Point(cx + r * Math.cos(a), cy + r * Math.sin(a));
+    if (i === 0) p.move(pt); else p.addLine(pt);
+  }
+  p.closeSubpath();
+}
+
+function svgPath(d, map) {
+  const t = String(d).match(/[MLHVQCZ]|-?\d*\.?\d+/g) || [];
+  const p = new Path();
+  let i = 0, x = 0, y = 0, cmd = '';
+  const num = function () { return Number(t[i++]); };
+  while (i < t.length) {
+    if (/[MLHVQCZ]/.test(t[i])) cmd = t[i++];
+    if (cmd === 'M') { x = num(); y = num(); p.move(map(x, y)); cmd = 'L'; }
+    else if (cmd === 'L') { x = num(); y = num(); p.addLine(map(x, y)); }
+    else if (cmd === 'H') { x = num(); p.addLine(map(x, y)); }
+    else if (cmd === 'V') { y = num(); p.addLine(map(x, y)); }
+    else if (cmd === 'Q') { const cx = num(), cy = num(); x = num(); y = num(); p.addQuadCurve(map(x, y), map(cx, cy)); }
+    else if (cmd === 'C') { const ax = num(), ay = num(), bx = num(), by = num(); x = num(); y = num(); p.addCurve(map(x, y), map(ax, ay), map(bx, by)); }
+    else if (cmd === 'Z') { p.closeSubpath(); cmd = ''; }
+    else i++;
+  }
+  return p;
+}
+
+function hhmm(iso) {
+  const d = new Date(Date.parse(iso));
+  if (isNaN(d.getTime())) return '';
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+
+
+// ─── The agents widget (threads-sohbet-listesi C4): quick access to every agent ───
+// No picture here carries a theme colour: a face is a ROUND PNG made on the Mac (its corners real
+// transparency), or initials / a figure on a transparent drawing; text is Color.dynamic.
+
+/** The phone link a face may open (C5's grammar), else the Chats tab. */
+const OPEN_RE = /^#chat\/(global|[A-Za-z0-9._%-]{1,240})\/(super|member\/[a-z0-9-]{1,80})$/;
+function chatLinkOf(open) {
+  return typeof open === 'string' && OPEN_RE.test(open) ? ORIGIN + '/' + open : ORIGIN + '/#chats';
+}
+
+function pngOf(imgs, key) {
+  const uri = key && imgs ? imgs[key] : null;
+  if (typeof uri !== 'string' || uri.indexOf('data:image/png;base64,') !== 0) return null;
+  try { return Image.fromData(Data.fromBase64String(uri.slice(22))); } catch (e) { return null; }
+}
+
+const TINT = FIG.tints.light;
+
+/** A figure on its tone, inside its circle, nothing painted outside it (a bite is a hole). */
+function figureRound(dc, fig, x, y, s) {
+  const tones = FIG.tones.light;
+  const shape = FIG.draw[Math.abs(Number(fig.shape) || 0) % FIG.draw.length];
+  const tone = tones[Math.abs(Number(fig.color) || 0) % tones.length];
+  dc.setFillColor(new Color(tone, 0.28)); dc.fillEllipse(new Rect(x, y, s, s));
+  const inner = s * 0.62, k = inner / FIG.frame[2], ox = x + (s - inner) / 2, oy = y + (s - inner) / 2;
+  const map = function (px, py) { return new Point(ox + (px - FIG.frame[0]) * k, oy + (py - FIG.frame[1]) * k); };
+  const b = shape.b;
+  dc.setFillColor(new Color(tone)); dc.setStrokeColor(new Color(tone));
+  if (b.d) { const p = svgPath(b.d, map); dc.addPath(p); dc.fillPath(); dc.addPath(p); dc.setLineWidth(b.w * k); dc.strokePath(); }
+  else if (b.c) {
+    const c = map(b.c[0], b.c[1]), bt = map(b.bite[0], b.bite[1]);
+    const p = new Path();
+    circlePts(p, c.x, c.y, b.c[2] * k, true);
+    circlePts(p, bt.x, bt.y, b.bite[2] * k, false);
+    dc.addPath(p); dc.fillPath();
+  } else if (b.e) {
+    const p = new Path(), rot = b.e[4] * Math.PI / 180;
+    for (let i = 0; i <= 48; i++) {
+      const a = i / 48 * Math.PI * 2, ex = b.e[2] * Math.cos(a), ey = b.e[3] * Math.sin(a);
+      const pt = map(b.e[0] + ex * Math.cos(rot) - ey * Math.sin(rot), b.e[1] + ex * Math.sin(rot) + ey * Math.cos(rot));
+      if (i === 0) p.move(pt); else p.addLine(pt);
+    }
+    p.closeSubpath(); dc.addPath(p); dc.fillPath();
+  }
+  dc.setFillColor(new Color(WHITE)); dc.setStrokeColor(new Color(WHITE));
+  for (const e of shape.k) {
+    if (e.r) { const p = new Path(); const o = map(e.r[0], e.r[1]); p.addRoundedRect(new Rect(o.x, o.y, e.r[2] * k, e.r[3] * k), e.r[4] * k, e.r[4] * k); dc.addPath(p); dc.fillPath(); }
+    else { dc.addPath(svgPath(e.d, map)); dc.setLineWidth(e.w * k); dc.strokePath(); }
+  }
+}
+
+/** One agent's face: its round picture, else its figure, else initials; its badge top right. */
+function agentImg(a, imgs, S, c, dim) {
+  const dc = new DrawContext(); dc.size = new Size(S, S); dc.opaque = false; dc.respectScreenScale = true;
+  const x0 = (S - c) / 2, y0 = S - c;
+  const look = a.look || {};
+  const pic = pngOf(imgs, look.img);
+  if (pic) dc.drawImageInRect(pic, new Rect(x0, y0, c, c));
+  else if (look.figure && typeof look.figure === 'object') figureRound(dc, look.figure, x0, y0, c);
+  else {
+    dc.setFillColor(new Color(TINT[Math.abs(Number(look.tone) || 0) % TINT.length])); dc.fillEllipse(new Rect(x0, y0, c, c));
+    dc.setTextColor(new Color(WHITE)); dc.setFont(Font.boldRoundedSystemFont(c * 0.4)); dc.setTextAlignedCenter();
+    dc.drawTextInRect(String(look.initials || '?').slice(0, 2), new Rect(x0, y0 + c * 0.27, c, c * 0.5));
+  }
+  if (dim) { dc.setFillColor(new Color('#000000', 0.45)); dc.fillEllipse(new Rect(x0, y0, c, c)); }
+  const n = Math.max(0, Math.floor(Number(a.n) || 0));
+  if (a.asking || n > 0) {
+    const bd = Math.round(c * 0.42), bx = x0 + c - bd * 0.7, by = y0 - bd * 0.3;
+    dc.setFillColor(new Color(a.asking ? ORANGE : RED)); dc.fillEllipse(new Rect(bx, by, bd, bd));
+    const label = a.asking ? '!' : n > 99 ? '99+' : String(n);
+    // The "!" is onyx on the orange (white on it is 2.2:1).
+    dc.setTextColor(new Color(a.asking ? ONYX : WHITE)); dc.setFont(Font.boldRoundedSystemFont(bd * (label.length > 2 ? 0.42 : 0.62))); dc.setTextAlignedCenter();
+    dc.drawTextInRect(label, new Rect(bx, by + bd * (label.length > 2 ? 0.24 : 0.12), bd, bd * 0.8));
+  }
+  return dc.getImage();
+}
+
+/** "+N": the rest of the agents, a link to the Chats list. */
+function moreImg(S, c, text) {
+  const dc = new DrawContext(); dc.size = new Size(S, S); dc.opaque = false; dc.respectScreenScale = true;
+  const x0 = (S - c) / 2, y0 = S - c;
+  dc.setFillColor(new Color('#8e8e93', 0.35)); dc.fillEllipse(new Rect(x0, y0, c, c));
+  dc.setTextColor(new Color(WHITE)); dc.setFont(Font.boldRoundedSystemFont(c * 0.32)); dc.setTextAlignedCenter();
+  dc.drawTextInRect(text, new Rect(x0, y0 + c * 0.3, c, c * 0.5));
+  return dc.getImage();
+}
+
+/** The SMALLEST height iOS gives each family (12/13 mini: small and medium 155 pt, large 345). */
+const AGENTS_MIN_H = { small: 155, medium: 155, large: 345 };
+const AGENTS_NAME_H = 14, AGENTS_FOOT_H = 13;
+
+/**
+ * The ONE place the agents grid is sized: rows of (picture + name), the gaps, the padding and the
+ * "Mac uykuda" footer always add up to no more than the family's smallest height, so no name or
+ * badge is ever clipped. The picture square S keeps room above the face for its badge (c = S - 8).
+ */
+function agentsBox(family, rows, cached) {
+  const H = AGENTS_MIN_H[family] || AGENTS_MIN_H.small;
+  const n = Math.max(1, rows);
+  const padTop = 8, padBottom = cached ? 4 : 8, gap = family === 'large' ? 8 : 4;
+  const foot = cached ? AGENTS_FOOT_H : 0;
+  const room = H - padTop - padBottom - foot - gap * (n - 1);
+  const S = Math.max(24, Math.min(62, Math.floor(room / n - AGENTS_NAME_H)));
+  return { S: S, c: Math.min(52, S - 8), padTop: padTop, padBottom: padBottom, gap: gap, foot: foot, H: H, used: padTop + padBottom + foot + gap * (n - 1) + n * (S + AGENTS_NAME_H) };
+}
+
+/** The agents widget: small 2x2, medium 4x2, large 4x4; only real faces, "+N" past the slots (D4). */
+function agentsLayout(res, family) {
+  const snap = res.snap;
+  const A = snap.agents;
+  const imgs = snap.imgs && typeof snap.imgs === 'object' ? snap.imgs : {};
+  const every = everyOf(snap);
+  const cached = !res.live || !!res.error;
+  const fg = Color.dynamic(new Color('#111111'), new Color('#f2f2f7'));
+  const muted = Color.dynamic(new Color('#6e6e73'), new Color('#98989d'));
+  const w = new ListWidget();
+  w.backgroundColor = Color.dynamic(new Color('#ffffff'), new Color('#1c1c1e'));
+  w.url = go(ORIGIN + '/#chats');
+  const faces = (Array.isArray(A.faces) ? A.faces : []).filter(function (f) { return f && typeof f === 'object'; });
+  if (!faces.length) {
+    w.setPadding(14, 14, 14, 14);
+    w.addSpacer();
+    centered(w, 'No agents yet', Font.semiboldSystemFont(family === 'small' ? 14 : 16), fg);
+    centered(w, 'Hand a project to its agent on your Mac', Font.systemFont(family === 'small' ? 11 : 12), muted);
+    w.addSpacer();
+    w.refreshAfterDate = new Date(Date.now() + every * 60000);
+    return w;
+  }
+  const cols = family === 'small' ? 2 : 4;
+  const slots = family === 'small' ? 4 : family === 'medium' ? 8 : 16;
+  const total = faces.length + Math.max(0, Number(A.more) || 0);
+  const shown = total > slots ? faces.slice(0, slots - 1) : faces.slice(0, slots);
+  const cells = shown.map(function (f) { return { f: f }; });
+  if (total > slots) cells.push({ plus: total - (slots - 1) });
+  const box = agentsBox(family, Math.ceil(cells.length / cols), cached);
+  const c = box.c, S = box.S;
+  const cellW = family === 'small' ? 64 : 74;
+  w.setPadding(box.padTop, 8, box.padBottom, 8);
+  w.addSpacer();
+  for (let r = 0; r * cols < cells.length; r++) {
+    if (r > 0) w.addSpacer(box.gap);
+    const row = w.addStack(); row.layoutHorizontally(); row.topAlignContent();
+    row.addSpacer();
+    cells.slice(r * cols, r * cols + cols).forEach(function (cell, i) {
+      if (i > 0) row.addSpacer(family === 'small' ? 4 : 6);
+      const col = row.addStack(); col.layoutVertically(); col.size = new Size(cellW, 0);
+      const ir = col.addStack(); ir.layoutHorizontally(); ir.addSpacer();
+      const im = ir.addImage(cell.f ? agentImg(cell.f, imgs, S, c, cached) : moreImg(S, c, '+' + cell.plus));
+      im.imageSize = new Size(S, S);
+      ir.addSpacer();
+      const nr = col.addStack(); nr.layoutHorizontally(); nr.addSpacer();
+      const name = nr.addText(cell.f ? String(cell.f.name || '') : 'More');
+      name.font = Font.systemFont(11); name.textColor = cached ? muted : fg; name.lineLimit = 1; name.minimumScaleFactor = 0.8;
+      nr.addSpacer();
+      if (family !== 'small') col.url = go(cell.f ? chatLinkOf(cell.f.open) : ORIGIN + '/#chats');
+    });
+    row.addSpacer();
+  }
+  w.addSpacer();
+  if (cached) {
+    const at = hhmm(snap.fetchedAt);
+    const foot = w.addText(res.code === 404 ? "Mac'te kapalı" : (res.live ? 'Okunamadı' : 'Mac uykuda') + (at ? ' · son bakış ' + at : ''));
+    foot.font = Font.systemFont(10); foot.textColor = muted; foot.lineLimit = 1; foot.centerAlignText();
+  }
+  w.refreshAfterDate = new Date(Date.now() + every * 60000);
+  return w;
+}
+
+// ─── Insight widgets (insight-widget D6, D11, D12) ───
+
+const MONTHS_TR = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
+const SINCE_TR = { daily: 'dünden', weekly: 'geçen hafta', monthly: 'geçen ay' };
+const REF_RE = /^[0-9a-f]{16}$/;
+
+function fmtNum(v) {
+  const n = Number(v);
+  if (!isFinite(n)) return '—';
+  try { return n.toLocaleString(undefined, { maximumFractionDigits: Math.abs(n) < 100 ? 1 : 0 }); } catch (e) { return String(Math.round(n * 10) / 10); }
+}
+
+function dayTr(iso) {
+  const d = new Date(Date.parse(iso));
+  return isNaN(d.getTime()) ? '' : d.getDate() + ' ' + MONTHS_TR[d.getMonth()];
+}
+
+/** The sheet link and the refresh link, only from the install origin and a 16-hex ref; else none. */
+function labLinks(ref) {
+  if (typeof CFG.origin !== 'string' || CFG.origin.indexOf('https://') !== 0 || typeof ref !== 'string' || !REF_RE.test(ref)) return null;
+  const sheet = CFG.origin + '/#widgets/insight/' + ref;
+  return { sheet: sheet, refresh: sheet + '/yenile' };
+}
+
+/** D12: amber when failing, or stale/never and not manual. */
+function labTone(h) {
+  if (h.failing) return 'warn';
+  return h.freshness !== 'fresh' && !h.manual ? 'warn' : 'quiet';
+}
+
+/** The foot: why the copy is old, or the data's state (D6). */
+function labFoot(res, h, project, family) {
+  const snap = res.snap;
+  const at = snap.fetchedAt ? Date.parse(snap.fetchedAt) : NaN;
+  const when = isNaN(at) ? '' : ago(Math.max(0, Date.now() - at));
+  if (res.code === 404) return { text: "Mac'te kapalı" + (when ? ' · son ' + when : ''), tone: 'warn' };
+  if (!res.live) return { text: "Mac'e ulaşılamıyor" + (when ? ' · son ' + when : ''), tone: 'warn' };
+  const dataAgo = typeof h.ageMin === 'number' ? ago(h.ageMin * 60000) : '';
+  if (h.failing) return { text: '⚠ Güncellenemedi' + (h.lastOkAt ? ' · son veri ' + dayTr(h.lastOkAt) : ''), tone: 'warn' };
+  if (h.freshness === 'never') return { text: project, tone: 'muted' };
+  if (h.manual) return { text: 'Elle güncellenir' + (h.lastOkAt ? ' · ' + dayTr(h.lastOkAt) : ''), tone: 'muted' };
+  if (h.freshness === 'stale') return { text: dataAgo + ' güncellendi', tone: 'warn' };
+  return { text: family === 'small' ? dataAgo : [project, dataAgo].filter(Boolean).join(' · '), tone: 'muted' };
+}
+
+function refreshEl(parent, tone, P, url) {
+  const b = parent.addStack(); b.size = new Size(26, 26); b.cornerRadius = 13; b.centerAlignContent();
+  b.backgroundColor = new Color(P.hex(tone === 'warn' ? 'warn' : 'muted'), 0.22);
+  let sym = null;
+  try { sym = SFSymbol.named('arrow.clockwise'); } catch (e) { sym = null; }
+  if (sym && sym.image) { const im = b.addImage(sym.image); im.imageSize = new Size(13, 13); im.tintColor = P.c(tone === 'warn' ? 'warn' : 'muted'); }
+  else { const t = b.addText('↻'); t.font = Font.boldSystemFont(13); t.textColor = P.c(tone === 'warn' ? 'warn' : 'muted'); }
+  if (url) b.url = go(url);
+  return b;
+}
+
+function partsEl(parent, parts, width, P, render) {
+  for (const p of parts) {
+    const row = parent.addStack(); row.layoutHorizontally(); row.size = new Size(width, 0); row.centerAlignContent();
+    const l = row.addText(String(p.label)); l.font = Font.systemFont(12); l.textColor = P.c('muted'); l.lineLimit = 1;
+    row.addSpacer();
+    const share = typeof p.share === 'number' && isFinite(p.share) ? Math.max(0, Math.min(1, p.share)) : null;
+    const v = row.addText(fmtNum(p.value) + (render === 'pie' && share !== null ? ' · %' + Math.round(share * 100) : ''));
+    v.font = Font.semiboldSystemFont(12); v.textColor = P.fg; v.lineLimit = 1;
+    if (share !== null) {
+      parent.addSpacer(2);
+      const track = parent.addStack(); track.layoutHorizontally(); track.size = new Size(width, 4); track.cornerRadius = 2; track.backgroundColor = new Color(P.hex('accent'), P.track);
+      const fill = track.addStack(); fill.size = new Size(Math.max(4, Math.round(width * share)), 4); fill.cornerRadius = 2; fill.backgroundColor = new Color(P.hex('accent'));
+      track.addSpacer();
+    }
+    parent.addSpacer(4);
+  }
+}
+
+/** An insight answer drawn from its raw headline, per size (D11), with its refresh link (D12). */
+function labLayout(res, family, P) {
+  const snap = res.snap;
+  const h = snap.headline;
+  const project = String((snap.app && snap.app.name) || '');
+  const every = everyOf(snap);
+  const small = family === 'small';
+  const tone = labTone(h);
+  const links = labLinks(snap.ref);
+  // A fresh small face has no room for it, and a small widget is one tap target anyway.
+  const showRefresh = !(small && h.freshness === 'fresh' && !h.failing);
+  const w = new ListWidget();
+  P.paint(w);
+  w.setPadding(12, 14, 12, 14);
+  if (links) w.url = go(small && showRefresh && tone === 'warn' ? links.refresh : links.sheet);
+  const head = w.addStack(); head.layoutHorizontally(); head.topAlignContent();
+  const t = head.addText(String(h.title || CFG.name)); t.font = Font.semiboldSystemFont(13); t.textColor = P.c('muted'); t.lineLimit = small ? 1 : 2;
+  head.addSpacer();
+  if (showRefresh && !small) refreshEl(head, tone, P, links ? links.refresh : null);
+  else if (showRefresh && small && tone === 'warn') refreshEl(head, tone, P, null);
+  w.addSpacer(4);
+  if (h.freshness === 'never' || h.value === null || h.value === undefined) {
+    const n = w.addText('Henüz veri yok'); n.font = Font.semiboldSystemFont(small ? 15 : 17); n.textColor = P.fg; n.lineLimit = 1;
+    if (!small) { const s2 = w.addText("Lab bu insight'ı ilk kez çekince burada görünür."); s2.font = Font.systemFont(12); s2.textColor = P.c('muted'); s2.lineLimit = 2; }
+  } else {
+    const pts = (h.points || []).map(Number).filter(function (x) { return isFinite(x); });
+    const spark = pts.length >= CFG.lim.sparkMin ? { points: pts, tone: 'accent' } : null;
+    const row = w.addStack(); row.layoutHorizontally(); row.centerAlignContent();
+    const col = row.addStack(); col.layoutVertically();
+    const fig = col.addStack(); fig.layoutHorizontally();
+    const big = fig.addText(fmtNum(h.value)); big.font = Font.boldRoundedSystemFont(small ? 30 : family === 'large' ? 40 : 34); big.textColor = P.fg; big.minimumScaleFactor = 0.5; big.lineLimit = 1;
+    if (h.unit) { fig.addSpacer(4); const u = fig.addText(String(h.unit)); u.font = Font.mediumSystemFont(small ? 12 : 14); u.textColor = P.c('muted'); u.lineLimit = 1; }
+    if (h.prev !== null && h.prev !== undefined && isFinite(Number(h.prev))) {
+      const d = Number(h.value) - Number(h.prev);
+      const ch = col.addStack(); ch.layoutHorizontally();
+      const arrow = ch.addText((d > 0 ? '▲ ' : d < 0 ? '▼ ' : '= ') + fmtNum(Math.abs(d)));
+      arrow.font = Font.semiboldSystemFont(12); arrow.textColor = P.c(d > 0 ? 'ok' : d < 0 ? 'bad' : 'muted'); arrow.lineLimit = 1;
+      const word = SINCE_TR[h.granularity];
+      if (word) { ch.addSpacer(4); const wd = ch.addText(word); wd.font = Font.systemFont(12); wd.textColor = P.c('muted'); wd.lineLimit = 1; }
+    }
+    if (family === 'medium' && spark) { row.addSpacer(10); sparkEl(row, spark, 130, 56, P); }
+    if (family === 'large') {
+      w.addSpacer(8);
+      const parts = Array.isArray(h.parts) ? h.parts : [];
+      if (parts.length) partsEl(w, parts.slice(0, h.render === 'funnel' ? 9 : 5), 310, P, h.render);
+      else if (spark) sparkEl(w, spark, 310, 110, P);
+    }
+  }
+  w.addSpacer();
+  const f = labFoot(res, h, project, family);
+  if (f.text) { const ft = w.addText(f.text); ft.font = Font.systemFont(10); ft.textColor = P.c(f.tone); ft.lineLimit = 1; }
+  w.refreshAfterDate = new Date(Date.now() + every * 60000);
+  return w;
+}
+
 function draw(res, family, imgs) {
   const snap = res.snap;
   const doc = snap && snap.doc ? snap.doc : null;
-  const P = pal(doc);
+  const P = pal(snap && snap.headline ? null : doc);
   if (BAD_PARAM) return drawNote(P, CFG.name, 'Parametre geçersiz', 'Widget adı: a-z, rakam ve - (ör. kilo)');
+  if (snap && snap.widget && snap.widget.id === 'threads') {
+    // The agents widget (C4). A kept copy from before it (unread posts, no agents) is not drawn.
+    if (snap.agents && typeof snap.agents === 'object') return agentsLayout(res, family);
+    return drawNote(P, 'Agents', res.code === 404 ? "Bu widget Mac'te kapalı" : "Mac'e ulaşılamadı", res.code === 404 ? "Mac'te Widgets'tan yeniden ekle" : 'dreamcontext açık mı?');
+  }
   const sizes = snap && snap.widget && Array.isArray(snap.widget.sizes) ? snap.widget.sizes : null;
   if (snap && sizes && sizes.length && sizes.indexOf(family) < 0) {
     return drawNote(P, String((snap.widget && snap.widget.title) || CFG.name), 'Bu widget ' + (SIZE_TR[family] || family) + ' için değil', sizes.map(function (s) { return SIZE_TR[s] || s; }).join(', '));
   }
+  if (snap && snap.headline && typeof snap.headline === 'object') return labLayout(res, family, P);
   if (doc && Array.isArray(doc.blocks) && doc.blocks.length) return drawBlocks(res, family, P, imgs);
   return drawText(res, family, P);
 }
@@ -511,6 +913,11 @@ if (family !== 'small' && res.snap && res.snap.doc && Array.isArray(res.snap.doc
   }
 }
 const widget = draw(res, family, imgs);
+// A tap opens dreamcontext on the phone at this widget, never Scriptable: a link set here wins over
+// the widget's own "When Interacting" choice, so the owner is never asked (owner 2026-12-12).
+// A face that links somewhere of its own (Threads, an insight) keeps its link.
+const TAP_ID = res.snap && res.snap.widget && ID_RE.test(String(res.snap.widget.id || '')) ? String(res.snap.widget.id) : WID;
+if (!widget.url && typeof CFG.tap === 'string' && CFG.tap.indexOf('https://') === 0) widget.url = go(CFG.tap + (TAP_ID ? encodeURIComponent(TAP_ID) : ''));
 if (config.runsInWidget) Script.setWidget(widget);
 else await widget.presentMedium();
 Script.complete();

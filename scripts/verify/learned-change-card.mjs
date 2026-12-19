@@ -33,12 +33,12 @@ const dc = (...args) => {
 };
 
 const WAIT_TEXT = 'Hocaya giden taslakta sonraya bırakan söz olmaz: önce bakılır, cevap taslağa yazılır.';
-const waitId = /LEARNED (\w{10})/.exec(dc('learn', WAIT_TEXT, '--scope', 'project', '--quote', 'hayır hocaya şuna bakıp yazayım deme zaten önce bak sonra draft ver'))?.[1] ?? '';
+const waitId = /LEARNED (\w{10})/.exec(dc('learn', WAIT_TEXT, '--scope', 'project', '--paths', 'writing/email', '--quote', 'hayır hocaya şuna bakıp yazayım deme zaten önce bak sonra draft ver'))?.[1] ?? '';
 // His shell with no conversation turn: the rule waits for his Tut (proposed), as the card needs.
 
 const OLD = 'Soru kartları azalsın: ajan karar verebildiği yerde soru kartı açmaz, kararı verir ve söyler.';
 const NEW = 'Soru kartları azalsın: ajan karar verebildiği yerde soru kartı açmaz, kararı verir ve söyler; kart yalnız işi gerçekten durduran karar için.';
-const ruleId = /LEARNED (\w{10})/.exec(dc('learn', OLD, '--scope', 'project', '--quote', 'soru kartları azalsın, karar verebildiğin yerde sen ver'))?.[1] ?? '';
+const ruleId = /LEARNED (\w{10})/.exec(dc('learn', OLD, '--scope', 'project', '--paths', 'communication/question', '--quote', 'soru kartları azalsın, karar verebildiğin yerde sen ver'))?.[1] ?? '';
 // His shell with no conversation turn stores a rule waiting for his Tut; this one is in force.
 dc('learn', 'keep', ruleId);
 const base = /^\s+base (\w{12})/m.exec(dc('learn', 'show', ruleId))?.[1] ?? '';

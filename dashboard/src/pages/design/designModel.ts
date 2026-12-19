@@ -47,7 +47,7 @@ export type DeviceSize = 'phone' | 'tablet' | 'desktop';
 export type DesignView =
   | { kind: 'overview'; tab: OverviewTab }
   | { kind: 'flow'; flow: string }
-  /** A flow's board itself (D10 takvim: the flow opens its overview; this is "Open in canvas"). */
+  /** A flow’s underlying board, reached with "Open in canvas". */
   | { kind: 'canvas'; flow: string }
   | { kind: 'screen'; flow: string; key: string }
   | { kind: 'proto'; flow: string; key: string }
@@ -56,8 +56,9 @@ export type DesignView =
   | { kind: 'archive'; slug: string }
   /** Studio's Library (plan studio-video C1): every screen, image and video; Images and Videos are its chips. */
   | { kind: 'library'; filter: LibraryFilter }
-  /** One Studio image or video. */
-  | { kind: 'asset'; slug: string }
+  /** One Studio image or video. `comment`: open at that comment (a sent-comments card's click).
+   *  `folder`: the folder it was opened from (its crumb, C8 studio-yapi); not part of its id. */
+  | { kind: 'asset'; slug: string; comment?: string; folder?: string }
   /** One design: its sections (owner, 2026-12-09). */
   | { kind: 'design'; id: string }
   /** One asset folder: its images and videos. */
@@ -67,6 +68,12 @@ export type LibraryFilter = 'all' | 'screen' | 'image' | 'video';
 const LIBRARY_FILTERS: readonly LibraryFilter[] = ['all', 'screen', 'image', 'video'];
 
 export const OVERVIEW: DesignView = { kind: 'overview', tab: 'flows' };
+
+/** C8 studio-yapi: the folder an image's crumb names: the one it was opened from, else its first; null = none. */
+export function assetCrumbFolder(v: DesignView, folders: readonly string[]): string | null {
+  if (v.kind !== 'asset') return null;
+  return v.folder ?? folders[0] ?? null;
+}
 
 /** The view as the nav focus id (`navigate('design', id)` opens it again). */
 export function viewId(v: DesignView): string {
@@ -80,7 +87,7 @@ export function viewId(v: DesignView): string {
     case 'theme': return 'theme';
     case 'archive': return `archive:${v.slug}`;
     case 'library': return v.filter === 'all' ? 'library' : `library:${v.filter}`;
-    case 'asset': return `asset:${v.slug}`;
+    case 'asset': return v.comment ? `asset:${v.slug}~${v.comment}` : `asset:${v.slug}`;
     case 'design': return `design:${encodeURIComponent(v.id)}`;
     case 'folder': return `folder:${encodeURIComponent(v.name)}`;
   }
@@ -141,6 +148,10 @@ export function parseViewId(id: string | null | undefined): DesignView {
   if (head === 'archive' && SLUG.test(rest)) return { kind: 'archive', slug: rest };
   if (head === 'library' && (at < 0 || (LIBRARY_FILTERS as readonly string[]).includes(rest))) return { kind: 'library', filter: (at < 0 ? 'all' : rest) as LibraryFilter };
   if (head === 'asset' && SLUG.test(rest)) return { kind: 'asset', slug: rest };
+  if (head === 'asset') {
+    const [slug, comment] = rest.split('~');
+    if (SLUG.test(slug) && /^c[0-9a-z]{6,24}$/.test(comment ?? '')) return { kind: 'asset', slug, comment };
+  }
   if (head === 'design' && rest) { const id = safeDecode(rest); if (id) return { kind: 'design', id }; }
   if (head === 'folder' && rest) { const name = safeDecode(rest); if (name) return { kind: 'folder', name }; }
   if (at < 0 && SLUG.test(v)) return { kind: 'flow', flow: v };
@@ -164,6 +175,31 @@ export function flowOf(s: DesignStateDto | undefined, slug: string): StateFlow |
 /** A flow's screens in play order: its groups in order, each by step. */
 export function playOrder(f: StateFlow | undefined): StateScreen[] {
   return f ? f.groups.flatMap((g) => g.screens) : [];
+}
+
+/** Every entry point, including a restored flow link, opens the review directly.
+ * Keep the flow view for empty boards, which still need their canvas action. */
+export function reviewView(state: DesignStateDto | undefined, requested: DesignView): DesignView {
+  if (requested.kind !== 'flow') return requested;
+  const first = playOrder(flowOf(state, requested.flow))[0];
+  return first ? { kind: 'screen', flow: requested.flow, key: first.key } : requested;
+}
+
+/** A flow review spans screen variants, device layouts and themes. Board notes and
+ * comments on a master outside these screens never go into the batch. */
+export function reviewTargets(order: readonly StateScreen[]) {
+  const targets = new Map<string, { screen: StateScreen; size: DeviceSize; theme: 'light' | 'dark' }>();
+  for (const screen of order) {
+    for (const size of DEVICE_SIZES) {
+      const layout = layoutAt(screen, size);
+      if (!layout) continue;
+      for (const id of layout.cardIds) {
+        const theme = layout.cards.find(c => c.id === id)?.theme?.includes('dark') ? 'dark' : 'light';
+        targets.set(id, { screen, size, theme });
+      }
+    }
+  }
+  return targets;
 }
 
 export function screenOf(s: DesignStateDto | undefined, flow: string, key: string): { flow: StateFlow; screen: StateScreen; group: string } | null {
@@ -381,6 +417,7 @@ export const PROTO_BRIDGE = `(function () {
     if (d.type === 'dc-proto-mode') { mode = d.mode === 'comment' ? 'comment' : 'nav'; document.documentElement.style.cursor = mode === 'comment' ? 'crosshair' : ''; }
     else if (d.type === 'dc-proto-flash') flash();
     // C4 takvim: the comment layer over the frame takes the wheel and the finger; it scrolls the page through here.
+    else if (d.type === 'dc-proto-scrollto') { var y = Number(d.y); if (isFinite(y)) window.scrollTo(0, Math.max(0, y)); }
     else if (d.type === 'dc-proto-scrollby') { var dy = Number(d.dy); if (isFinite(dy)) window.scrollBy(0, Math.max(-4000, Math.min(4000, dy))); }
   });
   document.addEventListener('click', function (e) {

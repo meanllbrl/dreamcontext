@@ -124,7 +124,7 @@ beforeEach(async () => {
   tg.addBot(TOKEN, BOT);
   answers = []; calls = []; asks = [];
   mcpKnown = new Map();
-  scopeSays = () => ({ kind: 'info', topic: 'uygulama metrikleri', verdict: 'inside' });
+  scopeSays = () => ({ kind: 'info', topic: 'uygulama metrikleri', verdict: 'inside', domains: ['data'] });
   egressSays = () => ({ pass: true, why: '' });
   hub = new TelegramHub({ home, fetchImpl: tg.fetch, pollTimeoutS: 0, sleep: async () => {}, vaults: () => [{ name: 'acme', contextRoot: root }], openLink: () => {}, injectorWaitMs: 300 });
   rooms = wireTelegramRooms(hub, { exec: fakeExec, brain: (r) => realpathSync(r), memory: async () => '', env: () => ({}), cli: { execPath: process.execPath, entry: join(project, 'cli.js') }, judge, fileRoots: () => [project], isGitIgnored: () => false, mcpServers: () => mcpKnown });
@@ -193,8 +193,8 @@ describe('a new person (criterion 2)', () => {
   it('a press by anyone but the owner, or in a group, answers nothing', async () => {
     tg.push(TOKEN, groupMsg(CAN, 'DAU?'));
     await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
-    press(lastCard(), 'Bu konuda hep', CAN, CAN);
-    press(lastCard(), 'Bu konuda hep', OWNER, GROUP);
+    press(lastCard(), 'Hep cevap ver', CAN, CAN);
+    press(lastCard(), 'Hep cevap ver', OWNER, GROUP);
     await quiet();
     expect(openCards(scope, home)).toHaveLength(1);
     expect(personOf(scope, `tg:${CAN}`, home).person).toMatchObject({ status: 'asked', lines: [] });
@@ -202,17 +202,23 @@ describe('a new person (criterion 2)', () => {
 });
 
 describe('the four choices (criterion 3)', () => {
-  it('"Bu konuda hep cevap ver" saves the topic verbatim and answers', async () => {
+  it('"Hep cevap ver: Veri ve analitik" grants the Data domain, writes no topic line, and answers (plan izin-domain D5)', async () => {
     answers.push({ say: 'DAU dün 1.200.' });
     tg.push(TOKEN, groupMsg(CAN, 'DAU?'));
     await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
-    expect(labelsOf(lastCard())).toEqual(['Bu konuda hep cevap ver', 'Yalnız bu soruya', 'Kendim yazayım', 'Cevap verme']);
-    press(lastCard(), 'Bu konuda hep');
+    expect(labelsOf(lastCard())).toEqual(['Hep cevap ver: Veri ve analitik', 'Yalnız bu soruya', 'Kendim yazayım', 'Cevap verme']);
+    expect(String(lastCard().params.text)).toContain('Domain: Veri ve analitik');
+    expect(String(lastCard().params.text)).not.toContain('uygulama metrikleri');
+    press(lastCard(), 'Hep cevap ver');
     await vi.waitFor(() => expect(groupTexts()).toContain('DAU dün 1.200.'), { timeout: 5000 });
-    expect(personOf(scope, `tg:${CAN}`, home).person).toMatchObject({ status: 'allowed', lines: [expect.objectContaining({ kind: 'grant', text: 'uygulama metrikleri', source: 'card' })] });
-    // The room agent's prompt carried Can's line, fenced.
+    const p = personOf(scope, `tg:${CAN}`, home).person!;
+    expect(p).toMatchObject({ status: 'allowed', lines: [], domains: { data: expect.objectContaining({ state: 'grant', source: 'card' }) } });
+    // The closed copy names what was granted.
+    expect(tg.calls.some((c) => c.method === 'editMessageText' && String(c.params.text).includes('Hep cevap ver: Veri ve analitik'))).toBe(true);
+    // The room agent's prompt carried the Data domain line, fenced, saying Revenue and Spend are not included.
     const sys = calls[0].args[calls[0].args.indexOf('--system-prompt') + 1];
-    expect(sys).toContain('uygulama metrikleri');
+    expect(sys).toContain('Veri ve analitik domainindeki her bilgi verilebilir');
+    expect(sys).toContain('Gelir ve harcama bu domaine dahil değildir');
   });
 
   it('"Kendim yazayım" takes his next private text (not a reply, not a command) verbatim, echoes it, judges again against it', async () => {
@@ -258,23 +264,118 @@ describe('the four choices (criterion 3)', () => {
     await quiet();
     expect(groupTexts().filter((t) => t === 'Sana şu an cevap veremiyorum.')).toHaveLength(1);
     expect(calls).toEqual([]);
-    // A known person outside their lines: "Verme" writes "<topic> verilmez".
+    // A known person outside their lines: "Verme: Gelir" refuses the Revenue domain, writes no line.
     allow(ECE, 'Ece', ['kampanya takvimi']);
-    scopeSays = () => ({ kind: 'info', topic: 'gelir', verdict: 'outside' });
+    scopeSays = () => ({ kind: 'info', topic: 'gelir', verdict: 'outside', domains: ['data.revenue'] });
     tg.push(TOKEN, groupMsg(ECE, 'gelir ne?'));
     await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
-    expect(labelsOf(lastCard())).toEqual(['Bu konuda hep cevap ver', 'Yalnız bu soruya', 'Kendim yazayım', 'Verme']);
+    expect(labelsOf(lastCard())).toEqual(['Hep cevap ver: Gelir', 'Yalnız bu soruya', 'Kendim yazayım', 'Verme: Gelir']);
     expect(String(lastCard().params.text)).toContain('kampanya takvimi');
     press(lastCard(), 'Verme');
     await vi.waitFor(() => expect(groupTexts()).toContain('Bunu paylaşamıyorum.'), { timeout: 5000 });
-    expect(personOf(scope, `tg:${ECE}`, home).person?.lines.map((l) => [l.kind, l.text])).toEqual([['grant', 'kampanya takvimi'], ['refusal', 'gelir verilmez']]);
+    const ece = personOf(scope, `tg:${ECE}`, home).person!;
+    expect(ece.lines.map((l) => [l.kind, l.text])).toEqual([['grant', 'kampanya takvimi']]);
+    expect(ece.domains).toEqual({ 'data.revenue': expect.objectContaining({ state: 'refusal', source: 'card' }) });
+    // The next revenue question is refused by the code gate, with no card, whatever the judge says.
+    scopeSays = () => ({ kind: 'info', topic: 'gelir', verdict: 'inside', domains: ['data.revenue'] });
+    tg.push(TOKEN, groupMsg(ECE, 'peki geçen ayki gelir?'));
+    await vi.waitFor(() => expect(groupTexts().filter((t) => t === 'Bunu paylaşamıyorum.')).toHaveLength(2), { timeout: 5000 });
+    expect(openCards(scope, home)).toHaveLength(0);
   });
 
-  it('a judge that proposed no topic: "Bu konuda hep cevap ver" is not offered', async () => {
+  it('a judge that named no domain: "Hep cevap ver" is not offered, and a known person\'s "Verme" saves nothing', async () => {
     scopeSays = () => { throw new Error('down'); };
     tg.push(TOKEN, groupMsg(CAN, 'DAU?'));
     await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
     expect(labelsOf(lastCard())).toEqual(['Yalnız bu soruya', 'Kendim yazayım', 'Cevap verme']);
+    // `other` only (a named person's e-mail): nothing grantable either.
+    allow(ECE, 'Ece', ['kampanya takvimi']);
+    scopeSays = () => ({ kind: 'info', topic: 'e-postalar', verdict: 'outside', domains: ['other'] });
+    tg.push(TOKEN, groupMsg(ECE, 'Can\'in e-postası ne?'));
+    await vi.waitFor(() => expect(openCards(scope, home, { person: `tg:${ECE}` })).toHaveLength(1), { timeout: 5000 });
+    expect(labelsOf(lastCard())).toEqual(['Yalnız bu soruya', 'Kendim yazayım', 'Verme']);
+    const id = openCards(scope, home, { person: `tg:${ECE}` })[0].id;
+    expect(await rooms.answerCard(scope, id, 'always', 'mac')).toEqual({ ok: false, error: 'stale' });
+    press(lastCard(), 'Verme');
+    await vi.waitFor(() => expect(groupTexts()).toContain('Bunu paylaşamıyorum.'), { timeout: 5000 });
+    const ece = personOf(scope, `tg:${ECE}`, home).person!;
+    expect(ece.lines.map((l) => l.text)).toEqual(['kampanya takvimi']);
+    expect(ece.domains).toBeUndefined();
+  });
+});
+
+describe('permission by domain, never by topic (plan izin-domain criteria 3, 6, 7)', () => {
+  const MUH = 6262;
+  const muh = (text: string): Record<string, unknown> => {
+    const m = groupMsg(MUH, text) as { message: { from: { first_name: string } } };
+    m.message.from.first_name = 'Muhammed';
+    return m;
+  };
+
+  it('«3075 ru fiyatı» asks once; after Always, «3075 he fiyatı» and a funnel question are answered with no card; revenue still asks', async () => {
+    // The judge never sees a domain grant: it says `outside` for every Data question after the grant.
+    scopeSays = (a) => {
+      if (/geliri/.test(a.words)) return { kind: 'info', topic: 'gelir', verdict: 'inside', domains: ['data.revenue'] };
+      return { kind: 'info', topic: /ru fiyat/.test(a.words) ? '3075 ru fiyatının durumu' : 'başka bir ürün', verdict: 'outside', domains: ['data'] };
+    };
+    answers.push({ say: '3075 ru 4,99 $.' }, { say: '3075 he 3,99 $.' }, { say: 'Dönüşüm %3,1.' });
+    tg.push(TOKEN, muh('3075 ru fiyatı nasıl?'));
+    await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
+    expect(String(lastCard().params.text)).toContain('Domain: Veri ve analitik');
+    press(lastCard(), 'Hep cevap ver: Veri ve analitik');
+    await vi.waitFor(() => expect(groupTexts()).toContain('3075 ru 4,99 $.'), { timeout: 5000 });
+    const cardsBefore = tg.calls.filter((c) => c.method === 'sendMessage' && c.params.reply_markup && Number(c.params.chat_id) === OWNER).length;
+    tg.push(TOKEN, muh('3075 he fiyatı nedir'));
+    await vi.waitFor(() => expect(groupTexts()).toContain('3075 he 3,99 $.'), { timeout: 5000 });
+    tg.push(TOKEN, muh('3075 ru funnel dönüşümü?'));
+    await vi.waitFor(() => expect(groupTexts()).toContain('Dönüşüm %3,1.'), { timeout: 5000 });
+    // Neither an access card nor a draft card for the two Data questions.
+    expect(readCards(scope, home).filter((c) => !c.answered)).toEqual([]);
+    expect(tg.calls.filter((c) => c.method === 'sendMessage' && c.params.reply_markup && Number(c.params.chat_id) === OWNER)).toHaveLength(cardsBefore);
+    // The scope judge read no domain grant (D9); the egress judge read the Data line (D10).
+    const scopes = asks.filter((a) => a.judge === 'scope').map((a) => (a.ask as ScopeAsk).lines);
+    for (const l of scopes) expect(JSON.stringify(l)).not.toContain('Veri ve analitik');
+    const eg = asks.filter((a) => a.judge === 'egress').pop()!.ask as EgressAsk;
+    expect(eg.lines[0]).toMatchObject({ kind: 'grant', text: expect.stringContaining('Veri ve analitik domainindeki') });
+    // Revenue is its own domain: even the judge's `inside` does not answer it (no grant line to read).
+    tg.push(TOKEN, muh('3075 ru geliri ne?'));
+    await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
+    expect(labelsOf(lastCard())).toEqual(['Hep cevap ver: Gelir', 'Yalnız bu soruya', 'Kendim yazayım', 'Verme: Gelir']);
+    expect(openCards(scope, home)[0].domains).toEqual(['data.revenue']);
+    // Nothing ever wrote a line for Muhammed.
+    expect(personOf(scope, `tg:${MUH}`, home).person?.lines).toEqual([]);
+  });
+
+  it('"Yalnız bu soruya" and "Kendim yazayım" write no domain; only the typed sentence is saved', async () => {
+    scopeSays = (a) => ({ kind: 'info', topic: 'fiyat', verdict: a.lines.some((l) => l.text === '3075 fiyatları verilebilir') ? 'inside' : 'outside', domains: ['data'] });
+    answers.push({ say: 'Bir kez.' }, { say: 'Yazdığın kuralla.' });
+    tg.push(TOKEN, muh('3075 ru fiyatı?'));
+    await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
+    press(lastCard(), 'Yalnız bu soruya');
+    await vi.waitFor(() => expect(groupTexts()).toContain('Bir kez.'), { timeout: 5000 });
+    expect(personOf(scope, `tg:${MUH}`, home).person).toMatchObject({ lines: [] });
+    expect(personOf(scope, `tg:${MUH}`, home).person?.domains).toBeUndefined();
+    tg.push(TOKEN, muh('3075 he fiyatı?'));
+    await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
+    const id = openCards(scope, home)[0].id;
+    expect(await rooms.answerCard(scope, id, 'typed', 'mac', '3075 fiyatları verilebilir')).toMatchObject({ ok: true });
+    await vi.waitFor(() => expect(groupTexts()).toContain('Yazdığın kuralla.'), { timeout: 5000 });
+    const p = personOf(scope, `tg:${MUH}`, home).person!;
+    expect(p.lines).toEqual([expect.objectContaining({ kind: 'grant', text: '3075 fiyatları verilebilir', source: 'typed' })]);
+    expect(p.domains).toBeUndefined();
+  });
+
+  it('an old topic line keeps answering as before and is never turned into a domain (D6)', async () => {
+    writeAccess(scope, { op: 'seen', person: `tg:${MUH}`, label: 'Muhammed', carrier: 'telegram', where: 'Ürün ekibi' }, { owner: false, via: 'observed' }, home);
+    expect(writeAccess(scope, { op: 'add-line', person: `tg:${MUH}`, kind: 'grant', text: '3075 ru fiyatının durumu' }, { owner: true, via: 'card' }, home).ok).toBe(true);
+    scopeSays = (a) => ({ kind: 'info', topic: 'fiyat', verdict: a.lines.some((l) => l.text === '3075 ru fiyatının durumu') ? 'inside' : 'outside', domains: ['data'] });
+    answers.push({ say: 'Hâlâ 4,99 $.' });
+    tg.push(TOKEN, muh('3075 ru fiyatı değişti mi?'));
+    await vi.waitFor(() => expect(groupTexts()).toContain('Hâlâ 4,99 $.'), { timeout: 5000 });
+    expect(openCards(scope, home)).toEqual([]);
+    const p = personOf(scope, `tg:${MUH}`, home).person!;
+    expect(p.lines.map((l) => [l.text, l.source])).toEqual([['3075 ru fiyatının durumu', 'card']]);
+    expect(p.domains).toBeUndefined();
   });
 });
 
@@ -357,8 +458,32 @@ describe('G0 and G1b: a member\'s request (criteria 4, 5)', () => {
     expect(await rooms.say({ root, superId: 'main' }, id, `Rapor hazır. ${REVENUE}`)).toEqual({ ok: true, group: 'Ürün ekibi', pendingReview: true });
     for (const t of groupTexts()) expect(t).not.toContain('12.400');
     expect(openCards(scope, home, { card: 'draft' })[0]).toMatchObject({ requestId: id, draft: `Rapor hazır. ${REVENUE}` });
-    // Said once: the request is closed.
-    expect(await rooms.say({ root, superId: 'main' }, id, 'tekrar')).toMatchObject({ ok: false, error: 'already_said' });
+    // Its result waits on the owner's draft card: no follow-up gets around it.
+    expect(await rooms.say({ root, superId: 'main' }, id, 'Bitti, rapor kanalda.')).toMatchObject({ ok: false, error: 'already_said' });
+    expect(groupTexts()).not.toContain('Bitti, rapor kanalda.');
+  });
+
+  it('the same follow-up retried is refused before the egress judge: no second post, no draft card', async () => {
+    const sent = superListens();
+    const id = await approvedRequest(sent);
+    expect(await rooms.say({ root, superId: 'main' }, id, 'Rapor hazır.')).toMatchObject({ ok: true });
+    expect(await rooms.say({ root, superId: 'main' }, id, 'Bitti, kanala koydum.')).toMatchObject({ ok: true });
+    // The retry: the judge would now fail (the request's words are gone), but it is never asked.
+    egressSays = () => { throw new Error('the judge must not run for a retried say'); };
+    expect(await rooms.say({ root, superId: 'main' }, id, 'Bitti, kanala koydum.')).toMatchObject({ ok: false, error: 'already_said' });
+    expect(openCards(scope, home, { card: 'draft' })).toHaveLength(0);
+    expect(groupTexts().filter((t) => t === 'Bitti, kanala koydum.')).toHaveLength(1);
+  });
+
+  it('a say that opened a draft, retried, opens no second draft', async () => {
+    const sent = superListens();
+    const id = await approvedRequest(sent);
+    egressSays = revenueFails;
+    expect(await rooms.say({ root, superId: 'main' }, id, `Rapor hazır. ${REVENUE}`)).toMatchObject({ ok: true, pendingReview: true });
+    press(lastCard(), 'Gönder');
+    await vi.waitFor(() => expect(groupTexts()).toContain(`Rapor hazır. ${REVENUE}`), { timeout: 5000 });
+    expect(await rooms.say({ root, superId: 'main' }, id, `Rapor hazır. ${REVENUE}`)).toMatchObject({ ok: false, error: 'already_said' });
+    expect(openCards(scope, home, { card: 'draft' })).toHaveLength(0);
   });
 
   it('a file on a non-own request always opens a draft, even when the text passes', async () => {

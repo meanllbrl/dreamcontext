@@ -28,6 +28,21 @@ export function chatToolFor(claudeId: string): ChatTool {
   return bindings.get(claudeId) ?? '';
 }
 
+/** Super conversations whose wanted tool cannot lead a Super, so they started on the default
+ *  tool (plan codex-her-yerde D12): the pane draws one grey line. Keyed like the bindings. */
+const cannotLead = new Set<string>();
+
+/** Record (or clear) that `claudeId`'s Super started on the default tool because its own cannot lead. */
+export function noteSuperCannotLead(claudeId: string, yes: boolean): void {
+  if (yes) cannotLead.add(claudeId);
+  else cannotLead.delete(claudeId);
+}
+
+/** Whether `claudeId`'s Super started on the default tool because its own cannot lead. */
+export function superCannotLead(claudeId: string): boolean {
+  return cannotLead.has(claudeId);
+}
+
 /** The `&tool=` URL part for `claudeId` ('' for Claude, so a Claude URL stays byte-identical). */
 export function chatToolParam(claudeId: string): string {
   const tool = chatToolFor(claudeId);

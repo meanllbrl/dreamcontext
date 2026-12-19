@@ -149,6 +149,31 @@ export function callFolder(cfg) {
   return d;
 }
 
+/**
+ * The `~/.claude/projects/<slug>` folder Claude Code opens for a call run in `cwdReal` (its slug
+ * rule: every character outside [A-Za-z0-9] becomes '-'), or null. Mirrors claudeProjectDirOf in
+ * scripts/memory-eval/lib.ts (bench-cleanup.test.ts keeps them equal).
+ */
+export function claudeProjectDirOf(cwdReal, env) {
+  const cfgDir = env?.CLAUDE_CONFIG_DIR || (env?.HOME ? join(env.HOME, '.claude') : null);
+  if (!cfgDir || !cwdReal) return null;
+  return join(cfgDir, 'projects', cwdReal.replace(/[^A-Za-z0-9]/g, '-'));
+}
+
+/**
+ * Remove the projects folder Claude Code left for this call (plan yeniden-indirme-kok C9): only a
+ * folder whose name carries `prefix` and whose real path sits inside the projects base. 15,054 of
+ * these had piled up on the owner's Mac and every transcript miss probed them all.
+ */
+export function removeCallProjectDir(cwdReal, env, prefix) {
+  const dir = claudeProjectDirOf(cwdReal, env);
+  if (!dir || !dir.split('/').pop().includes(prefix)) return false;
+  let baseReal; let dirReal;
+  try { baseReal = realpathSync(dirname(dir)); dirReal = realpathSync(dir); } catch { return false; }
+  if (!dirReal.startsWith(`${baseReal}/`) || dirname(dirReal) !== baseReal) return false;
+  try { rmSync(dirReal, { recursive: true, force: true }); return true; } catch { return false; }
+}
+
 /** The forwarded call's environment: the allowlist only. */
 export function callEnv(cfg) {
   const env = { PATH: cfg.realPath || '/usr/bin:/bin', HOME: cfg.realHome };
@@ -240,7 +265,10 @@ async function main() {
       outcome: outcome ?? (code === 0 && !u.isError ? 'answered' : 'failed'),
     });
     rmSync(pending, { force: true });
+    let cwdReal = null;
+    try { cwdReal = realpathSync(cwd); } catch { /* already gone */ }
     rmSync(cwd, { recursive: true, force: true });
+    if (cwdReal) removeCallProjectDir(cwdReal, callEnv(cfg), 'memory-bench-shim-');
   };
   for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
     process.on(sig, () => {

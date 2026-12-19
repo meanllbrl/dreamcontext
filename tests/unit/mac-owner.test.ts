@@ -166,9 +166,13 @@ describe('every owner input on the Mac passes the one call; nothing released lat
     expect(commit.match(/noteOwnerWrote\(/g)).toHaveLength(1);
     // Nothing but a refused send (an unattached picture, resim-ulasmadi), one that waits for an upload
     // and submits again, a disconnected box or an empty message returns before it (whatever it
-    // returns; the voice message's `done` helper is its own function, not a way out).
+    // returns; the voice message's `done` helper is its own function, not a way out). The fifth is
+    // a box held for a voice chip's words (9e819be59): holdIfVoicePending makes the call itself.
     const before = commit.slice(0, called);
-    expect(before.match(/\breturn\b[^;]*;/g)?.filter((r) => r !== 'return ok;')).toHaveLength(4);
+    expect(before.match(/\breturn\b[^;]*;/g)?.filter((r) => r !== 'return ok;')).toHaveLength(5);
+    expect(before).toContain('if (!voiceOnly && holdIfVoicePending()) return true;');
+    const hold = composer.slice(composer.indexOf('  const holdIfVoicePending = (): boolean => {'), composer.indexOf('\n  const commit = (mode: SubmitMode'));
+    expect(hold).toMatch(/noteOwnerWrote\(\);[\s\S]*return true;\s*\};/);
   });
 
   it('path 1, ⏎ while a card is open: the refused steer queues it, after the call', () => {
@@ -201,7 +205,13 @@ describe('every owner input on the Mac passes the one call; nothing released lat
   });
 
   it('must not count: nothing the server releases (a held or queued turn, a Telegram turn) raises it; only the gate does', () => {
-    expect(read('src/server/routes/agent-chat.ts')).not.toMatch(/noteOwnerAtMac|noteMacOwnerInput|back-at-mac/);
+    const chat = read('src/server/routes/agent-chat.ts');
+    expect(chat).not.toMatch(/noteOwnerAtMac|noteMacOwnerInput/);
+    // The one thing the chat route takes from back-at-mac (owner 2026-12-11): his words from the
+    // PHONE APP, proven by the classifier (his phone's mark), never a turn the server releases.
+    expect(chat.match(/^import .*back-at-mac.*$/gm)).toEqual([`import { isOwnerWords, noteOwnerOnPhone } from '../../lib/telegram/back-at-mac.js';`]);
+    expect(chat.match(/noteOwnerOnPhone\(/g)).toHaveLength(1);
+    expect(chat).toMatch(/if \(source\.writes && source\.via === 'phone' && isOwnerWords\(text\)\) noteOwnerOnPhone\(\);/);
     expect(read('src/server/telegram/hub.ts')).not.toMatch(/noteOwnerAtMac\(|noteMacOwnerInput/);
     expect(read('src/server/routes/automations.ts').match(/noteOwnerAtMac\(/g)).toBeNull();
     const index = read('src/server/index.ts');

@@ -4,6 +4,8 @@ import { agentFileUrl } from '../../../api/client';
 import { useApi, useVaultId } from '../../../context/VaultContext';
 import { FileActions } from './FileActions';
 import { revealPath } from './chatEntities';
+import { PdfPages } from './PdfPages';
+import { isTouchPhone } from '../../../lib/noPagePinch';
 
 /**
  * A PDF named in the transcript, opened AT FULL WINDOW — the same gesture an image gets, and
@@ -24,6 +26,11 @@ import { revealPath } from './chatEntities';
  * to the honest thing: "this window can't display it" plus the button that hands it to the
  * app that can. That button is never absent, in any state, on purpose.
  *
+ * A TOUCH PHONE is the exception (owner 2026-12-18, an iPhone screen recording): iOS WebKit has
+ * no viewer inside a frame, only a flat picture of the document at its natural size, so there the
+ * pages are drawn by `PdfPages` (pdf.js, loaded only then): fit to width, native scroll, its own
+ * pinch zoom. Its bundle cost lands on the phone alone.
+ *
  * EMBEDDED (`embedded`): the same probe, states and buttons drawn INLINE in whatever contains
  * it — the board's side panel, the wiki card's in-card reader — instead of portalled over the
  * window. Nothing window-wide happens then: the page behind is not scroll-locked, focus is not
@@ -41,6 +48,15 @@ import { revealPath } from './chatEntities';
 function engineRendersPdf(): boolean {
   const flag = (navigator as Navigator & { pdfViewerEnabled?: boolean }).pdfViewerEnabled;
   return flag !== false;
+}
+
+/** A touch phone draws the pages itself (`PdfPages`): iOS WebKit has no viewer inside a frame and
+ *  shows a PDF there as one flat picture at its natural size (cut off, the rest unreachable, a
+ *  pinch zooming the whole app). The Mac and desktop browsers keep the engine's real viewer. */
+function drawsPagesItself(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const coarse = typeof window !== 'undefined' && !!window.matchMedia?.('(hover: none) and (pointer: coarse)').matches;
+  return isTouchPhone(navigator, coarse);
 }
 
 type Probe =
@@ -73,6 +89,7 @@ export function PdfViewer({
   const [probe, setProbe] = useState<Probe>({ state: 'checking' });
   const [granting, setGranting] = useState(false);
   const src = srcOverride ?? agentFileUrl(vault, path, { raw: true });
+  const [ownPages] = useState(drawsPagesItself);
 
   // Ask the endpoint BEFORE embedding. An `<iframe>`/`<object>` reports nothing useful when it
   // fails — no status, no reason — so a file that merely needs consent would render as a blank
@@ -146,12 +163,13 @@ export function PdfViewer({
     ).finally(() => setGranting(false));
   };
 
-  const canEmbed = probe.state === 'ok' && engineRendersPdf();
+  const canEmbed = probe.state === 'ok' && !ownPages && engineRendersPdf();
+  const canDraw = probe.state === 'ok' && ownPages;
 
   const viewer = (
     <div
       ref={rootRef}
-      className={embedded ? 'pdf-viewer pdf-viewer--embedded' : 'pdf-viewer'}
+      className={`${embedded ? 'pdf-viewer pdf-viewer--embedded' : 'pdf-viewer'}${ownPages ? ' pdf-viewer--pages' : ''}`}
       role={embedded ? 'region' : 'dialog'}
       aria-modal={embedded ? undefined : true}
       aria-label={label || path}
@@ -162,14 +180,14 @@ export function PdfViewer({
           <div className="pdf-viewer-head">
             <div className="pdf-viewer-head-text">
               <span className="pdf-viewer-name">{label || path.split('/').pop()}</span>
-              <span className="pdf-viewer-path" title={path}>{path}</span>
+              {!ownPages && <span className="pdf-viewer-path" title={path}>{path}</span>}
             </div>
             {onClose && (
-              <button type="button" className="pdf-viewer-close" onClick={onClose} aria-label="Close" title="Close">✕</button>
+              <button type="button" className="pdf-viewer-close" onClick={onClose} aria-label="Close" title="Close" data-haptic="light">✕</button>
             )}
           </div>
 
-          <FileActions path={path} className="pdf-viewer-actions" />
+          <FileActions path={path} className="pdf-viewer-actions" compact={ownPages} />
         </>
       )}
 
@@ -196,7 +214,11 @@ export function PdfViewer({
           </div>
         )}
 
-        {probe.state === 'ok' && !canEmbed && (
+        {canDraw && (
+          <PdfPages key={src} src={src} label={label || path} onError={(message) => setProbe({ state: 'missing', message })} />
+        )}
+
+        {probe.state === 'ok' && !canEmbed && !canDraw && (
           <div className="pdf-viewer-stage-actions">
             <p className="pdf-viewer-status">
               This window can’t display PDFs. Use “Open on computer” {embedded ? 'below' : 'above'} to read it in

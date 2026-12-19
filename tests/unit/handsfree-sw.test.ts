@@ -3,10 +3,13 @@
 import { describe, it, expect } from 'vitest';
 import { runInNewContext } from 'node:vm';
 import {
+  ASSET_CACHE,
+  ASSET_CACHE_MAX,
   ATTEMPT_TIMEOUTS_MS,
   OFFLINE_PATH,
   SURFACE_HEADER,
   serviceWorkerSource,
+  swCachesAsset,
   swDecide,
   swIntercepts,
   swLandingUrl,
@@ -63,10 +66,11 @@ describe('swIntercepts', () => {
 
 // ─── The generated script, run for real ─────────────────────────────────────
 
-interface FakeRes { status: number; ok: boolean; type: string; headers: { get(n: string): string | null }; tag: string }
+interface FakeRes { status: number; ok: boolean; type: string; headers: { get(n: string): string | null }; tag: string; clone(): FakeRes }
 function res(status: number, ours: boolean, tag = ''): FakeRes {
   const h: Record<string, string> = ours ? { [SURFACE_HEADER.toLowerCase()]: 'mac' } : {};
-  return { status, ok: status >= 200 && status < 300, type: 'basic', headers: { get: (n) => h[n.toLowerCase()] ?? null }, tag };
+  const r: FakeRes = { status, ok: status >= 200 && status < 300, type: 'basic', headers: { get: (n) => h[n.toLowerCase()] ?? null }, tag, clone: () => ({ ...r, tag: `${tag}#copy` }) };
+  return r;
 }
 
 function loadWorker(script: Array<FakeRes | 'throw'>) {
@@ -75,14 +79,17 @@ function loadWorker(script: Array<FakeRes | 'throw'>) {
   const store = new Map<string, Map<string, FakeRes>>();
   let i = 0;
   const offlineRes = res(200, true, 'offline-page');
+  const preload = { on: 0 };
   const sandbox = {
     self: {
       addEventListener: (n: string, fn: (e: unknown) => void) => { handlers[n] = fn; },
       skipWaiting: () => undefined,
       clients: { claim: async () => undefined },
       location: { origin: 'https://phone.example.com' },
+      registration: { navigationPreload: { enable: async () => { preload.on++; } } },
     },
-    fetch: async (url: string, init: never) => {
+    fetch: async (req: string | { url: string }, init: never) => {
+      const url = typeof req === 'string' ? req : req.url;
       calls.push({ url, init });
       if (url === OFFLINE_PATH) return offlineRes;
       const next = script[Math.min(i++, script.length - 1)];
@@ -93,7 +100,12 @@ function loadWorker(script: Array<FakeRes | 'throw'>) {
       open: async (name: string) => {
         if (!store.has(name)) store.set(name, new Map());
         const c = store.get(name)!;
-        return { put: async (k: string, v: FakeRes) => { c.set(k, v); } };
+        return {
+          put: async (k: string, v: FakeRes) => { c.set(k, v); },
+          match: async (k: string) => c.get(k) ?? undefined,
+          keys: async () => [...c.keys()],
+          delete: async (k: string) => c.delete(k),
+        };
       },
       match: async (k: string, o?: { cacheName?: string }) => (o?.cacheName ? store.get(o.cacheName)?.get(k) : undefined) ?? null,
       keys: async () => [...store.keys()],
@@ -106,7 +118,7 @@ function loadWorker(script: Array<FakeRes | 'throw'>) {
     URL,
   };
   runInNewContext(serviceWorkerSource('testver'), sandbox);
-  return { handlers, calls, store };
+  return { handlers, calls, store, preload };
 }
 
 async function install(w: ReturnType<typeof loadWorker>) {
@@ -115,10 +127,10 @@ async function install(w: ReturnType<typeof loadWorker>) {
   await p;
 }
 
-async function navigate(w: ReturnType<typeof loadWorker>, path = '/', mode = 'navigate'): Promise<FakeRes | null> {
+async function navigate(w: ReturnType<typeof loadWorker>, path = '/', mode = 'navigate', method = 'GET', preloadResponse?: Promise<FakeRes | undefined>): Promise<FakeRes | null> {
   let out: Promise<FakeRes> | null = null;
-  const request = { mode, url: `https://phone.example.com${path}`, headers: { get: (n: string) => (n.toLowerCase() === 'accept' ? 'text/html' : null) } };
-  w.handlers.fetch({ request, respondWith: (p: Promise<FakeRes>) => { out = p; } });
+  const request = { mode, method, url: `https://phone.example.com${path}`, headers: { get: (n: string) => (n.toLowerCase() === 'accept' ? 'text/html' : null) } };
+  w.handlers.fetch({ request, preloadResponse, respondWith: (p: Promise<FakeRes>) => { out = p; } });
   return out ? await out : null;
 }
 
@@ -189,6 +201,46 @@ describe('the generated service worker', () => {
     expect((await navigate(on, '/login?t=abcdefghijklmnop'))?.tag).toBe('login-page');
   });
 
+  it('the navigation preload is the first try: our answer is used with no fetch of its own (F1)', async () => {
+    const w = loadWorker([res(200, true, 'fetched')]);
+    await install(w);
+    const before = w.calls.length;
+    expect((await navigate(w, '/', 'navigate', 'GET', Promise.resolve(res(200, true, 'preloaded'))))?.tag).toBe('preloaded');
+    expect(w.calls.length - before).toBe(0);
+  });
+
+  it('a preload that fails or sees the edge is judged like any first try: retried, then the offline page', async () => {
+    const ok = loadWorker([res(200, true, 'app')]);
+    await install(ok);
+    let before = ok.calls.length;
+    expect((await navigate(ok, '/', 'navigate', 'GET', Promise.reject(new TypeError('network'))))?.tag).toBe('app');
+    expect(ok.calls.length - before).toBe(1);
+    const off = loadWorker([res(530, false), res(530, false)]);
+    await install(off);
+    before = off.calls.length;
+    expect((await navigate(off, '/', 'navigate', 'GET', Promise.resolve(res(530, false))))?.tag).toBe('offline-page');
+    expect(off.calls.length - before).toBe(2);
+  });
+
+  it('a preload the browser never made (resolves undefined) is no try: one fetch, no retry wait (r1 frontend)', async () => {
+    const w = loadWorker([res(200, true, 'fetched')]);
+    await install(w);
+    const before = w.calls.length;
+    const t0 = Date.now();
+    expect((await navigate(w, '/', 'navigate', 'GET', Promise.resolve(undefined)))?.tag).toBe('fetched');
+    expect(w.calls.length - before).toBe(1);
+    expect(Date.now() - t0).toBeLessThan(300);
+  });
+
+  it('turns the navigation preload on at activate, where the browser has it', async () => {
+    const w = loadWorker([res(200, true)]);
+    await install(w);
+    let p: Promise<unknown> = Promise.resolve();
+    w.handlers.activate({ waitUntil: (x: Promise<unknown>) => { p = x; } });
+    await p;
+    expect(w.preload.on).toBe(1);
+  });
+
   it('never touches /api or a non-navigation', async () => {
     const w = loadWorker([res(404, false)]);
     expect(await navigate(w, '/api/health')).toBeNull();
@@ -197,9 +249,84 @@ describe('the generated service worker', () => {
   });
 });
 
+// ─── Hashed build files, cache-first (telefon-premium-cita C2) ─────────────────
+
+describe('swCachesAsset', () => {
+  const o = 'https://phone.example.com';
+  it('takes only same-origin GETs of content-hashed build files', () => {
+    for (const p of ['/assets/index-C8HHgT57.js', '/assets/AiTeamPage-BnqLMoYD.css', '/assets/inter-latin-Ab_c-123.woff2', '/assets/logo-DXVWqjIc.svg']) {
+      expect(swCachesAsset('GET', `${o}${p}`, o), p).toBe(true);
+    }
+    for (const p of ['/assets/x.js', '/assets/index.js', '/assets/clip-C8HHgT57.mp4', '/assets/a-C8HHgT57.js?v=1', '/assets/sub/a-C8HHgT57.js', '/', '/login?t=abc', '/api/health', '/handsfree-sw.js', '/splash/a.png']) {
+      expect(swCachesAsset('GET', `${o}${p}`, o), p).toBe(false);
+    }
+    expect(swCachesAsset('POST', `${o}/assets/index-C8HHgT57.js`, o)).toBe(false);
+    expect(swCachesAsset('GET', 'https://elsewhere.example/assets/index-C8HHgT57.js', o)).toBe(false);
+  });
+});
+
+describe('the generated service worker: build files', () => {
+  const A = '/assets/index-C8HHgT57.js';
+  const full = `https://phone.example.com${A}`;
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  it('fetches a miss once, keeps the Mac\'s own 200 and serves the re-open from the cache', async () => {
+    const w = loadWorker([res(200, true, 'build')]);
+    expect((await navigate(w, A, 'no-cors'))?.tag).toBe('build');
+    await flush();
+    expect(w.store.get(ASSET_CACHE)?.get(full)?.tag).toBe('build#copy');
+    const before = w.calls.length;
+    expect((await navigate(w, A, 'no-cors'))?.tag).toBe('build#copy');
+    expect(w.calls.length).toBe(before);
+  });
+
+  it('never keeps a tunnel edge\'s answer or an error', async () => {
+    for (const r of [res(200, false, 'edge'), res(404, true), res(530, false)]) {
+      const w = loadWorker([r]);
+      expect((await navigate(w, A, 'no-cors'))?.tag).toBe(r.tag);
+      await flush();
+      expect(w.store.get(ASSET_CACHE)?.size ?? 0).toBe(0);
+    }
+  });
+
+  it('a network failure on a miss is the page\'s own failure (no offline page for a script)', async () => {
+    // A network error for that one file (Response.error(), telefon-kucuk-paket C5: never a hang),
+    // never the offline page.
+    const w = loadWorker(['throw']);
+    // (this harness's Response.error() is a status-0 answer)
+    const r = (await navigate(w, A, 'no-cors')) as { ok: boolean; status: number };
+    expect(r.status).toBe(0);
+    expect(r.ok).toBe(false);
+  });
+
+  it('survives activate (only older offline caches go) and trims its oldest entries', async () => {
+    const w = loadWorker([res(200, true)]);
+    await install(w);
+    const assets = new Map<string, FakeRes>();
+    for (let i = 0; i < ASSET_CACHE_MAX + 3; i++) assets.set(`https://phone.example.com/assets/f${i}-AAAAAAAA.js`, res(200, true));
+    w.store.set(ASSET_CACHE, assets);
+    w.store.set('dc-hf-offline-old', new Map());
+    let p: Promise<unknown> = Promise.resolve();
+    w.handlers.activate({ waitUntil: (x: Promise<unknown>) => { p = x; } });
+    await p;
+    expect([...w.store.keys()].sort()).toEqual([ASSET_CACHE, 'dc-hf-offline-testver'].sort());
+    await navigate(w, A, 'no-cors');
+    await flush(); await flush();
+    expect(assets.size).toBe(ASSET_CACHE_MAX);
+    expect(assets.has('https://phone.example.com/assets/f0-AAAAAAAA.js')).toBe(false);
+    expect(assets.has(full)).toBe(true);
+  });
+
+  it('navigations stay network-first even when a build file is cached', async () => {
+    const w = loadWorker([res(200, true, 'build'), res(200, true, 'page')]);
+    await navigate(w, A, 'no-cors');
+    expect((await navigate(w, '/'))?.tag).toBe('page');
+  });
+});
+
 // ─── Push and the tap (AC9) ─────────────────────────────────────────────────
 
-function loadPushWorker(windows: Array<{ url: string; focused: boolean; navigatedTo: string | null }>) {
+function loadPushWorker(windows: Array<{ url: string; focused: boolean; navigatedTo: string | null; land?: (msg: unknown, port: MessagePort) => void }>) {
   const handlers: Record<string, (e: unknown) => void> = {};
   const shown: Array<{ title: string; opts: { body: string; tag: string; data: { url: string } } }> = [];
   const opened: string[] = [];
@@ -207,6 +334,7 @@ function loadPushWorker(windows: Array<{ url: string; focused: boolean; navigate
     url: w.url,
     focus: async () => { w.focused = true; },
     navigate: async (u: string) => { w.navigatedTo = u; },
+    ...(w.land ? { postMessage: (msg: unknown, ports: MessagePort[]) => w.land!(msg, ports[0]) } : {}),
   }));
   const sandbox = {
     self: {
@@ -218,7 +346,7 @@ function loadPushWorker(windows: Array<{ url: string; focused: boolean; navigate
     },
     fetch: async () => { throw new Error('no network here'); },
     caches: { open: async () => ({ put: async () => {} }), match: async () => null, keys: async () => [], delete: async () => true },
-    Response: { error: () => null }, AbortController, setTimeout, clearTimeout, URL,
+    Response: { error: () => null }, AbortController, setTimeout, clearTimeout, URL, MessageChannel,
   };
   runInNewContext(serviceWorkerSource('testver'), sandbox);
   return { handlers, shown, opened };
@@ -259,6 +387,28 @@ describe('push and notificationclick (AC9)', () => {
     const cold = loadPushWorker([]);
     await fire(cold.handlers.notificationclick, { notification: { data: { url: LINK }, close: () => {} } });
     expect(cold.opened).toEqual([LINK]);
+  });
+
+  // Owner 2026-12-11: "bu bildirimlere tıkladığında ... duplicate session açıyor". The open app
+  // lands the tap in place (no reload), as a tap on its row: the worker only asks it.
+  it('an open app that takes the tap lands it in place: no reload, no new window', async () => {
+    let got: unknown = null;
+    const win = { url: 'https://phone.example.com/?vault=proj', focused: false, navigatedTo: null as string | null,
+      land: (msg: unknown, port: MessagePort) => { got = msg; port.postMessage({ landed: true }); } };
+    const w = loadPushWorker([win]);
+    await fire(w.handlers.push, { data: { json: () => ({ kind: 'question', title: 'Super', body: 'Which?', conversationId: 'c1', url: LINK }) } });
+    await fire(w.handlers.notificationclick, { notification: { data: w.shown[0].opts.data, close: () => {} } });
+    expect(got).toEqual({ type: 'dc-land', url: LINK, kind: 'question' });
+    expect(win.focused).toBe(true);
+    expect(win.navigatedTo).toBeNull();
+    expect(w.opened).toEqual([]);
+  });
+
+  it('an open app that never answers is sent there by navigation after the wait', async () => {
+    const win = { url: 'https://phone.example.com/?vault=proj', focused: false, navigatedTo: null as string | null, land: () => { /* an old page: no listener */ } };
+    const w = loadPushWorker([win]);
+    await fire(w.handlers.notificationclick, { notification: { data: { url: LINK }, close: () => {} } });
+    expect(win.navigatedTo).toBe(LINK);
   });
 
   it('a tap only ever lands on this origin', () => {

@@ -58,32 +58,73 @@ function partSignal(ms: number, outer?: AbortSignal): { signal: AbortSignal; don
   return { signal: c.signal, done: () => { clearTimeout(t); outer?.removeEventListener('abort', onOuter); } };
 }
 
+/**
+ * How an upload ended: the Mac's path, a refusal (trying again changes nothing: 403, 413, 507, a
+ * file it cannot take), or `unreachable` (the request never reached the Mac or the Mac's tunnel
+ * answered for it: no network, a timeout, the edge's 502/503/504/530, a 429 from the slot gate).
+ * Owner 2026-12-13: a photo cut off by a dropped connection must wait in the box and go once the
+ * Mac is back, never read as "couldn't attach, add it again".
+ */
+export type UploadOutcome = { path: string } | { refused: true } | { unreachable: true };
+
+const REFUSED: UploadOutcome = { refused: true };
+const UNREACHABLE: UploadOutcome = { unreachable: true };
+
+/** Statuses that mean the Mac itself did not answer (the tunnel, Cloudflare's 52x, a gateway), or
+ *  its per-device photo gate is busy (429): tried again. Every other status is the Mac's own answer
+ *  (507 disk or drops full, 500 write failed, 413, 403) and final. Same set as the phone's
+ *  insight refresh (`NOT_THE_MAC`), plus 429. */
+const UNREACHABLE_STATUS = new Set([0, 429, 502, 503, 504, 520, 521, 522, 523, 524, 530]);
+const isUnreachableStatus = (s: number): boolean => UNREACHABLE_STATUS.has(s);
+
 export async function uploadAgentFile(vault: string | null, file: File | Blob, name: string, signal?: AbortSignal): Promise<string | null> {
+  const r = await uploadAgentFileOutcome(vault, file, name, signal);
+  return 'path' in r ? r.path : null;
+}
+
+/** Where a parted upload stands on the Mac, kept by the caller across tries so a try after a
+ *  dropped connection goes on from the last part that landed (same upload id) instead of byte 0:
+ *  a restart would leave an orphan `.part` on the Mac and never finish on a flaky line (review r2). */
+export interface UploadResume { id?: string; at: number }
+
+export async function uploadAgentFileOutcome(vault: string | null, file: File | Blob, name: string, signal?: AbortSignal, resume?: UploadResume): Promise<UploadOutcome> {
   const headers = {
     'Content-Type': file.type || 'application/octet-stream',
     'X-Dreamcontext-Filename': encodeURIComponent(name),
     ...(vault ? { 'X-Dreamcontext-Vault': vault } : {}),
   };
+  let bytes: ArrayBuffer | null = null;
   try {
     if (file.size <= DROP_PART_BYTES) {
       // One request, with the same time limit a part gets: a request the tunnel swallowed must end
       // and free its upload slot, never hold the chip on "uploading" for good (review r1).
+      try { bytes = await file.arrayBuffer(); } catch { return REFUSED; }
       const ps = partSignal(PART_TIMEOUT_MS, signal);
       try {
-        const res = await fetch('/api/agent/drop', { method: 'POST', headers, body: await file.arrayBuffer(), signal: ps.signal });
-        if (!res.ok) return null;
+        const res = await fetch('/api/agent/drop', { method: 'POST', headers, body: bytes, signal: ps.signal });
+        if (!res.ok) return isUnreachableStatus(res.status) ? UNREACHABLE : REFUSED;
         const { path } = await res.json() as { path?: string };
-        return path || null;
+        return path ? { path } : REFUSED;
+      } catch {
+        // No answer at all (offline, a timeout, the connection dropped).
+        return UNREACHABLE;
       } finally { ps.done(); }
     }
-    const id = randomId();
+    const id = resume?.id ?? randomId();
+    if (resume) resume.id = id;
+    const from = resume?.at ?? 0;
     const parts = dropParts(file.size);
     for (let i = 0; i < parts.length; i++) {
       let [start, end] = parts[i];
+      if (end <= from) continue; // landed on an earlier try
+      start = Math.max(start, from);
       const last = i === parts.length - 1;
       let landed = false;
       for (let attempt = 0; attempt < PART_TRIES && !landed; attempt++) {
-        if (signal?.aborted) return null;
+        if (signal?.aborted) return UNREACHABLE;
+        // Bytes the page can no longer read (iOS took the file back) are final, never a network miss.
+        let body: ArrayBuffer;
+        try { body = await file.slice(start, end).arrayBuffer(); } catch { return REFUSED; }
         const ps = partSignal(PART_TIMEOUT_MS, signal);
         try {
           const res = await fetch('/api/agent/drop', {
@@ -95,25 +136,29 @@ export async function uploadAgentFile(vault: string | null, file: File | Blob, n
               'X-Dreamcontext-Total': String(file.size),
               ...(last ? { 'X-Dreamcontext-Last': '1' } : {}),
             },
-            body: await file.slice(start, end).arrayBuffer(),
+            body,
             signal: ps.signal,
           });
           if (res.ok) {
             if (last) {
               const { path } = await res.json() as { path?: string };
-              return path || null;
+              return path ? { path } : REFUSED;
             }
             landed = true;
+            if (resume) resume.at = end;
           } else if (res.status === 409) {
             // The Mac already has more (a retried part that did land): carry on from where it stands.
             const { received } = await res.json() as { received?: number };
-            if (typeof received !== 'number' || received < start || received > end) return null;
+            // A resumed upload the Mac no longer holds (its `.part` went): the next try starts it afresh.
+            if (resume?.at && typeof received === 'number' && received < start) { resume.id = undefined; resume.at = 0; return UNREACHABLE; }
+            if (typeof received !== 'number' || received < start || received > end) return REFUSED;
+            if (resume) resume.at = received;
             if (received === end && !last) { landed = true; continue; }
             start = received;
-          } else if (res.status === 429 || res.status >= 500) {
+          } else if (isUnreachableStatus(res.status)) {
             await wait(2000 * (attempt + 1), signal);
           } else {
-            return null; // a refusal (403, 413, 507…): trying again changes nothing
+            return REFUSED; // the Mac's own refusal (403, 413, 500, 507…): trying again changes nothing
           }
         } catch {
           // A timeout or a dropped connection: try this part again.
@@ -122,11 +167,50 @@ export async function uploadAgentFile(vault: string | null, file: File | Blob, n
           ps.done();
         }
       }
-      if (!landed) return null;
+      // Every try of this part went unanswered or got a server/tunnel error.
+      if (!landed) return UNREACHABLE;
     }
-    return null;
+    return REFUSED;
   } catch {
-    return null;
+    return REFUSED;
+  }
+}
+
+/** How often an upload that could not reach the Mac is tried again (and at once on `online`). */
+export const UNREACHABLE_RETRY_MS = 15_000;
+
+/** Resolves after `ms`, at the browser's `online` event, or when `stop` turns true (checked each second). */
+function untilReachMayBeBack(ms: number, stop: () => boolean): Promise<void> {
+  return new Promise((resolve) => {
+    const end = () => {
+      clearTimeout(t); clearInterval(poll);
+      if (typeof window !== 'undefined') window.removeEventListener('online', end);
+      resolve();
+    };
+    const t = setTimeout(end, ms);
+    const poll = setInterval(() => { if (stop()) end(); }, 1000);
+    if (typeof window !== 'undefined') window.addEventListener('online', end);
+  });
+}
+
+/**
+ * Upload, and while the Mac cannot be reached keep the bytes and try again every
+ * {@link UNREACHABLE_RETRY_MS} and when the browser comes back online, for as long as `wanted()`
+ * holds (the chip is still in the box). `onWaiting(true)` when it starts waiting, `(false)` as it
+ * tries again. Resolves the path, or null on a refusal or once the chip is gone.
+ */
+export async function uploadUntilReached(
+  attempt: () => Promise<UploadOutcome>,
+  o: { wanted: () => boolean; onWaiting?: (waiting: boolean) => void; retryMs?: number },
+): Promise<string | null> {
+  for (;;) {
+    const r = await attempt();
+    if ('path' in r) return r.path;
+    if ('refused' in r || !o.wanted()) return null;
+    o.onWaiting?.(true);
+    await untilReachMayBeBack(o.retryMs ?? UNREACHABLE_RETRY_MS, () => !o.wanted());
+    if (!o.wanted()) return null;
+    o.onWaiting?.(false);
   }
 }
 

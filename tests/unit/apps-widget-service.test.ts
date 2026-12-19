@@ -328,6 +328,15 @@ describe('the widget on the permanent host (W-ADDR, W-ROWS)', () => {
     expect(JSON.parse(sum.body)).toMatchObject({ v: 1, app: { name: 'Halo Lamba' }, doc: { big: { value: '07:30' } } });
     expect(sum.headers['set-cookie']).toBeUndefined();
     expect((await onFixedHost((q, r) => widgetSummary(rec.hash, q, r))).status).toBe(404);
+
+    // The pressed widget: its copy draws that one by default; a widget that is not on gets no ticket.
+    expect(mintInstallLink(rec.hash, 'nope')).toEqual({ error: 'widget_off' });
+    const pressed = mintInstallLink(rec.hash, 'main');
+    if ('error' in pressed) throw new Error(pressed.error);
+    const pp = await onFixedHost((q, r) => widgetInstallPage(rec.hash, new URL(pressed.url).searchParams.get('t')!, q, r));
+    expect(pp.status).toBe(200);
+    expect(pp.body).toContain(`https://${FIXED}/__widget/main.json`);
+    expect(pp.body).not.toContain(`https://${FIXED}/__widget/summary.json`);
   });
 
   it('no live permanent host: the quick tunnel carries it (temporary), and a quick ticket never opens on the App host', async () => {
@@ -469,13 +478,15 @@ describe('several widgets per App (widget-coklu-gorsel)', () => {
     const link = mintInstallLink(rec.hash);
     if ('error' in link) throw new Error(link.error);
     const page = await get(new URL(link.url).pathname);
-    expect(page.body).toContain("Ege widget'ları");
+    // widget-ekleme-2 D6: three steps, the Parameter list when more than one widget is on (en by default).
+    expect(page.body).toContain('Put “Ege” on your iPhone Home Screen');
+    expect(page.body).toContain('Copy script');
     expect(page.body).toContain('Bugün &lt;b&gt;');
     expect(page.body).not.toContain('Bugün <b>');
     expect(page.body).toContain('<code>kilo</code>');
     expect(page.body).not.toContain('<code>mutfak</code>');
     expect(page.body.match(/class="cp"/g)).toHaveLength(2);
-    expect(readWidgetStore(home)[rec.hash]).toMatchObject({ scriptV: 2 });
+    expect(readWidgetStore(home)[rec.hash]).toMatchObject({ scriptV: 2 }); // a temporary address: no tap link, so the copy counts as old (review r2)
     expect(widgetStatus(rec)).toMatchObject({ scriptV: 2, needsReinstall: false });
 
     setOneWidgetOff(home, rec.hash, 'bugun', declStates(appWidgets(rec, readWidgetStore(home)[rec.hash])));

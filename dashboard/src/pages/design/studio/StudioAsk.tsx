@@ -8,6 +8,7 @@ import { useState } from 'react';
 import { useApi, useVault } from '../../../context/VaultContext';
 import { useI18n } from '../../../context/I18nContext';
 import { handOff } from '../../../components/apps/askAgent';
+import { assetPointerLine } from '../../../components/whiteboard/commentsAskLogic';
 import type { AssetKind } from './studioApi';
 
 export type AskIntent = 'new' | 'add-existing';
@@ -20,7 +21,7 @@ export function askStart(intent: AskIntent, kind: AssetKind, t: (k: string) => s
 
 /** A job about one asset, handed to a new chat (Ask Claude on a state). */
 export async function askAboutAsset(bus: EventTarget, vault: string, slug: string, title: string, line: string): Promise<boolean> {
-  return handOff(bus, vault, `Studio: ${title}`, `${line}\n\nThe asset is studio:${slug}. Read the design skill's studio.md first (\`dreamcontext studio show ${slug}\`).`);
+  return handOff(bus, vault, `Studio: ${title}`, `${line}\n\n${assetPointerLine(slug)}`);
 }
 
 export function StudioAsk({ intent, kind: initialKind, onClose }: { intent: AskIntent; kind: AssetKind | null; onClose: () => void }) {

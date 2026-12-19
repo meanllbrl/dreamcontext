@@ -747,9 +747,10 @@ parent_task: null
     });
 
     it('shows empty message when no knowledge files exist', () => {
-      // A fresh init scaffolds knowledge/data-structures/default.md; clear it to
-      // exercise the truly-empty state.
+      // A fresh init scaffolds knowledge/data-structures/default.md and the five primal
+      // patterns (memory v5, Q1); clear both to exercise the truly-empty state.
       rmSync(join(tmpDir, '_dream_context', 'knowledge', 'data-structures'), { recursive: true, force: true });
+      rmSync(join(tmpDir, '_dream_context', 'knowledge', 'patterns'), { recursive: true, force: true });
       const output = run('knowledge index --plain', tmpDir);
       expect(output).toContain('No knowledge files found');
     });
@@ -959,12 +960,12 @@ parent_task: null
       expect(settings.hooks.PreCompact[0].hooks[0].timeout).toBe(5);
     });
 
-    it('installs four PreToolUse entries: Agent, write-tools, heavy-step and MCP-call gates', () => {
+    it('installs five PreToolUse entries: Agent, write-tools, heavy-step and MCP-call and read-note gates', () => {
       run('install-skill', tmpDir);
       const settings = JSON.parse(readFileSync(join(tmpDir, '.claude', 'settings.json'), 'utf-8'));
 
       expect(settings.hooks.PreToolUse).toBeDefined();
-      expect(settings.hooks.PreToolUse).toHaveLength(4);
+      expect(settings.hooks.PreToolUse).toHaveLength(5);
 
       const agentEntry = settings.hooks.PreToolUse.find((g: any) => g.matcher === 'Agent');
       expect(agentEntry).toBeDefined();
@@ -979,7 +980,7 @@ parent_task: null
       run('install-skill', tmpDir);
       run('install-skill', tmpDir);
       const settings = JSON.parse(readFileSync(join(tmpDir, '.claude', 'settings.json'), 'utf-8'));
-      expect(settings.hooks.PreToolUse).toHaveLength(4);
+      expect(settings.hooks.PreToolUse).toHaveLength(5);
     });
   });
 

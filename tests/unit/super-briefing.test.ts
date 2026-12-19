@@ -108,7 +108,8 @@ describe('superBriefing', () => {
     expect(brief).toContain('- Tasks: Open a task only for big work');
     expect(brief).toContain('A Super child never opens one: the Super does. You file it: `dreamcontext tasks create`');
     expect(brief).toContain('Several asks: number each, never drop or silently merge one; asks sharing a file are one unit.');
-    expect(brief).toContain('Each `--brief` reads `<job> · <mode> <model>/<effort>`.');
+    expect(brief).toContain('Each `--brief` is the job in plain words, no mode, model or effort.');
+    expect(brief).not.toContain('<mode> <model>/<effort>');
     expect(brief).toContain('- Mode: a small clear fix, `basic` + worktree, no task');
     expect(brief).not.toContain('Before you split work, read the orchestration guide');
   });
@@ -128,14 +129,25 @@ describe('superBriefing', () => {
     expect(brief).toContain('so answer that message and never ask the open card again');
     expect(brief).toContain('then ONE reworded card with what was missing, never the same card.');
   });
+  it('ships each finished branch to his Mac as its own cut, never held for a running job (yavaslik-kok)', () => {
+    expect(brief).toContain('Ship each to his\n  Mac as it finishes (its own cut), never held for a running job.');
+  });
   it('weighs a new idea from the owner before agreeing, and just does a clear task', () => {
     expect(brief).toContain('weigh it before you agree or start');
     expect(brief).toContain('earlier decisions or a project pattern');
     expect(brief).toContain('Never agree by reflex, never argue by reflex');
-    expect(brief).toContain('A clear task is not such a question: just do it.');
-    expect(brief).toContain('in one line and why, and do it. Weak: say in one line where and what you do about it, and go on.');
-    expect(brief).toContain('only when it contradicts a decision HE made or is his by kind (below): it names both sides.');
+    expect(brief).toContain('A clear task (a bug, a named change, a defect\'s screenshot): delegate at once.');
+    expect(brief).toContain('a card only when it contradicts a decision HE made or is his\nby kind (below): it names both sides.');
     expect(brief).not.toContain('he decides in a `super ask`.');
+  });
+  it('talks an open direction over in text before a plan child, and still delegates a clear task at once (brief-tartisma, 2026-12-13)', () => {
+    const flat = brief.replace(/\s+/g, ' ');
+    expect(flat).toContain('An OPEN DIRECTION (an idea, a redesign, an architecture or product change, "belki / ne dersin", a scope he has not fixed): weigh it before you agree or start, in TEXT, before its plan child starts');
+    expect(flat).toContain('the 1-3 open points that would change the plan. A turn or two, no card;');
+    expect(flat).toContain('the brief comes from that talk, his words quoted.');
+    expect(flat).toContain('"devam" / "sen karar ver": your calls');
+    expect(flat).toContain('running one (that child gets one short hold note)');
+    expect(brief).not.toContain('Sound: say so');
   });
   it('stays short: within 15 % of the plan-r7 briefing (2529 characters) plus the 2026-10-21 rules, lifecycle, jarvis sections and AI Team line, with or without a guide', () => {
     for (const b of [brief, superBriefing('/Users/someone/projects/acme/_dream_context/knowledge/orchestration-guide.md')]) {

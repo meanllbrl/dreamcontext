@@ -14,7 +14,7 @@ import { MIN_DRAG_PX, type Box } from './assetComments';
 export interface Pt { x: number; y: number }
 
 /** One numbered comment on the layer, in its pixels: a pin, or a box when it has w and h. */
-export interface OverlayMark { id: string; n: number; x: number; y: number; w?: number; h?: number; focus?: boolean; label: string }
+export interface OverlayMark { id: string; n: number; x: number; y: number; w?: number; h?: number; focus?: boolean; /** The agent is working on it: a soft pulsing ring (the batch glows together). */ work?: boolean; label: string }
 
 export interface CommentOverlayProps {
   commenting: boolean;
@@ -28,6 +28,8 @@ export interface CommentOverlayProps {
   onScrollBy?: (dy: number) => void;
   /** No new gesture starts (a post is on its way). */
   busy?: boolean;
+  /** The layer is drawn zoomed by this much (a CSS scale): pointers are turned back into layer pixels. */
+  scale?: number;
   testId?: string;
 }
 
@@ -44,7 +46,7 @@ export function boxOf(a: Pt, b: Pt): Box {
   return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) };
 }
 
-export function CommentOverlay({ commenting, marks, onMark, onPick, draftBox, onScrollBy, busy, testId = 'std-overlay' }: CommentOverlayProps) {
+export function CommentOverlay({ commenting, marks, onMark, onPick, draftBox, onScrollBy, busy, scale = 1, testId = 'std-overlay' }: CommentOverlayProps) {
   // The gesture: where it began, the last point a scroll moved from, and whether a finger is scrolling.
   const g = useRef<{ from: Pt; last: Pt; touch: boolean; scrolling: boolean; region: boolean } | null>(null);
   const timer = useRef<number | null>(null);
@@ -55,7 +57,8 @@ export function CommentOverlay({ commenting, marks, onMark, onPick, draftBox, on
 
   const local = (e: ReactPointerEvent<HTMLDivElement>): Pt => {
     const r = e.currentTarget.getBoundingClientRect();
-    return { x: e.clientX - r.left, y: e.clientY - r.top };
+    const k = scale > 0 ? scale : 1;
+    return { x: (e.clientX - r.left) / k, y: (e.clientY - r.top) / k };
   };
   const onDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!commenting || busy || e.button > 0) return;
@@ -96,8 +99,8 @@ export function CommentOverlay({ commenting, marks, onMark, onPick, draftBox, on
   return (
     <div className="std-overlay" data-commenting={commenting ? '' : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onCancel} onWheel={onWheel} data-testid={testId}>
       {marks.map((m) => (typeof m.w === 'number' && typeof m.h === 'number' && m.w > 0 && m.h > 0
-        ? <button key={m.id} type="button" className="std-region" data-focus={m.focus ? '' : undefined} style={{ left: m.x, top: m.y, width: m.w, height: m.h }} onPointerDown={(e) => e.stopPropagation()} onClick={() => onMark(m.id)} aria-label={m.label}><i>{m.n}</i></button>
-        : <button key={m.id} type="button" className="dsn-pin std-pin" data-focus={m.focus ? '' : undefined} style={{ left: m.x, top: m.y }} onPointerDown={(e) => e.stopPropagation()} onClick={() => onMark(m.id)} aria-label={m.label}>{m.n}</button>))}
+        ? <button key={m.id} type="button" className="std-region" data-focus={m.focus ? '' : undefined} data-work={m.work ? '' : undefined} style={{ left: m.x, top: m.y, width: m.w, height: m.h }} onPointerDown={(e) => e.stopPropagation()} onClick={() => onMark(m.id)} aria-label={m.label}><i>{m.n}</i></button>
+        : <button key={m.id} type="button" className="dsn-pin std-pin" data-focus={m.focus ? '' : undefined} data-work={m.work ? '' : undefined} style={{ left: m.x, top: m.y }} onPointerDown={(e) => e.stopPropagation()} onClick={() => onMark(m.id)} aria-label={m.label}>{m.n}</button>))}
       {drag && <div className="std-region std-region--drag" style={{ left: drag.x, top: drag.y, width: drag.w, height: drag.h }} />}
       {draftBox && <div className="std-region std-region--drag" style={{ left: draftBox.x, top: draftBox.y, width: draftBox.w, height: draftBox.h }} />}
     </div>

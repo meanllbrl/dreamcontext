@@ -181,6 +181,10 @@ export function superRemoteView(
   teamLive: Record<string, TeamLiveRow> | undefined = undefined,
 ): SuperRemoteView {
   const digest = superDigest(state);
+  // The remote stage carries no Later list: a row he put off stays off its Waiting (the digest
+  // keeps it for the phone's Later group).
+  const later = new Set(digest.later.map((e) => e.key));
+  const waiting = digest.waiting.filter((w) => !later.has(`q:${w.id}`));
   const head = ownerHead(state);
   // The agenda's child names: the digest's, the same the `super_digest` frame carries.
   const names: Record<string, string> = { ...digest.names };
@@ -200,11 +204,11 @@ export function superRemoteView(
     view: remoteView(state.view),
     children,
     pad: digest.pad,
-    waiting: digest.waiting,
+    waiting,
     ownerBatches: digest.ownerBatches,
     names,
     ...(team.length ? { team } : {}),
-    head: head ? { item: head.id, kind: head.kind, text: digest.waiting.find((w) => w.id === head.id)?.text ?? '' } : null,
+    head: head ? { item: head.id, kind: head.kind, text: waiting.find((w) => w.id === head.id)?.text ?? '' } : null,
     ...(state.presentQueue?.items.length ? {
       presentQueue: {
         items: state.presentQueue.items.map((i) => ({ id: i.id, cards: [...i.cards], ...(i.ask ? { ask: i.ask } : {}) })),

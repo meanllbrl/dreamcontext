@@ -445,7 +445,7 @@ describe('rescaleLegacySessions — 0-3 → 0-10 migration', () => {
       last_sleep: null, last_sleep_summary: null, sleep_started_at: null,
       last_consolidated_at: null, sessions_since_last_sleep: sessions.length,
       sessions, bookmarks: [], triggers: [], knowledge_access: {},
-      dashboard_changes: [], compaction_log: [], recall_mode: 'hybrid',
+      dashboard_changes: [], compaction_log: [], recall_mode: 'haiku',
       consolidation_depth: null, pendingMigrationNotices: [],
     };
   }
@@ -590,7 +590,7 @@ describe('upsertSessionOnStop carries the new fields', () => {
     debt: 0, last_sleep: null, last_sleep_summary: null, sleep_started_at: null,
     last_consolidated_at: null, sessions_since_last_sleep: 0, sessions: [],
     bookmarks: [], triggers: [], knowledge_access: {}, dashboard_changes: [],
-    compaction_log: [], recall_mode: 'hybrid', consolidation_depth: null,
+    compaction_log: [], recall_mode: 'haiku', consolidation_depth: null,
     pendingMigrationNotices: [],
   };
 

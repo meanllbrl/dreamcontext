@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { isMacPhoneSurface } from '../../lib/phoneSurface';
 import { useQueryClient } from '@tanstack/react-query';
 import { agentFileUrl, graphContentUrl } from '../../api/client';
-import { useApi, useVault } from '../../context/VaultContext';
+import { useApi, useVaultId } from '../../context/VaultContext';
 import { useI18n } from '../../context/I18nContext';
 import { useTheme } from '../../context/ThemeContext';
 import { revealPath } from '../../lib/reveal';
@@ -18,6 +18,7 @@ import { useFrameSelection } from '../sleepy/chat/SelectionBar';
 import { pageDefaultCss } from '../../lib/pageDefaultCss';
 import { OWN_CANVAS_CSS, pageOwnsPalette, pageTokens } from '../../lib/pageCanvas';
 import { desktopScale, htmlFrameGeometry } from '../../lib/webDevice';
+import { FIT_WIDE_BRIDGE } from '../../lib/fitWide';
 import { PAGE_FIT_BRIDGE, readPageFit } from '../../lib/pageFit';
 import {
   findLocalAssets, inlineLocalAssets, LINK_GUARD, MAX_ASSET_BYTES, MAX_TOTAL_BYTES,
@@ -30,6 +31,7 @@ import {
 import { inlineMediaKind, joinChildPath, useInlineMedia } from '../sleepy/chat/chatEntities';
 import { FileActions } from '../sleepy/chat/FileActions';
 import { FileUnavailable } from '../sleepy/chat/FileUnavailable';
+import { InlineAudioPortals } from '../sleepy/chat/AgentAudio';
 import { MediaEmbed } from '../sleepy/chat/MediaEmbed';
 import { PdfViewer } from '../sleepy/chat/PdfViewer';
 import { BoardEmbed, BoardFullscreen } from '../sleepy/chat/BoardEmbed';
@@ -165,7 +167,7 @@ export function DocumentReader({
   variant = 'default', allowAbsolute = false, zoomBridge = false, fill = false, desktop = false, onPageFit, thumb,
 }: DocumentReaderProps) {
   const api = useApi();
-  const { vault } = useVault();
+  const { vault } = useVaultId();
   const queryClient = useQueryClient();
   const tx = useText();
   const [notice, setNotice] = useState<string | null>(null);
@@ -243,7 +245,7 @@ export function DocumentReader({
 
 /** A picture, clip or recording opened on its own. */
 function ViewerMedia({ path, kind, vaultReads, thumb }: { path: string; kind: 'image' | 'video' | 'audio'; vaultReads: boolean; thumb?: number }) {
-  const { vault } = useVault();
+  const { vault } = useVaultId();
   const [failed, setFailed] = useState(false);
   // Consent changes what the server answers, so a granted file is requested again.
   const [reload, setReload] = useState(0);
@@ -384,7 +386,7 @@ async function inTurn<T>(jobs: (() => Promise<T>)[], limit: number): Promise<T[]
  */
 export function useProjectHtml(path: string, vaultReads = false, watch = false) {
   const api = useApi();
-  const { vault } = useVault();
+  const { vault } = useVaultId();
   const state = useFileContent(path, vaultReads, watch);
   const raw = state.data && state.data.type !== 'dir' && typeof state.data.content === 'string'
     ? state.data.content : null;
@@ -497,7 +499,7 @@ function ViewerDocument({
   // Order matters: both are layout effects of THIS component, run in declaration order after
   // MarkdownPreview has written its blocks, so references are resolved before media is built.
   useDocumentRelativeRefs(docRef, path);
-  useInlineMedia(docRef, {
+  const audioSlots = useInlineMedia(docRef, {
     onOpen,
     onReveal: (p) => revealPath(api, p),
     onGrant: (p) => api.post(isMacPhoneSurface() ? '/agent/phone-grant' : '/agent/grant', { path: p }).then(() => true, () => false),
@@ -506,6 +508,7 @@ function ViewerDocument({
   const data = state.data;
   return (
     <div ref={docRef} className="viewer-doc">
+      <InlineAudioPortals slots={audioSlots} />
       {state.loading && <p className="viewer-status">{t('viewer.loading')}</p>}
       {state.error && <p className="viewer-status viewer-status--error">{t('viewer.failed')} {state.error}</p>}
       {data?.type === 'markdown' && typeof data.content === 'string' && (
@@ -603,7 +606,7 @@ function HtmlPageLive({
       html, css: CHAT_HTML_KIT_CSS, scheme: schemeOf(themeNow.current),
       tokens: pageTokens(resolveChatKitTokens(), schemeOf(themeNow.current), themeNow.current),
       overrideCss: pageDefaultCss(fill) + (ownCanvas ? `\n${OWN_CANVAS_CSS}` : ''),
-      headScript: [HEIGHT_BRIDGE, SELECTION_BRIDGE, LINK_GUARD, THEME_BRIDGE, SCROLL_KEEP_BRIDGE, ...(zoomBridge ? [ZOOM_BRIDGE, IMAGE_BRIDGE] : []), ...(reportsFit ? [PAGE_FIT_BRIDGE] : []), KIT_BEHAVIOUR].join('\n'),
+      headScript: [HEIGHT_BRIDGE, SELECTION_BRIDGE, LINK_GUARD, THEME_BRIDGE, SCROLL_KEEP_BRIDGE, ...(zoomBridge ? [ZOOM_BRIDGE, IMAGE_BRIDGE] : []), FIT_WIDE_BRIDGE, ...(reportsFit ? [PAGE_FIT_BRIDGE] : []), KIT_BEHAVIOUR].join('\n'),
     })),
     [html, zoomBridge, fill, reportsFit, ownCanvas, schemeOf],
   );

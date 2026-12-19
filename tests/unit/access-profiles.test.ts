@@ -3,13 +3,15 @@
  * narrow, and a store this process did not write read as `asked` for everyone. Fictional people.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   _resetAccessMemory, accessFile, cleanLine, personOf, readAccess, widens, writeAccess, type AccessProof,
 } from '../../src/lib/access/profiles.js';
-import { changeOf } from '../../src/server/routes/access.js';
+import { changeOf, peopleRows } from '../../src/server/routes/access.js';
+import { createAgent } from '../../src/lib/agents/store.js';
 
 const SCOPE = '0123456789abcdef';
 const CAN = 'tg:4242';
@@ -31,6 +33,25 @@ describe('a new person (D11)', () => {
     expect(writeAccess(SCOPE, { op: 'add-line', person: CAN, kind: 'grant', text: 'her şey' }, SEEN, home)).toEqual({ ok: false, error: 'owner_required' });
     expect(writeAccess(SCOPE, { op: 'status', person: CAN, status: 'silent' }, SEEN, home)).toEqual({ ok: false, error: 'owner_required' });
     expect(personOf(SCOPE, CAN, home).person?.status).toBe('asked');
+  });
+
+  it('records which agents the person asked, newest first, each once; a bad name is not stored; an older file without it still reads', () => {
+    const ask = (agent: string, where = 'Ürün ekibi') => writeAccess(SCOPE, { op: 'seen', person: ECE, label: 'Ece', carrier: 'slack', where, agent }, SEEN, home);
+    expect(ask('atlas').ok).toBe(true);
+    expect(ask('super').ok).toBe(true);
+    expect(ask('atlas').ok).toBe(true);
+    expect(ask('../x').ok).toBe(true);
+    expect(personOf(SCOPE, ECE, home).person).toMatchObject({ asked: ['atlas', 'super'], seen: ['Ürün ekibi'] });
+    seen(CAN, 'Can');
+    expect(personOf(SCOPE, CAN, home).person?.asked).toBeUndefined();
+    expect(readAccess(SCOPE, home).tamper).toBe(false);
+    // The page names them as the owner knows them: a member by its title, the Super as null, an unknown slug as itself.
+    const root = join(home, 'acme', '_dream_context');
+    mkdirSync(root, { recursive: true });
+    createAgent(root, { slug: 'atlas', title: 'Atlas', prompt: 'You plan the business.' });
+    ask('ghost');
+    const row = peopleRows(readAccess(SCOPE, home).store.people, root, home).find((p) => p.id === ECE)!;
+    expect(row.asked).toEqual([{ target: 'ghost', name: 'ghost' }, { target: 'atlas', name: 'Atlas' }, { target: 'super', name: null }]);
   });
 
   it('an unknown or malformed person id is refused; the file is 0600 under ~/.dreamcontext/access', () => {
@@ -137,5 +158,68 @@ describe('the page\'s change body (routes/access.ts)', () => {
     expect(changeOf({ op: 'tools', tools: ['mcp__a__*'] })).toBeNull();
     expect(changeOf({ op: 'seen', person: CAN, label: 'x' })).toBeNull();
     expect(changeOf({ op: 'delete', person: '../x' })).toBeNull();
+  });
+});
+
+describe('domains (plan izin-domain C2, SG1, SG2, criterion 4)', () => {
+  const dom = (domain: string, state: 'ask' | 'grant' | 'refusal', proof: AccessProof = OWNER, person = CAN) =>
+    writeAccess(SCOPE, { op: 'domain', person, domain: domain as never, state }, proof, home);
+
+  it('a grant and lifting a refusal need the owner; a refusal and clearing a grant go keyless', () => {
+    seen();
+    expect(writeAccess(SCOPE, { op: 'status', person: CAN, status: 'allowed' }, OWNER, home).ok).toBe(true);
+    expect(dom('data', 'grant', KEYLESS)).toEqual({ ok: false, error: 'owner_required' });
+    expect(dom('data', 'grant').ok).toBe(true);
+    expect(personOf(SCOPE, CAN, home).person?.domains).toEqual({ data: { state: 'grant', source: 'page', at: expect.any(Number) } });
+    expect(dom('data', 'ask', KEYLESS).ok).toBe(true);
+    expect(personOf(SCOPE, CAN, home).person?.domains).toBeUndefined();
+    expect(dom('data.revenue', 'refusal', KEYLESS).ok).toBe(true);
+    expect(dom('data.revenue', 'ask', KEYLESS)).toEqual({ ok: false, error: 'owner_required' });
+    expect(dom('data.revenue', 'grant', KEYLESS)).toEqual({ ok: false, error: 'owner_required' });
+    expect(dom('data.revenue', 'ask').ok).toBe(true);
+    // Clearing an absent domain is a no-op.
+    expect(dom('work', 'ask', KEYLESS)).toMatchObject({ ok: true });
+    // Nothing the server observes sets a domain.
+    expect(dom('data', 'grant', SEEN)).toEqual({ ok: false, error: 'owner_required' });
+  });
+
+  it('an unknown domain or state is invalid; an unknown person is not found', () => {
+    seen();
+    expect(dom('finance', 'grant')).toEqual({ ok: false, error: 'invalid' });
+    expect(dom('data', 'maybe' as never)).toEqual({ ok: false, error: 'invalid' });
+    expect(dom('data', 'grant', OWNER, 'tg:9999')).toEqual({ ok: false, error: 'not_found' });
+  });
+
+  it('a grant on an `asked` person needs the owner even when the domain is already granted, and then allows them', () => {
+    seen();
+    expect(dom('data', 'grant').ok).toBe(true);
+    expect(personOf(SCOPE, CAN, home).person?.status).toBe('allowed');
+    expect(writeAccess(SCOPE, { op: 'status', person: CAN, status: 'asked' }, KEYLESS, home).ok).toBe(true);
+    expect(widens(readAccess(SCOPE, home).store, { op: 'domain', person: CAN, domain: 'data', state: 'grant' })).toBe(true);
+    expect(dom('data', 'grant', KEYLESS)).toEqual({ ok: false, error: 'owner_required' });
+    expect(personOf(SCOPE, CAN, home).person?.status).toBe('asked');
+  });
+
+  it('a stored entry this binary does not know is dropped on read, never a tamper, never adopted', () => {
+    seen();
+    expect(dom('data', 'grant').ok).toBe(true);
+    const f = accessFile(SCOPE, home);
+    const doc = JSON.parse(readFileSync(f, 'utf8')) as { people: Record<string, { domains: Record<string, unknown> }>; hash: string; v: 1; tools: string[] };
+    doc.people[CAN].domains = { ...doc.people[CAN].domains, finance: { state: 'grant', source: 'page', at: 1 }, work: { state: 'yes', source: 'page', at: 1 } };
+    // Rewritten with a valid hash by "another binary" (this process forgets what it wrote: a restart).
+    doc.hash = createHash('sha256').update(JSON.stringify({ v: doc.v, people: doc.people, tools: doc.tools })).digest('hex');
+    writeFileSync(f, JSON.stringify(doc));
+    _resetAccessMemory();
+    const r = readAccess(SCOPE, home);
+    expect(r.tamper).toBe(false);
+    expect(r.store.people[CAN].domains).toEqual({ data: expect.objectContaining({ state: 'grant' }) });
+  });
+
+  it('the page body: a known domain and one of three states, nothing else', () => {
+    expect(changeOf({ op: 'domain', person: CAN, domain: 'data', state: 'grant' })).toEqual({ op: 'domain', person: CAN, domain: 'data', state: 'grant' });
+    expect(changeOf({ op: 'domain', person: CAN, domain: 'finance', state: 'grant' })).toBeNull();
+    expect(changeOf({ op: 'domain', person: CAN, domain: 'data', state: 'yes' })).toBeNull();
+    expect(changeOf({ op: 'domain', person: CAN, domain: 'data', state: 'grant', source: 'card' })).toBeNull();
+    expect(changeOf({ op: 'domain', person: '../x', domain: 'data', state: 'grant' })).toBeNull();
   });
 });

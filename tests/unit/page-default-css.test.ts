@@ -36,8 +36,10 @@ describe('pageDefaultCss', () => {
     // Weighs what the kit's own `body` rule weighs: later than the kit, earlier than the page.
     expect(css).toMatch(/^body:where\(:has\(> \.dc-doc\)\) \{\n  max-width: calc\(960px \+ 2 \* var\(--space-6\)\);\n  margin-inline: auto;\n  padding: var\(--space-6\);/m);
     expect(pageDefaultCss(false)).toMatch(/^body:where\(:has\(> \.dc-doc\)\) \{[^}]*padding: 0;/m);
-    // A self-drawn box wider than its column scrolls inside itself, weightless so the page's own rule wins.
-    expect(css).toContain('body:where(:has(> .dc-doc)) :where(.dc-doc, .dc-stack, .dc-grid, .dc-card) > :where(div, figure, section, pre):where(:not([class*="dc-"])) {\n  max-width: 100%;\n  overflow-x: auto;');
+    // A code block wider than its column scrolls inside itself; a self-drawn box (a mockup) never
+    // does: it keeps its width and is scaled to the column (lib/fitWide.ts, owner 2026-12-17).
+    expect(css).toContain('body:where(:has(> .dc-doc)) :where(.dc-doc, .dc-stack, .dc-grid, .dc-card) > :where(pre):where(:not([class*="dc-"])) {\n  max-width: 100%;\n  overflow-x: auto;');
+    expect(css).not.toContain(':where(div, figure, section, pre)');
   });
 
   it('a two-up grid of pictures, stacks or self-drawn mockups stacks in a narrow panel (kit)', () => {
@@ -86,7 +88,7 @@ describe('pageDefaultCss', () => {
     expect(reader).toMatch(/headScript: \[HEIGHT_BRIDGE,[^\n]*KIT_BEHAVIOUR\]\.join/);
     // The file viewer builds its page through buildReportSrcdoc (shared with the Telegram kit).
     expect(read('dashboard/src/components/layout/FrameViewer.tsx')).toContain('buildReportSrcdoc(html, ');
-    expect(read('dashboard/src/lib/reportSrcdoc.ts')).toContain("${ZOOM_BRIDGE}\\n${KIT_BEHAVIOUR}`");
+    expect(read('dashboard/src/lib/reportSrcdoc.ts')).toContain("${ZOOM_BRIDGE}\\n${FIT_WIDE_BRIDGE}\\n${KIT_BEHAVIOUR}`");
     // The sandbox does not move with it.
     for (const p of ['dashboard/src/components/appLink/DocumentReader.tsx', 'dashboard/src/components/layout/FrameViewer.tsx']) {
       const src = read(p);

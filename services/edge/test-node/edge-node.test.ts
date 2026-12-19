@@ -167,5 +167,6 @@ describe('AC17: alert-check thresholds', () => {
     expect(await alertMain(['--state', stateFile], { env: {}, fetchImpl: answer(quiet), out: o })).toBe(2);
     expect(out.join('')).toContain('park tunnel');
     expect(out.join('')).not.toContain('k-secret');
+    (await import('node:fs')).rmSync(dir, { recursive: true, force: true });
   });
 });

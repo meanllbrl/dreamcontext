@@ -26,11 +26,13 @@
  */
 
 import { getAgent } from '../agents/store.js';
+import { appPongFrame } from '../handsfree/mac/contract.js';
 import { getAutomation } from '../automations/store.js';
 import { OWNER_WAIT_KINDS } from './owner-wait.js';
 import { cleanPadRefs } from './pad.js';
 import { shownQuestion } from './question-text.js';
 import { MAX_DIGEST_PAD_REFS } from './types.js';
+import { ownerBrief } from './owner-brief.js';
 
 /** The socket surface a mirror needs (the `ws` package's WebSocket satisfies it). */
 export interface MirrorSocket {
@@ -189,9 +191,17 @@ export class MirrorSet<D> {
     ws.on('error', gone);
     ws.on('pong', () => { m.waiting = false; });
     this.arm();
+    // The phone's own liveness check on coming back to the screen: answered on every mirror,
+    // a read-only one included, before anything reads the frame as the owner's words.
+    ws.on('message', (raw) => {
+      if (!this.mirrors.has(m)) return;
+      const pong = pongFor(raw);
+      if (pong) safeSend(ws, pong);
+    });
     if (this.opts.readOnly) return true;
     ws.on('message', (raw) => {
       if (!this.mirrors.has(m)) return;
+      if (pongFor(raw)) return;
       if (!this.opts.valid(device)) { this.drop(m, MIRROR_CLOSE_REVOKED, 'device signed out'); return; }
       const read = mirrorOwnerFrame(raw);
       if (read === null) return;
@@ -273,6 +283,13 @@ export class MirrorSet<D> {
   }
 }
 
+/** The answer to an app ping frame (contract.ts `APP_PING`), or null for any other frame. */
+function pongFor(raw: unknown): string | null {
+  const text = typeof raw === 'string' ? raw : Buffer.isBuffer(raw) ? raw.toString('utf8') : '';
+  if (!text.includes('"app_ping"')) return null;
+  try { return appPongFrame(JSON.parse(text) as { type?: unknown; n?: unknown }); } catch { return null; }
+}
+
 function safeSend(ws: MirrorSocket, data: string): void {
   if (ws.readyState !== ws.OPEN) return;
   try { ws.send(data); } catch { /* closing */ }
@@ -342,6 +359,9 @@ interface LiveRow { conversationId: string; vault: string | null; title: string 
 export const PHONE_JOBS_MAX = 12;
 /** An ended job stays on the phone's list this long ("just finished"). */
 export const PHONE_JOB_DONE_MS = 24 * 60 * 60 * 1000;
+/** A job this new with no process yet is starting, not stopped: the record names a child a moment
+ *  before its chat runs (`super delegate` writes, then spawns), and the phone read in between. */
+export const PHONE_JOB_STARTING_MS = 60 * 1000;
 
 /** A project's Super record as the phone's list reads it. */
 export interface PhoneSuperRecord {
@@ -352,12 +372,34 @@ export interface PhoneSuperRecord {
   children: ReadonlyArray<{ id: string; title: string; startedAt: number; endedAt?: number; adopted?: boolean }>;
   /** Children pruned from the record: still the Super's (`formerChildren`). */
   former?: readonly string[];
+  /** The row's facts (row-facts.ts, the Mac side menu's own rule) and its read line (read-marks):
+   *  the phone row says what the Mac says. Absent = only the live chat speaks. */
+  facts?: { working: number; asking: boolean; unread: number; lastLine: string | null; lastAt: number | null };
 }
 
 /** One line of a Super's work on the phone (`SuperJobWire`). */
-export interface PhoneJob { conversationId: string; title: string; state: 'working' | 'asking' | 'idle' | 'stopped' | 'done'; startedAt: number }
+export interface PhoneJob {
+  conversationId: string; title: string; state: 'working' | 'asking' | 'idle' | 'stopped' | 'done'; startedAt: number;
+  /** Its live chat's last line and time (the row the phone's list draws), while it runs here. */
+  lastLine?: string; updatedAt?: number;
+}
 
-type PhoneSuperRow = LiveRow & { vault: string; live: boolean; jobs: PhoneJob[]; runningIds: string[]; childIds: string[] };
+type PhoneSuperRow = LiveRow & { vault: string; live: boolean; jobs: PhoneJob[]; runningIds: string[]; childIds: string[]; unread?: number };
+
+/**
+ * The Super row's state, line and count (2026-12-11, owner: "sen şu an çalışıyorsun ama burası
+ * boş"): its own chat's live state, raised by the record's facts the Mac's side menu reads (a
+ * question waiting on him, a child at work), so the two lists never disagree. Pure.
+ */
+export function superRowState(row: Pick<LiveRow, 'state' | 'busy' | 'lastLine' | 'updatedAt'> | null, facts: PhoneSuperRecord['facts']): Pick<PhoneSuperRow, 'state' | 'lastLine' | 'updatedAt'> & { unread?: number } {
+  const state: LiveRow['state'] = row?.state === 'asking' || facts?.asking ? 'asking'
+    : row?.state === 'working' || row?.busy || (facts?.working ?? 0) > 0 ? 'working' : 'idle';
+  const lastLine = row?.lastLine ?? facts?.lastLine ?? null;
+  const times = [row?.updatedAt ?? 0, facts?.lastAt ?? 0];
+  const newest = Math.max(...times);
+  const unread = Math.max(0, facts?.unread ?? 0);
+  return { state, lastLine, updatedAt: newest > 0 ? newest : null, ...(unread ? { unread } : {}) };
+}
 
 /**
  * The phone's live list with the Super Agent applied. The Super Agent and the owner's chats live
@@ -385,9 +427,10 @@ export function phoneLiveChats<R extends LiveRow>(chats: readonly R[], records: 
     const childIds = [...record.children.filter((c) => !(c.adopted && c.endedAt !== undefined)).map((c) => c.id), ...(record.former ?? [])];
     const row = chats.find((c) => c.vault === vault && c.conversationId === record.session);
     const jobs = phoneJobs(record.children, chats.filter((c) => c.vault === vault), now);
+    const shown = superRowState(row ?? null, record.facts);
     supers.push(row
-      ? { conversationId: row.conversationId, vault, title: null, busy: row.busy, state: row.state, lastLine: row.lastLine, updatedAt: row.updatedAt, live: true, jobs, runningIds, childIds }
-      : { conversationId: record.session, vault, title: null, busy: false, state: 'idle', lastLine: null, updatedAt: null, live: false, jobs, runningIds, childIds });
+      ? { conversationId: row.conversationId, vault, title: null, busy: row.busy, ...shown, live: true, jobs, runningIds, childIds }
+      : { conversationId: record.session, vault, title: null, busy: false, ...shown, live: false, jobs, runningIds, childIds });
   }
   return { chats: chats.filter((c) => !c.vault || !hidden.has(`${c.vault}\u0000${c.conversationId.toLowerCase()}`)), supers, parked };
 }
@@ -396,13 +439,19 @@ export function phoneLiveChats<R extends LiveRow>(chats: readonly R[], records: 
  *  newest first in each part; ended ones only while recent. Ended is the record's word, never the absence of a
  *  process: a child with none that nobody ended is `stopped`. No name reads as the short id. */
 function phoneJobs(children: PhoneSuperRecord['children'], live: readonly LiveRow[], now: number): PhoneJob[] {
-  const stateOf = (c: PhoneSuperRecord['children'][number]): PhoneJob['state'] => {
-    if (c.endedAt !== undefined) return 'done';
-    return live.find((l) => l.conversationId === c.id)?.state ?? 'stopped';
-  };
   const rows = children
     .filter((c) => c.endedAt === undefined || now - c.endedAt < PHONE_JOB_DONE_MS)
-    .map((c): PhoneJob => ({ conversationId: c.id, title: c.title || c.id.slice(0, 8), state: stateOf(c), startedAt: c.startedAt }));
+    .map((c): PhoneJob => {
+      const row = live.find((l) => l.conversationId === c.id);
+      // Ended is the record's word; a running child with no live chat is stopped, unless it was
+      // only just given out (its chat is still starting).
+      const state: PhoneJob['state'] = c.endedAt !== undefined ? 'done'
+        : row?.state ?? (now - c.startedAt < PHONE_JOB_STARTING_MS ? 'working' : 'stopped');
+      return {
+        conversationId: c.id, title: (c.title && ownerBrief(c.title)) || c.id.slice(0, 8), state, startedAt: c.startedAt,
+        ...(row?.lastLine ? { lastLine: row.lastLine } : {}), ...(row?.updatedAt ? { updatedAt: row.updatedAt } : {}),
+      };
+    });
   const rank = (j: PhoneJob) => (j.state === 'done' ? 2 : j.state === 'stopped' ? 1 : 0);
   return rows.sort((a, b) => rank(a) - rank(b) || b.startedAt - a.startedAt).slice(0, PHONE_JOBS_MAX);
 }
@@ -522,7 +571,8 @@ function fnv(s: string): string {
 export function childDigestName(state: Pick<SuperDigestSource, 'containers' | 'children'>, sid: string): string {
   const card = state.containers.find((c) => c.kind === 'chat' && c.ref === sid);
   const brief = Object.prototype.hasOwnProperty.call(state.children, sid) ? state.children[sid].brief : undefined;
-  return digestText(card?.title || brief, DIGEST_MAX_NAME);
+  // A job started before the brief lost its machine fields still reads as his words (C4).
+  return digestText(ownerBrief(card?.title || brief || ''), DIGEST_MAX_NAME);
 }
 
 /** Titles a digest names its member and routine rows by, keyed by slug. Read from disk by
@@ -544,6 +594,8 @@ function digestRefs(raw: unknown): Array<{ ref: string; at: number }> | undefine
 /** The digest of `state`. Pure. */
 export function superDigest(state: SuperDigestSource, opts: { titles?: DigestTitles; now?: number } = {}): SuperDigest {
   // Later by the server clock (D6): a row he put off is not on the phone's Waiting until it returns.
+  // It still travels in `waiting`, after the live rows, so the phone draws it in its Later group
+  // with Bring back as the Mac does; every reader leaves a `later` key out of its counts.
   const now = opts.now ?? Date.now();
   const laterRows = state.member ? [] : (state.later ?? []).filter((e) => e.until > now).sort((a, b) => a.until - b.until).map((e) => ({ key: e.key, until: e.until }));
   const laterSet = new Set(laterRows.map((e) => e.key));
@@ -562,7 +614,6 @@ export function superDigest(state: SuperDigestSource, opts: { titles?: DigestTit
   // Main Super's work in a member's Super (`main:*`, plan-r10 1) never waits on the owner.
   const mainWork = (o: string | undefined) => typeof o === 'string' && o.startsWith('main:');
   const owes = (q: SuperDigestSource['queue'][number]) => q.state !== 'done'
-    && !laterSet.has(`q:${q.id}`)
     && !mainWork(q.workOrigin) && !mainWork(Object.prototype.hasOwnProperty.call(state.children, q.sessionId) ? state.children[q.sessionId].workOrigin : undefined)
     // A Bypass child's permission its Super decides first (`toSuper`) waits on nobody's phone.
     && !(q.kind === 'permission' && q.toSuper)
@@ -573,7 +624,9 @@ export function superDigest(state: SuperDigestSource, opts: { titles?: DigestTit
     && (q.kind === 'permission' || q.kind === 'owner' || q.kind === 'member' || q.kind === 'routine' || q.own === true
       || q.state === 'escalated' || (q.kind === 'question' && (q.state === 'pending' || q.direct === true)));
   const titles = opts.titles ?? {};
-  const waiting = state.queue.filter(owes).slice(0, DIGEST_MAX_WAITING).map((q) => {
+  const open = state.queue.filter(owes);
+  const isLater = (q: SuperDigestSource['queue'][number]) => laterSet.has(`q:${q.id}`);
+  const waiting = [...open.filter((q) => !isLater(q)), ...open.filter(isLater)].slice(0, DIGEST_MAX_WAITING).map((q) => {
     const waitKind = (q.kind === 'owner' || (q.kind === 'member' && q.of === 'owner')) && q.wait
       && (OWNER_WAIT_KINDS as readonly string[]).includes(q.wait.kind) ? q.wait.kind : undefined;
     const routine = q.kind === 'routine' ? digestText(q.routine, 100) : '';

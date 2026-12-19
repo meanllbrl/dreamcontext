@@ -89,6 +89,20 @@ export async function handleStudioVersionFile(req: IncomingMessage, res: ServerR
   sendFile(req, res, v.abs);
 }
 
+/** `GET /api/studio/assets/:slug/path?n=`: where a version's file sits on disk (the shown one by default), for "Show in Finder". */
+export async function handleStudioVersionPath(req: IncomingMessage, res: ServerResponse, params: Record<string, string>, contextRoot: string): Promise<void> {
+  const slug = slugOf(params, res);
+  if (!slug) return;
+  const r = assetHomeOf(contextRoot, slug);
+  const state = assetState(contextRoot, slug, { phone: false });
+  if (!('home' in r) || !state) { sendError(res, 404, 'not_found', 'no such version'); return; }
+  const asked = Number(new URL(req.url ?? '', 'http://x').searchParams.get('n'));
+  const n = Number.isInteger(asked) && asked > 0 ? asked : state.current ?? state.versions[state.versions.length - 1]?.n;
+  const v = typeof n === 'number' ? ['png', 'jpg', 'gif', 'webp', 'mp4', 'mov'].map((e) => resolveAssetFile(r.home, `${r.home.prefix}${n}.${e}`)).find(Boolean) : null;
+  if (!v) { sendError(res, 404, 'not_found', 'no such version'); return; }
+  sendJson(res, 200, { path: v.abs });
+}
+
 /** `GET /api/studio/assets/:slug/thumb/:n`: a version's poster (small JPEG). */
 export async function handleStudioThumb(req: IncomingMessage, res: ServerResponse, params: Record<string, string>, contextRoot: string): Promise<void> {
   const slug = slugOf(params, res);

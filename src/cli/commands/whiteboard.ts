@@ -101,7 +101,7 @@ function designLosses(before: BoardDesign, removed: readonly string[]): string[]
   return out;
 }
 import { exportShots, SPLIT_MODES, splitBoard, type Section, type SplitMode } from '../../lib/whiteboards/split.js';
-import { auditWarning, buildSpecDrawing, kitTopics, loadBuilder, noteWarning, readKitReference, readKitTopic } from '../../lib/whiteboards/spec-draw.js';
+import { auditWarning, buildSpecDrawing, formatPieceList, kitTopics, loadBuilder, noteWarning, readKitReference, readKitTopic } from '../../lib/whiteboards/spec-draw.js';
 import type { MutateResult } from '../../lib/whiteboards/store.js';
 import type { WhiteboardElement } from '../../lib/whiteboards/widgets.js';
 import {
@@ -1684,7 +1684,14 @@ export function registerWhiteboardCommand(program: Command): void {
     .description('How to draw on a whiteboard: the `draw` kit\'s spec types, what goes where, a worked example, for `draw --spec`')
     .option('--json', 'Machine-readable output: the type list and the reference')
     .option('--topic <name>', 'Only one section of the draw references (whiteboards, excalidraw, whiteboard kit), e.g. placing-without-collisions-and-looking-at-the-result; a wrong name lists them all')
-    .action(run(async (opts: { json?: boolean; topic?: string }) => {
+    .option('--pieces', 'List the ready-made pieces (flow shapes, architecture, figures, bubbles, wireframe parts, icons) a spec places with { "type": "piece", "name": … }')
+    .action(run(async (opts: { json?: boolean; topic?: string; pieces?: boolean }) => {
+      if (opts.pieces) {
+        const pieces = loadBuilder().pieceCatalog();
+        if (opts.json) console.log(JSON.stringify({ pieces }, null, 2));
+        else console.log(formatPieceList(pieces));
+        return;
+      }
       if (opts.topic !== undefined) {
         const text = readKitTopic(opts.topic);
         if (opts.json) console.log(JSON.stringify({ topic: opts.topic, text, topics: kitTopics().map((t) => t.name) }, null, 2));

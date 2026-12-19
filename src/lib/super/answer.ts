@@ -12,8 +12,9 @@
  *    item on that request is closed.
  */
 import { createHash } from 'node:crypto';
-import { crewHandle, dropOwnerWait, getChat, markOwnerAllowed, pendingRequest, type PendingQuestion, type RegistryQuestion } from '../assistant/chat-registry.js';
-import { sendHubCommand, sendSuperCommand, superTokenOfSession, tokenOfSession } from '../window-control.js';
+import { answerOpenRequest, crewHandle, dropOwnerWait, getChat, markOwnerAllowed, pendingRequest, type PendingQuestion, type RegistryQuestion } from '../assistant/chat-registry.js';
+import { sendHubCommand, sendSuperCommand, superTokenOfSession, tokenOfSession, windowDeadline, type WindowResult } from '../window-control.js';
+import { ownerQuestionResponse, permissionResponse, type OpenRequest, type RequestResponse } from './request-answer.js';
 import { isReservedId, okMember, readSuperState, superIdOfMember, superKey } from './store.js';
 import {
   ALLOWED_WAITING_TEXT, ALLOW_TURN_HEAD, directQuestion, sendRewriteTurn, grantCtx, itemCall, type CallBirth, mootSuperCall, newQueueId, noteAllowedOnce, ownerCardItemsLeft, ownerItems, permissionCall, projectOfRoot, pumpSuper, superSanitizeOpts, superVaultName, writeSuper,
@@ -188,6 +189,35 @@ export function cleanPhoneAnswer(questions: readonly RegistryQuestion[], raw: un
   return out;
 }
 
+/**
+ * THE fallback of every answer that writes into a child through the window (`super answer`,
+ * `super allow`, the owner's answer from the phone, Telegram or the agenda). Only when the window
+ * delivered nothing: none is open (`no_window`, the Super runs headless with the app closed: owner
+ * 2026-12-13, every phone answer came back 409 for this), it woke past the verb's `deadline` and
+ * refused (`expired`), or it does not hold the child (`child_not_open`, a headless child it has not
+ * adopted). `deliver`: the server's own delivery, true when it went in.
+ */
+export function serverDelivers(r: WindowResult, deliver: () => boolean): boolean {
+  return !r.ok && (r.error === 'no_window' || r.error === 'expired' || r.error === 'child_not_open') && deliver();
+}
+
+/** A request the child's own process still holds open, answered by the server (`respond` builds
+ *  the answer from it as the window's card would, request-answer.ts, or refuses it). Only a live
+ *  chat of THIS project (`vault`): the server reaches every registry chat, not only crew ones, and
+ *  a record is a same-user file, so a session id in it never reaches another project's chat. */
+export function answerByServer(vault: string, child: string, requestId: string, respond: (req: OpenRequest) => RequestResponse | null): boolean {
+  const chat = getChat(child);
+  if (!chat || chat.vault !== vault || !pendingRequest(chat, requestId)) return false;
+  return answerOpenRequest(child, requestId, respond);
+}
+
+/** The window's answer when one holds the Super, else `no_window`: the caller then delivers itself. */
+async function viaWindow(session: string, verb: string, args: Record<string, unknown>): Promise<WindowResult> {
+  const token = superTokenOfSession(session);
+  if (!token) return { ok: false, error: 'no_window', sent: false };
+  return sendSuperCommand(token, verb, { ...args, deadline: windowDeadline() });
+}
+
 /** Does an answer still have an open question to go to: escalated, or his from birth. */
 export function phoneAnswerOpen(item: SuperQueueItem, requestId: string): boolean {
   return item.kind === 'question' && (item.state === 'escalated' || directQuestion(item)) && item.requestId === requestId;
@@ -218,14 +248,15 @@ export async function answerChildQuestion(
   const picked = cleanPhoneAnswer(questions, input.picked);
   const notes = cleanPhoneAnswer(questions, input.notes);
   if (unclear === null && (!picked || !notes || !Object.keys(picked).length)) return { ok: false, error: 'invalid_args' };
-  const token = superTokenOfSession(state.session);
-  if (!token) return { ok: false, error: 'no_window' };
   const args = unclear !== null
     ? { child: item.sessionId, requestId: input.requestId, unclear }
     : { child: item.sessionId, requestId: input.requestId, picked, ...(notes && Object.keys(notes).length ? { notes } : {}) };
-  const r = await sendSuperCommand(token, 'answer', args);
+  const r = await viaWindow(state.session, 'answer', args);
+  // No window took it (the app closed, the Super headless): the server answers the child's open
+  // card itself, built exactly as the window's `answer` verb builds it.
+  const byServer = serverDelivers(r, () => answerByServer(superVaultName(contextRoot), item.sessionId, input.requestId, (req) => ownerQuestionResponse(req, picked ?? {}, notes ?? undefined, unclear)));
   // `sent`: the window got the answer and did not confirm in time; it may have passed it on.
-  if (!r.ok) return { ok: false, error: r.error, ...(r.sent ? { sent: true } : {}) };
+  if (!r.ok && !byServer) return { ok: false, error: r.error, ...(r.sent ? { sent: true } : {}) };
   try {
     await writeSuper(contextRoot, superId, (s) => {
       for (const q of s.queue) if (q.kind === 'question' && q.sessionId === item.sessionId && q.requestId === input.requestId) q.state = 'done';
@@ -246,12 +277,13 @@ export async function answerChildPermission(
   if (!state) return { ok: false, error: 'unavailable' };
   if (!state.enabled || !state.session) return { ok: false, error: 'not_handed_over' };
   const item = state.queue.find((q) => q.id === input.item);
-  if (!item || item.kind !== 'permission' || item.state === 'done' || item.requestId !== input.requestId
-    || !ownChild(state, superVaultName(contextRoot), item) || !childPermission(item)) return { ok: false, error: 'stale_request' };
-  const token = superTokenOfSession(state.session);
-  if (!token) return { ok: false, error: 'no_window' };
-  const r = await sendSuperCommand(token, 'allow', { child: item.sessionId, requestId: input.requestId, behavior: input.choice, by: 'owner' });
-  if (!r.ok) return { ok: false, error: r.error };
+  if (!item || item.kind !== 'permission' || item.state === 'done' || item.requestId !== input.requestId) return { ok: false, error: 'stale_request' };
+  // A member Super's own permission item: its own session asks, never through the child verbs.
+  if (item.own === true && item.sessionId === state.session) return answerOwnPermission(contextRoot, superId, { requestId: input.requestId, choice: input.choice });
+  if (!ownChild(state, superVaultName(contextRoot), item) || !childPermission(item)) return { ok: false, error: 'stale_request' };
+  const r = await viaWindow(state.session, 'allow', { child: item.sessionId, requestId: input.requestId, behavior: input.choice, by: 'owner' });
+  const byServer = serverDelivers(r, () => answerByServer(superVaultName(contextRoot), item.sessionId, input.requestId, (req) => permissionResponse(req, input.choice, input.choice === 'deny' ? 'Declined by the owner.' : undefined)));
+  if (!r.ok && !byServer) return { ok: false, error: r.error };
   try {
     await writeSuper(contextRoot, superId, (s) => {
       for (const q of s.queue) if (q.kind === 'permission' && q.sessionId === item.sessionId && q.requestId === input.requestId) q.state = 'done';
@@ -260,6 +292,35 @@ export async function answerChildPermission(
     console.warn(`[super-answer] ${item.id}: the child was answered but the record was not closed: ${(err as Error).message}`);
   }
   return { ok: true };
+}
+
+/** The Super's OWN pending permission (its own session asks, no child), while it still waits.
+ *  Only a live chat of THIS project. A plan approval is never a permission here
+ *  (ownPendingResponse refuses ExitPlanMode). */
+export function ownPermission(vault: string, session: string, requestId: string): PendingQuestion | null {
+  const chat = getChat(session);
+  if (!chat || chat.vault !== vault) return null;
+  const pq = pendingRequest(chat, requestId);
+  return pq && pq.isPermission && pq.toolName !== 'ExitPlanMode' ? pq : null;
+}
+
+/** The owner's Allow/Deny on the Super's OWN pending permission from a surface without its window
+ *  (the phone; owner 2026-12-13: the Super waited on its own Bash for 90 minutes while the phone
+ *  said "Waiting on you" and drew no card). Its own window writes it when one holds the Super;
+ *  none, and the server answers its process, the same path Telegram's tap on main's prompt takes. */
+export async function answerOwnPermission(
+  contextRoot: string,
+  superId: SuperId,
+  input: { requestId: string; choice: 'allow' | 'deny' },
+): Promise<ChildAnswerResult> {
+  const state = await readState(contextRoot, superId);
+  if (!state) return { ok: false, error: 'unavailable' };
+  if (!state.enabled || !state.session) return { ok: false, error: 'not_handed_over' };
+  const vault = superVaultName(contextRoot);
+  if (!ownPermission(vault, state.session, input.requestId)) return { ok: false, error: 'stale_request' };
+  const r = await answerOwnPending(vault, state.session, { kind: 'permission', requestId: input.requestId, choice: input.choice === 'allow' ? 'allow_once' : 'deny' });
+  if (r === 'ok') return { ok: true };
+  return r === 'no_window' ? { ok: false, error: 'no_window' } : { ok: false, error: 'stale_request' };
 }
 
 // ─── One answer function for every surface (uye-bildirim K5) ─────────────────
@@ -407,14 +468,44 @@ async function closeItem(root: string, superId: SuperId, itemId: string): Promis
   }
 }
 
+/** A Super's own pending request, answered by the server the way the window's `answer_pending`
+ *  builds it (dashboard hubCommands.ts `planHubAnswer`): a permission's Allow echoes the call, its
+ *  Deny says "Denied by user."; a plan approval or a question is never a permission; a question
+ *  takes his picks and notes on its own question texts only. Null refuses. */
+export function ownPendingResponse(req: OpenRequest, args: OwnPendingArgs): RequestResponse | null {
+  if (args.kind === 'permission') {
+    if (req.toolName === 'ExitPlanMode') return null;
+    return permissionResponse(req, args.choice === 'allow_once' ? 'allow' : 'deny', 'Denied by user.');
+  }
+  const qs = Array.isArray(req.input.questions) ? req.input.questions as Array<{ question?: unknown }> : [];
+  const known = new Set(qs.map((q) => (typeof q.question === 'string' ? q.question : '')).filter(Boolean));
+  const only = (r: Record<string, string> | undefined): Record<string, string> => Object.fromEntries(
+    Object.entries(r ?? {}).filter(([k, v]) => known.has(k) && typeof v === 'string' && v.trim() && v.length <= MAX_ANSWER));
+  return ownerQuestionResponse(req, only(args.picked), only(args.notes));
+}
+
+type OwnPendingArgs =
+  | { kind: 'question'; requestId: string; picked: Record<string, string>; notes?: Record<string, string> }
+  | { kind: 'permission'; requestId: string; choice: 'allow_once' | 'deny' };
+
 /** A Super's OWN pending request (K1), answered through its own window, the path a Telegram tap on
- *  main's prompt takes (hub.ts `answer_pending`), never through a parent's child verbs. */
-async function answerOwnPending(sessionId: string, args: Record<string, unknown>): Promise<'ok' | 'no_window' | 'stale'> {
+ *  main's prompt takes (hub.ts `answer_pending`), never through a parent's child verbs. No window
+ *  took it (none open, or it could not write it: the Super runs headless with the app closed,
+ *  owner 2026-12-13): the server answers the Super's own process, as for a child. */
+async function answerOwnPending(vault: string, sessionId: string, args: OwnPendingArgs): Promise<'ok' | 'no_window' | 'stale'> {
   const token = superTokenOfSession(sessionId) ?? tokenOfSession(sessionId);
-  if (!token) return 'no_window';
-  const r = await sendHubCommand(token, 'answer_pending', args);
+  const r: { ok: true } | { ok: false; error: string; sent?: boolean } = token ? await sendHubCommand(token, 'answer_pending', args) : { ok: false, error: 'no_window', sent: false };
   if (r.ok) return 'ok';
-  return r.error === 'no_window' ? 'no_window' : 'stale';
+  // A window that took the frame and did not confirm in time may still write it (answer_pending
+  // has no deadline): never a second answer from here (owner 2026-11-26, the hub's own rule).
+  if (r.error === 'no_window' && r.sent === true) return 'no_window';
+  // The window wrote nothing: none open, offline, or its card list lacks this request or refused
+  // the pick (`not_pending`, `no_choice`). The server answers ONLY a request the process still
+  // holds open (answerByServer), so a stale one stays stale; the same answer whether a window is
+  // open or not (review 2026-12-13).
+  const wroteNothing = ['no_window', 'expired', 'offline', 'not_pending', 'no_choice'].includes(r.error);
+  if (wroteNothing && answerByServer(vault, sessionId, args.requestId, (req) => ownPendingResponse(req, args))) return 'ok';
+  return r.error === 'no_window' || r.error === 'expired' || r.error === 'offline' ? 'no_window' : 'stale';
 }
 
 /** The grant for one stored call (G2: built from the record, never from request text). */
@@ -597,7 +688,7 @@ async function answerLocked(root: string, superId: SuperId, req: OwnerAnswerRequ
     case 'question': {
       if (a.kind !== 'question' || !item.requestId) return fail('invalid', MSG.invalid);
       if (item.own) {
-        const r = await answerOwnPending(item.sessionId, { kind: 'question', requestId: item.requestId, picked: a.answers });
+        const r = await answerOwnPending(superVaultName(root), item.sessionId, { kind: 'question', requestId: item.requestId, picked: a.answers });
         if (r === 'no_window') return fail('no_window', MSG.noWindow);
         if (r === 'stale') return fail('already_answered', MSG.answered);
         await closeItem(root, superId, item.id);
@@ -614,7 +705,7 @@ async function answerLocked(root: string, superId: SuperId, req: OwnerAnswerRequ
       const rule = a.behavior === 'allow' ? permissionGrant(root, state, item, size) : null;
       if (rule === false) return fail('not_offered', MSG.notOffered);
       if (item.own) {
-        const r = await answerOwnPending(item.sessionId, { kind: 'permission', requestId: item.requestId, choice: a.behavior === 'allow' ? 'allow_once' : 'deny' });
+        const r = await answerOwnPending(superVaultName(root), item.sessionId, { kind: 'permission', requestId: item.requestId, choice: a.behavior === 'allow' ? 'allow_once' : 'deny' });
         if (r === 'no_window') return fail('no_window', MSG.noWindow);
         if (r === 'stale') return fail('already_answered', MSG.answered);
         if (rule) writeGrant(rule);

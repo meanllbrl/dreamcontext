@@ -10,6 +10,8 @@ import { createHash } from 'node:crypto';
 import {
   declSha, installedScriptV, keyMatches, materializeWidgetMap, readWidgetStore, servable, setOneWidgetOff,
   setWidgetConsent, setWidgetKey, setWidgetOff, widgetStorePath, type DeclState,
+  boardSlots, dcEntryForKey, dcSeeded, dcSourceKey, markDcSeeded, markThreadsSeeded, placeDcWidget, setDcKey, setWidgetSize,
+  threadsSeeded, THREADS_ID, THREADS_SIZES, THREADS_SOURCE, unplaceDcWidget, AGENTS_SCRIPT_V, isOldCopy, SIGNIN_SCRIPT_V, TAP_SCRIPT_V,
 } from '../../src/lib/apps/widget/store.js';
 
 const H = '0123456789abcdef';
@@ -93,7 +95,8 @@ describe('the store', () => {
     const e = readWidgetStore(home)[H];
     expect(e.widgets).toEqual({
       main: { on: true, consentAt: '2026-12-02T20:00:00.000Z', declSha: legacyMain.declSha },
-      kilo: { on: true, consentAt: '2026-12-04T10:00:00.000Z', declSha: kilo.declSha },
+      // A new widget goes on top of the board (widget-ekleme-2 C1); the legacy one keeps no order yet.
+      kilo: { on: true, consentAt: '2026-12-04T10:00:00.000Z', declSha: kilo.declSha, order: -1 },
     });
     expect(e.since).toBe('2026-12-02T20:00:00.000Z');
     // main's declaration changes after the map exists: changed (consent_needed), not silently served.
@@ -141,7 +144,7 @@ describe('the store', () => {
     const e = readWidgetStore(home)[H];
     expect(e.keySha256).toBe('a'.repeat(64));
     expect(e.since).toBe('2026-12-02T20:00:00.000Z');
-    expect(e.widgets).toEqual({ main: { on: true, consentAt: '2026-12-04T10:00:00.000Z', declSha: authoredMain.declSha } });
+    expect(e.widgets).toEqual({ main: { on: true, consentAt: '2026-12-04T10:00:00.000Z', declSha: authoredMain.declSha, order: -1 } });
   });
 
   it('turning off an id the map does not hold writes nothing', () => {
@@ -158,19 +161,35 @@ describe('the store', () => {
     expect(readWidgetStore(home)[H]).toBeUndefined();
   });
 
-  it('the map survives an install, which records scriptV 2', () => {
+  it('the map survives an install, which records scriptV 5 (taps land signed in)', () => {
     setWidgetConsent(home, H, kilo, [kilo]);
     setWidgetKey(home, H, 'k'.repeat(43));
     const e = readWidgetStore(home)[H];
-    expect(e.scriptV).toBe(2);
-    expect(installedScriptV(e)).toBe(2);
+    expect(e.scriptV).toBe(5);
+    expect(installedScriptV(e)).toBe(5);
     expect(e.widgets?.kilo.on).toBe(true);
     // and a consent after the install keeps both
     setWidgetConsent(home, H, mutfak, [kilo, mutfak]);
     const e2 = readWidgetStore(home)[H];
-    expect(e2.scriptV).toBe(2);
+    expect(e2.scriptV).toBe(5);
     expect(e2.keySha256).toBe(e.keySha256);
     expect(Object.keys(e2.widgets ?? {})).toEqual(['kilo', 'mutfak']);
+  });
+
+  it('review r1 (old-client-migration-boundary): a v3 copy of the agents widget is old for it, not for an App; its install records v5', () => {
+    const v3 = { on: true, keySha256: 'a'.repeat(64), scriptV: 3 as const };
+    expect(isOldCopy(v3, AGENTS_SCRIPT_V)).toBe(true);
+    expect(isOldCopy(v3)).toBe(false); // an App's tap-link copy stays fine
+    expect(isOldCopy({ ...v3, scriptV: 4 }, AGENTS_SCRIPT_V)).toBe(false);
+    expect(TAP_SCRIPT_V).toBeLessThan(AGENTS_SCRIPT_V);
+    placeDcWidget(home, 'threads', THREADS_ID, 'medium');
+    expect(setDcKey(home, 'threads', 'k'.repeat(43))).toBe(true);
+    const after = readWidgetStore(home)[THREADS_SOURCE];
+    expect(after.scriptV).toBe(5);
+    expect(isOldCopy(after, AGENTS_SCRIPT_V)).toBe(false);
+    // v5: a copy below it opens Safari's password page on a tap, so every copy is old for it.
+    expect(isOldCopy({ ...v3, scriptV: 4 }, SIGNIN_SCRIPT_V)).toBe(true);
+    expect(isOldCopy(after, SIGNIN_SCRIPT_V)).toBe(false);
   });
 
   it('no phone key: no script version; a missing since is absent, never 1970', () => {
@@ -190,5 +209,58 @@ describe('the store', () => {
     setWidgetConsent(home, H, kilo, [kilo]);
     symlinkSync(tmpdir(), join(home, '.dreamcontext', 'widgets', 'img'));
     expect(readWidgetStore(home)).toEqual({});
+  });
+});
+
+describe('threads-widget T1: the Threads source in the store', () => {
+  it('adds on top at medium, resizes only to its sizes, removes with its key', () => {
+    const v = join(home, 'projects', 'alpha');
+    mkdirSync(v, { recursive: true });
+    placeDcWidget(home, v, 'waiting', 'medium');
+    placeDcWidget(home, 'threads', THREADS_ID);
+    const slots = boardSlots(readWidgetStore(home));
+    expect(slots[0]).toMatchObject({ source: THREADS_SOURCE, id: 'threads', size: 'medium' });
+    expect(readWidgetStore(home)[THREADS_SOURCE].dc).toEqual({ scope: 'threads' });
+    expect(setWidgetSize(home, THREADS_SOURCE, 'threads', 'large', THREADS_SIZES)).toBe(true);
+    expect(boardSlots(readWidgetStore(home))[0].size).toBe('large');
+    expect(setDcKey(home, 'threads', 'K'.repeat(43))).toBe(true);
+    expect(dcEntryForKey(readWidgetStore(home), 'K'.repeat(43))?.source).toBe(THREADS_SOURCE);
+    expect(() => placeDcWidget(home, 'threads', 'waiting')).toThrow();
+    expect(() => placeDcWidget(home, v, 'threads')).toThrow();
+    expect(unplaceDcWidget(home, 'threads', THREADS_ID)).toBe(true);
+    expect(readWidgetStore(home)[THREADS_SOURCE]).toBeUndefined();
+    expect(dcEntryForKey(readWidgetStore(home), 'K'.repeat(43))).toBeNull();
+  });
+
+  it('seeding marks keep each other (board.json is read, merged, written)', () => {
+    markDcSeeded(home);
+    markThreadsSeeded(home);
+    expect([dcSeeded(home), threadsSeeded(home)]).toEqual([true, true]);
+    const fresh = mkdtempSync(join(tmpdir(), 'dc-wstore-'));
+    try {
+      markThreadsSeeded(fresh);
+      markDcSeeded(fresh);
+      expect([dcSeeded(fresh), threadsSeeded(fresh)]).toEqual([true, true]);
+    } finally { rmSync(fresh, { recursive: true, force: true }); }
+  });
+
+  it('the reader keeps a scope only under its own key', () => {
+    const v = join(home, 'projects', 'alpha');
+    mkdirSync(v, { recursive: true });
+    const vk = dcSourceKey(v);
+    const on = { on: true, widgets: { threads: { on: true }, waiting: { on: true } } };
+    writeRaw({
+      [THREADS_SOURCE]: { ...on, dc: { vault: v } },
+      [vk]: { ...on, dc: { scope: 'threads' } },
+      [H]: { ...on, dc: { scope: 'threads', vault: v } },
+    });
+    const s = readWidgetStore(home);
+    expect(s[THREADS_SOURCE].dc).toBeUndefined();
+    expect(s[vk].dc).toBeUndefined();
+    expect(s[H].dc).toBeUndefined();
+    writeRaw({ [THREADS_SOURCE]: { ...on, dc: { scope: 'threads' } }, [vk]: { ...on, dc: { vault: v } } });
+    const ok = readWidgetStore(home);
+    expect(ok[THREADS_SOURCE].dc).toEqual({ scope: 'threads' });
+    expect(ok[vk].dc).toEqual({ vault: v });
   });
 });

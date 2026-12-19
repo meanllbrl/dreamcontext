@@ -49,6 +49,9 @@ describe('stageEntries', () => {
 
   it('counts only what opens on the phone', () => {
     expect(D.stageCount(D.stageEntries(stage))).toBe(4);
+    // Jobs are the Agenda's Working lines, never Stage rows.
+    // Only a running job opens on the phone: an ended one would start again on the Mac.
+    expect(['working', 'asking', 'idle', 'stopped', 'done'].filter((x) => D.jobRuns({ state: x as never }))).toEqual(['working', 'asking', 'idle']);
     expect(D.stageEntries(null)).toEqual([]);
   });
 
@@ -148,5 +151,83 @@ describe('a Stage picture over the sheet (back closes the viewer only)', () => {
   it('Escape is caught before the sheet hears it', () => {
     expect(src).toContain("window.addEventListener('keydown', onKey, true)");
     expect(src).toContain('e.stopImmediatePropagation();');
+  });
+});
+
+describe('the Super answer on the phone draws what it showed as itself (owner 12 Dec, "telefonda sunum")', () => {
+  const k = (id: string, kind: string, ref: string, title?: string) => ({ id, kind, ref, ...(title ? { title } : {}) });
+  it('every card the phone opens goes into ONE preview, in shown order; only what it cannot open stays a chip', async () => {
+    const { phoneShowsOf } = await import('../../dashboard/src/components/sleepy/super/TurnCardTiles.js');
+    const tiles = [
+      { kind: 'card' as const, key: 'a', card: k('a', 'image', 'tmp/once.png', 'App alanı: önce') },
+      { kind: 'reopen' as const, key: 'reopen:g', cards: [k('b', 'image', 'tmp/sonra.png'), k('v', 'video', 'tmp/clip.mp4')] },
+      { kind: 'card' as const, key: 't', card: k('t', 'task', 'some-task', 'A task') },
+      { kind: 'card' as const, key: 'w', card: k('w', 'web', 'https://example.com/report', 'Rapor') },
+      { kind: 'card' as const, key: 'l', card: k('l', 'web', 'http://localhost:5173/', 'Dev') },
+      { kind: 'card' as const, key: 'f', card: k('f', 'web', 'docs/page.html', 'Sayfa') },
+      { kind: 'card' as const, key: 'gone', card: k('gone', 'image', 'tmp/gone.png') },
+    ];
+    const { cards, rest } = phoneShowsOf(tiles, new Set(['gone']));
+    expect(cards.map((c) => [c.path, c.kind, c.title])).toEqual([
+      ['tmp/once.png', 'image', 'App alanı: önce'], ['tmp/sonra.png', 'image', 'sonra.png'], ['tmp/clip.mp4', 'video', 'clip.mp4'],
+      ['docs/page.html', 'html', 'Sayfa'],
+    ]);
+    // A page on the web or a local server stays a chip (its tap opens the page), never a viewer cell.
+    expect(rest.map((t) => t.key)).toEqual(['t', 'w', 'l', 'gone']);
+  });
+  it('a chip and its Stage row open the same card the same way: ONE rule, phoneOpenOf (owner 10 Dec, "stage\'den açılıyor, çipten açılmıyor")', async () => {
+    const { phoneShowsOf } = await import('../../dashboard/src/components/sleepy/super/TurnCardTiles.js');
+    const cases: Array<[string, string]> = [
+      ['image', 'tmp/a.png'], ['pdf', 'docs/x.pdf'], ['video', 'tmp/c.mp4'], ['board', 'boards/b.excalidraw.md'],
+      ['web', 'tmp/plan.html'], ['web', 'https://example.com/r'], ['web', 'http://localhost:5173/'],
+      ['task', 'some-task'], ['whiteboard', 'design-board'], ['browser', ''],
+    ];
+    for (const [kind, ref] of cases) {
+      const opens = D.phoneOpenOf(kind, ref, 'T');
+      const [row] = D.stageEntries({ containers: [c('x', kind, ref, 'T')], groups: [] } as never);
+      const { cards, rest } = phoneShowsOf([{ kind: 'card' as const, key: 'x', card: { id: 'x', kind, ref, title: 'T' } }], new Set());
+      const label = `${kind} ${ref}`;
+      if (opens && 'card' in opens) {
+        expect(row.cards, label).toEqual([opens.card]);
+        expect(cards, label).toEqual([opens.card]);
+      } else {
+        expect(row.cards, label).toEqual([]);
+        expect(cards, label).toEqual([]);
+        expect(rest.length, label).toBe(1);
+        expect(row.url, label).toBe(opens && 'url' in opens ? opens.url : undefined);
+      }
+    }
+    // A local server is out of the phone's reach on both doors: the Mac's.
+    expect(D.phoneOpenOf('web', 'http://localhost:5173/', 'Dev')).toBeNull();
+    expect(D.phoneOpenOf('web', 'https://example.com/r', 'R')).toEqual({ url: 'https://example.com/r' });
+    // The same file shown twice is drawn once and never left behind as a chip.
+    const twice = phoneShowsOf([
+      { kind: 'card' as const, key: 'a', card: { id: 'a', kind: 'image', ref: 'tmp/a.png' } },
+      { kind: 'card' as const, key: 'b', card: { id: 'b', kind: 'image', ref: 'tmp/a.png' } },
+    ], new Set());
+    expect([twice.cards.length, twice.rest.length]).toEqual([1, 0]);
+  });
+  it('a chip left on the phone never opens the Mac\'s full-screen view (the blank dark viewer of the 10 Dec recording)', () => {
+    const tsx = readFileSync(new URL('../../dashboard/src/components/sleepy/super/TurnCardTiles.tsx', import.meta.url), 'utf-8');
+    expect(tsx).toMatch(/if \(phone\) \{[\s\S]*?phoneOpenOf\([\s\S]*?return url \? [\s\S]*?: null;\s*\}/);
+  });
+  it('the phone never reads the Mac stage\'s presentation row, and the viewer is the phone\'s own', () => {
+    const tsx = readFileSync(new URL('../../dashboard/src/components/sleepy/super/TurnCardTiles.tsx', import.meta.url), 'utf-8');
+    expect(tsx).toContain('const row = stage && !phone ? presentRowCards(tiles) : null;');
+    expect(tsx).toMatch(/<ViewerLayer onClose=\{\(\) => setViewer\(null\)\}>\s*<PhonePresent/);
+    expect(tsx).toContain('<PresentPreview cards={phone.cards}');
+  });
+});
+
+describe('the Super\'s Scorecard in the Stage tab (plan super-yildiz D9)', () => {
+  const src = readFileSync(new URL('../../dashboard/src/components/phone/PhoneSuperDoors.tsx', import.meta.url), 'utf8');
+  it('main\'s sheet lists it first and opens the members\' card for `super`, one column, in place', () => {
+    expect(src).toContain('onScorecard={scorecard ? () => setScoreOpen(true) : undefined}');
+    expect(src).toContain('<ScorecardCard slug="super" variant="full" phone name={title} />');
+    expect(src.indexOf('data-testid="phone-stage-scorecard-row"')).toBeLessThan(src.indexOf('{loading ?'));
+    // Leaving the tab closes it; it never counts as a stage row.
+    expect(src).toContain("useEffect(() => { if (tab !== 'stage') setScoreOpen(false); }, [tab]);");
+    const pane = readFileSync(new URL('../../dashboard/src/components/sleepy/ChatPane.tsx', import.meta.url), 'utf8');
+    expect(pane).toContain("scorecard={phoneSuperId === 'main'}");
   });
 });

@@ -21,6 +21,11 @@ export const REATTACH_PASSIVE = 'passive';
 /** The longest a passive upgrade waits on the holder's pong (under the 15 s connect timeout). */
 export const HOLDER_PROBE_MS = 3000;
 
+/** The client's own liveness check on coming back to the screen (contract.ts `APP_PING`). */
+export const APP_PING = 'app_ping';
+export const APP_PONG = 'app_pong';
+export const APP_PING_TIMEOUT_MS = 2500;
+
 /** Dashboard-only: the desktop's status poller (`macStore.ts`) fires this on `window` when a run
  *  ends, whoever pressed Return: a chat pane the phone had taken over reattaches by itself and
  *  the agent surface re-reads its roster, where Return put the tabs the phone had open. */
@@ -95,6 +100,8 @@ export interface MacStatus {
   addressReason?: MacAddressReason | null;
   fixedHostname: string | null;
   url: string | null;
+  /** The phone link, hands-free on or off (D11). Absent from an older server. */
+  phone?: MacPhoneLinkStatus;
   startedAt: string | null;
   battery: MacBattery;
   sleepAllowed: boolean;
@@ -106,6 +113,13 @@ export interface MacStatus {
   /** While on, this run's Bag mode; while off, the remembered choice the switch pre-sets from. */
   bagMode: boolean;
 }
+
+/** `pairing`: the owner's "Telefon ekle" window is open; absent from an older server. */
+export interface MacPhoneLinkStatus { phase: 'off' | 'starting' | 'up' | 'retrying'; url: string | null; mode: MacTunnelMode | null; reason: MacAddressReason | null; pairing?: boolean }
+
+/** POST /api/handsfree/mac/pair (D10): the status, the owner-minted QR URL, the passphrase when
+ *  this tap minted one (shown once), and whether the permanent address could not be had now. */
+export interface MacPairAnswer extends MacStatus { url: string; qrUrl: string; passphrase: string | null; addressNote?: boolean }
 
 export interface MacDevice {
   id: string;
@@ -119,7 +133,7 @@ export interface MacDevice {
   wake?: boolean;
 }
 
-export interface MacPhonePayload { mode: 'mac'; battery: MacBattery; sleepAllowed: boolean; thermal: MacThermal; bagMode: boolean; startedAt: string | null; fixedHost?: boolean; wake?: boolean }
+export interface MacPhonePayload { mode: 'mac'; /** Hands-free on; absent (an older server) reads as on. */ handsfree?: boolean; battery: MacBattery; sleepAllowed: boolean; thermal: MacThermal; bagMode: boolean; startedAt: string | null; fixedHost?: boolean; wake?: boolean }
 
 /** The readings that mean "very hot": the panel's hot line and the phone's hot chip. */
 export const HEAT_HOT = ['serious', 'critical'] as const;
@@ -146,13 +160,15 @@ export interface LiveChatsWire {
 /** The work a Super Agent gave out, as the phone is told it: a name (the Mac's job card title, never
  *  the prompt), a state, no prompt or path. `done`: the Super ended it. `stopped`: not ended, but
  *  no process runs it (a crash, a park, a Mac restart). Either way its transcript reads. */
-export interface SuperJobWire { conversationId: string; title: string; state: 'working' | 'asking' | 'idle' | 'stopped' | 'done'; startedAt: number }
+export interface SuperJobWire { conversationId: string; title: string; state: 'working' | 'asking' | 'idle' | 'stopped' | 'done'; startedAt: number; lastLine?: string; updatedAt?: number }
 
 /** The Super Agent row of a handed-over project. `live` false: the Mac's window is not running
  *  it right now, so the phone cannot open it. `jobs`: what it runs and what it just finished.
  *  `runningIds`: its children that are not ended (a tab holding one is never the owner's row).
  *  `childIds`: every conversation it owns, for History; an adopted chat it ended is the owner's. */
-export interface SuperChatWire extends LiveChatWire { vault: string; live: boolean; jobs: SuperJobWire[]; runningIds: string[]; childIds: string[] }
+/** `unread`: the Super's replies he has not seen on any device (read-marks `unseenReplies`, the
+ *  same line its chat's Unread divider reads); absent = none. */
+export interface SuperChatWire extends LiveChatWire { vault: string; live: boolean; jobs: SuperJobWire[]; runningIds: string[]; childIds: string[]; unread?: number }
 
 export const MAC_ROUTES = {
   status: 'GET /api/handsfree/mac/status',
@@ -171,6 +187,8 @@ export const MAC_ROUTES = {
   fixedSetup: 'POST /api/handsfree/mac/tunnel/fixed',
   fixedRemove: 'DELETE /api/handsfree/mac/tunnel/fixed',
   uninstall: 'POST /api/handsfree/mac/uninstall',
+  pair: 'POST /api/handsfree/mac/pair',
+  pairCancel: 'POST /api/handsfree/mac/pair/cancel',
 } as const;
 
 // ─── The remote Super stage (src/lib/handsfree/mac/contract.ts) ─────────────

@@ -5,7 +5,7 @@
  * Components), a screen, the live prototype, a component, the theme, a flow's canvas (the board
  * editor itself, composer included) and the empty state. Approved drawing: `design-sekmesi-8-aralik-jakob`.
  */
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useApi, useVault } from '../context/VaultContext';
 import { useI18n } from '../context/I18nContext';
 import { useFocusTarget, type FocusTarget } from '../hooks/useFocusTarget';
@@ -24,13 +24,14 @@ import { useDesignState } from './design/useDesign';
 import { ComponentPage, ThemePage } from './design/SystemPages';
 import { FlowOverview } from './design/studio/FlowOverview';
 import {
-  NARROW_PX, OVERVIEW, componentTree, designOfFlow, designsOf, flowOf, fmt, parseViewId, playOrder, screenOf, screenTitle, viewId,
+  NARROW_PX, OVERVIEW, assetCrumbFolder, componentTree, designOfFlow, designsOf, flowOf, fmt, parseViewId, reviewView, screenOf, screenTitle, viewId,
   type DesignStateDto, type DesignView, type LibraryFilter,
 } from './design/designModel';
 import { LibraryPage } from './design/studio/LibraryPage';
 import { DesignSections, HomePage, areaName, type LibraryPreset } from './design/studio/Gallery';
 import { AssetPage } from './design/studio/AssetPage';
-import { useAssetTitle } from './design/studio/studioApi';
+import { recallView, rememberView } from './design/studio/studioMemory';
+import { useAssetInfo } from './design/studio/studioApi';
 import './DesignPage.css';
 import './design/studio/Studio.css';
 
@@ -46,7 +47,12 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
   // head, the prototype fills the screen and the comments are a sheet. Measured, so it follows the pane.
   const [pageRef, pageBox] = useBox<HTMLDivElement>();
   const narrow = phone || (pageBox.w > 0 && pageBox.w < NARROW_PX);
-  const [view, setView] = useState<DesignView>(() => parseViewId(focus?.id));
+  // Opened without a target, the page returns to where he was in this project (kept while the app runs).
+  const [requested, setView] = useState<DesignView>(() => parseViewId(focus?.id ?? recallView(vault)));
+  const design = useDesignState();
+  const state = design.data;
+  const view = useMemo(() => reviewView(state, requested), [state, requested]);
+  useEffect(() => { rememberView(vault, viewId(view)); }, [vault, view]);
   // The Home's search and the tree's "Seni bekleyen" open the Library with these set.
   const [preset, setPreset] = useState<LibraryPreset | null>(null);
   useFocusTarget(focus, (id) => { setPreset(null); setLibKey((k) => k + 1); setView(parseViewId(id)); });
@@ -56,13 +62,15 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
   const [libKey, setLibKey] = useState(0);
   const go = useCallback((v: DesignView) => { setPreset(null); setLibKey((k) => k + 1); setView(v); }, []);
   const onKind = useCallback((filter: LibraryFilter) => setView({ kind: 'library', filter }), []);
-  const design = useDesignState();
-  const state = design.data;
   const [commenting, setCommenting] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [bar, setBar] = useState<HTMLDivElement | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const assetTitle = useAssetTitle(view.kind === 'asset' ? view.slug : null);
+  const assetInfo = useAssetInfo(view.kind === 'asset' ? view.slug : null);
+  const assetTitle = assetInfo?.title ?? null;
+  // C7 studio-yapi: an image that moved into its design opens as that screen.
+  const movedTo = view.kind === 'asset' ? assetInfo?.moved ?? null : null;
+  useEffect(() => { if (movedTo) setView({ kind: 'screen', flow: movedTo.flow, key: movedTo.key }); }, [movedTo?.flow, movedTo?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   const openLibrary = useCallback((p: Omit<LibraryPreset, 'n'>) => { setPreset((cur) => ({ ...p, n: (cur?.n ?? 0) + 1 })); setLibKey((k) => k + 1); setView({ kind: 'library', filter: 'all' }); }, []);
 
   // Comment mode stays across a screen and its prototype; any other move (another part, the theme) ends it.
@@ -102,9 +110,9 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
     return <div className="dsn-page" ref={pageRef}>{tree}{design.isError ? <p className="dsn-empty-note" role="alert">{fmt(t('studio.loadFailed'), { why: (design.error as Error)?.message ?? '' })}</p> : <LoadingSkeleton shape="canvas" label={t('studio.loading')} />}</div>;
   }
 
-  const crumbs = crumbsOf(state, view, vault ?? '', t, assetTitle);
+  const crumbs = crumbsOf(state, view, vault ?? '', t, assetTitle, assetInfo?.folders ?? []);
   // No system and no flow: the Design side is empty, but the Library (and an asset) still opens.
-  const empty = !state.system && state.flows.length === 0 && view.kind !== 'library' && view.kind !== 'asset';
+  const empty = !state.system && state.flows.length === 0 && view.kind !== 'library' && view.kind !== 'folder' && view.kind !== 'asset';
 
   return (
     <div className="dsn-page" ref={pageRef} data-narrow={narrow ? '' : undefined}>
@@ -140,19 +148,19 @@ export function DesignPage({ focus }: { focus?: FocusTarget } = {}) {
         ? <div className="dsn-overview"><ComponentsGrid state={s} go={go} /></div>
         : view.tab === 'screens' ? <LibraryPage filter="screen" go={go} />
         : <HomePage state={s} go={go} onSearch={(q) => openLibrary({ q })} onWaiting={() => openLibrary({ waiting: true })} />;
-      case 'flow': return <FlowOverview key={view.flow} state={s} flow={view.flow} go={go} />;
+      case 'flow': return <div className="dsn-overview"><FlowOverview state={s} flow={view.flow} go={go} /></div>;
       case 'canvas': return <FlowCanvas key={view.flow} slug={view.flow} go={go} state={s} />;
       case 'archive': return <FlowCanvas key={view.slug} slug={view.slug} go={go} state={s} />;
       case 'screen':
       case 'proto':
         return (
-          <ScreenStage key={`${view.kind}`} state={s} flow={view.flow} screenKey={view.key} mode={view.kind === 'proto' ? 'proto' : 'page'}
+          <ScreenStage key={view.kind === 'screen' ? 'review:' + view.flow : 'proto'} state={s} flow={view.flow} screenKey={view.key} mode={view.kind === 'proto' ? 'proto' : 'page'}
             commenting={commenting} setCommenting={setCommenting} theme={theme} setTheme={setTheme} go={go} barSlot={bar} narrow={narrow} />
         );
       case 'component': return <ComponentPage state={s} name={view.name} go={go} commenting={commenting} setCommenting={setCommenting} barSlot={bar} narrow={narrow} />;
       case 'theme': return <ThemePage state={s} go={go} commenting={commenting} setCommenting={setCommenting} barSlot={bar} narrow={narrow} />;
       case 'library': return <LibraryPage key={libKey} filter={view.filter} go={go} preset={preset} onKind={onKind} />;
-      case 'asset': return <AssetPage slug={view.slug} go={go} barSlot={bar} narrow={narrow} />;
+      case 'asset': return <AssetPage slug={view.slug} comment={view.comment} go={go} barSlot={bar} narrow={narrow} />;
       case 'design': return <DesignSections state={s} id={view.id} go={go} />;
       case 'folder': return <LibraryPage key={`folder:${view.name}`} filter="all" folder={view.name} go={go} />;
     }
@@ -170,7 +178,7 @@ function designCrumb(s: DesignStateDto, flow: string): Crumb[] {
   return d && d.sections.length > 1 ? [{ label: areaName(d.name), to: { kind: 'design', id: d.id } }] : [];
 }
 
-function crumbsOf(s: DesignStateDto, v: DesignView, project: string, t: T, assetTitle: string | null): Crumb[] {
+function crumbsOf(s: DesignStateDto, v: DesignView, project: string, t: T, assetTitle: string | null, assetFolders: readonly string[] = []): Crumb[] {
   const root: Crumb = { label: t('std.home'), to: OVERVIEW };
   const components: Crumb = { label: t('std.parts'), to: { kind: 'overview', tab: 'components' } };
   void project;
@@ -186,7 +194,7 @@ function crumbsOf(s: DesignStateDto, v: DesignView, project: string, t: T, asset
     case 'screen':
     case 'proto': {
       const f = screenOf(s, v.flow, v.key);
-      const out: Crumb[] = [root, ...designCrumb(s, v.flow), { label: areaName(f?.flow.title ?? v.flow), to: { kind: 'flow', flow: v.flow } }];
+      const out: Crumb[] = [root, ...designCrumb(s, v.flow), { label: areaName(f?.flow.title ?? v.flow) }];
       out.push(v.kind === 'proto' ? { label: f ? screenTitle(f.screen) : v.key, to: { kind: 'screen', flow: v.flow, key: v.key } } : { label: f ? screenTitle(f.screen) : v.key });
       return out;
     }
@@ -197,7 +205,11 @@ function crumbsOf(s: DesignStateDto, v: DesignView, project: string, t: T, asset
     }
     case 'theme': return [components, { label: t('studio.theme') }];
     case 'library': return v.filter === 'all' ? [root, { label: t('std.filter.all') }] : [root, { label: t(`std.filter.${v.filter}`) }];
-    case 'asset': return [root, { label: assetTitle ?? v.slug }];
+    case 'asset': {
+      // C8 studio-yapi: Home / <folder> / <title>: the folder it was opened from, else its first one.
+      const folder = assetCrumbFolder(v, assetFolders);
+      return folder ? [root, { label: folder, to: { kind: 'folder', name: folder } }, { label: assetTitle ?? v.slug }] : [root, { label: assetTitle ?? v.slug }];
+    }
   }
 }
 
@@ -212,14 +224,7 @@ function HeadActions({ s, v, go, nf }: { s: DesignStateDto; v: DesignView; go: (
     </>;
   }
   if (v.kind === 'flow') {
-    const f = flowOf(s, v.flow);
-    const order = playOrder(f);
-    const withComments = order.find((x) => x.commentCount > 0) ?? order[0];
-    return <>
-      <button type="button" className="dsn-btn" disabled={!withComments} onClick={() => withComments && go({ kind: 'screen', flow: v.flow, key: withComments.key })}>{t('studio.comment')} {f?.openComments ? <span className="dsn-btn-n">{f.openComments}</span> : null}</button>
-      <button type="button" className="dsn-btn" onClick={() => go({ kind: 'canvas', flow: v.flow })} data-testid="dsn-open-canvas">{t('studio.openCanvas')}</button>
-      <button type="button" className="dsn-btn dsn-btn--primary" disabled={!order[0]} onClick={() => order[0] && go({ kind: 'proto', flow: v.flow, key: order[0].key })} data-testid="dsn-flow-present">▷ {t('studio.present')}</button>
-    </>;
+    return <button type="button" className="dsn-btn" onClick={() => go({ kind: 'canvas', flow: v.flow })} data-testid="dsn-open-canvas">{t('studio.openCanvas')}</button>;
   }
   if (v.kind === 'component') {
     const m = s.system?.masters.find((x) => x.name === v.name);

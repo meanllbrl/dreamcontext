@@ -16,17 +16,25 @@ import { suiteRedOpen } from '../../lib/suite-record.js';
 import { hookTool, setHookTool } from '../../lib/hook-tool.js';
 import { GATE_BEAT_ENV, antigravityCallAsClaude, antigravitySkillsCwd, geminiPolicyVerdict, isAntigravityGateFile, movesGuardedPlace, shellTouchesGuarded } from '../../lib/agent-runtime/adapters/gemini/gate.js';
 // The light core only (never `agent-runtime/index.js`, which loads every builder on each hook call).
-import { SURFACE_ENV } from '../../lib/agent-runtime/contract.js';
-import { parseSurfacePolicy } from '../../lib/agent-runtime/core/surface-policy.js';
+import { POLICY_GATE_ENV, SURFACE_ENV } from '../../lib/agent-runtime/contract.js';
+import { codexPolicyRefusal, codexToolCallsAsClaude, isCodexGateFile, shellTouchesCodexGate } from '../../lib/agent-runtime/adapters/codex/gate.js';
+import { parseSurfacePolicy, surfacePolicyReadable } from '../../lib/agent-runtime/core/surface-policy.js';
 import { resolveContextRoot } from '../../lib/context-path.js';
 import { excalidrawHandWriteRefusal } from '../../lib/draw-intent.js';
-import { firstActInSession, hookContextRoot, readStdinSync, writeStdoutSync } from '../../lib/hook-delivery.js';
-import { actKind, actRefusal, appendToDispatch, deliverForTurn, stashDispatchJob } from '../../lib/rules-delivery.js';
+import {
+  hookAgentId, hookContextRoot, isActServed, isPathServed, markActServed, markServed, readStdinSync, writeStdoutSync,
+} from '../../lib/hook-delivery.js';
+import { ACT_TEXT_MAX_CHARS, actKind, actRefusal, appendToDispatch, deliverForTurn, stashDispatchJob, type ActKind } from '../../lib/rules-delivery.js';
+import { actRow, detect, forSessionMember, guidePathsIn, injectionText, renderRecords } from '../../lib/memory-detectors.js';
+import { recordsForPaths } from '../../lib/memory-index.js';
+import type { MemoryRecord } from '../../lib/memory-record.js';
+import { personGate } from '../../lib/person-gate.js';
 import { sessionMember } from '../../lib/agents/session-member.js';
 import { isMarketingEnvPath } from '../../lib/marketing/path-guards.js';
 import { codexProjectOptedIn } from '../../lib/t3-bridge/codex-user-gate.js';
 import { memberFileRefusal, memberFileWriteTarget, ownerStoreRefusal, ownerStoreWriteTarget, shareEdgeRefusal, shareEdgeTarget, shellWriteTarget } from '../../lib/agents/member-file-guard.js';
 import { shellWipeRefusal } from '../../lib/shell-wipe-guard.js';
+import { noteSimulatorBoot } from '../../lib/agent-simulators.js';
 import { hostAppQuitRefusal } from '../../lib/host-app-quit-guard.js';
 import { cwdInRoots, realProcSys, whoAmI, type ProcSys } from '../../lib/grants/binding.js';
 import { match } from '../../lib/grants/match.js';
@@ -40,6 +48,7 @@ import { ecoPlusDispatchModel } from '../../lib/eco-plus-dispatch.js';
 import { listAgentTargets } from '../../lib/agents/store.js';
 import { pendingGateCutNotes } from '../../lib/gate-cut.js';
 import { lateRecallForCall } from '../../lib/recall-render.js';
+import { configLinkRefusal } from '../../lib/config-link-path.js';
 
 /**
  * Gate 1d's last sentence (sahip-karti-yerinde K8): a refused heavy step can still be the
@@ -214,9 +223,26 @@ export function beginCodexHookFormat(name: string): void {
   const lines: string[] = [];
   console.log = (...args: unknown[]) => { lines.push(formatArgs(...args)); };
   process.once('exit', () => {
-    const out = codexHookAnswer(event, lines.join('\n'));
+    const out = withCodexNotice(codexHookAnswer(event, lines.join('\n')), codexHookNotice);
     if (out) writeStdoutSync(out);
   });
+}
+
+/** The S-C6 warning the owner's own `codex` shows instead of a refusal. */
+export const CODEX_GATE_WARNING = 'Warning: this changes Codex\'s own settings or hooks file, which holds dreamcontext\'s gate. It runs here, in your own Codex; a session dreamcontext opens is refused.';
+
+/** A warning a Codex hook shows the owner (`systemMessage`), merged into its one answer at exit. */
+let codexHookNotice = '';
+function noteCodexHook(text: string): void { codexHookNotice = text; }
+
+/** `out` (a Codex hook answer, or '') with `notice` as its `systemMessage`; one JSON line, so a deny beside it is never lost. */
+export function withCodexNotice(out: string, notice: string): string {
+  if (!notice) return out;
+  let answer: Record<string, unknown> = {};
+  if (out.trim()) {
+    try { answer = JSON.parse(out) as Record<string, unknown>; } catch { return out; }
+  }
+  return `${JSON.stringify({ ...answer, systemMessage: notice })}\n`;
 }
 
 /**
@@ -249,24 +275,8 @@ export function beginAntigravityHookFormat(name: string): void {
   });
 }
 
-/**
- * A Codex tool call in the Claude shape the gates read: a patch becomes one Write/Edit per file,
- * a shell call becomes Bash. Anything else is returned as it came.
- */
-export function codexToolCallsAsClaude(toolName: string, toolInput: Record<string, unknown>): Array<{ toolName: string; toolInput: Record<string, unknown> }> {
-  const raw = [toolInput.command, toolInput.patch, toolInput.input, toolInput.cmd]
-    .map((v) => (Array.isArray(v) ? v.join(' ') : typeof v === 'string' ? v : ''))
-    .find((v) => v) ?? '';
-  if (toolName === 'apply_patch' || /\*\*\* Begin Patch/.test(raw)) {
-    const out: Array<{ toolName: string; toolInput: Record<string, unknown> }> = [];
-    const re = /^\*\*\* (Add|Update|Delete) File: (.+)$/gm;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(raw)) !== null) out.push({ toolName: m[1] === 'Add' ? 'Write' : 'Edit', toolInput: { file_path: m[2]!.trim() } });
-    return out.length ? out : [{ toolName, toolInput }];
-  }
-  if (toolName === 'shell' || toolName === 'exec_command' || toolName === 'local_shell') return [{ toolName: 'Bash', toolInput: { command: raw } }];
-  return [{ toolName, toolInput }];
-}
+// A Codex tool call in the Claude shape the gates read lives with the Codex gate (codex-her-yerde D6).
+export { codexToolCallsAsClaude };
 
 /**
  * Is `sessionId` a Super (main's or a member's) of the brain at `contextRoot`? Read off the records
@@ -329,6 +339,84 @@ export function ciGateRefusal(command: string, cwd: string, sessionId: string): 
   return null;
 }
 
+// ─── Loading by event (plan kural-yeri C8, C9; decisions 10, 11) ─────────────────────────────
+
+/** An inject row's answer: the context it adds, and the served mark written once it rides. */
+export interface EventInject { text: string; serve: () => void }
+export interface EventGateResult { refuse: string | null; inject: EventInject | null }
+
+/**
+ * The event half of the gate for one call. A `refuse` row on a path this agent was not served:
+ * today's act lead, today's act text (its `at: act` rules and patterns) and the records on the path,
+ * once; the mark is written before the refusal is returned, and a call whose mark cannot be written
+ * is never held (its retry could not pass). An `inject` row: its records as context. A shell call
+ * that runs `dreamcontext guide <paths>` serves those paths, unless the same command has a refuse row
+ * (`guide … && git push` is still refused). Pure on nothing matching: no store is read.
+ */
+export function eventGate(
+  input: Record<string, unknown>,
+  toolName: string,
+  toolInput: Record<string, unknown>,
+  opts: { home?: string; env?: NodeJS.ProcessEnv } = {},
+): EventGateResult {
+  const none: EventGateResult = { refuse: null, inject: null };
+  const sid = typeof input.session_id === 'string' ? input.session_id : '';
+  if (!sid) return none;
+  const act = actKind(toolName, toolInput);
+  // Codex and Antigravity: today's act gate only (their PreToolUse injection is out of scope).
+  const rows = !hookTool() ? detect(toolName, toolInput) : act ? [actRow(act)] : [];
+  const guided = toolName === 'Bash' ? guidePathsIn(typeof toolInput.command === 'string' ? toolInput.command : '') : [];
+  if (rows.length === 0 && guided.length === 0) return none;
+  const env = opts.env ?? process.env;
+  const home = opts.home ?? homedir();
+  const root = hookContextRoot(env, typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined);
+  if (!root) return none;
+  const agent = hookAgentId(input);
+  const member = sessionMember(env, root, home);
+  let gate: string | null | undefined;
+  const records = (paths: readonly string[]): MemoryRecord[] => {
+    if (gate === undefined) gate = personGate(root, home);
+    return forSessionMember(recordsForPaths(root, paths, { gate, home }), member?.slug);
+  };
+
+  const refuseRows = rows.filter((r) => r.mode === 'refuse');
+  for (const row of refuseRows) {
+    const unserved = row.paths.filter((p) => !isPathServed(root, sid, agent, p, home));
+    if (unserved.length === 0) continue;
+    const today = row.act && !isActServed(root, sid, agent, row.act, home)
+      ? deliverForTurn(root, { ...input, tool_name: toolName, tool_input: toolInput, surface: 'act' }, { member, home }).moment
+      : [];
+    let recs: MemoryRecord[] | null;
+    try { recs = records(unserved); } catch { recs = null; }
+    const room = Math.max(1_000, ACT_TEXT_MAX_CHARS - today.reduce((n, l) => n + l.length + 1, 0));
+    const recLines = recs === null
+      ? [`- Its memory could not be read here: run \`dreamcontext guide ${unserved.join(' ')}\` first.`]
+      : renderRecords(recs, unserved, room);
+    const lines = [...today, ...recLines];
+    if (lines.length === 0) continue;
+    const text = actRefusal(row.label as ActKind, { always: [], moment: lines, matched: [], chars: 0, considered: 0 });
+    if (!text) continue;
+    if (!markActServed(root, sid, agent, row.act ?? null, row.paths, home)) continue;
+    return { refuse: text, inject: null };
+  }
+
+  if (guided.length > 0 && refuseRows.length === 0) markServed(root, sid, agent, guided, home);
+
+  const injectPaths: string[] = [];
+  for (const row of rows) {
+    if (row.mode !== 'inject') continue;
+    for (const p of row.paths) {
+      if (injectPaths.includes(p) || guided.some((g) => g === p || p.startsWith(`${g}/`))) continue;
+      if (!isPathServed(root, sid, agent, p, home)) injectPaths.push(p);
+    }
+  }
+  if (injectPaths.length === 0) return none;
+  let text: string | null = null;
+  try { text = injectionText(records(injectPaths), injectPaths); } catch { text = null; }
+  if (!text) return none;
+  return { refuse: null, inject: { text, serve: () => { markServed(root, sid, agent, injectPaths, home); } } };
+}
+
 /**
  * `dreamcontext hook pre-tool-use`: the per-call gate. Reads the call from stdin and prints a deny,
  * an allow with context, or nothing (allow).
@@ -367,6 +455,31 @@ export function runPreToolUse(): void {
   if (hookTool() === 'codex') {
     const calls = codexToolCallsAsClaude(toolName, toolInput);
     const at = typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd();
+    // S-C6: Codex's own gate and trust files (`~/.codex`, every account home), with or without
+    // the policy marker: a session dreamcontext opened (every one goes through the bridge, which
+    // sets DREAMCONTEXT_AGENT_TOOL) must not rewrite its gate. The owner's own `codex` in a
+    // terminal gets a warning line instead: security never breaks his own tool.
+    const codexGate = calls.find((c) => {
+      const file = typeof c.toolInput.file_path === 'string' ? c.toolInput.file_path : '';
+      const command = c.toolName === 'Bash' && typeof c.toolInput.command === 'string' ? c.toolInput.command : '';
+      return (!!file && isCodexGateFile(resolve(at, file)))
+        || (!!command && (shellTouchesCodexGate(command) || !!shellWriteTarget(command, at, (abs) => isCodexGateFile(abs))));
+    });
+    if (codexGate) {
+      if (process.env.DREAMCONTEXT_AGENT_TOOL || process.env[POLICY_GATE_ENV]) {
+        deny('Blocked: this changes Codex\'s own settings or hooks file, which holds dreamcontext\'s gate. Agents never change it; leave it and say so.');
+        return;
+      }
+      noteCodexHook(CODEX_GATE_WARNING);
+    }
+    // D7: a policy start (the bridge's marker) is judged under its surface policy; a missing or
+    // malformed policy there is the short read policy. No marker: today's gates alone.
+    if (process.env[POLICY_GATE_ENV]) {
+      const raw = process.env[SURFACE_ENV];
+      const policy = parseSurfacePolicy(raw);
+      const refusal = codexPolicyRefusal(toolName, toolInput, at, { policy, env: process.env, unreadable: !surfacePolicyReadable(raw) });
+      if (refusal) { deny(refusal); return; }
+    }
     const pick = calls.find((c) => shareEdgeTarget(c.toolName, c.toolInput))
       ?? calls.find((c) => isMarketingEnvPath(typeof c.toolInput.file_path === 'string' ? c.toolInput.file_path : ''))
       ?? calls.find((c) => memberFileWriteTarget(c.toolName, c.toolInput, at))
@@ -384,6 +497,7 @@ export function runPreToolUse(): void {
   // so it runs LAST, after each deny gate above had its say, and never beside a refusal.
   // Claude format only: an Antigravity hook never allows on a grant (the bridge decides, once),
   // and a Codex hook's allow means something else.
+  let eventInject: EventInject | null = null;
   const allow = (updatedInput: Record<string, unknown> | null = null): never => {
     if (!hookTool()) {
       let nudge: string | null = null;
@@ -398,7 +512,12 @@ export function runPreToolUse(): void {
       // This turn's recall answer, when its judge finished after the prompt hook stopped waiting.
       let late: string | null = null;
       try { late = agy ? null : lateRecallForCall(input as Record<string, unknown>); } catch { late = null; }
-      const context = [late, cut, nudge].filter((s): s is string => !!s).join('\n\n') || null;
+      // An inject row's records (plan kural-yeri C8): served for this agent once they ride.
+      let event: string | null = null;
+      try {
+        if (eventInject) { event = eventInject.text; eventInject.serve(); }
+      } catch { event = null; }
+      const context = [late, cut, event, nudge].filter((s): s is string => !!s).join('\n\n') || null;
       const granted = agy ? null : grantGateAllow(input as Record<string, unknown>, toolName, toolInput);
       // A dispatch's prompt carries his always and hot rules (learning loop C7, D8): merged into
       // the one answer, an existing grant kept, none added for the append.
@@ -541,19 +660,17 @@ export function runPreToolUse(): void {
   // `at: act` pattern, opened in full. Context added to an allowed call is read only after it
   // ran, so the FIRST such call of a session is refused once with that text as the reason; the
   // retry passes. A call not on the list returns before any store is read; any error lets it through.
+  //
+  // Loading by event (plan kural-yeri C8, C9): the same gate, on the detector table. A refuse row
+  // (release, outbound message, paid generation, payment) stops the first unserved call of THIS
+  // agent once with today's lead text, today's act text and the records on its paths; an inject
+  // row adds its records to the allowed call (merged into the one `allow()` answer below). Keyed
+  // per (vault, session, agent): a sub-agent is served on its own, the main chain again after a
+  // compaction. Codex and Antigravity keep today's act gate only.
   try {
-    const act = actKind(toolName, toolInput);
-    const sid = typeof input.session_id === 'string' ? input.session_id : '';
-    if (act && sid) {
-      const actRoot = hookContextRoot(process.env, typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined);
-      const reason = actRoot
-        ? actRefusal(act, deliverForTurn(actRoot, { ...input, tool_name: toolName, tool_input: toolInput, surface: 'act' }, { member: sessionMember(process.env, actRoot) }))
-        : null;
-      if (reason && firstActInSession(sid, act)) {
-        deny(reason);
-        return;
-      }
-    }
+    const event = eventGate(input as Record<string, unknown>, toolName, toolInput);
+    if (event.refuse) { deny(event.refuse); return; }
+    eventInject = event.inject;
   } catch { /* fail open: the act gate never blocks a call it could not read */ }
 
   // Gate 1c (plan sirket-yavaslik D6): no foreground CI watch past `ci wait`, and a Super
@@ -566,6 +683,26 @@ export function runPreToolUse(): void {
       const reason = ciGateRefusal(command, at, typeof input.session_id === 'string' ? input.session_id : '');
       if (reason) { deny(reason); return; }
     } catch { /* fail open */ }
+  }
+
+  // Gate 1c2 (2026-12-13, "şu tip sorular telefonu kitliyor"): a shell read of Claude's own saved
+  // output through the account home's `projects` link stops on a permission card nothing can
+  // lift; the same command on the real path never asks (config-link-path.ts). Claude only: the
+  // link and the card are Claude Code's.
+  if (toolName === 'Bash' && !hookTool() && !agy) {
+    try {
+      const reason = configLinkRefusal(typeof toolInput.command === 'string' ? toolInput.command : '');
+      if (reason) { deny(reason); return; }
+    } catch { /* fail open */ }
+  }
+
+  // Not a gate (2026-12-15): a simulator this agent boots is recorded, so the app's sweep can
+  // shut it down once the agent is gone (lib/agent-simulators.ts). Never blocks the call. Only
+  // Claude's session id is one the sweep can see live; any other tool's (a Codex thread) is
+  // recorded as unknown, which keeps the simulator while the tab lives.
+  if (toolName === 'Bash' && typeof toolInput.command === 'string' && toolInput.command.includes('simctl')) {
+    const claudeSession = !hookTool() && !agy && typeof input.session_id === 'string' ? input.session_id : null;
+    noteSimulatorBoot(toolInput.command, process.env, claudeSession, !hookTool() && !agy);
   }
 
   // Gate 1d: a heavy step goes through the lock and the repeat limit. Measured 2026-10-31:

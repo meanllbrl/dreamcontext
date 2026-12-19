@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { haptic } from '../../lib/haptics';
 import { useAgentThreadHost } from '../agents/agentsChannelHost';
 import { Composer } from '../sleepy/chat/Composer';
+import { PendingVoiceBubbles } from '../sleepy/chat/PendingVoiceBubbles';
+import { AppApiScope, useVaultId } from '../../context/VaultContext';
 import { FALLBACK_MODEL_CONFIG } from '../../lib/agentComposer';
 import { readAgentSettings } from '../../lib/agentSettings';
 import { useI18n } from '../../context/I18nContext';
@@ -24,8 +27,13 @@ export type SendPlace = { ref: string } | { channel: string | null };
  * intent and the named targets. An `@word` that names no one here, or any `@word` while the
  * targets are not loaded, stops the send with a note and keeps the draft.
  */
-export function ThreadSendBox({ place, scratchId, title, mentions, loaded, who, placeholder, onRecent, testId, children }: {
+export function ThreadSendBox({ place, project = null, scratchId, title, mentions, loaded, who, placeholder, onRecent, testId, children }: {
   place: SendPlace;
+  /** The project the box works under (its voice notes are recorded and written out there): the
+   *  post's, or the one on screen. Threads itself belongs to no project, and a phone with several
+   *  projects open refuses a voice take that names none (owner 2026-12-15: "ses kaydı bıraktım
+   *  gönderilmedi"). */
+  project?: string | null;
   /** The Composer's draft bucket (one per thread, one per channel). */
   scratchId: string;
   title: string;
@@ -42,6 +50,12 @@ export function ThreadSendBox({ place, scratchId, title, mentions, loaded, who, 
 }) {
   const { t } = useI18n();
   const say = useThreadSay();
+  const { vault: outerVault } = useVaultId();
+  // The box's project is pinned for its life (the first one it is given): its draft is kept by
+  // (project, box), so a project that changed under it (another tab, another chat on the phone)
+  // would keep a second copy of the draft and bring a sent message back when it changed again.
+  const [boxVault, setBoxVault] = useState<string | null>(() => project ?? outerVault);
+  useEffect(() => { if (boxVault == null && (project ?? outerVault)) setBoxVault(project ?? outerVault); }, [boxVault, project, outerVault]);
   // The intent the Send ▾ menu chose, bound to the message it was chosen for (see bindIntent).
   const pendingRef = useRef<PendingIntent | null>(null);
   const live = useRef({ rows: mentions.rows, loaded, place });
@@ -100,10 +114,17 @@ export function ThreadSendBox({ place, scratchId, title, mentions, loaded, who, 
       timer = window.setTimeout(() => {
         swallowRef.current = true;
         setMenuOpen(true);
-        navigator.vibrate?.(10);
+        haptic('medium');
       }, LONG_PRESS_MS);
     };
     const stop = () => window.clearTimeout(timer);
+    // The send disc sends on pointerup (Composer's onPointerUp), not on click: the lift that ends a
+    // long press must never reach it, or the message goes AND the menu is open. Captured here, above
+    // React's own listener, so only the menu's choice acts.
+    const lift = (e: PointerEvent) => {
+      stop();
+      if (swallowRef.current && disc(e)) e.stopPropagation();
+    };
     const click = (e: MouseEvent) => {
       if (!swallowRef.current || !disc(e)) return;
       swallowRef.current = false;
@@ -112,14 +133,14 @@ export function ThreadSendBox({ place, scratchId, title, mentions, loaded, who, 
     };
     const menu = (e: Event) => { if (disc(e)) e.preventDefault(); };
     root.addEventListener('pointerdown', down, true);
-    root.addEventListener('pointerup', stop, true);
+    root.addEventListener('pointerup', lift, true);
     root.addEventListener('pointercancel', stop, true);
     root.addEventListener('click', click, true);
     root.addEventListener('contextmenu', menu, true);
     return () => {
       window.clearTimeout(timer);
       root.removeEventListener('pointerdown', down, true);
-      root.removeEventListener('pointerup', stop, true);
+      root.removeEventListener('pointerup', lift, true);
       root.removeEventListener('pointercancel', stop, true);
       root.removeEventListener('click', click, true);
       root.removeEventListener('contextmenu', menu, true);
@@ -180,6 +201,28 @@ export function ThreadSendBox({ place, scratchId, title, mentions, loaded, who, 
     disc?.click();
   };
 
+  const composerEl = (
+    <Composer
+      session={composer.host}
+      model={model}
+      effort={effort}
+      modelConfig={FALLBACK_MODEL_CONFIG}
+      onModelChange={() => {}}
+      onEffortChange={() => {}}
+      showModel={false}
+      busy={false}
+      connected
+      idlePlaceholder={placeholder}
+      quote={null}
+      onClearQuote={() => {}}
+      mentions={mentions.mentions}
+      renderMentionFace={mentions.renderFace}
+      renderMentionRow={mentions.renderRow}
+      mentionsLabel={t('threads.mention.label')}
+      onSignIn={() => {}}
+    />
+  );
+
   return (
     <div className="th-cmpwrap chat-pane" ref={cmpRef} data-testid={testId} data-phone-cmp={glass ? 'true' : undefined}
       data-open={glass && (boxOpen || menuOpen) ? 'true' : undefined}>
@@ -201,25 +244,11 @@ export function ThreadSendBox({ place, scratchId, title, mentions, loaded, who, 
           </button>
         </div>
       )}
-      <Composer
-        session={composer.host}
-        model={model}
-        effort={effort}
-        modelConfig={FALLBACK_MODEL_CONFIG}
-        onModelChange={() => {}}
-        onEffortChange={() => {}}
-        showModel={false}
-        busy={false}
-        connected
-        idlePlaceholder={placeholder}
-        quote={null}
-        onClearQuote={() => {}}
-        mentions={mentions.mentions}
-        renderMentionFace={mentions.renderFace}
-        renderMentionRow={mentions.renderRow}
-        mentionsLabel={t('threads.mention.label')}
-        onSignIn={() => {}}
-      />
+      {/* His voice notes sent first, while their words are written out (or kept with Try again
+          when they could not be): the chat draws them at its end (ChatPane), so the box that
+          sends them draws them here, right above itself, at the end of the thread or channel. */}
+      <div className="th-pending" data-testid="threads-pending-voice"><PendingVoiceBubbles session={composer.host} /></div>
+      <AppApiScope vault={boxVault}>{composerEl}</AppApiScope>
       {!glass && <button type="button" className={`th-sendcar${menuOpen ? ' is-open' : ''}`} aria-haspopup="menu" aria-expanded={menuOpen}
         aria-label={t('threads.send.menu')} title={t('threads.send.menu')} onClick={() => setMenuOpen((o) => !o)} data-testid="threads-send-caret">▾</button>}
       {composer.note && <p className={`th-note is-${composer.note.kind}`} role={composer.note.kind === 'error' ? 'alert' : undefined} data-testid="threads-composer-note">{composer.note.text}</p>}

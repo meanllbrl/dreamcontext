@@ -109,7 +109,7 @@ describe('the notch inbox', () => {
     vi.advanceTimersByTime(FINISH_DEBOUNCE_MS + 10);
     expect(listNotchEvents().filter((e) => e.kind === 'finished').map((e) => (e as { sessionId: string }).sessionId)).toEqual([SUPER]);
     expect(banners).toHaveLength(1);
-    expect(banners[0][0]).toBe('Super Agent · acme');
+    expect(banners[0][0]).toBe('acme');
     expect(banners[0][1]).toBe('Login fix is done, tests pass.');
     expect(banners[0][2]).toBe(`dreamcontext://project/acme/session/${SUPER}`);
     // The owner's own turn with it is news the same way.

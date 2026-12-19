@@ -1,6 +1,6 @@
 /**
  * The phone's full-screen viewer (plan pwa-liquid-glass D17): spotlight, compare and filmstrip;
- * swipe sideways steps, swipe down closes; share hands over the file's bytes only, and is not
+ * the page follows the finger sideways (its neighbours drawn beside it), a pull down closes; share hands over the file's bytes only, and is not
  * drawn where the phone cannot share files. The chat's side panel defers to it on the glass phone.
  */
 import { describe, expect, it, vi } from 'vitest';
@@ -44,16 +44,26 @@ describe('layouts', () => {
   });
   it('spotlight draws one file, compare two, filmstrip one and its strip', () => {
     const spot = draw();
-    expect(spot.match(/data-slide=/g)).toHaveLength(1);
+    // The shown page, and its neighbour drawn beside it (hidden, never focusable) for the finger.
+    expect(spot.match(/data-testid="chat-panel-slide"/g)).toHaveLength(1);
+    expect(spot.match(/data-testid="phone-present-neighbour"/g)).toHaveLength(1);
+    expect(spot).toMatch(/data-testid="phone-present-neighbour"[^>]*aria-hidden="true"[^>]*inert/);
     expect(spot).toContain('data-layout="spotlight"');
     expect(spot).toContain('phone.present.count');
     expect(spot).not.toContain('phone-present-strip');
     const cmp = draw({ pair: true });
     expect(cmp.match(/data-slide=/g)).toHaveLength(2);
+    expect(cmp).not.toContain('phone-present-neighbour');
     const film = draw({ p: pres(3, 'filmstrip') });
     expect(film).toContain('data-testid="phone-present-strip"');
     expect(film.match(/class="pg-present-thumb"/g)).toHaveLength(3);
     expect(film).toMatch(/aria-current="true"/);
+  });
+  it('the bar names the picture on screen, not the first one; two side by side keep the presentation\'s name (owner 12 Dec)', () => {
+    const named = (over: Record<string, unknown>) => /data-testid="phone-present-name">([^<]*)</.exec(draw(over))?.[1];
+    expect(named({ slide: 'a/2.png' })).toBe('a/2.png');
+    expect(named({ slide: 'a/0.png', pair: true })).toBe('Shots');
+    expect(named({ p: pres(1), slide: 'a/0.png' })).toBe('Shots');
   });
   it('one file: no count, no layout switch', () => {
     const one = draw({ p: pres(1), slide: 'a/0.png' });
@@ -64,13 +74,28 @@ describe('layouts', () => {
 });
 
 describe('gestures', () => {
-  it('sideways steps, down closes, a short or diagonal touch does nothing', () => {
-    expect(P.swipeOf(-80, 5)).toBe('next');
-    expect(P.swipeOf(80, -5)).toBe('prev');
-    expect(P.swipeOf(5, 120)).toBe('close');
-    expect(P.swipeOf(20, 10)).toBeNull();
-    expect(P.swipeOf(70, 70)).toBeNull();
-    expect(P.swipeOf(0, -150)).toBeNull();
+  it('a page turns past a quarter of the width (90 px at most) or on a flick, never past either end', () => {
+    expect(P.pagerRelease(-100, 0, 400, true, true)).toBe('next');
+    expect(P.pagerRelease(100, 0, 400, true, true)).toBe('prev');
+    expect(P.pagerRelease(-40, 0, 400, true, true)).toBe('back');
+    expect(P.pagerRelease(-30, -0.6, 400, true, true)).toBe('next');
+    expect(P.pagerRelease(-30, 0.6, 400, true, true)).toBe('back');
+    expect(P.pagerRelease(-200, -1, 400, true, false)).toBe('back');
+    expect(P.pagerRelease(200, 1, 400, false, true)).toBe('back');
+  });
+  it('past the first or the last page the drag gives a little and stops; elsewhere it follows the finger', () => {
+    expect(P.pagerOffset(-120, true, true)).toBe(-120);
+    expect(P.pagerOffset(120, false, true)).toBeLessThan(64.01);
+    expect(P.pagerOffset(-400, true, false)).toBe(-64);
+    expect(P.pagerOffset(0, false, false)).toBe(0);
+  });
+  it('draws the page and its neighbours, no wrap-around', () => {
+    const cs = pres(3).cards as never;
+    const at = (i: number) => P.pagesAround(cs, i).map((x: { card: { path: string }; place: number }) => `${x.place}:${x.card.path}`);
+    expect(at(0)).toEqual(['0:a/0.png', '1:a/1.png']);
+    expect(at(1)).toEqual(['-1:a/0.png', '0:a/1.png', '1:a/2.png']);
+    expect(at(2)).toEqual(['-1:a/1.png', '0:a/2.png']);
+    expect(P.pagesAround([], 0)).toEqual([]);
   });
 });
 

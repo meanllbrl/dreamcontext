@@ -40,7 +40,7 @@ const store = new Map<string, string>();
   removeItem: (k: string) => { store.delete(k); },
 };
 
-const { PhoneHome, penProject, stripStep, rowIntent, STRIP_ALL } = await import('../../dashboard/src/components/phone/PhoneHome.js');
+const { PhoneHome, penProject, stripStep, rowIntent, STRIP_ALL, tabPageOffset } = await import('../../dashboard/src/components/phone/PhoneHome.js');
 const { rowTimeLabel } = await import('../../dashboard/src/components/phone/PhoneChatList.js');
 const { phoneAppsOf } = await import('../../dashboard/src/components/phone/PhoneApps.js');
 const { homeRows } = await import('../../dashboard/src/components/sleepy/phoneHome.js');
@@ -127,6 +127,30 @@ describe('the All list (pwa-02, D6)', () => {
   });
 });
 
+describe('the sliding tab deck (owner 2026-12-11)', () => {
+  it('a page sits left of the selected tab, right of it, or on screen', () => {
+    expect(tabPageOffset('chats', 'chats')).toBe(0);
+    expect(tabPageOffset('widgets', 'chats')).toBe(1);
+    expect(tabPageOffset('apps', 'chats')).toBe(2);
+    expect(tabPageOffset('chats', 'apps')).toBe(-2);
+  });
+
+  it('Chats on screen; the Widgets and Apps pages wait to its right, inert and not built before their first visit', () => {
+    const html = render();
+    expect(html).toMatch(/<section class="pg-tab-page" data-page="chats" data-on="true" style="--pg-tab-off:0">/);
+    expect(html).toMatch(/<section class="pg-tab-page" data-page="widgets" aria-hidden="true" inert="" style="--pg-tab-off:1"><\/section>/);
+    expect(html).toMatch(/<section class="pg-tab-page" data-page="apps" aria-hidden="true" inert="" style="--pg-tab-off:2"><\/section>/);
+  });
+
+  it('opened on Apps: Apps on screen, Chats kept built one page to the left', () => {
+    store.set('dc-phone-tab', 'apps');
+    S.apps = { apps: [] };
+    const html = render();
+    expect(html).toMatch(/data-page="chats" aria-hidden="true" inert="" style="--pg-tab-off:-2">.*data-testid="pg-pager"/s);
+    expect(html).toMatch(/data-page="apps" data-on="true" style="--pg-tab-off:0"><div class="pg-home-scroll">/);
+  });
+});
+
 describe('Threads in the tab bar (owner 8 Dec)', () => {
   it('with Threads: a third tab after Apps carrying the unread count; no Threads row above the list', () => {
     const html = render({ onThreads: () => {} });
@@ -136,6 +160,32 @@ describe('Threads in the tab bar (owner 8 Dec)', () => {
   });
   it('without Threads: Chats and Apps only', () => {
     expect(render()).not.toContain('pg-tab-threads');
+  });
+});
+
+describe('Threads is a tab page on the phone (owner 12 Dec, Slack\'s way: the bar stays)', () => {
+  const threads = (over: Record<string, unknown> = {}) => ({ page: createElement('div', { id: 'th-page' }), ask: 0, inside: false, onOn: () => {}, ...over });
+  it('its page waits right of Apps, covering the header, inert until its tab is chosen', () => {
+    expect(tabPageOffset('threads', 'chats')).toBe(3);
+    expect(tabPageOffset('apps', 'threads')).toBe(-1);
+    const html = render({ onThreads: () => {}, threads: threads() });
+    expect(html).toMatch(/<section class="pg-tab-page pg-tab-page--cover" data-page="threads" aria-hidden="true" inert="" style="--pg-tab-off:3"><div id="th-page"><\/div><\/section>/);
+  });
+  it('a reload never lands on Threads (its window mounts at its first open)', () => {
+    store.set('dc-phone-tab', 'threads');
+    const html = render({ onThreads: () => {}, threads: threads() });
+    expect(html).toMatch(/data-page="chats" data-on="true"/);
+  });
+  it('the bar marks Threads selected on its tab, and steps away inside a thread', async () => {
+    const { PhoneTabBar } = await import('../../dashboard/src/components/phone/glass/PhoneTabBar.js');
+    const bar = (away: boolean) => renderToStaticMarkup(createElement(PhoneTabBar, {
+      tab: 'threads', onTab: () => {}, waiting: 0, away,
+      labels: { chats: 'Chats', widgets: 'Widgets', apps: 'Apps', bar: 'Tabs' },
+      threads: { label: 'Threads', count: 0, aria: 'Threads', onOpen: () => {} },
+    }));
+    expect(bar(false)).toMatch(/aria-selected="true" aria-label="Threads" class="pg-tab-item pg-tab-item--on" data-testid="pg-tab-threads"/);
+    expect(bar(false)).not.toContain('data-away');
+    expect(bar(true)).toMatch(/<nav class="pg-tab-bar" aria-label="Tabs" data-away="true" inert="">/);
   });
 });
 
@@ -210,7 +260,7 @@ describe('the row time', () => {
 describe('the window at phone and tablet-portrait (D2, criterion 15)', () => {
   const src = readFileSync(join(__dirname, '../../dashboard/src/components/layout/WindowChrome.tsx'), 'utf8');
   it('draws no title bar, no rail slot (the bottom bar) and no drawer under the glass face', () => {
-    expect(src).toContain('{!glass && <TitleBar');
+    expect(src).toContain('{!glass && <Part of="deskChrome" render={({ TitleBar }) => <TitleBar');
     expect(src).toContain('{deviceShell && !glass && <div className="ns-rail-slot"');
     expect(src).toContain('{!glass && (drawerVisible || drawerGhost) && (');
     // Kept mounted under the chat; on screen only while `homeShown` (owner 2026-12-06).

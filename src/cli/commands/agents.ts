@@ -23,7 +23,7 @@ import { assertCanSetPhoto, readPhotoFile, removeAgentPhotoFiles, storeAgentPhot
 import { buildTree, flattenTree } from '../../lib/agents/tree.js';
 import { AmendmentRefused, amendMember, assertOwnMember, createRisks, listAmendments, ownerEdit, revertAmendment, traceMemberCreate } from '../../lib/agents/amendments.js';
 import { localWriteStamps, memberActorFromEnv, widensAuthority } from '../../lib/agents/instruction-fields.js';
-import { quoteCoversChange, quoteTypedHere } from '../../lib/owner-quote.js';
+import { quoteCoversChange, quoteHere, quoteTypedHere } from '../../lib/owner-quote.js';
 import { describePendingChange, pendingChangeSentence } from '../../lib/agents/pending-change.js';
 import { settleApprovalQuestions } from '../../lib/automations/hitl.js';
 import { assertOwned, ownerLabel } from '../../lib/agents/owner.js';
@@ -391,7 +391,7 @@ export function registerAgentsCommand(program: Command): void {
     .description('Edit an agent\'s identity; what was approved directly here stays approved. From inside a member (its own Super chat, its run, its crew) only that member')
     .option('--title <title>', 'Agent name')
     .option('--prompt <text>', 'Its prompt')
-    .option('--quote <words>', 'The owner\'s exact words this edit carries out: recorded and shown with it')
+    .option('--quote <words>', 'A piece of the owner\'s message this edit carries out, as typed: the proof, never stored')
     .option('--soul <text>', 'How it works ("" removes it)')
     .option('--soul-file <path>', 'Read the soul from a file')
     .option('--soul-template <id>', `Replace the soul with a template (${SOUL_TEMPLATE_LIST})`)
@@ -475,7 +475,7 @@ export function registerAgentsCommand(program: Command): void {
           const ownSuper = memberSuperProcess() === slug && Object.keys(extra).length === 0;
           const a = amendMember(root, {
             member: slug, by: ownSuper ? 'super' : actor as Exclude<typeof actor, 'owner'>, self,
-            ...(opts.quote ? { quote: opts.quote, ownerQuote: { here: quoteTypedHere(opts.quote) } } : {}),
+            ...(opts.quote ? { quote: opts.quote, ownerQuote: quoteHere(opts.quote) } : {}),
             why: `edited with \`dreamcontext agents edit\` from ${ownSuper ? 'its own Super chat' : actor === 'session' ? 'a chat session' : 'a background run'}`,
             ...(prompt !== undefined ? { prompt } : {}),
             ...(newSoul !== undefined ? { soul: newSoul } : {}),

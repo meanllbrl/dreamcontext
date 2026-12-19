@@ -5,12 +5,16 @@ import { useAgentFeed, useAutomations } from '../../../hooks/useAutomations';
 import { identitiesOf, membersOf } from '../../../hooks/useDrawerProjects';
 import { AGENT_SURFACE_EXPANDED_EVENT } from '../../../lib/agentSettings';
 import { DRAWER_SURFACE_EVENT, type DrawerSurfaceState } from '../../../lib/drawerIntents';
-import { pollMs, onWindowActivity } from '../../../lib/windowActivity';
+import { getWindowActivity, onWindowActivity } from '../../../lib/windowActivity';
 import { startPulsedPoll, type PulsedPoll } from '../../../lib/pulsedPoll';
 import { buildRoster, ekipPulseKey, type EkipSummary, type TeamAgent } from '../../aiteam/teamModel';
 import { useVaultSuperRecords } from '../../sleepy/super/superRecordStore';
-import { rereadOnMemberSeen } from '../../sleepy/super/superUnreadStore';
+import { publishServerUnread, rereadOnMemberSeen } from '../../sleepy/super/superUnreadStore';
 import { DRAWER_POLL_MS, headlessRowsOf, type DrawerFacts } from './drawerModel';
+import { kindsOfEndpoints, onKindsMoved } from '../../../lib/changeFeedHub';
+
+/** What the drawer rows read: the summary, the roster and the routines (W2 C10). */
+const DRAWER_KINDS = kindsOfEndpoints('/agent/sessions', '/agents', '/automations', '/automations/threads');
 
 /**
  * Facts up (D5): what the window's chat drawer shows under this project. Mounted in every
@@ -29,9 +33,12 @@ export function DrawerFactsBridge({ vault, drawerVisible, onFacts }: {
   onFacts?: (vault: string, facts: DrawerFacts) => void;
 }) {
   const api = useApi();
-  const poll = drawerVisible ? DRAWER_POLL_MS : undefined;
-  const agentsQ = useAgents({ pollEveryMs: poll });
-  const automationsQ = useAutomations({ pollEveryMs: poll });
+  const agentsQ = useAgents();
+  const automationsQ = useAutomations();
+  const agentsRef = useRef(agentsQ.refetch);
+  agentsRef.current = agentsQ.refetch;
+  const automationsRef = useRef(automationsQ.refetch);
+  automationsRef.current = automationsQ.refetch;
   const { data: feed } = useAgentFeed();
   const team = useMemo(
     () => headlessRowsOf(buildRoster((agentsQ.data ?? []) as TeamAgent[], automationsQ.data ?? [], feed)),
@@ -49,16 +56,31 @@ export function DrawerFactsBridge({ vault, drawerVisible, onFacts }: {
   const poller = useRef<PulsedPoll | null>(null);
   useEffect(() => {
     const p = startPulsedPoll(
-      (current) => api.get<{ members?: unknown }>('/agent/sessions?summary=1').then((summary) => { if (current()) setMembers(membersOf(summary)); }),
-      () => (drawerVisible ? pollMs(DRAWER_POLL_MS) : null),
+      (current) => api.get<{ members?: unknown; mainUnread?: unknown }>('/agent/sessions?summary=1').then((summary) => {
+        if (!current()) return;
+        setMembers(membersOf(summary));
+        // Main Super's count, the server's one rule (okunmadi-sayisi C8); absent from an older server.
+        publishServerUnread(vault, typeof summary?.mainUnread === 'number' ? summary.mainUnread : null);
+      }),
+      // While the drawer is on screen and the window in front (the drawer's own light-mode policy) the rows tick: main's count of a project whose pane is not
+      // mounted has no other event to rise at (a counted reply moves no record kind it watches).
+      () => (drawerVisible && getWindowActivity().focused ? DRAWER_POLL_MS : null),
     );
     poller.current = p;
+    // While the drawer shows, a move of what the rows read re-reads them (this tab may be hidden,
+    // so its query client is not settled by the hub: the roster queries are refetched here too).
+    const offMoves = drawerVisible
+      ? onKindsMoved(DRAWER_KINDS, vault, () => { p.poke(); void agentsRef.current(); void automationsRef.current(); }, DRAWER_POLL_MS)
+      : () => undefined;
     // Back in front: read at once (plan r4 D8), a member's answer may have landed meanwhile.
     const offFocus = onWindowActivity((next, prev) => { if (next.focused && !prev.focused) p.poke(); });
     // A member's stage was just read: its number on the row goes now, not 15 s later.
     const offSeen = rereadOnMemberSeen(vault, () => p.poke());
-    return () => { p.stop(); if (poller.current === p) poller.current = null; offFocus(); offSeen(); };
+    return () => { p.stop(); if (poller.current === p) poller.current = null; offFocus(); offSeen(); offMoves(); };
   }, [api, drawerVisible, agentSet, vault]);
+  // The server count dies with the reader that keeps it fresh: an evicted or closed project falls
+  // back to its pane's count (none), never a stale number on the drawer, rail or tabs.
+  useEffect(() => () => publishServerUnread(vault, null), [vault]);
   const firstPulse = useRef(true);
   useEffect(() => {
     // The mount's own read already covers the first key.

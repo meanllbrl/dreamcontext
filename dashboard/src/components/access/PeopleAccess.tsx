@@ -4,10 +4,10 @@ import { useApi } from '../../context/VaultContext';
 import { isDesktop } from '../../lib/desktop';
 import { DELETE_ARM_MS } from '../../lib/agentDraft';
 import { failureText } from '../../lib/failureText';
-import { tickedToolState } from '../../lib/accessRules';
+import { DOMAIN_ROWS, tickedToolState } from '../../lib/accessRules';
 import {
   accessRoutes, useAccessPeople, useAccessTools, useInvalidateAccess, widens,
-  type AccessChange, type AccessLine, type AccessPeople, type AccessPerson, type AccessScope, type ServerTools,
+  type AccessChange, type AccessLine, type AccessPeople, type AccessPerson, type AccessScope, type DomainState, type ServerTools,
 } from '../../api/access';
 import './access.css';
 
@@ -17,6 +17,10 @@ import './access.css';
  * (from a card, typed, or added here) with where it came from and when; agents never write one.
  * Below, the data tools the room agent may read with when it answers a person. A change that
  * lets more be shared goes with the owner key; one that narrows needs only the page.
+ *
+ * Each person has a Domains list (plan izin-domain C7): Ask me / Always / Never per catalog
+ * domain, Revenue and Spend under Data. Their older lines stay under "Your own words"; a line
+ * saved from a card is by construction from before domains (cards no longer write lines).
  */
 export function PeopleAccess() {
   const { t } = useI18n();
@@ -62,6 +66,15 @@ export function PeopleAccess() {
 /** A day as the owner reads it ("3 Dec" / "3 Ara"). */
 function day(at: number, locale: string): string {
   try { return new Date(at).toLocaleDateString(locale === 'tr' ? 'tr-TR' : 'en-GB', { day: 'numeric', month: 'short' }); } catch { return ''; }
+}
+
+/** "asked Atlas and the Super": the agents the person wrote to, as one list in the owner's language. */
+function askedText(p: AccessPerson, t: (k: string) => string, locale: string): string {
+  const names = (p.asked ?? []).map((a) => a.name ?? t('access.askedSuper'));
+  if (!names.length) return '';
+  let list: string;
+  try { list = new Intl.ListFormat(locale === 'tr' ? 'tr' : 'en-GB', { type: 'conjunction' }).format(names); } catch { list = names.join(', '); }
+  return t('access.asked').replace('{agents}', list);
 }
 
 function initials(label: string): string {
@@ -112,7 +125,7 @@ function PersonCard({ person: p, scope, data }: { person: AccessPerson; scope: A
     return () => clearTimeout(timer);
   }, [armed]);
   const chip = STATUS_CHIP[p.status] ?? STATUS_CHIP.asked;
-  const where = [p.seen[0], p.otherTeam ? t('access.otherTeam') : '', t('access.since').replace('{day}', day(p.since, locale))].filter(Boolean).join(' · ');
+  const where = [p.seen[0], askedText(p, t, locale), p.otherTeam ? t('access.otherTeam') : '', t('access.since').replace('{day}', day(p.since, locale))].filter(Boolean).join(' · ');
   const forget = () => {
     if (!armed) { setArmed(true); return; }
     setArmed(false);
@@ -128,10 +141,14 @@ function PersonCard({ person: p, scope, data }: { person: AccessPerson; scope: A
         </div>
         <span className={`acc-chip acc-chip--${chip.tone}`}>{t(chip.key)}</span>
       </div>
+      <DomainRows person={p} disabled={busy} onSet={(domain, state) => void send({ op: 'domain', person: p.id, domain, state })} />
       {p.lines.length > 0 && (
-        <ul className="acc-lines">
-          {p.lines.map((l) => <LineRow key={l.id} line={l} disabled={busy} onRemove={() => void send({ op: 'remove-line', person: p.id, line: l.id })} />)}
-        </ul>
+        <>
+          <p className="acc-sub-h">{t('access.ownWords')}</p>
+          <ul className="acc-lines">
+            {p.lines.map((l) => <LineRow key={l.id} line={l} disabled={busy} onRemove={() => void send({ op: 'remove-line', person: p.id, line: l.id })} />)}
+          </ul>
+        </>
       )}
       {adding ? (
         <AddLine busy={busy} onCancel={() => setAdding(false)} onSave={async (kind, text) => { if (await send({ op: 'add-line', person: p.id, kind, text })) setAdding(false); }} />
@@ -153,9 +170,47 @@ function PersonCard({ person: p, scope, data }: { person: AccessPerson; scope: A
   );
 }
 
+const DOMAIN_STATES: DomainState[] = ['ask', 'grant', 'refusal'];
+
+/** The person's domains: one segmented Ask me / Always / Never per catalog row (sub-domains indented). */
+function DomainRows({ person: p, disabled, onSet }: { person: AccessPerson; disabled: boolean; onSet: (domain: (typeof DOMAIN_ROWS)[number]['id'], state: DomainState) => void }) {
+  const { t, locale } = useI18n();
+  return (
+    <>
+      <p className="acc-sub-h">{t('access.domains.title')}</p>
+      <ul className="acc-domains" data-testid={`acc-domains-${p.id}`}>
+        {DOMAIN_ROWS.map((d) => {
+          const entry = p.domains?.[d.id];
+          const state: DomainState = entry?.state ?? 'ask';
+          const name = t(`access.domain.${d.id}.name`);
+          return (
+            <li key={d.id} className={`acc-domain${'parent' in d ? ' acc-domain--sub' : ''}`} data-testid={`acc-domain-${d.id}`}>
+              <span className="acc-domain-text">
+                <span className="acc-domain-name">{name}</span>
+                <span className="acc-domain-desc">{t(`access.domain.${d.id}.desc`)}</span>
+                {entry && <span className="acc-domain-meta">{t(`access.source.${entry.source}`).replace('{day}', day(entry.at, locale))}</span>}
+              </span>
+              <span className="acc-seg" role="radiogroup" aria-label={t('access.domains.choose').replace('{domain}', name).replace('{name}', p.label)}>
+                {DOMAIN_STATES.map((s) => (
+                  <button key={s} type="button" role="radio" aria-checked={state === s} disabled={disabled}
+                    className={`acc-seg-btn is-${s}`} data-testid={`acc-domain-${d.id}-${s}`}
+                    onClick={() => { if (state !== s) onSet(d.id, s); }}>
+                    {t(`access.domains.${s}`)}
+                  </button>
+                ))}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
 function LineRow({ line, disabled, onRemove }: { line: AccessLine; disabled: boolean; onRemove: () => void }) {
   const { t, locale } = useI18n();
-  const meta = t(`access.source.${line.source}`).replace('{day}', day(line.at, locale));
+  // A line saved from a card can only be from before domains (cards no longer write lines).
+  const meta = t(`access.source.${line.source}`).replace('{day}', day(line.at, locale)) + (line.source === 'card' ? ` · ${t('access.source.beforeDomains')}` : '');
   return (
     <li className={`acc-line acc-line--${line.kind}`}>
       <span className="acc-line-text">

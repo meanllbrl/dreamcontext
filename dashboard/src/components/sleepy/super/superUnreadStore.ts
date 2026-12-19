@@ -25,6 +25,8 @@ export function publishSuperUnread(vault: string, count: number, pane: object, s
   const key = keyOf(vault, superId);
   const held = counts.get(key);
   const n = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
+  // Main's pane count moved (a turn ended, he read): the server's number is re-read now (C8).
+  if (superId === 'main' && (held?.count ?? 0) !== n) noteMemberSeen(vault);
   if (n > 0 || asking) {
     if (held && held.count === n && held.asking === asking) {
       if (held.pane !== pane) counts.set(key, { ...held, pane });
@@ -33,6 +35,35 @@ export function publishSuperUnread(vault: string, count: number, pane: object, s
     counts.set(key, { count: n, asking, pane, view: { count: n, asking } });
     emit();
   } else if (counts.delete(key)) emit();
+}
+
+/**
+ * MAIN Super's count as the server keeps it (okunmadi-sayisi C8): the phone list's own number,
+ * read from `GET /agent/sessions?summary=1` `mainUnread` by every project's drawer bridge. Once
+ * known it is THE number the drawer row, the hidden-group total, the rail and the page tabs show,
+ * with or without a mounted pane; the pane still gives `asking` and its in-pane line. Null =
+ * unknown (an older server): the pane's count stands.
+ */
+const server = new Map<string, number>();
+export function publishServerUnread(vault: string, count: number | null): void {
+  const n = count === null ? null : Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
+  if (n === null ? !server.has(vault) : server.get(vault) === n) return;
+  if (n === null) server.delete(vault); else server.set(vault, n);
+  emit();
+}
+
+/** A server count and a pane's question folded into one view, the same object while they hold. */
+const merged = new Map<string, SuperUnreadView>();
+function mainView(vault: string, pane: SuperUnreadView | undefined): SuperUnreadView {
+  const n = server.get(vault);
+  if (n === undefined) return pane ?? NONE;
+  const asking = pane?.asking ?? false;
+  if (n === 0 && !asking) return NONE;
+  const have = merged.get(vault);
+  if (have && have.count === n && have.asking === asking) return have;
+  const view = Object.freeze({ count: n, asking });
+  merged.set(vault, view);
+  return view;
 }
 
 /** Only the pane that published: a pane replaced by a new one must not wipe the new one's count. */
@@ -49,7 +80,8 @@ function subscribe(fn: () => void): () => void {
 /** A super's unread view, or the frozen zero (the same object every time, for `useSyncExternalStore`). */
 export function readSuperUnread(vault: string | null, superId: SuperId = 'main'): SuperUnreadView {
   if (!vault) return NONE;
-  return counts.get(keyOf(vault, superId))?.view ?? NONE;
+  const pane = counts.get(keyOf(vault, superId))?.view;
+  return superId === 'main' ? mainView(vault, pane) : pane ?? NONE;
 }
 
 /** Main Super's count, as every reader before Wave 3 knows it. */
@@ -85,6 +117,8 @@ export function rereadOnMemberSeen(vault: string | null | undefined, reread: () 
 
 /** Tests only. */
 export function _superUnreadSize(): number { return counts.size; }
+/** Tests only. */
+export function _resetServerUnread(): void { server.clear(); merged.clear(); }
 
 /** The main Super's unread replies summed over `vaults` (the drawer's Hidden group mark). A
  *  number, so `useSyncExternalStore` compares it by value. */

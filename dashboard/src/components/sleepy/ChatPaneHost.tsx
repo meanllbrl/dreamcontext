@@ -1,6 +1,6 @@
 import { memo, type ComponentProps, type ReactNode, useCallback, useMemo } from 'react';
 import { ChatPane } from './ChatPane';
-import { FALLBACK_MODEL_CONFIG, type ModelConfig } from '../../lib/agentComposer';
+import { FALLBACK_MODEL_CONFIG, paneModelChoice, type ModelConfig } from '../../lib/agentComposer';
 import type { AutomationRunRef } from '../../lib/automationRunChat';
 import type { ChatMode } from '../../lib/chatModes';
 import type { ChatSession } from './chatSession';
@@ -149,11 +149,11 @@ function ChatPaneHostInner({
   const claudeConfig = account && ownClaude && ownClaude !== FALLBACK_MODEL_CONFIG && ownClaude.models.length ? ownClaude : modelConfig;
   const ownInfo = onOtherTool ? tools?.find((x) => sameTool(x.tool, session.tool)) : undefined;
   const codexConfig = ownInfo ? codexModelConfig(ownInfo) : null;
-  const paneConfig = codexConfig ?? claudeConfig;
   // D9: a model or effort the list no longer offers is KEPT and shown by name; the menu simply
-  // does not offer it. Only an empty value falls to the tool's default.
-  const paneModel = codexConfig && !model ? codexConfig.defaultModel : model;
-  const paneEffort = codexConfig && !effort ? codexConfig.defaultEffort : effort;
+  // does not offer it. Only an empty value falls to a default, and only to the chat's own tool's.
+  const { config: paneConfig, model: paneModel, effort: paneEffort } = paneModelChoice({
+    onOtherTool, toolConfig: codexConfig, claudeConfig, model, effort,
+  });
   const pickTool = actions.pickTool;
   // An agent's chat has no surface that could move it: its picker draws the other tools locked.
   // The Super Agent moves to any tool whose `super` surface runs (a new Super chat there, like any

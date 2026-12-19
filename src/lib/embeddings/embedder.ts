@@ -1,8 +1,10 @@
+import { statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { LEAN_SESSION_OPTIONS, compactUnigramTrie, mappedModelFileName } from './lean-model.js';
 import { E5_MODEL_FILES, checkModelFiles, damagedModelMessage, removeBadModelFiles } from './model-files.js';
+import { recordModelBroken, recordModelOk } from './health.js';
 
 /**
  * Local embedding model wrapper — pure Node, offline after first download,
@@ -43,6 +45,24 @@ type Extractor = (
 ) => Promise<{ data: Float32Array; dims: number[] }>;
 
 let extractorPromise: Promise<Extractor | null> | null = null;
+/** When this process's model load failed, and the model files' mtime it saw then (the retry below). */
+let failedLoad: { at: number; mtime: number } | null = null;
+/** A long-lived process (the recall worker) retries a failed load this long after it, or when the files change. */
+export const MODEL_LOAD_RETRY_MS = 10 * 60_000;
+
+function modelFilesMtime(): number {
+  let max = 0;
+  for (const f of E5_MODEL_FILES) {
+    try { max = Math.max(max, statSync(join(embedModelDir(), f.file)).mtimeMs); } catch { /* missing */ }
+  }
+  return max;
+}
+
+/** Test seam (AC2a): make every embed throw at its extractor call, as the 4.3 tokenizer did. Never read from env. */
+let faultForTest: 'embed' | null = null;
+export function setEmbedderFaultForTest(fault: 'embed' | null): void {
+  faultForTest = fault;
+}
 
 // ─── Model host (the dashboard server runs every model call in its recall worker) ───
 //
@@ -55,7 +75,6 @@ let extractorPromise: Promise<Extractor | null> | null = null;
 export interface ModelHost {
   embedQuery(text: string): Promise<Float32Array | null>;
   embedPassages(texts: string[], onProgress?: (done: number, total: number) => void): Promise<Float32Array[] | null>;
-  nanoEmbedQuery(text: string, home?: string): Promise<Float32Array | null>;
   /** Run the e5 download (or load) to its end, reporting the worker's status as it goes. */
   modelDownload(onProgress: (status: EmbedModelStatus) => void): Promise<EmbedModelStatus>;
 }
@@ -89,13 +108,12 @@ export function modelHostViolation(): Error {
   return err;
 }
 
-// ─── Model download / readiness status (drives the Settings "Hybrid" card) ────
+// ─── Model download / readiness status ─────────────────────────────────────────
 //
 // The model is a one-time ~113 MB download shared across every process via the
-// cache dir above. The dashboard warms it explicitly (POST /api/embeddings/download)
-// so a user who switches to Hybrid mode SEES the download instead of it silently
-// happening — and later failing — on their next CLI prompt. This module is the
-// single source of truth for that status; the route layer just serialises it.
+// cache dir above. `dreamcontext embed refresh` downloads it explicitly; the task twin check
+// and the sleep near-duplicate check use it once it is on disk, and fall back to keywords
+// without it. This module is the single source of truth for that status.
 
 export type EmbedModelState = 'not_downloaded' | 'downloading' | 'ready' | 'error';
 
@@ -302,6 +320,15 @@ export function startEmbedModelDownload(): EmbedModelStatus {
  */
 async function getExtractor(): Promise<Extractor | null> {
   if (host !== null) throw modelHostViolation();
+  // A failed load is retried once the model files change (a repair, a new download) or after a quiet
+  // spell, so a repair reaches a long-lived process without a restart. Never starts a download.
+  if (failedLoad !== null && modelStatus.state === 'error' && isEmbedModelDownloaded()
+    && (modelFilesMtime() !== failedLoad.mtime || Date.now() - failedLoad.at >= MODEL_LOAD_RETRY_MS)) {
+    extractorPromise = null;
+    failedLoad = null;
+    modelStatus.error = undefined;
+    modelStatus.errorCode = undefined;
+  }
   if (extractorPromise === null) {
     modelStatus.state = 'downloading';
     modelStatus.startedAt = Date.now();
@@ -312,7 +339,7 @@ async function getExtractor(): Promise<Extractor | null> {
         tf.env.cacheDir = embedModelCacheDir();
         // Offline once the model is on disk: the hook and the index build must never touch
         // the network (a revalidation fetch is seconds in front of a prompt). Only a load with
-        // the model ABSENT — the explicit download door, POST /api/embeddings/download — may
+        // the model ABSENT — the explicit download door, `embed refresh` — may
         // fetch. Set right before EVERY pipeline call because tf.env is process-global; this
         // pipeline is memoized per process, so a later download attempt re-sets it.
         const downloaded = isEmbedModelDownloaded();
@@ -332,6 +359,7 @@ async function getExtractor(): Promise<Extractor | null> {
           })
           : await load(null);
         compactUnigramTrie((pipe as unknown as { tokenizer?: unknown }).tokenizer);
+        recordModelOk('load');
         modelStatus.state = 'ready';
         modelStatus.endedAt = Date.now();
         return pipe as unknown as Extractor;
@@ -343,6 +371,10 @@ async function getExtractor(): Promise<Extractor | null> {
           ? 'package_missing'
           : 'download_failed';
         modelStatus.endedAt = Date.now();
+        failedLoad = { at: Date.now(), mtime: modelFilesMtime() };
+        // Health (C2): a damaged copy names its bad files; anything else, the load's own error.
+        const damaged = damagedEmbedFiles();
+        recordModelBroken('load', damaged ? damagedModelMessage(damaged) : msg);
         if (process.env.DREAMCONTEXT_DEBUG) {
           console.error(`[embed] model load failed: ${msg}`);
         }
@@ -353,9 +385,28 @@ async function getExtractor(): Promise<Extractor | null> {
   return extractorPromise;
 }
 
-async function withExtractor<T>(fn: (e: Extractor) => Promise<T>): Promise<T | null> {
+/**
+ * Run one embed and record its health (C2): a throw is `broken` at its stage (then rethrown, exactly as
+ * before), vectors of the model's width are `ok`. Only the in-process model reaches here: a host's
+ * failure is the worker's to record.
+ */
+async function withExtractor<T extends Float32Array | Float32Array[]>(stage: 'query' | 'passage', fn: (e: Extractor) => Promise<T>): Promise<T | null> {
   const extractor = await getExtractor();
-  return extractor === null ? null : fn(extractor);
+  if (extractor === null) return null;
+  const run: Extractor = faultForTest === 'embed'
+    ? async () => { throw new Error('Cannot read properties of undefined (test fault at tokenize)'); }
+    : extractor;
+  let out: T;
+  try {
+    out = await fn(run);
+  } catch (err) {
+    recordModelBroken(stage, err);
+    throw err;
+  }
+  const first = Array.isArray(out) ? out[0] : out;
+  if (first === undefined || first.length === EMBED_DIMS) recordModelOk(stage);
+  else recordModelBroken(stage, `the model returned ${first.length}-dim vectors, not ${EMBED_DIMS}`);
+  return out;
 }
 
 /** True when the embedding model can be loaded on this machine. */
@@ -399,7 +450,7 @@ export async function embedPassages(
   onProgress?: (done: number, total: number) => void,
 ): Promise<Float32Array[] | null> {
   if (host !== null) return host.embedPassages(texts, onProgress);
-  return withExtractor(async (extractor) => {
+  return withExtractor('passage', async (extractor) => {
     const out: Float32Array[] = [];
     for (let i = 0; i < texts.length; i += BATCH_SIZE) {
       const batch = texts.slice(i, i + BATCH_SIZE).map((t) => `passage: ${modelHead(t)}`);
@@ -417,7 +468,7 @@ export async function embedPassages(
 /** Embed a search query (`query: ` prefix). Null when the model is unavailable. */
 export async function embedQuery(text: string): Promise<Float32Array | null> {
   if (host !== null) return host.embedQuery(text);
-  return withExtractor(async (extractor) => {
+  return withExtractor('query', async (extractor) => {
     const res = await extractor(`query: ${modelHead(text)}`, { pooling: 'mean', normalize: true });
     return res.data.slice(0, res.dims[res.dims.length - 1]);
   });

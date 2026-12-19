@@ -6,13 +6,15 @@
  * on this device). Built from the existing tile, chip, seg and badge: no new design system.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useVault } from '../../../context/VaultContext';
+import { useApi, useVault } from '../../../context/VaultContext';
+import { revealLabel } from '../../../lib/reveal';
 import { useI18n } from '../../../context/I18nContext';
+import { ChevronGlyph, SidePanelGlyph } from './ViewerGlyphs';
 import { LoadingSkeleton } from '../../../components/common/LoadingSkeleton';
 import { DesignFrame } from '../DesignFrame';
 import { useCardPage, useDesignState } from '../useDesign';
 import { cardFor, coverUrl, designsOf, fmt, playOrder, screenOf, screenTitle, type DesignStateDto, type DesignView, type StateDesign, type StateFlow, type StateScreen } from '../designModel';
-import { mediaUrl, useLibrary, type LibraryItem } from './studioApi';
+import { mediaUrl, revealAssetFile, useLibrary, type LibraryItem } from './studioApi';
 import { FilmGlyph, ImageGlyph, SearchGlyph, whenLabel } from './LibraryPage';
 
 type T = (key: string) => string;
@@ -136,11 +138,26 @@ function ScreenGlyph() {
 /** One tile of the gallery, for a screen, an image or a video: a real picture, its kind, its badge. */
 export function GalleryTile({ it, state, vault, onOpen, waiting }: { it: LibraryItem; state: DesignStateDto | undefined; vault: string | null; onOpen: () => void; waiting?: boolean }) {
   const { t } = useI18n();
+  const api = useApi();
   const [broken, setBroken] = useState(false);
+  // Right-click on a picture or video: show its file in the file manager (a screen has no file).
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const menuEl = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!menu) return undefined;
+    // A press or key inside the menu is the menu's own (the capture phase sees it first).
+    const close = (e: Event) => { if (menuEl.current?.contains(e.target as Node)) return; setMenu(null); };
+    window.addEventListener('pointerdown', close, true);
+    window.addEventListener('keydown', close, true);
+    window.addEventListener('scroll', close, true);
+    return () => { window.removeEventListener('pointerdown', close, true); window.removeEventListener('keydown', close, true); window.removeEventListener('scroll', close, true); };
+  }, [menu]);
   const prefix = it.kind === 'video' ? 'r' : 'v';
   const glyph = it.kind === 'video' ? <FilmGlyph /> : it.kind === 'image' ? <ImageGlyph /> : <ScreenGlyph />;
   return (
-    <button type="button" className="dsn-tile std-tile" onClick={onOpen} data-kind={it.kind} data-waiting={waiting ? '' : undefined} data-testid={`std-tile-${it.slug}${it.screen ? `-${it.screen.key}` : ''}`} title={it.problem ?? undefined}>
+    <>
+    <button type="button" className="dsn-tile std-tile" onClick={onOpen} onContextMenu={it.kind === 'screen' ? undefined : (e) => { e.preventDefault(); setNote(null); setMenu({ x: e.clientX, y: e.clientY }); }} data-kind={it.kind} data-waiting={waiting ? '' : undefined} data-testid={`std-tile-${it.slug}${it.screen ? `-${it.screen.key}` : ''}`} title={it.problem ?? undefined}>
       <div className="std-thumb">
         {it.kind === 'screen' && it.screen
           ? <ScreenItemThumb state={state} flow={it.screen.flow} keyName={it.screen.key} w={180} h={140} />
@@ -154,6 +171,13 @@ export function GalleryTile({ it, state, vault, onOpen, waiting }: { it: Library
       <span className="dsn-tile-title">{it.kind === 'screen' ? it.title.replace(/\bdesign\b/gi, '').replace(/\s+/g, ' ').trim() || it.title : it.title}</span>
       <span className="dsn-tile-sub">{it.problem ? t('std.needsFix') : it.version ? `${prefix}${it.version} · ${whenLabel(it.when, t)}` : whenLabel(it.when, t)}</span>
     </button>
+    {menu && (
+      <div className="std-ctx" role="menu" ref={menuEl} style={{ left: menu.x, top: menu.y }} onPointerDown={(e) => e.stopPropagation()} data-testid="std-tile-menu">
+        <button type="button" role="menuitem" onClick={() => { setMenu(null); void revealAssetFile(api, it.slug, it.version ?? null).then(setNote); }} data-testid="std-tile-reveal">{revealLabel()}</button>
+      </div>
+    )}
+    {note && <span className="dsn-error std-ctx-note" role="alert">{note}</span>}
+    </>
   );
 }
 
@@ -347,13 +371,21 @@ function FullGlyph({ out }: { out: boolean }) {
     : <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden><path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4" /></svg>;
 }
 
-/** The three buttons every viewer carries: the bottom bar fold, the comments fold, full screen. */
+/** The icon buttons every viewer carries on its top bar: the comments column fold and full screen. */
 export function ViewerChromeButtons({ c, narrow, t }: { c: ViewerChrome; narrow: boolean; t: T }) {
   return (
     <>
-      {!narrow && <button type="button" className="dsn-btn" aria-pressed={c.bar} onClick={c.toggleBar} title={t('std.barToggle')} data-testid="std-fold-bar">{t('std.bar')}</button>}
-      {!narrow && <button type="button" className="dsn-btn" aria-pressed={c.side} onClick={c.toggleSide} title={t('std.sideToggle')} data-testid="std-fold-side">{t('studio.comments')}</button>}
+      {!narrow && <button type="button" className="dsn-icon-btn" aria-pressed={c.side} onClick={c.toggleSide} aria-label={t('std.sideToggle')} title={t('std.sideToggle')} data-testid="std-fold-side"><SidePanelGlyph /></button>}
       <button type="button" className="dsn-icon-btn" onClick={() => c.setFull(!c.full)} aria-label={c.full ? t('std.fullExit') : t('std.full')} title={`${c.full ? t('std.fullExit') : t('std.full')} (F)`} data-testid="std-full"><FullGlyph out={c.full} /></button>
     </>
+  );
+}
+
+/** The edit bar's handle, at the foot of the stage like a timeline's: it folds the bar above it. */
+export function EditBarHandle({ c, t }: { c: ViewerChrome; t: T }) {
+  return (
+    <button type="button" className="std-bar-handle" aria-pressed={c.bar} onClick={c.toggleBar} title={t('std.barToggle')} data-testid="std-fold-bar">
+      <ChevronGlyph up={!c.bar} /> {t('std.bar')}
+    </button>
   );
 }

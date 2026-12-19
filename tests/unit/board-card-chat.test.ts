@@ -291,7 +291,7 @@ describe('prepareAgentChat', () => {
     expect(prep.briefing).not.toContain('SCOPE:');
     expect(prep.briefing).not.toContain('WHITEBOARD CARD');
     // He may rate it in words here (serbest-puan): HIS number, this reply or the member in general.
-    expect(prep.briefing).toContain('dreamcontext agents rate board-pilot --chat this --stars <his number> --quote "<his exact words>"');
+    expect(prep.briefing).toContain('dreamcontext agents rate board-pilot --chat this --stars <his number> --quote "<a piece of his message>"');
     expect(prep.briefing).toContain('`--general`');
     expect(prep.briefing).toContain('Never pick a number he did not say');
   });

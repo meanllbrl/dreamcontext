@@ -16,7 +16,7 @@ import {
   ownerRisks,
 } from '../../lib/plan-ledger.js';
 import { lintWaveMap } from '../../lib/plan-lint.js';
-import { approvalRecordLines } from '../../lib/handoff-readiness.js';
+import { approvalRecordLines, emptyApprovalFields } from '../../lib/handoff-readiness.js';
 import { PLAN_REVIEW_RULES } from '../../lib/plan-review-rules.js';
 import {
   assertSafePath, ensurePlansDir, ledgerPath, packetPath, planDir, planFilePath, PlanStoreError, readExternalNoLink,
@@ -652,6 +652,8 @@ export async function planLink(deps: PlanDeps, plan: string): Promise<string> {
     const digest = sha(snap).slice(0, 16);
     const sect = (t: string): string => planSection(snap, t) || '(none written)';
     // The owner-approval record the plan holds goes with it, so \`tasks ready\` finds it in the task.
+    const empty = emptyApprovalFields(snap);
+    if (empty.length > 0) throw new PlanRefusal(`Not linked: plan.md has an approval field with no readable value (${empty.join(', ')}). Write the value on the same line or the lines right under it; if plan.md changed after the last review round, also record the owner's word with \`dreamcontext plan decide <plan> close\` so plan.md, not the older snapshot, is linked.`);
     const approval = approvalRecordLines(snap);
     const header = `Reviewed plan ${plan}: round ${s.latestComplete}, ${reviewOutcome(ledger, s)}.${carried} Full plan: ${relative(deps.root, snapFile)} (machine-local).`;
     const block = [

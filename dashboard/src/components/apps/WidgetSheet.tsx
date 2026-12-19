@@ -5,23 +5,9 @@ import { HandsfreeQr } from '../handsfree/HandsfreeParts';
 import { Toggle } from '../settings/SettingRow';
 import { Sheet, errText, useShareT } from './Sheet';
 import '../handsfree/handsfree.css';
+import { WidgetPreview, type WidgetDocView, type WidgetSize as Size } from './widget/WidgetFace';
 
 /** `GET /api/apps/:slug/widget` (src/server/apps/widget-service.ts `WidgetStatus`, `WidgetRowStatus`). */
-type Tone = 'ok' | 'warn' | 'bad' | 'muted' | 'accent';
-type Size = 'small' | 'medium' | 'large';
-type Block =
-  | { type: 'ring' | 'bar'; value: number; max: number; label?: string; unit?: string; tone?: Tone }
-  | { type: 'dots'; items: Array<{ label?: string; on: boolean; tone?: Tone }>; label?: string }
-  | { type: 'spark'; points: number[]; tone?: Tone; label?: string }
-  | { type: 'image'; src?: string; url?: string; alt?: string };
-interface WidgetDocView {
-  title?: string;
-  status?: { text: string; tone?: Tone };
-  big?: { value: string; label?: string; sub?: string; tone?: Tone };
-  rows?: Array<{ label: string; value: string; tone?: Tone }>;
-  blocks?: Block[];
-  fallback?: true;
-}
 interface WidgetWarning { field: string; problem: string }
 export interface WidgetRowView {
   id: string;
@@ -52,103 +38,6 @@ function clock(iso: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? '—' : d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-}
-
-/** As the phone prints a ring or bar value (phone-script.ts n1): whole, or one decimal. */
-const n1 = (v: number) => String(Math.round(v * 10) / 10);
-
-const toneClass = (tone: Tone | undefined, fallback: Tone = 'accent') => `widget-tone--${tone ?? fallback}`;
-
-/** A ring as the phone draws it (phone-script.ts drawBlocks): a track and an arc from the top. */
-function Ring({ b }: { b: Extract<Block, { type: 'ring' | 'bar' }> }) {
-  const f = b.max > 0 ? Math.max(0, Math.min(1, b.value / b.max)) : 0;
-  const r = 15;
-  const c = 2 * Math.PI * r;
-  return (
-    <div className="widget-prev__ring">
-      <svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true" className={toneClass(b.tone)}>
-        <circle cx="20" cy="20" r={r} fill="none" stroke="currentColor" strokeOpacity="0.18" strokeWidth="5" />
-        <circle cx="20" cy="20" r={r} fill="none" stroke="currentColor" strokeWidth="5" strokeLinecap="round"
-          strokeDasharray={`${c * f} ${c}`} transform="rotate(-90 20 20)" />
-      </svg>
-      <span><strong>{n1(b.value)}{b.unit ? ` ${b.unit}` : ''}</strong>{b.label && <span className="widget-tone--muted"> {b.label}</span>}</span>
-    </div>
-  );
-}
-
-function Bar({ b }: { b: Extract<Block, { type: 'ring' | 'bar' }> }) {
-  const f = b.max > 0 ? Math.max(0, Math.min(1, b.value / b.max)) : 0;
-  return (
-    <div className="widget-prev__bar">
-      <div className="widget-prev__barhead"><span>{b.label}</span><span>{n1(b.value)}{b.unit ? ` ${b.unit}` : ''}</span></div>
-      <div className={`widget-prev__track ${toneClass(b.tone)}`}><span style={{ width: `${f * 100}%` }} /></div>
-    </div>
-  );
-}
-
-function Spark({ b }: { b: Extract<Block, { type: 'spark' }> }) {
-  const pts = b.points;
-  if (pts.length < 2) return null;
-  const lo = Math.min(...pts);
-  const hi = Math.max(...pts);
-  const span = hi - lo || 1;
-  const W = 120;
-  const H = 36;
-  const xy = pts.map((p, i) => `${((i / (pts.length - 1)) * W).toFixed(1)},${(H - ((p - lo) / span) * (H - 4) - 2).toFixed(1)}`);
-  return (
-    <figure className="widget-prev__spark">
-      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true" className={toneClass(b.tone, 'ok')}>
-        <polygon points={`0,${H} ${xy.join(' ')} ${W},${H}`} fill="currentColor" fillOpacity="0.15" />
-        <polyline points={xy.join(' ')} fill="none" stroke="currentColor" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
-      </svg>
-      {b.label && <figcaption className="widget-tone--muted">{b.label}</figcaption>}
-    </figure>
-  );
-}
-
-function Dots({ b }: { b: Extract<Block, { type: 'dots' }> }) {
-  return (
-    <div className="widget-prev__dots">
-      {b.label && <span className="widget-tone--muted">{b.label}</span>}
-      <span className="widget-prev__dotrow">
-        {b.items.map((d, i) => (
-          <span key={i} className={`widget-prev__dot${d.on ? ' widget-prev__dot--on' : ''} ${toneClass(d.tone)}`} title={d.label} />
-        ))}
-      </span>
-    </div>
-  );
-}
-
-/**
- * What the phone's widget draws, small enough to sit beside its consent (approved drawing
- * app-sheet.png): the blocks first, then the big value and the rows. A doc whose big/rows were
- * derived from its blocks (`fallback`) shows the blocks only, as the v2 script does.
- */
-function WidgetPreview({ title, doc, image }: { title: string; doc: WidgetDocView; image: string | null }) {
-  const blocks = doc.blocks ?? [];
-  const text = !doc.fallback;
-  return (
-    <div className="widget-prev">
-      <div className="widget-prev__title">{doc.title || title}</div>
-      {blocks.map((b, i) => {
-        if (b.type === 'ring') return <Ring key={i} b={b} />;
-        if (b.type === 'bar') return <Bar key={i} b={b} />;
-        if (b.type === 'spark') return <Spark key={i} b={b} />;
-        if (b.type === 'dots') return <Dots key={i} b={b} />;
-        return b.type === 'image' && image ? <img key={i} className="widget-prev__img" src={image} alt={b.alt ?? ''} /> : null;
-      })}
-      {text && doc.big && (
-        <div>
-          <span className={`widget-prev__big${doc.big.tone ? ` widget-tone--${doc.big.tone}` : ''}`}>{doc.big.value}</span>
-          {(doc.big.label || doc.big.sub) && <div className="widget-tone--muted">{[doc.big.label, doc.big.sub].filter(Boolean).join(' · ')}</div>}
-        </div>
-      )}
-      {text && doc.status && <div className={toneClass(doc.status.tone, 'muted')}>{doc.status.text}</div>}
-      {text && (doc.rows ?? []).map((r, i) => (
-        <div key={i} className="widget-prev__row"><span>{r.label}</span><span className={r.tone ? `widget-tone--${r.tone}` : undefined}>{r.value}</span></div>
-      ))}
-    </div>
-  );
 }
 
 /**

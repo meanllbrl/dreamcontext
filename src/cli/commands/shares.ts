@@ -64,7 +64,7 @@ const REASON: Record<string, string> = {
   edge_unreachable: 'dreamcontext.app unreachable, retrying',
   edge_full: 'dreamcontext.app is full, retrying; the link stays the same',
   no_fixed_address: 'quick link: this Mac has no permanent address',
-  host_cap: 'quick link: 10 Apps are already open on this Mac',
+  host_cap: 'quick link: past the allowance (this Mac\'s live App addresses are all held by open shares)',
   edge_outdated: 'dreamcontext.app has no permanent App links yet (edge redeploy pending)',
 };
 const SHARE_ID_RE = /^[A-Za-z0-9]{1,32}$/;

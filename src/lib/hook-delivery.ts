@@ -14,8 +14,11 @@
  *
  * Claude only. A Codex hook has its own limit and its own splitter (t3-bridge/context.ts).
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, writeSync, readSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync, readSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
 import { isatty } from 'node:tty';
+import { pathCovers } from './memory-paths.js';
+import { withFileLockSync } from './file-lock.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { resolveContextRoot } from './context-path.js';
@@ -298,8 +301,12 @@ const CLIP_LINE_CHARS = [1_200, 600, 300, 160];
 const joined = (blocks: readonly PromptBlock[]): string =>
   blocks.filter((b) => b.text !== '').map((b) => b.text).join('\n');
 
-/** A hit's own line (`  [knowledge] knowledge/x.md …`): the path the agent opens, never cut. */
-const HIT_PATH_LINE = /^\s*\[[\w-]+\] \S/;
+/**
+ * A hit's own line (`  [knowledge] knowledge/x.md …`, a judged must pick `  [task · must] state/y.md …`): the path
+ * the agent opens, never cut. The must tag was missed once, so the files the judge rated must were the ones
+ * whose path arrived cut whenever a turn ran over budget (1-4 per 40 turns, each unopenable, measured 14 Dec).
+ */
+const HIT_PATH_LINE = /^\s*\[[\w-]+(?: · [\w-]+)*\] \S/;
 
 function clipLines(text: string, max: number): string {
   return text.split('\n').map((line) => {
@@ -406,6 +413,10 @@ export function firstInSession(sessionId: string, key: SessionOnceKey, home: str
  * it (learning loop C7: never stopped twice). Kept apart from {@link firstInSession}'s markers, so a
  * compaction does not stop it again. No session id or a marker that cannot be written: false, so a
  * call whose retry could not pass is never held.
+ *
+ * The PreToolUse act gate no longer reads this (plan kural-yeri C9): it keys on the served record,
+ * per vault, session and agent ({@link markActServed}), so a sub-agent is stopped once on its own and
+ * the main chain once again after a compaction. Kept for callers that ask per session only.
  */
 export function firstActInSession(sessionId: string, act: string, home: string = homedir()): boolean {
   if (!sessionId.replace(/[^\w-]/g, '')) return false;
@@ -590,7 +601,7 @@ export function resetSessionOnce(sessionId: string, home: string = homedir(), re
   const now = Date.now();
   // The act and gate-cut markers (firstActInSession, firstGateCutInSession) survive a compaction;
   // only old ones are swept.
-  for (const d of [dir, join(home, '.dreamcontext', 'act-seen'), join(home, '.dreamcontext', 'gate-cut-seen')]) {
+  for (const d of [dir, join(home, '.dreamcontext', 'act-seen'), join(home, '.dreamcontext', 'gate-cut-seen'), servedDir(home)]) {
     try {
       for (const name of readdirSync(d)) {
         const file = join(d, name);
@@ -598,4 +609,197 @@ export function resetSessionOnce(sessionId: string, home: string = homedir(), re
       }
     } catch { /* no markers yet */ }
   }
+}
+
+// ─── The served record (plan kural-yeri C9) ─────────────────────────────────
+//
+// What an agent was already given by event: the paths its `guide` call, an injection or a refusal
+// served, and the acts the act gate stopped. Keyed by (vault root, session, agent id || "main"), so a
+// sub-agent is served on its own (a parent's `guide design` never serves its child) and two vaults in
+// one session never share. `~/.dreamcontext/guide-served/<session>.json`, temp + rename, 0600 in a
+// 0700 dir; a link or a file that does not parse reads as "nothing served". The main chain is
+// forgotten on SessionStart compact, clear and resume (its context no longer holds what it was
+// given); old files are swept with the other per-session markers.
+
+/** The agent id of a hook call (a sub-agent's own id), else the main chain. */
+export const MAIN_AGENT = 'main';
+
+export function hookAgentId(input: Record<string, unknown> | null | undefined): string {
+  const id = input && typeof input.agent_id === 'string' ? input.agent_id.replace(/[^\w.-]/g, '').slice(0, 128) : '';
+  return id || MAIN_AGENT;
+}
+
+/** `last`: the path served most recently (plan hafiza-yeni-yon C5: the turn's `lastEvent`). */
+interface ServedChain { paths: string[]; acts: string[]; last?: string }
+interface ServedFile { v: 1; chains: Record<string, ServedChain> }
+
+function servedDir(home: string): string {
+  return join(home, '.dreamcontext', 'guide-served');
+}
+
+function servedFile(sessionId: string, home: string): string | null {
+  const s = sessionId.replace(/[^\w-]/g, '');
+  return s ? join(servedDir(home), `${s}.json`) : null;
+}
+
+/** The vault half of the key: its real path, hashed (a link to the vault is the same vault). */
+export function servedVaultKey(contextRoot: string): string {
+  let real = contextRoot;
+  try { real = realpathSync(contextRoot); } catch { /* not there: its own name */ }
+  return createHash('sha256').update(real).digest('hex').slice(0, 16);
+}
+
+function chainKey(contextRoot: string, agent: string): string {
+  return `${servedVaultKey(contextRoot)}|${agent || MAIN_AGENT}`;
+}
+
+function isLink(p: string): boolean {
+  try { return lstatSync(p).isSymbolicLink(); } catch { return false; }
+}
+
+function readServed(file: string, home: string): ServedFile {
+  const empty: ServedFile = { v: 1, chains: {} };
+  if (isLink(join(home, '.dreamcontext')) || isLink(servedDir(home)) || isLink(file)) return empty;
+  try {
+    const raw = JSON.parse(readFileSync(file, 'utf-8')) as Partial<ServedFile>;
+    if (!raw || typeof raw !== 'object' || !raw.chains || typeof raw.chains !== 'object' || Array.isArray(raw.chains)) return empty;
+    const chains: Record<string, ServedChain> = {};
+    for (const [k, c] of Object.entries(raw.chains)) {
+      if (!c || typeof c !== 'object') continue;
+      const paths = Array.isArray(c.paths) ? c.paths.filter((p): p is string => typeof p === 'string') : [];
+      const acts = Array.isArray(c.acts) ? c.acts.filter((a): a is string => typeof a === 'string') : [];
+      const last = typeof (c as Partial<ServedChain>).last === 'string' ? (c as Partial<ServedChain>).last : undefined;
+      chains[k] = { paths, acts, ...(last ? { last } : {}) };
+    }
+    return { v: 1, chains };
+  } catch { return empty; }
+}
+
+function writeServed(file: string, data: ServedFile, home: string): boolean {
+  try {
+    if (isLink(join(home, '.dreamcontext')) || isLink(servedDir(home)) || isLink(file)) return false;
+    mkdirSync(servedDir(home), { recursive: true, mode: 0o700 });
+    if (isLink(servedDir(home))) return false;
+    const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+    writeFileSync(tmp, JSON.stringify(data), { encoding: 'utf-8', mode: 0o600 });
+    renameSync(tmp, file);
+    return true;
+  } catch { return false; }
+}
+
+/** True when `path` (or a parent of it) was served to this agent in this session and vault. */
+export function isPathServed(contextRoot: string, sessionId: string, agent: string, path: string, home: string = homedir()): boolean {
+  const file = servedFile(sessionId, home);
+  if (!file) return false;
+  const chain = readServed(file, home).chains[chainKey(contextRoot, agent)];
+  return !!chain && chain.paths.some((p) => pathCovers(p, path));
+}
+
+/**
+ * Every write of the served file: under a small per-session lock, re-read, change, temp + rename, so
+ * two parallel sub-agents never lose each other's mark. False when nothing could be written (no
+ * session id, a link, the lock not taken in time, a full disk): the caller then never holds a call.
+ */
+function updateServed(sessionId: string, home: string, change: (data: ServedFile) => boolean): boolean {
+  const file = servedFile(sessionId, home);
+  if (!file) return false;
+  try {
+    if (isLink(join(home, '.dreamcontext')) || isLink(join(home, '.dreamcontext', 'locks'))) return false;
+    mkdirSync(join(home, '.dreamcontext', 'locks'), { recursive: true, mode: 0o700 });
+    const lock = join(home, '.dreamcontext', 'locks', `guide-served-${basenameOf(file)}.lock`);
+    return withFileLockSync(lock, () => {
+      const data = readServed(file, home);
+      if (!change(data)) return true;
+      return writeServed(file, data, home);
+    }, { waitMs: 1_000, staleMs: 10_000 });
+  } catch { return false; }
+}
+
+const basenameOf = (file: string): string => file.slice(file.lastIndexOf('/') + 1).replace(/\.json$/, '');
+
+function addToChain(data: ServedFile, key: string, act: string | null, paths: readonly string[]): boolean {
+  const chain = data.chains[key] ?? { paths: [], acts: [] };
+  if (act && !chain.acts.includes(act)) chain.acts.push(act);
+  for (const p of paths) if (!chain.paths.includes(p)) chain.paths.push(p);
+  if (paths.length > 0) chain.last = paths[paths.length - 1];
+  data.chains[key] = chain;
+  return true;
+}
+
+/** The event path served last to this agent in this session and vault (C5 `lastEvent`), or null. */
+export function lastServedPath(contextRoot: string, sessionId: string, agent: string, home: string = homedir()): string | null {
+  const file = servedFile(sessionId, home);
+  if (!file) return null;
+  return readServed(file, home).chains[chainKey(contextRoot, agent)]?.last ?? null;
+}
+
+/** Mark paths served for this agent. False when nothing could be written (no session id, a link, a full disk). */
+export function markServed(contextRoot: string, sessionId: string, agent: string, paths: readonly string[], home: string = homedir()): boolean {
+  return updateServed(sessionId, home, (data) => addToChain(data, chainKey(contextRoot, agent), null, paths));
+}
+
+/** True when this act was already stopped for this agent in this session and vault. */
+export function isActServed(contextRoot: string, sessionId: string, agent: string, act: string, home: string = homedir()): boolean {
+  const file = servedFile(sessionId, home);
+  if (!file) return false;
+  const chain = readServed(file, home).chains[chainKey(contextRoot, agent)];
+  return !!chain && chain.acts.includes(act);
+}
+
+/**
+ * Mark a refusal: its act (when one) and its paths, in one write. True only when the marker was
+ * written, so a call whose retry could not pass is never held.
+ */
+export function markActServed(contextRoot: string, sessionId: string, agent: string, act: string | null, paths: readonly string[], home: string = homedir()): boolean {
+  return updateServed(sessionId, home, (data) => addToChain(data, chainKey(contextRoot, agent), act, paths));
+}
+
+/** Forget what the MAIN chain of this session was served, in every vault (SessionStart compact, clear, resume). */
+export function resetServedMain(sessionId: string, home: string = homedir()): void {
+  const file = servedFile(sessionId, home);
+  if (!file || !existsSync(file)) return;
+  updateServed(sessionId, home, (data) => {
+    let changed = false;
+    for (const k of Object.keys(data.chains)) {
+      if (k.endsWith(`|${MAIN_AGENT}`)) { delete data.chains[k]; changed = true; }
+    }
+    return changed;
+  });
+}
+
+/**
+ * A per-session, per-vault answer that is costly to compute and changes rarely (the per-turn "does
+ * this vault hold a tagged record?" scan), held `ttlMs` in `guide-served/<session>.flags.json`. A
+ * true answer is kept for the session (a tag is never taken away by a turn); a false one is checked
+ * again after `ttlMs`. No session id, a link or an unreadable file: computed every time. Never throws
+ * past `compute`.
+ */
+export function cachedSessionFlag(
+  sessionId: string, contextRoot: string, name: string, ttlMs: number, compute: () => boolean,
+  home: string = homedir(), now: number = Date.now(),
+): boolean {
+  const sid = sessionId.replace(/[^\w-]/g, '');
+  if (!sid) return compute();
+  const file = join(servedDir(home), `${sid}.flags.json`);
+  const key = `${servedVaultKey(contextRoot)}|${name}`;
+  let flags: Record<string, { v: boolean; at: number }> = {};
+  try {
+    if (!isLink(join(home, '.dreamcontext')) && !isLink(servedDir(home)) && !isLink(file)) {
+      const raw = JSON.parse(readFileSync(file, 'utf-8')) as unknown;
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) flags = raw as typeof flags;
+    }
+  } catch { flags = {}; }
+  const hit = flags[key];
+  if (hit && typeof hit.v === 'boolean' && typeof hit.at === 'number' && (hit.v || now - hit.at < ttlMs)) return hit.v;
+  const v = compute();
+  flags[key] = { v, at: now };
+  try {
+    if (!isLink(join(home, '.dreamcontext')) && !isLink(servedDir(home)) && !isLink(file)) {
+      mkdirSync(servedDir(home), { recursive: true, mode: 0o700 });
+      const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+      writeFileSync(tmp, JSON.stringify(flags), { encoding: 'utf-8', mode: 0o600 });
+      renameSync(tmp, file);
+    }
+  } catch { /* computed again next turn */ }
+  return v;
 }

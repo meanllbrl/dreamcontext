@@ -453,26 +453,141 @@ describe('Z2: door headers', () => {
   });
 });
 
-describe('manifest, icons, worker and open-once', () => {
-  it('a live ticket gets the App\'s manifest with ticket-carrying URLs; none gets the generic one', async () => {
+const MANIFEST = { 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'manifest', 'sec-fetch-site': 'same-origin' };
+const homeOf = (m: { start_url: string }): string => /[?&]h=([^&]+)$/.exec(m.start_url)![1];
+const DAY = 24 * 60 * 60_000;
+
+/** The installed App's start_url, as the manifest of the install page names it. */
+async function startUrl(a: App, ticket: string): Promise<string> {
+  return JSON.parse((await send(a, `/__share/manifest.webmanifest?i=${ticket}`, { headers: MANIFEST })).text).start_url;
+}
+
+/** A home-screen launch in a jar of its own (no cookie): GET the start_url, then the auto POST. */
+async function launch(a: App, start: string, cookie?: string) {
+  const get = await send(a, start, { ua: IPHONE, cookie });
+  const h = /name="h" value="([^"]+)"/.exec(get.text)?.[1];
+  const post = h ? await send(a, '/__share/install', { method: 'POST', ua: IPHONE, site: 'same-origin', body: `h=${encodeURIComponent(h)}&s=1` }) : null;
+  return { get, post };
+}
+
+describe('the home-screen launch (owner 2026-12-10: no link to paste, every time)', () => {
+  it('a guest\'s installed App opens straight in a fresh jar, days after the install ticket is gone', async () => {
     const a = app();
     const g = await guestOnPhone(a);
-    const m = JSON.parse((await send(a, `/__share/manifest.webmanifest?i=${g.ticket}`, { headers: { 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'manifest', 'sec-fetch-site': 'same-origin' } })).text);
-    expect(m).toMatchObject({ id: '/', name: 'Yük İzleme', start_url: `/__share/install?i=${g.ticket}`, scope: '/', display: 'standalone' });
-    expect(m.icons.every((i: { src: string }) => i.src.endsWith(`?i=${g.ticket}`))).toBe(true);
-    const generic = JSON.parse((await send(a, '/__share/manifest.webmanifest', { headers: { 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'manifest', 'sec-fetch-site': 'same-origin' } })).text);
+    const start = await startUrl(a, g.ticket);
+    now += 3 * DAY; // the guest install ticket (a day) is long gone
+    const { get, post } = await launch(a, start);
+    expect(get.status).toBe(200);
+    expect(get.text).toContain('data-mode="auto"');
+    expect(get.text).not.toContain('Bağlantı');
+    expect(post!.status).toBe(303);
+    expect(post!.headers.location).toBe('/');
+    const cookie = cookieFrom(post!);
+    const ss = sessions(a);
+    expect(ss).toHaveLength(2);
+    expect(new Set(ss.map((s) => s.chain)).size).toBe(1);
+    expect(ss.some((s) => s.installed)).toBe(true);
+    // Next launch, the jar kept its cookie: straight to the App.
+    const again = await send(a, start, { ua: IPHONE, cookie });
+    expect(again.status).toBe(303);
+    expect(again.headers.location).toBe('/');
+    expect((await send(a, '/', { ua: IPHONE, cookie })).text).toBe('APP');
+  });
+
+  it('the owner\'s installed App opens straight in after the hour-long install ticket, while the device is kept', async () => {
+    const a = app();
+    const t = ownerOpen(a);
+    const post = await send(a, '/__share/install', { method: 'POST', ua: IPHONE, site: 'same-origin', body: `i=${t}&s=0` });
+    const start = await startUrl(a, ticketOf(post.headers.location));
+    now += 2 * DAY;
+    const ok = await launch(a, start);
+    expect(ok.post!.headers.location).toBe('/');
+    expect(sessions(a).every((s) => s.kind === 'owner' && s.deviceId === 'dev1')).toBe(true);
+    kept.delete('dev1');
+    const gone = await launch(a, start);
+    expect(gone.get.headers.location).toBe('/__share/open-once');
+    expect(gone.post).toBeNull();
+  });
+
+  it('a renewed link, a removed device chain or a forged token gets no session', async () => {
+    const a = app();
+    const g = await guestOnPhone(a);
+    const start = await startUrl(a, g.ticket);
+    const h = /h=(.+)$/.exec(start)![1];
+    const forged = `${h.slice(0, -2)}${h.endsWith('AA') ? 'BB' : 'AA'}`;
+    expect((await send(a, `/__share/install?h=${forged}`, { ua: IPHONE })).headers.location).toBe('/__share/open-once');
+    const bad = await send(a, '/__share/install', { method: 'POST', ua: IPHONE, site: 'same-origin', body: `h=${forged}&s=1` });
+    expect(bad.headers.location).toBe('/__share/open-once');
+    store.revokeChain(a.key, sessions(a)[0].chain);
+    expect((await launch(a, start)).get.headers.location).toBe('/__share/open-once');
+    const b = app('app2');
+    const g2 = await guestOnPhone(b);
+    const start2 = await startUrl(b, g2.ticket);
+    store.renew(b.key);
+    expect((await launch(b, start2)).get.headers.location).toBe('/__share/open-once');
+  });
+
+  it('a POST of a home token from another origin is refused', async () => {
+    const a = app();
+    const g = await guestOnPhone(a);
+    const h = /h=(.+)$/.exec(await startUrl(a, g.ticket))![1];
+    const r = await send(a, '/__share/install', { method: 'POST', ua: IPHONE, site: 'cross-site', body: `h=${h}&s=1`, headers: { origin: 'https://evil.example' } });
+    expect(r.headers.location).not.toBe('/');
+    expect(r.cookies).toEqual([]);
+    expect(sessions(a)).toHaveLength(1);
+  });
+});
+
+describe('manifest, icons, worker and open-once', () => {
+  it('a live ticket or a session gets the App\'s manifest whose URLs carry the chain\'s home token; none gets the generic one', async () => {
+    const a = app();
+    const g = await guestOnPhone(a);
+    const m = JSON.parse((await send(a, `/__share/manifest.webmanifest?i=${g.ticket}`, { headers: MANIFEST })).text);
+    const h = homeOf(m);
+    expect(h.startsWith(`${sessions(a)[0].chain}.`)).toBe(true);
+    expect(m).toMatchObject({ id: '/', name: 'Yük İzleme', start_url: `/__share/install?h=${h}`, scope: '/', display: 'standalone' });
+    expect(m.icons.every((i: { src: string }) => i.src.endsWith(`?h=${h}`))).toBe(true);
+    // The same chain's token from the session alone, and stable.
+    expect(homeOf(JSON.parse((await send(a, '/__share/manifest.webmanifest', { cookie: g.cookie, headers: MANIFEST })).text))).toBe(h);
+    const generic = JSON.parse((await send(a, '/__share/manifest.webmanifest', { headers: MANIFEST })).text);
     expect(generic).toMatchObject({ name: 'dreamcontext', start_url: '/' });
   });
 
-  it('an icon is the App\'s logo with a ticket or a session, the dreamcontext icon otherwise', async () => {
+  it('an icon is the App\'s logo with or without a session (iOS fetches it cookie-free), the dreamcontext icon when it has none', async () => {
     const a = app();
     logo = '/fake/logo.png';
     const g = await guestOnPhone(a);
     const img = { 'sec-fetch-mode': 'no-cors', 'sec-fetch-dest': 'image', 'sec-fetch-site': 'same-origin' };
     expect((await send(a, `/__share/icon-180.png?i=${g.ticket}`, { headers: img })).text).toBe('LOGO180');
     expect((await send(a, '/__share/icon-512.png', { cookie: g.cookie, headers: img })).text).toBe('LOGO512');
+    expect((await send(a, '/__share/icon-192.png', { headers: img })).text).toBe('LOGO192');
+    expect(resized).toEqual([{ src: '/fake/logo.png', size: 180 }, { src: '/fake/logo.png', size: 512 }, { src: '/fake/logo.png', size: 192 }]);
+    logo = null;
     expect((await send(a, '/__share/icon-192.png', { headers: img })).text).toBe('DEFAULT');
-    expect(resized).toEqual([{ src: '/fake/logo.png', size: 180 }, { src: '/fake/logo.png', size: 512 }]);
+  });
+
+  it('the host-root apple-touch-icon is the App\'s 180 logo from the door, with or without a session, and never reaches the App', async () => {
+    const a = app();
+    logo = '/fake/logo.png';
+    const g = await guestOnPhone(a);
+    // iOS asks for these when the page it adds (the App's own page) has no apple-touch-icon tag.
+    // iOS 26 tries the sized names first (measured in the Simulator), then the plain one.
+    for (const p of ['/apple-touch-icon.png', '/apple-touch-icon-precomposed.png', '/apple-touch-icon-120x120-precomposed.png', '/apple-touch-icon-180x180.png']) {
+      for (const o of [{}, { cookie: g.cookie }, { headers: { 'sec-fetch-mode': 'no-cors', 'sec-fetch-dest': 'image', 'sec-fetch-site': 'same-origin' } }]) {
+        const r = await send(a, p, o);
+        expect(r.status).toBe(200);
+        expect(r.headers['content-type']).toBe('image/png');
+        expect(r.text).toBe('LOGO180');
+        expect(r.cookies).toEqual([]);
+      }
+    }
+    expect(served).toEqual([]);
+    expect(sessions(a)).toHaveLength(1);
+    // Twelve cookie-free fetches, one resize: an open icon never becomes a burst of sips processes.
+    expect(resized).toEqual([{ src: '/fake/logo.png', size: 180 }]);
+    // Any other root path is still the App's (with a session) and nothing without one.
+    expect((await send(a, '/apple-touch-icon.png.bak', { cookie: g.cookie })).text).toBe('APP');
+    expect((await send(a, '/apple-touch-icon-x.png')).headers['content-type']).not.toBe('image/png');
   });
 
   it('the worker keeps nothing in Cache Storage, has no message handler or clients call, and redirects failed door navigations', () => {

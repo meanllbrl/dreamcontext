@@ -120,6 +120,14 @@ describe('shell gate', () => {
   it('the provider draws nothing while pending, so no window paints one shell then swaps', () => {
     expect(renderToStaticMarkup(createElement(ux.ShellModeProvider, null, createElement('b', null, 'x')))).toBe('');
   });
+
+  it('on a device shell the provider draws the app in its first render (no empty frame, no server read)', () => {
+    env.stored = { shell: 'classic' };
+    env.macPhone = true;
+    const Probe = () => createElement('i', null, ux.useShellMode());
+    expect(renderToStaticMarkup(createElement(ux.ShellModeProvider, null, createElement(Probe)))).toBe('<i>new</i>');
+    expect(env.gets).toBe(0);
+  });
 });
 
 describe('the Settings switch and the layout writes', () => {
@@ -140,7 +148,7 @@ describe('the Settings switch and the layout writes', () => {
     expect(prefs.readLayoutPrefs().lastVault).toBe('globex');
   });
 
-  it('a device shell keeps its layout in memory: no POST, no beacon, nothing read', async () => {
+  it('a device shell keeps its layout in memory: only the shared project order is posted, no beacon, nothing read', async () => {
     vi.useFakeTimers();
     env.macPhone = true;
     expect(await ux.settleShellMode()).toBe('new');
@@ -153,7 +161,9 @@ describe('the Settings switch and the layout writes', () => {
     prefs.writeLayoutPrefs({ lastVault: 'acme', drawerExpanded: ['acme'], projectOrder: ['acme', 'globex'], drawerWidth: 300 });
     await vi.advanceTimersByTimeAsync(prefs.LAYOUT_WRITE_DEBOUNCE_MS + 10);
     for (const fn of listeners) fn();
-    expect(env.posts).toEqual([]);
+    // The project order is the one key a device shell shares with the Mac (telefon-proje-sirala,
+    // 2026-12-05): it alone goes out; the rest of its layout never leaves memory.
+    expect(env.posts).toEqual([{ projectOrder: ['acme', 'globex'] }]);
     expect(beacons).toEqual([]);
     expect(env.gets).toBe(0);
     expect(prefs.readLayoutPrefs()).toMatchObject({ lastVault: 'acme', drawerExpanded: ['acme'], drawerWidth: 300 });

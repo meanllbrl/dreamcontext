@@ -127,6 +127,8 @@ const NON_TEXT_FILLS: Record<string, string> = {
   'components/sleepy/chat/notices.css::.chat-notice-wire': 'dashed connector line',
   'pages/BrainPage.css::.brain-toggle--on': 'switch track',
   'components/sleepy/chat/cards.css::.chat-msg-caret': 'typing caret',
+  'components/sleepy/chat/cards.css::.chat-reply-quote-thumb--voice i': 'a 2px waveform bar in a quoted voice note',
+  'pages/design/studio/Studio.css::.dsn-thread[data-work="working"]': 'tinted row (16% accent fading out) with an inset rule, body text on the surface colour',
   'components/sleepy/chat/cards.css::.chat-reply-line': 'hairline beside an answer (1px, no text)',
   'components/sleepy/chat/cards.css::.chat-queue': 'soft accent tint under the queue tray (8 %, text stays on the surface colour)',
   'components/sleepy/chat/atoms.css::.chat-a-glyph-brand': 'brand glyph square',
@@ -137,6 +139,9 @@ const NON_TEXT_FILLS: Record<string, string> = {
   'pages/onboarding/ReadinessChecklist.css::.ob-rail-fill': 'progress bar (2px rail)',
   'components/sleepy/super/PresentTabs.css::.super-page-tab-dot--new': 'status dot',
   'pages/knowledge/KnowledgeEditor.css::.kne-host .cm-kdrop': 'drop line (2px)',
+  'pages/design/studio/Studio.css::.std-progress i': 'render progress bar',
+  'pages/design/studio/Studio.css::.std-playhead': 'playhead line (2px, no text)',
+  'components/sleepy/chat/composer.css::.chat-cmp-hl-img.is-voice .chat-cmp-hl-thumb': 'voice chip disc behind a play glyph (non-text, 3:1 rule)',
 };
 
 /** Inline style objects that are non-text fills, matched by file and a distinctive snippet. */

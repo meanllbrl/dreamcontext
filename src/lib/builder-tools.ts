@@ -269,6 +269,21 @@ export function stepsHeld(dir: string): number {
   return liveHolders(heavySlotPaths(dir)) + liveHolders(fastSlotPaths(dir));
 }
 
+/** Live holders of these slot files by the project their lock names (`meta.project`); a holder
+ *  that names none (an older CLI, `shots`) counts for nobody. Feeds the line's fair turn. */
+export function runningByProject(paths: string[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const p of paths) {
+    try {
+      const { pid, project } = JSON.parse(readFileSync(p, 'utf-8')) as { pid?: unknown; project?: unknown };
+      if (typeof project !== 'string' || typeof pid !== 'number') continue;
+      try { process.kill(pid, 0); } catch (err) { if ((err as NodeJS.ErrnoException)?.code === 'ESRCH') continue; }
+      out[project] = (out[project] ?? 0) + 1;
+    } catch { /* no file: free */ }
+  }
+  return out;
+}
+
 function liveHolders(paths: string[]): number {
   let n = 0;
   for (const p of paths) {
@@ -322,6 +337,8 @@ export async function acquireHeavy(cwd: string, opts: {
   noRepoLock?: boolean;
   /** Steps the machine runs now, against the limit. Default: heavy and fast slots together (a hard stop's count). Outside a hard stop the light line has its own budget, so `builder heavy` passes heavy holders only (else a stream of light steps would hold it back for ever). */
   held?: () => number;
+  /** Written into the slot file it takes (its project, for the line's fair turn). */
+  meta?: Record<string, string>;
 }): Promise<HeavyHold | null> {
   const now = opts.now ?? Date.now;
   const pollMs = opts.pollMs ?? 1000;
@@ -352,7 +369,7 @@ export async function acquireHeavy(cwd: string, opts: {
     const mine = opts.slotTurn?.(now(), free) ?? true;
     if (free > 0 && mine) {
       for (const slot of heavySlotPaths(opts.slotDir).slice(0, limit)) {
-        if (acquireFileLock(slot, now(), HEAVY_LOCK_STALE_MS, { verifyPidLiveness: true })) {
+        if (acquireFileLock(slot, now(), HEAVY_LOCK_STALE_MS, { verifyPidLiveness: true, meta: opts.meta })) {
           try { opts.onSlot?.(); } catch { /* the line is a courtesy */ }
           return { slot, release: () => { releaseFileLock(slot); dropRepoLock(); } };
         }
@@ -373,6 +390,8 @@ export async function acquireFastSlot(opts: {
   /** Steps the machine may still start (its step limit minus every heavy AND fast step running);
    *  a slot is only tried while this is above 0. Default: no machine budget (tests of the line). */
   room?: () => number;
+  /** Written into the slot file it takes (its project, for the line's fair turn). */
+  meta?: Record<string, string>;
 }): Promise<HeavyHold | null> {
   const now = opts.now ?? Date.now;
   const deadline = now() + Math.max(0, opts.waitMs);
@@ -382,7 +401,7 @@ export async function acquireFastSlot(opts: {
     // The turn is asked on every poll, a full machine included: it is the waiter's heartbeat.
     if (opts.turn(now()) && (opts.room?.() ?? 1) > 0) {
       for (const slot of opts.paths.slice(0, limit)) {
-        if (acquireFileLock(slot, now(), HEAVY_LOCK_STALE_MS, { verifyPidLiveness: true })) {
+        if (acquireFileLock(slot, now(), HEAVY_LOCK_STALE_MS, { verifyPidLiveness: true, meta: opts.meta })) {
           return { slot, release: () => { releaseFileLock(slot); } };
         }
       }

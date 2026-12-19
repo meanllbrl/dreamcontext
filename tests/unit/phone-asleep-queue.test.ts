@@ -16,13 +16,15 @@ describe('parking a message while the Mac is away', () => {
     expect(composer).toMatch(/const parkable = glass && !connected && !unavailable;/);
     expect(composer).toMatch(/const canWrite = canCompose \|\| parkable;/);
   });
-  it('Send while parked goes to the queue with steerWhenPossible, then the field clears', () => {
-    expect(composer).toMatch(/if \(parked && !isConnected\) \{ deliver\(\(\) => enqueue\(\{ steerWhenPossible: true \}\)\); sent\(\); return done\(true\); \}/);
-    expect(composer).toMatch(/const enqueue = \(opts\?: \{ steerWhenPossible: true \}\): void => \{ session\.enqueue\(message, opts\); onQueued\?\.\(\); \};/);
+  // sohbet-anlik-acilis: parked as his outbox bubble (drawn at once), sent on reconnect.
+  it('Send while parked goes to the queue with steerWhenPossible as his outbox bubble, then the field clears', () => {
+    expect(composer).toMatch(/if \(parked && !isConnected\) \{ deliver\(\(\) => enqueue\(\{ steerWhenPossible: true, outbox: true \}\)\); sent\(\); return done\(true\); \}/);
+    expect(composer).toMatch(/const enqueue = \(opts\?: \{ steerWhenPossible: true; outbox\?: true \}\): void => \{ session\.enqueue\(message, opts\); onQueued\?\.\(\); \};/);
   });
   it('the field and Send stay usable while parked (canWrite), the Mac keeps canCompose', () => {
     expect(composer).toMatch(/const disabled = !canWrite;/);
-    expect(composer).toMatch(/disabled=\{!canWrite \|\| !hasSendableContent \|\| awaitingUpload\}/);
+    // The touch tap keeps the button live until its click lands (ca0e86e11), so `sendTapAt` rides along.
+    expect(composer).toMatch(/disabled=\{\(!canWrite \|\| !hasSendableContent \|\| awaitingUpload\) && sendTapAt === null\}/);
   });
   it('the queued row carries its text for the disc\'s unsent count', () => {
     expect(queued).toMatch(/<li className="chat-queue-row" data-queued-text=\{text\}>/);

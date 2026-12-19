@@ -128,7 +128,20 @@ export function registerMediaCommand(program: Command): void {
         return;
       }
       if (hits.length === 0) { console.log(`No picture for "${query}".`); return; }
-      for (const h of hits) console.log(pictureLines(h).join('\n'));
+      // C7 studio-yapi: a Studio image that moved into its design is one line naming its screen.
+      let moved = new Map<string, { flow: string; key: string }>();
+      try { const { movedAssets } = await import('../../lib/studio/moved.js'); moved = movedAssets(root); } catch { /* no design */ }
+      const said = new Set<string>();
+      for (const h of hits) {
+        const m = h.record.asset ? moved.get(h.record.asset.slug) : undefined;
+        if (m && h.record.asset) {
+          if (said.has(h.record.asset.slug)) continue;
+          said.add(h.record.asset.slug);
+          console.log(`  studio:${h.record.asset.slug} moved to ${m.flow}/${m.key} (a design screen)`);
+          continue;
+        }
+        console.log(pictureLines(h).join('\n'));
+      }
     });
 
   media

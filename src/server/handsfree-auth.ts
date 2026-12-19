@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { isPhoneSocket, macOnFixedHost } from './phone-origin.js';
-import { MAC_LOGIN_TOKEN_TTL_MS } from '../lib/handsfree/mac/contract.js';
+import { MAC_LOGIN_TOKEN_TTL_MS, WIDGET_GRANTS_PER_KEY, WIDGET_GRANT_HEADER, WIDGET_GRANT_TTL_MS } from '../lib/handsfree/mac/contract.js';
 import { parseJsonBody, sendJson } from './middleware.js';
 
 /**
@@ -209,6 +209,22 @@ export interface AuthStoreOptions {
   now?: () => number;
 }
 
+/**
+ * G6 (plan telefon-handsfree-ayir): a session (non-kept) device exists only during a full
+ * hands-free run. The Mac session injects whether its run holds the phone link; the default (no
+ * session wired, every test that does not set it) keeps today's behaviour.
+ */
+let macRunHeld: () => boolean = () => true;
+
+/** The Mac session's "a full run holds the phone link" (G6). Null restores the default. */
+export function setMacRunHeld(fn: (() => boolean) | null): void {
+  macRunHeld = fn ?? (() => true);
+}
+
+function runHeldNow(): boolean {
+  try { return macRunHeld(); } catch { return false; }
+}
+
 export class HandsfreeAuthStore {
   private readonly file: string;
   private readonly now: () => number;
@@ -276,6 +292,7 @@ export class HandsfreeAuthStore {
   setPassphrase(verifier: ScryptVerifier, o: { ownerMinted?: boolean } = {}): { generation: number } {
     if (!isValidVerifier(verifier)) throw new Error('setPassphrase: invalid verifier');
     for (const h of this.state.devices.map((d) => d.idSha256)) this.revokeDeviceHash(h);
+    this.signOutAllEpoch++;
     const generation = this.state.generation + 1;
     this.state = { generation, passphrase: verifier, passphraseOwnerMinted: o.ownerMinted === true, devices: [] };
     this.save();
@@ -283,8 +300,13 @@ export class HandsfreeAuthStore {
     return { generation };
   }
 
+  /** Bumped (in memory) whenever EVERY device is signed out (revoke-all, a new passphrase): a
+   *  widget grant minted before it is dead. Return's session-only sign-out leaves it alone. */
+  signOutAllEpoch = 0;
+
   /** Every device signed out, each through {@link revokeDevice}; the generation bumped. */
   revokeAll(): number {
+    this.signOutAllEpoch++;
     return this.revokeWhere(() => true);
   }
 
@@ -417,9 +439,29 @@ export class HandsfreeAuthStore {
     return d ? { jwk: d.wakeKey!.jwk, label: d.label ?? 'device' } : null;
   }
 
+  /**
+   * THE cookie check (`hasValidDeviceSession`, every phone door: the HTTP gate, the chat upgrade,
+   * the read-only callers). A session (non-kept) device is a valid session only while a full run
+   * holds the phone link (G6 d): a leftover from a crash or a quit is never admitted by a link that
+   * stays up for a paired phone. {@link isValidDeviceHash} stays run-blind (push prune, file
+   * grants and the live-socket recheck read it).
+   */
   isValidDevice(id: string | null | undefined): boolean {
     if (!id || id.length > 128) return false;
-    return this.isValidDeviceHash(sha256Hex(id));
+    const d = this.findByHash(sha256Hex(id));
+    return d !== null && (d.kept === true || runHeldNow());
+  }
+
+  /** The soonest expiry (epoch ms) of a live kept device, or null: the phone link's `paired`
+   *  ends then and no store event says so (D2). */
+  nextKeptExpiry(): number | null {
+    const now = this.now();
+    let at: number | null = null;
+    for (const d of this.state.devices) {
+      if (d.kept !== true || !this.live(d, now)) continue;
+      if (at === null || d.expiresAt < at) at = d.expiresAt;
+    }
+    return at;
   }
 
   /** The same check by the id's sha256 (what a live socket keeps; never the raw cookie). */
@@ -613,7 +655,7 @@ class Semaphore {
 
 export type LoginOutcome =
   | { ok: true; deviceId: string }
-  | { ok: false; status: 401 | 429 | 503; error: 'invalid_passphrase' | 'invalid_token' | 'rate_limited' | 'busy' | 'not_configured'; retryAfterMs?: number };
+  | { ok: false; status: 401 | 403 | 429 | 503; error: 'invalid_passphrase' | 'invalid_token' | 'rate_limited' | 'busy' | 'not_configured' | 'mac_not_on'; retryAfterMs?: number };
 
 export interface HandsfreeAuthOptions extends AuthStoreOptions {
   sleep?: (ms: number) => Promise<void>;
@@ -633,6 +675,8 @@ export class HandsfreeAuth {
   /** The one outstanding QR login token (Mac mode): its sha256 and expiry, never the token, and
    *  whether the owner's own page minted it (D5: decides kept vs session). */
   private loginToken: { sha256: string; expiresAt: number; ownerMinted: boolean } | null = null;
+  /** Outstanding widget sign-in grants by sha256 (insertion order = oldest first). */
+  private readonly widgetGrants = new Map<string, { expiresAt: number; source: string; epoch: number }>();
 
   constructor(opts: HandsfreeAuthOptions) {
     this.store = new HandsfreeAuthStore(opts);
@@ -657,8 +701,10 @@ export class HandsfreeAuth {
     return !!this.loginToken && this.loginToken.expiresAt > this.now();
   }
 
-  /** Forget the outstanding token (Return, revoke-all). */
-  clearLoginToken(): void {
+  /** Forget the outstanding token (revoke-all, a cancelled pairing). `keepOwnerMinted` (Return):
+   *  an owner's "Telefon ekle" QR survives; a run's own QR goes with the run. */
+  clearLoginToken(o: { keepOwnerMinted?: boolean } = {}): void {
+    if (o.keepOwnerMinted && this.loginToken?.ownerMinted) return;
     this.loginToken = null;
   }
 
@@ -689,6 +735,13 @@ export class HandsfreeAuth {
   loginWithToken(token: string, clientKey: string, label?: string): LoginOutcome {
     const verdict = this.limiter.check(clientKey);
     if (!verdict.allowed) return { ok: false, status: 429, error: 'rate_limited', retryAfterMs: verdict.retryAfterMs };
+    // G6 a: a session device is made only during a run. Refused BEFORE the token is looked at, so
+    // a run's QR is not spent by the refusal; counted like a wrong token.
+    const cur = this.loginToken;
+    if (!runHeldNow() && !(cur?.ownerMinted && cur.expiresAt > this.now())) {
+      this.limiter.recordFailure(clientKey);
+      return { ok: false, status: 403, error: 'mac_not_on' };
+    }
     const r = this.consumeLoginTokenFor(token);
     if (r.outcome !== 'ok') {
       this.limiter.recordFailure(clientKey);
@@ -698,11 +751,50 @@ export class HandsfreeAuth {
     return { ok: true, deviceId: this.store.createDevice(label, { kept: r.ownerMinted, pairedVia: 'qr' }) };
   }
 
+  /**
+   * A Home Screen widget's sign-in grant ({@link WIDGET_GRANT_HEADER}): 256 bits, single use,
+   * {@link WIDGET_GRANT_TTL_MS}, only its sha256 kept in memory, minted only for a caller that
+   * just showed a valid widget key (`source` = that key's sha256). The widget key was made by
+   * the owner's own install page, so a grant is owner-minted: it signs in a KEPT device at any
+   * time, like the owner's own QR. Each key keeps its newest {@link WIDGET_GRANTS_PER_KEY}.
+   */
+  issueWidgetGrant(source: string): string {
+    const now = this.now();
+    for (const [k, g] of this.widgetGrants) if (g.expiresAt <= now) this.widgetGrants.delete(k);
+    const mine = [...this.widgetGrants].filter(([, g]) => g.source === source).map(([k]) => k);
+    for (const k of mine.slice(0, Math.max(0, mine.length - (WIDGET_GRANTS_PER_KEY - 1)))) this.widgetGrants.delete(k);
+    const token = randomBytes(32).toString('base64url');
+    this.widgetGrants.set(sha256Hex(token), { expiresAt: now + WIDGET_GRANT_TTL_MS, source, epoch: this.store.signOutAllEpoch });
+    return token;
+  }
+
+  /** `POST /api/handsfree/login {grant}`: spends a widget grant (synchronous lookup and delete, so
+   *  a double tap signs in once). A miss counts toward the limiter like a wrong token. */
+  loginWithWidgetGrant(grant: string, clientKey: string, label?: string): LoginOutcome {
+    const verdict = this.limiter.check(clientKey);
+    if (!verdict.allowed) return { ok: false, status: 429, error: 'rate_limited', retryAfterMs: verdict.retryAfterMs };
+    const h = typeof grant === 'string' && grant.length >= 16 && grant.length <= 128 ? sha256Hex(grant) : '';
+    const g = h ? this.widgetGrants.get(h) : undefined;
+    if (g) this.widgetGrants.delete(h);
+    if (!g || g.expiresAt <= this.now() || g.epoch !== this.store.signOutAllEpoch) {
+      this.limiter.recordFailure(clientKey);
+      return { ok: false, status: 401, error: 'invalid_token' };
+    }
+    this.limiter.recordSuccess(clientKey);
+    return { ok: true, deviceId: this.store.createDevice(label, { kept: true, pairedVia: 'qr' }) };
+  }
+
   async attemptLogin(passphrase: string, clientKey: string, label?: string): Promise<LoginOutcome> {
     const verifier = this.store.passphraseVerifier;
     if (!verifier) return { ok: false, status: 503, error: 'not_configured' };
     const verdict = this.limiter.check(clientKey);
     if (!verdict.allowed) return { ok: false, status: 429, error: 'rate_limited', retryAfterMs: verdict.retryAfterMs };
+    // G6 a: a passphrase that is not the owner's own makes a session device, only during a run.
+    // Refused BEFORE the scrypt verify (a 403 never tells a guesser the passphrase was right).
+    if (!runHeldNow() && !this.store.passphraseOwnerMinted) {
+      this.limiter.recordFailure(clientKey);
+      return { ok: false, status: 403, error: 'mac_not_on' };
+    }
     if (verdict.delayMs > 0) await this.sleep(verdict.delayMs);
     const release = await this.scryptGate.acquire();
     if (!release) return { ok: false, status: 429, error: 'busy', retryAfterMs: 1000 };
@@ -716,6 +808,8 @@ export class HandsfreeAuth {
       this.limiter.recordFailure(clientKey);
       return { ok: false, status: 401, error: 'invalid_passphrase' };
     }
+    // The run may have ended during the scrypt wait: read it again before a session device exists.
+    if (!runHeldNow() && !this.store.passphraseOwnerMinted) return { ok: false, status: 403, error: 'mac_not_on' };
     this.limiter.recordSuccess(clientKey);
     return { ok: true, deviceId: this.store.createDevice(label, { kept: this.store.passphraseOwnerMinted, pairedVia: 'passphrase' }) };
   }
@@ -743,6 +837,17 @@ let macService: HandsfreeAuth | null = null;
 export function macHandsfreeAuth(): HandsfreeAuth {
   if (!macService) macService = new HandsfreeAuth({ dir: ensureMacHandsfreeDir() });
   return macService;
+}
+
+/**
+ * Every keyed Home Screen widget answer calls this once its key checked out (the agents, Waiting,
+ * Now and insight widgets in widget-board, an App's widgets in widget-service): a fresh sign-in
+ * grant rides the answer, so the widget's next drawing links signed in. Only while the phone has
+ * its fixed address (the widget's links point there); never fails the answer.
+ */
+export function attachWidgetGrant(res: ServerResponse, widgetKey: string): void {
+  if (!macOnFixedHost() || !widgetKey) return;
+  try { res.setHeader(WIDGET_GRANT_HEADER, macHandsfreeAuth().issueWidgetGrant(sha256Hex(widgetKey))); } catch { /* no grant: the tap asks once */ }
 }
 
 /** Tests only. */
@@ -808,6 +913,16 @@ export function hasValidDeviceSession(req: IncomingMessage): boolean {
   return isPhoneSocket(req) && macHandsfreeAuth().store.isValidDevice(deviceCookieValue(req));
 }
 
+/** The owner's phone (widget-ekleme-2 G0): a Mac-mode phone socket with a live device session. */
+export function fromOwnerPhone(req: IncomingMessage): boolean {
+  return hasValidDeviceSession(req);
+}
+
+/** The owner's KEPT phone (widget-ekleme-2 G1): the installed, paired app, not a browser session. */
+export function fromKeptPhone(req: IncomingMessage): boolean {
+  return fromOwnerPhone(req) && macHandsfreeAuth().store.isKeptDeviceHash(deviceIdHash(req));
+}
+
 // ─── Route handlers ─────────────────────────────────────────────────────────
 
 /**
@@ -829,10 +944,14 @@ export async function handleHandsfreeLogin(req: IncomingMessage, res: ServerResp
   const label = mac ? deviceLabel(req) : undefined;
   // `{token}` (the QR, D6) or `{passphrase}`; the token path is the one place a token is spent.
   const token = body && typeof body.token === 'string' ? body.token : null;
+  // `{grant}`: a Home Screen widget's tap (Mac phone host only).
+  const grant = body && typeof body.grant === 'string' ? body.grant : null;
   const passphrase = body && typeof body.passphrase === 'string' ? body.passphrase : '';
-  const outcome = token !== null && mac
-    ? auth.loginWithToken(token, loginClientKey(req), label)
-    : await auth.attemptLogin(passphrase, loginClientKey(req), label);
+  const outcome = grant !== null && mac
+    ? auth.loginWithWidgetGrant(grant, loginClientKey(req), label)
+    : token !== null && mac
+      ? auth.loginWithToken(token, loginClientKey(req), label)
+      : await auth.attemptLogin(passphrase, loginClientKey(req), label);
   if (outcome.ok) {
     // The device exists and the token is spent: a key that cannot be saved never costs the cookie.
     let wake = false;

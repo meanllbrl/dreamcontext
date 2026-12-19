@@ -483,9 +483,30 @@ describe('the remote stage routes', () => {
     expect(record().pad?.[0].section).toBe('now');
   });
 
+  it('telefon-ajanda-duzen C6: later puts a Waiting row off from the phone and brings it back; a bad body, key or time changes nothing', async () => {
+    await seed({ enabled: true, pad: [{ id: 'n1', section: 'waiting', text: 'Install the cut', at: 1 }] } as never);
+    const until = Date.now() + 3_600_000;
+    expect((await phone('POST', '/api/agent/super-stage/later', { key: 'n:n1', until, extra: 1 })).status).toBe(400);
+    expect((await phone('POST', '/api/agent/super-stage/later', { key: 'n:n1', until: 'soon' })).status).toBe(400);
+    expect((await phone('POST', '/api/agent/super-stage/later', { key: 'not a key', until })).status).toBe(400);
+    expect((await phone('POST', '/api/agent/super-stage/later', { key: 'n:n1', until: Date.now() + 30 * 86_400_000 })).status).toBe(400);
+    expect(record().later ?? []).toEqual([]);
+    const r = await phone('POST', '/api/agent/super-stage/later', { key: 'n:n1', until });
+    expect(r.status).toBe(200);
+    expect(record().later).toEqual([expect.objectContaining({ key: 'n:n1', until })]);
+    expect((await phone('POST', '/api/agent/super-stage/later', { key: 'n:n1', clear: true })).status).toBe(200);
+    expect(record().later ?? []).toEqual([]);
+  });
+
+  it('later is refused while not handed over', async () => {
+    await seed({ enabled: false, pad: [{ id: 'n1', section: 'waiting', text: 'Install the cut', at: 1 }] } as never);
+    expect((await phone('POST', '/api/agent/super-stage/later', { key: 'n:n1', until: Date.now() + 3_600_000 })).status).toBe(409);
+    expect(record().later ?? []).toEqual([]);
+  });
+
   it('/api/super/* stays laptop-only on the phone', async () => {
     await seed({ enabled: true });
-    for (const [m, p] of [['GET', '/api/super/state'], ['POST', '/api/super/layout'], ['POST', '/api/super/seen'], ['POST', '/api/super/enable']]) {
+    for (const [m, p] of [['GET', '/api/super/state'], ['POST', '/api/super/layout'], ['POST', '/api/super/seen'], ['POST', '/api/super/enable'], ['POST', '/api/super/later']]) {
       expect((await phone(m, p, m === 'POST' ? {} : undefined)).status, p).toBe(403);
     }
   });

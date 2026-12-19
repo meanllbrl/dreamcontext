@@ -31,13 +31,19 @@ export interface QueuedMessage {
    *  new session can still send it by itself it is not shown as a row waiting for them (it
    *  flashed in the composer area for a moment, 2026-10-23). See {@link visibleQueued}. */
   resubmit?: true;
+  /** He pressed send and the only thing in the way is the wire (a return's liveness check, a
+   *  reconnect opening, the phone's socket down): it is HIS SENT MESSAGE, drawn as his bubble at
+   *  the end of the conversation from the tap's frame (sohbet-anlik-acilis, the Claude app's
+   *  send), never a row in the queue strip, and it goes out by itself the moment the wire is
+   *  back. Shown as a strip row only when the session can no longer send it by itself. */
+  outbox?: true;
 }
 
 /** Append a message. Whitespace-only text is not a message — `send` refuses it too, so
  *  queueing it would only produce a row that can never leave. */
 export function appendQueued(
   queue: QueuedMessage[], text: string, id: string, ts: number,
-  opts?: { steerWhenPossible?: boolean; resubmit?: boolean },
+  opts?: { steerWhenPossible?: boolean; resubmit?: boolean; outbox?: boolean },
 ): QueuedMessage[] {
   const clean = text.trim();
   if (!clean) return queue;
@@ -45,7 +51,20 @@ export function appendQueued(
     id, text: clean, ts,
     ...(opts?.steerWhenPossible ? { steerWhenPossible: true as const } : {}),
     ...(opts?.resubmit ? { resubmit: true as const } : {}),
+    ...(opts?.outbox ? { outbox: true as const } : {}),
   }];
+}
+
+/** Outbox rows as ordinary strip rows: the wire did not come back within a row's OWN bound
+ *  (`armOutboxBound`), so he gets the row to edit, send now or drop (sohbet-anlik-acilis r1).
+ *  `due` names the rows whose bound passed; without it every outbox row turns. */
+export function withoutOutbox(queue: QueuedMessage[], due?: ReadonlySet<string>): QueuedMessage[] {
+  if (!queue.some((q) => q.outbox && (!due || due.has(q.id)))) return queue;
+  return queue.map((q) => {
+    if (!q.outbox || (due && !due.has(q.id))) return q;
+    const { outbox: _waiting, ...rest } = q;
+    return rest;
+  });
 }
 
 /** Every row as an ordinary one: the session can no longer send the held rows by itself
@@ -72,7 +91,14 @@ export function queueAutoDrainable(p: { paused?: boolean; ended?: boolean; taken
 }
 
 export function visibleQueued(queue: QueuedMessage[], p: { autoDrainable: boolean }): QueuedMessage[] {
-  return p.autoDrainable ? queue.filter((q) => !q.resubmit) : queue;
+  return p.autoDrainable ? queue.filter((q) => !q.resubmit && !q.outbox) : queue;
+}
+
+/** His sent messages still waiting on the wire ({@link QueuedMessage.outbox}), drawn as his
+ *  bubbles at the end of the conversation while the session can send them by itself; the
+ *  complement of {@link visibleQueued}'s outbox rule, so a row is always in exactly one place. */
+export function outboxBubbles(queue: QueuedMessage[], p: { autoDrainable: boolean }): QueuedMessage[] {
+  return p.autoDrainable ? queue.filter((q) => q.outbox) : [];
 }
 
 /**

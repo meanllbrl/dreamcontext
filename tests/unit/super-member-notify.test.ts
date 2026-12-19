@@ -3,7 +3,7 @@
  *  - a member Super's own reply to him is a banner titled with the MEMBER, with sound, linking its
  *    session (the window routes it to the member's stage), and a notch row named for the member;
  *  - it raises that member's unread in the Team summary, and its own running turn counts as working;
- *  - a reply he watched arrive never counts; `seen` clears the rest; main's marks are never touched;
+ *  - a reply he watched arrive never counts; `seen` clears the rest; main's marks carry the same line (2026-12-11);
  *  - a turn of main Super's work (also after a restart: an open request on the record), and an
  *    interrupted turn, post and count nothing; an owner message typed into main's turn makes it his;
  *  - the phone push is titled with the member, body generic, and main's work is never pushed.
@@ -27,7 +27,7 @@ import { _resetChatRegistry, registerChat, type ChatHandle } from '../../src/lib
 import { _resetNotchInbox, listNotchEvents, setPresence, setSuperFinishBanner, wireNotchInbox } from '../../src/lib/assistant/notch-inbox.js';
 import { SUPER_STATE_REL, resetSuperIndex, superRecordPath } from '../../src/lib/super/store.js';
 import { emptySuperState, type SuperState } from '../../src/lib/super/types.js';
-import { _resetSuperInbox, memberTurnOrigin, startSuperInbox, superOwnerSpoke } from '../../src/lib/super/inbox.js';
+import { _resetSuperInbox, memberTurnOrigin, noteNoticeDelivery, startSuperInbox, superOwnerSpoke } from '../../src/lib/super/inbox.js';
 import { applyReadMarks, markSeen, noteReply, parseReadPatch, readReadMarks, sanitizeReadMarks, unseenReplies } from '../../src/lib/super/read-marks.js';
 import { memberSummaries, ownerTurnRuns, summarizeMember } from '../../src/lib/super/member-summary.js';
 import { createAgent } from '../../src/lib/agents/store.js';
@@ -49,8 +49,11 @@ async function makeVault(member: Partial<SuperState> = {}): Promise<void> {
 }
 
 const reg = (sid: string, mode = 'super'): ChatHandle => registerChat({ sessionId: sid, conversationId: sid, vault: 'acme', mode });
+let msgSeq = 0;
 const answer = (h: ChatHandle, text = 'Route is ready.') => {
   h.userSent('plan it');
+  // His message, delivered as startChatSession does (okunmadi-sayisi C2): the answer counts once.
+  noteNoticeDelivery(h.sessionId, 'owner', [`msg-${++msgSeq}`]);
   h.observe({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
   h.observe({ type: 'result' });
 };
@@ -80,9 +83,9 @@ describe('a member\'s own reply to the owner', () => {
     expect(banners).toEqual([['Rota Planner · acme', 'Route is ready.', `dreamcontext://project/acme/session/${ROTA}`, 'Glass']]);
     const row = listNotchEvents().find((e) => e.kind === 'finished') as { sessionId: string; member?: string };
     expect(row).toMatchObject({ sessionId: ROTA, member: 'Rota Planner' });
-    // Main's own banner is unchanged: its name, no sound.
+    // Main's own banner: the project's name (agent-identity.ts), no sound.
     answer(reg(MAIN));
-    expect(banners[1].slice(0, 1)).toEqual(['Super Agent · acme']);
+    expect(banners[1].slice(0, 1)).toEqual(['acme']);
     expect(banners[1][3]).toBeUndefined();
   });
 
@@ -150,7 +153,10 @@ describe('a member\'s own reply to the owner', () => {
     h.observe({ type: 'result' });
     await settle();
     expect(banners).toEqual([]);
-    expect(await readReadMarks(root, 'm:rota')).toBeNull();
+    // His own message moved the read line (2026-12-11), but no reply was counted.
+    const marks = await readReadMarks(root, 'm:rota');
+    expect(marks?.replies ?? []).toEqual([]);
+    expect(unseenReplies(marks)).toBe(0);
   });
 
   it('its own running owner turn counts as working; main\'s work does not', () => {
@@ -219,15 +225,19 @@ describe('the member\'s read marks', () => {
     // A read-marks merge keeps the reply fields.
     await applyReadMarks(root, { read: [{ key: 'k', ts: 40 }] }, 40, 'm:rota');
     expect((await readReadMarks(root, 'm:rota'))!.replies).toEqual([10, 20, 30]);
-    expect(await noteReply(root, 'main', 1, false)).toBeNull();
-    expect(await markSeen(root, 'main')).toBeNull();
-    expect(await readReadMarks(root, 'main')).toBeNull();
+    // Main's marks carry the same read line (2026-12-11): the phone list counts its replies.
+    await noteReply(root, 'main', 50, false, 'sleep is done');
+    expect(unseenReplies(await readReadMarks(root, 'main'))).toBe(1);
+    await markSeen(root, 'main', 60);
+    const main = await readReadMarks(root, 'main');
+    expect(main).toMatchObject({ seenAt: 60, lastLine: { text: 'sleep is done', at: 50 } });
+    expect(unseenReplies(main)).toBe(0);
     expect(parseReadPatch({ seen: true })).toEqual({ seen: true });
     expect(parseReadPatch({ seen: 1 })).toBeNull();
     rmSync(root, { recursive: true, force: true });
   });
 
-  it('POST seen is a 400 for main and raises a member\'s seenAt', async () => {
+  it('POST seen is accepted for main and raises a member\'s seenAt', async () => {
     await makeVault();
     const req = (q: string, body: unknown): IncomingMessage => {
       const r = new PassThrough() as unknown as IncomingMessage & PassThrough;
@@ -244,13 +254,12 @@ describe('the member\'s read marks', () => {
     };
     const mainRes = res();
     await handleSuperReadPost(req('', { seen: true }), mainRes, {}, root);
-    expect(mainRes.status).toBe(400);
+    expect(mainRes.status).not.toBe(400);
     await noteReply(root, 'm:rota', 1, false);
     const memRes = res();
     await handleSuperReadPost(req('?superId=m:rota', { seen: true }), memRes, {}, root);
     expect(memRes.status).toBe(200);
     expect((await readReadMarks(root, 'm:rota'))!.seenAt).toBeGreaterThan(1);
-    expect(await readReadMarks(root, 'main')).toBeNull();
   });
 });
 
@@ -283,5 +292,62 @@ describe('the phone push', () => {
     expect(await own.onChange({ entry: entry(ROTA), from: 'working' } as never)).toBe(1);
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ title: 'Rota Planner', body: 'Cevap verdi' });
+  });
+});
+
+describe('main Super\'s turn verdict (okunmadi-sayisi C3, criteria 3-5)', () => {
+  const eventTurn = async (h: ChatHandle, batch: string, text = 'Child finished its step.') => {
+    const { _openEventTurnForTests } = await import('../../src/lib/super/inbox.js');
+    h.userSent(`[super events] batch=${batch} items=1`, { server: true });
+    _openEventTurnForTests(MAIN, batch, root);
+    h.observe({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
+    h.observe({ type: 'result' });
+  };
+
+  it('a child done event with no agenda move counts nothing and rings nothing; a line entering Done counts once', async () => {
+    await makeVault();
+    wireNotchInbox();
+    const banners: string[] = [];
+    setSuperFinishBanner((t) => { banners.push(t); });
+    setPresence('vault-acme', 'acme', 'other');
+    const h = reg(MAIN);
+    await eventTurn(h, 'b-silent');
+    await settle();
+    expect(banners).toEqual([]);
+    expect((await readReadMarks(root, 'main'))?.replies ?? []).toEqual([]);
+    // The silent turn still keeps the row's last line fresh (Decision 8).
+    expect((await readReadMarks(root, 'main'))?.lastLine?.text).toBe('Child finished its step.');
+    // The Super moves a line of his agenda into Done during the next event turn: it counts once.
+    const { writeSuper } = await import('../../src/lib/super/inbox.js');
+    await writeSuper(root, 'main', (s) => { s.pad = [...(s.pad ?? []), { id: 'n1', section: 'done', text: 'Login shipped', at: Date.now() }] as SuperState['pad']; });
+    await eventTurn(h, 'b-done', 'Login is shipped.');
+    await settle();
+    expect(banners).toHaveLength(1);
+    expect((await readReadMarks(root, 'main'))?.replies).toHaveLength(1);
+    const { readSuperState } = await import('../../src/lib/super/store.js');
+    expect((await readSuperState(root)).countBatches).toEqual(['b-done']);
+    // The move is spent with its turn: the next silent event adds nothing.
+    await eventTurn(h, 'b-after');
+    await settle();
+    expect((await readReadMarks(root, 'main'))?.replies).toHaveLength(1);
+  });
+
+  it('three prose blocks answering one message add 1; an owed turn for that message adds 0', async () => {
+    await makeVault();
+    wireNotchInbox();
+    setPresence('vault-acme', 'acme', 'other');
+    const h = reg(MAIN);
+    h.userSent('ship it');
+    noteNoticeDelivery(MAIN, 'owner', ['m-ship']);
+    for (const t of ['One.', 'Two.', 'Three.']) h.observe({ type: 'assistant', message: { content: [{ type: 'text', text: t }] } });
+    h.observe({ type: 'result' });
+    await settle();
+    expect((await readReadMarks(root, 'main'))?.replies).toHaveLength(1);
+    h.userSent('[super owed] m-ship', { server: true });
+    noteNoticeDelivery(MAIN, 'owed', ['m-ship']);
+    h.observe({ type: 'assistant', message: { content: [{ type: 'text', text: 'As I said, shipped.' }] } });
+    h.observe({ type: 'result' });
+    await settle();
+    expect((await readReadMarks(root, 'main'))?.replies).toHaveLength(1);
   });
 });

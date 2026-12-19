@@ -47,8 +47,7 @@
   max-width: 440px;
 }
 
-.apps-empty__cta,
-.app-card__launch {
+.apps-empty__cta {
   background: var(--color-accent-strong);
   color: var(--color-accent-text);
   border: 0;
@@ -59,8 +58,7 @@
   cursor: pointer;
 }
 
-.apps-empty__cta:hover,
-.app-card__launch:hover:not(:disabled) {
+.apps-empty__cta:hover {
   filter: brightness(1.08);
 }
 
@@ -125,22 +123,6 @@
   gap: var(--space-2);
   align-items: center;
   margin-top: auto;
-}
-
-.app-card__stop {
-  background: transparent;
-  color: var(--color-text-secondary);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding: var(--space-2) var(--space-3);
-  font-size: var(--font-size-sm);
-  cursor: pointer;
-}
-
-.app-card__launch:disabled,
-.app-card__stop:disabled {
-  opacity: 0.6;
-  cursor: default;
 }
 
 .app-card__list {
@@ -283,17 +265,7 @@
 .share-report > .share-link { align-self: flex-start; text-align: left; }
 
 /* The browser's own blue never shows: every tick and choice on these screens is the accent. */
-.share-sheet input[type='radio'],
-.share-sheet input[type='checkbox'],
 .share-link--check input { accent-color: var(--color-accent); }
-
-/* A destructive confirm is never the filled accent (the Settings window's danger grammar). */
-.app-card__launch--danger {
-  background: transparent;
-  color: var(--color-error-ink);
-  border: 1px solid color-mix(in srgb, var(--color-error-ink) 45%, var(--color-border));
-}
-.app-card__launch--danger:hover:not(:disabled) { filter: none; border-color: var(--color-error-ink); }
 
 .apps-section .apps-others { margin-top: 0; }
 
@@ -310,82 +282,6 @@
   align-items: center;
   gap: var(--space-1);
   color: var(--color-text-secondary);
-}
-
-.share-sheet__backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(8, 10, 14, 0.5);
-  z-index: 1000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-4);
-  animation: share-fade 200ms ease-out;
-}
-/* Its project is not the one on screen (Sheet.tsx): `display: flex` above would undo `hidden`. */
-.share-sheet__backdrop[hidden] { display: none; }
-
-@keyframes share-fade { from { opacity: 0; } to { opacity: 1; } }
-
-@media (prefers-reduced-motion: reduce) {
-  .share-sheet__backdrop { animation: none; }
-}
-
-.share-sheet {
-  background: var(--color-bg-elevated);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-xl);
-  width: 560px;
-  max-width: 100%;
-  max-height: calc(100vh - var(--space-8));
-  display: flex;
-  flex-direction: column;
-}
-
-.share-sheet__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-4) var(--space-6);
-  border-bottom: 1px solid var(--color-border);
-}
-
-.share-sheet__head h2 {
-  font-size: var(--font-size-lg);
-  font-weight: var(--font-weight-semibold);
-  color: var(--color-text);
-  margin: 0;
-}
-
-.share-sheet__x {
-  background: none;
-  border: 0;
-  font-size: var(--font-size-lg);
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  width: 32px;
-  height: 32px;
-}
-
-.share-sheet__body {
-  padding: var(--space-4) var(--space-6);
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.share-sheet__foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-6);
-  border-top: 1px solid var(--color-border);
 }
 
 .share-why {
@@ -492,7 +388,6 @@
 .share-facts dd { margin: 0; color: var(--color-text); overflow-wrap: anywhere; min-width: 0; }
 
 @media (max-width: 600px) {
-  .share-sheet__head, .share-sheet__body, .share-sheet__foot { padding-left: var(--space-4); padding-right: var(--space-4); }
   .share-row { flex-direction: column; align-items: stretch; }
 }
 
@@ -545,10 +440,6 @@
 .store-row__by { margin: 0; font-size: var(--font-size-xs); color: var(--color-text-secondary); overflow-wrap: anywhere; }
 .store-row__tg { margin: var(--space-1) 0 0; font-size: var(--font-size-sm); color: var(--color-text-secondary); overflow-wrap: anywhere; }
 
-/* The product page (a wide sheet): the app first, safety last. */
-.share-sheet--page { width: 760px; }
-.share-sheet--page .share-sheet__head { border-bottom: 0; padding-bottom: 0; justify-content: flex-end; }
-.share-sheet--page .share-sheet__body { padding: 0 0 var(--space-4); gap: 0; }
 .pp-link { padding: 0 var(--space-8) var(--space-2); }
 .pp-top { display: flex; gap: var(--space-6); padding: 0 var(--space-8) var(--space-6); align-items: flex-start; }
 .pp-id { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
@@ -650,30 +541,6 @@
 .widget-row__actions { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
 .widget-sheet__foot { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; width: 100%; }
 .widget-sheet__foot > span { flex: 1 1 200px; font-size: var(--font-size-sm); }
-/* What the phone draws, small (phone-script.ts drawBlocks). */
-.widget-prev { flex: 0 1 224px; min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius-lg); background: var(--color-bg-elevated); border: 1px solid var(--color-border); font-size: var(--font-size-xs); color: var(--color-text); }
-.widget-prev__title { font-weight: var(--font-weight-semibold); color: var(--color-text-secondary); }
-.widget-prev__big { font-size: var(--font-size-xl); font-weight: var(--font-weight-semibold); }
-.widget-prev__row { display: flex; justify-content: space-between; gap: var(--space-3); }
-.widget-prev__row > span:first-child { color: var(--color-text-secondary); }
-.widget-prev__ring { display: flex; align-items: center; gap: var(--space-2); }
-.widget-prev__bar { display: flex; flex-direction: column; gap: var(--space-1); }
-.widget-prev__barhead { display: flex; justify-content: space-between; gap: var(--space-2); }
-.widget-prev__track { height: 6px; border-radius: 3px; background: color-mix(in srgb, currentColor 18%, transparent); overflow: hidden; }
-.widget-prev__track > span { display: block; height: 100%; border-radius: 3px; background: currentColor; }
-.widget-prev__spark { margin: 0; display: flex; flex-direction: column; gap: var(--space-1); }
-.widget-prev__spark svg { width: 100%; height: 36px; display: block; }
-.widget-prev__spark figcaption { margin: 0; }
-.widget-prev__dots { display: flex; flex-direction: column; gap: var(--space-1); }
-.widget-prev__dotrow { display: flex; flex-wrap: wrap; gap: var(--space-1); }
-.widget-prev__dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid currentColor; }
-.widget-prev__dot--on { background: currentColor; }
-.widget-prev__img { width: 100%; max-height: 96px; object-fit: cover; border-radius: var(--radius-md); }
-.widget-tone--ok { color: var(--color-success-ink); }
-.widget-tone--warn { color: var(--color-warning-ink); }
-.widget-tone--bad { color: var(--color-error-ink); }
-.widget-tone--accent { color: var(--color-accent); }
-.widget-tone--muted { color: var(--color-text-secondary); }
 .widget-sheet__phone { display: flex; flex-direction: column; gap: var(--space-3); align-items: flex-start; }
 .widget-sheet__qr { display: flex; gap: var(--space-3); align-items: center; flex-wrap: wrap; }
 .widget-sheet__qr p { flex: 1 1 160px; margin: 0; }

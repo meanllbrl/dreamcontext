@@ -112,12 +112,108 @@ export interface DesignMaster {
    * pills switch between the layouts.
    */
   device?: MasterDevice;
+  /**
+   * D2 studio-yapi: a screen whose body is a picture (a capture of the real app). Its HTML is
+   * generated from this (never written by hand), so the page holds exactly the areas' links.
+   */
+  picture?: MasterPicture;
+  /** D6 studio-yapi: a navigation part (tab bar, side menu, in-page tabs, back header): it must lead somewhere. */
+  nav?: boolean;
 }
 
 /** The device layouts a screen can have besides its own (its own is the master's `size`). */
 export type DeviceLayout = 'tablet' | 'desktop';
 export const DEVICE_LAYOUTS: readonly DeviceLayout[] = ['tablet', 'desktop'];
 export interface MasterDevice { of: string; size: DeviceLayout }
+
+/** The design width of each device a screen is drawn for (one table for the CLI and the app). */
+export const DEVICE_WIDTH = { phone: 390, tablet: 834, desktop: 1440 } as const;
+export type DeviceName = keyof typeof DEVICE_WIDTH;
+
+/** A link area of a picture screen: a box in the picture's own pixels and where it leads. */
+export interface PictureArea { x: number; y: number; w: number; h: number; go: string }
+
+/**
+ * A picture screen's pictures (files on its flow board, by id): `light` always, `dark` when the
+ * screen has a dark shot of the same pixel size; `px` the pixel size, `density` the pixels per
+ * design px it was read at (1, 2 or 3), `areas` its links.
+ */
+export interface MasterPicture { light: string; dark?: string; density: 1 | 2 | 3; px: [number, number]; areas?: PictureArea[] }
+
+export const PICTURE_ID_RE = /^[A-Za-z0-9_-]{8,128}$/;
+export const MAX_PICTURE_AREAS = 64;
+/** How far (share of the device width) a picture's width over its density may miss the device. */
+export const DENSITY_SLACK = 0.05;
+
+/**
+ * D3: the density a picture of `pxW` pixels is read at for a device: 1, 2 or 3 when its width over
+ * that density is within 5% of the device's width; else 1 (the picture keeps its own width).
+ */
+export function pictureDensity(pxW: number, device: DeviceName): { density: 1 | 2 | 3; matched: boolean } {
+  const dev = DEVICE_WIDTH[device];
+  for (const d of [1, 2, 3] as const) if (Math.abs(pxW / d - dev) <= dev * DENSITY_SLACK) return { density: d, matched: true };
+  return { density: 1, matched: false };
+}
+
+/**
+ * A picture's design size: matched to the device, the device's width and the height scaled with
+ * it (1179 px @3 on a phone: [390, 845]); otherwise its own pixel size over its density.
+ */
+export function pictureBox(px: readonly [number, number], device: DeviceName): { size: [number, number]; density: 1 | 2 | 3; matched: boolean } {
+  const { density, matched } = pictureDensity(px[0], device);
+  if (matched) {
+    const w = DEVICE_WIDTH[device];
+    return { size: [w, Math.round((px[1] * w) / (px[0] / density) / density)], density, matched };
+  }
+  return { size: [Math.round(px[0] / density), Math.round(px[1] / density)], density, matched };
+}
+
+/** Areas that fall outside the picture's pixel box (kept, reported `area-outside`). */
+export function areasOutside(p: MasterPicture): PictureArea[] {
+  return (p.areas ?? []).filter((a) => a.x + a.w > p.px[0] || a.y + a.h > p.px[1]);
+}
+
+const pct = (n: number, of: number): string => `${Math.round((n / Math.max(1, of)) * 100000) / 1000}%`;
+
+/**
+ * C1: a picture screen's HTML, generated from its picture meta: one box of the design size, the
+ * picture (no `src`: each renderer fills it with the page's scheme's bytes, {@link inlinePictures})
+ * and one `<a data-go>` per area, placed in percent of the picture so any size draws them right.
+ */
+export function pictureHtml(p: MasterPicture, size: readonly [number, number], title: string): string {
+  const dark = p.dark ? ` data-dc-picture-dark="${escapeHtml(p.dark)}"` : '';
+  const img = `<img data-dc-picture="${escapeHtml(p.light)}"${dark} alt="${escapeHtml(title)}" draggable="false" style="display:block;width:100%;height:100%;object-fit:fill">`;
+  const areas = (p.areas ?? []).map((a) => `<a class="dc-picture-area" data-go="${escapeHtml(a.go)}" aria-label="${escapeHtml(a.go)}" style="position:absolute;display:block;left:${pct(a.x, p.px[0])};top:${pct(a.y, p.px[1])};width:${pct(a.w, p.px[0])};height:${pct(a.h, p.px[1])};cursor:pointer"></a>`).join('');
+  return `<div class="dc-picture" style="position:relative;width:${size[0]}px;height:${size[1]}px;overflow:hidden">${img}${areas}</div>`;
+}
+
+const PICTURE_IMG_RE = /<img data-dc-picture="([A-Za-z0-9_-]{8,128})"(?: data-dc-picture-dark="([A-Za-z0-9_-]{8,128})")?/g;
+
+/** The picture ids an expanded page draws (light and dark). */
+export function pictureIds(body: string): string[] {
+  const out = new Set<string>();
+  PICTURE_IMG_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = PICTURE_IMG_RE.exec(body))) { out.add(m[1]); if (m[2]) out.add(m[2]); }
+  return [...out];
+}
+
+/**
+ * C2: fill every picture of an expanded page with its bytes (`data:` URL), the dark one when the
+ * page is dark and the screen has one. A picture whose bytes are missing (or still loading) draws
+ * an empty labelled frame. Run AFTER expansion, never inside it (the expansion cap stays on HTML).
+ */
+export function inlinePictures(body: string, scheme: 'light' | 'dark', dataUrlOf: (id: string) => string | null, missing = 'picture missing'): string {
+  PICTURE_IMG_RE.lastIndex = 0;
+  return body.replace(/<img data-dc-picture="([A-Za-z0-9_-]{8,128})"(?: data-dc-picture-dark="([A-Za-z0-9_-]{8,128})")?([^>]*)>/g, (_m, light: string, dark: string | undefined, rest: string) => {
+    const id = scheme === 'dark' && dark ? dark : light;
+    const url = dataUrlOf(id) ?? (id !== light ? dataUrlOf(light) : null);
+    if (!url || !/^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(url)) {
+      return `<div class="dc-picture-missing" data-dc-picture="${escapeHtml(light)}" style="display:flex;align-items:center;justify-content:center;width:100%;height:100%;border:2px dashed #b9b9c6;color:#6b6b78;background:#f4f4f7;font:600 13px/1.3 system-ui,sans-serif">${escapeHtml(missing)}</div>`;
+    }
+    return `<img src="${url}" data-dc-picture="${escapeHtml(light)}"${rest}>`;
+  });
+}
 
 export interface DesignUse {
   master: string;
@@ -271,6 +367,26 @@ function statesProblem(raw: unknown, what: string): string | null {
  * combinations (D9: a twin or a mixed card saves; the precedence rules decide how it renders).
  * Every payload valid before design mode stays valid.
  */
+/** Why a master's `picture` meta is refused, or null (C1 studio-yapi). */
+export function pictureProblem(raw: unknown): string | null {
+  const shape = 'master picture is { light: <file id>, dark?: <file id>, density: 1|2|3, px: [w, h], areas?: [{ x, y, w, h, go }] }';
+  if (!isObj(raw)) return shape;
+  if (typeof raw.light !== 'string' || !PICTURE_ID_RE.test(raw.light)) return shape;
+  if (raw.dark !== undefined && (typeof raw.dark !== 'string' || !PICTURE_ID_RE.test(raw.dark))) return shape;
+  if (raw.density !== 1 && raw.density !== 2 && raw.density !== 3) return shape;
+  const px = raw.px;
+  if (!Array.isArray(px) || px.length !== 2 || px.some((n) => typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > 20000)) return shape;
+  if (raw.areas !== undefined) {
+    if (!Array.isArray(raw.areas) || raw.areas.length > MAX_PICTURE_AREAS) return `master picture areas is a list of at most ${MAX_PICTURE_AREAS}`;
+    for (const a of raw.areas) {
+      if (!isObj(a) || ['x', 'y', 'w', 'h'].some((k) => typeof a[k] !== 'number' || !Number.isFinite(a[k] as number) || (a[k] as number) < 0 || (a[k] as number) > 20000)) return shape;
+      if ((a.w as number) <= 0 || (a.h as number) <= 0) return 'a picture area has a width and a height';
+      if (typeof a.go !== 'string' || !a.go.trim() || a.go.length > MAX_PROP_VALUE) return 'a picture area names where it leads (go)';
+    }
+  }
+  return null;
+}
+
 export function designFieldsProblem(dc: Record<string, unknown>): string | null {
   const has = dc.theme !== undefined || dc.css !== undefined || dc.master !== undefined || dc.use !== undefined || dc.fit !== undefined;
   if (!has) return null;
@@ -343,6 +459,11 @@ export function designFieldsProblem(dc: Record<string, unknown>): string | null 
       const d = m.device;
       if (!isObj(d) || typeof d.of !== 'string' || !MASTER_NAME_RE.test(d.of) || !(DEVICE_LAYOUTS as readonly string[]).includes(d.size as string)) return 'master device is { of: <screen master>, size: tablet | desktop }';
       if (d.of === m.name) return 'master device names another screen, not itself';
+    }
+    if (m.nav !== undefined && typeof m.nav !== 'boolean') return 'master nav is true or false';
+    if (m.picture !== undefined) {
+      const p = pictureProblem(m.picture);
+      if (p) return p;
     }
   }
   if (dc.use !== undefined) {
@@ -649,7 +770,8 @@ export function fitOf(dc: Record<string, unknown> | null | undefined): number | 
 
 /** A master whose cards grow to their content: a screen or frame with a device size. */
 export function growsToContent(master: DesignMaster | undefined | null): master is DesignMaster & { size: [number, number] } {
-  return !!master?.size && (master.level === 'screen' || master.level === 'frame');
+  // A picture screen is exactly its picture's size: nothing to measure.
+  return !!master?.size && !master.picture && (master.level === 'screen' || master.level === 'frame');
 }
 
 /** The size a card's frame is laid out at: the device size, as tall as its measured content on a screen or frame. */
@@ -866,7 +988,7 @@ export interface ParsedMasterSource {
 }
 
 /** The keys a master's meta block may hold, in the order they are printed. */
-export const MASTER_META_KEYS = ['level', 'folder', 'props', 'variants', 'size', 'states', 'ux', 'screens', 'device'] as const;
+export const MASTER_META_KEYS = ['level', 'folder', 'props', 'variants', 'size', 'states', 'ux', 'screens', 'device', 'picture', 'nav'] as const;
 
 /** Split a master source file into its meta block (optional, first) and its HTML. */
 export function parseMasterSource(src: string): ParsedMasterSource {

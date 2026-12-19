@@ -45,6 +45,13 @@ vi.mock('node:child_process', async (importOriginal) => {
     }),
   };
 });
+// The first read finds its plugin beside the built bundle (`dist/first-read-plugin`), and a read
+// without it refuses `not_isolated` before any spawn: this file must not depend on a build, so the
+// plugin is a stand-in folder (its lookup has its own tests, first-read-spawn.test.ts).
+vi.mock('../../src/lib/first-read.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../src/lib/first-read.js')>();
+  return { ...real, firstReadPluginDir: vi.fn(() => `${env.home}/first-read-plugin`) };
+});
 vi.mock('../../src/lib/claude-accounts.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../src/lib/claude-accounts.js')>();
   return { ...real, listClaudeAccounts: vi.fn(() => []) };

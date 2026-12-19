@@ -10,6 +10,9 @@ import { createInsight, readCache } from '../../src/lib/lab/store.js';
 import { syncInsight } from '../../src/lib/lab/sync.js';
 import { readFrontmatter, writeFrontmatter } from '../../src/lib/frontmatter.js';
 
+// The developer's real home: the run itself has an empty one (tests/setup/run-tmp.ts).
+const REAL_HOME = process.env.DREAMCONTEXT_TEST_REAL_HOME ?? homedir();
+
 /**
  * The funnel explorer demo fixture feeds the verify run, its screenshots and
  * the docs, so it is PUBLISHED: every name in it must be synthetic (the
@@ -180,7 +183,7 @@ describe('funnel explorer demo fixture: only synthetic names', () => {
   /** Projects registered on THIS machine (outside the repo, so the test itself
    *  leaks nothing); self-skips on CI where no registry exists. */
   function localVaultNames(): string[] {
-    const registry = join(homedir(), '.dreamcontext', 'vaults.json');
+    const registry = join(REAL_HOME, '.dreamcontext', 'vaults.json');
     if (!existsSync(registry)) return [];
     try {
       const parsed = JSON.parse(readFileSync(registry, 'utf8')) as { vaults?: { name?: unknown }[] };
@@ -197,7 +200,7 @@ describe('funnel explorer demo fixture: only synthetic names', () => {
     const out: string[] = [];
     for (const key of ['user.name', 'user.email']) {
       try {
-        const v = execFileSync('git', ['config', '--get', key], { encoding: 'utf8' }).trim();
+        const v = execFileSync('git', ['config', '--get', key], { encoding: 'utf8', env: { ...process.env, HOME: REAL_HOME } }).trim();
         if (v.length > 4 && (v.includes(' ') || v.includes('@'))) out.push(v);
       } catch {
         /* no git identity configured */

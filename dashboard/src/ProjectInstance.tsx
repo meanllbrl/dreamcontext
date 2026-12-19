@@ -4,14 +4,17 @@ import { VaultProvider, emitInstance, useInstanceEvent, useVault } from './conte
 import { ProjectProvider } from './context/ProjectContext';
 import { I18nProvider } from './context/I18nContext';
 import { createInstanceQueryClient, registerInstanceClient, setInstanceActive } from './lib/instanceQueryClient';
-import { Shell, isShellPage, type ShellNavigation } from './components/layout/Shell';
-import { AgentSurface, PROJECT_ROLLUP_EVENT } from './components/sleepy/AgentSurface';
+import { useChangeFeed } from './hooks/useChangeFeed';
+import type { ShellNavigation } from './components/layout/Shell';
+import { isShellPage } from './lib/shellPage';
+import { PROJECT_ROLLUP_EVENT } from './lib/projectRollup';
+import { Part } from './lib/parts';
+import { wasOpenedForLink } from './lib/windowLaunch';
 import type { ProjectRollup } from './components/sleepy/agentStatus';
 import { OPEN_STATS_EVENT } from './lib/openStats';
 import type { AutomationsFocus } from './pages/AiTeamPage';
 import type { BrainNavigatePage } from './pages/BrainPage';
 import { lazyWithReload } from './lib/lazyWithReload';
-import { InstallFollower } from './components/apps/InstallFollower';
 import { dropBoardAgentScratch } from './components/whiteboard/boardAgentScratch';
 import type { Page } from './components/layout/Sidebar';
 import { parseAppLink } from './lib/appLink';
@@ -20,8 +23,6 @@ import {
   MANAGE_MEMBERS_EVENT, OPEN_AGENTS_EVENT, readManageMembersDetail, readOpenAgentsDetail, routeOpenAgents,
   type AgentsFocus, type ManageMembersDetail, type OpenAgentsDetail,
 } from './lib/openAgents';
-import { ManageMembersModal } from './components/aiteam/ManageMembersModal';
-import { MemberEditProvider } from './components/aiteam/member/MemberEditProvider';
 import { intentCloses, placeKey, type ShownPlace } from './components/aiteam/teamWindowModel';
 import { useAgents } from './hooks/useAgents';
 import { isMacPhoneSurface } from './lib/phoneSurface';
@@ -34,7 +35,6 @@ import { useI18n } from './context/I18nContext';
 import { PageBar, PageOriginContext, type PageOrigin } from './components/layout/PageBar';
 import { PAGE_LABEL_KEY } from './lib/pageLabels';
 import { DrawerFactsBridge } from './components/layout/newshell/DrawerFactsBridge';
-import { DrawerIntentBridge } from './components/layout/newshell/DrawerIntentBridge';
 import type { DrawerFacts } from './components/layout/newshell/drawerModel';
 import { DRAWER_INTENT_EVENT, DRAWER_PAGE_EVENT, landsOnChat, memberIntent, type DrawerIntent, type PendingDrawerIntent } from './lib/drawerIntents';
 import { TOGGLE_PAGE_DRAWER_EVENT, drawerTogglePanel, readDeviceShell, useIsNewShell } from './lib/uxMode';
@@ -696,6 +696,8 @@ export function ProjectInstance({
 
   // The window's registry reaches this client on refocus; the cleanup frees it with the tab.
   useEffect(() => registerInstanceClient(queryClient), [queryClient]);
+  // Page data refreshes when this project's kinds move on the server (C4).
+  useChangeFeed(queryClient, vault);
   // Page-data polling follows visibility. Nothing else does — see this file's header.
   // A preparing instance loads as the active one does (C2): what it lands on must be there.
   const loading = isActive || preparing !== null;
@@ -724,7 +726,10 @@ export function ProjectInstance({
         <VaultProvider vault={vault} instanceId={instanceId} isActive={isActive} bus={bus}>
           <ProjectProvider>
             <I18nProvider>
-              <Shell sidebarCollapsed={sidebarCollapsed} onToggleSidebar={onToggleSidebar}
+              {/* The page shell is a part (lib/parts.ts): on the phone it loads behind the home
+                  after the first paint; the desk holds it before its first render. */}
+              <Part of="shell" defer render={(m) => (
+              <m.Shell sidebarCollapsed={sidebarCollapsed} onToggleSidebar={onToggleSidebar}
                 preparing={isActive ? null : preparing} onPrepared={handlePrepared} onPlace={onPlace}>
                 {(nav) => (
                   <>
@@ -762,12 +767,13 @@ export function ProjectInstance({
                     />
                     <StartIntentBridge start={pendingStart} onConsumed={consumeStart} />
                     {/* An app install he started keeps its next step when he leaves Apps (K8). */}
-                    <InstallFollower />
+                    <m.InstallFollower />
                     {newShell && <PageDrawerToggleBridge page={nav.page} nonce={drawerToggleNonce} onDrawerToggle={onDrawerToggle} onPageChange={onDrawerDismiss} />}
                     {newShell && <DrawerPageBridge nav={nav} />}
                   </>
                 )}
-              </Shell>
+              </m.Shell>
+              )} />
               {/* BEFORE `AgentSurface`, and that is not cosmetic. Sibling effects are flushed
                   in tree order, so this subscribes to the bus before the surface's first
                   publish fires — mounted after it, the opening rollup would be emitted into
@@ -783,14 +789,20 @@ export function ProjectInstance({
               {/* The member edit gate (plan ekip-penceresi-v2, Decision 4): ABOVE both the chat
                   surface (the member panel's Profile) and the Team window, so a form edits the
                   same way from every door and a member switch asks before it replaces one. */}
-              <MemberEditProvider>
-                <AgentSurface stageBesideDrawer={drawerVisible}
+              {/* The chat surface is a part (lib/parts.ts): on the phone it loads behind the home
+                  after the first paint, at once when the open is for a chat (a link) or an intent
+                  waits for it. The intent bridge lives inside it, after the surface: an early tap
+                  stays pending (pendingDrawerIntent) until the surface that listens is there. */}
+              <Part of="chat" defer={!(pendingDrawerIntent || wasOpenedForLink())} render={(m) => (
+              <m.MemberEditProvider>
+                <m.AgentSurface stageBesideDrawer={drawerVisible}
                   arrival={newShell && pendingDrawerIntent && landsOnChat(pendingDrawerIntent.intent) ? pendingDrawerIntent : null} />
                 {/* AFTER the surface: an intent rung before it subscribed would be lost. */}
-                {newShell && <DrawerIntentBridge pending={pendingDrawerIntent} onConsumed={onDrawerIntentConsumed} />}
-                {manage && isActive && <ManageMembersModal focus={manage} onClose={closeManage} />}
+                {newShell && <m.DrawerIntentBridge pending={pendingDrawerIntent} onConsumed={onDrawerIntentConsumed} />}
+                {manage && isActive && <m.ManageMembersModal focus={manage} onClose={closeManage} />}
                 {manage && isActive && <ManageCloser onClose={closeManage} />}
-              </MemberEditProvider>
+              </m.MemberEditProvider>
+              )} />
             </I18nProvider>
           </ProjectProvider>
         </VaultProvider>

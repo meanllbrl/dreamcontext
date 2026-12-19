@@ -1,6 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { needsOwnerItem } from '../../lib/super/owner-needs.js';
-import { laterKeys } from '../../lib/super/later.js';
+import { childRunsNow, superRowFacts } from '../../lib/super/row-facts.js';
 import { join, dirname } from 'node:path';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -16,12 +15,12 @@ import { isAutomationBoundSession } from '../../lib/automations/session-registry
 import { isSafeAutomationSlug } from '../../lib/automations/store.js';
 import { CHAT_MODES, type ChatMode } from '../chat-modes.js';
 import { readSuperState } from '../../lib/super/store.js';
+import { readReadMarks, unseenReplies } from '../../lib/super/read-marks.js';
 import { memberSummaries, memberSuperSessions } from '../../lib/super/member-summary.js';
 import type { SuperMemberSummary } from '../../lib/super/types.js';
-import { backgroundBusy, superSanitizeOpts } from '../../lib/super/inbox.js';
-import { activityOf, getChat } from '../../lib/assistant/chat-registry.js';
+import { superSanitizeOpts } from '../../lib/super/inbox.js';
 import { superRestoreHold, type SuperRestoreHold } from '../../lib/super/restore.js';
-import { emptySuperState, queueCounter, type SuperState } from '../../lib/super/types.js';
+import { emptySuperState, type SuperState } from '../../lib/super/types.js';
 import { parkedSince } from '../chat-park.js';
 import { sanitizeModel } from '../../lib/claude-args.js';
 import { sanitizeEffort } from './agent-spawn-shared.js';
@@ -160,7 +159,15 @@ export interface SavedMeta {
  *  client's caps, never trusted. */
 export interface SavedDraft {
   text: string;
-  chips: Array<{ kind: 'image' | 'file' | 'folder' | 'ref' | 'element' | 'about' | 'card'; name: string; path?: string; text?: string; inline?: true; chip?: string; tid?: string; cardKind?: string; url?: string; failed?: true }>;
+  chips: Array<{
+    kind: 'image' | 'video' | 'voice' | 'file' | 'folder' | 'ref' | 'element' | 'about' | 'card'; name: string; path?: string; text?: string; inline?: true; chip?: string; tid?: string; cardKind?: string; url?: string; failed?: true;
+    /** A picture, video or voice chip's own note (owner 2026-12-12). */
+    comment?: string;
+    /** A video's length. */
+    ms?: number;
+    /** A voice chip's take: its length, its ref on the Mac and its words, once written out. */
+    voice?: { ms: number; ref?: string; words?: string };
+  }>;
   quote: string | null;
   savedAt: number;
 }
@@ -174,10 +181,29 @@ const MAX_CHIP_NAME = 300;
 const MAX_CHIP_PATH = 4096;
 const MAX_CHIP_TEXT = 8000;
 const MAX_CHIP_TOKEN = 600;
-export const DRAFT_CHIP_KINDS: readonly string[] = ['image', 'file', 'folder', 'ref', 'element', 'about', 'card'];
+export const DRAFT_CHIP_KINDS: readonly string[] = ['image', 'video', 'voice', 'file', 'folder', 'ref', 'element', 'about', 'card'];
+/** A chip's note, at most this long (composerScratch MAX_CHIP_NOTE). */
+export const MAX_DRAFT_CHIP_NOTE = 2000;
+/** A voice chip's words, at most this long (a long take's words fit in the text cap). */
+const MAX_DRAFT_VOICE_WORDS = MAX_DRAFT_TEXT;
+const DRAFT_TAKE_REF_RE = /^vt_[0-9a-f]{32}$/;
 /** A card chip's picture (owner 2026-10-31): only the app's own file route, nothing that can break
  *  out of the `url("…")` it is painted in. Mirrored from composerDrafts.ts. */
 export const CARD_PICTURE_URL_RE = /^\/api\/agent\/file\?[^"'()\\\s]{1,2000}$/;
+
+/** A voice chip's kept take: its length always, its ref and words only when well-formed. */
+function coerceDraftVoice(raw: unknown): { ms: number; ref?: string; words?: string; local?: string; saved?: string } {
+  const v = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+  return {
+    ms: typeof v.ms === 'number' && Number.isFinite(v.ms) && v.ms >= 0 ? v.ms : 0,
+    ...(typeof v.ref === 'string' && DRAFT_TAKE_REF_RE.test(v.ref) ? { ref: v.ref } : {}),
+    ...(typeof v.words === 'string' && v.words.trim() && v.words.length <= MAX_DRAFT_VOICE_WORDS ? { words: v.words } : {}),
+    // Its recording's key in the device's own voice store (composerScratch VOICE_LOCAL_RE).
+    ...(typeof v.local === 'string' && /^vc_[0-9a-f]{16,32}$/.test(v.local) ? { local: v.local } : {}),
+    // Its recording kept on this Mac (POST /api/agent/voice/chip-take): a take ref.
+    ...(typeof v.saved === 'string' && DRAFT_TAKE_REF_RE.test(v.saved) ? { saved: v.saved } : {}),
+  };
+}
 
 /** One stored draft, or null. Over-long text is DROPPED, never cut: a truncated draft restored
  *  into the box would read as what the user wrote. */
@@ -202,7 +228,10 @@ export function coerceDraft(raw: unknown): SavedDraft | null {
         ...(r.kind === 'card' && typeof r.cardKind === 'string' && /^[a-z]{1,16}$/.test(r.cardKind) ? { cardKind: r.cardKind } : {}),
         ...(r.kind === 'card' && typeof r.url === 'string' && CARD_PICTURE_URL_RE.test(r.url) ? { url: r.url } : {}),
         // A picture or file that never reached disk comes back as a not-attached chip.
-        ...(r.failed === true && (r.kind === 'image' || r.kind === 'file') ? { failed: true as const } : {}),
+        ...(r.failed === true && (r.kind === 'image' || r.kind === 'video' || r.kind === 'file') ? { failed: true as const } : {}),
+        ...((r.kind === 'image' || r.kind === 'video' || r.kind === 'voice') && typeof r.comment === 'string' && r.comment && r.comment.length <= MAX_DRAFT_CHIP_NOTE ? { comment: r.comment } : {}),
+        ...(r.kind === 'video' && typeof r.ms === 'number' && Number.isFinite(r.ms) && r.ms >= 0 ? { ms: r.ms } : {}),
+        ...(r.kind === 'voice' ? { voice: coerceDraftVoice(r.voice) } : {}),
       });
     }
   }
@@ -563,8 +592,28 @@ function serializeSurface(surface: SavedSurface, generation: number): string {
   return JSON.stringify(generation > 0 ? { ...sessionsFirst, generation } : sessionsFirst, null, 2) + '\n';
 }
 
+/** Whether two read rosters hold the same thing (an absent `activePane` is pane 0, absent drafts are none). */
+function sameSurface(a: StoredSurface, b: StoredSurface): boolean {
+  const norm = (s: StoredSurface): string => JSON.stringify({
+    sessions: s.sessions, activePane: s.activePane ?? 0, chatPermissionMode: s.chatPermissionMode,
+    drafts: s.drafts && Object.keys(s.drafts).length ? s.drafts : null, windows: s.windows ?? null, generation: s.generation,
+  });
+  return norm(a) === norm(b);
+}
+
 /** Atomically persist the surface (temp file + rename) so a crash can't leave a half-written blob. */
 function writeSurface(contextRoot: string, surface: SavedSurface, generation: number, phone = false): void {
+  const path = storePath(contextRoot, phone);
+  const body = serializeSurface(surface, generation);
+  // An unchanged roster (a window re-saving what it just read) is not written: the file's
+  // stamp is a change number (`live`, and the Global team's `agents`), and a no-op rewrite would
+  // send every open window to re-read (plan yeniden-indirme-kok W2). A missing file reads as the
+  // empty roster, so saving the empty roster over no file is the same no-op (field 2026-12-14:
+  // the Global team's first open wrote it, and its whole team was downloaded again).
+  let stored: string | null = null;
+  try { stored = readFileSync(path, 'utf-8'); } catch { /* missing or unreadable */ }
+  if (stored === body) return;
+  if (stored === null && !existsSync(path) && sameSurface(parseSurface(body), parseSurface(null))) return;
   // The roster is PER-MACHINE state (renamed tabs + Claude resume ids), never committed.
   // User projects track `state/*.md` (task PRDs) but do NOT blanket-ignore state dotfiles,
   // so — mirroring the task-backend secrets pattern — ensure the ignore entry BEFORE
@@ -578,9 +627,8 @@ function writeSurface(contextRoot: string, surface: SavedSurface, generation: nu
   } catch { /* best-effort — roster is machine-state, not a secret */ }
   const dir = join(contextRoot, 'state');
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  const path = storePath(contextRoot, phone);
   const tmp = `${path}.${randomUUID()}.tmp`;
-  writeFileSync(tmp, serializeSurface(surface, generation), 'utf-8');
+  writeFileSync(tmp, body, 'utf-8');
   renameSync(tmp, path);
 }
 
@@ -674,13 +722,21 @@ export function phoneTabsLanding(desktop: readonly SavedMeta[], phone: readonly 
 }
 
 /**
- * Mac mode's Return for one project: the phone's tabs move into the desktop's roster
- * ({@link phoneTabsLanding}). Both generations are bumped, so a desktop window still holding the
- * old roster gets 409 on its next save and re-hydrates (the landed tabs appear) instead of
- * saving them away. Nothing is written when nothing moves. Returns how many tabs landed; throws
- * when a roster lock stays held past `waitMs`.
+ * The phone's tabs of one project into the desktop's roster ({@link phoneTabsLanding}).
+ *
+ * MOVE (the phone link went down for good: the last phone removed, the address released): both
+ * generations are bumped, so a desktop window still holding the old roster gets 409 on its next
+ * save and re-hydrates (the landed tabs appear) instead of saving them away.
+ *
+ * COPY (`copy: true`, hands-free's Return while the phone stays connected, plan
+ * telefon-handsfree-ayir D5): the tabs are added to the desktop's roster and the phone's roster is
+ * left exactly as it is (no write, no phone generation bump, so the phone's open tabs never
+ * re-hydrate). A desktop tab he closes lands again at the next Return while the phone still has it.
+ *
+ * Nothing is written when nothing lands (copy) or moves (move). Returns how many tabs landed;
+ * throws when a roster lock stays held past `waitMs`.
  */
-export async function landPhoneRosterOnDesktop(contextRoot: string, opts: { waitMs?: number } = {}): Promise<number> {
+export async function landPhoneRosterOnDesktop(contextRoot: string, opts: { waitMs?: number; copy?: boolean } = {}): Promise<number> {
   if (!existsSync(storePath(contextRoot, true))) return 0;
   const waitMs = opts.waitMs ?? 2_000;
   // Desktop first, then phone; a PUT only ever holds one of the two.
@@ -693,6 +749,11 @@ export async function landPhoneRosterOnDesktop(contextRoot: string, opts: { wait
       const { generation: deskGen, ...desk } = readSurface(contextRoot);
       const { generation: phoneGen, ...phone } = readSurface(contextRoot, true);
       const { land, keep } = phoneTabsLanding(desk.sessions, phone.sessions);
+      if (opts.copy) {
+        if (!land.length) return 0;
+        writeSurface(contextRoot, withWindows({ ...desk, sessions: [...desk.sessions, ...land] }, desk.windows), deskGen + 1);
+        return land.length;
+      }
       if (keep.length === phone.sessions.length) return 0;
       if (land.length) writeSurface(contextRoot, withWindows({ ...desk, sessions: [...desk.sessions, ...land] }, desk.windows), deskGen + 1);
       writeSurface(contextRoot, { ...phone, sessions: keep }, phoneGen + 1, true);
@@ -789,7 +850,10 @@ export async function handleAgentSessionsGet(
     // `memberHeld`: every session a member Super holds (its own, its children, its former ones).
     // A window reads only main's record at load, so this is how a restored tab of a member's
     // child stays out of its chat windows (field 2026-11-18: a member's helper became a tab).
-    sendJson(res, 200, { ...rosterSummary(saved, superUnread ? emptySuperState() : superState, childRunsNow, memberSessions), members, memberHeld: [...memberSessions] });
+    // Main Super's unread count, the phone list's own number (okunmadi-sayisi C8): the Mac drawer,
+    // rail and page tabs read it here, whether or not a Super pane is mounted.
+    const mainUnread = !superUnread && superState.enabled ? unseenReplies(await readReadMarks(contextRoot).catch(() => null)) : 0;
+    sendJson(res, 200, { ...rosterSummary(saved, superUnread ? emptySuperState() : superState, childRunsNow, memberSessions), members, memberHeld: [...memberSessions], mainUnread });
     return;
   }
   const body = surfaceBody(saved, (id) => isAutomationBoundSession(id, home) !== null);
@@ -812,7 +876,9 @@ export async function handleAgentSessionsGet(
 
 /** One Mac window tab as a remote screen seeds it: never a path, a mode, an agent or an
  *  automation. */
-export interface DesktopSeedTab { title: string; sessionId: string; pane: number; kind: 'agent' | 'chat'; bypass: boolean; active?: true; tool?: string }
+export interface DesktopSeedTab { title: string; sessionId: string; pane: number; kind: 'agent' | 'chat'; bypass: boolean; active?: true; tool?: string;
+  /** The model the Mac tab runs on, so a phone shows it and resumes on it (a Codex chat read "opus"). */
+  model?: string }
 
 /**
  * The Mac window's tabs a remote screen may seed from (`GET /api/agent/sessions?of=desktop` on a
@@ -826,7 +892,7 @@ export function desktopSeed(saved: Pick<SavedSurface, 'sessions'>, superState: {
   for (const m of saved.sessions) {
     const kind = m.kind ?? 'agent';
     if ((kind !== 'agent' && kind !== 'chat') || !m.sessionId || m.sessionId === superState.session || m.mode === 'super') continue;
-    out.push({ title: m.title, sessionId: m.sessionId, pane: m.pane ?? 0, kind, bypass: m.bypass, ...(m.active ? { active: true as const } : {}), ...(m.tool ? { tool: m.tool } : {}) });
+    out.push({ title: m.title, sessionId: m.sessionId, pane: m.pane ?? 0, kind, bypass: m.bypass, ...(m.active ? { active: true as const } : {}), ...(m.tool ? { tool: m.tool } : {}), ...(m.model ? { model: m.model } : {}) });
   }
   return out;
 }
@@ -850,15 +916,6 @@ export interface RosterSummary {
   memberHeld?: string[];
 }
 
-/** Does a process run this child now? A row can outlive its process, so the record alone is not
- *  the drawer's count (the window's `workingChildren` asks its live chats the same question). */
-function childRunsNow(sid: string): boolean {
-  const e = getChat(sid);
-  if (!e) return false;
-  const act = activityOf(e);
-  return act !== 'gone' && (act !== 'idle' || backgroundBusy(e));
-}
-
 export function rosterSummary(saved: Pick<SavedSurface, 'sessions' | 'windows'>, superState: Pick<SuperState, 'enabled' | 'session'> & Partial<Pick<SuperState, 'children' | 'formerChildren' | 'queue' | 'released' | 'presentQueue' | 'later' | 'member'>>, runsNow: (sid: string) => boolean = childRunsNow, memberSessions: ReadonlySet<string> = new Set()): RosterSummary {
   const settled = withWindows({ sessions: saved.sessions }, saved.windows);
   // The drawer's count of a project: the owner's chats, never the Super Agent's sessions (they
@@ -868,13 +925,8 @@ export function rosterSummary(saved: Pick<SavedSurface, 'sessions' | 'windows'>,
   const isSupers = (id: string) => id === superState.session || (!!superState.children?.[id] && !released.has(id)) || former.has(id) || memberSessions.has(id);
   const own = settled.sessions.filter((m) => !m.sessionId || !isSupers(m.sessionId));
   const perWindow = settled.windows.map((w) => ({ id: w.id, name: w.name, tabs: own.filter((m) => m.window === w.id).length }));
-  // The window's `needsOwner`, the agenda's own rule (owner-needs.ts, pinned by its mirror test).
-  // A row he put in Later waits on him only when it comes back (later.ts, the server clock).
-  const later = laterKeys(superState);
-  const superAsking = (superState.queue ?? []).some((q) => needsOwnerItem(q, later));
-  // Off, nothing works for the Super Agent (the window's `superRowMarks` says the same).
-  const superWorking = !superState.enabled ? 0 : Object.entries(superState.children ?? {}).filter(([sid, c]) => c.endedAt === undefined && c.row === 'working' && runsNow(sid)).length;
-  const superWaiting = queueCounter(superState.presentQueue).waiting;
+  // The Super row's facts: the ONE rule the phone's chat list reads too (row-facts.ts).
+  const { working: superWorking, asking: superAsking, waiting: superWaiting } = superRowFacts(superState, runsNow);
   return { windows: perWindow.length, tabs: own.length, superOn: superState.enabled, perWindow, superWorking, superAsking, superWaiting };
 }
 

@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { useAgentFeed } from '../../hooks/useAutomations';
-import { useTheses } from '../../hooks/useTheses';
+import { useAgentUnread } from '../../hooks/useAutomations';
+import { useThesesSummary } from '../../hooks/useTheses';
 import { useInstanceEvent } from '../../context/VaultContext';
 import { useAppsWaiting } from '../../hooks/useAppsWaiting';
 import { useAgentCapabilities } from '../../hooks/useAgentCapabilities';
 import { AGENT_SURFACE_EXPANDED_EVENT, agentSurfaceSettings, onAgentSettings, readAgentSettings } from '../../lib/agentSettings';
-import { PROJECT_ROLLUP_EVENT } from '../sleepy/AgentSurface';
+import { PROJECT_ROLLUP_EVENT } from '../../lib/projectRollup';
 import type { ProjectRollup } from '../sleepy/agentStatus';
 
 /** Whether Chat is offered here, as the last project of this window to learn it was told. */
@@ -23,8 +23,9 @@ export function useNavBadges() {
   // while the user was in Tasks is a thing they find out about tomorrow.
   // Per MACHINE, like every other thread read mark — a teammate reading it on
   // their laptop must not clear this badge here.
-  const { data: agentFeed } = useAgentFeed();
-  const agentUnread = agentFeed?.unreadTotal ?? 0;
+  // The count alone (C5): the whole feed is fetched only while the Agents page is open.
+  const { data: agentFeed } = useAgentUnread();
+  const agentUnread = agentFeed?.unread ?? 0;
   // Hypotheses is in the rail for everyone, on or off. It used to be hidden
   // while the learning layer was disabled, which made the layer undiscoverable
   // by exactly the people who had never turned it on: the page that explains it
@@ -34,7 +35,7 @@ export function useNavBadges() {
   // `=== false`, never `!enabled`: the field is undefined until the query
   // resolves, and a rail that says "off" for a beat before flipping to on is
   // worse than one that simply doesn't label it yet.
-  const { data: thesesData } = useTheses();
+  const { data: thesesData } = useThesesSummary();
   const learningOff = thesesData?.enabled === false;
   // The Chat row shows under the SAME gate as the corner FAB — desktop, and the surface
   // enabled in Settings — so the rail never offers a launcher that opens nothing.

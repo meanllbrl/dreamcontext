@@ -51,3 +51,7 @@
 150 guide/hiz-teslim-zinciri # a deploy is watched by the child that pushed it (2026-12-05, measured 44,319 alone)
 100 guide/dalga-sisme # a brief adds no per-wave review, gate, e2e or screenshots and no more waves than a dependency forces (2026-12-06, measured 44,738)
 6000 guide/talimat-yuku-c2 # the Super briefing's stage mechanics, board selection, rating and schedule flags moved here as lookup (talimat-yuku D2b; measured 50,713)
+250 guide/super-yildiz # he rates the Super itself: `agents rate super --chat this`, never --judged on itself (2026-12-13, measured 44,973)
+450 guide/yavaslik-kok # ship each finished branch at once as its own cut, install:cut builds itself (2026-12-13, measured 45,382)
+260 guide/brief-tartisma # weigh paragraph and the open-direction talk merged into one (2026-12-13, measured 45,707)
+360 guide/kurulum-beta-0506 # beta 0.50.6 cut: the merged branches' guide rows together (2026-12-17, measured 46,064)

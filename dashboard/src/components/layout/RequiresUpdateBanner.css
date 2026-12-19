@@ -1,0 +1,52 @@
+/* The team bar (plan hafiza-v2-ayar D9b): the warning tint from the theme, light and dark. */
+
+.requires-update-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  background: var(--color-warning-subtle);
+  border-bottom: 1px solid color-mix(in srgb, var(--color-warning) 30%, var(--color-border));
+  font-size: var(--font-size-sm);
+  color: var(--color-text);
+}
+
+.requires-update-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  line-height: 1.4;
+}
+
+.requires-update-text b {
+  color: var(--color-warning-ink);
+  font-weight: var(--font-weight-semibold);
+}
+
+.requires-update-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-accent-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-accent-strong);
+  color: var(--color-accent-text);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+}
+
+.requires-update-btn:hover {
+  filter: brightness(1.05);
+}
+
+/* A phone-width window: the button under the line. */
+@media (max-width: 480px) {
+  .requires-update-bar {
+    flex-wrap: wrap;
+  }
+
+  .requires-update-btn {
+    width: 100%;
+  }
+}

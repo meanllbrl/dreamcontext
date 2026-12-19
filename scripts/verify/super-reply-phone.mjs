@@ -112,6 +112,17 @@ process.stdin.on('data', (c) => {
       }, 4000);
       continue;
     }
+    if (text.startsWith('EKLER')) {
+      // Owner 2026-12-13: four messages (a photo, a clip, a voice note, plain words) answered part
+      // by part; each head must read as a quote, never a marker line, a path or a ref.
+      running = true;
+      setTimeout(() => streamThenEnd(['<!-- re:' + refOf('EKLER') + ' -->\\nDördü de elimde.\\n\\n',
+        '<!-- re:' + refOf('[Picture 1:') + ' -->\\nBunu yukarıda yazdım.\\n\\n',
+        '<!-- re:' + refOf('[Video 1:') + ' -->\\nVideoyu izledim, kaydırma takılıyor.\\n\\n',
+        '<!-- re:' + refOf('[Voice 1:') + ' -->\\nTamam, başlığı tek satırda bırakıyorum.\\n\\n',
+        '<!-- re:' + refOf('Ajanda kartındaki') + ' -->\\nKaldırdım, kart artık yalnız başlığı gösteriyor.']), 9000);
+      continue;
+    }
     if (text.startsWith('GENIS')) { const w = 'W'.repeat(40); say(w); end(w); continue; }
     if (text.startsWith('BOLUMLER')) {
       running = true;
@@ -327,7 +338,9 @@ try {
   report.check('the answer right under its message draws no strip; the other names the first message', !!t2?.grp && !rows.some((x) => x.strip === t2.grp)
     && /To your message.*Bir: giriş sayfası/.test(rows.find((x) => x.strip === t1?.grp)?.text ?? ''), JSON.stringify(rows.slice(-6)));
   const stripRow = rows.find((x) => x.strip === t1?.grp);
-  report.check(`the strip is one line (${stripRow?.h}px) inside the screen`, !!stripRow && stripRow.h <= 26 && stripRow.r <= 390);
+  // Owner 2026-12-13: a quote of ONE message is the two-line quote box, never taller than 64px.
+  report.check(`the strip is the quote box (${stripRow?.h}px) inside the screen`, !!stripRow && stripRow.h <= 64 && stripRow.r <= 390
+    && await phone.evaluate((g) => !!document.querySelector(`[data-reply-strip="${g}"] .chat-reply-quote`), t1?.grp));
   report.check('the group line is drawn', await phone.evaluate(() => [...document.querySelectorAll('.chat-reply-line')].some((l) => l.getBoundingClientRect().height > 20)));
   report.check('no horizontal overflow', await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
   report.check('no `<!-- re:` in the DOM', await phone.evaluate(() => !document.body.innerHTML.includes('&lt;!-- re:') && !document.body.innerText.includes('<!-- re:')));
@@ -384,7 +397,7 @@ try {
   const hi = await headInfo();
   report.check('three heads inside ONE answer body, each "To your message" with its words', hi.oneBody && hi.heads.length === 3
     && /To your message.*BOLUMLER/.test(hi.heads[0].text) && /To your message.*Fiyat kartı bitti mi/.test(hi.heads[1].text) && /To your message.*Dağıtım ne durumda/.test(hi.heads[2].text), JSON.stringify(hi));
-  report.check('each head one line inside the screen', hi.heads.every((h) => h.h <= 26 && h.right <= 390), JSON.stringify(hi.heads));
+  report.check('each head a quote box (two lines at most) inside the screen', hi.heads.every((h) => h.h <= 64 && h.right <= 390), JSON.stringify(hi.heads));
   report.check('no strip over it, no "To 3 messages"', !(await pane().innerText()).includes('To 3 messages')
     && await secRow().evaluate((row) => !document.querySelector(`[data-reply-strip="${row.getAttribute('data-reply-grp')}"]`)));
   report.check('no horizontal overflow with the heads', await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
@@ -404,6 +417,60 @@ try {
     return r.bottom > v.top + 8 && r.top < v.bottom - 8;
   }, bId), 4000), bId);
   await phone.screenshot({ path: join(SHOTS, '390x844-head-tap.png') });
+
+  console.log('\n── 4d. Heads over a photo, a clip, a voice note and plain words (owner 2026-12-13)');
+  // The files live in the project, the way a phone drop lands in the brain's tmp.
+  const PIC = join(PROJ, 'shot.png');
+  const CLIP = join(PROJ, 'rec.mp4');
+  // The picture is a shot of this very screen (a phone screenshot, like his); the clip a second of it.
+  await phone.setViewportSize({ width: 402, height: 874 });
+  await phone.screenshot({ path: PIC });
+  spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-loop', '1', '-i', PIC, '-t', '1', '-vf', 'scale=402:874,format=yuv420p', CLIP]);
+  await sendText('EKLER: dört şeyi tek cevapta topla.');
+  await phone.waitForTimeout(1200);
+  const SAID = ['Bu ekranda başlık neye cevap verdiğini söylemiyor', 'Başlık iki satıra taşıyor, onu tek satırda tut', 'Ajanda kartındaki sayıyı da kaldıralım, kalabalık duruyor'];
+  for (const t of [`[Picture 1: ${PIC}]\n${SAID[0]}`, `[Video 1: ${CLIP}]`, `[Voice 1: vt_8c41e0d2a97f4b1e9d6c3a5f0b2e7d18]\n${SAID[1]}`, SAID[2]]) {
+    await sendText(t);
+    await phone.waitForTimeout(700);
+  }
+  const ekRow = () => vis('.chat-msg-assistant-row').filter({ hasText: 'Dördü de elimde' }).last();
+  report.check('the answer arrived with five heads', await until(async () => (await ekRow().locator('[data-testid="chat-reply-head"]').count()) === 5
+    && (await ekRow().innerText()).includes('yalnız başlığı'), 40000));
+  await phone.waitForTimeout(1500);
+  const ek = await ekRow().evaluate((row) => [...row.querySelectorAll('[data-testid="chat-reply-head"]')].map((h) => {
+    const r = h.getBoundingClientRect();
+    const img = h.querySelector('img');
+    return { media: h.getAttribute('data-media'), text: (h.textContent || '').replace(/\s+/g, ' ').trim(), h: Math.round(r.height), right: Math.round(r.right),
+      img: img ? { ok: img.complete && img.naturalWidth > 0 } : null, video: !!h.querySelector('video'), wave: !!h.querySelector('.chat-reply-quote-thumb--voice') };
+  }));
+  report.check('the photo head: the picture itself and his words', ek[1]?.media === 'picture' && ek[1].img?.ok === true && ek[1].text === `To your message${SAID[0]}`, JSON.stringify(ek[1]));
+  report.check('the clip head: a frame under a play mark, "Video"', ek[2]?.media === 'video' && ek[2].video && ek[2].text === 'To your messageVideo', JSON.stringify(ek[2]));
+  report.check('the voice head: the wave and its words', ek[3]?.media === 'voice' && ek[3].wave && ek[3].text === `To your message${SAID[1]}`, JSON.stringify(ek[3]));
+  report.check('the plain head: no square, his words', !ek[4]?.media && ek[4]?.text === `To your message${SAID[2]}`, JSON.stringify(ek[4]));
+  report.check('no head shows a marker, a path or a ref', ek.every((h) => !/\[(Picture|Video|Voice)|\/Users|\/private|\/var\/|vt_/.test(h.text)), JSON.stringify(ek.map((h) => h.text)));
+  report.check('every head inside the screen, two lines at most', ek.every((h) => h.h <= 64 && h.right <= 402), JSON.stringify(ek.map((h) => [h.h, h.right])));
+  report.check('no horizontal overflow with the quote boxes', await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+  // The owner's phone is dark (the reference shot): the app's own dark theme, its notice closed.
+  await phone.locator('button:visible', { hasText: /^OK$/ }).first().click({ timeout: 2000 }).catch(() => {});
+  await phone.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+  await ekRow().locator('[data-testid="chat-reply-head"]').nth(1).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await phone.evaluate(() => { const sc = [...document.querySelectorAll('.chat-scroll')].find((e) => e.getBoundingClientRect().height > 0); if (sc) sc.scrollTop -= 90; });
+  await phone.waitForTimeout(700);
+  await phone.screenshot({ path: join(SHOTS, '402x874-quote-heads.png') });
+  const picUser = vis('.chat-msg-user-row').filter({ hasText: SAID[0] }).first();
+  const picId = await picUser.getAttribute('data-item-id');
+  await ekRow().locator('[data-testid="chat-reply-head"]').nth(1).tap();
+  report.check('a tap on the photo head lands on the photo message', await until(() => phone.evaluate((id) => {
+    const row = [...document.querySelectorAll(`[data-item-id="${id}"]`)].find((e) => e.getBoundingClientRect().height > 0);
+    const sc = row?.closest('.chat-scroll');
+    if (!row || !sc) return false;
+    const r = row.getBoundingClientRect(); const v = sc.getBoundingClientRect();
+    return r.bottom > v.top + 8 && r.top < v.bottom - 8;
+  }, picId), 4000), picId);
+  await phone.waitForTimeout(600);
+  await phone.screenshot({ path: join(SHOTS, '402x874-quote-tap.png') });
+  await phone.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
+  await phone.setViewportSize({ width: 390, height: 844 });
 
   console.log('\n── 4c. Two references, the label measured, a voice take into the second');
   // The Mac's whisper, stood in at the HTTP edge: dictation on, and the take's transcript.

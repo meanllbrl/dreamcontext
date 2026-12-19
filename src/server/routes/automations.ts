@@ -1,6 +1,5 @@
 import { syncRoutineNeeds } from '../../lib/super/inbox.js';
 import { isCodexAccountId } from '../../lib/t3-bridge/accounts.js';
-import { defaultToolId, getAdapter } from '../../lib/agent-runtime/index.js';
 import { telegramHub } from '../telegram/hub.js';
 import { deleteRoutine } from '../member-delete.js';
 import { IncomingMessage, ServerResponse } from 'node:http';
@@ -39,7 +38,7 @@ import {
   automationPath,
   getRunTarget,
   pathOccupied,
-  readManifestParts, runAccountIdOk, approveMadeHere } from '../../lib/automations/store.js';
+  readManifestParts, readToolChoice, approveMadeHere } from '../../lib/automations/store.js';
 import { getAgent, removeAgent } from '../../lib/agents/store.js';
 import { ownerEdit } from '../../lib/agents/amendments.js';
 import { agentKeyOf, readManifestFrontmatter } from '../../lib/agents/slot.js';
@@ -50,7 +49,10 @@ import { runLeavesNoSession, wouldStickToSession } from '../../lib/automations/l
 import { listRunSidecars } from '../../lib/automations/store.js';
 import type { AppRunBrief } from '../../lib/apps/brief.js';
 import { resolveRunSession, readSessionDigest } from '../../lib/automations/session.js';
-import { foreignRunEvidence } from '../../lib/automations/session-registry.js';
+import { foreignRunEvidence, readAutomationSession } from '../../lib/automations/session-registry.js';
+import { describePendingChange, type PendingChangeInfo } from '../../lib/agents/pending-change.js';
+import { scheduleTwins } from '../../lib/super/schedule-job.js';
+import { SCHEDULE_SLUG_PREFIX } from '../../lib/super/schedule-limit.js';
 import {
   approvalFields,
   changedApprovalFields,
@@ -245,6 +247,12 @@ interface AutomationSummary {
   approvalReason: string | null;
   /** Approved, running on its last approved text, while a newer version waits for the owner's card. */
   changeWaits: boolean;
+  /** What waits, said by name (onay-paneli D8): only while a change waits, never for a
+   *  teammate's read-only routine. */
+  pendingChange: PendingChangeInfo | null;
+  /** Copies of one Super schedule's job (onay-paneli C2): the first slug of the group, sorted;
+   *  null for a routine with no copy. */
+  twinGroup: string | null;
   cache: AutomationCacheSummary | null;
   review: AutomationManifest['review'];
   /** The agent's home board, or null. Approval-hashed; on the summary so the
@@ -321,11 +329,15 @@ function cacheSummary(cache: AutomationCache | null, approvedNow: boolean): Auto
   };
 }
 
-function summarize(projectRoot: string, contextRoot: string, m: AutomationManifest): AutomationSummary {
+function summarize(projectRoot: string, contextRoot: string, m: AutomationManifest, twins?: Map<string, string>): AutomationSummary {
   // The runner's own question (`approvedTarget`): a change waiting for the owner's card leaves the
   // routine running on its last approved text, so it reads approved and says a change waits.
   const view = approvedTarget(projectRoot, m, undefined, 'run');
   const approval = view.verdict;
+  // As the agents list says it (agents.ts): a waiting change, never a teammate's read-only file.
+  const waiting = view.pending !== null || (!approval.approved && approval.reason === 'manifest-changed');
+  const readOnly = !approval.approved && approval.reason === 'not_owner';
+  const twinsOf = m.slug.startsWith(SCHEDULE_SLUG_PREFIX) ? (twins ?? scheduleTwins(listAutomations(contextRoot))) : null;
   return {
     slug: m.slug,
     title: m.title,
@@ -355,6 +367,8 @@ function summarize(projectRoot: string, contextRoot: string, m: AutomationManife
     approved: approval.approved,
     approvalReason: approval.approved ? null : approval.reason,
     changeWaits: view.pending !== null,
+    pendingChange: waiting && !readOnly ? describePendingChange(contextRoot, m, view.pending !== null) : null,
+    twinGroup: twinsOf?.get(m.slug) ?? null,
     cache: cacheSummary(readAutomationCache(contextRoot, m.slug), approval.approved),
     review: m.review,
     whiteboard: m.whiteboard ?? null,
@@ -405,7 +419,9 @@ export async function handleAutomationsList(
 ): Promise<void> {
   try {
     const projectRoot = dirname(contextRoot);
-    const automations = listAutomations(contextRoot).map((m) => summarize(projectRoot, contextRoot, m));
+    const all = listAutomations(contextRoot);
+    const twins = scheduleTwins(all);
+    const automations = all.map((m) => summarize(projectRoot, contextRoot, m, twins));
     // An absolute path of this Mac stays home.
     sendJson(res, 200, { automations: isPhoneSocket(req) ? automations.map((a) => (a.cache ? { ...a, cache: { ...a.cache, outputPath: null } } : a)) : automations });
   } catch {
@@ -584,7 +600,7 @@ export async function handleAutomationsSession(
       sendError(res, 400, 'bad_run', 'run must be a positive integer (1 = most recent).');
       return;
     }
-    const resolved = resolveRunSession(readAutomationCache(contextRoot, manifest.slug), { runNumber });
+    const resolved = resolveRunSession(readAutomationCache(contextRoot, manifest.slug), { runNumber, slug: manifest.slug, projectRoot: dirname(contextRoot) });
     if (!resolved) {
       sendJson(res, 200, { session: null });
       return;
@@ -593,7 +609,8 @@ export async function handleAutomationsSession(
     // only once a session has produced a turn, and a run that never reached a
     // session has no id at all. The client renders the difference.
     // The cache is synced: its id opens a transcript only when this machine bound it to this slug.
-    const sessionId = offerableSession(manifest.slug, resolved.sessionId);
+    const sessionId = resolved.transcriptPath && resolved.sessionId
+      ? readAutomationSession(manifest.slug, resolved.sessionId) : null;
     const transcriptPath = sessionId ? resolved.transcriptPath : null;
     const digest = transcriptPath ? readSessionDigest(transcriptPath) : null;
     const phone = isPhoneSocket(req);
@@ -1106,23 +1123,6 @@ function readMode(v: unknown): AutomationMode | undefined {
   throw new AutomationError(`Invalid mode — must be one of: ${AUTOMATION_MODES.join(', ')}.`);
 }
 
-/** The tool and account a save asks for. Absent stays; `''` or null is Claude / no pin. */
-function readToolChoice(body: Record<string, unknown>): { tool: string | null | undefined; account: string | null | undefined } {
-  const t = body.tool;
-  // Any registered tool (plan gemini-esitlik D2): the default one (Claude) saves as null, every other
-  // one by its stored id (`gemini` as `antigravity`).
-  const adapter = typeof t === 'string' && t ? getAdapter(t) : null;
-  if (t !== undefined && t !== null && t !== '' && !adapter) throw new AutomationError('Invalid tool: Claude, Codex or Antigravity.');
-  const stored = adapter && adapter.id !== defaultToolId() ? adapter.storedIds[0] ?? adapter.id : null;
-  const a = body.account;
-  // No tool (or Claude): a pinned account is read as a Codex account id, as before.
-  const accountTool = stored ?? 'codex';
-  if (a !== undefined && a !== null && a !== '' && !(typeof a === 'string' && runAccountIdOk(accountTool, a))) throw new AutomationError('Invalid account.');
-  return {
-    tool: t === undefined ? undefined : stored,
-    account: a === undefined ? undefined : (a as string) || null,
-  };
-}
 
 function readEffort(v: unknown): EffortLevel | null | undefined {
   if (v === undefined) return undefined;
@@ -1535,10 +1535,16 @@ function updateSplitTarget(
   if (current.runKind === 'agent' && identityIn.job !== undefined) {
     throw new AutomationError('A job belongs to an automation that picks an agent. This one has no job of its own.');
   }
+  // A routine with its own model or effort (a cheap model for one job) keeps the dialog's edit of
+  // it as its own: it never becomes the member's for every other routine.
+  const parts = current.runKind === 'automation' ? (() => { try { return readManifestParts(current.path); } catch { return null; } })() : null;
+  const ownJob = parts?.kind === 'bound' ? parts.job : null;
+  const ownModel = ownJob?.model && identityIn.model !== undefined ? identityIn.model : undefined;
+  const ownEffort = ownJob?.effort && identityIn.effort !== undefined ? identityIn.effort : undefined;
   const identity: AgentIdentityPatch = {};
   if (identityIn.prompt !== undefined) identity.prompt = identityIn.prompt;
-  if (identityIn.model !== undefined) identity.model = identityIn.model;
-  if (identityIn.effort !== undefined) identity.effort = identityIn.effort;
+  if (identityIn.model !== undefined && ownModel === undefined) identity.model = identityIn.model;
+  if (identityIn.effort !== undefined && ownEffort === undefined) identity.effort = identityIn.effort;
   if (identityIn.tool !== undefined) identity.tool = identityIn.tool;
   if (identityIn.account !== undefined) identity.account = identityIn.account;
   if (current.runKind === 'agent' && str(body.title) !== undefined) identity.title = str(body.title);
@@ -1562,6 +1568,8 @@ function updateSplitTarget(
     review: str(body.review) as UpdateAutomationInput['review'],
     job: identityIn.job,
     post: readPost(body.post),
+    ...(ownModel !== undefined ? { ownModel } : {}),
+    ...(ownEffort !== undefined ? { ownEffort } : {}),
   });
   return { manifest, stamped: approveUnlessUnseenSoul(contextRoot, before, manifest) };
 }
@@ -2124,6 +2132,27 @@ export async function handleAutomationsThreads(
     // "which run did this server start" the run-now poll needs.
     const working = agentActivities(contextRoot);
     sendJson(res, 200, { ...buildFeed(contextRoot, { limit }), runSlots, working });
+  } catch {
+    sendError(res, 500, 'feed_failed', 'Failed to read the agents channel.');
+  }
+}
+
+/**
+ * GET /api/automations/threads/unread → `{ unread, working }`: the rail's badge without the feed's
+ * messages (plan yeniden-indirme-kok C3). `working`: a run holds a slot or an agent is mid-turn,
+ * which is when the badge polls fast.
+ */
+export async function handleAutomationsThreadsUnread(
+  req: IncomingMessage,
+  res: ServerResponse,
+  _params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  try {
+    await reconcileReplyThreads(contextRoot);
+    const feed = buildFeed(contextRoot, { limit: 1 });
+    const working = runningAutomationJobs(contextRoot).length > 0 || Object.keys(agentActivities(contextRoot)).length > 0;
+    sendJson(res, 200, { unread: feed.unreadTotal, working }, req);
   } catch {
     sendError(res, 500, 'feed_failed', 'Failed to read the agents channel.');
   }

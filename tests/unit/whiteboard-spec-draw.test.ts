@@ -238,9 +238,12 @@ describe('the kit reference', () => {
   });
 
   it('its two screen examples draw clean, with the parts inside the shell, and every screen type is named', () => {
-    const blocks = [...REF.matchAll(/```json\n([\s\S]*?)\n```/g)].map((m) => m[1]);
-    expect(blocks.length).toBeGreaterThanOrEqual(3);
-    for (const b of blocks.slice(1)) {
+    // The screen examples are the json blocks of the Screens section (other sections have their own).
+    const at = REF.indexOf('## Screens');
+    const screens = REF.slice(at, REF.indexOf('\n## ', at + 3));
+    const blocks = [...screens.matchAll(/```json\n([\s\S]*?)\n```/g)].map((m) => m[1]);
+    expect(blocks.length).toBeGreaterThanOrEqual(2);
+    for (const b of blocks) {
       const out = buildSpecDrawing(b, 'screen.json');
       expect(out.audit).toEqual({ overlaps: 0, buriedText: 0, longLines: 0, wallOfText: 0 });
       // the parts really are drawn: the same shell with no items is smaller

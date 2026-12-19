@@ -4,13 +4,14 @@
  * it with their chip on), a thumbnail grid grouped by date. Empty, empty-kind and no-results are
  * the server's words and buttons; New and Add existing open the ask box.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVault } from '../../../context/VaultContext';
 import { useI18n } from '../../../context/I18nContext';
 import { LoadingSkeleton } from '../../../components/common/LoadingSkeleton';
 import { designsOf, fmt, type DesignView, type LibraryFilter } from '../designModel';
 import { useLibrary, type LibraryItem, type ViewButton, type ViewCopy } from './studioApi';
 import { StudioAsk, type AskIntent } from './StudioAsk';
+import { libraryKey, recallLibrary, rememberLibrary } from './studioMemory';
 import { DesignAlbum, FolderAlbum, GalleryTile, areaName, foldersOf, isNewVersion, openDesign, openItem, useDesignStateData, waitingItems, type LibraryPreset } from './Gallery';
 
 type DateFilter = 'any' | 'today' | 'week' | 'month';
@@ -62,25 +63,41 @@ export function LibraryPage({ filter, go, preset, onKind, folder = null }: { fil
   const { t } = useI18n();
   const { vault } = useVault();
   const state = useDesignStateData();
-  const [q, setQ] = useState(preset?.q ?? '');
-  const [query, setQuery] = useState(preset?.q ?? '');
-  const [openOnly, setOpenOnly] = useState(false);
-  const [fresh, setFresh] = useState(false);
-  const [waiting, setWaiting] = useState(!!preset?.waiting);
-  const [date, setDate] = useState<DateFilter>('any');
-  const [area, setArea] = useState('');
+  // Back from an asset (or from another tab) the page is as he left it: search, filters, scroll. A preset
+  // (Home's search, "Waiting on you") is a new intent and starts clean.
+  const memKey = libraryKey(filter, folder);
+  const mem = useRef(preset ? null : recallLibrary(vault, memKey)).current;
+  const [q, setQ] = useState(preset?.q ?? mem?.q ?? '');
+  const [query, setQuery] = useState(preset?.q ?? mem?.q.trim() ?? '');
+  const [openOnly, setOpenOnly] = useState(mem?.openOnly ?? false);
+  const [fresh, setFresh] = useState(mem?.fresh ?? false);
+  const [waiting, setWaiting] = useState(preset ? !!preset.waiting : mem?.waiting ?? false);
+  const [date, setDate] = useState<DateFilter>((mem?.date as DateFilter | undefined) ?? 'any');
+  const [area, setArea] = useState(mem?.area ?? '');
+  const root = useRef<HTMLDivElement | null>(null);
+  const scroll = useRef(mem?.scroll ?? 0);
+  const restored = useRef(!mem || mem.scroll === 0);
+  useEffect(() => { rememberLibrary(vault, memKey, { q, openOnly, fresh, waiting, date, area, scroll: scroll.current }); }, [vault, memKey, q, openOnly, fresh, waiting, date, area]);
   const [asking, setAsking] = useState<AskIntent | null>(null);
   // Search as he types, read once he pauses.
   useEffect(() => { const id = window.setTimeout(() => setQuery(q.trim()), 220); return () => window.clearTimeout(id); }, [q]);
   const lib = useLibrary(query, filter, folder);
   const data = lib.data;
+  // Scroll back to where he was once the grid has drawn (the list is as tall as it was only then).
+  const drawn = data?.view === 'results';
+  useLayoutEffect(() => {
+    if (restored.current || !drawn || !root.current) return;
+    root.current.scrollTop = scroll.current;
+    restored.current = true;
+  }, [drawn]);
   const askKind = filter === 'image' || filter === 'video' ? filter : null;
   const onAction = (b: ViewButton) => {
     if (b.action === 'new') setAsking('new');
     else if (b.action === 'add-existing') setAsking('add-existing');
     else if (b.action === 'clear-search') { setQ(''); setQuery(''); }
   };
-  const open = (it: LibraryItem) => openItem(it, go);
+  // C8 studio-yapi: an image opened from a folder keeps that folder in its crumb.
+  const open = (it: LibraryItem) => (folder && it.kind !== 'screen' ? go({ kind: 'asset', slug: it.slug, folder }) : openItem(it, go));
   // The owner's filters on what the server found: open comment, date, area. Applied here, so the
   // kind counts stay the server's.
   const groups = useMemo(() => {
@@ -104,7 +121,11 @@ export function LibraryPage({ filter, go, preset, onKind, folder = null }: { fil
     ...g, items: g.items.filter((it) => !(it.kind === 'screen' && designs.length > 0) && !(it.folders?.length)),
   })).filter((g) => g.items.length > 0)), [browsing, groups, designs.length]);
   return (
-    <div className="std-lib" data-testid="std-library">
+    <div className="std-lib" data-testid="std-library" ref={root} onScroll={(e) => {
+      if (!restored.current) return;
+      scroll.current = e.currentTarget.scrollTop;
+      rememberLibrary(vault, memKey, { q, openOnly, fresh, waiting, date, area, scroll: scroll.current });
+    }}>
       <div className="std-lib-top">
         <label className="std-search">
           <SearchGlyph />

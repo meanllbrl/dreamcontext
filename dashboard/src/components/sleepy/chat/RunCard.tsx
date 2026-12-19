@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react';
+import { writeClipboard } from '../../../lib/clipboard';
 import { useApi, useVaultId } from '../../../context/VaultContext';
 import { isDesktop } from '../../../lib/desktop';
 import { isMacPhoneSurface } from '../../../lib/phoneSurface';
@@ -108,10 +109,11 @@ function exitChip(code: number | null | undefined) {
 function useCopy(command: string): [boolean, () => void] {
   const [copied, setCopied] = useState(false);
   const copy = () => {
-    void navigator.clipboard?.writeText(command).then(() => {
+    void writeClipboard(command).then((ok) => {
+      if (!ok) return;
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
-    }, () => { /* clipboard unavailable */ });
+    });
   };
   return [copied, copy];
 }

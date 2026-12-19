@@ -72,6 +72,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { wavFromTake, TARGET_SAMPLE_RATE, mergeChunks, resample } from './wavEncoder';
 import {
   LiveTakeUpload, pcm16Bytes, LIVE_CHUNK_MS, pendingLiveTakeFor, claimLiveTake, releaseLiveTake, takeAudioUrl,
+  LIVE_TAKE_RELEASED,
 } from './liveTake';
 import { turnTrace } from './turnTrace';
 import { unlock as unlockCue, play as playCue } from './cuePlayer';
@@ -80,6 +81,9 @@ import {
   nativeInputName, type NativeTake,
 } from './nativeMic';
 import { openLiveInput, keepRunning, type LiveInput } from './micInput';
+import { recordPhoneEvent } from '../phoneConnLog';
+import { readPhoneMicPermission } from './phoneMicHint';
+import { registerUnsentSource } from '../unsentText';
 
 /**
  * The constraint object: the voice-processing chain ON, one channel.
@@ -281,6 +285,44 @@ export function stopVerdict(phase: TakePhase): 'cancel' | 'stop-recorder' | 'ign
   if (phase === 'recording') return 'stop-recorder';
   return 'ignore';
 }
+
+/**
+ * ── A TAKE THAT NEVER FINISHES OPENING IS GIVEN UP, NEVER WAITED ON FOREVER ─────────────────
+ * Reported 2026-12-13 (owner, iPhone: "uygulamayı kapatıp tekrar açmadan hiçbir şekilde ses
+ * kaydını durduramıyorum"). `getUserMedia` on iOS can simply never settle (the audio session held
+ * by a call, Siri or another app; a page brought back from the background). The take then sat in
+ * `opening` for good: the busy guard closed, every later press refused, nothing to stop, until the
+ * app was killed. Now an opening has a deadline, and a second press after a beat starts afresh.
+ */
+/** A press this long after a take began opening, while it still has not, starts a new take. */
+export const OPEN_RETRY_MS = 1500;
+/** How long an opening may take before it is looked at: still waiting on the OS sheet, or stuck. */
+export const OPEN_STALL_MS = 8000;
+/** With no way to read the permission, an opening is given up after this long. */
+export const OPEN_GIVE_UP_MS = 20_000;
+/** Even with the OS sheet possibly up (`prompt`, which is also what iOS reads under its default
+ *  "Ask" setting while nothing is shown), an opening is given up after this long. */
+export const OPEN_PROMPT_GIVE_UP_MS = 60_000;
+
+/** What a press does while the take before it is still opening. Pure. */
+export function pressWhileOpening(sinceOpenMs: number): 'refuse' | 'restart' {
+  return sinceOpenMs >= OPEN_RETRY_MS ? 'restart' : 'refuse';
+}
+
+/**
+ * An opening past {@link OPEN_STALL_MS}: the OS sheet still up (`prompt`) is waited on, as the
+ * owner may be reading it, up to {@link OPEN_PROMPT_GIVE_UP_MS}; anything else is a device that
+ * will not open, given up. With no answer
+ * (`unknown`, an engine without the Permissions API) it is waited on until {@link OPEN_GIVE_UP_MS}.
+ */
+export function openingVerdict(permission: 'granted' | 'prompt' | 'denied' | 'unknown', sinceOpenMs: number): 'wait' | 'give-up' {
+  if (permission === 'prompt') return sinceOpenMs >= OPEN_PROMPT_GIVE_UP_MS ? 'give-up' : 'wait';
+  if (permission === 'unknown') return sinceOpenMs >= OPEN_GIVE_UP_MS ? 'give-up' : 'wait';
+  return 'give-up';
+}
+
+/** What the owner reads when the microphone never opened. */
+export const OPEN_FAILED_MESSAGE = 'The microphone did not open. Try again.';
 
 /**
  * Should this take be uploaded at all? Pure, so the rule can be tested without a microphone.
@@ -627,6 +669,9 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
   /** The WebKit take's input, re-opened in place when its device goes away (`micInput.ts`). */
   const inputRef = useRef<LiveInput | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  /** The take's context rate, kept past `teardown` (which drops the context): the tape left on a
+   *  chat that unmounts mid-take is cut at the rate it was recorded at. */
+  const rateRef = useRef(TARGET_SAMPLE_RATE);
   /** The tape: every frame the graph handed us, at the device's own sample rate. */
   const chunksRef = useRef<Float32Array[]>([]);
   /** The node feeding both the tape and the meter, kept so it can be disconnected. */
@@ -666,6 +711,17 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
    * during `uploading`.
    */
   const phaseRef = useRef<TakePhase>('idle');
+  /** A take being recorded, kept for preview or still on its way holds the page: a reload the
+   *  window starts on its own (a newer build, `stalePageReload.ts`) waits for it. */
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const audioHeldRef = useRef(false);
+  /** Short takes still on their way to the Mac (`upload`), detached to a bubble or not. */
+  const uploadingRef = useRef(0);
+  audioHeldRef.current = audio !== null;
+  useEffect(() => registerUnsentSource(() =>
+    phaseRef.current !== 'idle' || stateRef.current === 'recording' || stateRef.current === 'transcribing' || audioHeldRef.current || uploadingRef.current > 0 || deliveringRef.current.size > 0,
+  ), []);
   /** The native take this hook holds (`nativeMic.ts`), or null on the WebKit path. */
   const nativeIdRef = useRef<number | null>(null);
   /** Unsubscribes the native level stream. */
@@ -719,6 +775,15 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
     teardown();
   }, [teardown]);
 
+  /** Drop a take still opening (a device that never answered): its coroutine unwinds at its next
+   *  check and stops any stream it is handed, and the guard is free for the next press. */
+  const giveUpOpening = useCallback(() => {
+    takeRef.current += 1;
+    phaseRef.current = 'idle';
+    teardown();
+    inFlightRef.current = false;
+  }, [teardown]);
+
   /** Read by a take's outlet, which outlives the render that started it. */
   const onTranscriptRef = useRef(onTranscript);
   onTranscriptRef.current = onTranscript;
@@ -763,6 +828,7 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
     const out = takeOut(take);
     // Shown as sent from here on, and kept until the words are handed over (never lost).
     setAudio({ blob, ms: meta?.capturedMs ?? 0 });
+    uploadingRef.current++;
     try {
       const bytes = await blob.arrayBuffer();
       // The take is held here, so a failed transcription is simply sent again: twice more,
@@ -831,6 +897,7 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
         return;
       }
     } finally {
+      uploadingRef.current--;
       if (out.attached()) setAttempt(0);
       out.end();
     }
@@ -846,7 +913,7 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
     const frames = chunksRef.current;
     if (!u || !frames.length) return;
     chunksRef.current = [];
-    const rate = audioCtxRef.current?.sampleRate ?? TARGET_SAMPLE_RATE;
+    const rate = audioCtxRef.current?.sampleRate ?? rateRef.current;
     const pcm = pcm16Bytes(resample(mergeChunks(frames), rate, TARGET_SAMPLE_RATE));
     u.push(pcm);
     if (localKeptRef.current) {
@@ -925,7 +992,6 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
     capturingRef.current = false;
     teardown();
     const u = liveRef.current;
-    liveRef.current = null;
     const verdict = judgeCapture({
       heldMs: durationMs,
       durationMs,
@@ -933,7 +999,10 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
       peak: peakRef.current,
       floor: floorRef.current,
     });
+    // The biggest allocation of the end (up to ten minutes of the phone's copy) comes BEFORE the
+    // upload is let go: if it throws, `stop()`'s catch still finds the take and sends it on.
     const blob = localKeptRef.current && localPcmRef.current.length ? wavBlobOf(localPcmRef.current) : undefined;
+    liveRef.current = null;
     localPcmRef.current = [];
     localBytesRef.current = 0;
     if (verdict !== 'ok' || !u) {
@@ -1121,7 +1190,14 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
     // The busy guard, at its source. A second press while a take is unresolved is REFUSED,
     // never queued: two `fill textarea → submit` paths racing is how an async transcript ends
     // up overwriting something the owner typed by hand while waiting (AC3f).
-    if (inFlightRef.current) return;
+    // One exception: a take that has been OPENING for a beat (a device that never answered,
+    // `pressWhileOpening`) is given up, and this press starts afresh rather than being refused
+    // for good.
+    if (inFlightRef.current) {
+      if (phaseRef.current !== 'opening' || nativeTakeRef.current
+        || pressWhileOpening(Date.now() - pressedAtRef.current) === 'refuse') return;
+      giveUpOpening();
+    }
     inFlightRef.current = true;
     // The cue's context, inside the gesture and before the native path returns early: by the
     // time a take comes back garbled the gesture is long gone (`cuePlayer.ts`).
@@ -1181,10 +1257,25 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
         ctx = new AudioContext();
       }
       audioCtxRef.current = ctx;
+      rateRef.current = ctx.sampleRate;
       keepRunning(ctx);
     } catch {
       audioCtxRef.current = null;
     }
+
+    // The opening's deadline (`openingVerdict`): never a take stuck in `opening` for good.
+    const watchOpening = (wait: number) => window.setTimeout(() => {
+      if (takeRef.current !== take || phaseRef.current !== 'opening') return;
+      void readPhoneMicPermission().then((permission) => {
+        if (takeRef.current !== take || phaseRef.current !== 'opening') return;
+        if (openingVerdict(permission, Date.now() - pressedAtRef.current) === 'wait') { watchOpening(OPEN_STALL_MS); return; }
+        giveUpOpening();
+        setState('error');
+        setError(OPEN_FAILED_MESSAGE);
+        recordPhoneEvent('mic', '', { reason: 'stalled' });
+      });
+    }, wait);
+    watchOpening(OPEN_STALL_MS);
 
     void (async () => {
       /** True once `stop()` cancelled this take while the device was still opening. */
@@ -1213,6 +1304,8 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
         input = await openLiveInput(navigator.mediaDevices, {
           constraints: MIC,
           live: () => takeRef.current === take,
+          // iOS handed over a dead track (`micInput.ts`): logged on the phone as evidence.
+          onEndedOnArrival: () => recordPhoneEvent('mic', '', { reason: 'ended' }),
           onReplace: (next) => {
             const tap = tapRef.current;
             if (!tap) return;
@@ -1325,7 +1418,7 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
         }
       }, 250);
     })();
-  }, [teardown, finishTake, startNativeTake, flushLive, setAudio]);
+  }, [teardown, finishTake, startNativeTake, flushLive, setAudio, giveUpOpening]);
 
   const stop = useCallback(() => {
     const verdict = stopVerdict(phaseRef.current);
@@ -1352,9 +1445,28 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
       setState(Date.now() - pressedAtRef.current < MIN_TAKE_MS ? 'too-short' : 'idle');
       return;
     }
-    if (nativeIdRef.current !== null) finishNativeTake();
-    else finishTake();
-  }, [vault, teardown, finishTake, finishNativeTake]);
+    if (nativeIdRef.current !== null) { finishNativeTake(); return; }
+    try {
+      finishTake();
+    } catch {
+      // Closing the tape threw (out of memory on a long take, an engine quirk). The recorder must
+      // still leave `recording`: a Stop that throws every time is the stuck recorder again. A
+      // streamed take's pieces are on their way to the Mac and go on there; anything else says so.
+      teardown();
+      const u = liveRef.current;
+      liveRef.current = null;
+      if (u) {
+        phaseRef.current = 'uploading';
+        setState('transcribing');
+        void deliverLive(u);
+        return;
+      }
+      phaseRef.current = 'idle';
+      inFlightRef.current = false;
+      setState('error');
+      setError('That take did not go through. Try again.');
+    }
+  }, [vault, teardown, finishTake, finishNativeTake, deliverLive]);
   stopRef.current = stop;
 
   const cancel = useCallback(() => {
@@ -1460,6 +1572,13 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
   // own chat's composer offers it, and only one (claimed): never twice, never into another chat.
   // Once it is settled the next one waiting for this chat is offered (`recoveryTick`).
   const [recoveryTick, setRecoveryTick] = useState(0);
+  // A take left mid-recording in this page is offered once all of it is on the Mac.
+  useEffect(() => {
+    if (!stream) return undefined;
+    const fn = () => setRecoveryTick((n) => n + 1);
+    window.addEventListener(LIVE_TAKE_RELEASED, fn);
+    return () => window.removeEventListener(LIVE_TAKE_RELEASED, fn);
+  }, [stream]);
   useEffect(() => {
     if (!stream) return;
     const p = pendingLiveTakeFor(vault, conv ?? null);
@@ -1491,11 +1610,19 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
   }, [stream, vault, conv, recoveryTick]);
 
   // Leaving the page never deletes a take: every loop stops and the next launch picks it up.
+  // A take still being RECORDED when its chat is left (2026-12-13) keeps all of it: the tape not
+  // yet cut goes on, its pieces reach the Mac, and its chat offers it again (`LiveTakeUpload.leave`).
+  // The tape survives `teardown` (run by the effect above), which only drops the device.
   useEffect(() => () => {
-    liveRef.current?.halt();
+    const recording = liveRef.current;
+    if (recording) {
+      try { flushLive(); } catch { /* what was cut before still goes */ }
+      liveRef.current = null;
+      recording.leave();
+    }
     for (const u of deliveringRef.current) u.halt();
     detachedRef.current.clear();
-  }, []);
+  }, [flushLive]);
 
   const sendRecovered = useCallback(() => {
     const u = recoveredRef.current;

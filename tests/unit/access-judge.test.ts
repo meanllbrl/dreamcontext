@@ -7,6 +7,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import {
   EGRESS_FAILED, EGRESS_SCHEMA, SCOPE_FAILED, SCOPE_SCHEMA, egressUser, fenced, judgeArgs, parseEgress, parseScope, scopeSystem, scopeUser,
 } from '../../src/lib/access/judge.js';
+import { DOMAIN_IDS } from '../../src/lib/access/domains.js';
 import { claudeJudge, judged } from '../../src/server/access/judge-run.js';
 import type { ClaudeExecOptions, ClaudeExecution } from '../../src/lib/automations/runner.js';
 
@@ -36,7 +37,7 @@ describe('the envelope (G5)', () => {
       return { spawned: true, timedOut: false, exitCode: 0, stdout: env({ structured_output: { kind: 'info', topic: 'uygulama metrikleri', verdict: 'inside' } }), stderrTail: '', startedAt: new Date(), finishedAt: new Date(), result: null };
     };
     const j = claudeJudge({ exec, env: () => ({ HOME: '/h', DREAMCONTEXT_WINDOW_TOKEN: 'k', DREAMCONTEXT_WINDOW_URL: 'u' }) });
-    expect(await j.scope({ person: 'Can', lines: [], words: 'DAU ne?' })).toEqual({ kind: 'info', topic: 'uygulama metrikleri', verdict: 'inside' });
+    expect(await j.scope({ person: 'Can', lines: [], words: 'DAU ne?' })).toEqual({ kind: 'info', topic: 'uygulama metrikleri', verdict: 'inside', domains: [] });
     expect(wasEmpty).toBe(true);
     expect(existsSync(seen!.cwd!)).toBe(false);
     expect(seen!.env!.DREAMCONTEXT_WINDOW_TOKEN).toBeUndefined();
@@ -57,10 +58,33 @@ describe('the envelope (G5)', () => {
   });
 });
 
+describe('domains (plan izin-domain C3, criterion 5)', () => {
+  it('the schema names exactly the catalog ids and `other`, all of them fit', () => {
+    const d = SCOPE_SCHEMA.properties.domains;
+    expect(SCOPE_SCHEMA.required).toContain('domains');
+    expect(d.items.enum).toEqual([...DOMAIN_IDS, 'other']);
+    expect(d.maxItems).toBe(DOMAIN_IDS.length + 1);
+  });
+  it('keeps catalog ids and `other` once each; drops anything else; a failed judge names none', () => {
+    const r = parseScope(env({ structured_output: { kind: 'info', topic: 'fiyat', verdict: 'outside', domains: ['data', 'other', 'data', 'finance', 'data.revenue', 7, 'DATA'] } }));
+    expect(r.domains).toEqual(['data', 'other', 'data.revenue']);
+    expect(parseScope(env({ structured_output: { kind: 'info', topic: 'x', verdict: 'outside', domains: 'data' } })).domains).toEqual([]);
+    expect(SCOPE_FAILED.domains).toEqual([]);
+  });
+  it('the system text lists each domain with its examples, keeps money apart and puts personal data in `other`', () => {
+    const sys = scopeSystem();
+    for (const id of DOMAIN_IDS) expect(sys).toContain(`- ${id} (`);
+    expect(sys).toContain('funnel metrikleri');
+    expect(sys).toContain('data.revenue ve data.spend yalnız kazanılan ya da harcanan para sorulduğunda');
+    expect(sys).toContain('kişisel verisi');
+    expect(sys).toMatch(/her zaman other/);
+  });
+});
+
 describe('the parse fails closed', () => {
   it('a scope answer must be whole; anything else is outside with no topic', () => {
-    expect(parseScope(env({ structured_output: { kind: 'change', topic: 'bütçe', verdict: 'inside' } }))).toEqual({ kind: 'change', topic: 'bütçe', verdict: 'inside' });
-    expect(parseScope(env({ result: '```json\n{"kind":"info","topic":"x","verdict":"refused"}\n```' }))).toEqual({ kind: 'info', topic: 'x', verdict: 'refused' });
+    expect(parseScope(env({ structured_output: { kind: 'change', topic: 'bütçe', verdict: 'inside' } }))).toEqual({ kind: 'change', topic: 'bütçe', verdict: 'inside', domains: [] });
+    expect(parseScope(env({ result: '```json\n{"kind":"info","topic":"x","verdict":"refused"}\n```' }))).toEqual({ kind: 'info', topic: 'x', verdict: 'refused', domains: [] });
     for (const bad of ['not json', env({ structured_output: { kind: 'info', verdict: 'inside' } }), env({ structured_output: { kind: 'info', topic: 'x', verdict: 'yes' } }), env({ is_error: true, structured_output: { kind: 'info', topic: 'x', verdict: 'inside' } })]) {
       expect(parseScope(bad)).toEqual(SCOPE_FAILED);
     }

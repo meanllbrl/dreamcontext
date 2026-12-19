@@ -1,8 +1,9 @@
 /**
  * SG1: no owner data enters the code repo (plan hafiza-en-iyi D14, SG1; acceptance criteria 13, 24).
  *
- * Invariant: against the base `main/dev`, no file gains an occurrence of a denylisted token, and no
- * commit message on the branch (`git log main/dev..HEAD`) contains one.
+ * Invariant: against the newest published branch HEAD builds on ({@link publishedBase}: a remote's
+ * dev, beta or main), no file gains an occurrence of a denylisted token, and no commit message on the
+ * branch (`git log <base>..HEAD`) contains one.
  *
  * The denylist is read at RUN TIME from this machine and is never written into the repo:
  *   - the names in ~/.dreamcontext/vaults.json, except the product's own (`dreamcontext…`);
@@ -14,12 +15,12 @@
  *     The case file is read raw here, NOT through schema.ts readCases: this is a denylist scan, not a
  *     measurement; it scores nothing and so does not enter the held-read log.
  *
- * Counting: for every file that differs between the merge base of main/dev and HEAD (the WORKING
+ * Counting: for every file that differs between the merge base of that branch and HEAD (the WORKING
  * TREE, so an uncommitted edit counts) and every untracked, not-ignored file, the denylisted tokens
  * are counted in the base version and in the working tree; a file whose count of any token goes up
  * fails. A file that does not differ cannot gain anything, so it is not read.
  *
- * Self-skips where the machine has no vault registry or the repo has no `main/dev` ref (CI, a fresh
+ * Self-skips where the machine has no vault registry or the repo has no published branch ref (CI, a fresh
  * clone). The scanner itself is proven on a temp git repo with a fictional denylist: it fails on a
  * planted token in a file and in a commit message and passes without them.
  */
@@ -42,8 +43,11 @@ export interface Denylist {
   patterns: RegExp[];
 }
 
-/** A Turkish mobile number with its country or trunk prefix: +90 5xx xxx xx xx, 05xxxxxxxxx, 0090 … */
-export const TR_MOBILE = /(?<!\d)(?:\+90|0090|90|0)[\s.-]?\(?5\d{2}\)?[\s.-]?\d{3}[\s.-]?\d{2}[\s.-]?\d{2}(?!\d)/g;
+/**
+ * A Turkish mobile number with its country or trunk prefix: +90 5xx xxx xx xx, 05xxxxxxxxx, 0090 …
+ * Never inside a hex run (a sha or hash holds 11-digit runs starting with 05 that are no number).
+ */
+export const TR_MOBILE = /(?<![0-9A-Fa-f])(?:\+90|0090|90|0)[\s.-]?\(?5\d{2}\)?[\s.-]?\d{3}[\s.-]?\d{2}[\s.-]?\d{2}(?![0-9A-Fa-f])/g;
 
 /** Names shorter than this are too common to scan for (and no vault or person is named so). */
 const MIN_WORD = 4;
@@ -72,8 +76,9 @@ function readJson(path: string): unknown {
   try { return JSON.parse(readFileSync(path, 'utf-8')); } catch { return null; }
 }
 
-function gitConfig(repo: string, key: string): string {
-  const r = spawnSync('git', ['-C', repo, 'config', '--get', key], { encoding: 'utf-8', env: gitEnv() });
+/** Read as the owner of `home` sees it: the suite runs with a scratch HOME of its own (tests/setup/run-tmp.ts). */
+function gitConfig(repo: string, key: string, home: string): string {
+  const r = spawnSync('git', ['-C', repo, 'config', '--get', key], { encoding: 'utf-8', env: { ...gitEnv(), HOME: home } });
   return (r.stdout ?? '').trim();
 }
 
@@ -84,7 +89,7 @@ function gitEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
-/** `baseRef`: the tree whose tracked files count as already public (main/dev); without it no line is dropped for it. */
+/** `baseRef`: the tree whose tracked files count as already public (the published base); without it no line is dropped for it. */
 export function buildDenylist(o: { home: string; repo: string; store?: string; baseRef?: string }): Denylist {
   const words = new Set<string>();
   const addWord = (w: unknown): void => {
@@ -109,8 +114,8 @@ export function buildDenylist(o: { home: string; repo: string; store?: string; b
     addWord(basename(url.replace(/\.git$/, '').replace(/\/+$/, '')));
     if (typeof path === 'string') addWord(basename(path));
   }
-  addWord(gitConfig(o.repo, 'user.name'));
-  addWord(gitConfig(o.repo, 'user.email'));
+  addWord(gitConfig(o.repo, 'user.name', o.home));
+  addWord(gitConfig(o.repo, 'user.email', o.home));
 
   const lines = new Set<string>();
   if (o.store && existsSync(join(o.store, 'set.json'))) {
@@ -227,7 +232,30 @@ export interface LeakReport {
 /** Labels that are safe to print: a word or a pattern index; a case line is shown only by its length. */
 const shown = (label: string): string => (label.startsWith('line:') ? `a case line (${label.length - 5} chars)` : label);
 
-export function scanLeaks(o: { repo: string; base: string; range: string; deny: Denylist }): LeakReport {
+/**
+ * `publicRef`: a case line that the tree of this ref already holds anywhere inside a file is public
+ * product text, not his words, even when it is no whole line there (a prompt the product writes as
+ * quoted string pieces: the owner's session carries it assembled, line by line). buildDenylist drops
+ * the exact-line matches cheaply; this catches the rest, checked only for a line that would fail.
+ * In a commit MESSAGE a name the published tree already shows is no new owner data either (the
+ * message is published with that tree; a branch named after an already public project said nothing
+ * new). A FILE still may not gain one: the per-file count is how a name stops spreading.
+ */
+export function scanLeaks(o: { repo: string; base: string; range: string; deny: Denylist; publicRef?: string }): LeakReport {
+  let dump: string | null = null;
+  const publicText = (): string => {
+    if (dump === null) {
+      const r = spawnSync('git', ['-C', o.repo, 'grep', '-h', '-I', '--no-color', '-e', '', o.publicRef!, '--'], { encoding: 'utf-8', maxBuffer: 1 << 30, env: gitEnv() });
+      dump = r.stdout ?? '';
+    }
+    return dump;
+  };
+  const isPublic = (token: string, inMessage = false): boolean => {
+    if (!o.publicRef) return false;
+    if (token.startsWith('line:')) return publicText().includes(token.slice(5));
+    if (inMessage && token.startsWith('word:')) return wordRe(token.slice(5)).test(publicText());
+    return false;
+  };
   const changed = git(o.repo, ['diff', '--name-only', '-z', o.base]).split('\0').filter(Boolean);
   const untracked = git(o.repo, ['ls-files', '--others', '--exclude-standard', '-z']).split('\0').filter(Boolean);
   const gains: LeakReport['gains'] = [];
@@ -238,7 +266,7 @@ export function scanLeaks(o: { repo: string; base: string; range: string; deny: 
     const before = countTokens(baseText(o.repo, o.base, file), o.deny);
     for (const [token, n] of head) {
       const b = before.get(token) ?? 0;
-      if (n > b) gains.push({ file, token: shown(token), base: b, head: n });
+      if (n > b && !isPublic(token)) gains.push({ file, token: shown(token), base: b, head: n });
     }
   }
   const messages: LeakReport['messages'] = [];
@@ -247,30 +275,52 @@ export function scanLeaks(o: { repo: string; base: string; range: string; deny: 
     const at = rec.indexOf('\0');
     if (at < 0) continue;
     const commit = rec.slice(0, at).trim();
-    for (const token of countTokens(rec.slice(at + 1), o.deny).keys()) messages.push({ commit, token: shown(token) });
+    for (const token of countTokens(rec.slice(at + 1), o.deny).keys()) if (!isPublic(token, true)) messages.push({ commit, token: shown(token) });
   }
   return { gains, messages };
 }
 
+/**
+ * The newest published state HEAD builds on: of every remote's `dev`, `beta` and `main` branch
+ * (the remote's name flips between `origin` and `main` on the owner's Mac), the one with the fewest
+ * commits between it and HEAD. Pinned to `main/dev` before 2026-12-17, the scan grew with every
+ * commit published through beta after dev's last push (1,207 commits, 80 "gains" and commit
+ * messages that were already public and can never be rewritten). Null when there is none.
+ */
+export function publishedBase(repo: string): string | null {
+  const r = spawnSync('git', ['-C', repo, 'for-each-ref', '--format=%(refname:short)', 'refs/remotes'], { encoding: 'utf-8', env: gitEnv() });
+  let best: { ref: string; ahead: number } | null = null;
+  for (const ref of (r.stdout ?? '').split('\n').map((l) => l.trim()).filter((l) => /^[^/]+\/(dev|beta|main)$/.test(l))) {
+    const c = spawnSync('git', ['-C', repo, 'rev-list', '--count', `${ref}..HEAD`], { encoding: 'utf-8', env: gitEnv() });
+    const ahead = Number((c.stdout ?? '').trim());
+    if (c.status !== 0 || !Number.isFinite(ahead)) continue;
+    if (!best || ahead < best.ahead) best = { ref, ahead };
+  }
+  return best?.ref ?? null;
+}
+
 // ─── the real check ─────────────────────────────────────────────────────────
 
-const HOME = homedir();
+// The developer's real home: the run itself has an empty one (tests/setup/run-tmp.ts), and this
+// scan is about what is on THIS machine.
+const HOME = process.env.DREAMCONTEXT_TEST_REAL_HOME ?? homedir();
 const HAS_REGISTRY = existsSync(join(HOME, '.dreamcontext', 'vaults.json'));
-const HAS_BASE = spawnSync('git', ['-C', ROOT, 'rev-parse', '--verify', '--quiet', 'main/dev'], { encoding: 'utf-8', env: gitEnv() }).status === 0;
+const BASE_REF = publishedBase(ROOT);
 
 describe('SG1: no owner data in the repo', () => {
-  it.skipIf(!HAS_REGISTRY || !HAS_BASE)('no file gains a denylisted token against main/dev, and no branch commit message holds one', () => {
-    const base = git(ROOT, ['merge-base', 'main/dev', 'HEAD']).trim();
-    const deny = buildDenylist({ home: HOME, repo: ROOT, store: join(HOME, '.dreamcontext', 'eval-frozen', 'bench-202611'), baseRef: 'main/dev' });
-    const r = scanLeaks({ repo: ROOT, base, range: 'main/dev..HEAD', deny });
-    expect(r.gains, 'files that gained a denylisted token').toEqual([]);
-    expect(r.messages, 'commit messages that hold a denylisted token').toEqual([]);
+  it.skipIf(!HAS_REGISTRY || !BASE_REF)('no file gains a denylisted token against the newest published branch, and no branch commit message holds one', () => {
+    const ref = BASE_REF!;
+    const base = git(ROOT, ['merge-base', ref, 'HEAD']).trim();
+    const deny = buildDenylist({ home: HOME, repo: ROOT, store: join(HOME, '.dreamcontext', 'eval-frozen', 'bench-202611'), baseRef: ref });
+    const r = scanLeaks({ repo: ROOT, base, range: `${ref}..HEAD`, deny, publicRef: ref });
+    expect(r.gains, `files that gained a denylisted token against ${ref}`).toEqual([]);
+    expect(r.messages, `commit messages in ${ref}..HEAD that hold a denylisted token`).toEqual([]);
   }, 120_000);
 
-  if (!HAS_REGISTRY || !HAS_BASE) {
+  if (!HAS_REGISTRY || !BASE_REF) {
     it('says why the real check was skipped', () => {
       // eslint-disable-next-line no-console
-      console.warn(`[memory-bench-leak] skipped the real scan: ${!HAS_REGISTRY ? 'no ~/.dreamcontext/vaults.json on this machine' : 'no main/dev ref in this checkout'}`);
+      console.warn(`[memory-bench-leak] skipped the real scan: ${!HAS_REGISTRY ? 'no ~/.dreamcontext/vaults.json on this machine' : 'no published dev, beta or main branch of a remote in this checkout'}`);
       expect(true).toBe(true);
     });
   }
@@ -313,6 +363,14 @@ describe('SG1 scanner proof', () => {
     expect(r).toEqual({ gains: [], messages: [] });
   });
 
+  it('a phone number counts, a digit run inside a sha does not', () => {
+    // Built from parts so this test file itself never holds a number of that shape.
+    const local = ['0', '532 ', '123 ', '45 ', '67'].join('');
+    expect(`call ${local} today`.match(TR_MOBILE)).toHaveLength(1);
+    expect(['+', '90 ', '532 ', '123 ', '45 ', '67'].join('').match(TR_MOBILE)).toHaveLength(1);
+    expect("'e7641fb6b05206882783f265f4ead04a'".match(TR_MOBILE)).toBeNull();
+  });
+
   it('fails on a planted name in a file, committed or only in the working tree', () => {
     const b = base();
     writeFileSync(join(repo, 'clean.md'), 'Ask zorbaville about it.\n');
@@ -333,6 +391,27 @@ describe('SG1 scanner proof', () => {
     const b = base();
     writeFileSync(join(repo, 'clean.md'), 'Zorbavilleish is another word.\n');
     expect(scanLeaks({ repo, base: b, range: `${b}..HEAD`, deny }).gains).toEqual([]);
+  });
+
+  it('with publicRef: a message naming a name the published tree shows passes, a file still may not gain it, a private name still fails', () => {
+    const b = base();
+    writeFileSync(join(repo, 'clean.md'), 'A neutral change.\n');
+    commit('merge the zorbaville branch');
+    const deny2: Denylist = { ...deny, words: ['Zorbaville', 'Quillbury'] };
+    expect(scanLeaks({ repo, base: b, range: `${b}..HEAD`, deny: deny2, publicRef: b }).messages).toEqual([]);
+    writeFileSync(join(repo, 'clean.md'), 'Another neutral change.\n');
+    const sha = commit('ask quillbury');
+    expect(scanLeaks({ repo, base: b, range: `${b}..HEAD`, deny: deny2, publicRef: b }).messages).toEqual([{ commit: sha, token: 'word:Quillbury' }]);
+    writeFileSync(join(repo, 'clean.md'), 'Ask Zorbaville.\n');
+    expect(scanLeaks({ repo, base: b, range: `${b}..HEAD`, deny: deny2, publicRef: b }).gains).toEqual([{ file: 'clean.md', token: 'word:Zorbaville', base: 0, head: 1 }]);
+  });
+
+  it('with publicRef: a case line the published tree holds inside a quoted string is no gain', () => {
+    writeFileSync(join(repo, 'prompt.ts'), "export const P = 'the parcel for the blue warehouse never came' + ' twice';\n");
+    const b = commit('product prompt');
+    writeFileSync(join(repo, 'copy.ts'), "const Q = 'the parcel for the blue warehouse never came';\n");
+    expect(scanLeaks({ repo, base: b, range: `${b}..HEAD`, deny, publicRef: b }).gains).toEqual([]);
+    expect(scanLeaks({ repo, base: b, range: `${b}..HEAD`, deny }).gains.map((g) => g.token)).toEqual(['a case line (44 chars)']);
   });
 
   it('fails on a planted name in a commit message', () => {

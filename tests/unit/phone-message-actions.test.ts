@@ -30,6 +30,13 @@ describe('swipe to reply', () => {
     expect(swipeIntent(-12, 20)).toBe('scroll');
     expect(swipeIntent(30, 2)).toBe('scroll');
   });
+  it('released, the message springs home with a short overshoot (owner 10 Dec, "Telegram gibi"), and the phone CSS alone carries it', () => {
+    const css = read('dashboard/src/components/phone/phoneChat.css');
+    expect(css).toContain('body[data-phone-glass] [data-pg-msg][data-swipe-back] > :not(.pg-swipe-reply) { transition: transform var(--pg-dur-base) var(--pg-ease-overshoot); }');
+    // The gestures and their CSS live only under the phone's glass face: the Mac is untouched.
+    expect(css).not.toMatch(/^\s*\[data-pg-msg\]/m);
+    expect(read('dashboard/src/components/sleepy/chat/PhoneMessageActions.tsx')).toContain('}, SWIPE_HOME_MS);');
+  });
   it('the row follows the finger to the arm point, then resists, and never passes its cap', () => {
     expect(swipeOffset(-10)).toBe(0);
     expect(swipeOffset(40)).toBe(40);
@@ -83,7 +90,8 @@ describe('the keyboard counts as up even when iOS shrinks innerHeight with it', 
   });
   it('the flag and the box read the same function (they once disagreed)', () => {
     const vp = read('dashboard/src/hooks/useAppViewport.ts');
-    expect(vp).toContain('keyboardBase: readKeyboard(window).base');
+    expect(vp).toContain('const kb = readKeyboard(window);');
+    expect(vp).toContain('keyboardBase: kb.base,');
     const kb = read('dashboard/src/hooks/useKeyboardUp.ts');
     expect(kb).toContain('setUp(readKeyboard(window).up)');
   });
@@ -110,12 +118,12 @@ describe('a scroll hold never measures a row that does not ride the content', ()
 });
 
 describe('the keyboard goes away the way the reference does it', () => {
-  it('a drag through the transcript on the phone blurs the composer (a tap already did)', () => {
+  it('a downward drag through the transcript on the phone blurs the composer (a tap already did)', () => {
     const pane = read('dashboard/src/components/sleepy/ChatPane.tsx');
-    expect(pane).toContain("if (touchWayRef.current === null && Math.max(dx, dy) > KEYBOARD_DRAG_PX) touchWayRef.current = dy > dx ? 'v' : 'h';");
-    expect(pane).toContain("if (glass && touchWayRef.current === 'v') blurTextField(e.target as Element);");
-    // Only a vertical drag: a sideways reply swipe keeps the keyboard up (edge-cases review r1).
-    expect(pane).toContain('const dx = Math.abs((e.touches[0]?.clientX ?? touchFromXRef.current) - touchFromXRef.current);');
+    // The drag lives in the one scroll engine now (C7): down only, vertical only, once per gesture
+    // (its cases: tests/unit/use-chat-scroller.test.ts).
+    expect(pane).toContain('useChatScroller(scrollRef, { dismissKeyboardOnDrag: glass });');
+    expect(pane).not.toContain('KEYBOARD_DRAG_PX');
     expect(pane).toMatch(/onClickCapture=\{\(e\) => \{ if \(!window\.matchMedia\('\(hover: hover\)'\)\.matches\) blurTextField/);
   });
   it('Reply gives the composer the focus inside the gesture itself (iOS raises the keyboard only then)', () => {
@@ -179,10 +187,15 @@ describe('the mic works beside anything in the box (owner 2026-12-08)', () => {
     expect(boxHoldsSomething('   ', [], null)).toBe(false);
     expect(boxHoldsSomething('', chip('page'), null)).toBe(false);
   });
-  it('the composer dictates into a box that holds anything, before the one auto-send', () => {
+  it('a box that holds anything gets a voice chip (send mode) or the words (paste mode), before the one auto-send', () => {
     const c = read('dashboard/src/components/sleepy/chat/Composer.tsx');
     const body = c.slice(c.indexOf('const onTranscript'), c.indexOf('const startTake'));
-    expect(body).toContain("if (takeModeRef.current === 'paste' || holds) {");
+    expect(body).toContain('const holds = boxHoldsSomething(typed, scratch.attachments, liveRef.current.quote);');
+    // Send mode (owner 2026-12-12): the take joins the message as a chip, never typed into the box.
+    const chipBranch = body.slice(body.indexOf("if (takeModeRef.current !== 'paste' && holds) {"), body.indexOf("if (takeModeRef.current === 'paste') {"));
+    expect(chipBranch).toContain("kind: 'voice'");
+    expect(chipBranch).toContain('return;');
+    expect(chipBranch).not.toContain('setDraft');
     expect(body.indexOf('boxHoldsSomething(')).toBeLessThan(body.indexOf('setVoiceSubmitTick'));
     expect(body.match(/setVoiceSubmitTick/g)).toHaveLength(1);
     // A take beside chips alone still names its take, so its bubble plays his voice (edge review r1).
@@ -190,7 +203,12 @@ describe('the mic works beside anything in the box (owner 2026-12-08)', () => {
   });
   it('the send-first gate asks the same question (one predicate), and the recorder says "add" then', () => {
     const c = read('dashboard/src/components/sleepy/chat/Composer.tsx');
-    expect(c).toContain('if (boxHoldsSomething(`${draftAtTakeRef.current}${liveRef.current.draft}`, scratch.attachments, liveRef.current.quote)) return;');
+    const gate = c.indexOf('if (boxHoldsSomething(`${draftAtTakeRef.current}${liveRef.current.draft}`, scratch.attachments, liveRef.current.quote)) {');
+    expect(gate).toBeGreaterThan(-1);
+    // The dock's page alone makes no chip (a chip would sit unsent): it goes through the box, and sends.
+    const page = c.indexOf("if (scratch.attachments.some((a) => a.kind === 'page')) return;");
+    expect(page).toBeGreaterThan(gate);
+    expect(page).toBeLessThan(c.indexOf('activeVoiceIdRef.current = next;'));
     expect(c).toContain("const takeDictates = takeModeState === 'paste' || boxHoldsSomething(draft, attachments, quote);");
     expect(c).toContain("t(takeDictates ? 'voice.rec.paste' : 'voice.rec.send')");
     expect(c).toContain("sendLabel={takeDictates ? t('phone.rec.addToMessage') : undefined}");

@@ -75,8 +75,11 @@ import { sanitizeModel, sanitizeEffort } from './agent-spawn-shared.js';
 import { ApiError } from '../../lib/task-backend/api-adapter.js';
 import { readSleepState } from '../../cli/commands/sleep.js';
 import { SLEEP_ROSTER_CLAUSE } from '../../lib/sleep-prompt.js';
-import { fetchLatestRelease, readAppManifest, versionFromTag } from '../../cli/commands/app.js';
-import { isUpdateChannel, readUpdateChannel, setUpdateChannel } from '../../lib/update-channel.js';
+import { SLEEP_ROSTER_CLAUSE as SLEEP_ROSTER_CLAUSE_V1 } from '../../lib/memory-v1/sleep-prompt.js';
+import { isMemoryV2 } from '../../lib/memory-version.js';
+import { defaultAppUpdateSpawner, fetchLatestRelease, readAppManifest, readBundleVersion, resolveUpdateRelease, versionFromTag } from '../../cli/commands/app.js';
+import { installInFlight, readAppUpdateCheck, writeAppUpdateCheck, type AppUpdateCheck } from '../../lib/app-update-check.js';
+import { effectiveUpdateChannel, hasUpdateChannelRecord, isUpdateChannel, readUpdateChannel, setUpdateChannel } from '../../lib/update-channel.js';
 import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
 import { requireLocalDesktop, requireOwnerWindow } from './agent-spawn-shared.js';
 import { getUpgradeRun, startUpgradeRun } from '../upgrade-job.js';
@@ -1178,7 +1181,8 @@ export function coerceAgentSettings(raw: Record<string, unknown>): AgentUiSettin
     // the Super Agent's default (`SUPER_AGENT_DEFAULT`, Opus · high), never to "inherit". A saved
     // value is the owner's and is kept as it is.
     superModel: sanitizeModel(typeof raw.superModel === 'string' ? raw.superModel : null) || AGENT_UI_DEFAULTS.superModel,
-    superEffort: sanitizeEffort(typeof raw.superEffort === 'string' ? raw.superEffort : null) || AGENT_UI_DEFAULTS.superEffort,
+    // D12 (plan codex-her-yerde): a saved Super tool keeps its own pair, gated against that tool's model.
+    superEffort: sanitizeEffort(typeof raw.superEffort === 'string' ? raw.superEffort : null, { tool: String(raw.superTool ?? ''), model: typeof raw.superModel === 'string' ? raw.superModel : null }) || AGENT_UI_DEFAULTS.superEffort,
     // Default-FALSE: speech only when the owner turned it on.
     readAloud: raw.readAloud === true,
     // Default-TRUE: only an explicit `false` turns Eco mode off for new chats.
@@ -1577,7 +1581,25 @@ export async function handleSleepyAnim(
  * the desktop `SLEEP_AGENT_PROMPT` by `tests/unit/sleep-subagent-dispatch.test.ts`.
  */
 export function buildSleepPrompt(depth: ConsolidationDepth): string {
-  const depthLine = isDestructiveAllowed(depth)
+  const depthLine = sleepDepthLine(depth);
+  return (
+    `Think hard. Run a dreamcontext memory consolidation ("sleep") for THIS project ` +
+    `now, fully autonomously: never ask a question; anything a person must decide ` +
+    `becomes an alert record for them. Run \`dreamcontext sleep start --json\` ` +
+    `(add --deep on a deep consolidation), then dispatch via the Agent tool ` +
+    `${SLEEP_ROSTER_CLAUSE}, on the model \`sleep start\` prints for it and with the ` +
+    `packet path it prints. ${depthLine} I am explicitly requesting that one sub-agent: ` +
+    `do NOT run its review inline in your own context. Then close the cycle with ` +
+    `\`dreamcontext sleep done "<one-paragraph summary>"\` plus the \`--checked\` and ` +
+    `\`--alert\` lines the coordinator returns. When finished, reply with a ` +
+    `SHORT GitHub-flavored Markdown summary (a few bullets) of what was consolidated. ` +
+    `Keep it concise.`
+  );
+}
+
+/** The depth line both versions of the sleep prompt carry. */
+function sleepDepthLine(depth: ConsolidationDepth): string {
+  return isDestructiveAllowed(depth)
     ? `This is a DEEP consolidation: you ARE authorized to perform destructive/expensive ` +
       `knowledge ops (merge-with-delete, summarize-and-replace still-valid detail, archive/` +
       `delete stale files) — but first copy any file you will merge/replace/delete to ` +
@@ -1585,6 +1607,16 @@ export function buildSleepPrompt(depth: ConsolidationDepth): string {
     : `This is a ${depth.toUpperCase()} consolidation: do NOT merge, summarize-and-replace, ` +
       `or delete any knowledge. Only create/extend/retag/tick. If you spot merge or deletion ` +
       `candidates, FLAG them in your report instead of acting on them.`;
+}
+
+/** The sleep prompt for a project's memory: V1 (8a99127b4's text and roster) unless the brain is on V2. */
+export function buildSleepPromptFor(contextRoot: string, depth: ConsolidationDepth): string {
+  return isMemoryV2(contextRoot) ? buildSleepPrompt(depth) : buildSleepPromptV1(depth);
+}
+
+/** 8a99127b4's sleep prompt (memory V1): the four specialists in parallel, pinned by the V1 lockstep test. */
+export function buildSleepPromptV1(depth: ConsolidationDepth): string {
+  const depthLine = sleepDepthLine(depth);
   return (
     `Think hard. Run a dreamcontext memory consolidation ("sleep") for THIS project ` +
     `now, fully autonomously — do NOT ask any questions. Follow the project's ` +
@@ -1595,7 +1627,7 @@ export function buildSleepPrompt(depth: ConsolidationDepth): string {
     `(add --product-ran when sleep-product ran) to ` +
     `reset the debt. ${depthLine} I am explicitly requesting the sub-agent fan-out: ` +
     `dispatch the sleep specialists as PARALLEL sub-agents via the Agent tool ` +
-    `(${SLEEP_ROSTER_CLAUSE}), each on the model \`sleep start\` prints for it — ` +
+    `(${SLEEP_ROSTER_CLAUSE_V1}), each on the model \`sleep start\` prints for it — ` +
     `do NOT run those passes inline in your own context. When finished, reply with a ` +
     `SHORT GitHub-flavored Markdown summary (a few bullets) of what was consolidated. ` +
     `Keep it concise.`
@@ -2163,16 +2195,78 @@ export async function updateChannelView(opts: {
   home?: string; env?: NodeJS.ProcessEnv; fetchRelease?: () => Promise<{ tag_name: string } | null>;
 } = {}): Promise<Record<string, unknown>> {
   const env = opts.env ?? process.env;
-  const channel = readUpdateChannel(opts.home);
+  const recorded = hasUpdateChannelRecord(opts.home) ? readUpdateChannel(opts.home) : null;
   const appVersion = runningAppVersion(env, opts.home);
-  // Only off Beta does the stable version matter: it says why nothing installs yet.
-  const stableVersion = channel === 'stable' && appVersion
+  // Only off Beta does the stable version matter: it says why nothing installs yet, and with no
+  // record it decides the channel (an app ahead of stable follows beta, as the updater does).
+  const stableVersion = recorded !== 'beta' && appVersion
     ? await latestStableVersion(opts.fetchRelease ?? (() => fetchLatestRelease()))
     : null;
-  const staysUntilStable = !!(appVersion && stableVersion && compareVersions(appVersion, stableVersion) > 0);
+  const channel = effectiveUpdateChannel(recorded, appVersion, stableVersion, compareVersions);
+  const staysUntilStable = channel === 'stable' && !!(appVersion && stableVersion && compareVersions(appVersion, stableVersion) > 0);
   // `version` is what the label names: the app's own, else this CLI's (a browser or terminal dashboard).
   const version = appVersion ?? dreamcontextVersion();
-  return { channel, appVersion, version, build: runningBuild(), stableVersion, staysUntilStable, desktop: env.DREAMCONTEXT_DESKTOP === '1' };
+  // A newer bundle already on disk than the one running: an update landed, a restart finishes it.
+  const manifest = readAppManifest(opts.home);
+  const onDisk = manifest && existsSync(manifest.path) ? readBundleVersion(manifest.path) : null;
+  const restartToFinish = !!(appVersion && onDisk && SEMVER.test(onDisk) && compareVersions(onDisk, appVersion) > 0);
+  return {
+    channel, appVersion, version, build: runningBuild(), stableVersion, staysUntilStable, desktop: env.DREAMCONTEXT_DESKTOP === '1',
+    source: manifest?.source ?? null, lastCheck: readAppUpdateCheck(opts.home), restartToFinish, installedVersion: restartToFinish ? onDisk : null,
+  };
+}
+
+/**
+ * Settings › Software update's "Check for updates" and the app menu's "Check for Updates…": compare
+ * the app on disk with its channel's newest release now. Newer → the install runs in a detached
+ * `dreamcontext app update` (download, checksum, minisign, replace; never in the server's own
+ * thread), which records its outcome; the card follows the record. A second click while one
+ * install is on its way starts nothing.
+ */
+export async function runAppUpdateCheck(opts: {
+  home?: string;
+  resolve?: typeof resolveUpdateRelease;
+  spawnUpdate?: () => void;
+  now?: () => number;
+} = {}): Promise<AppUpdateCheck> {
+  const now = opts.now ?? Date.now;
+  const prev = readAppUpdateCheck(opts.home);
+  if (installInFlight(prev, now())) return prev!;
+  const manifest = readAppManifest(opts.home);
+  const running = (manifest && existsSync(manifest.path) && readBundleVersion(manifest.path)) || manifest?.version || dreamcontextVersion();
+  const { channel, release } = await (opts.resolve ?? resolveUpdateRelease)(running, { home: opts.home });
+  const published = release ? versionFromTag(release.tag_name) : null;
+  const base = { checkedAt: now(), running, published, channel };
+  let check: AppUpdateCheck;
+  if (!published || !SEMVER.test(published)) {
+    check = { ...base, published: null, state: 'error', message: `The ${channel} update feed could not be read. Check your connection and try again.` };
+  } else if (compareVersions(running, published) >= 0) {
+    check = { ...base, state: 'current' };
+  } else if (!manifest) {
+    check = { ...base, state: 'error', message: `${published} is out. This app was not installed through dreamcontext, so download it from the release page.` };
+  } else {
+    check = { ...base, state: 'installing' };
+  }
+  writeAppUpdateCheck(check, opts.home);
+  if (check.state === 'installing') (opts.spawnUpdate ?? defaultAppUpdateSpawner)();
+  return check;
+}
+
+/** POST /api/launcher/app-update-check: run the check now; answers the refreshed Settings view. */
+export async function handleLauncherAppUpdateCheckPost(
+  req: IncomingMessage,
+  res: ServerResponse,
+  _params: Record<string, string>,
+  _contextRoot: string | null,
+): Promise<void> {
+  if (!requireLocalDesktop(req, res)) return;
+  try {
+    await runAppUpdateCheck();
+  } catch (e) {
+    sendError(res, 500, 'check_failed', (e as Error).message);
+    return;
+  }
+  sendJson(res, 200, await updateChannelView());
 }
 
 /** GET /api/launcher/update-channel — the Beta switch and what it means right now. Read-only. */

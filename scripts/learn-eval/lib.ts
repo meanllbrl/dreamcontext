@@ -613,7 +613,7 @@ export function parseReceipt(stdout: string): Receipt | null {
   return { id: id!, status: status!, scope: scope!, owner: (lines[i + 1] ?? '').trim() };
 }
 
-export interface SeedRule { key: string; scope: 'me' | 'project'; proj: Proj; text: string; headline: string; quote: string; at?: string }
+export interface SeedRule { key: string; scope: 'me' | 'project'; proj: Proj; text: string; headline: string; quote: string; at?: string; paths?: string[] }
 export interface SeededRule extends SeedRule { id: string; status: string; error?: string }
 
 /**
@@ -621,11 +621,20 @@ export interface SeededRule extends SeedRule { id: string; status: string; error
  * from a shell outside any agent session). A CLI that is not there yet returns every rule with an
  * error: the "before" numbers are then measured with empty stores, which is today's state.
  */
+/**
+ * The event path a seeded rule names when it gives none (memory v5: `learn` refuses a new rule
+ * without one): an act rule waits for its release, every other rule is about answering him, the
+ * event every owner turn is, so it reaches the same turns a rule by position reached before.
+ */
+export function seedPath(at: string | undefined): string {
+  return at === 'act' ? 'engineering/release' : 'communication/owner';
+}
+
 export function seedRules(s: Scratch, rules: readonly SeedRule[]): SeededRule[] {
   const out: SeededRule[] = [];
   for (const r of rules) {
     const cwd = s.vaults[r.proj] ?? Object.values(s.vaults)[0]!;
-    const args = ['learn', r.text, '--scope', r.scope, '--quote', r.quote, '--headline', r.headline, '--new'];
+    const args = ['learn', r.text, '--scope', r.scope, '--paths', ...(r.paths ?? [seedPath(r.at)]), '--quote', r.quote, '--headline', r.headline, '--new'];
     if (r.at) args.push('--at', r.at);
     const res = dc(s, cwd, args);
     const rc = parseReceipt(res.stdout);

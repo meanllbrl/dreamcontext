@@ -49,6 +49,8 @@ export interface FeedAuthor {
   name: string;
   /** A run's agent slug (the agent its automation calls); absent otherwise and from an older server. */
   agent?: string;
+  /** A run's agent is a global agent (its own posts are kind `global`); absent: a member, or an older server. */
+  agentGlobal?: true;
   /** Its face, the one the Team page draws (absent for the Super, and from an older server). */
   face?: AgentFace;
   /** Its photo: the agent slug `/api/agents/:slug/photo` serves and the file's stamp. */
@@ -102,7 +104,7 @@ export interface FeedPost {
   replies: (FeedReply | FeedHidden)[];
   handed: (FeedHanded | FeedHidden)[];
   /** His own words and a run's later agent entries under the post (counted with replies). */
-  said?: { kind: 'owner' | 'agent'; at: string }[];
+  said?: { kind: 'owner' | 'agent'; at: string; text?: string }[];
   last: string;
   lastId: string;
   run?: { slug: string; runId: string };
@@ -195,9 +197,10 @@ export function targetsPath(ref: string): string {
 
 export type Translate = (key: string) => string;
 
-/** "Report", "Announcement", "Needs your yes", "Routine" (owner-facing, translated). */
+/** The one kind a post names under it: "Needs your yes" (it asks him something). "Report",
+ *  "Announcement" and "Routine" say nothing he can act on: no label (owner review, 16 Dec). */
 export function kindLabel(kind: ThreadPostKind | null, t: Translate): string | null {
-  if (!kind) return null;
+  if (kind !== 'needs-yes') return null;
   return t(`threads.kind.${kind}`);
 }
 
@@ -323,8 +326,12 @@ export type StreamItem =
  * The feed as Slack draws a channel: oldest at the top and newest at the bottom (format
  * decision, 5 Dec), a day divider at each new day, and ONE red "New" line above the first unread
  * post. The server answers newest first, so this reverses.
+ *
+ * `newRef` pins the "New" line above that post (the feed holds it where it was when he opened
+ * Threads, so rows going read as he sees them never move it under him); undefined: above the
+ * first unread post; null: no line.
  */
-export function streamItems(posts: readonly FeedPost[], now: Date, t: Translate, locale = 'en'): StreamItem[] {
+export function streamItems(posts: readonly FeedPost[], now: Date, t: Translate, locale = 'en', newRef?: string | null): StreamItem[] {
   const ordered = [...posts].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   const out: StreamItem[] = [];
   let lastDay = '';
@@ -335,13 +342,38 @@ export function streamItems(posts: readonly FeedPost[], now: Date, t: Translate,
       out.push({ kind: 'day', key: `day:${day}`, label: dayLabel(post.at, now, t, locale) });
       lastDay = day;
     }
-    if (post.unread && !newDrawn) {
+    if (!newDrawn && (newRef === undefined ? post.unread : post.ref === newRef)) {
       out.push({ kind: 'new', key: 'new' });
       newDrawn = true;
     }
     out.push({ kind: 'post', key: post.ref, post });
   }
   return out;
+}
+
+/** The oldest unread post's ref (where the "New" line goes), or null. */
+export function firstUnreadRef(posts: readonly FeedPost[]): string | null {
+  let best: FeedPost | null = null;
+  for (const p of posts) if (p.unread && (!best || p.at < best.at)) best = p;
+  return best ? best.ref : null;
+}
+
+/** What the feed's seen-tracker watches: every unread row's ref and newest entry, in one string
+ *  that changes exactly when that set does. */
+export function unreadSignature(posts: readonly FeedPost[]): string {
+  return posts.filter((p) => p.unread).map((p) => `${p.ref}@${p.lastId}`).sort().join('|');
+}
+
+/**
+ * An Unreads-only list keeps the rows he already saw in this view (now read) until he leaves
+ * it, so a post never vanishes from under his eyes when its read mark lands (pure). `held` is
+ * every post this view has drawn; `seen` the refs it counted as seen.
+ */
+export function withSeenHeld(posts: readonly FeedPost[], held: ReadonlyMap<string, FeedPost>, seen: ReadonlySet<string>): FeedPost[] {
+  const have = new Set(posts.map((p) => p.ref));
+  const extra: FeedPost[] = [];
+  for (const [ref, p] of held) if (!have.has(ref) && seen.has(ref)) extra.push({ ...p, unread: false });
+  return extra.length > 0 ? [...posts, ...extra] : [...posts];
 }
 
 // ─── Replies under a post (the feed's footer) ───────────────────────────────
@@ -383,8 +415,8 @@ export function targetName(target: string, targets: readonly ThreadTarget[] = []
 }
 
 /**
- * "Handed to Super Agent · Tilki as a job · on it 14:02 · answered 14:20" (criterion 8). Each
- * state event is one part with its own time; a refusal carries its line ("refused: Tilki's Super
+ * "Handed to Super Agent · Harbor as a job · on it 14:02 · answered 14:20" (criterion 8). Each
+ * state event is one part with its own time; a refusal carries its line ("refused: Harbor's Super
  * Agent is off").
  */
 export function handedLine(h: FeedHanded, t: Translate, targets: readonly ThreadTarget[] = []): string {
@@ -411,7 +443,7 @@ export interface MentionRow {
   reason?: string;
   kind: TargetKind;
   name: string;
-  /** How a posted message draws this mention (drawing 3): "Super Agent · Tilki", "Doc". */
+  /** How a posted message draws this mention (drawing 3): "Super Agent · Harbor", "Doc". */
   display: string;
   /** The project it belongs to (a Super's, a member's), null for a global agent with none. */
   project?: string | null;
@@ -432,8 +464,8 @@ const GROUP_ORDER: Record<TargetGroup, number> = { thread: 0, super: 1, team: 2,
 /**
  * The targets as the Composer's mention rows, ordered, each with a unique token. A Super is
  * `@SuperAgent-<project>`, a member `@<name>` (with `-<project>` only when two share a name), a
- * global agent `@<name>`. `where` is the line under it: "Tilki's Super Agent · wakes even when
- * Tilki is closed", "Release checks · dreamcontext team", "Global team, runs in <project>".
+ * global agent `@<name>`. `where` is the line under it: "Harbor's Super Agent · wakes even when
+ * Harbor is closed", "Release checks · dreamcontext team", "Global team, runs in <project>".
  */
 export function mentionRows(targets: readonly ThreadTarget[], t: Translate, near: MentionNear = {}): MentionRow[] {
   const sorted = [...targets].sort((a, b) => GROUP_ORDER[a.group] - GROUP_ORDER[b.group]);
@@ -639,6 +671,51 @@ export function fileCard(path: string): { name: string; type: string } {
   return { name, type: known[ext] ?? (ext ? ext.toUpperCase() : 'File') };
 }
 
+/**
+ * A file a post names, as the path its OWN project's viewers read (project-root relative, the
+ * notation chat chips use). A post's attachment is stored brain-relative (`handoff.cleanFiles`:
+ * `automations/output/x.mp4`) or already with `_dream_context/` in front; a path in the body is
+ * written project-relative like in chat. `fromBody` says which: an attachment always lives in
+ * the brain, a body path only when it says so. Containment is the server's: the file routes read
+ * inside that project's folder only (lexical + realpath, no symlink out).
+ */
+export function threadFilePath(path: string, fromBody = false): string {
+  const p = path.trim().replace(/^\.\//, '');
+  if (fromBody || p.startsWith('_dream_context/') || p.startsWith('/') || p.startsWith('~')) return p;
+  return `_dream_context/${p}`;
+}
+
+/** Where the Threads widget sends a tap (threads-widget T5): one post, or the feed with Unreads on. */
+export type ThreadsTarget = { kind: 'post'; ref: string } | { kind: 'unread' };
+
+const POST_STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const POST_AUTHOR = /^(_super|_owner|[a-z0-9](?:[a-z0-9]|-(?!-))*)$/;
+
+/** A post ref's shape, `<project>:<author>:<ISO stamp>` (src/lib/threads/ref-shape.ts), no store. */
+export function isPostRefShape(ref: unknown): ref is string {
+  if (typeof ref !== 'string' || ref.length > 400 || /[\n\r\0]/.test(ref)) return false;
+  const a = ref.indexOf(':');
+  const b = a > 0 ? ref.indexOf(':', a + 1) : -1;
+  if (a <= 0 || b <= a + 1) return false;
+  const vault = ref.slice(0, a);
+  const author = ref.slice(a + 1, b);
+  const id = ref.slice(b + 1);
+  return vault === vault.trim() && POST_AUTHOR.test(author) && !author.endsWith('-') && POST_STAMP.test(id) && !Number.isNaN(Date.parse(id));
+}
+
+/**
+ * The target a Home Screen tap put in the address (`#threads/post/<encoded ref>` or
+ * `#threads/unread`), or null. A ref that is not a ref's shape opens Unreads, never a guess.
+ */
+export function threadsTargetFromHash(hash: string): ThreadsTarget | null {
+  if (hash === '#threads/unread') return { kind: 'unread' };
+  const m = /^#threads\/post\/([A-Za-z0-9%._~!*'()-]{1,1200})$/.exec(hash);
+  if (!m) return null;
+  let ref: string;
+  try { ref = decodeURIComponent(m[1]); } catch { return { kind: 'unread' }; }
+  return isPostRefShape(ref) ? { kind: 'post', ref } : { kind: 'unread' };
+}
+
 /** The phone's stacked steps (390 px, telefon A): the feed (its channels a chip strip on top, no
  *  channel screen of their own), or one thread. */
 export type PhoneStep = 'feed' | 'thread';
@@ -747,8 +824,8 @@ export function rowsAsPeerMentions(rows: readonly MentionRow[]): PeerMention[] {
     vault: r.token,
     agent: r.target,
     whatItIs: r.where,
-    // Found by the agent's name and its project as well as its token: "@doc" finds "Doc", "@til"
-    // a Tilki row.
+    // Found by the agent's name and its project as well as its token: "@doc" finds "Doc", "@har"
+    // a Harbor row.
     aliases: [r.name, ...(r.project ? [r.project] : []), ...(r.kind === 'super' ? [r.where] : [])],
   }));
 }
@@ -826,4 +903,32 @@ export function ownerWentState(went: OwnerWent): 'refused' | 'answered' | 'queue
  *  line or a hidden one. */
 export function threadsReplyCount(lines: readonly ThreadsLine[]): number {
   return lines.filter((l) => l.kind === 'owner' || l.kind === 'agent' || l.kind === 'reply').length;
+}
+
+/** Is the feed in front of him, so a row on screen counts as seen (pure)? Not while Threads is in
+ *  the background, a phone thread is laid over the feed, or a desktop window at most
+ *  {@link THREAD_OVERLAY_PX} wide shows the open thread over it (threads.css). */
+export const THREAD_OVERLAY_PX = 900;
+export function feedInFront(v: { shown: boolean; phone: boolean; step: string; openRef: string | null; narrow: boolean }): boolean {
+  if (!v.shown) return false;
+  if (v.phone) return v.step === 'feed';
+  return !(v.openRef && v.narrow);
+}
+
+/** Does this render open a new Threads view (pure)? Threads came to the front, or he pressed it
+ *  again while it was there (`nonce`): the feed's "New" line and held rows start fresh. */
+export function isNewView(prev: { shown: boolean; nonce: number }, now: { shown: boolean; nonce: number }): boolean {
+  return now.shown && (!prev.shown || prev.nonce !== now.nonce);
+}
+
+/** The unread summary less the posts that just went read (pure; the refetch brings the server's). */
+export function withSeenCounted(u: UnreadSummary | undefined, went: readonly { channel: string | null }[]): UnreadSummary | undefined {
+  if (!u) return u;
+  const per = new Map<string, number>();
+  for (const w of went) if (w.channel) per.set(w.channel, (per.get(w.channel) ?? 0) + 1);
+  return {
+    ...u,
+    count: Math.max(0, u.count - went.length),
+    channels: u.channels.map((c) => (per.has(c.id) ? { ...c, unread: Math.max(0, c.unread - (per.get(c.id) ?? 0)) } : c)),
+  };
 }

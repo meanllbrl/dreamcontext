@@ -32,10 +32,23 @@ body[data-phone-glass] {
   --pg-primary: var(--color-vivid-purple);
   --pg-on-primary: var(--color-text-on-brand);
   --pg-waiting: var(--mood-waiting);
+  /* The waiting magenta as TEXT (a swatch colour is not thereby a text colour): the asking
+     magenta of the chart scale, darkened for white. 4.20:1 light, 6.20:1 dark on the card. */
+  --pg-waiting-ink: var(--chart-7);
+  /* A tinted pill that carries --pg-primary-ink text: 4.75:1 light, 5.41:1 dark. */
+  --pg-primary-tint: color-mix(in srgb, var(--pg-primary) 12%, transparent);
   --pg-success: var(--color-success);
   --pg-danger: var(--color-error);
   --pg-edge-shadow: inset 0 1px 0 var(--pg-glass-edge), inset 0 0 0 0.5px var(--pg-glass-line), var(--pg-glass-shadow);
 }
+
+/* No double-tap zoom and no two-finger PAGE zoom anywhere on the phone (owner 2026-12-16: a page
+   zoom scaled the viewer and the chat under it apart; Telegram and Claude never zoom their page).
+   touch-action is not inherited and a scroll container resets the chain, so it is set on every
+   element at zero specificity: any rule that names its own touch-action, like the pager's pan-x or
+   the mic's none, still wins. A surface that zooms on its own (the picture viewer, a board) is
+   `none` and does the zoom itself; lib/noPagePinch.ts refuses WebKit's gesture events too. */
+:where(body[data-phone-glass], body[data-phone-glass] *) { touch-action: pan-x pan-y; }
 
 /* The dot stage the glass floats over. */
 body[data-phone-glass] .pg-stage {
@@ -185,7 +198,7 @@ body[data-phone-glass] .pg-filter-chip--lift {
 body[data-phone-glass] .pg-filter-chip--more { padding: 0 10px; color: var(--pg-ink-faint); }
 
 /* The Reorder sheet: one row per project, up and down at the right. */
-body[data-phone-glass] .pg-reorder-sheet { display: flex; flex-direction: column; gap: 16px; padding: 4px 20px calc(env(safe-area-inset-bottom, 0px) + 20px); font-family: var(--font-family-text); }
+body[data-phone-glass] .pg-reorder-sheet { display: flex; flex-direction: column; gap: 16px; padding: 4px 20px 20px; font-family: var(--font-family-text); }
 body[data-phone-glass] .pg-reorder-sheet-top { display: flex; align-items: flex-start; gap: 12px; }
 body[data-phone-glass] .pg-reorder-sheet-top .pg-reorder-sheet-h { flex: 1; min-width: 0; }
 body[data-phone-glass] .pg-reorder-sheet-h { display: flex; flex-direction: column; gap: 4px; }
@@ -197,8 +210,7 @@ body[data-phone-glass] .pg-reorder-list {
   padding: 4px 0;
   border-radius: var(--radius-lg);
   background: var(--color-bg-secondary);
-  max-height: 52vh;
-  overflow-y: auto;
+  /* No scroller of its own: the sheet's body scrolls the whole sheet (PhoneSheet.css). */
 }
 body[data-phone-glass] .pg-reorder-row { display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 0 8px 0 16px; }
 body[data-phone-glass] .pg-reorder-row + .pg-reorder-row { border-top: 0.5px solid var(--pg-line); }
@@ -243,8 +255,12 @@ body[data-phone-glass] .pg-tab-bar {
   pointer-events: none;
   background: linear-gradient(transparent, var(--pg-glass-fade) 70%);
 }
+/* Every item the same width (the widest), so the gliding capsule keeps one size and only moves. */
 body[data-phone-glass] .pg-tab-bar-cap {
-  display: flex;
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
   gap: 2px;
   padding: 4px;
   border-radius: var(--radius-full);
@@ -260,9 +276,9 @@ body[data-phone-glass] .pg-tab-item {
   align-items: center;
   justify-content: center;
   gap: 2px;
-  min-width: 88px;
+  min-width: 80px;
   height: 54px;
-  padding: 0 14px;
+  padding: 0 10px;
   border: 0;
   border-radius: var(--radius-full);
   background: transparent;
@@ -271,6 +287,25 @@ body[data-phone-glass] .pg-tab-item {
   cursor: pointer;
 }
 body[data-phone-glass] .pg-tab-item--on { background: var(--pg-glass-sel); color: var(--pg-primary-ink); }
+/* The selected capsule as one element gliding under the items (owner 2026-12-11): a transform
+   only, the tab deck's 300 ms iOS curve. Once it is placed the item stops drawing its own. */
+body[data-phone-glass] .pg-tab-pill {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 0;
+  border-radius: var(--radius-full);
+  background: var(--pg-glass-sel);
+  pointer-events: none;
+  transition: transform var(--pg-dur-nav) var(--pg-ease-spring);
+}
+body[data-phone-glass] .pg-tab-bar-cap[data-pill] .pg-tab-item { position: relative; }
+body[data-phone-glass] .pg-tab-bar-cap[data-pill] .pg-tab-item--on { background: transparent; }
+body[data-phone-glass] .pg-tab-item { transition: color var(--pg-dur-fade) var(--pg-ease); }
+@media (prefers-reduced-motion: reduce) {
+  body[data-phone-glass] .pg-tab-pill,
+  body[data-phone-glass] .pg-tab-item { transition: none; }
+}
 body[data-phone-glass] .pg-tab-item-i { position: relative; display: grid; }
 body[data-phone-glass] .pg-tab-item-n {
   position: absolute;
@@ -399,6 +434,81 @@ body[data-phone-glass] .pg-notice-a {
   font: 600 13px/1 var(--font-family-text);
   cursor: pointer;
 }
+body[data-phone-glass] .pg-notice-a:disabled { opacity: 0.6; cursor: default; }
+/* The notifications ask floats over the page (WindowChrome): solid, as the sheets are, so the
+   list under it never reads through the glass. */
+body[data-phone-glass] .pg-push-ask .pg-notice { background: var(--color-bg-elevated); }
+body[data-phone-glass] .pg-notice-x {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  margin-left: -4px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--pg-ink-muted);
+  cursor: pointer;
+}
+
+/* ─── PhoneInAppBanner (a notice while the app is in front, owner 2026-12-11) ───
+   The Mac notch's pill on the phone ("uygulamada notch gibi gelsin"): the notch's own palette
+   (`surface-night surface-notch`, tokens.css: the housing black, its hairline) in BOTH themes,
+   compact and centred, grown out of the Dynamic Island just above it (a web app cannot draw
+   inside it): who, and one line. */
+body[data-phone-glass] .pg-inapp {
+  position: fixed;
+  z-index: 1000;
+  top: calc(env(safe-area-inset-top, 0px) + 4px);
+  left: 0;
+  right: 0;
+  width: fit-content;
+  min-width: 180px;
+  max-width: calc(100% - 24px);
+  margin: 0 auto;
+  transform-origin: 50% 0;
+  animation: pg-inapp-in var(--pg-dur-pop-in) var(--pg-ease-overshoot) both;
+  transition: transform var(--pg-dur-fast) var(--pg-ease);
+}
+body[data-phone-glass] .pg-inapp--leaving { animation: pg-inapp-out var(--pg-dur-fade) var(--pg-ease-pop-out) both; }
+/* Out of the island and back into it: narrow and high first, as the notch grows out of the pill. */
+@keyframes pg-inapp-in { from { transform: translateY(-28px) scaleX(0.55) scaleY(0.6); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes pg-inapp-out { to { transform: translateY(-28px) scaleX(0.55) scaleY(0.6); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  body[data-phone-glass] .pg-inapp, body[data-phone-glass] .pg-inapp--leaving { animation-duration: 1ms; }
+}
+body[data-phone-glass] .pg-inapp-b {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 14px 7px 7px;
+  border: 1px solid var(--notch-edge);
+  border-radius: var(--radius-full);
+  background: var(--notch-surface);
+  box-shadow: var(--pg-glass-shadow);
+  font-family: var(--font-family-text);
+  text-align: left;
+  color: var(--color-text);
+  cursor: pointer;
+  touch-action: none;
+}
+body[data-phone-glass] .pg-inapp-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+body[data-phone-glass] .pg-inapp-t b { font-size: 13px; line-height: 17px; font-weight: 600; color: var(--color-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body[data-phone-glass] .pg-inapp-t small { font-size: 12px; line-height: 16px; color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body[data-phone-glass] .pg-inapp-n {
+  flex: none;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-tertiary);
+  color: var(--color-text);
+  font: 600 11px/1 var(--font-family-text);
+}
 
 /* ─── Avatar ─── */
 body[data-phone-glass] .pg-avatar {
@@ -464,7 +574,7 @@ body[data-phone-glass] .pg-chat-row {
   cursor: pointer;
   box-sizing: border-box;
   /* Both directions stay the browser's: up and down scroll the page, sideways is the pager. */
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
@@ -532,7 +642,7 @@ body[data-phone-glass] .pg-chat-row-u {
 }
 
 /* ─── PhoneInstallSheet (install-sheet) ─── */
-body[data-phone-glass] .pg-install-sheet { display: flex; flex-direction: column; gap: 16px; padding: 4px 20px calc(env(safe-area-inset-bottom, 0px) + 20px); font-family: var(--font-family-text); }
+body[data-phone-glass] .pg-install-sheet { display: flex; flex-direction: column; gap: 16px; padding: 4px 20px 20px; font-family: var(--font-family-text); }
 body[data-phone-glass] .pg-install-sheet-h { display: flex; gap: 14px; align-items: center; }
 body[data-phone-glass] .pg-install-sheet-h div { display: flex; flex-direction: column; gap: 4px; }
 body[data-phone-glass] .pg-install-sheet-h b { font-size: 17px; line-height: 22px; font-weight: 600; color: var(--pg-ink); }

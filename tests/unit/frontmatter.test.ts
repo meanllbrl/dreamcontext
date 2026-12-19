@@ -148,3 +148,14 @@ describe('frontmatter', () => {
     });
   });
 });
+
+describe('frontmatterList (memory v5 paths)', () => {
+  it('reads a YAML list, a comma string, and nothing else', async () => {
+    const { frontmatterList } = await import('../../src/lib/frontmatter.js');
+    expect(frontmatterList({ paths: ['design/ui', ' engineering ', 3, ''] }, 'paths')).toEqual(['design/ui', 'engineering']);
+    expect(frontmatterList({ paths: 'design/ui, writing/docs' }, 'paths')).toEqual(['design/ui', 'writing/docs']);
+    expect(frontmatterList({}, 'paths')).toBeUndefined();
+    expect(frontmatterList({ paths: [] }, 'paths')).toBeUndefined();
+    expect(frontmatterList({ paths: 7 }, 'paths')).toBeUndefined();
+  });
+});

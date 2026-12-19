@@ -251,11 +251,29 @@ export interface RoomRequest {
   /** The person who asked (`tg:<id>` | `slack:<team>:<user>`), slack-izin-profili D7. */
   personId?: string;
   /** G0: the owner pressed Onayla on the card that showed these words. Written ONLY by the
-   *  Telegram card handler after the presser check; honoured only when `at` is after this
-   *  process started and the record's hash is the one this process wrote. */
-  pressed?: { via: 'telegram'; at: number };
+   *  Telegram card handler after the presser check, or the Mac request card's answer with the owner
+   *  key (slack-uye-botlari C2); honoured only when `at` is after this
+   *  process started and the record's hash is the one this process wrote. `grant`: no card went,
+   *  the person's granted domains cover every domain the request names (rule 2juqp6yltw: a domain
+   *  the owner granted is never asked again); written only by the room runner's own check. */
+  pressed?: { via: 'telegram' | 'mac' | 'grant'; at: number };
+  /** The catalog domains the request names (the scope judge's, never `other`): what a request
+   *  card's "Always" grants. Absent on a request from before. */
+  domains?: string[];
+  /** An own request only: ONLY what he typed or said (no forward, quote, replied-to or shared
+   *  message, no file line), for the owner-words ledger; gone once delivered. */
+  ownWords?: string;
+  /** sha256 of the last say's parts (text, voice, file names): the same say again is refused. */
+  saidHash?: string;
   /** A Slack request's thread (`thread_ts ?? ts`): its answer lands there. */
   thread?: string;
+  /** The owner's own message id (Telegram `message_id`, Slack `ts`): the working reaction goes on it. */
+  msgId?: string;
+  /** `room say` parts that already landed (`text`, `voice`, a file's name): a retry of the parts
+   *  that did not land never posts these twice. */
+  said?: string[];
+  /** The thread so far (its untagged messages and their files), data for the turn; '' or gone once closed. */
+  context?: string;
 }
 
 export interface RoomFile {
@@ -318,7 +336,11 @@ function isRoomFile(v: unknown, chatId: RoomKey): v is RoomFile & { roomHash?: s
         && (x.own === undefined || x.own === true)
         && (x.personId === undefined || (typeof x.personId === 'string' && PERSON_ID_SHAPE.test(x.personId)))
         && (x.thread === undefined || (typeof x.thread === 'string' && /^\d{1,12}\.\d{1,8}$/.test(x.thread)))
-        && (pressed === undefined || (!!pressed && typeof pressed === 'object' && pressed.via === 'telegram' && typeof pressed.at === 'number' && Object.keys(pressed).length === 2));
+        && (x.context === undefined || typeof x.context === 'string')
+        && (x.ownWords === undefined || typeof x.ownWords === 'string')
+        && (x.domains === undefined || (Array.isArray(x.domains) && x.domains.length <= 8 && (x.domains as unknown[]).every((d) => typeof d === 'string' && /^[a-z.]{1,24}$/.test(d))))
+        && (x.saidHash === undefined || (typeof x.saidHash === 'string' && /^[0-9a-f]{64}$/.test(x.saidHash)))
+        && (pressed === undefined || (!!pressed && typeof pressed === 'object' && (pressed.via === 'telegram' || pressed.via === 'mac' || pressed.via === 'grant') && typeof pressed.at === 'number' && Object.keys(pressed).length === 2));
     });
 }
 

@@ -32,6 +32,20 @@ interface Builder {
   SPEC_TYPES: readonly string[];
   /** The types whose `items` are child specs. */
   LAYOUT_TYPES: readonly string[];
+  /** Every ready-made `piece` (vendored Excalidraw library items) with its library. */
+  pieceCatalog(): PieceInfo[];
+}
+
+/** One `piece` of the kit: a vendored Excalidraw library item, placed by name. */
+export interface PieceInfo {
+  name: string;
+  w: number;
+  h: number;
+  library: string;
+  source: string;
+  authors: string[];
+  license: string;
+  attribution: string | null;
 }
 
 const MISSING_KIT = 'the draw kit is missing; run `dreamcontext update`';
@@ -84,6 +98,39 @@ export function loadBuilder(dir: string | null = kitDir()): Builder {
 export function readKitReference(dir: string | null = kitDir()): string {
   if (!dir) throw new WhiteboardValidationError(MISSING_KIT);
   return readFileSync(join(dir, 'references', 'whiteboard-kit.md'), 'utf-8');
+}
+
+/**
+ * `whiteboard kit --pieces`: every ready-made piece by group, each group's names with the library
+ * they come from, then the libraries' sources and licences. Read from the vendored data, so the
+ * list can never name a piece the kit does not have.
+ */
+export function formatPieceList(pieces: readonly PieceInfo[]): string {
+  const groups = new Map<string, Map<string, string[]>>();
+  for (const p of pieces) {
+    const [group, key] = p.name.split('/');
+    const byLib = groups.get(group) ?? new Map<string, string[]>();
+    byLib.set(p.library, [...(byLib.get(p.library) ?? []), key]);
+    groups.set(group, byLib);
+  }
+  const lines = [
+    'Pieces: ready-made parts from public Excalidraw libraries. Place one in a spec:',
+    '  { "type": "piece", "name": "arch/database", "label": "Orders" }   (fields: kit --topic pieces)',
+    '',
+  ];
+  // The order a drawing is thought of in: a flow, its system, its people, its screens, its icons.
+  const order = ['flow', 'decision', 'ia', 'arch', 'c4', 'comms', 'figure', 'scene', 'bubble', 'wire', 'icon', 'stamp'];
+  const rank = (g: string) => (order.includes(g) ? order.indexOf(g) : order.length);
+  for (const [group, byLib] of [...groups].sort((a, b) => rank(a[0]) - rank(b[0]))) {
+    for (const [lib, keys] of byLib) lines.push(`${group}/  ${keys.join(', ')}  (${lib})`);
+  }
+  lines.push('', 'Libraries (github.com/excalidraw/excalidraw-libraries, MIT):');
+  const libs = new Map<string, PieceInfo>();
+  for (const p of pieces) if (!libs.has(p.library)) libs.set(p.library, p);
+  for (const p of libs.values()) {
+    lines.push(`  ${p.library}: ${p.authors.join(', ')}${p.attribution ? `. ${p.attribution}` : ''}`);
+  }
+  return lines.join('\n');
 }
 
 /** The references `whiteboard kit --topic` reads, in this order. */

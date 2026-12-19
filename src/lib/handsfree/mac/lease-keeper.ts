@@ -27,14 +27,15 @@ import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { MAC_PROBE_HEADER } from './contract.js';
-import { appHostname, EdgeError, type EdgeClient } from './edge-client.js';
-import { APP_KEY_RE, LIMITS } from './edge-contract.js';
+import { appHostname, EdgeError, type EdgeClient, type Routing } from './edge-client.js';
+import { APP_KEY_RE, APP_KEYS_MAX, LIMITS } from './edge-contract.js';
 import { macStoreDir, readEdgeRecord, readIdentity, readStoreJson, removeStoreFile, writeStoreJson, type EdgeRecord, type MacIdentity } from './identity.js';
 import {
-  acquireLease, dropLease, DROP_LEASE_TIMEOUT_MS, EdgeLacksAppHosts, leaseTunnelOf, readLeaseRecord, removeLeaseFiles, updateLeaseFiles,
+  acquireLease, dropLease, DROP_LEASE_TIMEOUT_MS, EdgeLacksAppHosts, leaseTunnelOf, readLeaseRecord, removeLeaseFiles, updateLeaseFiles, withRouted,
   type LeaseIngress, type LeaseRecord, type LeaseTunnel,
 } from './lease.js';
 import * as tunnel from './tunnel.js';
+import { lastPhoneRequestAt } from '../../phone-request-log.js';
 
 /** The keeper's crash record in the Mac store. */
 export const KEEPER_FILE = 'keeper.json';
@@ -42,6 +43,11 @@ export const KEEPER_FILE = 'keeper.json';
  *  can take over a minute to route at Cloudflare (go-live saw 90 s); at 30 s the start fell back
  *  to a random quick address while the permanent one was still coming up (7 Dec). */
 export const KEEPER_PROBE_BUDGET_MS = 90_000;
+/** A phone request this recent proves the tunnel reaches this Mac from outside: a probe miss then
+ *  keeps the run up (owner 2026-12-13: a tunnel the phone used minutes ago is never closed over
+ *  the Mac's own failed probe). The run is probed again after this long, and ends only when that
+ *  probe misses too and no phone request came in meanwhile. */
+export const KEEPER_OUTSIDE_PROOF_MS = 5 * 60_000;
 /** D13: a wanted lease that could not come up is tried again after this, doubling up to the max. */
 export const KEEPER_RETRY_MS = 60_000;
 export const KEEPER_RETRY_MAX_MS = 15 * 60_000;
@@ -50,8 +56,12 @@ export const KEEPER_RETRY_MAX_MS = 15 * 60_000;
 export const KEEPER_EDGE_RECHECK_MS = 15 * 60_000;
 /** An on-demand recheck (a phone tap) asks the edge at most this often. */
 export const KEEPER_EDGE_RECHECK_MIN_MS = 10_000;
+/** Zero-record routing (plan app-adres-sicaklik D6): while a lease is up the keeper re-PUTs its set
+ *  this often (an unchanged set costs the edge nothing), so a key the edge stops routing gets its
+ *  record back, and an edge that starts routing is noticed. */
+export const KEEPER_ROUTE_REFRESH_MS = 15 * 60_000;
 
-export type KeeperReason = 'handsfree';
+export type KeeperReason = 'handsfree' | 'slack';
 export type KeeperPhase = 'off' | 'starting' | 'up' | 'retrying';
 
 export interface KeeperRecord { serverPid: number; pid: number | null; leaseId: string }
@@ -87,6 +97,68 @@ export interface AppListenerLink {
   setProbeNonce(nonce: string | null): void;
 }
 
+/**
+ * Where a wanted Slack host's start stands (Settings › Slack shows it step by step): `address` =
+ * the edge is asked for its DNS record, `tunnel` = cloudflared is (re)started with its rule,
+ * `check` = the keeper probes that the tunnel reaches this Mac.
+ */
+export type SlackHostStep = 'address' | 'tunnel' | 'check';
+
+/** A Slack host start's failure in words the page can name (never the raw message). */
+export type SlackHostError = 'no_room' | 'edge_unreachable' | 'rate_limited' | 'edge_full' | 'lease_unreachable' | 'tunnel_failed' | 'other';
+
+export interface SlackHostState {
+  host: string | null;
+  up: boolean;
+  /** The edge refused the key, or is a build without App hosts. */
+  refused: boolean;
+  step: SlackHostStep | null;
+  /** When this start began (ms; the want, or the last Try again). Null when not wanted. */
+  since: number | null;
+  /** The last failure while the host was wanted and not live; null while none (or up). */
+  error: SlackHostError | null;
+}
+
+/**
+ * The App keys a lease asks for once the Slack host takes its place. The edge holds at most
+ * `cap` App-shaped hosts per Mac and the Slack host is one of them, so it never waits behind the
+ * Apps: warm keys (kept live only ahead of need, `optional`) give way, the last in cut order first.
+ * Keys asked for their own sake (a share, a widget, an App the owner opened) never do; only when
+ * they alone fill the cap is there no room (`noRoom`), which the Slack page then says.
+ */
+export function fitSlackHost(apps: readonly string[], slackKey: string, optional: ReadonlySet<string>, cap: number = LIMITS.appHostsPerSlug): { apps: string[]; noRoom: boolean } {
+  const out = apps.filter((k) => k !== slackKey);
+  while (out.length >= cap) {
+    let i = out.length - 1;
+    while (i >= 0 && !optional.has(out[i])) i--;
+    if (i < 0) break;
+    out.splice(i, 1);
+  }
+  if (out.length >= cap) return { apps: out.slice(0, cap), noRoom: true };
+  return { apps: [...out, slackKey], noRoom: false };
+}
+
+const slackErrorOf = (e: unknown): SlackHostError => {
+  if (e instanceof EdgeError) {
+    if (e.code === 'edge_unreachable' || e.code === 'rate_limited' || e.code === 'edge_full') return e.code;
+    return 'other';
+  }
+  const m = (e as Error)?.message ?? String(e);
+  if (m === 'lease_unreachable') return 'lease_unreachable';
+  if (m.startsWith('tunnel_failed') || m.startsWith('cloudflared')) return 'tunnel_failed';
+  return 'other';
+};
+
+/** The Slack ingress as the keeper needs it (slack-uye-botlari C3 H1). */
+export interface SlackHostLink {
+  /** The Slack host's own key (`config.json` hostKey, App key shape). */
+  key: string;
+  /** The ingress port; null = not listening (the rule answers 503). */
+  port: number | null;
+  /** The keeper's probe nonce for `/slack/probe` (null = answer none). */
+  setProbeNonce(nonce: string | null): void;
+}
+
 export interface KeeperEvents {
   /** The tunnel is up (`restarted` = cloudflared restarted inside a live lease). */
   up: { url: string; hosts: string[]; restarted: boolean };
@@ -106,6 +178,10 @@ export interface LeaseKeeperDeps {
   makeSupervisor?: (o: tunnel.SupervisorOptions, e: tunnel.SupervisorEvents) => SupervisorLike;
   /** The reachability probe (C2): true once `target` answers its nonce. */
   probe?: (target: tunnel.ProbeTarget) => Promise<boolean>;
+  /** When the phone last reached this Mac through the tunnel for `host` (ms, null = never); defaults
+   *  to the phone listener's own record ({@link lastPhoneRequestAt}). */
+  lastOutsideRequestAt?: (host: string) => number | null;
+  now?: () => number;
   isAlive?: (pid: number) => boolean;
   commandOf?: (pid: number) => string;
   kill?: (pid: number, sig: NodeJS.Signals) => void;
@@ -142,6 +218,22 @@ export class LeaseKeeper {
   private readonly home: string;
   private readonly serverPid: number;
   private hf: { phonePort: number; probeNonce: string | null } | null = null;
+  /** The Slack host (slack-uye-botlari C3 H1): its App-shaped key and its ingress (port null = 503). */
+  private slack: SlackHostLink | null = null;
+  private slackNonce: string | null = null;
+  /** When the current Slack host start began (the want, or the last Try again); 0 = not wanted. */
+  private slackSince = 0;
+  /** The last failure of a pass that wanted the Slack host while it was not live. */
+  private slackError: unknown = null;
+  /** The keeper is probing its run now (the Slack page's `check` step). */
+  private probing = false;
+  /** The Slack host that answered its own probe through this lease's tunnel (null = not yet). */
+  private slackProven: string | null = null;
+  private slackProofTimer: NodeJS.Timeout | null = null;
+  private slackProving = false;
+  private slackProofMs = KEEPER_RETRY_MS;
+  /** The host was live at the page's last look: a drop starts a fresh start clock (never "slow" at once). */
+  private slackWasUp = false;
   /** The wake standby runs: the base record is held with hands-free off (see setStandby). */
   private standby = false;
   private apps: string[] = [];
@@ -157,6 +249,8 @@ export class LeaseKeeper {
   private sup: SupervisorLike | null = null;
   private bin: string | null = null;
   private runUrl: string | null = null;
+  /** When this run's cloudflared was started: only a phone request after it proves THIS run. */
+  private runStartedAt = 0;
   private baseLive = false;
   private phase: KeeperPhase = 'off';
   private lastError: unknown = null;
@@ -174,7 +268,16 @@ export class LeaseKeeper {
   private edgeLacksAppHosts = false;
   /** The live lease came from such an edge: it has no `PUT /v1/lease/hosts` either. */
   private leaseFromLegacyEdge = false;
+  /** Zero-record routing (C3): the edge routes App hosts with no record (null = not asked yet).
+   *  Only then are more than `appHostsPerSlug` keys asked for. */
+  private edgeRoutes: boolean | null = null;
+  /** The last answer's validated `allowance`: null = the answer had none (cap 10), undefined = no
+   *  answer since routing was learned from health (every wanted key is asked; the edge cuts). */
+  private allowance: number | null | undefined = undefined;
+  private refreshTimer: NodeJS.Timeout | null = null;
   private recheckTimer: NodeJS.Timeout | null = null;
+  /** A run kept up on the phone's proof after a probe miss is probed again on this timer. */
+  private proofTimer: NodeJS.Timeout | null = null;
   private lastRecheck = 0;
   private recovery: Promise<KeeperRecovery> | null = null;
   private readonly subs: { [K in keyof KeeperEvents]: Set<(e: KeeperEvents[K]) => void> } = {
@@ -185,6 +288,7 @@ export class LeaseKeeper {
     this.home = d.home ?? homedir();
     this.serverPid = d.serverPid ?? process.pid;
     this.backoffMs = d.retryMs ?? KEEPER_RETRY_MS;
+    this.slackProofMs = d.retryMs ?? KEEPER_RETRY_MS;
   }
 
   // ─── Events ──────────────────────────────────────────────────────────────────
@@ -260,7 +364,8 @@ export class LeaseKeeper {
   async setAppHosts(keys: readonly string[], optional: readonly string[] = []): Promise<void> {
     const next = [...new Set(keys)];
     if (!next.every((k) => typeof k === 'string' && APP_KEY_RE.test(k))) throw new TypeError('setAppHosts: bad App key');
-    if (next.length > LIMITS.appHostsPerSlug) throw new RangeError(`setAppHosts: at most ${LIMITS.appHostsPerSlug} App hosts`);
+    // The cut to liveCap() is desired()'s: the cap can fall between the caller's read and this call.
+    if (next.length > APP_KEYS_MAX) throw new RangeError(`setAppHosts: at most ${APP_KEYS_MAX} App keys`);
     const opt = new Set(optional.filter((k) => next.includes(k)));
     const optChanged = opt.size !== this.optional.size || [...opt].some((k) => !this.optional.has(k));
     if (optChanged) {
@@ -287,6 +392,82 @@ export class LeaseKeeper {
     l?.setProbeNonce(this.appNonce);
     if (this.closed) return;
     await this.enqueue(async () => { await this.reconcileEdge(); await this.applyIngress(); });
+  }
+
+  /**
+   * The Slack host wanted (from the moment the configuration token is saved until Disconnect) or
+   * let go (null). It needs no phone port and no App listener, is never shed, and its rule goes
+   * only to the Slack ingress (503 while `port` is null).
+   */
+  async setSlack(s: SlackHostLink | null): Promise<void> {
+    if (s && !APP_KEY_RE.test(s.key)) throw new TypeError('setSlack: bad key');
+    if (s && s.port !== null && (!Number.isInteger(s.port) || s.port <= 0 || s.port > 65535)) throw new RangeError('setSlack: bad port');
+    const same = (!s && !this.slack) || (!!s && !!this.slack && s.key === this.slack.key && s.port === this.slack.port);
+    if (same) return;
+    this.slack?.setProbeNonce(null);
+    if (this.slack && (!s || s.key !== this.slack.key)) this.refused.delete(this.slack.key);
+    if (!s || !this.slack || s.key !== this.slack.key) { this.slackSince = s ? (this.d.now ?? Date.now)() : 0; this.slackError = null; this.slackProven = null; }
+    this.slack = s;
+    this.slackNonce = s ? randomBytes(16).toString('hex') : null;
+    s?.setProbeNonce(this.slackNonce);
+    if (this.closed) return;
+    await this.enqueue(async () => { await this.reconcileEdge(); await this.applyIngress(); });
+  }
+
+  /**
+   * The Slack host as a page shows it: its name, whether it is live, whether the edge refused it,
+   * the step its start is on, when that start began and its last failure (so the page never says
+   * "starting" without saying how far, and names a failure instead of waiting forever).
+   */
+  slackHost(): SlackHostState {
+    if (!this.slack) return { host: null, up: false, refused: false, step: null, since: null, error: null };
+    const edge = readEdgeRecord(this.home);
+    const host = edge ? appHostname(edge.slug, this.slack.key) : null;
+    // Live = granted at the edge AND answered its own probe through this tunnel (see proveSlack).
+    const up = !!host && this.hosts().includes(host) && this.slackProven === host;
+    const refused = this.refused.has(this.slack.key) || this.edgeLacksAppHosts;
+    const routed = !!host && !!this.lease && this.lease.hosts.includes(host);
+    if (this.slackWasUp && !up) { this.slackSince = (this.d.now ?? Date.now)(); this.slackError = null; }
+    this.slackWasUp = up;
+    const step: SlackHostStep | null = up ? null : !routed ? 'address' : this.probing || this.slackProving ? 'check' : 'tunnel';
+    const noRoom = !up && !this.edgeLacksAppHosts && fitSlackHost(this.wantedApps(), this.slack.key, this.optional, this.liveCap()).noRoom;
+    const error: SlackHostError | null = up ? null : noRoom ? 'no_room' : this.slackError ? slackErrorOf(this.slackError) : null;
+    return { host, up, refused, step, since: this.slackSince || null, error };
+  }
+
+  /**
+   * Try again (the Slack page's button): a fresh start now, its clock and failure reset, no
+   * backoff wait. An edge once found without App hosts is asked again first.
+   */
+  async retrySlack(): Promise<void> {
+    if (!this.slack || this.closed) return;
+    this.slackSince = (this.d.now ?? Date.now)();
+    this.slackError = null;
+    this.slackProven = null;
+    this.slackProofMs = this.d.retryMs ?? KEEPER_RETRY_MS;
+    if (this.slackProofTimer) clearTimeout(this.slackProofTimer);
+    this.slackProofTimer = null;
+    this.refused.delete(this.slack.key);
+    this.clearRetry();
+    this.backoffMs = this.d.retryMs ?? KEEPER_RETRY_MS;
+    if (this.paused) return;
+    if (this.edgeLacksAppHosts) { await this.recheckAppHosts({ force: true }); return; }
+    await this.enqueue(async () => { await this.reconcileEdge(); await this.applyIngress(); });
+  }
+
+  private slackIngress(): { host: string; port: number | null } | null {
+    if (!this.slack) return null;
+    const edge = readEdgeRecord(this.home);
+    return edge ? { host: appHostname(edge.slug, this.slack.key), port: this.slack.port } : null;
+  }
+
+  /**
+   * How many App addresses this Mac may hold live (C4, the ONE cap of every site): the edge's last
+   * validated `allowance` while it routes App hosts with no record; otherwise `appHostsPerSlug`.
+   */
+  liveCap(): number {
+    if (this.edgeRoutes !== true || this.allowance === null) return LIMITS.appHostsPerSlug;
+    return this.allowance === undefined ? APP_KEYS_MAX : this.allowance;
   }
 
   /** Every hostname live now (base included while hands-free holds it); empty unless up. */
@@ -319,7 +500,8 @@ export class LeaseKeeper {
       leaseId: this.lease?.leaseId ?? null,
       hosts: this.hosts(),
       lastError: this.lastError ? codeOf(this.lastError) : null,
-      refused: Object.fromEntries(this.refused),
+      // The Slack host is never shown as a shared App's refusal.
+      refused: Object.fromEntries([...this.refused].filter(([k]) => k !== this.slack?.key)),
       appHostsMissing: this.appHostsMissing(),
     };
   }
@@ -383,6 +565,8 @@ export class LeaseKeeper {
   async addressChanged(): Promise<void> {
     this.paused = false;
     this.edgeLacksAppHosts = false;
+    this.edgeRoutes = null;
+    this.allowance = undefined;
     if (this.closed) return;
     await this.enqueue(async () => { await this.reconcileEdge(); await this.applyIngress(); });
   }
@@ -412,21 +596,40 @@ export class LeaseKeeper {
 
   /** What should be live: App hosts only while their listener is known and the edge has them. */
   private desired(): { base: boolean; apps: string[] } {
-    const apps = this.listener && !this.edgeLacksAppHosts ? this.apps.filter((k) => !this.shed.has(k)) : [];
-    return { base: !!this.hf || this.standby, apps };
+    let apps = this.wantedApps();
+    // The Slack host needs no App listener and is never shed (its own exact rule routes it). It
+    // takes its place among the edge's App-shaped hosts first: appended to an already full set it
+    // made every lease call fail before it left this Mac (owner 2026-12-13, an hour on "Starting").
+    const cap = this.liveCap();
+    if (this.slack && !this.edgeLacksAppHosts) apps = fitSlackHost(apps, this.slack.key, this.optional, cap).apps;
+    else apps = apps.slice(0, cap);
+    // Routed App hosts reach this Mac through the base record's tunnel: it lives while any App does (D2).
+    return { base: !!this.hf || this.standby || (this.edgeRoutes === true && apps.length > 0), apps };
+  }
+
+  /** The App keys that would be live without the Slack host (listener known, edge has them, not shed). */
+  private wantedApps(): string[] {
+    return this.listener && !this.edgeLacksAppHosts ? this.apps.filter((k) => !this.shed.has(k)) : [];
   }
 
   private desiredIngress(hosts: readonly string[], baseHostname: string): LeaseIngress {
     const baseHere = hosts.includes(baseHostname);
-    return { phonePort: this.hf && baseHere ? this.hf.phonePort : null, appPort: this.listener?.port ?? null, baseOff: !this.hf && baseHere };
+    return { phonePort: this.hf && baseHere ? this.hf.phonePort : null, appPort: this.listener?.port ?? null, baseOff: !this.hf && baseHere, slack: this.slackIngress() };
   }
 
   /** The edge half: open, reconcile or end the lease. Never throws: a failure is recorded, and a
    *  retry is scheduled while App hosts are wanted. */
   private async reconcileEdge(): Promise<void> {
     if (this.closed || this.paused) return;
+    let addr = this.address();
+    // The capability gate (D5): asked once, the first time an App or the Slack host is wanted, so
+    // the lease asks for the base and its routed keys from the start.
+    if (addr && this.edgeRoutes === null && (this.wantedApps().length > 0 || this.slack)) {
+      try { this.edgeRoutes = await this.d.client().routesAppHosts(); } catch { this.edgeRoutes = false; }
+      if (this.closed || this.paused) return;
+      addr = this.address();
+    }
     const d = this.desired();
-    const addr = this.address();
     try {
       if ((!d.base && d.apps.length === 0) || !addr) {
         this.clearRetry();
@@ -454,6 +657,8 @@ export class LeaseKeeper {
     for (const k of [...this.refused.keys()]) {
       if (!d.apps.includes(k) || (edge && live.includes(appHostname(edge.slug, k)))) this.refused.delete(k);
     }
+    // The Slack page names this pass's failure (none once a pass went through or the host is live).
+    if (this.slack) this.slackError = edge && live.includes(appHostname(edge.slug, this.slack.key)) ? null : this.lastError;
     const liveApps = edge ? live.filter((h) => h !== edge.hostname) : [];
     const appsShort = d.apps.length > 0 && (!this.lease || !d.apps.every((k) => edge && live.includes(appHostname(edge.slug, k))));
     const stale = !!edge && ((live.includes(edge.hostname) && !d.base) || liveApps.some((h) => !d.apps.some((k) => appHostname(edge.slug, k) === h)));
@@ -494,12 +699,19 @@ export class LeaseKeeper {
     const client = this.d.client();
     const acquire = (base: boolean): Promise<LeaseTunnel> => acquireLease({
       home: this.home, client, identity: addr.identity, edge: addr.edge, want: { base, apps: d.apps },
-      ingress: { phonePort: base && this.hf ? this.hf.phonePort : null, appPort: this.listener?.port ?? null, baseOff: base && !this.hf },
+      ingress: { phonePort: base && this.hf ? this.hf.phonePort : null, appPort: this.listener?.port ?? null, baseOff: base && !this.hf, slack: this.slackIngress() },
     });
     let lt: LeaseTunnel;
     try {
       lt = await acquire(d.base);
     } catch (e) {
+      if (this.routingRefused(e, d)) {
+        // An edge rolled back to a build without routing: ONE retry with the first 10 keys.
+        this.phase = 'off';
+        const nd = this.desired();
+        if (nd.base || nd.apps.length) await this.openLease(nd, addr);
+        return;
+      }
       if (this.shedOptional(e, d, [], 0)) {
         this.phase = 'off';
         const nd = this.desired();
@@ -531,6 +743,7 @@ export class LeaseKeeper {
       this.edgeLacksAppHosts = false;
       void this.enqueue(async () => { await this.reconcileEdge(); await this.applyIngress(); });
     }
+    this.noteRouting(lt.edgeLacksAppHosts ? undefined : lt.routing);
     this.noteGranted(this.edgeLacksAppHosts ? [] : d.apps, rec.hosts, addr.edge.slug);
     this.lease = rec;
     this.writeKeeper(null);
@@ -546,12 +759,13 @@ export class LeaseKeeper {
       throw e;
     }
     this.phase = 'up';
+    this.syncRefresh();
     this.emit('up', { url: this.runUrl!, hosts: [...rec.hosts], restarted: false });
     this.emit('hostsChanged', { hosts: [...rec.hosts] });
   }
 
   /** PUT the live lease's records to the desired set; `edge_full` keeps what fits. */
-  private async reconcileHosts(d: { base: boolean; apps: string[] }, addr: { identity: MacIdentity; edge: EdgeRecord }): Promise<void> {
+  private async reconcileHosts(d: { base: boolean; apps: string[] }, addr: { identity: MacIdentity; edge: EdgeRecord }, force = false): Promise<void> {
     const lease = this.lease!;
     if (this.leaseFromLegacyEdge && d.apps.length) {
       // No App hosts on that edge: asking would be a 404 that ends the live lease for nothing.
@@ -560,15 +774,26 @@ export class LeaseKeeper {
       if (!d.base) { await this.endLease('not_wanted'); return; }
     }
     const wantHosts = [...(d.base ? [addr.edge.hostname] : []), ...d.apps.map((k) => appHostname(addr.edge.slug, k))];
-    if (sameSet(wantHosts, lease.hosts)) return;
+    if (!force && sameSet(wantHosts, lease.hosts)) return;
     const client = this.d.client();
     const removingBase = lease.hosts.includes(addr.edge.hostname) && !d.base;
-    const put = (base: boolean, apps: string[]): Promise<string[]> => client.putHosts(addr.identity, addr.edge.slug, lease.leaseId, { base, apps },
-      removingBase ? { timeoutMs: DROP_LEASE_TIMEOUT_MS } : {});
+    let routing: Routing | undefined;
+    const put = async (base: boolean, apps: string[]): Promise<string[]> => {
+      const r = await client.putHosts(addr.identity, addr.edge.slug, lease.leaseId, { base, apps }, removingBase ? { timeoutMs: DROP_LEASE_TIMEOUT_MS } : {});
+      // An older client double answered the bare host list.
+      const ans = Array.isArray(r) ? { hosts: r as string[] } : r;
+      routing = { ...(ans.routed ? { routed: ans.routed } : {}), ...(ans.allowance !== undefined ? { allowance: ans.allowance } : {}) };
+      return withRouted(ans.hosts, addr.edge.slug, addr.edge.hostname, ans.routed);
+    };
     let hosts: string[];
     try {
       hosts = await put(d.base, d.apps);
     } catch (e) {
+      if (this.routingRefused(e, d)) {
+        // An edge rolled back to a build without routing: ONE retry with the first 10 keys.
+        await this.reconcileHosts(this.desired(), addr);
+        return;
+      }
       if (e instanceof EdgeError && e.code === 'not_found') {
         // The edge no longer knows this lease (reaped): a fresh one with the current set.
         await this.endLease('lease_gone', { quiet: true, noUnlease: true });
@@ -603,11 +828,67 @@ export class LeaseKeeper {
       if (sameSet(keptHosts, lease.hosts)) return;
       hosts = await put(base, apps);
     }
+    const capBefore = this.liveCap();
+    this.noteRouting(routing);
     this.noteGranted(d.apps, hosts, addr.edge.slug);
+    const same = sameSet(hosts, lease.hosts) && capBefore === this.liveCap();
     this.lease = { ...lease, hosts };
     if (!hosts.includes(addr.edge.hostname)) this.baseLive = false;
     updateLeaseFiles(this.home, this.lease, this.ingress ?? this.desiredIngress(hosts, lease.hostname));
-    this.emit('hostsChanged', { hosts: [...hosts] });
+    // A refresh that changed nothing is not news (every listener would recompute for nothing).
+    if (!same) this.emit('hostsChanged', { hosts: [...hosts] });
+  }
+
+  /**
+   * An answer's routing, noted (C3): `routed` present = the edge routes; `allowance` validated by the
+   * client (absent = none, so {@link liveCap} falls back to 10). No routing info = no routing.
+   */
+  private noteRouting(r: Routing | undefined): void {
+    if (!r) return;
+    this.edgeRoutes = !!r.routed;
+    this.allowance = r.routed && r.allowance !== undefined ? r.allowance : null;
+  }
+
+  /** A `400` to more than `appHostsPerSlug` keys: the edge does not route (rolled back). True =
+   *  routing is off now (until its health says `routes` again) and the caller asks once more. */
+  private routingRefused(e: unknown, d: { apps: string[] }): boolean {
+    if (!(e instanceof EdgeError) || e.code !== 'bad_request' || e.status !== 400 || d.apps.length <= LIMITS.appHostsPerSlug) return false;
+    console.warn('[lease-keeper] the edge refused more than 10 App keys: no zero-record routing, back to 10');
+    this.edgeRoutes = false;
+    this.allowance = null;
+    return true;
+  }
+
+  /** While a lease is up: every {@link KEEPER_ROUTE_REFRESH_MS} the set is re-PUT (routing) or the
+   *  edge's health asked whether it routes now (no routing). */
+  private syncRefresh(): void {
+    const want = !!this.lease && !this.closed && !this.paused && !this.leaseFromLegacyEdge;
+    if (!want) {
+      if (this.refreshTimer) clearInterval(this.refreshTimer);
+      this.refreshTimer = null;
+      return;
+    }
+    if (this.refreshTimer) return;
+    this.refreshTimer = setInterval(() => {
+      void this.enqueue(async () => {
+        const addr = this.address();
+        if (this.closed || this.paused || !this.lease || this.phase !== 'up' || !addr) return;
+        if (this.edgeRoutes !== true) {
+          let routes = false;
+          try { routes = await this.d.client().routesAppHosts(); } catch { routes = false; }
+          if (!routes) return;
+          // Learned from health; the next answer carries the allowance. The caller recomputes on the event.
+          this.edgeRoutes = true;
+          this.allowance = undefined;
+        }
+        const capBefore = this.liveCap();
+        try { await this.reconcileHosts(this.desired(), addr, true); this.lastError = null; }
+        catch (e) { this.lastError = e; console.warn(`[lease-keeper] the route refresh failed (${codeOf(e)})`); }
+        if (capBefore !== this.liveCap() && this.lease) this.emit('hostsChanged', { hosts: [...this.lease.hosts] });
+        await this.applyIngress();
+      });
+    }, KEEPER_ROUTE_REFRESH_MS);
+    this.refreshTimer.unref?.();
   }
 
   /** An edge answer that left a wanted App key out refused it (the pool had no room): recorded
@@ -624,12 +905,14 @@ export class LeaseKeeper {
     const next = this.desiredIngress(rec.hosts, rec.hostname);
     const baseRouted = next.phonePort !== null;
     try {
-      if (!this.ingress || next.phonePort !== this.ingress.phonePort || next.appPort !== this.ingress.appPort || !!next.baseOff !== !!this.ingress.baseOff) {
-        if (next.phonePort === null && next.appPort === null && !next.baseOff) return;
+      const slackChanged = (next.slack?.host ?? null) !== (this.ingress?.slack?.host ?? null) || (next.slack?.port ?? null) !== (this.ingress?.slack?.port ?? null);
+      if (!this.ingress || next.phonePort !== this.ingress.phonePort || next.appPort !== this.ingress.appPort || !!next.baseOff !== !!this.ingress.baseOff || slackChanged) {
+        if (next.phonePort === null && next.appPort === null && !next.baseOff && !next.slack) return;
         updateLeaseFiles(this.home, rec, next);
         const old = this.sup;
         this.sup = null;
         try { await old.stop(); } catch { /* gone */ }
+        this.slackProven = null;
         this.runUrl = await this.startSupervisor(leaseTunnelOf(this.home, rec), next);
         this.ingress = next;
         this.emit('up', { url: this.runUrl, hosts: [...rec.hosts], restarted: true });
@@ -637,9 +920,11 @@ export class LeaseKeeper {
       if (baseRouted && !this.baseLive) {
         if (!(await this.probeRun(rec))) throw new Error('lease_unreachable');
       }
+      this.proveSlack(rec);
     } catch (e) {
       this.lastError = e;
       if (this.hf) this.baseError = this.baseError ?? e;
+      if (this.slack) this.slackError = e;
       if (!this.sup) {
         // The restart itself failed: the lease has no tunnel any more.
         await this.endLease('tunnel_failed');
@@ -648,20 +933,115 @@ export class LeaseKeeper {
     }
   }
 
+  private probeFn(): (t: tunnel.ProbeTarget) => Promise<boolean> {
+    // The last answer is logged on a miss: a run that "did not reach its hosts" while the host
+    // answered from outside (owner report 2026-12-13) could not be told apart from a dead route.
+    return this.d.probe ?? ((t: tunnel.ProbeTarget) => tunnel.probeReachable(t.url, t.nonce, {
+      header: t.header, path: t.path, budgetMs: KEEPER_PROBE_BUDGET_MS,
+      onMiss: (m) => console.warn(`[lease-keeper] probe ${new URL(t.url).hostname}${t.path} missed after ${m.asks} asks; last: ${m.last}`),
+    }));
+  }
+
+  /**
+   * The Slack host is live only once it answered its own probe from outside, through this tunnel.
+   * A record PUT onto a live lease used to count as live at once: the page said Ready while the
+   * fresh DNS record and cloudflared's new rule were still on their way, so the Add to Slack that
+   * followed had Slack verify an address that did not answer yet, and the app stayed half made
+   * (owner 2026-12-13, A0CRZ6QMXAP). A miss is named and asked again shortly; never throws.
+   */
+  private proveSlack(rec: LeaseRecord): void {
+    const sl = this.slackIngress();
+    // The host left the lease (no room, a re-lease): its next grant is proven anew.
+    if (sl && !rec.hosts.includes(sl.host) && this.slackProven === sl.host) this.slackProven = null;
+    if (!sl || !this.slackNonce || !this.sup || !rec.hosts.includes(sl.host) || this.slackProven === sl.host || this.slackProving) return;
+    const target: tunnel.ProbeTarget = { url: `https://${sl.host}`, path: tunnel.SLACK_HOST_PROBE_PATH, header: MAC_PROBE_HEADER, nonce: this.slackNonce };
+    // OUTSIDE the keeper's queue (review r1): a probe may take its whole 90 s budget, and the
+    // queue also carries hands-free, shares and Return, which must never wait on it.
+    this.slackProving = true;
+    void (async () => {
+      let ok = false;
+      try { ok = await this.probeFn()(target); } catch { ok = false; } finally { this.slackProving = false; }
+      if (this.closed || this.slackIngress()?.host !== sl.host || this.lease?.leaseId !== rec.leaseId) return;
+      if (ok) { this.slackProven = sl.host; this.slackError = null; this.slackProofMs = this.d.retryMs ?? KEEPER_RETRY_MS; return; }
+      this.slackError = new Error('lease_unreachable');
+      this.scheduleSlackProof();
+    })();
+  }
+
+  /** The next proof after a miss, the wait doubling up to {@link KEEPER_RETRY_MAX_MS} (Try again resets it). */
+  private scheduleSlackProof(): void {
+    if (this.slackProofTimer || this.closed) return;
+    const ms = this.slackProofMs;
+    this.slackProofMs = Math.min(this.slackProofMs * 2, KEEPER_RETRY_MAX_MS);
+    this.slackProofTimer = setTimeout(() => {
+      this.slackProofTimer = null;
+      if (this.lease && !this.closed && !this.paused) this.proveSlack(this.lease);
+    }, ms);
+    this.slackProofTimer.unref?.();
+  }
+
   /** Probe the run: the phone (sets `baseLive`) or the App host listener. */
   private async probeRun(rec: LeaseRecord): Promise<boolean> {
     const phone = this.hf && this.hf.probeNonce ? { nonce: this.hf.probeNonce, header: MAC_PROBE_HEADER } : null;
     const apps = this.listener && this.appNonce ? { nonce: this.appNonce, header: this.listener.probeHeader ?? MAC_PROBE_HEADER } : null;
-    const target = tunnel.leaseProbeTarget({ hosts: rec.hosts, baseHostname: rec.hostname, phone, apps });
-    const probe = this.d.probe ?? ((t: tunnel.ProbeTarget) => tunnel.probeReachable(t.url, t.nonce, { header: t.header, path: t.path, budgetMs: KEEPER_PROBE_BUDGET_MS }));
-    const ok = target ? await probe(target) : true;
+    const sl = this.slackIngress();
+    const slack = sl && this.slackNonce ? { host: sl.host, nonce: this.slackNonce, header: MAC_PROBE_HEADER } : null;
+    const target = tunnel.leaseProbeTarget({ hosts: rec.hosts, baseHostname: rec.hostname, phone, apps, slack });
+    let ok = true;
+    if (target) {
+      this.probing = true;
+      try { ok = await this.probeFn()(target); } finally { this.probing = false; }
+      // The run's probe went to the Slack host itself (nothing else to ask): that proves it too.
+      if (ok && slack && target.url === `https://${slack.host}`) this.slackProven = slack.host;
+    }
     const baseHere = !!this.hf && rec.hosts.includes(rec.hostname);
+    if (!ok && baseHere) {
+      // The probe is the Mac asking itself; the phone reaching the listener is the real thing.
+      const ago = this.phoneProofAgoMs(rec.hostname);
+      if (ago !== null) {
+        console.warn(`[lease-keeper] probe missed, but the phone reached this Mac ${Math.round(ago / 1000)} s ago: the tunnel stays up and is probed again in ${KEEPER_OUTSIDE_PROOF_MS / 60_000} min`);
+        this.scheduleProofRecheck(rec);
+        ok = true;
+      }
+    }
     this.baseLive = ok && baseHere;
     return ok;
   }
 
+  /** How long ago the phone last came in for `host` through THIS run, when within
+   *  {@link KEEPER_OUTSIDE_PROOF_MS}; else null. A request through the quick fallback (another host)
+   *  or through an earlier run proves nothing about this one. */
+  private phoneProofAgoMs(host: string): number | null {
+    const at = (this.d.lastOutsideRequestAt ?? lastPhoneRequestAt)(host);
+    if (at === null || at < this.runStartedAt) return null;
+    const ago = (this.d.now ?? Date.now)() - at;
+    return ago >= 0 && ago <= KEEPER_OUTSIDE_PROOF_MS ? ago : null;
+  }
+
+  /** A run kept up on the phone's proof is probed again later; it ends only when that probe misses
+   *  AND the phone has not come in since (probeRun keeps it up again otherwise). */
+  private scheduleProofRecheck(rec: LeaseRecord): void {
+    if (this.proofTimer) clearTimeout(this.proofTimer);
+    this.proofTimer = setTimeout(() => {
+      this.proofTimer = null;
+      void this.enqueue(async () => {
+        if (this.closed || this.paused || this.lease?.leaseId !== rec.leaseId || !this.sup || this.phase !== 'up') return;
+        // Only the phone run kept on proof is rechecked: once hands-free went (Return) or the base
+        // record left the lease, an App-only lease is not ended over this timer.
+        if (!this.hf || !this.lease.hosts.includes(this.lease.hostname)) return;
+        if (await this.probeRun(this.lease)) return;
+        if (this.closed || this.lease?.leaseId !== rec.leaseId) return;
+        this.lastError = new Error('lease_unreachable');
+        await this.endLease('lease_unreachable');
+        this.afterReconcile(this.desired());
+      });
+    }, KEEPER_OUTSIDE_PROOF_MS);
+    this.proofTimer.unref?.();
+  }
+
   private async startSupervisor(lt: LeaseTunnel, ingress: LeaseIngress): Promise<string> {
     const make = this.d.makeSupervisor ?? ((so, e) => new tunnel.TunnelSupervisor(so, e));
+    this.runStartedAt = (this.d.now ?? Date.now)();
     let sup: SupervisorLike | null = null;
     const events: tunnel.SupervisorEvents = {
       onUrl: (url, restarted) => {
@@ -679,7 +1059,7 @@ export class LeaseKeeper {
       },
     };
     sup = make({
-      bin: this.bin!, macDir: macStoreDir(this.home), phonePort: ingress.phonePort ?? ingress.appPort ?? 0, fixed: null,
+      bin: this.bin!, macDir: macStoreDir(this.home), phonePort: ingress.phonePort ?? ingress.appPort ?? ingress.slack?.port ?? 0, fixed: null,
       lease: { hostname: lt.hostname, tunnelId: lt.tunnelId, credentialsFile: lt.credentialsFile, configFile: lt.configFile },
       serverPid: this.serverPid, refreshLease: () => this.refreshLease(),
     }, events);
@@ -702,10 +1082,11 @@ export class LeaseKeeper {
     const d = this.desired();
     if (!addr || this.closed || (!d.base && d.apps.length === 0)) return null;
     try {
-      const ingress: LeaseIngress = { phonePort: d.base && this.hf ? this.hf.phonePort : null, appPort: this.listener?.port ?? null, baseOff: d.base && !this.hf };
+      const ingress: LeaseIngress = { phonePort: d.base && this.hf ? this.hf.phonePort : null, appPort: this.listener?.port ?? null, baseOff: d.base && !this.hf, slack: this.slackIngress() };
       const lt = await acquireLease({ home: this.home, client: this.d.client(), identity: addr.identity, edge: addr.edge, want: d, ingress });
       this.lease = readLeaseRecord(this.home);
       this.leaseFromLegacyEdge = !!lt.edgeLacksAppHosts;
+      this.noteRouting(lt.routing);
       // What was written, so applyIngress rewrites the config when the wanted rules differ.
       this.ingress = this.lease ? ingress : null;
       if (this.lease) { this.writeKeeper(null); this.emit('hostsChanged', { hosts: [...this.lease.hosts] }); }
@@ -719,6 +1100,8 @@ export class LeaseKeeper {
   /** The tunnel stops, the edge deletes every record (bounded), the files and keeper.json go. */
   private async endLease(reason: string, o: { quiet?: boolean; noUnlease?: boolean } = {}): Promise<void> {
     const wasUp = this.phase === 'up';
+    if (this.proofTimer) clearTimeout(this.proofTimer);
+    this.proofTimer = null;
     const sup = this.sup;
     this.sup = null;
     try { await sup?.stop(); } catch { /* gone */ }
@@ -735,8 +1118,12 @@ export class LeaseKeeper {
     removeStoreFile(this.home, KEEPER_FILE);
     this.lease = null;
     this.leaseFromLegacyEdge = false;
+    this.syncRefresh();
     this.ingress = null;
     this.runUrl = null;
+    this.slackProven = null;
+    if (this.slackProofTimer) clearTimeout(this.slackProofTimer);
+    this.slackProofTimer = null;
     this.baseLive = false;
     this.phase = 'off';
     if (wasUp && !o.quiet) {

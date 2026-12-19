@@ -11,13 +11,16 @@ import {
   existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { memoryTemplatePath } from '../../src/lib/memory-local-half.js';
 import { tmpdir } from 'node:os';
 import { refreshManagedInstructionsBlock } from '../../src/cli/commands/install-claude-md.js';
 import { buildUpdateSummary } from '../../src/cli/commands/update.js';
 
 const START = '<!-- dreamcontext:claude:start -->';
 const END = '<!-- dreamcontext:claude:end -->';
-const TEMPLATE = readFileSync(join(__dirname, '..', '..', 'src', 'templates', 'CLAUDE.md'), 'utf-8');
+// The fixture project has no V2 mark: its block is written from V1's template (plan hafiza-v2-ayar,
+// 8a99127b4's bytes in assets/memory-v1/templates); the V2 block is pinned in the memory-v2 tests.
+const TEMPLATE = readFileSync(memoryTemplatePath('CLAUDE.md', 1), 'utf-8');
 
 const USER_HEAD = '# My project rules\n\nKeep this exactly.\n\n\n';
 const USER_TAIL = '\n\n## After the block\nAlso mine, with odd spacing   \n\n\n';

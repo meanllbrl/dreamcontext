@@ -90,7 +90,7 @@ describe.skipIf(nodeMajor < 22)('headless Antigravity run (fake ACP agent)', () 
       expect(parseClaudeJson(lines[0]!).parsed, surface).toBe(true);
     }
     const agents = join(antigravityProfileDir('primary', dir), 'config', 'plugins', 'dreamcontext', 'agents');
-    expect(readdirSync(agents)).toEqual(expect.arrayContaining(['sleep-state.md', 'goal-planner.md', 'reviewer.md']));
+    expect(readdirSync(agents)).toEqual(expect.arrayContaining(['sleep-coordinator.md', 'goal-planner.md', 'reviewer.md']));
     // A surface that stays on Claude is refused before anything starts.
     const refused: string[] = [];
     const code = await runT3Headless({ cwd, prompt: 'x', surface: 'board-agent', tool: 'antigravity' }, { write: (l) => refused.push(l), env: process.env, home: dir, brain: null });

@@ -73,11 +73,11 @@ export function dropNameFor(media: InboundMedia, now: number = Date.now()): stri
   return `${TELEGRAM_DROP_PREFIX}${now}-${randomBytes(4).toString('hex')}${ext || '.bin'}`;
 }
 
-function telegramDropBytes(dir: string): number {
+function dropBytes(dir: string, prefix: string): number {
   let total = 0;
   try {
     for (const name of readdirSync(dir)) {
-      if (!name.startsWith(TELEGRAM_DROP_PREFIX)) continue;
+      if (!name.startsWith(prefix)) continue;
       try {
         const st = lstatSync(join(dir, name));
         if (st.isFile()) total += st.size;
@@ -137,6 +137,16 @@ export async function saveInbound(
     }
   }
   if (!data) return { ok: false, reason: 'download_failed', line: failedLine(0) };
+  const w = writeDrop(contextRoot, data, dropNameFor(media, input.now), TELEGRAM_DROP_PREFIX, 'Telegram');
+  return w.ok ? { ok: true, path: w.path, media } : w;
+}
+
+/**
+ * THE way a received file lands on the Mac, whatever chat it came from (Telegram, Slack): the
+ * project's `_dream_context/tmp/agent-drops/` (self-ignored, pruned), a generated `name` written
+ * `wx` + O_NOFOLLOW, and a 200 MB total cap per carrier's `prefix`.
+ */
+export function writeDrop(contextRoot: string, data: Buffer, name: string, prefix: string, carrier: string): { ok: true; path: string } | { ok: false; reason: 'cap' | 'write_failed'; line: string } {
   const dir = agentDropsDir(contextRoot);
   try {
     mkdirSync(dir, { recursive: true });
@@ -146,17 +156,17 @@ export async function saveInbound(
   } catch {
     return { ok: false, reason: 'write_failed', line: "Dosyayı Mac'e yazamadım; tekrar gönder." };
   }
-  if (telegramDropBytes(dir) + data.length > TELEGRAM_DROPS_TOTAL_CAP) {
-    return { ok: false, reason: 'cap', line: "Mac'teki Telegram dosyaları 200 MB sınırında; eskiler silinince tekrar gönder." };
+  if (dropBytes(dir, prefix) + data.length > TELEGRAM_DROPS_TOTAL_CAP) {
+    return { ok: false, reason: 'cap', line: `Mac'teki ${carrier} dosyaları 200 MB sınırında; eskiler silinince tekrar gönder.` };
   }
-  const path = join(dir, dropNameFor(media, input.now));
+  const path = join(dir, name);
   try {
     const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
     try { writeSync(fd, data); } finally { closeSync(fd); }
   } catch {
     return { ok: false, reason: 'write_failed', line: "Dosyayı Mac'e yazamadım; tekrar gönder." };
   }
-  return { ok: true, path, media };
+  return { ok: true, path };
 }
 
 // ─── Turn text ──────────────────────────────────────────────────────────────

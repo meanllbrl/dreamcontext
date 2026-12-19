@@ -9,8 +9,8 @@ import {
   watchInsight, watchView,
 } from '../../lib/agents/scorecard-ops.js';
 import { NO_CAPS, renderWatchBlock, watchCard } from '../../lib/agents/watch-block.js';
-import { ScorecardRefused, activeCriteria, readScorecard, resolveScorecard, runKeyFor, startFresh } from '../../lib/agents/scorecard.js';
-import { checkRun, draftLesson, spawnScorecardJob } from '../../lib/agents/scorecard-judge.js';
+import { ScorecardRefused, activeCriteria, isSuperSubject, readScorecard, resolveScorecard, runKeyFor, startFresh } from '../../lib/agents/scorecard.js';
+import { checkRun, draftLesson, spawnScorecardJob, sweepGists } from '../../lib/agents/scorecard-judge.js';
 import { recentChatReplies } from '../../lib/agents/scorecard-subjects.js';
 import { getAgent } from '../../lib/agents/store.js';
 import { sessionMember } from '../../lib/agents/session-member.js';
@@ -51,7 +51,7 @@ function refuse(err: unknown, next?: (code: string) => string | null): void {
 export function rateNextStep(member: string, code: string): string | null {
   switch (code) {
     case 'rate_needs_owner_words':
-      return `copy his own words from his message in THIS conversation into --quote, as he typed them (a part of one message is enough), and run it again. No words of his here: ask him to say the rating here.`;
+      return `copy a piece of his message in THIS conversation into --quote, as he typed it (the proof it was his, never stored; your --note says why), and run it again. No words of his here: ask him to say the rating here.`;
     case 'unknown_run':
     case 'run_not_rateable':
       return `rate ${member} as a whole instead: the same command with --general in place of --run/--chat/--last (same --stars and --quote). Inside ${member}'s own chat, --chat this rates the reply he means. \`dreamcontext agents scorecard show ${member}\` lists what can be rated.`;
@@ -91,16 +91,16 @@ function stars(n: number | null): string {
 export function registerScorecardCommands(agents: Command): void {
   agents
     .command('rate <member>')
-    .description("Rate a member, 1-5 stars, with an optional note that becomes a lesson. Rate one of its finished runs (--run, or --last: its newest; with --quote, the newest one that ended before the quoted words were said), one reply of its chat (--chat), or the member in general, tied to no job (--general). From an agent session it needs --quote with the owner's exact words, and one quote rates one thing. After the Super asked him about a job (its event line said rate=ask run=<key>), --run <key> takes his answer from this conversation since that ask, so a one-word answer (\"Dört.\") is his words. --judged (agent session, with --quote and --run): the stars are your reading of his correction; on a run he rated himself his stars stay (kept_owner_stars). A note from an agent on a run that already has his note is kept beside it as a correction, never in its place. --move <key> --to <general|chat:<session>#<ms>|<source>::<runId>> moves a rating he gave the wrong job (his own terminal only).")
+    .description("Rate a member, 1-5 stars, with an optional note that becomes a lesson. Rate one of its finished runs (--run, or --last: its newest; with --quote, the newest one that ended before the quoted words were said), one reply of its chat (--chat), or the member in general, tied to no job (--general). From an agent session it needs --quote with a piece of the owner's message as typed (the proof, never stored; --note says why, in your words), and one quote rates one thing. After the Super asked him about a job (its event line said rate=ask run=<key>), --run <key> takes his answer from this conversation since that ask, so a one-word answer (\"Dört.\") is his words. --judged (agent session, with --quote and --run): the stars are your reading of his correction; on a run he rated himself his stars stay (kept_owner_stars). A note from an agent on a run that already has his note is kept beside it as a correction, never in its place. --move <key> --to <general|chat:<session>#<ms>|<source>::<runId>> moves a rating he gave the wrong job (his own terminal only).")
     .option('--run <key>', 'The run, as `<routine>::<runId>` (from `agents scorecard show`); also a chat or general rating\'s key')
     .option('--last', 'Its newest finished run')
     .option('--chat <session>', 'A reply of its chat: `<sessionId>#<ms>` (from `agents scorecard show`), `<sessionId>` for that chat\'s newest reply, or `this` (inside the member\'s own chat: this conversation\'s newest reply)')
     .option('--general', 'The member in general, not tied to one job')
     .option('--stars <n>', '1 to 5; 0 clears the rating (only from his own terminal, never an agent session)')
-    .option('--note <text>', 'His words on what to keep or change: they become one lesson the member follows. Left out, the rating keeps its note; --note "" clears it')
-    .option('--quote <words>', "The owner's exact words (required from an agent session)")
+    .option('--note <text>', 'What to keep or change: from his terminal his words; from an agent session your short reading of his rating (what happened, why it earned those stars, 1-2 sentences in his language), never his sentence copied unless he dictated it. It becomes one lesson the member follows. Left out, the rating keeps its note; --note "" clears it')
+    .option('--quote <words>', "A piece of the owner's message as typed (required from an agent session): the proof it was his, never stored; --note is what stays")
     .option('--judged', "The stars are the Super's reading of his correction, not his number (agent session, with --quote and --run)")
-    .option('--incident <text>', 'Your account of what happened (required from an agent session with --note): the job, what happened, what the member did not do. Shown beside his words, labelled as yours; it never counts as his words')
+    .option('--incident <text>', 'Your account of what happened (required from an agent session when --note is his own words; optional when the note is your reading): the job, what happened, what the member did not do. Shown labelled as yours; it never counts as his words')
     .option('--job <name>', 'The job a --general rating refers to (repeat for several); required with --incident on --general', (v: string, acc: string[] = []) => [...acc, v])
     .option('--move <key>', 'Move this rating (its key) to what it was really about; needs --to')
     .option('--to <where>', '`general`, a chat reply `chat:<sessionId>#<ms>`, or a run `<source>::<runId>`')
@@ -175,7 +175,8 @@ export function registerScorecardCommands(agents: Command): void {
       const projectRoot = dirname(ensureContextRoot());
       try {
         const { card, damaged, scope } = readScorecard(projectRoot, member);
-        const runs = rateableRuns(projectRoot, member, { maxSessions: 20 }).runs;
+        // The Super has no runs of its own (plan super-yildiz D2): its replies and General only.
+        const runs = isSuperSubject(member) ? [] : rateableRuns(projectRoot, member, { maxSessions: 20 }).runs;
         if (opts.json) { console.log(JSON.stringify({ card, damaged: damaged ?? null, trend: trendOf(card), runs: runs.map((r) => ({ key: r.key, title: r.title, startedAt: r.startedAt, status: r.status })) }, null, 2)); return; }
         if (damaged) console.log(chalk.yellow(`The scorecard file could not be read; a copy was kept as ${damaged}.`));
         const t = trendOf(card);
@@ -314,6 +315,13 @@ export function registerScorecardCommands(agents: Command): void {
       try {
         const out = await draftLesson(dirname(ensureContextRoot()), member, opts.run, { firstOnly: isAgentSession(), ...(opts.slot ? { slot: opts.slot } : {}) });
         console.log(out);
+      } catch (err) { refuse(err); }
+    });
+  // His notes with no lesson, read short for an agent's prompt (plan puan-hafiza, rule v3s7civbqy).
+  sc.command('gists', { hidden: true })
+    .action(async () => {
+      try {
+        console.log(JSON.stringify(await sweepGists(dirname(ensureContextRoot()))));
       } catch (err) { refuse(err); }
     });
 }

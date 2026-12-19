@@ -1,4 +1,5 @@
 import { IncomingMessage, ServerResponse } from 'node:http';
+import { monitorEventLoopDelay, type IntervalHistogram } from 'node:perf_hooks';
 import { sendJson } from '../middleware.js';
 import { dreamcontextVersion } from '../../lib/manifest.js';
 import { getUpgradeReadyVersion } from '../lifecycle.js';
@@ -20,6 +21,21 @@ import { recallWorkerState } from '../recall-worker/client.js';
  * shipped in v0.10.0 without an entry, so the banner never fired and users hit
  * raw "No route" errors).
  */
+/**
+ * The event loop's delay, read only by the load measurement (`verify:refetch-load`, plan
+ * yeniden-indirme-kok C8) and only when the server runs under `DC_VERIFY=1`: the histogram starts
+ * at the first health read and `?eventLoop=reset` starts a fresh window.
+ */
+let loopDelay: IntervalHistogram | null = null;
+function eventLoopReading(reset: boolean): { p50Ms: number; p95Ms: number; maxMs: number; samples: number } | undefined {
+  if (process.env.DC_VERIFY !== '1') return undefined;
+  if (!loopDelay) { loopDelay = monitorEventLoopDelay({ resolution: 10 }); loopDelay.enable(); }
+  const ms = (ns: number) => Math.round(ns / 1e4) / 100;
+  const out = { p50Ms: ms(loopDelay.percentile(50)), p95Ms: ms(loopDelay.percentile(95)), maxMs: ms(loopDelay.max), samples: loopDelay.count };
+  if (reset) loopDelay.reset();
+  return out;
+}
+
 const CAPABILITIES = [
   'tasks.members',
   'tasks.delete',
@@ -66,6 +82,7 @@ export async function handleHealthGet(
     // Why the recall worker is held down (`version_mismatch`, `crash_loop`, `entry_missing`), else null:
     // recall then runs its fallbacks (the hook's own list, a keyword search, original images).
     recallWorkerDown: recallWorkerState().down,
+    eventLoop: eventLoopReading(new URL(req.url ?? '/', 'http://x').searchParams.get('eventLoop') === 'reset'),
   });
 }
 

@@ -377,7 +377,7 @@ describe('a seeded chat: what a restored conversation is about, before any frame
     const [c] = registry.listChats();
     expect(c.status).toBe('starting');
     expect(c.title.startsWith('fix the login x')).toBe(true);
-    expect(c.title).toHaveLength(81);                       // cap(…, 80) + '…'
+    expect(c.title).toHaveLength(80);                       // messageLine(…, 80): 79 + '…'
     expect(c.lastAssistantText).toHaveLength(registry.TEXT_RING);
     expect(c.lastAssistantText.at(-1)).toBe('t24');
   });

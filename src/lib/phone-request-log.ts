@@ -39,9 +39,23 @@ export function loggedPath(url: string | undefined): string {
   return (q >= 0 ? raw.slice(0, q) : raw).slice(0, 200);
 }
 
+/** Host (as cloudflared passes it on, lower case) -> when a phone request for it last arrived. */
+const lastArrival = new Map<string, number>();
+const MAX_HOSTS_KEPT = 32;
+/** When the last phone request for `host` arrived (null = none since start). The phone listener
+ *  binds only 127.0.0.1 and cloudflared is its one way in, so an arrival for a host proves that
+ *  host's tunnel reached this Mac: the lease keeper never ends such a run over a probe miss. */
+export function lastPhoneRequestAt(host: string): number | null { return lastArrival.get(host.toLowerCase()) ?? null; }
+
 /** Times one request from its arrival to its last byte (or its socket closing first). */
 export function timePhoneRequest(req: IncomingMessage, res: ServerResponse, now: () => number = Date.now): void {
   const t0 = now();
+  const host = (req.headers?.host ?? '').toLowerCase().replace(/:\d+$/, '').slice(0, 253);
+  if (host) {
+    lastArrival.delete(host);
+    if (lastArrival.size >= MAX_HOSTS_KEPT) lastArrival.delete(lastArrival.keys().next().value!);
+    lastArrival.set(host, t0);
+  }
   const sock = req.socket;
   const before = sock?.bytesWritten ?? 0;
   let done = false;

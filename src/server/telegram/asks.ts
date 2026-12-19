@@ -54,7 +54,7 @@ import {
   OWNER_CARD_REMIND_TITLE, type ButtonRecord,
 } from '../../lib/telegram/contract.js';
 import { formatAskCardMessages, formatAskQuestionHtml, withDrawingNotes, type AskCardQuestion, type DrawnOption } from '../../lib/telegram/ask-format.js';
-import { escapeHtml, redactSecrets } from '../../lib/telegram/format.js';
+import { escapeHtml, redactSecrets, toTelegramMessages } from '../../lib/telegram/format.js';
 import { cardAbout, closedCardHtml } from '../../lib/telegram/system-lines.js';
 import { agendaItemBlock } from '../../lib/telegram/headers.js';
 import { LINES, NOT_SHOWN_WHOLE_LINE, editFailureOf, shownWhole, visibleCommand, type ActiveBinding, type EditFailure, type TelegramHub } from './hub.js';
@@ -93,6 +93,8 @@ const copies = new Map<string, Copy>();
 const COPIES_CAP = 200;
 /** The kind of each item being sent, so its copy knows whether a reply to it answers it. */
 const kindOf = new Map<string, SuperQueueItem['kind']>();
+/** The asks whose body already went to Telegram (a retry of the card never sends it twice). */
+const bodySent = new Set<string>();
 
 /**
  * The open question a Telegram reply answers: a reply to a message of a question card's copy
@@ -519,7 +521,8 @@ export function wireTelegramAsks(hub: TelegramHub): () => void {
   // An agent's app request card (app-onay-karti C6): its own away rule and button kind.
   const offApps = wireTelegramAppRequests(hub);
   // "Mac'e dönünce hatırlat" (K7): his next words on the Mac name every marked card, once.
-  const offRemind = onOwnerAtMac(() => { void remindMarkedCards(hub).catch(() => {}); });
+  // "Remind me at the Mac": only words typed ON the Mac, never the phone app's.
+  const offRemind = onOwnerAtMac((_at, where) => { if (where === 'mac') void remindMarkedCards(hub).catch(() => {}); });
   return () => {
     offRemind(); offApps(); off(); offAnswered(); offReturned(); hub.awayFlushers.delete(flush);
     setOwnerQuestionSinks({ telegram: () => false, telegramClosed: () => {} });
@@ -543,6 +546,15 @@ async function plain(hub: TelegramHub, ab: ActiveBinding, htmls: string[]): Prom
   return out;
 }
 
+/** An ask's body (the draft a yes sends, the finding) goes whole right above its card, once per
+ *  card: what he decides on is in front of him, never only on the Mac (owner 2026-12-15). */
+async function sendBody(hub: TelegramHub, ab: ActiveBinding, id: string, body: string | undefined): Promise<void> {
+  if (!body || bodySent.has(id)) return;
+  for (const html of toTelegramMessages(body)) await hub.send(ab, html);
+  bodySent.add(id);
+  if (bodySent.size > COPIES_CAP) bodySent.delete(bodySent.values().next().value as string);
+}
+
 /**
  * Sends one queue item, if it is still open. Throws (or answers `ok: false`) when Telegram did
  * not take it; `skipped` when it closed before it went (owner 2026-11-09: a card arrived a minute
@@ -554,6 +566,7 @@ async function sendItem(hub: TelegramHub, ab: ActiveBinding, superSession: strin
   if (kindOf.size > COPIES_CAP) kindOf.delete(kindOf.keys().next().value as string);
   if (item.kind === 'ask') {
     const spec = item.ask ?? askSpecFromLegacy(item.ownerText ?? '', item.options ?? []);
+    await sendBody(hub, ab, item.id, spec.body);
     const card = simpleCard(spec, { hasShowReport: await hasShowReport(ab, item.id) });
     if (card) {
       const m = await buttons(hub, ab, formatAskQuestionHtml(macDrawn(hub, item.id, [card.card])[0], { title: spec.title, project: ab.projectName, finding }), card.labels,
@@ -653,6 +666,7 @@ async function sendMemberItem(hub: TelegramHub, ab: ActiveBinding, superSession:
   let title: string | undefined;
   if (item.of === 'ask') {
     const spec = item.ask ?? askSpecFromLegacy(item.ownerText ?? '', []);
+    await sendBody(hub, ab, item.id, spec.body);
     questions = spec.questions;
     title = spec.title;
   } else if (item.of === 'question') {

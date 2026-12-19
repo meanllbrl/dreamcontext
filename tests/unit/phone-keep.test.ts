@@ -3,7 +3,7 @@
  * Super's) and the last good avatar picture per identity, so a reload opens them at once.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { BUDGET_BYTES, hydratePhoneKeep, phoneKeepStore, resetPhoneKeepForTests } from '../../dashboard/src/lib/phoneKeep';
+import { BUDGET_BYTES, MAX_AGE_MS, isStaleKept, hydratePhoneKeep, phoneKeepStore, resetPhoneKeepForTests } from '../../dashboard/src/lib/phoneKeep';
 import { keepChatTranscript, readKeptChatTranscript, keepSuperTranscript, readKeptSuperTranscript } from '../../dashboard/src/components/sleepy/super/superKept';
 import { keptPicture, memberPictureKey, superPictureKey } from '../../dashboard/src/components/phone/keptPictures';
 import type { HistoryEntry } from '../../dashboard/src/components/sleepy/chatSession';
@@ -37,6 +37,13 @@ describe('phone keep store', () => {
     for (let i = 0; i < 6; i++) phoneKeepStore.setItem(`chat-${i}`, big);
     expect(phoneKeepStore.getItem('dc.phone.pic.super:A')).toBe('data:image/png;base64,AAAA');
     expect(phoneKeepStore.getItem('chat-0')).toBeNull();
+  });
+
+  it('a copy not written for two weeks is stale; a picture never is (W4 age cap)', () => {
+    const now = 1_800_000_000_000;
+    expect(isStaleKept('chat-transcript:A:c1', now - MAX_AGE_MS - 1, now)).toBe(true);
+    expect(isStaleKept('chat-transcript:A:c1', now - MAX_AGE_MS + 1000, now)).toBe(false);
+    expect(isStaleKept('dc.phone.pic.super:A', now - 10 * MAX_AGE_MS, now)).toBe(false);
   });
 
   it('hydrating where there is no IndexedDB (the desktop, a test) settles at once', async () => {

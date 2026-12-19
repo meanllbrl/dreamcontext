@@ -145,3 +145,13 @@
 150 super/dalga-sisme # a brief adds no per-wave review, gate, e2e or screenshots, no more waves than a dependency forces (2026-12-06, measured 37,479)
 5440 super/talimat-yuku-c1 # event rules moved once from every [super events] note into ## Events (D1); C2 cuts the prompt
 -11600 super/talimat-yuku-c2 # C2: lookup to the guide, the card rule and learn said once (surface), Events said once; measured 31,015 (base 37,482)
+200 super/super-yildiz # he rates the Super itself through `agents rate super --chat this` (2026-12-13)
+200 super/yavaslik-kok # a finished branch ships as its own cut, never held for a running job (2026-12-13, measured 37,896; cut l was already ~113 over)
+300 super/brief-tartisma # an open direction is talked over in text before its plan child (2026-12-13, measured 38,192)
+350 super/kural-yeri # the learn line's scopes person|project|person-global|member, --paths from the event tree (2026-12-14, memory v5 D6/D13; ~+350 on the super briefing)
+280 plan/hafiza-yeni-yon-L # the live write door's one line, MEMORY_WRITE_LINE (267 chars + 2 newlines), plan C6 (2026-12-15)
+280 develop/hafiza-yeni-yon-L # the same line before the worktree clause (2026-12-15)
+280 train/hafiza-yeni-yon-L # the same line before the worktree clause (2026-12-15)
+280 super/hafiza-yeni-yon-L # the same line as a bullet after the learn bullet (2026-12-15)
+80 super/yerel-hafizali-merge # the memory-less cut (star-note rewrite) and the memory line together: 38,900 measured (2026-12-16)
+200 super/soz-aynen-degil # learn takes --asked/--from, ratings and amends keep proof not words, the Owner: line is distilled (39,082 measured, 2026-12-17)

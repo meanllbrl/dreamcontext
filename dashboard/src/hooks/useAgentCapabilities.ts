@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useApi } from '../context/VaultContext';
 import { isMacPhoneSurface, phoneAllows } from '../lib/phoneSurface';
@@ -14,12 +15,12 @@ import type { CouncilLiveResponse } from '../lib/councilLive';
 import { isDefaultTool, rememberRuntimeTools, type RuntimeTool, type RuntimeToolsResponse } from '../lib/runtimeTools';
 
 /**
- * Every query below pins its own `refetchInterval` rather than inheriting one. That's
- * load-bearing, not incidental: a backgrounded project's `QueryClient` defaults
- * `refetchInterval` to `false` (`lib/instanceQueryClient.ts`) so idle page data stops
- * polling, but session-stats/goal-live/council-live back a background chip's live badge —
- * they must keep polling while `enabled`, independent of whether the project is the
- * foreground chip. Do not drop their explicit `refetchInterval` in favor of the default.
+ * Every query below that polls pins its own `refetchInterval` rather than inheriting one: a
+ * backgrounded project's `QueryClient` has no default interval (`lib/instanceQueryClient.ts`),
+ * but session-stats/goal-live/council-live back a background chip's live badge and must keep
+ * polling while their pane works. Since W2 (plan yeniden-indirme-kok C10/C11) they poll ONLY
+ * while that pane's turn or run works; machine-state reads poll never and are re-read on focus
+ * return and when a tab comes forward.
  *
  * Each interval is a FUNCTION through `pollMs` (lib/windowActivity.ts), so it is re-read on
  * every tick: ×4 slower while the window is visible but unfocused, ×2 in Light mode, and
@@ -38,7 +39,6 @@ export function useAgentCapabilities() {
     queryKey: ['agent-capabilities'],
     ...keptQuery(CAPS_KEPT_KEY, () => api.get<Capabilities>('/agent/capabilities')),
     staleTime: 30_000,
-    refetchInterval: () => pollMs(30_000),
     retry: false,
   });
 }
@@ -107,6 +107,12 @@ export function isSleepAgentReady(caps: Capabilities | undefined, chatView = fal
  * minimal known set if the endpoint isn't reachable (e.g. non-desktop). Consumed by the
  * composer strip's model/effort pickers.
  */
+// W2 (plan yeniden-indirme-kok C11): machine-state reads (models, tools, accounts,
+// capabilities, usage caps) carry NO interval. They are `outside` the change hub, so React
+// Query's own focus refetch re-reads them when the window comes back into focus or a tab comes
+// forward (instanceQueryClient: `outside` queries keep refetchOnWindowFocus). A pane's own run
+// state (stats, goal, council, teammates, session facts) polls only while that pane's turn or
+// run is working, and reads once more when it stops.
 export function useAgentModelConfig(account = '') {
   const api = useApi();
   // C4: the list of the account the chat runs on; '' = the account new chats start on.
@@ -115,7 +121,6 @@ export function useAgentModelConfig(account = '') {
     queryKey: ['agent-model-config', account],
     queryFn: () => api.get<ModelConfig>(path),
     staleTime: 10_000,
-    refetchInterval: () => pollMs(30_000),
     refetchOnWindowFocus: true,
     retry: false,
     placeholderData: FALLBACK_MODEL_CONFIG,
@@ -130,17 +135,29 @@ const EMPTY_STATS: SessionStats = { contextTokens: null, contextLimit: null, cos
  * composer readout tracks the running conversation. Disabled (no polling) for a shell,
  * a dormant tab, or before a claudeId exists. Consumed per pane by {@link AgentComposerBar}.
  */
-export function useAgentSessionStats(claudeId: string | undefined, enabled: boolean) {
+export function useAgentSessionStats(claudeId: string | undefined, enabled: boolean, busy = false) {
   const api = useApi();
-  return useQuery({
+  const q = useQuery({
     queryKey: ['agent-session-stats', claudeId],
     queryFn: () => api.get<SessionStats>(`/agent/session-stats?claudeId=${encodeURIComponent(claudeId!)}`),
     enabled: enabled && !!claudeId,
-    refetchInterval: enabled ? () => pollMs(5_000) : false,
+    // The transcript only grows while the pane's turn runs: 5 s then, nothing while it rests.
+    refetchInterval: enabled && busy ? () => pollMs(5_000) : false,
     staleTime: 4_000,
     retry: false,
     placeholderData: EMPTY_STATS,
   });
+  useReadAfterTurn(q.refetch, enabled && !!claudeId, busy);
+  return q;
+}
+
+/** A pane's turn just ended: read once more, so the reading shows the turn's last word. */
+function useReadAfterTurn(refetch: () => unknown, enabled: boolean, busy: boolean): void {
+  const was = useRef(busy);
+  useEffect(() => {
+    if (was.current && !busy && enabled) void refetch();
+    was.current = busy;
+  }, [busy, enabled, refetch]);
 }
 
 /** Nothing found — see `usageLimits`: an absent cap draws no bar, never an empty one. */
@@ -172,7 +189,6 @@ export function useUsageLimits(enabled: boolean, accountId = '') {
     queryKey: ['agent-usage-limits', accountId],
     queryFn: () => api.get<UsageLimitsResponse>(path),
     enabled,
-    refetchInterval: enabled ? () => pollMs(60_000) : false,
     staleTime: 55_000,
     retry: false,
     placeholderData: NO_USAGE_LIMITS,
@@ -255,9 +271,8 @@ export function useClaudeAccounts(enabled: boolean) {
     queryKey: ['agent-claude-accounts'],
     queryFn: () => api.get<ClaudeAccountsResponse>('/agent/accounts'),
     enabled,
-    // Every chat turn writes its account's usage to disk (claude-usage-meter.ts) and the route
-    // only reads files, so a short interval is what keeps the panel as current as the chats.
-    refetchInterval: enabled ? () => pollMs(30_000) : false,
+    // Every chat turn writes its account's usage to disk (claude-usage-meter.ts): the panel is
+    // re-read on focus return and when its tab comes forward, never on a timer (W2 C11).
     staleTime: 20_000,
     retry: false,
     placeholderData: NO_ACCOUNTS,
@@ -324,7 +339,6 @@ export function useToolAccounts(tool: string, enabled: boolean) {
     queryKey: [`agent-${tool}-accounts`],
     queryFn: () => api.get<ToolAccountsResponse>(`/agent/accounts/${tool}`),
     enabled,
-    refetchInterval: enabled ? () => pollMs(30_000) : false,
     staleTime: 20_000,
     retry: false,
     placeholderData: NO_TOOL_ACCOUNTS,
@@ -434,18 +448,22 @@ export function useTaskProgress(slug: string | null, enabled: boolean) {
  * A null `sessionId` still asks — the server answers for the project root, which is the
  * pre-move behaviour and the right answer for a pane that has not moved.
  */
-export function useSessionFacts(enabled: boolean, sessionId: string | null) {
+export function useSessionFacts(enabled: boolean, sessionId: string | null, busy = false) {
   const api = useApi();
-  return useQuery({
+  const q = useQuery({
     queryKey: ['agent-session-facts', sessionId ?? ''],
     queryFn: () => api.get<SessionFacts>(
       sessionId ? `/agent/session-facts?session=${encodeURIComponent(sessionId)}` : '/agent/session-facts'),
     enabled,
-    refetchInterval: enabled ? () => pollMs(15_000) : false,
+    // A branch moves when the agent enters a worktree (in its turn) or a human switches it
+    // (focus return re-reads it): 15 s while the turn runs, once after it.
+    refetchInterval: enabled && busy ? () => pollMs(15_000) : false,
     staleTime: 12_000,
     retry: false,
     placeholderData: UNKNOWN_SESSION_FACTS,
   });
+  useReadAfterTurn(q.refetch, enabled, busy);
+  return q;
 }
 
 const GOAL_LIVE_INACTIVE: GoalLiveResponse = { active: false };
@@ -465,10 +483,11 @@ export function useAgentGoalLive(claudeId: string | undefined, enabled: boolean,
     // Not served on the phone (phoneSurface.ts): no poll there at all.
     enabled: enabled && !!claudeId && phoneAllows('GET', '/api/agent/goal-live'),
     // 2 s while a run is live, and while the pane's own turn is running (a run starts from a
-    // turn here and stamps its file partway in: a 15 s tick would show it late). An idle pane
-    // checks at the slow cadence. Shared key: one busy observer speeds the whole query.
+    // turn here and stamps its file partway in: a 15 s tick would show it late). An idle pane does
+    // not poll; the turn's end reads once more (useReadAfterTurn). Shared key: one busy observer
+    // speeds the whole query.
     refetchInterval: enabled && phoneAllows('GET', '/api/agent/goal-live')
-      ? (q) => pollMs(q.state.data?.active || busy ? 2_000 : 15_000)
+      ? (q) => (q.state.data?.active || busy ? pollMs(2_000) : false)
       : false,
     staleTime: 1_500,
     retry: false,
@@ -489,7 +508,7 @@ const NO_TEAMMATES: TeammatesResponse = { teammates: [] };
  * part of the key, so the call that starts or registers a builder is read at once instead of
  * at the next slow tick: a short builder could otherwise finish before it was ever seen.
  */
-export function useHeadlessTeammates(claudeId: string | undefined, launched: readonly string[], mentioned: readonly string[]) {
+export function useHeadlessTeammates(claudeId: string | undefined, launched: readonly string[], mentioned: readonly string[], busy = false) {
   const api = useApi();
   const key = launched.join(',');
   return useQuery({
@@ -500,7 +519,9 @@ export function useHeadlessTeammates(claudeId: string | undefined, launched: rea
     enabled: !!claudeId,
     refetchInterval: (q) => {
       if (q.state.data?.teammates?.some((t) => t.status === 'running')) return pollMs(3_000);
-      return pollMs(mentioned.length ? 6_000 : 15_000);
+      // A teammate starts from the pane's own turn: 6 s while it runs, then the change hub
+      // (agent-teammates is hub-bound) and the running cadence above take over.
+      return busy ? pollMs(6_000) : false;
     },
     staleTime: 2_000,
     retry: false,
@@ -526,7 +547,7 @@ export function useAgentCouncilLive(claudeId: string | undefined, enabled: boole
     enabled: enabled && !!claudeId && phoneAllows('GET', '/api/agent/council-live'),
     // 2 s while a debate is live or the pane's turn is running (see useAgentGoalLive).
     refetchInterval: enabled && phoneAllows('GET', '/api/agent/council-live')
-      ? (q) => pollMs(q.state.data?.active || busy ? 2_000 : 15_000)
+      ? (q) => (q.state.data?.active || busy ? pollMs(2_000) : false)
       : false,
     staleTime: 1_500,
     retry: false,
@@ -569,7 +590,6 @@ export function useAgentTools(account = '') {
     queryKey: ['agent-tools', account],
     queryFn: () => api.get<{ tools: AgentToolInfo[] }>(path).then((r) => r.tools),
     staleTime: 10_000,
-    refetchInterval: () => pollMs(30_000),
     retry: false,
     placeholderData: [] as AgentToolInfo[],
   });
@@ -616,7 +636,6 @@ export function useModelCatalog(enabled = true) {
     queryFn: () => api.get<ModelCatalogResponse>('/agent/model-catalog'),
     enabled,
     staleTime: 15_000,
-    refetchInterval: () => pollMs(60_000),
     retry: false,
   });
 }
@@ -644,7 +663,6 @@ export function useRuntimeTools() {
       return tools;
     }),
     staleTime: 10_000,
-    refetchInterval: () => pollMs(30_000),
     retry: false,
     placeholderData: NO_RUNTIME_TOOLS,
   });

@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  buildDrawerRows, deviceChatsOf, deviceRefusesIntent, deviceWaitingCount, historyPickRefused, openChatPlan, NO_DEVICE_CHATS,
+  buildDrawerRows, deviceChatsOf, deviceRefusesIntent, deviceWaitingCount, endedSuperChild, historyPickRefused, openChatPlan, NO_DEVICE_CHATS,
   type DrawerChild, type DrawerFacts, type DrawerProjectInput,
 } from '../../dashboard/src/components/layout/newshell/drawerModel.js';
 import { morePagesNarrow, DEVICE_HIDDEN_PAGES, DEVICE_MORE_PAGES } from '../../dashboard/src/components/layout/newshell/railModel.js';
@@ -75,7 +75,7 @@ describe('a device shell\'s drawer is chats only', () => {
     const cs = chats(globex.children);
     expect(cs.map((c) => c.id)).toEqual(['super:globex', 'c-mine']);
     expect(cs[0].row.kind).toBe('super');
-    expect(cs[0].title).toBe('Super Agent');
+    expect(cs[0].title).toBe('globex');
     expect(globex.children.some((c) => c.kind === 'new-chat')).toBe(false);
   });
 
@@ -208,6 +208,15 @@ describe('History on a device shell', () => {
     // The owner's old chat of a handed-over project opens like any other.
     expect(historyPickRefused(wire, 'c-old')).toBe(false);
   });
+
+  it('no open on the phone resumes an ended Super child (a Stage job, a notification tap)', () => {
+    const wire = { supers: [{ ...sup('globex', 'c-super'), childIds: ['c-run', 'c-ended'], runningIds: ['c-run'] }] };
+    expect(endedSuperChild(wire, 'c-ended')).toBe(true);
+    expect(endedSuperChild(wire, 'c-run')).toBe(false);
+    expect(endedSuperChild(wire, 'c-own')).toBe(false);
+    expect(endedSuperChild(null, 'c-ended')).toBe(false);
+    expect(read('dashboard/src/components/sleepy/AgentSurface.tsx')).toMatch(/if \(endedSuperChild\(r, claudeId\)\) return;/);
+  });
 });
 
 describe('the device shell\'s chrome', () => {
@@ -261,7 +270,7 @@ describe('the tunnel\'s projects and refusals', () => {
   });
 
   it('the launcher and the window list projects through useShellProjects', () => {
-    expect(read('dashboard/src/pages/LauncherRoot.tsx')).toMatch(/useShellProjects\(newShell\)/);
+    expect(read('dashboard/src/components/layout/LauncherRoot.tsx')).toMatch(/useShellProjects\(newShell\)/);
     expect(read('dashboard/src/components/layout/WindowChrome.tsx')).toMatch(/useShellProjects\(newShell\)/);
   });
 
@@ -341,8 +350,11 @@ describe('the phone layout in the new shell (part 2)', () => {
   });
 
   it('a phone\'s Chat page with no chat is one line and one button, never the setup screen', () => {
-    expect(surface).toMatch(/\} else if \(isMobile\) \{\s*body = <div className="agent-term">\{phoneEmpty\}<\/div>;/);
-    expect(surface).toContain('{shownPanes.length === 0 && isMobile && phoneEmpty}');
+    // Only when nothing is on its way: a tapped chat still landing shows the plain wait, never
+    // "No open chats" (owner 2026-12-13, "Hala bu ara ekran geliyor loadinglerde").
+    expect(surface).toMatch(/\} else if \(isMobile\) \{\s*body = <div className="agent-term">\{phoneOnItsWay \? phoneHold : phoneEmpty\}<\/div>;/);
+    expect(surface).toContain('{shownPanes.length === 0 && isMobile && (phoneOnItsWay ? phoneHold : phoneEmpty)}');
+    expect(surface).toMatch(/const phoneOnItsWay = isMobile && \(!!arriving \|\| !!drawerIntent \|\| landPending\);/);
     // A handed-over project: New chat too, and its Super row, never disabled: a Super the Mac runs
     // no process for is started from the phone (owner 2026-12-05).
     expect(surface).not.toMatch(/disabled=\{!phoneSuperRow/);

@@ -38,6 +38,8 @@ export interface SuperEventContext {
   ownerBatches: readonly string[];
   /** A member Super's turns for main Super (plan-r10 1): marked "Super için", never unread. */
   mainBatches?: readonly string[];
+  /** Event turns that raised his unread count (server notice.ts): only these draw an Unread unit. */
+  countBatches?: readonly string[];
   /** A member Super's open and recent `request`/`reply` items by id, with main's text: its live
    *  delivery chip carries no text, so its framed block reads it here (plan-r10 1). */
   requests?: Readonly<Record<string, { kind: 'request' | 'reply'; text: string }>>;
@@ -101,6 +103,9 @@ export interface SuperQuestionView {
   titleFor?: (claudeId: string) => string;
   /** A child parked to save memory (its tab kept dormant): the "Paused" chip. */
   pausedFor?: (claudeId: string) => boolean;
+  /** The questions held behind the one open with him (`heldBehind`), each with its job's name:
+   *  the open card says "1 more decision waiting" under itself (bekleyen-soru-gorunur). */
+  behind?: readonly { id: string; name: string }[];
 }
 
 /** An owner item that stands for a card the slot draws (K7): a crew child's card wait. */

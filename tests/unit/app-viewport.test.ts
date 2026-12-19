@@ -4,7 +4,7 @@
  * screen edge in both Home Screen installs, and right on the keyboard when it is up.
  */
 import { describe, it, expect } from 'vitest';
-import { appBox, undoPageScroll } from '../../dashboard/src/hooks/useAppViewport.js';
+import { appBox, bezierEase, boxShrinkOf, keyboardGapOf, undoPageScroll } from '../../dashboard/src/hooks/useAppViewport.js';
 
 // iPhone Pro: 874 pt tall, a 62 pt top safe area.
 const S = 874;
@@ -37,6 +37,40 @@ describe('appBox', () => {
   });
 });
 
+describe('keyboardGapOf (iOS 26 form bar, owner 2026-12-12 "2 boşluk")', () => {
+  const ios26 = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.5 Mobile/15E148 Safari/604.1';
+  const ios18 = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1';
+  it('a Home Screen app on iOS 26 reaches 10 pt below the viewport, onto the pill', () => {
+    expect(keyboardGapOf(ios26, true)).toBe(10);
+    const box = appBox({ innerH: 812, vvH: 470, vvTop: 0, safeTop: 62, screenH: S, standalone: true, keyboardGap: 10 });
+    expect(box).toEqual({ h: 480, top: 0, bottom: 812 - 480 });
+  });
+  it('Safari tab, iOS 18 and the desktop keep the viewport as it is', () => {
+    expect(keyboardGapOf(ios26, false)).toBe(0);
+    expect(keyboardGapOf(ios18, true)).toBe(0);
+    expect(keyboardGapOf('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/26.0 Safari/605.1.15', true)).toBe(0);
+  });
+  it('the gap never touches the keyboard-down box', () => {
+    expect(appBox({ innerH: S, vvH: S, vvTop: 0, safeTop: 62, screenH: S, standalone: true, keyboardGap: 10 }))
+      .toEqual({ h: S, top: 0, bottom: 0 });
+  });
+});
+
+describe('boxShrinkOf (what a list gets back when the keyboard closes)', () => {
+  it('keys up: the tallest layout height minus the box as drawn, mid-glide too', () => {
+    expect(boxShrinkOf(387, 844, 844)).toBe(457);
+    // A Home Screen app whose innerHeight shrank with the keyboard: the base still knows.
+    expect(boxShrinkOf(387, 387, 844)).toBe(457);
+    expect(boxShrinkOf(600, 387, 844)).toBe(244);
+  });
+  it('no keyboard, a box taller than the layout (the top strip), or no box at all: 0', () => {
+    expect(boxShrinkOf(844, 844, 844)).toBe(0);
+    expect(boxShrinkOf(903, 844, 844)).toBe(0);
+    expect(boxShrinkOf(NaN, 900, 900)).toBe(0);
+    expect(boxShrinkOf(0, 900, 900)).toBe(0);
+  });
+});
+
 describe('undoPageScroll', () => {
   const fake = (x: number, y: number) => {
     const calls: Array<[number, number]> = [];
@@ -52,5 +86,24 @@ describe('undoPageScroll', () => {
     const { win, calls } = fake(0, 0);
     expect(undoPageScroll(win)).toBe(false);
     expect(calls).toEqual([]);
+  });
+});
+
+// The keyboard's close is followed on its own curve (owner 2026-12-11, "küt diye değil").
+describe('bezierEase', () => {
+  const ease = bezierEase(0.4, 0, 0.2, 1);
+  it('starts at 0, ends at 1 and never goes back', () => {
+    expect(ease(0)).toBe(0);
+    expect(ease(1)).toBe(1);
+    let last = 0;
+    for (let t = 0.05; t < 1; t += 0.05) { const v = ease(t); expect(v).toBeGreaterThanOrEqual(last); last = v; }
+  });
+  it('starts gently and lands softly', () => {
+    expect(ease(0.1)).toBeLessThan(0.1);
+    expect(ease(0.9)).toBeGreaterThan(0.9);
+    expect(ease(0.5)).toBeGreaterThan(0.6);
+  });
+  it('is linear for a linear curve', () => {
+    expect(bezierEase(0, 0, 1, 1)(0.3)).toBeCloseTo(0.3, 3);
   });
 });

@@ -226,8 +226,10 @@ describe("the façade over the adapters' capabilities.json returns today's value
     const col = (k: 'codex' | 'antigravity') => Object.fromEntries(Object.entries(HEADLESS_ENVELOPES).map(([s, r]) => [s, r[k]]));
     expect(col('codex')).toEqual({
       automation: 'auto', agent: 'auto', light: 'default', verdict: 'auto', sleep: 'auto', 'super-child': 'auto', 'board-agent': null,
-      'task-step': null, 'approval-question': 'default', builder: null, peer: 'auto', ask: 'default', 'ask-write': 'auto', 'board-quick': 'default',
+      'task-step': 'auto', 'approval-question': 'default', builder: 'auto', peer: 'auto', ask: 'default', 'ask-write': 'auto', 'board-quick': 'default',
     });
+    // plan codex-her-yerde D8: a task step and a builder run on Codex (`partial`, mode auto; a policy
+    // start's own mode comes from `codexModeFor`). The board agent stays on Claude.
     // W2 (criterion 13): board-agent, task-step and builder run on Gemini (`partial`, mode write).
     expect(col('antigravity')).toEqual({
       automation: 'write', agent: 'write', light: 'read', verdict: 'write', sleep: 'write', 'super-child': 'write', 'board-agent': 'write',

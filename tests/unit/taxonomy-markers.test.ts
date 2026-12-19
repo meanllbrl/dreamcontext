@@ -11,30 +11,27 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = join(fileURLToPath(import.meta.url), '..', '..', '..');
 
-// ── sleep-product.md markers ─────────────────────────────────────────────────
+// ── sleep-coordinator.md markers (hafiza-yeni-yon D10: the one sleep agent took over sleep-product) ──
 
-describe('agents/sleep-product.md markers', () => {
-  const content = readFileSync(join(ROOT, 'agents', 'sleep-product.md'), 'utf-8');
+describe('agents/sleep-coordinator.md taxonomy markers', () => {
+  const content = readFileSync(join(ROOT, 'agents', 'sleep-coordinator.md'), 'utf-8');
 
-  it("has the '### Pass C — Taxonomy decisions' heading", () => {
-    // Pass A and Pass B use ### level; Pass C must be at the same level.
-    // `sleep start` runs the deterministic half; Pass C keeps only the judgment.
-    expect(content).toContain('### Pass C — Taxonomy decisions');
+  it('its Product section keeps only the taxonomy judgment', () => {
+    // `sleep start` runs the deterministic half; the coordinator keeps only the judgment.
+    expect(content).toContain('**Taxonomy**');
     expect(content).toContain('Do NOT re-run `taxonomy init` or `audit --fix`');
   });
 
-  it('has a Taxonomy return sub-section in the report block', () => {
-    expect(content).toContain('### Taxonomy');
+  it('its report names the taxonomy decisions', () => {
+    expect(content.slice(content.indexOf('## Return'))).toContain('Taxonomy:');
   });
 
-  it('has the B3 taxonomy vocab pointer rewrite', () => {
-    // B3 should reference taxonomy vocab
+  it('points at the taxonomy vocab', () => {
     expect(content).toContain('taxonomy vocab');
   });
 
-  it('Pass C contains the taxonomy alias CLI command', () => {
-    // Agents must use CLI to mutate vocabulary, not edit markdown directly.
-    expect(content).toContain('taxonomy alias');
+  it('mutates the vocabulary through the CLI (taxonomy alias), not by editing markdown', () => {
+    expect(content).toContain('taxonomy add|alias');
   });
 });
 
@@ -451,7 +448,7 @@ describe('people-first docs markers', () => {
     expect(content).toContain('NOTHING IS DISCARDED');
   });
 
-  it('sleep.md gives sleep-state the people layer', () => {
+  it('sleep.md gives the coordinator\'s State section the people layer', () => {
     const content = readFileSync(join(ROOT, 'skill', 'references', 'sleep.md'), 'utf-8');
     expect(content).toContain('`people/people.json` + `people/*.md`');
   });

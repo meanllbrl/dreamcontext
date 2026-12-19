@@ -7,6 +7,7 @@ import { isMacOriginAllowed, macProbeNonce } from './phone-origin.js';
 import { MAC_PROBE_HEADER, MAC_SURFACE_HEADER, MAC_WS_PATHS } from '../lib/handsfree/mac/contract.js';
 import { classifyMacRoute, type MacRouteClass, type RouteMatcher } from '../lib/handsfree/mac/route-policy.js';
 import { deviceCookieValue, hasValidDeviceSession, clearDeviceCookieHeader, deviceCookieHeader, macHandsfreeAuth, sha256Hex } from './handsfree-auth.js';
+import { notePhoneActivity } from './phone-activity.js';
 import { redirectToMacChat } from './handsfree-login.js';
 
 const MAX_BODY_SIZE = 1_048_576; // 1MB
@@ -65,17 +66,20 @@ export function sendJson(res: ServerResponse, statusCode: number, data: unknown,
     'Content-Type': 'application/json',
     'Content-Length': Buffer.byteLength(body),
   };
-  if (req && req.method === 'GET' && statusCode === 200) {
+  // Every GET 200 carries an ETag, whether or not the caller passed `req` (plan yeniden-indirme-kok
+  // C3): an unchanged list then costs a 304 and no body.
+  const r = req ?? res.req;
+  if (r && r.method === 'GET' && statusCode === 200) {
     const etag = `W/"${Buffer.byteLength(body).toString(16)}-${createHash('sha1').update(body).digest('base64url').slice(0, 22)}"`;
     headers.ETag = etag;
     headers['Cache-Control'] = 'no-cache';
-    if (etagMatches(req.headers['if-none-match'], etag)) {
-      res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache' });
+    if (etagMatches(r.headers['if-none-match'], etag)) {
+      res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache', Vary: 'Accept-Encoding' });
       res.end();
       return;
     }
   }
-  const out = gzipBody(req ?? res.req, statusCode, body, headers);
+  const out = gzipBody(r, statusCode, body, headers);
   res.writeHead(statusCode, out.headers);
   res.end(out.body);
 }
@@ -278,6 +282,16 @@ export interface PhoneGateCtx {
   onPublic: (req: IncomingMessage, res: ServerResponse, pathname: string) => void;
   /** A signed-in HTML navigation to `/`: true when it answered (a redirect into a chat). */
   landing: (req: IncomingMessage, res: ServerResponse) => boolean;
+  /** `/__widget/*` (widget-ekleme-2 G6): answered before any session check; true = answered. */
+  widgetRows?: (req: IncomingMessage, res: ServerResponse, pathname: string) => boolean;
+}
+
+type WidgetRows = NonNullable<PhoneGateCtx['widgetRows']>;
+let widgetRows: WidgetRows | null = null;
+
+/** index.ts hands in the board module's G6 rows (a setter: that module imports this one). */
+export function setPhoneWidgetRows(next: WidgetRows | null): void {
+  widgetRows = next;
 }
 
 /** The Mac phone listener's context; `match` is the main server's router (route-policy.ts). */
@@ -302,6 +316,13 @@ export function macGateCtx(match: RouteMatcher): PhoneGateCtx {
     }
   },
   landing: (req, res) => redirectToMacChat(req, res),
+  widgetRows: (req, res, pathname) => {
+    if (pathname !== '/__widget' && !pathname.startsWith('/__widget/')) return false;
+    // Nothing else answers under /__widget: no hook = the same 404 a wrong key gets.
+    if (widgetRows?.(req, res, pathname)) return true;
+    sendError(res, 404, 'not_found', 'Not found.');
+    return true;
+  },
   };
 }
 
@@ -321,12 +342,15 @@ export function phoneGate(req: IncomingMessage, res: ServerResponse, ctx: PhoneG
     res.end();
     return false;
   }
+  const pathname = phonePathname(req);
+  // G6 (widget-ekleme-2): the Home Screen copy's keyed rows, before the origin and session checks,
+  // no cookie read or set; any method but GET there is the same 404.
+  if (ctx.widgetRows?.(req, res, pathname)) return false;
   if (isWriteMethod(method) && !ctx.originAllowed(req)) {
     sendError(res, 403, 'forbidden', 'Cross-site request blocked.');
     return false;
   }
 
-  const pathname = phonePathname(req);
   // D9b: an API request another site's page made is refused, GETs included (SameSite=Lax would
   // still carry the cookie on a cross-site top-level GET). A request without the header is
   // judged by the Origin rule above.
@@ -365,6 +389,8 @@ export function phoneGate(req: IncomingMessage, res: ServerResponse, ctx: PhoneG
   // A kept device's expiry slides with use, at most once a day, with a fresh cookie (C4).
   const id = deviceCookieValue(req);
   if (id && macHandsfreeAuth().store.touchDevice(sha256Hex(id)) && !res.headersSent) res.setHeader('Set-Cookie', deviceCookieHeader(id));
+  // D8: a phone in use keeps an awake Mac awake (only here, after the session check passed).
+  notePhoneActivity(req);
   // `/` on the phone opens a chat, never the launcher.
   if (htmlNavigation && ctx.landing(req, res)) return false;
   return true;
@@ -378,6 +404,8 @@ export function macUpgradeRefusal(req: IncomingMessage): number | null {
   if (!MAC_WS_PATHS.includes(phonePathname(req))) return 403;
   if (!isMacOriginAllowed(req)) return 403;
   if (!hasValidDeviceSession(req)) return 401;
+  // D8: an authenticated phone socket opening keeps an awake Mac awake.
+  notePhoneActivity(req);
   return null;
 }
 

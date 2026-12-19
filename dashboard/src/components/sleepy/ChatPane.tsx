@@ -9,7 +9,10 @@ import { shownContextHandoff } from '../../lib/chatProtocol';
 import { useIsMobile, useRemoteDesktop } from '../../hooks/useIsMobile';
 import { CouncilLivePanel } from './CouncilLivePanel';
 import { agentFileUrl } from '../../api/client';
-import { useApi, useVaultId } from '../../context/VaultContext';
+import { emitInstance, useApi, useVaultId } from '../../context/VaultContext';
+import { useChrome } from '../layout/WindowChrome';
+import { OPEN_SESSION_EVENT, type OpenSessionDetail } from '../../lib/openSession';
+import type { SuperJobWire } from '../handsfree/macContract';
 import { useAgentGoalLive, useHeadlessTeammates, useRuntimeTools, useTaskProgress } from '../../hooks/useAgentCapabilities';
 import { busyNote, isDefaultTool, missingTitle, toolLabel } from '../../lib/runtimeTools';
 import { normalizeGoalLive } from '../../lib/goalLive';
@@ -17,8 +20,10 @@ import { ClaudeUpdateChatNotice } from '../settings/SystemDependencies';
 import { anchorsBySession, launchedSessionIds, withTeammates } from './chat/teammates';
 import { modelLabelFor, type ModelConfig } from '../../lib/agentComposer';
 import { usePhoneGlass } from '../../hooks/usePhoneLayout';
+import { keyboardShrink } from '../../hooks/useAppViewport';
 import { PhoneChatInfo, openComposerModel, publishSuperDoor, usePhonePaneEvent, type PhoneChatIdentity } from '../phone/PhoneChatInfo';
 import { PendingVoiceBubbles } from './chat/PendingVoiceBubbles';
+import { usePendingVoice } from '../../lib/voice/pendingVoice';
 import { PhoneAvatar } from '../phone/glass/PhoneChatRow';
 import { dayKeyOf, phoneDayLabel } from '../phone/phoneDays';
 import { useRunMembers } from './chat/runMembers';
@@ -27,7 +32,7 @@ import type { ToolPick } from './chat/ComposerMenus';
 import { isJudgeRole } from '../../lib/agentRoles';
 import type { QuestLineage, QuestView } from '../../lib/quest';
 import {
-  classifyReference, subAgentToolUseIds, isGuardedCommand, turnHasVisibleProgress, workingPillShown,
+  classifyReference, subAgentToolUseIds, isGuardedCommand, turnHasVisibleProgress, workingPillShown, answerStandsInForRun,
   nextStickToBottom, nextComposerFolded, nextRestoreTop, isAtBottom, screenScaleOf, wheelIntent, keyIntent, touchIntent, isStreamGrowth,
   nextFirstShown, splitWindow, anchorHoldCorrection, revealZonePx, shouldAutoReveal, revealPath, chainedRevealStep,
   remainingSettleMs, SCROLL_SETTLE_MS, segmentToolRuns, toolRunKeyItem,
@@ -40,7 +45,7 @@ import { isQuestOnlyCommand, stepStretches, type StretchProbe } from './chat/too
 import { chatLineage, deriveChatQuest, questTaskSlug, partyBatches, type Party } from './chat/questModel';
 import { ChatQuestBar } from './chat/ChatQuestBar';
 import { ItemView } from './chat/TranscriptItem';
-import { feedGroups, feedMarks, feedRunWorking, feedShift, firstKnownTs, inlinePlacement, itemTimeMs, liveDividerShown, splitFeedAt, type ChatFeed, type FeedGroup, type FeedItem } from './chat/chatFeed';
+import { feedGroups, feedMarks, feedRunWorking, feedShift, firstKnownTs, inlinePlacement, itemTimeMs, liveDividerShown, resumeBreakShown, splitFeedAt, type ChatFeed, type FeedGroup, type FeedItem } from './chat/chatFeed';
 import { SurveyCard } from './chat/SurveyCard';
 import { AppChatContext } from './chat/appChatContext';
 import { PermissionCard } from './chat/PermissionCard';
@@ -52,6 +57,7 @@ import { SubAgentCard, SubAgentRail } from './chat/SubAgentCard';
 import { TeamBoard, teamBoardState } from './chat/TeamBoard';
 import { BackgroundShellsTray } from './chat/BackgroundShellsTray';
 import { QueuedMessages } from './chat/QueuedMessages';
+import { OutboxBubbles } from './chat/OutboxBubbles';
 import { BrowserHostProvider, BrowserSlot, lastBrowserToolId } from './chat/browserHost';
 import { PresentRow } from './chat/PresentRow';
 import { presentRowOf } from '../../lib/presentRow';
@@ -77,7 +83,7 @@ import { openExternalUrl } from '../../lib/desktop';
 import {
   AccountSwitchBanner, HandoffCard,
   BranchStartBanner, EmptyState, type EmptyHero, StreamErrorBanner, MirrorStartLine, ReconnectingChip, SessionEndedBanner, HandedOverBanner, TakenOverBanner,
-  SignInBanner, WorkingIndicator, RECONNECT_CHIP_DELAY_MS, reconnectChipDue, FallbackLine,
+  SignInBanner, WorkingIndicator, RECONNECT_CHIP_DELAY_MS, reconnectChipDue, FallbackLine, SuperToolLine,
 } from './chat/Banners';
 import { surveyDraftKey } from './chat/surveyDrafts';
 import { recordPhoneEvent } from '../../lib/phoneConnLog';
@@ -86,6 +92,7 @@ import { SelectionScope } from './chat/SelectionBar';
 import { chatReplyRef, insertRef, nextAttachmentId, readScratch, setQuote, subscribeScratch } from './chat/composerScratch';
 import { ownerRefOf, messagePart, replyGroups, replyHeadsById as headsById, type ReplyHead } from './chat/replyLinks';
 import { PartStrip, ReplyStrip } from './chat/AgendaAboutStrip';
+import { replyQuote, type QuoteMedia, type ReplyQuote } from './chat/replyQuote';
 import { msgRef, splitPageContext } from '../../lib/superTypes';
 import { createHiddenRenderGate } from './chat/hiddenRenderGate';
 import { shouldInterruptChat } from './chat/interruptKey';
@@ -95,6 +102,7 @@ import { groupSuperEventTurns, replyAboutBlock, replySelectionBlock, selectionQu
 import { SuperRequestBlock } from './super/MemberStage';
 import { memberSuperId } from './super/memberStageModel';
 import { chatAgentFor } from '../../lib/chatAgentBinding';
+import { superCannotLead } from '../../lib/chatToolBinding';
 import type { SuperId, SuperQueueItem } from '../../lib/superTypes';
 import { parseSuperAnswer, placeQuestionCards, type AskRef } from './super/superQuestions';
 import { MemberWaitCard, SuperAnswerReceipt, SuperQuestionCard, SuperQuestionTail } from './super/SuperQuestionCard';
@@ -112,14 +120,16 @@ import { JumpToLatest } from './chat/JumpToLatest';
 import { isOwnSend } from './chat/ownSend';
 import { lineHostOf, useSuperUnread } from './super/useSuperUnread';
 import { useUnreadJump } from './super/useUnreadJump';
-import { answerRowAfter, followStep, ownAnchorIndex, shouldWrite } from './super/superScroll';
+import { haptic } from '../../lib/haptics';
+import { INPUT_QUIET_MS, answerAfterOwn, answerRowAfter, followGlides, followStep, keepBottomEdge, newVoiceLandings, ownAnchorIndex, ownSendLanding, shouldWrite, voiceBubblesChanged, voiceItemLanded } from './super/superScroll';
+import { followReleased, glideFrom, glideScrollTo, gliding, noteViewEdge, scrollByPx, scrollRowIntoView, scrollSmooth, setScrollTop, stopGlide, useChatScroller, viewEdgeOf } from '../../hooks/useChatScroller';
 import { SuperQuestionLine } from './super/SuperQuestionLine';
 import { afterDraw, clearThreadFilter, lastClearOf, setThreadAnchor, setThreadHider, useThreadFilter, type ThreadAnchor } from './super/superThreadFilter';
 import { requestRowDetail } from './super/agendaRowDetail';
 import { earlierNeeded, lineThread, type ThreadCard } from './super/lineThread';
 import { SuperThreadChip, SuperThreadEmpty } from './super/SuperThreadChip';
 import { anchorIndex, findAnchorRow, readThreadAnchor } from './super/threadAnchor';
-import { landingFor, SUPER_QUESTION_EVENT, type SuperQuestionDetail, type UnreadUnit } from './super/superUnread';
+import { injectedTurnOf, landingFor, SUPER_QUESTION_EVENT, type SuperQuestionDetail, type UnreadUnit } from './super/superUnread';
 import './super/SuperSurface.css';
 import './chat/cards.css';
 import './chat/overlays.css';
@@ -128,7 +138,7 @@ import type {
 } from './chatSession';
 import { CLICK_KEEPS_FOCUS, paintReplyLines } from './replyLines';
 import './ChatPane.css';
-import { PhoneSuperSheet, agendaWaiting, postPhonePadStatus, type SuperSheetTab } from '../phone/PhoneSuperDoors';
+import { PhoneSuperSheet, agendaWaiting, jobRuns, postPhoneLater, postPhonePadStatus, usePhoneAgendaRequest, type AgendaFocus, type SuperSheetTab } from '../phone/PhoneSuperDoors';
 import { fetchRemoteStage } from './super/remoteStage';
 import { agendaAboutBlock, agendaRefName, type AgendaRow } from './super/superHandover';
 import type { ThreadPress } from './super/SuperAgenda';
@@ -203,8 +213,6 @@ const TEAM_IN_VIEW_PX = 64;
  *  One would do for every row keyed by `item.id`; the spares exist because the combined
  *  `SubAgentCard`'s key can migrate on the very reveal being measured — see `revealEarlier`. */
 const ANCHOR_CANDIDATES = 5;
-/** A drag this long on the transcript puts the phone's keyboard away. */
-const KEYBOARD_DRAG_PX = 12;
 
 /** An element's offset inside the scroller's CONTENT box. Deliberately not `offsetTop`
  *  (whose `offsetParent` sits outside the scroller, so a growing composer moves it) and
@@ -249,20 +257,34 @@ function primaryToolPath(input: unknown): string | null {
 
 /** What a strip or a section head reads of one owner message: his own words (without an About
  *  block it opened with), or a question card's answer, clipped to `max` characters. */
-function ownerQuote(it: ChatItem | undefined, max: number): string {
-  if (!it || it.kind !== 'user') return '';
+function ownerQuoteOf(it: ChatItem | undefined): ReplyQuote | null {
+  if (!it || it.kind !== 'user') return null;
   // The `[On page …]` block is the dock's own mark, never part of his words (owner 2026-10-25).
   const text = splitPageContext(it.text).text;
   const answer = parseSuperAnswer(text);
+  if (answer) return { words: answer.values.join(', ').replace(/\s+/g, ' ').trim(), media: null, count: 0 };
   // A message with several references reads as its words, part by part, never its header text.
-  const multi = answer ? null : splitAboutParts(text);
-  const own = multi && multi.parts.length >= 2
-    ? [multi.preamble, ...multi.parts.map((p) => p.words)].filter((w) => w.trim()).join(' · ')
-    : splitAbout(text).text;
-  const words = (answer ? answer.values.join(', ') : boardTagsAsWords(own)).replace(/\s+/g, ' ').trim();
+  // Board tags read as their names first, so the attachment pass keeps them as words.
+  const quoteOf = (words: string): ReplyQuote => replyQuote(boardTagsAsWords(words));
+  const multi = splitAboutParts(text);
+  if (multi.parts.length >= 2) {
+    const qs = [multi.preamble, ...multi.parts.map((p) => p.words)].map(quoteOf);
+    const firstMedia = qs.find((q) => q.media)?.media ?? null;
+    return { words: qs.map((q) => q.words).filter(Boolean).join(' · '), media: firstMedia, count: qs.reduce((n, q) => n + q.count, 0) };
+  }
+  // His words without the About/Reply block, the attachments read out of them (owner 2026-12-13:
+  // never a `[Picture 1: /Users/…` line, a path or a ref).
+  return quoteOf(splitAbout(text).text);
+}
+
+function ownerQuote(it: ChatItem | undefined, max: number): string {
+  const words = ownerQuoteOf(it)?.words ?? '';
   const chars = Array.from(words);
   return chars.length > max ? `${chars.slice(0, max - 1).join('').trimEnd()}…` : words;
 }
+
+/** The first thing he attached to a message, for a reply quote's preview. */
+const ownerMedia = (it: ChatItem | undefined): QuoteMedia | null => ownerQuoteOf(it)?.media ?? null;
 
 /** What the quest model reads of the live items, as a memo key. A streamed token replaces the
  *  items array but changes only an unfinished block's text, which the quest never reads (it
@@ -668,10 +690,10 @@ function SuperReadOnlyLine({ finished }: { finished: boolean }) {
 
 /** A turn the Super Agent's inbox opened: a small chip naming what happened, never a bubble
  *  the owner seems to have typed. Only the kind word is shown; the child's id stays out. */
-function SuperEventChip({ text }: { text: string }) {
+function SuperEventChip({ text, fresh }: { text: string; fresh?: boolean }) {
   const { t } = useI18n();
   const ev = superEventOf(text);
-  const kind = ev?.prefix === '[super recap]' ? 'recap'
+  const kind = fresh ? 'fresh' : ev?.prefix === '[super recap]' ? 'recap'
     : ev?.prefix === '[super handover]' ? 'handover'
       : ev?.prefix === '[super fresh]' ? 'fresh'
         : (ev?.rest.split(/\s+/)[0] ?? '');
@@ -705,12 +727,86 @@ interface PdfState { path: string; label?: string }
 
 // ─── Top level ──────────────────────────────────────────────────────────────────────
 
+/** His sent message rises out of the composer into place (owner 2026-12-11, "mesaj gidiş animasyonu
+ *  berbat": it used to appear in one frame with the list snapped under it). Only the row's CHILDREN
+ *  move, by transform: the row's own box, which every follow and hold measures, never does. */
+function riseFromComposer(scroller: HTMLElement | null, itemId: string): void {
+  const row = scroller?.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(itemId)}"]`);
+  if (!row || typeof row.animate !== 'function') return;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  // The message only: the hover bar and the swipe-reply mark rest hidden, and an opacity
+  // keyframe would show them for the length of the motion.
+  const parts = Array.from(row.children).filter((p): p is HTMLElement => p instanceof HTMLElement
+    && !p.matches('.chat-m-hoverbar, .pg-swipe-reply'));
+  const from = { transform: 'translateY(28px) scale(0.94)', transformOrigin: 'bottom right', opacity: '0.35' };
+  // Drawn at the start pose from this commit on, and moved from the first frame that is painted:
+  // a send's own work (the Working state, the header) can hold the first paint back, and a motion
+  // started here would be spent before anyone saw it.
+  for (const p of parts) Object.assign(p.style, from);
+  requestAnimationFrame(() => {
+    for (const p of parts) {
+      p.style.transform = ''; p.style.transformOrigin = ''; p.style.opacity = '';
+      p.animate([{ ...from, opacity: 0.35 }, { transform: 'none', transformOrigin: 'bottom right', opacity: 1 }],
+        { duration: 280, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
+    }
+  });
+}
+
+/**
+ * THE STUCK DAY CHIP RESTS (owner 2026-12-12, phone-1797081203986: the "Today" chip sat on top of
+ * a message's text). The phone's newest day chip is sticky, so while the view rests it covered
+ * whatever line was under the top of the list. As in a phone's messages app it now shows only while
+ * HE scrolls, and fades a moment after he stops when it is stuck (in its own place, above the
+ * day's first message, it stays). A follow's own scroll never wakes it.
+ */
+const DAY_CHIP_REST_MS = 1000;
+/** Stuck = the chip sits at its sticky line (the scroller's top padding + its own `top`), read off
+ *  the chip itself: sibling spacing (flex gap + margins) is never part of the test. */
+function chipIsStuck(scroller: HTMLElement, chip: HTMLElement): boolean {
+  const line = (parseFloat(getComputedStyle(scroller).paddingTop) || 0) + (parseFloat(getComputedStyle(chip).top) || 0);
+  return chip.getBoundingClientRect().top - scroller.getBoundingClientRect().top <= line + 1;
+}
+const dayChipTimers = new WeakMap<HTMLElement, number>();
+function dayChipOnScroll(el: HTMLElement, byHim: boolean): void {
+  const chip = el.querySelector<HTMLElement>('.pg-day-chip--current');
+  if (!chip) return;
+  if (byHim) delete chip.dataset.rest;
+  window.clearTimeout(dayChipTimers.get(el));
+  dayChipTimers.set(el, window.setTimeout(() => {
+    const c = el.querySelector<HTMLElement>('.pg-day-chip--current');
+    if (!c) return;
+    if (chipIsStuck(el, c)) c.dataset.rest = ''; else delete c.dataset.rest;
+  }, byHim ? DAY_CHIP_REST_MS : 0));
+}
+
 /** Blur the composer's or the find bar's field when it holds the focus and the tap was elsewhere. */
 function blurTextField(target: Element): void {
+  // The iOS haptic engine's own click (lib/haptics.ts: the armed label forwards the tap to its
+  // hidden switch) is the SAME tap a second time. Counted as a tap elsewhere it put away the
+  // keyboard the first one had just raised (the long-press menu's Reply, 2026-12-12 Simulator).
+  // Only that forwarded click, on the switch INSIDE the label, is skipped: the label overlays every
+  // armed control, so it is also the first tap's target, and that tap is a tap elsewhere.
+  if (target.matches('[data-haptic-engine] > input')) return;
   const held = document.activeElement;
   if (!(held instanceof HTMLElement) || !held.matches('.chat-cmp-input, .chat-find-input')) return;
   if (held.matches('.chat-find-input') && target.closest('.chat-find')) return;
   held.blur();
+}
+
+/** No jobs, one array (a memo that returns it changes nothing). */
+const NO_PHONE_JOBS: readonly SuperJobWire[] = [];
+
+/** An answer's first words this long after his send still tick (`haptic('light')`); later ones
+ *  (a report hours on) are no answer he is waiting on. */
+const ANSWER_TICK_WINDOW_MS = 5 * 60_000;
+/** How long a touch scroll must be still before its React mirrors are applied (see `scrollMirror`). */
+const SCROLL_MIRROR_QUIET_MS = 120;
+/** A finger we saw go down but never saw lift, with no touch event for this long, no longer
+ *  counts as his input (its end went to a row that left the list). */
+const FINGER_STALE_MS = 4000;
+/** A finger-only screen (a phone, a tablet): the scroll's React mirrors wait for it to stop. */
+function scrollMirrorsWait(): boolean {
+  try { return typeof window !== 'undefined' && !!window.matchMedia?.('(hover: none)').matches; } catch { return false; }
 }
 
 export function ChatPane({
@@ -973,12 +1069,6 @@ export function ChatPane({
   const draggingRef = useRef(false);
   /** The last touch Y, so a touch drag's direction can be read off consecutive moves. */
   const touchYRef = useRef(0);
-  /** Where the finger came down on the transcript: a drag past KEYBOARD_DRAG_PX of it puts the
-   *  phone's keyboard away, as a phone messenger does (owner's reference recording, 2026-12-08). */
-  const touchFromYRef = useRef(0);
-  const touchFromXRef = useRef(0);
-  /** Which way this touch went once past the slop (v: a scroll, h: sideways), or null not yet. */
-  const touchWayRef = useRef<'v' | 'h' | null>(null);
   /** Where the reader is, for the re-home hook to put back — see `nextRestoreTop`. Held apart
    *  from `prevTopRef`, which is a raw per-event direction sample and is deliberately allowed
    *  to record positions (a clamp, a re-home's 0) that are nobody's reading position. */
@@ -1045,17 +1135,51 @@ export function ChatPane({
   }, [itemRows]);
   /** A reveal chained to an older page still on its way (`chainedRevealStep`). */
   const chainRevealRef = useRef(false);
-  const setStick = useCallback((next: boolean) => {
+  // ── The scroll's React mirrors wait for the scroll to stop, on a touch screen ─────────
+  // (owner 2026-12-12, iPhone: "kayarken aşağı dönmeye karar veriyorum ... uygulama bir süre bana
+  // tepki vermiyor"; "gelen mesaj stream olurken ekranımız sarsa sarsa geliyor"). On a phone the
+  // scroll is the compositor's: it keeps moving while the page's script is busy, and everything
+  // the script does meanwhile lands late, in a lump. Each scroll event used to flip React state
+  // (the ↓ button's `atBottom`, `pinned`, the composer's fold), and every flip re-rendered the
+  // whole pane (measured 50-80 ms on a seven-answer chat in the iOS Simulator) and the fold
+  // re-laid the composer, shrinking the scroller under a fling: a 160-240 ms freeze mid-gesture.
+  // The REFS (what the follow and the hold read) still change per event; the React mirrors of
+  // them are applied once the scroller has been quiet for SCROLL_MIRROR_QUIET_MS. A computer's
+  // wheel scroll keeps them per event, as before.
+  const mirrorQueueRef = useRef<(() => void)[]>([]);
+  const mirrorTimerRef = useRef(0);
+  const scrollMirror = useCallback((fn: () => void) => {
+    if (!scrollMirrorsWait()) { fn(); return; }
+    mirrorQueueRef.current.push(fn);
+    window.clearTimeout(mirrorTimerRef.current);
+    mirrorTimerRef.current = window.setTimeout(() => {
+      const queue = mirrorQueueRef.current;
+      mirrorQueueRef.current = [];
+      for (const f of queue) f();
+    }, SCROLL_MIRROR_QUIET_MS);
+  }, []);
+  useEffect(() => () => window.clearTimeout(mirrorTimerRef.current), []);
+
+  const setStick = useCallback((next: boolean, fromScroll = false) => {
     // Back at the bottom: a reveal still waiting on an older page is no longer wanted.
     if (next) chainRevealRef.current = false;
     // The follow begins afresh (his arrival at the bottom): what is on screen now is read, so the
     // new answer is the row after today's newest.
     if (next && !stickRef.current) takeAnchor(null);
+    // A view he takes (a find, a reply jump, the divider, his own scroll up) ends the follow's
+    // glide here, the ONE release point, so it is never pulled back. Only the RELEASE (following
+    // -> not) ends it: the follow's own stop clears stickRef itself, and the scroll events of its
+    // last glide then re-confirm "not following" here every frame; those must let it reach the
+    // cap. His own input stops the glide on its own (shouldWrite reads lastActivityAtRef).
+    if (followReleased(stickRef.current, next)) stopGlide(scrollRef.current);
     stickRef.current = next;
-    setPinned((prev) => (prev === next ? prev : next));
-    // Not every return to the bottom scrolls (a send at the bottom, a jump already there).
-    if (next) setComposerFolded(false);
-  }, [takeAnchor]);
+    const mirrorIt = () => {
+      setPinned((prev) => (prev === next ? prev : next));
+      // Not every return to the bottom scrolls (a send at the bottom, a jump already there).
+      if (next) setComposerFolded(false);
+    };
+    if (fromScroll) scrollMirror(mirrorIt); else mirrorIt();
+  }, [takeAnchor, scrollMirror]);
 
   /** The new answer's start, in scroll coordinates; null: nothing new yet (or no follow begun);
    *  ANCHOR_GONE: the row it was measured from is gone, so the follow stops where it stands (D4). */
@@ -1067,7 +1191,13 @@ export function ChatPane({
     let i = -1;
     if (at.own) {
       const own = rows.findIndex((r) => r.dataset.itemId === at.own);
-      i = ownAnchorIndex(spans, own, el.clientHeight, RAIL_CLEARANCE);
+      // A phone stays at the bottom after his send until the ANSWER's start reaches the top (owner
+      // 2026-12-12: "en aşağıdayım artık en aşağıda değilim oluyor": the stop at his own one-line
+      // message left him off the end two lines into the answer). A computer keeps rule C as it was.
+      if (scrollMirrorsWait() && own >= 0) {
+        i = answerAfterOwn(rows.length, own);
+        if (i < 0) return null;
+      } else i = ownAnchorIndex(spans, own, el.clientHeight, RAIL_CLEARANCE);
     }
     // An ordinary chat stops for HIS send only, as Claude Desktop does: there are no event turns
     // there, and a resumed history arriving row by row is no new answer (else the opening landed
@@ -1093,8 +1223,39 @@ export function ChatPane({
     const host = rows[i].previousElementSibling;
     return host instanceof HTMLElement && host.hasAttribute('data-reply-strip') && host.parentElement === contentRef.current ? contentTopOf(host, el) : spans[i].top;
   }, [itemRows]);
+  /** Is a turn running, and when he last sent: what the follow glides for (`followGlides`). */
+  const busyRef = useRef(false);
+  busyRef.current = !!session.busy;
+  const sentAtRef = useRef(-Infinity);
   /** `captureAnchor` is defined further down; the follow's stop re-takes the hold through this. */
   const captureAnchorRef = useRef<() => void>(() => {});
+  /** The follow's glide on a phone (`easeStep`): one loop, its target re-aimed by every step. Any
+   *  input of his ends it on the spot (the next frame finds `shouldWrite` false). */
+  const easeFollowTo = useCallback((el: HTMLElement, target: number) => {
+    glideScrollTo(el, target,
+      // A view he took is never pulled back: setStick(false) stops this glide (the one release
+      // point). The follow's own stop does not, so its last glide lands on the cap.
+      (from, to) => !glideRef.current && shouldWrite(from, to, inputAt(), performance.now()),
+      (top) => { prevTopRef.current = top; restoreTopRef.current = top; });
+  }, []);
+  /** A phone that follows: the browser's own pull-back of the offset (a row at the end giving way
+   *  to its stand-in, `glideFrom`) is put back before it is drawn, and before anything notes the
+   *  pulled-back place as where the view is. Never during a move of his, a jump, or a box change.
+   *  Asked only where the LIST was just redrawn (the pin's layout effect, the size observer),
+   *  never from a scroll event: a scroll the pane did not write and no redraw made (the browser
+   *  bringing a focused field into view, an assistive scroll) is a real move and stays.
+   *  Every guard that reads no layout comes first: a computer and a view that does not follow
+   *  pay nothing for it (CPU RCA K3). */
+  const undoPullBack = useCallback((el: HTMLElement) => {
+    if (!stickRef.current || glideRef.current || jumpHeldRef.current || !scrollMirrorsWait()) return;
+    if (userDriving() || performance.now() - inputAt() < INPUT_QUIET_MS) return;
+    const back = glideFrom(el.scrollTop, el.scrollHeight - el.clientHeight, el.clientHeight, viewEdgeOf(el));
+    if (back - el.scrollTop < 1) return;
+    setScrollTop(el, back);
+    prevTopRef.current = el.scrollTop;
+    restoreTopRef.current = el.scrollTop;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- reads refs only
+  }, []);
   /** One follow step of the Super chat: to the bottom, capped at the new answer's start; at the cap
    *  the follow ends and the view rests where it is. Writes nothing during his own gesture. */
   const superStep = useCallback((el: HTMLElement) => {
@@ -1105,17 +1266,26 @@ export function ChatPane({
       anchorTop: superAnchorTop(el),
       clearance: RAIL_CLEARANCE,
     });
-    if (shouldWrite(el.scrollTop, top, lastActivityAtRef.current, performance.now())) {
-      el.scrollTop = top;
-      prevTopRef.current = el.scrollTop;
-      restoreTopRef.current = el.scrollTop;
+    if (shouldWrite(el.scrollTop, top, inputAt(), performance.now())) {
+      // A phone glides to growth he is watching arrive (`followGlides`); everything else, and a
+      // computer's view, lands at once, in this frame.
+      if (scrollMirrorsWait() && followGlides({
+        distance: top - el.scrollTop, view: el.clientHeight, busy: !!busyRef.current,
+        sinceSendMs: performance.now() - sentAtRef.current, gliding: gliding(el),
+      })) easeFollowTo(el, top);
+      else {
+        stopGlide(el);
+        setScrollTop(el, top);
+        prevTopRef.current = el.scrollTop;
+        restoreTopRef.current = el.scrollTop;
+      }
     }
     if (stop) {
       stickRef.current = false;
       setPinned(false);
       captureAnchorRef.current();
     }
-  }, [superAnchorTop]);
+  }, [superAnchorTop, easeFollowTo]);
 
   const scrollToBottom = useCallback(() => {
     const el = scrollRef.current;
@@ -1140,20 +1310,44 @@ export function ChatPane({
   }, [superStep]);
 
   /** His own choice of the end (his send, Latest): straight to the bottom, the follow begins there.
-   *  `own`: the item id of the message he just sent, the new answer's anchor. */
-  const placeAtBottom = useCallback((own: string | null) => {
+   *  `own`: the item id of the message he just sent, the new answer's anchor. `ownRow`: his
+   *  message's row when it has no item yet (a voice message still being written out). When what
+   *  trails the list is taller than the view (a question card that waits), the view lands with his
+   *  message on screen instead and rests there (`ownSendLanding`). */
+  const placeAtBottom = useCallback((own: string | null, ownRow: HTMLElement | null = null) => {
     const el = scrollRef.current;
     stickRef.current = true;
     setPinned(true);
     setComposerFolded(false);
     takeAnchor(own);
+    if (own || ownRow) sentAtRef.current = performance.now();
     if (!el || el.clientHeight === 0) return;
+    const row = ownRow ?? (own ? itemRows().find((r) => r.dataset.itemId === own) ?? null : null);
+    const { top, short } = ownSendLanding({
+      maxTop: el.scrollHeight - el.clientHeight,
+      ownTop: row ? contentTopOf(row, el) : null,
+      ownBottom: row ? contentTopOf(row, el) + row.offsetHeight : null,
+      view: el.clientHeight,
+      // Judged against the list at rest: a keyboard-shrunk box makes any message "more than fits".
+      restView: el.clientHeight + keyboardShrink(),
+      clearance: RAIL_CLEARANCE,
+    });
     // Already there (a send at the bottom): no write, a zero-distance write is a frame's work for nothing.
-    if (el.scrollHeight - el.clientHeight - el.scrollTop < 1) return;
-    el.scrollTop = el.scrollHeight;
-    prevTopRef.current = el.scrollTop;
-    restoreTopRef.current = el.scrollTop;
-  }, [takeAnchor]);
+    if (Math.abs(top - el.scrollTop) >= 1) {
+      stopGlide(el);
+      setScrollTop(el, top);
+      prevTopRef.current = el.scrollTop;
+      restoreTopRef.current = el.scrollTop;
+    }
+    if (short) {
+      // His message is on screen and the end is not: the view rests here, the answer grows under it.
+      stopGlide(el);
+      stickRef.current = false;
+      setPinned(false);
+      setAtBottom(false);
+      captureAnchorRef.current();
+    }
+  }, [takeAnchor, itemRows]);
   // A turn ended while the view follows: the next answer (an event turn, a report) starts fresh
   // from here, so the follow stops at ITS start, not at the start of the one just read.
   const busyNow = session.busy;
@@ -1217,11 +1411,58 @@ export function ChatPane({
    *  again: a jump starts inside the bottom's slack, and `nextStickToBottom` rule 1 would read
    *  its first frames as arriving there, leaving the view pinned on its way up. */
   const jumpHeldRef = useRef(false);
+  /** A finger is on the list. Finger-down IS his input, for as long as it stays down (owner
+   *  2026-12-14 iPhone: "Sadece en alttayken ve durmuş pozisyondayken" yukarı kaymıyor). Only a
+   *  MOVING finger used to count (touchmove), so at the end, at rest, with the list growing (a live
+   *  row, a streamed line), the follow wrote the offset between his touch and his first move and
+   *  pulled the list back under his finger. Every write guard reads `inputAt()`, never the bare ref.
+   *  The fingers are counted by touch id, and a touch whose end never reaches us (its row left the
+   *  DOM under the finger: WebKit sends the end to that detached row) stops counting after
+   *  FINGER_STALE_MS without a touch event: a lost end can never freeze the follow. */
+  const fingersRef = useRef<{ ids: Set<number>; at: number; moved: boolean }>({ ids: new Set(), at: 0, moved: false });
+  const fingerDownRef = { get current() { const f = fingersRef.current; return f.ids.size > 0 && performance.now() - f.at < FINGER_STALE_MS; } };
+  const inputAt = () => (fingerDownRef.current ? performance.now() : lastActivityAtRef.current);
   const markActivity = useCallback(() => {
     lastActivityAtRef.current = performance.now();
     jumpHeldRef.current = false;
     stopGlideRef.current();
   }, []);
+  const catchUpTimerRef = useRef(0);
+  useEffect(() => () => window.clearTimeout(catchUpTimerRef.current), []);
+  /** His finger(s) lifted. A touch that MOVED (a drag) starts the quiet window here; a tap that did
+   *  not leaves the activity time alone, as before (a tap on a message puts the keyboard away, and
+   *  its slide must keep the bottom edge: the 13 Dec keyboard rule). Once the quiet ends, a view
+   *  that still follows catches up with what arrived while he touched (the follow wrote nothing). */
+  const fingersUp = (e: TouchEvent | React.TouchEvent) => {
+    const f = fingersRef.current;
+    for (const t of Array.from(e.changedTouches)) f.ids.delete(t.identifier);
+    f.at = performance.now();
+    if (f.ids.size > 0) return;
+    if (f.moved) markActivity();
+    f.moved = false;
+    window.clearTimeout(catchUpTimerRef.current);
+    catchUpTimerRef.current = window.setTimeout(() => { if (stickRef.current && !fingerDownRef.current) scrollToBottom(); }, INPUT_QUIET_MS + 20);
+  };
+  const fingersDown = (e: React.TouchEvent) => {
+    const f = fingersRef.current;
+    // A finger that went away unseen (stale) is no finger: start counting afresh.
+    if (!fingerDownRef.current) { f.ids.clear(); f.moved = false; }
+    for (const t of Array.from(e.changedTouches)) f.ids.add(t.identifier);
+    f.at = performance.now();
+    // The end goes to where the touch started, even once that row has left the list: hear it there.
+    const target = e.target as EventTarget | null;
+    if (target && 'addEventListener' in target) {
+      // Its moves too: a detached row's touch still keeps the finger fresh and counts as a drag.
+      const move = () => { if (!(target as Node).isConnected) { f.at = performance.now(); f.moved = true; markActivity(); } };
+      const up = (ev: Event) => {
+        target.removeEventListener('touchend', up); target.removeEventListener('touchcancel', up); target.removeEventListener('touchmove', move);
+        if (!(target as Node).isConnected) fingersUp(ev as TouchEvent);
+      };
+      target.addEventListener('touchmove', move, { passive: true });
+      target.addEventListener('touchend', up, { passive: true });
+      target.addEventListener('touchcancel', up, { passive: true });
+    }
+  };
   /** Pending settled-reveal timer, so a burst of scroll events keeps exactly one alive. */
   const settleTimerRef = useRef(0);
 
@@ -1237,7 +1478,7 @@ export function ChatPane({
     if (settleTimerRef.current) window.clearTimeout(settleTimerRef.current);
     const tick = () => {
       settleTimerRef.current = 0;
-      const wait = remainingSettleMs(performance.now(), lastActivityAtRef.current);
+      const wait = remainingSettleMs(performance.now(), inputAt());
       if (wait > 0) { settleTimerRef.current = window.setTimeout(tick, wait); return; }
       if (draggingRef.current) return;
       const el = scrollRef.current;
@@ -1291,6 +1532,14 @@ export function ChatPane({
   // Keyed on `questKey`, not the items array: see `questItemsKey`.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const questEntries = useMemo(() => [...conv.history, ...conv.items], [conv.history, questKey]);
+  // Where a new Claude conversation opens (super-gecmis-kayip): each earlier conversation's first
+  // row in the joined history, and the first row after a handoff that ran while this pane watched.
+  // An event turn of the conversation before never runs past one.
+  const liveBreak = typeof conv.handoff?.at === 'number' ? conv.items[conv.handoff.at]?.id : undefined;
+  const conversationBreaks = useMemo(() => {
+    const ids = [...(conv.historyBreaks ?? []), ...(liveBreak ? [liveBreak] : [])];
+    return ids.length ? new Set(ids) : undefined;
+  }, [conv.historyBreaks, liveBreak]);
   // Which Super answer is to which owner message (owner 2026-10-23): ONE pass over the whole
   // conversation, so the window, the history divider and the notices only look it up.
   const replyMap = useMemo(() => (superView ? replyGroups(questEntries) : null), [superView, questEntries]);
@@ -1303,7 +1552,7 @@ export function ChatPane({
   const replyHeadsCache = useRef<Map<string, ReplyHead[]>>(new Map());
   const replyHeads = useMemo(() => {
     if (!replyMap || !replyItems) return null;
-    const next = headsById(replyMap, replyItems, (id, max) => ownerQuote(replyItems.get(id), max), replyHeadsCache.current);
+    const next = headsById(replyMap, replyItems, (id, max) => ownerQuote(replyItems.get(id), max), replyHeadsCache.current, (id) => ownerMedia(replyItems.get(id)));
     replyHeadsCache.current = next;
     return next;
   }, [replyMap, replyItems]);
@@ -1370,7 +1619,7 @@ export function ChatPane({
   const launchedIds = useMemo(() => launchedSessionIds(questEntries), [questEntries]);
   const teammateAnchors = useMemo(() => anchorsBySession(questEntries), [questEntries]);
   const mentionedIds = useMemo(() => [...teammateAnchors.keys()], [teammateAnchors]);
-  const teammates = useHeadlessTeammates(session.claudeId, launchedIds, mentionedIds).data?.teammates;
+  const teammates = useHeadlessTeammates(session.claudeId, launchedIds, mentionedIds, session.busy).data?.teammates;
   const runsWithTeammates = useMemo(
     () => withTeammates(conv.subAgents, teammates ?? [], teammateAnchors, Date.now()),
     [conv.subAgents, teammates, teammateAnchors],
@@ -1613,8 +1862,19 @@ export function ChatPane({
       } else if (c?.reason !== 'gate') threadLandRef.current = true;
     }
   }
+  // An earlier conversation's page landed at the head of the history (super-gecmis-kayip): a head
+  // inside the history follows the row it pointed at, in this same render, like the feed's above.
+  const histHead = viewHistory.length ? viewHistory[0].id : null;
+  const [shownHistHead, setShownHistHead] = useState<string | null>(null);
+  if (histHead !== shownHistHead) {
+    setShownHistHead(histHead);
+    const k = shownHistHead ? viewHistory.findIndex((it) => it.id === shownHistHead) : -1;
+    if (k > 0) setFirstShownState((s) => (s >= feedLen && s < Number.MAX_SAFE_INTEGER ? s + k : s));
+  }
+  // The thread filter reads its own earlier words (loadEarlier); the full chat pages the chain.
+  const historyHasMore = !!conv.historyMore && !thread && !!session.loadOlderHistory;
   const windowTotal = feedLen + viewHistory.length + viewItems.length;
-  const settledNow = remainingSettleMs(performance.now(), lastActivityAtRef.current) === 0;
+  const settledNow = remainingSettleMs(performance.now(), inputAt()) === 0;
   // The conversation as ONE index space for the card walk — the concatenation the window has
   // always been an index into, read without ever building it (a resumed history is thousands
   // of entries and this runs per streamed token).
@@ -1775,7 +2035,7 @@ export function ChatPane({
         : 0;
     held.prepend = false;
     if (delta) {
-      el.scrollTop += delta;
+      scrollByPx(el, delta);
       prevTopRef.current = el.scrollTop;
       restoreTopRef.current = el.scrollTop;
     }
@@ -1812,6 +2072,15 @@ export function ChatPane({
     // that is not coming. With an agent's feed, the gesture asks for its next page instead: the
     // page lands above the window (the head follows its row) and one reveal is chained to it.
     if (next === firstShown) {
+      // The conversation this pane took over by a handoff is next up: its page lands at the head
+      // of the history and one reveal is chained to it, exactly like an agent feed's page.
+      if (historyHasMore) {
+        setStick(false);
+        chainRevealRef.current = true;
+        captureAnchor(true);
+        if (!conv.historyOlderLoading) session.loadOlderHistory?.();
+        return;
+      }
       // A page already on its way (asked ahead, below) takes this gesture too: the reveal is
       // chained to its landing instead of being dropped while it loads.
       if (feed && feedHasMore) {
@@ -1834,16 +2103,20 @@ export function ChatPane({
     // it lands hidden above the window (the head follows its row, `feedShift`), so the next
     // step mounts it from memory instead of waiting on the Mac (masaustu-proje-hiz).
     if (next < WINDOW_STEP && feed && feedHasMore && !feed.olderLoading) feed.onLoadOlder();
+    // The same for the history's earlier conversation, once the step reaches its head.
+    else if (next < feedLen + WINDOW_STEP && historyHasMore && !conv.historyOlderLoading) session.loadOlderHistory?.();
   };
   revealEarlierRef.current = revealEarlier;
-  // Any change of the feed's rows above an unpinned reader (an older page, a live merge) is held.
-  useLayoutEffect(() => { holdAnchorSteady(); }, [feedLen, feedItems, inlineFeed, holdAnchorSteady]);
+  // Any change of the feed's rows above an unpinned reader (an older page, a live merge) is held,
+  // and so is an earlier conversation's page landing at the history's head.
+  useLayoutEffect(() => { holdAnchorSteady(); }, [feedLen, feedItems, inlineFeed, histHead, holdAnchorSteady]);
+  const olderLoading = !!feed?.olderLoading || !!conv.historyOlderLoading;
   useLayoutEffect(() => {
-    const step = chainedRevealStep({ armed: chainRevealRef.current, olderLoading: !!feed?.olderLoading, stuck: stickRef.current, firstShown });
+    const step = chainedRevealStep({ armed: chainRevealRef.current, olderLoading, stuck: stickRef.current, firstShown });
     if (step === 'none' || step === 'wait') return;
     chainRevealRef.current = false;
     if (step === 'reveal') revealEarlierRef.current();
-  }, [feedLen, feed?.olderLoading, firstShown]);
+  }, [feedLen, olderLoading, histHead, firstShown]);
 
   /** The INPUT-side arm for the settled reveal — the path that works when there is nothing
    *  to scroll. When the whole window folds into one collapsed run card the content can be
@@ -1856,7 +2129,7 @@ export function ChatPane({
    *  handlers that call it. */
   const armRevealFromInput = (intent: ScrollIntent) => {
     if (intent !== 'up') return;
-    if ((hiddenCount <= 0 && !feedHasMore) || draggingRef.current) return;
+    if ((hiddenCount <= 0 && !feedHasMore && !historyHasMore) || draggingRef.current) return;
     const el = scrollRef.current;
     if (!el || el.clientHeight === 0 || el.scrollTop >= revealZonePx(el.clientHeight)) return;
     armSettledReveal();
@@ -1881,7 +2154,7 @@ export function ChatPane({
     const row = !a.stick && el ? findAnchorRow(el, a, questEntries) : null;
     if (!el || !row) { placeAtBottom(null); return; }
     setStick(false);
-    el.scrollTop += row.getBoundingClientRect().top - settleShiftOf(row) - el.getBoundingClientRect().top - a.offset;
+    scrollByPx(el, row.getBoundingClientRect().top - settleShiftOf(row) - el.getBoundingClientRect().top - a.offset);
     prevTopRef.current = el.scrollTop;
     restoreTopRef.current = el.scrollTop;
     captureAnchor();
@@ -1984,10 +2257,10 @@ export function ChatPane({
     // target instead. A row already mounted glides, then becomes the hold once it is there.
     let settle: ReturnType<typeof setTimeout> | undefined;
     if (replyJump.reveal) {
-      scroller.scrollTop += delta;
+      scrollByPx(scroller, delta);
       captureAnchor();
     } else {
-      scroller.scrollTo({ top: scroller.scrollTop + delta, behavior: 'smooth' });
+      scrollSmooth(scroller, scroller.scrollTop + delta);
       settle = setTimeout(() => captureAnchor(), REPLY_GLIDE_MS);
     }
     row.setAttribute('data-reply-flash', '');
@@ -2016,8 +2289,12 @@ export function ChatPane({
     const prev = pinnedConvRef.current;
     pinnedConvRef.current = conv;
     if (!stickRef.current || isStreamGrowth(prev, conv)) return;
+    // The browser's own pull-back in this commit first (a row at the end gave way to its
+    // stand-in), before the frame's scroll event can note the pulled-back place as the view's.
+    const el = scrollRef.current;
+    if (el) undoPullBack(el);
     scrollToBottom();
-  }, [conv, scrollToBottom]);
+  }, [conv, scrollToBottom, undoPullBack]);
 
   // ── Sub-agent rail: the group card, pinned once you have scrolled past it ────────────
   //
@@ -2079,7 +2356,7 @@ export function ChatPane({
     // Scrolled by delta against OUR scroller rather than `scrollIntoView`, which would also
     // walk (and scroll) every ancestor — this pane is portaled into a host that has its own.
     const delta = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-    scroller.scrollTo({ top: scroller.scrollTop + delta - RAIL_CLEARANCE, behavior: 'smooth' });
+    scrollSmooth(scroller, scroller.scrollTop + delta - RAIL_CLEARANCE);
     setJumped((prev) => ({ id: taskId, n: (prev?.n ?? 0) + 1 }));
   }, [subAgentCardEl, setStick]);
 
@@ -2099,7 +2376,7 @@ export function ChatPane({
     const step = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientHeight : 1;
     markActivity();
     markIntent(wheelIntent(e.deltaY));
-    el.scrollTop += e.deltaY * step;
+    scrollByPx(el, e.deltaY * step);
   }, [markActivity, markIntent]);
 
   // Height changes React never rendered: an image or clip finishing its load, a tool card
@@ -2117,11 +2394,32 @@ export function ChatPane({
     const el = scrollRef.current;
     const content = contentRef.current;
     if (!el || !content || typeof ResizeObserver === 'undefined') return;
+    noteViewEdge(el);
     const ro = new ResizeObserver(() => {
+      // The scroller's OWN box changed (the keyboard, the composer growing): on a phone the view
+      // keeps its bottom edge in this same frame, following or not, never a glide after it
+      // (`keepBottomEdge`). A computer keeps the reader's row, as before. Never under his finger:
+      // a drag that puts the keyboard away keeps the rows he is dragging.
+      const was = viewEdgeOf(el);
+      const boxH = el.clientHeight;
+      if (scrollMirrorsWait() && was && was.h > 0 && boxH > 0 && was.h !== boxH && !glideRef.current
+        && performance.now() - inputAt() >= INPUT_QUIET_MS) {
+        const to = keepBottomEdge(was.bottom, boxH);
+        if (Math.abs(to - el.scrollTop) >= 1) {
+          setScrollTop(el, to);
+          prevTopRef.current = el.scrollTop;
+          restoreTopRef.current = el.scrollTop;
+          if (!stickRef.current) captureAnchor();
+        }
+      }
+      undoPullBack(el);
       if (stickRef.current) scrollToBottom();
       else holdAnchorSteady();
-      // Content growing below a resting view moves no offset and fires no scroll event.
-      if (el.clientHeight > 0) setAtBottom(isAtBottom(el));
+      noteViewEdge(el);
+      // Content growing below a resting view moves no offset and fires no scroll event. A view
+      // that follows counts as at the end: on a phone the follow glides a few frames behind the
+      // newest line (`easeFollowTo`), and ↓ must not blink in and out under every line.
+      if (el.clientHeight > 0) setAtBottom(stickRef.current || isAtBottom(el));
       drawReplyLinesRef.current();
       // Content growing ABOVE an unpinned view moves the card without a scroll event of
       // its own — the rail would otherwise still be showing a card that is back in view.
@@ -2130,7 +2428,7 @@ export function ChatPane({
     ro.observe(el);
     ro.observe(content);
     return () => ro.disconnect();
-  }, [scrollToBottom, holdAnchorSteady]);
+  }, [scrollToBottom, holdAnchorSteady, captureAnchor]);
 
   // The one height change the observer above CANNOT see: a re-home. `appendChild`-ing the
   // session's container into another slot zeroes `scrollTop` on every scroller inside it
@@ -2155,7 +2453,7 @@ export function ChatPane({
         // The Super chat back from the garage (the re-parent zeroed the offset): the same offset
         // first, so the follow's never-upward step starts where he was, not at the top.
         if (superRef.current && el && el.clientHeight > 0 && el.scrollTop === 0 && restoreTopRef.current > 0) {
-          el.scrollTop = restoreTopRef.current;
+          setScrollTop(el, restoreTopRef.current);
           prevTopRef.current = el.scrollTop;
         }
         scrollToBottom();
@@ -2165,7 +2463,7 @@ export function ChatPane({
       // nothing at all.
       else if (el && el.clientHeight > 0) {
         if (el.scrollTop !== restoreTopRef.current) {
-          el.scrollTop = restoreTopRef.current;
+          setScrollTop(el, restoreTopRef.current);
           prevTopRef.current = el.scrollTop;
         }
         // Re-take the hold rather than waiting for a scroll event to do it. A garaged scroller
@@ -2237,6 +2535,8 @@ export function ChatPane({
   // pane's find bar, its identity capsule this pane's info sheet (the pane holds the items, the
   // model and the checkout the sheet reads). Nothing fires these on the Mac.
   const glass = usePhoneGlass();
+  // The one scroll engine; on the phone, pulling the messages down puts the keyboard away (C7).
+  useChatScroller(scrollRef, { dismissKeyboardOnDrag: glass });
   const [phoneInfo, setPhoneInfo] = useState<PhoneChatIdentity | null>(null);
   usePhonePaneEvent('find', session.id, () => setFindSignal((n) => n + 1));
   usePhonePaneEvent('info', session.id, (who) => setPhoneInfo(who ?? { title: '', avatar: 'chat', initial: '' }));
@@ -2259,11 +2559,31 @@ export function ChatPane({
     return () => { live = false; };
   }, [phoneSuper, api, phoneSuperId, phoneDigest?.key, phonePage === 'stage']);
   useEffect(() => { if (!phoneSuper) setPhonePage(null); }, [phoneSuper]);
+  // The work this Super gave out, from the window's one live list (`live-chats`, kept fresh by the
+  // change hub: no read of its own). Super children show only here, never as loose chats (owner
+  // rule oinulit4b4). A press opens the child's chat, watched from the phone (the notification
+  // tap's path: the Mac keeps it).
+  const chrome = useChrome();
+  const phoneJobs = useMemo<readonly SuperJobWire[]>(() => {
+    if (!phoneSuper || phoneSuperId !== 'main') return NO_PHONE_JOBS;
+    const row = chrome.deviceChats.rows.find((r) => r.kind === 'super' && r.vault === vault);
+    return row && row.kind === 'super' ? row.row.jobs ?? NO_PHONE_JOBS : NO_PHONE_JOBS;
+  }, [phoneSuper, phoneSuperId, chrome.deviceChats.rows, vault]);
+  const openPhoneJob = useCallback((conversationId: string) => {
+    setPhonePage(null);
+    const job = phoneJobs.find((j) => j.conversationId === conversationId);
+    if (!job || !jobRuns(job)) return;
+    const title = job.title;
+    emitInstance<OpenSessionDetail>(projectBus, OPEN_SESSION_EVENT, { claudeId: conversationId, ...(title ? { title } : {}) });
+  }, [projectBus, phoneJobs]);
   const phoneWaiting = useMemo(() => agendaWaiting(phoneDigest, t('super.centre.name')), [phoneDigest, t]);
   // The header's button reads this; a pane that is not a Super on the phone withdraws it.
   useEffect(() => { publishSuperDoor(session.id, phoneSuper ? phoneWaiting : null); }, [session.id, phoneSuper, phoneWaiting]);
   useEffect(() => () => publishSuperDoor(session.id, null), [session.id]);
   usePhonePaneEvent('super', session.id, () => { if (phoneSuper) setPhonePage('agenda'); });
+  // A Widgets-tab tap (widget-ekleme-2 C7): the `main` Super's Agenda, at Now when asked.
+  const [phoneFocus, setPhoneFocus] = useState<AgendaFocus | null>(null);
+  usePhoneAgendaRequest(vault, !!phoneSuper && phoneSuperId === 'main', (focus) => { setPhoneFocus(focus); setPhonePage('agenda'); });
   const phoneWriteAbout = useCallback((row: AgendaRow) => {
     const text = agendaAboutBlock(row);
     const into = session.scratchId || session.claudeId;
@@ -2278,7 +2598,7 @@ export function ChatPane({
   }, [session]);
   const showItemInThread = useCallback((itemId: string) => {
     const row = scrollRef.current?.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(itemId)}"]`);
-    row?.scrollIntoView({ block: 'center' });
+    if (row) scrollRowIntoView(row, 'center');
   }, []);
   /** A find jump is the reader moving the view — release stick-to-bottom so the next
    *  streamed token does not drag it straight back down. */
@@ -2342,7 +2662,11 @@ export function ChatPane({
    *  else, a chip at the caret too whose block is the quote (owner 2026-10-30). His own message's words are its parts' words, never header text. */
   // The phone's swipe and its menu's Reply land here too: the same chip at the caret, never a strip
   // above the box (owner 2026-12-08: "yanıt vereceğin zaman çip olarak kompozörün içerisine katılır").
-  const handleQuote = useCallback((item: ChatUserItem | ChatTextItem) => {
+  // A long press's paragraph (owner 2026-12-12: "bir cümleye cevap verme şansım yok"): the reply
+  // quotes that part as selected words do, still tied to its message (`selectionHandler.comment`).
+  const commentRef = useRef<(text: string, id: string | null) => void>(() => {});
+  const handleQuote = useCallback((item: ChatUserItem | ChatTextItem, part?: string) => {
+    if (part && part.trim() && part.trim() !== item.text.trim()) { commentRef.current(part, item.id); return; }
     if (!superView) {
       // A chip at the caret, like every other attachment (owner 2026-10-30), its block the quote.
       const label = t(item.kind === 'user' ? 'super.ref.own' : 'chat.ref.claude');
@@ -2385,6 +2709,7 @@ export function ChatPane({
       requestAnimationFrame(() => session.focus());
     },
   };
+  commentRef.current = selectionHandler.comment;
   const handleNavApp = useCallback((page: ChatOpenPage, id: string, vault?: string) => {
     setSlideOver(null);
     onOpenAppPage?.(page, id, vault);
@@ -2576,6 +2901,13 @@ export function ChatPane({
     if (item.kind === 'user' && superView && parseSuperAnswer(item.text)) {
       return <SuperAnswerReceipt key={item.id} text={item.text} itemId={item.id} />;
     }
+    // Any other turn the server or the app wrote by itself (a rotation's handoff, a resume, a
+    // card receipt): never his bubble. A new session is one quiet line; the rest draw nothing.
+    if (item.kind === 'user') {
+      const injected = injectedTurnOf(item.text);
+      if (injected === 'fresh') return <SuperEventChip key={item.id} text={item.text} fresh />;
+      if (injected === 'hidden') return null;
+    }
     if (item.kind === 'text' && doneRepeats.has(item.id)) return null;
     // `dreamcontext present` in a normal chat: one quiet row, the files themselves on the right.
     if (!superView && item.kind === 'tool') {
@@ -2701,7 +3033,7 @@ export function ChatPane({
       // A request turn's answer is the member's reply to main Super: drawn, never folded away.
       const requests = piece.filter((it) => it.kind === 'user' && requestTurnOf((it as { text?: string }).text, superCtx.requests) !== null).map((it) => it.id);
       const expanded = requests.length ? new Set([...openEvents, ...requests]) : openEvents;
-      const folded = groupSuperEventTurns(piece as Array<T & { text?: string }>, { ownerBatches: superCtx.ownerBatches, expanded });
+      const folded = groupSuperEventTurns(piece as Array<T & { text?: string }>, { ownerBatches: superCtx.ownerBatches, expanded, breaks: conversationBreaks });
       for (const [k, g] of folded.groups) superGroups.set(k, g);
       const inCard = new Set<string>();
       for (const [k, g] of folded.groups) {
@@ -2772,6 +3104,10 @@ export function ChatPane({
         node: <AccountSwitchBanner key="notice-account-switch" move={conv.accountSwitch} onDismiss={session.dismissAccountSwitch} tool={session.tool} />,
       });
     }
+  }
+  // A Super whose tool cannot lead one started on Claude (D12): one grey line at the top.
+  if (!thread && session.mode === 'super' && superCannotLead(session.claudeId)) {
+    notices.push({ key: 'super-tool', cut: 0, node: <SuperToolLine key="notice-super-tool" member={!!paneMember} /> });
   }
   // Where a turn moved to another model or account, or that move stopped (C5, D6): one grey
   // line each, in place, scrolling away with the turns before it.
@@ -2899,8 +3235,10 @@ export function ChatPane({
       let j = i + 1;
       while (j < segs.length && segs[j].kind === 'single' && rendersNothing((segs[j] as { item: ChatItem }).item)) j += 1;
       const next = segs[j];
-      // An answer that draws nothing (whitespace only) cannot stand in for the run: the chip stays.
-      if (!next || next.kind !== 'single' || next.item.kind !== 'text' || !next.item.text?.trim() || doneRepeats.has(next.item.id)) return;
+      // An answer that draws nothing (finished, whitespace only) cannot stand in for the run: the
+      // chip stays. An open one stands in from its first commit, so the line and the answer row
+      // swap in ONE commit and the tail never dips (`answerStandsInForRun`).
+      if (!next || next.kind !== 'single' || next.item.kind !== 'text' || !answerStandsInForRun(next.item) || doneRepeats.has(next.item.id)) return;
       hostedRuns.add(runKeyOf(seg.items));
     });
   }
@@ -2953,6 +3291,7 @@ export function ChatPane({
         <ReplyStrip
           label={label}
           quotes={g.targets.slice(0, 3).map((id) => replyQuoteOf(id, many ? 40 : 80))}
+          media={many ? null : ownerMedia(replyItems?.get(g.targets[0]))}
           onJump={() => replyJumpRef.current.jumpToReplyTarget(g.targets[0])}
         />
       </div>
@@ -3039,6 +3378,9 @@ export function ChatPane({
       }
     }
   };
+  // "earlier conversation ↑ · resumed" only where he came back after a real break (resumeBreakShown):
+  // never where a reconnect, reopen or handoff happened to split the transcript from the live tail.
+  const resumeDivider = showsHistory && (!feed || interleave) && !quietResume && resumeBreakShown(viewHistory, viewItems);
   // An interleaved feed's runs inside the conversation: each before the first row that came after
   // it, a run in flight (and anything newer than the last row) after the last row.
   const inlineAt = new Map<RunSegment<ChatItem>, FeedGroup[]>();
@@ -3062,7 +3404,7 @@ export function ChatPane({
   };
   const stretches = stepStretches([
     ...historySegments.flatMap((seg) => [...inlineProbesOf(inlineAt.get(seg)), ...stripProbes(seg), ...probesOf(seg), ...questionProbes(seg)]),
-    { key: 'history-divider', step: false, invisible: !showsHistory || (!!feed && !interleave), actor: 'lead', running: false },
+    { key: 'history-divider', step: false, invisible: !resumeDivider, actor: 'lead', running: false },
     ...liveSegments.flatMap((seg, i) => [...noticeProbes(i), ...inlineProbesOf(inlineAt.get(seg)), ...stripProbes(seg), ...probesOf(seg), ...questionProbes(seg)]),
     ...noticeProbes(liveSegments.length),
     ...inlineProbesOf(inlineTail),
@@ -3094,7 +3436,7 @@ export function ChatPane({
     lastDay = d.day;
     chipN += 1;
     const current = seg === lastChipSeg;
-    return [<div key={`day-${d.day}-${chipN}`} className={current ? 'pg-day-chip pg-day-chip--current' : 'pg-day-chip'} data-testid="pg-day-chip"><span>{phoneDayLabel(d.ts, Date.now(), { today: t('phone.chat.today'), yesterday: t('phone.row.yesterday') })}</span></div>];
+    return [<div key={`day-${d.day}-${chipN}`} className={current ? 'pg-day-chip pg-day-chip--current' : 'pg-day-chip'} data-testid="pg-day-chip" data-settle-ignore=""><span>{phoneDayLabel(d.ts, Date.now(), { today: t('phone.chat.today'), yesterday: t('phone.row.yesterday') })}</span></div>];
   };
   const historyNodes = historySegments.flatMap((seg) => [...dayNodes(seg), ...inlineNodesOf(inlineAt.get(seg)), ...stripNodes(seg), renderSegment(seg, false, stretches), ...questionNodes(seg)]);
   const noticeNodes = (i: number) => (noticesAt.get(i) ?? []).map((n) => n.node);
@@ -3157,6 +3499,8 @@ export function ChatPane({
   // flashed before every reopened chat's history (owner 2026-12-06, the Super row on the phone).
   const isEmpty = !working && !conv.historyPending
     && conv.history.length === 0 && conv.items.length === 0 && conv.pending.length === 0
+    // His message waiting on the wire is drawn as his bubble (OutboxBubbles): never the empty hero over it.
+    && !conv.queued.some((q) => q.outbox)
     // A line's filter showing what was said before a handoff is not an empty chat (ajanda-baglar).
     && viewHistory.length === 0
     && (!feed || (feedLen === 0 && inlineFeed.length === 0 && !feed.loading && !feed.failed));
@@ -3190,21 +3534,25 @@ export function ChatPane({
   const feedRef = useRef(feed);
   feedRef.current = feed;
   const hasFeed = !!feed;
+  // Read only while he can see it: a chat kept in a warm Super stage (super/warmStages.ts) is laid
+  // out and "intersecting" but covered, and is not foreground (`minimized`). Shown again, the
+  // observer is made anew and reads what is in view then.
+  const feedShown = !session.minimized;
   useEffect(() => {
     const root = scrollRef.current;
     const inner = contentRef.current;
-    if (!hasFeed || !root || !inner || typeof IntersectionObserver === 'undefined') return;
+    if (!hasFeed || !feedShown || !root || !inner || typeof IntersectionObserver === 'undefined') return;
     const byKey = new Map(allFeedItems.map((it) => [it.feed.sessionKey, it.feed]));
     const io = new IntersectionObserver((seen) => {
       for (const en of seen) {
-        if (!en.isIntersecting) continue;
+        if (!en.isIntersecting || session.minimized || root.closest('.super-surface[data-warm]')) continue;
         const meta = byKey.get((en.target as HTMLElement).dataset.feedSeen ?? '');
         if (meta?.unread) feedRef.current?.onSeen(meta);
       }
     }, { root, threshold: 0.5 });
     inner.querySelectorAll('[data-feed-seen]').forEach((el) => io.observe(el));
     return () => io.disconnect();
-  }, [hasFeed, allFeedItems, feedFrom]);
+  }, [hasFeed, feedShown, allFeedItems, feedFrom]); // eslint-disable-line react-hooks/exhaustive-deps
   // With unread, the pane opens with the "N new" divider at the top of the viewport, unpinned —
   // once per open (a remount within the open, a respawn, reopens pinned to the bottom).
   const dividerKeyNow = feed?.divider?.key ?? null;
@@ -3226,7 +3574,7 @@ export function ChatPane({
       return undefined;
     }
     setStick(false);
-    sc.scrollTop = Math.max(0, contentTopOf(el, sc) - 8);
+    setScrollTop(sc, Math.max(0, contentTopOf(el, sc) - 8));
     captureAnchor();
     feedRef.current?.onDividerScrolled();
     return undefined;
@@ -3250,6 +3598,9 @@ export function ChatPane({
     fold: !!superCtx,
     ownerBatches: superCtx?.ownerBatches ?? NO_BATCHES,
     mainBatches: superCtx?.mainBatches ?? NO_BATCHES,
+    // Absent on a phone mirror's context: the old rule (every event turn) stays there.
+    ...(superCtx?.countBatches ? { countBatches: superCtx.countBatches } : {}),
+    breaks: conversationBreaks,
     openQuestions: superQuestionView?.open ?? NO_QUESTIONS,
     scrollRef,
     contentRef,
@@ -3258,6 +3609,8 @@ export function ChatPane({
     // still at the bottom (D2).
     isPinned: () => atBottomRef.current,
     isGliding: () => !!glideRef.current,
+    // Declared below with the landing; read only after a render.
+    landed: () => landedRef.current,
     hidden: threadUnitHidden,
   });
   const { rowOf: unreadRowOf, look: lookAtUnread } = superUnread;
@@ -3317,10 +3670,10 @@ export function ChatPane({
     placeAtBottom(null);
     refocusComposer();
   };
-  /** A message he queued (⌥⏎, or ⏎ while a turn cannot take it) moves the Super view at his press;
+  /** A message he queued (⌥⏎, or ⏎ while a turn cannot take it) moves the view at his press, in
+   *  every chat (owner 2026-12-13: a send mid-turn moved nothing outside the Super's own pane);
    *  its later arrival from the queue moves nothing (`queued` items, rule 1, r1). */
   const onQueued = () => {
-    if (!superView) return;
     jumpHeldRef.current = false;
     stopGlideRef.current();
     placeAtBottom(null);
@@ -3334,6 +3687,22 @@ export function ChatPane({
   // `lastUserItem`: a failed event turn is what it sends again.
   const lastOwnItem = [...conv.items].reverse().find((it): it is ChatUserItem => it.kind === 'user' && isOwnSend(it));
 
+  // THE ANSWER STARTS: a light tick (owner 2026-12-12: "bana cevap vermeye başladığında bir haptic
+  // feedback yok"). Once per answer, when its first words land after his own send in this pane.
+  // Android buzzes; iOS 26.5+ lets no page buzz without a tap, so there it stays silent (haptics.ts).
+  const answerTickRef = useRef<string | null | undefined>(undefined);
+  // Keyed on HIS send: the first answer row after it ticks, a second text row of the same turn does not.
+  const ownAt = lastOwnItem ? conv.items.lastIndexOf(lastOwnItem) : -1;
+  const answerAfterSend = ownAt >= 0 && conv.items.slice(ownAt + 1).some((it) => it.kind === 'text') ? lastOwnItem!.id : null;
+  useEffect(() => {
+    const was = answerTickRef.current;
+    answerTickRef.current = answerAfterSend;
+    // The mount (a chat opened mid-answer, a resumed history) is no start.
+    if (was === undefined || !answerAfterSend || answerAfterSend === was) return;
+    if (Date.now() - (lastOwnItem?.ts ?? 0) > ANSWER_TICK_WINDOW_MS) return;
+    haptic('light');
+  }, [answerAfterSend, lastOwnItem?.ts]);
+
   // Sending is unambiguous intent to watch the answer, so it re-arms sticking: a reply that
   // streams in off-screen because you had scrolled up is a bug, not a feature. Keyed on the
   // newest user message instead of plumbed through the composer, so EVERY send path counts —
@@ -3341,6 +3710,8 @@ export function ChatPane({
   const lastUserItemId = lastOwnItem?.id;
   /** The newest own message at mount: the re-arm runs on mount too, and that is no send (r1 C5). */
   const sentIdRef = useRef(lastUserItemId);
+  /** Pending voice bubbles the view landed on, and their items (`VoiceLandings`, the voice effect below). */
+  const voiceLandingsRef = useRef(newVoiceLandings());
   useLayoutEffect(() => {
     if (!lastUserItemId) return;
     // A resumed history arriving changes the id too, but it is no send: in an ordinary chat a
@@ -3348,6 +3719,13 @@ export function ChatPane({
     const sent = sentIdRef.current !== lastUserItemId
       && (superView || Date.now() - (lastOwnItem?.ts ?? 0) < FRESH_SEND_MS);
     sentIdRef.current = lastUserItemId;
+    // A voice message whose words just arrived: the view went to it when it was sent. Only an
+    // item that carries a voice take can be one; a bubble that left by itself changes nothing here.
+    const voiceArrived = sent && voiceItemLanded(voiceLandingsRef.current, !!lastOwnItem?.voiceTake, performance.now());
+    if (sent && voiceArrived) {
+      if (stickRef.current) takeAnchor(lastUserItemId);
+      return;
+    }
     // The Super chat moves for his send only (rule 1): the mount is no send, and an echo of a
     // message typed elsewhere never counts as one (lastOwnItem skips it).
     // An ordinary chat opening lands at its end (the follow, uncapped: nothing new is taken yet).
@@ -3360,7 +3738,26 @@ export function ChatPane({
     // Every chat, as Claude Desktop does (owner 2026-11-15): his send goes to the end and the
     // follow stops with the new answer's start in view; the rest waits behind ↓.
     placeAtBottom(lastUserItemId);
-  }, [lastUserItemId, superView, setStick, scrollToBottom, placeAtBottom]);
+    riseFromComposer(scrollRef.current, lastUserItemId);
+  }, [lastUserItemId, superView, setStick, scrollToBottom, placeAtBottom, takeAnchor]);
+
+  // HIS VOICE MESSAGE IS A SEND TOO (owner 2026-12-13: "ses kaydı attığım zaman normal mesaj
+  // atmışım gibi benim mesajıma kaydırmıyor"). It goes out before its words (a bubble at the end of
+  // the list with no item yet), so the re-arm above never saw it: the view now lands on that
+  // bubble the moment it is drawn. When its words arrive it becomes an ordinary item, and that
+  // arrival is the same message, not a second send: it moves nothing (`voiceLandingsRef`).
+  const pendingVoiceCount = usePendingVoice(readOnly ? null : session).items.length;
+  const pendingVoiceWasRef = useRef(pendingVoiceCount);
+  useLayoutEffect(() => {
+    const was = pendingVoiceWasRef.current;
+    pendingVoiceWasRef.current = pendingVoiceCount;
+    if (pendingVoiceCount === was) return;
+    if (!voiceBubblesChanged(voiceLandingsRef.current, pendingVoiceCount - was, performance.now())) return;
+    const rows = contentRef.current?.querySelectorAll<HTMLElement>(':scope > [data-testid="pending-voice"]');
+    jumpHeldRef.current = false;
+    stopGlideRef.current();
+    placeAtBottom(null, rows?.length ? rows[rows.length - 1] : null);
+  }, [pendingVoiceCount, placeAtBottom]);
 
   // The filter's motion (owner 2026-11-17, "küt diye değil"): the shown entries fade up into place
   // (ChatPane.css). Placements measure rows by their rects: this commit's layout effects run while
@@ -3433,6 +3830,10 @@ export function ChatPane({
           ref={scrollRef}
           onScroll={(e) => {
             const el = e.currentTarget;
+            // A scroll with the box as last measured is a real move of the view: its bottom edge
+            // is noted. One that comes with a box change (the browser's clamp) is the observer's.
+            if (el.clientHeight === viewEdgeOf(el)?.h) noteViewEdge(el);
+            dayChipOnScroll(el, draggingRef.current || performance.now() - inputAt() < 1500);
             const metrics = {
               scrollTop: el.scrollTop,
               scrollHeight: el.scrollHeight,
@@ -3442,19 +3843,24 @@ export function ChatPane({
             };
             // The reader's own input, fresh: what tells his arrival at the end from a clamp or the
             // pane's own write (plan r1 C3/E4).
-            const readerMoving = metrics.userDriven || performance.now() - lastActivityAtRef.current < SCROLL_SETTLE_MS;
+            const readerMoving = metrics.userDriven || performance.now() - inputAt() < SCROLL_SETTLE_MS;
             if (!jumpHeldRef.current) {
               const stick = nextStickToBottom(stickRef.current, metrics);
               // The Super chat follows again only when HE brings the view to the bottom: the
               // follow's own stop near the end, a clamp or a hold never re-arms it (rule C).
-              setStick(stick && !stickRef.current && !readerMoving ? false : stick);
+              setStick(stick && !stickRef.current && !readerMoving ? false : stick, true);
             }
             // In the Super chat the composer folds on his own scroll only, never on the follow's
             // hold (a report landing must not fold it under him on a phone, r1 E7).
-            setComposerFolded((prev) => (!readerMoving && !stickRef.current ? prev : nextComposerFolded(prev, stickRef.current, metrics)));
+            const stuckNow = stickRef.current;
+            const bottomNow = isAtBottom(metrics);
+            atBottomRef.current = bottomNow;
+            scrollMirror(() => {
+              setComposerFolded((prev) => (!readerMoving && !stuckNow ? prev : nextComposerFolded(prev, stuckNow, metrics)));
+              setAtBottom(stuckNow || bottomNow);
+            });
             restoreTopRef.current = nextRestoreTop(restoreTopRef.current, metrics);
             prevTopRef.current = el.scrollTop;
-            setAtBottom(isAtBottom(metrics));
             syncRail();
             // The hold moves with the reader: wherever they have just come to rest is the new
             // "don't move me from here". A pinned view needs no hold — the bottom is its own
@@ -3527,7 +3933,7 @@ export function ChatPane({
             if (shouldAutoReveal({
               hiddenCount, scrollTop: el.scrollTop,
               userDriven: metrics.userDriven, dragging: draggingRef.current,
-              settled: true, feedHasMore, clientHeight: el.clientHeight,
+              settled: true, feedHasMore: feedHasMore || historyHasMore, clientHeight: el.clientHeight,
             })) {
               armSettledReveal();
             }
@@ -3541,18 +3947,16 @@ export function ChatPane({
             // to scroll, no event, ever. Reading upward is the ask either way.
             armRevealFromInput(intent);
           }}
-          onTouchStart={(e) => { touchYRef.current = e.touches[0]?.clientY ?? 0; touchFromYRef.current = touchYRef.current; touchFromXRef.current = e.touches[0]?.clientX ?? 0; touchWayRef.current = null; }}
+          onTouchStart={(e) => { fingersDown(e); touchYRef.current = e.touches[0]?.clientY ?? 0; }}
+          // The finger leaves: the quiet window starts here (momentum carries on from his release).
+          onTouchEnd={fingersUp}
+          onTouchCancel={fingersUp}
           onTouchMove={(e) => {
+            fingersRef.current.at = performance.now();
+            fingersRef.current.moved = true;
             markActivity();
             const y = e.touches[0]?.clientY ?? touchYRef.current;
-            // A drag through the transcript closes the phone's keyboard (a tap already does, below): only a
-            // VERTICAL one. A sideways swipe on a message is a reply, and it keeps the keyboard up. The
-            // way is decided ONCE, when the finger first leaves the slop, so an arc that turns sideways
-            // later never drops the keyboard on the way.
-            const dy = Math.abs(y - touchFromYRef.current);
-            const dx = Math.abs((e.touches[0]?.clientX ?? touchFromXRef.current) - touchFromXRef.current);
-            if (touchWayRef.current === null && Math.max(dx, dy) > KEYBOARD_DRAG_PX) touchWayRef.current = dy > dx ? 'v' : 'h';
-            if (glass && touchWayRef.current === 'v') blurTextField(e.target as Element);
+            // Pulling the messages DOWN puts the phone's keyboard away: `useChatScroller` (C7).
             const intent = touchIntent(y - touchYRef.current);
             markIntent(intent);
             touchYRef.current = y;
@@ -3623,7 +4027,12 @@ export function ChatPane({
                 ↑ Show earlier messages ({hiddenCount})
               </button>
             )}
-            {feed && hiddenCount === 0 && feedHasMore && (
+            {hiddenCount === 0 && historyHasMore && (
+              <button type="button" className="chat-window-more" onClick={revealEarlier} disabled={!!conv.historyOlderLoading} data-history-older>
+                {conv.historyOlderLoading ? 'Loading earlier messages…' : '↑ Show earlier messages'}
+              </button>
+            )}
+            {feed && hiddenCount === 0 && feedHasMore && !historyHasMore && (
               <button type="button" className="chat-window-more" onClick={revealEarlier} disabled={feed.olderLoading} data-feed-older>
                 {feed.olderLoading ? feed.labels.loadingOlder : '↑ Show earlier messages'}
               </button>
@@ -3636,10 +4045,12 @@ export function ChatPane({
                 {/* The kept copy is on screen and the Mac has not answered: said in one line, the
                     read is tried again on its own (chatSession seedHistory). */}
                 {conv.historyKept && <div className="chat-feed-note" role="status" data-history-kept>{t('chat.history.kept')}</div>}
-                {(!feed || interleave) && !quietResume && <div className="chat-history-divider" aria-hidden>earlier conversation ↑ · resumed</div>}
+                {resumeDivider && <div className="chat-history-divider" aria-hidden>earlier conversation ↑ · resumed</div>}
               </>
             )}
             {liveNodes}
+            {/* His messages sent while the wire comes back: his bubbles from the tap (sohbet-anlik-acilis). */}
+            {!readOnly && <OutboxBubbles session={session} />}
             {/* His voice messages sent before their words (owner 2026-12-07): at the end, as his own. */}
             {!readOnly && <PendingVoiceBubbles session={session} />}
             {/* Where the conversation's items end: the Super follow anchors above it only. */}
@@ -3706,7 +4117,7 @@ export function ChatPane({
           <PhoneChatInfo
             title={phoneInfo.title}
             avatar={<PhoneAvatar kind={phoneInfo.avatar} initial={phoneInfo.initial} src={phoneInfo.picture} keep={phoneInfo.keep} size={56} />}
-            modelLabel={bare ? undefined : modelLabelFor(modelConfig, model)}
+            modelLabel={bare ? undefined : (modelLabelFor(modelConfig, model) || toolName)}
             onModel={bare ? undefined : () => openComposerModel(session.claudeId)}
             branch={bare ? null : <CheckoutChips shelf={shelf} onOpenUrl={openExternalUrl} />}
             items={conv.items}
@@ -3936,11 +4347,16 @@ export function ChatPane({
           digest={phoneDigest}
           stage={phoneStage.view}
           stageLoading={phoneStage.loading}
+          jobs={phoneJobs}
+          onJob={openPhoneJob}
           vault={vault}
-          onClose={() => setPhonePage(null)}
+          onClose={() => { setPhonePage(null); setPhoneFocus(null); }}
+          focusSection={phoneFocus}
           onPadStatus={(id, status) => postPhonePadStatus(api, id, status, phoneSuperId)}
+          onLater={phoneSuperId === 'main' ? (key, until) => postPhoneLater(api, key, until) : undefined}
           onWriteAbout={phoneWriteAbout}
           onThread={phoneThread}
+          scorecard={phoneSuperId === 'main'}
           threadRowKey={threadFilter?.rowKey ?? null}
         />
       )}

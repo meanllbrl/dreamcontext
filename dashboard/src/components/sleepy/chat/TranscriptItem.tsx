@@ -1,5 +1,7 @@
 import { memo, useMemo, useRef, useState } from 'react';
+import { writeClipboard } from '../../../lib/clipboard';
 import { TelegramTurnCard } from '../../telegram/TelegramTurnCard';
+import { parseRoomRequest } from '../../../lib/roomRequest';
 import { isMacPhoneSurface } from '../../../lib/phoneSurface';
 import { MarkdownPreview } from '../../core/MarkdownPreview';
 import { SelectionItemContext } from './SelectionBar';
@@ -14,6 +16,9 @@ import type { ReplyHead } from './replyLinks';
 import { ActionRow } from './ActionRow';
 import { PictureChip } from './ComposerRefLayer';
 import { chipThumbFor } from './picturePeekBox';
+import { SentMediaChip } from './SentMediaChip';
+import { SentStudioComments } from './SentStudioComments';
+import { takeAudioUrl } from '../../../lib/voice/liveTake';
 import { GLYPH_IMAGE, refLabel, type BoardTag } from './composerRefs';
 import { useOpenBoardRef } from './useOpenBoardRef';
 import { cardGlyph } from '../../../lib/cardMention';
@@ -25,13 +30,12 @@ import { ChatBlockSegment, ChatViewNotices } from './ChatViews';
 import { Caret, IconButton } from './atoms';
 import { Notice, NoticeRow, TokenDrop, ContextShrink, Glyph } from './Notice';
 import { HoverActions, ConfirmPrompt, ThinkingPill } from './molecules';
-import { PhoneMessageMenu, SwipeReplyMark, messageExcerpt, phoneActionRow, selectMessageText, usePhoneMessageGestures } from './PhoneMessageActions';
+import { PhoneMessageMenu, SwipeReplyMark, blockText, messageExcerpt, phoneActionRow, selectMessageText, usePhoneMessageGestures } from './PhoneMessageActions';
 import { ToolCard } from './ToolCard';
-import { useSpokenHighlight } from './useSpokenHighlight';
 import { splitAbout, splitAboutParts, type MessagePart } from '../super/superHandover';
 import { AgendaAboutStrip, PageStrip, RefChip, ReplySectionHead, ReplyStrip } from './AgendaAboutStrip';
 import { TurnCardTiles } from '../super/TurnCardTiles';
-import { ChatReplyRate, RateReplyButton } from '../super/ChatReplyRate';
+import { ChatReplyRate, RateReplyButton, ReplyStars, replySubject } from '../super/ChatReplyRate';
 import type { TurnCards } from '../../../lib/turnCards';
 import { splitPageContext } from '../../../lib/superTypes';
 import { pageChipName } from '../../../lib/pageContext';
@@ -39,8 +43,10 @@ import { PAGE_LABEL_KEY } from '../../../lib/pageLabels';
 import type { Page } from '../../layout/Sidebar';
 import { useI18n } from '../../../context/I18nContext';
 import { usePhoneGlass } from '../../../hooks/usePhoneLayout';
+import { InlineAudioPortals } from './AgentAudio';
 import { PhoneBubbleMeta, PhoneVoiceBubble, useTakeAudio } from '../../phone/PhoneVoiceBubble';
 import type { AgentRoleId } from '../../../lib/agentRoles';
+import { usePacedText } from '../../../hooks/usePacedText';
 import type {
   ChatItem, ChatUserItem, ChatTextItem, ChatThinkingItem, ChatCompactItem, ChatSession,
 } from '../chatSession';
@@ -60,7 +66,7 @@ import type {
  */
 
 function copyText(text: string): void {
-  void navigator.clipboard?.writeText(text).catch(() => { /* clipboard unavailable */ });
+  void writeClipboard(text);
 }
 
 /** The user allowing ONE file outside the project root to be shown inline. Resolves false
@@ -131,17 +137,22 @@ function UserMediaItem({ path, onOpenFile }: { path: string; onOpenFile?: (path:
   );
 }
 
-function UserMessage({
-  item, session, onQuote, onOpenFile, readOnly, onReplyJump,
+export function UserMessage({
+  item, session, onQuote, onOpenFile, readOnly, onReplyJump, sending = false, rowAttrs,
 }: {
   item: ChatUserItem;
   session?: ChatSession;
-  onQuote?: (item: ChatUserItem | ChatTextItem) => void;
+  onQuote?: (item: ChatUserItem | ChatTextItem, part?: string) => void;
   /** His reply's strip was clicked: scroll to the message it names (a Super view only). */
   onReplyJump?: (ref: string, from: 'super' | 'owner', beforeId: string) => void;
   /** Open an attached image full-size (the same lightbox an answer's image uses). */
   onOpenFile?: (path: string) => void;
   readOnly: boolean;
+  /** Still waiting on the wire (OutboxBubbles): the SAME bubble his sent message gets, so the
+   *  swap to the real item changes only the mark; a clock on the phone, "Sending" elsewhere. */
+  sending?: boolean;
+  /** Extra attributes on the row (the outbox row's test and Mac-disc hooks). */
+  rowAttrs?: Record<string, string>;
 }) {
   const [confirming, setConfirming] = useState(false);
   const { t } = useI18n();
@@ -154,27 +165,35 @@ function UserMessage({
   const gestures = usePhoneMessageGestures({ enabled: glass && !readOnly, onReply: onQuote ? () => onQuote(item) : undefined });
   // What was attached is drawn; what was typed stays in the bubble. Copy/quote/rewind all
   // keep `item.text` — the real message, paths and all, is what was sent.
+  // A room request (a Slack channel's or a Telegram group's, slack-oda-gorunum): only the room,
+  // who wrote and their words are drawn; the instructions around them stay the agent's.
+  const room = useMemo(() => parseRoomRequest(item.text), [item.text]);
+  const shown = room ? room.words : item.text;
   const { text, media, refs, about, parts, page, boardComments } = useMemo(() => {
     // Several references in one message (owner 2026-10-24, the Super view only): his words
     // with each part's chip inline where he put it; the files at the top are the preamble's.
-    const multi = superView ? splitAboutParts(splitPageContext(item.text).text) : null;
+    const multi = superView ? splitAboutParts(splitPageContext(shown).text) : null;
     if (multi && multi.parts.length >= 2) {
       const tagged = splitCommentsTag(multi.preamble);
       const board = splitUserBoardRefs(tagged ? tagged.text : multi.preamble);
-      return { ...splitUserMediaAndPictures(board.text), refs: board.refs, about: null, parts: multi.parts, page: splitPageContext(item.text).page, boardComments: tagged };
+      return { ...splitUserMediaAndPictures(board.text), refs: board.refs, about: null, parts: multi.parts, page: splitPageContext(shown).page, boardComments: tagged };
     }
     // A message written about an agenda line, or replying to one message (owner 2026-10-23),
     // opens with its block: drawn as a strip above the bubble, the bubble keeps only his words.
     // One sent from the Super dock ends with the page it was written from (2026-10-25).
-    const paged = splitPageContext(item.text);
+    const paged = splitPageContext(shown);
     const split = splitAbout(paged.text);
     // A board's comments sent in one press: a "💬 N comments" chip (tahta-yorum-ajana C4).
     const tagged = splitCommentsTag(split.text);
     const board = splitUserBoardRefs(tagged ? tagged.text : split.text);
     return { ...splitUserMediaAndPictures(board.text), refs: board.refs, about: split.about, parts: null, page: paged.page, boardComments: tagged };
-  }, [item.text, superView]);
+  }, [shown, superView]);
+  /** Every phone bubble of his words (plain text or voice) draws PhoneBubbleMeta, which carries
+   *  the sending clock itself; a row with no such bubble (photo or board only, parts) and every
+   *  row off the phone get the "Sending" line instead: exactly one mark (r3). */
+  const clockInBubble = glass && !parts && !!text;
   return (
-    <div className="chat-msg-user-row" data-item-id={item.id} tabIndex={-1} {...gestures.rowProps}>
+    <div className="chat-msg-user-row" data-item-id={sending ? undefined : item.id} tabIndex={-1} {...rowAttrs} {...gestures.rowProps}>
       {glass && !readOnly && <SwipeReplyMark />}
       {about?.kind === 'reply'
         ? (
@@ -193,7 +212,10 @@ function UserMessage({
           {media.map((p) => <UserMediaItem key={p} path={p} onOpenFile={onOpenFile} />)}
         </div>
       )}
-      {boardComments && (
+      {boardComments?.studio && (
+        <SentStudioComments slug={boardComments.board} ids={boardComments.ids} studio={boardComments.studio} />
+      )}
+      {boardComments && !boardComments.studio && (
         <div className="chat-msg-user-media">
           <SentBoardChip
             testId="chat-board-comments"
@@ -211,13 +233,20 @@ function UserMessage({
       )}
       {parts
         ? <PartsBubble preamble={text} parts={parts} itemId={item.id} superSid={superView && session ? session.claudeId : null} onReplyJump={onReplyJump} onOpenFile={onOpenFile} />
-        : glass && takeAudio && text ? <PhoneVoiceBubble take={takeAudio} ts={item.ts} text={text} />
+        : glass && takeAudio && text ? <PhoneVoiceBubble take={takeAudio} ts={item.ts} text={text} sending={sending} />
         : text && (inlineRuns(text)
-          ? <div className="chat-msg-user-bubble"><PictureWords text={text} onOpenFile={onOpenFile} />{glass && <PhoneBubbleMeta ts={item.ts} />}</div>
-          : <div className="chat-msg-user-bubble">{text}{glass && <PhoneBubbleMeta ts={item.ts} />}</div>)}
+          ? <div className="chat-msg-user-bubble"><PictureWords text={text} onOpenFile={onOpenFile} />{glass && <PhoneBubbleMeta ts={item.ts} sending={sending} />}</div>
+          : <div className="chat-msg-user-bubble">{text}{glass && <PhoneBubbleMeta ts={item.ts} sending={sending} />}</div>)}
       </>);
       // A message from Telegram is his normal bubble under a Telegram chip; its answer links under it by ref.
+      if (room) return <TelegramTurnCard brand={room.via} label={room.from ? `${room.room} · ${room.from}` : room.room}>{content}</TelegramTurnCard>;
       return item.source === 'telegram' ? <TelegramTurnCard>{content}</TelegramTurnCard> : content; })()}
+      {/* A sending row shows exactly one sending mark on every face: the phone's clock rides
+          in a plain text bubble; any other layout (photo or board only, parts, voice, the Mac)
+          gets the quiet "Sending" line instead. */}
+      {sending && !clockInBubble && (
+        <div className="chat-msg-steered chat-msg-sending" data-testid="chat-outbox-sending" role="status">{t('phone.chat.sending')}</div>
+      )}
       {/* The one item whose position in the transcript runs ahead of the truth: a steered
           message appears the instant it goes on the wire, while the CLI only folds it in at
           its next tool boundary — so the tool calls rendered just below it were decided
@@ -239,14 +268,14 @@ function UserMessage({
       )}
       {gestures.open && (
         <PhoneMessageMenu
-          anchor={gestures.row.current}
+          anchor={gestures.block.current ?? gestures.row.current}
           side="end"
-          excerpt={messageExcerpt(text || item.text)}
+          excerpt={messageExcerpt(blockText(gestures.block.current) || text || item.text)}
           onClose={() => gestures.setOpen(false)}
           actions={[
-            ...(onQuote ? [phoneActionRow('reply', t, () => onQuote(item))] : []),
+            ...(onQuote ? [phoneActionRow('reply', t, () => onQuote(item, blockText(gestures.block.current) || undefined))] : []),
             phoneActionRow('copy', t, () => copyText(item.text)),
-            phoneActionRow('select', t, () => selectMessageText(gestures.row.current)),
+            phoneActionRow('select', t, () => selectMessageText(gestures.row.current, gestures.block.current)),
             ...(session && !session.savedOnly ? [phoneActionRow('edit', t, () => setConfirming(true))] : []),
           ]}
         />
@@ -274,6 +303,7 @@ function UserMessage({
  */
 function PictureWords({ text, onOpenFile }: { text: string; onOpenFile?: (path: string) => void }) {
   const { vault } = useVaultId();
+  const { t } = useI18n();
   const runs = inlineRuns(text);
   if (!runs) return <>{text}</>;
   return (
@@ -298,6 +328,18 @@ function PictureWords({ text, onOpenFile }: { text: string; onOpenFile?: (path: 
             onOpen={r.path && onOpenFile ? () => onOpenFile(r.path as string) : undefined}
           />
         )
+        : r.media ? (
+          // A video or a voice note, where he put it (owner 2026-12-12 z6ksi9): its frame or play
+          // disc and its length; a voice note plays here, a video opens.
+          <SentMediaChip
+            // eslint-disable-next-line react/no-array-index-key -- runs are positional in one sent text
+            key={i}
+            media={r.media}
+            src={r.media === 'video' ? agentFileUrl(vault, r.path, { raw: true }) : r.path !== 'words' ? takeAudioUrl(r.path, vault) : undefined}
+            title={r.media === 'video' ? r.path.split('/').pop() : undefined}
+            onOpen={r.media === 'video' && onOpenFile ? () => onOpenFile(r.path) : undefined}
+          />
+        )
         : (() => {
           // A picture shows itself (and on hover, larger); a clip or another file its icon and name.
           const thumb = chipThumbFor(r.path);
@@ -310,7 +352,9 @@ function PictureWords({ text, onOpenFile }: { text: string; onOpenFile?: (path: 
             img={thumb.picture ? agentFileUrl(vault, r.path, { raw: true, thumb: THUMB_LARGE }) : undefined}
             icon={thumb.picture ? undefined : thumb.icon}
             lead={GLYPH_IMAGE}
-            rest={`\u00A0${r.label}`}
+            // A picture reads as the composer's chip did ("Fotoğraf", owner 2026-12-12), its name
+            // on hover; another file its name.
+            rest={`\u00A0${thumb.picture ? t('chat.photo.chip') : r.label}`}
             title={r.path.split('/').pop()}
             onOpen={onOpenFile ? () => onOpenFile(r.path) : undefined}
           />
@@ -423,7 +467,7 @@ function PartsBubble({ preamble, parts, itemId, superSid, onReplyJump, onOpenFil
 /** Exported for the `#agents` channel, which renders an agent's answer with THIS — the
  *  chat's own card, markdown, leading and clickable paths — rather than a second, plainer
  *  paragraph that reads like a different product. */
-export function ProseSegment({ text, parts, superSid = null, onReplyTarget, onOpenFile, caret, session, itemId }: {
+export function ProseSegment({ text, parts, superSid = null, onReplyTarget, onOpenFile, caret, session }: {
   text: string;
   /** A sectioned Super reply (owner 2026-10-24, pick A): its parts inside this ONE body, each
    *  opening with its head, a dashed rule before every section after the first thing. */
@@ -443,9 +487,8 @@ export function ProseSegment({ text, parts, superSid = null, onReplyTarget, onOp
   const bodyRef = useRef<HTMLDivElement | null>(null);
 
   useCopyableCodeBlocks(bodyRef);
-  useInlineMedia(bodyRef, { onOpen: onOpenFile, onReveal: (path) => revealPath(api, path, 'auto', session?.claudeId), onGrant: (path) => grantFile(api, path), session: session?.claudeId });
+  const audioSlots = useInlineMedia(bodyRef, { onOpen: onOpenFile, onReveal: (path) => revealPath(api, path, 'auto', session?.claudeId), onGrant: (path) => grantFile(api, path), session: session?.claudeId });
   useClickablePaths(bodyRef, (path) => onOpenFile?.(path));
-  useSpokenHighlight(bodyRef, itemId ?? '', itemId ? session : undefined);
 
   return (
     <div className="chat-msg-assistant-body" ref={bodyRef}>
@@ -458,6 +501,7 @@ export function ProseSegment({ text, parts, superSid = null, onReplyTarget, onOp
         ))
         : <MarkdownPreview content={text} />}
       {caret && <span className="chat-msg-caret" aria-hidden />}
+      <InlineAudioPortals slots={audioSlots} />
     </div>
   );
 }
@@ -523,7 +567,7 @@ function AssistantMessage({
   replyHeads?: ReplyHead[];
   onReplyTarget?: (targetId: string, part?: number) => void;
   session?: ChatSession;
-  onQuote?: (item: ChatUserItem | ChatTextItem) => void;
+  onQuote?: (item: ChatUserItem | ChatTextItem, part?: string) => void;
   /** The Super answer group this row belongs to (ChatPane's replyGroups): the thin line beside it. */
   replyGroup?: string;
   /** Click-through for an inline image the answer rendered — same lightbox a tool
@@ -553,12 +597,14 @@ function AssistantMessage({
 }) {
   const [confirming, setConfirming] = useState(false);
   const [rating, setRating] = useState(false);
-  // An AI Team member's chat (plan serbest-puan): its reply can be rated, the Scorecard's own window.
-  // The member this reply is from: a member's own chat, and its page (a member's Super session,
-  // mode `super` with the member as its agent). The main Super speaks as no agent, and an agent
-  // that is not on this project's AI Team has no Scorecard: no Rate for either (ratableMember).
-  // The roster is read by RateReplyButton, mounted only for an agent's chat.
-  const member = session && session.agent && !session.superMirror ? session.agent : null;
+  // The key the Rate window stored this reply's rating under: a reply still live carries the
+  // client's clock, so its row is found by this until the transcript's time replaces it.
+  const [ratedKey, setRatedKey] = useState<string | null>(null);
+  // Whose reply this is, as a scorecard subject (plan serbest-puan, super-yildiz D3): a member's own
+  // chat or its own Super (its slug), or the project's Super, which speaks as no agent (`super`).
+  // The roster check (an agent off this project's AI Team has no Scorecard) is RateReplyButton's
+  // and RateRow's, through the one `ratableSubject`.
+  const member = replySubject(session);
   // The phone: no hover bar; a swipe left replies, a long press opens the actions menu (PhoneMessageActions).
   const glass = usePhoneGlass();
   const { t: tr } = useI18n();
@@ -570,10 +616,13 @@ function AssistantMessage({
   // than flashing raw markup.
   const sectionAt = replyHeads && item.replySections && item.replySections.length >= 2 ? item.replySections.map((x) => x.at) : undefined;
   const sectionKey = sectionAt?.join(',') ?? '';
+  // The phone draws a streaming answer a few words a frame, so a chunk never lands three lines at
+  // once under the follow (hooks/usePacedText.ts, telefon-premium-cita F5).
+  const drawnText = usePacedText(item.text, !item.done, glass && !readOnly);
   const { segments, actions, boards, notices } = useMemo(
-    () => parseChatActions(item.text, sectionAt ? { sectionAt } : undefined),
+    () => parseChatActions(drawnText, sectionAt ? { sectionAt } : undefined),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- sectionKey is sectionAt's content
-    [item.text, sectionKey],
+    [drawnText, sectionKey],
   );
   const units = useMemo(() => unitsOf(segments, replyHeads, sectionAt), [segments, replyHeads, sectionKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const superSid = session && (session.mode === 'super' || session.superMirror) ? session.claudeId : null;
@@ -695,21 +744,23 @@ function AssistantMessage({
       )}
       {gestures.open && (
         <PhoneMessageMenu
-          anchor={gestures.row.current}
+          anchor={gestures.block.current ?? gestures.row.current}
           side="start"
-          excerpt={messageExcerpt(item.text)}
+          excerpt={messageExcerpt(blockText(gestures.block.current) || item.text)}
           onClose={() => gestures.setOpen(false)}
           actions={[
-            ...(onQuote ? [phoneActionRow('reply', tr, () => onQuote(item))] : []),
+            ...(onQuote ? [phoneActionRow('reply', tr, () => onQuote(item, blockText(gestures.block.current) || undefined))] : []),
             phoneActionRow('copy', tr, () => copyText(item.text)),
-            phoneActionRow('select', tr, () => selectMessageText(gestures.row.current)),
+            phoneActionRow('select', tr, () => selectMessageText(gestures.row.current, gestures.block.current)),
             ...(session && !session.savedOnly ? [phoneActionRow('retry', tr, () => setConfirming(true))] : []),
           ]}
           rate={member && item.done && session ? { session, run: () => setRating(true) } : undefined}
         />
       )}
+      {/* Under a rated reply: its stars, his note and what was learned (drawing oy-super-yanit). */}
+      {member && item.done && session && !readOnly && <ReplyStars session={session} ts={item.ts} known={ratedKey} />}
       {rating && member && session && (
-        <ChatReplyRate member={member} sessionId={session.claudeId} text={item.text} onClose={() => setRating(false)} />
+        <ChatReplyRate member={member} sessionId={session.claudeId} text={item.text} onClose={() => setRating(false)} onRated={setRatedKey} />
       )}
       {confirming && session && (
         <ConfirmPrompt
@@ -834,7 +885,7 @@ function ItemViewInner({
   conversationId?: string;
   /** A routine run's row in an agent's history: where its cards' hand-back goes (its thread). */
   report?: (text: string) => void;
-  onQuote?: (item: ChatUserItem | ChatTextItem) => void;
+  onQuote?: (item: ChatUserItem | ChatTextItem, part?: string) => void;
   /** A Super view: the answer group this row belongs to (a thin line beside it). */
   replyGroup?: string;
   /** A Super view: his reply's strip scrolls to the message it names. */

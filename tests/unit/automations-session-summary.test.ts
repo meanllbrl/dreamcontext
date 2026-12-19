@@ -11,7 +11,11 @@
 
 import { describe, it, expect } from 'vitest';
 import { extractNotificationSummary } from '../../src/lib/automations/runner.js';
-import { digestTranscript, resolveRunSession } from '../../src/lib/automations/session.js';
+import { digestTranscript, readSessionDigest, resolveRunSession } from '../../src/lib/automations/session.js';
+import { recordAutomationSession } from '../../src/lib/automations/session-registry.js';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { NOTIFY_BODY_MAX_CHARS, type AutomationCache, type RunEvent } from '../../src/lib/automations/types.js';
 
 describe('extractNotificationSummary', () => {
@@ -98,6 +102,28 @@ function cache(history: RunEvent[]): AutomationCache {
 }
 
 describe('resolveRunSession', () => {
+  it('reads a Codex job only with the right local binding and project', () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'dc-codex-job-')));
+    try {
+      const id = '12345678-1234-4321-8123-0123456789ab';
+      const dir = join(base, '.codex', 'sessions', '2026', '10', '01');
+      mkdirSync(dir, { recursive: true });
+      const path = join(dir, `rollout-test-${id}.jsonl`);
+      writeFileSync(path, [
+        { type: 'session_meta', payload: { id, cwd: base } },
+        { type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Orchard report' }] } },
+      ].map(r => JSON.stringify(r)).join('\n'));
+      const run = cache([event({ sessionId: id })]);
+      const opts = { home: base, slug: 'orchard-report', projectRoot: base };
+      expect(resolveRunSession(run, opts)?.transcriptPath).toBeNull();
+      expect(recordAutomationSession(opts.slug, id, base)).toBe(true);
+      expect(resolveRunSession(run, { ...opts, projectRoot: dir })?.transcriptPath).toBeNull();
+      expect(resolveRunSession(run, { ...opts, slug: 'other-job' })?.transcriptPath).toBeNull();
+      expect(resolveRunSession(run, opts)?.transcriptPath).toBe(path);
+      expect(readSessionDigest(path)?.items).toMatchObject([{ kind: 'text', text: 'Orchard report' }]);
+    } finally { rmSync(base, { recursive: true, force: true }); }
+  });
+
   const home = '/nonexistent-home-for-tests';
 
   it('returns null when nothing has ever run', () => {

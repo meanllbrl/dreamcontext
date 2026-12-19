@@ -213,7 +213,7 @@ describe('a project not on screen: queued, never a timer (end review Major 4)', 
 describe('where it is opened from', () => {
   it('ProjectInstance mounts it for the active project only, never on a phone', () => {
     const inst = code(read('ProjectInstance.tsx'));
-    expect(inst).toMatch(/\{manage && isActive && <ManageMembersModal focus=\{manage\} onClose=\{closeManage\} \/>\}/);
+    expect(inst).toMatch(/\{manage && isActive && <m\.ManageMembersModal focus=\{manage\} onClose=\{closeManage\} \/>\}/);
     expect(inst).toMatch(/if \(isMacPhoneSurface\(\)\) return;/);
   });
 

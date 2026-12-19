@@ -111,7 +111,8 @@ describe('the phone agenda is the desktop notepad', () => {
     const { state, look } = digestToNotepadInput(wire(record()), 'Claude');
     expect(state.queue.find((q) => q.id === 'q-a')).toMatchObject({ kind: 'ask', state: 'escalated', ownerText: 'Which design?', sessionId: 'S' });
     expect(state.queue.find((q) => q.id === 'q-p')!.ownerText).toBeUndefined();
-    expect(look.titleFor('c1')).toBe('Pricing card · develop');
+    // The card's machine tail (` · develop`) never reaches the phone (telefon-ajanda-duzen C4).
+    expect(look.titleFor('c1')).toBe('Pricing card');
     expect(look.nameFor!('c2')).toBe('Fix the login copy');
     expect(look.nameFor!('zz')).toBe('');
     expect(look.titleFor('0123456789abcdef')).toBe('01234567');

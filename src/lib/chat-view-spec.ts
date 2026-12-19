@@ -33,13 +33,13 @@
 // Types
 // ---------------------------------------------------------------------------------------
 
-export const VIEW_TYPES = ['insight', 'checklist', 'secret', 'run', 'mcp', 'pin', 'checkout', 'agent-thread', 'title', 'automation', 'learned', 'app-request'] as const;
+export const VIEW_TYPES = ['insight', 'checklist', 'secret', 'run', 'mcp', 'pin', 'checkout', 'agent-thread', 'title', 'automation', 'learned', 'app-request', 'voice'] as const;
 export type ChatViewType = typeof VIEW_TYPES[number];
 
 export type ChatViewSpec =
   InsightViewSpec | ChecklistViewSpec | SecretViewSpec | RunViewSpec | McpViewSpec
   | PinViewSpec | CheckoutViewSpec | AgentThreadViewSpec | TitleViewSpec
-  | AutomationViewSpec | LearnedViewSpec | AppRequestViewSpec;
+  | AutomationViewSpec | LearnedViewSpec | AppRequestViewSpec | VoiceViewSpec;
 
 /**
  * `type: "insight"` — a Lab insight drawn BY SLUG, with no markup from the agent at all.
@@ -269,6 +269,18 @@ export interface AgentThreadViewSpec {
 export interface TitleViewSpec {
   type: 'title';
   text: string;
+}
+
+/**
+ * `type: "voice"` — spoken replies in THIS chat, on or off (owner 2026-12-13: "ben yazsam da sen
+ * sesli konuş diyorsam sesli konuşacaksın"). The agent sends it when he asks, in any wording, to be
+ * answered by voice (`on: true`) or in writing again (`on: false`). RETIRED (owner 2026-12-13: the
+ * in-chat voice reply is gone): still a valid view so old transcripts parse, but nothing reads it
+ * and the chat draws nothing for it.
+ */
+export interface VoiceViewSpec {
+  type: 'voice';
+  on: boolean;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1038,6 +1050,16 @@ function validateTitle(obj: Record<string, unknown>, notices: string[]): { view:
   return { view: { type: 'title', text }, notices };
 }
 
+/** `type: "voice"` — `on` must be a boolean: a block that says neither did not switch anything,
+ *  and the agent should hear that. */
+function validateVoice(obj: Record<string, unknown>, notices: string[]): { view: ChatViewSpec | null; notices: string[] } {
+  if (typeof obj.on !== 'boolean') {
+    notices.push('A voice block was skipped — it needs "on": true or false.');
+    return { view: null, notices };
+  }
+  return { view: { type: 'voice', on: obj.on }, notices };
+}
+
 // ---------------------------------------------------------------------------------------
 // Entry point
 // ---------------------------------------------------------------------------------------
@@ -1086,6 +1108,7 @@ export function parseViewBlock(json: string): { view: ChatViewSpec | null; notic
       case 'automation': return validateAutomation(parsed, notices);
       case 'learned': return validateLearned(parsed, notices);
       case 'app-request': return validateAppRequest(parsed, notices);
+      case 'voice': return validateVoice(parsed, notices);
       default:
         notices.push(`This answer asked for a view type this app doesn't have (${JSON.stringify(parsed.type ?? null)}).`);
         return { view: null, notices };

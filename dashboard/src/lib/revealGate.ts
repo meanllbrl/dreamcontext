@@ -50,9 +50,18 @@ export function readinessRegion(root: ParentNode, target: PrepareTarget): Elemen
   return root.querySelector(target.kind === 'chat' ? AGENT_SURFACE_SELECTOR : PAGE_REGION_SELECTOR);
 }
 
+/** A decoration whose motion is no part of the place being ready (the chat's floating day
+ *  chip fading in as the chat lands on its last line): its animations never hold a reveal. */
+export const SETTLE_IGNORE_SELECTOR = '[data-settle-ignore]';
+
+function ignoredMotion(a: Animation): boolean {
+  const target = (a.effect as KeyframeEffect | null)?.target;
+  return !!target && typeof (target as Element).closest === 'function' && !!(target as Element).closest(SETTLE_IGNORE_SELECTOR);
+}
+
 function hasRunningMotion(el: Element | null): boolean {
   if (!el || typeof (el as Element & { getAnimations?: unknown }).getAnimations !== 'function') return false;
-  return el.getAnimations({ subtree: true }).some((a) => a.playState === 'running' && !isEndless(a));
+  return el.getAnimations({ subtree: true }).some((a) => a.playState === 'running' && !isEndless(a) && !ignoredMotion(a));
 }
 
 /** No loading marker in the region, nothing moving in it or on the agent surface, and the agent

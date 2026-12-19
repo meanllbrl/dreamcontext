@@ -1,5 +1,6 @@
 import { useI18n } from '../../../context/I18nContext';
 import { useThreadsUnread } from '../../../hooks/useThreads';
+import { UnreadBadge } from './StatusMark';
 import { threadsCountLabel, threadsRowState } from '../../threads/threadsModel';
 import '../../threads/threads.css';
 
@@ -31,7 +32,9 @@ export function ThreadsRow({ onOpen, current = false }: { onOpen(): void; curren
       <span className="ns-dr-ico ns-dr-ico--team" aria-hidden="true"><ThreadsBell /></span>
       <span className="ns-dr-t">{label}</span>
       {state.count !== null && (
-        <span className={`ns-dr-count${state.hot ? ' ns-dr-count--hot' : ''}`} data-hot={state.hot ? 'true' : undefined} data-testid="drawer-threads-count">{state.count}</span>
+        state.hot
+          ? <span className="ns-dr-count ns-dr-count--hot" data-hot="true" data-testid="drawer-threads-count">{state.count}</span>
+          : <UnreadBadge count={state.count} testid="drawer-threads-count" />
       )}
     </button>
   );

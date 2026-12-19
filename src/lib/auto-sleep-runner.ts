@@ -35,7 +35,7 @@ import { join } from 'node:path';
  * sleep: the lock, the sidecar, the hands-off list, and the idempotent close.
  */
 
-/** A six-specialist cycle is slow. Well past that, and bounded — not unbounded. */
+/** A coordinator cycle can be slow. Well past that, and bounded — not unbounded. */
 export const AUTO_SLEEP_TIMEOUT_MS = 40 * 60 * 1000;
 
 /** Heartbeat cadence. Two purposes only: the dashboard job card, and gap detection. */
@@ -387,7 +387,7 @@ export function cancelAutoSleep(
  * somehow both reach the end of the same cycle must not append twice. The epoch
  * is the natural key — it is stamped once per cycle and cleared by `sleep done`.
  *
- * Best-effort: the consolidation already happened and its own specialists wrote
+ * Best-effort: the consolidation already happened and its own coordinator wrote
  * the real changelog entries. This is the "and it happened while you were away"
  * line, not the record of what changed.
  */

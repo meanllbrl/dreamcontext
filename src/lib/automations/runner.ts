@@ -32,11 +32,12 @@ import { recordAccountRejection } from '../claude-limit-rejections.js';
 import type { ProbeOutcome } from '../claude-usage-probe.js';
 import { levelBrief } from '../agents/permission.js';
 import { LIGHT_JOB_BLOCK, lightRunArgs, runLeavesNoSession } from './light-run.js';
+import { OWNER_REACH_LINE } from '../owner-reach.js';
 import { pickToolRunAccount, toolRunAccountArg, type CodexPick } from './codex-account.js';
 import type { HeadlessTool } from '../t3-bridge/headless-envelope.js';
 import { linkedWritableRoots } from '../t3-bridge/roots.js';
 import {
-  capability, capRuns, defaultToolId, getAdapter, outcomeOk,
+  capability, capRuns, defaultToolId, getAdapter, outcomeOk, policyForSpec,
   STOP_GRACE_MS,
   type AgentAdapter, type FallbackFrame, type HeadlessChild, type HeadlessRequest, type HeadlessRun, type NeutralResult, type Outcome, type SurfaceSpec,
 } from '../agent-runtime/index.js';
@@ -49,7 +50,7 @@ import {
 import { inspectSleepLock } from '../sleep-consolidation.js';
 import { readSleepState } from '../../cli/commands/sleep.js';
 import { approvalFields, approvedTarget, conditionNeedsWitness, getApproval, manifestConditionSha, manifestHash, renderApprovalReview, type ApprovalEntry } from './registry.js';
-import { buildRoutinePosts } from './routine-posts.js';
+import { buildRoutinePosts, noteUndelivered, slackIdentityBlock } from './routine-posts.js';
 import { boundConditionData, CONDITION_ERROR_PREFIX, conditionEnv, conditionWakes, killCondition, runCondition } from './condition.js';
 import { agentNotPickedMessage, jobAgentPicked, pickedAgents } from '../agent-pick.js';
 import { claimPendingNotice } from '../agents/pending-change.js';
@@ -110,7 +111,7 @@ import { parsePattern } from './store.js';
 import { buildMemberRulesBlock } from '../member-rules-block.js';
 import { memberScope } from '../agents/scope.js';
 import { RUN_APP_ENV, RUN_MEMBER_ENV, sessionMember } from '../agents/session-member.js';
-import { buildOwnerBlock, ownerCard } from '../agents/owner-block.js';
+import { buildJobRatingsBlock, buildOwnerBlock, ownerCard } from '../agents/owner-block.js';
 import { buildWatchBlock, headlessCaps, NO_CAPS, type SessionCaps } from '../agents/watch-block.js';
 import { activeCriteria } from '../agents/scorecard.js';
 import { spawnScorecardJob, type SpawnScorecardFn } from '../agents/scorecard-judge.js';
@@ -546,7 +547,7 @@ export function buildLearningDirective(m: AutomationManifest): string {
     'run\'s findings belong in the output document, never in the pattern.',
     '',
     'A correction the OWNER gave you about how you work is not a lesson: it is his rule, kept with his',
-    `words in every project you work in: \`dreamcontext learn "<the rule>" --scope member --quote "<his exact words>"\``,
+    `words in every project you work in: \`dreamcontext learn "<the rule>" --scope member --paths <event path> --asked "<what he asked>" --from <ref>\``,
     '(a run has no turn of his, so it waits for his card; his own chat makes it active).',
   ].join('\n');
 }
@@ -564,11 +565,12 @@ export function buildTurnLearningDirective(m: Partial<Pick<AutomationManifest, '
       : 'You have no pattern yet: nothing has been learned on a previous run.',
     'BEFORE YOU FINISH this reply: if the owner corrected how YOU work (your output, your steps, what',
     'you ask or never do), it is his rule about you, kept in every project you work in:',
-    `  dreamcontext learn "<the rule>" --scope member --quote "<his exact words>"   (--member defaults to you, ${m.slug})`,
+    `  dreamcontext learn "<the rule>" --scope member --paths <event path> --asked "<what he asked>" --from <ref>   (--member defaults to you, ${m.slug})`,
     'A fact of this one product only is `--scope project`. A lasting rule about how to work with HIM in',
-    'general, any agent anywhere (language, tone, what to never do), is `--scope me`.',
+    'general, any agent anywhere (language, tone, what to never do), is `--scope person-global`.',
+    '`--paths` is required, from design/ engineering/ writing/ communication/ presentation/ (nearest leaf).',
     'If his new word changes a line of your own instruction, also amend that line on his words in this turn',
-    `(\`dreamcontext agents edit ${m.slug} --prompt "<new text>" --quote "<his words>"\`; \`learn\` names the line).`,
+    `(\`dreamcontext agents edit ${m.slug} --prompt "<new text>" --quote "<a piece of his message, as typed>"\`; \`learn\` names the line).`,
     `Your own working notes (a command that failed, what worked): \`dreamcontext automations learn ${m.slug} --lesson "<note>"\`.`,
     '(`--same <id>` or `--replaces <id>` when it names one it has). Never stricter than his words;',
     'repeat its receipt line to him verbatim. Never write it into Claude\'s or Codex\'s own memory files.',
@@ -814,6 +816,12 @@ export function composePrompt(
   /** What this run's envelope can run of the WHAT YOU WATCH block's commands (plan
    *  uye-insight-izleme D8). Absent: none, so the block names no command. */
   watchCaps?: SessionCaps | null,
+  /** The member's Slack identity line (`slackIdentityBlock`): a Slack MCP tool posts as the owner,
+   *  its result goes through its own app. Absent or '' ⇒ the prompt is exactly what it was. */
+  slack?: string | null,
+  /** A scheduled fire (no ask, board, task, app or light run): the REACHING THE OWNER line joins
+   *  (owner 2026-12-17). Absent ⇒ the prompt is exactly what it was. */
+  scheduled?: boolean,
 ): string {
   const parts = [
     buildPreamble(m, projectRoot, fireAt, outputPath, board?.scope ?? null, board?.scope ? null : board?.home ?? null), '', m.prompt.trim(),
@@ -852,6 +860,10 @@ export function composePrompt(
   // `learning` says: read at spawn, so a run always holds the current block. '' when empty.
   const owned = buildOwnerBlock({ projectRoot, member: m.agent || m.slug }, board?.nonce);
   if (owned) parts.push('', owned);
+  // This job's latest ratings (plan puan-hafiza D4): how his stars judged the last runs of THIS
+  // automation, right under his words. '' when the job was never rated (the prompt is unchanged).
+  const jobRated = buildJobRatingsBlock({ projectRoot, member: m.agent || m.slug, automation: m.slug, nonce: board?.nonce });
+  if (jobRated) parts.push('', jobRated);
   // What the member watches (plan uye-insight-izleme C4): its goal and Lab insights, cached values
   // read at spawn. '' when nothing is bound and this run cannot bind.
   const watched = buildWatchBlock({ projectRoot, member: m.agent || m.slug }, { caps: watchCaps ?? NO_CAPS, nonce: board?.nonce });
@@ -863,6 +875,10 @@ export function composePrompt(
   if (learning) parts.push('', learning);
   if (light) parts.push('', LIGHT_JOB_BLOCK);
   if (phone) parts.push('', `TELEGRAM: what you post and your result also reach the owner's phone through Telegram. ${TELEGRAM_WRITING_RULE}`);
+  if (slack) parts.push('', slack);
+  // A scheduled fire: how to reach the owner wherever he is (owner 2026-12-17). Its result already
+  // reaching his Telegram (`phone`) is not repeated through the tool.
+  if (scheduled) parts.push('', `REACHING THE OWNER: ${OWNER_REACH_LINE}${phone ? ' Your result itself already reaches his Telegram: use it only for something beyond the result.' : ''}`);
   // The assigned task: DATA under its own fresh nonce, after every approved block
   // and before the owner's live note.
   if (task) parts.push('', buildTaskAssignmentBlock(task, newTurnNonce()));
@@ -2719,6 +2735,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
       if (!scheduled || (manifest as AutomationManifest).target === 'super') return;
       if (superRunQuiet(contextRoot, slug, fireIso)) return;
       const entries = readThreadRun(contextRoot, slug, fireIso);
+      const verified = verifiedRunPosts(entries, fireIso, runPostKey);
       forwardSink.send = buildRoutineForward({
         contextRoot, slug, title: manifest.title, agent: manifest.agent, approvalHash: manifestHash(manifest as AutomationManifest),
         // The run's approved manifest (only an approved one runs): `reply` stamped with his consent.
@@ -2730,19 +2747,27 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
         resultText: params.status === 'ok' && params.document ? params.summary ?? null : null,
         reviewPending: !!params.reviewCardId && !forwardQuestion,
         question: params.reviewCardId ? forwardQuestion : null,
-        scheduled, runId: fireIso, entries, verified: verifiedRunPosts(entries, fireIso, runPostKey),
+        scheduled, runId: fireIso, entries, verified,
         home, log: logFn,
         ...(params.approvalNeeded ? { approvalNeeded: params.approvalNeeded } : {}),
         ...(params.accountWait ? { accountWait: params.accountWait } : {}),
       });
-      // slack-izin-profili C5: the `ok` summary also to the approved groups and channels (`post`).
+      // slack-izin-profili C5: the `ok` summary also to the approved groups and channels (`post`),
+      // with the files the run itself posted (its stamped `automations post --file`, never a file a
+      // thread write from elsewhere added). What did not land is written into the run's thread.
+      const files = [...new Set(entries.filter((e) => verified.has(e.id)).flatMap((e) => e.files ?? []))];
       const posts = buildRoutinePosts({
         contextRoot, slug, title: manifest.title, agent: manifest.agent ?? null, post: (manifest as AutomationManifest).post ?? [],
         status: params.status, summary: params.status === 'ok' && params.document ? params.summary ?? null : null, home, log: logFn,
+        ...(files.length ? { files } : {}),
       });
       if (posts) {
         const fwd = forwardSink.send;
-        forwardSink.send = async () => { if (fwd) await fwd().catch(() => undefined); await posts().catch(() => undefined); };
+        forwardSink.send = async () => {
+          if (fwd) await fwd().catch(() => undefined);
+          const report = await posts().catch(() => null);
+          if (report) noteUndelivered(contextRoot, slug, fireIso, report, 'runner');
+        };
       }
     } catch (err) {
       logFn(`automation "${slug}": telegram forward skipped: ${(err as Error).message}`);
@@ -3317,7 +3342,29 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
     const runSurface = opts.override?.light ? 'light' : opts.target === 'agent' ? 'agent' : 'automation';
     const adapterSurface = scope ? 'board-agent' : taskStep ? 'task-step' : runSurface;
     if (runAdapter) codexPick ??= pickRunAccount(runTool, { pinned: manifest.account, home: accountsHome });
-    const codexRefusal = runAdapter ? surfaceRefusal(runAdapter.id, adapterSurface) : '';
+    // On another tool: one request through its adapter, with the run's full surface spec (D10, D18).
+    // The adapter receives its policy from core and computes none; a Claude name never reaches it.
+    const runCwd = taskStep ? taskStep.cwd : projectRoot;
+    const adapterSpec: SurfaceSpec = {
+      surface: adapterSurface,
+      cwd: runCwd,
+      projectRoot,
+      addDirs: linkedWritableRoots(projectRoot),
+      ...(taskStep ? taskStepSpecOf(taskStep.permissionArgs, taskStep.resume) : {}),
+      ...(scope && scopePaths ? { boardForm: 'unattended' as const } : {}),
+      extra: {
+        ...(scope && scopePaths ? { board: scope.board, self: scope.self, outputSelf: scopePaths.outputSelf, scratch: scopePaths.scratch, home: scopePaths.userHome } : {}),
+        ...(homeView && !scope ? { homeBoard: true } : {}),
+        ...(taskStep?.resume ? { resume: true } : {}),
+      },
+    };
+    // A task step whose policy its tool cannot hold (plan codex-her-yerde D3: a home board's read
+    // denies on Codex) is refused here like a cell that cannot run, so it ends `blocked` too.
+    const policyMapped = runAdapter && taskStep && !scope && runAdapter.takesPolicy?.({ surface: adapterSurface }) === true
+      ? runAdapter.permissions.map(policyForSpec(adapterSpec)) : null;
+    const codexRefusal = runAdapter
+      ? surfaceRefusal(runAdapter.id, adapterSurface) || (policyMapped && 'refused' in policyMapped ? policyMapped.refused : '')
+      : '';
     const noCodexAccount = onCodex && !(codexPick && 'account' in codexPick);
     if (codexRefusal || noCodexAccount) {
       const n = nowFn();
@@ -3393,6 +3440,13 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
         childEnv: { ...process.env, ...(runMember ? { [RUN_MEMBER_ENV]: runMember } : {}), ...scopeVars, ...(taskStep ? taskStep.env : {}) },
         contextRoot, member: manifest.agent || slug, home: opts.home,
       }),
+      // A member with its own Slack app: a Slack MCP tool is the owner's voice, its result goes
+      // through its own app (`post`).
+      !opts.ask && !opts.app && !opts.task && !opts.board && !opts.override?.light && !taskStep && (manifest as AutomationManifest).target !== 'super'
+        ? slackIdentityBlock({ contextRoot, slug, agent: manifest.agent || null, post: (manifest as AutomationManifest).post ?? [], ...(home ? { home } : {}) })
+        : '',
+      // The same scheduled-fire test as the phone and Slack lines (a home board's turn does not count).
+      !opts.ask && !opts.app && !opts.task && !opts.board && !opts.override?.light && !taskStep,
     );
 
     // Steps 7–12 — spawn (detached, own process group), wire the host, collect,
@@ -3405,22 +3459,6 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
     const permissionArgs = scopeArgs ?? (taskStep
       ? (!scope && homeView ? withOpenBoardDenies(taskStep.permissionArgs) : [...taskStep.permissionArgs])
       : homeArgs);
-    // On another tool: one request through its adapter, with the run's full surface spec (D10, D18).
-    // The adapter receives its policy from core and computes none; a Claude name never reaches it.
-    const runCwd = taskStep ? taskStep.cwd : projectRoot;
-    const adapterSpec: SurfaceSpec = {
-      surface: adapterSurface,
-      cwd: runCwd,
-      projectRoot,
-      addDirs: linkedWritableRoots(projectRoot),
-      ...(taskStep ? taskStepSpecOf(taskStep.permissionArgs, taskStep.resume) : {}),
-      ...(scope && scopePaths ? { boardForm: 'unattended' as const } : {}),
-      extra: {
-        ...(scope && scopePaths ? { board: scope.board, self: scope.self, outputSelf: scopePaths.outputSelf, scratch: scopePaths.scratch, home: scopePaths.userHome } : {}),
-        ...(homeView && !scope ? { homeBoard: true } : {}),
-        ...(taskStep?.resume ? { resume: true } : {}),
-      },
-    };
     const adapterRequest = (accountId: string, resume: string | null, text: string): HeadlessRequest => {
       const { model, effort } = spawnModel(manifest, opts.override, { tool: runTool });
       const account = runAccountArg(runTool, accountId);

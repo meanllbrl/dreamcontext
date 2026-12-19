@@ -17,6 +17,7 @@ import { applyOwnerLayout, applyOwnerSeen, ownerSeenMarks, readQueueStep, stopMe
 import { ensureMemberSuper } from '../../lib/super/member-birth.js';
 import { padMove } from '../../lib/super/pad-move.js';
 import { PAD_ID_RE, PAD_STATUSES, type PadStatus } from '../../lib/super/types.js';
+import { LaterError, setLater } from '../../lib/super/later.js';
 
 /**
  * The Super Agent's stage for a REMOTE screen (hands-free sekmeler W1, D5): the computer or
@@ -33,6 +34,8 @@ import { PAD_ID_RE, PAD_STATUSES, type PadStatus } from '../../lib/super/types.j
  *   POST /api/agent/super-stage/seen    — the agenda's "seen", as the owner's own door applies it.
  *   POST /api/agent/super-stage/pad     — his status on an agenda line from the phone (`{ id, status }`),
  *        the same move Telegram's /gundem Bitti makes, marked for his next message.
+ *   POST /api/agent/super-stage/later   — Later on a Waiting row from the phone (`{ key, until }` or
+ *        `{ key, clear: true }`), main's record only, the Mac's own `setLater` and its refusals.
  *
  * Phone sockets only (the phone listener's gate already checked the device session, the
  * tunnel's Origin and the chosen project). Every answer is the allowlisted view; a refusal is a
@@ -313,4 +316,27 @@ export async function handleSuperStagePad(req: IncomingMessage, res: ServerRespo
     if (!found || !state) { sendError(res, 404, 'unknown_note', 'This line is closed and saved in its day.'); return; }
     sendJson(res, 200, { state: remoteViewOf(contextRoot, state) });
   } catch (err) { refusal(res, err); }
+}
+
+/** POST /api/agent/super-stage/later (telefon-ajanda-duzen C6): the owner puts a Waiting row off
+ *  from the phone's agenda sheet, or brings it back now. The ONE Later write the phone has: the
+ *  body is exactly the Mac's (`{ key, until }` or `{ key, clear: true }`), checked by the same
+ *  `setLater` (a key the server takes, a time within the week, never a member's question); main's
+ *  record only. Answers the allowlisted view. */
+export async function handleSuperStageLater(req: IncomingMessage, res: ServerResponse, _params: unknown, contextRoot: string): Promise<void> {
+  if (!remoteOnly(req, res)) return;
+  const body = rec(await parseJsonBody(req));
+  const key = typeof body?.key === 'string' ? body.key : '';
+  const clear = body?.clear === true;
+  const shaped = !!body && (clear ? onlyKeys(body, ['key', 'clear']) : onlyKeys(body, ['key', 'until']) && finite(body.until));
+  if (!shaped || !key) { sendError(res, 400, 'invalid_body', 'give { key, until: <ms> } or { key, clear: true }'); return; }
+  try {
+    const now = await readSuperState(contextRoot, 'main', superSanitizeOpts());
+    if (!now.enabled || !now.session) { sendError(res, NOT_HANDED_OVER.status, NOT_HANDED_OVER.code, NOT_HANDED_OVER.message); return; }
+    const state = await setLater(contextRoot, key, clear ? null : body!.until as number);
+    sendJson(res, 200, { state: remoteViewOf(contextRoot, state) });
+  } catch (err) {
+    if (err instanceof LaterError) { sendError(res, 400, err.code, err.message); return; }
+    refusal(res, err);
+  }
 }

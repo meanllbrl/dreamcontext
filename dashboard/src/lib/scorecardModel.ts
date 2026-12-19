@@ -18,6 +18,16 @@ export interface ScoreLesson {
   slot?: string;
   incident?: ScoreIncident;
 }
+/** The rule a Super lesson stands against (plan super-yildiz D7): `rule` = it bends that rule and is
+ *  held, `dup` = it only repeats it and nothing was added. Null for any other lesson. */
+export function ruleFlagOf(l: Pick<ScoreLesson, 'flags'>): { kind: 'rule' | 'dup'; id: string } | null {
+  for (const f of l.flags ?? []) {
+    const m = /^(rule|dup):(.+)$/.exec(f);
+    if (m) return { kind: m[1] as 'rule' | 'dup', id: m[2] };
+  }
+  return null;
+}
+
 /** The incident line a lesson shows: its words' current one (the note's or its correction's), else
  *  the one it was written with. */
 export function lessonIncidentOf(l: Pick<ScoreLesson, 'run' | 'slot' | 'incident'>, ratings: Record<string, ScoreRating | undefined>): ScoreIncident | undefined {
@@ -29,16 +39,27 @@ export function lessonIncidentOf(l: Pick<ScoreLesson, 'run' | 'slot' | 'incident
 export function lessonWordsOf(l: Pick<ScoreLesson, 'run' | 'slot'>, ratings: Record<string, ScoreRating | undefined>): string | undefined {
   const r = ratings[l.run];
   if (!r) return undefined;
-  return l.slot?.startsWith('c:') ? r.corrections?.find((c) => c.id === l.slot!.slice(2))?.note : r.note;
+  // His words, never his agent's reading of them (owner 2026-12-16): that one's source is its quote.
+  const src = l.slot?.startsWith('c:') ? r.corrections?.find((c) => c.id === l.slot!.slice(2)) : r;
+  if (!src) return undefined;
+  return src.noteBy === 'agent' ? src.noteQuote : src.note;
 }
 /** W3 E13: his words an agent recorded beside his own note. */
 export interface ScoreCorrection {
   id: string; note: string; quoteTurn: string; at: string;
+  /** The note is the agent's reading of his words (what happened, why), not the words. */
+  noteBy?: 'agent';
+  /** His exact words the reading read (with `noteBy: agent`). */
+  noteQuote?: string;
   draft?: { state: ModelStateName; attempts: number; lastError?: string } | null;
   incident?: ScoreIncident;
 }
 export interface ScoreRating {
   stars: number; note?: string; firstAt: string; at: string; by: 'owner' | 'super' | 'session';
+  /** The note is the recording agent's short reading (what happened, why those stars). */
+  noteBy?: 'agent';
+  /** His exact words the reading read; `quote` is the current stars' proof. */
+  noteQuote?: string;
   quote?: string; title: string; runAt: string; status: string;
   project: { key: string; vault: string; name: string };
   draft?: { state: ModelStateName; attempts: number; lastError?: string } | null;
@@ -94,6 +115,8 @@ export interface ScorecardData {
   prefix?: string;
   /** The member's chat replies of the last two weeks (first page only), newest first. */
   replies?: ScoreReply[];
+  /** The Super only (plan super-yildiz D7): the words of each of his rules its held lessons name. */
+  rules?: Record<string, string>;
 }
 
 // ─── What the member watches (plan uye-insight-izleme C2/C9): MIRROR of scorecard-ops `WatchRow` ──
@@ -144,6 +167,22 @@ export function askState(facts: { eligible: boolean; endedAt: string } | null | 
 /** The card's key for a chat run (`<source>::<runId>`): a global member's carry its project prefix. */
 export function ratingKeyOf(sessionKey: string, prefix: string | undefined): string {
   return `${prefix ?? ''}${sessionKey}`;
+}
+
+/**
+ * The session key (`chat:<session>#<ms>`, prefix off) of the rating of the chat reply written at
+ * `ts`, or null. The server keys a reply by its transcript time, which a replayed reply's `ts`
+ * is; the session part is left out because the Super's pane spans several conversations keyed by
+ * its pin, which the chat does not hold. `known` (the key the Rate window's answer named) wins:
+ * a reply still live carries the client's clock, not the transcript's.
+ */
+export function chatRatingKeyAt(ratings: Record<string, unknown>, prefix: string | undefined, ts: number, known?: string | null): string | null {
+  const head = `${prefix ?? ''}chat:`;
+  if (known && known.startsWith(head) && ratings[known]) return known.slice((prefix ?? '').length);
+  if (!(ts > 0)) return null;
+  const tail = `#${ts}`;
+  for (const k of Object.keys(ratings)) if (k.startsWith(head) && k.endsWith(tail)) return k.slice((prefix ?? '').length);
+  return null;
 }
 
 /** Bars: 2 stars or less low (danger), 3 mid (muted), 4 or more high (accent). */

@@ -8,6 +8,8 @@ import { buildSandboxSrcdoc } from '../../lib/sandboxHtml';
 import { HEIGHT_BRIDGE, readHeightMessage } from '../../components/sleepy/chat/chatHtmlKit';
 import { BOARD_HTML_SANDBOX } from '../../components/whiteboard/htmlWidgetFrame';
 import { escapeHtml, styleText } from '../../lib/whiteboardDesign';
+import { useInAppChat } from '../../components/sleepy/chat/appChatContext';
+import { ModelHtmlOff } from '../../components/sleepy/chat/ModelHtmlOff';
 import { PROTO_BRIDGE, readProtoMessage, type PagePayload, type ProtoMessage } from './designModel';
 
 export function designSrcdoc(page: PagePayload, bridge: boolean): string {
@@ -43,6 +45,8 @@ interface Props {
 export const DesignFrame = forwardRef<DesignFrameHandle, Props>(function DesignFrame(
   { page, width, fitW, fitH, bridge = false, onMessage, onHeight, title, interactive = false }, ref,
 ) {
+  // An app chat draws no HTML an agent wrote (app-chat-html-off): a design page is agent-written.
+  const htmlOff = useInAppChat();
   const frame = useRef<HTMLIFrameElement | null>(null);
   const w = width ?? page?.size?.[0] ?? 390;
   const designH = page?.size?.[1] ?? Math.round(w * 0.6);
@@ -73,7 +77,8 @@ export const DesignFrame = forwardRef<DesignFrameHandle, Props>(function DesignF
 
   return (
     <div className="dsn-frame" style={{ width: Math.round(w * scale), height: Math.round(h * scale) }} data-interactive={interactive ? '' : undefined}>
-      {page && (
+      {page && htmlOff && <ModelHtmlOff compact />}
+      {page && !htmlOff && (
         <iframe
           ref={frame}
           title={title}

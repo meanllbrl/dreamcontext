@@ -22,7 +22,7 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -38,7 +38,17 @@ export const PASSWORD_TICKET_COOKIE = '__Host-dct';
 export const PASSWORD_TICKET_TTL_MS = 5 * 60_000;
 const FORM_BODY_MAX = 4096;
 const ICON_SIZES = new Set([180, 192, 512]);
+/**
+ * The host-root icons iOS asks for when the page it adds has no `apple-touch-icon` tag: an App's
+ * own pages rarely carry one, so without these the home screen gets iOS's letter. iOS tries the
+ * sized names first (measured on iOS 26: `-120x120-precomposed`, `-120x120`, then the plain one).
+ */
+const ROOT_TOUCH_ICON_RE = /^\/apple-touch-icon(?:-\d{2,3}x\d{2,3})?(?:-precomposed)?\.png$/;
+export function isRootTouchIcon(path: string): boolean {
+  return ROOT_TOUCH_ICON_RE.test(path);
+}
 const SIPS_TIMEOUT_MS = 10_000;
+const ICON_CACHE_MAX = 96;
 const SECRET_RE = /^[A-Za-z0-9_-]{43}$/;
 
 /** C5: what a session cookie means right now (read per request, never cached at mint). */
@@ -63,7 +73,7 @@ export interface AppDoorDeps {
   now: () => number;
   /** The App's name (manifest, install page), or null once it was removed. */
   appName: (appHash: string) => string | null;
-  /** The App's logo, resolved only through `appLogoPath` (realpath-confined, PNG/JPG), or null. */
+  /** The App's icon file through `appIconSource` (owner logo, else its manifest icon; PNG/JPG/ICNS, confined), or null. */
   logoPath: (appHash: string) => string | null;
   /** The dreamcontext icon (PNG bytes), or null when it cannot be read. */
   defaultIcon: () => Buffer | null;
@@ -166,19 +176,16 @@ function see(res: ServerResponse, location: string, cookies: string[] = []): voi
 
 export const OFF_TEXT = 'Bu app şu an açılamıyor';
 const OFF_BODY = `<h1>${OFF_TEXT}</h1><p class="sub">Uygulama kapalı ya da Mac şu an ulaşılamıyor. Biraz sonra yeniden dene.</p>`
-  + '<p><a href="/">Yeniden dene</a></p><p class="warn">Sahibiysen: Mac\'te dreamcontext açık olmalı.</p>'
-  + '<p class="en" lang="en">This app cannot open right now. Try again in a while.</p>';
+  + '<p><a href="/">Yeniden dene</a></p><p class="warn">Sahibiysen: Mac\'te dreamcontext açık olmalı.</p>';
 /** The off page (D10): script-free, a "Yeniden dene" link to `/`. The worker carries the same page. */
 export const OFF_PAGE_HTML = shell(OFF_TEXT, OFF_BODY);
 const CLOSED_PAGE_HTML = shell(CLOSED_TITLE, CLOSED_BODY);
 const BUSY_TITLE = 'Çok fazla deneme';
-const BUSY_PAGE_HTML = shell(BUSY_TITLE, `<h1>${BUSY_TITLE}</h1><p class="sub">Bu linke kısa sürede çok fazla açılış geldi. Bir dakika sonra yeniden dene.</p>`
-  + '<p class="en" lang="en">Too many visits to this link in a short time. Try again in a minute.</p>');
-const OPEN_ONCE_TEXT = 'Bu cihazda bu app henüz açılmadı. Sana gelen linki buraya yapıştır ya da dreamcontext uygulamasından aç (ana ekrandaki eski simgeyi silip yeniden ekle).';
+const BUSY_PAGE_HTML = shell(BUSY_TITLE, `<h1>${BUSY_TITLE}</h1><p class="sub">Bu linke kısa sürede çok fazla açılış geldi. Bir dakika sonra yeniden dene.</p>`);
+const OPEN_ONCE_TEXT = 'Bu cihazda bu app henüz açılmadı. Ana ekrandaki simgesi eskiyse sil, dreamcontext uygulamasından "Telefonda aç" ile aç ve yeniden ana ekrana ekle; ya da sana gelen linki buraya yapıştır.';
 const OPEN_ONCE_HTML = shell('Bir kez aç', `<h1>Bir kez aç</h1><p class="sub">${escapeHtml(OPEN_ONCE_TEXT)}</p>`
-  + '<form method="get" action="/__share/open-once" autocomplete="off"><label for="l">Link</label>'
-  + '<input id="l" name="link" type="url" inputmode="url" required maxlength="300"><button type="submit">Aç</button></form>'
-  + '<p class="en" lang="en">This app has not been opened on this device yet. Paste the link you got.</p>',
+  + '<form method="get" action="/__share/open-once" autocomplete="off"><label for="l">Bağlantı</label>'
+  + '<input id="l" name="link" type="url" inputmode="url" required maxlength="300"><button type="submit">Aç</button></form>',
 { mode: 'open-once', strip: '/__share/open-once', script: true });
 
 /** The off page (paused session, a stopped App, a host that is not live). */
@@ -349,7 +356,7 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
       + '<form method="post" action="/__share/login" autocomplete="off">'
       + '<label for="p">Şifre</label><input id="p" name="p" type="password" autocomplete="current-password" autofocus required maxlength="200">'
       + (error ? `<p class="err" role="alert">${escapeHtml(error)}</p>` : '')
-      + '<button type="submit">Aç</button></form><p class="en" lang="en">Enter the password to open it.</p>',
+      + '<button type="submit">Aç</button></form>',
     { mode: 'password', strip: '/__share/login', script: true });
   };
 
@@ -465,14 +472,30 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
     newGuest(ctx, req, res, now2, [CLEAR_TICKET]);
   };
 
-  const installPage = (ctx: DoorContext, req: IncomingMessage, res: ServerResponse, ticket: string, kind: 'guest' | 'owner', withSession: boolean): void => {
+  /** The live session a home token stands for, while its chain may still come in (a kept device, an open share). */
+  const homeOf = (ctx: DoorContext, h: string | null): AppHostSession | null => {
+    const s = deps.store.homeSession(ctx.key, h);
+    if (!s) return null;
+    const ok = s.kind === 'owner' ? !!s.deviceId && deps.deviceKept(s.deviceId) : !!ctx.record.share?.open;
+    return ok ? s : null;
+  };
+
+  /** "Açılıyor": the one page that submits a secret (`i` ticket or `h` home token) at once as a form POST. */
+  const autoPost = (req: IncomingMessage, res: ServerResponse, field: 'i' | 'h', value: string): void => {
+    const html = shell('Açılıyor', '<h1>Açılıyor…</h1>'
+      + `<form method="post" action="/__share/install" data-auto><input type="hidden" name="${field}" value="${escapeHtml(value)}"><input type="hidden" name="s" value="0">`
+      + '<button type="submit">Devam</button></form>', { mode: 'auto', strip: '/__share/install', script: true });
+    sendDoc(req, res, 200, html, { script: true });
+  };
+
+  const installPage = (ctx: DoorContext, req: IncomingMessage, res: ServerResponse, ticket: string, _kind: 'guest' | 'owner', withSession: boolean): void => {
     const name = deps.appName(ctx.appHash) ?? 'dreamcontext';
     const q = `?i=${ticket}`;
     const head = `<link rel="manifest" href="/__share/manifest.webmanifest${q}"><link rel="apple-touch-icon" href="/__share/icon-180.png${q}">`
       + `<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="${escapeHtml(name)}">`;
     const inApp = inAppBrowser(req) !== null;
     const safariLine = `<p data-ios${inApp ? ' class="lead"' : ' hidden'}>Ana ekrana ekle görünmüyorsa: Safari'de aç (sağ alttaki pusula)</p>`;
-    const once = kind === 'guest' ? 'Ana ekrana ekledikten sonra bugün bir kez aç.' : 'Ana ekrana ekledikten sonra bir saat içinde bir kez aç.';
+    const once = 'Ana ekrandaki simgesi her seferinde doğrudan açılır.';
     const use = withSession
       ? '<button type="button" id="use" class="btn2">Şimdi kullan</button>'
       : `<form method="post" action="/__share/install" data-auto><input type="hidden" name="i" value="${escapeHtml(ticket)}"><input type="hidden" name="s" value="0">`
@@ -484,23 +507,28 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
       + (inApp ? '' : safariLine)
       + '<button type="button" id="add" hidden>Ana ekrana ekle</button>'
       + `<p class="sub">${once}</p>${use}`
-      + '<p class="warn">Bu sayfanın adresini kimseyle paylaşma.</p>'
-      + '<p class="en" lang="en">Add it to your Home Screen first, then open it from its icon.</p>';
+      + '<p class="warn">Bu sayfanın adresini kimseyle paylaşma.</p>';
     sendDoc(req, res, 200, shell(name, body, { mode: withSession ? 'install-session' : 'install-post', strip: '/__share/install', head, script: true }), { script: true, install: true });
   };
 
   /** `GET /__share/install[?i=]`: the four branches, decided before any page. */
   const installGet = (ctx: DoorContext, req: IncomingMessage, res: ServerResponse, url: URL): void => {
     req.resume();
+    const h = url.searchParams.get('h');
+    if (h !== null) {
+      // An installed App's launch (its start_url): straight in with a session in this jar; a jar iOS
+      // keeps apart from Safari (or emptied) gets one from the home token, with no link to paste.
+      if (ctx.state === 'valid') { see(res, '/'); return; }
+      if (homeOf(ctx, h)) { autoPost(req, res, 'h', h); return; }
+      see(res, ctx.state === 'paused' ? '/__share/off' : '/__share/open-once');
+      return;
+    }
     const i = url.searchParams.get('i');
     const t = deps.store.peekTicket(ctx.key, i);
     const deviceOk = !t || t.kind === 'guest' || (!!t.deviceId && deps.deviceKept(t.deviceId));
     if (t && i && deviceOk && t.purpose === 'owner-open') {
       // Branch 1: submit it at once as a form POST (rule c follows).
-      const html = shell('Açılıyor', '<h1>Açılıyor…</h1>'
-        + `<form method="post" action="/__share/install" data-auto><input type="hidden" name="i" value="${escapeHtml(i)}"><input type="hidden" name="s" value="0">`
-        + '<button type="submit">Devam</button></form>', { mode: 'auto', strip: '/__share/install', script: true });
-      sendDoc(req, res, 200, html, { script: true });
+      autoPost(req, res, 'i', i);
       return;
     }
     if (t && i && deviceOk && t.purpose === 'install') { installPage(ctx, req, res, i, t.kind, ctx.state === 'valid'); return; }
@@ -522,6 +550,21 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
     if (mintIp.admit(limiterKey(ip), now) === null) { req.resume(); see(res, '/__share/busy'); return; }
     const form = await readForm(req);
     const i = form?.get('i') ?? null;
+    const h = form?.get('h') ?? null;
+    if (h !== null && i === null) {
+      // An installed App's launch in a jar with no session: a sibling session of the token's chain.
+      const hs = homeOf(ctx, h);
+      if (!hs) { see(res, '/__share/open-once'); return; }
+      if (mintShare.admit('*', now) === null) { see(res, '/__share/busy'); return; }
+      try {
+        const s = deps.store.mintSession(ctx.key, { kind: hs.kind, chain: hs.chain, deviceId: hs.deviceId, label: hs.label, installed: form?.get('s') === '1' });
+        see(res, '/', [sessionCookie(s.value)]);
+      } catch (e) {
+        if (e instanceof AppHostStoreError && e.code === 'store_full') { see(res, '/__share/busy'); return; }
+        throw e;
+      }
+      return;
+    }
     if (!deps.store.peekTicket(ctx.key, i)) { see(res, '/__share/open-once'); return; }
     if (mintShare.admit('*', now) === null) { see(res, '/__share/busy'); return; }
     const t = deps.store.consumeTicket(ctx.key, i);
@@ -547,10 +590,14 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
     const i = url.searchParams.get('i');
     const t = deps.store.peekTicket(ctx.key, i);
     const name = deps.appName(ctx.appHash);
-    const body = t && i && t.purpose === 'install' && name
+    // The installed App's start_url carries its chain's home token, never the short-lived ticket:
+    // it opens straight in on every launch, the first one in its own jar included.
+    const chain = t && i && t.purpose === 'install' ? t.chain : ctx.state === 'valid' ? ctx.session?.chain ?? null : null;
+    const h = chain && name ? deps.store.homeToken(ctx.key, chain) : null;
+    const body = h && name
       ? {
-        id: '/', name, short_name: name.slice(0, 30), start_url: `/__share/install?i=${i}`, scope: '/', display: 'standalone',
-        icons: [192, 512].map((n) => ({ src: `/__share/icon-${n}.png?i=${i}`, sizes: `${n}x${n}`, type: 'image/png' })),
+        id: '/', name, short_name: name.slice(0, 30), start_url: `/__share/install?h=${h}`, scope: '/', display: 'standalone',
+        icons: [192, 512].map((n) => ({ src: `/__share/icon-${n}.png?h=${h}`, sizes: `${n}x${n}`, type: 'image/png' })),
       }
       : { id: '/', name: 'dreamcontext', short_name: 'dreamcontext', start_url: '/', scope: '/', display: 'standalone', icons: [192, 512].map((n) => ({ src: `/__share/icon-${n}.png`, sizes: `${n}x${n}`, type: 'image/png' })) };
     const text = JSON.stringify(body);
@@ -558,14 +605,38 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
     res.end((req.method ?? 'GET').toUpperCase() === 'HEAD' ? undefined : text);
   };
 
-  const icon = async (ctx: DoorContext, req: IncomingMessage, res: ServerResponse, url: URL, size: number): Promise<void> => {
+  /**
+   * One resize per logo file version and size, shared by every request (the icon is open to anyone
+   * who knows the host, so a burst of requests must never become a burst of `sips` processes). A
+   * changed logo (new mtime or size) is resized again; a failed resize is not kept.
+   */
+  const resizedCache = new Map<string, Promise<Buffer>>();
+  const resizedOnce = (logo: string, size: number): Promise<Buffer> => {
+    let stamp = '';
+    try { const st = statSync(logo); stamp = `${st.mtimeMs}:${st.size}`; } catch { /* resize reports the missing file */ }
+    const k = `${logo}\0${stamp}\0${size}`;
+    let p = resizedCache.get(k);
+    if (!p) {
+      if (resizedCache.size >= ICON_CACHE_MAX) resizedCache.clear();
+      p = resize(logo, size);
+      resizedCache.set(k, p);
+      p.catch(() => { if (resizedCache.get(k) === p) resizedCache.delete(k); });
+    }
+    return p;
+  };
+
+  /**
+   * This host's App icon, with or without a session: iOS fetches a home-screen icon without the
+   * page's cookies (and long after a ticket expired), so a gated icon became iOS's letter. It only
+   * ever answers this host's own App logo, else the dreamcontext icon.
+   */
+  const icon = async (ctx: DoorContext, req: IncomingMessage, res: ServerResponse, size: number): Promise<void> => {
     req.resume();
-    const allowed = ctx.state === 'valid' || deps.store.peekTicket(ctx.key, url.searchParams.get('i')) !== null;
     let png: Buffer | null = null;
-    const logo = allowed ? deps.logoPath(ctx.appHash) : null;
+    const logo = deps.logoPath(ctx.appHash);
     if (logo) {
       try {
-        png = await resize(logo, size);
+        png = await resizedOnce(logo, size);
       } catch (e) {
         deps.log(`[app-door] ${ctx.key} icon ${size}: ${(e as Error).message}; the dreamcontext icon instead`);
       }
@@ -616,7 +687,8 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
         if (path === '/__share/manifest.webmanifest') { manifest(ctx, req, res, url); return; }
         if (path === '/__share/sw.js') { worker(req, res); return; }
         const m = /^\/__share\/icon-(\d+)\.png$/.exec(path);
-        if (m && ICON_SIZES.has(Number(m[1]))) { await icon(ctx, req, res, url, Number(m[1])); return; }
+        if (m && ICON_SIZES.has(Number(m[1]))) { await icon(ctx, req, res, Number(m[1])); return; }
+        if (isRootTouchIcon(path)) { await icon(ctx, req, res, 180); return; }
       }
       req.resume();
       sendClosedPage(req, res, 404);
