@@ -16,6 +16,7 @@ import {
   JOB_RISKS, type JobContext, type JobRisk, LATER_KEY_RE, LATER_MAX_MS, LATER_MAX_ENTRIES, type SuperLaterEntry,
 } from './types.js';
 import { JOB_EFFORTS, parseJob, promptHash } from './jobs.js';
+import { isWhereTarget, parseWhere } from './where.js';
 import { cleanMigrationIds } from './migration-ids.js';
 // The one canonical post-ref shape (Threads C2), from the store-free leaf: importing it through
 // threads/ref.ts would load the posts, agent and task stores with this file (see ref-shape.ts).
@@ -400,6 +401,9 @@ function sanitizeChildren(raw: unknown, session: string | null, opts: SanitizeOp
       const v = finite(c[k]);
       if (v !== undefined && v >= 0) child[k] = v;
     }
+    // Where the owner wants its result, and the step debt it carries out (K1, K2).
+    if (isWhereTarget(c.target)) child.target = c.target;
+    if (typeof c.step === 'string' && OWED_ID_RE.test(c.step)) child.step = c.step;
     const sent = cleanSent(c.sent);
     if (sent.length) child.sent = sent;
     // A migration child (`delegate --migration`) keeps its marker: one such child per project.
@@ -871,6 +875,8 @@ function sanitizeTeam(raw: unknown): SuperTeamJob[] {
       ...(nonNegative(j.liveSince) !== undefined ? { liveSince: nonNegative(j.liveSince) } : {}),
       ...(nonNegative(j.toldAt) !== undefined ? { toldAt: nonNegative(j.toldAt) } : {}),
       ...(nonNegative(j.progressAt) !== undefined ? { progressAt: nonNegative(j.progressAt) } : {}),
+      ...(isWhereTarget(j.target) ? { target: j.target } : {}),
+      ...(typeof j.task === 'string' && TASK_SLUG_RE.test(j.task) ? { task: j.task } : {}),
     });
   }
   // Over the cap the oldest follow-ups go first; a member's current root never does (plan-r10 1b).
@@ -1042,6 +1048,8 @@ function sanitizePool(raw: unknown, opts: SanitizeOpts): SuperPoolItem[] {
       id: p.id, title: j.title, prompt: j.prompt, hash: promptHash(j.prompt), createdAt,
       ...(note ? { note } : {}),
       ...(j.task ? { task: j.task } : {}),
+      ...(j.target ? { target: j.target } : {}),
+      ...(j.step ? { step: j.step } : {}),
       ...(j.mode !== 'basic' ? { mode: j.mode } : {}),
       ...(j.model ? { model: j.model } : {}),
       ...(j.effort ? { effort: j.effort } : {}),
@@ -1109,7 +1117,7 @@ function sanitizeOwed(raw: unknown): SuperOwed[] {
   const ids = new Set<string>();
   for (const d of raw) {
     if (!isRecord(d) || typeof d.id !== 'string' || !OWED_ID_RE.test(d.id) || ids.has(d.id)) continue;
-    if (d.kind !== 'msg' && d.kind !== 'result') continue;
+    if (d.kind !== 'msg' && d.kind !== 'result' && d.kind !== 'step') continue;
     if (typeof d.ref !== 'string' || !MSG_REF_RE.test(d.ref)) continue;
     const seq = finite(d.seq);
     const at = finite(d.at);
@@ -1145,10 +1153,17 @@ function sanitizeOwed(raw: unknown): SuperOwed[] {
     }
     const marked = finite(d.marked);
     if (d.kind === 'msg' && marked !== undefined && marked > 0) out.marked = marked;
+    // A step debt's place (K2): malformed fields drop one by one, never the debt.
+    if (d.kind === 'step') {
+      if (isWhereTarget(d.target)) out.target = d.target;
+      if (isWhereTarget(d.where) || d.where === 'unknown') out.where = d.where;
+      if (typeof d.unchecked === 'string') { const u = parseWhere(`Unchecked: ${d.unchecked}`).unchecked; if (u) out.unchecked = u; }
+      if (typeof d.card === 'string' && QUEUE_ID_RE.test(d.card)) out.card = d.card;
+    }
     if (isRecord(d.closed)) {
       const cat = finite(d.closed.at);
       const by = d.closed.by;
-      if (cat !== undefined && (by === 'mark' || by === 'owner' || by === 'takeback')) out.closed = { at: cat, by };
+      if (cat !== undefined && (by === 'mark' || by === 'owner' || by === 'takeback' || by === 'done')) out.closed = { at: cat, by };
     }
     // A debt an "Unclear? Ask again" / "Already answered" tap opened before 2026-11-15: its gist is
     // a bare "…", nothing the Super can answer under its ref. Healed on read: closed by his hand.

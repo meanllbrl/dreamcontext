@@ -3,6 +3,7 @@ import {
   msgRef, partRefs,
   type SuperOwed, type SuperState,
 } from './types.js';
+import { reached, type Where, type WhereTarget } from './where.js';
 
 /**
  * What the Super owes the owner (task super-hicbir-konuyu-kacirmaz): the ledger's pure rules.
@@ -357,8 +358,83 @@ export function openResultDebt(s: SuperState, r: { ref: string; item?: string; c
   }, now);
 }
 
-/** Does a section under `ref` answer this debt? */
-const answers = (d: SuperOwed, ref: string): boolean => d.ref === ref || (d.parts?.includes(ref) ?? false);
+// ─── The last step (K2) ─────────────────────────────────────────────────────────
+
+/** The outward sends that carry a result to a place beyond a draft (a push alone does not). */
+const STEP_SENDS = /^(?:PR merge|npm publish|release create|firebase deploy|vercel deploy --prod)$/;
+
+/**
+ * A job finished short of the place he wants its result (where.ts `reached` is false): one `step`
+ * debt, its own ref (a section under it closes nothing: only the step done, his card answer, or
+ * his drop). One per job: a second done of the same job short of the target updates it. Mutates
+ * `s`; returns the debt.
+ */
+export function openStepDebt(s: SuperState, r: { item: string; child?: string; team?: string; gist: string; target: WhereTarget; where: Where }, now = Date.now()): SuperOwed {
+  const same = openDebts(s).find((d) => d.kind === 'step' && ((r.child && d.child === r.child) || (r.team && d.team === r.team)));
+  if (same) {
+    same.where = r.where.at;
+    if (r.where.unchecked) same.unchecked = r.where.unchecked; else delete same.unchecked;
+    same.item = r.item;
+    return same;
+  }
+  return openDebt(s, {
+    kind: 'step', ref: owedRef(`step:${r.item}`), at: now, item: r.item, gist: cutGist(r.gist, MAX_OWED_RESULT_GIST),
+    target: r.target, where: r.where.at, ...(r.where.unchecked ? { unchecked: r.where.unchecked } : {}),
+    ...(r.child ? { child: r.child } : {}), ...(r.team ? { team: r.team } : {}),
+  }, now);
+}
+
+/** Close open step debts. Mutates `s`; returns how many closed. */
+function closeSteps(s: SuperState, which: (d: SuperOwed) => boolean, by: 'done' | 'owner', now: number): number {
+  let n = 0;
+  for (const d of openDebts(s)) {
+    if (d.kind !== 'step' || !which(d)) continue;
+    d.closed = { at: now, by };
+    delete d.parked; delete d.parkedAt;
+    n += 1;
+  }
+  if (n) trimClosed(s);
+  return n;
+}
+
+/**
+ * A later end of a job reached the place: the step debts of that same job (its child or team job)
+ * and of the step a child was started for (`delegate --step <id>`) close, when `where` reaches
+ * their target. Mutates `s`.
+ */
+export function closeStepsReached(s: SuperState, job: { child?: string; team?: string; step?: string }, where: Where, now = Date.now()): number {
+  return closeSteps(s, (d) => !!d.target && reached(d.target, where.at)
+    && ((!!job.child && d.child === job.child) || (!!job.team && d.team === job.team) || (!!job.step && d.id === job.step)), 'done', now);
+}
+
+/** A child's merge, publish, release or deploy went out: its step debts (and the one it was
+ *  started for) close. A push alone carries nothing past a branch. Mutates `s`. */
+export function closeStepsSent(s: SuperState, job: { child: string; step?: string }, sent: readonly string[], now = Date.now()): number {
+  if (!sent.some((x) => STEP_SENDS.test(x))) return 0;
+  return closeSteps(s, (d) => d.child === job.child || (!!job.step && d.id === job.step), 'done', now);
+}
+
+/** His answer on the card the Super linked to a step (`super ask --step <id>`): it is his
+ *  decision, whatever he picked (publish, hold, drop). Mutates `s`. */
+export function closeStepsByCard(s: SuperState, cardItem: string, now = Date.now()): number {
+  return closeSteps(s, (d) => d.card === cardItem, 'owner', now);
+}
+
+/** Link the Super's card to an open step debt; false when `id` names no open step debt. Mutates `s`. */
+export function linkStepCard(s: SuperState, id: string, cardItem: string): boolean {
+  const d = openDebts(s).find((x) => x.id === id && x.kind === 'step');
+  if (!d) return false;
+  d.card = cardItem;
+  return true;
+}
+
+/** A step debt whose linked card still waits on him: no nudge (the card is on his Waiting on you). */
+export function stepCardOpen(s: Pick<SuperState, 'queue'>, d: Pick<SuperOwed, 'kind' | 'card'>): boolean {
+  return d.kind === 'step' && !!d.card && s.queue.some((q) => q.id === d.card && q.state !== 'done');
+}
+
+/** Does a section under `ref` answer this debt? A step debt: never (K2: his step, not words). */
+const answers = (d: SuperOwed, ref: string): boolean => d.kind !== 'step' && (d.ref === ref || (d.parts?.includes(ref) ?? false));
 
 /**
  * A Super text's sections close debts: per ref, as many open debts as it has sections, those
@@ -495,7 +571,8 @@ export function decideOwed(s: SuperState, ends: readonly OwedEnd[], itemPending:
   const ceiling = natural[natural.length - 1].ceiling;
   for (const d of openDebts(s)) { delete d.parked; delete d.parkedAt; }
   if (s.queue.some((q) => q.kind === 'owed' && (q.state === 'pending' || q.state === 'delivered'))) return [];
-  return openDebts(s).filter((d) => d.seq <= ceiling && d.nudges < OWED_NUDGES && !(d.item && itemPending(d.item))).map((d) => d.id);
+  // A step debt whose card waits on him is his now (Waiting on you), never a nudge to the Super.
+  return openDebts(s).filter((d) => d.seq <= ceiling && d.nudges < OWED_NUDGES && !(d.kind !== 'step' && d.item && itemPending(d.item)) && !stepCardOpen(s, d)).map((d) => d.id);
 }
 
 /** The debts an `owed` item still names that are open: what its turn says (re-decided at delivery). */
