@@ -1037,7 +1037,7 @@ video.chat-msg-user-media-el { cursor: default; }
 .chat-surveycard-receipt-said { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .chat-surveycard-receipt-about { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--color-text-tertiary); }
 .chat-surveycard-receipt .chat-surveycard-sep { color: var(--color-text-tertiary); }
-.chat-surveycard-receipt-note { margin: 4px 0 0; color: var(--color-text-tertiary); font-size: 12px; line-height: 1.4; }
+.chat-surveycard-receipt-note { margin: var(--space-1) 0 0; color: var(--color-text-secondary); font-size: var(--font-size-xs); line-height: 1.4; }
 
 /* The "more" menu: Unclear / Already answered, rare, so out of the footer's way. */
 .chat-surveycard-more { position: relative; }
