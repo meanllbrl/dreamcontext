@@ -545,17 +545,17 @@ function walk(toplevel: string, rel: string, out: string[]): void {
   }
 }
 
-/**
- * Test files (inside the target's include set) that run the built CLI: a path to `dist/index.js`
- * in the test, or in a test helper it imports. These read
- * whatever `dist/` was last built, and `vitest related` rarely reaches them from a `src/` change.
- */
 /** The files of `files` (repo-relative) that the suite target's config includes. */
 export function inSuite(toplevel: string, files: string[], config?: string): string[] {
   const globs = includeGlobs(toplevel, config).map(globRe);
   return files.filter((f) => globs.some((re) => re.test(f)));
 }
 
+/**
+ * Test files (inside the target's include set) that run the built CLI: a path to `dist/index.js`
+ * in the test, or in a test helper it imports. These read
+ * whatever `dist/` was last built, and `vitest related` rarely reaches them from a `src/` change.
+ */
 export function cliSpawnTests(toplevel: string, config?: string): string[] {
   const raw = includeGlobs(toplevel, config);
   const globs = raw.map(globRe);

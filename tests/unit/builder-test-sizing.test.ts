@@ -64,6 +64,21 @@ describe('builder test sizes --related before it runs (OR-1)', () => {
     expect(checks).toEqual([]);
   });
 
+  it('a hub reached through another file runs its direct tests by name instead of refusing', async () => {
+    // deep.ts is imported by ONE test directly and, through hub.ts, by the whole suite.
+    writeFileSync(join(root, 'src/deep.ts'), 'export const deep = 1;\n');
+    writeFileSync(join(root, 'src/hub.ts'), "import { deep } from './deep';\nexport const hub = deep;\n");
+    writeFileSync(join(root, 'tests/deep.test.ts'), "import { deep } from '../src/deep';\nvoid deep;\n");
+    git(root, 'add', '-A');
+    await builderTest(deps(), 'demo', { wave: '1', related: ['src/deep.ts', 'src/leaf.ts'] });
+    expect(out.join('\n')).toMatch(/src\/deep\.ts reach\(es\) nearly the whole suite through imports; running the 1 test file\(s\) that import it directly/);
+    const explicit = checks.find((a) => a[0] === 'vitest' && a[1] === 'run');
+    expect(explicit).toContain('tests/deep.test.ts');
+    const related = checks.find((a) => a[0] === 'vitest' && a[1] === 'related');
+    expect(related).toContain('src/leaf.ts');
+    expect(related).not.toContain('src/deep.ts');
+  });
+
   it('a small related set runs as before', async () => {
     await builderTest(deps(), 'demo', { wave: '1', related: ['src/leaf.ts'] });
     expect(checks.some((a) => a[0] === 'tsc')).toBe(true);

@@ -133,6 +133,32 @@ export function countRelatedTests(cwd: string, sources: readonly string[], cap: 
   }
 }
 
+/**
+ * The test files (repo-relative, sorted) that import one of `sources` DIRECTLY, by a relative
+ * specifier: what a central file's own tests are when its whole import graph is nearly the suite.
+ * Null when git cannot list the files.
+ */
+export function directTestImporters(cwd: string, sources: readonly string[]): string[] | null {
+  try {
+    const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.ts', '*.tsx', '*.mts', '*.js', '*.mjs'], { cwd: root, encoding: 'utf-8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }).split('\0').filter(Boolean);
+    const noExt = (p: string) => p.replace(/\.[cm]?[jt]sx?$/, '');
+    const want = new Set(sources.map((s) => repoRelativeSource(root, cwd, s)).filter((s): s is string => s !== null).flatMap((s) => [noExt(s), noExt(s).replace(/\/index$/, '')]));
+    const out: string[] = [];
+    for (const f of files) {
+      if (!TEST_FILE.test(f)) continue;
+      let text: string;
+      try { text = readFileSync(join(root, f), 'utf-8'); } catch { continue; }
+      for (const m of text.matchAll(IMPORT)) {
+        if (want.has(noExt(posix.resolve('/', posix.dirname(f), m[1]).slice(1)))) { out.push(f); break; }
+      }
+    }
+    return out.sort();
+  } catch {
+    return null;
+  }
+}
+
 /** How many test files the package at `cwd` tracks: the denominator of a --related file's share. */
 export function countTestFiles(cwd: string): number {
   try {

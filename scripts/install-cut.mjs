@@ -226,9 +226,11 @@ export async function installCut({ cwd = process.cwd(), argv = process.argv.slic
     if (g.code !== 0) return stop(`builder guards --since ${sha.slice(0, 12)} failed${g.stderr.trim() ? ` (${g.stderr.trim().slice(0, 300)})` : ''}`);
     for (const line of g.stdout.split('\n')) if (/\.test\.[cm]?[tj]sx?$/.test(line.trim())) guards.add(line.trim());
   }
+  // --passWithNoTests: on Windows every guard may sit on the skip list (tests/windows-skip.ts);
+  // nothing to run is not a red.
   if (guards.size > 0) {
     log(`install:cut: ${guards.size} path guard test file(s) read what this cut changes; running them`);
-    const t = run('npx', ['vitest', 'run', '--maxWorkers=2', ...[...guards].sort()], { cwd, inherit: true, timeout: 20 * 60_000 });
+    const t = run('npx', ['vitest', 'run', '--maxWorkers=2', '--passWithNoTests', ...[...guards].sort()], { cwd, inherit: true, timeout: 20 * 60_000 });
     if (t.code !== 0) return stop('path guard tests are red (above): fix them on a branch, merge, and run install:cut again');
   }
 

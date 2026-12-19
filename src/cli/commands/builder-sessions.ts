@@ -56,7 +56,7 @@ import {
   branchOf, buildCommand, cliSpawnTests, inSuite, distGateApplies, distProof, distProofHeld, judgeSuiteRun, pinTree, recordToplevel, seedDist, splitBaseRed, suiteRecordsHere, summaryFromReport, treeDiff, writeSuiteRecord,
   type BaseRedTest,
 } from '../../lib/suite-record.js';
-import { countRelatedTests, countTestFiles, jobKey, queueOf, safeLabel } from '../../lib/heavy-queue.js';
+import { countRelatedTests, countTestFiles, directTestImporters, jobKey, queueOf, safeLabel } from '../../lib/heavy-queue.js';
 import { recordCheck, recordStart } from '../../lib/run-ledger.js';
 import {
   RELATED_FILE_CEILING,
@@ -813,6 +813,8 @@ export async function builderToolRun(deps: SessionDeps, slug: string, id: string
 
 export interface TestOptions {
   wave?: string; related?: string[]; failed?: boolean; also?: string[]; fresh?: boolean; wideRelated?: boolean;
+  /** Set when a central file left --related: the path guards are still read from every changed file. */
+  guardFrom?: string[];
   /** `--merge <rev|range…>`: check only what these merges changed (lib/builder-test.ts mergeScope). */
   merge?: string[];
   /** Set from --merge: packages type-checked for what the merges brought, with no test run of their own. */
@@ -841,7 +843,45 @@ export async function builderGuards(deps: SessionDeps, files: string[], opts: { 
 /** Past this, `related` was a central file's whole import graph, not "the tests it touched". */
 const RELATED_TEST_CEILING = 1500;
 
-/** Size each package's related set before anything runs; over the ceiling, refuse and name the hub. */
+/**
+ * Size each package's related set before anything runs. A file whose import graph alone is nearly
+ * the suite (a central file: a route table, a policy, a store) leaves --related and its DIRECT
+ * tests run by name instead, with the path guards of every changed file: refusing the whole run
+ * left it to the lead to name them with --also, and a hub's guards went unrun (the phone route
+ * table, 2026-12-19). Refused, as before, only when no single file is the hub or its direct tests
+ * are themselves nearly the suite.
+ */
+function narrowWideRelated(deps: SessionDeps, opts: TestOptions): TestOptions {
+  const root = deps.root();
+  const related = normalizeOwns(root, opts.related ?? []);
+  const plan = planChecks(root, related);
+  const hubs: string[] = [];
+  for (const t of plan.tests) {
+    if (t.related.length === 0) continue;
+    const cwd = join(root, t.pkg);
+    const total = countRelatedTests(cwd, t.related, RELATED_FILE_CEILING);
+    if (total === null || total <= RELATED_FILE_CEILING) continue;
+    const alone = t.related.filter((file) => (countRelatedTests(cwd, [file], RELATED_FILE_CEILING) ?? 0) > RELATED_FILE_CEILING);
+    if (alone.length === 0) refuseWideRelated(root, { tsc: [], tests: [t] });
+    const direct = directTestImporters(cwd, alone);
+    if (direct === null || direct.length > RELATED_FILE_CEILING) refuseWideRelated(root, { tsc: [], tests: [t] });
+    hubs.push(...alone.map((f) => (t.pkg === '.' ? f : `${t.pkg}/${f}`)));
+  }
+  if (hubs.length === 0) return opts;
+  const rest = related.filter((f) => !hubs.includes(f));
+  refuseWideRelated(root, planChecks(root, rest));
+  const direct = [...new Set(hubs.flatMap((h) => directTestImporters(root, [h]) ?? []))].sort();
+  deps.print(`--related: ${hubs.join(', ')} reach(es) nearly the whole suite through imports; running the ${direct.length} test file(s) that import it directly, by name, plus the path guards (--wide-related runs the whole graph)`);
+  return {
+    ...opts,
+    related: rest,
+    also: [...new Set([...(opts.also ?? []), ...direct])],
+    tscOnly: [...new Set([...(opts.tscOnly ?? []), ...planChecks(root, hubs).tsc])],
+    guardFrom: related,
+  };
+}
+
+/** Over the ceiling: refuse and name the hub. */
 function refuseWideRelated(root: string, plan: TestPlan): void {
   for (const t of plan.tests) {
     if (t.related.length === 0) continue;
@@ -892,8 +932,7 @@ export async function builderTest(deps: SessionDeps, slug: string | undefined, o
   }
   // Sized first, on every path, so "Nothing was run" is true (a --failed record rerun is a check too).
   if (!opts.wideRelated && (opts.related?.length ?? 0) > 0) {
-    const root = deps.root();
-    refuseWideRelated(root, planChecks(root, normalizeOwns(root, opts.related ?? [])));
+    opts = narrowWideRelated(deps, opts);
   }
   // No task: rerun what a whole-suite record left open (plan C3).
   if (slug === undefined) {
@@ -919,11 +958,11 @@ async function builderTestWave(deps: SessionDeps, slug: string, wave: TestWave, 
   const state = readTestState(sp, wave);
   const related = normalizeOwns(root, opts.related ?? []);
   const also = normalizeOwns(root, opts.also ?? []);
-  if (!opts.failed && related.length === 0 && also.length === 0 && (opts.tscOnly?.length ?? 0) === 0) throw new BuilderInputError('give --related <changed files...> (and/or --also <test files>), or --failed');
+  if (!opts.failed && related.length === 0 && also.length === 0 && (opts.tscOnly?.length ?? 0) === 0 && (opts.guardFrom?.length ?? 0) === 0) throw new BuilderInputError('give --related <changed files...> (and/or --also <test files>), or --failed');
 
   markPhase(root, wave === 'final' ? 'end' : `w${wave}`, slug, deps.now());
   const plan: TestPlan = planChecks(root, related, also);
-  const guards = addPathGuards(root, plan, related);
+  const guards = addPathGuards(root, plan, opts.guardFrom ? normalizeOwns(root, opts.guardFrom) : related);
   if (guards.length) deps.print(`path guards: ${guards.length} test file(s) read these files by path, run by name: ${guards.join(', ')}`);
   if (opts.tscOnly?.length) plan.tsc = [...new Set([...plan.tsc, ...opts.tscOnly])].sort();
   if (opts.failed) {
@@ -1095,7 +1134,7 @@ const codeFile = (p: string) => /\.[cm]?[jt]sx?$/.test(p);
  * related scope of whatever changed since its green tree. {@link judgeSuiteRun} decides the end
  * state. Exit: 0 green, 1 still red, 3 incomplete or nothing to rerun, 5 build first.
  */
-export async function builderTestRecords(deps: SessionDeps, opts: { related?: string[]; also?: string[]; fresh?: boolean; onlyRed?: boolean }): Promise<number> {
+export async function builderTestRecords(deps: SessionDeps, opts: { related?: string[]; also?: string[]; fresh?: boolean; onlyRed?: boolean; guardFrom?: string[] }): Promise<number> {
   const top = recordToplevel(deps.root());
   const branch = branchOf(top);
   const records = suiteRecordsHere(top, branch).filter((r) => !opts.onlyRed || r.state === 'red');
@@ -1133,7 +1172,7 @@ export async function builderTestRecords(deps: SessionDeps, opts: { related?: st
     const gone = r.files.filter((f) => deleted.has(f));
     for (const f of gone) deps.print(`${name}: ${f} is deleted since the red, listed as such`);
     // Guard tests that read a changed file by path (any file, not only code: a briefing, a CSS file).
-    const changedNow = [...new Set([...diff.filter((d) => d.status !== 'D').map((d) => d.path), ...extraRelated])];
+    const changedNow = [...new Set([...diff.filter((d) => d.status !== 'D').map((d) => d.path), ...extraRelated, ...normalizeOwns(top, opts.guardFrom ?? [])])];
     const guards = inSuite(top, addPathGuards(top, { tsc: [], tests: [] }, changedNow), r.config);
     const explicit = [...new Set([...r.files.filter((f) => !gone.includes(f)), ...cli, ...guards, ...extraAlso])].sort();
     // The build is judged on the tree this rerun starts from, and held to its bytes to the end.
