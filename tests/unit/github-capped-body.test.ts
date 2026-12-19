@@ -94,6 +94,26 @@ describe('github push of a body over the issue limit', () => {
     expect(after.split('The orbit tile stays square').length - 1).toBe(2000);
     expect(readdirConflicts()).toEqual([]);
   });
+
+  it('a local prose edit on a capped task still pushes when the remote moved too', async () => {
+    await backend.create({ name: 'Long orbit edit', variant: 'cli' });
+    const path = join(contextRoot, 'state', 'long-orbit-edit.md');
+    const body = '\n## Notes\n\nFIRST-LINE-OF-NOTES\n' + 'The orbit tile stays square under every zoom level.\n'.repeat(2000);
+    writeFileSync(path, readFileSync(path, 'utf-8') + body);
+    await backend.sync('push');
+    const [num] = [...fake.issues.keys()];
+
+    writeFileSync(path, readFileSync(path, 'utf-8').replace('FIRST-LINE-OF-NOTES', 'FIRST-LINE-EDITED-LOCALLY'));
+    fake.editIssue(num, { title: 'Long orbit edit, renamed' });
+    const report = await backend.sync('both');
+    expect(report.errors).toEqual([]);
+    expect(fake.issues.get(num)!.body).toContain('FIRST-LINE-EDITED-LOCALLY');
+    expect(readFileSync(path, 'utf-8')).toContain('FIRST-LINE-EDITED-LOCALLY');
+  });
+
+  it('a task that only quotes the marker mid-text is not read as capped', () => {
+    expect(isCappedIssueProse(`See ${CAPPED_BODY_MARKER} in the docs.\n\n## Notes\n\nmore\n`)).toBe(false);
+  });
 });
 
 function readdirConflicts(): string[] {

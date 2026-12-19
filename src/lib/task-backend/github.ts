@@ -2058,9 +2058,6 @@ export class GitHubTaskBackend extends LocalTaskBackend {
     // (which would churn the image line and raise a spurious missing_base).
     this.rebuildAssetBridgeFromLocal(owner, repo, local.body, remoteStripped);
     remoteBody = this.mapRemoteImagesToLocal(remoteStripped);
-    // A capped issue (body over GitHub's limit) holds only the first part of the prose: the
-    // local file stays the prose's truth, so the capped copy never reads back as a remote edit.
-    if (isCappedIssueProse(remoteBody)) remoteBody = bodyToIssueBody(local.body).trim();
     const localChanged = entry?.localHash ? hashContent(localRaw) !== entry.localHash : true;
     const localChangedAt = entry?.lastLocalChangeAt ?? null;
 
@@ -2068,6 +2065,10 @@ export class GitHubTaskBackend extends LocalTaskBackend {
     const baseParsed = base !== null ? matter(base) : null;
     const baseFm = (baseParsed?.data ?? null) as Record<string, unknown> | null;
     const baseBody = baseParsed ? bodyToIssueBody(baseParsed.content.trim()).trim() : null;
+    // A capped issue (body over GitHub's limit) holds only the first part of the prose: the local
+    // file stays the prose's truth. Read the remote prose as UNCHANGED (the base), so the capped
+    // copy never overwrites the local body and a local prose edit still counts as unsent.
+    if (isCappedIssueProse(remoteBody)) remoteBody = baseBody ?? bodyToIssueBody(local.body).trim();
     const baseTagInfo = baseFm
       ? {
           tags: stripPersonTags(((baseFm.tags as string[]) ?? [])),
