@@ -41,6 +41,12 @@ export interface Denylist {
   lines: string[];
   /** Patterns (Turkish mobile numbers). */
   patterns: RegExp[];
+  /**
+   * Case lines (a subset of `lines`) that rode into {@link FRAME_SESSIONS}+ sessions: most likely text the
+   * product injects. They stay denylisted; {@link scanLeaks} lets one through only in a product-text
+   * file or when another tracked file holds it too (a pasted private block line is neither).
+   */
+  frames?: string[];
 }
 
 /**
@@ -118,6 +124,7 @@ export function buildDenylist(o: { home: string; repo: string; store?: string; b
   addWord(gitConfig(o.repo, 'user.email', o.home));
 
   const lines = new Set<string>();
+  const frames = new Set<string>();
   if (o.store && existsSync(join(o.store, 'set.json'))) {
     const casesFile = join(o.store, 'cases.jsonl');
     const raw = existsSync(casesFile) ? readFileSync(casesFile, 'utf-8') : '';
@@ -140,20 +147,22 @@ export function buildDenylist(o: { home: string; repo: string; store?: string; b
         }
       }
     }
-    // A line that rides into FRAME_SESSIONS or more different sessions is text the product injects
-    // into every turn (the Super briefing, a hook block), not a sentence he typed: he does not type
-    // the same 24+ character line in three sessions. His learned rules are the exception: they are
-    // injected into every session too, yet they ARE his words, and each carries its `[<id>]` mark.
-    for (const [l, set] of sessionsOf) if (set.size >= FRAME_SESSIONS && !RULE_MARK.test(l)) lines.delete(l);
+    // A line that rides into FRAME_SESSIONS or more different sessions may be text the product injects
+    // into every turn (the Super briefing), but the same lines also carry private data the server
+    // pastes into every turn (child replies, the roster), so it is only MARKED here, never dropped.
+    // His learned rules are never a frame: injected into every session, yet his words (`[<id>]`).
+    for (const [l, set] of sessionsOf) if (set.size >= FRAME_SESSIONS && !RULE_MARK.test(l)) frames.add(l);
     // A line the base tree already holds is public product text (a task-notification frame, a
     // pasted hook line), not his words.
     if (o.baseRef && lines.size) for (const l of publicLines(o.repo, o.baseRef, [...lines])) lines.delete(l);
   }
-  return { words: [...words], lines: [...lines], patterns: [TR_MOBILE] };
+  return { words: [...words], lines: [...lines], patterns: [TR_MOBILE], frames: [...frames].filter((l) => lines.has(l)) };
 }
 
-/** A case line seen in this many different sessions is an injected frame, not typed words. */
+/** A case line seen in this many different sessions may be injected product text (a frame). */
 const FRAME_SESSIONS = 3;
+/** Files that ARE the product's own prompt text: a frame line may sit in them without a second copy. */
+const PRODUCT_TEXT_FILES = /^(?:skill\/|tests\/fixtures\/super-briefing)/;
 /** A learned-rule line as the snapshot injects it ends in its id: `… [ldhaczm4ik]` (also `[id, said again]`). */
 const RULE_MARK = /\[[a-z0-9]{10}(?:,[^\]]*)?\]\s*$|\[[a-z0-9]{10}[,\]…]/;
 
@@ -272,7 +281,24 @@ export function scanLeaks(o: { repo: string; base: string; range: string; deny: 
     }
     return dump;
   };
-  const isPublic = (token: string, inMessage = false): boolean => {
+  let treeFlat: string | null = null;
+  /** A frame line another tracked file of the working tree holds as well (a second copy, counted flattened). */
+  const heldElsewhere = (line: string, file: string): boolean => {
+    if (treeFlat === null) {
+      const r = spawnSync('git', ['-C', o.repo, 'grep', '-h', '-I', '--no-color', '-e', '', '--'], { encoding: 'utf-8', maxBuffer: 1 << 30, env: gitEnv() });
+      treeFlat = flatten(r.stdout ?? '');
+    }
+    const needle = flatten(line);
+    const abs = join(o.repo, file);
+    const own = existsSync(abs) ? countSub(flatten(textOf(readFileSync(abs))), needle) : 0;
+    return countSub(treeFlat, needle) - own > 0;
+  };
+  const isFrame = (line: string, file?: string): boolean => {
+    if (!file || !o.deny.frames?.includes(line)) return false;
+    return PRODUCT_TEXT_FILES.test(file) || heldElsewhere(line, file);
+  };
+  const isPublic = (token: string, inMessage = false, file?: string): boolean => {
+    if (token.startsWith('line:') && isFrame(token.slice(5), file)) return true;
     if (!o.publicRef) return false;
     if (token.startsWith('line:')) {
       const line = token.slice(5);
@@ -291,7 +317,7 @@ export function scanLeaks(o: { repo: string; base: string; range: string; deny: 
     const before = countTokens(baseText(o.repo, o.base, file), o.deny);
     for (const [token, n] of head) {
       const b = before.get(token) ?? 0;
-      if (n > b && !isPublic(token)) gains.push({ file, token: shown(token), base: b, head: n });
+      if (n > b && !isPublic(token, false, file)) gains.push({ file, token: shown(token), base: b, head: n });
     }
   }
   const messages: LeakReport['messages'] = [];
@@ -509,7 +535,7 @@ describe('SG1 scanner proof', () => {
     expect(isOwnWords('hediye paketi ödeme adımında görünmüyor, yarın sabaha kadar düzelt')).toBe(true);
   });
 
-  it('a line injected into three or more sessions is a frame, not typed words; a learned-rule line stays, and so does a line seen in two sessions', () => {
+  it('a line seen in three or more sessions is marked a frame and stays denylisted; a learned-rule line is never a frame', () => {
     const store = join(dir, 'store');
     mkdirSync(store, { recursive: true });
     writeFileSync(join(store, 'set.json'), '{}');
@@ -521,9 +547,28 @@ describe('SG1 scanner proof', () => {
     }));
     writeFileSync(join(store, 'cases.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
     const d = buildDenylist({ home, repo, store });
-    expect(d.lines).toContain(rule);
-    expect(d.lines).toContain(twice);
-    expect(d.lines).not.toContain(frame);
+    expect(d.lines).toEqual(expect.arrayContaining([frame, rule, twice]));
+    expect(d.frames).toEqual([frame]);
+  });
+
+  it('a frame line passes in a product-text file or when another tracked file holds it; pasted into an ordinary file it is a gain', () => {
+    const frame = 'The briefing says every child question waits behind an open card';
+    const d: Denylist = { words: [], lines: [frame], patterns: [], frames: [frame] };
+    writeFileSync(join(repo, 'start.md'), 'start\n');
+    const b = commit('start');
+    mkdirSync(join(repo, 'skill', 'references'), { recursive: true });
+    writeFileSync(join(repo, 'skill', 'references', 'guide.md'), `${frame}\n`);
+    expect(scanLeaks({ repo, base: b, range: `${b}..HEAD`, deny: d }).gains).toEqual([]);
+    rmSync(join(repo, 'skill'), { recursive: true });
+    writeFileSync(join(repo, 'note.md'), `${frame}\n`);
+    expect(scanLeaks({ repo, base: b, range: `${b}..HEAD`, deny: d }).gains.map((g) => g.file)).toEqual(['note.md']);
+    writeFileSync(join(repo, 'a.md'), `The briefing says every\n child question waits behind an open card\n`);
+    run(['add', 'a.md', 'note.md']);
+    expect(scanLeaks({ repo, base: b, range: `${b}..HEAD`, deny: d }).gains.map((g) => g.file)).toEqual([]);
+    run(['rm', '-q', '-f', 'a.md']);
+    // a plain (non-frame) case line gets no such pass
+    const plain: Denylist = { words: [], lines: [frame], patterns: [] };
+    expect(scanLeaks({ repo, base: b, range: `${b}..HEAD`, deny: plain }).gains.map((g) => g.file)).toEqual(['note.md']);
   });
 
   it('with publicRef: a case line the published tree holds re-wrapped over several lines is no gain', () => {
