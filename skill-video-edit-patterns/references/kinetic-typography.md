@@ -90,7 +90,7 @@ Animate from proxies and timeline positions, never from wall-clock or `requestAn
 
 ## Audio numbers that work
 
-VO −16 LUFS · music bed pre-levelled −16 LUFS then ducked ~5.5 dB under speech (or gain ~0.2) · SFX stem ≈ −27 LUFS ·
+VO −16 LUFS · music bed pre-levelled −16 LUFS, then ≈ 12–14 dB below the voice while speech runs (gain ~0.2) · SFX stem ≈ −27 LUFS ·
 music drop on the first brand mention · final two-pass loudnorm −14 LUFS / −1 dBTP.
 
 ## QA

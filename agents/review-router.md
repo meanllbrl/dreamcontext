@@ -2,7 +2,7 @@
 name: review-router
 description: >
   Runs first in a multi-review: classifies the diff by size tier and domain and returns the JSON plan of which specialists review which files.
-model: sonnet
+model: opus
 effort: low
 color: cyan
 tools:

@@ -2,7 +2,7 @@
 name: curator-verifier
 description: >
   Read-only curator gate: after a reorg, proves with doctor, recall and duplicate checks that the brain conforms, and returns PASS or FAIL with evidence.
-model: sonnet
+model: opus
 tools:
   - Read
   - Glob

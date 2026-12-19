@@ -2,7 +2,7 @@
 name: curator-worker
 description: >
   Curator worker: applies ONE batch of the confirmed reorg plan (move, merge, split, rename, retag, retire) through the CLI, never beyond its batch.
-model: sonnet
+model: opus
 tools:
   - Read
   - Glob

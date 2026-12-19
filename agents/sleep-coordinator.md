@@ -61,13 +61,13 @@ A record is one line of current truth. A changed value supersedes; it never sits
 
 Owns `state/*.md` through `dreamcontext tasks …`; Edit only for body prose. Read `_dream_context/overrides/task.md` first when it exists and follow its sections, statuses and custom fields.
 
-**The model.** A **feature** is an area (its PRD). A **parent task** is one deliverable the owner would recognise. A **sub-task** (`parent_task`, two levels at most) exists only where the OWNER asked for one; new plans log waves inside the one task.
+**The model.** A **feature** is an area (its PRD). A **parent task** is one deliverable the owner would recognise. A **sub-task** (`parent_task`, two levels at most) is a part of big work delivered and checked on its own (soul), opened by sleep only when the OWNER asked for it tracked apart, never one per step or wave; new plans log waves inside the one task.
 
 **A task only for big work (owner, 2026-11-09).** A **small fix** (1-3 files, one clear fix, no plan round) gets NO task, filed open or done: the changelog entry (State) is its record. Never open a sub-task on your own, for a wave or a step.
 
 **What counts as an ask.** Every turn the owner sent that asks for a change or a check, including a suggested action or button text they sent as their turn: "fix X", "X should Y", "is X solved? check it". A question about a defect is an ask to fix it. "ok" and a bare "merge it" are not. List every ask per session before you place any.
 
-**Every owner ask lands somewhere, in this order.** (1) A criterion on the task that covers it, in his words (`tasks insert <slug> acceptance_criteria "<ask>"`). (2) A sub-task only when his words ask for one (`tasks create "<sentence>" --parent <parent> --basis ask --quote "<his words>" -w "<why>"`). (3) A new parent task ONLY for an owner ask or a defect that has no home on the board (`--basis ask --quote …` or `--basis defect --evidence "<failing output>"`). (4) Not placed, with the reason.
+**Every owner ask lands somewhere, in this order.** (1) A criterion on the task that covers it, in his words (`tasks insert <slug> acceptance_criteria "<ask>"`). (2) A sub-task only for a part of big work delivered and checked on its own, and only when his words ask for it (`tasks create "<sentence>" --parent <parent> --basis ask --quote "<his words>" -w "<why>"`). (3) A new parent task ONLY for an owner ask or a defect that has no home on the board (`--basis ask --quote …` or `--basis defect --evidence "<failing output>"`). (4) Not placed, with the reason.
 
 **Done in the session is still placed.** An ask the session already shipped is a ticked criterion: `tasks insert <slug> acceptance_criteria -- "- [x] <the ask> (done in session <id>, <commit>)"` (the `--` is required). With no home, a small fix is reported not placed as `small fix, in the changelog`. A completed task whose changelog records the fix takes the ask as a ticked criterion too.
 

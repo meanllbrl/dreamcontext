@@ -2,7 +2,7 @@
 name: initializer-ingestor
 description: >
   Initializer worker: writes ONE batch of the confirmed ingestion manifest into the brain, distilling sources into knowledge, feature PRDs, tasks and bookmarks.
-model: sonnet
+model: opus
 tools:
   - Read
   - Glob

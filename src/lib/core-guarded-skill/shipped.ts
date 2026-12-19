@@ -62,7 +62,7 @@ export const DRAW_SHIPPED_SHAS: Readonly<Record<string, readonly string[]>> = {
 
 /** council, multi-review, goal-skill, video-watching: optional packs until 2026-11-11, core since. */
 export const COUNCIL_SHIPPED_SHAS: Readonly<Record<string, readonly string[]>> = {
-  'SKILL.md': ['7aa65464e09f21e270a70ec6e6b2e00d993d7e7bbbfe94dbcec6c54695b63194', 'd5a6997ea2f34f0b8f06167cf698ea2ffe7b80dec0a7a230528fed974bf9f819', '755020188f2c67a9dbfa734ad25a110ecda114b1f3fbd7806938909a3d296c12', 'a930ced1b25f31fe67112e407a9e41aed0feacaac3bcb57a379b878e68ec46f5', '8d57cec3cdc046d4d8c5949c05c061b3a267fb99b89608498d76cf57a72c6028', 'f86f7bad08456e193de191767f3ffae125afd0e3251103d379f444780228cdb0', '8eac4d6b1c1d16067f82880e753c92e7565117ac89eb98cb7090a7df1d00e6b7'],
+  'SKILL.md': ['7aa65464e09f21e270a70ec6e6b2e00d993d7e7bbbfe94dbcec6c54695b63194', 'd5a6997ea2f34f0b8f06167cf698ea2ffe7b80dec0a7a230528fed974bf9f819', '755020188f2c67a9dbfa734ad25a110ecda114b1f3fbd7806938909a3d296c12', 'a930ced1b25f31fe67112e407a9e41aed0feacaac3bcb57a379b878e68ec46f5', '8d57cec3cdc046d4d8c5949c05c061b3a267fb99b89608498d76cf57a72c6028', 'f86f7bad08456e193de191767f3ffae125afd0e3251103d379f444780228cdb0', '8eac4d6b1c1d16067f82880e753c92e7565117ac89eb98cb7090a7df1d00e6b7', 'af2308a443325db103726c2fa403c3bb6a7fb3ed412728150674c88d62c58d8c'],
   'debate-protocol.md': ['151995a0bf81ab68ed9e2b470c47522104f174a529cbda102a178b66b5de446d', '5f1fcb81b9f42b8517a9178062593f30b6866c003b4e9576b8e084bf345b3a28', '45d3276ec8530a9d022189c76dd0a03418ee430f1a1e983574ca2f82164a249b', '91f125a5c9e8abc9d3361100cf9dfe287a67f762d30fcea07ec3d12ee691eb25'],
 };
 
@@ -147,7 +147,7 @@ export const VIDEO_FFMPEG_SHIPPED_SHAS: Readonly<Record<string, readonly string[
 export const VIDEO_EDIT_PATTERNS_SHIPPED_SHAS: Readonly<Record<string, readonly string[]>> = {
   'SKILL.md': ['de26fe10730d86a624dc3e5e2d586ba59866c51c6aea6a1f5ee0abd230f041da', 'eb5e1ff6ca6f50160e1663460dc90f2021446abae583cb13eb589d33c6c9250e', 'a7f187898c5c1d3c596054d045f0c7d81b6e7a56b44dbd4869c603437d70f4ff'],
   'references/dynamic-edit.md': ['b2d7e27eceb364174f766d10062a7899daceda4b983394adca9f9106a6294bd7'],
-  'references/kinetic-typography.md': ['59ed0b45a6597f273aa79764dd324887e31f428a6d88c02c523fea41eac031fb'],
+  'references/kinetic-typography.md': ['59ed0b45a6597f273aa79764dd324887e31f428a6d88c02c523fea41eac031fb', '682f60f403811d7b2fca92d05f9d06199028f33b5121d9f1a46b5b640438e82f'],
   'references/listed-overlay.md': ['a49e60cb57e3a3bfdca902d4b28a0c31c7ca6505a21404119ae31b5d267db670'],
   'references/music-and-sfx.md': ['aca13d2f21839add468c796006092b3cd29076cb5896ba25a60c596fd055f4c3'],
   'scripts/audio_profile.py': ['f4d01f3b13f66a20f6c947535f7ac1f28172ddbbba978eae6a31132b365fa6b7'],

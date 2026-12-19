@@ -2,7 +2,7 @@
 name: initializer-verifier
 description: >
   Read-only initializer gate: proves the new brain has no placeholders, a clean doctor, real recall hits and no duplicate topics; returns PASS or FAIL with evidence.
-model: sonnet
+model: opus
 tools:
   - Read
   - Glob

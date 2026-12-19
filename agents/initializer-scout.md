@@ -2,7 +2,7 @@
 name: initializer-scout
 description: >
   Read-only initializer scout: inventories the codebase and the user's docs and returns an ingestion manifest mapping every source to a brain type and folder.
-model: sonnet
+model: opus
 tools:
   - Read
   - Glob

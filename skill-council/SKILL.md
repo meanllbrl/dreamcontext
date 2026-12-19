@@ -91,7 +91,7 @@ Personas are spawned and driven via the `claude` CLI, not the Agent tool:
 1. **Spawn each persona at round 1** (one spawn per persona, run them in parallel
    as background Bash calls):
    ```
-   claude -p "<brief>" --model <m> --output-format json \
+   claude -p --agent council-persona "<brief>" --model <m> --output-format json \
      --permission-mode acceptEdits \
      --allowedTools "Bash" "Read" "WebSearch" "WebFetch" < /dev/null
    ```
@@ -103,7 +103,8 @@ Personas are spawned and driven via the `claude` CLI, not the Agent tool:
    The `<brief>` contains: debate_id, persona slug, round number, and the standing
    orders: first call `dreamcontext council round-context <id> <slug>`, submit
    `dreamcontext council verdict` before `dreamcontext council report append`,
-   follow the council-persona contract.
+   follow its contract. `--agent council-persona` loads that contract (`agents/council-persona.md`)
+   as the session's instructions; without it the session never sees the file.
 
 2. **Record session ids in the Session registry.** You (single writer) append this
    block to `debate.md` after the round-1 spawns, and keep it updated:

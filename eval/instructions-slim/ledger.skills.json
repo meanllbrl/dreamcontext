@@ -600,11 +600,6 @@
     "reason": "duplicate of skill-goal-skill/SKILL.md mechanics rule 3b (A resume without the write flags stalls at its first Write or Bash)"
   },
   {
-    "match": "commitment ritual (do this first",
-    "disposition": "deleted",
-    "reason": "shouting: heading replaced by '## Tracking the run'"
-  },
-  {
     "match": "before dispatching anything, you must",
     "disposition": "deleted",
     "reason": "shouting"

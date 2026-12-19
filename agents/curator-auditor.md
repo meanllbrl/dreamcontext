@@ -2,7 +2,7 @@
 name: curator-auditor
 description: >
   Read-only curator auditor: checks ONE brain domain against the live conventions and returns a source -> action -> target reorg list, never editing.
-model: sonnet
+model: opus
 tools:
   - Read
   - Glob

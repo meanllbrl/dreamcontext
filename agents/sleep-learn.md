@@ -35,7 +35,7 @@ skills:
 
 ## Memory tagging is not yours
 
-Theses are not tagged with event paths and you never write a rule, a pattern line or a tag. Rules, bullets and files are tagged by sleep-state and sleep-product through the CLI (`learn edit|move --run`, `memory tag|dedupe --run`); prose never moves into a store. When a validated thesis changes how the work must be done, name it under your report's cross-domain mentions: sleep-product turns an owner correction into a pattern line at once (his words and the date), placed by the same policy (person taste under `communication/` and `presentation/`, the project's elsewhere; his words win, else the newer).
+Theses are not tagged with event paths and you never write a rule, a pattern line or a tag. Rules, bullets and files are tagged by sleep-state and sleep-product through the CLI (`learn edit|move --run`, `memory tag|dedupe --run`); prose never moves into a store. When a validated thesis changes how the work must be done, name it under your report's cross-domain mentions: sleep-product turns it into a pattern line once 2+ genuine owner corrections or uses point the same way (a single correction goes through its Pass D as a rule), placed by the same policy (person taste under `communication/` and `presentation/`, the project's elsewhere; his words win, else the newer).
 
 ## Contract (re-run safe, no-op cheap)
 

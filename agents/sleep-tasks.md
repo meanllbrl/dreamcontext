@@ -79,7 +79,7 @@ dreamcontext tasks list --status in_progress
 dreamcontext tasks list --status in_review
 ```
 
-**The model.** A **feature** is an area (its PRD). A **parent task** is one deliverable the owner would recognise. A **sub-task** (`parent_task`, two levels at most) exists only where the OWNER asked for one; older plans' **waves** may be sub-tasks (`filed_by: plan`), new plans log waves inside the one task.
+**The model.** A **feature** is an area (its PRD). A **parent task** is one deliverable the owner would recognise. A **sub-task** (`parent_task`, two levels at most) is a part of big work delivered and checked on its own (soul), opened by sleep only when the OWNER asked for it tracked apart, never one per step or wave; older plans' **waves** may be sub-tasks (`filed_by: plan`), new plans log waves inside the one task.
 
 **A task only for big work (owner, 2026-11-09).** The owner was getting 31-39 new tasks a day, each waiting on the owner's sign-off. A **small fix** (1-3 files, one clear fix, no plan round) gets NO task from you, filed open or done: sleep-state's changelog entry is its record and the release note lists it. Never open a sub-task on your own, for a wave or a step.
 
@@ -91,7 +91,7 @@ dreamcontext tasks list --status in_review
    dreamcontext tasks insert <slug> user_stories "<as a … I want …>"   # when it is a story, not a check
    ```
    If the task's scope grew, broaden its `description:` and `## Why` by Edit; tick/extend Workflow Mermaid nodes it has.
-2. **A sub-task of an existing parent**: ONLY when the owner asked for it to be tracked as its own step (the owner's words say so); otherwise it is a criterion (1):
+2. **A sub-task of an existing parent**: ONLY for a part delivered and checked on its own, and only when the owner asked for it to be tracked apart (the owner's words say so); otherwise it is a criterion (1):
    ```bash
    dreamcontext tasks create "<sentence>" --parent <parent> --basis ask --quote "<the owner's words, verbatim>" -w "<why>"
    # observed work, no ask:  --basis change --quote "<what changed>"   |   a bookmark: --basis bookmark --quote "<it>"
@@ -113,7 +113,7 @@ Placing an ask is NOT a status change: "the latest session wins" and "never bump
 
 **Waves.** Waves are logged on their one task (`wN green` lines). A parent that already has wave sub-tasks (`dreamcontext tasks list --parent <slug> --json`: `wave` is set) takes its progress on the OPEN wave: log and tick there. Work inside the plan never gets a new sub-task.
 
-**Roll-up.** A parent whose sub-tasks are all closed moves to `in_review` ("all sub-tasks closed — confirm"). A parent with open sub-tasks cannot be completed: the CLI refuses and names them; a cancelled sub-task never blocks.
+**Roll-up.** A parent whose sub-tasks are all closed is completed with the evidence when nothing needs a person (the status rules below), else it moves to `in_review` ("all sub-tasks closed — confirm"). A parent with open sub-tasks cannot be completed: the CLI refuses and names them; a cancelled sub-task never blocks.
 
 
 ### Lands in THIS project?
@@ -332,7 +332,7 @@ Dropped-but-load-bearing self-check: <none | every signal you saw but did NOT fo
 
 ## Rules
 
-1. **Place before creating**: a criterion on the task that covers it, else a sub-task only for a part of big work that is delivered and checked on its own (never one per step or wave), else a new parent only for an owner ask or a defect bigger than a small fix (step 2). A small fix (1-3 files, one clear fix) gets no task: the changelog carries it.
+1. **Place before creating**: a criterion on the task that covers it, else a sub-task only for a part of big work that is delivered and checked on its own AND that the owner asked to track apart (never one per step or wave), else a new parent only for an owner ask or a defect bigger than a small fix (step 2). A small fix (1-3 files, one clear fix) gets no task: the changelog carries it.
 2. **Clear the filing bar; never pad to get past it.** `--neighbor-checked` and `--declined-checked` are proof you opened what the CLI named, never a way past it.
 3. **Body = current truth, Changelog = history.**
 4. **Status reflects reality, not a reflex** (step 4); never silently delete.

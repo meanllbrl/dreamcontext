@@ -2,7 +2,7 @@
 name: council-persona
 description: >
   One persona in a council debate: argues the question from its assigned view, submits a verdict with an honest conviction score and writes its round report.
-model: sonnet
+model: opus
 color: magenta
 tools:
   - Bash

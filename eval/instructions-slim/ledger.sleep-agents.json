@@ -58,5 +58,10 @@
     "match": "</content> </invoke>",
     "disposition": "deleted",
     "reason": "stale: stray tool-call fragment at the end of agents/sleep-state.md since 6a1f86de1"
+  },
+  {
+    "match": "an owner correction is a pattern line at once",
+    "disposition": "deleted",
+    "reason": "contradicted the 2026-11 decision \"sleep learns patterns from 2+ genuine owner corrections\" and its own Pass D (one occasion waits, a rule never goes into a pattern); the line now says a pattern needs 2+ uses or corrections and a single correction goes through Pass D (skill-denetimi-devam)"
   }
 ]
