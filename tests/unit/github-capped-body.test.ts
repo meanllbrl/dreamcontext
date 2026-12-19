@@ -111,8 +111,31 @@ describe('github push of a body over the issue limit', () => {
     expect(readFileSync(path, 'utf-8')).toContain('FIRST-LINE-EDITED-LOCALLY');
   });
 
-  it('a task that only quotes the marker mid-text is not read as capped', () => {
-    expect(isCappedIssueProse(`See ${CAPPED_BODY_MARKER} in the docs.\n\n## Notes\n\nmore\n`)).toBe(false);
+  it('a line added under the footer on GitHub never shortens the full local file', async () => {
+    await backend.create({ name: 'Long orbit note', variant: 'cli' });
+    const path = join(contextRoot, 'state', 'long-orbit-note.md');
+    const body = '\n## Notes\n\n' + 'The orbit tile stays square under every zoom level.\n'.repeat(2000);
+    writeFileSync(path, readFileSync(path, 'utf-8') + body);
+    await backend.sync('push');
+    const [num, issue] = [...fake.issues.entries()][0];
+
+    fake.editIssue(num, { body: issue.body + '\n\n## Added on GitHub\n\nnote' });
+    await backend.sync('pull');
+    expect(readFileSync(path, 'utf-8').split('The orbit tile stays square').length - 1).toBe(2000);
+  });
+
+  it('the ledger flag alone guards the pull, even with the marker gone from the remote', async () => {
+    await backend.create({ name: 'Long orbit flag', variant: 'cli' });
+    const path = join(contextRoot, 'state', 'long-orbit-flag.md');
+    const body = '\n## Notes\n\n' + 'The orbit tile stays square under every zoom level.\n'.repeat(2000);
+    writeFileSync(path, readFileSync(path, 'utf-8') + body);
+    await backend.sync('push');
+    const [num, issue] = [...fake.issues.entries()][0];
+    expect(isCappedIssueProse(issue.body)).toBe(true);
+
+    fake.editIssue(num, { body: issue.body.replace(CAPPED_BODY_MARKER, '') });
+    await backend.sync('pull');
+    expect(readFileSync(path, 'utf-8').split('The orbit tile stays square').length - 1).toBe(2000);
   });
 });
 

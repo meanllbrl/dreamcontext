@@ -560,9 +560,10 @@ export const CAPPED_BODY_MARKER = '<!-- dc:capped-body -->';
 
 /** True when this issue prose is a capped copy (the full text lives only in the local task file). */
 export function isCappedIssueProse(prose: string): boolean {
-  // Only the trailing footer counts: a task that merely quotes the marker is not capped.
-  const at = prose.lastIndexOf(CAPPED_BODY_MARKER);
-  return at >= 0 && prose.slice(at).trimEnd().split('\n').length <= 2;
+  // Anywhere in the text: a line added under the footer (on GitHub, or by another machine that
+  // mirrored the capped copy) must never turn the capped prose into a remote edit. In doubt the
+  // local file wins.
+  return prose.includes(CAPPED_BODY_MARKER);
 }
 
 /**

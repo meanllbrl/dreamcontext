@@ -1177,7 +1177,8 @@ export class GitHubTaskBackend extends LocalTaskBackend {
     // marked footer naming the full local file. The pull sees that marker and never reads
     // the capped prose back over the canonical local body.
     const max = GitHubTaskBackend.MAX_ISSUE_BODY_CHARS - GitHubTaskBackend.ISSUE_BODY_MARGIN;
-    if (body.length > max) {
+    const capped = body.length > max;
+    if (capped) {
       const full = body.length;
       const blocksOnly = composeIssueBody('', startLocal, dueLocal, fieldsBlock, subtasksBlock).length;
       const localPath = `_dream_context/state/${slug}.md`;
@@ -1337,6 +1338,7 @@ export class GitHubTaskBackend extends LocalTaskBackend {
       // Forget a parent GitHub showed but this machine never recorded (see settleSubIssue).
       ...(link.forget ? { remote_parent: undefined } : {}),
       ...(link.viaList !== undefined ? { remote_parent_via_list: link.viaList } : {}),
+      capped_push: capped ? true : undefined,
     });
     // Same rule as the ClickUp backend (#185): a push must not advance the global
     // pull watermark. "I wrote at T" is not "I have pulled everything up to T",
@@ -2068,7 +2070,7 @@ export class GitHubTaskBackend extends LocalTaskBackend {
     // A capped issue (body over GitHub's limit) holds only the first part of the prose: the local
     // file stays the prose's truth. Read the remote prose as UNCHANGED (the base), so the capped
     // copy never overwrites the local body and a local prose edit still counts as unsent.
-    if (isCappedIssueProse(remoteBody)) remoteBody = baseBody ?? bodyToIssueBody(local.body).trim();
+    if (entry?.capped_push || isCappedIssueProse(remoteBody)) remoteBody = baseBody ?? bodyToIssueBody(local.body).trim();
     const baseTagInfo = baseFm
       ? {
           tags: stripPersonTags(((baseFm.tags as string[]) ?? [])),

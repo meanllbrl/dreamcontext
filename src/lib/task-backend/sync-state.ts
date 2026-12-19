@@ -62,6 +62,12 @@ export interface TaskSyncEntry {
    * nothing about this link, and a pull must not read it as an unlink.
    */
   remote_parent_via_list?: boolean;
+  /**
+   * True while the issue holds a CAPPED copy of this task (its body was over GitHub's limit):
+   * the local file is then the only truth for the prose, and a pull never reads the remote prose
+   * back over it, wherever the capped-body marker ends up in the remote text.
+   */
+  capped_push?: boolean;
 }
 
 export interface SyncStateFile {
