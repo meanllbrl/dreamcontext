@@ -60,6 +60,7 @@ import { memoryVersion } from '../../lib/memory-version.js';
 import { folderBytes, memoryBackupRoot, memoryV2PressedAt, readStoredReport } from '../../lib/memory-v2-activate.js';
 import { homedir as osHomedir } from 'node:os';
 import { readMemoryTags, MEMORY_TAGS_REL } from '../../lib/memory-tags.js';
+import { hasRecordsStore, loadFold } from '../../lib/records-store.js';
 import { closedGateLine, personGate } from '../../lib/person-gate.js';
 
 /**
@@ -1905,8 +1906,12 @@ export function checkMemoryIndex(root: string, home?: string): CheckResult[] {
     return results;
   }
   try {
+    // A bullet a record took the place of (the move to V2, `memory write --supersedes`) is gone on
+    // purpose: its tag is carried by that record (`guide` reads it through the chain), not an orphan.
+    let carried = new Set<string>();
+    try { if (hasRecordsStore(root)) carried = new Set(loadFold(root).fold.supersededBullets.keys()); } catch { carried = new Set(); }
     const orphans = [...readMemoryTags(root, gate).entries()]
-      .filter(([id, tag]) => !tag.removed && !ids.has(id))
+      .filter(([id, tag]) => !tag.removed && !ids.has(id) && !carried.has(id))
       .map(([id, tag]) => `${id} (${tag.file})`);
     if (orphans.length > 0) {
       results.push({

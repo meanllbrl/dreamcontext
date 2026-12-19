@@ -22,6 +22,7 @@ import { dirname, join, sep } from 'node:path';
 import { foldAscii } from './fold-ascii.js';
 import { withFileLockSync } from './file-lock.js';
 import { realPath } from './real-path.js';
+import { readMemoryTagsRaw } from './memory-tags.js';
 
 export const RECORDS_REL = 'core/records.jsonl';
 export const RECORDS_BAD_REL = 'core/records.jsonl.bad';
@@ -484,6 +485,51 @@ export function liveRecords(fold: Fold): LiveRecord[] {
   return [...fold.records.values()].filter((r) => r.status === 'live' || r.status === 'open');
 }
 
+/**
+ * The event paths a record carries over from what it replaced, when it names none of its own: the
+ * paths of the record it supersedes (their own, or carried over in turn), or the sidecar tag of the
+ * prose bullet it supersedes. One record may replace several things (a bullet the move to V2 folded
+ * into it, an earlier value): their paths are joined. A value that took a bullet's or a record's place
+ * never loses the topic that brought the old one up (`guide`), even after the bullet is deleted.
+ * `bulletPaths` answers a bullet id's tag paths (the sidecar, read by the caller). Each id visited once.
+ */
+export function carriedPaths(fold: Fold, id: string, bulletPaths: (bulletId: string) => readonly string[] | undefined): string[] {
+  const out = new Set<string>();
+  const seen = new Set<string>([id]);
+  const preds = (rid: string): string[] => {
+    const list: string[] = [];
+    const r = fold.records.get(rid);
+    if (r?.supersedes) list.push(r.supersedes);
+    for (const o of fold.records.values()) if (o.supersededBy === rid) list.push(o.id);
+    for (const [b, hit] of fold.supersededBullets) if (hit.by === rid) list.push(b);
+    return list;
+  };
+  const queue = preds(id);
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (seen.has(cur)) continue;
+    seen.add(cur);
+    const r = fold.records.get(cur);
+    const own = r ? r.paths : (bulletPaths(cur) ?? []);
+    if (own.length > 0) { for (const p of own) out.add(p); continue; }
+    if (r) queue.push(...preds(cur));
+  }
+  return [...out];
+}
+
+/** The paths a new record superseding `target` takes when its writer names none (see {@link carriedPaths}). Never throws. */
+function pathsFromTarget(root: string, fold: Fold, target: string): string[] {
+  let tags: ReturnType<typeof readMemoryTagsRaw>['entries'] = {};
+  try { tags = readMemoryTagsRaw(root).entries; } catch { tags = {}; }
+  const bulletPaths = (b: string): string[] | undefined => {
+    const t = tags[b];
+    return t && !t.removed ? t.paths : undefined;
+  };
+  const r = fold.records.get(target);
+  if (r) return r.paths.length > 0 ? [...r.paths] : carriedPaths(fold, target, bulletPaths);
+  return [...(bulletPaths(target) ?? [])];
+}
+
 /** The chain of a record, newest first, following `supersedes` (each id visited once, D17). */
 export function chainOf(fold: Fold, id: string): LiveRecord[] {
   const out: LiveRecord[] = [];
@@ -728,6 +774,12 @@ export function writeRecord(root: string, input: WriteInput, opts: { home?: stri
     if (dup) return { action: 'noop', id: dup.id, line: `unchanged: ${dup.id} already holds this (same source)` };
   }
 
+  // A record that takes another's place (a record or a prose bullet) and names no paths keeps the
+  // topic of what it replaced, so `guide` still brings the value up once the old one is gone.
+  const carry = (target: string | undefined): WriteInput => ((input.paths && input.paths.length > 0) || !target
+    ? input
+    : { ...input, paths: pathsFromTarget(root, fold, target) });
+
   const explicit = input.supersedes?.trim();
   if (explicit) {
     const target = fold.records.get(explicit);
@@ -735,7 +787,7 @@ export function writeRecord(root: string, input: WriteInput, opts: { home?: stri
     // Superseding a record already replaced: the new value replaces the current head instead.
     const replaces = head && head.id !== explicit && head.status === 'live' ? head.id : explicit;
     const id = input.id ?? randomRecordId();
-    appendRecordEvent(root, { eid: newEid(), id, ev: 'write', kind: input.kind, text, key, ...base, ...fields(input, scope), supersedes: replaces, ...(!target && input.targetText ? { targetText: input.targetText } : {}), ...(input.because ? { because: input.because } : {}) }, opts);
+    appendRecordEvent(root, { eid: newEid(), id, ev: 'write', kind: input.kind, text, key, ...base, ...fields(carry(replaces), scope), supersedes: replaces, ...(!target && input.targetText ? { targetText: input.targetText } : {}), ...(input.because ? { because: input.because } : {}) }, opts);
     return { action: 'supersede', id, target: replaces, line: `superseded ${replaces} with ${id}` };
   }
 
@@ -749,14 +801,14 @@ export function writeRecord(root: string, input: WriteInput, opts: { home?: stri
     const head = chainHead(fold, twin.superseded.id);
     const replaces = head && head.status === 'live' ? head.id : undefined;
     const id = input.id ?? randomRecordId();
-    appendRecordEvent(root, { eid: newEid(), id, ev: 'write', kind: input.kind, text, key, ...base, ...fields(input, scope), ...(replaces ? { supersedes: replaces, because: input.because ?? `back to an earlier value (${twin.superseded.id})` } : {}) }, opts);
+    appendRecordEvent(root, { eid: newEid(), id, ev: 'write', kind: input.kind, text, key, ...base, ...fields(carry(replaces), scope), ...(replaces ? { supersedes: replaces, because: input.because ?? `back to an earlier value (${twin.superseded.id})` } : {}) }, opts);
     return replaces
       ? { action: 'supersede', id, target: replaces, line: `superseded ${replaces} with ${id} (an earlier value is back)` }
       : { action: 'write', id, line: `wrote ${id}` };
   }
   if (twin.sameKey && (!input.id || input.id !== twin.sameKey.id)) {
     const id = input.id ?? randomRecordId();
-    appendRecordEvent(root, { eid: newEid(), id, ev: 'write', kind: input.kind, text, key, ...base, ...fields(input, scope), supersedes: twin.sameKey.id, because: input.because ?? 'a newer value' }, opts);
+    appendRecordEvent(root, { eid: newEid(), id, ev: 'write', kind: input.kind, text, key, ...base, ...fields(carry(twin.sameKey.id), scope), supersedes: twin.sameKey.id, because: input.because ?? 'a newer value' }, opts);
     return { action: 'supersede', id, target: twin.sameKey.id, line: `superseded ${twin.sameKey.id} with ${id} (same subject, new value)` };
   }
   const id = input.id ?? randomRecordId();
