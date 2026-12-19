@@ -1,5 +1,5 @@
 /**
- * `super end` on a child that left background shells open (owner 2026-12-03, Tilki e387893b:
+ * `super end` on a child that left background shells open (owner 2026-12-03, Acme e387893b:
  * "super end, arka planda kabuk kalmış bir çocukta reddetmek yerine o kabukları kapatıp
  * bitirsin; neyi kapattığını yazsın").
  *

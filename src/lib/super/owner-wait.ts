@@ -5,7 +5,7 @@
  * type a credential (a `secret` card), work through a procedure in another app (a `checklist`),
  * connect an MCP server only he can sign into (an `mcp` card, task mcp-management).
  * A child that leaves one of those open is not done:
- * nothing will move until he acts (Tilki 2026-10-22: a `gcloud auth login` run card sat under a
+ * nothing will move until he acts (Acme 2026-10-22: a `gcloud auth login` run card sat under a
  * "done" row for hours while the agenda said nothing waits on him). CARDS ONLY (owner 2026-10-22):
  * a sign-in asked in plain prose is not read, it is guessed, and the guess was wrong both ways in
  * review; a child asks for what only he can do with a card (the chat surface tells it to).

@@ -2279,7 +2279,7 @@ export async function dropOwed(contextRoot: string, superId: SuperId, id: string
 const ownSendDebt = new Map<string, string>();
 
 // A child's outward action that went through (chat-registry.ts): kept on its row until told.
-// A Super that sends something out ITSELF (an MCP tool it was given; Tilki 2026-11-05: fifteen
+// A Super that sends something out ITSELF (an MCP tool it was given; Acme 2026-11-05: fifteen
 // WhatsApp messages from the Super's own session, none told) owes it at once: one result debt.
 setOutwardSink((sessionId, what, toolUseId) => {
   const own = superKeyOfSession(sessionId);
@@ -5020,7 +5020,7 @@ export async function sendPromisedResult(root: string, p: PromisedResult): Promi
 /** When each super's last turn ended (the 30-minute fallback reads it). In memory. */
 const lastTurnEnd = new Map<string, number>();
 /** When this process started: a super with no turn end seen yet counts its quiet from here, never
- *  from 0 (2026-11-21, this Mac and Tilki: every relaunch told main "has not closed this job" in its
+ *  from 0 (2026-11-21, this Mac and Acme: every relaunch told main "has not closed this job" in its
  *  first second, before the member's cut-off children were even back). */
 let inboxStartedAt = Date.now();
 /** Whose work each super session's running turn is: `owner` (his message), or main's request. */
@@ -5292,7 +5292,7 @@ export async function noteRequestToMain(memberKey: string, requestId: string, no
           : note === 'question' ? `A child of ${title} asks about this job and ${title}'s Super left it twice: ${text}`
             : note === 'unstarted' ? `${title} has not started this job yet: ${text || 'its Super has not come up'}. It stays in its queue.`
             : `${title} has not closed this job; last line: ${text || '(none)'}`;
-  // Told once per job, on the record (a restart never tells it again, Tilki 2026-11-21).
+  // Told once per job, on the record (a restart never tells it again, Acme 2026-11-21).
   const once = (TEAM_SAID_NOTES as readonly string[]).includes(note) ? note as TeamSaidNote : null;
   // Nothing to tell when main gave no such job (or is off): its record is not even written.
   let cur: SuperState;
@@ -5722,7 +5722,7 @@ export const BACKGROUND_WAKE_MS = 60_000;
  * Background work the child still runs and waits on (`openBackground`: the roster minus what it
  * stopped itself, a server or a follow, and a shell silent for BACKGROUND_SILENT_MS). It shows on
  * the child's line (`super state` status `background` until the row is done, the count on every
- * event), and it never holds the child's `done` (owner 2026-12-03, Tilki e387893b: a finished
+ * event), and it never holds the child's `done` (owner 2026-12-03, Acme e387893b: a finished
  * child whose shells were still open was `background` for good, no `done` came and `super end`
  * refused it). A turn that work wakes later is a new turn, and its end a new `done`.
  */

@@ -184,7 +184,7 @@ export function teamJobOwed(j: SuperTeamJob): boolean {
 export function armTeamJobWatches(contextRoot: string, s: Pick<SuperState, 'team' | 'enabled' | 'session'>): void {
   if (!jobWatcher || !s.enabled || !s.session) return;
   // A request job's events come from its member's own Super (team done): its watch only asks
-  // whether the member is still in the AI Team (Tilki 2026-11-21: a deleted member's job read
+  // whether the member is still in the AI Team (Acme 2026-11-21: a deleted member's job read
   // "working" for 16 days). An old record that was never owed an event is read once more, so a
   // job whose member or turn is gone stops reading "running".
   for (const j of s.team) {

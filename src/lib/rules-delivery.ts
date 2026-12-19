@@ -91,7 +91,7 @@ function criticalForm(v: RuleView): string {
 /**
  * The session-start line of one rule: one line each (a hot rule's text rides every turn in full, so
  * not here too); a tagged critical one in full. No rule leaves session start except by its audience:
- * a tagged rule's event may never fire in a session (Tilki: 12 of 37 rules reached no agent).
+ * a tagged rule's event may never fire in a session (Acme: 12 of 37 rules reached no agent).
  */
 function sessionLine(v: RuleView): string {
   if (isTaggedRule(v) && !isAlwaysRule(v) && v.severity === 'critical') return criticalForm(v);

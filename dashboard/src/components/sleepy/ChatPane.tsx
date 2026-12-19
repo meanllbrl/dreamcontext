@@ -1772,7 +1772,7 @@ export function ChatPane({
     // The Super view draws no thinking at all (owner 2026-11-07, "hani nerede?"). What the CLI
     // streams as thinking is a SUMMARY written by another model: it paraphrases the Super's own
     // words and can carry the summarizer's note ("Bu üç blok da Claude'un kendi önceki metni…",
-    // Tilki transcript a4d8d7cb line 832). Shown, it read as the Super's answer while the real
+    // Acme transcript a4d8d7cb line 832). Shown, it read as the Super's answer while the real
     // one was never written. Only the Super's text reaches the owner; the live line says "Thinking".
     if (item.kind === 'thinking') return superView || !item.text; // ThinkingBlock's own null branch
     if (item.kind === 'text') return !item.text && item.done;  // AssistantMessage's null branch

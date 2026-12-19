@@ -59,7 +59,7 @@ export interface MemberCall {
 
 /**
  * The member's call state, judged on the SLOT `super team ask` judges (`getAutomation(slug)`: a
- * same-slug automation wins over the agent, as Tilki's `doctor`), never the composed target:
+ * same-slug automation wins over the agent, as Acme's `doctor`), never the composed target:
  * missing, then turned off, then the RUN approval (a foreign owner first). Throws what
  * `getAutomation` throws; `sayToAgent` turns that into its `say_refused`.
  */

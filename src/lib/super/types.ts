@@ -1740,7 +1740,7 @@ export interface SuperTeamJob {
   concluded?: TeamJobConclusion;
   /** The one-line notes about a request job already told to the super (`noteRequestToMain`: quiet
    *  for 30 minutes, never started, the member off or unapproved). On the record, so a restart
-   *  never tells the same note again (Tilki 2026-11-21: one "has not closed" line per restart). */
+   *  never tells the same note again (Acme 2026-11-21: one "has not closed" line per restart). */
   saidNotes?: TeamSaidNote[];
   /** The newest post of this job's run the super was given (on the chain's first job): every post
    *  reaches it once, whichever event carries it. */
@@ -2119,7 +2119,7 @@ export interface SuperPadItem {
   why?: PadAutoWhy;
   /** A Done line the super closed (`note done --reached`): what is now true FOR HIM, in its words.
    *  Required to close a line tied to a job (pad.ts `padDoneNeedsReached`): a job ending, even a
-   *  clean one, is not his outcome (2026-12-03, Tilki: "Tema ayrı tahta" closed by the super's own
+   *  clean one, is not his outcome (2026-12-03, Acme: "Tema ayrı tahta" closed by the super's own
    *  `note done` while its child had reported it could not be done, and the super later blamed the
    *  system). Kept only on a Done line: a line that leaves Done loses it. */
   reached?: string;

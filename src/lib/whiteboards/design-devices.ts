@@ -1,6 +1,6 @@
 /**
  * Blocker 11: a screen's desktop and tablet layouts belong to ONE frame, not to separate masters.
- * Tilki drew them as twins by name (`ekran-p-gun-bireysel` and `ekran-d-gun-bireysel`); `fold`
+ * Acme drew them as twins by name (`ekran-p-gun-bireysel` and `ekran-d-gun-bireysel`); `fold`
  * marks each desktop/tablet twin as a device layout of its phone screen (`device: { of, size }`),
  * so the flow shows one frame with device pills. Only a mark is added; `unfold` removes it.
  */

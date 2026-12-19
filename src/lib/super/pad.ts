@@ -114,7 +114,7 @@ export function unlinkIfJobOver<T extends Pick<SuperPadItem, 'section' | 'for' |
 
 /** The super may close this line (`note done`, `note status done`) only by saying what is now
  *  true for him (`--reached`): it is tied to a job, and a job ending, even a clean one, is not the
- *  owner's outcome (2026-12-03, Tilki: a child reported "it cannot be done", the super closed its
+ *  owner's outcome (2026-12-03, Acme: a child reported "it cannot be done", the super closed its
  *  line with the job in one breath). A line already Done needs nothing. Pure. */
 export function padDoneNeedsReached(p: Pick<SuperPadItem, 'section' | 'for'>): boolean {
   return p.section !== 'done' && !!p.for;
