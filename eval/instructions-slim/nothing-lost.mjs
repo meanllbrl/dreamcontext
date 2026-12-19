@@ -3,7 +3,7 @@
  * nothing-lost.mjs: prove every rule and fact removed from an instruction file
  * still exists in a file the reader can reach.
  *
- *   node eval/instructions-slim/nothing-lost.mjs --target skill|sleep-agents|agents|briefings|events|hook [--strict] [--root <dir>] [--render <dir>]
+ *   node eval/instructions-slim/nothing-lost.mjs --target skill|skills|sleep-agents|agents|briefings|events|hook [--strict] [--root <dir>] [--render <dir>]
  *
  * `events` and `hook` (talimat-yuku K1) compare RENDERED text, not source: the base tree's
  * compose-turn render frozen into the baseline as `render.<part>.txt` (scripts/prompt-load/
@@ -96,7 +96,8 @@ function targetGroups(target, root, verified, render) {
     return [{ baseline: 'SKILL.md', homes: ['skill/SKILL.md', ...refs, 'skill-agent-core/SKILL.md'] }];
   }
   if (target === 'sleep-agents') {
-    return ['sleep-tasks', 'sleep-product', 'sleep-state'].map((name) => ({
+    return ['sleep-tasks', 'sleep-product', 'sleep-state', 'sleep-coordinator', 'sleep-learn']
+      .filter((name) => verified.has(`${name}.md`)).map((name) => ({
       baseline: `${name}.md`,
       homes: [`agents/${name}.md`, ...SLEEP_SHARED_HOMES],
     }));
@@ -125,7 +126,30 @@ function targetGroups(target, root, verified, render) {
       { baseline: 'agent-core-SKILL.md', homes: ['skill-agent-core/SKILL.md', 'src/lib/agent-guidance.ts'] },
     ];
   }
-  throw new UsageError('--target must be `skill`, `sleep-agents`, `agents`, `briefings`, `events` or `hook`');
+  if (target === 'skills') {
+    // Every product skill but the main one (skill-denetimi 2026-12): a unit dropped from a
+    // SKILL.md may live in that skill's own reference files or, for the agent-core skill, in the
+    // main skill.
+    const mdIn = (dir) => {
+      const out = [];
+      const walk = (rel) => {
+        const abs = join(root, rel);
+        if (!existsSync(abs)) return;
+        for (const e of readdirSync(abs, { withFileTypes: true })) {
+          const r = `${rel}/${e.name}`;
+          if (e.isDirectory() && e.name !== 'template' && e.name !== 'node_modules') walk(r);
+          else if (e.isFile() && e.name.endsWith('.md') && r !== `${dir}/SKILL.md`) out.push(r);
+        }
+      };
+      walk(dir);
+      return out.sort();
+    };
+    return [...verified].filter((n) => n.startsWith('skill-') && n.endsWith('.SKILL.md')).sort().map((n) => {
+      const dir = n.slice(0, -'.SKILL.md'.length);
+      return { baseline: n, homes: [`${dir}/SKILL.md`, ...mdIn(dir)] };
+    });
+  }
+  throw new UsageError('--target must be `skill`, `skills`, `sleep-agents`, `agents`, `briefings`, `events` or `hook`');
 }
 
 /** A SKILL.md's frontmatter `description:` as one line ('' when it has none). */
@@ -151,8 +175,8 @@ function parseArgs(argv) {
       opts.root = resolve(value);
     } else throw new UsageError(`Unknown argument: ${arg}`);
   }
-  if (!['skill', 'sleep-agents', 'agents', 'briefings', 'events', 'hook'].includes(opts.target)) {
-    throw new UsageError('--target must be `skill`, `sleep-agents`, `agents`, `briefings`, `events` or `hook`');
+  if (!['skill', 'skills', 'sleep-agents', 'agents', 'briefings', 'events', 'hook'].includes(opts.target)) {
+    throw new UsageError('--target must be `skill`, `skills`, `sleep-agents`, `agents`, `briefings`, `events` or `hook`');
   }
   opts.render ??= join(opts.root, 'tmp', 'prompt-load', 'current');
   return opts;
