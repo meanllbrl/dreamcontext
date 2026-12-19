@@ -660,6 +660,7 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
       ...(askSpec && askSpec.ok ? { ask: askSpec.spec } : {}),
       ...(isAsk ? cleanAskStep(q.step) : {}),
       ...(isRequest && sanitizeOutward(q.outward) ? { outward: sanitizeOutward(q.outward)! } : {}),
+      ...(isRequest && finite(q.outwardUsed) !== undefined ? { outwardUsed: q.outwardUsed as number } : {}),
       ...(read.length ? { read } : {}),
       ...(text ? { text } : {}),
       ...(isNote && q.ownerAsked === true ? { ownerAsked: true as const } : {}),

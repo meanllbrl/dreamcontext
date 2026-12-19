@@ -56,13 +56,16 @@ export function SuperQuestionCard({ ask, session }: {
       remote={view.remote}
       reads={item.kind === 'ask' ? view.readsOf?.(item) : undefined}
       behind={view.behind}
+      record={view.record}
     />
   );
 }
 
-function OpenQuestion({ item, superSession, child, remote, reads, behind }: {
+function OpenQuestion({ item, superSession, child, remote, reads, behind, record }: {
   item: SuperQueueItem;
   behind?: readonly { id: string; name: string }[];
+  /** The record its items are answered in (`recordOf`); absent = main's. */
+  record?: string;
   superSession: ChatSession;
   child: ChatSession | undefined;
   remote?: SuperRemoteQuestions;
@@ -76,7 +79,62 @@ function OpenQuestion({ item, superSession, child, remote, reads, behind }: {
     const perm = remote?.permissionOf?.(item.id) ?? null;
     return perm && remote?.answerPermission ? <RemotePermission item={item} perm={perm} answer={remote.answerPermission} /> : null;
   }
+  // A step card (K4): his pick goes through the owner-answer route, which records it on the card
+  // as HIS (the owner key proves the window); a text in the chat could be anyone's and grants nothing.
+  if (item.kind === 'ask' && item.step) return <StepAsk item={item} record={record ?? MAIN_RECORD} superSession={superSession} reads={reads} behind={behind} />;
   return <OpenAsk item={item} superSession={superSession} child={child} remote={remote} reads={reads} behind={behind} />;
+}
+
+/**
+ * The Super's step card (`super ask --step`, K4): the same card every question gets, its answer sent
+ * through the owner-answer route (`useOwnerAnswer`, via `chat`), where the server records an
+ * approval only for an exact pick of its first option. A note beside the pick is a condition and
+ * travels with it, so it never approves. A window without the owner key (a plain browser) sends
+ * his answer as text instead: the Super reads it, and the card grants nothing.
+ */
+function StepAsk({ item, record, superSession, reads, behind }: {
+  item: SuperQueueItem;
+  record: string;
+  superSession: ChatSession;
+  reads?: SurveyRead[];
+  behind?: readonly { id: string; name: string }[];
+}) {
+  const answer = useOwnerAnswer(record, item, 'chat');
+  const [attempt, setAttempt] = useState(0);
+  const [lastText, setLastText] = useState<string | null>(null);
+  // Refused (not the "answered elsewhere" one): the card comes back answerable, or, with no owner
+  // key here, his answer goes as text so it is never lost.
+  useEffect(() => {
+    if (!answer.note || answer.note === 'owner.answer.answered') return;
+    if (answer.fallback && lastText) { sendToSuper(superSession, lastText); return; }
+    setAttempt((a) => a + 1);
+  }, [answer.note, answer.fallback, lastText, superSession]);
+  const pending = askPendingOf(item);
+  const host: SurveyHost = {
+    answerQuestion: (_requestId, questions, picked, notes) => {
+      const answers: Record<string, string> = {};
+      for (const q of questions) {
+        const pick = picked[q.question]?.trim() || '';
+        const note = notes?.[q.question]?.trim();
+        answers[q.question] = [pick, note].filter(Boolean).join(' - ') || '(no answer)';
+      }
+      setLastText(superAnswerText(item, questions, picked, notes));
+      answer.submit({ kind: 'question', answers });
+      return true;
+    },
+    answer: (_requestId, opts) => {
+      const text = opts.message === ALREADY_ANSWERED_MESSAGE ? superAlreadyText(item) : superUnclearText(item, opts.message ?? '');
+      setLastText(text);
+      answer.submit({ kind: 'ask', text: opts.message || 'Unclear, ask again.' });
+      return true;
+    },
+  };
+  return (
+    <div data-testid="super-question-card" data-state="open" data-item={item.id} data-kind={item.kind} data-step="true">
+      <SurveyCard key={`${item.id}:${attempt}`} item={pending} session={host} reads={reads} draftKey={superItemDraftKey(item.id)} notSent={!!answer.note && !answer.fallback && answer.note !== 'owner.answer.answered'} />
+      <BehindLine item={item} behind={behind} />
+    </div>
+  );
 }
 
 /**

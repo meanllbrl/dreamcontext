@@ -67,7 +67,7 @@ import {
   closeByMarks, cutGist, decideOwed, dropDebt, mergeSent, openDebts, openMessageDebt, openResultDebt, owedClock, owedForMessage, owedRef, owedStillOpen, replyMarkRefs, noteSaid, saidHead, stampOwedSince,
   type OwedEnd,
 } from './owed.js';
-import { recordStepPick } from './step-card.js';
+import { recordStepWords } from './step-card.js';
 import { requestOutwardLine } from './outward.js';
 import {
   MAIN_CLOSED_GRACE_MS, childWorktree, dropSuperIndex, isSuperChild, keyOfRef, superHasOpenMainRequest, listMemberSupers, memberOfSuperId, okMember, parseSuperKey, primeSuperIndex, readSuperState, superEntry, superIdOfMember, superKey, superOfChild, superOfEnded, superOfSession,
@@ -1587,6 +1587,10 @@ function ownerLanguageOf(key: string, state: SuperState): OwnerLanguage | null {
   const k = keyOf(key);
   return ownerLanguageRule(rootOf(k)) ?? ownerLanguages.get(k) ?? state.ownerLanguage ?? languageOfKey(k);
 }
+/** His language for a line the server writes onto a card of this Super's (a step card, K4). */
+export function superLanguageOf(root: string, superId: SuperId, state: SuperState): OwnerLanguage | null {
+  return ownerLanguageOf(superKey(root, superId), state);
+}
 
 /** The Super Agent escalated a question to the owner in the turn now running (`super queue
  *  ask`). That turn's end is no separate ping: the queue head already raised the ONE alarm. */
@@ -2007,6 +2011,18 @@ export function superAsksBeside(sessionId: string, abouts: readonly AgendaAbout[
   return questionsBeside(s, abouts).map((q) => q.id);
 }
 
+/** The open questions his own words speak to, for a step card (K4): the ones his message is
+ *  written about (a Telegram reply to the card, an agenda line's "write about this"), else every
+ *  question open beside it. `recordStepWords` acts only when that is exactly one. Main's chat only. */
+export function superStepTargets(sessionId: string, abouts: readonly AgendaAbout[] = []): string[] {
+  const root = superKeyOfSession(sessionId);
+  if (!root || idOf(keyOf(root)) !== 'main') return [];
+  const s = lastStates.get(keyOf(root));
+  if (!s || !s.enabled || s.session !== sessionId) return [];
+  const named = asksAnswered(s, abouts);
+  return named.length ? named : questionsBeside(s, abouts).map((q) => q.id);
+}
+
 // ─── The owed ledger: what opens and closes it from outside the pump ─────────────
 
 /** His message, without its reference headers and page block: what a `msg` debt's gist says. */
@@ -2060,7 +2076,12 @@ export function ownerGist(text: string, lang: OwnerLanguage | null = null): stri
  * The owner's message was WRITTEN into a Super session (typed, phone, dock, a card answer; never a
  * slash command): one `msg` debt, closed only by a section under its ref (or a part ref).
  */
-export function superOwnerOwes(sessionId: string, text: string, now = Date.now(), tgRef?: string | null, pictures: readonly string[] = [], asks: readonly string[] = []): Promise<void> {
+export function superOwnerOwes(
+  sessionId: string, text: string, now = Date.now(), tgRef?: string | null, pictures: readonly string[] = [], asks: readonly string[] = [],
+  /** His OWN words, proven by the server (`superOwnerWordsOf`), with the questions they speak to
+   *  (`superStepTargets`): only these may approve or refuse a step card (K4). Null: no proof. */
+  stepWords: { targets: readonly string[] } | null = null,
+): Promise<void> {
   const root = superKeyOfSession(sessionId);
   if (!root || typeof text !== 'string' || !text.trim() || text.startsWith('/')) return Promise.resolve();
   // "Unclear? Ask again" / "Already answered": the Super answers it with a new card or by acting,
@@ -2079,9 +2100,10 @@ export function superOwnerOwes(sessionId: string, text: string, now = Date.now()
     // His questions open beside it (`superAsksBeside`): the Super decides on each before this closes.
     const open = asks.filter((id) => s.queue.some((q) => q.id === id && q.state !== 'done'));
     if (open.length) d.asks = [...new Set(open)].slice(0, 20);
-    // K4: his answer to a step card (the Mac card and Telegram write it as his message) is recorded
-    // on the card itself, the one thing `--outward … --card` reads.
-    recordStepPick(s, text, now);
+    // K4: his plain yes / no in his own proven words is recorded on a step card here, once, at
+    // intake (never derived later, never from a card answer's text, which any window send can forge:
+    // a card pick is recorded by the surface that proved it, answer.ts).
+    if (stepWords && !text.trimStart().startsWith('[super answer]')) recordStepWords(s, d.gist ?? '', stepWords.targets, ref, now);
   }));
 }
 

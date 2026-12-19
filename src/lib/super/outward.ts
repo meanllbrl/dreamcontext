@@ -320,21 +320,6 @@ export function ruleCovers(step: string, ruleWords: string, _stagingHost: string
   return { ok: true };
 }
 
-/** Shipping or approving words (K4, folded): "canlıya al", "yayınla", "onaylıyorum", "onay veriyorum". */
-const SHIP_VERB_RE = /(?<![a-z0-9])(?:canliya\s+(?:al|cik|cikar|gec)\w*|yayinla\w*|onayl\w*|onay\s+ver\w*|ship\w*|approve\w*)(?![a-z0-9])/;
-/** The same said NOT to happen: "yayınlama", "onaylamıyorum", "canlıya alma", "don't ship". */
-const SHIP_NEG_RE = /(?<![a-z0-9])(?:yayinlam\w*|onaylam\w*|canliya\s+(?:alma|cikma|cikarma|gecme)\w*|onay\s+verme\w*|(?:do not|don't|dont|never|no)\s+(?:ship|approve)\w*)(?![a-z0-9])/g;
-
-/** His words name this PR's merge (D13, K4): a merge verb, or the PR's own number beside a
- *  ship or approval verb ("3075'i canlıya al", "#3075 onaylıyorum"). A yes with no number names
- *  nothing: that is a step card's (`cardCovers`), never a message's. */
-function namesMerge(words: string, pr: number): boolean {
-  const w = withoutNegatedMerge(fold(words));
-  if (MERGE_VERB_RE.test(w)) return true;
-  const ship = w.replace(SHIP_NEG_RE, ' ');
-  return new RegExp(`(?<![0-9])#?${pr}(?![0-9])`).test(ship) && SHIP_VERB_RE.test(ship);
-}
-
 /** May his message with these words grant this step (S2 for `msg`, D13)? Pure. A message never
  *  grants `--admin`: only his tap on a step card does (K4). */
 export function messageCovers(step: string, words: string | null): GrantVerdict {
@@ -347,7 +332,9 @@ export function messageCovers(step: string, words: string | null): GrantVerdict 
   if (CARD_MERGE_RE.exec(step.trim())?.[4]) return out('a merge with --admin is granted only by his tap on a step card that shows that exact command (`super ask --step "<command>"`), never by a message');
   const merge = mergeOf(step, MERGE_STEP_RE);
   if (!merge) return out('a merge is granted only as `gh pr merge <n> --squash|--merge|--rebase [--delete-branch]`');
-  if (!words || !namesMerge(words, merge.pr)) return out('his message does not name merging (or this PR\'s number with "canlıya al", "yayınla" or "onayla"): open a step card instead, `super ask --step "<command>"`');
+  // A yes, "canlıya al" or "onayla" names no merge: that is a step card's (`super ask --step`), never
+  // a word the gate guesses (K4 round 2: a question or a condition read as an approval).
+  if (!words || !MERGE_VERB_RE.test(withoutNegatedMerge(fold(words)))) return out('his message does not name merging: open a step card instead, `super ask --step "<command>"`');
   return { ok: true, merge };
 }
 

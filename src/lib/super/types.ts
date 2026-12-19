@@ -1148,6 +1148,9 @@ export interface SuperQueueItem {
   /** A `request` that carries an outward step the owner approved (`team ask --outward`, K4): the
    *  member passes it on to the child that runs it (`delegate --for <item> --outward`). */
   outward?: OutwardGrant;
+  /** When a child of the member took that step (`delegate --for <item> --outward`): one request,
+   *  one child (K4). */
+  outwardUsed?: number;
   /** Process exits that ended a turn carrying it (server-only, plan r4 D10). */
   exits?: number;
   /** An `ended` item's record of the child's last brief (who and when are `sessionId` and
