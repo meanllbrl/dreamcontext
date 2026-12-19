@@ -555,6 +555,35 @@ export function urlInRepo(url: string | null | undefined, owner: string, repo: s
  * {@link bodyToIssueBody}. Idempotent — strips any stray block from `prose`
  * first so re-pushes never stack duplicate blocks.
  */
+/** Marks an issue whose prose was capped to fit GitHub: its prose never reads back over the local file. */
+export const CAPPED_BODY_MARKER = '<!-- dc:capped-body -->';
+
+/** True when this issue prose is a capped copy (the full text lives only in the local task file). */
+export function isCappedIssueProse(prose: string): boolean {
+  return prose.includes(CAPPED_BODY_MARKER);
+}
+
+/**
+ * The task's prose cut to `budget` chars for a GitHub issue, never the task itself (task files are
+ * never split to fit a limit): cut at a line end, an open code fence closed, then a footer that
+ * carries {@link CAPPED_BODY_MARKER} and names the full local file.
+ */
+export function capIssueProse(prose: string, budget: number, localPath: string): string {
+  const footer = (shown: number) =>
+    `\n\n---\n${CAPPED_BODY_MARKER}\n_This task is longer than a GitHub issue allows: ${shown} of ${prose.length} characters shown. ` +
+    `The full text is in the brain: \`${localPath}\`._`;
+  const room = Math.max(0, budget - footer(prose.length).length - 8);
+  let cut = prose.slice(0, room);
+  const lineEnd = cut.lastIndexOf('\n');
+  if (lineEnd > room * 0.8) cut = cut.slice(0, lineEnd);
+  // A cut between a surrogate pair would leave half a character.
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
+  cut = cut.trimEnd();
+  const fences = cut.split('\n').filter((l) => /^\s*(```|~~~)/.test(l)).length;
+  if (fences % 2 === 1) cut += '\n```';
+  return cut + footer(cut.length);
+}
+
 export function composeIssueBody(
   prose: string,
   start: string | null | undefined,

@@ -1080,6 +1080,18 @@ export class SyncLedger {
   }
 
   /**
+   * Drop a slug's create/push ops whose task file is gone: they can never replay, and kept
+   * they hold the queue's "waiting since" date forever. Delete ops stay: they carry the
+   * remoteId and close the remote item on their own.
+   */
+  dropWritesForMissing(slug: string): void {
+    const all = this.readQueue();
+    const queue = all.filter((q) => !(q.slug === slug && q.kind !== 'delete'));
+    if (queue.length === all.length) return;
+    this.writeLedger(this.queuePath, queue);
+  }
+
+  /**
    * Reset the ledger for a LIST MIGRATION: back up the committed id-map,
    * then drop map + sync state + queue so the next sync recreates every
    * local task in the new container. Mirror files are untouched.

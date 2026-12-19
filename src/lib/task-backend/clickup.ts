@@ -864,7 +864,11 @@ export class ClickUpTaskBackend extends LocalTaskBackend {
     bootstrap = false,
   ): Promise<void> {
     const path = this.taskPath(slug);
-    if (!existsSync(path)) return;
+    if (!existsSync(path)) {
+      // The task file is gone (deleted or renamed away): its queued writes can never replay.
+      this.ledger.dropWritesForMissing(slug);
+      return;
+    }
     const task = (await super.get(slug))!;
     const enqueueCutoff = this.nowMs();
 

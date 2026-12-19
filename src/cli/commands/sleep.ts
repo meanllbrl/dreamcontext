@@ -883,7 +883,7 @@ export async function runPostSleepTaskSync(root: string): Promise<void> {
         // The task synced, but assignment silently failing is exactly the
         // class of bug we refuse to bury — surface every one.
         if (report.warnings.length > 0) {
-          warn(`Task sync: ${report.warnings.length} assignment warning(s):`);
+          warn(`Task sync: ${report.warnings.length} warning(s):`);
           for (const w of report.warnings) warn(`  ${w}`);
         }
       }
