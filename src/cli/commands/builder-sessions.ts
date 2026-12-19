@@ -815,6 +815,8 @@ export interface TestOptions {
   wave?: string; related?: string[]; failed?: boolean; also?: string[]; fresh?: boolean; wideRelated?: boolean;
   /** Set when a central file left --related: the path guards are still read from every changed file. */
   guardFrom?: string[];
+  /** Set with guardFrom: the tests that import the central file directly, run by name. */
+  hubTests?: string[];
   /** `--merge <rev|range…>`: check only what these merges changed (lib/builder-test.ts mergeScope). */
   merge?: string[];
   /** Set from --merge: packages type-checked for what the merges brought, with no test run of their own. */
@@ -848,8 +850,8 @@ const RELATED_TEST_CEILING = 1500;
  * the suite (a central file: a route table, a policy, a store) leaves --related and its DIRECT
  * tests run by name instead, with the path guards of every changed file: refusing the whole run
  * left it to the lead to name them with --also, and a hub's guards went unrun (the phone route
- * table, 2026-12-19). Refused, as before, only when no single file is the hub or its direct tests
- * are themselves nearly the suite.
+ * table, 2026-12-19). Refused, as before, when no single file is the hub, or a hub has no direct
+ * test or nearly the suite of them.
  */
 function narrowWideRelated(deps: SessionDeps, opts: TestOptions): TestOptions {
   const root = deps.root();
@@ -864,7 +866,8 @@ function narrowWideRelated(deps: SessionDeps, opts: TestOptions): TestOptions {
     const alone = t.related.filter((file) => (countRelatedTests(cwd, [file], RELATED_FILE_CEILING) ?? 0) > RELATED_FILE_CEILING);
     if (alone.length === 0) refuseWideRelated(root, { tsc: [], tests: [t] });
     const direct = directTestImporters(cwd, alone);
-    if (direct === null || direct.length > RELATED_FILE_CEILING) refuseWideRelated(root, { tsc: [], tests: [t] });
+    // No direct test at all: nothing would check the hub, so refuse as before (never a quiet GREEN).
+    if (direct === null || direct.length === 0 || direct.length > RELATED_FILE_CEILING) refuseWideRelated(root, { tsc: [], tests: [t] });
     hubs.push(...alone.map((f) => (t.pkg === '.' ? f : `${t.pkg}/${f}`)));
   }
   if (hubs.length === 0) return opts;
@@ -875,7 +878,7 @@ function narrowWideRelated(deps: SessionDeps, opts: TestOptions): TestOptions {
   return {
     ...opts,
     related: rest,
-    also: [...new Set([...(opts.also ?? []), ...direct])],
+    hubTests: direct,
     tscOnly: [...new Set([...(opts.tscOnly ?? []), ...planChecks(root, hubs).tsc])],
     guardFrom: related,
   };
@@ -957,7 +960,7 @@ async function builderTestWave(deps: SessionDeps, slug: string, wave: TestWave, 
   const sp = statePath(dir, wave);
   const state = readTestState(sp, wave);
   const related = normalizeOwns(root, opts.related ?? []);
-  const also = normalizeOwns(root, opts.also ?? []);
+  const also = normalizeOwns(root, [...(opts.also ?? []), ...(opts.hubTests ?? [])]);
   if (!opts.failed && related.length === 0 && also.length === 0 && (opts.tscOnly?.length ?? 0) === 0 && (opts.guardFrom?.length ?? 0) === 0) throw new BuilderInputError('give --related <changed files...> (and/or --also <test files>), or --failed');
 
   markPhase(root, wave === 'final' ? 'end' : `w${wave}`, slug, deps.now());
@@ -1134,7 +1137,7 @@ const codeFile = (p: string) => /\.[cm]?[jt]sx?$/.test(p);
  * related scope of whatever changed since its green tree. {@link judgeSuiteRun} decides the end
  * state. Exit: 0 green, 1 still red, 3 incomplete or nothing to rerun, 5 build first.
  */
-export async function builderTestRecords(deps: SessionDeps, opts: { related?: string[]; also?: string[]; fresh?: boolean; onlyRed?: boolean; guardFrom?: string[] }): Promise<number> {
+export async function builderTestRecords(deps: SessionDeps, opts: { related?: string[]; also?: string[]; fresh?: boolean; onlyRed?: boolean; guardFrom?: string[]; hubTests?: string[] }): Promise<number> {
   const top = recordToplevel(deps.root());
   const branch = branchOf(top);
   const records = suiteRecordsHere(top, branch).filter((r) => !opts.onlyRed || r.state === 'red');
@@ -1173,7 +1176,7 @@ export async function builderTestRecords(deps: SessionDeps, opts: { related?: st
     for (const f of gone) deps.print(`${name}: ${f} is deleted since the red, listed as such`);
     // Guard tests that read a changed file by path (any file, not only code: a briefing, a CSS file).
     const changedNow = [...new Set([...diff.filter((d) => d.status !== 'D').map((d) => d.path), ...extraRelated, ...normalizeOwns(top, opts.guardFrom ?? [])])];
-    const guards = inSuite(top, addPathGuards(top, { tsc: [], tests: [] }, changedNow), r.config);
+    const guards = inSuite(top, [...addPathGuards(top, { tsc: [], tests: [] }, changedNow), ...normalizeOwns(top, opts.hubTests ?? [])], r.config);
     const explicit = [...new Set([...r.files.filter((f) => !gone.includes(f)), ...cli, ...guards, ...extraAlso])].sort();
     // The build is judged on the tree this rerun starts from, and held to its bytes to the end.
     const proof = cli.length > 0 && distGateApplies(top, r.config) ? distProof(top, now) : null;

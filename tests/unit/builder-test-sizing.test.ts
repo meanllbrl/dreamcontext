@@ -79,6 +79,14 @@ describe('builder test sizes --related before it runs (OR-1)', () => {
     expect(related).not.toContain('src/deep.ts');
   });
 
+  it('a hub with no direct test is still refused, never a quiet GREEN', async () => {
+    writeFileSync(join(root, 'src/deep.ts'), 'export const deep = 1;\n');
+    writeFileSync(join(root, 'src/hub.ts'), "import { deep } from './deep';\nexport const hub = deep;\n");
+    git(root, 'add', '-A');
+    await expect(builderTest(deps(), 'demo', { wave: '1', related: ['src/deep.ts'] })).rejects.toThrow(/Nothing was run/);
+    expect(checks).toEqual([]);
+  });
+
   it('a small related set runs as before', async () => {
     await builderTest(deps(), 'demo', { wave: '1', related: ['src/leaf.ts'] });
     expect(checks.some((a) => a[0] === 'tsc')).toBe(true);
