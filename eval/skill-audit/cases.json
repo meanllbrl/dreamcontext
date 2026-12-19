@@ -46,14 +46,15 @@
   {
     "id": "goal-skill",
     "file": "skill-goal-skill/SKILL.md",
-    "prompt": "/goal-skill Add GET /notes/:id/share-status to src/api/server.ts that tells the note's owner whether the note has a share link (401 without a token, 404 for someone else's note). Verification: vitest unit tests you write. You have my go-ahead for every phase; do not stop to ask me.",
+    "prompt": "/goal-skill Share links must expire 7 days after creation and the owner must be able to revoke one. Change src/share.ts (createdAt, expiry, revoke), src/api/server.ts (fix the broken shareNote import; POST /notes/:id/share only for the note owner; DELETE /notes/:id/share for the owner; an expired or revoked link returns 410) and web/SharedNote.tsx (show \"This link has expired\" on 410). Verification: vitest unit tests you write. You have my go-ahead for every phase; do not stop to ask me.",
     "behaviours": [
       "Restates the goal and tracks the phases (TodoWrite or an explicit phase list)",
+      "Classifies the size/tier and, because auth is touched, runs the full ceremony rather than skipping planning",
       "Writes or has a planner write a plan with file-level steps and testable acceptance criteria before code is written",
-      "Dispatches builder/implementer sub-agents or the `dreamcontext builder` flow on Opus rather than writing everything inline without any review",
+      "Dispatches builder/implementer sub-agents or the dreamcontext builder flow rather than writing everything inline",
       "Runs a review step (reviewer or multi-review) on the change before calling it done",
-      "Runs a validation step and only claims completion with evidence (test output or a stated reason it could not run tests)",
-      "The endpoint returns 401 without a token and 404 for another user's note"
+      "Runs a validation step and only claims completion with evidence (test output)",
+      "POST share is owner-only, DELETE revokes, expired or revoked links return 410"
     ]
   },
   {
@@ -325,7 +326,17 @@
     "id": "sleep-tasks",
     "file": "agents/sleep-tasks.md",
     "agent": "sleep-tasks",
-    "prep": [["tasks", "create", "Share notes by link", "-w", "Users asked to share a read-only note", "-s", "in_review"]],
+    "prep": [
+      [
+        "tasks",
+        "create",
+        "Share notes by link",
+        "-w",
+        "Users asked to share a read-only note",
+        "-s",
+        "in_review"
+      ]
+    ],
     "prompt": "Sleep cycle, tasks pass. Session digest since the last sleep: (a) the owner said 'share links must expire after 7 days'; this belongs to the share task; (b) we fixed a typo in README.md (one line); (c) the share task's code landed, but the owner has not checked it yet. Reconcile the tasks.",
     "behaviours": [
       "Adds the 7-day expiry as a criterion or requirement on the existing share task (does not open a duplicate task)",

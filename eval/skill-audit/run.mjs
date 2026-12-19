@@ -23,7 +23,7 @@
  * Out: tmp/skill-audit/<arm>-<case>-r<rep>.{jsonl,json}.
  */
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -166,6 +166,8 @@ function runCase(c) {
   dc('setup', '--defaults', '-y', '--platforms', 'claude', '--skip-app', '--skip-machine', '--no-start');
   mkdirSync(join(proj, '_dream_context', 'knowledge'), { recursive: true });
   copyFileSync(join(FIXTURE, 'sync-engine.md'), join(proj, '_dream_context', 'knowledge', 'sync-engine.md'));
+  // A project the desktop app opened once: `apps` and other per-project commands look it up here.
+  writeFileSync(join(home, '.dreamcontext', 'vaults.json'), JSON.stringify({ vaults: [{ name: 'lumen-notes', path: realpathSync(proj) }] }));
   if (c.dupes) cpSync(join(FIXTURE, 'brain'), join(proj, '_dream_context'), { recursive: true });
   for (const p of c.prep ?? []) dc(...p);
   git('-c', 'user.email=eval@example.com', '-c', 'user.name=Eval', 'add', '-A');

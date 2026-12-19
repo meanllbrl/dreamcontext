@@ -37,7 +37,7 @@ Execute the **validation method recorded in the task** and return a verdict with
   reruns the red files a full run left, exits 0 with "nothing open" when the record is closed
   green on this code, and that closed green record (red tree, green tree, both logs) is the
   evidence. Report exact command and the pass/fail summary. Pre-existing
-  unrelated failures: identify them explicitly (e.g. by stashing or by file), and judge
+  unrelated failures: identify them explicitly (by file, or by running the check in a scratch worktree at the base commit; never `git stash`, whose stack every worktree shares), and judge
   the goal's criteria — don't let unrelated noise mask a real regression you caused.
 - **Manual checklist**: walk each checklist item, perform the observable check, and report
   per-item PASS/FAIL with what you observed.
