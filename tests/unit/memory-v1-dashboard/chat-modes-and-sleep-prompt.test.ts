@@ -45,10 +45,10 @@ const V1_PROMPT =
 describe('chat-mode rows on both memories', () => {
   it('V1 shows 8a99127b4\'s versions, V2 the current ones', () => {
     expect(CHAT_MODE_ROWS_V1.map((r) => [r.id, r.version])).toEqual([
-      ['basic', '1.0'], ['plan', '2.5'], ['develop', '2.0'], ['train', '0.1'],
+      ['basic', '1.0'], ['plan', '2.6'], ['develop', '2.0'], ['train', '0.1'],
     ]);
     expect(CHAT_MODE_ROWS.map((r) => [r.id, r.version])).toEqual([
-      ['basic', '1.0'], ['plan', '2.6'], ['develop', '2.1'], ['train', '0.2'],
+      ['basic', '1.0'], ['plan', '2.7'], ['develop', '2.1'], ['train', '0.2'],
     ]);
   });
 
@@ -60,9 +60,9 @@ describe('chat-mode rows on both memories', () => {
   it('the pickers choose by version; the old one-argument call stays V2', () => {
     expect(chatModeRows(1)).toBe(CHAT_MODE_ROWS_V1);
     expect(chatModeRows(2)).toBe(CHAT_MODE_ROWS);
-    expect(chatModeRow('plan', 1).version).toBe('2.5');
-    expect(chatModeRow('plan', 2).version).toBe('2.6');
-    expect(chatModeRow('plan').version).toBe('2.6');
+    expect(chatModeRow('plan', 1).version).toBe('2.6');
+    expect(chatModeRow('plan', 2).version).toBe('2.7');
+    expect(chatModeRow('plan').version).toBe('2.7');
     expect(chatModeRow('nope' as never, 1).id).toBe('basic');
   });
 });

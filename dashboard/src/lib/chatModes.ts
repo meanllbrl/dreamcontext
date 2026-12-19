@@ -77,7 +77,7 @@ export const CHAT_MODE_ROWS: readonly ChatModeRow[] = [
 
 /**
  * Memory V1 (plan hafiza-v2-ayar): 8a99127b4's rows. V2 bumped the briefed modes' versions when
- * their briefs gained the memory write line; a V1 project's briefs are 8a99127b4's, so its menu
+ * their briefs gained the memory write line; a V1 project's briefs are 8a99127b4's (plus talimat-yuku D2d: Planner 2.6), so its menu
  * shows 8a99127b4's versions. Same ids, names, insights and order as {@link CHAT_MODE_ROWS}.
  * Mirrors the server's V1 brief text pinned in src/lib/memory-v1/chat-modes-text.ts.
  */
