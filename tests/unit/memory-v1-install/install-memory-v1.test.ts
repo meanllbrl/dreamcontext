@@ -174,6 +174,8 @@ describe('a fresh V1 install equals 8a99127b4 (criterion 1)', () => {
       'skill-goal-skill/SKILL.md', 'skill-image-generation-craft/SKILL.md', 'skill-multi-review/SKILL.md',
       'skill-patterns/SKILL.md', 'skill-sync/SKILL.md', 'skill-video-ffmpeg/SKILL.md', 'skill-video-remotion/SKILL.md',
       'skill-video-watching/SKILL.md',
+      // skill-denetimi-devam: one music level under the voice, no memory text.
+      'skill-video-edit-patterns/references/kinetic-typography.md',
     ]) v2Only.add(f);
     const overlayRel = (f: string): string => (f.startsWith('src/templates/') ? `templates/${f.slice('src/templates/'.length)}` : f);
     const v1Bytes = (f: string): string => execFileSync('git', ['-C', ROOT, 'show', `${V1_COMMIT}:${f}`], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] });

@@ -47,7 +47,7 @@ describe('agents/sleep-coordinator.md: the protocol the bar cannot enforce', () 
   });
 
   it.each([
-    ['the model', 'A **sub-task** (`parent_task`, two levels at most) exists only where the OWNER asked for one'],
+    ['the model', 'A **sub-task** (`parent_task`, two levels at most) is a part of big work delivered and checked on its own (soul), opened by sleep only when the OWNER asked for it tracked apart'],
     ['no task for a small fix', '**A task only for big work (owner, 2026-11-09).**'],
     ['the placement order', 'Every owner ask lands somewhere, in this order.'],
     ['the sub-task create', '--parent <parent> --basis ask --quote'],
