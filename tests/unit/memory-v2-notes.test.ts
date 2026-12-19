@@ -319,7 +319,7 @@ describe('the settle session never sleeps (a Super child is refused sleep start)
   });
 });
 
-describe('notes written as bold-lead paragraphs (Tilki, 19 Dec: nine notes, none a bullet, "carried" 0)', () => {
+describe('notes written as bold-lead paragraphs (a real project, 19 Dec: nine notes, none a bullet, "carried" 0)', () => {
   const PARA = `---
 name: 2.memory
 ---
