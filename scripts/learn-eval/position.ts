@@ -60,7 +60,11 @@ E6_RULES.forEach((rule, r) => {
 // Arm C costs two calls per plan row (the answer and the forced pass).
 const calls = plan.length * (withP2 ? 2 : 1);
 
-const guard = new SpendGuard({ plan: { script: 'position', runs: calls, perRunEstimateUsd: PER_RUN_ESTIMATE, perRunMaxUsd: maxRunUsd }, ledgerPath: spendLedgerPath() });
+// The product arm is talimat-yuku money: the owner's cap for that job (the talimat-yuku ledger, checked
+// before each run below; he raised it on 2026-12-19 to finish this arm), never the November learn
+// evals' $60 budget. Its per-call guard keeps a ledger of its own beside the talimat-yuku one.
+const PRODUCT_GUARD_LEDGER = join(homedir(), '.dreamcontext', 'eval-frozen', 'talimat-yuku', 'position-guard.jsonl');
+const guard = new SpendGuard({ plan: { script: 'position', runs: calls, perRunEstimateUsd: PER_RUN_ESTIMATE, perRunMaxUsd: maxRunUsd }, ledgerPath: product ? PRODUCT_GUARD_LEDGER : spendLedgerPath() });
 guard.announce();
 const filler = e6Filler();
 console.log(`Plan: arms ${arms.join('+')}, ${E6_RULES.length} rules x ${runsPerRule} runs per arm = ${plan.length} runs (${calls} calls). Filler: ${filler.length} logs, ${filler.reduce((n, f) => n + f.text.length, 0)} chars, sha256 ${fillerDigest(filler)}.`);
