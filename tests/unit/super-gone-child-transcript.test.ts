@@ -59,7 +59,7 @@ describe('a transcript-only session: a finished child read from disk', () => {
     const s = createTranscriptSession(CHILD, fakeContainer);
     s.load(TRANSCRIPT);
     // 'open', never 'closed': closed would draw "Session ended · Resume" over a read-only card.
-    expect(s).toMatchObject({ kind: 'chat', claudeId: CHILD, status: 'open', busy: false, asking: false, takenOver: false });
+    expect(s).toMatchObject({ kind: 'chat', claudeId: CHILD, status: 'open', busy: false, asking: false });
     expect(s.hasLiveWork()).toBe(false);
     expect(s.canSteer()).toBe(false);
     expect(s.steer('x')).toBe(false);

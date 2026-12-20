@@ -90,7 +90,7 @@ describe('a member\'s chat opens at once', () => {
     expect(open).toContain("else if (s.kind === 'chat' && s.status !== 'open') (s as ChatSession).reconnectSoon();");
     // A closed one (turned away while it slept) never reconnects: its tab alone goes, and a fresh
     // mirror opens directly, never through the last render's tab list (which still names it).
-    const closed = open.slice(open.indexOf("s.status === 'closed' && !(s as ChatSession).takenOver"), open.indexOf("(s as ChatSession).reconnectSoon();"));
+    const closed = open.slice(open.indexOf("s.status === 'closed') {"), open.indexOf("(s as ChatSession).reconnectSoon();"));
     expect(closed).toMatch(/dropMemberMirrorTab\(plan\.session\);\s*memberMirrorsRef\.current\.set\(plan\.session, slug\);\s*openSuperOnPhone\(\{ conversationId: plan\.session/);
     expect(closed).not.toContain('showMirror(');
     expect(closed.length).toBeGreaterThan(0);

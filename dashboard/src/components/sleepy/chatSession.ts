@@ -24,7 +24,7 @@ import { postToSession } from './chat/postToSession';
 import type { TermStatus } from './agentSession';
 import { isMacPhoneSurface } from '../../lib/phoneSurface';
 import { softFocus } from '../../lib/softFocus';
-import { APP_PING, APP_PING_TIMEOUT_MS, APP_PONG, MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_SIGNED_OUT, MAC_CLOSE_TAKEN_OVER, MAC_MODE_ENDED_EVENT, REATTACH_EVICT, REATTACH_PASSIVE } from '../handsfree/macContract';
+import { APP_PING, APP_PING_TIMEOUT_MS, APP_PONG, MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_SIGNED_OUT, REATTACH_EVICT, REATTACH_PASSIVE } from '../handsfree/macContract';
 import { agentRunRunning, runStatusFrom, startSubAgentRun, bashCommandFor, type SubAgentRun } from './chat/chatEntities';
 import * as queue from './chat/chatQueue';
 import { claimParked, releaseParked, saveParked } from './chat/parkedQueueStore';
@@ -545,19 +545,11 @@ export interface ChatSession {
   claudeId: string;
   container: HTMLDivElement;
   status: TermStatus;
-  /** Another screen holds this live chat (the server closed this socket 4409, Mac mode): the
-   *  reconnect loop stopped and the pane offers "Buraya al" ({@link ChatSession.takeBack}). */
-  takenOver: boolean;
   /** This chat is a Super Agent child of a handed-over project and this screen only WATCHES it
    *  (the server closed this socket 4403, or joined it as a watch-only mirror): no composer and
    *  no "Buraya al", which would only reopen into another 4403. Cleared by an ordinary reattach
    *  (after the take-back). */
   handedOver: boolean;
-  /** "Buraya al": take the chat back from the other screen (an explicit, evicting reattach).
-   *  Resolves true once the server bound this screen's new socket to the chat (its `reattached`
-   *  frame), false when that open was refused, closed or timed out (hands-free sekmeler W2: a
-   *  remote screen's first send in a tab the Mac holds takes it, then sends). */
-  takeBack: () => Promise<boolean>;
   /** Phone only: this chat is (or stops being) the one on the phone's screen. The server skips
    *  the push for a chat the phone shows right now, so it is told on every change, on every
    *  (re)attach and when the page itself hides or shows. A no-op off the phone. */
@@ -683,7 +675,9 @@ export interface ChatSession {
    *  terminal). See {@link ChatSession.setFocusTarget} for why this is a ref-registration
    *  rather than a DOM CustomEvent on `container`. */
   focus: () => void;
-  dispose: () => void;
+  /** `respawn`: this conversation is restarted in place (an account, mode or Resume change): the
+   *  server ends it here even while another screen has it open, instead of handing it over. */
+  dispose: (opts?: { respawn?: boolean }) => void;
   /** Fires on EVERY applied event (including a single streamed token) — drives ChatPane's
    *  live re-render. Returns an unsubscribe function. */
   subscribe: (cb: () => void) => () => void;
@@ -1608,9 +1602,7 @@ export function createChatSession(
   const session: ChatSession = {
     id, bypass, kind: 'chat', claudeId, container,
     status: 'connecting',
-    takenOver: false,
     handedOver: false,
-    takeBack: () => takeBack(),
     setOnScreen: (v: boolean) => { onScreen = v; sendVisibility(); },
     opened: false,
     // Busy from the first instant when the SERVER submits the opening prompt: the turn is
@@ -2662,20 +2654,15 @@ export function createChatSession(
     // First: a drop before the open settled must not reset the backoff behind its back.
     clearStableTimer();
     clearConnectTimer();
-    // A take that never got its socket bound did not take the chat.
-    settleTake(false);
     // A return's check belonged to this socket: its close already answered it.
     endVerify();
     recordPhoneEvent('close', claudeId, { code });
     // A spoken turn's end may be lost with the socket: the server re-announces it on reattach.
     voiceTurn = false;
     if (disposed) return;
-    if (code === MAC_CLOSE_TAKEN_OVER) {
-      // Another screen holds this chat. Reconnecting would only take it back and start a
-      // ping-pong, so the loop stops here; "Buraya al" is the owner's explicit choice.
-      applyAndNotify(() => { session.takenOver = true; session.status = 'closed'; clearResubmit(); });
-      return;
-    }
+    // Another screen having this chat open never shuts this one out (owner 2026-12-20): the
+    // server joins every screen beside the holder, so a 4409 (a full peer set, a replaced
+    // mirror) is just a drop and the loop below reconnects.
     if (code === MAC_CLOSE_HANDED_OVER) {
       // A Super Agent child now: this screen only watches it. Reconnecting would get 4403 again.
       applyAndNotify(() => { session.handedOver = true; session.status = 'closed'; clearResubmit(); });
@@ -2727,44 +2714,6 @@ export function createChatSession(
     bindSocket(ws);
   }
 
-  /** "Buraya al": take the chat back — the one open that evicts the other screen (4409). */
-  function takeBack(): Promise<boolean> {
-    if (disposed) return Promise.resolve(false);
-    // A take already on its way (a double press): its answer is this one's, and no second socket
-    // is opened behind the first (an orphaned attempt could bind on the server after it).
-    if (pendingTake) return pendingTake;
-    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-    reconnectAttempt = 0;
-    // An earlier take still waiting is answered by this one's outcome.
-    const earlier = takeWaiter;
-    const done = new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => settleTake(false), CONNECT_TIMEOUT_MS);
-      takeWaiter = (ok) => { clearTimeout(timer); earlier?.(ok); resolve(ok); };
-    });
-    pendingTake = done;
-    void done.finally(() => { if (pendingTake === done) pendingTake = null; });
-    applyAndNotify(() => { session.takenOver = false; session.status = 'connecting'; });
-    reconnectNow(REATTACH_EVICT);
-    return done;
-  }
-  let pendingTake: Promise<boolean> | null = null;
-  /** The take in flight ({@link takeBack}), answered once. */
-  let takeWaiter: ((ok: boolean) => void) | null = null;
-  function settleTake(ok: boolean): void {
-    const w = takeWaiter;
-    takeWaiter = null;
-    w?.(ok);
-  }
-
-  /** Mac mode ended on this desktop (Return): the phone let go of every chat, so a pane that
-   *  was taken over reattaches on its own — passively, like any automatic open. */
-  function onMacModeEnded(): void {
-    if (disposed || !session.takenOver) return;
-    reconnectAttempt = 0;
-    applyAndNotify(() => { session.takenOver = false; session.status = 'connecting'; });
-    reconnectNow(REATTACH_PASSIVE);
-  }
-  window.addEventListener(MAC_MODE_ENDED_EVENT, onMacModeEnded);
 
   /** Coming back to the page (unlocking the phone) or regaining the network is the moment a
    *  reconnect is most likely to work, so a pending wait is cut short — at most once per
@@ -3043,7 +2992,6 @@ export function createChatSession(
   function applyReattached(busy: boolean, watchOnly?: boolean): void {
     recordPhoneEvent('reattached', claudeId, { busy });
     // Bound: a take in flight took the chat (a watch-only join is no take).
-    if (watchOnly !== undefined) settleTake(watchOnly !== true);
     applyAndNotify(() => {
       session.busy = busy;
       // Joined a turn already running: Claude started long ago, and its `system:init` went out
@@ -4203,7 +4151,7 @@ export function createChatSession(
     notify();
   }
 
-  function dispose(): void {
+  function dispose(opts?: { respawn?: boolean }): void {
     childAlarm.dispose();
     if (disposed) return;
     disposed = true;
@@ -4233,10 +4181,9 @@ export function createChatSession(
     document.removeEventListener('visibilitychange', onWake);
     endVerify();
     document.removeEventListener('visibilitychange', onPageVisibility);
-    window.removeEventListener(MAC_MODE_ENDED_EVENT, onMacModeEnded);
     // Goodbye on purpose: the server ends the child as it always did on a closed tab, instead
     // of keeping it detached for a reattach that will never come.
-    if (ws.readyState === WebSocket.OPEN) { try { ws.send(JSON.stringify({ type: 'end' })); } catch { /* closing */ } }
+    if (ws.readyState === WebSocket.OPEN) { try { ws.send(JSON.stringify(opts?.respawn ? { type: 'end', respawn: true } : { type: 'end' })); } catch { /* closing */ } }
     try { ws.close(); } catch { /* already closing */ }
     try { container.remove(); } catch { /* already detached */ }
   }

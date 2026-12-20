@@ -119,7 +119,7 @@ describe('every chat respawn carries what was waiting to be sent', () => {
 
   it('reads the outgoing queue BEFORE dispose', () => {
     const readAt = resume.indexOf('cs.getModel().queued');
-    const disposeAt = resume.indexOf('cs.dispose()');
+    const disposeAt = resume.indexOf('cs.dispose({ respawn: true })');
     expect(readAt).toBeGreaterThan(-1);
     expect(readAt).toBeLessThan(disposeAt);
   });
@@ -299,7 +299,7 @@ describe('a respawn\'s held, already-sent text (resubmit rows)', () => {
     const { visibleQueued, queueAutoDrainable } = await import('../../dashboard/src/components/sleepy/chat/chatQueue');
     const conv = s.getModel();
     return visibleQueued(conv.queued, {
-      autoDrainable: queueAutoDrainable({ paused: conv.queuePaused, ended: !!conv.exited || !!conv.authRequired, takenOver: s.takenOver, status: s.status }),
+      autoDrainable: queueAutoDrainable({ paused: conv.queuePaused, ended: !!conv.exited || !!conv.authRequired, status: s.status }),
     }).map((q) => q.text);
   }
 
@@ -350,7 +350,7 @@ describe('a respawn\'s held, already-sent text (resubmit rows)', () => {
     s.dispose();
   });
 
-  it('signed out (authRequired), ended, or taken over (4409): the row is visible', async () => {
+  it('signed out (authRequired) or ended: the row is visible; a 4409 just reconnects and sends it', async () => {
     const b = await respawnWithHeld('held b');
     last().frame({ type: 'assistant', error: 'authentication_failed', message: { content: [{ type: 'text', text: 'Not logged in · Please run /login' }] } });
     expect(b.getModel().authRequired).toBeTruthy();
@@ -363,7 +363,7 @@ describe('a respawn\'s held, already-sent text (resubmit rows)', () => {
     c.dispose();
     const d = await respawnWithHeld('held d');
     last().drop(4409);
-    expect(await visible(d)).toEqual(['held d']);
+    expect(await visible(d)).toEqual([]);
     d.dispose();
   });
 

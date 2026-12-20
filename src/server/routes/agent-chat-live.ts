@@ -80,8 +80,12 @@ export interface LiveChatEntry {
   /** Bind a new socket to this child. False when the child can no longer be adopted (it is
    *  exiting or draining) — the caller then spawns as if nothing were live. `how`: a
    *  still-open previous socket is terminated as half-open (default), or — `takeover`, an
-   *  explicit tap — closed 4409 so that live screen stops reconnecting. */
+   *  explicit tap — kept open as a peer beside the new holder (lib/handsfree/mac/peers.ts). */
   adopt: (ws: import('ws').WebSocket, how?: 'halfopen' | 'takeover') => boolean;
+  /** Join `ws` BESIDE the live holder as a peer: it reads the chat live and can write; its first
+   *  message or answer makes it the holder (owner 2026-12-20: one chat, every screen writes).
+   *  False when the child cannot take one (ending, draining, full). */
+  peer?: (ws: import('ws').WebSocket) => boolean;
   /** The socket bound to the child right now while it looks open, else null (detached). A
    *  passive reattach probes it before adopting (agent-chat.ts passiveAdopt). */
   holder?: () => import('ws').WebSocket | null;

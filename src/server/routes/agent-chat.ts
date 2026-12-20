@@ -184,7 +184,8 @@ import { telegramHub } from '../telegram/hub.js';
 import { ownerLanguageBlock, withOwnerLanguage } from '../../lib/super/owner-language.js';
 import { OWNER_VOICE_TEXT, SUPER_FRAME_EVENT, SUPER_NOTE_TEXT, aboutHeads, msgRef, ownerMsgBlock, partRefs } from '../../lib/super/types.js';
 import { noteOwnerWords, waitingCards } from '../../lib/super/owner-consent.js';
-import { childDigestName, MIRROR_CLOSE_ENDED, MirrorSet, mirrorOwnerText, ownerEchoFrame, phoneLiveChats, type PhoneMemberSuper, type PhoneSuperRecord, opensSession, phoneSuperOpen, stageImageItems, stageMediaFrame, superDigestFor, superDigestFrame } from '../../lib/super/phone-mirror.js';
+import { ChatPeers, drivingFrameType, quietErrors } from '../../lib/handsfree/mac/peers.js';
+import { childDigestName, MIRROR_CLOSE_ENDED, mirrorCarriesLine, MirrorSet, mirrorOwnerText, ownerEchoFrame, phoneLiveChats, type PhoneMemberSuper, type PhoneSuperRecord, opensSession, phoneSuperOpen, stageImageItems, stageMediaFrame, superDigestFor, superDigestFrame } from '../../lib/super/phone-mirror.js';
 import {
   attachSuperInbox, isOwnerProse, markSuperEventTurn, noteNoticeDelivery, noteChatStarted, noteChildMcpGrant, noteChildModel, noteChildStartFailed, noteSuperOwnerMsg, setSuperDigestSink, ownerAbouts, superAnswerDigest, superAskStillOpen, superAsksBeside, superStepTargets, superKnownLanguage, superOwedBlock, superOwnerMarksBlock, superOwnerMarksCarried, superOwnerMarksReturned, superOwnerLanguage, superOwnerOwes, superOwnerSpoke, superSaid, superSanitizeOpts, superSocketAttached, superTurnEnded, superTurnMark, superTurnQuiet, superVaultName, chatVaultName,
   childHasOpenCard, deliverHeldOwnerReceipts, lookupOwnerCard, noteChildEnding, noteChildParking, ownerCardLiveEdge, ownerItemRecord, retryHeldOwnerCards,
@@ -1345,11 +1346,18 @@ export function phoneDeviceShowing(sessionId: string): string | null {
 }
 /** Every live chat session in this process — desktop-spawned ones included, because a phone
  *  may adopt any of them. */
-const deviceSessions = new Set<{ device: () => DeviceTag | null; revoke: () => void; releasePhone: () => boolean }>();
+const deviceSessions = new Set<{ device: () => DeviceTag | null; revoke: () => void; turnDevice: () => DeviceTag | null; revokeTurn: () => void; releasePhone: () => boolean }>();
 /** The remote mirrors of every live chat that has them (lib/super/phone-mirror.ts): a Super
  *  Agent's (read and chat) and a Super child's (watch-only, made on its first watch). Closed by
  *  the same revocation and return as the sessions above, and by the chat's own end. */
 const superMirrorSets = new Set<MirrorSet<DeviceTag>>();
+/** The `_meta` frames a peer screen is sent besides the holder: the turn's state, its end and
+ *  its cards. Everything else sent there (window verbs, account and MCP state) is the holder's. */
+const PEER_META = new Set(['turn_state', 'exit', 'error', 'cards']);
+/** Every live chat's peer screens (lib/handsfree/mac/peers.ts): `all` closes every phone peer
+ *  (Mac mode's Return), otherwise only those whose device is no longer signed in. Run BEFORE the
+ *  holders are revoked, so a holder that goes never hands the chat to a signed-out phone. */
+const peerRevokers = new Set<(all: boolean) => number>();
 /** Owner frames that came from a phone mirror (written at once like every owner frame, or
  *  re-fed to a successor; the mark rides on the frame itself). */
 const mirrorFrames = new WeakSet<Buffer>();
@@ -1724,9 +1732,12 @@ function armDeviceRevocation(): void {
  *  valid in ITS store. Returns how many. */
 export function revokeStaleDeviceSessions(): number {
   let n = 0;
+  for (const f of peerRevokers) n += f(false);
   for (const s of [...deviceSessions]) {
     const d = s.device();
-    if (d && !deviceStillValid(d)) { s.revoke(); n++; }
+    if (d && !deviceStillValid(d)) { s.revoke(); n++; continue; }
+    const t = s.turnDevice();
+    if (t && !deviceStillValid(t)) { s.revokeTurn(); n++; }
   }
   for (const m of superMirrorSets) n += m.revokeStale();
   return n;
@@ -1741,6 +1752,7 @@ export function revokeStaleDeviceSessions(): number {
  */
 export function releasePhoneSessions(): number {
   let n = 0;
+  for (const f of peerRevokers) n += f(true);
   for (const s of [...deviceSessions]) if (s.releasePhone()) n++;
   for (const m of superMirrorSets) n += m.closeAll(MAC_CLOSE_MODE_ENDED, 'mac mode ended');
   return n;
@@ -1989,7 +2001,7 @@ export async function passiveAdopt(
    *  phone must not bind it (the caller makes the socket a watch-only mirror or closes it 4403);
    *  the frames held for the bind are dropped, never replayed into a read-only mirror. */
   handedOver?: () => boolean,
-): Promise<'adopted' | 'taken' | 'aborted' | 'unadoptable' | 'handed_over'> {
+): Promise<'adopted' | 'peered' | 'taken' | 'aborted' | 'unadoptable' | 'handed_over'> {
   // The client sees its socket OPEN the moment the upgrade completes, but the chat binds it only
   // once the probe has decided (up to HOLDER_PROBE_MS). A frame sent in that window (the owner
   // typing right after a reconnect) is held here and replayed into the chat after the adopt —
@@ -2021,6 +2033,14 @@ export async function passiveAdopt(
       const now = entry.holder ? entry.holder() : null;
       if (now !== holder) continue;            // someone else adopted meanwhile: probe the new one
       if (verdict === 'alive') {
+        // The holder stays; this screen joins beside it, reading live and free to write (owner
+        // 2026-12-20). Only a child that cannot take a peer turns it away.
+        ws.off('message', hold);
+        if (handedOver?.()) { held.length = 0; return 'handed_over'; }
+        if (entry.peer?.(ws)) {
+          for (const d of held.splice(0)) ws.emit('message', d);
+          return 'peered';
+        }
         try { ws.close(MAC_CLOSE_TAKEN_OVER, 'taken_over'); } catch { /* gone */ }
         return 'taken';
       }
@@ -2864,6 +2884,10 @@ export function startChatSession(
   /** The device whose socket drives this child — per SOCKET: set by whichever phone socket
    *  binds it, cleared when a desktop socket adopts it, kept across a detach. */
   let ownerDevice: DeviceTag | null = socketDevice.get(initialWs) ?? null;
+  /** The phone that held this chat while the RUNNING turn ran (it started it, or took it mid-turn):
+   *  kept when another screen takes the chat over, cleared when the turn ends, so signing that
+   *  phone out still cuts the turn it drove (a disconnect or a Mac takeover cannot launder it). */
+  let turnDevice: DeviceTag | null = null;
   const { bypass, sessionId, resumeId, model, modelSource, effort, mode, account, initialPrompt, deferPrompt } = opts;
 
   const contextRoot = join(projectRoot, '_dream_context');
@@ -3811,6 +3835,19 @@ export function startChatSession(
     : null;
 
   if (mirrors) superMirrorSets.add(mirrors);
+  /** The other screens open on this chat beside its holder (lib/handsfree/mac/peers.ts, owner
+   *  2026-12-20): each reads it live and can write. Not the Assistant (its socket is the relay). */
+  const peers: ChatPeers<import('ws').WebSocket> | null = isAssistant ? null : new ChatPeers<import('ws').WebSocket>({ onFrame: (sock, raw) => onPeerFrame(sock, raw) });
+  const revokePeers = (all: boolean): number => {
+    if (!peers?.size) return 0;
+    return peers.close(DEVICE_REVOKED_CLOSE, all ? 'mac mode ended' : 'device signed out', (sock) => {
+      const tag = socketDevice.get(sock);
+      return !!tag && (all ? tag.store === 'mac' : !deviceStillValid(tag));
+    });
+  };
+  if (peers) peerRevokers.add(revokePeers);
+  /** A peer's answer is being written (the holder is told to drop its copy of that card). */
+  let peerAnswering = false;
   const windowControl = !isAssistant && !card && !app
     ? mintWindowToken({
       send: (frame) => {
@@ -4224,6 +4261,8 @@ export function startChatSession(
   };
   /** Return (planned): a phone-held session lets go — 4411 (the phone reloads into its off page), detach, nothing cut. */
   const releasePhone = (): boolean => {
+    // A planned let-go: the turn a phone drove is no longer its own to answer for (nothing is cut).
+    if (turnDevice?.store === 'mac') turnDevice = null;
     if (ownerDevice?.store !== 'mac') return false;
     ownerDevice = null;
     dropPhoneSocket('mac mode ended', MAC_CLOSE_MODE_ENDED);
@@ -4247,12 +4286,22 @@ export function startChatSession(
     if (socketDevice.get(sock)?.store !== 'mac') return;
     sock.off('message', onSocketFrame);
     try { sock.close(code, reason); } catch { /* gone */ }
-    onSocketGone();
+    // Only while it is still the holder: a close that fired synchronously already handed the
+    // chat to a peer, and a second socket-gone would detach that new holder.
+    if (ws === sock) onSocketGone();
     phoneLetGo();
     const t = setTimeout(() => { try { if (typeof sock.terminate === 'function') sock.terminate(); } catch { /* gone */ } }, 1000);
     t.unref?.();
   }
-  const deviceSession = { device: () => ownerDevice, revoke: revokeForDevice, releasePhone };
+  /** The phone that drove the running turn was signed out while another screen holds the chat:
+   *  the turn is cut all the same (the rule above), the holder just sees the chat end. */
+  const revokeTurn = (): void => {
+    if (deviceRevoked) return;
+    if (turnsInFlight === 0) { turnDevice = null; return; }
+    deviceRevoked = true;
+    void cutChild().catch(() => { /* already gone */ });
+  };
+  const deviceSession = { device: () => ownerDevice, turnDevice: () => turnDevice, revoke: revokeForDevice, revokeTurn, releasePhone };
   armDeviceRevocation();
   deviceSessions.add(deviceSession);
 
@@ -4269,6 +4318,7 @@ export function startChatSession(
     lastTurnEndedAt: null,
     adopt: (next, how) => adoptSocket(next, how),
     holder: () => (alive && !detached && ws.readyState === ws.OPEN ? ws : null),
+    ...(peers ? { peer: (sock: import('ws').WebSocket) => addPeer(sock) } : {}),
     supersede: () => supersedeLive(),
     cut: () => cutChild(),
     pid: child.pid,
@@ -4290,6 +4340,69 @@ export function startChatSession(
     limitMoving: () => switchGate.then(() => serverMove !== null || (switchPending && (!detached || serverMovesSoon())), () => false),
   } : null;
   if (live) registerLiveChat(live);
+  /** Another screen joins this chat beside its holder (a passive open that found the holder
+   *  alive, or the holder an explicit open replaced). It is told the turn state like a reattach
+   *  (and replays what it missed from chat-history), and the questions still open. */
+  function addPeer(sock: import('ws').WebSocket): boolean {
+    if (!peers || !alive || handedOff || lingerTimer || lingerKillTimer || deviceRevoked) return false;
+    if (!peers.add(sock)) return false;
+    try {
+      sock.send(JSON.stringify({ type: '_meta', subtype: 'reattached', adopted: true, busy: turnsInFlight > 0 }));
+      if (activeAccountId) sock.send(JSON.stringify({ type: '_meta', subtype: 'account_active', accountId: activeAccountId }));
+      if (registry) sock.send(JSON.stringify({ type: '_meta', ...cardsFrame() }));
+      // A Super Agent's prompts are the window's (its bridge): a peer of it only talks.
+      if (!isSuper) for (const { line } of outstandingAsks.values()) sock.send(line);
+    } catch { /* gone */ }
+    return true;
+  }
+  /** A frame from a peer screen. Its first DRIVING frame (a message, an answer, a stop…) makes
+   *  it the holder and the screen it replaces stays on as a peer; anything else it sends on its
+   *  own (visibility, focus) never moves the chat. A Super Agent's peer only talks: its words go
+   *  in where they are, the window keeps the bridge. */
+  function onPeerFrame(sock: import('ws').WebSocket, raw: Buffer | string): void {
+    if (!alive || !peers) return;
+    const tag = socketDevice.get(sock);
+    if (tag && !deviceStillValid(tag)) { peers.close(DEVICE_REVOKED_CLOSE, 'device signed out', (s2) => s2 === sock); return; }
+    // A Super child now (its project was handed over): a phone only watches it.
+    if (tag && pinId && isHandedOverChild(pinId)) { peers.close(MAC_CLOSE_HANDED_OVER, 'handed_over', (s2) => s2 === sock); return; }
+    const kind = drivingFrameType(raw);
+    if (kind === null) {
+      try {
+        const o = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf-8')) as { type?: unknown; visible?: unknown; respawn?: unknown };
+        if (o?.type === 'visibility') socketVisible.set(sock, o.visible === true);
+        // This screen restarts the conversation in place (an account, mode or Resume change): it
+        // takes the chat first, so its goodbye ends this process and every other screen lands on
+        // the successor (never the old process left running under the old settings).
+        else if (o?.type === 'end' && o.respawn === true && adoptSocket(sock, 'promote')) onSocketFrame(raw);
+      } catch { /* not a frame */ }
+      return;
+    }
+    if (isSuper) {
+      if (kind !== 'user') return;
+      const text = mirrorOwnerText(raw);
+      if (text === null) return;
+      const echo = ownerEchoFrame(text);
+      if (!detached && ws.readyState === ws.OPEN) { try { ws.send(echo); } catch { /* closing */ } }
+      peers.send(echo, sock);
+      mirrors?.echo(text, sock);
+      onWsMessage(raw);
+      return;
+    }
+    // An answer to a card is no screen taking the lead (a screen can answer on its own: "always
+    // allow" in two tabs): it goes in only while that question is still open, and never moves the
+    // chat. A second answer to one question (both screens, or a card already answered elsewhere)
+    // is dropped.
+    if (kind === 'answer') {
+      let rid: unknown;
+      try { rid = (JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf-8')) as { requestId?: unknown }).requestId; } catch { return; }
+      if (typeof rid === 'string' && outstandingAsks.has(rid)) { peerAnswering = true; try { onWsMessage(raw); } finally { peerAnswering = false; } }
+      return;
+    }
+    // The process is restarting in place: the words wait for its successor, as the holder's do.
+    if (handedOff && kind === 'user') { holdForSuccessor(raw); return; }
+    if (!adoptSocket(sock, 'promote')) return;
+    onSocketFrame(raw);
+  }
   /** A phone joins this Super Agent beside its holder. It reads the turn state like a reattach
    *  (and replays what it missed from chat-history); the window's prompts are not its own. */
   function addMirror(sock: import('ws').WebSocket, device: DeviceTag): boolean {
@@ -4348,6 +4461,9 @@ export function startChatSession(
   /** The next socket-gone ends the child instead of detaching it: the client said goodbye
    *  (`end`, a closed tab). A respawn's supersede is counted apart (`pendingSupersedes`). */
   let endOnSocketGone = false;
+  /** The goodbye was a respawn in place (`{type:'end', respawn:true}`): the next socket-gone drains
+   *  even with a peer open, never handing the old process to it. */
+  let endForRespawn = false;
   /** Opens of this conversation that superseded it and were not refused. While any is
    *  counted the next socket-gone drains; a refused open withdraws its own (`supersedeLive`). */
   let pendingSupersedes = 0;
@@ -4529,6 +4645,7 @@ export function startChatSession(
   const openTurn = (): void => {
     if (turnsInFlight === 0) turnStartedAt = Date.now();
     turnsInFlight += 1;
+    if (ownerDevice?.store === 'mac') turnDevice = ownerDevice;
     stopSettledLate = false;
     if (live) markTurnStarted(live);
     armDetachReap();
@@ -4537,6 +4654,7 @@ export function startChatSession(
    *  included (see `turnsInFlight`). */
   const closeTurn = (stopped = false): void => {
     turnsInFlight = 0;
+    turnDevice = null;
     dropAllAsks();
     // Every frame written before this result is answered by it (the CLI folds them in one turn).
     if (voiceArmed) { voiceArmed = false; sendMeta({ subtype: 'voice_turn_end' }); }
@@ -5316,6 +5434,8 @@ export function startChatSession(
     // The inbox's event chip is conversation the phone reads too. Nothing else sent here is the
     // mirror's, and the window's verbs and state (its token's channel) never leave its socket.
     if (mirrors && frame.subtype === SUPER_FRAME_EVENT) mirrors.frame(JSON.stringify({ type: '_meta', ...frame }));
+    // What a peer screen needs to draw the same chat: whether a turn runs, how it ended, its cards.
+    if (peers?.size && typeof frame.subtype === 'string' && PEER_META.has(frame.subtype)) peers.send(JSON.stringify({ type: '_meta', ...frame }));
     if (ws.readyState === ws.OPEN) {
       try { ws.send(JSON.stringify({ type: '_meta', ...frame })); } catch { /* closing */ }
     }
@@ -5475,6 +5595,7 @@ export function startChatSession(
     unregisterResumePane();
     stopPing();
     if (live) unregisterLiveChat(live);
+    peerRevokers.delete(revokePeers);
     if (mirrors) { mirrors.closeAll(MIRROR_CLOSE_ENDED, 'super ended'); superMirrorSets.delete(mirrors); digestKeys.delete(pinId); digestSeq.delete(pinId); stageKeys.delete(pinId); }
     unregisterPark();
     parkAsk?.settle('already');
@@ -5539,6 +5660,7 @@ export function startChatSession(
     if (registry) appendOpenLog('chat_end', { session: chatRegistryId.slice(0, 8), why, turns: turnsInFlight, background: backgroundTasks, detached });
     // The phone's mirrors leave with the stdin: their reconnect lands on the successor.
     mirrors?.closeAll(MIRROR_CLOSE_ENDED, 'super ended');
+    peers?.close(MIRROR_CLOSE_ENDED, 'chat ended');
     clearDetachTimers();
     if (switchStallTimer) { clearTimeout(switchStallTimer); switchStallTimer = null; }
     resumeAtReset.cancel();
@@ -5709,19 +5831,23 @@ export function startChatSession(
 
   /** A client's reattach: bind `next` to this very child. False when the child can no longer
    *  be adopted (exiting, draining, or handing off) — the caller then spawns a resume. */
-  function adoptSocket(next: import('ws').WebSocket, how: 'halfopen' | 'takeover' = 'halfopen'): boolean {
+  function adoptSocket(next: import('ws').WebSocket, how: 'halfopen' | 'takeover' | 'promote' = 'halfopen'): boolean {
     if (!alive || lingerTimer || lingerKillTimer || handedOff || deviceRevoked) return false;
+    // A peer becoming the holder leaves the peer set first (its socket stays open).
+    peers?.release(next);
     const prev = ws;
     prev.off('message', onSocketFrame);
     prev.off('close', onSocketGone);
     prev.off('error', onSocketGone);
-    // A late error on the abandoned socket must not throw for want of a listener.
-    prev.on('error', () => { /* abandoned socket */ });
+    // A late error on the abandoned socket must not throw for want of a listener (one listener
+    // per socket: a screen moving between holder and peer must not pile them up).
+    quietErrors(prev);
     if (prev !== next && prev.readyState === prev.OPEN) {
-      if (how === 'takeover') {
-        // An explicit tap took the chat from a LIVE screen: it is told (4409) and stops its
-        // reconnect loop, offering "Buraya al" — never terminated as if it were dead.
-        try { prev.close(MAC_CLOSE_TAKEN_OVER, 'taken_over'); } catch { /* gone */ }
+      if (how === 'takeover' || how === 'promote') {
+        // Another screen took the lead (an explicit open, or it wrote): the live screen it
+        // replaces stays on as a peer, reading and free to write (owner 2026-12-20). Only a full
+        // peer set closes it, and its client simply reconnects.
+        if (!peers?.add(prev)) { try { prev.close(MAC_CLOSE_TAKEN_OVER, 'taken_over'); } catch { /* gone */ } }
       } else {
         // Still "open" means half-open: the client already moved to `next`.
         try { if (typeof prev.terminate === 'function') prev.terminate(); else prev.close(); } catch { /* gone */ }
@@ -5733,6 +5859,11 @@ export function startChatSession(
     // Per socket: a phone socket makes its device the owner, a desktop socket clears it.
     const phoneHadIt = ownerDevice?.store === 'mac';
     ownerDevice = socketDevice.get(next) ?? null;
+    // A phone taking the chat mid-turn drives that turn from here on.
+    if (ownerDevice?.store === 'mac' && turnsInFlight > 0) turnDevice = ownerDevice;
+    // The Mac OPENING it on purpose (an explicit takeover) answers for the turn from here on, as
+    // before; a Mac that merely wrote into it (`promote`) or a holder handed over does not.
+    else if (how === 'takeover' && !socketDevice.has(next)) turnDevice = null;
     // The Mac took it back from the phone: the phone's hold is released (K6 `held:phone`).
     if (phoneHadIt && ownerDevice?.store !== 'mac') phoneLetGo();
     detached = false;
@@ -5742,7 +5873,7 @@ export function startChatSession(
     if (isSuper) superSocketAttached(chatRegistryId);
     // Tells the client it got the SAME process back and whether a turn is still running —
     // what it missed meanwhile it replays from chat-history.
-    sendMeta({ subtype: 'reattached', adopted: true, busy: turnsInFlight > 0 });
+    if (how !== 'promote') sendMeta({ subtype: 'reattached', adopted: true, busy: turnsInFlight > 0 });
     // A level change that came while no socket was here respawns now (it waited for one).
     if (respawnTo !== null) scheduleRespawn();
     if (registry) { sendMeta(cardsFrame()); flushHeld(); }
@@ -5814,8 +5945,17 @@ export function startChatSession(
     disposeSurface();
     if (!alive || lingerTimer || lingerKillTimer) return;
     stopPing();
-    if (!live || endOnSocketGone || pendingSupersedes > 0) { drain(); return; }
+    if (!live || pendingSupersedes > 0) { drain(); return; }
     if (detached) return;   // close and error both fired
+    // Another screen still has this chat open: it holds it now, even when this one closed its
+    // tab (`end`): the chat ends only with its last screen.
+    // A Super child (its project handed over) never passes to a phone: the phones only watch it,
+    // so they are told so and another Mac window may still take it.
+    const handedOverNow = !!pinId && isHandedOverChild(pinId);
+    if (handedOverNow) peers?.close(MAC_CLOSE_HANDED_OVER, 'handed_over', (sock) => socketDevice.has(sock));
+    const nextPeer = !deviceRevoked && !endForRespawn ? peers?.newest((sock) => !handedOverNow || !socketDevice.has(sock)) ?? null : null;
+    if (nextPeer && adoptSocket(nextPeer, 'promote')) { endOnSocketGone = false; return; }
+    if (endOnSocketGone) { drain(); return; }
     detached = true;
     detachedAt = Date.now();
     armDetachReap();
@@ -5841,7 +5981,10 @@ export function startChatSession(
       // and comes back parsed (type/subtype only — full typed parsing is the CLIENT's job,
       // chatProtocol.ts) so the server knows when an interrupt has actually resolved.
       const obj = routeChildLine(line, {
-        send: (l) => { if (ws.readyState === ws.OPEN) { try { ws.send(l); } catch { /* closing */ } } },
+        send: (l) => {
+          if (ws.readyState === ws.OPEN) { try { ws.send(l); } catch { /* closing */ } }
+          if (peers?.size && (!isSuper || mirrorCarriesLine(l))) peers.send(l);
+        },
         mirror: (l) => mirrors?.line(l),
         control: (o) => mcpControl.handle(o),
         // A question card that points at something not on it ("örnekteki gibi", "as shown
@@ -6233,7 +6376,8 @@ export function startChatSession(
     // Before the respawn's early return too: a successor starts with no handoff run, so nothing
     // would ever end this process's rotation hold but the 120 s cap.
     if (isSuper) { clearFresh(chatRegistryId); stopRotating(chatRegistryId); }
-    if (handedOff) { spawnSuccessor(); return; }
+    // A respawn in place: the peers reconnect and land on the successor.
+    if (handedOff) { peers?.close(MIRROR_CLOSE_ENDED, 'chat restarting'); spawnSuccessor(); return; }
     if (handoffRun) setHandoffRun(failHandoffRun(handoffRun, 'The session exited before the fresh one answered.'));
     sendMeta({ subtype: 'exit', code });
     const stderrMessage = withoutShellJobControlNoise(stderrTail).trim();
@@ -6245,6 +6389,8 @@ export function startChatSession(
     // shell) is somebody ending it, not a failure.
     if (code !== null && code !== 0 && code <= 128 && !observedConversation && !resumeTarget) noteLeanChildFailed(stderrMessage.slice(-500) || `It exited with code ${code} before its first reply.`);
     try { ws.close(); } catch { /* already closed */ }
+    // The peers were told the exit above: their clients show the chat ended, as the holder's does.
+    peers?.close(1000, 'chat ended');
   });
 
   // ── Auto-switch: move the turn to another account BEFORE the limit lands ───────────
@@ -7384,6 +7530,11 @@ export function startChatSession(
       const text = mirrorOwnerText(raw);
       if (text !== null) mirrors.echo(text, ws);
     }
+    // The other screens open on this chat show the holder's words too (owner 2026-12-20).
+    if (peers?.size && alive) {
+      const text = mirrorOwnerText(raw);
+      if (text !== null) peers.send(ownerEchoFrame(text));
+    }
     onWsMessage(raw);
   }
 
@@ -7395,14 +7546,16 @@ export function startChatSession(
     let msg: {
       type?: string; text?: string; requestId?: string; behavior?: string; updatedInput?: unknown;
       message?: string; model?: string; effort?: string; targetUuid?: string; mode?: string;
-      taskId?: string; enabled?: boolean; visible?: boolean; voice?: boolean; voiceTake?: unknown;
+      taskId?: string; enabled?: boolean; visible?: boolean; voice?: boolean; voiceTake?: unknown; respawn?: unknown;
       source?: string;
     };
     try { msg = JSON.parse(str); } catch { return; } // malformed control frame — ignore
 
     // The client is closing this pane on purpose (a closed tab, a respawn): the socket's close
     // that follows ends the child as it always did, instead of detaching it for a reattach.
-    if (msg.type === 'end') { endOnSocketGone = true; if (registry) noteChildEnding(chatRegistryId); return; }
+    // A respawn in place (an account, mode or Resume change) ends it HERE even with another screen
+    // open: the successor is this conversation, and a peer reconnects onto it.
+    if (msg.type === 'end') { endOnSocketGone = true; if (msg.respawn === true) endForRespawn = true; if (registry) noteChildEnding(chatRegistryId); return; }
 
     // MCP status and sign-in (task mcp-management), desktop-held sockets only.
     if (msg.type === 'mcpConnect' || msg.type === 'mcpReconnect' || msg.type === 'mcpRefresh') { onMcpMessage(msg as { type: string; name?: unknown }); return; }
@@ -7610,6 +7763,9 @@ export function startChatSession(
         type: 'control_response',
         response: { subtype: 'success', request_id: msg.requestId, response },
       });
+      // Every other screen drops its copy of the card (one answer per question, any screen).
+      if (peers?.size) peers.send(JSON.stringify({ type: 'control_cancel_request', request_id: msg.requestId }));
+      if (peerAnswering && ws.readyState === ws.OPEN) { try { ws.send(JSON.stringify({ type: 'control_cancel_request', request_id: msg.requestId })); } catch { /* closing */ } }
       dropAsk(msg.requestId);
       registry?.answered(msg.requestId, msg.behavior === 'allow' ? (msg.updatedInput as { answers?: unknown } | undefined)?.answers : undefined);
       return;
