@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
 import { resetRecordsMemo, writeRecord } from '../../src/lib/records-store.js';
 import { resetKnowledgeIndexMemo } from '../../src/lib/knowledge-index.js';
-import { exploreIndex, humanise, recordTitle } from '../../src/lib/memory-explore.js';
+import { exploreIndex, humanise, recordTitle, resetExploreMemo } from '../../src/lib/memory-explore.js';
 import { recordsView, rulesView } from '../../src/lib/memory-view.js';
 import { ensureMeFile, newEventId, newRuleId, personStoreRef, projectStoreRef, writeStore, type RuleRecord } from '../../src/lib/rules-store.js';
 
@@ -27,6 +27,7 @@ function rule(text: string, status: 'active' | 'proposed', scope: RuleRecord['sc
 
 beforeEach(() => {
   resetRecordsMemo();
+  resetExploreMemo();
   resetKnowledgeIndexMemo();
   tmp = mkdtempSync(join(tmpdir(), 'dc-memory-explore-'));
   home = join(tmp, 'home');
@@ -101,6 +102,20 @@ describe('C1: the explore index', () => {
     expect(ix.items.some((i) => i.key === 'rec:r-ayla')).toBe(true);
     expect(JSON.stringify(ix)).not.toMatch(/r-kerem|Izmir/);
     expect(JSON.stringify(exploreIndex(root, { home, gate: null }))).not.toMatch(/r-kerem|r-ayla/);
+  });
+
+  it('D13: a warm read reuses the rows, and a record or rule write shows on the next read', () => {
+    writeRecord(root, { text: 'Apples ship on Mondays', kind: 'fact', by: 'agent', id: 'r-m1' }, { home });
+    const first = exploreIndex(root, { home, gate: 'ayla-test' });
+    expect(exploreIndex(root, { home, gate: 'ayla-test' }).items.find((i) => i.key === 'rec:r-m1')).toBe(first.items.find((i) => i.key === 'rec:r-m1'));
+    writeRecord(root, { text: 'Pears ship on Fridays', kind: 'fact', by: 'agent', id: 'r-m2' }, { home });
+    expect(exploreIndex(root, { home, gate: 'ayla-test' }).items.some((i) => i.key === 'rec:r-m2')).toBe(true);
+    writeStore(projectStoreRef(root, home), { version: 1, rules: [rule('Release from main only', 'active', 'project')] });
+    expect(exploreIndex(root, { home, gate: 'ayla-test' }).items.some((i) => i.title === 'Release from main only')).toBe(true);
+    // Another gate is its own entry: Kerem never gets Ayla's rows from the memo.
+    writeRecord(root, { text: 'Ayla reviews on the phone', kind: 'fact', by: 'person:ayla-test', scope: 'person:ayla-test', id: 'r-ayla2' }, { home });
+    expect(exploreIndex(root, { home, gate: 'ayla-test' }).items.some((i) => i.key === 'rec:r-ayla2')).toBe(true);
+    expect(exploreIndex(root, { home, gate: 'kerem-test' }).items.some((i) => i.key === 'rec:r-ayla2')).toBe(false);
   });
 
   it('a replaced record is found by search, not browsed', () => {

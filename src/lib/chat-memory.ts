@@ -331,12 +331,13 @@ function plainFileInside(root: string, rel: string): string | null {
   } catch { return null; }
 }
 
-/** A task's title from its own frontmatter (`name`), read only for a safe `state/<slug>.md`. */
-function taskTitle(root: string, slug: string, cache: Map<string, string | null>): string | null {
-  if (cache.has(slug)) return cache.get(slug)!;
+/** A task's title from its own frontmatter (`name`), read only for a safe `state/<slug>.md` or `state/archive/<slug>.md`. */
+function taskTitle(root: string, dir: 'state' | 'state/archive', slug: string, cache: Map<string, string | null>): string | null {
+  const ck = `${dir}/${slug}`;
+  if (cache.has(ck)) return cache.get(ck)!;
   let title: string | null = null;
   if (SLUG_RE.test(slug)) {
-    const file = plainFileInside(root, `state/${slug}.md`);
+    const file = plainFileInside(root, `${dir}/${slug}.md`);
     if (file) {
       try {
         const { data } = readFrontmatter(file);
@@ -344,7 +345,7 @@ function taskTitle(root: string, slug: string, cache: Map<string, string | null>
       } catch { title = null; }
     }
   }
-  cache.set(slug, title);
+  cache.set(ck, title);
   return title;
 }
 
@@ -371,11 +372,11 @@ function byPassage(passage: string, items: readonly ExploreItem[]): ExploreItem 
 function resolveRef(ref: Ref, root: string, byKey: Map<string, ExploreItem>, items: readonly ExploreItem[], tasks: Map<string, string | null>): Resolved {
   if (ref.t === 'record') {
     const it = byKey.get(`rec:${ref.id}`);
-    return it ? fromItem(it) : { key: null, kind: 'Record', title: 'A memory record', titled: false };
+    return it ? fromItem(it) : { key: null, kind: 'Record', title: 'A memory record not shown here', titled: false };
   }
   if (ref.t === 'rule') {
     const it = byKey.get(`rule:${ref.id}`);
-    return it ? fromItem(it) : { key: null, kind: 'Rule', title: 'A rule', titled: false };
+    return it ? fromItem(it) : { key: null, kind: 'Rule', title: 'A rule not shown here', titled: false };
   }
   const path = ref.path;
   const kind = HIT_KIND[ref.hitType ?? ''] ?? (ref.hitType ? humanise(ref.hitType) : 'Memory');
@@ -387,8 +388,14 @@ function resolveRef(ref: Ref, root: string, byKey: Map<string, ExploreItem>, ite
   }
   const task = /^state\/([^/]+)\.md$/.exec(path);
   if (task) {
-    const title = taskTitle(root, task[1]!, tasks);
+    const title = taskTitle(root, 'state', task[1]!, tasks);
     return title ? { key: `task:${task[1]!}`, kind: 'Task', title, titled: true } : { key: null, kind: 'Task', title: 'A task', titled: false };
+  }
+  // Older chats were handed archived tasks: titled, but not opened from Core (tasks are not browsed).
+  const archived = /^state\/archive\/([^/]+)\.md$/.exec(path);
+  if (archived) {
+    const title = taskTitle(root, 'state/archive', archived[1]!, tasks);
+    return title ? { key: null, kind: 'Task', title, titled: true } : { key: null, kind: 'Task', title: 'A task', titled: false };
   }
   const doc = /^knowledge\/(.+)\.md$/.exec(path);
   if (doc) {
@@ -397,7 +404,7 @@ function resolveRef(ref: Ref, root: string, byKey: Map<string, ExploreItem>, ite
   }
   if (path === 'core/records.jsonl' || /^core\/RULES\./.test(path) || /rules\.json$/i.test(path)) {
     const it = ref.passage ? byPassage(ref.passage, items) : null;
-    return it ? fromItem(it) : { key: null, kind: path === 'core/records.jsonl' ? 'Record' : 'Rule', title: path === 'core/records.jsonl' ? 'A memory record' : 'A rule', titled: false };
+    return it ? fromItem(it) : { key: null, kind: path === 'core/records.jsonl' ? 'Record' : 'Rule', title: path === 'core/records.jsonl' ? 'A memory record not shown here' : 'A rule not shown here', titled: false };
   }
   const core = /^core\/([^/]+)$/.exec(path);
   if (core) {

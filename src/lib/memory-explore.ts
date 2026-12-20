@@ -16,7 +16,9 @@ import { join } from 'node:path';
 import { buildKnowledgeIndex } from './knowledge-index.js';
 import { MEMORY_ROOTS, MEMORY_TREE } from './memory-paths.js';
 import { recordsView, rulesView, type RecordRow, type RuleLayer, type RuleRow } from './memory-view.js';
-import { hasPeopleLayout, listPeople } from './people-store.js';
+import { hasPeopleLayout, listPeople, peopleJsonPath } from './people-store.js';
+import { RECORDS_REL } from './records-store.js';
+import { personalRulesVisible, visibleStores } from './rules-store.js';
 
 export type ExploreKind =
   | 'Knowledge' | 'Pattern' | 'Feature'
@@ -198,15 +200,48 @@ function isPlainFile(path: string): boolean {
   try { return lstatSync(path).isFile(); } catch { return false; }
 }
 
+function fileSig(path: string): string {
+  try { const st = lstatSync(path); return `${st.mtimeMs}:${st.size}:${st.ino}`; } catch { return '-'; }
+}
+
+/**
+ * The record and rule rows are the slow part of the index (D13): they are kept per vault, home and
+ * gate behind the stat signature of every file they read (the records store, each visible rule
+ * store, the roster, this Mac's identity), so a write through the UI shows on the next read. A
+ * short age bound covers what a rule's derivation reads from the clock.
+ */
+const ROWS_MAX_AGE_MS = 30_000;
+const rowsMemo = new Map<string, { sig: string; at: number; items: ExploreItem[] }>();
+
+function rowsSig(root: string, home: string): string {
+  const files = [join(root, RECORDS_REL), peopleJsonPath(root), join(home, '.dreamcontext', 'me', 'me.json')];
+  try {
+    const loc = visibleStores(root, home, { personal: personalRulesVisible(root, home).visible });
+    for (const ref of loc.refs()) files.push(ref.file);
+  } catch { files.push('?'); }
+  return files.map((f) => `${f}=${fileSig(f)}`).join('|');
+}
+
+function recordAndRuleItems(root: string, home: string, gate: string | null | undefined): ExploreItem[] {
+  const key = `${root}\u0000${home}\u0000${gate === undefined ? '~' : gate ?? ''}`;
+  const sig = rowsSig(root, home);
+  const hit = rowsMemo.get(key);
+  if (hit && hit.sig === sig && Date.now() - hit.at < ROWS_MAX_AGE_MS) return hit.items;
+  const items: ExploreItem[] = [];
+  for (const r of recordsView(root, { home, ...(gate !== undefined ? { gate } : {}) }).rows) items.push(recordItem(r));
+  for (const g of rulesView(root, { home }).groups) for (const r of g.rows) items.push(ruleItem(r, g.layer, g.member));
+  rowsMemo.set(key, { sig, at: Date.now(), items });
+  return items;
+}
+
+/** Test seam. */
+export function resetExploreMemo(): void { rowsMemo.clear(); }
+
 /** Every item Core shows for this Mac's person (C1). */
 export function exploreIndex(root: string, opts: { home?: string; gate?: string | null } = {}): ExploreIndex {
   const started = Date.now();
   const home = opts.home ?? homedir();
-  const items: ExploreItem[] = [];
-
-  for (const r of recordsView(root, { home, ...(opts.gate !== undefined ? { gate: opts.gate } : {}) }).rows) items.push(recordItem(r));
-
-  for (const g of rulesView(root, { home }).groups) for (const r of g.rows) items.push(ruleItem(r, g.layer, g.member));
+  const items: ExploreItem[] = [...recordAndRuleItems(root, home, opts.gate)];
 
   for (const e of buildKnowledgeIndex(root, { includeFeatures: true })) {
     const paths = e.paths ?? [];

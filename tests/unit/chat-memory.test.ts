@@ -88,7 +88,7 @@ describe('C3: the chat trace', () => {
     expect(by('rec:r-0011223344')).toMatchObject({ via: 'start', tokens: 0, level: 'delivered', title: 'Apples ship on Mondays' });
     // Another person's record id never resolves: a bare label, no text.
     const other = t.items.find((i) => i.key === null && i.kind === 'Record' && i.via === 'start')!;
-    expect(other).toMatchObject({ title: 'A memory record' });
+    expect(other).toMatchObject({ title: 'A memory record not shown here' });
     expect(other.why).toBeUndefined();
     expect(JSON.stringify(t)).not.toMatch(/someone else/);
     // The rule rode in the start, again every turn and from the guide: tokens add up.
@@ -96,7 +96,7 @@ describe('C3: the chat trace', () => {
     expect(r).toMatchObject({ via: 'start', kind: 'Preference' });
     expect(r.times).toBe(3);
     expect(r.tokens).toBeGreaterThan(0);
-    expect(t.items.find((i) => i.kind === 'Rule' && i.key === null)?.title).toBe('A rule');
+    expect(t.items.find((i) => i.kind === 'Rule' && i.key === null)?.title).toBe('A rule not shown here');
     // Recall: a task by its own title, a document opened later and cited, a record by its passage, a peer page labelled.
     expect(by('task:harvest-crates')).toMatchObject({ kind: 'Task', title: 'Harvest crates are counted', via: 'recall', why: 'The crate count is this turn\'s job.' });
     expect(by('doc:harvest-calendar')).toMatchObject({ via: 'recall', level: 'cited', why: 'Picking dates.' });
@@ -118,6 +118,16 @@ describe('C3: the chat trace', () => {
     file = write([att('SessionStart', '', 1, 'hook_cancelled'), user('hi', 2)]);
     t = buildTrace(root, (await foldTranscript(file)).state, INDEX, { id: 'c', title: '' });
     expect(t.start).toMatchObject({ cancelled: true, tokens: 0 });
+  });
+
+  it('an archived task an older chat was handed is titled from its frontmatter, never opened', async () => {
+    mkdirSync(join(root, 'state', 'archive'), { recursive: true });
+    writeFileSync(join(root, 'state', 'archive', 'old-crates.md'), '---\nname: Old crates were counted\n---\n\nBody.\n');
+    const recall = ['— Memory recall (keyword search) —', '  [task] state/archive/old-crates.md  (1k chars)', '  [task] state/archive/gone-task.md  (1k chars)'].join('\n');
+    const file = write([user('crates?', 1), att('UserPromptSubmit', recall, 1)]);
+    const t = buildTrace(root, (await foldTranscript(file)).state, INDEX, { id: 'c', title: '' });
+    expect(t.items.find((i) => i.title === 'Old crates were counted')).toMatchObject({ key: null, kind: 'Task', via: 'recall' });
+    expect(t.items.find((i) => i.title === 'A task')).toMatchObject({ key: null, kind: 'Task' });
   });
 
   it('a Read of a brain file with no delivery joins as opened', async () => {

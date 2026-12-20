@@ -18,7 +18,7 @@
  * payload size and the chat's delivered tokens. Exit 0 = no findings; READ the screenshots yourself.
  */
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,7 +69,8 @@ try {
 const copied = [...new Set([...newest, `${BIG}.jsonl`])].filter((f) => existsSync(join(srcDir, f)));
 for (const dir of targets) {
   mkdirSync(dir, { recursive: true });
-  for (const f of copied) copyFileSync(join(srcDir, f), join(dir, f));
+  // Keep each transcript's time: the chat list ranks by it, so the focused chat stays the newest.
+  for (const f of copied) { const from = join(srcDir, f); const to = join(dir, f); copyFileSync(from, to); const st = statSync(from); utimesSync(to, st.atime, st.mtime); }
 }
 const focusedId = newest[0]?.replace(/\.jsonl$/, '') ?? null;
 process.stdout.write(`transcripts: ${copied.join(', ')} (focused ${focusedId})\n`);
@@ -223,7 +224,7 @@ try {
     await page.waitForTimeout(900);
     await page.screenshot({ path: join(app.shots, `related-open-${w.name}.png`) });
     app.taken.push(join(app.shots, `related-open-${w.name}.png`));
-    await page.getByRole('button', { name: 'Back' }).first().click({ timeout: 10_000 }).catch(() => app.findings.push(`related@${w.name}: no Back`));
+    await page.locator('.cx-topline').getByRole('button', { name: 'Back' }).click({ timeout: 10_000 }).catch(() => app.findings.push(`related@${w.name}: no Back`));
     await page.waitForTimeout(900);
     const kind = await page.getByLabel('Memory type').inputValue();
     const after = await page.locator('.cx-list').evaluate((el) => el.scrollTop);

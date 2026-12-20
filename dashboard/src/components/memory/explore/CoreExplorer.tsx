@@ -100,11 +100,13 @@ export function CoreExplorer({ focus, onNavigate }: { focus?: FocusTarget; onNav
   // First open on a wide window: the first row of Used in this chat (else the first row).
   useEffect(() => {
     if (row || narrow || !index) return;
+    // Wait for this chat's list and trace, so the first open lands on Used in this chat.
+    if (chats.isLoading) return;
     if (chatId && !trace && traceQ.isLoading) return;
     const chat = groups.find((g) => g.id === 'chat')?.rows ?? [];
     const first = chat.find((r) => r.key !== START_KEY) ?? chat[0] ?? groups.find((g) => g.rows.length)?.rows[0];
     if (first) setRow(first);
-  }, [row, narrow, index, groups, chatId, trace, traceQ.isLoading]);
+  }, [row, narrow, index, groups, chats.isLoading, chatId, trace, traceQ.isLoading]);
 
   // A row that left the list (a write replaced it) gives way to the first of what is shown.
   useEffect(() => {
