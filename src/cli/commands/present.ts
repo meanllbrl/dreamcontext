@@ -1,6 +1,6 @@
 import { Command } from 'commander';
 import { request } from 'node:http';
-import { windowEnv } from './window.js';
+import { notAChat, windowEnv } from './window.js';
 import { callSuper, droppedOrUnreachable } from './super.js';
 import { isWebRef, panelKindOf } from '../../lib/panel-ref.js';
 
@@ -21,7 +21,7 @@ const NOT_A_CHAT = '`dreamcontext present` works only from an agent running in a
 
 export function callPanel(verb: string, body: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): Promise<CallResult> {
   const e = windowEnv(env);
-  if (!e) return Promise.resolve({ status: 401, body: { ok: false, error: 'not_a_chat', message: NOT_A_CHAT } });
+  if (!e) return Promise.resolve({ status: 401, body: { ok: false, ...notAChat(NOT_A_CHAT, env) } });
   const url = new URL(`/api/panel/v/${verb}`, e.url);
   const payload = JSON.stringify(body);
   return new Promise((resolve) => {

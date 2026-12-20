@@ -29,6 +29,8 @@ export const BUILDER_ENV_UNSET = [
   'DREAMCONTEXT_DEFERRED_PROMPT', 'DREAMCONTEXT_CHAT_TAB', 'CLAUDE_EFFORT',
   // The chat's AI Team route (agent-chat.ts): a builder or run a chat starts is no chat.
   'DREAMCONTEXT_TEAM_ROUTE',
+  // A keyless chat's marker (agent-chat.ts): a builder is no chat to reopen.
+  'DREAMCONTEXT_WINDOW_KEY_MISSING',
 ] as const;
 
 export const BUILDER_ALLOWED_TOOLS = 'Read Glob Grep Write Edit MultiEdit Bash';
