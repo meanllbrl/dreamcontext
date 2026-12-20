@@ -187,6 +187,7 @@ function MemberModelChip({ agent, name, readOnly, onToast }: { agent: AgentSumma
   return (
     <ModelChip value={{ tool, model: agent.model ?? '', effort: agent.effort ?? '' }}
       surface="chat"
+      openRouter="pick"
       fallback={{ model: '', effort: '', text: t('agents.profile.modelDefault') }}
       label={t('memberProfile.modelOf').replace('{name}', name)}
       head={t('memberProfile.modelHead').replace('{name}', name)}

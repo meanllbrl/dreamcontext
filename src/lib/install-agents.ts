@@ -10,6 +10,7 @@ import {
   readSetupConfig as readSetupConfigV1,
 } from './memory-v1/setup-config.js';
 import { isMemoryV2 } from './memory-version.js';
+import { isOpenRouterId } from './model-id.js';
 import {
   applySpecialistFrontmatter,
   agentBaselineSha,
@@ -26,7 +27,15 @@ import type { SleepSpecialist } from './setup-config.js';
  */
 function specialistOverride(projectRoot: string, name: string): SleepSpecialistConfig | undefined | null {
   if (isMemoryV2(join(projectRoot, '_dream_context'))) {
-    return isSleepSpecialist(name) ? effectiveSpecialist(readSetupConfig(projectRoot)?.sleep, name) : null;
+    if (!isSleepSpecialist(name)) return null;
+    const own = effectiveSpecialist(readSetupConfig(projectRoot)?.sleep, name);
+    // A Sleep line on an OpenRouter model runs the cycle on Codex (auto-sleep-runner.ts): the Claude
+    // agent file keeps its packaged model, never an id Claude cannot run.
+    if (own?.model && isOpenRouterId(own.model)) {
+      const { model: _or, ...rest } = own;
+      return Object.keys(rest).length ? rest : undefined;
+    }
+    return own;
   }
   return isSleepSpecialistV1(name) ? effectiveSpecialistV1(readSetupConfigV1(projectRoot)?.sleep, name) : null;
 }

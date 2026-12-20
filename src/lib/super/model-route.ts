@@ -11,6 +11,8 @@
 import { familiesNamedIn, cellFor, rowOfJob, strengthOf, ROW_NEEDS, type Cell, type FactTool, type WorkRow } from '../model-pick.js';
 import { toolModelFact } from '../model-facts.js';
 import type { AccountRoom } from './tool-headroom.js';
+import { isOpenRouterId } from '../model-id.js';
+import { openRouterModel, wordsNameModel as wordsNameOpenRouter } from '../openrouter/catalog.js';
 
 export type OtherTool = 'codex' | 'antigravity';
 export const TOOL_NAME: Record<FactTool, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Gemini' };
@@ -24,6 +26,8 @@ export interface ModelRouteIn {
   worktree: boolean;
   /** His words the job rests on (origin, grants, a verified `--owner-words`). */
   words: readonly string[];
+  /** The model is the child's own, kept (an update that changes only the mode): never gated again. */
+  keptModel?: boolean;
   /** Tied to Claude: a claude.ai connector, the sleep, the first read. */
   claudeOnly: boolean;
   /** The other tools ready on this Mac now (read only when a reroute is weighed). */
@@ -76,6 +80,23 @@ const priceOf = (tool: FactTool, id: string): number => {
   return p ? p.in + p.out : Infinity;
 };
 
+/**
+ * D8: the Super never picks an OpenRouter model itself. One runs only when it is connected on this
+ * Mac and his own words name it (its id, its name, or a word that finds only it among the connected
+ * ones). Null: not an OpenRouter id, or it passes.
+ */
+export function openRouterGate(model: string, words: readonly string[], home?: string): Extract<ModelRouteOut, { ok: false }> | null {
+  if (!isOpenRouterId(model)) return null;
+  const row = openRouterModel(model, home);
+  if (!row) {
+    return { ok: false, error: 'model_not_connected', message: `${model} is not connected on this Mac: he connects it in the model picker or with \`dreamcontext openrouter connect ${model}\`` };
+  }
+  if (!wordsNameOpenRouter(words.join('\n'), model, home)) {
+    return { ok: false, error: 'model_owner_only', message: `${row.name} is an OpenRouter model: it runs only when his own words name it (\`--owner-words "<his words naming it>"\`); never pick it yourself, use the Model table's cell` };
+  }
+  return null;
+}
+
 export function settleModel(i: ModelRouteIn): ModelRouteOut {
   const tool: FactTool = i.tool ?? 'claude';
   const row = rowOfJob({ mode: i.mode, model: i.model, risk: i.risk, worktree: i.worktree });
@@ -92,6 +113,15 @@ export function settleModel(i: ModelRouteIn): ModelRouteOut {
       out.account = got.account;
       out.filled = `no --model: the Model table's ${row} cell, ${model}${got.cell.proven ? '' : ' (not proven for this row)'}`;
     }
+  }
+
+  // OpenRouter (D8, D9): his named choice, so no table check or warning; the gate, unless kept.
+  if (model && isOpenRouterId(model)) {
+    if (!i.keptModel) {
+      const gate = openRouterGate(model, i.words);
+      if (gate) return gate;
+    }
+    return out;
   }
 
   // (1)+(3) D8: a weak model for a job that writes is refused, unless his word names it. Only the

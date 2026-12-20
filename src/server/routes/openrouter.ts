@@ -35,7 +35,7 @@ export async function handleOpenRouterModels(req: IncomingMessage, res: ServerRe
   const cat = await openRouterCatalog();
   const connected = new Set(connectedModels().map((m) => m.id));
   const rows: OpenRouterModelWire[] = searchModels(cat.models, q).slice(0, MAX_ROWS).map((m) => ({ ...m, connected: connected.has(m.id) }));
-  sendJson(res, 200, { models: rows, fetchedAt: cat.fetchedAt, stale: cat.stale, available: cat.models.length > 0 });
+  sendJson(res, 200, { models: rows, total: cat.models.length, fetchedAt: cat.fetchedAt, stale: cat.stale, available: cat.models.length > 0 });
 }
 
 export async function handleOpenRouterConnected(req: IncomingMessage, res: ServerResponse): Promise<void> {

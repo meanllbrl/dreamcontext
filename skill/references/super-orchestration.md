@@ -277,7 +277,8 @@ names its item.
 ## 3. Models and effort
 Pass the alias (`--model opus|sonnet|haiku|fable`), never a numbered id: it runs the family's newest
 model. What each account offers now is the live list in `## Tools on this Mac` (`dreamcontext models`);
-others are refused.
+others are refused. An OpenRouter model (`vendor/model`, listed there only while one is connected) is his
+pick alone: `--model <id> --owner-words "<his words naming it>"`, else `model_owner_only`; call it OpenRouter, never Codex.
 
 | Family | Alias | Speed | $/MTok in / out | Default effort |
 |---|---|---|---|---|

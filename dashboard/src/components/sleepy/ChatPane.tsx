@@ -2668,7 +2668,7 @@ export function ChatPane({
   const runtimeTools = useRuntimeTools().data;
   const stopMissing = useMemo(() => missingTitle(session.tool, 'stopSubagent', t, runtimeTools ?? undefined), [session.tool, t, runtimeTools]);
   const turnNote = useMemo(() => busyNote(session.tool, t, runtimeTools ?? undefined), [session.tool, t, runtimeTools]);
-  const toolName = toolLabel(isDefaultTool(session.tool, runtimeTools ?? undefined) ? '' : session.tool, runtimeTools ?? undefined);
+  const toolName = toolLabel(isDefaultTool(session.tool, runtimeTools ?? undefined) ? '' : session.tool, runtimeTools ?? undefined, model);
   /** ↩ on a message. In a Super view it is a reply: a chip AT THE CARET (owner 2026-10-24: a
    *  second ↩ adds one, the same message again flashes the chip it has) whose block names the
    *  message and quotes its first words, never the whole of it (owner 2026-10-23). Anywhere

@@ -2,6 +2,8 @@ import { ECO_PLUS_KEEP_ENV, resolveSpawnModel } from './eco-plus.js';
 import { appendLowered, ecoPlusDefault } from './context-watch.js';
 import { linkedWritableRoots } from './t3-bridge/roots.js';
 import { getAdapter } from './agent-runtime/index.js';
+import { effectiveSpecialist, readSetupConfig } from './setup-config.js';
+import { isOpenRouterId } from './model-id.js';
 import { cliAwarePath } from './automations/cli-path.js';
 import { claudeAwarePath } from './claude-path.js';
 import { noteSleepRunCost } from './usage-records.js';
@@ -119,6 +121,12 @@ export interface RunAutoSleepResult {
  * Called by `dreamcontext sleep auto-run`, which the Stop hook spawns detached —
  * so THIS function is already off the user's turn and may take 40 minutes.
  */
+/** The Sleep line's model when it is an OpenRouter id (V2 brains: the coordinator's), else null. */
+export function sleepOpenRouterModel(projectRoot: string): string | null {
+  const model = effectiveSpecialist(readSetupConfig(projectRoot)?.sleep, 'sleep-coordinator')?.model;
+  return model && isOpenRouterId(model) ? model : null;
+}
+
 /** The Claude argv of a background sleep (kind flag, claude-launch-sites.ts). */
 export function autoSleepClaudeArgs(prompt: string): string[] {
   return [
@@ -158,9 +166,14 @@ export async function runAutoSleep(
     const handsOff = activeTaskSet(contextRoot, Date.now());
     // The tool's adapter. Claude (the adapter with its own argv) keeps its launch site below; any
     // other registered tool runs the cycle through `runHeadless` (plan gemini-esitlik D12, C7 row 9).
-    const adapter = opts.tool ? getAdapter(opts.tool) : null;
-    if (opts.tool && !adapter) {
-      return { started: false, status: 'refused', detail: `${opts.tool} is not a registered tool.` };
+    // A Sleep line on an OpenRouter model runs the cycle on Codex with that model (plan
+    // openrouter-modeller): the key, the price and the refusal when it is not connected are the
+    // bridge's, as for a chat.
+    const orModel = opts.tool ? null : sleepOpenRouterModel(projectRoot);
+    const tool = opts.tool ?? (orModel ? 'codex' : undefined);
+    const adapter = tool ? getAdapter(tool) : null;
+    if (tool && !adapter) {
+      return { started: false, status: 'refused', detail: `${tool} is not a registered tool.` };
     }
     const onAdapter = adapter && !adapter.surfaceArgv ? adapter : null;
     const refusal = onAdapter ? surfaceRefusal(onAdapter.id, 'sleep') : '';
@@ -243,6 +256,7 @@ export async function runAutoSleep(
           spec: { surface: 'sleep', cwd: projectRoot, projectRoot, addDirs: linkedWritableRoots(projectRoot) },
           prompt,
           cwd: projectRoot,
+          ...(orModel ? { model: orModel } : {}),
           env: { ...process.env, PATH: cliAwarePath(claudeAwarePath()), ...sleepEnv },
         }, {
           timeoutMs: AUTO_SLEEP_TIMEOUT_MS, now,

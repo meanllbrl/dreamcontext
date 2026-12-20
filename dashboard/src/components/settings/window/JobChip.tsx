@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useI18n } from '../../../context/I18nContext';
 import { useAgentModelConfig, useAgentTools, useRuntimeTools, codexModelConfig } from '../../../hooks/useAgentCapabilities';
-import { capOf, capRuns, defaultToolId, isDefaultTool, sameTool, wireIdOf, type RuntimeTool } from '../../../lib/runtimeTools';
+import { capOf, capRuns, defaultToolId, isDefaultTool, isOpenRouterModel, sameTool, wireIdOf, type RuntimeTool } from '../../../lib/runtimeTools';
 import {
   SLEEP_AGENT, SLEEP_EFFORT_OPTIONS, sleepModelPatch, sleepModelView, useConfig, useSleepSpecialistDefaults, useUpdateConfig,
 } from '../../../hooks/useConfig';
@@ -70,6 +70,7 @@ function ChatChip({ onOpenTab }: { onOpenTab?: (t: SettingsTarget) => void }) {
         label={t('shell.sw.models.chat')}
         testId="sw-chip-chat"
         surface="chat"
+        openRouter="pick"
         {...(Object.keys(unsaved).length ? { target: { lockedTools: unsaved } } : {})}
         value={{ tool: saved.tool || defaultToolId(runtime), model: saved.model, effort: saved.effort }}
         fallback={saved.tool
@@ -100,6 +101,7 @@ function SuperChip() {
         label={t('shell.sw.models.super')}
         surface="super"
         testId="sw-chip-super"
+        openRouter={t('chat.modelPicker.lock.openRouterSuper')}
         value={{ tool: saved.tool || defaultToolId(runtime), model: saved.model, effort: saved.effort }}
         target={{ lockedTools: others, ...(saved.tool ? {} : { efforts: [...SUPER_EFFORT_CHOICES] }) }}
         onPick={(tool, model) => { const to = isDefaultTool(tool, runtime) ? '' : tool; write(superDefaultPatch(to, model, to === saved.tool ? undefined : '')); }}
@@ -146,6 +148,7 @@ function AssistantChip() {
       <ModelChip
         label={t('shell.sw.models.assistant')}
         testId="sw-chip-assistant"
+        openRouter={t('shell.sw.locked.openRouterAssistant')}
         value={{ tool: defaultToolId(), model: cur.model, effort: cur.effort }}
         fallback={ASSISTANT_DEFAULT}
         disabled={a === null || a === 'none'}
@@ -180,7 +183,8 @@ function SleepChip() {
       <ModelChip
         label={t('shell.sw.models.sleep')}
         testId="sw-chip-sleep"
-        value={{ tool: defaultToolId(), model: cur.model, effort: cur.effort }}
+        openRouter="pick"
+        value={{ tool: isOpenRouterModel(cur.model) ? 'codex' : defaultToolId(), model: cur.model, effort: isOpenRouterModel(cur.model) ? '' : cur.effort }}
         fallback={installed.model ? installed : { ...installed, text: t('shell.sw.models.sleep.unset') }}
         target={{ lockedTools: othersLocked(runtime, t('shell.sw.locked.sleep')), efforts: [...SLEEP_EFFORT_OPTIONS] }}
         onPick={(_tool, model) => write('model', model)}
@@ -188,4 +192,10 @@ function SleepChip() {
       />
     </>
   );
+}
+
+/** The Sleep row's own line while it runs on an OpenRouter model (approved Settings drawing). */
+export function useSleepOnOpenRouter(): boolean {
+  const { data: config } = useConfig();
+  return isOpenRouterModel(sleepModelView(config?.sleep).model);
 }

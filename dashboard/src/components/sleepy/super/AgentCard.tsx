@@ -9,7 +9,7 @@ import { useLiveSession } from './liveSession';
 import { AccountLimitRing } from '../chat/UsageRings';
 import { chatAccountOf, modelNameFromId } from '../../../lib/agentComposer';
 import { usePickerTools } from '../../../hooks/usePickerTools';
-import { defaultToolId, isDefaultTool, sameTool, toolLabel } from '../../../lib/runtimeTools';
+import { defaultToolId, isDefaultTool, isOpenRouterModel, sameTool, toolLabel } from '../../../lib/runtimeTools';
 import { ToolMark } from '../chat/model-picker/ModelPicker';
 import { activeRow, variantOf, type PickerToolState } from '../chat/model-picker/pickerModel';
 import { backgroundOf, doingOf, elapsedLabel, lastLineOf, lastLinesOf, chipFromPickerLabel, modelChip, toneOfStatus, type DoingLine } from './superHandover';
@@ -223,7 +223,8 @@ export function childChipParts(catalog: PickerToolState[], session: ChatSession 
   const model = (session?.model || child?.model || '').trim();
   if (!model) return null;
   const effort = session?.model ? session.effort || child?.effort : child?.effort;
-  const own = catalog.find((x) => sameTool(x.tool, tool));
+  // An OpenRouter model is in OpenRouter's rail, never Codex's (plan openrouter-modeller D7).
+  const own = catalog.find((x) => (isOpenRouterModel(model) ? x.openRouter : sameTool(x.tool, tool)));
   const row = own ? activeRow(own, model) : null;
   // A row grouped by model names the effort its id carries, so the level stays on the chip.
   const variant = row ? variantOf(row, model) : null;
@@ -244,7 +245,7 @@ function ChildModelChip({ session, child }: { session: ChatSession | undefined; 
   const parts = childChipParts(catalog, session, child);
   const otherTool = !isDefaultTool(tool);
   if (!parts && !otherTool) return null;
-  const label = otherTool ? toolLabel(tool) : '';
+  const label = otherTool ? toolLabel(tool, undefined, child?.model ?? session?.model) : '';
   const words = [label, parts ? (parts.level ? `${parts.name} · ${parts.level}` : parts.name) : ''].filter(Boolean).join(' ');
   return (
     <span className="super-tile-model" data-testid="super-card-model" data-tool={tool} title={words} aria-label={words}>

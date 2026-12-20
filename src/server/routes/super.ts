@@ -143,7 +143,7 @@ import { sanitizeModel } from '../../lib/claude-args.js';
 import { asCatalogTool, modelRefusal } from '../../lib/model-catalog.js';
 import { familiesNamedIn } from '../../lib/model-pick.js';
 import { accountsWithRoom, claudeNearLimit, readyOtherTools } from '../../lib/super/tool-headroom.js';
-import { rerouteClaude, reroutedSuffix, settleModel, type OtherTool } from '../../lib/super/model-route.js';
+import { openRouterGate, rerouteClaude, reroutedSuffix, settleModel, type OtherTool } from '../../lib/super/model-route.js';
 import { END_PARK_CONTEXT, findParkable, parkChat, parkedSince, type ParkOutcome } from '../chat-park.js';
 import { findChildShells, signalShells, type ClosedShell, type FoundShells } from '../child-shells.js';
 import { readLimitSignal } from '../../lib/claude-limit-signal.js';
@@ -3422,6 +3422,10 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
         if (settled.effort) job.effort = settled.effort;
         if (settled.account) job.account = settled.account;
         if (settled.warning) extraKeys.warning = settled.warning;
+      } else if (str(b.model) && job.model && job.model !== pred?.model) {
+        // A successor on a model the call names: the same OpenRouter gate (D8).
+        const gate = openRouterGate(job.model, jobWords(context, null, ow.grant));
+        if (gate) { refuse(res, 400, gate.error, gate.message); return; }
       }
       if (!trusted && !(fromRow && !fromRow.context && !explicit)) {
         const v = childPolicy({ tool: job.tool, mode: job.mode, model: job.model, effort: job.effort, risk: rk.risk ?? pred?.context?.policy?.risk, full: b.full === true || job.laneIntent === 'full' || (!!pred && childLaneFull(pred)), ownerAsked: !!ow.asks, ...(pred ? { prior: childPrior(pred) } : {}) }, jobWords(context, null, ow.grant));
@@ -4646,6 +4650,10 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       const ow = ownerWordsArg(c, b);
       if (ow.error) { refuse(res, 400, ow.error === 'owner_words_unverified' ? 'owner_words_unverified' : 'invalid_args', ow.error === 'owner_words_unverified' ? OWNER_WORDS_UNVERIFIED : ow.error); return; }
       const grant = ow.grant ?? turnGrant(c, originArg.ref);
+      if (askedModel && askedModel !== ch.model) {
+        const gate = openRouterGate(askedModel, jobWords(ch.context, grant));
+        if (gate) { refuse(res, 400, gate.error, gate.message); return; }
+      }
       const v = childPolicy({ tool: ch.tool, mode, model, effort, risk: rk.risk ?? ch.context?.policy?.risk, full: childLaneFull(ch), ownerAsked: !!ow.asks, prior: childPrior(ch) }, jobWords(ch.context, grant),
         { lowerOnModeSwitch: !!str(b.mode) && !str(b.effort) && mode !== (ch.mode ?? 'basic'), modelKept: true });
       if (!v.ok) { refuse(res, 400, v.error, v.message); return; }
@@ -4790,6 +4798,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
         const weak = settleModel({
           tool: ch.tool as OtherTool | undefined, model: model ?? ch.model, effort: effort ?? ch.effort, mode: nextMode,
           risk: rk.risk ?? ch.context?.policy?.risk, worktree: !!ch.worktree, words: jobWords(ch.context, grant),
+          keptModel: !model || model === ch.model,
           claudeOnly: true, ready: () => [], claudeNear: false, rooms: (t) => accountsWithRoom(t), refused: () => null,
         });
         if (!weak.ok) { refuse(res, 400, weak.error, weak.message); return; }

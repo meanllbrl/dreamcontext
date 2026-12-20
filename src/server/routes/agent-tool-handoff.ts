@@ -74,7 +74,12 @@ export async function handleAgentToolHandoff(req: IncomingMessage, res: ServerRe
   const to = asTool(body?.to);
   const id = typeof body?.id === 'string' ? body.id : '';
   const pane = typeof body?.pane === 'string' ? body.pane : '';
-  if (!from || !to || from === to || !UUID_RE.test(id) || !UUID_RE.test(pane)) {
+  // Codex and an OpenRouter model both run on Codex, yet a move between them is a move to another
+  // vendor (plan openrouter-modeller D6): a NEW pane, never this thread resumed on another provider.
+  // `openrouter` says which side is OpenRouter, so the seed names the right one.
+  const openrouter = body?.openrouter === 'from' || body?.openrouter === 'to' ? body.openrouter as 'from' | 'to' : null;
+  const sameTool = from === to && !(openrouter && from === 'codex' && pane !== id);
+  if (!from || !to || sameTool || !UUID_RE.test(id) || !UUID_RE.test(pane)) {
     sendError(res, 422, 'bad_request', '`from`, `to`, `id` and `pane` are required, and the tools must differ.');
     return;
   }
@@ -100,7 +105,7 @@ export async function handleAgentToolHandoff(req: IncomingMessage, res: ServerRe
       // The old chat stays open beside the new one: nothing closes.
       close: () => undefined,
       open: async () => {
-        const raw = writeRawHandoff(contextRoot, pane, { threadId: id, fromLabel: LABEL[from], cap: to === 'claude' ? CLAUDE_SEED_BYTES : CODEX_SEED_BYTES, messages });
+        const raw = writeRawHandoff(contextRoot, pane, { threadId: id, fromLabel: openrouter === 'from' ? 'OpenRouter' : LABEL[from], cap: to === 'claude' ? CLAUDE_SEED_BYTES : CODEX_SEED_BYTES, messages });
         const out = seedOutputPath(contextRoot, pane);
         if (!raw || !out) { failed = true; return; }
         const r = await handoffDeps.run(node, [cli, 't3-account', 'seed', '--in', raw, '--out', out], { env: process.env, timeoutMs: SEED_TIMEOUT_MS, keepStdout: true });
