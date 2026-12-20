@@ -5,7 +5,7 @@
  * were ready). The LIVE proof, against the INSTALLED build:
  *
  *   node scripts/verify/super-model-choice.mjs --lead codex|antigravity [--model <lead model>]
- *     [--only codex|antigravity: no Claude sign-in, the lead's own column is the table] [--cli <bin>] [--dist <build>/dist]
+ *     [--only codex|antigravity: no Claude sign-in, the lead's own column is the table] [--cli <bin>] [--src <tree the cli was built from>]
  *
  * The installed `dreamcontext dashboard` on a scratch vault in a FAKE HOME, with REAL lead turns:
  * Codex's auth.json, or Antigravity's runtime and token, are COPIED (APFS clones) into the fake
@@ -27,8 +27,8 @@ const LEAD_MODEL = arg('model', LEAD === 'codex' ? 'gpt-6.3-astra' : 'gemini-hel
 const ONLY = arg('only', '');
 if (ONLY && ONLY !== LEAD) throw new Error('--only names the lead tool: --lead codex --only codex, or --lead antigravity --only antigravity');
 const CLI = arg('cli', 'dreamcontext');
-/** The build whose tools block is rendered for the token count and the expected cells. */
-const DIST = arg('dist', join(process.cwd(), 'dist'));
+/** The source tree whose tools block is rendered for the token count and the expected cells. */
+const SRC = arg('src', process.cwd());
 const PORT = Number(arg('port', LEAD === 'codex' ? '45811' : '45812'));
 const S = arg('scratch', `/tmp/super-model-choice/${LEAD}`);
 const OUT = arg('out', join(process.cwd(), 'tmp', 'super-model-choice'));
@@ -135,9 +135,7 @@ try {
   }
   // The tools block this fake Mac renders (the same build's code, the same HOME): its size, and the
   // table cells the two rows must match. The tool expected is Claude while it is signed in, else ONLY.
-  process.env.HOME = HOME;
-  const { liveToolsBlock } = await import(join(DIST, 'lib/super/tools-block.js'));
-  const block = liveToolsBlock({ home: HOME });
+  const block = spawnSync(join(MODULES, '.bin/vite-node'), [join(SRC, 'scripts/verify/super-model-choice-block.ts')], { cwd: SRC, encoding: 'utf-8', env: { ...process.env, HOME }, timeout: 120000 }).stdout ?? '';
   const tokens = { toolsBlockChars: block.length, toolsBlockTokens: Math.round(block.length / 4) };
   writeFileSync(join(OUT, `model-choice-${LEAD}${ONLY ? '-only' : ''}-tools-block.md`), block);
   const tableLines = block.split('\n').filter((l) => l.startsWith('| '));

@@ -44,16 +44,16 @@ export function strengthOf(tool: string, id: string): Readonly<Record<WorkRow, S
 
 /**
  * The row a job is (D3): plan mode or a risk → plan; develop → code; a basic job: the row of the
- * Claude alias it names (opus/fable → code, sonnet → write, haiku → find), raised to at least
- * write with a worktree; a basic job on another model: write with a worktree, else find.
+ * Claude alias it names (opus/fable → code, haiku with no worktree → find), else write (any other
+ * model, none, or a worktree).
  */
 export function rowOfJob(j: { mode?: string; model?: string; risk?: string; worktree?: boolean }): WorkRow {
   if (j.mode === 'plan' || j.risk) return 'plan';
   if (j.mode === 'develop') return 'code';
   const m = (j.model ?? '').toLowerCase();
-  let row: WorkRow = /opus|fable/.test(m) ? 'code' : /sonnet/.test(m) ? 'write' : 'find';
-  if (j.worktree && row === 'find') row = 'write';
-  return row;
+  // Nothing in a job says it is read-only (a merge, build or chore writes with no worktree), so a
+  // basic job is `write`; only a Claude job the Super put on haiku is `find` (review r1 edge 1).
+  return /opus|fable/.test(m) ? 'code' : /haiku/.test(m) && !j.worktree ? 'find' : 'write';
 }
 
 /** A version number in an id (`gpt-6.3-astra` → [6, 3]); none = []. */

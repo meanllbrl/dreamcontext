@@ -186,6 +186,13 @@ export function windowGone(token: string, goneMs = WINDOW_GONE_MS): boolean {
   return (c.windowAway?.() ?? 0) >= goneMs;
 }
 
+/** Does a window hold this token's chat right now (a socket is open)? A `--tool` child rides only
+ *  on the window's spawn, so the server moves a job to another tool only then (plan model-bilgisi). */
+export function windowHolds(token: string | null | undefined): boolean {
+  const c = token ? channels.get(token) : undefined;
+  return !!c && (c.windowAway?.() ?? 0) === 0;
+}
+
 /** The identity behind a live token, or null (unknown token, or minted without one). */
 export function identityOf(token: string): WindowIdentity | null {
   const c = channels.get(token);

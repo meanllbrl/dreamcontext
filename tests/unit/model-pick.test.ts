@@ -76,7 +76,8 @@ describe('rowOfJob and fastestIn', () => {
     expect(rowOfJob({ mode: 'basic', model: 'sonnet' })).toBe('write');
     expect(rowOfJob({ mode: 'basic', model: 'haiku' })).toBe('find');
     expect(rowOfJob({ mode: 'basic', model: 'haiku', worktree: true })).toBe('write');
-    expect(rowOfJob({ mode: 'basic', model: 'gpt-6-luna' })).toBe('find');
+    expect(rowOfJob({ mode: 'basic', model: 'gpt-6-luna' })).toBe('write');
+    expect(rowOfJob({ mode: 'basic' })).toBe('write');
     expect(rowOfJob({ mode: 'basic', model: 'opus' })).toBe('code');
   });
 

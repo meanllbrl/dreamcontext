@@ -4,9 +4,9 @@
  *
  * Pure over its inputs (the facts it reads are passed in), so the order is one place and the tests
  * drive every branch: (1) his word names the model: it stands; (2) a Codex or Gemini job with no
- * `--model` takes its row's cell; (3) a `weak` model for a job that writes is refused; (4) a Claude
- * job, Claude near its limit, moves to another tool's proven cell on an account that offers it and
- * has room. The route's existing checks then run on the final tool and model as before.
+ * `--model` takes its row's cell; (3) a `weak` model for a job that writes is refused; then the
+ * route runs Claude's policy, and (4) `rerouteClaude`: a Claude job, Claude near its limit, moves to
+ * another tool's proven cell on an account that offers it and has room.
  */
 import { familiesNamedIn, cellFor, rowOfJob, strengthOf, ROW_NEEDS, type Cell, type FactTool, type WorkRow } from '../model-pick.js';
 import { toolModelFact } from '../model-facts.js';
@@ -94,8 +94,9 @@ export function settleModel(i: ModelRouteIn): ModelRouteOut {
     }
   }
 
-  // (1)+(3) D8: a weak model for a job that writes is refused, unless his word names it.
-  const writes = i.mode === 'plan' || i.mode === 'develop' || i.worktree;
+  // (1)+(3) D8: a weak model for a job that writes is refused, unless his word names it. Only the
+  // find row writes nothing (rowOfJob: nothing else in a job says it is read-only).
+  const writes = row !== 'find';
   if (model && model !== 'default' && !wordsNameModel(i.words, tool, model)) {
     const st = strengthOf(tool, model);
     if (!st) {
@@ -112,8 +113,18 @@ export function settleModel(i: ModelRouteIn): ModelRouteOut {
     }
   }
 
-  // (4) D6: a Claude job, Claude near its limit, moves at its start; nothing waits.
-  if (!i.tool && i.claudeNear && !i.claudeOnly && !i.words.some((w) => CLAUDE_WORD.test(w))) {
+  return out;
+}
+
+/**
+ * (4) D6: a Claude job, Claude near its limit, moves at its start; nothing waits. The route calls
+ * it only AFTER Claude's own policy passed the job (a refusal stays a refusal: review r1 edge 2),
+ * with the model and effort that policy settled, and only when a window can open the child now
+ * (a moved job rides only on the window's spawn: review r1 edge 3). null: it stays on Claude.
+ */
+export function rerouteClaude(i: Omit<ModelRouteIn, 'tool'>): Extract<ModelRouteOut, { ok: true }> | null {
+  const row = rowOfJob({ mode: i.mode, model: i.model, risk: i.risk, worktree: i.worktree });
+  if (i.claudeNear && !i.claudeOnly && !i.words.some((w) => CLAUDE_WORD.test(w))) {
     let best: { tool: OtherTool; cell: Cell; account: string } | null = null;
     for (const t of i.ready()) {
       const got = cellWithAccount(row, t, i.rooms(t));
@@ -132,7 +143,7 @@ export function settleModel(i: ModelRouteIn): ModelRouteOut {
       };
     }
   }
-  return out;
+  return null;
 }
 
 /** The row suffix a moved job carries (app UI language: English). */

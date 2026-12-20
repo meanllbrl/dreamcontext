@@ -10,7 +10,7 @@ import { openAgentTab, panelBrowserOp } from '../panel-browser.js';
 import { claudeConversationExists, isCrossSiteRequest, isLoopback, isSameOriginStrict, mintPrompt, requireLocalDesktop } from './agent-spawn-shared.js';
 import { superConversationTool } from '../../lib/super/start-tool.js';
 import {
-  WINDOW_TOKEN_HEADER, channelFor, identityOf, pushFrame, sendSuperCommand, sendWindowCommand, superTokenOfSession, windowDeadline, windowGone, type WindowIdentity, type WindowResult,
+  WINDOW_TOKEN_HEADER, channelFor, identityOf, pushFrame, sendSuperCommand, sendWindowCommand, superTokenOfSession, windowDeadline, windowGone, windowHolds, type WindowIdentity, type WindowResult,
 } from '../../lib/window-control.js';
 import { PhoneHeldError, SuperStoreRefused, isReservedId, keyOfRef, memberOfSuperId, memberTeamCardId, okMember, parseSuperId, parseSuperKey, phoneHeld, readSuperState, superIdOfMember, superKey, superRecordPath, superOfChild, superOfEnded, superOfSession, superWorktreeRoot } from '../../lib/super/store.js';
 import { registerOwnerCardWaker, type OwnerReceiptTarget } from '../owner-receipts.js';
@@ -143,7 +143,7 @@ import { sanitizeModel } from '../../lib/claude-args.js';
 import { asCatalogTool, modelRefusal } from '../../lib/model-catalog.js';
 import { familiesNamedIn } from '../../lib/model-pick.js';
 import { accountsWithRoom, claudeNearLimit, readyOtherTools } from '../../lib/super/tool-headroom.js';
-import { reroutedSuffix, settleModel, type OtherTool } from '../../lib/super/model-route.js';
+import { rerouteClaude, reroutedSuffix, settleModel, type OtherTool } from '../../lib/super/model-route.js';
 import { END_PARK_CONTEXT, findParkable, parkChat, parkedSince, type ParkOutcome } from '../chat-park.js';
 import { findChildShells, signalShells, type ClosedShell, type FoundShells } from '../child-shells.js';
 import { readLimitSignal } from '../../lib/claude-limit-signal.js';
@@ -1371,6 +1371,9 @@ function refuseWorktreeBusy(res: ServerResponse, holder: string, where: { path?:
 interface DelegateExtra {
   /** Never pooled: the held branch refuses, and a start that never opens keeps nothing. */
   noPool?: boolean;
+  /** The job as the pool keeps it: before the default fill and the reroute (plan model-bilgisi),
+   *  which are decisions for this start only; a `--from` settles them again at its own start. */
+  poolForm?: Job;
   /** The project's first read: its own ticket rides the frame, the child is marked. */
   firstRead?: boolean;
   /** Called once where the child's start is recorded (in time or late), with its start error. */
@@ -1397,7 +1400,7 @@ const OWNER_WORDS_UNVERIFIED = 'those words are not in his message of this turn,
  * of his the Super still owes an answer, or typed in this Super's chat (the owner-words ledger).
  * Never trusted as given. No flag: `{}`.
  */
-function ownerWordsArg(c: SuperCaller, b: Record<string, unknown>): { grant?: { ref: string; words: string; at: number }; error?: string } {
+function ownerWordsArg(c: SuperCaller, b: Record<string, unknown>): { grant?: { ref: string; words: string; at: number }; asks?: boolean; error?: string } {
   if (b.ownerWords === undefined || b.ownerWords === null || b.ownerWords === '') return {};
   if (typeof b.ownerWords !== 'string') return { error: '--owner-words is his exact words, as text' };
   const quote = b.ownerWords.replace(/\s+/g, ' ').trim().slice(0, 300);
@@ -1411,7 +1414,8 @@ function ownerWordsArg(c: SuperCaller, b: Record<string, unknown>): { grant?: { 
   const found = (entry && quoteWithin(quote, entry.full)) || debts.some((g) => quoteWithin(quote, g))
     || quoteTypedHere(quote, { keys: [c.who.sessionId, sid].filter((k): k is string => !!k) });
   if (!found) return { error: 'owner_words_unverified' };
-  return { grant: { ref: msgRef(quote), words: quote, at: Date.now() } };
+  // Only a quote asking for the effort (or naming Fable) lifts the effort gate; one that only names a model lets that model through the weak check.
+  return { grant: { ref: msgRef(quote), words: quote, at: Date.now() }, asks: asksForEffort(quote) || FABLE_WORD_RE.test(quote.toLowerCase()) };
 }
 /** Does a quote name a model: an id (`gpt-6-luna`, `gemini-…`, `claude-…`) or a family of the model table? */
 function namesAModel(quote: string): boolean {
@@ -1579,7 +1583,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
       return;
     }
     // Capacity keeps the job (D9), bounded: the same prompt once, a full pool keeps nothing.
-    const kept = await keepInPool(root, job, { held: true, ...(outward ? { outward } : {}), ...(workOrigin ? { workOrigin } : {}), context: extra.context }, c.superId);
+    const kept = await keepInPool(root, extra.poolForm ?? job, { held: true, ...(outward ? { outward } : {}), ...(workOrigin ? { workOrigin } : {}), context: extra.context }, c.superId);
     if ('error' in kept) {
       refuse(res, 409, kept.error === 'too_large' ? 'not_kept' : 'pool_full', `${running}; the job did NOT start and was NOT kept (${kept.error === 'too_large' ? 'its prompt is over 16 KB' : 'the pool is full'}): delegate it again when a slot frees, or ask the owner`, notKept);
       return;
@@ -1714,7 +1718,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
         refuse(res, 409, 'not_started', `NOT STARTED: ${why}`, { from: fromRow.id });
         return;
       }
-      const kept = await keepInPool(root, job, { note: why, ...(outward ? { outward } : {}), ...(workOrigin ? { workOrigin } : {}), context: extra.context }, c.superId);
+      const kept = await keepInPool(root, extra.poolForm ?? job, { note: why, ...(outward ? { outward } : {}), ...(workOrigin ? { workOrigin } : {}), context: extra.context }, c.superId);
       refuse(res, 409, 'not_started', `NOT STARTED: ${why}${'error' in kept ? ' It was NOT kept (the pool is full or the prompt is over 16 KB): delegate it again.' : ` It waits in the pool as ${kept.id}.`}`, 'error' in kept ? {} : { pooled: kept.id });
       return;
     }
@@ -1964,7 +1968,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
           else if (keptWt) { row.maybeStarted = true; row.startedIn = keptWt.path; row.startedBranch = keptWt.branch; }
         });
       } else {
-        const kept = await keepInPool(root, job, { note: why, ...(outward ? { outward } : {}), ...(workOrigin ? { workOrigin } : {}), context: extra.context }, c.superId);
+        const kept = await keepInPool(root, extra.poolForm ?? job, { note: why, ...(outward ? { outward } : {}), ...(workOrigin ? { workOrigin } : {}), context: extra.context }, c.superId);
         // Not kept (a prompt over 16 KB, a full pool): the agent was told to delegate it again.
         if ('error' in kept) appendOpenLog('delegate_late_lost', { superId: c.superId, why: kept.error, error: lr.ok ? 'no_session_id' : lr.error });
       }
@@ -3363,39 +3367,53 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       if (ow.error) { refuse(res, 400, ow.error === 'owner_words_unverified' ? 'owner_words_unverified' : 'invalid_args', ow.error === 'owner_words_unverified' ? OWNER_WORDS_UNVERIFIED : ow.error); return; }
       // Plan model-bilgisi C4: his word, the default fill, the weak-model check, the reroute; on
       // every path (a `--from` pool row too), before the policy and the existing checks run on the result.
+      let poolForm: Job | undefined;
+      const extraKeys: Record<string, unknown> = {};
+      const crewSlug = memberOfSuperId(c.superId);
+      const routeIn = () => ({
+        model: job.model, effort: job.effort, mode: job.mode,
+        risk: rk.risk ?? context?.policy?.risk, worktree: !!job.worktree, words: jobWords(context, null, ow.grant),
+        claudeOnly: job.sleep === true || claudeOnlyMcp(root, job.mcp ?? []),
+        ready: readyOtherTools, claudeNear: !job.tool && claudeNearLimit(),
+        rooms: (t: Parameters<typeof accountsWithRoom>[0]) => accountsWithRoom(t),
+        refused: (t: OtherTool, m: string) => modelRefusal(t, m) ?? (crewSlug ? crewToolRefusal(t, narrowestMode('bypassPermissions', root, [crewSlug])) : null),
+      });
       if (succeeds === undefined) {
-        const crewSlug = memberOfSuperId(c.superId);
-        const settled = settleModel({
-          tool: job.tool as OtherTool | undefined, model: job.model, effort: job.effort, mode: job.mode,
-          risk: rk.risk ?? context?.policy?.risk, worktree: !!job.worktree, words: jobWords(context, null, ow.grant),
-          claudeOnly: job.sleep === true || claudeOnlyMcp(root, job.mcp ?? []),
-          ready: readyOtherTools, claudeNear: !job.tool && claudeNearLimit(),
-          rooms: (t) => accountsWithRoom(t), refused: (t, m) => modelRefusal(t, m) ?? (crewSlug ? crewToolRefusal(t, narrowestMode('bypassPermissions', root, [crewSlug])) : null),
-        });
+        const settled = settleModel({ tool: job.tool as OtherTool | undefined, ...routeIn() });
         if (!settled.ok) { refuse(res, 400, settled.error, settled.message); return; }
-        if (settled.tool) job.tool = settled.tool;
+        if (settled.filled) { poolForm = { ...job }; extraKeys.filled = settled.filled; }
         if (settled.model) job.model = settled.model;
-        if (settled.dropEffort) delete job.effort;
         if (settled.effort) job.effort = settled.effort;
         if (settled.account) job.account = settled.account;
-        if (settled.rerouted) {
-          const tail = reroutedSuffix(settled.rerouted.to);
-          job.title = `${job.title.slice(0, Math.max(0, MAX_TITLE - tail.length))}${tail}`;
-          if (job.brief) job.brief = `${job.brief}${tail}`;
-        }
-        const extraKeys = { ...(settled.rerouted ? { rerouted: settled.rerouted } : {}), ...(settled.warning ? { warning: settled.warning } : {}), ...(settled.filled ? { filled: settled.filled } : {}) };
-        if (Object.keys(extraKeys).length) replyExtra.set(res, extraKeys);
+        if (settled.warning) extraKeys.warning = settled.warning;
       }
       if (!trusted && !(fromRow && !fromRow.context && !explicit)) {
-        const v = childPolicy({ tool: job.tool, mode: job.mode, model: job.model, effort: job.effort, risk: rk.risk ?? pred?.context?.policy?.risk, full: b.full === true || job.laneIntent === 'full' || (!!pred && childLaneFull(pred)), ownerAsked: !!ow.grant, ...(pred ? { prior: childPrior(pred) } : {}) }, jobWords(context, null, ow.grant));
+        const v = childPolicy({ tool: job.tool, mode: job.mode, model: job.model, effort: job.effort, risk: rk.risk ?? pred?.context?.policy?.risk, full: b.full === true || job.laneIntent === 'full' || (!!pred && childLaneFull(pred)), ownerAsked: !!ow.asks, ...(pred ? { prior: childPrior(pred) } : {}) }, jobWords(context, null, ow.grant));
         if (!v.ok) { refuse(res, 400, v.error, v.message); return; }
         if (!v.skipped) { job.model = v.model; job.effort = v.effort; context = withPolicy(context, v, ow.grant ?? (context?.origin ? { ref: context.origin.ref, words: context.origin.words, at: context.origin.at } : null)); }
       }
+      // D6 after Claude's policy passed the job, and only when a window can open the moved child now.
+      if (succeeds === undefined && !job.tool && windowHolds(c.token)) {
+        const moved = rerouteClaude(routeIn());
+        if (moved?.rerouted) {
+          poolForm = { ...job };
+          job.tool = moved.tool;
+          if (moved.model) job.model = moved.model;
+          if (moved.dropEffort) delete job.effort;
+          if (moved.effort) job.effort = moved.effort;
+          if (moved.account) job.account = moved.account;
+          const tail = reroutedSuffix(moved.rerouted.to);
+          job.title = `${job.title.slice(0, Math.max(0, MAX_TITLE - tail.length))}${tail}`;
+          if (job.brief) job.brief = `${job.brief}${tail}`;
+          extraKeys.rerouted = moved.rerouted;
+        }
+      }
+      if (Object.keys(extraKeys).length) replyExtra.set(res, extraKeys);
       // One card, one step (K4): the grant is taken in the record's lock before the job is recorded.
       const claim = named.grant ? named.claim : undefined;
       const stamp = await takeClaim(root, c.superId, claim);
       if (stamp === null) { refuse(res, 409, 'outward_needs_owner', CLAIM_TAKEN); return; }
-      await delegateJob(c, res, root, job, fromRow, succeeds, note, origin.ref, childOrigin, outward, { context });
+      await delegateJob(c, res, root, job, fromRow, succeeds, note, origin.ref, childOrigin, outward, { context, ...(poolForm ? { poolForm } : {}) });
       if (res.statusCode >= 400) await giveBackClaim(root, c.superId, claim, stamp);
     } finally {
       // Released whatever happened (r2-E5): a refusal leaves the row for the next try.
@@ -4123,7 +4141,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     if ('error' in rk) { refuse(res, 400, 'invalid_args', rk.error); return; }
     const ow = ownerWordsArg(c, b);
     if (ow.error) { refuse(res, 400, ow.error === 'owner_words_unverified' ? 'owner_words_unverified' : 'invalid_args', ow.error === 'owner_words_unverified' ? OWNER_WORDS_UNVERIFIED : ow.error); return; }
-    const v = childPolicy({ tool: job.tool, mode: job.mode, model: job.model, effort: job.effort, risk: rk.risk, full: b.full === true || job.laneIntent === 'full', ownerAsked: !!ow.grant }, jobWords(context, null, ow.grant));
+    const v = childPolicy({ tool: job.tool, mode: job.mode, model: job.model, effort: job.effort, risk: rk.risk, full: b.full === true || job.laneIntent === 'full', ownerAsked: !!ow.asks }, jobWords(context, null, ow.grant));
     if (!v.ok) { refuse(res, 400, v.error, v.message); return; }
     if (!v.skipped) { job.model = v.model; job.effort = v.effort; context = withPolicy(context, v, ow.grant ?? (context?.origin ? { ref: context.origin.ref, words: context.origin.words, at: context.origin.at } : null)); }
     const stamp = await takeClaim(root, c.superId, named.claim);
@@ -4574,7 +4592,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       const ow = ownerWordsArg(c, b);
       if (ow.error) { refuse(res, 400, ow.error === 'owner_words_unverified' ? 'owner_words_unverified' : 'invalid_args', ow.error === 'owner_words_unverified' ? OWNER_WORDS_UNVERIFIED : ow.error); return; }
       const grant = ow.grant ?? turnGrant(c, originArg.ref);
-      const v = childPolicy({ tool: ch.tool, mode, model, effort, risk: rk.risk ?? ch.context?.policy?.risk, full: childLaneFull(ch), ownerAsked: !!ow.grant, prior: childPrior(ch) }, jobWords(ch.context, grant),
+      const v = childPolicy({ tool: ch.tool, mode, model, effort, risk: rk.risk ?? ch.context?.policy?.risk, full: childLaneFull(ch), ownerAsked: !!ow.asks, prior: childPrior(ch) }, jobWords(ch.context, grant),
         { lowerOnModeSwitch: !!str(b.mode) && !str(b.effort) && mode !== (ch.mode ?? 'basic'), modelKept: true });
       if (!v.ok) { refuse(res, 400, v.error, v.message); return; }
       if (!v.skipped) { effort = v.effort; policyCtx = withPolicy(ch.context, v, grant); }
@@ -4723,7 +4741,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
         if (!weak.ok) { refuse(res, 400, weak.error, weak.message); return; }
         if (weak.warning) replyExtra.set(res, { warning: weak.warning });
       }
-      const v = childPolicy({ tool: ch.tool, mode: nextMode, model: model ?? ch.model, effort: effort ?? ch.effort, risk: rk.risk ?? ch.context?.policy?.risk, full: b.full === true || childLaneFull(ch), ownerAsked: !!ow.grant, prior: childPrior(ch) },
+      const v = childPolicy({ tool: ch.tool, mode: nextMode, model: model ?? ch.model, effort: effort ?? ch.effort, risk: rk.risk ?? ch.context?.policy?.risk, full: b.full === true || childLaneFull(ch), ownerAsked: !!ow.asks, prior: childPrior(ch) },
         jobWords(ch.context, grant), { lowerOnModeSwitch: !!mode && !effort && nextMode !== (ch.mode ?? 'basic'), modelKept: true });
       if (!v.ok) { refuse(res, 400, v.error, v.message); return; }
       if (!v.skipped) {
@@ -5939,6 +5957,9 @@ function startNotesText(t: DetachedStart, cap: Captured): string | null {
   if (pred && pred.ended === false) notes.push(`Its predecessor was NOT ended: ${s(pred)}`);
   if (r.noteRefused) notes.push(`Agenda line not written: ${s(r.noteRefused)}`);
   if (r.teamHint) notes.push(`Team hint: ${s(r.teamHint)}`);
+  if (r.rerouted) notes.push(`Moved: ${s(r.rerouted)}`);
+  if (r.filled) notes.push(`Model: ${s(r.filled)}`);
+  if (r.warning) notes.push(`Warning: ${s(r.warning)}`);
   if (r.note && typeof r.note === 'string' && t.verb === 'resume') notes.push(s(r.note));
   if (!notes.length) return null;
   const what = t.verb === 'resume' ? `resume of child ${t.child ?? '?'}` : `delegate ${t.brief ? `"${t.brief}"` : `(start ${t.id})`}`;
@@ -5957,18 +5978,21 @@ async function detachableVerb(verb: 'delegate' | 'resume', c: SuperCaller, b: Re
   const brief = str(b.brief)?.slice(0, 200);
   const planned = verb === 'delegate' && b.worktree !== undefined ? plannedChildWorktree({ projectRoot: dirname(root), repo: b.worktree, slug: b.slug }) : null;
   const child = verb === 'resume' ? str(b.child) : undefined;
+  /** The handler's own answer: its extras (rerouted, filled, warning) are known before the slow step. */
+  let sinkRef: ServerResponse | null = null;
   await runDetachable({
     res,
     ms: detachMs(),
     track: { id: newQueueId(), verb, key: superKey(root, c.superId), ...(brief ? { brief } : {}), ...(child ? { child } : {}), ...(planned ? { worktree: planned.path, branch: planned.branch } : {}) },
     run: async (sink) => {
+      sinkRef = sink;
       try { await SUPER_VERB_HANDLERS[verb](c, b, sink); } catch (err) { if (!sink.headersSent) storeRefusal(sink, err); }
     },
     forward: (r, cap) => { if (cap.status) sendJson(r, cap.status, capturedJson(cap)); else sendError(r, 500, 'no_answer', 'the verb ended without an answer'); },
     early: (r, t) => {
       appendOpenLog('start_detached', { superId: c.superId, verb, start: t.id, step: t.step });
       const until = t.since + STARTING_UNTIL_MS;
-      ok(r, { started: 'starting', start: t.id, step: t.step, until, ...(t.worktree ? { worktree: t.worktree, branch: t.branch } : {}), ...(t.child ? { child: t.child } : {}), do: startingDo(until) });
+      ok(r, { ...(sinkRef ? replyExtra.get(sinkRef) : {}), started: 'starting', start: t.id, step: t.step, until, ...(t.worktree ? { worktree: t.worktree, branch: t.branch } : {}), ...(t.child ? { child: t.child } : {}), do: startingDo(until) });
     },
     late: async (cap, t) => {
       const landed = startLanded(cap);

@@ -43,7 +43,7 @@ import { resetCapacityForTests } from '../../src/lib/super/capacity.js';
 import { handleSuperVerb, _setDelegateWaitsForTests } from '../../src/server/routes/super.js';
 import { mintWindowToken, resetWindowControl } from '../../src/lib/window-control.js';
 import { _setOpenLogHomeForTests } from '../../src/lib/window-open-log.js';
-import { settleModel, type ModelRouteIn } from '../../src/lib/super/model-route.js';
+import { rerouteClaude, settleModel, type ModelRouteIn } from '../../src/lib/super/model-route.js';
 
 const CODEX_FULL = ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-luna'];
 const LUNA_ONLY = ['gpt-6-luna', 'gpt-5.6-luna'];
@@ -58,31 +58,31 @@ const base = (over: Partial<ModelRouteIn> = {}): ModelRouteIn => ({
 
 describe('the reroute (D6)', () => {
   it('a Claude develop job moves to the codex code cell, on the account that offers it (never the luna-only one)', () => {
-    const r = settleModel(base());
+    const r = rerouteClaude(base());
     expect(r).toMatchObject({ ok: true, tool: 'codex', model: 'gpt-6.2-sol', account: 'primary', rerouted: { from: 'claude', to: 'codex', why: 'Claude near its limit' } });
   });
 
   it('a plan goes to the plan cell; Gemini ? cells are never a target', () => {
-    expect(settleModel(base({ mode: 'plan' }))).toMatchObject({ tool: 'codex', model: 'gpt-6.3-astra' });
-    const onlyGemini = settleModel(base({ ready: () => ['antigravity'] }));
-    expect(onlyGemini).toEqual({ ok: true });
+    expect(rerouteClaude(base({ mode: 'plan' }))).toMatchObject({ tool: 'codex', model: 'gpt-6.3-astra' });
+    const onlyGemini = rerouteClaude(base({ ready: () => ['antigravity'] }));
+    expect(onlyGemini).toBeNull();
   });
 
   it('a luna-only account with room and a full astra account WITHOUT room: no reroute there', () => {
-    const r = settleModel(base({ rooms: (t) => (t === 'codex' ? [{ id: 'acct-luna', offered: LUNA_ONLY }] : []), ready: () => ['codex'] }));
-    expect(r).toEqual({ ok: true });
+    const r = rerouteClaude(base({ rooms: (t) => (t === 'codex' ? [{ id: 'acct-luna', offered: LUNA_ONLY }] : []), ready: () => ['codex'] }));
+    expect(r).toBeNull();
   });
 
   it('stays on Claude: his words name Claude or Opus, a claude.ai connector or sleep, Claude has room, a crew refusal', () => {
-    expect(settleModel(base({ words: ['Opus ile yap'] })).ok && (settleModel(base({ words: ['Opus ile yap'] })) as { tool?: string }).tool).toBeFalsy();
-    expect((settleModel(base({ words: ['claude yapsın'] })) as { tool?: string }).tool).toBeUndefined();
-    expect((settleModel(base({ claudeOnly: true })) as { tool?: string }).tool).toBeUndefined();
-    expect((settleModel(base({ claudeNear: false })) as { tool?: string }).tool).toBeUndefined();
-    expect((settleModel(base({ refused: () => 'tool_too_wide' })) as { tool?: string }).tool).toBeUndefined();
+    expect(rerouteClaude(base({ words: ['Opus ile yap'] }))).toBeNull();
+    expect((rerouteClaude(base({ words: ['claude yapsın'] })) as { tool?: string } | null)?.tool).toBeUndefined();
+    expect((rerouteClaude(base({ claudeOnly: true })) as { tool?: string } | null)?.tool).toBeUndefined();
+    expect((rerouteClaude(base({ claudeNear: false })) as { tool?: string } | null)?.tool).toBeUndefined();
+    expect((rerouteClaude(base({ refused: () => 'tool_too_wide' })) as { tool?: string } | null)?.tool).toBeUndefined();
   });
 
-  it('a job already on another tool is never moved', () => {
-    expect(settleModel(base({ tool: 'antigravity', model: 'gemini-helium-high' })).ok).toBe(true);
+  it('settleModel itself never moves a job: the move is rerouteClaude, after Claude\'s policy (review r1 edge 2)', () => {
+    expect((settleModel(base()) as { rerouted?: unknown }).rerouted).toBeUndefined();
     expect((settleModel(base({ tool: 'antigravity', model: 'gemini-helium-high' })) as { rerouted?: unknown }).rerouted).toBeUndefined();
   });
 });
@@ -96,12 +96,10 @@ describe('the weak-model check (D8) and the default fill (D9)', () => {
     expect((r as { message: string }).message).toContain('gpt-6.3-astra');
   });
 
-  it('luna on a basic no-worktree job starts with a warning', () => {
-    const r = other({ model: 'gpt-6-luna', mode: 'basic', worktree: false });
-    expect(r).toMatchObject({ ok: true });
-    expect((r as { warning?: string }).warning).toBeUndefined(); // find row: luna is ok there
-    const w = other({ model: 'gpt-6-luna', mode: 'basic', worktree: false, risk: undefined });
-    expect(w.ok).toBe(true);
+  it('luna on a basic job is refused even with no worktree: a merge, build or chore writes (review r1 edge 1)', () => {
+    expect(other({ model: 'gpt-6-luna', mode: 'basic', worktree: false })).toMatchObject({ ok: false, error: 'model_weak' });
+    // and a basic codex job with no --model takes the write cell, never luna
+    expect(other({ model: undefined, mode: 'basic', worktree: false })).toMatchObject({ ok: true, model: 'gpt-6.1-terra' });
   });
 
   it('his words naming luna (origin or --owner-words) start it', () => {
@@ -183,6 +181,26 @@ describe('the delegate route wiring', () => {
     expect(commands()).toHaveLength(1);
     expect(args().tool).toBeUndefined();
     expect(args().model).toBe('opus');
+  });
+
+  it('Claude near its limit: what Claude\'s policy refuses stays refused, never moved (review r1 edge 2)', async () => {
+    fake.near = true;
+    const noModel = await delegate({ prompt: 'Build the export.', brief: 'export', mode: 'develop' });
+    expect(noModel.status).toBe(400);
+    expect(noModel.json).toMatchObject({ error: 'model_required' });
+    const xhigh = await delegate({ prompt: 'Build the export.', brief: 'export', mode: 'develop', model: 'opus', effort: 'xhigh' });
+    expect(xhigh.status).toBe(400);
+    expect(xhigh.json).toMatchObject({ error: 'effort_refused' });
+    expect(commands()).toHaveLength(0);
+  });
+
+  it('Claude near its limit with no window holding the Super: the job stays on Claude (review r1 edge 3)', async () => {
+    fake.near = true;
+    resetWindowControl();
+    token = mintWindowToken({ send: (f) => { frames.push(f); return true; }, windowAway: () => 60_000, vault: 'acme', contextRoot: root, sessionId: 'sup-1', mode: 'super' }).token;
+    const r = await delegate({ prompt: 'Build the export.', brief: 'export', mode: 'develop', model: 'opus' });
+    expect((r.json.result as { rerouted?: unknown } | undefined)?.rerouted).toBeUndefined();
+    for (const f of commands()) expect((f.args as Record<string, unknown>).tool).toBeUndefined();
   });
 
   it('luna for a plan is refused model_weak; nothing starts', async () => {
