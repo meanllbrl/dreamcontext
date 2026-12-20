@@ -55,7 +55,7 @@ describe('the Super briefing on Codex', () => {
       // The table's rows survive the Codex rewrite: they are what `--model` takes.
       expect(text).toMatch(/plans `opus` `high`/);
       expect(text).toMatch(/chores `sonnet` `medium`/);
-      expect(text).toContain('These rows are Claude models whatever tool YOU run on');
+      expect(text).toContain('These rows are Claude models on any tool you run on');
       // The Codex note no longer tells a lead to leave a delegated child's model unset.
       expect(text).toContain('`dreamcontext super delegate --model <name>`');
       expect(text).toContain('there they ARE the model, a Claude child');
@@ -71,7 +71,7 @@ describe('the Super briefing on Codex', () => {
     const stdio = readFileSync('src/lib/t3-bridge/stdio.ts', 'utf-8');
     expect(stdio).toMatch(/readFileSync\(args\.briefingFile, 'utf-8'\)\.slice\(0, MAX_DEVELOPER_INSTRUCTIONS\)/);
     const text = toolText(superBriefing(), 'antigravity');
-    expect(text).toContain('These rows are Claude models whatever tool YOU run on');
+    expect(text).toContain('These rows are Claude models on any tool you run on');
     expect(CLAUDE_ONLY.test(toolText(superBriefing(), 'codex'))).toBe(false);
   });
 });
