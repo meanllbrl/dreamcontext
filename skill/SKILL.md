@@ -364,34 +364,7 @@ When dreamcontext gets in your way — a recall gap, a missing command, a confus
 
 ## Structure
 
-```
-_dream_context/
-├── core/
-│   ├── 0.soul.md  2.memory.md
-│   ├── 3.style_guide_and_branding.md  4.tech_stack.md  6.system_flow.md
-│   ├── CHANGELOG.json  RELEASES.json  taxonomy.json
-├── people/                           ← WHO works in this vault (`dreamcontext people`)
-│   ├── people.json                   ←   the roster
-│   └── <slug>.md                     ←   one constitution per person (NOT knowledge, NOT recall-indexed)
-├── knowledge/                        ← Deep research — grouped by context, indexed recursively
-│   ├── <topic>.md                    ←   flat top-level docs are fine
-│   ├── <context>/                    ←   PROMOTED: group related docs into a context folder
-│   │   ├── <doc>.md                  ←     the context's knowledge
-│   │   └── <title>/<title>.excalidraw.md  ← diagrams live INSIDE their context folder
-│   ├── features/<feature>.md         ← Feature PRDs, typed knowledge (type: feature; may include product:)
-│   └── data-structures/  products/   ← schemas; per-product knowledge
-├── lab/                              ← Analytics insights (curated metrics — NOT knowledge)
-│   ├── insights/<slug>.md            ←   insight manifests (`dreamcontext lab create`)
-│   ├── cache/<slug>.json             ←   synced series snapshots (never hand-edit)
-│   ├── scripts/<slug>.mjs            ←   custom-script adapters (run locally)
-│   ├── boards/<slug>.md              ←   Insights boards (`lab board …`)
-│   ├── blocks/<slug>.md              ←   custom HTML block library (`lab block save`)
-│   └── credentials.json              ←   gitignored; write ONLY via `lab credentials set`
-├── overrides/task.md                 ← OPTIONAL: project task template + custom fields
-├── state/
-│   ├── <task>.md                     ← Active tasks
-│   ├── .config.json  .brain-local.json (gitignored)  .active-version.json  .sleep.json
-```
+The brain's folders, one line each: [cli-reference.md](references/cli-reference.md) § Brain layout (full tree). Projects vary: `ls _dream_context/`. Knowledge is grouped by context folder: related docs share `knowledge/<context>/`, and diagrams live INSIDE their context folder (`<title>/<title>.excalidraw.md`).
 
 ---
 

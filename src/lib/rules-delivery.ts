@@ -43,6 +43,7 @@ import {
 } from './rules-store.js';
 import { closedGateLine, personGate } from './person-gate.js';
 import { splitPaths } from './memory-paths.js';
+import { isMemoryV2 } from './memory-version.js';
 import { reaches, ridesMemberTurn, subAgentKind, type AgentKind } from './rule-audience.js';
 
 // ─── Per-record delivery (plan kural-yeri C1, decisions 9, 12) ──────────────
@@ -83,7 +84,10 @@ function onOwnerTurn(v: RuleView): boolean {
 }
 
 /** A tagged `critical` rule in full (decision 12): headline, id, where, text. */
-function criticalForm(v: RuleView): string {
+function criticalForm(v: RuleView, v2 = false): string {
+  // V2: a headline that is only the text's own cut start is not written before the text (the line
+  // carried the same words twice). The rule itself is whole either way.
+  if (v2 && headlineIsCut(v)) return `- ${v.text} [${v.id}${whereOf(v)}]`;
   const body = v.text && v.text !== v.headline ? `: ${v.text}` : '';
   return `- ${v.headline} [${v.id}${whereOf(v)}]${body}`;
 }
@@ -93,8 +97,8 @@ function criticalForm(v: RuleView): string {
  * not here too); a tagged critical one in full. No rule leaves session start except by its audience:
  * a tagged rule's event may never fire in a session (Acme: 12 of 37 rules reached no agent).
  */
-function sessionLine(v: RuleView): string {
-  if (isTaggedRule(v) && !isAlwaysRule(v) && v.severity === 'critical') return criticalForm(v);
+function sessionLine(v: RuleView, v2 = false): string {
+  if (isTaggedRule(v) && !isAlwaysRule(v) && v.severity === 'critical') return criticalForm(v, v2);
   return fallbackForm(v);
 }
 
@@ -341,7 +345,8 @@ export const PREFERENCES_BLOCK_MAX_CHARS = 6_000;
 export function preferencesBlock(contextRoot: string, opts: DeliveryOpts & { max?: number } = {}): string | null {
   const r = rulesInForce(contextRoot, opts);
   // The session member's own rules ride whole wherever it works (D4), tagged or not, as on its turns.
-  const shown = r.active.map((v) => (isOwnMemberRule(v, opts.member) && !isAlwaysRule(v) ? shortForm(v) : sessionLine(v)));
+  const v2 = isMemoryV2(contextRoot);
+  const shown = r.active.map((v) => (isOwnMemberRule(v, opts.member) && !isAlwaysRule(v) ? shortForm(v) : sessionLine(v, v2)));
   if (shown.length === 0 && r.proposed.length === 0 && r.notes.length === 0) return null;
   const L: string[] = ['### His preferences (learned rules, `dreamcontext learn`)', ''];
   if (shown.length > 0) {
