@@ -23,7 +23,7 @@ export function sessionTool(env: NodeJS.ProcessEnv = process.env): 'codex' | 'an
 
 /**
  * The tool a NEW job started from this command inherits when none is named: a Codex chat's new
- * Super children (a84c882b7) and new standalone automations (b4a10d27f) stay on Codex; every other
+ * Super children naming no Claude model (a84c882b7; a Claude model is a Claude child, 2026-12-20) and new standalone automations (b4a10d27f) stay on Codex; every other
  * session (Claude, Antigravity, a terminal) names none, so the job takes the default.
  */
 export function inheritedJobTool(env: NodeJS.ProcessEnv = process.env, model?: string): 'codex' | undefined {
