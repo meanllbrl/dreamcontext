@@ -22,8 +22,8 @@
 // warns and goes on.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -140,23 +140,42 @@ export function checkReceipt(stdout, { pinned, asked }) {
   return { ok: true, report: r };
 }
 
-/** One install at a time per global prefix: an atomic mkdir lock, stolen when its owner pid is gone. */
-export async function lockPrefix(prefix, { dir = tmpdir(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; } }, waitMs = 10 * 60_000, warn = () => {} } = {}) {
-  const lock = join(dir, `dreamcontext-install-cut-${createHash('sha1').update(prefix).digest('hex').slice(0, 12)}.lock`);
+/**
+ * One install at a time per global prefix: an atomic mkdir lock in the home dir (shared by every
+ * session of the user, unlike a sandbox's $TMPDIR). A dead owner's lock is stolen by RENAMING it to
+ * a unique tomb first (only one thief wins the rename), and the tomb's pid is re-checked: a live one
+ * means a fresh lock was taken meanwhile, so it is put back. `unlock` removes only a lock that is
+ * still ours.
+ */
+export async function lockPrefix(prefix, { dir = join(homedir(), '.dreamcontext'), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; } }, waitMs = 10 * 60_000, warn = () => {} } = {}) {
+  mkdirSync(dir, { recursive: true });
+  const lock = join(dir, `install-cut-${createHash('sha1').update(prefix).digest('hex').slice(0, 12)}.lock`);
+  const mine = String(process.pid);
   const start = Date.now();
+  let told = false;
   for (;;) {
     try {
       mkdirSync(lock);
-      writeFileSync(join(lock, 'pid'), String(process.pid));
-      return () => { try { rmSync(lock, { recursive: true, force: true }); } catch { /* gone */ } };
+      writeFileSync(join(lock, 'pid'), mine);
+      return () => {
+        try { if (readFileSync(join(lock, 'pid'), 'utf-8') === mine) rmSync(lock, { recursive: true, force: true }); } catch { /* gone or taken over */ }
+      };
     } catch (e) {
       if (e?.code !== 'EEXIST') throw e;
     }
     let pid = NaN;
     try { pid = Number(readFileSync(join(lock, 'pid'), 'utf-8')); } catch { /* being written */ }
-    if (Number.isInteger(pid) && pid > 0 && !alive(pid)) { rmSync(lock, { recursive: true, force: true }); continue; }
+    if (Number.isInteger(pid) && pid > 0 && !alive(pid)) {
+      const tomb = `${lock}.${process.pid}.${Date.now()}.dead`;
+      try { renameSync(lock, tomb); } catch { continue; } // someone else took it: look again
+      let held = NaN;
+      try { held = Number(readFileSync(join(tomb, 'pid'), 'utf-8')); } catch { /* none */ }
+      if (Number.isInteger(held) && held > 0 && alive(held)) { try { renameSync(tomb, lock); } catch { /* lost the race: loop */ } }
+      else rmSync(tomb, { recursive: true, force: true });
+      continue;
+    }
     if (Date.now() - start > waitMs) throw new Error(`another install:cut (pid ${pid}) holds ${prefix} for over ${Math.round(waitMs / 60_000)} min`);
-    if (Date.now() - start < 1) warn(`  another install:cut is installing into ${prefix}; waiting for it`);
+    if (!told) { told = true; warn(`  another install:cut is installing into ${prefix}; waiting for it`); }
     await sleep(2000);
   }
 }
@@ -285,14 +304,16 @@ export async function installCut({ cwd = process.cwd(), argv = process.argv.slic
     if (!cur || !SHA_RE.test(cur)) {
       warn(`  ${f.npm} (${f.prefix}): its installed stamp is unreadable at install time; cannot check what it holds, installing anyway`);
     } else if (cur !== pinned) {
-      if (git(['cat-file', '-e', `${cur}^{commit}`]).code !== 0) {
-        warn(`  ${f.npm} (${f.prefix}): it now holds ${cur.slice(0, 12)}, which is not a commit of this repo; cannot check it, installing anyway`);
-      } else if (git(['merge-base', '--is-ancestor', cur, pinned]).code !== 0) {
-        const lost = git(['log', '--format=%h %s', '-n', '30', cur, `^${pinned}`]).stdout.trim();
-        warn(`  ${f.npm} (${f.prefix}) now holds ${cur.slice(0, 12)}${cur !== f.sha ? ` (it held ${f.sha.slice(0, 12)} when this run started: another install landed meanwhile)` : ''}, which is NOT an ancestor of ${pinned.slice(0, 12)}. Installing would LOSE:`);
+      const unknown = git(['cat-file', '-e', `${cur}^{commit}`]).code !== 0;
+      const notAncestor = !unknown && git(['merge-base', '--is-ancestor', cur, pinned]).code !== 0;
+      if (unknown || notAncestor) {
+        const landed = cur !== f.sha;
+        const lost = unknown ? '' : git(['log', '--format=%h %s', '-n', '30', cur, `^${pinned}`]).stdout.trim();
+        warn(`  ${f.npm} (${f.prefix}) now holds ${cur.slice(0, 12)}${landed ? ` (it held ${f.sha.slice(0, 12)} when this run started: another install landed meanwhile)` : ''}, ${unknown ? 'which is not a commit of this repo' : `which is NOT an ancestor of ${pinned.slice(0, 12)}. Installing would LOSE`}:`);
         for (const l of lost.split('\n').filter(Boolean)) warn(`      ${l}`);
-        if (!args.acceptDrop) {
-          return stop(`installing ${pinned.slice(0, 12)} into ${f.prefix} would drop the commits above. Merge the branch that holds ${cur.slice(0, 12)} into this one (or this one into it), then run install:cut again; the owner's explicit rollback is --accept-drop "<why>"`);
+        // The owner's --accept-drop covered what step 4 showed him: never a build that landed since.
+        if (!args.acceptDrop || landed) {
+          return stop(`installing ${pinned.slice(0, 12)} into ${f.prefix} would drop ${unknown ? 'an unknown build' : 'the commits above'}. Merge the branch that holds ${cur.slice(0, 12)} into this one (or this one into it), then run install:cut again${args.acceptDrop ? ' (--accept-drop does not cover a build that landed after it was shown)' : '; the owner\'s explicit rollback is --accept-drop "<why>"'}`);
         }
         warn(`  rolled back on the owner's word: ${args.acceptDrop}`);
       }

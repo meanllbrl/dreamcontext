@@ -4,7 +4,7 @@
  * command is stubbed: nothing is built or installed.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkReceipt, cleanNpmEnv, installCut, knownNpms, lockPrefix, npmCandidates, parseArgs, readStamp } from '../../scripts/install-cut.mjs';
@@ -255,11 +255,31 @@ describe('install-time ancestry guard (20 Dec: two cuts overwrote each other)', 
     expect(r.out).toMatch(/Merge the branch/);
   });
 
-  it('--accept-drop is the explicit rollback and installs', async () => {
-    const r = await go(racing({ ancestor: false }), ['--accept-drop', 'sahip: geri dön']);
+  it('--accept-drop is the explicit rollback for a build the owner saw, but never covers one that landed since', async () => {
+    let r = await go(racing({ ancestor: false }), ['--accept-drop', 'sahip: geri dön']);
+    expect(r.code).toBe(1);
+    expect(r.installed).toBe(false);
+    expect(r.out).toMatch(/does not cover a build that landed/);
+    // the stamp did not move since step 3 (the owner was shown it), only the ancestry says no
+    const base = stubRun();
+    const run = (cmd: string, args: string[], o?: { env?: Record<string, string> }) => (cmd === 'git' && args[0] === 'merge-base') ? { code: 1, stdout: '', stderr: '' } : base.run(cmd, args, o);
+    r = await go({ run, calls: base.calls }, ['--accept-drop', 'sahip: geri dön']);
     expect(r.code).toBe(0);
     expect(r.installed).toBe(true);
     expect(r.out).toMatch(/rolled back on the owner's word/);
+  });
+
+  it('a readable stamp naming a commit this repo does not have stops too', async () => {
+    const base = stubRun();
+    const run = (cmd: string, args: string[], o?: { env?: Record<string, string> }) => {
+      if (args[0] === 'pack') writeFileSync(join(globalRoot, 'dreamcontext', 'dist', 'build-commit.json'), JSON.stringify({ sha: OTHER }));
+      if (cmd === 'git' && args[0] === 'cat-file' && args[2] === `${OTHER}^{commit}`) return { code: 1, stdout: '', stderr: '' };
+      return base.run(cmd, args, o);
+    };
+    const r = await go({ run, calls: base.calls });
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/not a commit of this repo/);
+    expect(r.installed).toBe(false);
   });
 
   it('an ancestor now (a newer installed build the cut contains) installs without a word', async () => {
@@ -290,6 +310,12 @@ describe('lockPrefix', () => {
       const un5 = await lockPrefix('/p', { dir: d });
       await expect(lockPrefix('/p', { dir: d, alive: () => true, waitMs: -1, sleep: async () => {} })).rejects.toThrow(/holds/);
       un5();
+      // an unlock after the lock was stolen must not remove the new owner's lock
+      const old = await lockPrefix('/q', { dir: d });
+      const lockDir = readdirSync(d).find((n) => n.endsWith('.lock'))!;
+      writeFileSync(join(d, lockDir, 'pid'), '999999');
+      old();
+      expect(readdirSync(d).filter((n) => n.endsWith('.lock'))).toHaveLength(1);
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
 });
