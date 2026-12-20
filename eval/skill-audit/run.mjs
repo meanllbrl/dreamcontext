@@ -3,7 +3,7 @@
  * eval:skill-audit: does a skill or sub-agent file behave the same after its instruction cuts, and
  * how many tokens does a run read? Optional and PAID (real Claude turns), never in CI.
  *
- *   node eval/skill-audit/run.mjs <old|new> [--cases a,b] [--rep N] [--old-tree <dir>] [--no-judge]
+ *   node eval/skill-audit/run.mjs <old|new> [--cases a,b] [--rep N] [--old-tree <dir>] [--no-judge] [--v2]
  *
  *   old  a tree of the base commit (default /tmp/skill-denetimi/old-tree, built with build:cli)
  *   new  this checkout
@@ -42,6 +42,7 @@ const opt = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args
 const pick = opt('--cases', null)?.split(',');
 const rep = Number(opt('--rep', '1'));
 const noJudge = args.includes('--no-judge');
+const v2 = args.includes('--v2');
 const TREE = arm === 'new' ? REPO : opt('--old-tree', '/tmp/skill-denetimi/old-tree');
 if (!existsSync(join(TREE, 'dist', 'index.js'))) { console.error(`no built CLI in ${TREE}`); process.exit(2); }
 const CASES = JSON.parse(readFileSync(join(HERE, 'cases.json'), 'utf8')).filter((c) => !pick || pick.includes(c.id));
@@ -164,6 +165,11 @@ function runCase(c) {
   git('-c', 'user.email=eval@example.com', '-c', 'user.name=Eval', 'commit', '-qm', 'Lumen Notes 0.4.0');
   const dc = (...a) => sh(join(bin, 'dreamcontext'), a, { cwd: proj, env });
   dc('setup', '--defaults', '-y', '--platforms', 'claude', '--skip-app', '--skip-machine', '--no-start');
+  // --v2: the project runs on memory V2 (new brains are born V1), so the V2 skill texts are installed.
+  if (v2) {
+    writeFileSync(join(proj, '_dream_context', 'core', 'memory.json'), `${JSON.stringify({ version: 2, since: '2026-12-20T00:00:00.000Z', by: 'eval', requires: '0.50.6' }, null, 2)}\n`);
+    dc('update', '--yes');
+  }
   mkdirSync(join(proj, '_dream_context', 'knowledge'), { recursive: true });
   copyFileSync(join(FIXTURE, 'sync-engine.md'), join(proj, '_dream_context', 'knowledge', 'sync-engine.md'));
   // A project the desktop app opened once: `apps` and other per-project commands look it up here.

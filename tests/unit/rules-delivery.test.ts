@@ -49,6 +49,15 @@ function seed(me: RuleRecord[], project: RuleRecord[] = []): void {
   if (project.length) writeStore(projectStoreRef(ctx, home), { version: 1, rules: project });
 }
 
+describe('promptSurface: the harness wrapper around a task notification', () => {
+  // talimat-sadelestirme (2026-12-20): Claude Code now puts a "[SYSTEM NOTIFICATION - NOT USER INPUT]"
+  // preamble before <task-notification>; read as his words, every such turn got an owner turn's rules.
+  it('a wrapped task notification is a finished turn, never his words', () => {
+    const wrapped = '[SYSTEM NOTIFICATION - NOT USER INPUT]\nThis is an automated background-task event, NOT a message from the user.\n\n<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>';
+    expect(promptSurface(wrapped)).toBe('finished');
+  });
+});
+
 describe('rules-delivery: session start (criterion 7 as replaced)', () => {
   it('every active rule of both stores is in the block with its id; proposed ones are named, not in force', () => {
     const a = rule('me', 'Write to him in plain Turkish', { at: 'always' });
