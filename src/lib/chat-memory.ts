@@ -13,7 +13,7 @@
  * its path. Anything else is a bare kind label with no text from the transcript.
  */
 import { lstatSync, realpathSync } from 'node:fs';
-import { basename, join, relative, sep } from 'node:path';
+import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { hookDeliveryOf, PREVIEW_MARKER } from './context-delivery-audit.js';
 import { readFrontmatter } from './frontmatter.js';
 import { createJsonlFolder } from './jsonl-fold.js';
@@ -86,7 +86,7 @@ interface FoldState {
 
 const MAX_LINE = 2 * 1024 * 1024;
 const MAX_ITEMS = 400;
-const MAX_CITES = 6_000;
+const MAX_CITES = 20_000;
 const MAX_DELIVERIES = 20_000;
 const MAX_START_TEXT = 400_000;
 const TRACE_EVENTS = new Set(['SessionStart', 'UserPromptSubmit', 'PreToolUse']);
@@ -98,7 +98,9 @@ const CLI_HIT_HEAD = /^\s{2}(?:([^\s:]+)::)?\[([a-z-]+)\]/;
 const CLI_HIT_PATH = /^\s{4}((?:state|knowledge|core|people|whiteboards|automations|agents|lab)\/\S+)$/;
 const GUIDE_RULE = /^\[([a-z0-9]{10})\] rule · /;
 const VAULT_PATH = /(?:^|[\s`'"(])((?:knowledge|state|core|people)\/[A-Za-z0-9._/-]{1,200}\.(?:md|json|jsonl))/g;
-const CITE_TOKEN = /`?((?:r|b)-[0-9a-f]{6,16}|[a-z0-9]{10}|[a-z0-9]+(?:-[a-z0-9]+){1,20})`?/g;
+/** A whole word of lower-case letters, digits and inner hyphens: an id or a slug is only ever cited whole. */
+const CITE_TOKEN = /(?<![A-Za-z0-9_-])([a-z0-9]+(?:-[a-z0-9]+){0,20})(?![A-Za-z0-9_-])/g;
+const MEMORY_READ = /\bdreamcontext\s+memory\s+read\b([^\n;&]*)/g;
 
 function init(): FoldState {
   return {
@@ -222,14 +224,14 @@ function noteCites(s: FoldState, text: string, at: string): void {
     for (const m of sentence.matchAll(VAULT_PATH)) found.add(m[1]!);
     for (const m of sentence.matchAll(CITE_TOKEN)) {
       const tok = m[1]!;
-      // A bare 10-character word is an id only with a digit in it; a slug needs 6 characters.
-      if (/^[a-z0-9]{10}$/.test(tok) && !/\d/.test(tok)) continue;
-      if (tok.includes('-') && tok.length < 6) continue;
+      // Only what can be a row's own token: a 10-character id (letters only too), or a slug of 6+ with a hyphen.
+      if (tok.includes('-') ? tok.length < 6 : tok.length !== 10) continue;
       found.add(tok);
     }
     for (const tok of found) {
-      if (!s.cites.has(tok)) s.cites.set(tok, { at, sentence: sentence.trim().slice(0, 280) });
-      if (s.cites.size >= MAX_CITES) return;
+      // The latest mention: a slug named before it arrived and cited after still counts.
+      if (!s.cites.has(tok) && s.cites.size >= MAX_CITES) return;
+      s.cites.set(tok, { at, sentence: sentence.trim().slice(0, 280) });
     }
   }
 }
@@ -299,9 +301,14 @@ function step(s: FoldState, row: unknown): void {
       const cmd = o.input.command;
       if (/\bdreamcontext\s+guide\b/.test(cmd)) s.calls.set(o.id, { via: 'guide', at });
       else if (/\bdreamcontext\s+memory\s+recall\b/.test(cmd)) s.calls.set(o.id, { via: 'search', at });
-      for (const m of cmd.matchAll(/\bdreamcontext\s+memory\s+read\s+['"]?((?:_dream_context\/)?(?:knowledge|state|core|people)\/[A-Za-z0-9._/-]{1,200}\.md)/g)) {
-        const rel = m[1]!.replace(/^_dream_context\//, '');
-        if (!s.opened.has(rel)) s.opened.set(rel, at);
+      // Every argument of a `memory read`: relative, under _dream_context/, or absolute, after any flags.
+      for (const m of cmd.matchAll(MEMORY_READ)) {
+        for (const raw of m[1]!.split(/\s+/)) {
+          const arg = raw.replace(/^['"]|['"]$/g, '');
+          const rel = (isAbsolute(arg) ? vaultRel(arg) : arg.replace(/^(?:\.\/)?_dream_context\//, '')) ?? '';
+          if (!/^(?:knowledge|state|core|people)\/[A-Za-z0-9._/-]{1,200}\.md$/.test(rel)) continue;
+          if (!s.opened.has(rel)) s.opened.set(rel, at);
+        }
       }
     }
   }
@@ -510,7 +517,7 @@ export function buildTrace(root: string, state: FoldState, index: ExploreIndex, 
     turns: state.turns,
     tokens,
     ...(state.startSeen || state.startCancelled ? {
-      start: { tokens: startTokens, coreIds: state.coreIds, at: state.startAt, partial: state.startPartial || lostPart(state.startText), cancelled: state.startCancelled && !state.startSeen },
+      start: { tokens: startTokens, coreIds: state.coreIds.filter((id) => byKey.has(`rec:${id}`)), at: state.startAt, partial: state.startPartial || lostPart(state.startText), cancelled: state.startCancelled && !state.startSeen },
     } : {}),
     items,
   };

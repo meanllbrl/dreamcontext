@@ -36,7 +36,7 @@ function useDebounced<T>(value: T, ms: number): T {
 const inField = (el: EventTarget | null) => el instanceof HTMLElement && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
 
 export function CoreExplorer({ focus, onNavigate }: { focus?: FocusTarget; onNavigate?: (page: 'knowledge' | 'tasks', id: string) => void }) {
-  const { vault } = useVault();
+  const { vault, isActive } = useVault();
   const restore = saved && saved.vault === vault ? saved : null;
   const narrow = useIsNarrowWindow(740);
   const [query, setQuery] = useState(restore?.query ?? '');
@@ -100,13 +100,15 @@ export function CoreExplorer({ focus, onNavigate }: { focus?: FocusTarget; onNav
   // First open on a wide window: the first row of Used in this chat (else the first row).
   useEffect(() => {
     if (row || narrow || !index) return;
+    // A link that opened Core (palette, map, chat, notch) wins over the default.
+    if (pendingKey) return;
     // Wait for this chat's list and trace, so the first open lands on Used in this chat.
     if (chats.isLoading) return;
     if (chatId && !trace && traceQ.isLoading) return;
     const chat = groups.find((g) => g.id === 'chat')?.rows ?? [];
     const first = chat.find((r) => r.key !== START_KEY) ?? chat[0] ?? groups.find((g) => g.rows.length)?.rows[0];
     if (first) setRow(first);
-  }, [row, narrow, index, groups, chats.isLoading, chatId, trace, traceQ.isLoading]);
+  }, [row, narrow, index, groups, pendingKey, chats.isLoading, chatId, trace, traceQ.isLoading]);
 
   // A row that left the list (a write replaced it) gives way to the first of what is shown.
   useEffect(() => {
@@ -181,11 +183,17 @@ export function CoreExplorer({ focus, onNavigate }: { focus?: FocusTarget; onNav
 
   const clearAll = () => { setQuery(''); setKind(''); setTopic(''); setTrail([]); };
 
-  useFocusTarget(focus, (filename) => { const r = rowFor(`core:${filename}`); if (r) { setRow(r); setExpanded(true); } });
+  // Before the index arrives the target waits in pendingKey, the way open() waits for a key.
+  useFocusTarget(focus, (filename) => {
+    const r = rowFor(`core:${filename}`);
+    if (r) { setRow(r); setExpanded(true); } else setPendingKey(`core:${filename}`);
+  });
 
   useEffect(() => {
+    if (!isActive) return undefined;
     const on = (e: KeyboardEvent) => {
-      if (dialog) return;
+      // Keys belong to the top layer: any open dialog (the explorer's or a reader's) takes them first.
+      if (dialog || e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
       if (e.key === '/' && !inField(e.target)) { e.preventDefault(); searchRef.current?.focus(); return; }
       if (e.key === 'Escape') {
         if (menu) { setMenu(false); return; }
@@ -212,7 +220,7 @@ export function CoreExplorer({ focus, onNavigate }: { focus?: FocusTarget; onNav
   const topics = useMemo(() => [...new Set((index?.items ?? []).flatMap((it) => it.topics))].sort((a, b) => (a === 'general' ? 1 : b === 'general' ? -1 : a.localeCompare(b))), [index]);
   const nav = onNavigate;
   const reader = (r: ListRow) => (
-    <ExploreReader row={r} index={index} trace={trace} canBack={trail.length > 0} onBack={back} onOpen={open} narrow={narrow}
+    <ExploreReader key={r.key} row={r} index={index} trace={trace} canBack={trail.length > 0} onBack={back} onOpen={open} narrow={narrow}
       onOpenKnowledge={nav ? (slug) => nav('knowledge', slug) : undefined}
       onOpenTask={nav ? (slug) => nav('tasks', slug) : undefined} />
   );

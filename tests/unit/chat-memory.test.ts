@@ -82,7 +82,8 @@ describe('C3: the chat trace', () => {
     const by = (k: string | null, title?: string) => t.items.find((i) => (k ? i.key === k : i.title === title));
 
     expect(t.turns).toBe(1);
-    expect(t.start).toMatchObject({ coreIds: ['r-0011223344', 'r-9999999999'], partial: false, cancelled: false });
+    // Another person's core id is not told either (only this person's index ids).
+    expect(t.start).toMatchObject({ coreIds: ['r-0011223344'], partial: false, cancelled: false });
     expect(t.start!.tokens).toBeGreaterThan(20);
     // The core record rode in the start: its tokens are the start's.
     expect(by('rec:r-0011223344')).toMatchObject({ via: 'start', tokens: 0, level: 'delivered', title: 'Apples ship on Mondays' });
@@ -128,6 +129,24 @@ describe('C3: the chat trace', () => {
     const t = buildTrace(root, (await foldTranscript(file)).state, INDEX, { id: 'c', title: '' });
     expect(t.items.find((i) => i.title === 'Old crates were counted')).toMatchObject({ key: null, kind: 'Task', via: 'recall' });
     expect(t.items.find((i) => i.title === 'A task')).toMatchObject({ key: null, kind: 'Task' });
+  });
+
+  it('a whole slug or id is a cite whatever its first segment or digits; memory read counts in every form', async () => {
+    const ix: ExploreIndex = { ...INDEX, items: [...INDEX.items, item('doc:dreamcontext-apps', 'Knowledge', 'Apps'), item('rule:abcdefghij', 'Rule', 'Letters only'), item('doc:patterns/diagnostic-repair-loop', 'Pattern', 'Repair loop'), item('doc:crate-sizes', 'Knowledge', 'Crate sizes')] };
+    const recall = ['— Memory recall —', '  [knowledge] knowledge/dreamcontext-apps.md  (1k chars)', '  [pattern] knowledge/patterns/diagnostic-repair-loop.md  (1k chars)', '  [knowledge] knowledge/crate-sizes.md  (1k chars)'].join('\n');
+    const file = write([
+      user('apps?', 1),
+      att('UserPromptSubmit', `- Letters only [abcdefghij, this project]\n${recall}`, 1),
+      tool('t1', 'Bash', { command: `dreamcontext memory read --sections "A|B" knowledge/patterns/diagnostic-repair-loop.md` }, 2),
+      tool('t2', 'Bash', { command: `dreamcontext memory read '${root}/knowledge/crate-sizes.md'` }, 2),
+      say('Per `dreamcontext-apps` and rule abcdefghij, done.', 3),
+    ]);
+    const t = buildTrace(root, (await foldTranscript(file)).state, ix, { id: 'c', title: '' });
+    const lv = (k: string) => t.items.find((i) => i.key === k)?.level;
+    expect(lv('doc:dreamcontext-apps')).toBe('cited');
+    expect(lv('rule:abcdefghij')).toBe('cited');
+    expect(lv('doc:patterns/diagnostic-repair-loop')).toBe('opened');
+    expect(lv('doc:crate-sizes')).toBe('opened');
   });
 
   it('a Read of a brain file with no delivery joins as opened', async () => {
