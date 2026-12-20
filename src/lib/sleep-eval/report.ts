@@ -196,11 +196,11 @@ export function renderReport(meta: RunMeta, s: StoredScore, base: StoredScore | 
   lines.push('');
   lines.push('## Tur tur');
   lines.push('');
-  lines.push('| Tur | Açılan | Tutulan | Kopya | Vazgeçilmiş | İstek | Ana görev | Pattern | Süre | Maliyet | Durum |');
-  lines.push('|---|---|---|---|---|---|---|---|---|---|---|');
+  lines.push('| Tur | Açılan | Tutulan | Kopya | Vazgeçilmiş | İstek | Ana görev | Pattern | Süre | Maliyet | Okunan token | Durum |');
+  lines.push('|---|---|---|---|---|---|---|---|---|---|---|---|');
   for (const rs of r.rounds) {
     const run = meta.rounds.find((x) => x.round === rs.round);
-    lines.push(`| ${rs.round} | ${rs.opened} | ${rs.kept} | ${rs.duplicates} | ${rs.abandoned} | ${rs.asks.hit}/${rs.asks.total} | ${rs.parents.hit}/${rs.parents.total} | ${rs.patterns.hit}/${rs.patterns.total} | ${run ? `${Math.round(run.wallMs / 60000)} dk` : '—'} | ${run?.costUsd != null ? `$${run.costUsd.toFixed(2)}` : '—'} | ${run?.status ?? '—'} |`);
+    lines.push(`| ${rs.round} | ${rs.opened} | ${rs.kept} | ${rs.duplicates} | ${rs.abandoned} | ${rs.asks.hit}/${rs.asks.total} | ${rs.parents.hit}/${rs.parents.total} | ${rs.patterns.hit}/${rs.patterns.total} | ${run ? `${Math.round(run.wallMs / 60000)} dk` : '—'} | ${run?.costUsd != null ? `$${run.costUsd.toFixed(2)}` : '—'} | ${run?.tokensRead != null ? `${Math.round(run.tokensRead / 1000)}k` : '—'} | ${run?.status ?? '—'} |`);
   }
   lines.push('');
   lines.push('## Yük');

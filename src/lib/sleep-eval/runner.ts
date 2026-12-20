@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { cpus, freemem, loadavg } from 'node:os';
 import { basename, join } from 'node:path';
 import { readFrontmatter } from '../frontmatter.js';
-import { executeClaudeDetached, type ClaudeExecution } from '../automations/runner.js';
+import { executeClaudeDetached, executeOnAdapter, type ClaudeExecution } from '../automations/runner.js';
+import { isOpenRouterId } from '../model-id.js';
 import { readEvalSet, readRound, roundSourceCtx } from './fixtures.js';
 import { agentDefinitionHash, prepareScratch, type ScratchOptions, type ScratchVault } from './scratch.js';
 import type { OutputFold, OutputPattern, OutputTask, RoundOutput } from './score.js';
@@ -41,6 +42,13 @@ export interface RoundRun {
   exitCode: number | null;
   costUsd: number | null;
   turns: number | null;
+  /** Tokens the round's agent read (input + cache read + cache write), from its result document. */
+  tokensRead?: number | null;
+  /** Tokens it wrote. */
+  tokensOut?: number | null;
+  /** The model the round ran on when the run named one (`--model`), and the tool that ran it. */
+  model?: string;
+  tool?: 'claude' | 'codex';
   /** Real-brain files the round touched (by slug) that changed during it: must be empty. */
   escaped: string[];
   /** How many real-brain files the tripwire compared. */
@@ -290,10 +298,42 @@ export interface RunOptions extends Omit<ScratchOptions, 'agents'> {
   log?: (line: string) => void;
   /** Injected for tests: replaces the claude spawn. */
   exec?: (args: string[], cwd: string, env: Record<string, string | undefined>) => Promise<ClaudeExecution>;
+  /**
+   * Run every agent on this model instead of its own (`--model`). An OpenRouter id runs on Codex
+   * (plan openrouter-modeller D9): the agent's instructions lead the prompt, as Codex has no
+   * `--agent`; any other id is passed to Claude.
+   */
+  model?: string | null;
+  /** Injected for tests: replaces the Codex run of an OpenRouter model. */
+  execCodex?: (prompt: string, cwd: string, env: Record<string, string | undefined>, model: string) => Promise<ClaudeExecution>;
   /** Injected for tests: replaces `sampleLoad`. */
   load?: () => LoadSample;
   sleep?: (ms: number) => Promise<void>;
   gitSha?: string | null;
+}
+
+/** The agent file's instructions (its body, after the frontmatter): Codex reads them as the prompt's head. */
+function agentBody(path: string): string {
+  try {
+    return readFrontmatter(path).content.trim();
+  } catch {
+    return '';
+  }
+}
+
+/** Tokens read and written, from a result document (Claude's `-p --output-format json`, or `t3-run`'s). */
+export function tokensOf(stdout: string): { read: number | null; out: number | null } {
+  const t = stdout.trim();
+  for (let i = t.indexOf('{'); i !== -1; i = t.indexOf('{', i + 1)) {
+    try {
+      const d = JSON.parse(t.slice(i)) as { usage?: Record<string, unknown> };
+      const u = d && typeof d === 'object' ? d.usage : undefined;
+      if (!u || typeof u !== 'object') return { read: null, out: null };
+      const n = (k: string): number => (typeof u[k] === 'number' && Number.isFinite(u[k]) ? u[k] as number : 0);
+      return { read: n('input_tokens') + n('cache_read_input_tokens') + n('cache_creation_input_tokens'), out: n('output_tokens') };
+    } catch { /* not the start of the document */ }
+  }
+  return { read: null, out: null };
 }
 
 function agentFrontmatter(path: string): { model: string | null; effort: string | null } {
@@ -373,6 +413,21 @@ async function waitForQuiet(opts: RunOptions, log: (l: string) => void): Promise
   return waited;
 }
 
+/**
+ * One round's agent on Codex with an OpenRouter model, through the same headless run a real
+ * sleep on that model takes (auto-sleep-runner: surface sleep, the model passed through). Its
+ * result is shaped as a Claude execution so the round reads it the same way.
+ */
+async function runOnCodex(prompt: string, cwd: string, env: Record<string, string | undefined>, model: string, timeoutMs: number): Promise<ClaudeExecution> {
+  const r = await executeOnAdapter('codex', { spec: { surface: 'sleep', cwd, projectRoot: cwd }, prompt, cwd, model, env }, { timeoutMs });
+  const failed = r.outcome?.kind !== 'success';
+  return {
+    ...r,
+    exitCode: r.timedOut ? r.exitCode : failed ? (r.exitCode || 1) : 0,
+    stderrTail: failed && r.outcome?.kind === 'error' ? r.outcome.text : r.stderrTail,
+  };
+}
+
 export async function runRound(contextRoot: string, runId: string, round: FixtureRound, opts: RunOptions): Promise<RoundRun> {
   const log = opts.log ?? (() => {});
   const load = opts.load ?? sampleLoad;
@@ -427,12 +482,21 @@ export async function runRound(contextRoot: string, runId: string, round: Fixtur
   let note: string | undefined;
   try {
     for (const agent of agents) {
-      const { model, effort } = agentFrontmatter(join(vault.proj, '.claude', 'agents', `${agent}.md`));
-      const args = claudeArgs(prompt, agent, model, effort);
+      const agentPath = join(vault.proj, '.claude', 'agents', `${agent}.md`);
+      const own = agentFrontmatter(agentPath);
       const env = scratchEnv(vault);
-      exec = opts.exec
-        ? await opts.exec(args, vault.proj, env)
-        : await executeClaudeDetached(args, { cwd: vault.proj, env, timeoutMs: opts.roundTimeoutMs ?? ROUND_TIMEOUT_MS, log, guard: 'flag' });
+      const timeoutMs = opts.roundTimeoutMs ?? ROUND_TIMEOUT_MS;
+      if (opts.model && isOpenRouterId(opts.model)) {
+        const full = `${agentBody(agentPath)}\n\n---\n\n${prompt}`;
+        exec = opts.execCodex
+          ? await opts.execCodex(full, vault.proj, env, opts.model)
+          : await runOnCodex(full, vault.proj, env, opts.model, timeoutMs);
+      } else {
+        const args = claudeArgs(prompt, agent, opts.model ?? own.model, own.effort);
+        exec = opts.exec
+          ? await opts.exec(args, vault.proj, env)
+          : await executeClaudeDetached(args, { cwd: vault.proj, env, timeoutMs, log, guard: 'flag' });
+      }
       writeFileSync(join(runDir, `${agent}.stdout.json`), exec.stdout || exec.stderrTail || '');
       if (!exec.spawned || exec.timedOut || exec.exitCode !== 0) break;
     }
@@ -460,11 +524,13 @@ export async function runRound(contextRoot: string, runId: string, round: Fixtur
   const shimLog = existsSync(vault.shimLog) ? readFileSync(vault.shimLog, 'utf-8') : '';
   writeFileSync(join(runDir, 'output.json'), JSON.stringify({ ...output, shim: shimLog.split('\n').filter(Boolean) }, null, 2) + '\n');
 
-  // The cost and turns live in claude's own JSON document on stdout.
+  // The cost and turns live in the run's own JSON document on stdout (claude's, or t3-run's).
   let result: { total_cost_usd?: unknown; num_turns?: unknown } | null = null;
   try {
     result = exec?.stdout ? JSON.parse(exec.stdout) as { total_cost_usd?: unknown; num_turns?: unknown } : null;
   } catch { /* a killed run has no document */ }
+  const tokens = exec?.stdout ? tokensOf(exec.stdout) : { read: null, out: null };
+  const onCodex = !!opts.model && isOpenRouterId(opts.model);
   const finishedAt = new Date();
   if (!opts.keepScratch && status === 'ok') rmSync(scratchDir, { recursive: true, force: true });
   return {
@@ -477,6 +543,9 @@ export async function runRound(contextRoot: string, runId: string, round: Fixtur
     exitCode: exec?.exitCode ?? null,
     costUsd: typeof result?.total_cost_usd === 'number' ? result.total_cost_usd : null,
     turns: typeof result?.num_turns === 'number' ? result.num_turns : null,
+    tokensRead: tokens.read,
+    tokensOut: tokens.out,
+    ...(opts.model ? { model: opts.model, tool: onCodex ? 'codex' as const : 'claude' as const } : {}),
     escaped,
     checked: touched.length,
     agentHash: vault.agentHash,
@@ -564,8 +633,8 @@ export async function runEval(contextRoot: string, opts: RunOptions): Promise<Ru
     for: opts.for ?? null,
     label: opts.label ?? null,
     agents,
-    model,
-    effort,
+    model: opts.model ?? model,
+    effort: opts.model && isOpenRouterId(opts.model) ? null : effort,
     agentHash: null,
     cliVersion: opts.cliVersion,
     gitSha: opts.gitSha ?? null,

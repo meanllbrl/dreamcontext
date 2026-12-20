@@ -141,6 +141,7 @@ import { lastMainChainContext, readHandoffRecord, resolveHandoffFor } from '../.
 import { newWorkLead } from '../../lib/super/send-rotation.js';
 import { sanitizeModel } from '../../lib/claude-args.js';
 import { asCatalogTool, modelRefusal } from '../../lib/model-catalog.js';
+import { connectedModels, wordsNameModel as wordsNameOpenRouter } from '../../lib/openrouter/catalog.js';
 import { familiesNamedIn } from '../../lib/model-pick.js';
 import { accountsWithRoom, claudeNearLimit, readyOtherTools } from '../../lib/super/tool-headroom.js';
 import { openRouterGate, rerouteClaude, reroutedSuffix, settleModel, type OtherTool } from '../../lib/super/model-route.js';
@@ -1450,9 +1451,11 @@ function ownerWordsArg(c: SuperCaller, b: Record<string, unknown>): { grant?: { 
   // Only a quote asking for the effort (or naming Fable) lifts the effort gate; one that only names a model lets that model through the weak check.
   return { grant: { ref: msgRef(quote), words: quote, at: Date.now() }, asks: asksForEffort(quote) || FABLE_WORD_RE.test(quote.toLowerCase()) };
 }
-/** Does a quote name a model: an id (`gpt-6-luna`, `gemini-…`, `claude-…`) or a family of the model table? */
+/** Does a quote name a model: an id (`gpt-6-luna`, `gemini-…`, `claude-…`), a family of the model
+ *  table, or an OpenRouter model connected here (its id, name or a word only it matches, D8)? */
 function namesAModel(quote: string): boolean {
-  return familiesNamedIn(quote).length > 0 || /(?<![a-z0-9])(?:gpt|gemini|claude)-[a-z0-9.-]+/i.test(quote);
+  return familiesNamedIn(quote).length > 0 || /(?<![a-z0-9])(?:gpt|gemini|claude)-[a-z0-9.-]+/i.test(quote)
+    || connectedModels().some((m) => wordsNameOpenRouter(quote, m.id));
 }
 /** The claude.ai connectors among `--mcp` names: a job needing one is tied to Claude. */
 function claudeOnlyMcp(root: string, names: readonly string[]): boolean {
