@@ -18,6 +18,8 @@ import {
   type CorpusType,
 } from './recall.js';
 import { keyPath } from './real-path.js';
+import { isMemoryV2 } from './memory-version.js';
+import { corpusBuildFingerprint as corpusBuildFingerprintV1 } from './memory-v1/recall.js';
 import { registerMemo, touchMemo } from './memo-clock.js';
 import { SHARD_BUCKETS, fromRootRelative, openShardStore, releaseShardStores, toRootRelative, type ShardBucket, type ShardStore } from './shard-store.js';
 
@@ -209,6 +211,30 @@ function reviveDoc(stored: StoredDoc, text: Buffer, root: string): CorpusDoc {
   defineLazy(doc, 'fieldFreq', () => columnMap(terms, ff));
   defineLazy(doc, 'tokens', () => (tc === 0 ? [] : text.toString('latin1', to, to + tl).split(' ').map((id) => terms[Number(id)])));
   defineLazy(doc, 'body', () => text.toString('utf-8', bo, bo + bl));
+  // Section-level search reads a sectioned doc's token ids on every search that matches it: decoded once and kept
+  // (4 bytes a token, only the long files that carry sections: ~14 MB on a 4,000-file brain), never as strings.
+  if (Array.isArray(doc.sections) && doc.sections.length >= 8) {
+    let ids: Int32Array | null = null;
+    Object.defineProperty(doc, 'tokenIds', {
+      enumerable: false,
+      value: (): Int32Array => {
+        if (ids) return ids;
+        const out = new Int32Array(tc);
+        let n = 0;
+        let v = 0;
+        let inNum = false;
+        for (let i = to; i < to + tl; i++) {
+          const c = text[i];
+          if (c === 32) { if (inNum) { out[n++] = v; v = 0; inNum = false; } continue; }
+          v = v * 10 + (c - 48);
+          inNum = true;
+        }
+        if (inNum && n < tc) out[n++] = v;
+        ids = n === tc ? out : out.subarray(0, n);
+        return ids;
+      },
+    });
+  }
   return doc;
 }
 
@@ -239,6 +265,14 @@ function storeFor(cacheDir: string, contextRoot: string, fingerprint: string, gu
     meta: { fp: fingerprint, root: canonicalRoot(contextRoot) },
     guardRoot,
   });
+}
+
+/**
+ * The store's fingerprint with the engine in it (plan hafiza-v2-ayar): a V1 brain's docs come from 8a99127b4's
+ * builder, so its cache is keyed by that builder and the engine; turning V2 on rebuilds the cache, never reads V1 docs.
+ */
+export function engineFingerprint(contextRoot: string): string {
+  return isMemoryV2(contextRoot) ? `v2:${corpusBuildFingerprint()}` : `v1:${corpusBuildFingerprintV1()}`;
 }
 
 /** Forget every parsed cache (idle release; test seam). The next build reads the disk again. */
@@ -388,7 +422,7 @@ export function buildCorpusCached(contextRoot: string, opts: CachedCorpusOptions
   let store: ShardStore<StoredEntry> | null = null;
   touchMemo();
   try {
-    store = storeFor(cacheDir, contextRoot, corpusBuildFingerprint(), guardRoot);
+    store = storeFor(cacheDir, contextRoot, engineFingerprint(contextRoot), guardRoot);
     const memo = new CorpusCacheStore(store, contextRoot);
     const docs = buildCorpusWith(contextRoot, corpusOpts, memo);
     try {

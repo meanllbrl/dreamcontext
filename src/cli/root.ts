@@ -34,6 +34,8 @@ ${chalk.bold('Content')}
   ${chalk.magentaBright('lab')}               Analytics insights: curated metrics from HTTP APIs or scripts
   ${chalk.magentaBright('bookmark')}          Tag important moments for consolidation
   ${chalk.magentaBright('whiteboard')}        Read and edit whiteboards (excalidraw boards with live widgets; the draw skill)
+  ${chalk.magentaBright('design')}            The project's design system and flows (the Design tab): status, master, screen, links
+  ${chalk.magentaBright('studio')}            Studio images and videos: add, render, numbered versions, comments by place and second (search: media find)
   ${chalk.magentaBright('trigger')}           Manage contextual reminders (prospective memory)
   ${chalk.magentaBright('council')}           Run structured multi-agent debates on decisions
   ${chalk.magentaBright('plan')}              Plan review loop: ledger, review packet, stops, gate into Develop
@@ -45,7 +47,7 @@ ${chalk.bold('System')}
   ${chalk.magentaBright('transcript')}        Process session transcripts
   ${chalk.magentaBright('doctor')}            Validate _dream_context/ structure and report issues
   ${chalk.magentaBright('feedback')}          File a gap/bug as a GitHub issue to the dreamcontext project
-  ${chalk.magentaBright('notify')}            Post a macOS banner whose click opens the exact chat or page
+  ${chalk.magentaBright('notify')}            Post a macOS banner whose click opens the exact chat or page (--owner: phone, Telegram and Mac)
 
 ${chalk.bold('Dashboard')}
   ${chalk.magentaBright('dashboard')}         Open the web dashboard in your browser

@@ -375,25 +375,26 @@ describe('the keep-them-true rule ships in the hook, not only in prose', () => {
   const HOOK_SRC = readFileSync(join(__dirname, '..', '..', 'src', 'cli', 'commands', 'hook.ts'), 'utf-8');
 
   it('tells the agent to update a contradicted pattern before finishing the task', () => {
-    expect(HOOK_SRC).toContain('you MUST update');
-    expect(HOOK_SRC).toContain('BEFORE you finish this task');
+    // Normal voice since talimat-yuku C7 (2026-12-10): the same rule, no caps.
+    expect(HOOK_SRC).toContain('update ');
+    expect(HOOK_SRC).toContain('that pattern file before you finish this task');
   });
 
   it('names sleep explicitly as the wrong place for it', () => {
-    expect(HOOK_SRC).toContain('Not at the end of the session, not ');
-    expect(HOOK_SRC).toContain('in sleep.');
+    expect(HOOK_SRC).toContain('(not at the end of the session, not ');
+    expect(HOOK_SRC).toContain('in sleep).');
   });
 
   it('requires the agent to SAY when it judges a correction one-off', () => {
     // Silence is the failure mode this clause exists to close: an agent that
     // quietly decides "that was one-off" is indistinguishable from one that
     // forgot the rule.
-    expect(HOOK_SRC).toContain('do not silently skip it');
+    expect(HOOK_SRC).toContain('out loud, so the skip is visible.');
   });
 
   it('keeps sleep out of pattern CONTENT: his rules go through `learn`, never into a pattern file', () => {
     const sleepRef = readFileSync(join(__dirname, '..', '..', 'skill', 'references', 'sleep.md'), 'utf-8');
-    const sleepAgent = readFileSync(join(__dirname, '..', '..', 'agents', 'sleep-product.md'), 'utf-8');
+    const sleepAgent = readFileSync(join(__dirname, '..', '..', 'agents', 'sleep-coordinator.md'), 'utf-8');
     expect(sleepRef).toContain('a pattern file is never rewritten to hold a rule');
     expect(sleepAgent).toContain('a pattern file is never rewritten to hold one');
     expect(sleepRef).not.toContain('Sleep does NOT fold user corrections into patterns');

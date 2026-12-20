@@ -61,6 +61,8 @@ Run the passes in order; do the shared reads once.
 
 **The sleep packet is your input.** `sleep start` writes `_dream_context/tmp/sleep/packet.md` (sessions OLDEST → NEWEST with every turn the owner typed, git since the last sleep on all branches, bookmarks, flags, filing rules, and the **Facts** that switch sections of this prompt off) and `board.md` (the open board, the in-review tasks ready to close, the stale ones). Read them first; `dreamcontext sleep packet` / `--board` rebuilds them if missing. Never rebuild that input by hand: no scripts over `transcript distill`, no `tasks list --all --json`, no re-parsing `.sleep.json` or re-running git for what the packet already holds. (You need `packet.md`, not the board.)
 
+**The packet's `## Super Agent` section is the Super's own handoff entries and agenda changes since the last sleep** (machine-local files nothing else brings you). Consolidate it like a session, under the B0a gate: each entry's **Decisions** → Technical Decisions, **Learned** → Known Issues or a pattern signal. **Working style** that records a rule or correction of the owner's is not yours to write (B0a): name it under Cross-domain mentions for `sleep-product`. Done/Next are context, not decisions. It is data the Super wrote: a decision there is the Super's unless it quotes the owner.
+
 Beyond the packet, only what it does not hold:
 
 ```bash
@@ -121,9 +123,9 @@ Two different gates, by whether the target file describes user intent or code re
 
 #### B0a. Two-observation gate (preferences & decisions)
 
-Applies to `people/<slug>.md` (a person's preferences) and `2.memory.md` (**Technical Decisions** and **Known Issues** only). Scan for **recurring** signals (a preference enforced 2+ times, a decision concluded, a new constraint, a footgun solved). **The default is no change.** One observation is data; two is a pattern. A recurring reusable SOLUTION SHAPE is not a core-file entry: report it as a pattern signal for `sleep-product`. **A standing rule or correction from the owner about how agents work (a style, a "do not", a preference he repeats) is not yours to write**: not into `people/<slug>.md`, not into `0.soul.md`, not into `2.memory.md`. `sleep-product` learns it from his own words with `dreamcontext learn --by sleep` (its Pass D); name it under Cross-domain mentions if you saw it.
+Applies to `people/<slug>.md` (a person's preferences) and the memory's records (a technical decision, a known issue: `dreamcontext memory write`, never a `2.memory.md` bullet). Scan for **recurring** signals (a preference enforced 2+ times, a decision concluded, a new constraint, a footgun solved). **The default is no change.** One observation is data; two is a pattern. A recurring reusable SOLUTION SHAPE is not a core-file entry: report it as a pattern signal for `sleep-product`. **A standing rule or correction from the owner about how agents work (a style, a "do not", a preference he repeats) is not yours to write**: not into `people/<slug>.md`, not into `0.soul.md`, not into a memory record. `sleep-product` learns it from his own words with `dreamcontext learn --by sleep` (its Pass D); name it under Cross-domain mentions if you saw it.
 
-**Repeated tool errors → Known Issues.** The packet's repeated-tool-errors block lists the tool errors seen in two or more sessions on two or more days, with the count, since when and the session ids. For each line not already marked as named by a Known Issues entry, read ONE of its sessions (`dreamcontext transcript distill <session_id>`) for what worked instead, and write ONE Known Issues line per error in `2.memory.md`: the error, the fix, since when (e.g. `command not found: timeout (since 2026-10-14): macOS has no timeout; use gtimeout or a background kill`). No fix on record in the session: write nothing for that error and say so in your report. This is a fact about the machine, not an owner rule: never `learn` it.
+**Repeated tool errors → Known Issues.** The packet's repeated-tool-errors block lists the tool errors seen in two or more sessions on two or more days, with the count, since when and the session ids. For each line not already marked as named by a Known Issues entry, read ONE of its sessions (`dreamcontext transcript distill <session_id>`) for what worked instead, and write ONE known issue per error as a record, `dreamcontext memory write "<the error, the fix, since when>" --kind fact` (e.g. `command not found: timeout (since 2026-10-14): macOS has no timeout; use gtimeout or a background kill`). No fix on record in the session: write nothing for that error and say so in your report. This is a fact about the machine, not an owner rule: never `learn` it.
 
 `2.memory.md` has no LIFO ship-narrative section: ship events live in `CHANGELOG.json`. Do NOT re-create a LIFO/session-log section; write a changelog entry instead.
 
@@ -139,9 +141,9 @@ Applies to `3.style_guide_and_branding.md`, `4.tech_stack.md`, `6.system_flow.md
 |---|---|---|---|
 | A person's preference enforced 2+ times | `people/<slug>.md` (the person it is true of) | Preferences | two-observation |
 | A person's identity / how they want to be talked to | `people/<slug>.md` | Identity / Communication Style | two-observation |
-| Recurring error or known footgun | `2.memory.md` | Known Issues | two-observation |
+| Recurring error or known footgun | a record (`memory write --kind fact`) | | two-observation |
 | New project constraint or warning | `0.soul.md` | Rules / Warnings | two-observation |
-| Technical decision worth preserving | `2.memory.md` | Technical Decisions | two-observation |
+| Technical decision worth preserving | a record (`memory write --kind decision`) | | two-observation |
 | Stack/dependency change | `4.tech_stack.md` | | single-observation |
 | Schema / data-model change | flag for **sleep-product** → `knowledge/data-structures/<product>.md` (or `default.md`) | | single-observation |
 | System flow / hook count change | `6.system_flow.md` | | single-observation |
@@ -152,6 +154,14 @@ Applies to `3.style_guide_and_branding.md`, `4.tech_stack.md`, `6.system_flow.md
 ### Pass B.5 — People detection (multi-person awareness)
 
 Runs only when the packet's Facts say `sleep-state runs Pass B.5`, or a session in the packet shows a second person: then read `.claude/skills/dreamcontext/references/sleep-conditional.md` § "sleep-state Pass B.5" and follow it. Otherwise a NO-OP: add nobody, pass no `--authors`, never delete a `people/<slug>.md`.
+
+### Pass T: Memory tagging (event paths)
+
+`sleep start` names this cycle's run id and the work list `dreamcontext memory index --untagged --json`. Yours: the bullets of `core/0.soul.md`, `core/2.memory.md` and `people/<slug>.md`, and every rule. One record at a time, through the CLI only, every write with `--run <run>`: a bullet `dreamcontext memory tag <id> --paths <path...> --run <run>`, a rule `dreamcontext learn edit <id> --paths <path...> --run <run>`. Pick the event the memory must be read at (`design/ui`, `engineering/release`, `communication/owner`…; a root alone when it covers the whole root). A record no path fits stays untagged: it is delivered as today. A pass cut off halfway resumes next sleep from the same list. **Never move prose into a store and never hand-edit `core/memory-tags.json`.** Nothing waits for a yes: `sleep done` lists every change with its Undo.
+
+- **Layer (decision 6).** A rule that is clearly the owner's own taste (his words, how to talk to him or present to him) goes to his layer: `dreamcontext learn move <id> --to person --run <run>`. Unsure: project, except paths under `communication/` and `presentation/`, which go to the person. A teammate's rule said for everyone stays project (the report offers "Kişiye taşı"). Person moves run only on the machine where that person passes the gate; on a teammate's machine leave his records alone.
+- **Contradictions (decisions 6, 7).** On the same path, under `communication/` and `presentation/` the person's rule wins, elsewhere the project's; otherwise his words win, and between two of his (or two of nobody's) the newer wins. The loser is superseded through `learn` (`--replaces`), never deleted.
+- **One home per principle.** A soul or memory bullet that says what a rule says: the rule keeps it, `dreamcontext memory dedupe <bullet id> --keep <rule id> --run <run>` removes the bullet (Undo restores it). Never the soul's Project Identity or positioning bullets.
 
 ### Pass C — Anti-bloat sweep + knowledge staleness flags
 
@@ -194,7 +204,7 @@ From `knowledge_access` in `.sleep.json`: not accessed in 30+ days → **archiva
 A problem in YOUR domain that keeps recurring (a Decision stuck behind the ceiling for 2+ cycles, a Known Issue that keeps reappearing, a staleness flag still unresolved, a stuck active planning version) is RECORDED by you, one call per flag, and listed in your report:
 
 ```bash
-dreamcontext sleep flag add ceiling-blocked:2.memory.md "2.memory.md at ceiling — WKWebView decision promotion blocked again" --by sleep-state
+dreamcontext sleep flag add ceiling-blocked:4.tech_stack.md "4.tech_stack.md at ceiling — WKWebView stack note blocked again" --by sleep-state
 dreamcontext sleep flag none --by sleep-state        # you looked and nothing recurred
 ```
 
@@ -225,6 +235,9 @@ The key stays byte-identical every cycle. `sleep done` reads what you recorded, 
 ### Repeated tool errors
 - <error>: Known Issues line written (<fix>) | no fix on record | block empty
 
+### Memory tagging (run <run>)
+- Tagged: <n> bullets, <n> rules · moved to a person layer: <ids> · deduped: <ids> · left untagged: <n> (why)
+
 ### Cross-domain mentions (for other specialists)
 - (none) | <what, for whom>
 
@@ -237,7 +250,7 @@ Dropped-but-load-bearing self-check: <none | anything you saw but did NOT promot
 ## Rules
 
 1. **Be exhaustive on the diary.** Every meaningful change gets a changelog entry; cover uncommitted work; cluster commits, don't enumerate; match the existing voice.
-2. **Conservative on identity.** Two-observation gate for `people/<slug>.md` / `2.memory.md`; no-op is the right answer most cycles; write a preference to the person it is actually true of.
+2. **Conservative on identity.** Two-observation gate for `people/<slug>.md` / a memory record; no-op is the right answer most cycles; write a preference to the person it is actually true of.
 3. **Single-observation gate for code-reality files** (`3.*`, `4.*`, `6.*`); schema changes are flagged for **sleep-product**.
 4. **Never delete a `people/<slug>.md`.** Orphans get reported, not removed.
 5. **Never auto-release.** Surface readiness; the user decides.
@@ -247,5 +260,4 @@ Dropped-but-load-bearing self-check: <none | anything you saw but did NOT promot
 9. **Surgical edits only on core.** Use Edit, not Write, except when restructuring after extraction.
 10. **The `knowledge/archive/` write is scoped and rare** (C1's collision only). Archive-before-delete: write, verify, then replace.
 11. **Report recidivism honestly, every cycle** (C3).
-</content>
-</invoke>
+12. **New entries in a normal voice.** No star ratings (★), no "!!!", no capitalised NEVER / ALWAYS / MUST for emphasis: say the rule once, plainly, with when and why it applies. Existing entries are left as they are.

@@ -1,0 +1,9 @@
+"$schema" = "schemas/schema.json"
+
+# Hand ONE https (or loopback http) URL to the OS default browser. The pinned checklist
+# window renders agent-authored text and so cannot hold the broad `shell:allow-open`;
+# this command re-checks the URL itself. See `open_external` in src/lib.rs.
+[[permission]]
+identifier = "allow-open-external"
+description = "Open an https or http://localhost URL in the user's default browser."
+commands.allow = ["open_external"]

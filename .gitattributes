@@ -1,0 +1,3 @@
+# Size-ceiling ledgers: one allowance per line, so parallel branches each keep their own line
+# (git's built-in union driver; tests/helpers/budget.ts refuses a key seen twice).
+tests/unit/budgets/*.budget merge=union

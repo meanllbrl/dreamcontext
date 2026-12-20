@@ -29,7 +29,9 @@ import { HOST_STYLE_ATTR, KIT_COPY_PATTERN, SRCDOC_BASE, SANDBOX_ALLOW, SANDBOX_
 import { SELECTION_BRIDGE } from '../dashboard/src/lib/textSelection';
 import { LINK_GUARD } from '../dashboard/src/lib/htmlLocalAssets';
 import { ZOOM_BRIDGE } from '../dashboard/src/components/layout/frameZoomBridge';
+import { FIT_WIDE_BRIDGE } from '../dashboard/src/lib/fitWide';
 import { pageDefaultCss } from '../dashboard/src/lib/pageDefaultCss';
+import { FRAME_NO_PAGE_PINCH } from '../dashboard/src/lib/noPagePinch';
 import { resolveTokensFromCss } from './telegram-kit-tokens';
 
 const NON_ASCII = new RegExp('[\\u0080-\\uffff]', 'g');
@@ -71,8 +73,10 @@ ${constant('HEIGHT_BRIDGE', HEIGHT_BRIDGE, 'The chat frame height bridge.')}
 ${constant('SELECTION_BRIDGE', SELECTION_BRIDGE, 'The text-selection bridge.')}
 ${constant('REACH_BRIDGE', REACH_BRIDGE, 'The click/keyboard reach bridge.')}
 ${constant('KIT_BEHAVIOUR', KIT_BEHAVIOUR, 'The kit runtime: tabs and the dc-graph engine.')}
+${constant('FRAME_NO_PAGE_PINCH', FRAME_NO_PAGE_PINCH, 'Every frame refuses a two-finger page zoom on a touch phone.')}
 ${constant('LINK_GUARD', LINK_GUARD, "The report viewer's link guard.")}
 ${constant('ZOOM_BRIDGE', ZOOM_BRIDGE, "The report viewer's zoom bridge.")}
+${constant('FIT_WIDE_BRIDGE', FIT_WIDE_BRIDGE, 'A block wider than its column scales down to it (lib/fitWide.ts).')}
 ${constant('PAGE_DEFAULT_CSS_INSET', pageDefaultCss(true), 'pageDefaultCss(true): page defaults for a report that brings no styles.')}
 export { SANDBOX_FONT_CSS };
 
@@ -93,7 +97,7 @@ function hostRootRule(tokens: Record<string, string>, scheme: 'light' | 'dark'):
 /** A pasted copy of the kit in a page (\`KIT_COPY_PATTERN\` in sandboxHtml.ts). */
 const KIT_COPY_PATTERN = new RegExp(KIT_COPY_SOURCE, 'g');
 
-/** Mirror of the dashboard's \`buildSandboxSrcdoc\`: CSP meta FIRST, base, font, tokens, kit, override, head script, body. */
+/** Mirror of the dashboard's \`buildSandboxSrcdoc\`: CSP meta FIRST, base, font, tokens, kit, override, no-page-pinch, head script, body. */
 export function buildSandboxSrcdocServer(input: ServerSandboxSrcdocInput): string {
   const { css, tokens, scheme = 'light', overrideCss, headScript } = input;
   const html = input.html.includes('chat-html-kit.css') && css.includes('chat-html-kit.css') ? input.html.replace(KIT_COPY_PATTERN, '') : input.html;
@@ -107,6 +111,7 @@ export function buildSandboxSrcdocServer(input: ServerSandboxSrcdocInput): strin
     \`<style \${HOST_STYLE_ATTR}>\${css}</style>\`,
   ];
   if (overrideCss) parts.push(\`<style \${HOST_STYLE_ATTR}>\${overrideCss}</style>\`);
+  parts.push(\`<script>\${FRAME_NO_PAGE_PINCH}</script>\`);
   if (headScript) parts.push(\`<script>\${headScript}</script>\`);
   parts.push('</head><body>', html);
   parts.push('</body></html>');
@@ -140,7 +145,7 @@ export function buildChatSrcdocServer(input: ServerChatSrcdocInput): string {
 export function buildReportSrcdocServer(html: string, tokens: Record<string, string>, scheme: 'light' | 'dark' = 'light'): string {
   return buildSandboxSrcdocServer({
     html, css: CHAT_HTML_KIT_CSS, tokens, scheme, overrideCss: PAGE_DEFAULT_CSS_INSET,
-    headScript: \`\${HEIGHT_BRIDGE}\\n\${SELECTION_BRIDGE}\\n\${LINK_GUARD}\\n\${ZOOM_BRIDGE}\\n\${KIT_BEHAVIOUR}\`,
+    headScript: \`\${HEIGHT_BRIDGE}\\n\${SELECTION_BRIDGE}\\n\${LINK_GUARD}\\n\${ZOOM_BRIDGE}\\n\${FIT_WIDE_BRIDGE}\\n\${KIT_BEHAVIOUR}\`,
   });
 }
 `;

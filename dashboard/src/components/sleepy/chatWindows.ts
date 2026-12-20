@@ -32,6 +32,9 @@ export interface ChatWindow {
 export interface WindowsState {
   list: ChatWindow[];
   activeId: string;
+  /** Minimized chats (conversation id → the window each was minimized in). A minimized chat is
+   *  in no pane; this is what keeps it, and its corner chip, in that one window. */
+  minimized?: Readonly<Record<string, string>>;
 }
 
 /** A tab as the window model needs it: its session id and its conversation. */
@@ -96,7 +99,23 @@ export function parkedHomes(state: WindowsState): Map<string, string> {
     if (w.id === state.activeId) continue;
     for (const p of w.panes) for (const k of p.tabs) out.set(k, w.id);
   }
+  for (const [k, id] of Object.entries(state.minimized ?? {})) {
+    if (id !== state.activeId && state.list.some((w) => w.id === id)) out.set(k, id);
+  }
   return out;
+}
+
+/**
+ * Keep the minimized chats' homes in step with which chats are minimized: a newly minimized one
+ * belongs to the window on screen, one already homed stays, one whose window is gone moves to
+ * the window on screen, a restored or closed one is forgotten. Same state when nothing changes.
+ */
+export function syncMinimized(state: WindowsState, keys: readonly string[]): WindowsState {
+  const had = state.minimized ?? {};
+  const next: Record<string, string> = {};
+  for (const k of keys) next[k] = state.list.some((w) => w.id === had[k]) ? had[k] : state.activeId;
+  const same = Object.keys(had).length === Object.keys(next).length && Object.entries(next).every(([k, id]) => had[k] === id);
+  return same ? state : { ...state, minimized: next };
 }
 
 /** Which window holds a tab: a parked window by its conversation, else the selected one. */
@@ -123,7 +142,7 @@ export function switchWindow(
   const panes = unparkPanes(target.panes, tabs);
   const activePaneId = panes.some((p) => p.id === target.activePaneId) ? target.activePaneId : panes[0]?.id ?? '';
   return {
-    state: { list: list.map((w) => (w.id === targetId ? { ...w, panes: [], activePaneId: '' } : w)), activeId: targetId },
+    state: { ...state, list: list.map((w) => (w.id === targetId ? { ...w, panes: [], activePaneId: '' } : w)), activeId: targetId },
     panes,
     activePaneId,
   };
@@ -143,7 +162,7 @@ export function addWindow(
     ? { ...w, panes: parkPanes(live.panes, tabs), activePaneId: live.activePaneId }
     : w));
   list.splice(at + 1, 0, { id, name, panes: [], activePaneId: '' });
-  return { state: { list, activeId: id }, id };
+  return { state: { ...state, list, activeId: id }, id };
 }
 
 /** `template`'s name for window number `n` ("Chat {n}" → "Chat 3"). */
@@ -325,7 +344,7 @@ export interface TabPlacement {
 /**
  * The placement every tab is saved with (new shell): windows in order, each window's panes left
  * to right, ONE pane index running across the whole surface. A tab in no pane (minimized) is
- * saved in the selected window with no pane, as it always was.
+ * saved in its own window with no pane, so a reload brings it back there.
  */
 export function savePlacement(
   state: WindowsState,
@@ -351,7 +370,7 @@ export function savePlacement(
     }
     windows.push({ id: w.id, name: w.name, ...(winActive !== undefined ? { activePane: winActive } : {}) });
   }
-  for (const t of tabs) if (!placement.has(t.id)) placement.set(t.id, { window: state.activeId });
+  for (const t of tabs) if (!placement.has(t.id)) placement.set(t.id, { window: windowOfTab(state, t.claudeId) });
   return { placement, windows, ...(activePane !== undefined ? { activePane } : {}) };
 }
 
@@ -379,16 +398,26 @@ export function restoreWindows(
   const metas = saved && saved.length ? saved : [{ id: DEFAULT_WINDOW_ID, name: DEFAULT_WINDOW_NAME }];
   const ids = new Set(metas.map((w) => w.id));
   const groups = new Map<string, Map<number, RestoredTab[]>>();
+  /** Tabs saved with no pane (minimized): they claim no pane index, so never the window on screen. */
+  const loose = new Map<string, RestoredTab[]>();
   for (const t of tabs) {
     const win = t.window && ids.has(t.window) ? t.window : metas[0].id;
+    if (t.pane === undefined) {
+      loose.set(win, [...(loose.get(win) ?? []), t]);
+      continue;
+    }
     const byPane = groups.get(win) ?? new Map<number, RestoredTab[]>();
-    const idx = Math.max(0, Math.floor(t.pane ?? 0));
+    const idx = Math.max(0, Math.floor(t.pane));
     byPane.set(idx, [...(byPane.get(idx) ?? []), t]);
     groups.set(win, byPane);
   }
   let selected = metas[0].id;
   const built = metas.map((m) => {
     const ordered = [...(groups.get(m.id) ?? new Map<number, RestoredTab[]>()).entries()].sort((a, b) => a[0] - b[0]);
+    // Behind the window's first pane's tabs, or a pane of their own (-1 matches no saved focus).
+    const unplaced = loose.get(m.id);
+    if (unplaced && ordered.length) ordered[0] = [ordered[0][0], [...ordered[0][1], ...unplaced]];
+    else if (unplaced) ordered.push([-1, unplaced]);
     const panes = ordered.map(([, list]) => ({ id: mintPaneId(), tabs: list.map((t) => t.id), active: (list.find((t) => t.active) ?? list[0]).id }));
     const at = (want: number | undefined) => (want === undefined ? -1 : ordered.findIndex(([idx]) => idx === want));
     if (activePane !== undefined && at(activePane) >= 0) selected = m.id;

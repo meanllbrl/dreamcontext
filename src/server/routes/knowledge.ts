@@ -1,7 +1,7 @@
 import { IncomingMessage, ServerResponse } from 'node:http';
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname, basename, extname } from 'node:path';
-import { buildKnowledgeIndex } from '../../lib/knowledge-index.js';
+import { buildKnowledgeIndex, lightKnowledgeEntry } from '../../lib/knowledge-index.js';
 import { readFrontmatter } from '../../lib/frontmatter.js';
 import { parseJsonBody, sendJson, sendError } from '../middleware.js';
 import { safeChildPath } from '../safe-path.js';
@@ -186,7 +186,7 @@ async function loadAssetDataURL(
  * GET /api/knowledge - List knowledge index
  */
 export async function handleKnowledgeList(
-  _req: IncomingMessage,
+  req: IncomingMessage,
   res: ServerResponse,
   _params: Record<string, string>,
   contextRoot: string,
@@ -196,7 +196,10 @@ export async function handleKnowledgeList(
   // gone. Other index consumers (snapshot, graph, recall) keep the default
   // exclusion because they surface features through their own dedicated paths.
   const entries = buildKnowledgeIndex(contextRoot, { includeFeatures: true });
-  sendJson(res, 200, { entries });
+  // Light by default (plan yeniden-indirme-kok C3): no body per row. `?full=1` is today's answer,
+  // byte for byte, for the one reader that searches the text.
+  const full = new URL(req.url ?? '/', 'http://x').searchParams.get('full') === '1';
+  sendJson(res, 200, { entries: full ? entries : entries.map(lightKnowledgeEntry) }, req);
 }
 
 /**
@@ -340,7 +343,14 @@ function entryOf(slug: string, state: PageState & { page: { abs: string } }) {
     rev: state.rev,
     readOnly: isDiagramPage(slug, state.body),
     mtime: statSync(state.page.abs).mtimeMs,
+    // The event paths it reaches the agent on (memory V2's `paths:` frontmatter; [] = none).
+    paths: Array.isArray(data.paths) ? data.paths.filter((p): p is string => typeof p === 'string') : [],
   };
+}
+
+/** A page's response as every knowledge route answers it (the memory tag route reuses it). */
+export function knowledgeEntry(contextRoot: string, slug: string): ReturnType<typeof entryOf> {
+  return entryOf(slug, readPageState(contextRoot, slug));
 }
 
 /** One error mapping for every knowledge write route. */

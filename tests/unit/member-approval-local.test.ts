@@ -256,7 +256,8 @@ describe('the one card', () => {
     expect(mine.code).toBe(0);
     expect(approved('gantt')).toBe(true);
     const [row] = listAmendments(projectRoot, 'gantt');
-    expect(row).toMatchObject({ by: 'super', quote: 'planı ops@team.example adresine de gönder', risks: [expect.stringContaining('a new address')] });
+    expect(row).toMatchObject({ by: 'super', risks: [expect.stringContaining('a new address')] });
+    expect(row.quote).toBeUndefined();
     expect(row.waits).toBeUndefined();
     revertAmendment(contextRoot, 'gantt', row.id);
     expect(getAgent(contextRoot, 'gantt')?.prompt).toBe(PROMPT);
@@ -459,12 +460,12 @@ describe('review round 1 (plan-r10 1e)', () => {
 });
 
 describe('the hash is untouched', () => {
-  it('22 reviewed fields (condition and conditionWake last); a stamp\'s field hashes live beside the hash, never in it', () => {
-    expect(APPROVAL_DIFF_FIELDS).toHaveLength(22);
+  it('23 reviewed fields (condition, conditionWake, then post last); a stamp\'s field hashes live beside the hash, never in it', () => {
+    expect(APPROVAL_DIFF_FIELDS).toHaveLength(23);
     member();
     const entry = getApproval(projectRoot, 'gantt', undefined, 'agent')!;
     expect(entry.manifestSha256).toBe(manifestHash(target('gantt')));
     expect(Object.keys(entry.fieldHashes ?? {})).toEqual(expect.arrayContaining([...APPROVAL_DIFF_FIELDS, 'mode']));
-    expect(Object.keys(approvalFields(target('gantt')))).toHaveLength(22);
+    expect(Object.keys(approvalFields(target('gantt')))).toHaveLength(23);
   });
 });

@@ -270,4 +270,22 @@ describe('resubmit rows (an account switch\'s held, already-sent turns)', () => 
     expect(visibleQueued([q('b', 'mine')], { autoDrainable: true }).map((r) => r.id)).toEqual(['b']);
     expect(visibleQueued([], { autoDrainable: false })).toEqual([]);
   });
+
+  // sohbet-anlik-acilis: his send while the wire comes back is HIS BUBBLE from the tap, not a strip row.
+  it('outbox: drawn as his bubble while the session can send it, a strip row once it cannot; never both', async () => {
+    const { visibleQueued, outboxBubbles } = await import('../../dashboard/src/components/sleepy/chat/chatQueue.js');
+    let rows = appendQueued([], 'sent while reconnecting', 'o1', 5, { steerWhenPossible: true, outbox: true });
+    rows = appendQueued(rows, 'queued on purpose', 'q1', 6);
+    expect(rows[0]).toEqual({ id: 'o1', text: 'sent while reconnecting', ts: 5, steerWhenPossible: true, outbox: true });
+    expect(rows[1]).not.toHaveProperty('outbox');
+    for (const autoDrainable of [true, false]) {
+      const bubbles = outboxBubbles(rows, { autoDrainable }).map((r) => r.id);
+      const strip = visibleQueued(rows, { autoDrainable }).map((r) => r.id);
+      expect(bubbles.filter((id) => strip.includes(id))).toEqual([]);
+      expect([...bubbles, ...strip].sort()).toEqual(['o1', 'q1']);
+    }
+    expect(outboxBubbles(rows, { autoDrainable: true }).map((r) => r.id)).toEqual(['o1']);
+    expect(visibleQueued(rows, { autoDrainable: true }).map((r) => r.id)).toEqual(['q1']);
+    expect(outboxBubbles(rows, { autoDrainable: false })).toEqual([]);
+  });
 });

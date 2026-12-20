@@ -109,6 +109,20 @@ answer 503 `{error:'paused_for_sync'}` for a few seconds (until the merge finish
 open); in the SDK that is a `DcError` with code `paused_for_sync`: catch it and try again in a moment. An older copy of `lib/dc.mjs` lacks these calls: `dreamcontext apps validate --fix-sdk`
 refreshes it.
 
+### dc.cache and dc.page (backend only)
+
+`dc.cache(key, ttlSec, fetcher, {timeoutMs = 10000})` → `{data, fetchedAt, stale}` keeps what the
+backend fetched from elsewhere in `DC_DATA_DIR/cache/<key>.json` (declare `cache/` local). Fresh within
+`ttlSec`; one fetch in flight per key; a fetch that fails or outlasts `timeoutMs` serves the old copy
+with `stale: true` and keeps serving it for 30 s before trying again; with no old copy it throws
+`DcError` `cache_fetch_failed` or `timeout`. `{stale: false}` is for a value that must never be old
+(an exchange rate that converts money): a failed fetch throws instead of serving the old copy. A copy
+that cannot be written (a full disk) still returns the fresh answer. A key is 1-64 characters of `a-z 0-9 -`.
+
+`dc.page(rows, req.url)` → `{items, next, total}`: one page of an array for the kit's `pages()`.
+`?cursor=` is opaque (an offset; a bad one gives page one, one past the end gives the end), `?limit=`
+is 1..200, default 50.
+
 ### dc.actions and dc.health (backend only)
 
 `dc.actions(['snapshot', 'ask'])` says which manifest tools this backend serves (an object keyed by
@@ -118,3 +132,11 @@ stderr at start. Answer the manifest's health route with `json(res, 200, dc.heal
 reads the first 4 KB of that answer on every start and shows "N tools · M change" on the app card,
 with a warning when a listed tool is not served (`actions_drift`). An app whose health answers no
 `dcActions` shows "not checked".
+
+### Phone widgets
+
+A widget is not an SDK call: it is a GET tool of this backend that answers a WidgetDoc, listed in
+the manifest's `widgets[]` (several per app, each with its own `params`, `every` and `sizes`;
+blocks `ring`, `bar`, `dots`, `spark`, `image`; themes; limits and the cut, drop, warn rule). The
+whole contract is in the dreamcontext skill's `references/apps.md`, section "Phone widgets". Keep
+the tool a pure read: an image path behind a change tool is refused.

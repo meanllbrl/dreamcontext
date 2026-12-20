@@ -17,7 +17,8 @@ interface ApiError {
 export const OWNER_REOPEN_LINE = 'dreamcontext has to be reopened before it can do this for you: quit it (⌘Q), open it again and try once more.';
 
 export class RequestError extends Error {
-  constructor(message: string, readonly status: number, readonly code: string) {
+  /** `step`: where a still-running server step stands (the phone's App open, `host_not_ready`). */
+  constructor(message: string, readonly status: number, readonly code: string, readonly step?: string) {
     super(message);
     this.name = 'RequestError';
   }
@@ -76,8 +77,9 @@ export function getActiveVault(): string | null {
  * box whether it is painted `cover` or `contain`, landscape or portrait. A view that zooms or
  * goes full screen never passes it.
  */
-export function agentFileUrl(vault: string | null, path: string, opts: { raw?: boolean; session?: string | null; thumb?: number } = {}): string {
-  const raw = opts.raw ? `&raw=1${opts.thumb ? `&thumb=${Math.round(opts.thumb)}` : ''}` : '';
+export function agentFileUrl(vault: string | null, path: string, opts: { raw?: boolean; session?: string | null; thumb?: number; scheme?: 'light' | 'dark' } = {}): string {
+  // `scheme`: a page's preview picture is drawn in this theme (page-preview.ts); a picture ignores it.
+  const raw = opts.raw ? `&raw=1${opts.thumb ? `&thumb=${Math.round(opts.thumb)}${opts.scheme ? `&scheme=${opts.scheme}` : ''}` : ''}` : '';
   const scope = vault ? `&vault=${encodeURIComponent(vault)}` : '';
   // The chat session the path was written in: a child working in its own worktree names files
   // relative to THAT tree, which only the server can map back (session-worktree.ts).
@@ -139,6 +141,11 @@ export function launcherLogoUrl(name: string): string {
   return `${BASE_URL}/launcher/logo?vault=${encodeURIComponent(name)}`;
 }
 
+/** The `vault` project's own logo, for the phone's `<img>` (`ts` = its stamp, cached for good). */
+export function projectLogoUrl(vault: string, stamp: number): string {
+  return `${BASE_URL}/project-logo?vault=${encodeURIComponent(vault)}&ts=${stamp}`;
+}
+
 /**
  * One project's view of the local API. The vault is bound at CONSTRUCTION and forwarded on
  * every request as `X-Dreamcontext-Vault`, which the server resolves per-request to that
@@ -179,11 +186,12 @@ export const REQUEST_TIMEOUT = 'timeout';
  * Routes the server itself keeps open past its 30 s cut, by either door: `holdOpen` (an app's
  * launch, build, call or install, the Assistant's long verbs, an account refresh) or a longer
  * socket time of their own (Mac mode's setup and start, its fixed address's browser sign-in, its
- * uninstall: `guarded(…, longMs)` in src/server/routes/handsfree-mac.ts). These answer when their
+ * uninstall: `guarded(…, longMs)` in src/server/routes/handsfree-mac.ts), and one insight's sync
+ * (`POST /lab/sync`, the phone's insight ↻: one source may run 180 s). These answer when their
  * work does, so no deadline applies to them. tests/unit/api-request-deadline.test.ts fails when a
  * server file starts lifting the cut and is not accounted for here.
  */
-const HELD_ROUTE = /^\/(apps|assistant)\/|^\/agent\/accounts\/|^\/handsfree\/mac\/(setup|start|tunnel\/fixed|uninstall)\b/;
+const HELD_ROUTE = /^\/(apps|assistant)\/|^\/agent\/accounts\/|^\/handsfree\/mac\/(setup|start|tunnel\/fixed|uninstall)\b|^\/lab\/sync$/;
 
 /** The deadline a request to `path` gets: none for a held route, else {@link REQUEST_DEADLINE_MS}. */
 export function requestDeadlineMs(path: string): number {
@@ -240,15 +248,17 @@ export class ApiClient {
       if (!res.ok) {
         let message = `Request failed: ${res.status}`;
         let code = '';
+        let step: string | undefined;
         try {
-          const err = await res.json() as ApiError;
+          const err = await res.json() as ApiError & { step?: unknown };
           if (err.message) message = err.message;
           if (err.error) code = err.error;
+          if (typeof err.step === 'string') step = err.step;
         } catch (e) { if (isAbort(e)) throw e; /* else a non-JSON error response */ }
         // The route's own `error` slug rides along. Callers that show a failure to a PERSON
         // need to pick their own words for it — matching on the English of `message` would be
         // a UI that breaks when a route reworded itself.
-        throw new RequestError(message, res.status, code);
+        throw new RequestError(message, res.status, code, step);
       }
       return await res.json() as T;
     });

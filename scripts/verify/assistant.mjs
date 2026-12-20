@@ -25,7 +25,7 @@
 import { randomBytes } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, truncateSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -546,7 +546,9 @@ try {
     // The embedding model "on disk" (the three files isEmbedModelDownloaded checks) → hybrid.
     const modelDir = join(HOME, '.dreamcontext', 'models', 'Xenova', 'multilingual-e5-small');
     mkdirSync(join(modelDir, 'onnx'), { recursive: true });
-    for (const f of ['onnx/model_quantized.onnx', 'config.json', 'tokenizer.json']) writeFileSync(join(modelDir, f), '');
+    // Sized like a real copy: the integrity check (src/lib/embeddings/model-files.ts) treats tiny stubs as damaged.
+    writeFileSync(join(modelDir, 'config.json'), '{"model_type":"fake"}');
+    for (const f of ['onnx/model_quantized.onnx', 'tokenizer.json']) { writeFileSync(join(modelDir, f), ''); truncateSync(join(modelDir, f), 2 * 1024 * 1024); }
     try {
       const hyb = await turnIn({ vault: 'alpha-app', sessionId: randomUUID(), mode: 'basic', origin: 'assistant' });
       ok('with the model on disk, a delegated chat in a haiku vault recalls hybrid', hyb.r?.recallMode === 'hybrid', pick(hyb.r));

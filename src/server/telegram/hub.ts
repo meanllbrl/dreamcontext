@@ -27,6 +27,7 @@
  * Super (`ensureMemberSuper`, born on its first message), the Super's bot to the project's main
  * Super (`superOf`). The manager goes through `manager.ts`.
  */
+import { phoneBound, phoneRoute, type PhoneRoute } from './route.js';
 import { appendOpenLog } from '../../lib/window-open-log.js';
 import { findLiveChat } from '../routes/agent-chat-live.js';
 import { createHash, randomBytes, randomInt } from 'node:crypto';
@@ -44,7 +45,7 @@ import { readSuperState, superIdOfMember } from '../../lib/super/store.js';
 import { ensureMemberSuper, type MemberBirth } from '../../lib/super/member-birth.js';
 import { memberScope } from '../../lib/agents/scope.js';
 import type { SuperId, SuperState } from '../../lib/super/types.js';
-import { isOwnerProse, OWNER_PROSE_MIN_CHARS, superKnownLanguage, superTurnFolds, superTurnMark, type SuperTurnMark } from '../../lib/super/inbox.js';
+import { isOwnerProse, OWNER_PROSE_MIN_CHARS, superKnownLanguage, superTurnCountsSoFar, superTurnFolds, superTurnMark, superTurnVerdict, type SuperTurnMark } from '../../lib/super/inbox.js';
 import { telegramHold } from '../../lib/super/owner-text-gate.js';
 import { noteUndelivered } from '../../lib/super/undelivered.js';
 import type { OwnerLanguage } from '../../lib/super/owner-language.js';
@@ -61,9 +62,9 @@ import {
   redactToken, removeBindingDir, scopeOfContextRoot, withKeptGroups, writeBinding, writePollState, writeSade, writeTurns,
 } from '../../lib/telegram/config.js';
 import { writeAwayState } from '../../lib/telegram/away-state.js';
-import { onOwnerAtMac } from '../../lib/telegram/back-at-mac.js';
+import { onOwnerAtMac, type OwnerWordsAt } from '../../lib/telegram/back-at-mac.js';
 import { actorOf, admit, cleanLabel, commandOf, isAuthorized, mintPairingSecret, PairingBook, senderOf, StrangerCounter, type TgUpdateLike } from '../../lib/telegram/auth.js';
-import { isGroupKind, oneLine, ownerName, ROOM_LINES, type GroupKind } from '../../lib/telegram/rooms.js';
+import { isGroupKind, oneLine, ownerName, ROOM_LINES, ROOM_WORKING_EMOJI, type GroupKind } from '../../lib/telegram/rooms.js';
 import type { RoomRunner } from './room-agent.js';
 import { identityFor } from './identity.js';
 import { TelegramTransport, type FetchLike, type UploadFile } from '../../lib/telegram/transport.js';
@@ -73,18 +74,22 @@ import { escapeHtml, markedOnly, redactSecrets, showsAsWritten, splitReplySectio
 import { SILENT, cardAbout, closedCardHtml, jobStatusHtml, noticeHtml, permissionHtml, voiceEchoHtml, type NoticeKind } from '../../lib/telegram/system-lines.js';
 import {
   API_DOWN_LINE, HELD_CAP_MS, limitLine, limitTextReset, nextOccurrence, resetClock, NOTICE_ONCE_MS, OWNER_ACTIVE_MS, TEXT_GRACE_MS, agendaPinHtml, asksForText, dayOf, isApiErrorText, isNight,
-  mergeHeld, nightDigestMarkdown, picturesOnly, statusBlocks, voiceFromText, chatterRemains, isOnlyMarks, type StatusBlock,
+  mergeHeld, nightDigestMarkdown, statusBlocks, voiceDayAnswer, voiceOffMark, chatterRemains, isOnlyMarks, type StatusBlock,
 } from './sade.js';
 import { formatAskCardMessages, formatAskQuestionHtml, withDrawingNotes } from '../../lib/telegram/ask-format.js';
 import { appendAskLog } from './ask-log.js';
 import { asksForVoice, voiceAnswer } from '../../lib/telegram/voice-block.js';
 import { sendVoiceSummary } from './voice-reply.js';
+import { quietly, withQuiet } from './quiet.js';
 import type { SpeakSummaryResult } from '../voice-speak.js';
 import { cleanOwnerText, inboundTurnText, pickInboundMedia, saveInbound } from '../../lib/telegram/inbound.js';
 import { parseReaction, shortQuote, telegramReactionNotes } from '../../lib/telegram/reactions.js';
 import { displayNameFor, syncBotIdentity, type IdentityIssue, type JpegConverter } from './identity.js';
 import { TextLedger, turnOf } from './sent-once.js';
 import { PhoneLedger } from '../../lib/telegram/phone-ledger.js';
+import { agentKey, answersPhoneOnly, anyAgentOn, ownerChannelOf, forgetOwnerChannelKey, noteOwnerChannelKey, ownerChannelOfKey, pushPhoneResult, type ChannelMark } from '../../lib/owner-channel.js';
+import { phoneInFront } from '../../lib/handsfree/mac/phone-front.js';
+import { agentDisplayName } from '../../lib/agent-identity.js';
 
 /** What a `room-voice` or `room-file` send carries (`sendRoom`). */
 export type RoomPayload = { kind: 'voice'; file: UploadFile; seconds: number } | { kind: 'file'; file: UploadFile; photo: boolean };
@@ -249,6 +254,9 @@ export interface HubDeps {
   /** Lane C: OGG file → transcript; throws `ffmpeg_missing` when ffmpeg is absent. */
   transcribeVoice?: (oggPath: string) => Promise<string>;
   handsfree?: HubHandsfree;
+  /** Is he using the phone app right now (`phoneInFront`, the default)? Then the phone app is his
+   *  channel: no bot sends or streams anything (owner 2026-12-11). Tests inject. */
+  phoneInFront?: (vault?: string | null) => boolean;
   /** A member's own Super, born on its first message (tests inject; default `ensureMemberSuper`). */
   memberSuper?: (contextRoot: string, slug: string, home: string) => Promise<MemberBirth>;
   /** Mac banner (tamper, conflict, unkeyed unbind). */
@@ -261,6 +269,10 @@ export interface HubDeps {
   speakSummary?: (text: string) => Promise<SpeakSummaryResult>;
   /** The owner's language for a Super session (default inbox.ts `superKnownLanguage`; tests inject). */
   ownerLanguage?: (sessionId: string) => OwnerLanguage | null;
+  /** Does the Super's running turn count for him so far (notice.ts)? Tests set it; default: the inbox's. */
+  turnCountsSoFar?: (sessionId: string) => boolean;
+  /** The ended turn's verdict (notice.ts); tests set it. */
+  turnVerdict?: (sessionId: string) => boolean | null;
   /** How long a Super text waits for a tool call or its end before it goes (default `TEXT_GRACE_MS`). */
   textGraceMs?: number;
   /** How often the agenda pins and the night's results are looked at (default 30 s; 0 = never, tests call `tickSade`). */
@@ -393,6 +405,9 @@ export class TelegramHub implements TelegramHubApi {
   private turns = new Map<string, TgTurn>();
   /** Super chat pin id → the binding that routes it. */
   private superSessions = new Map<string, BindingKey>();
+  /** Super chats a finished refresh found in no binding: no `<telegram-turn>` block for them
+   *  (cleared when a binding starts). */
+  private unboundSessions = new Set<string>();
   /** Per Super chat: what the running turn's owner inputs were (fallback rule, plan "Which answer"). */
   private turnInputs = new Map<string, { telegram: Set<string>; mac: boolean }>();
   /** Per Super chat: its texts still being sent, chained so they reach Telegram in the order the
@@ -415,13 +430,12 @@ export class TelegramHub implements TelegramHubApi {
   /** Per Super chat, its newest short unmarked text of his Telegram turn (finding 5): sent at the
    *  turn's end only if nothing came after it; a later text means it was a step between tools.
    *  Dies on the next text, the turn's end or the chat's death. */
-  private tails = new Map<string, { text: string; turns: TgTurn[]; inputs: { telegram: Set<string>; mac: boolean } | undefined; mark: SuperTurnMark; turn: number; cards: number }>();
-  /** Per Super binding: where the owner's LATEST message came from (`onTelegram`).
-   *  DERIVED, never set by an agent: `injectText` (an authorized Telegram message or a button the
-   *  hub turned into a turn) marks `telegram`; his own words typed on the Mac in ANY dreamcontext
-   *  chat (`onOwnerAtMac`, owner 2026-11-09) mark every binding `mac`. Memory only: a restarted
-   *  server starts off Telegram (fails toward fewer sends). */
-  private presence = new Map<BindingKey, { via: 'telegram' | 'mac'; at: number }>();
+  private tails = new Map<string, { text: string; turns: TgTurn[]; inputs: { telegram: Set<string>; mac: boolean } | undefined; mark: SuperTurnMark; turn: number; cards: number; counts?: boolean }>();
+  /** Where the owner's LATEST message to a binding's agent came from is NOT kept here: it is the
+   *  agent's one record in `lib/owner-channel.ts` (owner 8 Dec 2026, per agent: Telegram, the
+   *  phone app or the Mac). `injectText` marks `telegram`; his phone and Mac words mark theirs in
+   *  the chat route; typing on the Mac marks every agent `mac` (`noteOwnerAtMac`). Read through
+   *  {@link channelOf}. */
   /** Per Super chat: its turn's text waiting for the turn's last word (telegram-sade: one turn,
    *  one message). `interim` = a tool call came after it. Memory only. */
   private held = new Map<string, { text: string; inputs: { telegram: Set<string>; mac: boolean } | undefined; mark: SuperTurnMark; turn: number; cards: number; ask: { landed: boolean; inTurn?: boolean; held?: boolean } | undefined; interim: boolean; timer: ReturnType<typeof setTimeout> | null }>();
@@ -460,7 +474,7 @@ export class TelegramHub implements TelegramHubApi {
       onChatChange((c) => this.onChatChange(c.entry, c.from)),
       onChatUserSent((sid, _text, source) => this.noteUserSent(sid, source)),
       onChatTurnHint((sid, hint) => this.onTurnHint(sid, hint)),
-      onOwnerAtMac((at) => this.backAtMac(at)),
+      onOwnerAtMac((at, where) => this.backAtMac(at, where)),
       telegramRefs.onTelegramRefDropped((id, ref, written) => this.onRefDropped(id, ref, written)),
       telegramRefs.onTelegramRefWritten((id, ref) => this.onRefWritten(id, ref)),
     );
@@ -542,7 +556,7 @@ export class TelegramHub implements TelegramHubApi {
   async stop(): Promise<void> {
     for (const u of this.unsubs.splice(0)) u();
     this.manager?.stop();
-    for (const ab of this.active.values()) this.halt(ab);
+    for (const ab of this.active.values()) { this.halt(ab); this.offTelegram(ab); }
     for (const p of this.pairings.values()) p.poller.stop();
     for (const t of this.turns.values()) if (t.typing) clearInterval(t.typing);
     this.turns.clear();
@@ -588,6 +602,7 @@ export class TelegramHub implements TelegramHubApi {
     // The bot's phone ledger: what it put in the chat, kept across restarts (phone-ledger.ts).
     ab.transport.ledger = PhoneLedger.forDir(bindingDir(scope, target, this.home), this.home, this.now);
     this.active.set(key, ab);
+    this.unboundSessions.clear();
     this.rateHook?.activated(ab);
     this.recoverJournal(ab);
     let reported = false;
@@ -849,6 +864,7 @@ export class TelegramHub implements TelegramHubApi {
       // The route only takes the owner's own page (fromPageHeaders), whose Remove button never sends the key: an unkeyed unbind is his own click, so the last line is quiet.
       await this.lastMessage(ab, 'info', LINES.unbound(), false);
       this.halt(ab);
+      this.offTelegram(ab);
       this.active.delete(key);
       this.deps.handsfree?.onBindingLost?.(scope, target);
       if (ab.binding.managed && opts.replaceManagedToken) await opts.replaceManagedToken(ab.binding.botId).catch(() => { /* manager.ts marks the row */ });
@@ -862,6 +878,7 @@ export class TelegramHub implements TelegramHubApi {
     if (!ab || ab.disabled) return;
     ab.disabled = why;
     this.halt(ab);
+    this.offTelegram(ab);
     if (why !== 'unauthorized') await (why === 'conflict' ? this.lastMessage(ab, 'warn', LINES.conflict, true) : this.lastMessage(ab, 'access', LINES.tamper, true));
     // A 401 on a bot the manager made: the manager token may be out (Z4, AA3).
     if (why === 'unauthorized' && ab.binding.managed) this.manager?.raise('unauthorized');
@@ -886,7 +903,7 @@ export class TelegramHub implements TelegramHubApi {
   // ── Sending ──
 
   async send(ab: ActiveBinding, html: string, extra: Obj = {}): Promise<{ message_id: number; text?: string }> {
-    const sent = await (ab.transport.sendMessage(ab.binding.chatId, html, extra) as Promise<{ message_id: number; text?: string }>);
+    const sent = await (ab.transport.sendMessage(ab.binding.chatId, html, withQuiet(extra)) as Promise<{ message_id: number; text?: string }>);
     // What a reaction to it quotes (reactions.ts): the first words Telegram shows, memory only.
     if (Number.isSafeInteger(sent?.message_id) && typeof sent.text === 'string' && sent.text.trim()) {
       this.sentQuotes.set(msgKey(ab, sent.message_id), shortQuote(sent.text));
@@ -991,6 +1008,19 @@ export class TelegramHub implements TelegramHubApi {
   }
 
   /** A member's own Super, born on its first message, judged on every one (`ensureMemberSuper`). */
+  /** A member's own Super session by slug (born on first use), or why not; no notice (Slack's caller tells the Mac). */
+  async memberSessionOf(root: string, slug: string): Promise<{ ok: true; session: string } | { ok: false; error: string }> {
+    const birth = this.deps.memberSuper
+      ?? (async (r: string, s2: string, home: string) => {
+        const { stopMemberSuper } = await import('../routes/super.js');
+        return ensureMemberSuper(r, s2, home, { stopSuper: stopMemberSuper });
+      });
+    try {
+      const r = await birth(root, slug, this.home);
+      return r.ok ? { ok: true, session: r.session } : { ok: false, error: r.error };
+    } catch { return { ok: false, error: 'unknown_member' }; }
+  }
+
   private async memberSession(ab: ActiveBinding, root: string): Promise<string | null> {
     const birth = this.deps.memberSuper
       ?? (async (r: string, slug: string, home: string) => {
@@ -1029,6 +1059,9 @@ export class TelegramHub implements TelegramHubApi {
     // A reply to a rating prompt is his note (W3 E7): taken before any run or session lookup.
     if (this.rateHook && await this.rateHook.onReply(ab, Number(u.update_id), msg)) return 'accepted';
     const text = typeof msg.text === 'string' ? msg.text.trim() : '';
+    // "Kendim yazayım" waiting (slack-izin-profili D11): his next private text or voice note, never
+    // a reply to something else and never a command, is the person's line.
+    if (this.captureHook && !msg.reply_to_message && !text.startsWith('/') && await this.captureHook(ab, msg)) return 'accepted';
     // A reply to a live run's output goes to that run's stdin before anything else (W4, H6).
     if (this.messageHook && await this.messageHook(ab, msg)) return 'accepted';
     if (text.startsWith('/')) {
@@ -1107,6 +1140,11 @@ export class TelegramHub implements TelegramHubApi {
     if (this.active.get(ab.key) !== ab || ab.disabled || ab.halted) return false;
     const took = (p: Promise<unknown>): Promise<boolean> => p.then(() => true, () => false);
     if (kind === 'room-typing') return took(ab.transport.sendChatAction(chatId, html === 'record_voice' ? 'record_voice' : 'typing'));
+    // The working reaction on a message of this group (`html` = its message id).
+    if (kind === 'room-react') {
+      const mid = Number(html);
+      return Number.isSafeInteger(mid) && mid > 0 ? took(ab.transport.setMessageReaction(chatId, mid, ROOM_WORKING_EMOJI)) : false;
+    }
     if (kind === 'room-voice') {
       if (!payload || payload.kind !== 'voice') return false;
       return took(ab.transport.sendVoice(chatId, payload.file, { ...(html ? { caption: html } : {}), duration: Math.max(1, Math.ceil(payload.seconds)) }));
@@ -1119,6 +1157,14 @@ export class TelegramHub implements TelegramHubApi {
     }
     if (!html.trim()) return false;
     return took(ab.transport.sendMessage(chatId, html, {}));
+  }
+
+  /** A file to the owner's PRIVATE chat (a Slack room takes no file: slack-izin-profili D4). */
+  async sendPrivateFile(ab: ActiveBinding, file: UploadFile, photo: boolean): Promise<boolean> {
+    if (this.active.get(ab.key) !== ab || ab.disabled || ab.halted) return false;
+    const took = (p: Promise<unknown>): Promise<boolean> => p.then(() => true, () => false);
+    if (photo && await took(ab.transport.sendPhoto(ab.binding.chatId, file))) return true;
+    return took(ab.transport.sendDocument(ab.binding.chatId, file));
   }
 
   /** Writes the binding's groups (hub only, C2) and makes the live binding the one written. */
@@ -1232,7 +1278,7 @@ export class TelegramHub implements TelegramHubApi {
     if (!ab || ab.disabled) return null;
     const ident = ab.target === 'super' ? null : identityFor({ scope: ab.scope, target: ab.target, contextRoot: ab.contextRoot, projectName: ab.projectName }, this.home);
     return {
-      projectName: ab.projectName, target: ab.target, targetLabel: ab.target === 'super' ? 'Super' : ident?.name ?? ab.target,
+      projectName: ab.projectName, target: ab.target, targetLabel: ab.target === 'super' ? agentDisplayName({ target: 'super', projectName: ab.projectName }) : ident?.name ?? ab.target,
       botUsername: ab.binding.botUsername, botId: ab.binding.botId, chatId: a.chatId, title: a.title,
     };
   }
@@ -1583,13 +1629,17 @@ export class TelegramHub implements TelegramHubApi {
   }
 
   /** `sendAnswer`, also saying whether a voice was sent (its block, or a voice day's own words). */
-  private async sendAnswerSpoken(...[ab, md, sessionId, reply, blocks, replyRefs = []]: Parameters<TelegramHub['sendAnswer']>): Promise<{ landed: boolean; voiced: boolean }> {
+  private async sendAnswerSpoken(...[ab, raw, sessionId, reply, blocks, replyRefs = []]: Parameters<TelegramHub['sendAnswer']>): Promise<{ landed: boolean; voiced: boolean; voiceOff: boolean }> {
+    // The Super's own off switch (`<!-- voice:off -->`): he asked for text in words the matcher
+    // missed; the voice day ends before this answer goes, so this answer is text already.
+    const { text: md, off: voiceOff } = voiceOffMark(raw);
+    if (voiceOff) this.voiceDays.delete(ab.key);
     let { text, voice } = voiceAnswer(md);
     // A voice day (he asked for voice there today): an answer with no block speaks its own words,
-    // its one bold line beside it (Doc 2026-11-21, item 7).
+    // its bold line and every web link beside it (Doc 2026-11-21, item 7; a voice never says a link).
     if (!voice && this.voiceDayOn(ab)) {
-      const spoken = voiceFromText(text);
-      if (spoken) { voice = spoken.voice; text = `**${spoken.line.replace(/\*/g, '')}**${picturesOnly(text)}`; }
+      const spoken = voiceDayAnswer(text);
+      if (spoken) { voice = spoken.voice; text = spoken.text; }
     }
     let landed = false;
     // The result and its pictures as one message (owner 2026-11-25, "sonuç albümün yazısı"): only
@@ -1597,10 +1647,10 @@ export class TelegramHub implements TelegramHubApi {
     const album = text.trim() && blocks === 'hub' && this.answerAlbum && !this.replyParamsFor(ab, reply?.answers)
       ? await this.answerAlbum(ab, text, sessionId ?? '').catch(() => null) : null;
     if (album !== null) {
-      if (reply) this.noteReply(ab, album, { ref: reply.ref, quote: reply.quote === md ? text : reply.quote ?? text, from: 'super' });
+      if (reply) this.noteReply(ab, album, { ref: reply.ref, quote: reply.quote === raw ? text : reply.quote ?? text, from: 'super' });
       landed = true;
     } else if (text.trim()) {
-      await this.sendMarkdown(ab, text, reply ? { ...reply, quote: reply.quote === md ? text : reply.quote } : undefined, blocks, 'answer');
+      await this.sendMarkdown(ab, text, reply ? { ...reply, quote: reply.quote === raw ? text : reply.quote } : undefined, blocks, 'answer');
       landed = true;
     }
     if (text.trim() && album === null) await this.answerExtras?.(ab, text, sessionId ?? '').catch(() => {});
@@ -1611,7 +1661,7 @@ export class TelegramHub implements TelegramHubApi {
       });
       landed = spoke || landed;
     }
-    return { landed, voiced: !!voice };
+    return { landed, voiced: !!voice, voiceOff };
   }
 
   /** `sendAnswer` for a Super text of these turns: once it returns, an answer that had a voice to
@@ -1619,7 +1669,8 @@ export class TelegramHub implements TelegramHubApi {
    *  (the voice reply lands its voice or its line + text; a text send that throws never reached
    *  it), read at turn end. */
   private async answerFor(turns: readonly TgTurn[], ...args: Parameters<TelegramHub['sendAnswer']>): Promise<boolean> {
-    const { landed, voiced } = await this.sendAnswerSpoken(...args);
+    const { landed, voiced, voiceOff } = await this.sendAnswerSpoken(...args);
+    if (voiceOff) for (const t of turns) t.wantsVoice = false;
     if (voiced) {
       for (const t of turns) t.voiced = true;
       const sid = args[2];
@@ -1638,6 +1689,8 @@ export class TelegramHub implements TelegramHubApi {
   answerAlbum: ((ab: ActiveBinding, text: string, sessionId: string) => Promise<number | null>) | null = null;
   /** A text that answers the hub itself (a rich ask's "Not ekle", W5): never a turn. */
   interceptText: ((ab: ActiveBinding, msg: Obj) => Promise<boolean>) | null = null;
+  /** "Kendim yazayım" (slack-izin-profili D11): the room runner's capture of his next private message. */
+  captureHook: ((ab: ActiveBinding, msg: Obj) => Promise<boolean>) | null = null;
   /** A prompt richer than one single-select question (multi-select, several questions, M3). */
   richQuestion: ((ab: ActiveBinding, sessionId: string, q: PendingQuestion) => Promise<boolean>) | null = null;
   /** W5: the drawings a rich send already put on Telegram (by request id), for a text fallback. */
@@ -1696,7 +1749,8 @@ export class TelegramHub implements TelegramHubApi {
     else if (!as && asksForVoice(own)) this.voiceDays.set(ab.key, dayOf(this.now()));
     this.beginTurn(ab, ref, sessionId, !as && (asksForVoice(own) || this.voiceDayOn(ab))); // his own words only, never a card's question
     // `own` only for a message he wrote (`deliver`); a card tap, a run report or a schedule has none.
-    const r = await inj.sendOwnerText(withTelegramRef(ref, text), { ref, source: as ? as.kind : 'telegram-text', ...(!as && own.trim() ? { own } : {}) });
+    // His own room message (an own request) carries his words too: they count as his word there.
+    const r = await inj.sendOwnerText(withTelegramRef(ref, text), { ref, source: as ? as.kind : 'telegram-text', ...((!as || as.kind === 'room-request') && own.trim() ? { own } : {}) });
     if (!r.ok) {
       telegramRefs.forget(inj.chatRegistryId, ref);
       this.endTurn(ref);
@@ -1706,7 +1760,7 @@ export class TelegramHub implements TelegramHubApi {
     }
     // A run report or a scheduled job is the app's, not a message he wrote: it moves no presence.
     if (!as) {
-      this.presence.set(ab.key, { via: 'telegram', at: this.now() });
+      noteOwnerChannelKey(this.agentKeyOf(ab), 'telegram', this.now());
       // He is writing: the night's results come now, before his answer.
       void this.flushNight(ab, true).catch(() => {});
       try { this.deps.handsfree?.onPresence?.(this, ab.key, 'telegram'); } catch { /* best-effort */ }
@@ -1794,12 +1848,21 @@ export class TelegramHub implements TelegramHubApi {
    *  link and awaited (A3). `window: false` (work nobody at the Mac asked for: a run report, a
    *  schedule) stops before that last step: it never opens a window. */
   private async waitInjector(ab: ActiveBinding, sessionId: string, opts: { window: boolean } = { window: true }) {
+    return this.injectorFor({ root: this.rootOf(ab), scope: ab.scope, target: ab.target, projectName: ab.projectName }, sessionId, opts);
+  }
+
+  /**
+   * The injector of an agent's Super, by the agent rather than a bot (slack-uye-botlari C2: a Slack
+   * agent may have no Telegram bot): the live one, else the Super woken headless, else (`window`)
+   * its window reopened. The Telegram path calls it through `waitInjector`, unchanged.
+   */
+  async injectorFor(who: { root: string | null; scope: string; target: string; projectName?: string | undefined }, sessionId: string, opts: { window: boolean } = { window: true }) {
     const have = chatInjector(sessionId);
     if (have) return have;
-    const root = this.rootOf(ab);
+    const root = who.root;
     if (root && this.deps.wakeHeadless) {
-      const vault = (this.deps.vaults?.() ?? []).find((v) => v.contextRoot === root)?.name ?? (ab.scope !== 'global' ? ab.projectName : undefined);
-      const woke = await this.deps.wakeHeadless({ contextRoot: root, sessionId, member: ab.target === 'super' ? null : ab.target, home: this.home, ...(vault ? { vault } : {}) }).catch(() => 'refused' as const);
+      const vault = (this.deps.vaults?.() ?? []).find((v) => v.contextRoot === root)?.name ?? (who.scope !== 'global' ? who.projectName : undefined);
+      const woke = await this.deps.wakeHeadless({ contextRoot: root, sessionId, member: who.target === 'super' ? null : who.target, home: this.home, ...(vault ? { vault } : {}) }).catch(() => 'refused' as const);
       if (woke !== 'refused') {
         const inj = await this.registeredWithin(sessionId, this.deps.injectorWaitMs ?? INJECTOR_WAIT_MS);
         if (inj) return inj;
@@ -1931,10 +1994,12 @@ export class TelegramHub implements TelegramHubApi {
       // The turn's last short text, if it still is the last: his answer. Queued after every text
       // of the turn, so it is read once they all went their way.
       const sid = entry.sessionId;
+      // The turn is over: its own verdict (notice.ts) decides the held tail's sound.
+      const verdict = (this.deps.turnVerdict ?? superTurnVerdict)(sid);
       this.queueSend(sid, async () => {
         const tail = this.tails.get(sid);
         this.tails.delete(sid);
-        return tail ? this.onAssistantText(sid, tail.text, { turns: tail.turns, inputs: tail.inputs, mark: tail.mark, turn: tail.turn, cards: tail.cards, tail: true }) : false;
+        return tail ? this.onAssistantText(sid, tail.text, { turns: tail.turns, inputs: tail.inputs, mark: tail.mark, turn: tail.turn, cards: tail.cards, tail: true, counts: verdict ?? tail.counts ?? true }) : false;
       });
       // After everything this turn sent (in line with its sends): a card it buried comes back.
       const span = this.turnSpans.get(entry.sessionId);
@@ -1983,6 +2048,31 @@ export class TelegramHub implements TelegramHubApi {
 
   // ── Outbound: which answer goes back (B1, M1, N7, E3) ──
 
+  /** The send-time route of this binding for these refs (route.ts): the hub's send path and the
+   *  turn builder's `<telegram-turn>` decision both read it. */
+  routeOf(ab: ActiveBinding, refs: readonly string[]): PhoneRoute {
+    return phoneRoute({ streams: this.streams(ab), wide: this.onTelegram(ab), routable: (r) => this.routable(ab, r) }, refs);
+  }
+
+  /** Can a turn of this Super chat with these refs reach his phone through its bot? (talimat-yuku
+   *  K2: the `<telegram-turn>` block rides iff it can.) Synchronous, read as the turn is written.
+   *  No binding known for the chat yet (a restart, a New session): the send path refreshes the map
+   *  before it sends, so the answer may still reach the phone; while any bot is live the block
+   *  rides (fail-safe) and the map refreshes for the next turn. A chat a finished refresh found in
+   *  no binding, or no live bot at all: no. */
+  phoneBoundNow(sessionId: string, refs: readonly string[]): boolean {
+    const ab = this.bindingOfSession(sessionId);
+    if (!ab) {
+      if (this.unboundSessions.has(sessionId)) return false;
+      void this.refreshSuperSessions().then(() => {
+        if (!this.superSessions.has(sessionId)) this.unboundSessions.add(sessionId);
+      }).catch(() => { /* unreadable: no binding */ });
+      return [...this.active.values()].some((b) => !b.disabled);
+    }
+    if (ab.disabled) return false;
+    return phoneBound(this.routeOf(ab, refs));
+  }
+
   /** Is `ref` a Telegram ref of this binding, still routable (24 h hard cap from first injection)? */
   routable(ab: ActiveBinding, ref: string): boolean {
     return readTurns(bindingDir(ab.scope, ab.target, this.home), this.home).turns.some((t) => t.ref === ref && this.now() - t.firstAt < TURN_ROUTABLE_MS);
@@ -2013,21 +2103,96 @@ export class TelegramHub implements TelegramHubApi {
    *  Telegram part ends machine-wide, silently (owner 2026-11-09: no unprompted mode note; the
    *  answers simply stop coming to Telegram). A hands-free run started by hand is never touched
    *  (`onBackAtMac` ends only an `auto` run). */
-  private backAtMac(at: number): void {
-    for (const ab of this.active.values()) {
-      if (this.presence.has(ab.key)) this.presence.set(ab.key, { via: 'mac', at });
-    }
+  private backAtMac(at: number, where: OwnerWordsAt = 'mac'): void {
+    // Every agent's channel is already `mac` (`noteOwnerAtMac` marks them before its listeners).
     try { this.deps.handsfree?.onBackAtMac?.(this); } catch { /* best-effort */ }
     // A runner reads it: a plain automation's question goes to Telegram only while he is away.
+    // Not for words from the phone app (end review): read while the app is in front it would say
+    // "at the Mac", and nothing rewrites it when the app's lease lapses with no beacon (a tunnel
+    // gone dark), so automation questions would stop reaching Telegram for a day.
+    if (where === 'phone') return;
     writeAwayState(this.ownerAway(), this.home, at);
   }
 
   /** The owner is ON TELEGRAM for this Super binding: his latest message to it came through
    *  this bot, under 24 h ago (N7's cap). Derived from the hub's own injections and the chats'
    *  owner turns only: no CLI, route or agent text can set it. */
-  onTelegram(ab: ActiveBinding): boolean {
-    const p = this.presence.get(ab.key);
+  onTelegram(ab: ActiveBinding, o: { resultLater?: boolean } = {}): boolean {
+    if (!o.resultLater && this.phoneHasHim(ab)) return false;
+    const p = this.channelOf(ab);
     return !!p && p.via === 'telegram' && this.now() - p.at < TURN_ROUTABLE_MS;
+  }
+
+  /** He is using the phone app right now (owner 2026-12-11: "mobil uygulamayı kullanıyorum ama
+   *  bildirimler hala telegramdan geliyor"): the phone app is his channel and wins over every
+   *  automatic Telegram path (answers, questions, status, streaming). A reply to a message he
+   *  wrote ON Telegram still answers there (`routable`); put the app down and today's rule is back. */
+  private phoneHasHim(ab: ActiveBinding): boolean {
+    try { return (this.deps.phoneInFront ?? phoneInFront)(ab.projectName ?? null); } catch { return false; }
+  }
+
+  /** The binding's agent's last channel (`lib/owner-channel.ts`), or null (no record). */
+  channelOf(ab: ActiveBinding): ChannelMark | null {
+    return ownerChannelOfKey(this.agentKeyOf(ab));
+  }
+
+  /** The agent a binding talks to, as `owner-channel.ts` keys it: its Super (main's, or the
+   *  member's own); a bot with no project yet is its own agent. */
+  agentKeyOf(ab: ActiveBinding): string {
+    const agent = this.superOf(ab);
+    return agent ? agentKey(agent.root, agent.id) : `\u0000binding:${ab.key}`;
+  }
+
+  /** Its bot stopped (unbound, lost, the hub stopped): a `telegram` record would keep the phone
+   *  quiet with nothing on Telegram to carry it (end review r1), so it is dropped; the agent falls
+   *  back to the Mac's rule until he writes it again. */
+  private offTelegram(ab: ActiveBinding): void {
+    const key = this.agentKeyOf(ab);
+    if (ownerChannelOfKey(key)?.via === 'telegram') forgetOwnerChannelKey(key);
+  }
+
+  /** THE per-agent gate on a question, a permission or a prompt of THIS binding's own agent. */
+  awayFor(ab: ActiveBinding): boolean {
+    return !ab.disabled && this.agentAway(ab, this.channelOf(ab));
+  }
+
+  /** The same gate for an item the bot `ab` CARRIES that belongs to another agent of its project
+   *  (a member's item mirrored on main's queue; end review r5): the ITEM's agent decides, never the
+   *  carrying bot's, so main's bot and the member's own bot answer alike. */
+  awayForAgentOn(ab: ActiveBinding, superId: string): boolean {
+    const root = this.rootOf(ab);
+    return !ab.disabled && this.agentAway(ab, root ? ownerChannelOf(root, superId) : null);
+  }
+
+  /** ONE rule for every agent (owner 8 Dec 2026): written from the phone → the phone app only,
+   *  even while a hands-free run is on (that run is what lets the phone be pushed; end review r2);
+   *  written on Telegram → Telegram; no record of its own, or the Mac → today's machine-wide rule
+   *  (`ownerAway`: on Telegram with any bot, or a hands-free run; end review r6). */
+  private agentAway(ab: ActiveBinding, m: ChannelMark | null): boolean {
+    if (m?.via === 'phone' || this.phoneHasHim(ab)) return false;
+    try { if (this.deps.handsfree?.isOn?.()) return true; } catch { /* unknown: the channel decides */ }
+    if (m?.via === 'telegram' && this.now() - m.at < TURN_ROUTABLE_MS) return true;
+    return this.ownerAway();
+  }
+
+  /** Is this bot (main's) owed a flush: he is on Telegram with its own agent, or with any member
+   *  of its project whose mirrored items it carries? */
+  awayForProject(ab: ActiveBinding): boolean {
+    if (this.awayFor(ab)) return true;
+    const root = this.rootOf(ab);
+    return !ab.disabled && ab.target === 'super' && !!root && !this.phoneHasHim(ab) && anyAgentOn(root, 'telegram', TURN_ROUTABLE_MS, this.now());
+  }
+
+  /** His last message to this binding's agent came from the phone app. */
+  onPhone(ab: ActiveBinding): boolean {
+    return this.channelOf(ab)?.via === 'phone';
+  }
+
+  /** Hands-free streams this binding's answers to its bot, unless he last wrote its agent from the
+   *  phone: then the phone app carries them (owner 8 Dec 2026). Every streaming check reads this. */
+  streams(ab: ActiveBinding): boolean {
+    if (this.onPhone(ab) || this.phoneHasHim(ab)) return false;
+    try { return this.deps.handsfree?.streamsTo(ab.scope, ab.target) === true; } catch { return false; }
   }
 
   /** THE gate on every Super-side question and permission sent to Telegram (owner 2026-11-09,
@@ -2037,9 +2202,22 @@ export class TelegramHub implements TelegramHubApi {
    *  Mac card is the only one: the senders (the `asks.ts` sink and child permissions, `sendPrompt`)
    *  send nothing and mark nothing sent, so `flushAway` can send it later. Machine-wide, like
    *  back-at-Mac. AI Team member bots never read it (their rule: questions and failures always). */
-  ownerAway(): boolean {
-    try { if (this.deps.handsfree?.isOn?.()) return true; } catch { /* unknown: the presence fact decides */ }
-    for (const ab of this.active.values()) if (!ab.disabled && this.onTelegram(ab)) return true;
+  ownerAway(o: { resultLater?: boolean } = {}): boolean {
+    let on = false;
+    try { on = this.deps.handsfree?.isOn?.() === true; } catch { /* unknown: the presence fact decides */ }
+    let phone = false;
+    // `resultLater`: the channel is picked now for an answer that comes after the app may be closed
+    // (a routine). With hands-free off no push follows him then, so the app in front does not count.
+    if (on || !o.resultLater) {
+      try { phone = (this.deps.phoneInFront ?? phoneInFront)(); } catch { /* unknown: not on the phone */ }
+    }
+    if (!phone && on) return true;
+    // The phone app in front carries ITS projects (owner 2026-12-11); every other bot keeps
+    // today's rule, so a project the phone does not carry still reaches him on Telegram.
+    for (const ab of this.active.values()) {
+      if (ab.disabled || (phone && this.phoneHasHim(ab))) continue;
+      if (on || this.onTelegram(ab, { resultLater: !on && o.resultLater })) return true;
+    }
     return false;
   }
 
@@ -2051,7 +2229,8 @@ export class TelegramHub implements TelegramHubApi {
     if (!this.ownerAway()) return;
     writeAwayState(true, this.home, this.now());
     for (const ab of [...this.active.values()]) {
-      if (ab.disabled || !this.superOf(ab)) continue;
+      // Only the bots of agents he is on Telegram with (owner 8 Dec 2026: per agent).
+      if (ab.disabled || !this.superOf(ab) || !this.awayForProject(ab)) continue;
       void (async () => {
         const s = await this.readBound(ab);
         if (s?.enabled && s.session) {
@@ -2098,12 +2277,18 @@ export class TelegramHub implements TelegramHubApi {
    * marks nothing: the running turn's texts are its own answer.
    */
   ownAskOffered(sessionId: string, createdAt: number): { landed: boolean; inTurn?: boolean; held?: boolean } {
-    const status = getChat(sessionId)?.status;
-    const began = this.turnStartedAt.get(sessionId);
-    if ((status !== 'working' && status !== 'starting' && status !== 'asking') || began === undefined || !(createdAt >= began)) return { landed: false };
+    if (!this.inRunningTurn(sessionId, createdAt)) return { landed: false };
     let m = this.askInTurn.get(sessionId);
     if (!m) { m = { landed: false, inTurn: true }; this.askInTurn.set(sessionId, m); }
     return m;
+  }
+
+  /** Was `at` (ms) inside the Super's running turn? A question it escalated then is that turn's
+   *  own card, so the short finding the turn held just before rides inside it (`takeTail`). */
+  inRunningTurn(sessionId: string, at: number | undefined): boolean {
+    const status = getChat(sessionId)?.status;
+    const began = this.turnStartedAt.get(sessionId);
+    return (status === 'working' || status === 'starting' || status === 'asking') && began !== undefined && at !== undefined && at >= began;
   }
 
   /**
@@ -2247,7 +2432,7 @@ export class TelegramHub implements TelegramHubApi {
     if (!text.trim()) return;
     // Hands-free streaming reads every text as it comes.
     const bound = this.bindingOfSession(sessionId);
-    if (bound && this.deps.handsfree?.streamsTo(bound.scope, bound.target)) {
+    if (bound && this.streams(bound)) {
       this.queueSend(sessionId, (turns) => this.onAssistantText(sessionId, text, { turns, inputs, mark, turn, cards }));
       return;
     }
@@ -2315,7 +2500,7 @@ export class TelegramHub implements TelegramHubApi {
     else {
       // Its message from before a restart (phone ledger): edited, never a second one.
       const kept = this.ledgerOf(ab).unit(ab.binding.chatId, `status:${b.id}`)?.messageIds.at(-1);
-      if (kept === undefined && !(this.onTelegram(ab) || this.telegramTurnOf(sessionId) || this.deps.handsfree?.streamsTo(ab.scope, ab.target))) return false;
+      if (kept === undefined && !(this.onTelegram(ab) || this.telegramTurnOf(sessionId) || this.streams(ab))) return false;
       const st = kept !== undefined ? this.ledgerOf(ab).unitState(ab.binding.chatId, `status:${b.id}`) : null;
       const e = { shown: '', want: '', at: this.now(), lines: b.lines, done: b.done, notes: st?.notes ?? [], ...(kept !== undefined ? { messageId: kept } : {}) };
       e.want = statusWant(e);
@@ -2480,8 +2665,8 @@ export class TelegramHub implements TelegramHubApi {
 
   /** It is night and he is not writing: results of turns he did not open wait for the morning. */
   private nightHolds(ab: ActiveBinding): boolean {
-    if (!isNight(this.now()) || this.deps.handsfree?.streamsTo(ab.scope, ab.target)) return false;
-    const p = this.presence.get(ab.key);
+    if (!isNight(this.now()) || this.streams(ab)) return false;
+    const p = this.channelOf(ab);
     return !(p && p.via === 'telegram' && this.now() - p.at < OWNER_ACTIVE_MS);
   }
 
@@ -2506,8 +2691,15 @@ export class TelegramHub implements TelegramHubApi {
     }
   }
 
-  /** True when a message of this text landed on Telegram. */
-  async onAssistantText(sessionId: string, whole: string, at?: { turns: TgTurn[]; inputs: { telegram: Set<string>; mac: boolean } | undefined; mark?: SuperTurnMark; turn?: number; cards?: number; tail?: boolean }): Promise<boolean> {
+  /** True when a message of this text landed on Telegram. A text of a turn that does not count for
+   *  him so far (notice.ts, okunmadi-sayisi C7) goes without sound; the decision is taken now, at
+   *  emit time (a held tail keeps the one taken when it was written). */
+  async onAssistantText(sessionId: string, whole: string, at?: { turns: TgTurn[]; inputs: { telegram: Set<string>; mac: boolean } | undefined; mark?: SuperTurnMark; turn?: number; cards?: number; tail?: boolean; counts?: boolean }): Promise<boolean> {
+    const counts = at?.counts ?? (this.deps.turnCountsSoFar ?? superTurnCountsSoFar)(sessionId);
+    return quietly(!counts, () => this.onAssistantTextNow(sessionId, whole, at ? { ...at, counts } : { turns: this.turnsOf(sessionId), inputs: this.turnInputs.get(sessionId), counts }));
+  }
+
+  private async onAssistantTextNow(sessionId: string, whole: string, at?: { turns: TgTurn[]; inputs: { telegram: Set<string>; mac: boolean } | undefined; mark?: SuperTurnMark; turn?: number; cards?: number; tail?: boolean; counts?: boolean }): Promise<boolean> {
     // A new text: the short one held before it was a step between tools, never his answer.
     if (!at?.tail) this.tails.delete(sessionId);
     const turns = at?.turns ?? this.turnsOf(sessionId);
@@ -2541,10 +2733,14 @@ export class TelegramHub implements TelegramHubApi {
       for (const t of turns) t.held = true;
       return true;
     };
-    if (this.deps.handsfree?.streamsTo(ab.scope, ab.target)) {
+    // THE routing decision (route.ts, talimat-yuku K2): the turn builder asks the same function
+    // whether a turn's answer can reach the phone, so its Telegram rules follow what goes here.
+    const sections = splitReplySections(text);
+    const route = this.routeOf(ab, sections.flatMap((s) => s.refs));
+    if (route.streams) {
       const all = stripReplyMarks(text);
       if (!all.trim() || hold(all)) return false;
-      const refs = splitReplySections(text).flatMap((s) => s.refs);
+      const refs = sections.flatMap((s) => s.refs);
       try {
         return await this.onceThisTurn(ab, sessionId, all, refs, turn, cards, () => this.answerFor(turns, ab!, all, sessionId, { ref: msgRef(whole), quote: all, answers: turns[0]?.ref }, this.extrasMode(), [...refs, ...turns.map((t) => t.ref)]));
       } catch (e) {
@@ -2552,12 +2748,11 @@ export class TelegramHub implements TelegramHubApi {
         throw e;
       }
     }
-    const sections = splitReplySections(text);
     // A short text with no reply mark is the Super talking to itself between tool calls ("No rm in
     // the command ... Allowing.", Doc's report finding 5) until the turn proves it the last word:
     // it waits for the turn's end and goes, by the rules below, only if nothing came after it.
     if (!at?.tail && !isOwnerProse(text) && !sections.some((s) => s.refs.length)) {
-      if (text.trim()) this.tails.set(sessionId, { text, turns, inputs, mark, turn, cards });
+      if (text.trim()) this.tails.set(sessionId, { text, turns, inputs, mark, turn, cards, ...(at?.counts !== undefined ? { counts: at.counts } : {}) });
       return false;
     }
     // A short event line about a running job updates its status message, never a new bubble.
@@ -2565,8 +2760,14 @@ export class TelegramHub implements TelegramHubApi {
     // On Telegram, every owner-facing section goes, whatever ref it opens with (a job's result
     // under a Mac ref, an owed answer), and they go TOGETHER as one message (Doc 2026-11-21: 913
     // bubbles came within 3 s of the one before), a reply to the first message they answer.
-    const wide = this.onTelegram(ab);
-    const going = sections.map((s) => ({ s, hit: s.refs.find((r) => this.routable(ab!, r)) })).filter(({ s, hit }) => (hit || wide) && s.text.trim());
+    // A section answering only phone messages stays the phone's (owner 8 Dec 2026: a result goes
+    // where its message came from): never this bot, and the phone is pushed for it instead.
+    const wide = route.wide;
+    const mapped = sections.map((s) => ({ s, hit: s.refs.find((r) => route.routedRefs.includes(r)) }));
+    if (wide) {
+      for (const { s, hit } of mapped) if (!hit && s.text.trim() && answersPhoneOnly(s.refs)) pushPhoneResult(sessionId, s.refs[0]!);
+    }
+    const going = mapped.filter(({ s, hit }) => (hit || (wide && !answersPhoneOnly(s.refs))) && s.text.trim());
     if (going.length) {
       // A section in the wrong language is held, never sent (owner-text-gate.ts); the rest go together.
       const sending = going.filter(({ s }) => !hold(s.text));
@@ -2773,6 +2974,7 @@ export class TelegramHub implements TelegramHubApi {
     if (rec.kind === 'handsfree') return this.deps.handsfree?.onCallback?.(this, ab.key, rec, idx) ?? LINES.stale;
     if (rec.kind === 'voice-retry') return this.voiceRetryTap(ab, rec);
     if (rec.kind === 'room-request') return this.rooms ? this.rooms.onButton(ab, rec, idx) : LINES.stale;
+    if (rec.kind === 'access') return this.rooms ? this.rooms.onAccessButton(ab, rec, idx) : LINES.stale;
     if ((rec.kind === 'permission' || rec.kind === 'question') && rec.data?.queue !== true) {
       const sessionId = rec.sessionId ?? '';
       const entry = getChat(sessionId);
@@ -2843,7 +3045,7 @@ export class TelegramHub implements TelegramHubApi {
     // At the Mac: the Mac card only, and nothing marked sent (`flushAway` sends it if he turns away).
     // Taken on the phone ledger (in memory: a prompt's buttons die with the process, so after a
     // restart it goes again).
-    if (!this.ownerAway() || !this.ledgerOf(ab).claim(ab.binding.chatId, `prompt|${q.requestId}`)) return;
+    if (!this.awayFor(ab) || !this.ledgerOf(ab).claim(ab.binding.chatId, `prompt|${q.requestId}`)) return;
     await this.sendPendingQuestion(ab, sessionId, q);
   }
 

@@ -13,6 +13,8 @@ import { migration0320 } from './0.32.0.js';
 import { migration0345 } from './0.34.5.js';
 import { migration0402 } from './0.40.2.js';
 import { migration04124 } from './0.41.24.js';
+import { migration0502 } from './0.50.2.js';
+import { migration0504MemoryV2 } from './0.50.4-memory-v2.js';
 import type { Migration } from './types.js';
 
 /**
@@ -25,7 +27,7 @@ import type { Migration } from './types.js';
 // the runner gates each step by its own id, merges same-version changelog
 // entries, and dueAgentTasks matches each agentTask id separately.
 // The user-split entry stays FIRST so its residue task is printed first.
-export const REGISTRY: Migration[] = [migration070, migration072, migration080, migration1007, migration0180, migration0230, migration0230SoulSplit, migration0280, migration0310, migration0320, migration0345, migration0402, migration04124];
+export const REGISTRY: Migration[] = [migration070, migration072, migration080, migration1007, migration0180, migration0230, migration0230SoulSplit, migration0280, migration0310, migration0320, migration0345, migration0402, migration04124, migration0502, migration0504MemoryV2];
 
 /**
  * The registry as read at CALL time. A migration module sits in an import cycle (0.31.0 → the
@@ -35,7 +37,7 @@ export const REGISTRY: Migration[] = [migration070, migration072, migration080, 
  */
 function registry(): Migration[] {
   return REGISTRY.includes(undefined as unknown as Migration)
-    ? [migration070, migration072, migration080, migration1007, migration0180, migration0230, migration0230SoulSplit, migration0280, migration0310, migration0320, migration0345, migration0402, migration04124]
+    ? [migration070, migration072, migration080, migration1007, migration0180, migration0230, migration0230SoulSplit, migration0280, migration0310, migration0320, migration0345, migration0402, migration04124, migration0502, migration0504MemoryV2]
     : REGISTRY;
 }
 
@@ -85,7 +87,8 @@ export interface DueTask {
  *   - a fresh vault (init'ed at the current version, an empty ledger) has none;
  *   - a detection that found nothing writes no sighting, so it has none either;
  *   - one migration's sighting never makes a sibling on the same version due
- *     (0.23.0 carries two tasks).
+ *     (0.23.0 carries two tasks);
+ *   - a task with `dueWhen` is due only while it holds (memory-v2-settle: V2 brain, pressed here).
  *
  * The old rule ("any code/detected entry of the version, no agent entry")
  * called a 3,000-char soul due because its detection step had run. Legacy
@@ -110,6 +113,13 @@ export function dueAgentTasks(contextRoot: string, toVersion: string): DueTask[]
     if (!sighted) continue;
     const done = entries.some((e) => e.executor === 'agent' && e.step === task.id);
     if (done) continue;
+    // Plan hafiza-v2-ayar C7: a task may also need this brain and Mac to qualify (`memory-v2-settle`:
+    // a V2 brain whose move was pressed here). A condition that throws counts as not due.
+    if (task.dueWhen) {
+      let due = false;
+      try { due = task.dueWhen(contextRoot) === true; } catch { due = false; }
+      if (!due) continue;
+    }
     out.push({ version: m.version, id: task.id, title: task.title });
   }
   return out.sort((a, b) => compareVersions(a.version, b.version));

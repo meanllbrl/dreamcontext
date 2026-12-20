@@ -1,7 +1,7 @@
 /**
  * Old tombstones leave the board file (a large real board was 8796 tombstones of 9650
  * elements, 5.2 MB of 7.7 MB), and nothing they used to guard comes back: each purged id stays in
- * the board's purge ledger a week, so a stale copy from a page, a guest or a teammate's git copy
+ * the board's purge ledger a day, so a stale copy from a page, a guest or a teammate's git copy
  * is refused; an Undo still on offer keeps its tombstone; a tombstone a write makes is never
  * dropped by that same write; an open page lets go of what disk dropped.
  */
@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { createWhiteboard, guestJournalDir, mutateWhiteboard, quickJournalPath, readWhiteboard, resolveWhiteboardPath } from '../../src/lib/whiteboards/store.js';
 import { emptyWhiteboard, parseWhiteboard, serializeWhiteboard } from '../../src/lib/whiteboards/format.js';
 import {
-  PURGE_LEDGER_KEEP_MS, TOMBSTONE_KEEP_MS, expireLedger, mergeBoardElements, mergeElements, pruneTombstones, unionLedgers, type PurgeLedger,
+  AGENT_GONE_KEY, AGENT_TOMBSTONE_KEEP_MS, PURGE_LEDGER_KEEP_MS, TOMBSTONE_KEEP_MS, expireLedger, mergeBoardElements, mergeElements, pruneTombstones, unionLedgers, type PurgeLedger,
 } from '../../src/lib/whiteboards/merge.js';
 import { mergeWhiteboardMd } from '../../src/lib/git-sync/semantic-merge.js';
 import { makeWidgetElement, type WhiteboardElement } from '../../src/lib/whiteboards/widgets.js';
@@ -28,7 +28,7 @@ function rect(id: string, version: number, updated: number, extra: Partial<White
 }
 
 describe('pruneTombstones', () => {
-  it('drops day-old tombstones this write left alone; keeps young, live, pinned, unknown-age and just-made ones', () => {
+  it('drops old tombstones this write left alone; keeps young, live, pinned, unknown-age and just-made ones', () => {
     const bare = rect('e', 2, 0, { isDeleted: true });
     delete bare.updated;
     const els = [
@@ -46,6 +46,21 @@ describe('pruneTombstones', () => {
     expect(r.elements.map((e) => e.id)).toEqual(['b', 'c', 'd', 'e', 'f']);
     expect(r.purged).toEqual({ a: [2, now] });
     expect(TOMBSTONE_KEEP_MS).toBe(DAY);
+  });
+
+  it("an agent's tombstone goes after minutes; a browser's stays the day (its Ctrl+Z); undone and deleted again is the browser's", () => {
+    const agent = tombstone(rect('ag', 1, T0), T0);
+    expect(agent.customData?.[AGENT_GONE_KEY]).toBe(2);
+    const browser = rect('br', 2, T0, { isDeleted: true });
+    // The owner undid the agent's deletion and deleted it again in the browser: a higher version.
+    const again = { ...agent, version: 4, isDeleted: true };
+    const els = [agent, browser, again].map((e, i) => ({ ...e, id: ['ag', 'br', 'again'][i] }));
+    const before = new Map(els.map((e) => [e.id, `${e.version}:${e.versionNonce ?? 0}`]));
+    expect(pruneTombstones(els, { now: T0 + AGENT_TOMBSTONE_KEEP_MS - 1, before }).dropped).toBe(0);
+    const r = pruneTombstones(els, { now: T0 + AGENT_TOMBSTONE_KEEP_MS + 1, before });
+    expect(r.elements.map((e) => e.id)).toEqual(['br', 'again']);
+    expect(Object.keys(r.purged)).toEqual(['ag']);
+    expect(AGENT_TOMBSTONE_KEEP_MS).toBe(10 * 60 * 1000);
   });
 });
 
@@ -69,7 +84,7 @@ describe('mergeElements with the purge ledger', () => {
 });
 
 describe('ledger upkeep', () => {
-  it('expires week-old entries and unions per id by the higher version', () => {
+  it('expires day-old entries and unions per id by the higher version', () => {
     const now = T0 + PURGE_LEDGER_KEEP_MS + 10;
     expect(expireLedger({ a: [1, T0], b: [1, now] }, now)).toEqual({ b: [1, now] });
     const kept = { b: [1, now] } as PurgeLedger;
@@ -96,7 +111,7 @@ describe('the store purges on every write', () => {
 
   const note = (index: string, md: string) => makeWidgetElement('note', { markdown: md }, { x: 0, y: 0 }, index);
 
-  it('drops day-old tombstones into the ledger, keeps an undoable deletion, and a stale save brings nothing back', async () => {
+  it('drops old tombstones into the ledger, keeps an undoable deletion, and a stale save brings nothing back', async () => {
     const { slug } = createWhiteboard(root, 'Purge');
     const [a, b, c] = [note('a0', 'A'), note('a1', 'B'), note('a2', 'C')];
     await mutateWhiteboard(root, slug, (board) => { board.elements.push(a, b, c); }, { now: T0 });
@@ -106,7 +121,7 @@ describe('the store purges on every write', () => {
     // A quick edit not undone pinned b (its Undo restores over the tombstone); an undone one pins nothing.
     writeFileSync(quickJournalPath(root, slug, { create: true }), `${JSON.stringify({ undone: false, changed: [b.id] })}\n${JSON.stringify({ undone: true, changed: [a.id] })}\n`);
 
-    expect((await mutateWhiteboard(root, slug, () => {}, { now: T0 + DAY - 1 })).changed).toBe(false);
+    expect((await mutateWhiteboard(root, slug, () => {}, { now: T0 + AGENT_TOMBSTONE_KEEP_MS - 1 })).changed).toBe(false);
     const done = await mutateWhiteboard(root, slug, () => {}, { now: T0 + DAY + 1 });
     expect(done.purged).toBe(1);
     const board = readWhiteboard(root, slug).board;
@@ -125,7 +140,7 @@ describe('the store purges on every write', () => {
     expect(refused).toEqual([a.id]);
     expect(readWhiteboard(root, slug).board.elements.some((e) => e.id === a.id)).toBe(false);
 
-    // A week on, the entry leaves the ledger (the key goes with its last entry).
+    // A day on, the entry leaves the ledger (the key goes with its last entry).
     await mutateWhiteboard(root, slug, () => {}, { now: T0 + DAY + 1 + PURGE_LEDGER_KEEP_MS + 1 });
     expect(readWhiteboard(root, slug).board.purged).toBeUndefined();
   });

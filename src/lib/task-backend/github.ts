@@ -3,11 +3,14 @@ import { basename, dirname, join } from 'node:path';
 import matter from 'gray-matter';
 import { generateId, slugify } from '../id.js';
 import type { SetupConfig } from '../setup-config.js';
+import { outwardSyncBlocked } from '../outward-sync-gate.js';
 import { ApiAdapter } from './api-adapter.js';
 import { foldAscii } from '../fold-ascii.js';
 import {
   bodyToIssueBody,
   composeIssueBody,
+  capIssueProse,
+  isCappedIssueProse,
   parseDatesBlock,
   stripDatesBlock,
   renderFieldsBlock,
@@ -423,6 +426,8 @@ export class GitHubTaskBackend extends LocalTaskBackend {
 
   /** GitHub's hard cap on an issue body (chars) — a longer POST/PATCH 422s. */
   private static readonly MAX_ISSUE_BODY_CHARS = 65_536;
+  /** Head-room under the limit: GitHub counts characters, JS counts UTF-16 units. */
+  private static readonly ISSUE_BODY_MARGIN = 1_024;
 
   /**
    * Best-effort collaborator cache refresh (1 GET). Throttled to once per hour
@@ -524,6 +529,9 @@ export class GitHubTaskBackend extends LocalTaskBackend {
    * exists, creating NOTHING — the Settings preview.
    */
   async provisionRemote(opts?: { dryRun?: boolean }): Promise<{ created: string[]; existing: string[]; backfilled: number; errors: string[] }> {
+    // A copied brain (or sync switched off) never creates labels on the real repo.
+    const held = opts?.dryRun === true ? null : outwardSyncBlocked(dirname(this.contextRoot));
+    if (held) return { created: [], existing: [], backfilled: 0, errors: [`skipped: ${held}.`] };
     const adapter = this.getAdapter();
     const { owner, repo } = this.requireRepo();
     const { created, existing, errors } = await this.createMissingLabels(adapter, owner, repo, opts?.dryRun === true);
@@ -661,6 +669,15 @@ export class GitHubTaskBackend extends LocalTaskBackend {
       watermark: null,
       noop: false,
     };
+
+    // A copied brain (or sync switched off) never writes to the real remote.
+    const held = outwardSyncBlocked(dirname(this.contextRoot));
+    if (held) {
+      report.skipped = 'held';
+      report.heldReason = held;
+      report.pendingQueue = this.ledger.readQueue().length;
+      return report;
+    }
 
     if (!this.ledger.acquireSyncLock(this.nowMs(), GitHubTaskBackend.LOCK_STALE_MS)) {
       report.skipped = 'locked';
@@ -1073,7 +1090,11 @@ export class GitHubTaskBackend extends LocalTaskBackend {
     bootstrap = false,
   ): Promise<void> {
     const path = this.taskPath(slug);
-    if (!existsSync(path)) return;
+    if (!existsSync(path)) {
+      // The task file is gone (deleted or renamed away): its queued writes can never replay.
+      this.ledger.dropWritesForMissing(slug);
+      return;
+    }
     const task = (await super.get(slug))!;
     const enqueueCutoff = this.nowMs();
 
@@ -1148,21 +1169,34 @@ export class GitHubTaskBackend extends LocalTaskBackend {
     // on GitHub — upload them to the assets branch and rewrite each reference to
     // its hosted URL, WIRE-ONLY (the mirror keeps the canonical local path).
     const prose = await this.uploadAndRewriteImages(bodyToIssueBody(task.body), adapter, owner, repo, report);
-    const body = composeIssueBody(
-      prose, startLocal, dueLocal, fieldsBlock,
-      this.subtasksBlockFor(slug),
-    );
+    const subtasksBlock = this.subtasksBlockFor(slug);
+    let body = composeIssueBody(prose, startLocal, dueLocal, fieldsBlock, subtasksBlock);
 
-    // GitHub rejects issue bodies over 65,536 chars with a 422 — and pushing a
-    // TRUNCATED body instead would read back as a remote edit on the next pull,
-    // clobbering the canonical local body. Skip with a warning: the task must be
-    // shortened or split locally before it can mirror.
-    if (body.length > GitHubTaskBackend.MAX_ISSUE_BODY_CHARS) {
-      report.warnings.push(
-        `push ${slug}: body is ${body.length} chars — over GitHub's ${GitHubTaskBackend.MAX_ISSUE_BODY_CHARS}-char issue limit; ` +
-        `skipped (shorten or split the task locally, then re-sync).`,
+    // GitHub rejects issue bodies over 65,536 chars with a 422. A task file is never split
+    // to fit a limit, so the ISSUE carries a capped copy: the prose cut to fit, with a
+    // marked footer naming the full local file. The pull sees that marker and never reads
+    // the capped prose back over the canonical local body.
+    const max = GitHubTaskBackend.MAX_ISSUE_BODY_CHARS - GitHubTaskBackend.ISSUE_BODY_MARGIN;
+    const capped = body.length > max;
+    if (capped) {
+      const full = body.length;
+      const blocksOnly = composeIssueBody('', startLocal, dueLocal, fieldsBlock, subtasksBlock).length;
+      const localPath = `_dream_context/state/${slug}.md`;
+      body = composeIssueBody(
+        capIssueProse(prose, max - blocksOnly - 4, localPath),
+        startLocal, dueLocal, fieldsBlock, subtasksBlock,
       );
-      return;
+      if (body.length > max) {
+        report.warnings.push(
+          `push ${slug}: body is ${full} chars and its dates, fields and sub-task blocks alone leave no room under GitHub's ` +
+          `${GitHubTaskBackend.MAX_ISSUE_BODY_CHARS}-char issue limit; skipped.`,
+        );
+        return;
+      }
+      report.warnings.push(
+        `push ${slug}: body is ${full} chars, over GitHub's ${GitHubTaskBackend.MAX_ISSUE_BODY_CHARS}-char issue limit; ` +
+        `the issue shows the first part and names the full local file (the task itself is unchanged).`,
+      );
     }
 
     let remoteId = this.ledger.remoteIdFor(slug);
@@ -1304,6 +1338,7 @@ export class GitHubTaskBackend extends LocalTaskBackend {
       // Forget a parent GitHub showed but this machine never recorded (see settleSubIssue).
       ...(link.forget ? { remote_parent: undefined } : {}),
       ...(link.viaList !== undefined ? { remote_parent_via_list: link.viaList } : {}),
+      capped_push: capped ? true : undefined,
     });
     // Same rule as the ClickUp backend (#185): a push must not advance the global
     // pull watermark. "I wrote at T" is not "I have pulled everything up to T",
@@ -2032,6 +2067,10 @@ export class GitHubTaskBackend extends LocalTaskBackend {
     const baseParsed = base !== null ? matter(base) : null;
     const baseFm = (baseParsed?.data ?? null) as Record<string, unknown> | null;
     const baseBody = baseParsed ? bodyToIssueBody(baseParsed.content.trim()).trim() : null;
+    // A capped issue (body over GitHub's limit) holds only the first part of the prose: the local
+    // file stays the prose's truth. Read the remote prose as UNCHANGED (the base), so the capped
+    // copy never overwrites the local body and a local prose edit still counts as unsent.
+    if (entry?.capped_push || isCappedIssueProse(remoteBody)) remoteBody = baseBody ?? bodyToIssueBody(local.body).trim();
     const baseTagInfo = baseFm
       ? {
           tags: stripPersonTags(((baseFm.tags as string[]) ?? [])),

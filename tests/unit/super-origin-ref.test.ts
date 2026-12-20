@@ -239,7 +239,8 @@ describe('the record and the briefing', () => {
 
   it('the events rule (rev 17): an awaited=owner result with origin opens with its re: mark', () => {
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
-      expect(t).toContain('with `origin=<ref>` (his message that asked for it), open each\n  result with `<!-- re:<ref> -->`.');
+      expect(t).toContain('open your text with `<!-- re:<ref> -->` on its first line (that result\'s own section), ALWAYS');
+      expect(t).toContain('origin=<ref> means it is the result of HIS message <ref>, so it stands under that message in his chat.');
     }
   });
 });

@@ -714,6 +714,9 @@ export function canonicalApprovalPayload(m: AutomationManifest): string {
     // was. Present, it decides whether the agent wakes at all, and runs as a shell command here.
     ...(m.condition ? { condition: normalizeText(m.condition) } : {}),
     ...(m.condition && m.conditionWake === false ? { conditionWake: false } : {}),
+    // OMITTED when absent or empty, and LAST (slack-izin-profili C5; pattern: a new field in a
+    // consent hash must not re-block everyone). Present, the result leaves the Mac to a group or channel.
+    ...(m.post?.length ? { post: [...m.post] } : {}),
   };
   return `${APPROVAL_PAYLOAD_VERSION}\n${JSON.stringify(fields)}`;
 }
@@ -791,6 +794,8 @@ export function approvalFields(m: AutomationManifest): ApprovalPayloadFields {
     // Always present ('' when none): the reviewer reads the script that runs before any agent.
     condition: m.condition ?? '',
     conditionWake: m.condition ? (m.conditionWake === false ? 'false' : 'true') : '',
+    // Always present ('' when none): the reviewer sees a group or a Slack channel appear.
+    post: (m.post ?? []).join(', '),
   };
 }
 

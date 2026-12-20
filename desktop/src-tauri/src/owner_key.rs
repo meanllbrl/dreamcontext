@@ -54,7 +54,11 @@ pub(crate) fn grant(app: &AppHandle, port: u16) -> Result<(), String> {
     let mut cap = CapabilityBuilder::new(OWNER_CAPABILITY)
         .local(false)
         .windows(OWNER_WINDOWS)
-        .permission("allow-owner-key");
+        .permission("allow-owner-key")
+        // The browser import (src/browser_import.rs) reads the Keychain in the owner's name: the
+        // same port-scoped frames only, never a static capability. The command itself admits
+        // only `main` and `vault-*` (not the notch).
+        .permission("allow-browser-import");
     for url in owner_scope(port) {
         cap = cap.remote(url);
     }

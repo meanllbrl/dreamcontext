@@ -31,6 +31,18 @@ const HEADINGS = 'h1, h2, h3, h4, h5, h6';
 const INSET = 'var(--space-6)';
 
 /**
+ * A page written on the kit (`.dc-doc` is its body's own block), WITH or without a stylesheet of
+ * its own. Its layout is the kit's, so it gets the same inset and measure; a page's own `<style>`
+ * usually only draws its mockups. Before this, one `<style>` cost a kit report its whole inset:
+ * text ran to the frame's edge under the scrollbar (owner, 2026-12-08, "ne sığıyor ne de iyi
+ * şekilde formatlı"). `body:where(…)` weighs exactly what the kit's own `body` rule does, so it
+ * beats that (it comes later) and a page's own `body { … }` (later still) beats it.
+ */
+const KIT_PAGE = 'body:where(:has(> .dc-doc))';
+/** A kit report holds grids and mockups, so it is wider than a prose page; its prose keeps 72ch. */
+const KIT_MEASURE = '960px';
+
+/**
  * `inset`: the page is drawn edge to edge (a web card, the full-screen viewer), so it brings its
  * own margin. A reader column already has one, and only takes the type and the rhythm.
  */
@@ -41,6 +53,22 @@ ${UNSTYLED} {
   margin-inline: auto;
   padding: ${inset ? INSET : '0'};
   overflow-wrap: break-word;
+}
+${KIT_PAGE} {
+  max-width: calc(${KIT_MEASURE} + 2 * ${INSET});
+  margin-inline: auto;
+  padding: ${inset ? INSET : '0'};
+  overflow-wrap: break-word;
+}
+${UNSTYLED}:has(> .dc-doc) { max-width: calc(${KIT_MEASURE} + 2 * ${INSET}); }
+${KIT_PAGE} .dc-doc > :where(.dc-p, .dc-lede, .dc-list) { max-inline-size: 72ch; }
+${KIT_PAGE} :where(img, video) { max-width: 100%; height: auto; }
+/* A code block wider than its column scrolls inside itself; a box the page drew (a mockup) keeps
+   its width and is scaled to the column instead (lib/fitWide.ts), the way a picture fits.
+   Weightless, so the page's own overflow or width rule wins. */
+${KIT_PAGE} :where(.dc-doc, .dc-stack, .dc-grid, .dc-card) > :where(pre):where(:not([class*="dc-"])) {
+  max-width: 100%;
+  overflow-x: auto;
 }
 ${UNSTYLED} .dc-doc > * + :is(.dc-h1, .dc-h2, .dc-h3) { margin-top: ${INSET}; }
 ${UNSTYLED} .dc-doc > :is(.dc-h1, .dc-h2, .dc-h3) + * { margin-top: var(--space-2); }

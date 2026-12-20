@@ -8,6 +8,7 @@
  * the list can only shrink, and the slot stays set only while it is empty.
  */
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { budget } from '../helpers/budget.js';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -106,18 +107,14 @@ describe('super-orchestration guide: shape', () => {
   // Wave 3 rewrote the request route in place (+0). Merged in 0.40.2 (measured 24,236).
   // +425 (2026-11-03, rapor-kurali): a product mockup copies that product's real look, the kit is
   // only the report around it; steps in order are a dc-graph, never chips (measured 24,661).
+  it('ships each finished branch at once as its own cut; install:cut is the one build (yavaslik-kok, 2026-12-13)', () => {
+    expect(FLAT).toContain('**Ship each as it finishes**');
+    expect(FLAT).toContain('never hold it for a running job');
+    expect(FLAT).toContain('One that finishes during a cut rides the next.');
+    expect(FLAT).toContain('`npm run install:cut`, which builds itself: no build before it.');
+  });
   it('is at most 24,700 bytes', () => {
-    // +750 (2026-11-06, super-borc-defteri: §1b the owed ledger, measured 25,394).
-    // +50 (2026-11-07, test-makbuzu: a check green on the same code prints its receipt; measured 25,475).
-    // +1,360 (2026-11-08, planlama-dongusu: a plan's stop card is the owner's, a Plan unit carries the premise answer,
-    // Environment, out of scope and decisions; measured 25,860, cap = measured + 1,000 per the plan).
-    // +300 (2026-11-08, super-model-secimi: decide the model per job, the briefing carries the map; measured 25,785).
-    // +250 (2026-11-08, owner correction: haiku only for read-only research; measured 26,015).
-    // +700 (2026-11-11, sahip-karti-yerinde: a child's card is the owner's on his bar and in the Super chat;
-    // the `parked` and `owner-result` events; `gone` no longer closes a card; measured 28,503).
-    // +250 (2026-11-12, gece-duzeltme B7: lookup-only header, the Super files every task, the heavy lock's real
-    // per-checkout and slot rule; measured 28,745).
-    expect(Buffer.byteLength(GUIDE, 'utf-8')).toBeLessThanOrEqual(43_550); // +100 (2026-12-20 otomatik-temizlik: disk cleans itself, `machine.autoClean`, never offer a cleanup; measured 43,499). +200 (2026-11-29 kurulum-uygulama-kapatma: a child never quits the app it runs in, the restart is the owner's; measured 43,320). +200 (2026-11-27 limit-sonrasi-devam: a check the Super promises is `--in 30`; measured 43,025). +900 (2026-11-25 cut yerel-25kas: plan-soru-darlama guide rows on a plan card that mixes calls not his, tg-dosya-linki, izin-takilma; measured 42,605). // +500 (2026-11-23 yerel-23kas: kesim-geri-donus returns/Cut-fit/--base/install:cut guide lines, merged onto yerel-22kas-b; to be re-measured). +500 (2026-11-23 cut 1123, token-tasarruf: §3 one row per kind, the --keep line and the HANDOFF: reply). +2,000 (2026-11-22, iyilesme-360: haiku lookup, PR merge and staging rule, ready-proof, [usage] line; measured 38,158 alone). +2,100 (2026-11-22 yerel-22kas-b: uye-karnesi C8 + W3 C18 guide rows; to be re-measured). +150 (2026-11-22, pencere-kapali-uye: a member answers with the window closed; measured 36,408). +400 (2026-11-22 local cut yerel-21kas-b: the 21 Nov merge of super-sessiz-kalmaz and telegram-sade guide rows; measured 36,258). +500 (2026-11-20 local cut yerel-20kas: hafiza-konu-skill names the project skill in a brief, ajanda-mesaj-bagi adds `super note link`; measured 35,845). +250 (measured 35,353; 2026-11-19 merge: uye-supere-yazar, super team tell / event=member-note). +2,250 (2026-11-18, soru-azaltma: the ask rules by kind open §2, no start card for asked work, a child's question is the Super's first; measured 35,109). Before: +100 (2026-11-15, telegram-cevaplayan: a shown=owner question waits on his Mac bar only, never Telegram; measured 32,590). +900 (2026-11-15 local cut: the merged branches' guide lines together; measured 32,436). +700 (2026-11-15, kosullu-otomasyon: a timed job's --condition script, its exit rule, wake switch, MCP limit and witness). +100 (2026-11-14, claudeai-mcp: the MCP map names the claude.ai connectors' short names). +200 (2026-11-14, sunum-sirasi: a present over his presentation answers `queued` and waits its turn). +400 (2026-11-14, 0.41.21 cut: devir-kimlik's `window` answer of a screen verb; measured 30,504). +600 (2026-11-12, super-push-red: a push, PR or deploy his own message named goes to the child with --outward, a brief over a line is a file; measured 30,196). +300 (2026-11-12, plan-soru-ozet: a plan child's question carries its plan, the escalation shows it as a report card; measured 29,542). +500 (2026-11-12, 0.41.17 cut: the merged overnight jobs and the owner's task-filing standard; measured 29,230). +250 (2026-11-09, mcp-giris: a server in `mcpSignIn` waits on the owner, never a second delegate; measured 27,823). +190 over the 0.41.12 cap (2026-11-09, 0.41.13 cut: super-rutin's `super schedule` section; measured 27,585)
+    expect(Buffer.byteLength(GUIDE, 'utf-8')).toBeLessThanOrEqual(budget('orchestration-guide'));  // tests/unit/budgets/orchestration-guide.budget
   });
 
   it('routes a member\'s field to the member, and says its answer comes back (AI Team routing, 2026-10-29)', () => {
@@ -149,6 +146,7 @@ describe('super-orchestration guide: shape', () => {
     expect(heads).toEqual([
       '1 Split procedure', '2 When to ask', '3 Models and effort', '4 Flow map', '5 Safety and speed',
       '6 Worked example (fictional project "Orbit": repos `orbit-app`, `orbit-api`)', '7 Presentation layouts',
+      '8 Briefing lookup: the stage, boards',
     ]);
   });
 
@@ -236,7 +234,7 @@ describe('super-orchestration guide: every command, flag, skill and agent exists
 
   it('resolves every --flag in the text to a real option', () => {
     const known = new Set<string>();
-    for (const g of ['super', 'builder', 'tasks', 'memory', 'agents']) {
+    for (const g of ['super', 'builder', 'tasks', 'memory', 'agents', 'whiteboard']) {
       const c = child(program, g);
       if (c) allOptionFlags(c, known);
     }
@@ -331,7 +329,9 @@ describe('heat and the heavy lock (the heat task, AC5)', () => {
     // memory-sized (src/lib/builder-tools.ts machineHeavySlots, src/lib/heat.ts heavyLimitFor);
     // the old "per project, at most 2 projects" line described neither.
     expect(FLAT).toContain('Heavy steps run one at a time per checkout (each worktree has its own lock)');
-    expect(FLAT).toContain('at most 2 at once machine-wide, short checks (tsc, a few test files) counted in, 1 while it is hot, memory is critical or the load passes the cores');
+    // 2026-12-05 (plan hiz-agir-sira): memory-sized slots again, load levels, the fast line's own slots.
+    expect(FLAT).toContain('as many as cores and free RAM allow, 2 at load past the cores, 1 past twice; short checks get 2 fast slots; hot or critical memory: ONE step machine-wide');
+    expect(FLAT).not.toContain('at most 2 at once machine-wide');
     expect(FLAT).not.toContain('at most 2 projects at once');
     expect(FLAT).toContain('Heat limits heavy STEPS, never children');
     expect(FLAT).toContain('a hook sends tsc, builds, tests and browser scripts through `dreamcontext builder heavy`');

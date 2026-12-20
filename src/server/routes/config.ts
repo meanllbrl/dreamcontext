@@ -2,7 +2,7 @@ import { IncomingMessage, ServerResponse } from 'node:http';
 import { dirname } from 'node:path';
 import { parseJsonBody, sendJson, sendError } from '../middleware.js';
 import { readSetupConfig, updateSetupConfig, type ClickUpConfig, type GitHubConfig, type SleepConfig } from '../../lib/setup-config.js';
-import { applySleepConfigPatch } from '../../lib/sleep-settings.js';
+import { applySleepConfigPatchFor } from '../../lib/sleep-settings.js';
 import { applySleepSpecialistOverrides } from '../../lib/install-agents.js';
 import { applyClaudeAutoMemory } from '../../lib/claude-settings.js';
 import { parsePlatformList, PLATFORM_CATALOG } from '../../lib/platforms.js';
@@ -162,12 +162,13 @@ export async function handleConfigUpdate(
       return;
     }
     const existingSleep = readSetupConfig(dirname(contextRoot))?.sleep ?? {};
-    const result = applySleepConfigPatch(existingSleep, body.sleep as Record<string, unknown>);
+    // By the project's memory version (plan hafiza-v2-ayar): a V1 brain takes pins for its four sleep agents.
+    const result = applySleepConfigPatchFor(dirname(contextRoot), existingSleep, body.sleep as Record<string, unknown>);
     if (!result.ok) {
       sendError(res, 400, 'invalid_sleep', result.error);
       return;
     }
-    patch.sleep = result.config;
+    patch.sleep = result.config as unknown as SleepConfig;
     changedSpecialists = result.changedSpecialists;
   }
 

@@ -1,9 +1,9 @@
 // The freeze step (plan hafiza-en-iyi D3, D5, D8, criterion 16): from the miner's drafts to the frozen
 // case set every later run compares on.
 //
-//   vite-node scripts/memory-eval/bench/freeze.ts --select [--seed bench-202611] [--per-kind 145] [--train-sessions a,b]
-//   vite-node scripts/memory-eval/bench/hindsight.ts --label --confirm        (grades the selected candidates)
-//   vite-node scripts/memory-eval/bench/freeze.ts --write
+//   vite-node --script scripts/memory-eval/bench/freeze.ts --select [--seed bench-202611] [--per-kind 145] [--train-sessions a,b]
+//   vite-node --script scripts/memory-eval/bench/hindsight.ts --label --confirm        (grades the selected candidates)
+//   vite-node --script scripts/memory-eval/bench/freeze.ts --write
 //
 // --select  splits by SESSION 60/40 (seeded, stratified by each session's rarest kind; legacy keeps its own
 //           half, sealed -> held; Doc's cases and --train-sessions are train by rule), then samples: every

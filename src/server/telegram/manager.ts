@@ -39,6 +39,7 @@ import { isAuthorized, type TgUpdateLike } from '../../lib/telegram/auth.js';
 import type { TelegramTransport } from '../../lib/telegram/transport.js';
 import { HubError, keyOf, MANAGER_PAIRING_TARGET, type TelegramHub } from './hub.js';
 import { displayNameFor } from './identity.js';
+import { superVaultName } from '../../lib/super/inbox.js';
 
 const ID_TTL_MS = 5 * 60 * 1000;
 const VOIDED_KEEP_MS = 10 * 60 * 1000;
@@ -426,7 +427,8 @@ export class TelegramManager {
     // A new creation replaces the old voided-link notice: it was about the previous attempt.
     this.notice = null;
     if (await this.readMode() === true) throw new HubError(409, 'management_off', 'Bot Management Mode is off in BotFather.');
-    const name = displayNameFor({ scope, target, contextRoot, projectName: basename(dirname(contextRoot)) }, this.hub.home);
+    // The bot's suggested name is the agent's (agent-identity.ts): the project's registered name.
+    const name = displayNameFor({ scope, target, contextRoot, projectName: superVaultName(contextRoot) }, this.hub.home);
     const r = this.mint({
       kind: 'creation', contextRoot, projectKey: projectKey(dirname(contextRoot)), projectName: basename(dirname(contextRoot)),
       target, scope, suggestedUsername: suggestedUsernameFor(target === 'super' ? basename(dirname(contextRoot)) : target), name,

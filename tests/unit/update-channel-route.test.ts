@@ -106,8 +106,15 @@ describe('the Beta row\'s view', () => {
   });
 
   it('off Beta on a build newer than stable: it stays until stable passes it (never a downgrade)', async () => {
+    setUpdateChannel('stable', home);
     const v = await updateChannelView({ home, env: { DREAMCONTEXT_DESKTOP: '1', DREAMCONTEXT_APP_VERSION: '0.43.0' }, fetchRelease: release('v0.42.9') });
     expect(v).toMatchObject({ channel: 'stable', appVersion: '0.43.0', stableVersion: '0.42.9', staysUntilStable: true });
+  });
+
+  // 2026-12-15: a Mac running beta 0.50.1 with no record was told "stable", so beta 0.50.3 never came.
+  it('no record on a build newer than stable: it follows beta', async () => {
+    const v = await updateChannelView({ home, env: { DREAMCONTEXT_DESKTOP: '1', DREAMCONTEXT_APP_VERSION: '0.50.1' }, fetchRelease: release('v0.50.0') });
+    expect(v).toMatchObject({ channel: 'beta', stableVersion: '0.50.0', staysUntilStable: false });
   });
 
   it('off Beta once stable caught up: a plain off', async () => {
@@ -123,6 +130,7 @@ describe('the Beta row\'s view', () => {
   // Edge-case review W1 r1 (Minor): one offline moment must not hide the line for 6 h.
   it('a failed lookup is asked again after 5 min; a good answer is kept for 6 h', async () => {
     const env = { DREAMCONTEXT_DESKTOP: '1', DREAMCONTEXT_APP_VERSION: '0.43.0' };
+    setUpdateChannel('stable', home);
     const t0 = Date.now();
     const now = vi.spyOn(Date, 'now');
     try {

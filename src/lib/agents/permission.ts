@@ -32,6 +32,8 @@ export const REVIEW_DISALLOWED_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookE
  * (agent-chat.ts `assistantAllowedTools`): the matcher refuses compound commands, and the verbs
  * themselves check the run's token. One comma-joined value (the flag is variadic).
  */
+/** A Super's one admitted verb on Claude's launch (`agent-chat.ts` superAllowedArgs). */
+export const SUPER_VERB_ALLOWED = 'Bash(dreamcontext super:*)';
 export const TASK_DOER_ALLOWED = ['Bash(dreamcontext tasks deliver:*)', 'Bash(dreamcontext automations propose:*)'].join(',');
 export const TASK_REVIEWER_ALLOWED = ['Bash(dreamcontext tasks review:*)', 'Bash(dreamcontext automations propose:*)'].join(',');
 

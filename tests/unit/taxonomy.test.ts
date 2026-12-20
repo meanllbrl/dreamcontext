@@ -13,6 +13,7 @@ import {
   nearDuplicates,
   aliasGroups,
   auditCorpus,
+  taxonomyAuditable,
   planTagRewrites,
   serializeVocabulary,
   parseVocabularyJson,
@@ -739,5 +740,44 @@ describe('addVocabularyAlias', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+// ── taxonomyAuditable: App search keywords are not tags ──────────────────────
+
+describe('taxonomyAuditable', () => {
+  const corpus = [
+    // An App tool doc: its "tags" are search keywords + the app slug (synthetic).
+    { type: 'app', slug: 'demo-app/report', tags: ['demo-keyword', 'another-keyword', 'demo-app'] },
+    { type: 'knowledge', slug: 'real-note', tags: ['totally-unknown-tag', 'domain:database'] },
+  ];
+
+  it('keeps App keywords out of the orphan list and still reports a real orphan', () => {
+    const naive = auditCorpus(corpus, DEFAULT_VOCABULARY).orphan;
+    expect(naive).toContain('demo-keyword');
+
+    const fixed = auditCorpus(taxonomyAuditable(corpus), DEFAULT_VOCABULARY).orphan;
+    expect(fixed).toEqual(['totally-unknown-tag']);
+  });
+
+  it('keeps changelog, bookmark and automation-run synthetic tags out of the audit', () => {
+    const mixed = [
+      // Changelog entry: tags are its type, free-text scope (a file path here) and authors.
+      { type: 'changelog', slug: 'changelog#2026-03-10-src/cli/commands/hook.ts-1653', tags: ['feature', 'src/cli/commands/hook.ts', 'mehmet-nuraydin'] },
+      // Bookmark: its task slug.
+      { type: 'memory', slug: 'bookmark#b1', tags: ['some-task-slug'] },
+      // Memory section: no tags at all, never "untagged".
+      { type: 'memory', slug: 'memory#0', tags: [] },
+      // Automation run: its automation slug.
+      { type: 'automation', slug: 'run#darwin-gece-2026-12-09', tags: ['darwin-gece'] },
+      { type: 'task', slug: 'real-task', tags: ['paket'] },
+    ];
+    const naive = auditCorpus(mixed, DEFAULT_VOCABULARY);
+    expect(naive.orphan).toContain('mehmet-nuraydin');
+    expect(naive.orphan).toContain('src/cli/commands/hook.ts');
+
+    const fixed = auditCorpus(taxonomyAuditable(mixed), DEFAULT_VOCABULARY);
+    expect(fixed.orphan).toEqual(['paket']);
+    expect(fixed.untagged).toEqual([]);
   });
 });

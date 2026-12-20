@@ -75,7 +75,7 @@ const VaultIdentityContext = createContext<VaultIdentity>(DEFAULT_VAULT_CONTEXT)
  * the APP's project, while `useVault()` (the window's bus, its project for chats and prompts)
  * stays the window's. A prompt token is minted and redeemed by the same project, never split.
  */
-export function AppApiScope({ vault, children }: { vault: string; children: ReactNode }) {
+export function AppApiScope({ vault, children }: { vault: string | null; children: ReactNode }) {
   const parent = useContext(VaultIdentityContext);
   const identity = useMemo<VaultIdentity>(() => ({ ...parent, vault }), [parent, vault]);
   return <VaultIdentityContext.Provider value={identity}>{children}</VaultIdentityContext.Provider>;

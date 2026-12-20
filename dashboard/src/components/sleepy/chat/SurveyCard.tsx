@@ -84,7 +84,7 @@ export type SurveyHost = Pick<ChatSession, 'answer' | 'answerQuestion'>;
 /** The answered card: what was asked about, and what was chosen (or that it was sent back as
  *  unclear). Also what the Super Agent's chat draws where the owner's answer to its question
  *  sits in the transcript (super/SuperQuestionCard.tsx), so both read the same. */
-export function SurveyReceipt({ title, unclear, already, values, asker }: { title?: string; unclear: boolean; already?: boolean; values: readonly string[]; asker?: SurveyAsker }) {
+export function SurveyReceipt({ title, unclear, already, values, asker, note }: { title?: string; unclear: boolean; already?: boolean; values: readonly string[]; asker?: SurveyAsker; note?: string }) {
   const t = useOwnerCardT();
   const { vault: projectName } = useVaultId();
   // ONE quiet line, no frame (D9): who asked, what he chose, and what it was about.
@@ -104,6 +104,7 @@ export function SurveyReceipt({ title, unclear, already, values, asker }: { titl
         {title && <span className="chat-surveycard-sep" aria-hidden>·</span>}
         {title && <span className="chat-surveycard-receipt-about">{title}</span>}
       </div>
+      {note && <p className="chat-surveycard-receipt-note" role="status">{note}</p>}
     </div>
   );
 }
@@ -136,7 +137,7 @@ function HeadLine({ who, asker, about, pill }: { who: string; asker?: SurveyAske
  *  stage): the card names it in one line, and a click brings it into view. */
 export interface SurveyRead { id: string; title: string; onOpen: () => void }
 
-export function SurveyCard({ item, session, draftKey, connected, reads, asker }: {
+export function SurveyCard({ item, session, draftKey, connected, reads, asker, notSent, receiptNote }: {
   item: PendingQuestion;
   /** A team member asks (MemberAskCard): its face and name replace the project, with its Open. */
   asker?: SurveyAsker;
@@ -149,6 +150,12 @@ export function SurveyCard({ item, session, draftKey, connected, reads, asker }:
   /** What the question points at to be read (owner 2026-10-30: information is read on its own
    *  card, the question carries only the decision). */
   reads?: readonly SurveyRead[];
+  /** The last answer was handed off and came back refused (the phone's route): the footer says
+   *  so, the picks stay, and another tap sends again. Never a silent card that just reappears. */
+  notSent?: boolean;
+  /** One line under the receipt once it is sent: what his answer did not do (a step card's pick
+   *  from a window that cannot prove it is his went as a message and approved nothing). */
+  receiptNote?: string;
 }) {
   const { t } = useI18n();
   // Which project is asking (owner 2026-11-24: a question read as if it came from another project).
@@ -188,7 +195,7 @@ export function SurveyCard({ item, session, draftKey, connected, reads, asker }:
     const id = setTimeout(() => setLongDown(true), RECONNECT_CHIP_DELAY_MS);
     return () => clearTimeout(id);
   }, [connected]);
-  const waiting = connected === false && (held || longDown);
+  const waiting = (connected === false && (held || longDown)) || !!notSent;
 
   const total = questions.length;
   const swipe = isSwipeDeck(questions, item.source);
@@ -277,9 +284,10 @@ export function SurveyCard({ item, session, draftKey, connected, reads, asker }:
     window.setTimeout(clear, 600);   // an animation that never ran (reduced motion) ends no event
   }, [leaving, current]);
 
+  const waitingKey = notSent && connected !== false ? 'chat.survey.notSent' : 'chat.survey.waiting';
   const waitingLine = (
-    <span className="chat-surveycard-waiting" role="status" title={t('chat.survey.waitingDetail')} aria-label={t('chat.survey.waitingDetail')}>
-      {t('chat.survey.waiting')}
+    <span className="chat-surveycard-waiting" role="status" title={t(`${waitingKey}Detail`)} aria-label={t(`${waitingKey}Detail`)}>
+      {t(waitingKey)}
     </span>
   );
 
@@ -387,7 +395,7 @@ export function SurveyCard({ item, session, draftKey, connected, reads, asker }:
   const about = item.title || (total === 1 ? questions[0]?.header ?? '' : '');
   const who = asker?.name || projectName || '';
 
-  if (submitted) return <SurveyReceipt title={item.title} unclear={submitted === 'unclear'} already={submitted === 'already'} values={values} asker={asker} />;
+  if (submitted) return <SurveyReceipt title={item.title} unclear={submitted === 'unclear'} already={submitted === 'already'} values={values} asker={asker} note={receiptNote} />;
 
   // The footer's hint names only a key that works now (C3): before any pick the number keys,
   // after a pick or a word ⌘↵. Shown on a pointer device while the card has focus (CSS).
@@ -446,6 +454,7 @@ export function SurveyCard({ item, session, draftKey, connected, reads, asker }:
                 } : undefined}
               >{q.question}</p>
               {q.description && <SurveyDescription text={q.description} />}
+              {i === 0 && item.body && <SurveyBody text={item.body} />}
               <QuestionBody
                 q={q}
                 picks={picks}
@@ -855,6 +864,25 @@ function FreeField({ q, value, role, other, pickedLabel, onChange, row = false, 
   );
 }
 
+/**
+ * A Super `ask`'s body: what the answer is about (the draft a yes sends, word for word; the
+ * finding), drawn whole inside the card (owner 2026-12-15: "Taslak bu kartın hemen üstünde" with
+ * nothing above it on his phone; a card is read cold, on a surface with no stage). Never folded:
+ * he decides on exactly this text. Light markdown, like the description.
+ */
+function SurveyBody({ text }: { text: string }) {
+  // One { __html } object per text, so React never rewrites the same HTML on a commit (use-chat-scroller pin).
+  const inner = useMemo(() => ({ __html: descriptionHtml(text) }), [text]);
+  return (
+    <div
+      className="chat-surveycard-body"
+      data-testid="survey-body"
+      // Sanitized by descriptionHtml (light markdown's tags only).
+      dangerouslySetInnerHTML={inner}
+    />
+  );
+}
+
 /** A description taller than this many lines folds. */
 const FOLD_OVER_LINES = 4;
 // Folded, it shows three lines (cards.css: max-height 3 x 22px).
@@ -868,6 +896,11 @@ const FOLD_OVER_LINES = 4;
 function SurveyDescription({ text }: { text: string }) {
   const { t } = useI18n();
   const html = useMemo(() => descriptionHtml(text), [text]);
+  // ONE object for the same text: React compares `dangerouslySetInnerHTML` by identity, so a fresh
+  // `{ __html }` every render wrote the same description into the DOM again on every commit of the
+  // chat. In Safari each rewrite pulled a list resting at its end back by the description's height
+  // (measured 13 Dec: 44 px, rows dropped and glided up again after every event of a turn).
+  const inner = useMemo(() => ({ __html: html }), [html]);
   const ref = useRef<HTMLDivElement | null>(null);
   const [long, setLong] = useState(false);
   const [open, setOpen] = useState(false);
@@ -901,7 +934,7 @@ function SurveyDescription({ text }: { text: string }) {
         className="chat-surveycard-desc"
         data-folded={folded ? '' : undefined}
         // Sanitized by descriptionHtml (light markdown's tags only).
-        dangerouslySetInnerHTML={{ __html: html }}
+        dangerouslySetInnerHTML={inner}
       />
       {long && (
         <button

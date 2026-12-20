@@ -516,3 +516,164 @@ describe('the reconciliation id override', () => {
     expect(e.id).toMatch(/^[0-9a-z]{9}_[A-Za-z0-9_-]{6}$/);
   });
 });
+
+// ─── Threads posts (plan threads C1) ─────────────────────────────────────────
+
+describe('posts — a second base folder in the same format (C1)', () => {
+  const NOW = new Date('2026-12-01T10:00:00.000Z');
+
+  it('a new post lives in automations/posts/<author>/, its id the ISO stamp, its first entry the post fields', async () => {
+    const { appendPostEntry, postsDir, readPostRecord } = await import('../../src/lib/automations/threads.js');
+    const e = appendPostEntry(contextRoot, '_super', {
+      title: 'Release 1.2 shipped', text: 'Notes attached.', priority: 'priority', postKind: 'announcement', channel: 'engineering', now: NOW, home,
+    });
+    expect(e.runId).toBe(NOW.toISOString());
+    expect(e).toMatchObject({ kind: 'agent', title: 'Release 1.2 shipped', priority: 'priority', postKind: 'announcement', channel: 'engineering', via: 'super' });
+    expect(readdirSync(join(postsDir(contextRoot), '_super')).length).toBe(1);
+    const record = readPostRecord(contextRoot, '_super', e.runId, home);
+    expect(record).toHaveLength(1);
+    expect(record[0]).toMatchObject({ title: 'Release 1.2 shipped', channel: 'engineering', postKind: 'announcement' });
+  });
+
+  it('listThreadRuns never sees a post', async () => {
+    const { appendPostEntry } = await import('../../src/lib/automations/threads.js');
+    appendPostEntry(contextRoot, 'digest', { title: 'A member post', text: 'x', now: NOW, home });
+    expect(listThreadRuns(contextRoot, 'digest')).toEqual([]);
+    expect(readThread(contextRoot, 'digest')).toEqual([]);
+  });
+
+  it('refuses a body over 2000 characters with the long-report line, a long title, an unsafe author, no title', async () => {
+    const { appendPostEntry } = await import('../../src/lib/automations/threads.js');
+    expect(() => appendPostEntry(contextRoot, '_super', { title: 'T', text: 'x'.repeat(2001), home })).toThrow('Long report: attach it with --file');
+    expect(() => appendPostEntry(contextRoot, '_super', { title: 'x'.repeat(141), text: 'b', home })).toThrow(/at most 140/);
+    expect(() => appendPostEntry(contextRoot, '../evil', { title: 'T', text: 'b', home })).toThrow(/Invalid post author/);
+    expect(() => appendPostEntry(contextRoot, 'Bad_Slug', { title: 'T', text: 'b', home })).toThrow(/Invalid post author/);
+    expect(() => appendPostEntry(contextRoot, '_super', { text: 'no title', home })).toThrow(/needs a title/);
+    expect(() => appendPostEntry(contextRoot, '_super', { title: 'T', text: 'b', files: ['/etc/passwd'], home })).toThrow(/outside the brain/);
+    expect(existsSync(join(contextRoot, 'automations', 'posts', '_super'))).toBe(false);
+  });
+
+  it('a title is kept as one plain line', async () => {
+    const { appendPostEntry } = await import('../../src/lib/automations/threads.js');
+    const e = appendPostEntry(contextRoot, '_super', { title: '  Line one\n\tline two  ', text: '', now: NOW, home });
+    expect(e.title).toBe('Line one line two');
+  });
+
+  it('appends the owner\'s user entry (with hand-offs) and a system hand-off line to an existing post', async () => {
+    const { appendPostEntry, readPostRecord } = await import('../../src/lib/automations/threads.js');
+    const post = appendPostEntry(contextRoot, '_super', { title: 'Weekly report', text: 'body', now: NOW, home });
+    const later = new Date(NOW.getTime() + 60_000);
+    appendPostEntry(contextRoot, '_super', {
+      postId: post.runId, role: 'user', text: 'Please look', now: later, home,
+      handoffs: [{ id: 'h1', target: 'member:Acme Labs/quill-bot', intent: 'job' }],
+    });
+    appendPostEntry(contextRoot, '_super', { postId: post.runId, role: 'system', event: 'queued', handoff: 'h1', text: 'Handed to Writer as a job', now: later, home });
+    const record = readPostRecord(contextRoot, '_super', post.runId, home);
+    expect(record.map((e) => e.kind)).toEqual(['agent', 'user', 'system']);
+    expect(record[1].handoffs).toEqual([{ id: 'h1', target: 'member:Acme Labs/quill-bot', intent: 'job' }]);
+    expect(record[2]).toMatchObject({ event: 'queued', handoff: 'h1', text: 'Handed to Writer as a job' });
+    // Post fields ride the first entry only; a missing post is refused.
+    expect(() => appendPostEntry(contextRoot, '_super', { postId: post.runId, role: 'user', text: 'x', title: 'No', home })).toThrow(/first entry only/);
+    expect(() => appendPostEntry(contextRoot, '_super', { postId: '2020-01-01T00:00:00.000Z', role: 'user', text: 'x', home })).toThrow(/No post/);
+    expect(() => appendPostEntry(contextRoot, '_super', { postId: post.runId, role: 'system', event: 'started' as never, text: 'x', home })).toThrow(/hand-off event/);
+  });
+
+  it('a reply post carries replyTo and needs no title', async () => {
+    const { appendPostEntry } = await import('../../src/lib/automations/threads.js');
+    const ref = 'Acme Labs:_super:2026-12-01T10:00:00.000Z';
+    const e = appendPostEntry(contextRoot, 'quill-bot', { replyTo: ref, text: 'Done.', handoff: 'h1', now: NOW, home });
+    expect(e).toMatchObject({ replyTo: ref, handoff: 'h1' });
+    expect(e.title).toBeUndefined();
+    expect(() => appendPostEntry(contextRoot, 'quill-bot', { replyTo: 'not a ref', text: 'x', home })).toThrow(/Invalid post ref/);
+  });
+
+  it('two posts by one author in the same millisecond get distinct ids', async () => {
+    const { appendPostEntry } = await import('../../src/lib/automations/threads.js');
+    const a = appendPostEntry(contextRoot, '_super', { title: 'A', text: '', now: NOW, home });
+    const b = appendPostEntry(contextRoot, '_super', { title: 'B', text: '', now: NOW, home });
+    expect(a.runId).not.toBe(b.runId);
+  });
+
+  it('the owner\'s text can sit under a legacy run post as an overlay record', async () => {
+    const { appendPostEntry, readPostRecord } = await import('../../src/lib/automations/threads.js');
+    post('run said this');
+    const u = appendPostEntry(contextRoot, 'digest', { postId: RUN, role: 'user', text: 'thanks', home });
+    expect(u.runId).toBe(RUN);
+    expect(readPostRecord(contextRoot, 'digest', RUN, home)).toHaveLength(1);
+    // …but the author cannot open a post under a run id that way.
+    expect(() => appendPostEntry(contextRoot, 'digest', { postId: RUN, role: 'agent', text: 'x', home })).toThrow(/No post/);
+  });
+
+  it('the first post writes the never-sync ignore entry into both governing files, with no automations block', async () => {
+    const { appendPostEntry } = await import('../../src/lib/automations/threads.js');
+    appendPostEntry(contextRoot, '_super', { title: 'T', text: '', home });
+    expect(readFileSync(join(contextRoot, '.gitignore'), 'utf-8')).toContain('automations/posts/*/*');
+    expect(readFileSync(join(projectRoot, '.gitignore'), 'utf-8')).toContain('_dream_context/automations/posts/*/*');
+    expect(readFileSync(join(contextRoot, '.gitignore'), 'utf-8')).not.toContain('automations/*.md');
+  });
+
+  it('pruneThreads applies the retention rule to posts too', async () => {
+    const { appendPostEntry, postsDir } = await import('../../src/lib/automations/threads.js');
+    const old = new Date(Date.now() - 120 * 24 * 60 * 60 * 1000);
+    appendPostEntry(contextRoot, '_super', { title: 'Old', text: '', now: old, home });
+    appendPostEntry(contextRoot, '_super', { title: 'New', text: '', home });
+    expect(readdirSync(join(postsDir(contextRoot), '_super'))).toHaveLength(2);
+    expect(pruneThreads(contextRoot, 'digest')).toBe(1);
+    expect(readdirSync(join(postsDir(contextRoot), '_super'))).toHaveLength(1);
+  });
+});
+
+describe('post fields on a run post and on read-back (C1, C3)', () => {
+  it('automations post carries --title --kind --channel on an agent entry', () => {
+    const e = post('Body', { title: 'Daily digest', postKind: 'routine', channel: 'engineering' });
+    expect(readThread(contextRoot, 'digest')[0]).toMatchObject({ id: e.id, title: 'Daily digest', postKind: 'routine', channel: 'engineering' });
+    expect(() => post('x', { title: 'x'.repeat(141) })).toThrow(/at most 140/);
+    expect(() => post('x', { postKind: 'gossip' as never })).toThrow(/Unknown post kind/);
+    expect(() => appendThreadEntry(contextRoot, 'digest', { runId: RUN, kind: 'user', text: 'x', via: 'dashboard', title: 'No' })).toThrow(/Only an agent entry/);
+  });
+
+  it('drops malformed post fields from a hand-edited entry instead of throwing', () => {
+    const dir = threadSlugDir(contextRoot, 'digest');
+    mkdirSync(dir, { recursive: true });
+    const raw = {
+      id: newThreadEntryId(), runId: RUN, kind: 'user', at: new Date().toISOString(), text: 'x', via: 'dashboard',
+      title: 'ok\u0007title', priority: 'urgent', postKind: 'gossip', channel: '../x', replyTo: 'nope',
+      handoffs: [{ id: 'h1', target: 'super:Acme Labs', intent: 'job' }, { id: 'h2', target: 'rm -rf', intent: 'job' }, { id: 'h3', target: 'global:scout', intent: 'shout' }],
+    };
+    writeFileSync(join(dir, `${threadDateStamp()}.md`), `${THREAD_ENTRY_MARKER}\n\`\`\`json\n${JSON.stringify(raw)}\n\`\`\`\n`);
+    const [e] = readThread(contextRoot, 'digest');
+    expect(e.title).toBe('ok title');
+    expect(e.priority).toBeUndefined();
+    expect(e.postKind).toBeUndefined();
+    expect(e.channel).toBeUndefined();
+    expect(e.replyTo).toBeUndefined();
+    expect(e.handoffs).toEqual([{ id: 'h1', target: 'super:Acme Labs', intent: 'job' }]);
+  });
+});
+
+describe('threadEntryContentHash covers a run post\'s fields (C1)', () => {
+  it('unchanged for an entry with no post fields; title, postKind and channel each change it', async () => {
+    const { threadEntryContentHash } = await import('../../src/lib/automations/threads.js');
+    const { createHash } = await import('node:crypto');
+    const base = { text: 'Body', files: ['notes/a.md'] };
+    const legacy = createHash('sha256').update(JSON.stringify({ text: 'Body', files: ['notes/a.md'], summary: [] })).digest('hex');
+    expect(threadEntryContentHash(base)).toBe(legacy);
+    const withTitle = threadEntryContentHash({ ...base, title: 'Digest' });
+    expect(withTitle).not.toBe(legacy);
+    expect(threadEntryContentHash({ ...base, title: 'Digest', postKind: 'routine' })).not.toBe(withTitle);
+    expect(threadEntryContentHash({ ...base, title: 'Digest', channel: 'engineering' })).not.toBe(withTitle);
+    expect(threadEntryContentHash({ ...base, title: 'Other' })).not.toBe(withTitle);
+  });
+
+  it('a run post\'s stamp is computed over its title too, and read-back hashes the same', () => {
+    let hashed = '';
+    const e = post('Body', { title: 'Digest', channel: 'engineering', runStamp: (_id, h) => { hashed = h; return 'f'.repeat(64); } });
+    expect(e.stamp).toBe('f'.repeat(64));
+    return import('../../src/lib/automations/threads.js').then(({ threadEntryContentHash }) => {
+      const [back] = readThread(contextRoot, 'digest');
+      expect(threadEntryContentHash(back)).toBe(hashed);
+      expect(threadEntryContentHash({ text: 'Body' })).not.toBe(hashed);
+    });
+  });
+});
+

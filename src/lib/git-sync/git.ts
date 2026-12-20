@@ -192,8 +192,20 @@ const defaultGitProbe: GitProbe = {
 export function gitAvailable(probe: GitProbe = defaultGitProbe): boolean {
   const resolved = probe.resolveGit();
   if (!resolved) return false;
+  // A yes is kept while git is the same file (its size and mtime): the capabilities poll asked
+  // `xcode-select -p` and `git --version` synchronously on every call, 30-60 ms each of the
+  // server's only thread under load. A no is asked again, so an install is seen at once.
+  const memo = probe === defaultGitProbe ? gitStamp(resolved) : null;
+  if (memo && gitYes === memo) return true;
   if (probe.platform === 'darwin' && resolved === '/usr/bin/git' && !probe.cltInstalled()) return false;
-  return probe.gitRuns();
+  const ok = probe.gitRuns();
+  if (memo) gitYes = ok ? memo : null;
+  return ok;
+}
+
+let gitYes: string | null = null;
+function gitStamp(path: string): string | null {
+  try { const st = statSync(path); return `${path}:${st.size}:${st.mtimeMs}`; } catch { return null; }
 }
 
 export function isGitRepo(cwd: string): boolean {

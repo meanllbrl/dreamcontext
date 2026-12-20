@@ -211,17 +211,32 @@ pub(crate) fn parse_response(raw: &[u8]) -> Result<(u16, Value), String> {
     Ok((status, json))
 }
 
-fn http(port: u16, method: &str, path: &str, body: Option<&str>, key: Option<&str>) -> Result<(u16, Value), String> {
+/// Like `parse_response`, but a body that is not JSON is an error, never `Value::Null`: the
+/// browser import reads its answer's `ok`/`reason` and must not mistake a cut answer for one.
+pub(crate) fn parse_response_strict(raw: &[u8]) -> Result<(u16, Value), String> {
+    let text = std::str::from_utf8(raw).map_err(|_| "unreadable answer".to_string())?;
+    let (_, body) = text.split_once("\r\n\r\n").ok_or("truncated answer")?;
+    let (status, _) = parse_response(raw)?;
+    let json = serde_json::from_str(body.trim()).map_err(|_| "unreadable answer".to_string())?;
+    Ok((status, json))
+}
+
+/// Send already-built request bytes to the app's own server and read the capped answer. The
+/// caller owns the bytes (the browser import zeroes its plaintext request after this returns).
+pub(crate) fn send_raw(port: u16, request: &[u8], io_timeout: Duration) -> Result<Vec<u8>, String> {
     use std::io::{Read, Write};
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let mut stream = std::net::TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT).map_err(|e| format!("server unreachable: {e}"))?;
-    stream.set_read_timeout(Some(IO_TIMEOUT)).map_err(|e| e.to_string())?;
-    stream.set_write_timeout(Some(IO_TIMEOUT)).map_err(|e| e.to_string())?;
-    stream
-        .write_all(build_request(method, path, port, body, key).as_bytes())
-        .map_err(|e| format!("could not send: {e}"))?;
+    stream.set_read_timeout(Some(io_timeout)).map_err(|e| e.to_string())?;
+    stream.set_write_timeout(Some(io_timeout)).map_err(|e| e.to_string())?;
+    stream.write_all(request).map_err(|e| format!("could not send: {e}"))?;
     let mut raw = Vec::new();
     stream.take(RESPONSE_CAP).read_to_end(&mut raw).map_err(|e| format!("could not read: {e}"))?;
+    Ok(raw)
+}
+
+fn http(port: u16, method: &str, path: &str, body: Option<&str>, key: Option<&str>) -> Result<(u16, Value), String> {
+    let raw = send_raw(port, build_request(method, path, port, body, key).as_bytes(), IO_TIMEOUT)?;
     parse_response(&raw)
 }
 
@@ -240,7 +255,7 @@ fn status_error(status: u16, json: &Value) -> String {
 
 /// The owner key, only while the server child THIS shell started is still running: a key sent to
 /// whatever now listens on the port could be a key handed to a stranger.
-fn owner_key_while_server_lives(app: &AppHandle) -> Result<String, String> {
+pub(crate) fn owner_key_while_server_lives(app: &AppHandle) -> Result<String, String> {
     let child = app
         .try_state::<std::sync::Arc<std::sync::Mutex<Option<std::process::Child>>>>()
         .ok_or("the server is not up")?;
@@ -570,6 +585,15 @@ mod tests {
         assert!(!get.to_ascii_lowercase().contains("owner-key") && !get.to_ascii_lowercase().contains("x-dreamcontext-vault"));
         let post = build_request("POST", "/x", 4173, Some("{\"a\":1}"), Some("k3y"));
         assert!(post.contains("X-Dreamcontext-Owner-Key: k3y\r\n") && post.ends_with("Content-Length: 7\r\n\r\n{\"a\":1}"));
+    }
+
+    #[test]
+    fn the_strict_parse_refuses_a_body_that_is_not_json() {
+        let (s, j) = parse_response_strict(b"HTTP/1.1 200 OK\r\n\r\n{\"ok\":true}").unwrap();
+        assert_eq!((s, j["ok"].as_bool()), (200, Some(true)));
+        assert!(parse_response_strict(b"HTTP/1.1 200 OK\r\n\r\n{\"ok\":tr").is_err());
+        assert!(parse_response_strict(b"HTTP/1.1 200 OK\r\n\r\n").is_err());
+        assert!(parse_response_strict(b"HTTP/1.1 200 OK\r\n").is_err());
     }
 
     #[test]

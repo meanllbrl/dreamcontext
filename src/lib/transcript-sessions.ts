@@ -36,6 +36,7 @@ import { listClaudeAccounts } from './claude-accounts.js';
 import { realPath } from './real-path.js';
 import { geminiHistory } from './agent-runtime/adapters/gemini/history.js';
 import type { HistoryApi } from './agent-runtime/contract.js';
+import { messageLine } from './message-preview.js';
 
 /** The Gemini adapter's registry id (data, never compared here). */
 const geminiAdapterId = 'gemini';
@@ -414,14 +415,14 @@ export function summarizeTranscript(
     || headScan.lastPromptRecord
     || '';
 
-  const title = oneLine(promptLabel(firstRaw), TITLE_MAX);
+  const title = messageLine(firstRaw, TITLE_MAX) || oneLine(promptLabel(firstRaw), TITLE_MAX);
   // Whitespace-only or unprintable prompts one-line down to nothing — a row with no label
   // is not a conversation anyone can pick out of a list.
   if (!title) return null;
   // A one-turn session's newest prompt IS its title, and must not be repeated under it.
   // `last-prompt` records arrive pre-truncated by the CLI, so the two can't be compared
   // whole — a common prefix is the only honest test.
-  const lastLabel = oneLine(promptLabel(lastRaw), PREVIEW_MAX);
+  const lastLabel = messageLine(lastRaw, PREVIEW_MAX);
   const preview = !lastLabel || title.startsWith(lastLabel.replace(/…$/, '')) || lastLabel.startsWith(title.replace(/…$/, ''))
     ? ''
     : lastLabel;

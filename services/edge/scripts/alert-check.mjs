@@ -22,16 +22,22 @@ export const THRESHOLDS = {
   edge_full: 0,
   edge_closed: 0,
   cf_error: 20,
-  liveLeases: 150,
+  hosts_full_apps: 0,
+  hosts_full_base: 0,
+  liveLeases: 130,
+  appHosts: 35,
 };
 
 const LINES = {
   park_connected: 'Someone connected to the park tunnel: delete the park tunnel and the * record, then rerun setup-park.',
   cf_auth: 'Cloudflare refused the edge token: check the token in the dreamcontext.app account.',
-  edge_full: 'The edge answered edge_full (180 live leases): new starts fall back to quick tunnels.',
+  edge_full: 'The edge answered edge_full: a record pool is full (see the pool lines below); new starts fall back to quick tunnels.',
   edge_closed: 'The registration breaker answered edge_closed (300 registrations today).',
   cf_error: 'More than 20 Cloudflare API failures in the last hour.',
-  liveLeases: 'More than 150 live leases: the zone nears its 200-record quota (Pro is the next step).',
+  hosts_full_apps: 'App pool full (40 App host records): shares open as quick links and Telefonda aç answers "dolu". On a normal day this is the paid trigger (Pro, D11).',
+  hosts_full_base: 'Base pool full (150 hands-free records): new hands-free starts fall back to quick tunnels.',
+  liveLeases: 'More than 130 live leases: the base pool (150 records) nears full (Pro is the next step).',
+  appHosts: 'More than 35 App host records: the App pool (40) nears full.',
 };
 
 /**
@@ -42,12 +48,15 @@ export function alertsFor(stats, prev) {
   const counters = stats && typeof stats.counters === 'object' && stats.counters ? stats.counters : {};
   const base = prev && prev.day === stats.day ? prev.counters ?? {} : {};
   const out = [];
-  for (const code of ['park_connected', 'cf_auth', 'edge_full', 'edge_closed', 'cf_error']) {
+  for (const code of ['park_connected', 'cf_auth', 'edge_full', 'edge_closed', 'cf_error', 'hosts_full_apps', 'hosts_full_base']) {
     const grew = Math.max(0, (Number(counters[code]) || 0) - (Number(base[code]) || 0));
     if (grew > THRESHOLDS[code]) out.push({ code, n: grew, line: LINES[code] });
   }
   const live = Number(stats.liveLeases) || 0;
   if (live > THRESHOLDS.liveLeases) out.push({ code: 'liveLeases', n: live, line: LINES.liveLeases });
+  // Records held per pool (stats.hosts, app-sabit-pwa D11); an older edge sends none.
+  const apps = Number(stats?.hosts?.apps) || 0;
+  if (apps > THRESHOLDS.appHosts) out.push({ code: 'appHosts', n: apps, line: LINES.appHosts });
   return out;
 }
 

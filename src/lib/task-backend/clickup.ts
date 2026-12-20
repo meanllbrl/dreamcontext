@@ -4,6 +4,7 @@ import matter from 'gray-matter';
 import { generateId, slugify } from '../id.js';
 import { mergeRice, normalizeRice, type RiceInput } from '../rice.js';
 import type { SetupConfig } from '../setup-config.js';
+import { outwardSyncBlocked } from '../outward-sync-gate.js';
 import { ApiAdapter } from './api-adapter.js';
 import {
   bodyToDescription,
@@ -473,6 +474,9 @@ export class ClickUpTaskBackend extends LocalTaskBackend {
    * exists, creating NOTHING and skipping backfill — the Settings preview.
    */
   async provisionRemote(opts?: { dryRun?: boolean }): Promise<{ created: string[]; existing: string[]; backfilled: number; errors: string[] }> {
+    // A copied brain (or sync switched off) never writes fields or values to the real list.
+    const held = opts?.dryRun === true ? null : outwardSyncBlocked(dirname(this.contextRoot));
+    if (held) return { created: [], existing: [], backfilled: 0, errors: [`skipped: ${held}.`] };
     const dryRun = opts?.dryRun === true;
     const adapter = this.getAdapter();
     const listId = this.requireListId();
@@ -647,6 +651,15 @@ export class ClickUpTaskBackend extends LocalTaskBackend {
       watermark: null,
       noop: false,
     };
+
+    // A copied brain (or sync switched off) never writes to the real remote.
+    const held = outwardSyncBlocked(dirname(this.contextRoot));
+    if (held) {
+      report.skipped = 'held';
+      report.heldReason = held;
+      report.pendingQueue = this.ledger.readQueue().length;
+      return report;
+    }
 
     // ONE sync engine per project: manual CLI, git hooks, post-sleep, and
     // the dashboard button can all fire concurrently — the loser yields.
@@ -851,7 +864,11 @@ export class ClickUpTaskBackend extends LocalTaskBackend {
     bootstrap = false,
   ): Promise<void> {
     const path = this.taskPath(slug);
-    if (!existsSync(path)) return;
+    if (!existsSync(path)) {
+      // The task file is gone (deleted or renamed away): its queued writes can never replay.
+      this.ledger.dropWritesForMissing(slug);
+      return;
+    }
     const task = (await super.get(slug))!;
     const enqueueCutoff = this.nowMs();
 

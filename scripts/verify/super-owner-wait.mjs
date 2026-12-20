@@ -8,13 +8,11 @@
  *   npm run build && node scripts/verify/super-owner-wait.mjs
  *
  * The owner hands one chat over. The Super steers it to start a long exploration script in the
- * background (the CLI's roster lists it, its turn ends saying it goes on): past the 30 s settle
- * window the row is still in Now and its card says working, never done. Then the Super steers it
- * to deploy: the child ends its turn with a `run` card only the owner can run (a sign-in). At once
- * (well inside the settle window): a Waiting on you row "Needs you", the job bar's head with
- * "Open its card", the card's "Needs you" badge, the child NOT in Done, and the Super's next turn
- * is `event=owner` (not done). "Open its card" brings the child beside the centre with the run card
- * in view. The owner presses ▶ Run (a real PTY; the desktop marker is stubbed): the card posts its
+ * background (the CLI's roster lists it, its turn ends saying it goes on). The child's turn ended
+ * with its last reply, so it IS done (owner 2026-12-03): the row reads done and the Super hears
+ * `event=done ... background=1` with the open shell named. Then the Super steers it to deploy: the child ends its turn with a `run` card only the owner can run (a sign-in). At once
+ * (well inside the settle window): a Waiting on you row "Needs you", the child NOT in Done, and the Super's next turn
+ * is `event=owner` (not done). The owner card is on screen with ▶ Run. The owner presses ▶ Run (a real PTY; the desktop marker is stubbed): the card posts its
  * report, the item clears by itself, the child goes on and only then finishes. Screenshots at
  * 1440x900 and 390x844, zero page errors.
  *
@@ -27,6 +25,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { handOver } from './lib/shell-nav.mjs';
+import { desktopShell } from './lib/super-scratch.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..', '..');
@@ -41,12 +41,14 @@ const REPORTS = join(SCRATCH, 'reports.ndjson');
 const RECORD = join(PROJ, '_dream_context', 'state', '.super-agent.json');
 const W = 1440; const H = 900;
 const RUN_CMD = 'echo signed-in-for-verify';
-/** The background quiet bar, shortened so a job is SEEN outlasting it (production: 10 min). */
-const QUIET_MS = 15_000;
+/** The desktop owner key, handed to the server on stdin as the app does: a run card's folder is
+ *  read with it, so without it ▶ Run cannot be pressed. */
+const OWNER_KEY = 'verify-owner-key-0123456789abcdef0123456789abcdef';
 
 // ─── the stand-in `claude` ──────────────────────────────────────────────────────────────
 const STANDIN = `#!${process.execPath}
 import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { appendFileSync, readFileSync } from 'node:fs';
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
 const argv = process.argv.slice(2);
@@ -54,7 +56,7 @@ const at = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1]
 let brief = '';
 try { brief = readFileSync(at('--append-system-prompt-file'), 'utf-8'); } catch {}
 const role = /(^|\\n)# Mode: Super Agent\\s*\\n/.test(brief) ? 'super' : 'child';
-const sid = 'cap-' + process.pid;
+const sid = at('--session-id') || at('--resume') || 'cap-' + process.pid;
 const RECORD = ${JSON.stringify(RECORD)};
 const cli = (...args) => {
   const r = spawnSync(${JSON.stringify(process.execPath)}, [${JSON.stringify(CLI)}, ...args], { env: process.env, encoding: 'utf-8', timeout: 60000 });
@@ -62,12 +64,12 @@ const cli = (...args) => {
 };
 const report = (o) => appendFileSync(${JSON.stringify(REPORTS)}, JSON.stringify({ role, pid: process.pid, t: Date.now(), ...o }) + '\\n');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const say = (text) => out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } });
+const say = (text) => out({ type: 'assistant', uuid: randomUUID(), message: { role: 'assistant', content: [{ type: 'text', text }] } });
 const fence = (o) => '\\n\\n\`\`\`dream-view\\n' + JSON.stringify(o) + '\\n\`\`\`';
 const roster = (tasks) => out({ type: 'system', subtype: 'background_tasks_changed', tasks });
 
 async function childTurn(text) {
-  if (/^\\[ran in chat\\]/.test(text)) { report({ kind: 'ran', text: text.slice(0, 200) }); await sleep(300); return 'Giriş tamam. Rollout %100, iş bitti.'; }
+  if (/\\[ran in chat\\]/.test(text)) { report({ kind: 'ran', text: text.slice(text.indexOf('[ran in chat]'), text.indexOf('[ran in chat]') + 300) }); await sleep(300); return 'Giriş tamam. Rollout %100, iş bitti.'; }
   if (/EXPLORE/.test(text)) {
     roster([{ task_id: 'bg1', task_type: 'local_bash', description: 'Run live exploration script' }]);
     report({ kind: 'explore' });
@@ -95,7 +97,7 @@ async function superTurn(text) {
   }
   if (text.startsWith('[super')) {
     const owner = /event=owner/.test(text);
-    report({ kind: 'event', owner, done: /event=done/.test(text), text: text.slice(0, 600) });
+    report({ kind: 'event', owner, done: /- item=[^\\n]*event=done/.test(text), background: /- item=[^\\n]*event=done[^\\n]*background=1/.test(text), text: text.slice(0, 600) });
     return owner ? 'Koçluk 3 seni bekliyor: Google Cloud girişi gerekiyor, kartı ajandada.' : null;
   }
   if (/BEKLE-DE/.test(text)) { const c = childSid(); if (c) cli('super', 'send', c, 'WAIT: sahibi giriş yapana kadar bekle.'); report({ kind: 'steer-wait', child: c }); return 'Tamam.'; }
@@ -153,7 +155,8 @@ function setupScratch() {
 const freePort = () => new Promise((res, rej) => { const s = createServer(); s.on('error', rej); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
 async function startServer(port) {
   const PATH = [join(HOME, '.local', 'bin'), '/usr/bin', '/bin', '/usr/sbin', '/sbin', dirname(process.execPath)].join(':');
-  const srv = spawn(process.execPath, [CLI, 'dashboard', '--no-open', '-p', String(port)], { cwd: PROJ, env: { ...env(), PATH, SHELL: '/bin/sh', DREAMCONTEXT_SUPER_BACKGROUND_QUIET_MS: String(QUIET_MS) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const srv = spawn(process.execPath, [CLI, 'dashboard', '--no-open', '-p', String(port)], { cwd: PROJ, env: { ...env(), PATH, SHELL: '/bin/sh', DREAMCONTEXT_OWNER_KEY_STDIN: '1' }, stdio: ['pipe', 'pipe', 'pipe'] });
+  srv.stdin.write(`${OWNER_KEY}\n`);
   const log = createWriteStream(join(LOGS, 'server.log'));
   srv.stdout.pipe(log); srv.stderr.pipe(log);
   for (const end = Date.now() + 30_000; Date.now() < end;) {
@@ -202,9 +205,9 @@ async function main() {
   const context = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: 1, colorScheme: 'light', locale: 'tr-TR' });
   await context.addInitScript(() => {
     try { if (!localStorage.getItem('dreamcontext-theme')) localStorage.setItem('dreamcontext-theme', 'light'); } catch {}
-    // The run card's ▶ is desktop-only (isDesktop: the Tauri marker); its PTY is the server's.
-    Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {}, configurable: true });
   });
+  // The run card's ▶ is desktop-only (the Tauri marker) and owner-key only; its PTY is the server's.
+  await context.addInitScript(desktopShell(OWNER_KEY));
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -226,26 +229,23 @@ async function main() {
     await page.keyboard.press('Enter');
     await until(page, async () => reports().some((r) => r.role === 'child' && r.kind === 'turn-end'), 60000);
     await page.waitForTimeout(1500);
-    await page.locator('[data-testid="super-handover-btn"]:visible').first().click();
+    await handOver(page, { base, vault: 'orbit', projectRoot: PROJ });
     await motionIdle(page);
     ok('the Super took the chat over and steered it to explore', await until(page, async () => reports().some((r) => r.kind === 'explore'), 90000));
     const sid = Object.keys(record().children ?? {})[0];
 
-    // ── 1. A background job still running is working, never done ─────────────────────────
-    // Past the quiet bar (shortened to 15 s here) AND a stale sweep (60 s) AND the settle window:
-    // the old rule had this row done by now.
-    const exploreAt = reports().find((r) => r.kind === 'explore')?.t ?? Date.now();
-    await page.waitForTimeout(Math.max(0, exploreAt + QUIET_MS + 60_000 + 15_000 - Date.now()));
+    // ── 1. Its turn ended with its last reply over an open shell: done, with background=1 ──
+    ok('the Super hears event=done with background=1', await until(page, async () => reports().some((r) => r.kind === 'event' && r.background), 60000),
+      JSON.stringify(reports().filter((r) => r.kind === 'event').map((r) => r.text.slice(0, 200))));
+    const doneEvent = reports().find((r) => r.kind === 'event' && r.background);
+    ok('…and the event names the shell still open', !!doneEvent && /Still open in the background: 1 shell: Run live exploration script/.test(doneEvent.text), doneEvent?.text);
     const rec1 = record();
-    ok(`${Math.round((Date.now() - exploreAt) / 1000)} s after its turn ended (quiet bar ${QUIET_MS / 1000} s), the script still running: the row is working, no done item`, rec1.children?.[sid]?.row === 'working'
-      && !(rec1.queue ?? []).some((q) => q.kind === 'done' && q.sessionId === sid), JSON.stringify({ row: rec1.children?.[sid]?.row, q: rec1.queue?.map((q) => q.kind) }));
-    ok('…it sits in Now, not in Done', (await rowsOf(page, 'now').filter({ hasText: 'Koçluk 3' }).count()) === 1
-      && (await rowsOf(page, 'done').filter({ hasText: 'Koçluk 3' }).count()) === 0);
-    const tile = page.locator('[data-testid="super-container"] .super-tile[data-tile="chat"]').first();
-    ok('…and its card says working (its background shell counts), not done', (await tile.getAttribute('data-kind').catch(() => null)) === 'working', String(await tile.getAttribute('data-kind').catch(() => null)));
-    ok('the Super heard nothing (no done event for a job still running)', !reports().some((r) => r.kind === 'event' && r.done));
+    ok('the row is done, with one done item', rec1.children?.[sid]?.row === 'done'
+      && (rec1.queue ?? []).filter((q) => q.kind === 'done' && q.sessionId === sid).length === 1, JSON.stringify({ row: rec1.children?.[sid]?.row, q: rec1.queue?.map((q) => `${q.kind}:${q.state}`) }));
+    ok('…the centre says the job finished', await until(page, async () => /Koçluk 3[^\n]*\s+(finished|bitti)/i.test(await page.locator('[data-super-slot="centre"]').innerText()), 10000),
+      await page.locator('[data-super-slot="centre"]').innerText().catch(() => ''));
     await page.mouse.move(5, 5);
-    await shot(page, '01-background-script-still-working-1440.png');
+    await shot(page, '01-done-with-open-shell-1440.png');
 
     // ── 2. A run card only the owner can run: Needs you at once ───────────────────────────
     await sayCentre(page, 'DEPLOY-ET');
@@ -259,11 +259,9 @@ async function main() {
     ok('…the Waiting count is 1', (await page.getByTestId('super-agenda-count-waiting').innerText()) === '1');
     ok('…and the job is in neither Now nor Done', (await rowsOf(page, 'now').filter({ hasText: 'Koçluk 3' }).count()) === 0
       && (await rowsOf(page, 'done').filter({ hasText: 'Koçluk 3' }).count()) === 0);
-    const head = page.locator('[data-testid="super-queue-head"][data-kind="owner"]');
-    ok('the job bar leads with it and offers "Open its card"', await until(page, async () => (await head.count()) === 1 && (await page.getByTestId('super-queue-open-owner').count()) === 1, 5000));
-    ok('the child\'s card wears "Needs you" in place of its state', await until(page, async () => (await page.locator('[data-testid="super-tile-asks"][data-asks="owner"]').count()) === 1, 5000));
+    const card = page.locator('[data-testid="super-owner-card"]:visible').first();
     ok('the Super\'s event says event=owner (it waits on him), not done', await until(page, async () => reports().some((r) => r.kind === 'event' && r.owner), 30000)
-      && !reports().some((r) => r.kind === 'event' && r.done), JSON.stringify(reports().filter((r) => r.kind === 'event').map((r) => r.text.slice(0, 160))));
+      && !reports().some((r) => r.kind === 'event' && r.done && r.t >= deployAt), JSON.stringify(reports().filter((r) => r.kind === 'event').map((r) => r.text.slice(0, 160))));
     ok('the Super\'s word to him shows in full in the centre, not folded into an event line', await until(page, async () => (await page.locator('[data-super-slot="centre"]').innerText()).includes('Koçluk 3 seni bekliyor'), 15000));
     // The Super steers the child to wait: its words are not his answer, the item stays.
     await sayCentre(page, 'BEKLE-DE');
@@ -271,22 +269,17 @@ async function main() {
     await page.waitForTimeout(35_000);
     const rec2 = record();
     ok('a Super steer and 35 s later (past the settle window): row "waiting", no done item, still on his queue', rec2.children?.[sid]?.row === 'waiting'
-      && !(rec2.queue ?? []).some((q) => q.kind === 'done' && q.sessionId === sid) && ownerItems().some((q) => q.state !== 'done'),
+      && !(rec2.queue ?? []).some((q) => q.kind === 'done' && q.sessionId === sid && q.createdAt >= deployAt) && ownerItems().some((q) => q.state !== 'done'),
     JSON.stringify({ row: rec2.children?.[sid]?.row, q: rec2.queue?.map((q) => `${q.kind}:${q.state}`) }));
     await page.mouse.move(5, 5);
     await shot(page, '02-needs-you-1440.png');
 
-    // ── 3. "Open its card" brings the child beside the centre with the run card in view ───
-    await page.getByTestId('super-queue-open-owner').click();
-    ok('the child is shown beside the centre with its run card in view', await until(page, async () => page.evaluate(() => {
-      const card = [...document.querySelectorAll('[data-super-slot="shown"] .chat-runcard[data-view-id="gcloud-login"]')].pop();
-      if (!card) return false;
-      const r = card.getBoundingClientRect();
-      return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight;
-    }), 10000));
-    await page.waitForTimeout(800);
+    // ── 3. The run card is on screen with a pressable ▶ Run ──────────────────────────────
+    const play = card.locator('.chat-runcard-play').first();
+    ok('the owner card shows with a pressable ▶ Run', await until(page, async () => (await play.count()) > 0 && await play.isEnabled(), 20000),
+      await page.locator('body').innerText().then((t) => t.slice(0, 600)).catch(() => ''));
     await page.mouse.move(5, 5);
-    await shot(page, '03-open-its-card-1440.png');
+    await shot(page, '03-run-card-1440.png');
 
     // Phone width, while it waits.
     await page.setViewportSize({ width: 390, height: 844 });
@@ -294,21 +287,15 @@ async function main() {
     await shot(page, '04-needs-you-390.png');
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     ok('390 px: no horizontal overflow', overflow <= 1, `scrollWidth over by ${overflow}`);
-    const btn = await page.getByTestId('super-queue-open-owner').boundingBox().catch(() => null);
-    ok('390 px: the bar\'s "Open its card" is whole on screen', !!btn && btn.x >= 0 && btn.x + btn.width <= 390 + 0.5 && btn.width > 20, JSON.stringify(btn));
     await page.setViewportSize({ width: W, height: H });
     await page.waitForTimeout(1500);
 
     // ── 4. He runs it: the item clears by itself and the child goes on ────────────────────
-    const play = page.locator('[data-super-slot="shown"] .chat-runcard[data-view-id="gcloud-login"] .chat-runcard-play').last();
-    if (!(await play.count())) { await page.getByTestId('super-queue-open-owner').click().catch(() => {}); await page.waitForTimeout(1500); }
     await play.click();
     ok('the run report reached the child', await until(page, async () => reports().some((r) => r.kind === 'ran' && r.text.includes(RUN_CMD)), 30000),
       JSON.stringify(reports().slice(-4)));
     ok('the owner item cleared by itself', await until(page, async () => ownerItems().every((q) => q.state === 'done'), 10000), JSON.stringify(ownerItems()));
-    ok('Waiting on you is empty and the bar draws no owner head', await until(page, async () => (await page.getByTestId('super-agenda-count-waiting').innerText()) === '0'
-      && (await head.count()) === 0, 10000));
-    ok('the "Needs you" badge is gone', await until(page, async () => (await page.locator('[data-testid="super-tile-asks"][data-asks="owner"]').count()) === 0, 10000));
+    ok('Waiting on you is empty', await until(page, async () => (await rowsOf(page, 'waiting').filter({ hasText: 'Koçluk 3' }).count()) === 0, 10000));
     ok('the child went on and finished: done after its own next turn', await until(page, async () => record().children?.[sid]?.row === 'done', 60000), String(record().children?.[sid]?.row));
     await page.mouse.move(5, 5);
     await shot(page, '05-ran-cleared-1440.png');

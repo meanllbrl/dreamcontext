@@ -17,7 +17,7 @@ import { _resetCardsForTests, listCards, noteAssistantCards, setCardsHomeForTest
 import { _resetCardTicketsForTests, mintCardTicket } from '../../src/server/card-ticket.js';
 import { _resetRunsForTests, configureRuns, startRun, type RunPty } from '../../src/server/runs/registry.js';
 import { _lastCrewDeliveryForTests, runDelivery, setHeldHomeForTests } from '../../src/server/runs/delivery.js';
-import { FOLDER_CHANGED_CLOSE, _resetPhoneRunsForTests, attachPhoneRunTerminal, setCardRootResolverForTests } from '../../src/server/routes/run-terminal.js';
+import { FOLDER_CHANGED_CLOSE, RUN_ENDED_CLOSE, _resetPhoneRunsForTests, attachPhoneRunTerminal, setCardRootResolverForTests } from '../../src/server/routes/run-terminal.js';
 import { markPhoneSocket, setMacExposedVaults, setMacPublicOrigin } from '../../src/server/phone-origin.js';
 import { DEVICE_COOKIE, setMacHandsfreeAuthForTests } from '../../src/server/handsfree-auth.js';
 import { PHONE_RUN_TERMINAL_PATH } from '../../src/lib/telegram/contract.js';
@@ -201,6 +201,29 @@ describe('a ticket carries the press', () => {
     expect(ptys).toHaveLength(0);
   });
 
+  it('a fast command: an attach ticket minted while it ran, used after it ended, is told run_ended (opened, then closed; no 403, no byte, nothing started) and is spent', async () => {
+    const run = startRun(SID, refOf('a'), 'mac', { root: project });
+    if ('refused' in run) throw new Error('refused');
+    const t = ticketFor('a', 'attach', A.command);
+    ptys[0].pty.end(0);
+    const r = await connect(url({ session: SID, card: refOf('a'), ticket: t }), ownOrigin());
+    expect(r.status).toBeNull();
+    expect(r.opened).toBe(true);
+    expect(r.closeCode).toBe(RUN_ENDED_CLOSE);
+    expect(r.closeReason).toBe('run_ended');
+    expect(r.bytes).toBe('');
+    expect(ptys).toHaveLength(1);
+    // Spent: the same ticket again is refused.
+    expect((await connect(url({ session: SID, card: refOf('a'), ticket: t }), ownOrigin())).status).toBe(403);
+  });
+
+  it('an attach ticket never starts a run, even with start=1 added by hand', async () => {
+    const t = ticketFor('a', 'attach', A.command);
+    const r = await connect(url({ session: SID, card: refOf('a'), start: '1', ticket: t }), ownOrigin());
+    expect(r.status).toBe(403);
+    expect(ptys).toHaveLength(0);
+  });
+
   it('a command that can draw as something else is never started, even with a ticket bound to it', async () => {
     const cmd = 'echo safe\u202e;rm -rf tmp';
     noteAssistantCards(SID, vault, 'm-rlo', fence({ type: 'run', id: 'rlo', command: cmd }));
@@ -296,6 +319,20 @@ describe('a phone press runs in the folder the phone was shown', () => {
     expect(r.closeCode).toBe(FOLDER_CHANGED_CLOSE);
     expect(r.closeReason).toBe('folder_changed');
     expect(ptys).toHaveLength(0);
+  });
+
+  it('a phone watch of a run that just finished (its record closed) is told run_ended, never a 409; a start of a closed record is still 409', async () => {
+    const run = startRun(SID, refOf('a'), 'mac', { root: wt });
+    if ('refused' in run) throw new Error('refused');
+    ptys[0].pty.end(0);
+    const r = await phoneConnect(phoneUrl({ session: SID, card: refOf('a'), root: wt }));
+    expect(r.status).toBeNull();
+    expect(r.closeCode).toBe(RUN_ENDED_CLOSE);
+    expect(r.closeReason).toBe('run_ended');
+    expect(r.bytes).toBe('');
+    expect(ptys).toHaveLength(1);
+    expect((await phoneConnect(phoneUrl({ session: SID, card: refOf('a'), start: '1', root: wt }))).status).toBe(409);
+    expect(ptys).toHaveLength(1);
   });
 
   it('a folder the checkout has since left: closed with folder_changed, nothing spawned', async () => {

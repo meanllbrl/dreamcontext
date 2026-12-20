@@ -112,6 +112,31 @@ export function fenceSeed(rendered: string, fromLabel: string): string {
 }
 
 /**
+ * Where the carried conversation was WORKING, said to the new pane outside the history fence:
+ * dreamcontext measured it (the shelf's own checkout reading), it is not the conversation's text.
+ * Without it the new chat starts in the project root and the work lands on the wrong branch
+ * (field 2026-12-15: a Codex chat out of its usage limit, its worktree lost on the way to Claude).
+ */
+export function checkoutNote(dir: string, branch: string | null): string {
+  const where = branch ? `${dir} (branch ${branch})` : dir;
+  return `The work of that conversation is in the checkout ${where}. Continue it there: read and edit files under that path, and run git and the build in it, not in this project's root.`;
+}
+
+/** Appends `note` after the seed's fence. False when there is no seed to append to. */
+export function appendSeedNote(contextRoot: string, pane: string, note: string): boolean {
+  const path = seedPath(contextRoot, pane, 'md');
+  if (!path) return false;
+  try {
+    if (lstatSync(seedDir(contextRoot)).isSymbolicLink() || !lstatSync(path).isFile()) return false;
+    const text = readFileSync(path, 'utf-8');
+    writeFileSync(path, `${text.trimEnd()}\n\n${note}\n`, { encoding: 'utf-8', mode: 0o600 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The pane's seed, once: read and removed. Null when there is none, which is every turn of every
  * chat but one, and the hook's output is then byte-identical. A symlink is never followed.
  */

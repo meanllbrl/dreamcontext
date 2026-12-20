@@ -38,6 +38,8 @@ export interface MachineLoad {
   load1: number;
   /** The 1-minute load average is above the core count. */
   busy: boolean;
+  /** The 1-minute load average is above twice the core count (2026-11-21: load 124 on 8 cores). */
+  saturated?: boolean;
 }
 
 /** Read from Node, not `uptime`: no locale (a Turkish `3,41` parsed as `3`), no `nproc`. */
@@ -46,11 +48,25 @@ export function machineLoad(read: { loadavg: () => number[]; cores: () => number
 }): MachineLoad {
   const cores = Math.max(1, read.cores());
   const load1 = read.loadavg()[0] ?? 0;
-  return { cores, load1, busy: load1 > cores };
+  return { cores, load1, busy: load1 > cores, saturated: load1 > 2 * cores };
 }
 
 export function formatLoad(l: MachineLoad): string {
-  return `cores ${l.cores} load1 ${l.load1.toFixed(2)} ${l.busy ? 'busy' : 'quiet'}`;
+  return `cores ${l.cores} load1 ${l.load1.toFixed(2)} ${l.saturated ? 'busy saturated' : l.busy ? 'busy' : 'quiet'}`;
+}
+
+/**
+ * Why the heavy limit is what it is at one reading: the machine's own room (`calm`), a load past
+ * the cores (`busy`, at most {@link HEAVY_SLOT_FLOOR}), past twice the cores (`saturated`, 1), or
+ * a hard stop (`heat`, `memory`: 1, the whole machine, light steps included).
+ */
+export type LimitWhy = 'calm' | 'busy' | 'saturated' | 'heat' | 'memory';
+export const LIMIT_WHYS: readonly LimitWhy[] = ['calm', 'busy', 'saturated', 'heat', 'memory'];
+export interface LimitReading { limit: number; why: LimitWhy }
+
+/** A hard stop: the whole machine runs one step, light steps included (owner, 2026-11-29). */
+export function isHardStop(why: LimitWhy | undefined): boolean {
+  return why === 'heat' || why === 'memory';
 }
 
 // ─── orphans ─────────────────────────────────────────────────────────────────
@@ -80,6 +96,52 @@ export function findOrphanChecks(psText: string, repoRoot: string): OrphanCheck[
     out.push({ pid: Number(pid), etime, command: command.trim() });
   }
   return out;
+}
+
+export interface OrphanServer { pid: number; pgid: number; etime: string; command: string }
+
+/** A verify harness's servers (scripts/verify/lib/app.mjs): its API (source or dist) and its Vite. */
+const HARNESS_SERVER = [
+  /(?:src\/cli\/index\.ts|dist\/index\.js) dashboard --no-open -p \d+\s*$/,
+  /dashboard\/node_modules\/\.bin\/vite\b.*--strictPort/,
+];
+
+/** `ps` etime (`dd-hh:mm:ss`, `hh:mm:ss`, `mm:ss`) in seconds; null when it is none of those. */
+export function etimeSeconds(etime: string): number | null {
+  const m = /^(?:(?:(\d+)-)?(\d{1,2}):)?(\d{1,2}):(\d{2})$/.exec(etime.trim());
+  if (!m) return null;
+  const [d, h, mi, s] = [m[1], m[2], m[3], m[4]].map((x) => Number(x ?? 0));
+  if (h > 23 || mi > 59 || s > 59) return null;
+  return ((d * 24 + h) * 60 + mi) * 60 + s;
+}
+
+/** Orphan servers are only these old: a harness run never lasts this long, a live one is never hit. */
+export const ORPHAN_SERVER_MIN_AGE_S = 7200;
+
+/**
+ * Verify-harness servers whose script is gone, machine-wide, every repo and worktree together
+ * (a removed worktree's too): parent pid 1, older than `minAgeS`, and the command is one of the
+ * harness's two shapes. Parses `ps -A -o pid=,ppid=,pgid=,etime=,command=`. The Mac app's own
+ * server (`--port … --launcher`, a live parent) never matches. Malformed rows never count.
+ */
+export function findOrphanServers(psText: string, minAgeS: number = ORPHAN_SERVER_MIN_AGE_S): OrphanServer[] {
+  const out: OrphanServer[] = [];
+  for (const line of psText.split('\n')) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/.exec(line);
+    if (!m) continue;
+    const [, pid, ppid, pgid, etime, command] = m;
+    if (ppid !== '1') continue;
+    const age = etimeSeconds(etime);
+    if (age === null || age < minAgeS) continue;
+    if (!HARNESS_SERVER.some((re) => re.test(command))) continue;
+    out.push({ pid: Number(pid), pgid: Number(pgid), etime, command: command.trim() });
+  }
+  return out;
+}
+
+/** The process table with process groups, for {@link findOrphanServers} (a separate read: `listProcesses`' columns stay as its parsers expect). */
+export function listProcessGroups(): string {
+  return execFileSync('ps', ['-A', '-o', 'pid=,ppid=,pgid=,etime=,command='], { encoding: 'utf-8', maxBuffer: 16 * 1024 * 1024 });
 }
 
 /** The working tree's top level (a linked worktree's own root), or the cwd outside git. */
@@ -164,15 +226,13 @@ export function machineHeavySlots(m: MachineRoom = {}): number {
 }
 
 /**
- * Heavy steps the WHOLE machine runs at once, the fast line included (owner, 2026-11-21: load 124
- * and four type-checks at once in four worktrees, whiteboards would not load). The machine's own
- * room ({@link machineHeavySlots}) may only lower it; serious heat or a busy load drops it to 1.
+ * Heavy steps the machine runs at once on a calm reading: its own room ({@link machineHeavySlots}),
+ * the 12-20 Nov layout (2026-12-05, slowness audit: the fixed cap of 2 from 2026-11-21 made simple
+ * jobs wait 15 min each). The 2026-11-21 symptom (load 124, six steps at once) is guarded by the
+ * load levels in `./heat.ts` instead: a busy load gives at most 2, a saturated one 1.
  */
-export const MACHINE_STEP_CAP = 2;
-
-/** The machine's step limit from its own numbers, at most {@link MACHINE_STEP_CAP}. */
 export function machineStepLimit(m: MachineRoom = {}): number {
-  return Math.min(MACHINE_STEP_CAP, machineHeavySlots(m));
+  return machineHeavySlots(m);
 }
 
 /** A slot (or repo lock) past this age whose pid is gone is reclaimed; a live holder never is. */
@@ -209,6 +269,21 @@ export function stepsHeld(dir: string): number {
   return liveHolders(heavySlotPaths(dir)) + liveHolders(fastSlotPaths(dir));
 }
 
+/** Live holders of these slot files by the project their lock names (`meta.project`); a holder
+ *  that names none (an older CLI, `shots`) counts for nobody. Feeds the line's fair turn. */
+export function runningByProject(paths: string[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const p of paths) {
+    try {
+      const { pid, project } = JSON.parse(readFileSync(p, 'utf-8')) as { pid?: unknown; project?: unknown };
+      if (typeof project !== 'string' || typeof pid !== 'number') continue;
+      try { process.kill(pid, 0); } catch (err) { if ((err as NodeJS.ErrnoException)?.code === 'ESRCH') continue; }
+      out[project] = (out[project] ?? 0) + 1;
+    } catch { /* no file: free */ }
+  }
+  return out;
+}
+
 function liveHolders(paths: string[]): number {
   let n = 0;
   for (const p of paths) {
@@ -238,14 +313,14 @@ export const HEAT_RECHECK_MS = 20_000;
  * the short stale age safe). Null = nothing is held and nothing may run (the caller's exit 75).
  *
  * How many slots may be busy at once is `limit()` (default: `./heat.ts`: 1 at serious or critical heat,
- * critical memory pressure or a busy load, else {@link machineStepLimit}, never above {@link MACHINE_STEP_CAP}), read at entry and at most every
- * {@link HEAT_RECHECK_MS} while waiting. A slot is taken only while fewer than L steps (heavy and fast) are held, and
- * only among slots [0, L). A held slot is never revoked. Accepted race: a caller that read L=2 up
+ * critical memory pressure or a saturated load, at most {@link HEAVY_SLOT_FLOOR} under a busy load, else
+ * {@link machineStepLimit}), read at entry and at most every {@link HEAT_RECHECK_MS} while waiting. A slot is
+ * taken only while `held()` is under L (default: heavy and fast steps together), and only among slots [0, L). A held slot is never revoked. Accepted race: a caller that read L=2 up
  * to 20 s earlier can take slot-1 while another runs on slot-0 under L=1; the next read converges.
  */
 export async function acquireHeavy(cwd: string, opts: {
   waitMs: number; slotDir: string; pollMs?: number; now?: () => number; repoLock?: string;
-  limit?: () => Promise<number>;
+  limit?: () => Promise<number | LimitReading>;
   /** Every limit read (after clamping), so the caller can name the heat when the wait runs out. */
   onLimit?: (n: number) => void;
   /** Called once the repo lock is taken (the wait that runs out after it was the slots'). */
@@ -260,8 +335,10 @@ export async function acquireHeavy(cwd: string, opts: {
   onSlot?: () => void;
   /** Tests and type-checks: no turn on the checkout, only a machine slot. */
   noRepoLock?: boolean;
-  /** Steps the machine runs now, against the limit. Default: heavy and fast slots together. Under load alone the light line has its own budget, so a heavy step counts only heavy holders (else a stream of light steps would hold it back for ever). */
+  /** Steps the machine runs now, against the limit. Default: heavy and fast slots together (a hard stop's count). Outside a hard stop the light line has its own budget, so `builder heavy` passes heavy holders only (else a stream of light steps would hold it back for ever). */
   held?: () => number;
+  /** Written into the slot file it takes (its project, for the line's fair turn). */
+  meta?: Record<string, string>;
 }): Promise<HeavyHold | null> {
   const now = opts.now ?? Date.now;
   const pollMs = opts.pollMs ?? 1000;
@@ -270,7 +347,7 @@ export async function acquireHeavy(cwd: string, opts: {
   const limitOf = opts.limit ?? (async () => (await import('./heat.js')).currentHeavyLimit());
   const readLimit = async (): Promise<number> => {
     let n: number;
-    try { n = clampHeavyLimit(await limitOf()); } catch { n = machineStepLimit(); }
+    try { n = limitOfReading(await limitOf()); } catch { n = machineStepLimit(); }
     try { opts.onLimit?.(n); } catch { /* informational */ }
     return n;
   };
@@ -286,13 +363,13 @@ export async function acquireHeavy(cwd: string, opts: {
   try { opts.onRepoLock?.(); } catch { /* informational */ }
   for (;;) {
     if (now() - readAt >= HEAT_RECHECK_MS) { limit = await readLimit(); readAt = now(); }
-    // One budget for the machine: a running short check is a step too.
+    // `held` decides the budget: by default every step, a running short check included.
     const free = limit - (opts.held?.() ?? stepsHeld(opts.slotDir));
     // Asked on every poll, a full machine included: asking is the waiter's heartbeat in the line.
     const mine = opts.slotTurn?.(now(), free) ?? true;
     if (free > 0 && mine) {
       for (const slot of heavySlotPaths(opts.slotDir).slice(0, limit)) {
-        if (acquireFileLock(slot, now(), HEAVY_LOCK_STALE_MS, { verifyPidLiveness: true })) {
+        if (acquireFileLock(slot, now(), HEAVY_LOCK_STALE_MS, { verifyPidLiveness: true, meta: opts.meta })) {
           try { opts.onSlot?.(); } catch { /* the line is a courtesy */ }
           return { slot, release: () => { releaseFileLock(slot); dropRepoLock(); } };
         }
@@ -313,6 +390,8 @@ export async function acquireFastSlot(opts: {
   /** Steps the machine may still start (its step limit minus every heavy AND fast step running);
    *  a slot is only tried while this is above 0. Default: no machine budget (tests of the line). */
   room?: () => number;
+  /** Written into the slot file it takes (its project, for the line's fair turn). */
+  meta?: Record<string, string>;
 }): Promise<HeavyHold | null> {
   const now = opts.now ?? Date.now;
   const deadline = now() + Math.max(0, opts.waitMs);
@@ -322,7 +401,7 @@ export async function acquireFastSlot(opts: {
     // The turn is asked on every poll, a full machine included: it is the waiter's heartbeat.
     if (opts.turn(now()) && (opts.room?.() ?? 1) > 0) {
       for (const slot of opts.paths.slice(0, limit)) {
-        if (acquireFileLock(slot, now(), HEAVY_LOCK_STALE_MS, { verifyPidLiveness: true })) {
+        if (acquireFileLock(slot, now(), HEAVY_LOCK_STALE_MS, { verifyPidLiveness: true, meta: opts.meta })) {
           return { slot, release: () => { releaseFileLock(slot); } };
         }
       }
@@ -332,10 +411,15 @@ export async function acquireFastSlot(opts: {
   }
 }
 
-/** A limit the lock may use: an integer in [1, MACHINE_STEP_CAP]; junk reads as the machine's own. */
+/** A limit the lock may use: an integer in [1, HEAVY_SLOT_CAP]; junk reads as the machine's static room (no free-memory term). */
 export function clampHeavyLimit(n: unknown): number {
   if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0) return machineStepLimit();
-  return Math.min(MACHINE_STEP_CAP, Math.max(1, Math.floor(n)));
+  return Math.min(HEAVY_SLOT_CAP, Math.max(1, Math.floor(n)));
+}
+
+/** A limit reader's answer, a bare number (tests, older callers) or a reading with its cause. */
+export function limitOfReading(r: unknown): number {
+  return clampHeavyLimit(r !== null && typeof r === 'object' ? (r as { limit?: unknown }).limit : r);
 }
 
 function gitPathOf(cwd: string, which: '--git-dir' | '--git-common-dir'): string | null {

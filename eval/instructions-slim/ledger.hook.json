@@ -1,0 +1,47 @@
+[
+  {
+    "match": "before you act, get the full picture from project memory",
+    "disposition": "deleted",
+    "reason": "talimat-yuku C5: the read ritual is one line (CONTEXT_GATE_REMINDER: read the recalled section when the work rests on it, load the skill that fits, check for an existing task); the caps bullets drove brain reads whether or not the work rested on them."
+  },
+  {
+    "match": "the source code will not show the decisions and constraints they hold",
+    "disposition": "deleted",
+    "reason": "talimat-yuku C5: folded into the one gate line ('if this work rests on a decision, rule or constraint in a recalled file, read that section')."
+  },
+  {
+    "match": "untracked big work gets one task (a small fix opens none",
+    "disposition": "deleted",
+    "reason": "talimat-yuku C5: the gate line keeps 'check for an existing task before opening one'; the task-size rule lives in the soul and the Develop briefing."
+  },
+  {
+    "match": "act only once the relevant memory is in your context",
+    "disposition": "deleted",
+    "reason": "talimat-yuku C5: exhortation only, no instruction the one gate line does not carry."
+  },
+  {
+    "match": "bu pattern'lar projenin kurallaridir",
+    "disposition": "deleted",
+    "reason": "talimat-yuku C7: the shouting patterns banner becomes 'This project's rules: load the ones your work touches.' (normal voice, same instruction)."
+  },
+  {
+    "match": "read the related knowledge/feature file(s) recalled above",
+    "disposition": "deleted",
+    "reason": "talimat-yuku C5: the read ritual is one line (CONTEXT_GATE_REMINDER: read the recalled section when the work rests on it, load the skill that fits, check for an existing task); the caps bullets drove brain reads whether or not the work rested on them."
+  },
+  {
+    "match": "review the skills available to you",
+    "disposition": "deleted",
+    "reason": "talimat-yuku C5: the read ritual is one line (CONTEXT_GATE_REMINDER: read the recalled section when the work rests on it, load the skill that fits, check for an existing task); the caps bullets drove brain reads whether or not the work rested on them."
+  },
+  {
+    "match": "for depth, recall more",
+    "disposition": "deleted",
+    "reason": "talimat-yuku C5: the read ritual is one line (CONTEXT_GATE_REMINDER: read the recalled section when the work rests on it, load the skill that fits, check for an existing task); the caps bullets drove brain reads whether or not the work rested on them."
+  },
+  {
+    "match": "check whether a task already exists for this work",
+    "disposition": "deleted",
+    "reason": "talimat-yuku C5: the read ritual is one line (CONTEXT_GATE_REMINDER: read the recalled section when the work rests on it, load the skill that fits, check for an existing task); the caps bullets drove brain reads whether or not the work rested on them."
+  }
+]

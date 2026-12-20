@@ -17,6 +17,7 @@ import {
   isValidVerifier,
   loginClientKey,
   normalizePassphrase,
+  onKeptDevicesChanged,
   setMacHandsfreeAuthForTests,
   sha256Hex,
   verifyPassphrase,
@@ -344,5 +345,75 @@ describe('Mac mode: passphrase, devices and the limiter (AC2/AC5/AC11)', () => {
     handleHandsfreeLogout({ socket: sock, headers: { cookie: `${DEVICE_COOKIE}=${a}` } } as unknown as IncomingMessage, res);
     expect(mac.store.isValidDevice(a)).toBe(false);
     expect(mac.store.isValidDevice(b)).toBe(true);
+  });
+});
+
+describe('kept devices for the App hosts (app-sabit-pwa C2)', () => {
+  it('keptDeviceHashes lists only kept, unexpired devices; a kept create or revoke fires the change event', () => {
+    const store = new HandsfreeAuthStore({ dir, now });
+    store.setPassphrase(verifier);
+    let fired = 0;
+    const off = onKeptDevicesChanged(() => { fired++; });
+    try {
+      const plain = store.createDevice('Safari');
+      expect(fired).toBe(0);
+      const kept = store.createDevice('iPhone', { kept: true });
+      expect(fired).toBe(1);
+      expect(store.keptDeviceHashes()).toEqual(new Set([sha256Hex(kept)]));
+      expect(store.isKeptDeviceHash(sha256Hex(plain))).toBe(false);
+      store.revokeDevice(plain);
+      expect(fired).toBe(1);
+      store.revokeDevice(kept);
+      expect(fired).toBe(2);
+      expect(store.keptDeviceHashes().size).toBe(0);
+    } finally { off(); }
+    store.createDevice('iPad', { kept: true });
+    expect(fired).toBe(2);
+  });
+
+  it('an expired kept device is not in the set', () => {
+    const store = new HandsfreeAuthStore({ dir, now });
+    store.setPassphrase(verifier);
+    store.createDevice('iPhone', { kept: true });
+    expect(store.keptDeviceHashes().size).toBe(1);
+    clock += DEVICE_TTL_MS + 1;
+    expect(store.keptDeviceHashes().size).toBe(0);
+  });
+});
+
+describe('widget sign-in grant (a Home Screen widget tap lands signed in)', { timeout: 30_000 }, () => {
+  const SRC = 'a'.repeat(64);
+  it('signs in a KEPT device once, with no run held; a second spend is refused', () => {
+    const auth = service();
+    const g = auth.issueWidgetGrant(SRC);
+    const r = auth.loginWithWidgetGrant(g, 'ip1', 'iPhone · Safari');
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(auth.store.isKeptDeviceHash(sha256Hex(r.deviceId))).toBe(true);
+    expect(auth.loginWithWidgetGrant(g, 'ip1')).toMatchObject({ ok: false, status: 401, error: 'invalid_token' });
+  });
+  it('dies at its TTL, at sign-out-all, at a new passphrase; a QR token is not a grant', async () => {
+    const auth = service();
+    const old = auth.issueWidgetGrant(SRC);
+    clock += 12 * 60 * 60_000 + 1;
+    expect(auth.loginWithWidgetGrant(old, 'ip2').ok).toBe(false);
+    const g1 = auth.issueWidgetGrant(SRC);
+    auth.store.revokeAll();
+    expect(auth.loginWithWidgetGrant(g1, 'ip3').ok).toBe(false);
+    const g2 = auth.issueWidgetGrant(SRC);
+    auth.store.setPassphrase(verifier);
+    expect(auth.loginWithWidgetGrant(g2, 'ip4').ok).toBe(false);
+    const qr = auth.issueLoginToken({ ownerMinted: true });
+    expect(auth.loginWithWidgetGrant(qr, 'ip5').ok).toBe(false);
+  });
+  it('Return (session devices only) leaves a grant alive; each key keeps its newest 8', () => {
+    const auth = service();
+    const g = auth.issueWidgetGrant(SRC);
+    auth.store.revokeSessionDevices();
+    expect(auth.loginWithWidgetGrant(g, 'ip6').ok).toBe(true);
+    const many = Array.from({ length: 9 }, () => auth.issueWidgetGrant(SRC));
+    const other = auth.issueWidgetGrant('b'.repeat(64));
+    expect(auth.loginWithWidgetGrant(many[0], 'ip7').ok).toBe(false);
+    expect(auth.loginWithWidgetGrant(many[8], 'ip8').ok).toBe(true);
+    expect(auth.loginWithWidgetGrant(other, 'ip9').ok).toBe(true);
   });
 });

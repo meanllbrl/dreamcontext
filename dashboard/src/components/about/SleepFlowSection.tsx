@@ -2,47 +2,50 @@ import type { JSX } from 'react';
 import { FlowDiagram } from './FlowDiagram';
 import { useSleep, sleepThresholds, sleepRangeLabels } from '../../hooks/useSleep';
 import { SLEEP_FLOW_SPEC } from './flow-specs';
+import { useMemoryVersionNumber } from '../../memory-v1/version';
+import { SleepFlowSectionV1 } from '../../memory-v1/SleepFlowSectionV1';
 import './SleepFlowSection.css';
 
-// Each session scores 0–10 as a log-compressed WEIGHTED SUM over novel tokens,
-// file changes, tool calls and substance; debt accumulates across sessions until
-// reset. The RANGES are no longer written down here — a brain sets its own
-// ladder in Settings › Sleep, so they are derived from the same `/api/sleep`
-// payload the header tracker levels on (`sleepRangeLabels`). Only the per-level
-// note, which is about behaviour rather than numbers, is static.
+// The sleep score (D8) counts work no sleep has reviewed yet. The RANGES are not written down
+// here: they are shares of this machine's trigger, derived from the same `/api/sleep` payload the
+// header tracker levels on (`sleepRangeLabels`). Only the per-level note is static.
 const DEBT_LEVEL_NOTES: Record<string, string> = {
-  'Alert': 'fresh — nothing to consolidate yet',
-  'Drowsy': 'consolidation offered',
-  'Sleepy': 'advisory note prepended',
-  'Must Sleep': 'critical directive prepended',
+  'Alert': 'fresh, nothing to review yet',
+  'Drowsy': 'work is piling up',
+  'Sleepy': 'a sleep is close',
+  'Must Sleep': 'a sleep starts in the background',
 };
 
-// Each specialist owns a non-overlapping file domain and runs in parallel.
+// The one sleep agent's sections, in the order it works.
 const SPECIALISTS: { name: string; domain: string; always: boolean }[] = [
   {
-    name: 'sleep-tasks',
-    domain: 'state/*.md — logs progress, bumps statuses, reconciles task bodies and workflow nodes.',
+    name: 'Tasks',
+    domain: 'state/*.md: places every ask, reconciles task bodies, moves statuses with evidence.',
     always: true,
   },
   {
-    name: 'sleep-state',
-    domain:
-      'soul · user · memory · data-structures · CHANGELOG · RELEASES — surgical core-file updates with an anti-bloat sweep.',
+    name: 'State',
+    domain: 'records · soul · memory · CHANGELOG · RELEASES: settles twins and pairs, keeps core files lean.',
     always: true,
   },
   {
-    name: 'sleep-product',
-    domain: 'knowledge/ (incl. features/ PRDs) — writes and refreshes knowledge files and feature PRDs.',
+    name: 'Product',
+    domain: 'knowledge/ (incl. features/ PRDs): writes and refreshes knowledge files and feature PRDs.',
     always: false,
   },
 ];
 
 /**
- * "How sleep works" section: the debt → fan-out → converge → reset diagram plus
+ * "How sleep works" section: the score → packet → one agent → review mark diagram plus
  * supporting cards. Consumes the shared FlowDiagram engine via SLEEP_FLOW_SPEC.
  */
 export function SleepFlowSection(): JSX.Element {
-  // Same source as the header tracker: this brain's resolved ladder, not a copy.
+  // Memory V1 (plan hafiza-v2-ayar): a V1 project keeps 8a99127b4's section.
+  return useMemoryVersionNumber() === 2 ? <SleepFlowSectionV2 /> : <SleepFlowSectionV1 />;
+}
+
+function SleepFlowSectionV2(): JSX.Element {
+  // Same source as the header tracker: the bands of this machine's trigger, not a copy.
   const { data: sleep } = useSleep();
   const debtLevels = sleepRangeLabels(sleepThresholds(sleep));
 
@@ -51,20 +54,19 @@ export function SleepFlowSection(): JSX.Element {
       <p className="about-kicker">How sleep works</p>
       <h2 className="about-h2">It sleeps to remember — like REM, but for your project.</h2>
       <p className="about-section-lead">
-        Every session adds <em>sleep debt</em>. When it builds up, one command fans out to
-        parallel specialists that fold what changed back into the brain — then resets the meter.
+        New work raises the <em>sleep score</em>. When it reaches the trigger, one sleep agent
+        reviews what changed since the last sleep and folds it back into the brain, then resets the meter.
       </p>
 
       <FlowDiagram spec={SLEEP_FLOW_SPEC} />
 
       <div className="sleepf-cards">
         <article className="sleepf-card sleepf-card--debt">
-          <h3 className="sleepf-card-title">Debt accumulates across sessions</h3>
+          <h3 className="sleepf-card-title">The score counts unreviewed work</h3>
           <p className="sleepf-card-body">
-            Each session scores 0–10 — a weighted blend of the tokens it burned, the files it
-            changed, the tools it ran and the substance of what it said, log-compressed so one
-            marathon session can't swamp the scale. Those scores add to a running debt total that
-            crosses graduated thresholds, so consolidation urgency is never ambiguous.
+            Sessions, new memories, changed notes, your own words and checks that are due all add
+            to the score, and work a session already wrote down counts less. Every Mac reads the
+            same review mark, so work one Mac's sleep reviewed never counts on another.
           </p>
           <ul className="sleepf-debt">
             {debtLevels.map((d) => (
@@ -78,11 +80,11 @@ export function SleepFlowSection(): JSX.Element {
         </article>
 
         <article className="sleepf-card">
-          <h3 className="sleepf-card-title">Specialists run in parallel</h3>
+          <h3 className="sleepf-card-title">One agent, no questions</h3>
           <p className="sleepf-card-body">
-            <code className="sleepf-cmd">sleep start</code> pins the epoch, then the main agent
-            dispatches the specialists together in a single message — each updating a distinct
-            knowledge domain, never editing outside it.
+            <code className="sleepf-cmd">sleep start</code> writes a packet of what code found,
+            then one sleep agent reviews it section by section. It never asks you anything: what
+            needs you waits as an alert.
           </p>
           <ul className="sleepf-specialists">
             {SPECIALISTS.map((s) => (
@@ -91,7 +93,7 @@ export function SleepFlowSection(): JSX.Element {
                 <span
                   className={`sleepf-spec-badge${s.always ? ' sleepf-spec-badge--always' : ''}`}
                 >
-                  {s.always ? 'always fires' : 'conditional'}
+                  {s.always ? 'every sleep' : 'when needed'}
                 </span>
                 <span className="sleepf-spec-domain">{s.domain}</span>
               </li>
@@ -101,12 +103,11 @@ export function SleepFlowSection(): JSX.Element {
 
         <article className="sleepf-card sleepf-card--done">
           <h3 className="sleepf-card-title">
-            <code className="sleepf-cmd">sleep done</code> resets the debt
+            <code className="sleepf-cmd">sleep done</code> writes the review mark
           </h3>
           <p className="sleepf-card-body">
-            Their reports converge into one stitched summary of updated system knowledge. The main
-            agent calls <code className="sleepf-cmd">sleep done</code>, which records the
-            consolidation and resets the debt to zero — ready for the next cycle.
+            It records the checks that ran, the alerts raised and the brain commit the sleep
+            reviewed, so the score starts again from zero on every Mac.
           </p>
         </article>
       </div>

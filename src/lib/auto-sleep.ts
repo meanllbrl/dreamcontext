@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { dirname, join, relative, sep } from 'node:path';
 import { readActiveTaskSlug } from './bookmark-task-link.js';
 import { isSafeTaskSlug } from './task-backend/local.js';
 import {
@@ -9,13 +9,15 @@ import {
   type SleepState,
   type SleepThresholds,
 } from './sleep-consolidation.js';
-import { effectiveDebt } from './sleep-consolidation.js';
+import { resolveAutoSleep, SLEEP_BAND_SHARES, type BrainLocalState } from './setup-config.js';
 import {
-  readSetupConfig, readBrainLocal, isSleepSpecialist, effectiveSpecialist, type BrainLocalState,
-} from './setup-config.js';
-import { resolveMaxNewTasksPerCycle } from './sleep-settings.js';
-import { readManifest } from './manifest.js';
-import { agentBaselineSha, isCustomizedAgent } from './sleep-specialist-frontmatter.js';
+  deterministicId, loadFold, parseRecords, RECORDS_REL, type Fold, type LiveRecord, type RecordEvent, type ReviewMark,
+} from './records-store.js';
+import { readSleepRuns } from './usage-records.js';
+import { agentSessionId } from './session-id.js';
+import { readOwnerTurns } from './owner-words.js';
+import fg from './glob.js';
+import { readFrontmatter } from './frontmatter.js';
 
 /**
  * auto-sleep — the pure decisions behind running a consolidation in the
@@ -28,8 +30,7 @@ import { agentBaselineSha, isCustomizedAgent } from './sleep-specialist-frontmat
  * tasks not to touch, and reports them as deferred rather than silently
  * skipping them.
  *
- * Only sleep-tasks needs this list: sleep-state and sleep-product own file
- * domains that do not include `state/*.md`.
+ * The coordinator reads this list before it touches any task file.
  */
 
 /**
@@ -148,100 +149,584 @@ export function liveAutoSleepJob(contextRoot: string): AutoSleepSidecar | null {
   return isPidAlive(sidecar.pid) ? sidecar : null;
 }
 
-// ─── Consent = a fingerprint, not a boolean ──────────────────────────────────
+// ─── The sleep score (plan hafiza-yeni-yon D8, C7) ───────────────────────────
 
 /**
- * The envelope a user approves when they turn background sleep on.
- *
- * WHAT IS IN IT, and why each: the specialist model/effort map and the task cap
- * (a teammate can change these in the synced config — approving "sleep runs
- * itself" is not approving "…on whatever model somebody else picks"), the
- * trigger, and a per-agent customization digest (a hand-edited specialist is a
- * different program than the one that was approved).
- *
- * WHAT IS DELIBERATELY OUT: anything dreamcontext itself ships — the prompt
- * text, the agent bodies, the version. The user already delegated that trust to
- * `dreamcontext update`, and hashing it would pause background sleep silently
- * after every routine refresh, which trains people to re-approve without
- * looking. That is the failure mode a consent check exists to avoid.
+ * The weights of the sleep score, one named constant each, in the bench's signal units: fitted on
+ * 46 real sleep intervals of this brain and scaled so a replay of the last 15 days gives fewer
+ * sleeps than today's ladder (33 against 46). Source: eval/memory-bench/d8-weights.json.
  */
-/**
- * The roster the consent fingerprint is computed over, FROZEN in the order it
- * had when consent was first recorded. It is deliberately not `SLEEP_SPECIALISTS`:
- * retiring a specialist is a routine package refresh, and hashing the live list
- * would pause every approved background sleep on upgrade (the exact failure the
- * "what is deliberately out" rule above exists to prevent).
- *
- * A retired name keeps its slot and always hashes as an untouched, un-overridden,
- * installed agent (`digest: 'none'`), which is what it hashed as on virtually
- * every brain before it was retired. A brain that had customized or overridden
- * it sees consent go stale once, which is the safe direction.
- */
-const CONSENT_FINGERPRINT_ROSTER = [
-  'sleep-tasks',
-  'sleep-state',
-  'sleep-product',
-  'sleep-migration',
-  'sleep-federation',
-  'sleep-learn',
-] as const;
+/** Per session on this Mac since its last sleep with no live write of its own. */
+export const SCORE_W_SESSION_NO_WRITE = 3.24;
+/** Per session on this Mac since its last sleep that already wrote what it learned (a live record). */
+export const SCORE_W_SESSION_WROTE = 0.85;
+/** Per owner-words line since the review mark. */
+export const SCORE_W_OWNER_WORDS_LINE = 0.24;
+/** Per 1,000 brain-diff lines not in the reviewed commit tree. */
+export const SCORE_W_BRAIN_DIFF_KLINES = 48.03;
+/** Per due periodic check. */
+export const SCORE_W_DUE_CHECK = 25;
+/** The brain folders the diff signal counts (the memory parts, as the bench measured them). */
+export const SCORE_DIFF_DIRS = ['core', 'knowledge', 'state', 'theses', 'people'] as const;
 
-const RETIRED_FINGERPRINT_ENTRY = { model: null, effort: null, digest: 'none' } as const;
+/** A checklist item a sleep may run (D9): a `check` record or a thesis with `every`. */
+export interface SleepCheck {
+  id: string;
+  text: string;
+  /** `3d`, `12h`, `2w`, or `each` (every sleep). */
+  every: string;
+  lastCheckedAt?: string | null;
+  source: 'record' | 'thesis';
+}
 
-export function currentAutoSleepFingerprint(projectRoot: string): string {
-  try {
-    const config = readSetupConfig(projectRoot);
-    const local = readBrainLocal(projectRoot);
-    const manifest = readManifest(projectRoot);
+/** `every` as milliseconds: `each` is 0 (every sleep); an unreadable one is null. */
+export function everyMs(every: string | null | undefined): number | null {
+  if (!every) return null;
+  const e = every.trim().toLowerCase();
+  if (e === 'each') return 0;
+  const m = /^(\d{1,4})\s*(h|d|w)$/.exec(e);
+  if (!m) return null;
+  const n = Number(m[1]);
+  const unit = m[2] === 'h' ? 3_600_000 : m[2] === 'd' ? 86_400_000 : 7 * 86_400_000;
+  return n * unit;
+}
 
-    const specialists: Record<string, unknown> = {};
-    for (const name of CONSENT_FINGERPRINT_ROSTER) {
-      if (!isSleepSpecialist(name)) {
-        specialists[name] = RETIRED_FINGERPRINT_ENTRY;
-        continue;
-      }
-      const override = effectiveSpecialist(config?.sleep, name) ?? {};
-      const relPath = `.claude/agents/${name}.md`;
-      const installedPath = join(projectRoot, relPath);
-      // 'none' when the file is ours as installed; the canonical hash when a
-      // human edited it. SAME predicate `applySleepSpecialistOverrides` uses, so
-      // the two can never disagree about what counts as a customization.
-      let digest = 'none';
-      if (existsSync(installedPath)) {
-        const installed = readFileSync(installedPath, 'utf-8');
-        const baseline = manifest?.files[relPath]?.baselineSha;
-        if (isCustomizedAgent(installed, baseline)) digest = agentBaselineSha(installed);
-      } else {
-        digest = 'missing';
-      }
-      specialists[name] = { model: override.model ?? null, effort: override.effort ?? null, digest };
-    }
+/** Is the item due at `now` (D9): never checked, or `now - lastCheckedAt >= every`. `each` is always due. */
+export function isCheckDue(c: Pick<SleepCheck, 'every' | 'lastCheckedAt'>, now: Date): boolean {
+  const ms = everyMs(c.every);
+  if (ms === null) return false;
+  if (ms === 0) return true;
+  if (!c.lastCheckedAt) return true;
+  const last = Date.parse(c.lastCheckedAt);
+  if (Number.isNaN(last)) return true;
+  return now.getTime() - last >= ms;
+}
 
-    const payload = JSON.stringify({
-      specialists,
-      cap: resolveMaxNewTasksPerCycle(config?.sleep),
-      trigger: local?.autoSleep?.trigger ?? 'must-sleep',
-    });
-    return createHash('sha256').update(payload, 'utf-8').digest('hex');
-  } catch {
-    // A sentinel that compares unequal to any stored fingerprint. Failing to
-    // COMPUTE consent must read as "consent is stale" (auto-sleep pauses, the
-    // user is told), never as a crashed Stop hook or a silent approval.
-    return `unavailable-${Date.now()}`;
+/** The items due at `now`, oldest-checked first. */
+export function dueChecks(checks: readonly SleepCheck[], now: Date): SleepCheck[] {
+  return checks.filter((c) => isCheckDue(c, now))
+    .sort((a, b) => (a.lastCheckedAt ?? '').localeCompare(b.lastCheckedAt ?? '') || a.id.localeCompare(b.id));
+}
+
+/** The live `check` records of a fold, as checklist items. */
+export function checksOfFold(fold: Fold): SleepCheck[] {
+  const out: SleepCheck[] = [];
+  for (const r of fold.records.values()) {
+    if (r.kind !== 'check' || r.status !== 'live' || !r.every) continue;
+    out.push({ id: r.id, text: r.text, every: r.every, lastCheckedAt: r.lastCheckedAt ?? null, source: 'record' });
   }
+  return out;
+}
+
+/** What the score reads beyond the state and the fold: computed by {@link reviewSignals} (git, the ledger). */
+export interface ScoreSignals {
+  /** Event ids the synced review mark already covers; absent = judged by this Mac's last sleep time. */
+  reviewed?: ReadonlySet<string>;
+  /** Brain-diff lines (added + deleted) not in the reviewed commit tree. */
+  brainDiffLines?: number;
+  /** Owner-words lines since the review mark. */
+  ownerWords?: number;
+}
+
+export interface SleepScore {
+  score: number;
+  parts: {
+    sessions: number;
+    brainDiff: number;
+    ownerWords: number;
+    checks: number;
+  };
+}
+
+/** The events no review covers yet: not in the reviewed set, or (no set) newer than this Mac's last sleep. */
+export function unreviewedEvents(fold: Fold, state: Pick<SleepState, 'last_consolidated_at'>, reviewed?: ReadonlySet<string>): RecordEvent[] {
+  const since = state.last_consolidated_at ? Date.parse(state.last_consolidated_at) : NaN;
+  return fold.events.filter((e) => {
+    if (reviewed) return !reviewed.has(e.eid);
+    return Number.isNaN(since) || Date.parse(e.at) > since;
+  });
+}
+
+/** The sessions of this Mac since its last sleep (spawned ones carry nothing), split by whether they wrote. */
+export function sessionCounts(state: SleepState, fold: Fold): { noWrite: number; wrote: number } {
+  const wrote = new Set<string>();
+  for (const e of fold.events) {
+    if ((e.ev === 'write' || e.ev === 'confirm' || e.ev === 'supersede') && e.session && e.by !== 'sleep') wrote.add(e.session);
+  }
+  let noWrite = 0;
+  let w = 0;
+  for (const s of state.sessions ?? []) {
+    if (s.spawn) continue;
+    if (wrote.has(s.session_id)) w += 1; else noWrite += 1;
+  }
+  return { noWrite, wrote: w };
+}
+
+/**
+ * The sleep score (D8, C7): the work no sleep has reviewed yet. Pure.
+ *
+ * - sessions on this Mac since its own last sleep, counted (not their old 0-10 debt): one that
+ *   wrote a live record at {@link SCORE_W_SESSION_WROTE}, the rest at {@link SCORE_W_SESSION_NO_WRITE};
+ * - brain-diff lines not in the reviewed commit tree, per thousand;
+ * - owner-words lines since the mark, and due periodic checks.
+ */
+export function sleepScore(state: SleepState, fold: Fold, checks: readonly SleepCheck[], now: Date, signals: ScoreSignals = {}): SleepScore {
+  const c = sessionCounts(state, fold);
+  const sessions = c.noWrite * SCORE_W_SESSION_NO_WRITE + c.wrote * SCORE_W_SESSION_WROTE;
+  const brainDiff = (Math.max(0, signals.brainDiffLines ?? 0) / 1000) * SCORE_W_BRAIN_DIFF_KLINES;
+  const ownerWords = Math.max(0, signals.ownerWords ?? 0) * SCORE_W_OWNER_WORDS_LINE;
+  // `each` items ride every sleep and never call one by themselves: only periodic items count.
+  const due = dueChecks(checks, now).filter((x) => everyMs(x.every) !== 0).length;
+  const checksPart = due * SCORE_W_DUE_CHECK;
+  const parts = {
+    sessions: Math.round(sessions),
+    brainDiff: Math.round(brainDiff),
+    ownerWords: Math.round(ownerWords),
+    checks: Math.round(checksPart),
+  };
+  // The total is rounded once from the exact sum, so small parts that each round to 0 still add up.
+  return { score: Math.round(sessions + brainDiff + ownerWords + checksPart), parts };
+}
+
+// ─── What `sleep done` writes (D9, D10, D11, D21) ─────────────────────────────
+
+/**
+ * The start of the window a check is checked in, as a full ISO time: `every` windows counted from
+ * the epoch, so two Macs checking the same item in the same window name the same alert, and two
+ * windows of one day (12h, 6h) never do. `each` has no window: its occasion is the sleep run
+ * (`cycle`), so two sleeps that each find something leave two alerts.
+ */
+export function checkPeriodStart(every: string, now: Date, cycle?: string | null): string {
+  const ms = everyMs(every);
+  if (ms === 0) return cycle?.trim() || now.toISOString();
+  const step = ms && ms > 0 ? ms : 86_400_000;
+  return new Date(Math.floor(now.getTime() / step) * step).toISOString();
+}
+
+/** The id of the alert a check that found something raises (D9): one per item and window. */
+export function checkAlertId(checkId: string, every: string, now: Date, cycle?: string | null): string {
+  return `alert:check:${checkId}:${checkPeriodStart(every, now, cycle)}`;
+}
+
+/** A short stable hash of an alert's text (case and spacing ignored): its content part. */
+export function alertTextHash(text: string): string {
+  let h = 0x811c9dc5;
+  const t = text.trim().toLowerCase().replace(/\s+/g, ' ');
+  for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16).padStart(8, '0');
+}
+
+/** The family of a sleep's own alert (D11): the same text is one alert while it is open. */
+export function sleepAlertId(text: string): string {
+  return `alert:note:${alertTextHash(text)}`;
+}
+
+/** The families of the alerts that replace the owner questions (D21) and the other fixed purposes. */
+export const HELD_CLOSES_ALERT_ID = 'alert:held-closes';
+export const HELD_RULES_ALERT_ID = 'alert:held-rules';
+export const READY_TO_CLOSE_ALERT_ID = 'alert:ready-to-close';
+export const BRAIN_SYNC_ALERT_ID = 'alert:conflict:brain-sync';
+
+/** A coordinator alert whose purpose is the ready-to-close list: one open alert, updated in place. */
+export function alertFamilyOf(text: string): { family: string; mode: AlertOccasion } {
+  if (/^\s*ready to close\b/i.test(text)) return { family: READY_TO_CLOSE_ALERT_ID, mode: 'content' };
+  return { family: sleepAlertId(text), mode: 'generation' };
+}
+
+/**
+ * When a family comes back after he answered it:
+ * - `once`: never in that family again (a check's window: one alert per item and window);
+ * - `content`: only with different content (held rules, held closes, ready to close: the same
+ *   list he already answered is not asked again, a list with something new is);
+ * - `generation`: every later occasion is a new alert (a note, a brain-sync pause).
+ */
+export type AlertOccasion = 'once' | 'content' | 'generation';
+
+export interface AlertPlan { action: 'write' | 'update' | 'noop'; id: string }
+
+/**
+ * Where a sleep's alert goes (D11, D21; end review: single-use ids, alerts piling up). A family
+ * is an id prefix naming the alert's purpose; its members are the family id itself and every
+ * `<family>:…` or `<family>.<n>` id (older fixed ids included). While one member is open, the
+ * alert updates it (new text) or leaves it (same text): never a second open alert for one purpose.
+ * Once he answered, the occasion rule above says whether a new alert is written and under which id.
+ * Pure: the same fold gives the same id on every Mac.
+ */
+export function planSleepAlert(fold: Fold, family: string, text: string, mode: AlertOccasion): AlertPlan {
+  const t = text.trim();
+  const members: LiveRecord[] = [];
+  for (const r of fold.records.values()) {
+    if (r.kind !== 'alert') continue;
+    if (r.id === family || r.id.startsWith(`${family}:`) || r.id.startsWith(`${family}.`)) members.push(r);
+  }
+  const open = members.filter((r) => r.status === 'open').sort((a, b) => (a.writtenAt < b.writtenAt ? 1 : a.writtenAt > b.writtenAt ? -1 : a.id < b.id ? 1 : -1))[0];
+  if (open) return open.text.trim() === t ? { action: 'noop', id: open.id } : { action: 'update', id: open.id };
+  const base = mode === 'content' ? `${family}:${alertTextHash(t)}` : family;
+  if (!fold.records.has(base)) return { action: 'write', id: base };
+  if (mode !== 'generation') return { action: 'noop', id: base };
+  let n = 2;
+  while (fold.records.has(`${base}.${n}`)) n += 1;
+  return { action: 'write', id: `${base}.${n}` };
+}
+
+/** The source a sleep alert write carries: unique per id and text, so an update is never a retried no-op. */
+export function alertWriteSource(id: string, text: string): string {
+  return `sleep:${id}:${alertTextHash(text)}`;
+}
+
+/**
+ * Where `sleep check add` goes (D9; end review: a removed check must come back). The id is the
+ * text's deterministic id; a removed (superseded) one comes back as the next generation
+ * (`<id>.2`, `<id>.3`), the same on every Mac. A live one with another `every` is updated in place.
+ */
+export function planCheckAdd(fold: Fold, text: string, every: string): { action: 'write' | 'update' | 'noop'; id: string } {
+  const base = deterministicId('check', text);
+  const members = [...fold.records.values()].filter((r) => r.kind === 'check' && (r.id === base || r.id.startsWith(`${base}.`)));
+  const live = members.find((r) => r.status === 'live');
+  if (live) return live.every === every ? { action: 'noop', id: live.id } : { action: 'update', id: live.id };
+  if (!fold.records.has(base)) return { action: 'write', id: base };
+  let n = 2;
+  while (fold.records.has(`${base}.${n}`)) n += 1;
+  return { action: 'write', id: `${base}.${n}` };
+}
+
+/**
+ * The source every record write of one sleep cycle carries (end review: a rerun double-confirms).
+ * A cycle is "since the latest review mark": a sleep killed before `sleep done` leaves no mark, so
+ * its rerun has the same source, and the write door turns what the rerun writes again into a no-op
+ * (and a confirm into one the fold already counted). Null outside a sleep: a background sleep's
+ * session, or the session that opened the running sleep (the run ledger).
+ */
+export function sleepCycleSource(contextRoot: string, fold: Fold, env: NodeJS.ProcessEnv = process.env): string | null {
+  let inSleep = env.DREAMCONTEXT_AUTO_SLEEP === '1';
+  if (!inSleep) {
+    const sid = agentSessionId(env);
+    if (!sid) return null;
+    try {
+      const open = readSleepRuns(contextRoot).filter((r) => !r.endedAt).at(-1);
+      // A run left open by a killed sleep stops counting after a while: that chat is a chat again.
+      inSleep = !!open && open.session === sid && Date.now() - Date.parse(open.startedAt) < SLEEP_CYCLE_SOURCE_MS;
+    } catch { inSleep = false; }
+  }
+  return inSleep ? cycleSourceOf(fold) : null;
+}
+
+/** How long an open sleep run marks its session's writes as the cycle's (a background sleep stops at 40 minutes). */
+export const SLEEP_CYCLE_SOURCE_MS = 2 * 60 * 60 * 1000;
+
+/** The cycle source for the fold's latest review mark. */
+export function cycleSourceOf(fold: Pick<Fold, 'reviewed'>): string {
+  return `sleep-cycle:${fold.reviewed?.eid ?? 'first'}`;
+}
+
+/** A `--checked` value: `<id>` or `<id>::<what it found>`. */
+export function parseCheckedSpec(raw: string): { id: string; found: string | null } | null {
+  const i = raw.indexOf('::');
+  const id = (i < 0 ? raw : raw.slice(0, i)).trim();
+  if (!id || /\s/.test(id)) return null;
+  const found = i < 0 ? null : raw.slice(i + 2).trim() || null;
+  return { id, found };
+}
+
+/** One `checked` event per record check (theses carry `lastCheckedAt` in their own frontmatter). */
+export function checkedEvents(ids: readonly string[], at: string, eid: () => string, run?: string): RecordEvent[] {
+  return [...new Set(ids)].map((id) => ({ eid: eid(), id, ev: 'checked' as const, at, by: 'sleep', ...(run ? { run } : {}) }));
+}
+
+/**
+ * The review mark (D8): the brain commit this sleep reviewed, plus the events it saw that the
+ * commit does not hold (`reviewedEids`), so the next score on any Mac skips exactly what was seen.
+ * "Saw" is exact (end review: a mark must never cover what the coordinator never read):
+ * - with the packet's list (`shown`), the events the packet listed; the rest of a capped list and
+ *   what other chats wrote while the sleep ran stay unreviewed for the next sleep;
+ * - with no packet, the events up to the cycle's start (`epoch`; the close when there is none);
+ * - always, this cycle's own writes up to the close: `by: sleep`, this run's, or carrying this
+ *   cycle's source ({@link cycleSourceOf} of the fold before the mark).
+ * `commit` must be the commit the packet was built on (see `writeSleepRecords`), never a later one.
+ */
+export function reviewMarkEvent(o: {
+  fold: Fold;
+  commit: string;
+  at: string;
+  epoch: string | null;
+  eid: string;
+  run?: string;
+  atCommit: ReadonlySet<string> | null;
+  shown?: ReadonlySet<string> | null;
+  coordinator?: { sha?: string | null; model?: string | null; mac?: string | null };
+}): RecordEvent & { reviewedEids: string[]; coordinator?: { sha?: string | null; model?: string | null; mac?: string | null } } {
+  const close = Date.parse(o.at);
+  const epochMs = o.epoch ? Date.parse(o.epoch) : NaN;
+  const cut = Number.isNaN(epochMs) ? close : epochMs;
+  const cycle = cycleSourceOf(o.fold);
+  const own = (e: RecordEvent): boolean => !(Date.parse(e.at) > close)
+    && (e.by === 'sleep' || (!!o.run && e.run === o.run) || e.source === cycle);
+  const reviewedEids = o.fold.events
+    .filter((e) => e.ev !== 'reviewed' && !(o.atCommit?.has(e.eid))
+      && (own(e) || (o.shown ? o.shown.has(e.eid) : !(Date.parse(e.at) > cut))))
+    .map((e) => e.eid);
+  return {
+    eid: o.eid, id: 'review', ev: 'reviewed', at: o.at, by: 'sleep', commit: o.commit,
+    ...(o.run ? { run: o.run } : {}),
+    reviewedEids,
+    ...(o.coordinator ? { coordinator: o.coordinator } : {}),
+  };
+}
+
+/** The coordinator text and model of the previous review mark, for the "changed since" line. */
+export function previousCoordinator(fold: Fold): { sha?: string | null; model?: string | null } | null {
+  for (let i = fold.events.length - 1; i >= 0; i--) {
+    const e = fold.events[i]! as RecordEvent & { coordinator?: { sha?: string | null; model?: string | null } };
+    if (e.ev === 'reviewed' && e.coordinator) return e.coordinator;
+  }
+  return null;
+}
+
+/** The Macs (by their label on the review mark) whose sleep closed today. */
+export function macsThatSleptToday(fold: Fold, now: Date): string[] {
+  const day = now.toISOString().slice(0, 10);
+  const out = new Set<string>();
+  for (const e of fold.events) {
+    const mac = (e as RecordEvent & { coordinator?: { mac?: string | null } }).coordinator?.mac;
+    if (e.ev === 'reviewed' && e.at.slice(0, 10) === day && mac) out.add(mac);
+  }
+  return [...out].sort();
+}
+
+function gitOut(cwd: string, args: string[]): string | null {
+  try {
+    return execFileSync('git', args, { cwd, encoding: 'utf-8', timeout: 3_000, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16 * 1024 * 1024 });
+  } catch { return null; }
+}
+
+/** The record events the brain held at `commit` (its `core/records.jsonl` there), or null when git cannot say. */
+export function eidsAtCommit(contextRoot: string, commit: string): Set<string> | null {
+  if (!/^[0-9a-f]{7,64}$/i.test(commit)) return null;
+  const top = gitOut(contextRoot, ['rev-parse', '--show-toplevel'])?.trim();
+  if (!top) return null;
+  const rel = relative(top, join(contextRoot, RECORDS_REL)).split(sep).join('/');
+  if (rel.startsWith('..')) return null;
+  if (gitOut(contextRoot, ['cat-file', '-e', `${commit}^{commit}`]) === null) return null;
+  const text = gitOut(contextRoot, ['show', `${commit}:${rel}`]);
+  const out = new Set<string>();
+  if (text === null) return out; // the commit predates the store: it reviewed no event
+  for (const e of parseRecords(text.endsWith('\n') ? text : `${text}\n`).events) out.add(e.eid);
+  return out;
+}
+
+/** The ids every review mark of the fold names (the events a sleep saw that were not yet committed). */
+export function markedReviewedEids(fold: Fold): Set<string> {
+  const out = new Set<string>();
+  for (const e of fold.events) {
+    if (e.ev !== 'reviewed') continue;
+    const list = (e as RecordEvent & { reviewedEids?: unknown }).reviewedEids;
+    if (Array.isArray(list)) for (const x of list) if (typeof x === 'string') out.add(x);
+  }
+  return out;
+}
+
+/** Lines of a file, counted as the diff would add them (a binary or unreadable file counts nothing). */
+function fileLines(path: string): number {
+  try {
+    const st = lstatSync(path);
+    if (!st.isFile() || st.size > 8 * 1024 * 1024) return 0;
+    const text = readFileSync(path, 'utf-8');
+    if (text.includes('\u0000')) return 0;
+    if (!text) return 0;
+    return text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
+  } catch { return 0; }
+}
+
+/**
+ * Brain-diff lines not in the reviewed commit tree (D8): added plus deleted lines of the memory
+ * folders between the mark's commit and the working tree, plus the lines of new untracked files.
+ */
+export function brainDiffLinesSince(contextRoot: string, commit: string): number {
+  if (!/^[0-9a-f]{7,64}$/i.test(commit)) return 0;
+  const dirs = SCORE_DIFF_DIRS.filter((d) => existsSync(join(contextRoot, d)));
+  if (dirs.length === 0) return 0;
+  const num = gitOut(contextRoot, ['diff', '--relative', '--numstat', commit, '--', ...dirs]);
+  if (num === null) return 0;
+  let n = 0;
+  for (const l of num.split('\n')) {
+    const m = /^(\d+)\t(\d+)\t/.exec(l);
+    if (m) n += Number(m[1]) + Number(m[2]);
+  }
+  const untracked = gitOut(contextRoot, ['ls-files', '--others', '--exclude-standard', '--', ...dirs]);
+  for (const rel of (untracked ?? '').split('\n').map((x) => x.trim()).filter(Boolean)) n += fileLines(join(contextRoot, rel));
+  return n;
+}
+
+/**
+ * Every event any review mark covers (C4, end review r1+r2: no mark may undo another, whatever
+ * Mac wrote it, however the Macs are named): the union over all marks of the ids each names, plus
+ * the events held at EVERY mark's commit. Grouping by Mac is never trusted (two Macs can share a
+ * name, and a capped packet's mark can carry another Mac's commit).
+ *
+ * Cost (end review r3): the git calls do not grow with the number of sleeps. One
+ * `cat-file --batch-check` resolves every mark's commit, one `merge-base --independent` keeps
+ * only the tips (a commit another one contains adds nothing), then one `git show` per diverged
+ * tip, which is about one per Mac that has not pulled the others.
+ *
+ * A mark whose commit git does not know and that names no ids (from before the id lists) covers
+ * the events up to its own time. Null when no sleep has run yet.
+ */
+export function reviewedEventSet(contextRoot: string, fold: Fold): Set<string> | null {
+  if (fold.reviews.length === 0) return null;
+  const out = new Set<string>();
+  const commits = new Set<string>();
+  for (const r of fold.reviews) {
+    out.add(r.eid);
+    for (const x of r.reviewedEids ?? []) out.add(x);
+    if (/^[0-9a-f]{7,64}$/i.test(r.commit)) commits.add(r.commit);
+  }
+  const { full, tips } = commitTips(contextRoot, [...commits]);
+  const read = new Map<string, Set<string> | null>();
+  for (const c of tips) {
+    const at = eidsAtCommit(contextRoot, c);
+    read.set(c, at);
+    if (at) for (const e of at) out.add(e);
+  }
+  // A mark from before the id lists, whose commit git does not know: its time is the only bound left.
+  for (const r of fold.reviews) {
+    if (r.reviewedEids) continue;
+    const f = full.get(r.commit);
+    // A known commit that is no tip is contained in one that was read.
+    if (f && (read.has(f) ? read.get(f) !== null : true)) continue;
+    const at = Date.parse(r.at);
+    for (const e of fold.events) if (Date.parse(e.at) <= at) out.add(e.eid);
+  }
+  return out;
+}
+
+/**
+ * Every commit of `list` git knows, by its full id (`full`: the mark's spelling to the full id),
+ * and the ones no other of them contains (`tips`, full ids). Two git calls whatever the list's
+ * length; when the tip step fails, every known commit is its own tip, so nothing is lost.
+ */
+function commitTips(contextRoot: string, list: string[]): { full: Map<string, string>; tips: string[] } {
+  const full = new Map<string, string>();
+  if (list.length === 0) return { full, tips: [] };
+  const answer = gitIn(contextRoot, ['cat-file', '--batch-check=%(objectname) %(objecttype)'], list.map((c) => `${c}^{commit}`).join('\n') + '\n');
+  if (answer === null) return { full, tips: [] };
+  const lines = answer.split('\n');
+  list.forEach((c, i) => {
+    const m = /^([0-9a-f]{40,64}) commit$/.exec((lines[i] ?? '').trim());
+    if (m) full.set(c, m[1]!);
+  });
+  const known = [...new Set(full.values())];
+  if (known.length <= 1) return { full, tips: known };
+  const tips = gitOut(contextRoot, ['merge-base', '--independent', ...known]);
+  const parsed = tips ? tips.split('\n').map((x) => x.trim()).filter((x) => known.includes(x)) : [];
+  return { full, tips: parsed.length > 0 ? parsed : known };
+}
+
+/** `git` with `input` on stdin; null when it fails. */
+function gitIn(cwd: string, args: string[], input: string): string | null {
+  try {
+    return execFileSync('git', args, { cwd, input, encoding: 'utf-8', timeout: 3_000, stdio: ['pipe', 'pipe', 'ignore'], maxBuffer: 16 * 1024 * 1024 });
+  } catch { return null; }
+}
+
+/**
+ * The signals the score reads from outside the state (D8): which events the review marks cover
+ * ({@link reviewedEventSet}), the brain-diff lines not in the latest mark's commit tree, and the
+ * owner-words lines since it. Never throws: what cannot be read counts as nothing.
+ */
+export function reviewSignals(contextRoot: string, fold: Fold, state: Pick<SleepState, 'last_consolidated_at'>, opts: { home?: string } = {}): ScoreSignals {
+  const out: ScoreSignals = {};
+  const mark = fold.reviewed;
+  if (mark) {
+    try { out.reviewed = reviewedEventSet(contextRoot, fold) ?? undefined; } catch { out.reviewed = new Set([mark.eid]); }
+    try { out.brainDiffLines = brainDiffLinesSince(contextRoot, mark.commit); } catch { out.brainDiffLines = 0; }
+  }
+  try {
+    const since = mark?.at ?? state.last_consolidated_at ?? undefined;
+    out.ownerWords = readOwnerTurns({ ...(opts.home ? { home: opts.home } : {}), vault: dirname(contextRoot), ...(since ? { since } : {}) })
+      .filter((t) => !t.relay_of).length;
+  } catch { out.ownerWords = 0; }
+  return out;
+}
+
+/** A frontmatter time as ISO: YAML may hand a timestamp back as a Date. */
+export function isoOf(v: unknown): string | null {
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString();
+  return typeof v === 'string' && v.trim() ? v.trim() : null;
+}
+
+/** Every checklist item of the brain: live `check` records and theses with `every` (D9). Never throws. */
+export function readSleepChecks(contextRoot: string, fold: Fold): SleepCheck[] {
+  const out = checksOfFold(fold);
+  // The theses' frontmatter only (the hot path never loads the thesis store and its links).
+  try {
+    const dir = join(contextRoot, 'theses');
+    if (existsSync(dir) && !lstatSync(dir).isSymbolicLink()) {
+      for (const file of fg.sync('*.md', { cwd: dir, absolute: true, followSymbolicLinks: false }).sort()) {
+        try {
+          const { data } = readFrontmatter<Record<string, unknown>>(file);
+          const status = String(data.status ?? '');
+          if (typeof data.every !== 'string' || !data.every.trim() || ['validated', 'invalidated', 'retired'].includes(status)) continue;
+          const slug = file.split(/[\\/]/).pop()!.replace(/\.md$/, '');
+          out.push({
+            id: `thesis:${slug}`,
+            text: typeof data.claim === 'string' && data.claim.trim() ? data.claim.trim() : slug,
+            every: data.every.trim(),
+            lastCheckedAt: isoOf(data.lastCheckedAt),
+            source: 'thesis',
+          });
+        } catch { /* an unreadable thesis is skipped */ }
+      }
+    }
+  } catch { /* no theses */ }
+  return out;
+}
+
+/** The score as every screen shows it (D8): the state, the fold and the signals read from disk. Never throws. */
+export function currentSleepScore(contextRoot: string, state: SleepState, now: Date = new Date(), opts: { home?: string } = {}): SleepScore {
+  try {
+    const { fold } = loadFold(contextRoot);
+    return sleepScore(state, fold, readSleepChecks(contextRoot, fold), now, reviewSignals(contextRoot, fold, state, opts));
+  } catch {
+    const sessions = Math.round((state.sessions ?? []).filter((x) => !x.spawn).length * SCORE_W_SESSION_NO_WRITE);
+    return { score: sessions, parts: { sessions, brainDiff: 0, ownerWords: 0, checks: 0 } };
+  }
+}
+
+/**
+ * The display bands of the sleep bar (D8), derived from the trigger at today's ratios: never a
+ * separate setting. Shaped as the old debt ladder so every screen levels on it unchanged.
+ */
+export function sleepBands(trigger: number): SleepThresholds {
+  return {
+    drowsy: Math.max(1, Math.round(trigger * SLEEP_BAND_SHARES.drowsy)),
+    sleepy: Math.max(2, Math.round(trigger * SLEEP_BAND_SHARES.sleepy)),
+    mustSleep: trigger,
+    deepAuthority: Math.round(trigger * 1.5),
+    cooldownOverride: trigger * 2,
+  };
+}
+
+/**
+ * Retired with the approval step (D8): background sleep needs no consent, so there is no
+ * fingerprint to compare. Kept as a constant so an older caller still compiles.
+ */
+export function currentAutoSleepFingerprint(_projectRoot: string): string {
+  return 'none';
 }
 
 // ─── C1: should a Stop hook start one? ───────────────────────────────────────
 
 export type AutoSleepRefusal =
   | 'disabled' | 'below-trigger' | 'cooldown' | 'sleep-in-progress'
-  | 'already-running' | 'consent-stale' | 'nested';
+  | 'already-running' | 'nested';
 
 export interface AutoSleepDecision {
   start: boolean;
   reason: AutoSleepRefusal | 'start';
   /** A line the hook/CLI can show verbatim. */
   detail: string;
+  /** The score the decision read. */
+  score?: number;
 }
 
 export interface ShouldStartAutoSleepInput {
@@ -250,63 +735,57 @@ export interface ShouldStartAutoSleepInput {
   local: BrainLocalState | null;
   thresholds: SleepThresholds;
   nowMs: number;
-  /** The fingerprint as it is RIGHT NOW; injected so this stays pure/testable. */
-  currentFingerprint: string;
+  /** Retired (no approval step since D8); read and ignored. */
+  currentFingerprint?: string;
   /** True inside an auto-sleep session's own hooks — must never chain a second. */
   nested?: boolean;
+  /** The score, when the caller has it (tests); otherwise read with {@link currentSleepScore}. */
+  score?: number;
 }
 
 /**
- * Every condition that must hold before a Stop hook may dispatch a background
- * consolidation. Pure: the caller does the disk reads and passes them in.
+ * Every condition that must hold before a Stop hook may start a background sleep (D8): the
+ * setting is on (on by default), the score reached the trigger, no cooldown, no sleep running.
  *
  * Order matters for the MESSAGE, not the logic — the first refusal returned is
  * the one a user is shown, so the cheapest and most likely ("it's off") comes
  * first and the subtle ones come last.
  */
 export function shouldStartAutoSleep(input: ShouldStartAutoSleepInput): AutoSleepDecision {
-  const { contextRoot, state, local, thresholds, nowMs, currentFingerprint } = input;
+  const { contextRoot, state, local, nowMs } = input;
 
   if (input.nested) {
     return { start: false, reason: 'nested', detail: 'This session IS a background sleep — never chain another.' };
   }
-  if (!local?.autoSleep?.enabled) {
+  const setting = resolveAutoSleep(local);
+  if (!setting.enabled) {
     return { start: false, reason: 'disabled', detail: 'Background sleep is off for this machine.' };
   }
 
-  const trigger = local.autoSleep.trigger === 'sleepy' ? thresholds.sleepy : thresholds.mustSleep;
-  const debt = effectiveDebt(state).effective;
-  if (debt < trigger) {
-    return { start: false, reason: 'below-trigger', detail: `Debt ${debt} is below the ${local.autoSleep.trigger} trigger (${trigger}).` };
+  const trigger = setting.trigger;
+  const score = input.score ?? currentSleepScore(contextRoot, state, new Date(nowMs)).score;
+  if (score < trigger) {
+    return { start: false, reason: 'below-trigger', detail: `Sleep score ${score} is below the trigger (${trigger}).`, score };
   }
 
-  // The cooldown's own override (debt ≥ 2× Must Sleep) is honoured here exactly
-  // as it is for directives — a genuinely enormous burst is never held.
-  const cooldown = inspectSleepCooldown(state, nowMs, debt, thresholds);
+  // The cooldown's own override (score ≥ 2× the trigger) is honoured exactly as before: a
+  // genuinely enormous burst is never held.
+  const cooldown = inspectSleepCooldown(state, nowMs, score, sleepBands(trigger));
   if (cooldown.active) {
-    return { start: false, reason: 'cooldown', detail: 'A consolidation completed recently — cooling down.' };
+    return { start: false, reason: 'cooldown', detail: 'A consolidation completed recently — cooling down.', score };
   }
 
   // A live sleep of ANY kind (someone's interactive cycle, or a background one)
   // owns the brain. Liveness-aware: see `inspectSleepLockLive`.
   const lock = inspectSleepLockLive(contextRoot, state, nowMs);
   if (lock.locked && !lock.stale) {
-    return { start: false, reason: 'sleep-in-progress', detail: `A consolidation is already running (started ${lock.startedAt}).` };
+    return { start: false, reason: 'sleep-in-progress', detail: `A consolidation is already running (started ${lock.startedAt}).`, score };
   }
   if (liveAutoSleepJob(contextRoot)) {
-    return { start: false, reason: 'already-running', detail: 'A background sleep is already running.' };
+    return { start: false, reason: 'already-running', detail: 'A background sleep is already running.', score };
   }
 
-  if (local.autoSleep.approvedFingerprint !== currentFingerprint) {
-    return {
-      start: false,
-      reason: 'consent-stale',
-      detail: 'Background sleep is paused — the settings changed since you approved it. '
-        + 'Review and re-enable in Settings › Sleep or with `dreamcontext sleep auto on`.',
-    };
-  }
-
-  return { start: true, reason: 'start', detail: `Debt ${debt} reached the ${local.autoSleep.trigger} trigger (${trigger}).` };
+  return { start: true, reason: 'start', detail: `Sleep score ${score} reached the trigger (${trigger}).`, score };
 }
 
 /**

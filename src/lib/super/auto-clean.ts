@@ -115,12 +115,11 @@ export async function freeBytes(path: string): Promise<number | null> {
 
 const gb = (b: number) => `${(b / 1024 ** 3).toFixed(1)} GB`;
 
-export function autoCleanLine(s: SweepResult, plan: SweepPlan, b: BranchPruneResult | null): string {
+export function autoCleanLine(s: SweepResult, plan: SweepPlan, b: BranchPruneResult | null, scratchFolders = 0): string {
   const gone = new Set(s.removed);
-  const folders = (i: SweepPlan['items'][number]) => i.category === 'test-tmp' || i.category === 'run-scratch';
-  const removedWt = plan.items.filter((i) => i.category !== 'build-output' && !folders(i) && gone.has(i.path)).length;
+  const removedWt = plan.items.filter((i) => i.category !== 'build-output' && i.category !== 'test-tmp' && gone.has(i.path)).length;
   const stripped = plan.items.filter((i) => i.category === 'build-output' && gone.has(i.path)).length;
-  const tmpCount = plan.items.filter(folders).reduce((n, i) => n + (i.remove ?? []).filter((p) => gone.has(p)).length, 0);
+  const tmpCount = plan.items.filter((i) => i.category === 'test-tmp').reduce((n, i) => n + (i.remove ?? []).filter((p) => gone.has(p)).length, 0) + scratchFolders;
   const parts = [`${gb(s.bytesFreed)} freed`, `${removedWt} worktrees removed`, `${stripped} build outputs stripped`, `${tmpCount} temp folders`];
   if (b) parts.push(`${b.deleted.length} branches deleted (${b.backedUp.length} bundled first)`);
   const failed = s.failed.length + (b?.failed.length ?? 0);
@@ -155,9 +154,7 @@ export async function autoCleanRound(o: AutoCleanDeps): Promise<AutoCleanRecord 
     const sweep = await applySweep(plan, (await take()).guards, { contextRoot: o.contextRoot, home, now: o.now });
     // Run scratch: listed and checked against running processes right before it goes (review r1).
     const scratchGone = await removeIdleScratch(home, tmp, o.now);
-    sweep.removed.push(...scratchGone.removed);
     sweep.bytesFreed += scratchGone.bytes;
-    plan.items.push({ category: 'run-scratch', path: runScratchRoot(tmp), bytes: scratchGone.bytes, why: 'run scratch', remove: scratchGone.removed, count: scratchGone.removed.length });
     // Branches: every linked repo of this Mac, and every repo a swept worktree belonged to.
     const repos = new Set<string>(Object.values(readLinkedRepoRegistry(home)));
     for (const i of plan.items) if (i.repo) repos.add(i.repo);
@@ -169,7 +166,7 @@ export async function autoCleanRound(o: AutoCleanDeps): Promise<AutoCleanRecord 
     }
     const freeAfter = await freeBytes(home);
     const rec: AutoCleanRecord = {
-      at: o.now ?? Date.now(), trigger: o.trigger ?? 'manual', line: autoCleanLine(sweep, plan, branches),
+      at: o.now ?? Date.now(), trigger: o.trigger ?? 'manual', line: autoCleanLine(sweep, plan, branches, scratchGone.removed.length),
       bytesFreed: sweep.bytesFreed, freeBefore, freeAfter,
     };
     await writeRecord(home, rec);

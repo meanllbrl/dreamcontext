@@ -138,6 +138,26 @@ export async function handleThesesList(
 }
 
 /**
+ * GET /api/theses/summary → `{ enabled, open, total }`: what the rail needs (the learning layer's
+ * on/off tag) without every thesis and its evidence (plan yeniden-indirme-kok C3, 527 KB before).
+ */
+export async function handleThesesSummary(
+  req: IncomingMessage,
+  res: ServerResponse,
+  _params: Record<string, string>,
+  contextRoot: string,
+): Promise<void> {
+  try {
+    const config = readSetupConfig(dirname(contextRoot));
+    const theses = listTheses(contextRoot);
+    sendJson(res, 200, { enabled: isLearningEnabled(config), open: theses.filter((t) => t.status === 'open').length, total: theses.length }, req);
+  } catch (err) {
+    console.error('[theses] summary failed:', err);
+    sendError(res, 500, 'list_failed', 'Failed to read theses.');
+  }
+}
+
+/**
  * POST /api/theses — create a thesis. Body:
  *   { claim (required), kind?, predictions?, insights?, objectives?, related_tasks?, open?, created_by? }
  * `open: true` without ≥1 prediction throws (draft→open hard gate).

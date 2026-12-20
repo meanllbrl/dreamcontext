@@ -15,7 +15,7 @@ import { findStepOf, locateMatches } from './findInChat';
 const FIND_HIGHLIGHT = 'dc-find';
 const FIND_CURRENT_HIGHLIGHT = 'dc-find-current';
 
-/** Typed locally, as in `useSpokenHighlight.ts`: this project's `lib.dom` does not declare it. */
+/** Typed locally, as elsewhere: this project's `lib.dom` does not declare it. */
 interface HighlightRegistry {
   set(name: string, highlight: unknown): void;
   delete(name: string): void;

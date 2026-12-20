@@ -1,0 +1,782 @@
+/*
+ * The phone chat in glass (plan pwa-liquid-glass lane B, pwa-04): the header over the transcript,
+ * the info sheet and Shared, the sticky day chip, the own bubble's time and tick, the voice
+ * bubble, the one-row composer with hold-to-record, and the full-screen viewer. Every rule is
+ * scoped under body[data-phone-glass] (C1): at the desktop nothing here matches. Tokens only.
+ */
+
+/* ─── The header: glass over the transcript, no border, no Mac head ─── */
+body[data-phone-glass] .agent-surface[data-mobile] .pg-nav-header { flex: 0 0 auto; }
+/* The Mac head is only the glass header's holder here: no bar, no border, no fixed height. */
+body[data-phone-glass] .agent-surface[data-mobile] .agent-overlay-head {
+  display: block;
+  height: auto;
+  padding: 0;
+  border-bottom: 0;
+  background: none;
+}
+body[data-phone-glass] .agent-surface[data-mobile] .agent-overlay-head[hidden] { display: none; }
+/* A notice under the header (the bag note): inset like the home's notices, never edge to edge. */
+body[data-phone-glass] .pg-bag-note { flex: 0 0 auto; align-self: stretch; box-sizing: border-box; width: calc(100% - 24px); min-width: 0; margin: 0 12px 8px; }
+body[data-phone-glass] .pg-bag-note .pg-notice { min-width: 0; max-width: 100%; box-sizing: border-box; padding: 2px 8px; gap: 6px; }
+body[data-phone-glass] .pg-bag-note .pg-notice-i { width: 26px; height: 26px; }
+body[data-phone-glass] .pg-bag-note .pg-notice-details {
+  border: 0; background: none; color: var(--pg-primary-ink); font: 500 13px var(--font-family-text);
+  min-height: 44px; padding: 0 4px;
+}
+body[data-phone-glass] .pg-bag-note .pg-notice-t small { padding-bottom: 6px; }
+
+/* ─── Sticky day chip (D15) ─── */
+body[data-phone-glass] .pg-day-chip {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  margin: 10px 0 6px;
+  pointer-events: none;
+}
+/* Only the newest day's chip sticks: all chips share one parent, so several sticky ones would pile up. */
+body[data-phone-glass] .pg-day-chip--current { position: sticky; top: 6px; z-index: 2; }
+/* Stuck and at rest it fades away (ChatPane dayChipOnScroll): it never sits on a message's text. */
+body[data-phone-glass] .pg-day-chip--current span { transition: opacity var(--pg-dur-base) var(--pg-ease); }
+body[data-phone-glass] .pg-day-chip--current[data-rest] span { opacity: 0; transition-duration: var(--pg-dur-slow); }
+body[data-phone-glass] .pg-day-chip span {
+  padding: 4px 12px;
+  border-radius: var(--radius-full);
+  /* Near-opaque, not the thin glass: the chip rides over message text, and a see-through one reads as overlap. */
+  background: var(--pg-glass-fade);
+  backdrop-filter: var(--pg-glass-filter);
+  -webkit-backdrop-filter: var(--pg-glass-filter);
+  box-shadow: var(--pg-edge-shadow);
+  color: var(--pg-ink-muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+/* ─── The own bubble: tinted, its time and tick inside bottom right ─── */
+body[data-phone-glass] .chat-msg-user-bubble {
+  background: var(--pg-bubble-own);
+  border-radius: 20px 20px 6px 20px;
+}
+body[data-phone-glass] .pg-bubble-meta {
+  float: right;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin: 6px 0 -4px 10px;
+  color: var(--pg-ink-faint);
+  font-size: 11px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+}
+body[data-phone-glass] .pg-bubble-meta svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: var(--pg-primary);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* On its way: the clock is quiet ink, never the sent tick's colour. */
+body[data-phone-glass] .pg-bubble-meta[data-sending] svg { stroke: var(--pg-ink-faint); stroke-width: 1.6; }
+
+/* ─── Voice bubble (D16) ─── */
+body[data-phone-glass] .pg-voice-bubble {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 220px;
+  max-width: 280px;
+}
+body[data-phone-glass] .pg-voice-play {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--pg-primary);
+  color: var(--pg-on-primary);
+  cursor: pointer;
+}
+body[data-phone-glass] .pg-voice-play svg { width: 18px; height: 18px; fill: currentColor; }
+body[data-phone-glass] .pg-voice-wave { flex: 1; min-width: 0; height: 26px; display: flex; align-items: center; gap: 2px; }
+body[data-phone-glass] .pg-voice-wave i { flex: 1; min-height: 3px; border-radius: 2px; background: var(--pg-ink-faint); }
+body[data-phone-glass] .pg-voice-wave i[data-on] { background: var(--pg-primary); }
+body[data-phone-glass] .pg-voice-len { flex: none; color: var(--pg-ink-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+body[data-phone-glass] .pg-voice-speed { flex: none; min-width: 36px; height: 24px; padding: 0 8px; border: 0; border-radius: 12px; background: color-mix(in srgb, var(--pg-ink-faint) 30%, transparent); color: var(--pg-ink-muted); font: inherit; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
+body[data-phone-glass] .pg-voice-bubble .pg-bubble-meta { margin: 0 0 0 auto; }
+body[data-phone-glass] .pg-voice-bubble audio { display: none; }
+body[data-phone-glass] .pg-voice-row { flex: 1 1 100%; display: flex; align-items: center; gap: 10px; min-width: 0; }
+/* The words under the audio: what the agent read. */
+body[data-phone-glass] .pg-voice-text { flex: 1 1 100%; margin: 2px 0 0; color: var(--pg-ink); font-size: 15px; line-height: 21px; white-space: pre-wrap; overflow-wrap: anywhere; }
+body[data-phone-glass] .pg-voice-pending { color: var(--pg-ink-muted); font-size: 14px; }
+body[data-phone-glass] .pg-voice-bubble .pg-rec-recovered { flex: 1 1 100%; justify-content: flex-end; padding: 0; }
+/* An agent's spoken answer (a dream-voice block, owner 2026-12-12): the same voice bubble on the
+   answer's side, the answer's surface, its tail bottom left. */
+body[data-phone-glass] .pg-voice-bubble--agent {
+  max-width: 300px;
+  padding: 10px 14px;
+  border-radius: 20px 20px 20px 6px;
+  background: var(--pg-surface);
+  box-shadow: inset 0 0 0 0.5px var(--pg-glass-line);
+}
+body[data-phone-glass] .pg-voice-bubble--agent .chat-voice-title { color: var(--pg-ink); font-size: 14px; }
+body[data-phone-glass] .pg-voice-bubble--agent .chat-voice-text { color: var(--pg-ink); font-size: 15px; line-height: 21px; }
+body[data-phone-glass] .pg-voice-bubble--agent .chat-voice-more { color: var(--pg-primary); font-size: 14px; }
+
+/* ─── The composer: the wide card (owner 2026-12-05) ───
+   The text spans the card; the buttons sit on their own row under it (clip left; Stop, mic or
+   send right), so no button ever eats the text's width. Attachments stay chips inside the text.
+   ONE box on the phone: a chat's (`.agent-surface[data-mobile]`) and the same Composer outside a
+   chat (`[data-phone-cmp]`: the Threads thread and channel boxes) take the same rules. */
+body[data-phone-glass] .agent-surface[data-mobile] .chat-cmp,
+body[data-phone-glass] [data-phone-cmp] .chat-cmp { padding: 6px 10px calc(env(safe-area-inset-bottom, 0px) + 8px); background: transparent; }
+/* The keyboard is up: no bottom gap at all, the card's edge IS the visible area's edge.
+   On an iPhone (iOS 26+, checked in the simulator with the app on the Home Screen) the visible
+   area ends on top of Safari's form bar (the floating ^ v ✓ pill), not on the keys, and that bar
+   leaves ~10 px of its own above it: any padding here stacked on top of that and read as a grey
+   strip (the card's shadow on it). The bar itself is iOS's: a web page cannot remove it (a
+   textarea and a contenteditable both get it). Owner, 2026-12-11: "klavye ile test arası mesafe var". */
+body[data-phone-glass] .window-chrome[data-keyboard='true'] .agent-surface[data-mobile] .chat-cmp,
+body[data-phone-glass] .window-chrome[data-keyboard='true'] [data-phone-cmp] .chat-cmp { padding-bottom: 0; }
+/* The keyboard is closing (`body[data-kb-closing]`, useAppViewport): the window takes its
+   keyboard-down size in one write and the card slides down to it by transform, so the gap under
+   the card is back at once, inside that slide (owner 2026-12-11, "küt diye değil"). Never a
+   transition on the padding: it resized the list under it every frame (owner 2026-12-19,
+   "kapanış takılıyor"). */
+body[data-phone-glass][data-kb-closing] .window-chrome .agent-surface[data-mobile] .chat-cmp,
+body[data-phone-glass][data-kb-closing] .window-chrome [data-phone-cmp] .chat-cmp {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
+}
+/* With no room under it, the card's drop shadow would be cut flat at the window's edge: keep only
+   its edge lines while the keyboard is up. */
+body[data-phone-glass] .window-chrome[data-keyboard='true'] .agent-surface[data-mobile] .chat-cmp-card,
+body[data-phone-glass] .window-chrome[data-keyboard='true'] [data-phone-cmp] .chat-cmp-card,
+body[data-phone-glass] .window-chrome[data-keyboard='true'] .agent-surface[data-mobile] .chat-cmp-card:focus-within,
+body[data-phone-glass] .window-chrome[data-keyboard='true'] [data-phone-cmp] .chat-cmp-card:focus-within {
+  box-shadow: inset 0 1px 0 var(--pg-glass-edge), inset 0 0 0 0.5px var(--pg-glass-line);
+}
+body[data-phone-glass] .chat-cmp-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 4px;
+  border: 0;
+  border-radius: 26px;
+  background: var(--pg-surface);
+  backdrop-filter: var(--pg-glass-filter);
+  -webkit-backdrop-filter: var(--pg-glass-filter);
+  box-shadow: var(--pg-edge-shadow);
+  /* The recorder's lock rail rises above the card. */
+  overflow: visible;
+}
+body[data-phone-glass] .chat-cmp-card:focus-within { box-shadow: var(--pg-edge-shadow); }
+body[data-phone-glass] .chat-cmp-card > .chat-cmp-handle { display: none; }
+body[data-phone-glass] .chat-cmp-card > .chat-cmp-body { flex: 1 1 auto; min-width: 0; padding: 2px 10px 0; gap: 4px; }
+body[data-phone-glass] .chat-cmp-card > .chat-cmp-toolbar { gap: 6px; padding: 0; min-height: 40px; }
+body[data-phone-glass] .chat-cmp-card .chat-cmp-right { gap: 8px; }
+body[data-phone-glass] .chat-cmp-card .chat-cmp-modetrigger,
+body[data-phone-glass] .chat-cmp-card .chat-cmp-perm-wrap,
+body[data-phone-glass] .chat-cmp-card .chat-cmp-model-wrap > .chat-cmp-modeltrigger,
+body[data-phone-glass] .chat-cmp-card .chat-cmp-usagebtn,
+body[data-phone-glass] .chat-cmp-card .pin-inline,
+body[data-phone-glass] .chat-cmp-card [data-testid='chat-cmp-browser'],
+body[data-phone-glass] .chat-cmp-card .chat-cmp-micsplit-caret,
+body[data-phone-glass] .chat-cmp-card .chat-cmp-compact-btn { display: none; }
+body[data-phone-glass] .chat-cmp-card .chat-cmp-iconbtn,
+body[data-phone-glass] .chat-cmp-card .chat-cmp-send {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-full);
+}
+body[data-phone-glass] .chat-cmp-card .chat-cmp-photobtn svg { width: 20px; height: 20px; }
+body[data-phone-glass] .chat-cmp-card .chat-cmp-send.is-enabled { background: var(--pg-primary); color: var(--pg-on-primary); }
+/* The mic is the one filled button while the field is empty. */
+body[data-phone-glass] .chat-cmp-card .chat-cmp-mic { background: var(--pg-primary); color: var(--pg-on-primary); }
+body[data-phone-glass] .chat-cmp-card .chat-cmp-mic:disabled { background: var(--pg-fill); color: var(--pg-ink-faint); }
+body[data-phone-glass] .chat-cmp-card .chat-cmp-input,
+body[data-phone-glass] .chat-cmp-card .chat-cmp-hl { font-size: 16px; line-height: 22px; padding-top: 9px; padding-bottom: 6px; }
+/* The mic is ALWAYS there (owner 2026-12-08: "text yazsam bile ... yanına ses kaydı alabilmeliyim"):
+   something to send in the field (words, a photo, a file) adds the send arrow beside it, which takes the
+   fill; the mic steps down to a plain disc. An empty field: the mic alone (a non-stop send is hidden). */
+body[data-phone-glass] .chat-cmp-card[data-glass-text='1'] .chat-cmp-mic:not(.is-recording):not(:disabled) { background: var(--pg-fill); color: var(--pg-ink); }
+body[data-phone-glass] .chat-cmp-card[data-glass-text='0'] .chat-cmp-send:not(.is-stop):not(.pg-rec-send) { display: none; }
+/* Stop: a small red pill in the button row, never a second disc beside the text. */
+body[data-phone-glass] .chat-cmp-card .chat-cmp-send.is-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  background: color-mix(in srgb, var(--pg-danger) 16%, transparent);
+  /* The ink token, not the swatch: the swatch as text fails 4.5:1 on its own tint in light. */
+  color: var(--color-error-ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+body[data-phone-glass] .chat-cmp-card .chat-cmp-send.is-stop > [aria-hidden] { font-size: 9px; line-height: 1; }
+body[data-phone-glass] .chat-cmp-photo-meta { padding: 0 2px 2px; }
+
+/* ─── The recorder (PhoneRecorder.tsx): drawn over the card the moment the mic is pressed ─── */
+/* What it covers is hidden, not just overlaid (the glass is see-through); the mic stays in the
+   tree, it holds the finger's pointer. A folded card (scrolled up) still makes room for it.
+   The card says the recorder is up (`data-rec`, `data-rec-link`, Composer.tsx): NEVER
+   `:has(.pg-rec)` here. Those :has() rules made the engine restyle the whole document on
+   every DOM change anywhere in the app, phone or not (a Super switch: 4 x 1600 elements). */
+body[data-phone-glass] .chat-cmp-card[data-rec] { min-height: 100px; }
+/* A streamed take's line under the clock needs its own 22 px: the recorder is drawn over the
+   card, so the card grows, or the line is squeezed under the buttons. */
+body[data-phone-glass] .chat-cmp-card[data-rec-link] { min-height: 122px; }
+body[data-phone-glass] .chat-cmp-card[data-rec] > .chat-cmp-body,
+body[data-phone-glass] .chat-cmp-card[data-rec] .chat-cmp-toolbar > :not(.chat-cmp-right),
+body[data-phone-glass] .chat-cmp-card[data-rec] .chat-cmp-right > :not(.pg-rec) { opacity: 0; }
+/* A slide on the mic is the lock and cancel gesture, never a scroll (a scroll fires pointercancel). */
+body[data-phone-glass] .chat-cmp-card .chat-cmp-mic { touch-action: none; }
+/* While the recorder is up the finger sits on it (or on the text under it), not on the mic: nothing in
+   the card may start an iOS text selection, copy callout or loupe. The field's own text is selectable
+   again the moment the recorder closes. */
+body[data-phone-glass] .chat-cmp-card[data-rec],
+body[data-phone-glass] .chat-cmp-card[data-rec] *,
+body[data-phone-glass] .pg-rec,
+body[data-phone-glass] .pg-rec * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+body[data-phone-glass] .pg-rec {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  min-height: 92px;
+  padding: 10px 4px 4px 14px;
+  border-radius: 26px;
+  background: var(--pg-surface);
+  backdrop-filter: var(--pg-glass-filter);
+  -webkit-backdrop-filter: var(--pg-glass-filter);
+  box-shadow: var(--pg-edge-shadow);
+  animation: pg-rec-in var(--pg-dur-base) var(--pg-ease);
+}
+body[data-phone-glass] .pg-rec-top { display: flex; align-items: center; gap: 10px; height: 32px; padding-right: 10px; min-width: 0; }
+body[data-phone-glass] .pg-rec-dot { flex: none; width: 10px; height: 10px; border-radius: var(--radius-full); background: var(--pg-danger); animation: var(--dc-motion-status-name, pg-rec-pulse) 1.2s ease-in-out infinite; animation-play-state: var(--dc-motion-play, running); }
+body[data-phone-glass] .pg-rec-time { flex: none; font-variant-numeric: tabular-nums; color: var(--pg-ink); font-size: 15px; font-weight: 600; }
+body[data-phone-glass] .pg-rec-time[data-warn] { color: var(--color-warning-ink); }
+body[data-phone-glass] .pg-rec-meter { position: relative; flex: 1 1 auto; min-width: 0; height: 28px; }
+body[data-phone-glass] .pg-rec-bar { position: relative; display: flex; align-items: center; gap: 8px; height: 44px; }
+body[data-phone-glass] .pg-rec-hint { flex: 1; min-width: 0; color: var(--pg-ink-muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body[data-phone-glass] .pg-rec-cancel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  margin-left: -6px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--pg-danger);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+body[data-phone-glass] .pg-rec-round,
+body[data-phone-glass] .pg-rec-play {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--pg-fill);
+  color: var(--pg-ink);
+  cursor: pointer;
+}
+body[data-phone-glass] .pg-rec-play { width: 32px; height: 32px; margin-left: -6px; }
+body[data-phone-glass] .pg-rec-round { margin: 0 auto; }
+body[data-phone-glass] .pg-rec-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  margin: 0 auto;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--pg-ink);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+body[data-phone-glass] .pg-rec-cap { margin: 0 auto; color: var(--pg-ink-muted); font-size: 14px; }
+/* A streamed take's one line (saved on the Mac / no connection / iOS stopped the mic). */
+body[data-phone-glass] .pg-rec-link { flex: none; padding-right: 10px; color: var(--pg-ink-muted); font-size: 13px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body[data-phone-glass] .pg-rec-link[data-warn] { color: var(--color-warning-ink); }
+/* A take left unfinished (a reload): its length and Send / Delete, in the composer's row. */
+body[data-phone-glass] .pg-rec-recovered { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 4px 0 14px; color: var(--pg-ink); font-size: 14px; }
+body[data-phone-glass] .pg-rec-recovered > span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body[data-phone-glass] .pg-rec-recovered button { height: 44px; padding: 0 10px; border: 0; background: transparent; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+body[data-phone-glass] .pg-rec-recovered .is-drop { color: var(--pg-danger); }
+body[data-phone-glass] .pg-rec-recovered .is-send { color: var(--pg-primary); }
+body[data-phone-glass] .pg-rec-more svg { width: 18px; height: 18px; }
+body[data-phone-glass] .pg-rec-send { flex: none; width: 40px; height: 40px; border-radius: var(--radius-full); }
+/* Holding: the big mic under the finger and the lock rail above it. */
+body[data-phone-glass] .pg-rec-bigmic {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-full);
+  background: var(--pg-primary);
+  color: var(--pg-on-primary);
+  box-shadow: 0 0 0 8px color-mix(in srgb, var(--pg-primary) 22%, transparent);
+  pointer-events: none;
+}
+body[data-phone-glass] .pg-rec-bigmic svg { width: 22px; height: 22px; }
+body[data-phone-glass] .pg-rec-lock {
+  position: absolute;
+  right: 2px;
+  bottom: 70px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 44px;
+  padding: 12px 0 10px;
+  border-radius: var(--radius-full);
+  background: var(--pg-surface);
+  backdrop-filter: var(--pg-glass-filter);
+  -webkit-backdrop-filter: var(--pg-glass-filter);
+  box-shadow: var(--pg-edge-shadow);
+  color: var(--pg-ink);
+  pointer-events: none;
+}
+body[data-phone-glass] .pg-rec-lock-arrow { color: var(--pg-ink-muted); font-size: 14px; line-height: 1; animation: var(--dc-motion-status-name, pg-rec-nudge) 1.4s ease-in-out infinite; animation-play-state: var(--dc-motion-play, running); }
+/* The preview's waveform, from the take's own tape; played bars turn violet. */
+body[data-phone-glass] .pg-rec-peaks { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 2px; height: 28px; overflow: hidden; }
+body[data-phone-glass] .pg-rec-peaks i { flex: 1 1 0; max-width: 3px; min-width: 2px; border-radius: 2px; background: var(--pg-ink-faint); }
+body[data-phone-glass] .pg-rec-peaks i[data-on] { background: var(--pg-primary); }
+body[data-phone-glass] .pg-rec audio { display: none; }
+body[data-phone-glass] .pg-mic-off { display: block; padding: 4px 14px 0; color: var(--pg-ink-muted); font-size: 12px; }
+@keyframes pg-rec-pulse { 50% { opacity: 0.35; } }
+@keyframes pg-rec-in { from { opacity: 0; transform: scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes pg-rec-nudge { 50% { transform: translateY(-3px); } }
+
+/* The find bar (the Mac's ⌘F bar) is a glass row IN FLOW above the transcript: the column's
+   width, under the header, never over the messages or the day chip (owner, 2026-12-05: floating
+   at the desktop's top-right it ran off the left edge and covered the chip). */
+body[data-phone-glass] .chat-transcript:has(> .chat-find) { flex-direction: column; }
+body[data-phone-glass] .chat-transcript:has(> .chat-find) > .chat-scroll { min-height: 0; }
+body[data-phone-glass] .chat-find {
+  order: -1;
+  position: static;
+  flex: none;
+  flex-wrap: wrap;
+  margin: 0 10px 8px;
+  padding: 0 4px 0 16px;
+  border: 0;
+  border-radius: var(--radius-xl);
+  background: var(--pg-surface);
+  box-shadow: var(--pg-edge-shadow);
+}
+body[data-phone-glass] .chat-find-input { flex: 1 1 96px; width: auto; min-width: 0; height: 44px; font-size: 16px; }
+body[data-phone-glass] .chat-find-count { min-width: 0; }
+body[data-phone-glass] .chat-find-btn { width: 44px; height: 44px; }
+body[data-phone-glass] .chat-find-more { flex: 1 0 100%; min-height: 44px; text-align: left; padding: 0; }
+
+/* Survey cards: a 44 px footer for the thumb. */
+body[data-phone-glass] .chat-surveycard-foot button { min-height: 44px; }
+
+/* ─── Info sheet and Shared (D14, D24) ─── */
+body[data-phone-glass] .pg-info-body { display: flex; flex-direction: column; gap: 16px; padding: 8px 16px 20px; }
+body[data-phone-glass] .pg-info-id { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px 0; }
+body[data-phone-glass] .pg-info-id b { font-size: 19px; color: var(--pg-ink); }
+body[data-phone-glass] .pg-info-list { display: flex; flex-direction: column; border-radius: var(--radius-xl); overflow: hidden; background: var(--color-bg-secondary); }
+body[data-phone-glass] .pg-info-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 16px;
+  border: 0;
+  background: transparent;
+  color: var(--pg-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+body[data-phone-glass] .pg-info-row + .pg-info-row { box-shadow: inset 0 0.5px 0 var(--pg-line); }
+body[data-phone-glass] .pg-info-row--static { cursor: default; }
+body[data-phone-glass] .pg-info-row-l { flex: none; font-size: 15px; }
+body[data-phone-glass] .pg-info-row-v { flex: 1; min-width: 0; text-align: right; color: var(--pg-ink-muted); font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body[data-phone-glass] .pg-info-chev { flex: none; width: 8px; height: 8px; border-right: 2px solid var(--pg-ink-faint); border-top: 2px solid var(--pg-ink-faint); transform: rotate(45deg); }
+body[data-phone-glass] .pg-shared-seg { align-self: stretch; }
+
+/* ─── A message's actions on the phone (PhoneMessageActions, owner 2026-12-08) ───
+   No hover bar: a swipe left replies, a long press opens the menu under the message (the owner's
+   reference recording, 07:15). The row lets the browser have
+   vertical pans only, so a sideways finger reaches the swipe; iOS's own press menu and text
+   selection stay off (Copy is in the sheet). */
+body[data-phone-glass] [data-pg-msg] { position: relative; touch-action: pan-y; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+body[data-phone-glass] [data-pg-msg][data-swiping] > :not(.pg-swipe-reply) { transform: translate3d(var(--pg-swipe-x, 0px), 0, 0); }
+/* Released, the message springs home (Telegram's short overshoot, owner 2026-12-10), not a flat slide. */
+body[data-phone-glass] [data-pg-msg][data-swipe-back] > :not(.pg-swipe-reply) { transition: transform var(--pg-dur-base) var(--pg-ease-overshoot); }
+body[data-phone-glass] .pg-swipe-reply {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-full);
+  background: var(--pg-surface);
+  box-shadow: var(--pg-edge-shadow);
+  color: var(--pg-primary);
+  opacity: var(--pg-swipe-p, 0);
+  transform: translateY(-50%) scale(calc(0.6 + 0.4 * var(--pg-swipe-p, 0)));
+  pointer-events: none;
+}
+body[data-phone-glass] [data-pg-msg][data-swiping] > .pg-swipe-reply { display: flex; }
+/* The long press's menu: the sheet's own backdrop, darker, no live blur (the phone draws none, owner
+   2026-12-07 "frame rate"), the message's words where the message was, the menu under them. */
+body[data-phone-glass] .pg-msg-menu-layer { position: fixed; left: 0; right: 0; top: var(--app-top, 0px); height: var(--app-h, 100dvh); z-index: 60; }
+body[data-phone-glass] .pg-msg-menu-scrim { -webkit-backdrop-filter: var(--pg-glass-filter); backdrop-filter: var(--pg-glass-filter); background: color-mix(in srgb, var(--color-ink) 68%, transparent); animation-duration: var(--pg-dur-base); }
+body[data-phone-glass] .pg-msg-menu-stack {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  /* Opens from the message's side with the iOS menu's spring-like curve (owner 2026-12-12: "açılırken
+     bir şey yok"); the 120 ms fade it had read as no motion at all on the phone. */
+  transform-origin: top left;
+  animation: pg-msg-menu-pop var(--pg-dur-pop-in) var(--pg-ease-pop-in);
+}
+body[data-phone-glass] .pg-msg-menu-stack[data-side='start'] { align-items: flex-start; }
+body[data-phone-glass] .pg-msg-menu-stack[data-side='end'] { align-items: flex-end; transform-origin: top right; }
+/* The close (PhoneMessageActions MENU_CLOSE_MS): the menu folds back, the dim lifts, taps fall through nothing. */
+/* Only the menu stops taking taps: the dim stays hit-testable so the closing tap's own click lands on
+   it (and its armed haptic ticks), never on the message, link or composer behind it. */
+body[data-phone-glass] .pg-msg-menu-layer[data-closing] .pg-msg-menu-stack { pointer-events: none; }
+body[data-phone-glass] .pg-msg-menu-layer[data-closing] .pg-msg-menu-stack { animation: pg-msg-menu-out var(--pg-dur-pop-out) var(--pg-ease-pop-out) forwards; }
+body[data-phone-glass] .pg-msg-menu-layer[data-closing] .pg-msg-menu-scrim { animation: phone-sheet-scrim-out var(--pg-dur-pop-out) var(--pg-ease-pop-out) forwards; }
+@keyframes pg-msg-menu-out { to { opacity: 0; transform: scale(0.9); } }
+@keyframes phone-sheet-scrim-out { from { opacity: 1; } to { opacity: 0; } }
+/* A row answers the finger at once: it darkens under the press. */
+body[data-phone-glass] .pg-msg-row { -webkit-tap-highlight-color: transparent; transition: background-color var(--pg-dur-fast) var(--pg-ease); }
+body[data-phone-glass] .pg-msg-row:active { background: color-mix(in srgb, var(--pg-ink) 10%, transparent); transition-duration: 0ms; }
+body[data-phone-glass] .pg-msg-menu-bubble {
+  max-width: 100%;
+  padding: 10px 14px;
+  border-radius: 18px;
+  background: var(--pg-surface);
+  box-shadow: var(--pg-edge-shadow);
+  color: var(--pg-ink);
+  font-size: 15px;
+  line-height: 21px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 8;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+body[data-phone-glass] .pg-msg-menu-bubble[data-side='end'] { background: var(--pg-bubble-own); }
+body[data-phone-glass] .pg-msg-menu { width: 230px; box-shadow: var(--pg-edge-shadow); }
+body[data-phone-glass] .pg-msg-row .pg-icon { flex: none; color: var(--pg-ink-muted); }
+/* A row's quiet word at its right (a clock time) and a sub-list's › ; Not needed in the danger colour. */
+body[data-phone-glass] .pg-msg-row-hint { margin-left: auto; color: var(--pg-ink-muted); font-size: 15px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+body[data-phone-glass] .pg-msg-row[aria-haspopup] .pg-info-row-l { flex: 1 1 auto; text-align: left; }
+body[data-phone-glass] .pg-msg-row[aria-haspopup] .pg-msg-row-hint { margin-left: 0; }
+body[data-phone-glass] .pg-msg-row[data-danger='true'], body[data-phone-glass] .pg-msg-row[data-danger='true'] .pg-icon { color: var(--pg-danger); }
+/* The widget menu keeps its quiet entrance; the message menu has its own pop. */
+@keyframes pg-msg-menu-in { from { opacity: 0; transform: scale(0.96); } }
+@keyframes pg-msg-menu-pop { from { opacity: 0; transform: scale(0.86); } 60% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { body[data-phone-glass] .pg-msg-menu-stack, body[data-phone-glass] .pg-msg-menu-layer[data-closing] .pg-msg-menu-stack, body[data-phone-glass] .pg-msg-menu-layer[data-closing] .pg-msg-menu-scrim { animation: none; } }
+body[data-phone-glass] .pg-shared-empty { margin: 24px 0; text-align: center; color: var(--pg-ink-muted); font-size: 14px; }
+body[data-phone-glass] .pg-shared-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+body[data-phone-glass] .pg-shared-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  color: var(--pg-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+body[data-phone-glass] .pg-shared-list li + li .pg-shared-row { box-shadow: inset 0 0.5px 0 var(--pg-line); }
+body[data-phone-glass] .pg-shared-row b { font-size: 15px; font-weight: 500; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body[data-phone-glass] .pg-shared-row small { color: var(--pg-ink-faint); font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ─── Inline presentation preview (D17): pictures as themselves ─── */
+body[data-phone-glass] .chat-present-row[data-glass] { flex-wrap: wrap; border: 0; background: transparent; padding: 0; }
+body[data-phone-glass] .chat-present-row[data-glass]:has(.pg-present-preview) .chat-present-thumb { display: none; }
+body[data-phone-glass] .pg-present-preview {
+  flex: 1 0 100%;
+  display: grid;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+  background: var(--pg-fill);
+  cursor: pointer;
+  max-height: 420px;
+}
+body[data-phone-glass] .pg-present-preview[data-count='2'],
+body[data-phone-glass] .pg-present-preview[data-count='3'],
+body[data-phone-glass] .pg-present-preview[data-count='4'] { grid-template-columns: 1fr 1fr; aspect-ratio: 1; }
+body[data-phone-glass] .pg-present-preview-cell {
+  position: relative;
+  display: block;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  background: var(--pg-fill);
+  color: var(--pg-ink-faint);
+  font: inherit;
+  cursor: pointer;
+}
+/* A tall screenshot shows its top (the title, the first rows), never a slice of its empty middle. */
+body[data-phone-glass] .pg-present-preview-cell :is(img, video) { display: block; width: 100%; height: 100%; max-height: 420px; object-fit: cover; object-position: top; }
+body[data-phone-glass] .pg-present-preview[data-count='1'] :is(img, video) { object-fit: contain; height: auto; }
+/* A picture on its way (a report's first draw takes a moment, once): a quiet 4:3 block that
+   breathes, the picture laid over it unseen until it is drawn. */
+body[data-phone-glass] .pg-present-preview-skeleton { display: block; width: 100%; aspect-ratio: 4 / 3; background: var(--pg-fill); animation: var(--dc-motion-status-name, pg-preview-breathe) 1.4s ease-in-out infinite; animation-play-state: var(--dc-motion-play, running); }
+body[data-phone-glass] .pg-present-preview-cell img[data-state='loading'] { position: absolute; inset: 0; opacity: 0; }
+body[data-phone-glass] .pg-present-preview-cell img[data-state='ready'] { animation: pg-preview-in var(--pg-dur-fade) ease-out; }
+@keyframes pg-preview-breathe { 50% { opacity: 0.55; } }
+@keyframes pg-preview-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  body[data-phone-glass] .pg-present-preview-skeleton,
+  body[data-phone-glass] .pg-present-preview-cell img[data-state='ready'] { animation: none; }
+}
+body[data-phone-glass] .pg-present-preview-glyph { display: grid; place-items: center; width: 100%; height: 100%; min-height: 96px; font-size: 22px; font-weight: 700; }body[data-phone-glass] .pg-present-more {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--pg-glass-fade);
+  color: var(--pg-ink);
+  font-size: 22px;
+  font-weight: 700;
+}
+body[data-phone-glass] .chat-present-row[data-glass] .chat-present-show { height: 36px; border-radius: var(--radius-full); }
+
+/* ─── Full-screen viewer (D17) ─── */
+body[data-phone-glass] .pg-present {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: var(--app-top, 0px);
+  height: var(--app-h, 100dvh);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  background: transparent;
+  overflow: hidden;
+  animation: pg-present-in var(--pg-dur-base) var(--pg-ease);
+}
+/* Its background is a layer of its own, so a pull down fades it (PhonePresent.tsx sets
+   --present-fade) and the chat shows through, as iOS Photos does; the chrome fades with it. */
+body[data-phone-glass] .pg-present::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--color-bg);
+  opacity: var(--present-fade, 1);
+  transition: opacity var(--present-fade-ms, 0ms) var(--pg-ease-spring);
+}
+body[data-phone-glass] :is(.pg-present-bar, .pg-present-strip, .pg-present-modes) {
+  opacity: var(--present-fade, 1);
+  transition: opacity var(--present-fade-ms, 0ms) var(--pg-ease-spring);
+}
+body[data-phone-glass] :is(.pg-present-strip, .pg-present-modes) { position: relative; }
+body[data-phone-glass] .pg-present-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: calc(env(safe-area-inset-top, 0px) + 6px) 12px 14px;
+  background: linear-gradient(var(--pg-glass-fade) 50%, transparent);
+}
+body[data-phone-glass] .pg-present-bar-gap { width: 44px; flex: none; }
+body[data-phone-glass] .pg-present-title { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; }
+body[data-phone-glass] .pg-present-name { max-width: 100%; color: var(--pg-ink); font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body[data-phone-glass] .pg-present-count { color: var(--pg-ink-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+body[data-phone-glass] .pg-present-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: calc(env(safe-area-inset-top, 0px) + 72px) 0 8px;
+  /* Sideways and a pull down are PhonePresent.tsx's (it follows the finger); a reader's own
+     vertical scroll stays native. A picture's zoom is the viewer's own (the rule below). */
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
+/* A picture or a report zooms on its own (slideZoom.ts, two fingers and a pan once zoomed):
+   every touch on the stage is the viewer's, and the page under it never zooms (lib/noPagePinch.ts). */
+/* A report keeps its own one-finger scroll at fit (a frame's touches are its own); zoomed, it is the viewer's too. */
+body[data-phone-glass] .pg-present-stage[data-pinch-owner]:not([data-kind='html']),
+body[data-phone-glass] .pg-present-stage[data-zoomed] { touch-action: none; }
+/* Zoomed, the stage takes every finger (a report's frame stops eating them: the pan is the viewer's,
+   and what its edges refuse scrolls the report on). */
+body[data-phone-glass] .pg-present-stage[data-zoomed] iframe { pointer-events: none; }
+body[data-phone-glass] .pg-present-track[data-paged] > .pg-present-slide:not([data-place]) { transform-origin: center; will-change: transform; }
+/* The track moves with the finger; a paged track holds the page and its neighbours side by side. */
+body[data-phone-glass] .pg-present-track {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  will-change: transform;
+}
+body[data-phone-glass] .pg-present-slide { position: relative; flex: 1 1 0; min-height: 0; }
+body[data-phone-glass] .pg-present-track[data-paged] > .pg-present-slide { position: absolute; inset: 0; }
+body[data-phone-glass] .pg-present-track[data-paged] > .pg-present-slide[data-place='-1'] { transform: translate3d(calc(-100% - 16px), 0, 0); }
+body[data-phone-glass] .pg-present-track[data-paged] > .pg-present-slide[data-place='1'] { transform: translate3d(calc(100% + 16px), 0, 0); }
+body[data-phone-glass] .pg-present-strip {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  padding: 6px 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+body[data-phone-glass] .pg-present-thumb {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--pg-fill);
+  cursor: pointer;
+}
+body[data-phone-glass] .pg-present-thumb[aria-current='true'] { border-color: var(--pg-primary); }
+body[data-phone-glass] .pg-present-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+body[data-phone-glass] .pg-present-glyph { display: grid; place-items: center; height: 100%; color: var(--pg-ink-muted); font-size: 12px; font-weight: 700; }
+body[data-phone-glass] .pg-present-modes {
+  flex: none;
+  align-self: center;
+  display: flex;
+  gap: 2px;
+  margin: 4px 0 calc(env(safe-area-inset-bottom, 0px) + 10px);
+  padding: 3px;
+  border-radius: var(--radius-full);
+  background: var(--pg-surface);
+  backdrop-filter: var(--pg-glass-filter);
+  -webkit-backdrop-filter: var(--pg-glass-filter);
+  box-shadow: var(--pg-edge-shadow);
+}
+body[data-phone-glass] .pg-present-mode {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--pg-ink-muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+body[data-phone-glass] .pg-present-mode[aria-pressed='true'] { background: var(--color-bg-secondary); color: var(--pg-ink); }
+@keyframes pg-present-in { from { opacity: 0; transform: scale(0.98); } to { opacity: 1; transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  body[data-phone-glass] .pg-present { animation: none; }
+  body[data-phone-glass] .pg-rec-dot { animation: none; }
+  body[data-phone-glass] .pg-rec,
+  body[data-phone-glass] .pg-rec-lock-arrow { animation: none; }
+}
+
+/* ─── A member's stage: the glass header carries its face and name ─── */
+body[data-phone-glass] .phone-member-head { display: none; }
+body[data-phone-glass] .phone-member-note {
+  margin: 6px 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-xl);
+  background: var(--pg-surface-thin);
+  backdrop-filter: var(--pg-glass-filter);
+  -webkit-backdrop-filter: var(--pg-glass-filter);
+  box-shadow: var(--pg-edge-shadow);
+  color: var(--pg-ink-muted);
+  font-size: 13px;
+}
+
+/* ─── "X is waiting for you" toast: a glass capsule ─── */
+body[data-phone-glass] .mchat-toast {
+  min-height: 44px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--pg-surface);
+  backdrop-filter: var(--pg-glass-filter);
+  -webkit-backdrop-filter: var(--pg-glass-filter);
+  box-shadow: var(--pg-edge-shadow);
+  color: var(--pg-ink);
+}
+body[data-phone-glass] .mchat-toast-dot { background: var(--pg-waiting); }
+body[data-phone-glass] .mchat-toast-go { color: var(--pg-primary); }
+
+/* "Select text" from the menu: this one message is selectable again (the selection bar works on it). */
+body[data-phone-glass] [data-pg-msg][data-pg-select] { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+@media (prefers-reduced-motion: reduce) { body[data-phone-glass] [data-pg-msg][data-swipe-back] > :not(.pg-swipe-reply) { transition: none; } }
+/* The one-time microphone hint (phoneMicHint.ts): wraps, never truncated, with its own OK. */
+/* Shown on the mic press, so it floats ABOVE the card, as a child of .chat-cmp: the card clips its
+   overflow and the recorder (.pg-rec, inset 0) covers all of it while the take runs. */
+body[data-phone-glass] .pg-mic-hint {
+  position: absolute;
+  /* The card's own side inset ([data-phone-cmp] .chat-cmp pads 10 px), so both edges line up. */
+  left: 10px;
+  right: 10px;
+  bottom: 100%;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 4px 8px 14px;
+  border-radius: 20px;
+  /* The card's surface over the page colour: the glass alone lets the transcript read through. */
+  background: linear-gradient(var(--pg-surface), var(--pg-surface)), var(--color-bg);
+  box-shadow: var(--pg-edge-shadow);
+  color: var(--pg-ink);
+  font-size: 13px;
+  line-height: 18px;
+}
+body[data-phone-glass] .pg-mic-hint > span { flex: 1; min-width: 0; }
+body[data-phone-glass] .pg-mic-hint button { flex: none; height: 44px; padding: 0 10px; border: 0; background: transparent; font: inherit; font-size: 15px; font-weight: 600; color: var(--pg-primary); cursor: pointer; }

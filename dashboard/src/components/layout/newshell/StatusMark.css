@@ -19,12 +19,24 @@
   color: var(--color-text-on-brand);
 }
 
-/* A reply not read yet: it does not wait on the owner, so it stays grey. */
+/* A reply not read yet: filled violet, so it reads as "new", never as the red "waits on you". */
 .ns-mark--unread {
-  min-width: 0;
+  background: var(--color-accent-strong);
+  color: var(--color-accent-text);
+}
+
+/* The same without a number (one chat). */
+.ns-mark--dot {
+  min-width: var(--space-2);
+  width: var(--space-2);
+  height: var(--space-2);
   padding: 0;
-  color: var(--color-text-tertiary);
-  font-weight: var(--font-weight-normal);
+}
+
+/* The unread row's name goes semibold. Read off the badge itself; the row is never painted. */
+:is(.ns-dr-row, .ns-dr-toggle, .ns-team-row, .ns-team-open):has(.ns-mark--unread, .ns-dr-count--hot) :is(.ns-dr-t, .ns-team-label, .ns-team-name) {
+  color: var(--color-text);
+  font-weight: var(--font-weight-semibold);
 }
 
 /* Work running: a small grey spinner, nothing louder. */

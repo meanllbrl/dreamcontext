@@ -89,7 +89,7 @@ describe('routing (plan-r10 1c, 1d: requestOpenAgents, requestManageMembers)', (
     expect(body).toMatch(/MANAGE_MEMBERS_EVENT/);
     // It never lands on a page any more.
     expect(body).not.toMatch(/nav\.navigate/);
-    expect(src).toMatch(/<ManageMembersModal focus=\{manage\} onClose=\{closeManage\} \/>/);
+    expect(src).toMatch(/<m\.ManageMembersModal focus=\{manage\} onClose=\{closeManage\} \/>/);
   });
 
   it('a plain navigate(\'agents\', slug) (an agent recall hit) becomes the page\'s own focus, once per nonce', () => {

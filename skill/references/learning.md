@@ -6,7 +6,7 @@ Opt-in subsystem (`learning.enabled`, default OFF — see [Disable switch](#disa
 
 ## The quality bar — a thesis is an optimization claim, not an observation
 
-**Apply this bar BEFORE creating a thesis on any surface** — sleep-learn, awake capture, candidate extraction from notes/data sweeps, the dashboard modal. Every candidate claim must survive the SO-WHAT test:
+**Apply this bar BEFORE creating a thesis on any surface** — the sleep coordinator's Learning section, awake capture, candidate extraction from notes/data sweeps, the dashboard modal. Every candidate claim must survive the SO-WHAT test:
 
 > **If this thesis is validated, what do we CHANGE — and which outcome that matters (revenue, retention, the north-star metric, an objective's KR) improves as a result?**
 
@@ -45,7 +45,7 @@ draft → open → validated | invalidated → retired
 
 - **`draft`** — a hunch being watched. Agent/user working material, not yet on the board's "published" columns in the way `open` is (draft still shows in the dashboard board, just earliest column). The anti-sprawl gate: proactive ≠ prolific.
 - **`open`** — predictions pre-registered, entered the re-test loop. **Hard gate: `draft → open` requires ≥1 pre-registered falsifiable prediction** (enforced by the CLI, the dashboard create/detail modals, and the server route alike — no path around it).
-- **`validated` / `invalidated`** — a confidence-derived flip, checked against pre-registered predictions. **A status flip requires ≥3 evidence events (`supports`+`contradicts`, `no-signal` doesn't count) AND an explicit prediction check.** A MANUAL flip (CLI without `--force`, or the dashboard) must additionally cite ≥1 evidence entry. `sleep-learn`'s agent/data-driven flips use `--force` — that bypasses the *citation* requirement because the agent has already done the harder ledger + prediction-check verification, not because the gate is weaker.
+- **`validated` / `invalidated`** — a confidence-derived flip, checked against pre-registered predictions. **A status flip requires ≥3 evidence events (`supports`+`contradicts`, `no-signal` doesn't count) AND an explicit prediction check.** A MANUAL flip (CLI without `--force`, or the dashboard) must additionally cite ≥1 evidence entry. The sleep coordinator's agent/data-driven flips use `--force` — that bypasses the *citation* requirement because the agent has already done the harder ledger + prediction-check verification, not because the gate is weaker.
 - **`retired`** — promoted into knowledge (with a pointer left behind) or archived as anti-knowledge (an invalidated thesis kept as a permanent "we tried X, it didn't work" record — every win AND every failure is a learning). Restorable back to `draft`.
 
 Two **kinds**, set at creation, never changed:
@@ -144,17 +144,17 @@ The dashboard's create/review modal doubles as the meeting-note candidate review
 
 ---
 
-## sleep-learn — the dedicated specialist
+## Theses in sleep: the coordinator's Learning section
 
-One conditional sub-agent (`agents/sleep-learn.md`) re-tests open theses each cycle it's dispatched. Full contract lives in that file and in [sleep.md](sleep.md); summary:
+The one sleep agent (`agents/sleep-coordinator.md`) re-tests the due theses in its Learning section. Full contract lives in that file and in [sleep.md](sleep.md); summary:
 
-- Dispatched only when `learning.enabled` AND (fresh evidence exists OR the minimum 2-sleep wake cadence is due) — over-fires cheaply otherwise (checks `theses list`, finds nothing due, no-ops).
-- Owns `_dream_context/theses/*.md` exclusively, via the `theses` CLI — never hand-edits, never touches knowledge/tasks/insights/objectives/config.
+- Runs only when `learning.enabled` (the packet's Facts say so) and a thesis is due: one with `every:` whose period passed is on the sleep checklist (`sleep check list`), the rest on the minimum 2-sleep wake cadence.
+- Touches `_dream_context/theses/*.md` only via the `theses` CLI: never hand-edits.
 - Appends an understanding-changelog entry to every thesis it touches (including "still watching, nothing new").
 - Re-tests against Lab insight caches, roadmap/objective movement, completed tasks, and the changelog since the epoch, appending discrete evidence events.
-- **Never creates insights.** An instrumentation gap becomes `theses block <slug> "<metric>"` plus a decision ask the user resolves next session by wiring an insight through the existing Lab protocol.
-- Flips require ≥3 evidence events AND a prediction check; promotion to knowledge (or a workflow rule) is always proposed as a decision ask, never written directly.
-- Chronic-open theses (≥3 unresolved cycles) become a recidivism `--flag` for `sleep done`, same mechanism as the rest of the recidivism system.
+- **Never creates insights.** An instrumentation gap becomes `theses block <slug> "<metric>"` plus an alert for the owner to wire an insight through the existing Lab protocol.
+- Flips require ≥3 evidence events AND a prediction check; promotion to knowledge (or a workflow rule) is an alert for a person, never written directly.
+- Chronic-open theses (≥3 unresolved cycles) become a recidivism flag (`sleep flag add chronic-open-thesis:<slug> …`).
 
 ---
 
@@ -170,7 +170,7 @@ dreamcontext theses disable   # learning.enabled = false
 The switch is user-flippable from three places: the CLI (`theses enable|disable`), the dashboard **Settings → Memory → Learning layer** toggle, and the Enable CTA on the off-state Hypotheses page.
 
 Gates, hard, on this flag:
-- `sleep-learn` dispatch (sleep.md skips it entirely when off — no speculative dispatch).
+- The coordinator's Learning section (the packet's Facts switch it off — no speculative work).
 - The SessionStart snapshot's theses section (omitted, not just demoted, when off).
 - The `hypotheses` page's CONTENT — the board and everything on it. The **nav item itself is not gated**: it stays in the rail for every project, dimmed with an `Off` tag, and the page renders a "the layer is off" explainer with an Enable CTA. (It used to be hidden entirely, which made the layer undiscoverable by exactly the people who had never enabled it — the page carrying the switch was reachable only once the switch was already on.)
 - **Agent behavior (awake capture): when `learning.enabled` is off, do NOT propose, extract, or capture theses** — no offer-and-confirm prompts, no "anything worth testing?" suggestions, no candidate staging from source material. If the user explicitly asks for a thesis while the layer is off, tell them the layer is disabled and offer `dreamcontext theses enable` first; never work around the switch.
@@ -202,7 +202,7 @@ See [cli-reference.md](cli-reference.md#theses-hypotheses) for the full command/
 
 ## Promotion rules + shared threshold
 
-A **validated** thesis is promoted into canonical knowledge/decision (retired with a pointer). An **invalidated** thesis is kept as anti-knowledge — "we believed X; the data said no" prevents re-deriving the same wrong idea later. Both are decision asks: `sleep-learn` (or the agent, in-session) PROPOSES the promotion; a human confirms and writes the actual knowledge doc; only then does `theses promote <slug> --knowledge <path> [--retire]` record the pointer.
+A **validated** thesis is promoted into canonical knowledge/decision (retired with a pointer). An **invalidated** thesis is kept as anti-knowledge — "we believed X; the data said no" prevents re-deriving the same wrong idea later. Both are decided by a person: the sleep coordinator raises an alert (or the agent, in-session, proposes it); a human confirms and writes the actual knowledge doc; only then does `theses promote <slug> --knowledge <path> [--retire]` record the pointer.
 
 When a thesis governs a procedure and its effect is significant enough, promotion can instead target a workflow RULE (the `knowledge-workflows` bridge, task_QcBUZMU1 — planning only, not yet built) rather than plain knowledge. Whether a thesis clears that bar is ONE exported constant, `THESIS_RULE_PROMOTION_THRESHOLD` (`src/lib/theses/types.ts`), checked via `qualifiesForWorkflowRulePromotion(thesis)`:
 

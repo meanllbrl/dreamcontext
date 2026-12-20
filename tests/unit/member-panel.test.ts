@@ -307,7 +307,7 @@ describe('the member page wiring', () => {
     const col = agenda.slice(agenda.indexOf("if (size === 'column')"), agenda.indexOf("if (size === 'small')"));
     // No head row in the column (owner 27 Nov): the panel's tab row carries the title, the day and "+".
     expect(col).not.toContain('{head ?? (');
-    expect(col).toContain('{filterOn && !browsing && (');
+    expect(col).toContain('{(filterOn || !!scoreTab) && !browsing && (');
     expect(col).toContain("{doneOn && shows('rest') && free.done.length > 0 && section('done'");
     const i = (s: string) => col.indexOf(s);
     expect(i("section('waiting'")).toBeLessThan(i("section('working'"));
@@ -323,7 +323,7 @@ describe('the member page wiring', () => {
     expect(surface).toContain('onPadAdd={memberPage ? undefined : props.onPadAdd}');
     const slots = panel.slice(panel.indexOf('export function memberPanelSlots'));
     // Overview: what needs him (review tasks), then the scorecard's parts, after Up next.
-    expect(slots).toContain("afterWork: <>{place !== 'global' && tasks('overview')}{info.card?.('scorecard', 'section')}</>");
+    expect(slots).toContain("afterWork: <>{place !== 'global' && tasks('overview')}<MemberFilesRow slug={info.slug} member={member} onTask={(task) => info.onTask(task)} />{info.card?.('scorecard', 'section')}</>");
     expect(slots).toContain("<MemberTabBar slug={info.slug} member={member} tab={tab} waiting={waiting} place={place} />");
     // From another tab, a dot on Overview says Waiting on you has something (review r7).
     expect(panel).toContain("k === 'overview' && tab !== 'overview' && waiting > 0 &&");
@@ -347,7 +347,7 @@ describe('the member page wiring', () => {
     expect(surface).toContain('holdToday: panelHeld,');
     expect(surface).toContain('keepable: member ? (cards) => !cards.some(isMemberCard) : undefined');
     expect(tabs).toMatch(/const held = !!input\.holdToday && pickKey === null && wasActive\.current === null && view\.by !== 'owner';/);
-    expect(tabs).toMatch(/if \(input\.holdToday && wasActive\.current === null\) \{\s*setPickKey\('today'\);\s*if \(shownKey\) setUnseen/);
+    expect(tabs).toMatch(/if \(input\.holdToday && wasActive\.current === null\) \{\s*setPickKey\('today'\);\s*if \(newKey\) setUnseen/);
   });
   it('an old view naming a member card floats once per live record; the marker only after a clean read-back', () => {
     const f = surface.slice(surface.indexOf('const floatedRef'), surface.indexOf('const plan: StagePlan'));

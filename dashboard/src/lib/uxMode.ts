@@ -53,8 +53,12 @@ export function readShellModeFrozen(): 'new' | 'classic' | null {
   return frozen;
 }
 
-/** Settle the gate once (idempotent). */
-export async function settleShellMode(): Promise<'new' | 'classic'> {
+/**
+ * The answer that needs no server, at once: frozen already, or a device shell (always `new`).
+ * Null when the window must still ask the server. The provider starts from it, so a phone's first
+ * commit is the app, never an empty frame and a second render (telefon-kucuk-paket, root 1).
+ */
+export function settleShellModeNow(): 'new' | 'classic' | null {
   if (frozen) return frozen;
   if (readDeviceShell()) {
     // Its layout is memory-only (launcherPrefs owns that rule; it never imports this module).
@@ -62,6 +66,13 @@ export async function settleShellMode(): Promise<'new' | 'classic'> {
     frozen = 'new';
     return frozen;
   }
+  return null;
+}
+
+/** Settle the gate once (idempotent). */
+export async function settleShellMode(): Promise<'new' | 'classic'> {
+  const now = settleShellModeNow();
+  if (now) return now;
   // A server that never answers must not leave a blank window: after the cap, today's shell.
   await Promise.race([initLauncherPrefsFromServer(), new Promise<void>((r) => { setTimeout(r, SETTLE_CAP_MS); })]);
   // Never chosen = the default, but only when the server ANSWERED: an unread file may hold an
@@ -93,7 +104,7 @@ export function useIsNewShell(): boolean {
 /** Wraps a window root (the launcher and `?vault=` windows). Children render only once the
  *  gate is settled, so no window ever draws one shell and then swaps to the other. */
 export function ShellModeProvider({ children }: { children: ReactNode }) {
-  const [mode, setMode] = useState<ShellMode>(() => frozen ?? 'pending');
+  const [mode, setMode] = useState<ShellMode>(() => settleShellModeNow() ?? 'pending');
   useEffect(() => {
     if (mode !== 'pending') return;
     let live = true;

@@ -1,3 +1,4 @@
+import { agentDisplayName } from '../agent-identity.js';
 import { buildAppLink } from '../app-link.js';
 import { isSafetyRefusal, type SuperQueueItem, type SuperState } from './types.js';
 import { laterKeys } from './later.js';
@@ -5,7 +6,7 @@ import { shownQuestion } from './question-text.js';
 import { getChat, pendingRequest } from '../assistant/chat-registry.js';
 
 /**
- * A question the Super Agent puts to the owner REACHES him (Tilki, 2026-10-21: three `super
+ * A question the Super Agent puts to the owner REACHES him (Acme, 2026-10-21: three `super
  * queue ask`s in one morning sat as a line in the job bar while the agent told him "I asked
  * you"). The job bar draws the question and rings once, but only while the Super stage is
  * mounted, and the turn that escalated is no notch row or banner of its own. So the announcement
@@ -67,6 +68,8 @@ export interface OwnerQuestionPush {
   key: string;
   title: string;
   body: string;
+  /** Who asks: the project's main agent, or an AI Team member (the phone draws its face). */
+  who?: 'super' | 'member';
 }
 
 export interface OwnerQuestionSinks {
@@ -258,10 +261,19 @@ export function announceOwnerHead(vaultOf: () => string, state: Pick<SuperState,
   if (memberTitle === undefined && tgItems.size) closeTelegramItems(v, state.queue);
   if (!state.enabled || !state.session) return;
   const session = state.session;
+  // A row he put in Later reaches Telegram only when it returns (C11). Offered BEFORE the head is
+  // announced, so the phone push follows what Telegram really did with it (owner 8 Dec 2026: one
+  // channel per agent; end review r6): never guessed twice by two rules.
+  if (memberTitle === undefined) offerOpenItems(v, session, state.queue, false, laterKeys(state));
   // A held head (K9) rings later, when its hold ends: nothing is remembered for it yet.
   if (announces(head) && !announced.has(head.id) && !ringHeld(head.id)) announceHead(v(), session, state, head, memberTitle);
-  // A row he put in Later reaches Telegram only when it returns (C11).
-  if (memberTitle === undefined) offerOpenItems(v, session, state.queue, false, laterKeys(state));
+}
+
+/** Telegram took this item (sending, sent, or certain to go at the turn's end): its bot carries
+ *  it, so the phone is not pushed for it too. */
+function telegramTook(id: string): boolean {
+  const s = tgItems.get(id)?.state;
+  return s === 'sending' || s === 'sent' || s === 'after_turn';
 }
 
 function announceHead(vault: string, session: string, state: { children?: SuperState['children'] }, head: SuperQueueItem, memberTitle?: string): void {
@@ -282,7 +294,9 @@ function announceHead(vault: string, session: string, state: { children?: SuperS
     : head.kind === 'routine' ? `A routine waits on you · ${vault}`
     : head.kind === 'permission' ? `Permission needed · ${vault}`
     : head.kind === 'owner' ? `A job needs you · ${vault}`
-      : direct ? `${job || 'A job'} asks · ${vault}` : `Super Agent asks · ${vault}`;
+      // The project's main agent IS the project (agent-identity.ts): titled with its name alone,
+      // as a message from it, never "Super Agent".
+      : direct ? `${job || 'A job'} asks · ${vault}` : agentDisplayName({ target: 'super', projectName: vault });
   const body = bodyOf(head);
   if (!here) {
     let link: string | null = null;
@@ -293,7 +307,9 @@ function announceHead(vault: string, session: string, state: { children?: SuperS
       else if (posted) via.push('banner');
     } catch { /* the other channels still stand */ }
   }
-  try { if (sinks.push({ vault, sessionId: session, key: `super-ask:${head.id}`, title, body }) > 0) via.push('phone'); } catch { /* idem */ }
+  // Telegram took it (offered just before): its bot carries it, the phone is not pushed too.
+  const tgCarries = memberTitle === undefined && telegramTook(head.id);
+  try { if (!tgCarries && sinks.push({ vault, sessionId: session, key: `super-ask:${head.id}`, title, body, who: memberTitle !== undefined ? 'member' : 'super' }) > 0) via.push('phone'); } catch { /* idem */ }
   // Telegram is composed in at read time (`ownerQuestionReach`), from its real outcome.
   remember(head.id, { shown: true, ahead: 0, via, reached: via.some((x) => x !== 'notch'), note: '', ...(held ? { held: true as const } : {}) });
 }

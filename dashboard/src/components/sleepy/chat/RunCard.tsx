@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react';
+import { writeClipboard } from '../../../lib/clipboard';
 import { useApi, useVaultId } from '../../../context/VaultContext';
 import { isDesktop } from '../../../lib/desktop';
 import { isMacPhoneSurface } from '../../../lib/phoneSurface';
 import {
-  FOLDER_CHANGED, OWNER_ONLY_LINE, canPressWith, cardFolderText, folderLine as folderLineOf, phoneFolderOf, phoneFolderState, pressRun, refreshCards, settleFolderCheck, ticketActionOf,
+  FOLDER_CHANGED, OWNER_ONLY_LINE, RUN_ENDED, canPressWith, cardFolderText, endedWatch, folderLine as folderLineOf, phoneFolderOf, phoneFolderState, pressRun, refreshCards, settleFolderCheck, ticketActionOf, watchStep,
   useHostCard, useShownFolder, type CardActionResult, type CardHost, type FolderCheck,
 } from '../../../lib/cardRecords';
 import { commandUnsafe, escapeUnsafe } from '../../../lib/unsafeChars';
@@ -13,6 +14,7 @@ import { FolderConfirm } from './FolderConfirm';
 import { RunElapsed, RunErrLine, RunFold, RunStatusHead, RunTime } from './RunCardLook';
 import { InlineTerminal, type CardTarget } from './InlineTerminal';
 import { buildRunReport, type RunOutcome } from './runReport';
+import { LinkedText } from '../../core/LinkedText';
 import { runCardView, type RunOutcome as CardOutcome } from './runCardView';
 import type { RunViewSpec } from '../../../lib/chatViewSpec';
 
@@ -107,10 +109,11 @@ function exitChip(code: number | null | undefined) {
 function useCopy(command: string): [boolean, () => void] {
   const [copied, setCopied] = useState(false);
   const copy = () => {
-    void navigator.clipboard?.writeText(command).then(() => {
+    void writeClipboard(command).then((ok) => {
+      if (!ok) return;
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
-    }, () => { /* clipboard unavailable */ });
+    });
   };
   return [copied, copy];
 }
@@ -218,6 +221,8 @@ function ChatRunCard({ spec, host, folder, chatName, startRequest, onEnded, onSt
       session: target.sessionId, card: target.cardRef, action: ticketActionOf(target), shown: spec.command, root,
     }, { folderChanged: (named) => { setRefusal(null); folderChanged(named); } });
     if (!r.ok && r.error === FOLDER_CHANGED) return r;
+    // A watch whose run already finished is no refusal: the card reads the result.
+    if (!r.ok && r.error === RUN_ENDED) { setRefusal(null); return r; }
     setRefusal(r.ok ? null : r.message || OWNER_ONLY_LINE);
     return r;
   }, [api, spec.command, folderChanged, t]);
@@ -253,8 +258,9 @@ function ChatRunCard({ spec, host, folder, chatName, startRequest, onEnded, onSt
     // Attaching on the Mac is a press too: it waits until the folder is drawn.
     if (!liveRunId || !cardRef || !pressable) return;
     setShown((cur) => {
-      if (cur && !cur.ended) return cur.runId ? cur : { ...cur, runId: liveRunId };
-      if (cur && cur.runId === liveRunId && (cur.exited || !cur.user)) return cur;
+      const step = watchStep(cur, liveRunId);
+      if (step === 'keep') return cur;
+      if (step === 'tag') return { ...cur!, runId: liveRunId };
       setOutOpen(false);
       setHasOutput(false);
       setSentOutput(false);
@@ -262,7 +268,17 @@ function ChatRunCard({ spec, host, folder, chatName, startRequest, onEnded, onSt
     });
   }, [liveRunId, cardRef, sessionId, phone, shownEnded, pressable]);
 
-  const onEnd = (key: string, user: boolean, r: { code: number | null; tail?: string; exited: boolean; opened: boolean; reason?: string }) => {
+  const onEnd = (key: string, user: boolean, r: { code: number | null; tail?: string; exited: boolean; opened: boolean; reason?: string; runId?: string }) => {
+    // The run it was to watch had already finished (a fast command the record still showed as
+    // running; the mint or the upgrade said `run_ended`): nothing ran, so the card keeps it as
+    // ENDED (its run id stays, so the stale record never attaches again) and reads the record for
+    // the exit code.
+    if (r.reason === RUN_ENDED) {
+      setShown((cur) => (cur?.key === key ? endedWatch(cur, r) : cur));
+      if (sessionId) void refreshCards(sessionId, fetchJson);
+      onEnded?.();
+      return;
+    }
     // The upgrade refused: the folder bound at the press is not the folder now. Say so, draw the
     // new one; nothing is pressed again.
     if (r.reason === FOLDER_CHANGED && !r.opened) {
@@ -276,7 +292,9 @@ function ChatRunCard({ spec, host, folder, chatName, startRequest, onEnded, onSt
       setOutcome({ kind: 'refused', key });
       return;
     }
-    setShown((cur) => (cur?.key === key ? { ...cur, ended: true, exited: r.exited } : cur));
+    // The exit frame names the run it ended: a record read a beat late that still shows that run as
+    // live is this one, never a new run to attach to (no second ticket, no 403).
+    setShown((cur) => (cur?.key === key ? endedWatch(cur, r) : cur));
     if (r.exited) {
       setOutcome({ kind: 'exited', code: r.code, key });
       setEndInfo({ key, at: Date.now(), lastLine: lastLineOf(r.tail) });
@@ -403,7 +421,7 @@ function ChatRunCard({ spec, host, folder, chatName, startRequest, onEnded, onSt
 
       {lastLine && <RunErrLine line={lastLine} />}
 
-      {spec.why && view.phase === 'idle' && <p className="chat-runcard-why">{spec.why}</p>}
+      {spec.why && view.phase === 'idle' && <p className="chat-runcard-why"><LinkedText text={spec.why} /></p>}
 
       {look !== 'ok' && look !== 'bad' && (
         <div className="chat-runcard-cmdrow">
@@ -527,7 +545,7 @@ function ThreadRunCard({ spec, report }: { spec: RunViewSpec; report?: (text: st
         aside={phase === 'done' && outcome ? exitChip(outcome.code) : spec.cwd ? <span className="chat-runcard-cwd">{spec.cwd}</span> : undefined}
       />
 
-      {spec.why && phase === 'idle' && <p className="chat-runcard-why">{spec.why}</p>}
+      {spec.why && phase === 'idle' && <p className="chat-runcard-why"><LinkedText text={spec.why} /></p>}
 
       <div className="chat-runcard-cmdrow">
         <CommandText command={spec.command} />

@@ -26,6 +26,17 @@
 //      build in the SAME run index gets the kept stdout instead of a model call, and is recorded as
 //      answered with `reused: true` and usd 0. Never across runs of one build (that would erase the
 //      run-to-run spread), never a failed or timed-out answer.
+//   7. Pinned answers (only when the config names a `pinned` folder, the gate): an answered call is kept
+//      under its input key AND its run index. A later call with the SAME input in the SAME run index, from
+//      ANY build and any later gate run, gets the kept stdout after the kept call's own wall time (a pending
+//      file is held meanwhile, so a hook deadline still kills it and it counts as a timeout, as live).
+//      The judge is a sampled model: on byte-identical input it answers differently run to run (1 Dec:
+//      claude-d1c157bda1-8 got "none" once in 4 on one prompt sha). Pinning makes the gate's verdict a
+//      function of the code and the frozen exam: a change that does not alter what the judge reads gets
+//      the same answers; a change that does alters the key and is sampled fresh. Run indexes stay
+//      separate, so the run-to-run spread inside one gate is kept. The same input asked again inside one
+//      hook turn (the judge's retry after an unusable reply) is a separate pin (`.n<k>`): a retry gets a
+//      sample of its own, as live. Never a failed or timed-out answer.
 //
 // Plain node, no dependencies. Nothing in src/ imports it.
 
@@ -138,6 +149,31 @@ export function callFolder(cfg) {
   return d;
 }
 
+/**
+ * The `~/.claude/projects/<slug>` folder Claude Code opens for a call run in `cwdReal` (its slug
+ * rule: every character outside [A-Za-z0-9] becomes '-'), or null. Mirrors claudeProjectDirOf in
+ * scripts/memory-eval/lib.ts (bench-cleanup.test.ts keeps them equal).
+ */
+export function claudeProjectDirOf(cwdReal, env) {
+  const cfgDir = env?.CLAUDE_CONFIG_DIR || (env?.HOME ? join(env.HOME, '.claude') : null);
+  if (!cfgDir || !cwdReal) return null;
+  return join(cfgDir, 'projects', cwdReal.replace(/[^A-Za-z0-9]/g, '-'));
+}
+
+/**
+ * Remove the projects folder Claude Code left for this call (plan yeniden-indirme-kok C9): only a
+ * folder whose name carries `prefix` and whose real path sits inside the projects base. 15,054 of
+ * these had piled up on the owner's Mac and every transcript miss probed them all.
+ */
+export function removeCallProjectDir(cwdReal, env, prefix) {
+  const dir = claudeProjectDirOf(cwdReal, env);
+  if (!dir || !dir.split('/').pop().includes(prefix)) return false;
+  let baseReal; let dirReal;
+  try { baseReal = realpathSync(dirname(dir)); dirReal = realpathSync(dir); } catch { return false; }
+  if (!dirReal.startsWith(`${baseReal}/`) || dirname(dirReal) !== baseReal) return false;
+  try { rmSync(dirReal, { recursive: true, force: true }); return true; } catch { return false; }
+}
+
 /** The forwarded call's environment: the allowlist only. */
 export function callEnv(cfg) {
   const env = { PATH: cfg.realPath || '/usr/bin:/bin', HOME: cfg.realHome };
@@ -186,6 +222,21 @@ async function main() {
   if (!cfg.realClaude || !existsSync(cfg.realClaude)) refuse('the real claude binary is not configured', booking.id);
 
   const key = sha256(`${JSON.stringify(argv)}\u0000${prompt}`);
+  // The same input asked again inside ONE hook turn (the judge's retry after an unusable reply) is its
+  // own sample, as live: the pin carries how many times this booking already made this call.
+  const pinKey = `${key}.n${recordsOf(cfg.records).filter((r) => r.booking === booking.id && r.outcome !== 'refused' && sha256(`${JSON.stringify(r.argv)}\u0000${r.prompt}`) === key).length}`;
+  const pin = pinnedAnswer(cfg, pinKey);
+  if (pin) {
+    const pendingDir = cfg.pending || join(dirname(cfg.records), 'shim-pending');
+    mkdirSync(pendingDir, { recursive: true, mode: 0o700 });
+    const pending = join(pendingDir, `${process.pid}-${randomBytes(4).toString('hex')}.json`);
+    writeFileSync(pending, JSON.stringify({ ...base, booking: booking.id }), { mode: 0o600 });
+    await new Promise((r) => setTimeout(r, Math.max(0, Math.min(Number(pin.ms) || 0, 600_000))));
+    process.stdout.write(pin.stdout);
+    appendRecord(cfg, { ...base, booking: booking.id, usd: 0, inputTokens: 0, outputTokens: 0, ms: Number(pin.ms) || 0, outcome: 'answered', reused: true, pinned: true, reusedFrom: pin.build });
+    rmSync(pending, { force: true });
+    process.exit(0);
+  }
   const kept = reusable(cfg, key);
   if (kept) {
     process.stdout.write(kept.stdout);
@@ -208,13 +259,16 @@ async function main() {
     if (finished) return;
     finished = true;
     const u = usageOf(out);
-    if (code === 0 && !u.isError && outcome === undefined) keep(cfg, key, out);
+    if (code === 0 && !u.isError && outcome === undefined) { keep(cfg, key, out); keepPinned(cfg, pinKey, out, Date.now() - t0); }
     appendRecord(cfg, {
       ...base, booking: booking.id, usd: u.usd, inputTokens: u.inputTokens, outputTokens: u.outputTokens, ms: Date.now() - t0,
       outcome: outcome ?? (code === 0 && !u.isError ? 'answered' : 'failed'),
     });
     rmSync(pending, { force: true });
+    let cwdReal = null;
+    try { cwdReal = realpathSync(cwd); } catch { /* already gone */ }
     rmSync(cwd, { recursive: true, force: true });
+    if (cwdReal) removeCallProjectDir(cwdReal, callEnv(cfg), 'memory-bench-shim-');
   };
   for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
     process.on(sig, () => {
@@ -252,6 +306,31 @@ export function keep(cfg, key, stdout) {
     writeFileSync(tmp, JSON.stringify({ build: cfg.build ?? '', run: cfg.run, stdout, at: new Date().toISOString() }), { mode: 0o600 });
     renameSync(tmp, dest);
   } catch { /* keeping is best effort */ }
+}
+
+const pinnedFile = (cfg, key) => join(cfg.pinned, `${key}.r${Number(cfg.run) || 0}.json`);
+
+/** The pinned answer for this input in this run index (any build, any earlier gate run), or null. */
+export function pinnedAnswer(cfg, key) {
+  if (!cfg.pinned) return null;
+  try {
+    const k = JSON.parse(readFileSync(pinnedFile(cfg, key), 'utf-8'));
+    if (k && typeof k.stdout === 'string' && k.run === (Number(cfg.run) || 0)) return k;
+  } catch { /* none pinned */ }
+  return null;
+}
+
+/** Pins an answered call's stdout and wall time under its input key and run index (first answer wins, atomic). */
+export function keepPinned(cfg, key, stdout, ms) {
+  if (!cfg.pinned) return;
+  try {
+    mkdirSync(cfg.pinned, { recursive: true, mode: 0o700 });
+    const dest = pinnedFile(cfg, key);
+    if (existsSync(dest)) return;
+    const tmp = `${dest}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ build: cfg.build ?? '', run: Number(cfg.run) || 0, stdout, ms, at: new Date().toISOString() }), { mode: 0o600 });
+    renameSync(tmp, dest);
+  } catch { /* pinning is best effort: an unpinned answer is sampled again next time */ }
 }
 
 /** Pending files of killed calls (the replay turns each into a 'timeout' record). */

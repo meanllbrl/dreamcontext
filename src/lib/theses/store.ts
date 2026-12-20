@@ -256,6 +256,8 @@ export function readThesisFile(filePath: string): ThesisManifest {
     cycles_checked: Number.isFinite(Number(data.cycles_checked)) ? Number(data.cycles_checked) : 0,
     checked_at: strOrNull(data.checked_at),
     promoted_to: strOrNull(data.promoted_to),
+    // Plan hafiza-v2-ayar: only a thesis that carries them shows them, so a V1 thesis reads as 8a99127b4 read it.
+    ...thesisCheckFields(data),
     created_at: typeof data.created_at === 'string' && data.created_at.trim() ? data.created_at : today(),
     updated_at: typeof data.updated_at === 'string' && data.updated_at.trim() ? data.updated_at : today(),
     path: filePath,
@@ -448,7 +450,7 @@ export interface SetStatusInput {
   /** Indices into the CURRENT evidence[] array cited for a manual flip. */
   citations?: number[];
   predictionStandings?: Record<string, PredictionStanding>;
-  /** Bypass the citation gate — the sleep-learn agent/data-driven path. */
+  /** Bypass the citation gate — the sleep coordinator's data-driven path. */
   force?: boolean;
 }
 
@@ -456,7 +458,7 @@ export interface SetStatusInput {
  * Flip a thesis's status. `draft→open` requires ≥1 prediction (hard gate). A
  * MANUAL flip to validated/invalidated requires ≥1 cited evidence index unless
  * `force` (the agent/data-driven path — the ≥3-evidence + prediction-check
- * gate is enforced by the caller, e.g. sleep-learn's prompt contract).
+ * gate is enforced by the caller, e.g. the sleep coordinator's prompt contract).
  */
 export function setStatus(
   contextRoot: string,
@@ -595,4 +597,35 @@ export function promoteThesis(contextRoot: string, slug: string, input: PromoteT
     updated_at: today(),
   });
   return readThesisFile(manifest.path);
+}
+
+// ─── Sleep checklist (plan hafiza-yeni-yon D9) ─────────────────────────────
+
+/** A thesis's `every` and `lastCheckedAt` (D9), each only when its frontmatter carries one. */
+function thesisCheckFields(data: Record<string, unknown>): { every?: string; lastCheckedAt?: string } {
+  const every = strOrNull(data.every);
+  const last = data.lastCheckedAt instanceof Date ? data.lastCheckedAt.toISOString() : strOrNull(data.lastCheckedAt);
+  return { ...(every ? { every } : {}), ...(last ? { lastCheckedAt: last } : {}) };
+}
+
+/** `every` values a thesis may carry: a period (`3d`, `12h`, `2w`) or `each` (every sleep). */
+export function isThesisEvery(v: string): boolean {
+  return /^(each|\d{1,4}\s*[hdw])$/i.test(v.trim());
+}
+
+/**
+ * Set how often a sleep re-tests a thesis, or record that it just did (D9). `every: null` clears
+ * the period. Throws on an unknown slug or an unreadable period.
+ */
+export function setThesisCheck(contextRoot: string, slug: string, patch: { every?: string | null; lastCheckedAt?: string }): ThesisManifest {
+  const t = getThesis(contextRoot, slug);
+  if (!t) throw new Error(`Thesis not found: ${slug}`);
+  const fields: Record<string, unknown> = {};
+  if (patch.every !== undefined) {
+    if (patch.every !== null && !isThesisEvery(patch.every)) throw new Error(`every must be a period like 3d, 12h or 2w, or "each" (got "${patch.every}")`);
+    fields.every = patch.every === null ? null : patch.every.trim().toLowerCase();
+  }
+  if (patch.lastCheckedAt !== undefined) fields.lastCheckedAt = patch.lastCheckedAt;
+  if (Object.keys(fields).length > 0) updateFrontmatterFields(t.path, fields);
+  return readThesisFile(t.path);
 }

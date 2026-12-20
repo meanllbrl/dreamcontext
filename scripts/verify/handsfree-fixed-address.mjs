@@ -48,6 +48,9 @@ const EDGE_STATE = join(SCRATCH, 'edge-state');
 const POWER_LOG = join(SCRATCH, 'power.log');
 const BRAIN_SHOTS = join(homedir(), 'projects', 'dreamcontext-brain', '_dream_context', 'tmp', 'super-prompts', 'sabit-link-yapim');
 const SHOTS = existsSync(dirname(BRAIN_SHOTS)) ? BRAIN_SHOTS : join(REPO, 'tmp', 'verify-handsfree-fixed-address');
+// The launch-wakes-the-Mac frames (owner 2026-12-03), beside the brain's Super evidence when present.
+const BRAIN_SUPER = join(homedir(), 'projects', 'dreamcontext-brain', '_dream_context', 'tmp', 'super');
+const AUTO_SHOTS = existsSync(BRAIN_SUPER) ? join(BRAIN_SUPER, 'pwa-otomatik-uyandir') : join(REPO, 'tmp', 'verify-handsfree-fixed-address', 'autowake');
 const CLI = join(REPO, 'dist', 'index.js');
 const EDGE_DIR = join(REPO, 'services', 'edge');
 const OWNER_KEY = crypto.randomBytes(32).toString('base64url');
@@ -166,7 +169,8 @@ function userTurns(dir, text) {
       if (!line.trim()) continue;
       try {
         const o = JSON.parse(line);
-        if (o.type === 'user' && (o.message?.content ?? []).some((b) => b.type === 'text' && b.text === text)) hits.push(f.replace(/\.jsonl$/, ''));
+        // A chat's first turn carries the app's own notes after his words (`<dc-browser …>`).
+        if (o.type === 'user' && (o.message?.content ?? []).some((b) => b.type === 'text' && (b.text === text || b.text.startsWith(`${text}<dc-`)))) hits.push(f.replace(/\.jsonl$/, ''));
       } catch { /* a partial line */ }
     }
   }
@@ -210,12 +214,27 @@ function startEdgeShim(edgePort, ctx) {
     const pageOrigin = req.headers.origin;
     const headers = { ...req.headers, host: `127.0.0.1:${edgePort}` };
     if (pageOrigin && req.url.startsWith('/v1/wake') && ctx.slug) headers.origin = `https://${ctx.slug}.dreamcontext.app`;
-    const up = http.request({ host: '127.0.0.1', port: edgePort, method: req.method, path: req.url, headers }, (r) => {
+    const isWake = req.url.startsWith('/v1/wake') && req.method === 'POST';
+    // A wake reaching the edge is the sleeping Mac waking: the stand-in's "asleep" ends (telefon-handsfree-ayir D6).
+    if (isWake) ctx.onWake?.();
+    // The wake's answer is read below: ask the edge for it uncompressed (a gzip body never parses).
+    if (isWake) delete headers['accept-encoding'];
+    const up = http.request({ host: '127.0.0.1', port: edgePort, method: req.method, path: req.url, headers }, async (r) => {
       const out = { ...r.headers };
       if (pageOrigin && out['access-control-allow-origin']) out['access-control-allow-origin'] = pageOrigin;
+      if (!isWake) { res.writeHead(r.statusCode ?? 502, out); r.pipe(res); return; }
+      // The wake's answer is read (its `result`: starting, already_on, on_quick), then handed back.
+      const b = [];
+      for await (const c of r) b.push(c);
+      const text = Buffer.concat(b).toString('utf8');
+      let result = null;
+      try { result = JSON.parse(text).result ?? null; } catch { /* not JSON */ }
+      ctx.wakes.push(r.statusCode);
+      ctx.results.push(result);
+      ctx.answers.push(`${r.statusCode} ${text.slice(0, 160)}`);
+      delete out['content-length'];
       res.writeHead(r.statusCode ?? 502, out);
-      r.pipe(res);
-      if (req.url.startsWith('/v1/wake') && req.method === 'POST') ctx.wakes.push(r.statusCode);
+      res.end(text);
     });
     up.on('error', () => { res.writeHead(502); res.end(); });
     up.end(Buffer.concat(chunks));
@@ -245,13 +264,16 @@ function pipeUpgrade(req, socket, head, port, rewrite) {
 
 // ─── The tunnel stand-in ───────────────────────────────────────────────────────────────────
 /** One fixed origin for the phone (the address that never changes). Forwards to the phone
- *  listener while a lease run is on; 530 otherwise (Cloudflare's answer with no connector). */
+ *  listener while the phone LINK is up on the lease (telefon-handsfree-ayir: no run needed); 530
+ *  otherwise (Cloudflare's answer with no connector). `asleep` plays a sleeping Mac (the app runs,
+ *  the phone cannot reach it) until a wake reaches the edge. */
 async function startStandIn(mainPort) {
-  const st = { target: null, hits: 0 };
+  const st = { target: null, hits: 0, asleep: false };
   const poll = setInterval(async () => {
     try {
       const s = await (await fetch(`http://127.0.0.1:${mainPort}/api/handsfree/mac/status`)).json();
-      const m = s.phase === 'on' && s.mode === 'lease' && typeof s.url === 'string' ? /^http:\/\/127\.0\.0\.1:(\d+)$/.exec(s.url) : null;
+      const url = s.phone?.url ?? s.url;
+      const m = s.phone?.phase === 'up' && s.phone?.mode === 'lease' && typeof url === 'string' ? /^http:\/\/127\.0\.0\.1:(\d+)$/.exec(url) : null;
       st.target = m ? Number(m[1]) : null;
     } catch { st.target = null; }
   }, 250);
@@ -260,7 +282,7 @@ async function startStandIn(mainPort) {
   const swap = (v, from, to) => (typeof v === 'string' ? v.split(from).join(to) : v);
   const srv = http.createServer(async (req, res) => {
     st.hits++;
-    const target = st.target;
+    const target = st.asleep ? null : st.target;
     if (!target) { res.writeHead(530, { 'Content-Type': 'text/html' }); res.end('<h1>530: the origin is unreachable</h1>'); return; }
     const phoneOrigin = `http://127.0.0.1:${target}`;
     const chunks = [];
@@ -289,7 +311,7 @@ async function startStandIn(mainPort) {
     up.end(Buffer.concat(chunks));
   });
   srv.on('upgrade', (req, socket, head) => {
-    const target = st.target;
+    const target = st.asleep ? null : st.target;
     if (!target) { socket.end('HTTP/1.1 530 Unreachable\r\n\r\n'); return; }
     pipeUpgrade(req, socket, head, target, { origin: (v) => swap(v, own, `http://127.0.0.1:${target}`) });
   });
@@ -372,13 +394,16 @@ async function main() {
   setupScratch();
   const cf = await startFakeCf(n22);
   const edge = await startEdge(n22, cf.port);
-  const shimCtx = { slug: null, wakes: [] };
+  const shimCtx = { slug: null, wakes: [], results: [], answers: [], onWake: null };
   const shim = await startEdgeShim(edge.port, shimCtx);
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
-  const server = await startServer(port, shim.port);
+  let server = await startServer(port, shim.port);
   const tun = await startStandIn(port);
+  shimCtx.onWake = () => { tun.st.asleep = false; };
   const status = async () => (await macCall(port, 'GET', 'status')).json;
+  const powerArmed = () => (existsSync(POWER_LOG) ? readFileSync(POWER_LOG, 'utf8') : '').includes('disablesleep 1');
+  const liveTunnelIds = async () => (await cf.state()).tunnels.filter((t) => !t.deleted).map((t) => t.id ?? t.name).sort().join(',');
   const watchers = [];
   const browser = await chromium.launch();
   let wk = null;
@@ -423,28 +448,28 @@ async function main() {
     };
     await sheetShots('1-first-time');
 
-    // ── B: "Telefonu bağla": register, the pairing run, the QR ─────────────────────────────
-    console.log('\n── B: Telefonu bağla: the address, the pairing run, the QR and the passphrase box');
-    const regResp = desk.waitForResponse((r) => r.url().endsWith('/api/handsfree/mac/address') && r.request().method() === 'POST', { timeout: 30000 }).catch(() => null);
-    const qrResp = desk.waitForResponse((r) => r.url().endsWith('/api/handsfree/mac/qr'), { timeout: 60000 }).catch(() => null);
+    // ── B: "Telefonu bağla": ONE owner act (/pair): the address, the link, the QR (D10) ──────
+    console.log('\n── B: Telefonu bağla: /pair registers the address, brings the phone link up, mints the QR; no run');
+    const pairResp = desk.waitForResponse((r) => r.url().endsWith('/api/handsfree/mac/pair') && r.request().method() === 'POST', { timeout: 120000 }).catch(() => null);
     await desk.locator('[data-testid="hf-mac-pair"]').click();
-    const reg = await regResp;
-    const regBody = reg ? await reg.json().catch(() => ({})) : {};
-    const passphrase = regBody.passphrase ?? null;
-    report.check('AC1 registration returns a slug and a passphrase shown once', reg?.status() === 200 && /^[a-z2-7]{10}$/.test(regBody.slug ?? '') && /^\S+( \S+){5}$/.test(passphrase ?? ''), JSON.stringify({ s: reg?.status(), slug: regBody.slug, hasPass: !!passphrase }));
-    const slug = regBody.slug;
+    const pr = await pairResp;
+    const prBody = pr ? await pr.json().catch(() => ({})) : {};
+    const passphrase = prBody.passphrase ?? null;
+    const slug = prBody.address?.slug;
+    report.check('AC1 the pairing registers the address and shows a passphrase once', pr?.status() === 200 && /^[a-z2-7]{10}$/.test(slug ?? '') && /^\S+( \S+){5}$/.test(passphrase ?? ''), JSON.stringify({ s: pr?.status(), slug, hasPass: !!passphrase }));
     shimCtx.slug = slug;
-    const qr1 = await qrResp;
-    const qrUrl1 = qr1 ? (await qr1.json().catch(() => ({}))).url : null;
-    report.check('the pairing run mints a one-time QR', /\/login\?t=[A-Za-z0-9_-]{43}$/.test(qrUrl1 ?? ''), qrUrl1);
+    const qrUrl1 = prBody.url ?? null;
+    report.check('the pairing mints a one-time QR', /\/login\?t=[A-Za-z0-9_-]{43}$/.test(qrUrl1 ?? ''), qrUrl1);
     const s1 = await status();
-    report.check('the run is on the dreamcontext.app address (mode lease), opened by the pairing flow, every project exposed',
-      s1.phase === 'on' && s1.mode === 'lease' && s1.openedBy === 'pairing' && s1.address?.slug === slug && JSON.stringify([...(s1.exposedVaults ?? [])].sort()) === '["other","proj"]', JSON.stringify(s1).slice(0, 400));
+    report.check('D10 pairing opens no run: hands-free off, the phone link up on the dreamcontext.app address (lease), every project exposed',
+      s1.phase === 'off' && s1.phone?.phase === 'up' && s1.phone?.mode === 'lease' && s1.address?.slug === slug && JSON.stringify([...(s1.exposedVaults ?? [])].sort()) === '["other","proj"]', JSON.stringify(s1).slice(0, 400));
+    report.check('criterion 7 pairing never arms power', !powerArmed());
     const cf1 = await cf.state();
     const liveTunnels = cf1.tunnels.filter((t) => !t.deleted);
     report.check('the edge leased one tunnel and wrote only this slug\'s CNAME', liveTunnels.length === 1 && cf1.records.length === 1 && cf1.records[0].name === `${slug}.dreamcontext.app`, JSON.stringify({ t: liveTunnels.length, r: cf1.records.map((x) => x.name) }));
     report.check('the panel shows the address, the QR and the passphrase box', await until(async () => (await desk.locator('[data-testid="hf-mac-qr"] svg').count()) > 0
       && (await desk.locator('[data-testid="hf-mac-pass"]').count()) > 0 && (await desk.locator('[data-testid="hf-mac-address-card"]').innerText().catch(() => '')).includes(s1.url ?? slug), 15000));
+    report.check('criterion 12 the Telefon card says bağlı with hands-free off', await until(async () => (await desk.locator('[data-testid="hf-mac-phone-row"][data-phase="up"]:visible').count()) > 0, 10000));
     await sheetShots('2-pairing');
 
     // ── C: the phone pairs by the QR (Chromium, fixed host) ────────────────────────────────
@@ -462,7 +487,9 @@ async function main() {
     const devs1 = (await macCall(port, 'GET', 'devices')).json.devices ?? [];
     report.check('AC6 the panel-minted QR pairs a KEPT device', devs1.length === 1 && devs1[0].kept === true && devs1[0].pairedVia === 'qr', JSON.stringify(devs1));
     report.check('C5 the phone made its wake key on the fixed host', await until(async () => ((await macCall(port, 'GET', 'devices')).json.devices ?? []).some((d) => d.wake), 15000));
-    report.check('AC26 the phone lists every project', await until(async () => (await phone.locator('[data-drawer-project]').count()) === 2, 15000), String(await phone.locator('[data-drawer-project]').count()));
+    // The phone home's project strip (PhoneStrip): one chip per project, beside "All".
+    const projectChips = '[data-testid="pg-chip-proj"], [data-testid="pg-chip-other"]';
+    report.check('AC26 the phone lists every project', await until(async () => (await phone.locator(projectChips).count()) === 2, 15000), String(await phone.locator(projectChips).count()));
     // The off page only exists if the worker took over and cached it WHILE the Mac answered.
     report.check('AC9 the service worker controls the phone and holds the off page', await until(async () => (await swState(phone)).ready, 20000), JSON.stringify(await swState(phone)));
     report.check('"Uygulamayı yükle" is offered on the fixed host only after an install prompt (none in a test tab): no broken button', (await phone.locator('.hf-install-btn:visible, [data-testid="hf-install"]:visible').count()) <= 1);
@@ -470,7 +497,13 @@ async function main() {
 
     // ── D: the iPhone branch (WebKit): no spend in Safari, the install guide, start_url ──────
     console.log('\n── D: the iPhone install branch (WebKit, iPhone UA)');
-    const qr2 = (await macCall(port, 'POST', 'qr', {}, true)).json.url;
+    // The first phone's sign-in closed the pairing window (the link stays on `paired`): a second
+    // phone is "Telefon ekle", i.e. /pair again, which mints no new passphrase (criterion 7).
+    const sPaired = await status();
+    report.check('the phone\'s sign-in closes the pairing window; the link stays up for the paired phone', sPaired.phase === 'off' && sPaired.phone?.phase === 'up', JSON.stringify(sPaired.phone));
+    const add2 = (await macCall(port, 'POST', 'pair', {}, true)).json;
+    report.check('criterion 7 a second "Telefon ekle" mints no passphrase (the first phone stays signed in)', add2.passphrase === null && /\/login\?t=/.test(add2.url ?? ''), JSON.stringify({ pass: add2.passphrase, url: add2.url }));
+    const qr2 = add2.url;
     try {
       wk = await webkit.launch();
       const sCtx = await wk.newContext({ ...devices['iPhone 13'] });
@@ -497,6 +530,24 @@ async function main() {
       report.check('the WebKit iPhone branch ran', false, String(e));
     }
 
+    // ── D2: the wake key rides the sign-in: a phone whose app code never ran still holds one ──
+    // (owner's iPhone, 2026-12-03: paired, then the pairing run closed before the app made a key).
+    console.log('\n── D2: pairing with the app\'s code blocked: the Mac holds the key from the sign-in alone');
+    const qr3 = (await macCall(port, 'POST', 'pair', {}, true)).json.url;
+    const bareCtx = await browser.newContext({ ...devices['iPhone 13'], userAgent: devices['Pixel 7'].userAgent });
+    await bareCtx.route(/\/assets\//, (r) => r.abort());
+    const bare = await bareCtx.newPage();
+    const known = new Set(((await macCall(port, 'GET', 'devices')).json.devices ?? []).map((d) => d.id));
+    const loginAns = [];
+    // The status only: the page leaves for / at once, which can discard the reply's body before a
+    // read (run 3). The Mac's own device record is the proof.
+    bare.on('response', (r) => { if (r.url().includes('/api/handsfree/login') && r.request().method() === 'POST') loginAns.push(r.status()); });
+    await bare.goto(tun.local(qr3), { waitUntil: 'domcontentloaded' }).catch(() => {});
+    await until(async () => loginAns.length > 0, 15000);
+    const fresh = ((await macCall(port, 'GET', 'devices')).json.devices ?? []).filter((d) => !known.has(d.id));
+    report.check('C5 the sign-in itself saves the wake key (the app\'s code never ran)', loginAns[0] === 200 && fresh.length === 1 && fresh[0].wake === true && fresh[0].kept === true, JSON.stringify({ loginAns, fresh }));
+    await bareCtx.close();
+
     // ── E: the passphrase fallback ─────────────────────────────────────────────────────────
     console.log('\n── E: the passphrase fallback (a spent token, no cookie)');
     const ppCtx = await browser.newContext({ ...devices['iPhone 13'], userAgent: devices['Pixel 7'].userAgent });
@@ -512,35 +563,49 @@ async function main() {
     } else if (!passphrase) report.check('a passphrase was shown to try', false);
     await ppCtx.close();
 
-    // ── F: the phone writes in project A; the owner writes on the Mac in B: auto-close ──────
-    console.log('\n── F: the phone chats in "other", the owner writes on the Mac in "proj": hands-free closes');
+    // ── F: hands-free OFF, the phone chats; "Şimdi aç" restarts nothing; Dönüş keeps the phone ──
+    console.log('\n── F: the phone chats with hands-free off; Şimdi aç and Dönüş leave the phone link and its socket alone');
+    let chatSockets = 0;
+    phone.on('websocket', (ws) => { if (ws.url().includes('/api/agent/chat')) chatSockets++; });
     await newChat(phone, 'other');
     const pc = phone.locator('.chat-cmp-input:visible').first();
     await until(async () => (await pc.count()) > 0, 15000);
     await pc.click(); await pc.fill('PHONE ONE'); await submit(phone);
-    report.check('the phone\'s chat in "other" answers', await until(async () => (await phone.locator('body').innerText().catch(() => '')).includes('ECHO PHONE ONE'), 20000));
+    report.check('criterion 1 hands-free off: the kept phone\'s chat in "other" answers', await until(async () => (await phone.locator('body').innerText().catch(() => '')).includes('ECHO PHONE ONE'), 20000)
+      && (await status()).phase === 'off', JSON.stringify((await status()).phase));
     const phoneConv = userTurns(OTHER, 'PHONE ONE')[0];
     report.check('its conversation is on disk (the remembered chat)', !!phoneConv);
-    await closeDrawer(phone);
-    // The owner's own message on the Mac, in the other project (B).
-    await closeSheet();
-    const dComposer = desk.locator('.chat-cmp-input:visible').first();
-    if (!(await dComposer.count())) await desk.getByRole('button', { name: /Start chat|New chat/ }).first().click().catch(() => {});
-    await until(async () => (await desk.locator('.chat-cmp-input:visible').count()) > 0, 15000);
-    await desk.locator('.chat-cmp-input:visible').first().click();
-    await desk.locator('.chat-cmp-input:visible').first().fill('MAC IN PROJ');
-    await desk.keyboard.press('Enter');
-    report.check('AC27 the owner\'s message on the Mac ends the pairing run (reason back)', await until(async () => (await status()).phase === 'off', 15000), JSON.stringify(await status()).slice(0, 300));
-    report.check('AC2 Return deleted the lease\'s record and tunnel', await until(async () => { const s = await cf.state(); return s.records.length === 0 && s.tunnels.every((t) => t.deleted); }, 6000), JSON.stringify(await cf.state()).slice(0, 300));
-    const devs2 = (await macCall(port, 'GET', 'devices')).json.devices ?? [];
-    report.check('AC6 kept devices stay paired after the auto-close', devs2.filter((d) => d.kept).length >= 2, JSON.stringify(devs2));
+    // "Şimdi aç" on the panel: power and hands-free, never the listener or the tunnel (criterion 2).
+    const before = await status();
+    const tunnelsBefore = await liveTunnelIds();
+    const socketsBefore = chatSockets;
     await openSheet();
+    await until(async () => (await desk.locator('[data-testid="hf-mac-open-now"]:visible').count()) > 0, 8000);
+    await desk.locator('[data-testid="hf-mac-open-now"]').first().click();
+    report.check('"Şimdi aç" turns hands-free on and arms power', await until(async () => (await status()).phase === 'on', 30000) && powerArmed(), JSON.stringify((await status()).phase));
+    const sOn = await status();
+    report.check('criterion 2 "Şimdi aç" restarts neither the phone listener nor the tunnel (same address, same lease tunnel)',
+      sOn.phone?.url === before.phone?.url && sOn.phone?.phase === 'up' && (await liveTunnelIds()) === tunnelsBefore, JSON.stringify({ before: before.phone, after: sOn.phone, tunnelsBefore, now: await liveTunnelIds() }));
+    await sheetShots('4-on');
+    // Dönüş from the panel: hands-free ends, the kept phone stays connected (criterion 3, D5).
+    await desk.locator('[data-testid="hf-mac-return"]').click().catch(async () => { await macCall(port, 'POST', 'stop', {}); });
+    report.check('Return: hands-free off', await until(async () => (await status()).phase === 'off', 15000), JSON.stringify(await status()).slice(0, 300));
+    const sRet = await status();
+    report.check('D5 Return with a kept phone keeps the lease\'s record and tunnel (the link stays up)',
+      sRet.phone?.phase === 'up' && (await cf.state()).records.length === 1 && (await liveTunnelIds()) === tunnelsBefore, JSON.stringify({ phone: sRet.phone, cf: (await cf.state()).records.length }));
+    await pc.click().catch(() => {}); await pc.fill('AFTER RETURN').catch(() => {}); await submit(phone).catch(() => {});
+    report.check('criterion 3 after Return the phone still chats on the SAME socket (no 4411, no reconnect)', await until(async () => (await phone.locator('body').innerText().catch(() => '')).includes('ECHO AFTER RETURN'), 20000)
+      && chatSockets === socketsBefore, JSON.stringify({ socketsBefore, now: chatSockets }));
+    await closeDrawer(phone);
+    const devs2 = (await macCall(port, 'GET', 'devices')).json.devices ?? [];
+    report.check('AC6 kept devices stay paired after Return', devs2.filter((d) => d.kept).length >= 2, JSON.stringify(devs2));
     await desk.waitForTimeout(800);
     await sheetShots('3-everyday-off');
 
-    // ── G: the off page; a message wakes the Mac and lands in the remembered chat ───────────
-    console.log('\n── G: the off page, a message from it opens hands-free and lands once in "other"');
+    // ── G: the Mac asleep: the off page; a message wakes it and lands in the remembered chat ──
+    console.log('\n── G: the Mac asleep (the stand-in unreachable): the off page, a message from it wakes the Mac and lands once in "other"; no run');
     const swBefore = await swState(phone);
+    tun.st.asleep = true;
     const t0 = Date.now();
     await phone.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
     const offShown = await until(async () => (await phone.locator('#h').innerText().catch(() => '')).length > 0 && (await phone.locator('#cf').isVisible().catch(() => false)), 10000);
@@ -551,19 +616,20 @@ async function main() {
     await phone.locator('#tx').fill('FROM THE OFF PAGE');
     await wakeWindow();
     await phone.locator('#send').click();
-    report.check('AC7 the wake answers starting and the page waits', await until(async () => !(await phone.locator('#prog').isHidden().catch(() => true)) || !phone.url().includes('offline'), 15000));
-    report.check('AC7 a phone run opens on every project (openedBy phone, wokenBy)', await until(async () => { const s = await status(); return s.phase === 'on' && s.openedBy === 'phone' && !!s.wokenBy; }, 40000), JSON.stringify(await status()).slice(0, 300));
+    report.check('D6 the wake to an up link answers already_on and the page goes on', await until(async () => shimCtx.results.at(-1) === 'already_on', 15000)
+      && await until(async () => !phone.url().includes('offline') && (await phone.locator('#wake').count()) === 0, 20000), JSON.stringify({ answers: shimCtx.answers, url: phone.url() }));
+    const sWoken = await status();
+    report.check('D6 opening the app starts no run; the link exposes every project', sWoken.phase === 'off' && JSON.stringify([...(sWoken.exposedVaults ?? [])].sort()) === '["other","proj"]', JSON.stringify(sWoken).slice(0, 300));
     report.check('AC28 the text arrives exactly once in that same conversation in "other"', await until(async () => userTurns(OTHER, 'FROM THE OFF PAGE').length === 1, 45000)
       && userTurns(OTHER, 'FROM THE OFF PAGE')[0] === phoneConv, JSON.stringify(userTurns(OTHER, 'FROM THE OFF PAGE')));
     await sleep(3000);
     report.check('AC28 …never twice, and nothing in "proj"', userTurns(OTHER, 'FROM THE OFF PAGE').length === 1 && userTurns(PROJ, 'FROM THE OFF PAGE').length === 0);
-    } else await macCall(port, 'POST', 'start', {});
-    report.check('AC1 the address is the same across Return and the woken start', (await status()).address?.slug === slug);
+    } else tun.st.asleep = false;
+    report.check('AC1 the address never changed', (await status()).address?.slug === slug);
     await phone.screenshot({ path: join(SHOTS, 'result-phone-390-delivered.png') });
     await desk.waitForTimeout(800);
-    // The desktop poller reads the status every 30 s while off: the panel shows the woken run within that.
-    report.check('the Mac panel shows the phone-opened run (within the 30 s off poll)', await until(async () => (await desk.locator('[data-testid="hf-mac-panel"][data-phase="on"]:visible').count()) > 0, 40000));
-    await sheetShots('4-on-phone-run');
+    report.check('D6 the Mac panel still shows hands-free off and the Telefon card bağlı', (await desk.locator('[data-testid="hf-mac-panel"][data-phase="off"]:visible').count()) > 0
+      && (await desk.locator('[data-testid="hf-mac-phone-row"][data-phase="up"]:visible').count()) > 0);
     const adv = desk.locator('[data-testid="hf-mac-advanced"]');
     if (await adv.count()) {
       await adv.first().click();
@@ -576,33 +642,45 @@ async function main() {
       await adv.first().click().catch(() => {});
     } else report.check('"Gelişmiş" is on the panel', false);
 
-    // ── H: Return keeps the kept phone; Uyandır alone ───────────────────────────────────────
-    console.log('\n── H: Return from the panel; Uyandır (no text) opens the app');
-    await desk.locator('[data-testid="hf-mac-return"]').click().catch(async () => { await macCall(port, 'POST', 'stop', {}); });
-    report.check('Return: off', await until(async () => (await status()).phase === 'off', 15000));
+    // ── H: the off page only while the Mac cannot be reached; Uyandır alone ────────────────────
+    console.log('\n── H: the app reaches the Mac with hands-free off; asleep: the off page, Uyandır (no text) opens the app');
     await phone.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
-    report.check('the off page again', await until(async () => phone.locator('#wake').isVisible(), 10000));
+    report.check('D5 hands-free off and awake: the phone opens the app, never the off page', await until(async () => (await phone.locator('#wake').count()) === 0 && !phone.url().includes('/login')
+      && (await phone.locator('.chat-cmp-input, [data-testid="pg-home"], [data-drawer-project], [data-testid="drawer"]').count()) > 0, 15000), phone.url());
+    tun.st.asleep = true;
+    await phone.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
+    report.check('the off page once the Mac cannot be reached', await until(async () => phone.locator('#wake').isVisible(), 10000));
+    await phone.screenshot({ path: join(SHOTS, 'result-phone-390-off-page-asleep.png') });
     await wakeWindow();
     await phone.locator('#wake').click({ timeout: 5000 }).catch(() => {});
-    report.check('AC7 Uyandır: a phone run, then the page reloads into the app (kept device, no login)', await until(async () => (await status()).phase === 'on', 40000)
-      && await until(async () => (await phone.locator('#wake').count()) === 0 && !phone.url().includes('/login'), 40000), phone.url());
+    report.check('D6 Uyandır: the page reloads into the app (kept device, no login), no run', await until(async () => (await phone.locator('#wake').count()) === 0 && !phone.url().includes('/login'), 40000)
+      && (await status()).phase === 'off', `${phone.url()} | ${(await status()).phase}`);
 
-    // ── I: on_quick and mac_offline ───────────────────────────────────────────────────────
-    console.log('\n── I: on_quick (the lease fails, a quick run is on) and mac_offline (the app is closed)');
-    await macCall(port, 'POST', 'stop', {});
-    await until(async () => (await status()).phase === 'off', 15000);
-    await cf.fail('tunnel_create', 500);
-    const q = await macCall(port, 'POST', 'start', {});
-    report.check('AC3 a lease failure starts on a quick tunnel with its reason', q.status === 200 && q.json.mode === 'quick', JSON.stringify(q.json).slice(0, 300));
+    // ── H2: opening the app wakes the Mac by itself (owner 2026-12-03: "like Telegram") ──────
+    console.log('\n── H2: opening the app (a launch, no button) while the Mac sleeps: one wake, already_on, the app');
+    tun.st.asleep = true;
+    await wakeWindow();
+    const wakeReqs = [];
+    const onWakeReq = (r) => { if (r.url().endsWith('/v1/wake') && r.method() === 'POST') wakeReqs.push(Date.now()); };
+    phone.on('request', onWakeReq);
+    mkdirSync(AUTO_SHOTS, { recursive: true });
     await phone.goto(`${tun.origin}/`, { waitUntil: 'domcontentloaded' }).catch(() => {});
-    if (await until(async () => phone.locator('#wake').isVisible(), 12000)) {
-      await wakeWindow();
-      await phone.locator('#wake').click();
-      report.check('AC7 a wake while a quick run is on answers on_quick (its own line, no polling)', await until(async () => (await phone.locator('#retry').isVisible()) && (await phone.locator('#prog').isHidden()), 15000), await phone.locator('#h').innerText().catch(() => ''));
-      await phone.screenshot({ path: join(SHOTS, 'result-phone-390-on-quick.png') });
-    } else report.check('the off page shows while the run is on a quick tunnel', false, await phone.locator('body').innerText().catch(() => ''));
-    await macCall(port, 'POST', 'stop', {});
-    await until(async () => (await status()).phase === 'off', 15000);
+    let frame = 0;
+    const inApp = async () => (await phone.locator('#wake').count()) === 0 && (await phone.locator('.chat-cmp-input, [data-testid="pg-home"], [data-drawer-project], [data-testid="drawer"]').count()) > 0;
+    const landed = await until(async () => {
+      frame++;
+      if (frame <= 12) await phone.screenshot({ path: join(AUTO_SHOTS, `autowake-${String(frame).padStart(2, '0')}.png`) }).catch(() => {});
+      return inApp();
+    }, 60000, 1500);
+    await phone.waitForTimeout(1500);
+    await phone.screenshot({ path: join(AUTO_SHOTS, 'autowake-final.png') }).catch(() => {});
+    phone.off('request', onWakeReq);
+    report.check('opening the app sent exactly one wake, with no button pressed', wakeReqs.length === 1, String(wakeReqs.length));
+    report.check('D6 that wake met an up link: already_on, no run', shimCtx.results.at(-1) === 'already_on' && (await status()).phase === 'off', JSON.stringify({ answers: shimCtx.answers.slice(-3), phase: (await status()).phase }));
+    report.check('…and the page went on into the app by itself (no login, no off page)', landed && !phone.url().includes('/login'), `${phone.url()} | ${(await phone.locator('body').innerText().catch(() => '')).slice(0, 200)}`);
+
+    // ── I: the app closed: mac_offline; reopened: the link comes back by itself (criterion 1) ──
+    console.log('\n── I: the app closed (mac_offline), then reopened: the phone link comes back from paired, no run');
     server.kill('SIGTERM');
     await until(async () => { try { await fetch(`${base}/`); return false; } catch { return true; } }, 10000);
     await phone.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
@@ -612,6 +690,25 @@ async function main() {
       report.check('AC7 with the app closed the wake is mac_offline: the reasons card', await until(async () => phone.locator('#why').isVisible(), 20000), await phone.locator('#h').innerText().catch(() => ''));
       await phone.screenshot({ path: join(SHOTS, 'result-phone-390-mac-offline.png') });
     } else report.check('the off page shows with the app closed', false);
+    tun.st.asleep = false;
+    server = await startServer(port, shim.port);
+    const tBoot = Date.now();
+    const relinked = await until(async () => { const s = await status(); return s.phone?.phase === 'up' && s.phase === 'off'; }, 90000, 500);
+    report.check(`criterion 1 after the app reopens the link is up by itself from paired, hands-free off (${Math.round((Date.now() - tBoot) / 1000)} s)`, relinked, JSON.stringify((await status()).phone));
+    await phone.goto(`${tun.origin}/`, { waitUntil: 'domcontentloaded' }).catch(() => {});
+    report.check('…and the phone opens the app again (kept device, no login, no run)', await until(async () => (await phone.locator('#wake').count()) === 0 && !phone.url().includes('/login')
+      && (await phone.locator('.chat-cmp-input, [data-testid="pg-home"], [data-drawer-project], [data-testid="drawer"]').count()) > 0, 30000) && (await status()).phase === 'off', phone.url());
+
+    // ── J: the last kept device revoked turns the address off; a pairing on a failing lease ──
+    console.log('\n── J: "Hepsini çıkar" turns the address off (G3); a pairing with the lease failing goes quick (criterion 9)');
+    await macCall(port, 'POST', 'devices/revoke-all', {});
+    report.check('G3 revoking the last kept device: the link goes down within 5 s, the lease\'s record and tunnel go',
+      await until(async () => (await status()).phone?.phase === 'off', 5000) && await until(async () => { const s = await cf.state(); return s.records.length === 0 && s.tunnels.every((t) => t.deleted); }, 8000),
+      JSON.stringify({ phone: (await status()).phone, cf: JSON.stringify(await cf.state()).slice(0, 200) }));
+    await cf.fail('tunnel_create', 500);
+    const q = await macCall(port, 'POST', 'pair', {}, true);
+    report.check('criterion 9 a pairing with the lease failing falls back to a quick address with its reason; still no run', q.status === 200 && q.json.phone?.mode === 'quick' && !!q.json.phone?.reason && q.json.phase === 'off', JSON.stringify(q.json).slice(0, 300));
+    await macCall(port, 'POST', 'pair/cancel', {}, true);
 
     // ── Console ───────────────────────────────────────────────────────────────────────────
     const errs = watchers.flatMap((w) => w.errors);

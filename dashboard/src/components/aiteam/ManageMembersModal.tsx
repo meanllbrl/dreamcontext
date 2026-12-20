@@ -13,7 +13,7 @@ import { clearDraft, getDraft, sameTarget } from './teamDrafts';
 import {
   TEAM_LIST_COMPACT_W, TEAM_LIST_MAX, TEAM_LIST_W, draftDirty, escBelongsToLayer, filterGroups, hasModalOpen, keptDraftText, keptUnwritable,
   landTeamRequest, lastTeamKey, newMemberScope, nextAfterDelete, teamListDragWidth, teamListLayout, teamListStep, teamListWidthOf,
-  unsavedSlug, windowGroups,
+  teammateCount, unsavedSlug, windowGroups, withoutTeammates,
   type TeamLanding, type TeamSlot, type WindowGroups,
 } from './teamWindowModel';
 import { setTeamListInset } from './teamListInset';
@@ -76,7 +76,16 @@ export function ManageMembersModal({ focus, onClose, scope = 'project' }: {
   }, [ekip, rows, scope]);
   const members = useMemo(() => (agentsQ.data ? [...groups.project, ...groups.global] : null), [agentsQ.data, groups]);
   const [query, setQuery] = useState('');
-  const shown = useMemo(() => filterGroups(groups, query, locale), [groups, query, locale]);
+  // "Hide teammates' members": this Mac's view of this project, kept in the app's layout file.
+  const [hideMates, setHideMates] = useState(() => readLayoutPrefs().teamHideTeammates.includes(vault));
+  const mates = useMemo(() => teammateCount(groups), [groups]);
+  const visible = useMemo(() => withoutTeammates(groups, hideMates), [groups, hideMates]);
+  const shown = useMemo(() => filterGroups(visible, query, locale), [visible, query, locale]);
+  /** Where a bare open lands: never on a hidden member while a shown one exists. */
+  const landable = useCallback((all: NonNullable<typeof members>) => {
+    const left = hideMates ? all.filter((m) => !m.readOnly) : all;
+    return left.length ? left : all;
+  }, [hideMates]);
   const band = useMemo(() => rows.filter((r) => r.global).map((r) => r.slug), [rows]);
   const chartTree = useMemo(() => {
     const inBand = new Set(band);
@@ -239,7 +248,7 @@ export function ManageMembersModal({ focus, onClose, scope = 'project' }: {
   const handled = useRef<number | null>(null);
   useEffect(() => {
     if (!edit.hydrated || handled.current === focus.nonce) return;
-    const landing = landTeamRequest(focus, members, readLast(vault));
+    const landing = landTeamRequest(focus, members && !focus.slug ? landable(members) : members, readLast(vault));
     if (!landing) return;
     handled.current = focus.nonce;
     if (landing.edit) {
@@ -304,8 +313,20 @@ export function ManageMembersModal({ focus, onClose, scope = 'project' }: {
   }, [fits, turn]);
 
   const landing = () => {
-    const slug = members ? landTeamRequest({}, members, readLast(vault))?.slot : null;
+    const slug = members ? landTeamRequest({}, landable(members), readLast(vault))?.slot : null;
     return slug ?? { kind: 'empty' as const };
+  };
+  /** Hiding the member whose chat is on screen moves the stage to a shown one. */
+  const toggleMates = () => {
+    const hide = !hideMates;
+    setHideMates(hide);
+    const others = readLayoutPrefs().teamHideTeammates.filter((v) => v !== vault);
+    writeLayoutPrefs({ teamHideTeammates: hide ? [...others, vault] : others });
+    const cur = slotRef.current;
+    if (!hide || cur?.kind !== 'stage' || !members?.find((m) => m.slug === cur.slug)?.readOnly) return;
+    const own = members.filter((m) => !m.readOnly);
+    const next = landTeamRequest({}, own, readLast(vault))?.slot;
+    if (next?.kind === 'stage') void go(next);
   };
   const draftNew = kept?.target.slug === 'new' ? newMemberScope(kept.draft.scope, canMakeGlobal).scope : null;
   const current = slotSlug ? rows.find((r) => r.slug === slotSlug) ?? null : null;
@@ -379,7 +400,7 @@ export function ManageMembersModal({ focus, onClose, scope = 'project' }: {
           onNew={newMember}
           onOrg={() => { void go({ kind: 'org' }); }}
           compact={fits && compact} onOpenSearch={openSearch}
-          onToast={setToast} />
+          onToast={setToast} teammates={mates} hidingTeammates={hideMates} onToggleTeammates={toggleMates} />
       )}
       {fits && (
         <div className="tw-edge" role="separator" aria-orientation="vertical" tabIndex={0} aria-label={t('aiteam.window.resize')}

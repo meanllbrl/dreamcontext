@@ -17,17 +17,31 @@ import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as server from '../../src/lib/super/types.js';
+import { SUPER_BRIEF_MARKER, SUPER_BRIEF_TEXT } from '../../src/server/chat-modes.js';
 import * as client from '../../dashboard/src/lib/superTypes.js';
 import {
   __resetScratchForTests, composeOutgoing, countsAsContent, dropSentAttachments, readScratch, setAbout, setPageContext,
   addAttachments, type Attachment,
 } from '../../dashboard/src/components/sleepy/chat/composerScratch.js';
-import { pageBlockOf, pageChipName, pageKeyOf, publishPage, publishPageDetail, readPageContext } from '../../dashboard/src/lib/pageContext.js';
+import { pageBlockOf, pageChipName, pageKeyOf, publishPage, publishPageDetail, readPageContext, studioPlace } from '../../dashboard/src/lib/pageContext.js';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const read = (f: string) => readFileSync(join(ROOT, f), 'utf-8');
 
 describe('the page block', () => {
+  it('carries his place in Studio (blocker 6): a 121-character asset slug, version and second, both sides alike', () => {
+    const slug = 'a'.repeat(121);
+    const ref = { page: 'design', view: `asset:${slug}`, place: studioPlace({ slug, version: 3, t: 12.4, comment: 'c-1' }) };
+    const block = server.pageContextBlock(ref);
+    expect(block).toBe(client.pageContextBlock(ref));
+    expect(block).toContain(`place="asset=${slug} v=3 t=12.4 comment=c-1"`);
+    const back = client.splitPageContext(`fix this\n\n${block}`);
+    expect(back.text).toBe('fix this');
+    expect(back.page).toEqual(ref);
+    expect(server.splitPageContext(`fix this\n\n${block}`).page).toEqual(ref);
+    expect(pageChipName(ref, () => 'Studio')).toBe(`Studio · ${slug} · v3 · 12.4 sn`);
+  });
+
   it('round-trips the four kinds and any other page', () => {
     const cases: [server.PageContextRef, string][] = [
       [{ page: 'tasks', view: 'Current Version', filters: 1 }, '[On page tasks view="Current Version" filters=1]'],
@@ -44,11 +58,11 @@ describe('the page block', () => {
     }
   });
 
-  it('cleans what it writes: a quoted name loses control characters, quotes and ], and is cut at 60', () => {
+  it('cleans what it writes: a quoted name loses control characters, quotes and ], and is cut at 200', () => {
     expect(server.pageContextBlock({ page: 'tasks', view: 'Sprint "A"]\nnext' })).toBe('[On page tasks view="Sprint A next"]');
-    const long = server.pageContextBlock({ page: 'tasks', view: 'x'.repeat(90) });
-    expect(long).toBe(`[On page tasks view="${'x'.repeat(60)}"]`);
-    expect(server.splitPageContext(`hi\n\n${long}`).page?.view).toHaveLength(60);
+    const long = server.pageContextBlock({ page: 'tasks', view: 'x'.repeat(260) });
+    expect(long).toBe(`[On page tasks view="${'x'.repeat(200)}"]`);
+    expect(server.splitPageContext(`hi\n\n${long}`).page?.view).toHaveLength(200);
     // Zero filters, a slug that is not one, a page that is not an id: left out / nothing.
     expect(server.pageContextBlock({ page: 'tasks', view: 'All', filters: 0 })).toBe('[On page tasks view="All"]');
     expect(server.pageContextBlock({ page: 'whiteboards', board: '../etc' })).toBe('[On page whiteboards]');
@@ -90,7 +104,7 @@ describe('the page block', () => {
     expect(chat).toMatch(/aboutHeads\(text\)/);
     expect(server.aboutHeads(msg).map((h) => h.id)).toEqual(['q-12']);
     // The briefing names the block (rev 13).
-    expect(server.SUPER_BRIEF_REV).toBeGreaterThanOrEqual(13);
+    expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
     expect(read('src/server/chat-modes.ts')).toContain('A message ending \\`[On page <page> …]\\` was written from the dock');
   });
 });
@@ -133,9 +147,12 @@ describe('the composer', () => {
 
   it('a queued and a steered message carry the block baked at commit; an @peer message carries none', () => {
     const composer = read('dashboard/src/components/sleepy/chat/Composer.tsx');
-    expect(composer).toMatch(/const out = composeOutgoing\(text, readScratch\(convId\)\.attachments, liveQuote, quotePath, \{ superView \}\);/);
+    // A voice-only take arrives already composed (9e819be59); every typed send composes here.
+    expect(composer).toMatch(/const out = voiceOnly\?\.composed \? \{ message: text, quoted: text, slash: false \} : composeOutgoing\(text, scratch, liveQuote, quotePath, \{ superView \}\);/);
     // A filtered Super chat adds only the agenda row's About block, before every delivery below.
-    expect(composer).toMatch(/const message = superView\s+\? withThreadAbout\(session\.claudeId, out\.message,/);
+    // A composed held message already carries the About it was sent under (composeHeld): never twice.
+    expect(composer).toMatch(/const message = superView && !voiceOnly\?\.composed\s+\? withThreadAbout\(session\.claudeId, out\.message,/);
+    expect(composer).toMatch(/\? withAbout\(held\.about, out\.message,/);
     expect(composer).toMatch(/if \(mode === 'queue'\) enqueue\(\);/);
     expect(composer).toMatch(/if \(!session\.steer\(message\)\) enqueue\(\{ steerWhenPossible: true \}\);/);
     // The peer's body is cut from `quoted` (no page block), also when a picture chip opens it.
@@ -251,13 +268,16 @@ describe('a whiteboard selection on the page block (board writing field, 2026-11
     expect(server.splitPageContext('x\n\n[On page whiteboards board=q3 area=0,0,-1,1]').page).toBeNull();
   });
 
+  // The briefing says it is board work, handed on verbatim; what each field means is the guide's
+  // §8 lookup (talimat-yuku D2b).
   it('the Super is told what area= means', () => {
-    expect(read('src/server/chat-modes.ts')).toMatch(/\\`area=<x>,<y>,<w>,<h>\\` is an empty region the owner chose: draw inside it; pass it verbatim/);
+    expect(read('src/server/chat-modes.ts')).toContain('With \\`sel=\\`/\\`ids=\\`/\\`box=\\` or \\`area=\\` on it, a change there is board work: delegate it with those verbatim');
+    expect(read('skill/references/super-orchestration.md')).toMatch(/`area=<x>,<y>,<w>,<h>` is an empty region the owner chose: draw inside it; pass it verbatim/);
   });
 
   it('the Super is told what sel/box/ids mean and to delegate with them verbatim', () => {
-    const prompt = read('src/server/chat-modes.ts');
-    expect(prompt).toMatch(/sel=<n> box=<x>,<y>,<w>,<h> ids=<id>/);
-    expect(prompt).toMatch(/delegate it with board, ids and box verbatim/);
+    const guide = read('skill/references/super-orchestration.md');
+    expect(guide).toMatch(/sel=<n> box=<x>,<y>,<w>,<h> ids=<id>/);
+    expect(guide).toMatch(/delegate it with board, ids and box verbatim/);
   });
 });

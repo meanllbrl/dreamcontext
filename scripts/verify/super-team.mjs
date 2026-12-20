@@ -331,19 +331,19 @@ async function run(engineName, base) {
 
   console.log(`── ${engineName}: T2 the button leads to the member's approval card`);
   await openCard.click();
-  // The button brings Scout's row on the Super's own approval card (above the chat, on main's stage)
-  // into view and flashes it; the member's stage band and "Üyeleri yönet" are only the fallback.
-  const approvalRow = page.locator(`[data-testid="super-surface"]:visible [data-super-approval="agent:${MEMBER}"]`);
+  // The button opens the Super's "Waiting for you" dialog on Scout's item; the member's stage band
+  // and "Üyeleri yönet" are only the fallback.
+  const approvalRow = page.locator(`[data-testid="super-waiting-dialog"] .super-wd-item[aria-selected="true"][data-super-approval~="agent:${MEMBER}"]`);
   const band = stage(page, `m:${MEMBER}`).getByTestId('member-approval-band');
   const modalCard = page.locator('[data-testid="manage-members-modal"]:visible [data-team-approval]');
   let where = '';
-  ok(tag('T2 it brings Scout\'s row on the Super\'s approval card into view (else the member band / "Üyeleri yönet")'), await until(page, async () => {
+  ok(tag('T2 it opens the Super\'s waiting dialog on Scout (else the member band / "Üyeleri yönet")'), await until(page, async () => {
     if (await approvalRow.isVisible().catch(() => false)) { where = 'row'; return true; }
     if (await band.isVisible().catch(() => false)) { where = 'band'; return true; }
     if (await modalCard.isVisible().catch(() => false)) { where = 'modal'; return true; }
     return false;
   }, 15000), `${await page.locator('[data-testid="super-surface"]:visible').getAttribute('data-super-id').catch(() => 'none')}`);
-  if (where === 'row') ok(tag('T2 …the row names Scout and is flashed'), /Scout/.test(await approvalRow.innerText().catch(() => '')) && (await approvalRow.getAttribute('data-flash').catch(() => null)) === 'true');
+  if (where === 'row') ok(tag('T2 …the chosen item names Scout'), /Scout/.test(await approvalRow.innerText().catch(() => '')));
   if (where === 'band') ok(tag('T2 …on the stage of Scout'), /Scout/.test(await stage(page, `m:${MEMBER}`).getByTestId('super-member-name').innerText().catch(() => '')));
   ok(tag('T2 …never the old AI Team page'), (await page.locator('.aiteam:visible .aiteam-stage:visible').count()) === 0);
   await page.screenshot({ path: join(OUT, `${engineName}-approval-card-${where || 'none'}.png`) });

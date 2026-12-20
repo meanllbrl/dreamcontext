@@ -7,6 +7,8 @@ import {
   foldErrorLine, knownIssueNames, knownIssuesText, readToolErrorTally, renderRepeatedErrors, repeatedErrors, tallyToolErrors,
   toolErrorTallyFile, toolErrorsOf, writeToolErrorTally, type ToolErrorTally,
 } from '../../src/lib/sleep-learns.js';
+import { writeRecord } from '../../src/lib/records-store.js';
+import { clearMemoryVersionCache } from '../../src/lib/memory-version.js';
 
 let tmp: string;
 beforeEach(() => { tmp = mkdtempSync(join(tmpdir(), 'dc-repeated-errors-')); });
@@ -78,6 +80,23 @@ describe('repeated tool errors (criterion 17, D16a)', () => {
     expect(repeatedErrors(t, knownIssuesText(ctx))[0]!.known).toBe(true);
     t = tallyToolErrors(t, '', [], new Date('2026-11-01T00:00:00Z'));
     expect(t.lines).toEqual({});
+  });
+
+  it('a V2 brain reads the live fact records as known issues even once the file lost them; a V1 brain reads the file alone', () => {
+    const ctx = join(tmp, '_dream_context');
+    mkdirSync(join(ctx, 'core'), { recursive: true });
+    writeFileSync(join(ctx, 'core', '2.memory.md'), '# Memory\n\n## Known Issues\n\n## Other\n');
+    writeRecord(ctx, { kind: 'fact', text: '`command not found: timeout` in zsh: use gtimeout.', by: 'agent' }, { home: tmp });
+    const line = 'command not found: timeout';
+    let t = tallyToolErrors(empty(), 'a', [{ at: '2026-09-01T09:00:00Z', line }], new Date('2026-09-01T10:00:00Z'));
+    t = tallyToolErrors(t, 'b', [{ at: '2026-09-02T09:00:00Z', line }], new Date('2026-09-02T10:00:00Z'));
+    clearMemoryVersionCache();
+    expect(repeatedErrors(t, knownIssuesText(ctx))[0]!.known).toBe(false);
+    writeFileSync(join(ctx, 'core', 'memory.json'), JSON.stringify({ version: 2 }));
+    clearMemoryVersionCache();
+    expect(repeatedErrors(t, knownIssuesText(ctx))[0]!.known).toBe(true);
+    writeFileSync(join(ctx, 'core', '2.memory.md'), '# Memory\n\n## Known Issues\n\n- `command not found: timeout` in zsh: use gtimeout.\n\n## Other\n');
+    expect(knownIssuesText(ctx).split('command not found: timeout').length - 1).toBe(1);
   });
 
   it('a line with a placeholder in its middle is known from the original or the folded text, in one line', () => {

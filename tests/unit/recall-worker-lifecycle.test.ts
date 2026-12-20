@@ -66,8 +66,8 @@ describe('recall worker lifecycle', () => {
     await sleep(80);
     expect(recallWorkerIdleTick()).toBe(false);
     await slow;
-    // A long job (index build, model download) holds it too.
-    const long = callRecallWorker('indexBuild', { do: 'long', ms: 300, beat: 50 }, { deadlineMs: Number.POSITIVE_INFINITY, long: true });
+    // A long job (a model download) holds it too.
+    const long = callRecallWorker('modelDownload', { do: 'long', ms: 300, beat: 50 }, { deadlineMs: Number.POSITIVE_INFINITY, long: true });
     await sleep(80);
     expect(recallWorkerIdleTick()).toBe(false);
     await long;
@@ -109,9 +109,9 @@ describe('recall worker lifecycle', () => {
 
   it('kills a long job silent past its limit, keeps one that reports progress', async () => {
     _setRecallWorkerTimings({ longSilenceMs: 300 });
-    const ok = await callRecallWorker('indexBuild', { do: 'long', ms: 700, beat: 100 }, { deadlineMs: Number.POSITIVE_INFINITY, long: true }) as { pid: number };
+    const ok = await callRecallWorker('modelDownload', { do: 'long', ms: 700, beat: 100 }, { deadlineMs: Number.POSITIVE_INFINITY, long: true }) as { pid: number };
     expect(alive(ok.pid)).toBe(true);
-    expect(await codeOf(callRecallWorker('indexBuild', { do: 'hang' }, { deadlineMs: Number.POSITIVE_INFINITY, long: true }))).toBe('worker_exited');
+    expect(await codeOf(callRecallWorker('modelDownload', { do: 'hang' }, { deadlineMs: Number.POSITIVE_INFINITY, long: true }))).toBe('worker_exited');
   });
 
   it('a deadline lets the caller go without killing the worker; while it is overdue new calls fail fast', async () => {

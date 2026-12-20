@@ -22,8 +22,9 @@ import { join } from 'node:path';
 import { tokenize } from './recall.js';
 import { realPath } from './real-path.js';
 
-export type OwnerTurnVia = 'composer' | 'phone' | 'telegram';
-export const OWNER_TURN_VIAS: readonly OwnerTurnVia[] = ['composer', 'phone', 'telegram'];
+/** `slack`: his own message in a Slack channel a member's app is in (the carrier proved him by id). */
+export type OwnerTurnVia = 'composer' | 'phone' | 'telegram' | 'slack';
+export const OWNER_TURN_VIAS: readonly OwnerTurnVia[] = ['composer', 'phone', 'telegram', 'slack'];
 
 export interface OwnerTurnLine {
   /** ISO time the server wrote the turn. */

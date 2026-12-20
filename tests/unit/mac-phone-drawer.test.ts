@@ -24,7 +24,7 @@ describe('phone drawer (AC9) = the new shell\'s drawer', () => {
     expect(projects).toMatch(/api\.get<[\s\S]{0,120}?>\('\/vaults'\)/);
     expect(projects).toMatch(/enabled: enabled && tunnel/);
     expect(chats).toMatch(/new ApiClient\(o\.activeVault\)\.get<LiveChatsWire>\('\/agent\/live-chats'\)/);
-    expect(chrome).toMatch(/useDrawerChats\(\{ activeVault, drawerVisible, enabled: newShell \}\)/);
+    expect(chrome).toMatch(/useDrawerChats\(\{ activeVault, drawerVisible: drawerVisible \|\| homeDocked, enabled: newShell \}\)/);
   });
 
   it('a row opens through ONE intent in its own project; a live row adopts with reattach=1', () => {

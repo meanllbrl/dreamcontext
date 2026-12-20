@@ -82,7 +82,8 @@ describe('a general rating with his note (the Acme site example)', () => {
     expect(Object.keys(readScorecard(projectRoot, 'herodot', home).card.ratings)).toHaveLength(0);
 
     const r = rateRun(projectRoot, 'herodot', { ...base, incident: { text: ` ${ACCOUNT}\n`, jobs: ['Acme site', 'Acme site', ' '], ...RECORDER } });
-    expect(r.rating).toMatchObject({ stars: 1, subject: 'general', note: NOTE, quote: SAID });
+    expect(r.rating).toMatchObject({ stars: 1, subject: 'general', note: NOTE });
+    expect(r.rating).not.toHaveProperty('quote'); // his words are never stored verbatim (v3s7civbqy)
     expect(r.rating!.incident).toEqual({ text: ACCOUNT, jobs: ['Acme site'], by: 'hermes', byName: 'Hermes', at: NOW.toISOString() });
     // His words are untouched by the account.
     expect(r.rating!.note).toBe(NOTE);

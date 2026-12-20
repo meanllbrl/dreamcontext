@@ -52,7 +52,7 @@ describe('every read site goes through it', () => {
     ['components/layout/SleepDebtTracker.tsx', /const surface = agentSurfaceSettings\(agentSettings\);/],
     ['hooks/useOnboarding.ts', /agentSurfaceSettings\(\{ enabled: cfg\.enabled, chatView: cfg\.chatView \}\)/],
     ['components/layout/useNavBadges.ts', /agentSurfaceSettings\(cfg\)\.enabled/],
-    ['pages/onboarding/handoffPlan.ts', /agentSurfaceSettings\(settings\)\.chatView/],
+    ['lib/handoffPlan.ts', /agentSurfaceSettings\(settings\)\.chatView/],
   ])('%s', (file, re) => {
     expect(read(file)).toMatch(re);
   });

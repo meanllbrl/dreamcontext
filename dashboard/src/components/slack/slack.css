@@ -1,0 +1,77 @@
+/* Settings › Slack and a member's Slack section (slack-uye-botlari, drawings a0, a1, b1, b2).
+   Builds on access.css (acc-btn, acc-input, acc-chip, acc-check, acc-hint). Tokens only. */
+
+.slk-page { max-width: 600px; }
+.slk-h { margin: var(--space-2) 0 0; font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); color: var(--color-text); }
+.slk-mono { font-family: var(--font-mono); font-size: var(--font-size-sm); }
+
+/* ─── Setup: two numbered steps ─── */
+.slk-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.slk-step { display: flex; gap: var(--space-3); padding: var(--space-4) 0; }
+.slk-step + .slk-step { border-top: 1px solid var(--color-border); }
+.slk-step-n { flex: none; width: 24px; height: 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--color-bg-tertiary); color: var(--color-text-secondary); font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); }
+.slk-step-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.slk-step-title { margin: 0; font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); color: var(--color-text); }
+.slk-ext { align-self: flex-start; }
+
+.slk-form { display: flex; flex-direction: column; gap: var(--space-2); }
+.slk-field { display: flex; flex-direction: column; gap: var(--space-1); }
+
+/* ─── Connected ─── */
+.slk-facts { display: flex; flex-direction: column; gap: var(--space-2); }
+.slk-fact { margin: 0; display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; font-size: var(--font-size-sm); color: var(--color-text); }
+.slk-fact strong { font-weight: var(--font-weight-semibold); overflow-wrap: anywhere; }
+.slk-fact-label { color: var(--color-text-secondary); }
+.slk-fact-end { margin-left: auto; display: inline-flex; gap: var(--space-2); }
+.slk-muted { color: var(--color-text-secondary); overflow-wrap: anywhere; }
+.slk-chip--good { background: var(--color-success-subtle); color: var(--color-success-ink); }
+.slk-chip--wait { background: var(--color-warning-subtle); color: var(--color-warning-ink); }
+.slk-chip--bad { background: var(--color-error-subtle); color: var(--color-error-ink); }
+
+/* ─── The agents list (a1) ─── */
+.slk-agents { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.slk-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; column-gap: var(--space-3); row-gap: var(--space-2); padding: var(--space-3) var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-bg); }
+.slk-row-face { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; }
+.slk-row-body { min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.slk-row-title { margin: 0; font-size: var(--font-size-md); color: var(--color-text); overflow-wrap: anywhere; }
+.slk-row-title strong { font-weight: var(--font-weight-semibold); }
+.slk-row-sub { margin: 0; font-size: var(--font-size-xs); color: var(--color-text-secondary); overflow-wrap: anywhere; }
+.slk-row-end { display: contents; }
+.slk-row-end > *, .slk-row .slk-add > button { justify-self: end; }
+.slk-row-again { grid-column: 2 / -1; }
+.slk-add { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); }
+/* In an agent row the button stays at the end and its reason or error takes the row's width under the name. */
+.slk-row .slk-add { display: contents; }
+.slk-row .slk-add > p { grid-column: 2 / -1; margin: 0; }
+.slk-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+
+/* ─── A member's section (b1, b2) ─── */
+.slk-member { display: flex; flex-direction: column; gap: var(--space-2); }
+.slk-member-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.slk-member-who { margin: 0; font-size: var(--font-size-sm); color: var(--color-text); overflow-wrap: anywhere; }
+.slk-member-sub { margin: var(--space-2) 0 0; font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); color: var(--color-text); }
+.slk-links { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
+
+/* ─── Channels ─── */
+.slk-why { color: var(--color-warning-ink); }
+.slk-none { color: var(--color-text-tertiary); }
+
+.slk-channels { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.slk-channels > li { border-top: 1px solid var(--color-border); }
+.slk-channel { display: flex; align-items: center; gap: var(--space-3); min-height: 36px; cursor: pointer; }
+.slk-channel .acc-check { margin: 0; }
+.slk-channel-name { flex: 1; min-width: 0; font-size: var(--font-size-sm); color: var(--color-text); overflow-wrap: anywhere; }
+
+/* ─── The Slack address on its way: three steps, the live one spinning (owner 2026-12-13) ───
+   The spinner is the shared .ns-mark-spin (StatusMark.css); the marks reuse .slk-step-n's circle. */
+.slk-chip-spin { width: 9px; height: 9px; margin-right: var(--space-1); border-color: currentColor; border-top-color: transparent; }
+.slk-progress { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-bg); }
+.slk-progress p { margin: 0; }
+.slk-psteps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.slk-pstep { display: flex; align-items: center; gap: var(--space-3); font-size: var(--font-size-sm); color: var(--color-text); }
+.slk-pstep-mark { flex: none; width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--color-bg-tertiary); color: var(--color-text-secondary); font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); }
+.slk-pstep-mark .ns-mark-spin { margin: 0; }
+.slk-pstep--done .slk-pstep-mark { background: var(--color-success-subtle); color: var(--color-success-ink); }
+.slk-pstep--bad .slk-pstep-mark { background: var(--color-error-subtle); color: var(--color-error-ink); }
+.slk-pstep--todo .slk-pstep-text { color: var(--color-text-tertiary); }
+.slk-pstep--now .slk-pstep-text { font-weight: var(--font-weight-semibold); }

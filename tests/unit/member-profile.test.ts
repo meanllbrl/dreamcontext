@@ -94,7 +94,7 @@ describe('tabs per place (C4)', () => {
   it('no counts and no Overview task block in the Global team', () => {
     const panel = src('dashboard/src/components/sleepy/super/MemberPanel.tsx');
     expect(panel).toContain("const counts: Partial<Record<MemberTab, number | null>> = place === 'global' ? { learned } : { tasks, routines, learned };");
-    expect(panel).toContain("afterWork: <>{place !== 'global' && tasks('overview')}{info.card?.('scorecard', 'section')}</>,");
+    expect(panel).toContain("afterWork: <>{place !== 'global' && tasks('overview')}<MemberFilesRow slug={info.slug} member={member} onTask={(task) => info.onTask(task)} />{info.card?.('scorecard', 'section')}</>,");
   });
   it('a tab change away from the form on screen goes through the gate', () => {
     const panel = src('dashboard/src/components/sleepy/super/MemberPanel.tsx');

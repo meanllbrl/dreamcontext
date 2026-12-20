@@ -3,10 +3,12 @@ import { useI18n } from '../../context/I18nContext';
 import { useApi, useVault, useVaultId } from '../../context/VaultContext';
 import { hydrateBoardChats, isBoardChatsRead, setBoardChatWords } from './boardChatsStore';
 import { hydrateWhiteboardPrefs, isWhiteboardPrefsHydrated } from './whiteboardPrefs';
-import { showsDesignBadge, useRenameWhiteboard, useWhiteboardEditor, useWhiteboardList } from '../../hooks/useWhiteboards';
+import { showsDesignBadge, useRenameWhiteboard, useRestoreWhiteboard, useWhiteboardEditor, useWhiteboardList } from '../../hooks/useWhiteboards';
 import type { SaveState } from '../../hooks/whiteboardSaveLoop';
 import type { ExportNote } from '../../lib/exportDownload';
 import { LazyWhiteboardCanvas } from './LazyWhiteboardCanvas';
+import { libraryDesignKey, libraryTrashId, useDesignUsers } from '../../hooks/useBoardLibraries';
+import { useQueryClient } from '@tanstack/react-query';
 import { LoadingSkeleton } from '../common/LoadingSkeleton';
 import { PagePopupProvider } from './PagePopup';
 import { DEFAULT_BOARD_SLUG, goneBoardTarget } from '../../pages/whiteboards/boardSwitcherLogic';
@@ -21,7 +23,7 @@ import { useTopRowFit } from '../../pages/whiteboards/useTopRowFit';
 import { BoardSyncButton } from '../../pages/whiteboards/BoardSyncButton';
 import { boardSizeNotice } from '../../pages/whiteboards/boardSize';
 import type { SelectionRef } from './agentDrop';
-import type { WhiteboardCanvasApi } from './LazyWhiteboardCanvas';
+import type { LibraryPill, WhiteboardCanvasApi } from './LazyWhiteboardCanvas';
 import { LiveShareButton } from '../shares/ShareSheet';
 import { GuestChangesButton } from './GuestChangesButton';
 import { isMacPhoneSurface } from '../../lib/phoneSurface';
@@ -90,18 +92,23 @@ interface EditorProps {
   chatConv?: string | null;
   /** The board is drawn and placed (the panel fits it to its tab then). */
   onPlaced?: (api: WhiteboardCanvasApi | null) => void;
+  /** Studio's flow canvas: a board too wide to read whole opens at its width, top first. */
+  openAt?: 'fit' | 'readable';
 }
 /** Below this canvas width the tools go to a second row under the name and Share (Tur 1:
  *  nothing in the top strip overlaps). */
 const TWO_ROW_CANVAS_PX = 1100;
+/** The comments column (direction A): its width, and the board below which it floats instead. */
+const COMMENTS_COLUMN_PX = 344;
+const COMMENTS_MIN_BOARD_PX = 400;
 
 // ── one board, full-bleed ────────────────────────────────────────────────────────────────────
 
 const NO_RECENT: readonly string[] = [];
 
-function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent = NO_RECENT, explorerToggle, compact = false, onPlaced, chatConv = null, ownWindow = false }: EditorProps) {
+function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent = NO_RECENT, explorerToggle, compact = false, onPlaced, chatConv = null, ownWindow = false, openAt = 'fit' }: EditorProps) {
   const { t, locale } = useI18n();
-  const { load, saveState, bytes, gone, onApi, onSceneChange: onSceneSave, exportFile, pictures, flush, flushAndWait, refresh, placed } = useWhiteboardEditor(slug, !compact);
+  const { load, saveState, bytes, gone, onApi, onSceneChange: onSceneSave, exportFile, pictures, flush, flushAndWait, refresh, retry, placed, themeFrom } = useWhiteboardEditor(slug, !compact, openAt);
   const sizeNotice = boardSizeNotice(bytes);
   const { bus, vault } = useVault();
   // The board writing field (2026-11-11), on every ready board.
@@ -122,6 +129,16 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
   // in Excalidraw's top row both read it.
   const [canvasEl, setCanvasEl] = useState<HTMLDivElement | null>(null);
   const canvasBox = useCanvasBox(canvasEl);
+  // The comments column (direction A): a slot beside the canvas that pushes it while open; the
+  // board keeps at least 400 px (a narrow window still gets a fixed place, so nothing overlaps),
+  // else the panel floats over it as before.
+  const [commentsDockEl, setCommentsDockEl] = useState<HTMLDivElement | null>(null);
+  const [commentsDocked, setCommentsDocked] = useState(false);
+  const [bodyEl, setBodyEl] = useState<HTMLDivElement | null>(null);
+  const bodyBox = useCanvasBox(bodyEl);
+  const commentsRoom = !compact && !!bodyBox && bodyBox.width >= COMMENTS_MIN_BOARD_PX + COMMENTS_COLUMN_PX;
+  useRightColumn(commentsRoom && commentsDocked ? commentsDockEl : null);
+  useToolbarFit(canvasEl, canvasBox?.width ?? 0, commentsRoom && commentsDocked);
   // The save state and the Sync button ride Excalidraw's top-right row while it fits the
   // canvas, else their own corner group under it (useTopRowFit decides, and re-measures on every
   // width change of the row or its controls).
@@ -156,6 +173,13 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
   const group = boards.data?.find((b) => b.slug === slug)?.group ?? null;
   const design = showsDesignBadge(boards.data?.find((b) => b.slug === slug));
   const name = listed || (load.kind === 'ready' ? load.name : slug);
+  // Design libraries (L8): the ones this board uses, and the boards using this one.
+  const [libsUsed, setLibsUsed] = useState<ReadonlyArray<LibraryPill>>([]);
+  useEffect(() => { setLibsUsed([]); }, [slug]);
+  const onLibraries = useCallback((libs: ReadonlyArray<LibraryPill>) => {
+    setLibsUsed((prev) => (prev.length === libs.length && prev.every((p, i) => p.slug === libs[i].slug && p.name === libs[i].name && !!p.theme === !!libs[i].theme && p.issue?.message === libs[i].issue?.message) ? prev : libs));
+  }, []);
+  const usedBy = useDesignUsers(design ? slug : null).data?.boards.length ?? 0;
 
   // The open board went from disk (the CLI, an agent, another window; useWhiteboardEditor): the
   // page moves to the most recent other board that still exists, else the default, and says so
@@ -201,6 +225,7 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
             <>
               <h2 className="wbp-state-title">{t('whiteboard.page.loadFailed')}</h2>
               <p className="wbp-state-reason">{load.message}</p>
+              <button type="button" className="wbp-btn" onClick={retry}>{t('whiteboard.page.retry')}</button>
             </>
           )}
         </div>
@@ -243,12 +268,12 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
       )}
       {exportNote && <div className="wbp-banner wbp-banner--quiet" role="status">{exportNote.text}</div>}
       {goneNote && <div className="wbp-banner wbp-banner--quiet" role="status">{goneNote}</div>}
-      <div className="wbp-body">
+      <div className="wbp-body" ref={setBodyEl}>
         {/* Pages open in a panel on the board's right; the board stays in view on its left. */}
         <PagePopupProvider>
           <div className="wbp-canvas" ref={setCanvasEl} data-loading={placed ? undefined : ''} data-two-rows={canvasBox && canvasBox.width < TWO_ROW_CANVAS_PX ? '' : undefined}>
             <Suspense fallback={<LoadingSkeleton shape="canvas" label={t('common.loading')} />}>
-              <LazyWhiteboardCanvas boardSlug={slug} initialScene={load.scene} onApi={onCanvasApi} pictures={pictures} onSceneChange={onSceneChange} topRight={controlsAside ? null : controls} onSelection={setSelection} workBox={work?.box ?? null} memberMarks={runner.memberMarks} commentsAsk={runner.commentsAsk} onMemberMark={(slug) => showMemberFromPage(bus, slug)} region={region} onRegion={setRegion} quickBox={quickBox} onEmpty={setEmpty} onOpenBoard={onOpen}
+              <LazyWhiteboardCanvas boardSlug={slug} initialScene={load.scene} onApi={onCanvasApi} pictures={pictures} onSceneChange={onSceneChange} topRight={controlsAside ? null : controls} onSelection={setSelection} workBox={work?.box ?? null} memberMarks={runner.memberMarks} commentsAsk={runner.commentsAsk} commentsDock={commentsRoom ? commentsDockEl : undefined} onCommentsPanel={setCommentsDocked} commentsSuspended={!!presence?.dockOpen} onMemberMark={(slug) => showMemberFromPage(bus, slug)} region={region} onRegion={setRegion} quickBox={quickBox} onEmpty={setEmpty} onOpenBoard={onOpen} onLibraries={onLibraries} themeFrom={themeFrom}
                 trackView={runner.cards.length > 0 || runner.held.length > 0 || runner.readFailed}
                 overlay={(view, size) => <BoardChatsLayer runner={runner} vault={vault ?? ''} bus={bus} view={view} size={size} t={t} superOn={!!presence?.on} />}
               />
@@ -258,6 +283,7 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
               <div className="wbp-float-left">
                 {explorerToggle}
                 <BoardTitle slug={slug} name={name} group={group} design={design} />
+                <LibraryPills used={libsUsed} usedBy={usedBy} onOpen={onOpen} />
               </div>
             )}
             {empty && placed && !compact && (
@@ -287,12 +313,119 @@ function BoardEditor({ slug, onOpen, goneNote = null, onGone, onRemoved, recent 
                 runner={runner}
                 chatConv={compact ? chatConv : undefined}
                 ownWindow={ownWindow}
+                besideColumn={commentsRoom && commentsDocked && !presence?.dockOpen}
               />
             )}
           </div>
+          {commentsRoom && <div className={`wbp-comments-col${commentsDocked ? ' wbp-comments-col--on' : ''}`} ref={setCommentsDockEl} data-testid="wbp-comments-col" />}
         </PagePopupProvider>
       </div>
     </div>
+  );
+}
+
+/**
+ * The comments column narrows the board: Excalidraw's toolbar (a fixed ~650 px) would run past
+ * the board's edges and under the column. While the column is open it is scaled down to fit the
+ * board (`--wbp-tool-zoom`), tools and their menus intact; closed, it is its own size again.
+ */
+function useToolbarFit(canvas: HTMLElement | null, width: number, on: boolean) {
+  useLayoutEffect(() => {
+    if (!canvas) return undefined;
+    const fit = () => {
+      const bar = canvas.querySelector<HTMLElement>('.App-toolbar');
+      if (!on || !bar || width <= 0) { canvas.style.removeProperty('--wbp-tool-zoom'); return; }
+      const zoom = parseFloat(getComputedStyle(bar).zoom || '1') || 1;
+      const natural = bar.getBoundingClientRect().width / zoom;
+      const scale = natural > 0 ? Math.min(1, (width - 24) / natural) : 1;
+      if (scale < 1) canvas.style.setProperty('--wbp-tool-zoom', scale.toFixed(3));
+      else canvas.style.removeProperty('--wbp-tool-zoom');
+    };
+    fit();
+    // The toolbar mounts with the lazy canvas: read again once it is there.
+    const id = window.setTimeout(fit, 600);
+    return () => { window.clearTimeout(id); canvas.style.removeProperty('--wbp-tool-zoom'); };
+  }, [canvas, width, on]);
+}
+
+/**
+ * While the comments column is open, the page says how much of the window's right side it takes
+ * (`--dc-right-column`, px from the viewport's right edge to the column's left): the floating
+ * Super pill keeps 16 px left of it, as it keeps above `--dc-bottom-strip`.
+ */
+function useRightColumn(el: HTMLElement | null) {
+  useEffect(() => {
+    const root = document.documentElement;
+    if (!el) { root.style.removeProperty('--dc-right-column'); return undefined; }
+    const read = () => {
+      const r = el.getBoundingClientRect();
+      const taken = r.width > 0 ? Math.max(0, Math.round(window.innerWidth - r.left)) : 0;
+      if (taken > 0) root.style.setProperty('--dc-right-column', `${taken}px`);
+      else root.style.removeProperty('--dc-right-column');
+    };
+    read();
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(read);
+    ro?.observe(el);
+    window.addEventListener('resize', read);
+    return () => { ro?.disconnect(); window.removeEventListener('resize', read); root.style.removeProperty('--dc-right-column'); };
+  }, [el]);
+}
+
+/**
+ * Beside the title (L8): "Tema: PWA 00 - Tokens ↗" for the board its themes come from (atomik
+ * zincir: the board draws no theme section of its own), "Kütüphane: UI Kit ↗" for each library
+ * this board uses (a click opens it), and "Kütüphane · 2 pano kullanıyor" on a board other boards
+ * use as a library.
+ */
+function LibraryPills({ used, usedBy, onOpen }: { used: ReadonlyArray<LibraryPill>; usedBy: number; onOpen?: (slug: string) => void }) {
+  const { t } = useI18n();
+  if (!used.length && !usedBy) return null;
+  return (
+    <span className="wbp-lib-pills" data-testid="wb-lib-pills">
+      {usedBy > 0 && (
+        <span className="wbp-lib-pill" data-testid="wb-lib-usedby">{t(usedBy === 1 ? 'whiteboard.design.lib.usedBy.one' : 'whiteboard.design.lib.usedBy').replace('{n}', String(usedBy))}</span>
+      )}
+      {[...used].sort((a, b) => +!!b.theme - +!!a.theme).map((l) => (l.issue ? <ThemeIssuePill key={l.slug} pill={l} onOpen={onOpen} /> : (
+        <button key={l.slug} type="button" className="wbp-lib-pill wbp-lib-pill--link" data-testid={l.theme ? 'wb-theme-pill' : 'wb-lib-pill'} disabled={!onOpen} onClick={() => onOpen?.(l.slug)}>
+          {t(l.theme ? 'whiteboard.design.theme.pill' : 'whiteboard.design.lib.pill').replace('{lib}', l.name)} ↗
+        </button>
+      )))}
+    </span>
+  );
+}
+
+/**
+ * The theme source pill when its themes are NOT drawn (atomik zincir: the board has no source card
+ * to show it): why, in words, and the way back the old card offered: Restore for a trashed source,
+ * Try again for one that could not load, Open (the board where the chain breaks) for the rest.
+ */
+function ThemeIssuePill({ pill, onOpen }: { pill: LibraryPill; onOpen?: (slug: string) => void }) {
+  const { t } = useI18n();
+  const qc = useQueryClient();
+  const { vault } = useVault();
+  const restore = useRestoreWhiteboard();
+  const issue = pill.issue!;
+  const lib = pill.name;
+  const key = issue.state === 'trashed' ? 'whiteboard.design.lib.themeTrashed' : issue.state === 'missing' ? 'whiteboard.design.lib.themeMissing'
+    : issue.state === 'unreachable' ? 'whiteboard.design.lib.unreachable' : issue.state === 'corrupt' ? 'whiteboard.design.lib.corrupt'
+    : issue.state === 'cycle' ? 'whiteboard.design.theme.cycle' : issue.state === 'empty' ? 'whiteboard.design.theme.empty' : 'whiteboard.design.theme.chain';
+  const text = t(key).replace('{lib}', lib).replace('{via}', issue.via ?? '');
+  const trashId = issue.state === 'trashed' ? libraryTrashId(qc, vault, pill.slug) : undefined;
+  const refetch = () => void qc.invalidateQueries({ queryKey: libraryDesignKey(vault, pill.slug), exact: true });
+  let action: ReactNode = null;
+  if (trashId) {
+    action = <button type="button" className="wbp-lib-pill__act" disabled={restore.isPending} onClick={() => restore.mutate(trashId, { onSuccess: refetch })}>{t('whiteboard.design.lib.restore')}</button>;
+  } else if (issue.state === 'unreachable') {
+    action = <button type="button" className="wbp-lib-pill__act" onClick={refetch}>{t('whiteboard.design.lib.retry')}</button>;
+  } else if (onOpen && issue.state !== 'missing') {
+    const target = (issue.state === 'chain' || issue.state === 'cycle') && issue.via ? issue.via : pill.slug;
+    action = <button type="button" className="wbp-lib-pill__act" onClick={() => onOpen(target)}>{t('whiteboard.design.theme.open')} ↗</button>;
+  }
+  return (
+    <span className="wbp-lib-pill wbp-lib-pill--warn" role="status" data-testid="wb-theme-pill-issue" data-state={issue.state} title={text}>
+      <span className="wbp-lib-pill__text">⚠ {text}</span>
+      {action}
+    </span>
   );
 }
 

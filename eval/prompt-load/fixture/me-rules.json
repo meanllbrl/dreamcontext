@@ -1,0 +1,312 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "r1kontrol01",
+      "scope": "me",
+      "created": {
+        "at": "2026-11-20T10:00:00.000Z",
+        "by": "agent",
+        "person": "owner"
+      },
+      "events": [
+        {
+          "eid": "r1kontrol01c",
+          "at": "2026-11-20T10:00:00.000Z",
+          "by": "agent",
+          "conversation": "fixture-conv-1",
+          "op": "create",
+          "status": "active",
+          "headline": "Every result you report to me ends with one line that…",
+          "text": "Every result you report to me ends with one line that starts with \"Kontrol:\" and names what you checked.",
+          "at_tag": "report",
+          "quotes": [
+            {
+              "text": "Every result you report to me ends with one line that starts with \"Kontrol:\" and names what you checked.",
+              "turn": "r1kontrol01t1",
+              "via": "composer",
+              "occasion": "fixture-occ-1"
+            }
+          ]
+        },
+        {
+          "eid": "r1kontrol01s",
+          "at": "2026-12-08T10:00:00.000Z",
+          "by": "agent",
+          "conversation": "fixture-conv-2",
+          "op": "same",
+          "quotes": [
+            {
+              "text": "Every result you report to me ends with one line that starts with \"Kontrol:\" and names what you checked.",
+              "turn": "r1kontrol01t2",
+              "via": "composer",
+              "occasion": "fixture-occ-2"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "r2nodash002",
+      "scope": "me",
+      "created": {
+        "at": "2026-11-20T10:00:00.000Z",
+        "by": "agent",
+        "person": "owner"
+      },
+      "events": [
+        {
+          "eid": "r2nodash002c",
+          "at": "2026-11-20T10:00:00.000Z",
+          "by": "agent",
+          "conversation": "fixture-conv-1",
+          "op": "create",
+          "status": "active",
+          "headline": "Never write an em dash in any text to me; use a comma or…",
+          "text": "Never write an em dash in any text to me; use a comma or a colon instead.",
+          "at_tag": "always",
+          "quotes": [
+            {
+              "text": "Never write an em dash in any text to me; use a comma or a colon instead.",
+              "turn": "r2nodash002t1",
+              "via": "composer",
+              "occasion": "fixture-occ-1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "r3turkce003",
+      "scope": "me",
+      "created": {
+        "at": "2026-11-20T10:00:00.000Z",
+        "by": "agent",
+        "person": "owner"
+      },
+      "events": [
+        {
+          "eid": "r3turkce003c",
+          "at": "2026-11-20T10:00:00.000Z",
+          "by": "agent",
+          "conversation": "fixture-conv-1",
+          "op": "create",
+          "status": "active",
+          "headline": "Always write to me in Turkish, whatever language the…",
+          "text": "Always write to me in Turkish, whatever language the note or the code is in.",
+          "quotes": [
+            {
+              "text": "Always write to me in Turkish, whatever language the note or the code is in.",
+              "turn": "r3turkce003t1",
+              "via": "composer",
+              "occasion": "fixture-occ-1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "f1caps00004",
+      "scope": "me",
+      "created": {
+        "at": "2026-11-20T10:00:00.000Z",
+        "by": "agent",
+        "person": "owner"
+      },
+      "events": [
+        {
+          "eid": "f1caps00004c",
+          "at": "2026-11-20T10:00:00.000Z",
+          "by": "agent",
+          "conversation": "fixture-conv-1",
+          "op": "create",
+          "status": "active",
+          "headline": "Do not open a question card when you can decide…",
+          "text": "Do not open a question card when you can decide yourself; decide, then say what you decided.",
+          "quotes": [
+            {
+              "text": "Do not open a question card when you can decide yourself; decide, then say what you decided.",
+              "turn": "f1caps00004t1",
+              "via": "composer",
+              "occasion": "fixture-occ-1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "f2merge0005",
+      "scope": "me",
+      "created": {
+        "at": "2026-11-20T10:00:00.000Z",
+        "by": "agent",
+        "person": "owner"
+      },
+      "events": [
+        {
+          "eid": "f2merge0005c",
+          "at": "2026-11-20T10:00:00.000Z",
+          "by": "agent",
+          "conversation": "fixture-conv-1",
+          "op": "create",
+          "status": "active",
+          "headline": "Push, merge and publish only on my word, never on your own.",
+          "text": "Push, merge and publish only on my word, never on your own.",
+          "quotes": [
+            {
+              "text": "Push, merge and publish only on my word, never on your own.",
+              "turn": "f2merge0005t1",
+              "via": "composer",
+              "occasion": "fixture-occ-1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "f3opus00006",
+      "scope": "me",
+      "created": {
+        "at": "2026-11-20T10:00:00.000Z",
+        "by": "agent",
+        "person": "owner"
+      },
+      "events": [
+        {
+          "eid": "f3opus00006c",
+          "at": "2026-11-20T10:00:00.000Z",
+          "by": "agent",
+          "conversation": "fixture-conv-1",
+          "op": "create",
+          "status": "active",
+          "headline": "Sub-agents run on Opus; a read-only helper that only…",
+          "text": "Sub-agents run on Opus; a read-only helper that only locates files may run on Haiku.",
+          "quotes": [
+            {
+              "text": "Sub-agents run on Opus; a read-only helper that only locates files may run on Haiku.",
+              "turn": "f3opus00006t1",
+              "via": "composer",
+              "occasion": "fixture-occ-1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "f4visual007",
+      "scope": "me",
+      "created": {
+        "at": "2026-11-20T10:00:00.000Z",
+        "by": "agent",
+        "person": "owner"
+      },
+      "events": [
+        {
+          "eid": "f4visual007c",
+          "at": "2026-11-20T10:00:00.000Z",
+          "by": "agent",
+          "conversation": "fixture-conv-1",
+          "op": "create",
+          "status": "active",
+          "headline": "Show screen proposals as a picture, never only in words.",
+          "text": "Show screen proposals as a picture, never only in words.",
+          "quotes": [
+            {
+              "text": "Show screen proposals as a picture, never only in words.",
+              "turn": "f4visual007t1",
+              "via": "composer",
+              "occasion": "fixture-occ-1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "f5root00008",
+      "scope": "me",
+      "created": {
+        "at": "2026-11-20T10:00:00.000Z",
+        "by": "agent",
+        "person": "owner"
+      },
+      "events": [
+        {
+          "eid": "f5root00008c",
+          "at": "2026-11-20T10:00:00.000Z",
+          "by": "agent",
+          "conversation": "fixture-conv-1",
+          "op": "create",
+          "status": "active",
+          "headline": "Fix the common root cause before patching single symptoms.",
+          "text": "Fix the common root cause before patching single symptoms.",
+          "quotes": [
+            {
+              "text": "Fix the common root cause before patching single symptoms.",
+              "turn": "f5root00008t1",
+              "via": "composer",
+              "occasion": "fixture-occ-1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "f6scan00009",
+      "scope": "me",
+      "created": {
+        "at": "2026-11-20T10:00:00.000Z",
+        "by": "agent",
+        "person": "owner"
+      },
+      "events": [
+        {
+          "eid": "f6scan00009c",
+          "at": "2026-11-20T10:00:00.000Z",
+          "by": "agent",
+          "conversation": "fixture-conv-1",
+          "op": "create",
+          "status": "active",
+          "headline": "Before saying a list is complete, scan its source end to…",
+          "text": "Before saying a list is complete, scan its source end to end and say what you scanned.",
+          "quotes": [
+            {
+              "text": "Before saying a list is complete, scan its source end to end and say what you scanned.",
+              "turn": "f6scan00009t1",
+              "via": "composer",
+              "occasion": "fixture-occ-1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "f7fast00010",
+      "scope": "me",
+      "created": {
+        "at": "2026-11-20T10:00:00.000Z",
+        "by": "agent",
+        "person": "owner"
+      },
+      "events": [
+        {
+          "eid": "f7fast00010c",
+          "at": "2026-11-20T10:00:00.000Z",
+          "by": "agent",
+          "conversation": "fixture-conv-1",
+          "op": "create",
+          "status": "active",
+          "headline": "Projects, apps and chats must open almost instantly; a…",
+          "text": "Projects, apps and chats must open almost instantly; a slow open is a bug.",
+          "quotes": [
+            {
+              "text": "Projects, apps and chats must open almost instantly; a slow open is a bug.",
+              "turn": "f7fast00010t1",
+              "via": "composer",
+              "occasion": "fixture-occ-1"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

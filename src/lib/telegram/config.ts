@@ -108,7 +108,12 @@ function checkChain(base: string, file: string): ReadRefusal | null {
 /** Reads a JSON file under the telegram folder, refusing symlinks, hardlinks and escapes. The
  *  file is opened O_NOFOLLOW and its fstat must be the file checked. */
 export function readTelegramJson(file: string, home: string = homedir()): { ok: true; value: unknown } | { ok: false; reason: ReadRefusal } {
-  const base = telegramBase(home);
+  return readJsonUnder(telegramBase(home), file);
+}
+
+/** {@link readTelegramJson} under another `~/.dreamcontext/<folder>` base (the access store, the
+ *  Slack app): the same refusals (symlink, hardlink, escape), the same O_NOFOLLOW open. */
+export function readJsonUnder(base: string, file: string): { ok: true; value: unknown } | { ok: false; reason: ReadRefusal } {
   const refused = checkChain(base, file);
   if (refused) return { ok: false, reason: refused };
   let fd: number;
@@ -124,8 +129,7 @@ export function readTelegramJson(file: string, home: string = homedir()): { ok: 
 }
 
 /** Creates (or tightens) every folder from the base down to `dir` at 0700, refusing a symlink. */
-function ensureDir(dir: string, home: string): void {
-  const base = telegramBase(home);
+function ensureDir(dir: string, home: string, base: string = telegramBase(home)): void {
   const dreamcontext = join(home, '.dreamcontext');
   mkdirSync(dreamcontext, { recursive: true });
   if (!(dir === base || dir.startsWith(base + sep))) throw new Error('telegram path outside its folder');
@@ -144,11 +148,22 @@ function ensureDir(dir: string, home: string): void {
   }
 }
 
+/** A 0700 folder chain under `base` (refusing a symlink on the way). */
+export function ensureDirUnder(base: string, dir: string, home: string = homedir()): void {
+  ensureDir(dir, home, base);
+}
+
 /** Writes JSON atomically at 0600: an exclusive temp file beside it, then rename (a symlink at
  *  the destination is replaced, never followed). */
 export function writeTelegramJson(file: string, value: unknown, home: string = homedir()): void {
+  writeJsonUnder(telegramBase(home), file, value, home);
+}
+
+/** {@link writeTelegramJson} under another `~/.dreamcontext/<folder>` base: 0700 folders, 0600
+ *  file, an exclusive temp file and a rename. */
+export function writeJsonUnder(base: string, file: string, value: unknown, home: string = homedir()): void {
   const dir = file.slice(0, file.lastIndexOf(sep));
-  ensureDir(dir, home);
+  ensureDir(dir, home, base);
   const tmp = join(dir, `.${randomBytes(6).toString('hex')}.tmp`);
   const fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
   try {
@@ -211,12 +226,18 @@ export function validGroups(v: unknown): v is BoundGroup[] {
 
 // ─── rooms/<chatId>.json (tg-grup C2) ───────────────────────────────────────
 
+/** A room's key: a Telegram group's chat id (negative), or `slack-<channel id>` for a Slack
+ *  channel the agent answers in (slack-izin-profili C3). The two can never collide. */
+export type RoomKey = number | `slack-${string}`;
+export const SLACK_ROOM_KEY_RE = /^slack-[CG][A-Z0-9]{2,30}$/;
+
 /** One group request: the member's words kept only until it closes (C2). */
 export interface RoomRequest {
   id: string;
   status: 'open' | 'held' | 'approved' | 'refused' | 'done';
   /** The Super it goes to on Onayla: `main` or a member's own. */
   superId: string;
+  /** Telegram: the sender's numeric id; Slack: 0 (the person is `personId`). */
   authorId: number;
   authorLabel: string;
   /** Every stored word of the turn's addressed message(s); '' once closed. */
@@ -227,85 +248,167 @@ export interface RoomRequest {
   cardMessageId?: number;
   /** The owner asked it himself in the group: his message was the approval, no card went. */
   own?: true;
+  /** The person who asked (`tg:<id>` | `slack:<team>:<user>`), slack-izin-profili D7. */
+  personId?: string;
+  /** G0: the owner pressed Onayla on the card that showed these words. Written ONLY by the
+   *  Telegram card handler after the presser check, or the Mac request card's answer with the owner
+   *  key (slack-uye-botlari C2); honoured only when `at` is after this
+   *  process started and the record's hash is the one this process wrote. `grant`: no card went,
+   *  the person's granted domains cover every domain the request names (rule 2juqp6yltw: a domain
+   *  the owner granted is never asked again); written only by the room runner's own check. */
+  pressed?: { via: 'telegram' | 'mac' | 'grant'; at: number };
+  /** The catalog domains the request names (the scope judge's, never `other`): what a request
+   *  card's "Always" grants. Absent on a request from before. */
+  domains?: string[];
+  /** An own request only: ONLY what he typed or said (no forward, quote, replied-to or shared
+   *  message, no file line), for the owner-words ledger; gone once delivered. */
+  ownWords?: string;
+  /** sha256 of the last say's parts (text, voice, file names): the same say again is refused. */
+  saidHash?: string;
+  /** A Slack request's thread (`thread_ts ?? ts`): its answer lands there. */
+  thread?: string;
+  /** The owner's own message id (Telegram `message_id`, Slack `ts`): the working reaction goes on it. */
+  msgId?: string;
+  /** `room say` parts that already landed (`text`, `voice`, a file's name): a retry of the parts
+   *  that did not land never posts these twice. */
+  said?: string[];
+  /** The thread so far (its untagged messages and their files), data for the turn; '' or gone once closed. */
+  context?: string;
 }
 
 export interface RoomFile {
   v: 1;
-  chatId: number;
-  /** The room agent's own conversation (`--resume`), the one each run returns. */
+  chatId: RoomKey;
+  /** The room's old shared conversation: always read as null (slack-izin-profili G3a: each person
+   *  has their own, in `sessions`; a shared one is never adopted as one person's). */
   sessionId: string | null;
   requests: RoomRequest[];
   /** The group was told once that the owner's own answers here are seen by everyone in it
    *  (inceleme kalibrasyonu 2026-11-25: one notice, never a lock on his tools). */
   ownNoticed?: true;
+  /** Each person's own room conversation (`--resume`), by person id. Absent until first use. */
+  sessions?: Record<string, string>;
+  /** People told once in this room that they get no answer (a silenced person). */
+  silentTold?: string[];
+  /** The room was told once that a channel answer is seen by everyone in it. */
+  publicNoticed?: true;
 }
 
 export const ROOM_REQUEST_ID_RE = /^[a-z0-9]{10}$/;
+const PERSON_ID_SHAPE = /^(?:tg:\d{1,20}|slack:[TE][A-Z0-9]{2,20}:[UW][A-Z0-9]{2,20})$/;
+const SESSION_ID_SHAPE = /^[0-9a-f-]{36}$/i;
 
 function roomsDir(scope: TelegramScope, target: TelegramTarget, home: string): string {
   return join(bindingDir(scope, target, home), 'rooms');
 }
 
-function checkedChat(chatId: number): number {
-  if (!Number.isSafeInteger(chatId) || chatId >= 0) throw new Error('invalid group id');
-  return chatId;
+function checkedRoom(key: RoomKey): string {
+  if (typeof key === 'string') {
+    if (!SLACK_ROOM_KEY_RE.test(key)) throw new Error('invalid room key');
+    return key;
+  }
+  if (!Number.isSafeInteger(key) || key >= 0) throw new Error('invalid group id');
+  return String(key);
 }
 
-/** `rooms/<chatId>.json` beside `bot.json`. */
-export function roomFile(scope: TelegramScope, target: TelegramTarget, chatId: number, home: string = homedir()): string {
-  return join(roomsDir(scope, target, home), `${checkedChat(chatId)}.json`);
+/** `rooms/<chatId>.json` beside `bot.json` (a Slack channel: `rooms/slack-<id>.json`). */
+export function roomFile(scope: TelegramScope, target: TelegramTarget, chatId: RoomKey, home: string = homedir()): string {
+  return join(roomsDir(scope, target, home), `${checkedRoom(chatId)}.json`);
 }
 
-function isRoomFile(v: unknown, chatId: number): v is RoomFile {
+function isRoomFile(v: unknown, chatId: RoomKey): v is RoomFile & { roomHash?: string } {
   if (!v || typeof v !== 'object') return false;
   const r = v as Record<string, unknown>;
+  const sessions = r.sessions;
   return r.v === 1 && r.chatId === chatId && (r.sessionId === null || typeof r.sessionId === 'string') && Array.isArray(r.requests)
     && (r.ownNoticed === undefined || r.ownNoticed === true)
+    && (r.publicNoticed === undefined || r.publicNoticed === true)
+    && (sessions === undefined || (!!sessions && typeof sessions === 'object' && !Array.isArray(sessions)
+      && Object.entries(sessions as Record<string, unknown>).every(([k, x]) => PERSON_ID_SHAPE.test(k) && typeof x === 'string' && SESSION_ID_SHAPE.test(x))))
+    && (r.silentTold === undefined || (Array.isArray(r.silentTold) && (r.silentTold as unknown[]).every((x) => typeof x === 'string' && PERSON_ID_SHAPE.test(x))))
     && (r.requests as unknown[]).every((q) => {
       const x = q as Record<string, unknown> | null;
+      const pressed = x?.pressed as Record<string, unknown> | undefined;
       return !!x && typeof x.id === 'string' && ROOM_REQUEST_ID_RE.test(x.id)
         && ['open', 'held', 'approved', 'refused', 'done'].includes(String(x.status))
         && typeof x.superId === 'string' && Number.isSafeInteger(x.authorId) && typeof x.authorLabel === 'string'
         && typeof x.words === 'string' && typeof x.summary === 'string' && typeof x.at === 'number'
-        && (x.own === undefined || x.own === true);
+        && (x.own === undefined || x.own === true)
+        && (x.personId === undefined || (typeof x.personId === 'string' && PERSON_ID_SHAPE.test(x.personId)))
+        && (x.thread === undefined || (typeof x.thread === 'string' && /^\d{1,12}\.\d{1,8}$/.test(x.thread)))
+        && (x.context === undefined || typeof x.context === 'string')
+        && (x.ownWords === undefined || typeof x.ownWords === 'string')
+        && (x.domains === undefined || (Array.isArray(x.domains) && x.domains.length <= 8 && (x.domains as unknown[]).every((d) => typeof d === 'string' && /^[a-z.]{1,24}$/.test(d))))
+        && (x.saidHash === undefined || (typeof x.saidHash === 'string' && /^[0-9a-f]{64}$/.test(x.saidHash)))
+        && (pressed === undefined || (!!pressed && typeof pressed === 'object' && (pressed.via === 'telegram' || pressed.via === 'mac' || pressed.via === 'grant') && typeof pressed.at === 'number' && Object.keys(pressed).length === 2));
     });
 }
 
+/** When this process started: a `pressed` mark older than this was not written by this process. */
+const ROOM_PROCESS_START = Date.now();
+
+/** The hash this process last wrote for each room file (slack-izin-profili G0). A file whose hash
+ *  is not this one was written by someone else: every `own` and `pressed` in it is void. */
+const roomHashes = new Map<string, string>();
+
+function roomHashOf(room: RoomFile): string {
+  return createHash('sha256').update(JSON.stringify(room)).digest('hex');
+}
+
 /** The room's record; a fresh one when it is absent or unreadable (a refusal never widens anything:
- *  it only forgets the room's conversation and its requests). */
-export function readRoom(scope: TelegramScope, target: TelegramTarget, chatId: number, home: string = homedir()): RoomFile {
-  const r = readTelegramJson(roomFile(scope, target, chatId, home), home);
-  if (r.ok && isRoomFile(r.value, chatId)) return r.value;
-  return { v: 1, chatId, sessionId: null, requests: [] };
+ *  it only forgets the room's conversation and its requests). A record this process did not write
+ *  (its hash is not the one in memory, or not its own) keeps its requests but loses every `own`
+ *  and `pressed`: it fails toward the owner's card, never past it. */
+export function readRoom(scope: TelegramScope, target: TelegramTarget, chatId: RoomKey, home: string = homedir()): RoomFile {
+  const file = roomFile(scope, target, chatId, home);
+  const r = readTelegramJson(file, home);
+  if (!r.ok || !isRoomFile(r.value, chatId)) return { v: 1, chatId, sessionId: null, requests: [] };
+  const { roomHash, ...room } = r.value;
+  room.sessionId = null;
+  const known = roomHashes.get(file);
+  const own = typeof roomHash === 'string' && roomHash === roomHashOf({ ...room, sessionId: (r.value as RoomFile).sessionId }) && (known === undefined || known === roomHash);
+  if (own && known === undefined && typeof roomHash === 'string') roomHashes.set(file, roomHash);
+  for (const q of room.requests) {
+    if (!own) { delete q.own; delete q.pressed; continue; }
+    if (q.pressed && q.pressed.at < ROOM_PROCESS_START) delete q.pressed;
+  }
+  return room;
 }
 
 export function writeRoom(scope: TelegramScope, target: TelegramTarget, room: RoomFile, home: string = homedir()): void {
-  writeTelegramJson(roomFile(scope, target, room.chatId, home), room, home);
+  const file = roomFile(scope, target, room.chatId, home);
+  const { roomHash: _drop, ...clean } = room as RoomFile & { roomHash?: string };
+  const roomHash = roomHashOf(clean);
+  writeTelegramJson(file, { ...clean, roomHash }, home);
+  roomHashes.set(file, roomHash);
 }
 
 /**
  * The room agent's working folder `rooms/<chatId>/cwd/`: created EMPTY at 0700 and never written by
  * the hub. Under `dontAsk` the working folder is readable whatever the allow rules say, so an empty
  * one leaves the allow rules the only way in (quick-memory.ts `quickRunDir`). Its shim folder
- * `rooms/<chatId>/bin/` sits beside it, never inside.
+ * `rooms/<chatId>/bin/` sits beside it, never inside; so does the generated `mcp.json` of the data
+ * tools the owner ticked (slack-izin-profili D9), never inside the cwd.
  */
-export function roomDirs(scope: TelegramScope, target: TelegramTarget, chatId: number, home: string = homedir()): { cwd: string; bin: string } {
-  const base = join(roomsDir(scope, target, home), String(checkedChat(chatId)));
+export function roomDirs(scope: TelegramScope, target: TelegramTarget, chatId: RoomKey, home: string = homedir()): { cwd: string; bin: string; base: string } {
+  const base = join(roomsDir(scope, target, home), checkedRoom(chatId));
   ensureDir(join(base, 'cwd'), home);
   ensureDir(join(base, 'bin'), home);
-  return { cwd: join(base, 'cwd'), bin: join(base, 'bin') };
+  return { cwd: join(base, 'cwd'), bin: join(base, 'bin'), base };
 }
 
 /** A group's room goes: its record and its folders. */
-export function removeRoom(scope: TelegramScope, target: TelegramTarget, chatId: number, home: string = homedir()): void {
+export function removeRoom(scope: TelegramScope, target: TelegramTarget, chatId: RoomKey, home: string = homedir()): void {
   const dir = roomsDir(scope, target, home);
-  for (const p of [join(dir, `${checkedChat(chatId)}.json`), join(dir, String(chatId))]) {
+  const key = checkedRoom(chatId);
+  for (const p of [join(dir, `${key}.json`), join(dir, key)]) {
     try {
       const st = lstatSync(p);
       if (st.isSymbolicLink() || st.isFile()) unlinkSync(p);
       else rmSync(p, { recursive: true, force: true });
     } catch { /* gone */ }
   }
+  roomHashes.delete(join(dir, `${key}.json`));
 }
 
 export type BindingRead =

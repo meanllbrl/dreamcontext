@@ -17,6 +17,7 @@ import {
   RESCAN_DELAY_MS,
   REHOLD_DELAY_MS,
   FRAME_LOCK_PREFIX,
+  TICK_MS,
   parseSteps,
   type MotionClockEnv,
 } from '../../dashboard/src/lib/motionClock';
@@ -38,6 +39,13 @@ interface FakeAnim {
 }
 
 const log: FakeAnim[] = [];
+
+/** What a held animation is written over `n` steps from `from`: its phase, then one tick a step. */
+function ticks(from: number, n: number): number[] {
+  const out = [from];
+  for (let i = 0; i < n; i++) out.push(out[i] + TICK_MS);
+  return out;
+}
 
 /** A fake CSS animation. `css` = { target, name } makes it one of an element's CSS animations. */
 function anim(iterations: number, currentTime = 0, css?: { target: object; name: string; pseudo?: string }): FakeAnim {
@@ -186,7 +194,7 @@ describe('motion clock', () => {
     expect(heldAnimationCount()).toBe(2);
   });
 
-  it('steps each held animation along the timeline, keeping its phase', () => {
+  it('steps each held animation one tick a step, keeping its phase', () => {
     const h = host();
     const a = anim(Infinity, 0);
     const b = anim(Infinity, 300); // a staggered sibling, 300 ms ahead
@@ -197,13 +205,26 @@ describe('motion clock', () => {
     h.tick();
     h.advance(83);
     h.tick();
-    expect(a.writes).toEqual([0, 83, 166]);
-    expect(b.writes).toEqual([300, 383, 466]);
+    expect(a.writes).toEqual(ticks(0, 2));
+    expect(b.writes).toEqual(ticks(300, 2));
     // Still paused between steps: nothing runs on the display link.
     expect(a.playState).toBe('paused');
   });
 
-  it('keeps time through the wait: the first step after it lands where the animation would be', () => {
+  it('a step the busy main thread holds back moves it one tick, never a jump (owner, 8 Dec: rings skipped frames under load)', () => {
+    const h = host();
+    const ring = anim(Infinity, 0, { target: {}, name: 'ns-mark-spin' });
+    h.animations = [ring];
+    initMotionClock(h.env);
+    h.settle();
+    // 30-150 ms long tasks between steps, the shape of nine jobs streaming into the window
+    const gaps = [66, 150, 66, 210, 90, 66, 180, 66, 120, 66];
+    for (const g of gaps) { h.advance(g); h.tick(); }
+    const steps = ring.writes.slice(1).map((w, i) => w - ring.writes[i]);
+    for (const s of steps) expect(s).toBeCloseTo(TICK_MS, 9);
+  });
+
+  it('comes back at its phase after the wait, then moves one tick a step', () => {
     const h = host();
     const a = anim(Infinity, 100);
     h.animations = [a];
@@ -212,7 +233,7 @@ describe('motion clock', () => {
     h.settle();
     h.advance(10);
     h.tick();
-    expect(a.writes).toEqual([100, 100 + REHOLD_DELAY_MS + 10]);
+    expect(a.writes).toEqual(ticks(100, 1));
   });
 
   it('finds an animation that starts later through one coalesced scan per burst of animationstart', () => {
@@ -315,7 +336,7 @@ describe('motion clock', () => {
     h.advance(66);
     h.tick();
     expect(h.reads).toBe(before + 1); // the mascot only, not the ring
-    expect(mascot.writes).toEqual([0, 66]);
+    expect(mascot.writes).toEqual(ticks(0, 1));
   });
 
   it('a held animation whose element left the document is cancelled without a style read', () => {
@@ -346,7 +367,7 @@ describe('motion clock', () => {
     expect(h.reads).toBe(before + 2);
   });
 
-  it('one hidden during its wait keeps time: it does not jump the hidden stretch ahead', () => {
+  it('one hidden during its wait does not jump the hidden stretch ahead', () => {
     const h = host();
     const a = anim(Infinity, 100);
     h.animations = [a];
@@ -357,7 +378,7 @@ describe('motion clock', () => {
     h.settle();
     h.advance(10);
     h.tick();
-    expect(a.writes).toEqual([100, 110]);
+    expect(a.writes).toEqual(ticks(100, 1));
   });
 
   it('one CSS dropped during the wait stays cancelled: re-played, nothing could stop it', () => {
@@ -456,7 +477,7 @@ describe('motion clock', () => {
     expect(h.running).toBe(true);
     h.advance(50);
     h.tick();
-    expect(a.writes).toEqual([0, 100, 150]);
+    expect(a.writes).toEqual(ticks(0, 2));
   });
 
   it('holds an animation that started paused while hidden, once the window is visible again', () => {
@@ -497,7 +518,7 @@ describe('motion clock', () => {
     h.signal({}); // but its panel's class changed
     h.advance(83);
     h.tick();
-    expect(diagram.writes).toEqual([40, 123]); // moves on from 40, never on the display link
+    expect(diagram.writes).toEqual(ticks(40, 1)); // moves on from 40, never on the display link
     expect(diagram.playState).toBe('paused');
   });
 
@@ -515,12 +536,12 @@ describe('motion clock', () => {
     h.tick();
     h.advance(5_000);
     h.tick();
-    expect(marquee.writes).toEqual([0, 100]);
+    expect(marquee.writes).toEqual(ticks(0, 1));
     marquee.cssState = 'running'; // pointer gone
     h.signal({});
     h.advance(50);
     h.tick();
-    expect(marquee.writes).toEqual([0, 100, 150]);
+    expect(marquee.writes).toEqual(ticks(0, 2));
   });
 
   it('dispose hands every held animation back to the display link', () => {
@@ -644,7 +665,7 @@ describe('motion clock: frame-locked orb strips (dc-orb-walk*)', () => {
     expect(frameOf(orb.writes.at(-1)!)).toBe(3);
   });
 
-  it('an unparsable easing stays on wall-clock time, warns once, and the others still advance', () => {
+  it('an unparsable easing stays unlocked, warns once, and the others still advance', () => {
     const h = host();
     const warns: unknown[] = [];
     const orig = console.warn;
@@ -657,7 +678,7 @@ describe('motion clock: frame-locked orb strips (dc-orb-walk*)', () => {
       h.settle();
       h.advance(100); h.tick();
       h.advance(100); h.tick();
-      expect(bad.writes).toEqual([0, 100, 200]); // wall clock
+      expect(bad.writes).toEqual(ticks(0, 2)); // unlocked: one tick a step
       expect(good.writes.slice(1).map((w) => frameOf(w))).toEqual([0, 1]);
       expect(warns).toHaveLength(1);
       expect(String(warns[0])).toContain('dc-orb-walk-bad');
@@ -675,12 +696,12 @@ describe('motion clock: frame-locked orb strips (dc-orb-walk*)', () => {
     Object.defineProperty(broken, 'currentTime', { get: () => 0, set: () => { throw new Error('detached'); } });
     h.advance(66);
     expect(() => h.tick()).not.toThrow();
-    expect(ring.writes).toEqual([0, 66]);
+    expect(ring.writes).toEqual(ticks(0, 1));
     expect(orb.writes.length).toBe(2);
     expect(h.running).toBe(true);
   });
 
-  it('every other animation keeps wall-clock time beside a locked one', () => {
+  it('every other animation moves one tick a step beside a locked one', () => {
     const h = host();
     const ring = anim(Infinity, 300, { target: {}, name: 'projectTabRing' });
     const orb = orbWalk(0);
@@ -689,6 +710,6 @@ describe('motion clock: frame-locked orb strips (dc-orb-walk*)', () => {
     h.settle();
     h.advance(83); h.tick();
     h.advance(83); h.tick();
-    expect(ring.writes).toEqual([300, 383, 466]);
+    expect(ring.writes).toEqual(ticks(300, 2));
   });
 });

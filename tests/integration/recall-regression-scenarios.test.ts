@@ -83,7 +83,8 @@ describe('1 · framed turn: the subject in the frame reaches recall', () => {
 describe('2 · number-only owner turn: the covering skill is named', () => {
   it('control: the skill matches the turn, so the gate fires', () => {
     addSkill(CONTACT_SKILL);
-    expect(ask(NUMBER_TURN)).toMatch(/Before you act/);
+    // talimat-yuku C5: the gate is one line, the same every turn; its skill clause is the marker.
+    expect(ask(NUMBER_TURN)).toMatch(/load the skill that fits this turn/);
   });
 
   // NEVER BUILT: the hook only says "review the skills", never which one. A turn that is only a phone
@@ -106,12 +107,12 @@ describe('3 · turn N>1 of a long session: the skill reminder survives', () => {
     const e = longSession();
     ask('how does the Northwind invoice export work', 'long-0', e);
     ask('and the ledger CSV columns?', 'long-0', e);
-    expect(ask(VIDEO_TURN, 'long-0', e)).toMatch(/Before (acting|you act)/);
+    expect(ask(VIDEO_TURN, 'long-0', e)).toMatch(/load the skill that fits this turn/);
   });
 
   it('control: turn 1 prints the full gate with the skill review line', () => {
     addSkill(VIDEO_SKILL);
-    expect(ask(VIDEO_TURN, 'long-1', longSession())).toMatch(/REVIEW the skills/);
+    expect(ask(VIDEO_TURN, 'long-1', longSession())).toMatch(/load the skill that fits this turn/);
   });
 
   // REGRESSED since 0.41.20 (24f62d121: the gate prints in full once per session, then

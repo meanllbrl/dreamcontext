@@ -1,0 +1,10 @@
+"$schema" = "schemas/schema.json"
+
+# The owner's logins from his own Chrome into the agent's browser. See src/browser_import.rs.
+# The shell reads the source's Cookies file and the Keychain itself, decrypts only the named
+# sites' rows, and posts them with the owner key: the key never reaches the webview.
+# Granted ONLY by the runtime owner capability (src/owner_key.rs `grant`), never statically.
+[[permission]]
+identifier = "allow-browser-import"
+description = "Copy the chosen sites' logins from the owner's Chromium browser into the agent browser, reading the Keychain in the shell."
+commands.allow = ["browser_import"]

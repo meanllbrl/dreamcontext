@@ -4,7 +4,7 @@
  * (plain Node) can import it — `tests/unit/whiteboard-explorer.test.ts`.
  *
  * A board's group is its own frontmatter (`group`, read by the server). Groups are DERIVED from
- * the boards, keyed by {@link fold}, so "Tilki" and "tilki" written by two hands show as one
+ * the boards, keyed by {@link fold}, so "Acme" and "acme" written by two hands show as one
  * group. An empty group (just made, nothing dropped in yet) lives in `whiteboards/.groups.json`
  * (`empty`, synced); one made before that lives in these prefs until it is carried over.
  *

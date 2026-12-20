@@ -74,6 +74,7 @@ export const MEMORY_GLOBS = Object.freeze([
  */
 export const EXCLUDE = Object.freeze({
   'src/lib/apps/share/host.ts': 'the GitHub app-sharing host. On the hook path its only importer is apps/share/shared.ts, of which the hook calls sharedWithMe(home, repo) (a snapshot-file read); shared.ts takes from host.ts only the HostError class and types. The host itself is built by apps/share/publish.ts and install.ts, which nothing in the closure imports',
+  'src/server/voice-speak.ts': 'the Mac\'s text-to-speech. Its only importer in the closure is automations/routine-posts.ts, by a dynamic import that runs only when a routine\'s posted result carries a dream-voice block (c71cc5521); the hook never posts a routine, and through its route import (routes/agent-voice.ts) it pulled the whole voice and phone-server layer into the closure; no hook output or recall input passes through it',
   'src/lib/onboarding/download.ts': 'the pinned-binary downloader. Its only importer in the closure is handsfree/mac/tunnel.ts, which uses downloadVerified to fetch the cloudflared binary; no hook output or recall input passes through it',
 });
 

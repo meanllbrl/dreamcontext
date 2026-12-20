@@ -45,7 +45,7 @@ import { join } from 'node:path';
 import { Command } from 'commander';
 import { _setGrantGateDeps, registerHookCommand } from '../../src/cli/commands/hook.js';
 import { setHookTool } from '../../src/lib/hook-tool.js';
-import { HOOK_SPECS, MCP_TOOL_MATCHER, hookCommand } from '../../src/cli/commands/install-skill.js';
+import { HOOK_SPECS, MCP_TOOL_MATCHER, PRE_TOOL_USE_TIMEOUT_S, hookCommand } from '../../src/cli/commands/install-skill.js';
 import { listGrants, newGrantId, writeBinding, writeGrant } from '../../src/lib/grants/store.js';
 import { realResolver } from '../../src/lib/grants/eligible.js';
 import type { ProcSys } from '../../src/lib/grants/binding.js';
@@ -133,7 +133,7 @@ afterEach(() => { _setGrantGateDeps(null); });
 describe('the installed hooks send MCP calls to the pre-tool-use gate', () => {
   it('one PreToolUse spec matches MCP tools, on the same command as the other gates', () => {
     const spec = HOOK_SPECS.find((s) => s.event === 'PreToolUse' && s.matcher === MCP_TOOL_MATCHER);
-    expect(spec).toMatchObject({ name: 'pre-tool-use', command: hookCommand('pre-tool-use'), timeout: 5 });
+    expect(spec).toMatchObject({ name: 'pre-tool-use', command: hookCommand('pre-tool-use'), timeout: PRE_TOOL_USE_TIMEOUT_S });
   });
 
   it('the matcher reaches every MCP tool name and no built-in tool', () => {

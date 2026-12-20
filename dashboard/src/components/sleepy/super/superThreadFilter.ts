@@ -159,7 +159,12 @@ export function noteThreadSeen(sid: string, ids: readonly string[]): void {
  * About block of his own (another row he chose: that message is his to address).
  */
 export function withThreadAbout(sid: string | null | undefined, message: string, opts: { slash?: boolean; ownAbout?: boolean } = {}): string {
-  const about = threadFilterOf(sid)?.about;
+  return withAbout(threadFilterOf(sid)?.about, message, opts);
+}
+
+/** `withThreadAbout` with the About block read earlier (a message held while its voice notes'
+ *  words come keeps the row it was sent from, whatever the filter shows by then). Pure. */
+export function withAbout(about: string | null | undefined, message: string, opts: { slash?: boolean; ownAbout?: boolean } = {}): string {
   if (!about || opts.slash || opts.ownAbout || message.includes(about)) return message;
   return `${about}\n\n${message}`;
 }

@@ -14,6 +14,8 @@ import {
   ensureReviewLoopDir, PlanStoreError, readExternalNoLink, readLedgerAt, readSafe, reviewLoopDir, reviewLoopsDir, sha, withLockFile, writeSafe,
 } from '../../lib/plan-store.js';
 import { shellQuote } from '../../lib/run-budget.js';
+import { laneHere } from '../../lib/lane-intent.js';
+import type { LanePick } from '../../lib/run-lane.js';
 import { getTaskBackend } from '../../lib/task-backend/index.js';
 import type { TaskBackend } from '../../lib/task-backend/types.js';
 import {
@@ -45,6 +47,23 @@ export interface ReviewDeps {
   brain: () => { root: string; backend: TaskBackend };
   /** The paths that differ between two trees; throws when either is no object of the repo. */
   diffNames?: (base: string, tree: string) => string[];
+  /** The run's lane, read from START to the working tree (default: lane-intent.ts laneHere). */
+  lane?: (repo: string, start: string) => LanePick;
+}
+
+/**
+ * A simple job's loop: one reviewer, the review and ONE fix round (slowness audit, 2026-12-05:
+ * simple jobs ran up to 6 rounds). A FAIL past it asks nobody: the job was not simple, and the
+ * loop goes on as a normal one, rounds never capped (owner, 2026-11-08; plan-ledger.ts simpleOutgrown).
+ */
+export const SIMPLE_REVIEW_ROUNDS = 2;
+
+function laneOf(deps: ReviewDeps, start: string): LanePick | null {
+  try {
+    return (deps.lane ?? ((repo, from) => laneHere(repo, from).pick))(deps.repo, start);
+  } catch {
+    return null;
+  }
 }
 
 function gitDiffNames(repo: string, base: string, tree: string): string[] {
@@ -143,17 +162,27 @@ export async function reviewOpen(deps: ReviewDeps, task: string, loop: string, o
     } catch { /* no brain reachable from here: --criteria-file says it */ }
   }
   if (!criteria) throw new PlanRefusal(`No criteria for "${task}" could be read here (no brain in ${deps.repo}, no such task, or a task with no criteria). Small work needs no task: pass --goal "<what the fix must do>" (the loop's name can be the branch's, without its prefix). Otherwise write the criteria to a file and pass --criteria-file <file>.`);
+  // Read once, before the lock: a simple job gets ONE reviewer, its review and one fix round. Only
+  // the run's end loop (`end`, or the name a re-opened end review takes) judges it, on the whole
+  // run: a fan-out wave's loop (--loop wN, the wave's
+  // START) sees one slice of a job that may be big, and keeps uncapped rounds.
+  const simple = !/^w\d/.test(loop) && laneOf(deps, opts.start)?.simple === true;
+  if (simple && (lenses.length !== 1 || lenses[0] !== 'reviewer')) {
+    throw new PlanRefusal(`This is a simple job (builder lane says so: at most a few files, no guarded path): it gets ONE reviewer. Open the loop with --lenses reviewer.`);
+  }
   return s.lock(() => {
     const existing = readLedgerAt(deps.repo, join(s.dir, 'ledger.json'), loop, 'code');
     if (existing.ok || !existing.missing) throw new PlanRefusal(`Review loop "${loop}" of ${task} already exists: \`${loopCommand({ mode: 'code', plan: loop, task } as Ledger, 'status')}\`. A new end review after an abandoned loop takes another --loop name.`);
     const ledger: Ledger = {
       v: PLAN_LEDGER_VERSION, mode: 'code', plan: loop, goal: '', task, lenses,
-      budget: { base: 0, extra: 0, unlimited: true }, createdAt: deps.now().toISOString(), seq: 0, events: [], rounds: [],
+      budget: simple ? { base: SIMPLE_REVIEW_ROUNDS, extra: 0, unlimited: false } : { base: 0, extra: 0, unlimited: true }, createdAt: deps.now().toISOString(), seq: 0, events: [], rounds: [],
       start: opts.start, criteria,
     };
     s.write(ledger);
     return [
-      `Review loop ${loop} opened for ${task} (${lenses.join(' + ')}; rounds are counted, never capped; a class in its 3rd round stops for the owner).`,
+      simple
+        ? `Review loop ${loop} opened for ${task} (reviewer; a simple job: the review and ONE fix round; a FAIL after that means it was not simple, and the loop goes on as a normal one, never capped; a class in its 3rd round stops for the owner).`
+        : `Review loop ${loop} opened for ${task} (${lenses.join(' + ')}; rounds are counted, never capped; a class in its 3rd round stops for the owner).`,
       `Folder: ${s.dir}`,
       renderNextAction(ledger, computePlanState(ledger)).replace('Next: review', 'Next: review (round 1 needs --tree <NOW> --paths <every path of the run>, a team member\'s own scope by --paths on its packet)'),
     ].join('\n');

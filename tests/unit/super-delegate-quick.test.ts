@@ -35,6 +35,8 @@ import { _setOpenLogHomeForTests } from '../../src/lib/window-open-log.js';
 import { _setHeadlessChildStartForTests } from '../../src/server/headless-child.js';
 import { registerLiveChat, unregisterLiveChat, type LiveChatEntry } from '../../src/server/routes/agent-chat-live.js';
 import { _resetStartClaimsForTests, claimDelegatedChild } from '../../src/lib/super/start-claim.js';
+import { mintPrompt, redeemPromptToken, sanitizePrompt } from '../../src/server/routes/agent-spawn-shared.js';
+import { delegatePromptToken } from '../../dashboard/src/components/sleepy/super/superHandover.js';
 
 const until = async (cond: () => Promise<boolean> | boolean, ms = 3_000) => {
   const end = Date.now() + ms;
@@ -169,6 +171,31 @@ describe('super delegate starts without a sleeping window', () => {
     expect(r.status).toBe(200);
     expect(headless).toHaveLength(0);
     expect((await readSuperState(root)).children['window-child']).toBeTruthy();
+  });
+
+  it('the frame carries the prompt\'s token, minted by the server: the window opens the child with no request of its own (field 2026-12-16)', async () => {
+    _setDelegateWaitsForTests({ answerMs: 5_000, graceMs: 5_000, lateMs: 60_000, quickMs: 2_000, quickGraceMs: 20, marginMs: 0, liveMs: 0 });
+    const answer = until(() => commands().length > 0).then(() => deliverSuperResult(token, commands()[0].id, { ok: true, result: { sessionId: 'window-child', got: Date.now(), hidden: true } }));
+    const [r] = await Promise.all([delegate({ prompt: 'A brief long enough to need a token. '.repeat(400), brief: 'tok' }), answer]);
+    expect(r.status).toBe(200);
+    const args = commands()[0].args as { prompt: string; promptToken?: string };
+    expect(args.promptToken).toMatch(/^[0-9a-f-]{36}$/);
+    expect(delegatePromptToken(args)).toBe(args.promptToken);
+    // Redeemed once, in this project, for the very prompt the frame names.
+    expect(redeemPromptToken(args.promptToken!, 'acme')).toBe(sanitizePrompt(args.prompt));
+    expect(redeemPromptToken(args.promptToken!, 'acme')).toBeNull();
+  });
+
+  it('a delegate\'s token lives as long as the window may open the child, past the usual 2 minutes (review r1)', () => {
+    const now = Date.now();
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      const m = mintPrompt('acme', 'the brief', 160_000);
+      const plain = mintPrompt('acme', 'the brief');
+      spy.mockReturnValue(now + 150_000);
+      expect(redeemPromptToken('token' in m ? m.token : '', 'acme')).toBe('the brief');
+      expect(redeemPromptToken('token' in plain ? plain.token : '', 'acme')).toBeNull();
+    } finally { spy.mockRestore(); }
   });
 
   it('the start without a window fails: NOT STARTED, the job waits in the pool with the reason', async () => {

@@ -12,11 +12,15 @@ import { useMemberRoutineCount, useMemberRoutines } from './MemberCardBody';
 import type { MemberStageInfo } from './MemberStage';
 import { memberKey } from './memberDrafts';
 import { memberTasks, stripRound } from './memberStageModel';
-import { memberTabsOf, setMemberTab, type MemberPlace, type MemberTab } from './memberTabs';
+import { MEMBER_SUBPAGES, memberTabsOf, setMemberTab, type MemberPlace, type MemberTab } from './memberTabs';
+import { FilesBackBar, MemberFilesRow, MemberFilesView } from './MemberFiles';
 import { tabOfSection, useMemberEdit } from '../../aiteam/member/MemberEditProvider';
 import { useLearnedCount } from '../../aiteam/member/learnedModel';
 import { ReadFailedLine, TodaySection } from './TodaySection';
 import './MemberPanel.css';
+import { memberNameParts } from '../../../lib/memberName';
+
+export { memberNameParts };
 
 /**
  * A member's page panel (plan uye-ekrani-jakob, direction A, frames yon-a2; owner 26 Nov, profile
@@ -27,18 +31,6 @@ import './MemberPanel.css';
  * column slots. A stage module: the cards' bodies come in through `member.card`, never a chat-UI
  * import.
  */
-
-/**
- * A member's name and role from its title (plan uye-profil, data error 1): "Meta · The UA
- * Manager" is the name "Meta" and the role "The UA Manager". The role is never read from the
- * prompt (the old `memberRole(description)` showed the raw prompt, markdown and all).
- */
-export function memberNameParts(title: string | undefined | null, slug: string): { name: string; role: string } {
-  const full = (title ?? '').trim() || slug;
-  const at = full.indexOf(' · ');
-  if (at <= 0) return { name: full, role: '' };
-  return { name: full.slice(0, at).trim(), role: full.slice(at + 3).trim() };
-}
 
 /** "09:00" today, "Tue 09:00" within a week, else "Dec 2": when its next routine runs. */
 export function nextRunWord(iso: string, locale: string, now: Date = new Date()): string {
@@ -241,7 +233,9 @@ export function MemberTabBar({ slug, member, tab, waiting = 0, place = 'project'
 
 /** The tab the panel shows: the stored one when the place has it, else Overview. */
 export function shownTab(tab: MemberTab, place: MemberPlace = 'project'): MemberTab {
-  return memberTabsOf(place).includes(tab) ? tab : 'overview';
+  // Files and media (Overview's full view) is open in every place, never a tab of the bar.
+  if (tab === 'files') return 'files';
+  return memberTabsOf(place).includes(tab) || MEMBER_SUBPAGES.includes(tab) ? tab : 'overview';
 }
 
 /**
@@ -263,6 +257,9 @@ export function memberPanelSlots(info: MemberStageInfo & { spawn: { model: strin
     <MemberPanelTasks slug={info.slug} member={member} selected={info.task} onPick={(task) => info.onTask(task)} mode={mode} />
   );
   const panel = (body: ReactNode) => <div role="tabpanel" id="member-tabpanel" aria-labelledby={`member-tab-${tab}`} className="member-tabpanel" data-tab={tab}>{body}</div>;
+  if (tab === 'files') {
+    return { head: <FilesBackBar member={member} />, afterWork: null, extra: null, only: <MemberFilesView slug={info.slug} onTask={(task) => info.onTask(task)} /> };
+  }
   if (tab === 'tasks') return { head: withTabs, afterWork: null, extra: null, only: panel(tasks('all')) };
   if (tab === 'routines') return { head: withTabs, afterWork: null, extra: null, only: panel(info.routines ?? info.card?.('routines', 'section')) };
   if (tab === 'learned') return { head: withTabs, afterWork: null, extra: null, only: panel(info.learned ?? null) };
@@ -273,7 +270,7 @@ export function memberPanelSlots(info: MemberStageInfo & { spawn: { model: strin
     // goal), what it does now and next (the agenda's own lists), what needs him, its recent jobs,
     // then a line to leave it a note.
     beforeWork: info.card?.('scorecard', 'goal'),
-    afterWork: <>{place !== 'global' && tasks('overview')}{info.card?.('scorecard', 'section')}</>,
+    afterWork: <>{place !== 'global' && tasks('overview')}<MemberFilesRow slug={info.slug} member={member} onTask={(task) => info.onTask(task)} />{info.card?.('scorecard', 'section')}</>,
     extra: info.card?.('scorecard', 'notebox'),
   };
 }

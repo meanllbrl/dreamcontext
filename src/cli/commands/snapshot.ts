@@ -17,6 +17,7 @@ import { resolveContextRoot } from '../../lib/context-path.js';
 import { resolveVaultContextRoot, VaultError } from '../../lib/vaults.js';
 import { error } from '../../lib/format.js';
 import { readFrontmatter } from '../../lib/frontmatter.js';
+import { readTaskHeadsOf } from '../../lib/task-heads.js';
 import { readJsonArray } from '../../lib/json-file.js';
 import { readSection } from '../../lib/markdown.js';
 import { readSleepState, writeSleepState, readSleepHistory } from './sleep.js';
@@ -31,6 +32,14 @@ import {
 import { resolveActivePerson } from '../../lib/people-resolve.js';
 import { preferencesBlock } from '../../lib/rules-delivery.js';
 import { sessionMember } from '../../lib/agents/session-member.js';
+import { sessionAgentKind } from '../../lib/rule-audience.js';
+import { eventsLine, stripUpdateNotice } from '../../lib/memory-detectors.js';
+import { closedGateLine, personGate, projectOwnerSlug } from '../../lib/person-gate.js';
+import { buildCore, CORE_BUDGET_TOKENS, type CoreResult, type CoreSurface } from '../../lib/core-builder.js';
+import { hasRecordsStore, loadFold, recordsDamageLine, type Fold } from '../../lib/records-store.js';
+import { writeCoreServedIds } from '../../lib/core-served.js';
+import { soulOrMemoryBulletTexts } from '../../lib/memory-index.js';
+import { alertSurface } from '../../lib/memory-place.js';
 import { loadStatuses, loadTaskOverride, renderOverrideBriefing, hasCustomStatuses } from '../../lib/overrides.js';
 import { DEFAULT_STATUSES, isActive, isTerminal, statusKeys, statusKind, type StatusDef } from '../../lib/task-status.js';
 import { readVersionCache, isCacheFresh, buildNudge, readAutoUpgradeMarker, shouldSuppressCliNudge, compareVersions } from '../../lib/version-check.js';
@@ -43,18 +52,22 @@ import { pendingInboxCount } from '../../lib/federation-inbox.js';
 import { listPending } from '../../lib/peer-mail.js';
 import { buildRoadmapModel, type RoadmapObjective } from '../../lib/roadmap-model.js';
 import { listInsights, readCache } from '../../lib/lab/store.js';
+import { insightFreshness, type Freshness } from '../../lib/lab/freshness.js';
 import { listTheses } from '../../lib/theses/store.js';
 import type { ThesisManifest } from '../../lib/theses/types.js';
 import { readPeerSummaryCache } from '../../lib/federation-peer-summary.js';
 import { resolveLinkedRepos } from '../../lib/linked-repos.js';
 import { buildAutomationsSnapshot } from '../../lib/automations/snapshot.js';
-import { RECALL_GUIDANCE, TASK_CREATE_GUIDANCE, BRIEFING_RECOVERY_NOTE } from '../../lib/agent-guidance.js';
+import { RECALL_GUIDANCE, TASK_CREATE_GUIDANCE, BRIEFING_RECOVERY_NOTE, MEMORY_WRITE_LINE } from '../../lib/agent-guidance.js';
+import { RECALL_GUIDANCE as RECALL_GUIDANCE_V1 } from '../../lib/memory-v1/agent-guidance.js';
+import { isMemoryV2, memoryVersion } from '../../lib/memory-version.js';
+import { stripRequiresNotice } from '../../lib/requires-notice.js';
 import {
   applyBudget, resolveBudget, resolveBudgetForTool, resolveSubagentBriefingBudget, SUBAGENT_BRIEFING_MAX_CHARS,
   demoteMemoryBlock, demoteTaskList,
   renderOverBudgetBanner, SNAPSHOT_DELIVERY_CHAR_LIMIT, HOOK_OUTPUT_MAX_CHARS, SINGLE_HOOK_BUDGET_TOKENS,
   CODEX_SUBAGENT_BRIEFING_MAX_CHARS, snapshotFitChars,
-  type BudgetSection, type BudgetRung, type BudgetResult,
+  type BudgetSection, type BudgetRung, type BudgetResult, type BudgetSectionMeasure,
 } from '../../lib/snapshot-budget.js';
 import { TASK_FILING_STANDARD } from '../../lib/task-filing-standard.js';
 import {
@@ -98,18 +111,19 @@ export const DEFAULT_PINNED_PREVIEW_LINES = 60;
  * two surfaces can never word the warning differently.
  */
 const PINNED_BANNER =
-  '> !!! ÇOK ÖNEMLİ !!! Kullanıcı bu bilgiyi pinlemiş — yapacağın bir işle ilişkisi varsa MUTLAKA OKU!\n';
+  '> Pinned by the owner: read the ones your work touches.\n';
 
 /**
- * The patterns block's hard warning — same register as PINNED_BANNER, and like
- * it, NEVER dropped at any rung: the soul-split migration moves rule-bearing
+ * The patterns block's banner — same register as PINNED_BANNER, and like
+ * it, never dropped at any rung (worded in a normal voice since talimat-yuku C7, 2026-12-10:
+ * Opus 5.5 follows a plain instruction and over-applies a shouted one): the soul-split migration moves rule-bearing
  * conditionals into `knowledge/patterns/`, so a patterns list rendered as
  * ordinary inventory would demote RULES to trivia the moment they left the
  * soul (owner requirement 2026-07-30: referenced "pinlenmiş haliyle, sert
  * uyarılarla").
  */
 const PATTERNS_BANNER =
-  '> !!! ÇOK ÖNEMLİ !!! Bu pattern\'lar projenin KURALLARIDIR (çoğu soul\'dan taşınmıştır) — yapacağın işle ilişkili olanları MUTLAKA OKU!\n';
+  '> This project\'s rules: load the ones your work touches.\n';
 
 /**
  * The pinned 📌 block for the DEMOTED (rung-2) knowledge index.
@@ -258,10 +272,15 @@ const TASKS_FOOTER =
   + '[-s todo|in_progress|in_review|completed | -a] [--version <sprint>] [--since YYYY-MM-DD] [--until YYYY-MM-DD] '
   + '[--objective <slug>] [--feature <slug>]`)';
 /** The tasks footer, teaching the project's ACTUAL status keys when it declares extra ones. */
-function tasksFooter(statuses: readonly StatusDef[]): string {
+function tasksFooter(statuses: readonly StatusDef[], v2 = false): string {
+  // V2: the status keys are already in the task override (or are the shipped four) and every filter
+  // is in `tasks list --help`: one short line.
+  if (v2) return TASKS_FOOTER_V2;
   if (!hasCustomStatuses(statuses)) return TASKS_FOOTER;
   return TASKS_FOOTER.replace('-s todo|in_progress|in_review|completed', `-s ${statusKeys(statuses).join('|')}`);
 }
+const TASKS_FOOTER_V2 =
+  '(search: `dreamcontext memory recall "<q>" --types task` · browse: `dreamcontext tasks list [-s <status>]`, filters in `--help`)';
 const BOOKMARKS_FOOTER =
   '(all bookmarks: `dreamcontext bookmark list`)';
 const FEATURES_FOOTER =
@@ -485,10 +504,13 @@ function getActiveTaskEntries(root: string): ActiveTaskEntry[] {
   // custom-field VALUES inline so the agent sees them without opening the file.
   const declaredFields = loadTaskOverride(root)?.customFields ?? [];
   const statuses = loadStatuses(root);
+  // The frontmatter only: a closed task's body is never read (most of `state/` by size).
+  const heads = readTaskHeadsOf(root, taskFiles);
 
-  for (const file of taskFiles) {
+  for (const [i, file] of taskFiles.entries()) {
     try {
-      const { data } = readFrontmatter(file);
+      const data = heads[i]?.data;
+      if (!data) continue;
       const status = String(data.status ?? 'unknown');
       // Terminal by KIND: a cancelled-kind task is as closed as a completed one.
       if (isTerminal(statuses, status)) continue;
@@ -609,10 +631,12 @@ function resolveActiveTaskPath(root: string): string | null {
   type Candidate = { path: string; mtime: number };
   const candidates: Candidate[] = [];
   const statuses = loadStatuses(root);
+  const heads = readTaskHeadsOf(root, taskFiles);
 
-  for (const file of taskFiles) {
+  for (const [i, file] of taskFiles.entries()) {
     try {
-      const { data } = readFrontmatter(file);
+      const data = heads[i]?.data;
+      if (!data) continue;
       const status = String(data.status ?? '');
       if (!isActive(statuses, status)) continue;
       let mtime = 0;
@@ -1009,7 +1033,7 @@ function renderObjectivesSection(root: string): { full: string; demotions: strin
 }
 
 /** How much one insight's cache can be trusted, for the snapshot's split. */
-type InsightFreshness = 'fresh' | 'stale' | 'never';
+type InsightFreshness = Freshness;
 
 /** A demo insight ships with the template: its slug or its title says so. */
 function isDemoInsight(slug: string, title: string): boolean {
@@ -1021,15 +1045,9 @@ function insightSnapshotLine(root: string, slug: string, title: string, group: s
   const cache = readCache(root, slug);
   const latest = cache?.latest !== null && cache?.latest !== undefined ? String(cache.latest) : 'no data yet';
   const unitStr = unit ? ` ${unit}` : '';
-  let staleness = 'never synced';
-  let freshness: InsightFreshness = 'never';
-  if (cache?.fetchedAt) {
-    const ageMin = (Date.now() - Date.parse(cache.fetchedAt)) / 60_000;
-    if (Number.isFinite(ageMin)) {
-      freshness = ageMin >= ttlMinutes ? 'stale' : 'fresh';
-      staleness = freshness === 'stale' ? `stale (${Math.round(ageMin / 60)}h old)` : 'fresh';
-    }
-  }
+  // The one freshness rule the member's WHAT YOU WATCH block shares (lab/freshness.ts).
+  const { freshness, ageMin } = insightFreshness(cache, ttlMinutes);
+  const staleness = freshness === 'never' ? 'never synced' : freshness === 'stale' ? `stale (${Math.round((ageMin ?? 0) / 60)}h old)` : 'fresh';
   const errBadge = cache?.error ? ' — ⚠ last sync failed' : '';
   const groupStr = group ? ` [${group}]` : '';
   return { line: `- ${title}${groupStr}: ${latest}${unitStr} · ${staleness}${errBadge}`, freshness };
@@ -1053,7 +1071,7 @@ function insightSnapshotLine(root: string, slug: string, title: string, group: s
  * with an honest count past it) and the command that reads the cache. Eight template demos 271 h stale cost ~700 chars a session
  * before this split (overnight audit MM-9, 2026-11-12).
  */
-function renderLabSection(root: string): { full: string; demotions: string[] } | null {
+function renderLabSection(root: string, v2 = false): { full: string; demotions: string[] } | null {
   try {
     const insights = listInsights(root);
     if (insights.length === 0) return null;
@@ -1063,9 +1081,12 @@ function renderLabSection(root: string): { full: string; demotions: string[] } |
     const headerLines = ['## Lab (Analytics Insights)\n'];
     const fresh: string[] = [];
     const quiet: string[] = [];
+    let demos = 0;
     for (const m of insights) {
       const { line, freshness } = insightSnapshotLine(root, m.slug, m.title, m.group, m.unit, m.refresh.ttl_minutes);
       if (freshness === 'fresh' && !isDemoInsight(m.slug, m.title)) fresh.push(line);
+      // V2: a template demo measures nothing of this project, so it is counted, never named.
+      else if (v2 && isDemoInsight(m.slug, m.title)) demos++;
       else quiet.push(`${m.title} (\`${m.slug}\`)`);
     }
     const quietLine: string[] = [];
@@ -1081,6 +1102,7 @@ function renderLabSection(root: string): { full: string; demotions: string[] } |
       quietLine.push(`- Stale, never synced or demo (${quiet.length}): ${named.join(', ')}`
         + `${omitted > 0 ? ` — +${omitted} unnamed` : ''} — last value: \`dreamcontext lab show <slug>\``);
     }
+    if (demos > 0) quietLine.push(`- ${demos} template demo insight(s), not this project's numbers: \`dreamcontext lab list\``);
 
     const fullBody = [...headerLines, ...fresh, ...quietLine, '',
       'Detail: `dreamcontext lab show <slug>` · sync: `dreamcontext lab sync <slug>` or `--all`.', ''];
@@ -1267,6 +1289,10 @@ export interface SnapshotMeasurement {
    * section levels or the never-evict floor (doctor, tests) read this.
    */
   budget: BudgetResult;
+  /** The core this render built (V2 with a record store only): its lines and what did not fit. */
+  core?: CoreResult;
+  /** The token budget the ladder ran against (null = unbounded). */
+  budgetTokens?: number | null;
 }
 
 /** Returned when there is no context root; keeps `generateSnapshot` at `''`. */
@@ -1282,6 +1308,11 @@ const EMPTY_BUDGET_RESULT: BudgetResult = Object.freeze({
 
 /** Options shared by `measureSnapshot` and `generateSnapshot`. */
 export interface SnapshotOptions {
+  /**
+   * The session this render opens (plan hafiza-yeni-yon C8): the core records it rendered are written
+   * to `~/.dreamcontext/core-served/<session>.json` (Lane K), so per-message recall skips them.
+   */
+  sessionId?: string;
   /**
    * This render goes out through ONE SessionStart hook: the project's settings predate the part
    * hooks (lib/hook-delivery.ts). The ladder aims at one hook's room, unless the owner set a budget.
@@ -1306,6 +1337,88 @@ export interface SnapshotOptions {
    * not this vault's problem to narrate.
    */
   peer?: boolean;
+  /**
+   * `child` (plan baslangic-baglami D4, C4): a Super's delegated child, bound to its own session
+   * by the SessionStart hook. The ladder runs on the full set, then the Super's orientation
+   * sections ({@link CHILD_POINTER_LINES}) each render as one pointer line. Everything else,
+   * the budget note and the over-budget banner are the full render's, byte for byte. Absent or
+   * `full`: today's snapshot.
+   */
+  profile?: 'child' | 'full';
+}
+
+/**
+ * What a delegated child sees instead of the Super's orientation sections: one line each, naming
+ * the command that prints it. Constant text. Recall still indexes every one of them.
+ */
+export const CHILD_POINTER_LINES: Readonly<Record<string, string>> = {
+  tasks: '- Active tasks: not listed for a delegated child (your brief names your task): `dreamcontext tasks list`, `dreamcontext memory recall "<q>" --types task`.\n',
+  bookmarks: '- Bookmarks: `dreamcontext bookmark list`.\n',
+  changelog: '- Recent changelog: `dreamcontext changelog list`.\n',
+  releases: '- Upcoming and latest releases: `dreamcontext core releases list` (latest 5; `--grep <text>` for older).\n',
+  objectives: '- Objectives: `dreamcontext roadmap`.\n',
+  lab: '- Metrics (Lab): `dreamcontext lab list`, `dreamcontext lab show <slug>`.\n',
+  'peer-mail': '- Peer mail: `dreamcontext peer inbox`.\n',
+};
+
+/** The vault's record fold when it holds anything the snapshot reads (records, replaced bullets, damage); else null. Never throws. */
+function snapshotFold(root: string): Fold | null {
+  try {
+    if (!hasRecordsStore(root)) return null;
+    const { fold, read } = loadFold(root);
+    return fold.records.size > 0 || fold.supersededBullets.size > 0 || recordsDamageLine(read) ? fold : null;
+  } catch { return null; }
+}
+
+/**
+ * Which surface this render opens (D11): a Super's child, a session the CLI's own alert rule reads
+ * as read-only (`alertSurface` in memory-place.ts: sleep, an automation, a spawned session, a member's
+ * run), or an interactive chat. Only the last may act on a person's alert.
+ */
+export function coreSurfaceOf(opts: Pick<SnapshotOptions, 'profile'>, env: NodeJS.ProcessEnv = process.env): CoreSurface {
+  if (opts.profile === 'child') return 'child';
+  return alertSurface(env).interactive ? 'interactive' : 'automation';
+}
+
+/** The core section of this render (C8): person, roster and gate read here, the choice made by `buildCore`. */
+function renderSnapshotCore(root: string, fold: Fold, opts: SnapshotOptions): CoreResult {
+  try {
+    const person = personGate(root);
+    let rosterless = true;
+    try { rosterless = !hasPeopleLayout(root) || listPeople(root).length === 0; } catch { rosterless = false; }
+    const damage = recordsDamageLine(loadFold(root).read);
+    return buildCore(fold, CORE_BUDGET_TOKENS, coreSurfaceOf(opts), person, {
+      ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
+      ownerSlug: projectOwnerSlug(root),
+      rosterless,
+      closedGateHint: person || rosterless ? null : closedGateLine(root),
+      ...(damage ? { notes: [damage] } : {}),
+    });
+  } catch {
+    return { text: '', ids: [] };
+  }
+}
+
+/** `2.memory.md` with the bullets a live record replaced taken out (each bullet's first line and its indented continuation). */
+function withoutSupersededMemoryBullets(raw: string, gone: readonly string[]): string {
+  const firsts = gone.map((t) => t.split('\n', 1)[0]!.trim()).filter(Boolean);
+  if (firsts.length === 0) return raw;
+  const out: string[] = [];
+  let dropping = false;
+  for (const line of raw.split('\n')) {
+    const bullet = /^(?:[-*+]|\d+[.)])\s+(.*)$/.exec(line);
+    if (bullet) {
+      const body = bullet[1]!.trim();
+      dropping = firsts.some((f) => body.startsWith(f));
+      if (dropping) continue;
+    } else if (dropping && /^\s+\S/.test(line)) {
+      continue;
+    } else {
+      dropping = false;
+    }
+    out.push(line);
+  }
+  return out.join('\n');
 }
 
 /**
@@ -1354,6 +1467,15 @@ export function measureSnapshot(
     parts = [];
   };
 
+  // Plan hafiza-v2-ayar: which memory serves this brain. A V1 brain renders as 8a99127b4 did.
+  const memoryV2 = isMemoryV2(root);
+  // C8: a brain that needs a newer dreamcontext than this one says so, pinned under the title (never
+  // evicted). V2 only: a V1 brain carries no requirement.
+  if (memoryV2) {
+    const newer = requiresNewerLine(root);
+    if (newer) parts.push(newer);
+  }
+
   // The H1 gets its own never-evict section. It used to ride along in whichever
   // block flushed first — harmless while that block was always never-evict, but
   // the identity tier is demotable now, and a demoted soul would have taken the
@@ -1371,6 +1493,22 @@ export function measureSnapshot(
   parts.push(...renderCodeOutsideBrainRule(linkedGlance !== null));
   flushPinned('linked-repos');
 
+  // 0b. The always-known core (plan hafiza-yeni-yon D13, C8): live records and open alerts, built to
+  // its own fixed budget so it never needs demoting and reads the same on every tool. The ladder
+  // below only ever touches the sections after it. A vault with no record store renders none (its
+  // soul, pinned right below, is the identity), so such a snapshot is byte-identical to before.
+  // Never a peer's: its records and alerts are its own.
+  const coreFold = opts.peer === true || !memoryV2 ? null : snapshotFold(root);
+  let builtCore: CoreResult | undefined;
+  if (coreFold) {
+    const core = renderSnapshotCore(root, coreFold, opts);
+    builtCore = core;
+    if (core.text) sections.push({ id: 'core', text: core.text, neverEvict: true });
+    // Per-message recall skips what this session's core carries (C5). A measuring render
+    // (`doctor`, `fireTriggers: false`) writes nothing.
+    if (opts.sessionId && fireTriggers) writeCoreServedIds(opts.sessionId, core.ids);
+  }
+
   // 1. Soul file (full content) — WHO the agent is. NEVER-EVICT, no rungs.
   //
   // The soul is the agent's CONSTITUTION. A constitution rendered as a list of
@@ -1387,7 +1525,9 @@ export function measureSnapshot(
   const SOUL_HEADER = '## Soul (Agent Identity, Principles, Rules)\n';
   const soulPath = join(root, 'core', '0.soul.md');
   if (existsSync(soulPath)) {
-    const content = readFileSync(soulPath, 'utf-8').trim();
+    // The update line written for old CLIs (plan kural-yeri decision 17) is never shown by this one,
+    // nor the V2 team warning (plan hafiza-v2-ayar D9): this CLI shows its own requires line.
+    const content = stripRequiresNotice(stripUpdateNotice(readFileSync(soulPath, 'utf-8'))).trim();
     parts.push(SOUL_HEADER);
     parts.push(content);
     parts.push('');
@@ -1426,8 +1566,14 @@ export function measureSnapshot(
   // compaction because the snapshot is. Never in a peer's snapshot: its rules are its own.
   const pushPreferences = (): void => {
     let block: string | null = null;
-    try { block = preferencesBlock(root, { member: sessionMember(process.env, root) }); } catch { block = null; }
+    const member = sessionMember(process.env, root);
+    try { block = preferencesBlock(root, { member, kind: sessionAgentKind(process.env, member, root) }); } catch { block = null; }
     if (block) { parts.push(block); parts.push(''); }
+    // Decision 12 (plan kural-yeri): once a record is tagged, ONE line counts the memory per event
+    // root and names `guide`. Nothing while no record is tagged.
+    let events: string | null = null;
+    try { events = eventsLine(root, personGate(root), member?.slug); } catch { events = null; }
+    if (events) { parts.push(events); parts.push(''); }
   };
   if (activePerson) {
     const constitutionPath = activePerson.slug ? personFilePath(root, activePerson.slug) : null;
@@ -1532,7 +1678,7 @@ export function measureSnapshot(
   const taskOverride = loadTaskOverride(root);
   if (taskOverride) {
     parts.push('## Task Format Override (ACTIVE — follow for every task)\n');
-    parts.push(renderOverrideBriefing(taskOverride));
+    parts.push(renderOverrideBriefing(taskOverride, { compact: memoryV2 }));
     parts.push('');
     flushPinned('task-override');
   }
@@ -1540,8 +1686,8 @@ export function measureSnapshot(
   // 3. Memory file (full content) — WHAT the agent knows.
   //
   // Two regimes, split on the SAME ceiling `dreamcontext doctor` audits
-  // (CORE_FILE_CHAR_CEILING, measured on the raw file exactly like
-  // `auditCoreFileSizes` so the two verdicts can never disagree):
+  // (CORE_FILE_CHAR_CEILING, measured exactly like `auditCoreFileSizes`, which
+  // strips only the soul's old-CLI notice, so the two verdicts can never disagree):
   //
   //   AT OR UNDER the ceiling — the file renders IN FULL, no rungs. SLEEP is
   //   this file's compressor: it already distilled the working set to fit the
@@ -1560,7 +1706,11 @@ export function measureSnapshot(
   const memoryPath = join(root, 'core', '2.memory.md');
   if (existsSync(memoryPath)) {
     const raw = readFileSync(memoryPath, 'utf-8');
-    const content = raw.trim();
+    // A bullet a live record replaced (C4, D7) is not shown beside its successor: the core carries
+    // the current value. Sleep removes the bullet from the file later.
+    const content = coreFold && coreFold.supersededBullets.size > 0
+      ? withoutSupersededMemoryBullets(raw, soulOrMemoryBulletTexts(root, personGate(root), new Set(coreFold.supersededBullets.keys()), coreFold)).trim()
+      : raw.trim();
     if (content) {
       parts.push(MEMORY_HEADER);
       parts.push(content);
@@ -1633,7 +1783,7 @@ export function measureSnapshot(
     parts.push('## Active Tasks\n');
     parts.push(activeTasks.map((t) => t.text).join('\n'));
     parts.push('');
-    parts.push(tasksFooter(taskStatuses));
+    parts.push(tasksFooter(taskStatuses, memoryV2));
     parts.push('');
 
     // Demoted design (Fable judge verdict, owner-approved 2026-07-30):
@@ -1700,7 +1850,7 @@ export function measureSnapshot(
           ? `- (+${routine.length} more active task(s), all ${[...byStatus.keys()][0]} — see commands below)`
           : `- (+${routine.length} more active task(s), not listed: ${breakdown} — see commands below)`);
       }
-      out.push('', tasksFooter(taskStatuses), '');
+      out.push('', tasksFooter(taskStatuses, memoryV2), '');
       return out.join('\n');
     };
     flushDemotable('tasks', [
@@ -1863,9 +2013,11 @@ export function measureSnapshot(
     if (existsSync(stateDir)) {
       const taskFiles = fg.sync('*.md', { cwd: stateDir, absolute: true });
       const statuses = loadStatuses(root);
-      for (const file of taskFiles) {
+      const heads = readTaskHeadsOf(root, taskFiles);
+      for (const [i, file] of taskFiles.entries()) {
         try {
-          const { data } = readFrontmatter(file);
+          const data = heads[i]?.data;
+          if (!data) continue;
           if (isTerminal(statuses, String(data.status ?? ''))) continue;
           taskNames.push(basename(file, '.md').toLowerCase());
           if (Array.isArray(data.tags)) {
@@ -1933,7 +2085,8 @@ export function measureSnapshot(
     parts.push(...automations.lines);
   } else if (automations.total === 0) {
     parts.push(
-      '- none yet — schedule recurring/unattended work with `dreamcontext automations create <slug> --agent <member>` '
+      // Not a memory text: `--title` is required on both memory versions, so V1 shows it too.
+      '- none yet — schedule recurring/unattended work with `dreamcontext automations create <slug> --title "<title>" --agent <member>` '
       + '(never a hand-rolled cron/launchd job or external scheduler)',
     );
   } else {
@@ -2092,7 +2245,7 @@ export function measureSnapshot(
           : allPlanning;
         const pastPlanning = allPlanning.length - planning.length;
         const pastPlanningLine = pastPlanning > 0
-          ? [`- (+${pastPlanning} planning entr${pastPlanning === 1 ? 'y' : 'ies'} at or below ${String(latestReleased?.version ?? '')}, not listed: \`_dream_context/core/RELEASES.json\`)`]
+          ? [`- (+${pastPlanning} planning entr${pastPlanning === 1 ? 'y' : 'ies'} at or below ${String(latestReleased?.version ?? '')}, not listed: \`dreamcontext core releases list --grep <version>\`)`]
           : [];
         // Empty fields disappear instead of rendering as '()' or a dangling
         // ':'. `sumCap` bounds the summary at the demoted rung (word-safe) —
@@ -2118,7 +2271,7 @@ export function measureSnapshot(
               RELEASES_L1_CHARS,
               (rest) => namedRosterTail(
                 rest.map((p) => String(p.version ?? '')), RELEASES_L1_CHARS,
-                'planned version(s)', '`_dream_context/core/RELEASES.json`',
+                'planned version(s)', '`dreamcontext core releases list`',
               ),
             ));
             out.push(...pastPlanningLine);
@@ -2181,7 +2334,7 @@ export function measureSnapshot(
   // keeps every metric's name + latest value in context under any budget
   // pressure, because that is what tells the agent a metric question is
   // already answered here instead of at some external API (Rule 13).
-  const labSection = renderLabSection(root);
+  const labSection = renderLabSection(root, memoryV2);
   if (labSection) {
     // No rungs at all — see renderLabSection: every insight's name + latest
     // value is the section's whole purpose (Rule 13).
@@ -2216,7 +2369,8 @@ export function measureSnapshot(
         const name = featureSlug(featuresPath, file);
         const status = String(data.status ?? 'unknown');
         featureMeta.push({
-          nameLine: `- **${name}** (status: ${status}) -> _dream_context/knowledge/features/${name}.md`,
+          // V2: the path is the footer's folder + the name, so each line carries only name and status.
+          nameLine: memoryV2 ? `- **${name}** (${status})` : `- **${name}** (status: ${status}) -> _dream_context/knowledge/features/${name}.md`,
           slug: name,
           status,
           updated: String(data.updated ?? data.created ?? ''),
@@ -2514,7 +2668,19 @@ export function measureSnapshot(
   // that reads differently per tool is two brains. Only a Claude project without the part hooks
   // fits one hook.
   const singleHook = opts.singleHook === true && hookTool() !== 'codex';
-  const result = applyBudget(sections, budget, {}, { deliveryChars: snapshotFitChars(singleHook) });
+  // A child's profile replaces sections only AFTER the ladder decided on the full set (C4). Claude
+  // only: any other tool's hook (`--format codex|antigravity`) keeps today's text.
+  const childProfile = opts.profile === 'child' && hookTool() === null;
+  const overrides = childProfile
+    ? new Map(sections.filter((s) => Object.hasOwn(CHILD_POINTER_LINES, s.id)).map((s) => [s.id, CHILD_POINTER_LINES[s.id]!] as [string, string]))
+    : undefined;
+  // V2: the note is two short lines; the doctor, not every session, carries the advice to the owner.
+  const footer = memoryV2
+    ? { recoveryNote: 'Each short section above names the command that prints it in full.', fixHint: '`dreamcontext doctor` names what to slim.' }
+    : {};
+  const result = applyBudget(sections, budget, footer, { deliveryChars: snapshotFitChars(singleHook), ...(overrides ? { overrides } : {}) });
+  // The banner below is decided and drawn from the full render, so a child's matches it byte for byte.
+  const fullText = (result.fullText ?? result.text).trim();
   let text = result.text.trim();
 
   // Delivery guard, and ONLY for the band that actually loses content. The
@@ -2528,9 +2694,9 @@ export function measureSnapshot(
   // the banner: "CONTEXT IS INCOMPLETE" over a text that arrived whole is what a Codex chat repeated
   // back as "incomplete/oversized". The budget note still says the ladder ran out.
   const deliveryChars = singleHook ? HOOK_OUTPUT_MAX_CHARS : SNAPSHOT_DELIVERY_CHAR_LIMIT;
-  if (text.length > deliveryChars && hookTool() !== 'codex') {
+  if (fullText.length > deliveryChars && hookTool() !== 'codex') {
     const banner = renderOverBudgetBanner({
-      chars: text.length,
+      chars: fullText.length,
       budgetChars: budget === null ? deliveryChars : budget * 4,
       limitLabel: `${deliveryChars.toLocaleString('en-US')} chars the session hooks can carry`,
       neverEvictChars: result.neverEvictChars,
@@ -2550,7 +2716,7 @@ export function measureSnapshot(
     text = `${head}\n\n${banner}${partsHint}\n${tail}`;
   }
 
-  return { text, budget: result };
+  return { text, budget: result, budgetTokens: budget, ...(builtCore ? { core: builtCore } : {}) };
 }
 
 /**
@@ -2559,6 +2725,21 @@ export function measureSnapshot(
  * — every caller (the hook, the `snapshot` command, the test suites) is
  * untouched, and callers that need the ladder verdict call `measureSnapshot`.
  */
+/**
+ * The pinned line of a brain whose mark requires a newer dreamcontext than this one (plan
+ * hafiza-v2-ayar C8, D9b), or null. With requires 0.50.6 it cannot show in the release that ships
+ * the mark; it is the mechanism for a later raise. Never throws.
+ */
+export function requiresNewerLine(root: string, own: string = dreamcontextVersion()): string | null {
+  try {
+    const req = memoryVersion(root).requires;
+    if (!req || compareVersions(req, own) <= 0) return null;
+    return `> Update needed: this project's memory needs dreamcontext ${req} or newer (this is ${own}). Everything keeps working until then; update in Settings › General › Software update. Tell the user this once at the start of the chat.\n`;
+  } catch {
+    return null;
+  }
+}
+
 export function generateSnapshot(rootOverride?: string, opts: SnapshotOptions = {}): string {
   return measureSnapshot(rootOverride, opts).text;
 }
@@ -2615,6 +2796,10 @@ export interface SubagentBriefingMeasure {
   demoted: Array<{ id: string; level: number }>;
   /** Never-shrink blocks the hard cap had to clip (empty when the ladder alone fit). */
   clipped: string[];
+  /** Every section as the ladder delivered it (id, tokens, level), in order. */
+  sections?: BudgetSectionMeasure[];
+  /** The token budget the ladder ran against (null = unbounded). */
+  budgetTokens?: number | null;
 }
 
 /** A never-shrink block the hard cap may clip, and where its full text lives. */
@@ -2927,7 +3112,7 @@ function pushBriefingProject(root: string, sections: BudgetSection[], clippable:
   if (existsSync(soulPath)) {
     const { data, content } = readFrontmatter(soulPath);
     const projectName = typeof data.name === 'string' ? data.name : '';
-    const summaryLine = content.split('\n').find((l) => {
+    const summaryLine = stripRequiresNotice(stripUpdateNotice(content)).split('\n').find((l) => {
       const t = l.trim();
       return t && !t.startsWith('#') && !t.startsWith('>') && !t.startsWith('<!--') && !t.startsWith('---');
     });
@@ -2969,11 +3154,11 @@ function fullBriefingParts(root: string): BriefingParts {
     neverEvict: true,
     text: [
       '# Agent Context -- Sub-agent Briefing\n',
-      'MANDATORY: This project has documented context files. You MUST check the feature list',
-      'and knowledge index below BEFORE using Glob, Grep, or searching code. If any feature',
-      'name or tag matches your task, Read that feature file first. Searching the codebase',
-      'without checking context wastes tokens and duplicates existing documentation.\n',
-      `${RECALL_GUIDANCE}\n`,
+      'This project has documented context files: check the feature list and knowledge index',
+      'below before Glob, Grep or a code search. When a feature name or tag matches your task,',
+      'read that feature file first: searching the code without it costs tokens and re-derives',
+      'what is already written.\n',
+      `${isMemoryV2(root) ? RECALL_GUIDANCE : RECALL_GUIDANCE_V1}\n`,
     ].join('\n'),
   });
 
@@ -3026,17 +3211,31 @@ function fullBriefingParts(root: string): BriefingParts {
       '',
     ].join('\n'),
   });
+  // The write door exists only on a V2 brain (plan hafiza-v2-ayar C2).
+  if (isMemoryV2(root)) sections.push(memoryWriteSection());
 
   return { sections, clippable };
 }
 
-/** The lean briefing's opening lines: what the brain is and how to search it. */
-const LEAN_BRIEFING_HEADER = [
-  '# Agent Context -- Sub-agent Briefing\n',
-  'This project keeps its decisions, features, knowledge and tasks in `_dream_context/`.',
-  `${RECALL_GUIDANCE}`,
-  'No feature or knowledge list is pre-loaded here. Feature PRDs: `_dream_context/knowledge/features/<slug>.md` · every knowledge file, one line each: `dreamcontext knowledge index` (a context-routing job starts there) · tasks: `dreamcontext tasks list`.\n',
-].join('\n');
+/**
+ * The live write line (plan hafiza-yeni-yon C6) every sub-agent reads: the one constant from
+ * agent-guidance.ts, never a copy. Never evicted: it is one line.
+ */
+function memoryWriteSection(): BudgetSection {
+  return { id: 'memory-write', neverEvict: true, text: `${MEMORY_WRITE_LINE}\n` };
+}
+
+/** The lean briefing's opening lines: what the brain is and how to search it (the recall line by memory version). */
+function leanBriefingHeader(recallGuidance: string): string {
+  return [
+    '# Agent Context -- Sub-agent Briefing\n',
+    'This project keeps its decisions, features, knowledge and tasks in `_dream_context/`.',
+    `${recallGuidance}`,
+    'No feature or knowledge list is pre-loaded here. Feature PRDs: `_dream_context/knowledge/features/<slug>.md` · every knowledge file, one line each: `dreamcontext knowledge index` (a context-routing job starts there) · tasks: `dreamcontext tasks list`.\n',
+  ].join('\n');
+}
+const LEAN_BRIEFING_HEADER = leanBriefingHeader(RECALL_GUIDANCE);
+const LEAN_BRIEFING_HEADER_V1 = leanBriefingHeader(RECALL_GUIDANCE_V1);
 
 /** Where a sub-agent stands on tasks: it reports to its dispatcher, it has no user. */
 const LEAN_BRIEFING_TASKS = [
@@ -3063,7 +3262,7 @@ const LEAN_BRIEFING_TASKS = [
 function leanBriefingParts(root: string): BriefingParts {
   const sections: BudgetSection[] = [];
   const clippable: ClippableBlock[] = [];
-  sections.push({ id: 'header', neverEvict: true, text: LEAN_BRIEFING_HEADER });
+  sections.push({ id: 'header', neverEvict: true, text: isMemoryV2(root) ? LEAN_BRIEFING_HEADER : LEAN_BRIEFING_HEADER_V1 });
 
   // The task-format override is one pointer, not its body: most sub-agents
   // never touch a task, and the one that does reads the file.
@@ -3094,6 +3293,7 @@ function leanBriefingParts(root: string): BriefingParts {
   }
 
   sections.push({ id: 'awareness', neverEvict: true, text: LEAN_BRIEFING_TASKS });
+  if (isMemoryV2(root)) sections.push(memoryWriteSection());
   return { sections, clippable };
 }
 
@@ -3142,6 +3342,8 @@ export function measureSubagentBriefing(opts: SubagentBriefingOptions = {}): Sub
     overBudget: result.overBudget,
     demoted: result.demoted,
     clipped: capped.clipped,
+    ...(result.sections ? { sections: result.sections } : {}),
+    budgetTokens,
   };
 }
 

@@ -40,6 +40,7 @@ import {
   DOUBLE_TAP_MS,
   SUPER_EFFORT_CHOICES,
   SUPER_MODEL_CHOICES,
+  superDefaultPatch,
   type AgentSettings,
 } from '../lib/agentSettings';
 import { useLightMode } from '../lib/lightMode';
@@ -651,7 +652,7 @@ export function SettingsPage({ focus }: SettingsPageProps) {
                     aria-label={t('settings.agents.super_model')}
                     data-testid="settings-super-model"
                     value={agentCfg.superModel}
-                    onChange={(e) => updateAgentCfg({ superModel: e.target.value })}
+                    onChange={(e) => updateAgentCfg(superDefaultPatch('', e.target.value))}
                   >
                     {servedModelChoices(servedClaude, SUPER_MODEL_CHOICES, agentCfg.superModel).map((m) => (
                       <option key={m} value={m}>{m.charAt(0).toUpperCase() + m.slice(1)}</option>

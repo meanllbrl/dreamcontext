@@ -7,11 +7,16 @@
  * Only this member's ACTIVE rules (SG5); an undone or waiting rule is not shown. Bounded by size,
  * never by a count: lines that do not fit fold into one line naming `learn list --member`.
  * Imports only the store, so the runner and the chat briefing can both use it without a cycle.
+ *
+ * The live write door's line (plan hafiza-yeni-yon C6, `MEMORY_WRITE_LINE`) closes the block, and is
+ * the whole block for a member with no rule in force: every member run and chat learns the same way.
  */
 import { homedir } from 'node:os';
 import { deriveAll, memberStoreRef, readStore, type RuleView } from './rules-store.js';
 import { memberScope } from './agents/scope.js';
 import { isSafeAutomationSlug } from './agents/slot.js';
+import { MEMORY_WRITE_LINE } from './agent-guidance.js';
+import { isMemoryV2 } from './memory-version.js';
 
 /** Room the block may take in a briefing or a run prompt. */
 export const MEMBER_RULES_BLOCK_MAX_CHARS = 6_000;
@@ -34,10 +39,13 @@ export function memberActiveRules(contextRoot: string | null, slug: string, home
   }
 }
 
-/** The block, or '' when the member has no rule in force. */
+/** The block, ending with the write door's line; only that line when the member has no rule in force. */
 export function buildMemberRulesBlock(contextRoot: string | null, slug: string, home: string = homedir(), max = MEMBER_RULES_BLOCK_MAX_CHARS): string {
   const rules = memberActiveRules(contextRoot, slug, home);
-  if (rules.length === 0) return '';
+  // Memory V1 (plan hafiza-v2-ayar): 8a99127b4's block, with no write door line ('' with no rule in force).
+  // A block with no project to read the version from keeps the V2 shape.
+  const v1 = contextRoot !== null && !isMemoryV2(contextRoot);
+  if (rules.length === 0) return v1 ? '' : MEMORY_WRITE_LINE;
   const out: string[] = [];
   let used = 0;
   for (let i = 0; i < rules.length; i++) {
@@ -52,8 +60,9 @@ export function buildMemberRulesBlock(contextRoot: string | null, slug: string, 
   return [
     '--- YOUR RULES (the owner\'s corrections of how you work, in force in every project) ---',
     'Each is his own words about your work, stored with his quote: follow every one. A rule that',
-    'changes one is a new rule on his words (`dreamcontext learn "<rule>" --scope member --replaces <id> --quote "<his words>"`).',
+    'changes one is a new rule on his words (`dreamcontext learn "<rule>" --scope member --replaces <id> --asked "<what he asked>" --from <ref>`).',
     ...out,
     '--- END YOUR RULES ---',
+    ...(v1 ? [] : ['', MEMORY_WRITE_LINE]),
   ].join('\n');
 }

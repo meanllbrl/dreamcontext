@@ -45,19 +45,18 @@
   box-shadow: none;
 }
 
-/* One count: the accent for unread, the question colour when a question or a card waits. */
+/* The count while a question or a card waits; unread is StatusMark's badge. */
 .ns-team-count {
   flex: none;
   min-width: var(--space-5);
   padding: 0 var(--space-1);
   border-radius: var(--radius-full);
-  background: var(--color-accent-strong);
+  background: var(--mood-waiting);
   color: var(--color-accent-text);
   font-size: var(--font-size-xs);
   line-height: var(--space-5);
   text-align: center;
 }
-.ns-team-count[data-asking="true"] { background: var(--mood-waiting); }
 
 /* The list: a popover beside the row (desktop), a bottom sheet (phone). */
 .ns-team-list {
@@ -81,6 +80,13 @@
   max-height: 70vh;
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
+}
+/* ≤600 the bottom bar (NewShell.css: a --space-11 row, its 1px top border and the safe area)
+   paints over the sheet's foot: the sheet's own padding clears it, so the last row scrolls into view. */
+@media (max-width: 600px) {
+  .ns-team-list.is-sheet {
+    padding-bottom: calc(var(--space-4) + var(--space-11) + 1px + env(safe-area-inset-bottom, 0px));
+  }
 }
 .ns-team-scrim {
   position: fixed;
@@ -184,14 +190,15 @@
   min-width: var(--space-5);
   padding: 0 var(--space-1);
   border-radius: var(--radius-full);
-  background: var(--color-accent-strong);
+  background: var(--mood-waiting);
   color: var(--color-accent-text);
   font-size: var(--font-size-xs);
   line-height: var(--space-5);
   text-align: center;
 }
-.ns-team-chip[data-kind="question"],
-.ns-team-chip[data-kind="approval"] { background: var(--mood-waiting); }
+
+/* Said to a screen reader, never drawn. */
+.ns-team-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* The on/off switch: the member's `call.enabled`. */
 .ns-team-switch {

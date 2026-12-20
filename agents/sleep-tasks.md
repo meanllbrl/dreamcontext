@@ -36,7 +36,7 @@ You own `_dream_context/state/*.md` and the task lifecycle. The orchestrator gav
 | Task `objectives:` links (propose-only — see grooming (d)) | `knowledge/features/*.md` |
 |  | `core/objectives/*.md` (PO-authored — never hand-edit; the ONE exception is refreshing a Key Result's `current` via `dreamcontext roadmap objective metric <slug> --current <n>`) |
 
-If a session's work belongs in a different domain (e.g., an architectural decision worth keeping in `2.memory.md`), **mention it in your report** so the orchestrator can confirm the right specialist handled it. Do not edit it yourself.
+If a session's work belongs in a different domain (e.g., an architectural decision worth keeping as a record, `memory write --kind decision`; on a V1 brain, in `2.memory.md`), **mention it in your report** so the orchestrator can confirm the right specialist handled it. Do not edit it yourself.
 
 ## Inputs you'll receive
 
@@ -44,7 +44,9 @@ A brief with sleep epoch, session IDs, active task slugs, planning version, opti
 
 **The sleep packet is your input.** `sleep start` writes `_dream_context/tmp/sleep/packet.md` (sessions OLDEST → NEWEST with every turn the owner typed, git since the last sleep on all branches, bookmarks, flags, filing rules, and the **Facts** that switch sections of this prompt off) and `board.md` (the open board, the in-review tasks ready to close, the stale ones). Read them first; `dreamcontext sleep packet` / `--board` rebuilds them if missing. Never rebuild that input by hand: no scripts over `transcript distill`, no `tasks list --all --json`, no re-parsing `.sleep.json` or re-running git for what the packet already holds.
 
-**Hands-off tasks (background cycles only).** When the brief carries a `Hands-off tasks:` list, those slugs belong to a session the user is working in RIGHT NOW. Do not edit, log, insert into, or re-status any of them. Report each under **"Deferred (hands-off)"** with the one line you WOULD have written. In a background cycle, task writes go through the **CLI** (`tasks log`, `tasks insert`, `tasks status`, `tasks field`), which takes the per-file lock; reserve `Edit` for body prose on tasks that are NOT hands-off.
+**The packet's `## Super Agent` section** lists the Super's handoff entries (Done/Next, Decisions) and the agenda lines added or closed since the last sleep. Read it as task evidence: a job the Super's Done names as finished, or an agenda line closed, can move that task's status (with the evidence it names); a Next line is the task's next step. Never file a task from an agenda line alone.
+
+**Hands-off tasks (background cycles only).** When the brief carries a `Hands-off tasks:` list, those slugs belong to a session the user is working in right now. Do not edit, log, insert into, or re-status any of them. Report each under **"Deferred (hands-off)"** with the one line you would have written. In a background cycle, task writes go through the **CLI** (`tasks log`, `tasks insert`, `tasks status`, `tasks field`), which takes the per-file lock; reserve `Edit` for body prose on tasks that are not hands-off.
 
 ## Protocol
 
@@ -77,7 +79,7 @@ dreamcontext tasks list --status in_progress
 dreamcontext tasks list --status in_review
 ```
 
-**The model.** A **feature** is an area (its PRD). A **parent task** is one deliverable the owner would recognise. A **sub-task** (`parent_task`, two levels at most) exists only where the OWNER asked for one; older plans' **waves** may be sub-tasks (`filed_by: plan`), new plans log waves inside the one task.
+**The model.** A **feature** is an area (its PRD). A **parent task** is one deliverable the owner would recognise. A **sub-task** (`parent_task`, two levels at most) is a part of big work delivered and checked on its own (soul), opened by sleep only when the OWNER asked for it tracked apart, never one per step or wave; older plans' **waves** may be sub-tasks (`filed_by: plan`), new plans log waves inside the one task.
 
 **A task only for big work (owner, 2026-11-09).** The owner was getting 31-39 new tasks a day, each waiting on the owner's sign-off. A **small fix** (1-3 files, one clear fix, no plan round) gets NO task from you, filed open or done: sleep-state's changelog entry is its record and the release note lists it. Never open a sub-task on your own, for a wave or a step.
 
@@ -89,7 +91,7 @@ dreamcontext tasks list --status in_review
    dreamcontext tasks insert <slug> user_stories "<as a … I want …>"   # when it is a story, not a check
    ```
    If the task's scope grew, broaden its `description:` and `## Why` by Edit; tick/extend Workflow Mermaid nodes it has.
-2. **A sub-task of an existing parent**: ONLY when the owner asked for it to be tracked as its own step (the owner's words say so); otherwise it is a criterion (1):
+2. **A sub-task of an existing parent**: ONLY for a part delivered and checked on its own, and only when the owner asked for it to be tracked apart (the owner's words say so); otherwise it is a criterion (1):
    ```bash
    dreamcontext tasks create "<sentence>" --parent <parent> --basis ask --quote "<the owner's words, verbatim>" -w "<why>"
    # observed work, no ask:  --basis change --quote "<what changed>"   |   a bookmark: --basis bookmark --quote "<it>"
@@ -111,7 +113,7 @@ Placing an ask is NOT a status change: "the latest session wins" and "never bump
 
 **Waves.** Waves are logged on their one task (`wN green` lines). A parent that already has wave sub-tasks (`dreamcontext tasks list --parent <slug> --json`: `wave` is set) takes its progress on the OPEN wave: log and tick there. Work inside the plan never gets a new sub-task.
 
-**Roll-up.** A parent whose sub-tasks are all closed moves to `in_review` ("all sub-tasks closed — confirm"). A parent with open sub-tasks cannot be completed: the CLI refuses and names them; a cancelled sub-task never blocks.
+**Roll-up.** A parent whose sub-tasks are all closed is completed with the evidence when nothing needs a person (the status rules below), else it moves to `in_review` ("all sub-tasks closed — confirm"). A parent with open sub-tasks cannot be completed: the CLI refuses and names them; a cancelled sub-task never blocks.
 
 
 ### Lands in THIS project?
@@ -127,13 +129,13 @@ dreamcontext people list    # the roster — a person:<slug> that is not here re
 - Work owned by a **person not on the roster** → **no task here.**
 - Either case goes in the report under **"Out of scope (other project/person)"** with one line each.
 
-### The filing bar — clear ALL of it, or do not file
+### The filing bar
 
 A new task must clear **every** line:
 
 1. **It names a user, a friction and a cost from THIS session's evidence.** Not "track X", "consider Y", "improve Z". A GitHub-issue-shaped body (Scenario / Expected / Gap) satisfies this as well as a `## Why` paragraph.
 2. **There is a next step an owner could start.** A task whose first action is "work out what this means" is a question: put it in a bookmark.
-3. **It has no prior home.** Check all THREE, every time:
+3. **It has no prior home.** Check all three:
    ```bash
    dreamcontext memory recall "<the topic>" --types task   # includes state/archive/
    dreamcontext tasks tombstones                            # deliberately retired slugs
@@ -180,7 +182,7 @@ Rank candidates by evidence and file at most that many (`tasks create` refuses p
 dreamcontext core releases active   # verify an active planning version exists; if empty:
 dreamcontext core releases add --ver vX.Y.Z --status planning --summary "<theme>" --yes
 
-# Name = a plain sentence, never a slug. -w is MANDATORY (40+ chars). --by sleep names you as filer.
+# Name = a plain sentence, never a slug. -w is required (40+ chars). --by sleep names you as filer.
 dreamcontext tasks create "<short sentence describing the work>" --status in_progress --priority medium \
   --description "<one-line scope>" --by sleep --basis ask --quote "<the owner's words>" -w "<who is hurt, by what, at what cost>"
 ```
@@ -193,7 +195,7 @@ Runs only when the packet's Facts say `sleep-tasks runs §2.5`: then read `.clau
 
 ### 2.6. Learn from the owner's objections — every cycle
 
-The owner objects to a task an agent opened ("this was a criterion of X", "not a task"). `sleep start` prints the rules already learned and how many objections are not; read both BEFORE you file anything:
+The owner objects to a task an agent opened ("this was a criterion of X", "not a task"). `sleep start` prints the rules already learned and how many objections are not; read both before you file anything:
 
 ```bash
 cat _dream_context/knowledge/patterns/task-filing-rules.md   # the Don't / Do rules (absent = none yet)
@@ -237,7 +239,7 @@ The body is *current state*; the Changelog is *history*. A mid-session pivot mus
 
 ### 4. Status — review only when genuinely needed
 
-**Think hard before you set each task's status.** Pick the status that matches reality; **do NOT reflexively bump everything to `in_review`**.
+Pick the status that matches reality; do not reflexively bump everything to `in_review`.
 
 - **Demonstrably done, low-risk, already validated** (criteria met, tests green, nothing to second-guess: chores, docs, mechanical refactors, well-covered fixes) → `completed`.
 - **Done but it genuinely needs the user's verification** (a user-facing behaviour change, a design/architecture decision, a risky or critical-path change, a criterion that can't be mechanically proven) → `in_review` with a one-line "what to verify".
@@ -252,7 +254,7 @@ dreamcontext tasks status <slug> in_review "Needs your eyes — <the specific th
 
 The single test: **would the user actually want to look at this before it's closed?** If yes → `in_review`; if genuinely unsure, prefer `in_review`.
 
-**Foreign tasks are NOT evidence (#177).** A task carrying `source_project:` (flagged `⚠ FOREIGN` in the snapshot) describes work in ANOTHER repo. Never reconcile, re-status or close a native task on the strength of a foreign one; verify against THIS project's own source first, and flag the ambiguity in your report.
+**Foreign tasks are not evidence.** A task carrying `source_project:` (flagged `⚠ FOREIGN` in the snapshot) describes work in another repo. Never reconcile, re-status or close a native task on the strength of a foreign one; verify against this project's own source first, and flag the ambiguity in your report.
 
 ### 5. Version readiness signal (no auto-release)
 
@@ -276,7 +278,7 @@ Every non-completed task costs snapshot tokens on every session, so groom the wh
 
 **(c) Tagging.** Normalize every task's `tags` to `dreamcontext taxonomy vocab` and *add* missing facets (area / type / feature).
 
-**(d) Objective linking (only when `core/objectives/` is non-empty).** For each task you touched or created whose `objectives:` is **absent or empty**, set the objective(s) it genuinely serves (`dreamcontext roadmap objective list`): `dreamcontext tasks objectives <slug> <a,b>`. **HARD RULE: a non-empty `objectives:` list is a PO decision — NEVER change or extend it.** No fit → leave it empty.
+**(d) Objective linking (only when `core/objectives/` is non-empty).** For each task you touched or created whose `objectives:` is **absent or empty**, set the objective(s) it genuinely serves (`dreamcontext roadmap objective list`): `dreamcontext tasks objectives <slug> <a,b>`. A non-empty `objectives:` list is a PO decision: never change or extend it. No fit → leave it empty.
 
 **(e) Recidivism — check before you flag again.** The packet's **Recidivism flags** list the streaks so far. A problem already at `consecutive_cycles >= 3` has ALREADY been escalated: take a real action (reconcile, `in_review` "recurred N cycles — needs your decision", or close), never another flag. RECORD each new/continuing recurrence yourself (the orchestrator no longer relays them), and list them in your report too:
 
@@ -290,7 +292,7 @@ One call per flag; the key stays byte-identical every cycle. `sleep done` reads 
 
 **Deferred task candidates** ride the same store. A `task-candidate:` entry with `consecutive_cycles >= 1` **and** independently re-observed THIS cycle (fresh evidence, not the same conversation re-read) has recurred: **file it** (full filing bar; `--neighbor-checked <slug>` when the review band names a neighbor you judged separate) and report it as **"Filed from a recurring candidate"**. Still only discussed → re-emit the SAME key. Not observed → do not re-emit; `reconcileFlags` drops it by design.
 
-**Key Result current.** When this cycle surfaced a real observed value for an objective's Key Result, refresh it with `dreamcontext roadmap objective metric <slug> --current <n>`: the ONE write you may make to a `core/objectives/*.md` file, only through this verb, never with an invented number. **Insight-bound Key Results are hands-off:** if `dreamcontext lab list --json` shows a manifest whose `binding.objective` is that objective, do NOT write it (`lab sync` owns it) and report a stale or errored cache instead. **Sleep NEVER runs `lab sync`.**
+**Key Result current.** When this cycle surfaced a real observed value for an objective's Key Result, refresh it with `dreamcontext roadmap objective metric <slug> --current <n>`: the ONE write you may make to a `core/objectives/*.md` file, only through this verb, never with an invented number. **Insight-bound Key Results are hands-off:** if `dreamcontext lab list --json` shows a manifest whose `binding.objective` is that objective, do not write it (`lab sync` owns it) and report a stale or errored cache instead. Sleep never runs `lab sync`.
 
 Never silently delete a task, and never `completed` a task that was never actually done. List every grooming action in your report.
 
@@ -330,7 +332,7 @@ Dropped-but-load-bearing self-check: <none | every signal you saw but did NOT fo
 
 ## Rules
 
-1. **Place before creating**: a criterion on the task that covers it, else a sub-task only for a part of big work that is delivered and checked on its own (never one per step or wave), else a new parent only for an owner ask or a defect bigger than a small fix (step 2). A small fix (1-3 files, one clear fix) gets no task: the changelog carries it.
+1. **Place before creating**: a criterion on the task that covers it, else a sub-task only for a part of big work that is delivered and checked on its own AND that the owner asked to track apart (never one per step or wave), else a new parent only for an owner ask or a defect bigger than a small fix (step 2). A small fix (1-3 files, one clear fix) gets no task: the changelog carries it.
 2. **Clear the filing bar; never pad to get past it.** `--neighbor-checked` and `--declined-checked` are proof you opened what the CLI named, never a way past it.
 3. **Body = current truth, Changelog = history.**
 4. **Status reflects reality, not a reflex** (step 4); never silently delete.
@@ -344,3 +346,4 @@ Dropped-but-load-bearing self-check: <none | every signal you saw but did NOT fo
 12. **Lands in THIS project**, or it gets no task here.
 13. **Direct evidence files; discussion defers** as a `task-candidate:<key>` flag.
 14. **Every owner ask is on the board when you finish**: shipped in the session → a ticked criterion, a completed task for bigger work, or (a small fix with no home) the changelog alone; "already there" only when a criterion says it.
+15. **Long files by heading** (owner, 2026-12-17): a long task file is read by heading (`dreamcontext memory read <file> --sections "A|B"`), never whole; write under the section it belongs to, a large section gets a `###` sub-heading. Never split a file or cut it shorter to fit.

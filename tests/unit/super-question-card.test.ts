@@ -325,7 +325,9 @@ describe('ONE question component: the chat\'s own card, no look-alike', () => {
   const card = src('dashboard/src/components/sleepy/super/SuperQuestionCard.tsx');
   it('the super chat mounts SurveyCard (its own ask: an adapter to the super; a child\'s: the child\'s session)', () => {
     expect(card).toMatch(/<SurveyCard key=\{own\.requestId\} item=\{pending\} session=\{child\} \/>/);
-    expect(card).toMatch(/<SurveyCard key=\{`\$\{item\.id\}:\$\{attempt\}`\} item=\{pending\} session=\{host\} reads=\{reads\} \/>/);
+    // The Super's own ask: one prop a line since its picks are kept (draftKey) and a refused send
+    // says so (notSent), 2026-12.
+    expect(card).toMatch(/<SurveyCard\s+key=\{`\$\{item\.id\}:\$\{attempt\}`\}\s+item=\{pending\}\s+session=\{host\}\s+reads=\{reads\}\s+draftKey=\{superItemDraftKey\(item\.id\)\}\s+notSent=\{notSent\}\s*\/>/);
     // No option buttons, pills or receipts of its own, and no class of its own. The member card
     // below it is another card (uye-bildirim K11: a member's item is answered in place there).
     const question = card.slice(0, card.indexOf('function MemberWaitCard'));

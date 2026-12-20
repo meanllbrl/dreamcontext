@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createStyledTerm, currentTermTheme, currentZoom, BASE_FONT, openWhenFontsReady } from '../termCore';
 import { appendTail, finishTail } from './runReport';
-import { FOLDER_CHANGED, OWNER_ONLY_LINE, cardTerminalUrl, type CardActionResult, type CardTarget } from '../../../lib/cardRecords';
+import { FOLDER_CHANGED, OWNER_ONLY_LINE, RUN_ENDED, cardTerminalUrl, type CardActionResult, type CardTarget } from '../../../lib/cardRecords';
 
 /**
  * A REAL PTY inside the transcript — one command, bounded height, and an exit code that
@@ -46,7 +46,7 @@ export function InlineTerminal({
   /** Fires ONCE, when the socket ends. `code` is null when it died without one. `exited`: the
    *  server's exit frame arrived (the process really ended). `opened`: the socket ever opened;
    *  a refused start (busy, no PTY, a closed card) never does. */
-  onExit: (result: { code: number | null; tail: string; exited: boolean; opened: boolean; reason?: string }) => void;
+  onExit: (result: { code: number | null; tail: string; exited: boolean; opened: boolean; reason?: string; runId?: string }) => void;
   onStatus?: (status: InlineTermStatus) => void;
   /** Fires ONCE, on the first output written to the screen: there is something to show. */
   onOutput?: () => void;
@@ -84,12 +84,12 @@ export function InlineTerminal({
     let revealTimer: ReturnType<typeof setTimeout> | undefined;
     // `reason`: the server's close reason, when it refused the upgrade with one (`folder_changed`:
     // the folder the owner saw is not the folder that would run, end review r2).
-    const settle = (code: number | null, exited = false, reason?: string) => {
+    const settle = (code: number | null, exited = false, reason?: string, runId?: string) => {
       if (settled) return;
       settled = true;
       endedRef.current();
       onStatusRef.current?.(code === null ? 'failed' : 'exited');
-      onExitRef.current({ code, tail: finishTail(tail), exited, opened, ...(reason ? { reason } : {}) });
+      onExitRef.current({ code, tail: finishTail(tail), exited, opened, ...(reason ? { reason } : {}), ...(runId ? { runId } : {}) });
     };
     // Only a terminal the user opened with ▶ (or a thread card's own) scrolls into view and takes
     // the keyboard. One that mounts by itself to watch a run started on the phone or Telegram
@@ -125,8 +125,9 @@ export function InlineTerminal({
           return;
         }
         try {
-          const msg = JSON.parse(new TextDecoder().decode(ev.data as ArrayBuffer)) as { type?: string; code?: number };
-          if (msg.type === 'exit') settle(typeof msg.code === 'number' ? msg.code : null, true);
+          const msg = JSON.parse(new TextDecoder().decode(ev.data as ArrayBuffer)) as { type?: string; code?: number; runId?: unknown };
+          // The run it showed rides the exit frame: the card knows the run it watched really ended.
+          if (msg.type === 'exit') settle(typeof msg.code === 'number' ? msg.code : null, true, undefined, typeof msg.runId === 'string' ? msg.runId : undefined);
         } catch { /* an unrecognized control frame is not ours to interpret */ }
       };
       // A socket that closes with no exit frame is a process whose fate we do not know — the
@@ -152,7 +153,8 @@ export function InlineTerminal({
         if (r.ok) { connect(r.value); return; }
         // A folder that changed is the CARD's line to say (it reads the folder again); any other
         // refusal is said here.
-        if (r.error !== FOLDER_CHANGED) setError(r.message || OWNER_ONLY_LINE);
+        // A run that already finished (`run_ended`) is no error either: the card reads its result.
+        if (r.error !== FOLDER_CHANGED && r.error !== RUN_ENDED) setError(r.message || OWNER_ONLY_LINE);
         settle(null, false, r.error);
       });
     } else {

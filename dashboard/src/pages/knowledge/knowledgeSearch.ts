@@ -12,6 +12,8 @@ export interface SearchablePage {
   description?: string;
   tags: string[];
   content?: string;
+  /** The list's first 200 body characters, when the body itself was not fetched (C3). */
+  excerpt?: string;
   pinned?: boolean;
 }
 
@@ -115,7 +117,7 @@ function foldedOf(page: SearchablePage): Folded {
   const title = page.name || page.slug;
   const tagText = page.tags.join(' ');
   // A board page's text is its scene JSON: not words anyone reads, so only its title and tags.
-  const body = page.slug.endsWith('.excalidraw') ? (page.description ?? '') : [page.description ?? '', page.content ?? ''].filter(Boolean).join('\n');
+  const body = page.slug.endsWith('.excalidraw') ? (page.description ?? '') : [page.description ?? '', page.content ?? page.excerpt ?? ''].filter(Boolean).join('\n');
   const out = { title, titleF: foldSameLength(title), tagText, tagF: foldSameLength(tagText), body, bodyF: foldSameLength(body) };
   foldedCache.set(page, out);
   return out;

@@ -3,7 +3,7 @@ import { promises as fsp, lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { childCheckout, git, homeContains, listedWorktreesFor, refsAreHome } from './worktrees.js';
-import { distDirs, diskUsage, rustTargets } from './disk-leftovers.js';
+import { distDirs, diskUsage, rustTargets, testTmpKind } from './disk-leftovers.js';
 import { listVaults, vaultsFilePath } from '../vaults.js';
 import { MEMBER_SUPER_DIR, okMember, readSuperState, superIdOfMember, superRecordPath, withSuperState } from './store.js';
 import { SUPER_BRANCH_RE, validBase } from './types.js';
@@ -47,11 +47,13 @@ function superRecordPaths(root: string): Array<{ id: SuperId; path: string }> {
  * Removing a worktree goes through `git worktree remove` (never `--force`): the branch stays.
  */
 
-export const SWEEP_CATEGORIES = ['child-worktree', 'release-worktree', 'stale-worktree', 'build-output', 'test-tmp', 'run-scratch'] as const;
+export const SWEEP_CATEGORIES = ['child-worktree', 'release-worktree', 'stale-worktree', 'build-output', 'test-tmp'] as const;
 export type SweepCategory = typeof SWEEP_CATEGORIES[number];
 
 export const KEEP_REASONS = [
   'in-use', 'global-cli', 'live-child', 'dirty', 'unmerged', 'recent', 'main-checkout', 'not-a-worktree', 'unreadable',
+  // An old temp folder named like a test's but also like one the product makes: never removed.
+  'test-tmp-unsure',
 ] as const;
 export type KeepReason = typeof KEEP_REASONS[number];
 
@@ -388,7 +390,11 @@ export interface SweepItem {
   count?: number;
 }
 
-export interface KeptItem { reason: KeepReason; path: string; bytes: number; why: string; branch?: string | null; heavyBytes?: number }
+export interface KeptItem {
+  reason: KeepReason; path: string; bytes: number; why: string; branch?: string | null; heavyBytes?: number;
+  /** `test-tmp-unsure`: how many folders the one row stands for. */
+  count?: number;
+}
 
 export interface SweepPlan {
   root: string;
@@ -421,14 +427,14 @@ const ownerOf = (row: EndedRow | undefined) => (row ? { child: row.child, superI
 /** Look at every folder under `root` and say what would go and what stays. Removes nothing. */
 export async function planSweep(o: {
   root: string; guards: SweepGuards; testTmp?: readonly string[]; now?: number; warnings?: string[];
-  /** Measurement, benchmark and verify scratch folders left behind (auto-clean.ts `oldRunScratch`). */
-  scratch?: readonly string[];
+  /** Old temp folders named like a test's that the product could also have made: kept, counted. */
+  testTmpUnsure?: readonly string[];
   inspect?: (p: string) => Promise<WorktreeFacts>;
 }): Promise<SweepPlan> {
   const now = o.now ?? Date.now();
   const facts = await pool(await folders(o.root), 6, o.inspect ?? inspectWorktree);
   const verdicts = facts.map((f) => ({ f, v: classify(f, o.guards, now) }));
-  const sizes = await diskUsage([...facts.flatMap((f) => [f.path, ...f.heavy]), ...(o.testTmp ?? []), ...(o.scratch ?? [])], 600_000);
+  const sizes = await diskUsage([...facts.flatMap((f) => [f.path, ...f.heavy]), ...(o.testTmp ?? []), ...(o.testTmpUnsure ?? [])], 600_000);
   const size = (p: string) => sizes.get(p) ?? 0;
   const items: SweepItem[] = [];
   const kept: KeptItem[] = [];
@@ -449,11 +455,11 @@ export async function planSweep(o: {
       why: 'this repo\'s own test temp folders, older than a day', remove: [...tests],
     });
   }
-  const scratch = o.scratch ?? [];
-  if (scratch.length) {
-    items.push({
-      category: 'run-scratch', path: dirname(scratch[0]), bytes: scratch.reduce((n, t) => n + size(t), 0), count: scratch.length,
-      why: 'measurement, benchmark and verify scratch left behind, older than a day', remove: [...scratch],
+  const unsure = o.testTmpUnsure ?? [];
+  if (unsure.length) {
+    kept.push({
+      reason: 'test-tmp-unsure', path: dirname(unsure[0]), bytes: unsure.reduce((n, t) => n + size(t), 0), count: unsure.length,
+      why: 'old temp folders named like a test\'s, but the product makes folders with the same name: not sure, not deleted',
     });
   }
   items.sort((a, b) => b.bytes - a.bytes);
@@ -461,7 +467,7 @@ export async function planSweep(o: {
   const totals = Object.fromEntries(SWEEP_CATEGORIES.map((c) => [c, { count: 0, bytes: 0 }])) as SweepPlan['totals'];
   for (const i of items) { totals[i.category].count += i.count ?? 1; totals[i.category].bytes += i.bytes; }
   const keptTotals: SweepPlan['keptTotals'] = {};
-  for (const k of kept) { const t = (keptTotals[k.reason] ??= { count: 0, bytes: 0 }); t.count++; t.bytes += k.bytes; }
+  for (const k of kept) { const t = (keptTotals[k.reason] ??= { count: 0, bytes: 0 }); t.count += k.count ?? 1; t.bytes += k.bytes; }
   return { root: o.root, items, kept, totals, bytes: items.reduce((n, i) => n + i.bytes, 0), keptTotals, warnings: o.warnings ?? [] };
 }
 
@@ -527,8 +533,16 @@ export async function applySweep(plan: SweepPlan, guards: SweepGuards, o: {
   let bytesFreed = 0;
   for (const item of plan.items) {
     try {
-      if (item.category === 'test-tmp' || item.category === 'run-scratch') {
-        for (const t of item.remove ?? []) await fsp.rm(t, { recursive: true, force: true });
+      let testTmpGone = 0;
+      if (item.category === 'test-tmp') {
+        // Re-read each folder right before it goes: still a test's (the marker, or a test-only name), never a symlink.
+        for (const t of item.remove ?? []) {
+          const kind = await testTmpKind(t);
+          if (kind !== 'run' && kind !== 'test') continue;
+          await fsp.rm(t, { recursive: true, force: true });
+          removed.push(t);
+          testTmpGone++;
+        }
       } else {
         // In `removing` FIRST (a resume from here waits), then the one recheck, then act.
         removing.add(item.path);
@@ -565,8 +579,11 @@ export async function applySweep(plan: SweepPlan, guards: SweepGuards, o: {
           }
         } finally { removing.delete(item.path); }
       }
-      if (item.category === 'test-tmp' || item.category === 'run-scratch') removed.push(...(item.remove ?? [])); else removed.push(item.path);
-      bytesFreed += item.bytes;
+      if (item.category !== 'test-tmp') removed.push(item.path);
+      // A test temp folder the re-check kept frees nothing: its share of the row comes off.
+      const planned = item.remove?.length ?? 0;
+      const gone = item.category === 'test-tmp' && planned ? testTmpGone / planned : 1;
+      bytesFreed += Math.round(item.bytes * gone);
       await o.onRemoved?.(item);
     } catch (err) {
       failed.push({ path: item.path, message: (err as Error).message });
@@ -577,7 +594,7 @@ export async function applySweep(plan: SweepPlan, guards: SweepGuards, o: {
 
 /** The plan as JSON for the CLI: the test temp row without its thousands of paths. */
 export function publicPlan(plan: SweepPlan): SweepPlan {
-  return { ...plan, items: plan.items.map((i) => (i.category === 'test-tmp' || i.category === 'run-scratch' ? { ...i, remove: undefined } : i)) };
+  return { ...plan, items: plan.items.map((i) => (i.category === 'test-tmp' ? { ...i, remove: undefined } : i)) };
 }
 
 /** The plan as a few readable lines (the dry-run report). */

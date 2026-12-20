@@ -42,7 +42,7 @@ describe('member cards in the window', () => {
     const surface = read('SuperSurface.tsx');
     expect(surface).toMatch(/c\.kind === 'agenda' \|\| c\.kind === 'member'\) continue;/);
     expect(surface).toMatch(/if \(byId\.get\(id\)\?\.kind === 'member'\) return;/);
-    expect(surface).toContain("member={c.kind === 'member' ? props.member?.card : undefined}");
+    expect(surface).toContain("member={c.kind !== 'member' ? undefined\n                : props.member ? props.member.card");
     // The stage modules never import the chat UI: the body is a render prop.
     expect(surface).not.toContain('MemberCardBody');
     expect(src).not.toContain('MemberCardBody');

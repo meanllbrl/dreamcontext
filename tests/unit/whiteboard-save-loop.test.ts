@@ -566,8 +566,19 @@ describe('fit on open (A15/A16 gate): once per board open, never on polls or sav
     const src = readFileSync(join(import.meta.dirname, '..', '..', 'dashboard/src/hooks/useWhiteboards.ts'), 'utf-8');
     expect([...src.matchAll(/fitWhenReady\(/g)]).toHaveLength(1);
     expect(src).toMatch(/if \(canvas && !fittedRef\.current\) \{\s*fittedRef\.current = true;/);
-    const loop = src.slice(src.indexOf('new WhiteboardSaveLoop'), src.indexOf('const onApi'));
-    expect(loop).not.toMatch(/scrollToContent|fitWhenReady/);
+    // The save loop, its poll and the cover/visibility effects: no fit anywhere in them. A
+    // board chip's click (showRequested, 22ac62a2f) is the one other scroll and sits after them;
+    // it runs only from the fit on open and from a chip's focus request, never from a poll or save.
+    const loopEnd = src.indexOf('const showRequested');
+    expect(loopEnd).toBeGreaterThan(src.indexOf('new WhiteboardSaveLoop'));
+    expect(loopEnd).toBeLessThan(src.indexOf('const onApi'));
+    const loop = src.slice(src.indexOf('new WhiteboardSaveLoop'), loopEnd);
+    expect(loop).not.toMatch(/scrollToContent|fitWhenReady|showRequested/);
+    const callers = [...src.matchAll(/showRequested\(/g)].map((m) => src.slice(Math.max(0, m.index! - 80), m.index!));
+    expect(callers).toHaveLength(2);
+    expect(callers[0]).toMatch(/if \(canvas && placedRef\.current\) $/);
+    expect(callers[1]).toMatch(/if \($/);
+    expect(src.indexOf('if (showRequested(x)) return;')).toBeGreaterThan(src.indexOf('fitWhenReady({'));
   });
 });
 

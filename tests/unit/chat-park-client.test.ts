@@ -105,6 +105,73 @@ describe('queued messages are work', () => {
   });
 });
 
+describe('a restart in place waits for background agents, never for a shell (field 2026-12-02)', () => {
+  // `super update --mode develop` restarted two children at their turn's end while their
+  // background builders and reviewers ran: the agents died with the old process, the new one
+  // read idle (done), and was later swept (gone). The gate every boundary restart reads.
+  const roster = (ws: FakeWebSocket, tasks: Array<{ task_id: string; task_type: string; description: string }>) =>
+    ws.onmessage?.({ data: JSON.stringify({ type: 'system', subtype: 'background_tasks_changed', tasks }) + '\n' });
+
+  it('an idle chat whose background agent runs waits; the agent ending lets it through', async () => {
+    const { restartWaits } = await import('../../dashboard/src/components/sleepy/chatSession');
+    const { s, ws } = await open();
+    expect(s.busy).toBe(false);
+    expect(restartWaits(s)).toBe(false);
+    roster(ws, [{ task_id: 'a1', task_type: 'local_agent', description: 'Lane B build' }]);
+    expect(s.busy).toBe(false);
+    expect(s.agentWork).toBe(true);
+    expect(restartWaits(s)).toBe(true);
+    // A park reads the same truth: refused as background.
+    const handler = vi.fn(() => ({ ok: true as const, commit: () => {} }));
+    s.setParkHandler(handler);
+    park(ws, 'p9');
+    expect(handler).not.toHaveBeenCalled();
+    expect(frames(ws).find((f) => f.type === 'park_result')).toMatchObject({ ok: false, error: 'background' });
+    // An agent ends on its notification (the roster speaks only for shells).
+    roster(ws, []);
+    ws.onmessage?.({ data: JSON.stringify({ type: 'system', subtype: 'task_notification', task_id: 'a1', status: 'completed', summary: 'done' }) + '\n' });
+    expect(s.agentWork).toBe(false);
+    expect(restartWaits(s)).toBe(false);
+  });
+
+  it('an exited process holds nothing: a run its exit never settled does not block the restart', async () => {
+    const { restartWaits } = await import('../../dashboard/src/components/sleepy/chatSession');
+    const { s, ws } = await open();
+    roster(ws, [{ task_id: 'a2', task_type: 'local_agent', description: 'Lane C build' }]);
+    expect(restartWaits(s)).toBe(true);
+    ws.onmessage?.({ data: JSON.stringify({ type: '_meta', subtype: 'exit', code: 143 }) + '\n' });
+    expect(s.getModel().exited).toBeTruthy();
+    expect(s.agentWork).toBe(false);
+    expect(restartWaits(s)).toBe(false);
+  });
+
+  it('a background shell (a dev server) never holds a restart, but still refuses a park (owner 2026-12-03)', async () => {
+    const { restartWaits } = await import('../../dashboard/src/components/sleepy/chatSession');
+    const { s, ws } = await open();
+    roster(ws, [{ task_id: 'b1', task_type: 'local_bash', description: 'npm run dev' }]);
+    expect(s.busy).toBe(false);
+    expect(s.agentWork).toBe(false);
+    expect(restartWaits(s)).toBe(false);
+    // The park is unchanged: a shell dies with the process, so it is still live work there.
+    expect(s.hasLiveWork()).toBe(true);
+    const handler = vi.fn(() => ({ ok: true as const, commit: () => {} }));
+    s.setParkHandler(handler);
+    park(ws, 'p8');
+    expect(handler).not.toHaveBeenCalled();
+    expect(frames(ws).find((f) => f.type === 'park_result')).toMatchObject({ ok: false, error: 'background' });
+    // A shell beside a running agent: the agent alone holds the restart.
+    roster(ws, [{ task_id: 'b1', task_type: 'local_bash', description: 'npm run dev' }, { task_id: 'a3', task_type: 'local_agent', description: 'Reviewer' }]);
+    expect(restartWaits(s)).toBe(true);
+  });
+
+  it('a turn or a card holds it, as always', async () => {
+    const { restartWaits } = await import('../../dashboard/src/components/sleepy/chatSession');
+    expect(restartWaits({ busy: true, asking: false, agentWork: false })).toBe(true);
+    expect(restartWaits({ busy: false, asking: true, agentWork: false })).toBe(true);
+    expect(restartWaits({ busy: false, asking: false, agentWork: false })).toBe(false);
+  });
+});
+
 describe('focus frame', () => {
   it('goes at most once per 30 s', async () => {
     const { s, ws } = await open();

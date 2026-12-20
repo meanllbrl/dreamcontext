@@ -193,6 +193,52 @@ describe('runProjectCatchUp', () => {
   });
 });
 
+describe('another build at the same version (a local cut)', () => {
+  const at = (build: string) => () => ({ ...CLI, build });
+
+  it('refreshes every project once per build, and nothing on the same build', async () => {
+    const a = project('a', '0.40.0');
+    const b = project('b', '0.40.0');
+    const first = await runProjectCatchUp(deps([a, b], { cli: at('sha1@t1') }));
+    expect(first.updated).toEqual(['a', 'b']);
+    expect(readProjectUpdatesRecord(home)?.builds).toEqual({ [a.path]: 'sha1@t1', [b.path]: 'sha1@t1' });
+
+    __resetProjectCatchUp();
+    stamps.mockClear();
+    expect((await runProjectCatchUp(deps([a, b], { cli: at('sha1@t1') }))).message).toBe('Nothing to update.');
+    expect(stamps).not.toHaveBeenCalled();
+
+    __resetProjectCatchUp();
+    const next = await runProjectCatchUp(deps([a, b], { cli: at('sha2@t2') }));
+    expect(next.updated).toEqual(['a', 'b']);
+    expect(stamps).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves a project with no platform, and a newer project, alone', async () => {
+    const r = await runProjectCatchUp(deps([project('bare', '0.40.0', false), project('newer', '0.41.0')], { cli: at('x@1') }));
+    expect(r).toMatchObject({ ran: false, message: 'Nothing to update.' });
+    expect(stamps).not.toHaveBeenCalled();
+  });
+
+  it('a failed run is a failure even though the version already matches, retried next start', async () => {
+    const a = project('a', '0.40.0');
+    const fails = vi.fn(async () => { throw new Error('boom'); });
+    const r = await runProjectCatchUp(deps([a], { cli: at('x@1'), runUpdate: fails }));
+    expect(r.failed).toEqual(['a']);
+    expect(readProjectUpdatesRecord(home)?.builds).toEqual({});
+    expect((await runProjectCatchUp(deps([a], { cli: at('x@1'), runUpdate: fails }))).message).toBe('Nothing to update.');
+    __resetProjectCatchUp();
+    const again = await runProjectCatchUp(deps([a], { cli: at('x@1') }));
+    expect(again.updated).toEqual(['a']);
+    expect(readProjectUpdatesRecord(home)?.issues).toEqual({});
+  });
+
+  it('an install without a stamp behaves as before: the version alone decides', async () => {
+    const r = await runProjectCatchUp(deps([project('a', '0.40.0')]));
+    expect(r.message).toBe('Nothing to update.');
+  });
+});
+
 describe('the lock', () => {
   it('is exclusive until released', () => {
     expect(acquireProjectUpdatesLock(home)).toBe(true);
@@ -275,6 +321,15 @@ describe('defaultCatchUpCli', () => {
     writeFileSync(join(dir, 'dist', 'index.js'), '');
     return join(dir, 'dist', 'index.js');
   };
+
+  it('reads the build stamp beside the bundle, fresh on every check', () => {
+    const entry = pkg('stamped', '0.40.0');
+    expect(defaultCatchUpCli({}, entry)).toEqual({ entry, version: '0.40.0' });
+    writeFileSync(join(home, 'stamped', 'dist', 'build-commit.json'), JSON.stringify({ sha: 'a'.repeat(40), builtAt: '2026-12-06T10:00:00.000Z' }));
+    expect(defaultCatchUpCli({}, entry)?.build).toBe(`${'a'.repeat(12)}@2026-12-06T10:00:00.000Z`);
+    writeFileSync(join(home, 'stamped', 'dist', 'build-commit.json'), JSON.stringify({ sha: null, builtAt: '2026-12-06T11:00:00.000Z' }));
+    expect(defaultCatchUpCli({}, entry)?.build).toBe('nogit@2026-12-06T11:00:00.000Z');
+  });
 
   it('reads the disk, so a new global under a running process counts', () => {
     const running = pkg('bundle', '0.36.0');

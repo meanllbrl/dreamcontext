@@ -1,11 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { formatClock, isAgentRun, type SubAgentRun } from './chatEntities';
-import { AGENT_ROLES } from '../../../lib/agentRoles';
-import { AgentAvatar } from './atoms';
+import { RunAvatar } from './atoms';
 import { ExpandIcon } from '../GoalLivePanel';
 import { partyClockMs } from './SubAgentCard';
 import {
-  partyLine, partyOutcome, partyTitle, runDoing, runIdentity, runName, runVerdict,
+  partyLine, partyOutcome, partyTitle, runDoing, runIdentity, runLabel, runName, runVerdict,
   type Party, type PartyOutcome,
 } from './questModel';
 import './teamBoard.css';
@@ -196,11 +195,11 @@ export function TeamBoard({ parties, runsOf, onDrillIn, onExpand, teamInView = f
                 className="chat-team-board-chip"
                 data-role={role}
                 data-tone={tone}
-                title={[AGENT_ROLES[role].label, name, runDoing(run)].filter(Boolean).join(' · ')}
+                title={[runLabel(run), name, runDoing(run)].filter(Boolean).join(' · ')}
                 onClick={() => onDrillIn(run)}
               >
-                <AgentAvatar name={run.subagentType ?? run.name} size={20} role={role} running={tone === 'running'} />
-                <span className="chat-team-board-chip-label">{name ?? AGENT_ROLES[role].label}</span>
+                <RunAvatar run={run} size={20} role={role} running={tone === 'running'} />
+                <span className="chat-team-board-chip-label">{run.member ? runLabel(run) : (name ?? runLabel(run))}</span>
                 <span className="chat-team-board-chip-mark" data-tone={tone} aria-hidden>{MARKS[tone]}</span>
               </button>
             );

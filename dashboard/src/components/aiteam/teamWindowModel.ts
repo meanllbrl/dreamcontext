@@ -87,6 +87,17 @@ export function filterGroups(groups: WindowGroups, query: string, locale = 'tr')
   return { project: filterMembers(groups.project, query, locale), global: filterMembers(groups.global, query, locale) };
 }
 
+/** A teammate's members (made on another Mac: read-only here), the ones the list can hide. */
+export function teammateCount(groups: WindowGroups): number {
+  return [...groups.project, ...groups.global].filter((m) => m.readOnly).length;
+}
+
+/** The list with the teammates' members left out, when the owner chose that. View only. */
+export function withoutTeammates(groups: WindowGroups, hide: boolean): WindowGroups {
+  if (!hide) return groups;
+  return { project: groups.project.filter((m) => !m.readOnly), global: groups.global.filter((m) => !m.readOnly) };
+}
+
 /** The member page's sections, in order (Decision 4). `approval` only when something waits. */
 export const SECTION_ORDER = [
   'approval', 'instructions', 'soul', 'model', 'routines', 'learned', 'place', 'telegram', 'permissions', 'learning', 'files', 'delete',

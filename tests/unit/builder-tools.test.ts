@@ -83,13 +83,16 @@ describe('classifyBuilderResult: did the builder finish?', () => {
 
 describe('machineLoad: locale-proof, from Node', () => {
   it('busy only when the 1-min load is above the core count', () => {
-    expect(machineLoad({ loadavg: () => [11.65, 9, 8], cores: () => 8 })).toEqual({ cores: 8, load1: 11.65, busy: true });
+    expect(machineLoad({ loadavg: () => [11.65, 9, 8], cores: () => 8 })).toEqual({ cores: 8, load1: 11.65, busy: true, saturated: false });
+    expect(machineLoad({ loadavg: () => [16.5], cores: () => 8 }).saturated).toBe(true);
     expect(machineLoad({ loadavg: () => [8, 9, 8], cores: () => 8 }).busy).toBe(false);
     expect(formatLoad({ cores: 8, load1: 3.414, busy: false })).toBe('cores 8 load1 3.41 quiet');
+    expect(formatLoad({ cores: 8, load1: 9, busy: true, saturated: false })).toBe('cores 8 load1 9.00 busy');
+    expect(formatLoad({ cores: 8, load1: 17, busy: true, saturated: true })).toBe('cores 8 load1 17.00 busy saturated');
   });
 
   it('a machine reporting no cores is treated as one, not divided by zero', () => {
-    expect(machineLoad({ loadavg: () => [0.5], cores: () => 0 })).toEqual({ cores: 1, load1: 0.5, busy: false });
+    expect(machineLoad({ loadavg: () => [0.5], cores: () => 0 })).toEqual({ cores: 1, load1: 0.5, busy: false, saturated: false });
   });
 });
 
@@ -210,15 +213,15 @@ describe('builder commands (real processes, a scratch dir outside git)', () => {
     expect(builderReport(deps, f, 'T5; rm -rf /')).toBe(3);
   });
 
-  it('load prints the load line, lists orphans, and reaps them only with --reap', () => {
+  it('load prints the load line, lists orphans, and reaps them only with --reap', async () => {
     const killed: number[] = [];
     const ps = `  901     1   03:00 node ${dir}/node_modules/.bin/tsc --noEmit`;
-    builderLoad({ ...deps, ps: () => ps, kill: (pid) => { killed.push(pid); } }, {});
-    expect(out[0]).toMatch(/^cores \d+ load1 \d+\.\d\d (busy|quiet)$/);
+    await builderLoad({ ...deps, ps: () => ps, psGroups: () => '', kill: (pid) => { killed.push(pid); } }, {});
+    expect(out[0]).toMatch(/^cores \d+ load1 \d+\.\d\d (busy saturated|busy|quiet)$/);
     expect(out[1]).toMatch(/^orphan pid 901 up 03:00 /);
     expect(killed).toEqual([]);
     out.length = 0;
-    builderLoad({ ...deps, ps: () => ps, kill: (pid) => { killed.push(pid); } }, { reap: true });
+    await builderLoad({ ...deps, ps: () => ps, psGroups: () => '', kill: (pid) => { killed.push(pid); } }, { reap: true });
     expect(out[1]).toMatch(/^reaped pid 901 /);
     expect(killed).toEqual([901]);
   });

@@ -47,7 +47,11 @@ export const LIMITS = {
   registerGlobalDay: 300,
   leasesPerSlugDay: 60,
   liveLeasesPerNet: 3,
-  liveLeasesFull: 180,
+  liveLeasesFull: 150,
+  appHostsFull: 40,
+  appHostsPerSlug: 10,
+  appHostsPerNet: 10,
+  hostUpdatesPerSlugDay: 200,
   wakePerIpHour: 30,
   wakePerSlugMinute: 1,
   wakePerSlugDay: 40,
@@ -55,7 +59,42 @@ export const LIMITS = {
   ackWaitMs: 5000,
 } as const;
 
+/** An App's host key: 8 characters of base32 lowercase, minted once per App on a Mac. */
+export const APP_KEY_RE = /^[a-z2-7]{8}$/;
+
+/** The two record pools of the zone (D11): a lease's base `<slug>` record, its `<slug>-<key>` App hosts. */
+export const HOST_POOLS = ['base', 'apps'] as const;
+export type HostPool = typeof HOST_POOLS[number];
+
+/** The DNS label of an App host: one label, so `*.<zone>` Universal SSL covers it. */
+export const appHostLabel = (slug: string, key: string): string => `${slug}-${key}`;
+
+/** `POST /v1/lease` body. `base` defaults to true; `apps` are unique APP_KEY_RE keys, at most `appHostsPerSlug`. */
+export interface LeaseRequest { base?: boolean; apps?: string[] }
+
+/** The most App keys one host set may carry; also the ceiling of a valid `allowance` (zero-record routing). */
+export const APP_KEYS_MAX = 100;
+
+/** Zero-record routing: `routed` keys live with no record (while the base host is), `allowance` = live App addresses per Mac. */
+export interface RoutedAnswer { routed?: string[]; allowance?: number }
+
+/**
+ * The grant of `POST /v1/lease`. `hostname` is always the base hostname (also when `base` is
+ * false); `hosts` lists every hostname now live. A base lease whose App hosts do not fit is still
+ * granted, without them (the missing keys are absent from `hosts`).
+ */
+export interface LeaseGrant extends RoutedAnswer { leaseId: string; hostname: string; hosts: string[]; accountTag: string; tunnelId: string; tunnelSecret: string }
+
+/** `PUT /v1/lease/hosts` body (signed): the edge reconciles the lease to exactly this set. */
+export interface LeaseHostsRequest { leaseId: string; base: boolean; apps: string[] }
+/** `PUT /v1/lease/hosts` 200 answer. */
+export interface LeaseHostsResult extends RoutedAnswer { hosts: string[] }
+/** The body of a pool refusal: `503` on `POST /v1/lease` (base pool), `409` on `PUT /v1/lease/hosts` and on an Apps-only `POST /v1/lease`. */
+export interface EdgeFullBody { error: 'edge_full'; pool: HostPool }
+
 export const LEASE_ID_RE = /^[a-z0-9]{16}$/;
+/** The comment on every record a lease writes: `dc-lease:<leaseId>`. */
+export const LEASE_RECORD_COMMENT_PREFIX = 'dc-lease:';
 
 export function macSigString(method: string, path: string, slug: string, ts: number | string, nonce: string, bodySha256Hex: string): string {
   return `dc-edge/v1\n${method.toUpperCase()}\n${path}\n${slug}\n${ts}\n${nonce}\n${bodySha256Hex}`;

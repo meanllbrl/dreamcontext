@@ -1,7 +1,7 @@
 // The owner's report (plan hafiza-en-iyi C10): fills the Turkish skeleton `rapor.html` (dc- kit, fixed
 // layout) with the numbers and writes the private appendix `ek.html` beside it.
 //
-//   vite-node scripts/memory-eval/bench/report-html.ts --dir <the report folder> --input <report.json>
+//   vite-node --script scripts/memory-eval/bench/report-html.ts --dir <the report folder> --input <report.json>
 //
 // The folder holds the skeleton; the first fill keeps it as `rapor.iskelet.html` and every later fill
 // starts from that copy, so a re-run never fills an already filled page. The folder is given on the

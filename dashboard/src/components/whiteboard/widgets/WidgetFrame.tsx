@@ -17,7 +17,7 @@ import './widgets.css';
  * (its `activeEmbeddable.state === 'hover'`); `WhiteboardCanvas.css` restyles it with tokens.
  * The card itself carries no hint, so a board of widgets reads as content, not instructions.
  */
-export function WidgetFrame({ kind, variant, label: explicitLabel, title, active, size, actions, meta, children }: {
+export function WidgetFrame({ kind, variant, label: explicitLabel, title, titlePrefix, active, size, actions, meta, children }: {
   kind: WidgetKind | 'unknown';
   /** A design card (C7): no border, a fixed DESIGN_HEAD_H header, a zero-padding body. */
   variant?: 'design';
@@ -25,6 +25,8 @@ export function WidgetFrame({ kind, variant, label: explicitLabel, title, active
    *  says "PDF", not "Knowledge". Shown as given. */
   label?: string;
   title: string;
+  /** Before the title, inside the header (a library instance names and opens its library). */
+  titlePrefix?: ReactNode;
   active: boolean;
   size?: WidgetSize;
   actions?: ReactNode;
@@ -46,6 +48,7 @@ export function WidgetFrame({ kind, variant, label: explicitLabel, title, active
     >
       <div className="wb-widget-head">
         {showLabel && <span className="wb-widget-kind">{label}</span>}
+        {titlePrefix}
         {showTitle && <span className="wb-widget-title" title={title}>{title}</span>}
         {meta && <span className="wb-widget-head-meta">{meta}</span>}
         {active && actions && <span className="wb-widget-actions">{actions}</span>}

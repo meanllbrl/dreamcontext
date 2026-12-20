@@ -1,6 +1,6 @@
 import { isCodexAccountId } from '../t3-bridge/accounts.js';
 import { isInstanceAccountId } from '../instance-accounts.js';
-import { getAdapter } from '../agent-runtime/index.js';
+import { defaultToolId, getAdapter } from '../agent-runtime/index.js';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { withFileLockSync } from '../file-lock.js';
@@ -70,6 +70,7 @@ import {
   REVIEW_MODES,
   AUTOMATION_REPLIES,
   storedReply,
+  postOf,
   type AutomationReply,
   type AutomationTarget,
   sharedSlugNegations,
@@ -230,6 +231,24 @@ export function toolFieldsOf(data: Record<string, unknown>): { tool?: RunTool; a
 /** An account id `tool` could hold (its first account is never pinned by id). */
 export function runAccountIdOk(tool: RunTool, id: string): boolean {
   return getAdapter(tool)?.id === getAdapter('codex')?.id ? isCodexAccountId(id) : isInstanceAccountId(id);
+}
+
+/** The tool and account a save asks for. Absent stays; `''` or null is Claude / no pin. */
+export function readToolChoice(body: Record<string, unknown>): { tool: string | null | undefined; account: string | null | undefined } {
+  const t = body.tool;
+  // Any registered tool (plan gemini-esitlik D2): the default one (Claude) saves as null, every other
+  // one by its stored id (`gemini` as `antigravity`).
+  const adapter = typeof t === 'string' && t ? getAdapter(t) : null;
+  if (t !== undefined && t !== null && t !== '' && !adapter) throw new AutomationError('Invalid tool: Claude, Codex or Antigravity.');
+  const stored = adapter && adapter.id !== defaultToolId() ? adapter.storedIds[0] ?? adapter.id : null;
+  const a = body.account;
+  // No tool (or Claude): a pinned account is read as a Codex account id, as before.
+  const accountTool = stored ?? 'codex';
+  if (a !== undefined && a !== null && a !== '' && !(typeof a === 'string' && runAccountIdOk(accountTool, a))) throw new AutomationError('Invalid account.');
+  return {
+    tool: t === undefined ? undefined : stored,
+    account: a === undefined ? undefined : (a as string) || null,
+  };
 }
 
 export function parseEffort(v: unknown): EffortLevel | null {
@@ -749,6 +768,10 @@ export function readManifestParts(filePath: string): ManifestParts {
       ...(legacy.app ? { app: legacy.app } : {}),
       ...(legacy.appTools?.length ? { appTools: legacy.appTools } : {}),
       ...conditionFieldsOf(content, data),
+      ...(legacy.post?.length ? { post: legacy.post } : {}),
+      // The routine's own model and effort (a cheap model for one small job); absent = the member's.
+      ...(legacy.model ? { model: legacy.model } : {}),
+      ...(legacy.effort ? { effort: legacy.effort } : {}),
       owner: parseOwner(data.owner),
       updated: typeof data.updated === 'string' && data.updated.trim() ? data.updated.trim() : null,
       path: legacy.path,
@@ -892,6 +915,8 @@ function legacyManifestFields(filePath: string, data: Record<string, unknown>, c
     // Only when set, for the same hash reason (super-rutin plan). Anything else reads as absent.
     ...(data.target === 'super' ? { target: 'super' as const } : {}),
     ...((AUTOMATION_REPLIES as readonly unknown[]).includes(data.reply) ? { reply: data.reply as AutomationReply } : {}),
+    // Only when set and non-empty, for the same hash reason (slack-izin-profili C5).
+    ...(postOf(data.post).length ? { post: postOf(data.post) } : {}),
     // Only when the file has a `## Condition`, for the same hash reason (kosullu-otomasyon C1).
     ...conditionFieldsOf(content, data),
     // Every file read here is an AUTOMATION run target, exactly as before the
@@ -1606,6 +1631,8 @@ export interface CreateAutomationInput {
   target?: AutomationTarget;
   /** Where the result goes. Approved only with the owner's or his Super's consent. */
   reply?: AutomationReply;
+  /** Where the `ok` summary is also posted (slack-izin-profili C5). Consent as `reply`. */
+  post?: string[];
   /** The condition script a scheduled fire runs before any model (kosullu-otomasyon C1). Set by the
    *  CLI's `--condition` and the `super schedule` verb, never by a page. */
   condition?: string;
@@ -1925,8 +1952,12 @@ function createBoundAutomation(contextRoot: string, slug: string, path: string, 
     shared: i.shared ?? false,
     notify: i.notify ?? true,
     review: i.review ?? 'off',
+    // Only when given: the routine runs on this model instead of its member's (never dropped).
+    ...(i.model ? { model: i.model } : {}),
+    ...(i.effort ? { effort: i.effort } : {}),
     ...(i.app ? { app: i.app } : {}),
     ...(i.appTools?.length ? { app_tools: i.appTools } : {}),
+    ...(i.post?.length ? { post: postOf(i.post) } : {}),
     ...(i.condition !== undefined && i.conditionWake === false ? { condition_wake: false } : {}),
   };
   const job = i.job?.trim();
@@ -1997,6 +2028,7 @@ function createLegacyManifest(contextRoot: string, slug: string, path: string, i
     ...(i.appTools?.length ? { app_tools: i.appTools } : {}),
     ...(i.target === 'super' ? { target: 'super' } : {}),
     ...(storedReply(i) ? { reply: storedReply(i) } : {}),
+    ...(i.post?.length ? { post: postOf(i.post) } : {}),
     ...(i.condition !== undefined && i.conditionWake === false ? { condition_wake: false } : {}),
   };
 
@@ -2061,11 +2093,19 @@ export interface UpdateAutomationInput {
   /** Where the result goes (`reply:`), an unsplit automation only; `mac` clears it. Consent-gated
    *  at the stamp (`ApprovalEntry.consent`): an edit here never approves it by itself. */
   reply?: AutomationReply;
+  /** Where the `ok` summary is also posted (`post:`), slack-izin-profili C5; `[]` clears it.
+   *  Consent-gated as `reply`. A member's routine keeps it in its job file. */
+  post?: string[];
   /** Replaces the `## Condition` script (kosullu-otomasyon C1); `null` removes it (and its wake
    *  switch). A routine's own file only: an agent you only call has no scheduled fire. */
   condition?: string | null;
   /** `false`: wake when the script is NOT true; `true`: the default (removes the key). */
   conditionWake?: boolean;
+  /** A member's routine only: its OWN model and effort (a cheap model for one small job); `null`
+   *  removes it, so the routine runs on its member's again. `model`/`effort` on a routine that
+   *  already has its own land here too; on one that has none they stay the member's (identity). */
+  ownModel?: string | null;
+  ownEffort?: EffortLevel | null;
 }
 
 /** Refuse a condition patch before anything is written (`current`: the condition on disk). */
@@ -2249,6 +2289,7 @@ function updateLegacyManifest(
   if (patch.photo !== undefined) fields.photo = patch.photo;
   if (patch.review !== undefined) fields.review = patch.review;
   if (patch.reply !== undefined) fields.reply = patch.reply === 'mac' && manifest.target !== 'super' ? null : patch.reply;
+  if (patch.post !== undefined) fields.post = postOf(patch.post).length ? postOf(patch.post) : null;
 
   patchManifestFrontmatter(manifest.path, fields);
 
@@ -2311,14 +2352,20 @@ function updateBoundAutomation(
   });
   checkConditionPatch(patch, { mode, boardOnly: getAgent(contextRoot, job.agent)?.boardOnly === true, condition: job.condition });
 
+  // A routine with its own model or effort keeps an edit of it as its own; one without passes the
+  // edit to its member (identity), as before.
+  const ownModel = patch.ownModel !== undefined ? patch.ownModel : job.model && patch.model !== undefined ? patch.model : undefined;
+  const ownEffort = patch.ownEffort !== undefined ? patch.ownEffort : job.effort && patch.effort !== undefined ? patch.effort : undefined;
   const identity: AgentIdentityPatchInput = {};
-  if (patch.model !== undefined) identity.model = patch.model;
-  if (patch.effort !== undefined) identity.effort = patch.effort;
+  if (patch.model !== undefined && ownModel === undefined) identity.model = patch.model;
+  if (patch.effort !== undefined && ownEffort === undefined) identity.effort = patch.effort;
   if (patch.photo !== undefined) identity.photo = patch.photo;
   if (patch.prompt !== undefined) identity.prompt = patch.prompt;
   if (Object.keys(identity).length > 0) updateAgent(contextRoot, job.agent, identity);
 
   const fields: Record<string, unknown> = { title, mode };
+  if (ownModel !== undefined) fields.model = ownModel?.trim() || null;
+  if (ownEffort !== undefined) fields.effort = ownEffort ?? null;
   if (nextSchedule !== undefined) fields.schedule = serializeSchedule(nextSchedule);
   if (patch.timeoutMinutes !== undefined) {
     fields.timeout_minutes = numberOrDefault(patch.timeoutMinutes, DEFAULT_TIMEOUT_MINUTES, 1, MAX_TIMEOUT_MINUTES);
@@ -2328,6 +2375,7 @@ function updateBoundAutomation(
   }
   if (patch.enabled !== undefined) fields.enabled = patch.enabled;
   if (patch.review !== undefined) fields.review = patch.review;
+  if (patch.post !== undefined) fields.post = postOf(patch.post).length ? postOf(patch.post) : null;
   patchManifestFrontmatter(job.path, fields);
 
   if (patch.job !== undefined) {

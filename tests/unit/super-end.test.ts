@@ -4,7 +4,8 @@
  *  - end parks the child with `end` (the window closes its tab, so no relaunch restores it) via
  *    the ONE park primitive (`parkChat`), then records it ended: card gone, open queue items
  *    done, a done `ended` item (who, when, last brief), out of the event index.
- *  - working / asking / background work refuse it (409, nothing changes); `--force` passes the
+ *  - working / asking / a background agent refuse it (409, nothing changes); background SHELLS
+ *    it left open are closed with it and listed (owner 2026-12-03); `--force` passes the
  *    owner's word down; the owner's own (adopted) chat needs `--force`; unknown ids are 404.
  *  - `--idle` lists, `--idle --yes` ends the listed ones.
  *  - resume reopens the same conversation through the window with the recorded mode, model and
@@ -110,13 +111,13 @@ async function verb(name: string, body: Record<string, unknown>) {
 }
 
 /** A running child: registered in the chat registry and as a parkable whose answer we pick. */
-function live(sid: string, o: { busy?: boolean; asking?: boolean; background?: number; answer?: ParkOutcome } = {}) {
+function live(sid: string, o: { busy?: boolean; asking?: boolean; background?: number; agents?: number; answer?: ParkOutcome } = {}) {
   const calls: Array<{ reason: string; opts?: ParkOptions }> = [];
   const h: ChatHandle = registerChat({ sessionId: sid, conversationId: null, vault: 'acme', mode: 'basic' });
   registerParkable({
     id: sid, kind: 'chat', projectRoot: dir,
     exempt: () => null, busy: () => !!o.busy, asking: () => !!o.asking,
-    backgroundTasks: () => o.background ?? 0, idleSince: () => 0, focusedAt: () => 0,
+    backgroundTasks: () => o.background ?? 0, backgroundAgents: () => o.agents ?? 0, idleSince: () => 0, focusedAt: () => 0,
     park: async (reason, opts) => { calls.push({ reason, opts }); return o.answer ?? 'parked'; },
   });
   return { h, calls };
@@ -156,13 +157,53 @@ describe('super end', () => {
     expect((await readSuperState(root)).children.c1.endedAt).toBeUndefined();
   });
 
-  it('names the background work that would die', async () => {
+  // Owner 2026-12-03 (Tilki e387893b): `super end` refused a finished child over shells it had
+  // left open. Now the end closes them (in its own process tree: child-shells.test.ts) and lists
+  // each by its command; a shell it stopped itself is not listed.
+  it('ends a child with background shells left open, and lists each shell it closed', async () => {
     makeVault();
-    live('c1', { background: 2 });
+    const c1 = live('c1', { background: 2 });
+    c1.h.userSent('go');
+    c1.h.observe({ type: 'assistant', message: { content: [
+      { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'bash /tmp/cds/pass2.sh', run_in_background: true } },
+      { type: 'tool_use', id: 't2', name: 'Monitor', input: { command: 'tail -n 0 -f /tmp/cds/pass2.log', description: 'pass 2' } },
+      { type: 'tool_use', id: 't3', name: 'Bash', input: { command: 'bash /tmp/cds/old.sh', run_in_background: true } },
+    ] } });
+    c1.h.observe({ type: 'system', subtype: 'background_tasks_changed', tasks: [
+      { task_id: 'b1', task_type: 'local_bash', description: 'pass 2' },
+      { task_id: 'm1', task_type: 'monitor', description: 'pass 2 watch' },
+      { task_id: 'b3', task_type: 'local_bash', description: 'old pass' },
+    ] });
+    c1.h.observe({ type: 'user', message: { content: [
+      { type: 'tool_result', tool_use_id: 't1', content: 'Command running in background with ID: b1. Output is being written to: /tmp/x/b1.output' },
+      { type: 'tool_result', tool_use_id: 't2', content: 'Monitor started (task m1, expires in 30m unless the source ends first).' },
+      { type: 'tool_result', tool_use_id: 't3', content: 'Command running in background with ID: b3. Output is being written to: /tmp/x/b3.output' },
+    ] } });
+    c1.h.observe({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 's3', name: 'TaskStop', input: { task_id: 'b3' } }] } });
+    c1.h.observe({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 's3', content: 'Successfully stopped task: b3 (bash /tmp/cds/old.sh)' }] } });
+    c1.h.observe({ type: 'result' });
+    const r = await verb('end', { children: ['c1'] });
+    expect(r.status).toBe(200);
+    expect(c1.calls).toEqual([{ reason: 'super-end', opts: { end: true, force: false } }]);
+    expect(r.json.result).toMatchObject({
+      ended: ['c1'],
+      closedShells: [{ child: 'c1', shells: [
+        { id: 'b1', command: 'bash /tmp/cds/pass2.sh', pid: null },
+        { id: 'm1', command: 'tail -n 0 -f /tmp/cds/pass2.log', pid: null },
+      ] }],
+    });
+    expect(typeof (await readSuperState(root)).children.c1.endedAt).toBe('number');
+  });
+
+  it('a background AGENT still refuses the end, and says so', async () => {
+    makeVault();
+    const c1 = live('c1', { background: 2, agents: 1 });
     const r = await verb('end', { children: ['c1'] });
     expect(r.status).toBe(409);
-    expect(r.json).toMatchObject({ error: 'background', background: 2 });
-    expect(String(r.json.message)).toMatch(/2 background tasks/);
+    expect(r.json).toMatchObject({ error: 'background', background: 1 });
+    expect(String(r.json.message)).toMatch(/1 background agent still run/);
+    expect(c1.calls).toEqual([]);
+    expect((await readSuperState(root)).children.c1.endedAt).toBeUndefined();
   });
 
   it('a window refusal (the owner is in that tab) is a 409 with its reason', async () => {
@@ -380,6 +421,42 @@ describe('super adopt', () => {
     expect(s.notes.free).toBe('handover');
     // A recorded child is only reported.
     expect((await verb('adopt', { chat: 'free', force: true })).json.result).toMatchObject({ already: true });
+  });
+
+  it('a child of its own pruned into formerChildren is taken back without --force; the owner\'s former chat still needs it (field 2026-12-08)', async () => {
+    makeVault({ formerChildren: ['mine', 'his'], formerAdopted: ['his'] });
+    registerChat({ sessionId: 'mine', conversationId: null, vault: 'acme', mode: 'basic' });
+    registerChat({ sessionId: 'his', conversationId: null, vault: 'acme', mode: 'basic' });
+    const back = await verb('adopt', { chat: 'mine' });
+    expect(back.status).toBe(200);
+    expect(back.json.result).toMatchObject({ child: 'mine', adopted: true, own: true });
+    const s = await readSuperState(root);
+    expect(s.children.mine).toMatchObject({ adopted: false });
+    expect(s.formerChildren ?? []).not.toContain('mine');
+    expect((await verb('adopt', { chat: 'his' })).json.error).toBe('owners_chat');
+  });
+
+  it('`super resume` reaches a child of its own pruned into formerChildren (never unknown_child), not the owner\'s', async () => {
+    makeVault({ formerChildren: ['mine', 'his'], formerAdopted: ['his'] });
+    const r = await verb('resume', { child: 'mine' });
+    expect(r.json.error).not.toBe('unknown_child');
+    const s = await readSuperState(root);
+    expect(s.children.mine).toMatchObject({ adopted: false });
+    expect(s.formerChildren ?? []).not.toContain('mine');
+    expect((await verb('resume', { child: 'his' })).json.error).toBe('unknown_child');
+  });
+
+  it('`super resume` of a running own former child makes it a running child again, still its own (end review r1)', async () => {
+    makeVault({ formerChildren: ['mine'] });
+    registerChat({ sessionId: 'mine', conversationId: null, vault: 'acme', mode: 'basic' });
+    const r = await verb('resume', { child: 'mine' });
+    expect(r.json.error).not.toBe('adopted');
+    const s = await readSuperState(root);
+    expect(s.children.mine).toMatchObject({ adopted: false });
+    expect(s.children.mine.endedAt).toBeUndefined();
+    expect(s.containers.some((k) => k.ref === 'mine')).toBe(true);
+    // Already a running child of its own: adopt just reports it, no --force anywhere.
+    expect((await verb('adopt', { chat: 'mine' })).json.result).toMatchObject({ already: true });
   });
 
   it('a chat already asking brings its question into the queue, as at hand-over', async () => {

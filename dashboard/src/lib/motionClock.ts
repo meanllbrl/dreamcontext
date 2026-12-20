@@ -19,8 +19,11 @@
  *     plus one scan at install. Pseudo-element animations are in that list too.
  *   - Only endless ones (`iterations` Infinity, or a count past {@link ENDLESS_COUNT}): an
  *     entrance or a one-shot bounce runs at full rate and ends by itself.
- *   - Phase is kept: an animation's clock time is `now - (its currentTime when held)`, so a
- *     staggered row of dots stays staggered.
+ *   - Every one moves exactly ONE tick ({@link TICK_MS} of its own time) per step, never by the
+ *     wall clock: a step the busy main thread holds back runs it late, it never jumps ahead to
+ *     catch up (owner, 8 Dec: the left menu's rings skipped frames while nine jobs ran; on the wall
+ *     clock a 150 ms late step turned a ring three ticks at once). Phase is kept, so a staggered
+ *     row of dots stays staggered.
  *   - A cancelled animation (its `animation-name` went `none`: Light mode, an ambient one in an
  *     unfocused window, an element that unmounted) drops out; the interval stops when none is
  *     left, and is not running while the window is hidden (nothing moves there anyway).
@@ -33,6 +36,8 @@ import { getWindowActivity, onWindowActivity, type WindowActivity } from './wind
  *  14-15 %, 20 fps 18-22 %, 30 fps 25-31 %. At 12 a turning ring jumped 30 degrees a step and read
  *  as stuck (owner, 2026-10-18); 15 turns it 24 degrees. */
 export const MOTION_FPS = 15;
+/** How far one step moves an animation along its own time: one frame at {@link MOTION_FPS}. */
+export const TICK_MS = 1000 / MOTION_FPS;
 /** A finite count past this is endless in practice (the CSS motion guard uses the same line). */
 export const ENDLESS_COUNT = 50;
 /** After the window comes back, look for animations that started paused only this much later:
@@ -50,7 +55,6 @@ export interface MotionClockEnv {
     addEventListener(type: 'animationstart', cb: () => void, capture: boolean): void;
     removeEventListener(type: 'animationstart', cb: () => void, capture: boolean): void;
     getAnimations(): Animation[];
-    timeline: { currentTime: CSSNumberish | null } | null;
   };
   setInterval: (fn: () => void, ms: number) => ReturnType<typeof setInterval>;
   clearInterval: (id: ReturnType<typeof setInterval>) => void;
@@ -72,11 +76,11 @@ export interface MotionClockEnv {
   requestFrame: (cb: () => void) => void;
 }
 
-/** Each held animation and the timeline time its iteration 0 started at. */
+/** Each held animation and the time (its own currentTime, ms) it shows now. */
 const held = new Map<Animation, number>();
-/** Cancelled by {@link hold}, waiting for {@link rehold}: start as in `held`, the phase, the
- *  rehold round it may go back in, and the frame count at its cancel. */
-const waiting = new Map<Animation, { start: number; phase: number; round: number; frame: number }>();
+/** Cancelled by {@link hold}, waiting for {@link rehold}: the phase it goes back at, the rehold
+ *  round it may go back in, and the frame count at its cancel. */
+const waiting = new Map<Animation, { phase: number; round: number; frame: number }>();
 /** Held animations their own CSS pauses right now (a marquee under the pointer, a picker row's
  *  mascot, a diagram scrolled away): they hold their frame. */
 const cssPaused = new Set<Animation>();
@@ -104,10 +108,6 @@ function toMs(v: CSSNumberish | null | undefined): number | null {
   if (v === null || v === undefined) return null;
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
-}
-
-function now(): number {
-  return toMs(env?.doc.timeline?.currentTime) ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
 }
 
 export function isEndless(a: Animation): boolean {
@@ -165,8 +165,8 @@ export function parseSteps(easing: unknown): number | null {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-/** The frame lock for an animation held at `phase`, or null (a wall-clock one; an unreadable
- *  locked one warns once by name and stays wall-clock). Never throws. */
+/** The frame lock for an animation held at `phase`, or null (an unlocked one, moved one tick a
+ *  step; an unreadable locked one warns once by name and stays unlocked). Never throws. */
 function lockOf(a: Animation, phase: number): { n: number; stepMs: number; k: number } | null {
   const name = (a as Animation & { animationName?: string }).animationName;
   if (!name || !name.startsWith(FRAME_LOCK_PREFIX)) return null;
@@ -176,11 +176,11 @@ function lockOf(a: Animation, phase: number): { n: number; stepMs: number; k: nu
     const fx = a.effect as KeyframeEffect | null;
     n = parseSteps(fx?.getKeyframes?.()[0]?.easing);
     duration = Number(fx?.getTiming?.().duration);
-  } catch { /* unreadable: wall-clock below */ }
+  } catch { /* unreadable: unlocked below */ }
   if (n === null || !Number.isFinite(duration) || duration <= 0) {
     if (!warned.has(name)) {
       warned.add(name);
-      console.warn(`[motionClock] ${name}: no steps(N) or duration to lock its frames to; it runs on wall-clock time`);
+      console.warn(`[motionClock] ${name}: no steps(N) or duration to lock its frames to; it moves one tick a step, unlocked`);
     }
     return null;
   }
@@ -218,7 +218,7 @@ function hold(a: Animation): void {
   const phase = toMs(a.currentTime) ?? 0;
   // The next round: the timer this hold arms, or, when one is armed already, the one after it,
   // so a late joiner gets its own full wait.
-  waiting.set(a, { start: now() - phase, phase, round: reholdRound + 1, frame: frames });
+  waiting.set(a, { phase, round: reholdRound + 1, frame: frames });
   a.cancel();
   askFrame();
   armRehold();
@@ -249,16 +249,16 @@ function rehold(): void {
   if (batch.length === 0) return;
   const taken = new Set<string>();
   for (const other of e.doc.getAnimations()) { const k = keyOf(other); if (k !== null) taken.add(k); }
-  const back: Array<[Animation, { start: number; phase: number }, boolean]> = [];
+  const back: Array<[Animation, number, boolean]> = [];
   for (const [a, w] of batch) {
     const k = keyOf(a);
     if (k !== null && taken.has(k)) continue;
     const css = e.playStateOf(a);
-    if (css !== 'gone') back.push([a, w, css === 'paused']);
+    if (css !== 'gone') back.push([a, w.phase, css === 'paused']);
   }
-  for (const [a, { start, phase }, paused] of back) {
+  for (const [a, phase, paused] of back) {
     try { a.play(); a.pause(); a.currentTime = phase; } catch { continue; }
-    held.set(a, start);
+    held.set(a, phase);
     const lock = lockOf(a, phase);
     if (lock) locked.set(a, lock);
     if (paused) cssPaused.add(a);
@@ -292,10 +292,9 @@ function onAnimationStart(): void {
  */
 function tick(): void {
   if (!env) return;
-  const t = now();
   const moving: Array<[Animation, number]> = [];
   const gone: Animation[] = [];
-  for (const [a, start] of held) {
+  for (const [a, at] of held) {
     if (a.playState === 'idle' || a.playState === 'finished') { forget(a); continue; }
     if (targetOf(a)?.isConnected === false) { forget(a); gone.push(a); continue; }
     if (mayHaveChanged(a)) {
@@ -303,21 +302,20 @@ function tick(): void {
       if (css === 'gone') { forget(a); gone.push(a); continue; }
       if (css === 'paused') cssPaused.add(a); else cssPaused.delete(a);
     }
-    if (cssPaused.has(a)) { held.set(a, t - (toMs(a.currentTime) ?? 0)); continue; }
-    moving.push([a, start]);
+    if (cssPaused.has(a)) continue;
+    moving.push([a, at]);
   }
   scopes.clear();
   recheckAll = false;
-  for (const [a, start] of moving) {
+  for (const [a, at] of moving) {
     // Each write on its own: one animation that throws never stops the rest of the step.
     try {
       const lock = locked.get(a);
-      // Frame-locked: one frame per step, at the middle of the frame (never on its edge, where
-      // rounding picks a neighbour). A CSS-paused one skipped this loop above and keeps k; a
-      // hidden window runs no step. The activity listener's `start + away` shift only matters to
-      // wall-clock animations: a locked one ignores `start`.
+      // One tick a step, never the wall clock: a late step runs it late, it never jumps. A strip
+      // shows the middle of its next frame (never its edge, where rounding picks a neighbour). A
+      // CSS-paused one skipped this loop above and keeps its place; a hidden window runs no step.
       if (lock) { a.currentTime = (lock.k + 0.5) * lock.stepMs; lock.k = (lock.k + 1) % lock.n; }
-      else a.currentTime = t - start;
+      else { a.currentTime = at + TICK_MS; held.set(a, at + TICK_MS); }
     } catch { /* cancelled or detached meanwhile: the next step drops it */ }
   }
   for (const a of gone) { try { a.cancel(); } catch { /* already gone */ } }
@@ -344,17 +342,9 @@ export function initMotionClock(envIn?: Partial<MotionClockEnv>): () => void {
   env = resolved;
   const e = resolved;
   e.doc.addEventListener('animationstart', onAnimationStart, true);
-  // Back in view: step on from where each one stands (its start shifts by the time away, so
-  // nothing jumps a whole hidden stretch ahead).
-  let hiddenAt: number | null = null;
+  // Back in view: each one steps on from where it stood (it moves only on a step, and a hidden
+  // window runs none, so nothing jumps a hidden stretch ahead).
   const offActivity = e.onActivity((next) => {
-    if (next.hidden && hiddenAt === null) hiddenAt = now();
-    if (!next.hidden && hiddenAt !== null) {
-      const away = now() - hiddenAt;
-      hiddenAt = null;
-      for (const [a, start] of held) held.set(a, start + away);
-      for (const w of waiting.values()) w.start += away;
-    }
     // Hidden, the whole page was paused by CSS: read every play-state again once it is back.
     if (!next.hidden) recheckAll = true;
     // An animation created while the window was hidden started PAUSED (the contract's

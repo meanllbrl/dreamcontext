@@ -216,8 +216,9 @@ describe('his own conversation with a member: its question is his alone (owner 2
     const r = await verb(tokenFor(session, 'm:rota'), 'ask', { text: 'Which reference should the update video follow?', options: ['I send one', 'You start'] });
     await _superInboxDrained();
     const item = (r.json.result as { item: string }).item;
-    // The old rule's note, never "this message closed your card".
-    expect(superAskStillOpen(session, [], false)).toContain('<super-ask-still-open');
+    // No block at all (review r1, 2026-12-09: only his own words can answer his question), and
+    // never "this message closed your card".
+    expect(superAskStillOpen(session, [], false)).toBeNull();
     superOwnerSpoke(session, Date.now(), [], [], false, false);
     await _superInboxDrained();
     expect((await rota()).queue.find((q) => q.id === item)?.state).toBe('escalated');

@@ -3,7 +3,7 @@
  * diagnosis; it replaces the 2026-11-14 B2 report shape of bold heads and bullet groups, which
  * made every reply a report: 4.4 bubbles and ~1,300 characters per owner message). ONE rule, read
  * by every surface whose words reach a bot: the Super's and every AI Team member's own Super
- * briefing (`chat-modes.ts` SUPER_TELEGRAM_LINE) and a routine whose results go to its member's
+ * briefing (`lib/super/telegram-turn.ts` SUPER_TELEGRAM_LINE, the `<telegram-turn>` block) and a routine whose results go to its member's
  * bot (`runner.ts`). Claude, Codex and Antigravity sessions get it through those briefings alike.
  *  - the answer in one bold line, then at most three short sentences, each on its own line with a
  *    blank line between them; no heads, no bullet groups;

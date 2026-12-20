@@ -19,4 +19,7 @@ export interface OpenSessionDetail {
   /** A History pick (the window's picker): on the tunnel it is guarded (`historyPickRefused`).
    *  A link or a notification tap leaves it unset and keeps its own path. */
   pick?: boolean;
+  /** The name the opener knows it by (a Super job's on the phone's Stage): the tab's title when
+   *  the chat is not a tab here yet. */
+  title?: string;
 }

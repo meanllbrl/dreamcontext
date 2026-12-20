@@ -9,6 +9,8 @@ import { SaveMark, useInstantSave } from '../../useInstantSave';
 import { NewLayoutSetting } from '../../NewLayoutSetting';
 import { EcoModeRow } from '../../EcoModeRow';
 import { SleepSettings } from '../../SleepSettings';
+import { useMemoryVersionNumber } from '../../../../memory-v1/version';
+import { memoryKey } from '../../../../memory-v1/i18nKeys';
 import { TaskOverrideEditor } from '../../TaskOverrideEditor';
 import { ConnectionsManager } from '../../ConnectionsManager';
 import { SystemDependencies } from '../../SystemDependencies';
@@ -18,6 +20,8 @@ import { LoopbackPorts } from '../../LoopbackPorts';
 import { LinkedRepos } from '../../../brain/LinkedRepos';
 import { HandsfreeSettingsCard } from '../../../handsfree/HandsfreeSettingsCard';
 import { TelegramSettings } from '../../TelegramSettings';
+import { PeopleAccess } from '../../../access/PeopleAccess';
+import { SlackSettings } from '../../../slack/SlackSettings';
 import { isDesktop } from '../../../../lib/desktop';
 import { useTheses, useSetLearningEnabled } from '../../../../hooks/useTheses';
 import { useLightMode } from '../../../../lib/lightMode';
@@ -95,6 +99,7 @@ export function GeneralPage({ searching }: PageProps) {
           </span>
         </div>
       )}
+      <AutoUpdateSetting top />
       <SettingGroup title={t('shell.sw.general.appearance')}>
         <SettingRow
           id="theme"
@@ -246,8 +251,10 @@ export function SleepPage({ chip, go }: PageProps) {
   const { t } = useI18n();
   const { data: theses } = useTheses();
   const setLearning = useSetLearningEnabled();
+  // Memory V1 (plan hafiza-v2-ayar): a V1 project titles this group "Helpers", as 8a99127b4 did.
+  const memory = useMemoryVersionNumber();
   const modelRow = (
-    <SettingGroup title={t('shell.sw.sleep.model')}>
+    <SettingGroup title={t(memoryKey('shell.sw.sleep.model', memory))}>
       <SettingRow
         id="slmodel"
         title={t('shell.sw.model')}
@@ -309,8 +316,19 @@ export function HandsfreePage() {
 }
 
 /** Settings → Telegram: the device's manager bot (plan X2). The page itself says when it is Mac-only. */
+// ─── People & permissions ───────────────────────────────────────────────────
+
+export function PeoplePage() {
+  return (<><Head id="people" /><PeopleAccess /></>);
+}
+
 export function TelegramPage() {
   return (<><Head id="telegram" /><TelegramSettings /></>);
+}
+
+/** Settings › Slack: the project's one Slack app (slack-izin-profili C3). Mac-only, as Telegram. */
+export function SlackPage() {
+  return (<><Head id="slack" /><SlackSettings /></>);
 }
 
 // ─── System ─────────────────────────────────────────────────────────────────
@@ -322,7 +340,6 @@ export function SystemPage() {
       <Head id="system" />
       <SettingGroup title={t('shell.sw.system.software')}><div className="sw-wide"><SystemDependencies /></div></SettingGroup>
       <SettingGroup title={t('settings.system.optionalTools')} note={t('settings.system.optionalTools.note')}><div className="sw-wide"><OptionalTools /></div></SettingGroup>
-      <AutoUpdateSetting />
     </>
   );
 }

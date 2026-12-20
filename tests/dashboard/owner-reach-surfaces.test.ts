@@ -55,9 +55,10 @@ const { JobBar } = await import('../../dashboard/src/components/sleepy/super/Job
 const { SuperQuestionTail } = await import('../../dashboard/src/components/sleepy/super/SuperQuestionCard.js');
 const { publishSuperQuestions } = await import('../../dashboard/src/components/sleepy/super/superJobsStore.js');
 const { _resetOwnerItems } = await import('../../dashboard/src/components/sleepy/super/ownerAnswer.js');
-const { needsOwner, ownerQueueCount, queueHead, superNotepad, ownerWaitOf } = await import('../../dashboard/src/components/sleepy/super/superHandover.js');
+const { needsOwner, ownerQueueCount, queueHead, superNotepad, ownerWaitOf, ownerOpenTarget } = await import('../../dashboard/src/components/sleepy/super/superHandover.js');
+const { superRowMarks } = await import('../../dashboard/src/components/sleepy/super/sessionHome.js');
 const { SuperAgenda } = await import('../../dashboard/src/components/sleepy/super/SuperAgenda.js');
-const { digestToNotepadInput } = await import('../../dashboard/src/components/sleepy/super/PhoneAgenda.js');
+const { digestToNotepadInput } = await import('../../dashboard/src/components/sleepy/super/phoneDigest.js');
 const { RefusalCard } = await import('../../dashboard/src/components/sleepy/chat/RefusalCard.js');
 const { PermissionsBody, levelChangeKey, readMemberPermissions, removeMemberRule } = await import('../../dashboard/src/components/agents/AgentPermissionsSection.js');
 const { buildEkip, ekipCount, ekipAskingCount, memberWaitCounts } = await import('../../dashboard/src/components/aiteam/teamModel.js');
@@ -147,6 +148,27 @@ describe('the bar answers in place (A1-A7)', () => {
     expect(html).toContain('Left its job open: “İzin kuralı verilirse baştan yürüyüp devam ederim.”');
     expect(has(html, 'super-queue-open-member')).toBe(true);
     expect(html).toContain('owner.answer.notNeeded');
+  });
+
+  // Owner 2026-12-16 ("tıkladığım zaman o buna hiçbir şey yapmıyor"): on the member's own stage the
+  // stall is its OWN item, its session the chat already in the centre; Open pointed at that chat
+  // and did nothing. One rule (ownerOpenTarget): nothing else to open, no Open.
+  it("a stall on the member's own stage has no dead Open; a mirror in main's keeps it", () => {
+    expect(ownerOpenTarget(mirror(), 'S')).toBe('member');
+    const own = { id: 'q-o1', sessionId: 'S', kind: 'owner', own: true, state: 'escalated', createdAt: 1, ofTurn: true, ownerText: 'Yarın devam ederim.', wait: { kind: 'stalled', id: 'st-req1' } } as SuperQueueItem;
+    expect(ownerOpenTarget(own, 'S')).toBe('own');
+    expect(ownerOpenTarget({ ...own, own: undefined } as SuperQueueItem, 'S')).toBe('own');
+    expect(ownerOpenTarget({ ...own, own: undefined, sessionId: 'child-1' } as SuperQueueItem, 'S')).toBe('child');
+    const html = bar(own);
+    expect(has(html, 'super-queue-stopped')).toBe(true);
+    expect(has(html, 'super-queue-open-member')).toBe(false);
+    expect(html).toContain('owner.answer.notNeeded');
+  });
+
+  it('a stall never holds the Super Agent row red: it is news read in the Super chat', () => {
+    const stalled = mirror({ ownerText: 'Yarın devam ederim.', wait: { kind: 'stalled', id: 'st-req1' } });
+    expect(superRowMarks({ children: {}, queue: [stalled] }).asking).toBe(false);
+    expect(superRowMarks({ children: {}, queue: [stalled, refusedMirror({ id: 'q-m2' })] }).asking).toBe(true);
   });
 
   it('a routine by its own title with Review (A7), with or without a member', () => {

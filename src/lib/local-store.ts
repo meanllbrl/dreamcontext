@@ -108,7 +108,7 @@ export function updateJsonAt<T extends object>(path: string, fallback: T, mutate
   const name = basename(path);
   const lock = `${path}.lock`;
   const deadline = Date.now() + LOCK_WAIT_MS;
-  while (!acquireFileLock(lock, Date.now(), LOCK_STALE_MS, { verifyPidLiveness: true })) {
+  while (!acquireFileLock(lock, Date.now(), LOCK_STALE_MS, { verifyPidLiveness: true, throwRefused: true })) {
     if (Date.now() > deadline) throw new Error(`The local record ${name} is busy; try again.`);
     sleepMs(25);
   }

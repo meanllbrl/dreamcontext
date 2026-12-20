@@ -6,7 +6,8 @@
  * Esc pressed inside the page (its focus is in the page after a click) closes the viewer too.
  * A ctrl+wheel the page already took (the kit's dc-graph zooms itself) is not posted: the card
  * and the drawing would zoom together.
- * A double click is posted as well: a card zoomed in place (the Super stage's ZoomPane) fits on it.
+ * Two fingers on a touch screen are posted as the same gesture (the phone viewer zooms a report
+ * by them, owner 2026-12-16). A double click is posted as well: a card zoomed in place (the Super stage's ZoomPane) fits on it.
  * So are cmd/ctrl + `+`, `-` and `0` pressed inside the page (focus sits in it after a click):
  * the host zooms, zooms out and fits, as a browser's own keys do, and the page does not see them.
  *
@@ -62,6 +63,38 @@ export const ZOOM_BRIDGE = `(function () {
   window.addEventListener('dblclick', function (e) {
     post({ kind: 'dblclick', x: e.clientX, y: e.clientY });
   });
+  // Two fingers on a touch screen where the engine has no gesture events (WebKit has them and keeps
+  // posting them as before). Posted as 'touchpinch', measured in SCREEN px (screenX/Y), which a host
+  // zooming this frame never changes: the scale is the fingers' own. Its start carries the midpoint
+  // in this frame's px; each change carries the midpoint's screen offset from that start. Only the
+  // phone viewer reads it. Passive: the page's own one-finger scroll never waits on it.
+  var pinch = null;
+  if (!('ongesturestart' in window)) {
+  function two(e) {
+    var a = e.touches[0], b = e.touches[1];
+    return { d: Math.hypot(a.screenX - b.screenX, a.screenY - b.screenY), sx: (a.screenX + b.screenX) / 2, sy: (a.screenY + b.screenY) / 2,
+      x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 };
+  }
+  window.addEventListener('touchstart', function (e) {
+    if (e.touches.length !== 2) return;
+    var t = two(e);
+    if (!(t.d > 0)) return;
+    pinch = t;
+    post({ kind: 'touchpinch', phase: 'start', scale: 1, x: t.x, y: t.y });
+  }, { passive: true });
+  window.addEventListener('touchmove', function (e) {
+    if (pinch === null || e.touches.length !== 2) return;
+    var t = two(e);
+    post({ kind: 'touchpinch', phase: 'change', scale: t.d / pinch.d, x: t.sx - pinch.sx, y: t.sy - pinch.sy });
+  }, { passive: true });
+  function lift(e) {
+    if (pinch === null || e.touches.length >= 2) return;
+    pinch = null;
+    post({ kind: 'touchpinch', phase: 'end', scale: 1, x: 0, y: 0 });
+  }
+  window.addEventListener('touchend', lift, { passive: true });
+  window.addEventListener('touchcancel', lift, { passive: true });
+  }
   ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (t) {
     window.addEventListener(t, function (e) {
       e.preventDefault();
@@ -75,7 +108,7 @@ export type ZoomMessage =
   | { kind: 'key'; key: 'in' | 'out' | 'fit' }
   | { kind: 'dblclick'; x: number; y: number }
   | { kind: 'wheel'; dx: number; dy: number; ctrl: boolean; x: number; y: number }
-  | { kind: 'gesture'; phase: 'start' | 'change' | 'end'; scale: number; x: number; y: number };
+  | { kind: 'gesture' | 'touchpinch'; phase: 'start' | 'change' | 'end'; scale: number; x: number; y: number };
 
 const BIG = 100_000;
 const num = (v: unknown, lo: number, hi: number): number | null =>
@@ -99,11 +132,11 @@ export function readZoomMessage(data: unknown): ZoomMessage | null {
     if (dx === null || dy === null || typeof r.ctrl !== 'boolean') return null;
     return { kind: 'wheel', dx, dy, ctrl: r.ctrl, x, y };
   }
-  if (r.kind === 'gesture' && (r.phase === 'start' || r.phase === 'change' || r.phase === 'end')) {
+  if ((r.kind === 'gesture' || r.kind === 'touchpinch') && (r.phase === 'start' || r.phase === 'change' || r.phase === 'end')) {
     // A pinch's own scale: 1/10 to 10 times where it started.
     const scale = num(r.scale, 0.1, 10);
     if (scale === null || scale <= 0) return null;
-    return { kind: 'gesture', phase: r.phase, scale, x, y };
+    return { kind: r.kind, phase: r.phase, scale, x, y };
   }
   return null;
 }

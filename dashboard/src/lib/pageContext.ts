@@ -14,7 +14,9 @@ export type PageContext =
   | { page: 'tasks'; view?: string; filters?: number }
   | { page: 'whiteboards'; board?: string }
   | { page: 'lab'; insight?: string }
-  | { page: Exclude<Page, 'tasks' | 'whiteboards' | 'lab'> };
+  /** Studio and design (blocker 6): `view` the open item, `place` where he is in it ({@link studioPlace}). */
+  | { page: 'design'; view?: string; place?: string }
+  | { page: Exclude<Page, 'tasks' | 'whiteboards' | 'lab' | 'design'> };
 
 type Patch = Partial<Omit<PageContextRef, 'page'>> & { page: Page };
 
@@ -91,10 +93,23 @@ export function pageKeyOf(ctx: PageContext | null): string {
   return pageBlockOf(ctx);
 }
 
+/** The owner's place in a Studio asset, as one line of key=value words (blocker 6, 9 Dec): the
+ *  asset, the version shown, the second (a video), the region he drew, the comment in focus. */
+export function studioPlace(p: { slug: string; version?: number | null; t?: number | null; region?: readonly number[] | null; comment?: string | null }): string {
+  const out = [`asset=${p.slug}`];
+  if (typeof p.version === 'number' && p.version > 0) out.push(`v=${p.version}`);
+  if (typeof p.t === 'number' && Number.isFinite(p.t) && p.t >= 0) out.push(`t=${Math.round(p.t * 10) / 10}`);
+  if (p.region && p.region.length === 4 && p.region.every((v) => Number.isFinite(v))) out.push(`region=${p.region.map((v) => Math.round(v)).join(',')}`);
+  if (p.comment && /^[A-Za-z0-9_-]{1,64}$/.test(p.comment)) out.push(`comment=${p.comment}`);
+  return out.join(' ');
+}
+
 /** What the chip and the sent strip read: the page's name, then the open item ("Tasks · Current
  *  Version", "Whiteboard · launch-plan"). `labelOf` is the sidebar's name for a page. */
 export function pageChipName(ref: PageContextRef, labelOf: (page: string) => string, selLabel?: (n: number) => string): string {
-  const item = ref.view ?? ref.board ?? ref.insight;
+  // A place (Studio asset, version, second) names the item better than its view id.
+  const place = ref.place ? ref.place.replace(/^asset=/, '').replace(/ v=(\d+)/, ' · v$1').replace(/ t=([\d.]+)/, ' · $1 sn').replace(/ (region|comment)=\S+/g, '') : '';
+  const item = place || (ref.view ?? ref.board ?? ref.insight);
   const name = labelOf(ref.page) || ref.page;
   const head = item ? `${name} · ${item}` : name;
   // A whiteboard message sent with shapes selected (the board writing field): one chip, with

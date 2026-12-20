@@ -336,20 +336,20 @@ export interface PickResult {
   path: string[];
   /** `master/variant` labels along the same chain. */
   uses: string[];
+  /** D16: each wrapper's `data-dc-lib` along the same chain ('' when the master is the board's own). Unchecked page text. */
+  libs?: string[];
   /** A crop around the point, with a marker, PNG. */
   crop: Buffer;
 }
 
 /**
- * `design pick` (C10): a design page drawn alone in a headless page at its layout size, the
- * element under a point in its own layout px, and a marked crop around it. The page is the
- * design card's own document (no app, no server, no network: `about:blank` + setDocumentContent),
- * so the point maps 1:1 and no frame boundary has to be crossed.
+ * One headless browser on `about:blank` with no network (the design card's own document goes in
+ * by setDocumentContent), handed to `fn` with its page session; always closed and cleaned up.
  */
-export async function pickInDesignPage(opts: { html: string; width: number; height: number; x: number; y: number; chromium?: string | null }): Promise<PickResult> {
-  const bin = opts.chromium !== undefined ? opts.chromium : (await import('../../server/telegram/page-pdf.js')).findChromium();
-  if (!bin) throw new BoardShotError('design pick draws the card in a browser and found none: install Google Chrome (or Chromium), or point DREAMCONTEXT_CHROMIUM at one.');
-  const profile = mkdtempSync(join(tmpdir(), 'dc-design-pick-'));
+async function withBlankPage<T>(what: string, chromium: string | null | undefined, fn: (c: Cdp, sessionId: string) => Promise<T>): Promise<T> {
+  const bin = chromium !== undefined ? chromium : (await import('../../server/telegram/page-pdf.js')).findChromium();
+  if (!bin) throw new BoardShotError(`${what} draws the card in a browser and found none: install Google Chrome (or Chromium), or point DREAMCONTEXT_CHROMIUM at one.`);
+  const profile = mkdtempSync(join(tmpdir(), 'dc-design-page-'));
   let child: ChildProcess | null = null;
   let cdp: Cdp | null = null;
   try {
@@ -362,34 +362,13 @@ export async function pickInDesignPage(opts: { html: string; width: number; heig
     startFail.catch(() => { /* observed through the race below */ });
     cdp = new Cdp(child.stdio[3] as Writable, child.stdio[4] as Readable);
     const c = cdp;
-    const run = async (): Promise<PickResult> => {
+    const run = async (): Promise<T> => {
       const { targetId } = await c.send<{ targetId: string }>('Target.createTarget', { url: 'about:blank' });
       const { sessionId } = await c.send<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true });
       await c.send('Page.enable', {}, sessionId);
       await c.send('Runtime.enable', {}, sessionId);
       await c.send('Emulation.setEmulatedMedia', REDUCED_MOTION, sessionId);
-      const w = Math.max(1, Math.round(opts.width));
-      const h = Math.max(1, Math.round(opts.height));
-      await c.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: SHOT_DPR, mobile: false }, sessionId);
-      const { frameTree } = await c.send<{ frameTree: { frame: { id: string } } }>('Page.getFrameTree', {}, sessionId);
-      await c.send('Page.setDocumentContent', { frameId: frameTree.frame.id, html: opts.html }, sessionId);
-      await sleep(120);
-      const pt = JSON.stringify({ x: opts.x, y: opts.y });
-      const r = await c.send<{ result?: { value?: { path: string[]; uses: string[] } } }>('Runtime.evaluate', {
-        expression: `(() => { const p = ${pt}; const out = { path: [], uses: [] };
-          let el = document.elementFromPoint(p.x, p.y);
-          while (el) { if (el.hasAttribute && el.hasAttribute('data-dc-use')) { out.path.unshift(el.getAttribute('data-dc-path') || ''); out.uses.unshift(el.getAttribute('data-dc-use') || ''); } el = el.parentElement; }
-          const m = document.createElement('div'); m.setAttribute('style', 'position:fixed;left:' + (p.x - 14) + 'px;top:' + (p.y - 14) + 'px;width:28px;height:28px;border-radius:50%;border:3px solid #e11d48;box-shadow:0 0 0 3px #fff;pointer-events:none;z-index:2147483647');
-          document.body.appendChild(m); return out; })()`,
-        returnByValue: true,
-      }, sessionId);
-      const found = r.result?.value ?? { path: [], uses: [] };
-      const cw = Math.min(w, 520);
-      const ch = Math.min(h, 360);
-      const cx = Math.max(0, Math.min(w - cw, opts.x - cw / 2));
-      const cy = Math.max(0, Math.min(h - ch, opts.y - ch / 2));
-      const shot = await c.send<{ data: string }>('Page.captureScreenshot', { format: 'png', clip: { x: cx, y: cy, width: cw, height: ch, scale: 1 } }, sessionId);
-      return { path: found.path, uses: found.uses, crop: Buffer.from(shot.data, 'base64') };
+      return fn(c, sessionId);
     };
     return await Promise.race([run(), startFail]);
   } finally {
@@ -402,4 +381,175 @@ export async function pickInDesignPage(opts: { html: string; width: number; heig
     }
     rmSync(profile, { recursive: true, force: true });
   }
+}
+
+async function setPage(c: Cdp, sessionId: string, html: string, w: number, h: number, dpr: number): Promise<void> {
+  await c.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: dpr, mobile: false }, sessionId);
+  const { frameTree } = await c.send<{ frameTree: { frame: { id: string } } }>('Page.getFrameTree', {}, sessionId);
+  await c.send('Page.setDocumentContent', { frameId: frameTree.frame.id, html }, sessionId);
+}
+
+/**
+ * `design pick` (C10): a design page drawn alone in a headless page at its layout size, the
+ * element under a point in its own layout px, and a marked crop around it. The page is the
+ * design card's own document (no app, no server, no network: `about:blank` + setDocumentContent),
+ * so the point maps 1:1 and no frame boundary has to be crossed.
+ */
+export async function pickInDesignPage(opts: { html: string; width: number; height: number; x: number; y: number; chromium?: string | null }): Promise<PickResult> {
+  return withBlankPage('design pick', opts.chromium, async (c, sessionId) => {
+    const w = Math.max(1, Math.round(opts.width));
+    const h = Math.max(1, Math.round(opts.height));
+    await setPage(c, sessionId, opts.html, w, h, SHOT_DPR);
+    await sleep(120);
+    const pt = JSON.stringify({ x: opts.x, y: opts.y });
+    const r = await c.send<{ result?: { value?: { path: string[]; uses: string[]; libs: string[] } } }>('Runtime.evaluate', {
+      expression: `(() => { const p = ${pt}; const out = { path: [], uses: [], libs: [] };
+        let el = document.elementFromPoint(p.x, p.y);
+        while (el) { if (el.hasAttribute && el.hasAttribute('data-dc-use')) { out.path.unshift(el.getAttribute('data-dc-path') || ''); out.uses.unshift(el.getAttribute('data-dc-use') || ''); out.libs.unshift(el.getAttribute('data-dc-lib') || ''); } el = el.parentElement; }
+        const m = document.createElement('div'); m.setAttribute('style', 'position:fixed;left:' + (p.x - 14) + 'px;top:' + (p.y - 14) + 'px;width:28px;height:28px;border-radius:50%;border:3px solid #e11d48;box-shadow:0 0 0 3px #fff;pointer-events:none;z-index:2147483647');
+        document.body.appendChild(m); return out; })()`,
+      returnByValue: true,
+    }, sessionId);
+    const found = r.result?.value ?? { path: [], uses: [], libs: [] };
+    const cw = Math.min(w, 520);
+    const ch = Math.min(h, 360);
+    const cx = Math.max(0, Math.min(w - cw, opts.x - cw / 2));
+    const cy = Math.max(0, Math.min(h - ch, opts.y - ch / 2));
+    const shot = await c.send<{ data: string }>('Page.captureScreenshot', { format: 'png', clip: { x: cx, y: cy, width: cw, height: ch, scale: 1 } }, sessionId);
+    return { path: found.path, uses: found.uses, libs: Array.isArray(found.libs) ? found.libs : [], crop: Buffer.from(shot.data, 'base64') };
+  });
+}
+
+/**
+ * How much taller than the viewport a design page's content is, in layout px (0 = it fits).
+ * The largest of: the document's own overflow; any vertical scroll area's hidden content
+ * (`auto`/`scroll` always, `hidden`/`clip` when the area is at least a quarter of the frame, so a
+ * clipped avatar or a one-line ellipsis never counts); and in-flow content running under a
+ * fixed or absolute bottom bar (a bar = out of flow, at least half the frame wide, touching the
+ * frame's bottom edge in its lower half), so the last item never sits under it.
+ */
+export const MEASURE_OVERFLOW_JS = `(() => {
+  const H = window.innerHeight, W = window.innerWidth;
+  let need = Math.max(0, document.documentElement.scrollHeight - H, document.body ? document.body.scrollHeight - H : 0);
+  const all = Array.from(document.querySelectorAll('body *'));
+  const style = new Map();
+  for (const el of all) style.set(el, getComputedStyle(el));
+  const outOfFlow = (el) => { const p = style.get(el).position; return p === 'fixed' || p === 'absolute'; };
+  for (const el of all) {
+    const oy = style.get(el).overflowY;
+    const scrolls = oy === 'auto' || oy === 'scroll' || ((oy === 'hidden' || oy === 'clip') && el.clientHeight >= H * 0.25);
+    if (scrolls && el.scrollHeight > el.clientHeight + 1) need = Math.max(need, el.scrollHeight - el.clientHeight);
+  }
+  const bars = all.filter((el) => {
+    if (!outOfFlow(el)) return false;
+    const r = el.getBoundingClientRect();
+    return r.width >= W * 0.5 && r.bottom >= H - 2 && r.top >= H * 0.5 && r.height > 0 && r.height < H * 0.5;
+  });
+  if (bars.length) {
+    const barTop = Math.min(...bars.map((b) => b.getBoundingClientRect().top));
+    let bottom = 0;
+    for (const el of all) {
+      if (bars.some((b) => b === el || b.contains(el) || el.contains(b))) continue;
+      let p = el, free = true;
+      while (p && p !== document.body) { if (outOfFlow(p)) { free = false; break; } p = p.parentElement; }
+      if (!free) continue;
+      const r = el.getBoundingClientRect();
+      if (r.height <= 0 || r.width <= 0 || r.height >= H * 0.9) continue;
+      bottom = Math.max(bottom, r.bottom);
+    }
+    if (bottom > barTop + 1) need = Math.max(need, bottom - barTop);
+  }
+  return Math.ceil(need);
+})()`;
+
+/** One page to draw as a small cover: its whole document, its layout size, the width the picture is. */
+export interface CoverRequest { html: string; width: number; height: number; outWidth: number }
+
+/**
+ * Studio's screen covers (owner, 2026-12-09: covers were live pages, slow and fetched again and
+ * again): every page drawn alone in ONE headless page, one after another, each as a small JPEG
+ * `outWidth` px wide. A page that fails is null; the others still draw.
+ */
+export async function shootDesignCovers(pages: readonly CoverRequest[], opts: { chromium?: string | null; quality?: number; onShot?: (i: number, jpeg: Buffer | null) => void } = {}): Promise<(Buffer | null)[]> {
+  if (pages.length === 0) return [];
+  return withBlankPage('drawing a screen cover', opts.chromium, async (c, sessionId) => {
+    const out: (Buffer | null)[] = [];
+    for (const p of pages) {
+      try {
+        const w = Math.max(1, Math.round(p.width));
+        const h = Math.max(1, Math.round(p.height));
+        await setPage(c, sessionId, p.html, w, h, 1);
+        await c.send('Runtime.evaluate', { expression: 'document.fonts ? document.fonts.ready.then(() => 1) : 1', awaitPromise: true, returnByValue: true }, sessionId);
+        await sleep(40);
+        const scale = Math.min(1, Math.max(0.05, p.outWidth / w));
+        const shot = await c.send<{ data: string }>('Page.captureScreenshot', { format: 'jpeg', quality: opts.quality ?? 78, clip: { x: 0, y: 0, width: w, height: h, scale } }, sessionId);
+        out.push(Buffer.from(shot.data, 'base64'));
+      } catch {
+        out.push(null);
+      }
+      opts.onShot?.(out.length - 1, out[out.length - 1]);
+    }
+    return out;
+  });
+}
+
+export interface MeasureRequest {
+  /** The design card's whole document (`designDocument`). */
+  html: string;
+  /** The device size the master declares, layout px. */
+  width: number;
+  height: number;
+}
+
+export interface MeasureResult {
+  /** The layout height the content needs: at least the device height, at most `max`. */
+  height: number;
+  /** True when the overflow follows the frame's own height (`100vh` + padding): not content, not grown. */
+  viewportBound?: boolean;
+}
+
+/**
+ * The content height of each design page (owner, 2026-12-06: a scrolling screen is ONE tall
+ * frame). Each page is drawn alone at its device size; while it overflows, the frame grows by
+ * the overflow and the page is measured again, so a layout that fills the frame (a flex column
+ * with a scrolling middle and bars at both ends) settles with its bars at the tall frame's top
+ * and bottom. An overflow that does not shrink when the frame grows is the frame's own height
+ * showing through: the page keeps its device height.
+ */
+export async function measureDesignPages(pages: readonly MeasureRequest[], opts: { chromium?: string | null; max?: number } = {}): Promise<MeasureResult[]> {
+  if (pages.length === 0) return [];
+  const max = opts.max ?? 20000;
+  return withBlankPage('measuring a screen\'s height', opts.chromium, async (c, sessionId) => {
+    const evaluate = async (): Promise<number> => {
+      const r = await c.send<{ result?: { value?: number }; exceptionDetails?: { text?: string } }>('Runtime.evaluate', {
+        expression: `document.fonts ? document.fonts.ready.then(() => ${MEASURE_OVERFLOW_JS}) : ${MEASURE_OVERFLOW_JS}`, awaitPromise: true, returnByValue: true,
+      }, sessionId);
+      if (r.exceptionDetails) throw new BoardShotError(`measuring a screen failed: ${r.exceptionDetails.text ?? 'error'}`);
+      return typeof r.result?.value === 'number' ? r.result.value : 0;
+    };
+    const out: MeasureResult[] = [];
+    for (const p of pages) {
+      const w = Math.max(1, Math.round(p.width));
+      const device = Math.max(1, Math.round(p.height));
+      let h = device;
+      let prev = Infinity;
+      let viewportBound = false;
+      for (let i = 0; i < 8; i++) {
+        await setPage(c, sessionId, p.html, w, h, 1);
+        await sleep(60);
+        const need = await evaluate();
+        if (need <= 1) break;
+        if (need >= prev - 1) {
+          // Growing did not shrink the overflow: it tracks the frame, not the content.
+          if (i === 1) { h = device; viewportBound = true; }
+          break;
+        }
+        prev = need;
+        h = Math.min(max, h + need);
+        if (h >= max) break;
+      }
+      out.push({ height: Math.max(device, h), ...(viewportBound ? { viewportBound } : {}) });
+    }
+    return out;
+  });
 }

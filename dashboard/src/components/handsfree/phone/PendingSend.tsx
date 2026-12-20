@@ -47,7 +47,8 @@ export function PendingSend({ queue, exposed, onScreen }: {
 }) {
   const link = usePhoneLink();
   const fixedHost = link.state?.fixedHost === true;
-  useEffect(() => { if (fixedHost) void ensureWakeKey(); }, [fixedHost]);
+  const serverHas = link.state ? link.state.wake : null;
+  useEffect(() => { if (fixedHost) void ensureWakeKey(serverHas); }, [fixedHost, serverHas]);
 
   const queueRef = useRef(queue);
   queueRef.current = queue;

@@ -35,6 +35,9 @@ export function succeedChild(s: SuperState, from: string, to: string, opts: { br
   // The work's identity is the successor's now (K9 carryIdentity): `super clean` must never take
   // a tree it works in, and `super merge` finds the branch under it, with or without a worktree.
   carryIdentity(old, next);
+  // A result main promised a member (`team answer --after`) is the work's, so the successor owes it.
+  if (old.reportTo && !next.reportTo) next.reportTo = old.reportTo;
+  delete old.reportTo;
   old.succeededBy = to;
   // The job moved on: the pictures shown for the old child go to Others (tidy.ts).
   old.succeededAt = opts.now ?? Date.now();

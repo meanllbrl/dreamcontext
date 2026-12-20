@@ -46,14 +46,14 @@ describe('the Super Agent is never a tab (D9, AC1)', () => {
 
   it('it joins the roster with mode super and is placed in NO pane', () => {
     const ensure = surface.slice(surface.indexOf('const ensureSuperSession'), surface.indexOf('// ── What the server pushes'));
-    expect(ensure).toMatch(/spawn\(false, session, !fresh, 'chat', '', superModel, true, '', false, superEffort, false, 'super', '', '', superPaneReattach\(fresh, isMacPhoneSurface\(\)\)\)/);
+    expect(ensure).toMatch(/spawn\(false, session, !fresh, 'chat', '', start\.model, true, '', false, start\.effort, false, 'super', '', '', superPaneReattach\(fresh, isMacPhoneSurface\(\)\)\)/);
     expect(ensure).toMatch(/mode: 'super'/);
     expect(ensure).not.toMatch(/setPanes/);
   });
 
   it('it follows the vault\'s permission switch like any chat (decision 14): no explicit bypass on its spawn or its children\'s', () => {
     // Param 11 (explicitBypass) is false, so `spawn`'s chat arm takes the vault's remembered mode.
-    expect(surface).toMatch(/spawn\(false, session, !fresh, 'chat', '', superModel, true, '', false, superEffort, false, 'super', '', '', superPaneReattach\(fresh, isMacPhoneSurface\(\)\)\)/);
+    expect(surface).toMatch(/spawn\(false, session, !fresh, 'chat', '', start\.model, true, '', false, start\.effort, false, 'super', '', '', superPaneReattach\(fresh, isMacPhoneSurface\(\)\)\)/);
     // The child's id is minted first so its lean MCP set (orchestration plan r5 D14) is known at the spawn.
     // Its children too, except the project's first read (C15a): explicitBypass = firstRead with
     // bp = false, so that one tab never claims bypass whatever the vault's switch says.
@@ -309,7 +309,8 @@ describe('the strip answers once; the button\'s dot is in its name; ids never re
     // The card answers through the AskUserQuestion card's own host: the child's session, or one
     // message to the super (sendToSuper), and a failed send remounts the card.
     const card = read(`${superDir}/SuperQuestionCard.tsx`);
-    expect(card).toMatch(/if \(!sendToSuper\(superSession, text\)\) setAttempt\(\(a\) => a \+ 1\);/);
+    // A refused send also says it did not go (notSent, owner 2026-12-13), then remounts.
+    expect(card).toMatch(/if \(!sendToSuper\(superSession, text\)\) \{ setNotSent\(true\); setAttempt\(\(a\) => a \+ 1\); \}/);
     expect(card).not.toMatch(/\.send\(|\.steer\(/);
   });
 

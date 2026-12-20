@@ -1,16 +1,17 @@
 /**
- * The Settings window's menu (new layout only): 18 pages by topic, in the owner's order
+ * The Settings window's menu (new layout only): 20 pages by topic, in the owner's order
  * (task settings-konuya-gore-…, 2026-11-01). GitHub has its own page, first in Connections
- * (owner, 2026-11-13: the plan github-baglanti r4). Classic Settings keeps its own menu.
+ * (owner, 2026-11-13: the plan github-baglanti r4). People & permissions follows the Super Agent
+ * (slack-izin-profili, approved drawing A); Slack follows Telegram (its agents ride their Telegram bots). Classic Settings keeps its own menu.
  */
 import { defaultToolId } from '../../../lib/runtimeTools';
 
 export type SwPageId =
   | 'general' | 'chat' | 'voice'
-  | 'models' | 'mcp' | 'super' | 'assistant'
+  | 'models' | 'mcp' | 'super' | 'people' | 'assistant'
   | 'memory' | 'sleep'
   | 'tasks' | 'repos'
-  | 'github' | 'teamsync' | 'mirror' | 'connected' | 'handsfree' | 'telegram'
+  | 'github' | 'teamsync' | 'mirror' | 'connected' | 'handsfree' | 'telegram' | 'slack'
   | 'system';
 
 /** The tabs of the Models page: Defaults, then one per tool, by its wire id (`/api/agent-runtime/tools`). */
@@ -25,10 +26,10 @@ export interface SwGroup {
 
 export const SW_GROUPS: readonly SwGroup[] = [
   { id: 'top', labelKey: '', pages: ['general', 'chat', 'voice'] },
-  { id: 'agents', labelKey: 'shell.sw.group.agents', pages: ['models', 'mcp', 'super', 'assistant'] },
+  { id: 'agents', labelKey: 'shell.sw.group.agents', pages: ['models', 'mcp', 'super', 'people', 'assistant'] },
   { id: 'memory', labelKey: 'shell.sw.group.memory', pages: ['memory', 'sleep'] },
   { id: 'project', labelKey: 'shell.sw.group.project', pages: ['tasks', 'repos'] },
-  { id: 'connections', labelKey: 'shell.sw.group.connections', pages: ['github', 'teamsync', 'mirror', 'connected', 'handsfree', 'telegram'] },
+  { id: 'connections', labelKey: 'shell.sw.group.connections', pages: ['github', 'teamsync', 'mirror', 'connected', 'handsfree', 'telegram', 'slack'] },
   { id: 'end', labelKey: '', pages: ['system'] },
 ];
 

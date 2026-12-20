@@ -1,5 +1,6 @@
 import type { ChatUserItem } from '../chatSession';
 import { superEventOf } from '../super/superHandover';
+import { injectedTurnOf } from '../super/superUnread';
 
 /**
  * His own send from this pane: the only message that stops the view at its answer (owner
@@ -8,5 +9,5 @@ import { superEventOf } from '../super/superHandover';
  */
 export function isOwnSend(it: ChatUserItem): boolean {
   return !it.stageMedia && !it.echo && !it.queued && !it.serverPrompt
-    && !it.superEvent && !superEventOf(it.text);
+    && !it.superEvent && !superEventOf(it.text) && !injectedTurnOf(it.text);
 }

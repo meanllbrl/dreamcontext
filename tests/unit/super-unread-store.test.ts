@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { _superUnreadSize, dropSuperUnread, noteMemberSeen, onMemberSeen, publishSuperUnread, readSuperUnread } from '../../dashboard/src/components/sleepy/super/superUnreadStore';
+import { _resetServerUnread, _superUnreadSize, dropSuperUnread, noteMemberSeen, onMemberSeen, publishServerUnread, publishSuperUnread, readSuperUnread } from '../../dashboard/src/components/sleepy/super/superUnreadStore';
 
 describe('keyed by vault and superId', () => {
   it('main is the default: an old caller publishes and reads main', () => {
@@ -83,5 +83,42 @@ describe('a member stage read re-reads the Team summary', () => {
     off();
     noteMemberSeen('ku-seen');
     expect(heard).toEqual(['ku-seen']);
+  });
+});
+
+describe('main\'s count is the server\'s once known (okunmadi-sayisi C8, criterion 6)', () => {
+  it('the drawer reads the server number with or without a pane; the pane keeps the question', () => {
+    _resetServerUnread();
+    const pane = {};
+    publishSuperUnread('ku-srv', 5, pane, 'main', true);
+    expect(readSuperUnread('ku-srv')).toEqual({ count: 5, asking: true });
+    publishServerUnread('ku-srv', 1);
+    expect(readSuperUnread('ku-srv')).toEqual({ count: 1, asking: true });
+    // The same object while nothing changes (useSyncExternalStore).
+    expect(readSuperUnread('ku-srv')).toBe(readSuperUnread('ku-srv'));
+    dropSuperUnread('ku-srv', pane);
+    expect(readSuperUnread('ku-srv')).toEqual({ count: 1, asking: false });
+    publishServerUnread('ku-srv', 0);
+    expect(readSuperUnread('ku-srv')).toEqual({ count: 0, asking: false });
+    // A member's count is never the server's main number.
+    publishSuperUnread('ku-srv', 2, pane, 'm:rota');
+    expect(readSuperUnread('ku-srv', 'm:rota')).toEqual({ count: 2, asking: false });
+    dropSuperUnread('ku-srv', pane, 'm:rota');
+    // Unknown again (an older server): the pane's count stands.
+    publishServerUnread('ku-srv', null);
+    publishSuperUnread('ku-srv', 3, pane);
+    expect(readSuperUnread('ku-srv')).toEqual({ count: 3, asking: false });
+    dropSuperUnread('ku-srv', pane);
+  });
+
+  it('main\'s pane count moving re-reads the server now', () => {
+    const got: string[] = [];
+    const off = onMemberSeen((v) => got.push(v));
+    const pane = {};
+    publishSuperUnread('ku-re', 2, pane);
+    publishSuperUnread('ku-re', 2, pane);
+    publishSuperUnread('ku-re', 0, pane);
+    off();
+    expect(got).toEqual(['ku-re', 'ku-re']);
   });
 });

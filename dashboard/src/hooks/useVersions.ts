@@ -12,34 +12,40 @@ export interface Version {
   tasks: string[];
 }
 
-interface ReleasesResponse {
-  entries: Version[];
-}
-
 interface ReleaseResponse {
   release: Version;
 }
 
+/**
+ * The version pickers read `/releases/names` (plan yeniden-indirme-kok C3): each release's
+ * version, status, summary and date, without its feature and task lists (RELEASES.json ran to
+ * 360 KB on a long-lived brain). The rows keep the `Version` shape with those lists empty.
+ */
+interface ReleaseNamesResponse {
+  active: string | null;
+  releases: Array<{ version: string; name: string; status: Version['status']; summary: string; date: string }>;
+}
+
+const toVersion = (r: ReleaseNamesResponse['releases'][number]): Version => ({
+  id: r.version, version: r.version, date: r.date, summary: r.summary,
+  status: r.status ?? 'released', breaking: false, features: [], tasks: [],
+});
+
 export function useVersions() {
   const api = useApi();
   return useQuery({
-    queryKey: ['releases'],
-    queryFn: () => api.get<ReleasesResponse>('/releases'),
-    select: (data) => data.entries.map(e => ({
-      ...e,
-      status: e.status ?? 'released',
-    })),
+    queryKey: ['releases', 'names'],
+    queryFn: () => api.get<ReleaseNamesResponse>('/releases/names'),
+    select: (data) => data.releases.map(toVersion),
   });
 }
 
 export function usePlanningVersions() {
   const api = useApi();
   return useQuery({
-    queryKey: ['releases'],
-    queryFn: () => api.get<ReleasesResponse>('/releases'),
-    select: (data) => data.entries
-      .map(e => ({ ...e, status: (e.status ?? 'released') as Version['status'] }))
-      .filter(e => e.status === 'planning'),
+    queryKey: ['releases', 'names'],
+    queryFn: () => api.get<ReleaseNamesResponse>('/releases/names'),
+    select: (data) => data.releases.map(toVersion).filter((e) => e.status === 'planning'),
   });
 }
 

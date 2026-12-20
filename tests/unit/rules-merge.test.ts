@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as gitMock from '../../src/lib/git-sync/git.js';
@@ -112,11 +112,14 @@ describe('rules-json merge (C2, criterion 2)', () => {
     expect(r.deferredToAgent).toEqual([]);
     const store = JSON.parse(readFileSync(join(cwd, '_dream_context', 'core', 'RULES.json'), 'utf-8')) as RulesStoreFile;
     expect(store.rules.map((x) => x.id).sort()).toEqual(['ffffffffff', 'gggggggggg']);
-    const view = readFileSync(join(cwd, '_dream_context', 'knowledge', 'patterns', 'learned-rules.md'), 'utf-8');
+    // The view is regenerated at core/RULES.md (plan kural-yeri decision 3); the conflicted legacy view is removed and its removal staged.
+    const view = readFileSync(join(cwd, '_dream_context', 'core', 'RULES.md'), 'utf-8');
     expect(view).toContain('generated: true');
     expect(view).toContain('Rule ffffffffff');
     expect(view).toContain('Rule gggggggggg');
     expect(view).not.toContain('<<<<<<<');
+    expect(existsSync(join(cwd, '_dream_context', 'knowledge', 'patterns', 'learned-rules.md'))).toBe(false);
+    expect(added).toContain('_dream_context/core/RULES.md');
     expect(added).toContain('_dream_context/knowledge/patterns/learned-rules.md');
     rmSync(cwd, { recursive: true, force: true });
   });
@@ -154,6 +157,72 @@ describe('member rules merge (AC8: a shared project member merges by union)', ()
     const store = JSON.parse(readFileSync(join(cwd, rel), 'utf-8')) as RulesStoreFile;
     expect(store.rules.map((x) => x.id).sort()).toEqual(['hhhhhhhhhh', 'iiiiiiiiii']);
     expect(added).toContain(rel);
+    rmSync(cwd, { recursive: true, force: true });
+  });
+});
+
+describe('person stores and the memory-tags sidecar (plan kural-yeri AC12)', () => {
+  function personRule(id: string, slug: string): RuleRecord {
+    return { ...rule(id), scope: 'person', person: slug, events: [ev({ status: 'active', headline: `Rule ${id}`, text: `Rule ${id} text`, paths: ['communication/owner'], quotes: [{ text: 'my words', turn: `t-${id}`, via: 'composer', occasion: 'o1' }] })] };
+  }
+
+  it('classifies person stores, their views, the sidecar and the new project view', () => {
+    expect(classifyPath('people/ayla-test/rules.json')).toBe('person-rules-json');
+    expect(classifyPath('_dream_context/people/ayla-test/rules.json')).toBe('person-rules-json');
+    expect(classifyPath('people/ayla-test/rules.md')).toBe('person-rules-view');
+    expect(classifyPath('people/Bad_Slug/rules.json')).not.toBe('person-rules-json');
+    expect(classifyPath('core/memory-tags.json')).toBe('memory-tags-json');
+    expect(classifyPath('core/RULES.md')).toBe('learned-rules-view');
+  });
+
+  it('both sides editing a person store merge by event (any slug, even off the roster) and the view regenerates', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'dc-person-merge-'));
+    mkdirSync(join(cwd, '_dream_context', 'people', 'ayla-test'), { recursive: true });
+    const base = personRule('aaaaaaaaaa', 'ayla-test');
+    const ours = clone(base);
+    ours.events.push(ev({ at: T(3), op: 'edit', paths: ['communication/owner', 'presentation/report'] }));
+    const theirs = clone(base);
+    theirs.events.push(ev({ at: T(4), op: 'same', quotes: [{ text: 'again', turn: 't-2', via: 'composer', occasion: 'o2' }] }));
+    const rel = '_dream_context/people/ayla-test/rules.json';
+    writeFileSync(join(cwd, rel), '<<<<<<< ours\nx\n=======\ny\n>>>>>>> theirs\n');
+    setFixture(rel, { base: json({ version: 1, rules: [base] }), ours: json({ version: 1, rules: [ours] }), theirs: json({ version: 1, rules: [theirs] }) });
+    const r = resolveConflicts(cwd, [rel], { home });
+    expect(r.resolved).toContain(rel);
+    const store = JSON.parse(readFileSync(join(cwd, rel), 'utf-8')) as RulesStoreFile;
+    expect(store.rules).toHaveLength(1);
+    expect(store.rules[0]!.events).toHaveLength(3);
+    const v = deriveRule(store.rules[0]!, new Date(T(5)));
+    expect(v.paths).toEqual(['communication/owner', 'presentation/report']);
+    expect(v.repeats).toBe(1);
+    const view = readFileSync(join(cwd, '_dream_context', 'people', 'ayla-test', 'rules.md'), 'utf-8');
+    expect(view).toContain('generated: true');
+    expect(view).toContain('Rule aaaaaaaaaa');
+    expect(added).toContain('_dream_context/people/ayla-test/rules.md');
+    rmSync(cwd, { recursive: true, force: true });
+  });
+
+  it('both sides editing the sidecar merge per id, the newest write winning (tombstones included)', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'dc-tags-merge-'));
+    mkdirSync(join(cwd, '_dream_context', 'core'), { recursive: true });
+    const rel = '_dream_context/core/memory-tags.json';
+    const side = (entries: Record<string, unknown>): string => JSON.stringify({ version: 1, entries });
+    const ours = side({
+      'b-one': { file: 'core/0.soul.md', paths: ['design/ui'], at: T(3) },
+      'b-two': { file: 'core/2.memory.md', paths: ['engineering/code'], at: T(3) },
+    });
+    const theirs = side({
+      'b-one': { file: 'core/0.soul.md', removed: true, at: T(4) },
+      'b-two': { file: 'core/2.memory.md', paths: ['engineering/test'], at: T(2) },
+      'b-three': { file: 'people/kerem-test.md', paths: ['communication/team'], at: T(2) },
+    });
+    writeFileSync(join(cwd, rel), '<<<<<<< ours\nx\n=======\ny\n>>>>>>> theirs\n');
+    setFixture(rel, { base: '', ours, theirs });
+    const r = resolveConflicts(cwd, [rel], { home });
+    expect(r.resolved).toContain(rel);
+    const merged = JSON.parse(readFileSync(join(cwd, rel), 'utf-8')) as { entries: Record<string, { removed?: boolean; paths?: string[] }> };
+    expect(merged.entries['b-one']!.removed).toBe(true);
+    expect(merged.entries['b-two']!.paths).toEqual(['engineering/code']);
+    expect(merged.entries['b-three']!.paths).toEqual(['communication/team']);
     rmSync(cwd, { recursive: true, force: true });
   });
 });

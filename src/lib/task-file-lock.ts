@@ -67,10 +67,10 @@ export function withTaskFileLock<T>(contextRoot: string, slug: string, fn: () =>
 export function withLockFileAt<T>(path: string, busy: () => Error, fn: () => T): T {
   const deadline = Date.now() + LOCK_WAIT_MS;
 
-  let held = acquireFileLock(path, Date.now(), TASK_LOCK_STALE_MS, { verifyPidLiveness: true });
+  let held = acquireFileLock(path, Date.now(), TASK_LOCK_STALE_MS, { verifyPidLiveness: true, throwRefused: true });
   while (!held && Date.now() < deadline) {
     sleepSync(POLL_MS);
-    held = acquireFileLock(path, Date.now(), TASK_LOCK_STALE_MS, { verifyPidLiveness: true });
+    held = acquireFileLock(path, Date.now(), TASK_LOCK_STALE_MS, { verifyPidLiveness: true, throwRefused: true });
   }
   if (!held) throw busy();
 

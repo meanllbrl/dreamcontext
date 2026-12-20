@@ -16,6 +16,7 @@ import { pageDefaultCss } from '../../dashboard/src/lib/pageDefaultCss';
 import { SELECTION_BRIDGE } from '../../dashboard/src/lib/textSelection';
 import { LINK_GUARD } from '../../dashboard/src/lib/htmlLocalAssets';
 import { ZOOM_BRIDGE } from '../../dashboard/src/components/layout/frameZoomBridge';
+import { FIT_WIDE_BRIDGE } from '../../dashboard/src/lib/fitWide';
 import { buildChatSrcdocServer, buildReportSrcdocServer } from '../../src/lib/telegram/chat-kit.js';
 import { buildLabSrcdocServer } from '../../src/lib/telegram/lab-kit.js';
 import { SANDBOX_FONT_CSS as SERVER_FONT } from '../../src/lib/sandbox-font.js';
@@ -71,7 +72,7 @@ describe('buildReportSrcdoc is a behaviour-neutral extraction of HtmlFrame', () 
       for (const html of [REPORT_STYLED, REPORT_BARE]) {
         const inline = buildSandboxSrcdoc({
           html, css: CHAT_HTML_KIT_CSS, tokens, scheme, overrideCss: pageDefaultCss(true),
-          headScript: `${HEIGHT_BRIDGE}\n${SELECTION_BRIDGE}\n${LINK_GUARD}\n${ZOOM_BRIDGE}\n${KIT_BEHAVIOUR}`,
+          headScript: `${HEIGHT_BRIDGE}\n${SELECTION_BRIDGE}\n${LINK_GUARD}\n${ZOOM_BRIDGE}\n${FIT_WIDE_BRIDGE}\n${KIT_BEHAVIOUR}`,
         });
         expect(buildReportSrcdoc(html, tokens, scheme)).toBe(inline);
       }

@@ -160,6 +160,8 @@ export function ZoomPane({ children, live = false, interactive = true, control, 
       const cx = r.left + m.x * k;
       const cy = r.top + m.y * k;
       if (m.kind === 'dblclick') { if (viewRef.current.scale > MIN_SCALE + 1e-3) fit(); return; }
+      // A frame-px touch pinch is the phone viewer's (PhonePresent corrects it); here only WebKit's gesture.
+      if (m.kind === 'touchpinch') return;
       if (m.kind === 'wheel') { if (m.ctrl) applyWheel({ deltaX: m.dx, deltaY: m.dy, ctrlKey: true, metaKey: false, clientX: cx, clientY: cy }); return; }
       if (m.phase === 'start') gestureStart.current = viewRef.current.scale;
       else if (m.phase === 'change') {

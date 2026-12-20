@@ -14,24 +14,24 @@ tags: [sync, brain-repo, git, merge, collaboration, dreamcontext]
 You are the **semantic merge resolver**. The CLI (`dreamcontext brain sync`) already did
 everything it safely can on its own: every JSON class (changelog, releases, config, taxonomy) and
 every task markdown file were merged and committed automatically — set-unions and furthest-status
-logic never lose data and never need judgment. The ONLY thing left for you is **prose that two
+logic never lose data and never need judgment. The only thing left for you is **prose that two
 people edited in the same `##` section** of a knowledge file or feature doc — a case the CLI
 correctly refuses to resolve on its own (see `references/merge-rules.md` — the "C1 discard
 contract"), because a naive textual merge mangles Markdown and a "remote wins" default would
 silently throw away one author's words.
 
-**Read `references/merge-rules.md` before touching anything** — it is the single source of truth
-for the deterministic rules, the CLI-vs-agent split, and the full pull-only → resume → resolve →
-continue state machine you are stepping into.
+`references/merge-rules.md` is the single source of truth for the deterministic rules, the
+CLI-vs-agent split, and the full pull-only → resume → resolve → continue state machine you are
+stepping into; open the part you need when a step below does not settle your case.
 
 ## Step 1 — determine the handoff state
 
-Run `dreamcontext brain status`. It reports two independent booleans:
+Run `dreamcontext brain status`. It prints two independent lines:
 
-- `mergeInProgress` (a real git `MERGE_HEAD` exists) — the **classic** path: `brain sync` (auto
+- `Merge in progress: yes` (a real git `MERGE_HEAD` exists) — the **classic** path: `brain sync` (auto
   mode) hit an agent-class conflict directly and left the merge open.
-- `pendingAgentMerge` (no `MERGE_HEAD`, but a report was deferred) — the **pull-only** path: a
-  headless background pull (session-start) hit the same conflict, but pull-only NEVER leaves the
+- `Pending team-merge handoff: yes` (no `MERGE_HEAD`, but a report was deferred) — the **pull-only** path: a
+  headless background pull (session-start) hit the same conflict, but pull-only never leaves the
   tree mid-merge — it aborted back to a clean commit and recorded the defer for you to redo
   attended.
 
@@ -40,13 +40,9 @@ Branch on exactly these two signals (equivalently: a plain `dreamcontext brain s
 
 | State | What to do |
 |---|---|
-| `mergeInProgress: true` | Go straight to **Step 2** (report already exists, real `MERGE_HEAD`). |
-| `pendingAgentMerge: true`, `mergeInProgress: false` | Run `dreamcontext brain sync --resume` FIRST. If it returns `pushed` or `pulled`, the handoff is DONE — the remote moved on and nothing needed your judgment. If it returns `awaiting-agent`, a FRESH report + a real `MERGE_HEAD` now exist — go to **Step 2**. |
+| `Merge in progress: yes` | Go straight to **Step 2** (report already exists, real `MERGE_HEAD`). |
+| `Pending team-merge handoff: yes`, `Merge in progress: no` | Run `dreamcontext brain sync --resume` first. If it returns `pushed` or `pulled`, the handoff is done — the remote moved on and nothing needed your judgment. If it returns `awaiting-agent`, a fresh report + a real `MERGE_HEAD` now exist — go to **Step 2**. |
 | Neither | Just run `dreamcontext brain sync` (normal on-demand sync) — nothing to resolve. |
-
-**You never call `--resume` when a `MERGE_HEAD` is already there, and you never skip `--resume`
-for a `pendingAgentMerge`-only state** — the CLI enforces this with `invalid-flag`, but don't rely
-on that as your only guardrail; read the state first.
 
 ## Step 2 — read the report and resolve each deferred file
 
@@ -70,14 +66,14 @@ one shot.
 
 Run `dreamcontext brain sync --continue`. It re-scrubs (a secret can be reintroduced by a merge —
 never skip this), commits, and pushes (retrying once on a non-fast-forward race). On success the
-report and its snapshot files are gone, `pendingAgentMerge` flips back to `false`, and a normal
+report and its snapshot files are gone, the pending handoff clears (`brain status`: `Pending team-merge handoff: no`), and a normal
 `brain sync` runs cleanly from here on. If it instead reports `blocked-scrub`, something you wrote
 looks like a secret or a local path — fix it and re-run `--continue`.
 
-## What you must NEVER do
+## What you never do
 
 - **Never call `--resume` or `--continue` unattended / speculatively** — they are the explicit
-  ATTENDED gates for exactly this handoff. The syncs nobody watches (`sleep done`'s background
+  attended gates for exactly this handoff. The syncs nobody watches (`sleep done`'s background
   sync, the daily desktop sync) never drive these flags: they merge a markdown note both sides
   changed on the spot (a model, else git's line union) and only what they cannot write (JSON,
   scripts, code, a merge you opened in the last 12 hours) is left for you. So a handoff you find is one those syncs could not settle.

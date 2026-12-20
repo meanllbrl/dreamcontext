@@ -34,6 +34,8 @@ import { slugPath } from '../lib/knowledgeUrl';
 import type { LinkTarget } from './knowledge/editorLogic';
 import { KnowledgeExplorer, PageGlyph } from './knowledge/KnowledgeExplorer';
 import { PageProps } from './knowledge/PageProps';
+import { KnowledgeReach } from '../components/memory/KnowledgeReach';
+import { useMemoryVersionNumber } from '../memory-v1/version';
 import {
   editedBy, folderOf, isDiagramEntry, KNOWLEDGE_MENU_EVENT, lastPageKey, prettyFolder, savedRevKey,
   type KnowledgeMenuRequest,
@@ -83,6 +85,7 @@ export function KnowledgePage({ focus, onNavigate }: KnowledgePageProps = {}) {
   const slots = useChromeSlots();
   const chrome = useChrome();
   const phone = useIsMobile();
+  const memoryV2 = useMemoryVersionNumber() === 2;
   const { data: entries, isLoading, isError, error } = useKnowledgeList();
   const patch = usePatchKnowledge();
   const create = useCreateKnowledge();
@@ -496,6 +499,13 @@ export function KnowledgePage({ focus, onNavigate }: KnowledgePageProps = {}) {
           readOnly={diagram}
           onTags={(tags) => save(detail.slug, { tags })}
         />
+        {memoryV2 && !diagram && (
+          <KnowledgeReach key={`r:${detail.slug}`} slug={detail.slug} paths={detail.paths ?? []} onSaved={(entry) => {
+            // The tag write rewrote the frontmatter: the page adopts the new rev and body like a save.
+            queryClient.setQueryData(['knowledge', entry.slug], { entry });
+            if (vault && entry.rev) writeLocal(savedRevKey(vault, entry.slug), entry.rev);
+          }} />
+        )}
         {diagram && <p className="kn-hint kn-hint--note">{t('knowledge.readOnly')}</p>}
         {/* One render site for the body: the fixed-position overlay replaces the page copy, so a
             diagram is never mounted twice (a double excalidraw export, duplicate mermaid ids). */}

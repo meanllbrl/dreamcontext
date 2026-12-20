@@ -5,7 +5,6 @@ import { join } from 'node:path';
 
 import { chunkDoc } from '../../src/lib/embeddings/chunker.js';
 import { refreshEmbeddings, embeddingCacheExists } from '../../src/lib/embeddings/store.js';
-import { hybridSearch } from '../../src/lib/embeddings/hybrid.js';
 import { buildFields, type CorpusDoc } from '../../src/lib/recall.js';
 import { rewriteE5 } from './_shard-fixture.js';
 
@@ -17,7 +16,6 @@ vi.mock('../../src/lib/embeddings/embedder.js', () => ({
   embedPassages: vi.fn(),
   embedQuery: vi.fn(),
 }));
-import { embedPassages, embedQuery } from '../../src/lib/embeddings/embedder.js';
 
 function fakeVec(text: string): Float32Array {
   const v = new Float32Array([
@@ -251,98 +249,3 @@ describe('store freshness + corruption edge cases', () => {
 });
 
 // ─── Hybrid degenerate inputs ────────────────────────────────────────────────
-
-describe('hybrid degenerate inputs', () => {
-  let root: string;
-  beforeEach(() => {
-    root = mkdtempSync(join(tmpdir(), 'dc-hedge-'));
-    vi.mocked(embedPassages).mockImplementation(async (texts: string[]) => texts.map(fakeVec));
-    vi.mocked(embedQuery).mockImplementation(async (text: string) => fakeVec(text));
-  });
-  afterEach(() => {
-    rmSync(root, { recursive: true, force: true });
-    vi.mocked(embedPassages).mockReset();
-    vi.mocked(embedQuery).mockReset();
-  });
-
-  function corpusOnDisk(): CorpusDoc[] {
-    const mk = (slug: string, body: string, type = 'knowledge' as CorpusDoc['type']): CorpusDoc => {
-      const path = join(root, `${slug.replace(/[#/]/g, '_')}.md`);
-      writeFileSync(path, body);
-      return makeDoc({ slug, path, body, title: slug.replace(/-/g, ' '), type });
-    };
-    return [
-      mk('alpha-engine', 'The alpha engine handles ranking and scoring. ' + 'ranking detail '.repeat(60)),
-      mk('beta-cache', 'The beta cache stores content hashes. ' + 'cache detail '.repeat(60)),
-      mk('changelog#2026-01-01-x-1', 'alpha engine ranking pointer entry. ', 'changelog'),
-    ];
-  }
-
-  it('stopword-only query does not crash; returns dense-driven or empty results', async () => {
-    const corpus = corpusOnDisk();
-    const hits = await hybridSearch('the and of', corpus, root, 5);
-    expect(Array.isArray(hits)).toBe(true);
-    // Whatever comes back is well-formed and rank-sorted.
-    for (let i = 1; i < hits.length; i++) {
-      expect(hits[i - 1].rankScore).toBeGreaterThanOrEqual(hits[i].rankScore);
-    }
-  });
-
-  it('respects topK and sorts by rankScore descending', async () => {
-    const corpus = corpusOnDisk();
-    const hits = await hybridSearch('alpha engine ranking cache', corpus, root, 2);
-    expect(hits.length).toBeLessThanOrEqual(2);
-    for (let i = 1; i < hits.length; i++) {
-      expect(hits[i - 1].rankScore).toBeGreaterThanOrEqual(hits[i].rankScore);
-    }
-  });
-
-  it('changelog docs can still surface via the BM25 channel in hybrid mode', async () => {
-    const corpus = corpusOnDisk();
-    const hits = await hybridSearch('alpha engine ranking pointer entry', corpus, root, 10);
-    const types = hits.map((h) => h.doc.type);
-    expect(types).toContain('changelog'); // dense excluded it; BM25 kept it
-  });
-
-  it('pinMargin 0 disables the pin guard', async () => {
-    // Three knowledge docs sharing the query term so RRF has real dense
-    // candidates; dense adversarially buries BM25's decisive winner at rank 3.
-    const mk = (slug: string, body: string): CorpusDoc => {
-      const path = join(root, `${slug}.md`);
-      writeFileSync(path, body);
-      return makeDoc({ slug, path, body, title: slug.replace(/-/g, ' ') });
-    };
-    const corpus = [
-      mk('alpha-engine', 'The alpha engine handles ranking and scoring. ' + 'ranking detail '.repeat(60)),
-      mk('delta-notes', 'Notes mentioning ranking once. ' + 'delta filler '.repeat(60)),
-      mk('epsilon-notes', 'Other notes mentioning ranking once. ' + 'epsilon filler '.repeat(60)),
-    ];
-    const vecFor = (text: string): Float32Array => {
-      if (text.includes('alpha')) return new Float32Array([0, 0, 1, 0]);
-      if (text.includes('delta')) return new Float32Array([1, 0, 0, 0]);
-      return new Float32Array([0.9950372, 0.0995037, 0, 0]); // epsilon ≈ query
-    };
-    vi.mocked(embedPassages).mockImplementation(async (texts: string[]) => texts.map(vecFor));
-    vi.mocked(embedQuery).mockResolvedValue(new Float32Array([1, 0, 0, 0])); // far from alpha
-
-    const { bm25Search, docKey } = await import('../../src/lib/recall.js');
-    const query = 'alpha engine ranking';
-    const bm25 = bm25Search(query, corpus, 10);
-    expect(docKey(bm25[0].doc)).toBe('knowledge/alpha-engine');
-    expect(bm25[0].rankScore / bm25[1].rankScore).toBeGreaterThanOrEqual(1.35); // pin-eligible
-
-    const pinned = await hybridSearch(query, corpus, root, 10);
-    const unpinned = await hybridSearch(query, corpus, root, 10, { pinMargin: 0 });
-    expect(docKey(pinned[0].doc)).toBe('knowledge/alpha-engine');
-    expect(docKey(unpinned[0].doc)).not.toBe('knowledge/alpha-engine');
-  });
-
-  it('cold cache + unavailable passage embedder falls back to BM25 order', async () => {
-    const corpus = corpusOnDisk();
-    vi.mocked(embedPassages).mockResolvedValue(null); // refresh returns null
-    const { bm25Search, docKey } = await import('../../src/lib/recall.js');
-    const bm25 = bm25Search('alpha engine ranking', corpus, 10);
-    const hybrid = await hybridSearch('alpha engine ranking', corpus, root, 10);
-    expect(hybrid.map((h) => docKey(h.doc))).toEqual(bm25.map((h) => docKey(h.doc)));
-  });
-});

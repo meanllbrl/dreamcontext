@@ -383,7 +383,7 @@ describe('check receipts', () => {
     let err: string[];
     const deps = (): BuilderDeps => ({
       cwd: () => repo, print: (l) => out.push(l), printErr: (l) => err.push(l), ps: () => '', kill: () => {},
-      heavySlotDir: () => slots, heavyLimit: async () => 2, machineBusy: () => false,
+      heavySlotDir: () => slots, heavyLimit: async () => 2,
     });
     const runs = () => (existsSync(join(root, 'runs.txt')) ? readFileSync(join(root, 'runs.txt'), 'utf-8').split('\n').filter(Boolean).length : 0);
     beforeEach(() => { slots = join(root, 'slots'); out = []; err = []; });

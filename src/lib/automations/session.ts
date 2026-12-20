@@ -1,5 +1,5 @@
 /**
- * Automations — reading back the claude session a run actually had.
+ * Automations — reading back the session a run actually had.
  *
  * A scheduled run produces a polished output document, which is what it was
  * asked for and is NOT what you need when it does something surprising: the
@@ -16,6 +16,11 @@
 
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { readAutomationSession } from './session-registry.js';
+import { codexThreadOwnership, findCodexRollout } from '../t3-bridge/codex-threads.js';
+import { isCodexRollout } from '../codex-rollout.js';
+import { parseCodexRolloutHistory } from '../t3-bridge/codex-history.js';
 import { findTranscriptBySessionId } from '../transcript-locate.js';
 import { parseTranscriptHistory, toolCallLabel, type ChatHistoryItem } from '../transcript-history.js';
 import type { AutomationCache, RunEvent } from './types.js';
@@ -49,7 +54,7 @@ export interface ResolvedRunSession {
  */
 export function resolveRunSession(
   cache: AutomationCache | null,
-  opts: { runNumber?: number; home?: string } = {},
+  opts: { runNumber?: number; home?: string; slug?: string; projectRoot?: string } = {},
 ): ResolvedRunSession | null {
   const history = Array.isArray(cache?.history) ? (cache as AutomationCache).history : [];
   if (history.length === 0) return null;
@@ -69,11 +74,21 @@ export function resolveRunSession(
 
   const event = history[index];
   const sessionId = event.sessionId;
+  const home = opts.home ?? homedir();
+  let transcriptPath = sessionId ? findTranscriptBySessionId([sessionId], home) : null;
+  // A synced cache cannot vouch for a local Codex thread. Require the run binding
+  // and the rollout's own project before exposing even its path.
+  if (!transcriptPath && sessionId && opts.slug && opts.projectRoot && readAutomationSession(opts.slug, sessionId, home)) {
+    const codexHome = join(home, '.codex');
+    if (codexThreadOwnership(sessionId, opts.projectRoot, codexHome) === 'owned') {
+      transcriptPath = findCodexRollout(sessionId, codexHome);
+    }
+  }
   return {
     event,
     runNumber: index + 1,
     sessionId,
-    transcriptPath: sessionId ? findTranscriptBySessionId([sessionId], opts.home ?? homedir()) : null,
+    transcriptPath,
   };
 }
 
@@ -88,8 +103,8 @@ export interface SessionDigest {
 
 /** Parse a transcript into the digest the CLI prints and the dashboard renders.
  *  PURE — takes the raw text, so tests never touch a filesystem. */
-export function digestTranscript(raw: string): SessionDigest {
-  const items = parseTranscriptHistory(raw);
+export function digestTranscript(raw: string, codex = false): SessionDigest {
+  const items = codex ? parseCodexRolloutHistory(raw) : parseTranscriptHistory(raw);
   const toolCounts: Record<string, number> = {};
   let toolCalls = 0;
   let toolErrors = 0;
@@ -113,7 +128,7 @@ export function digestTranscript(raw: string): SessionDigest {
 export function readSessionDigest(transcriptPath: string): SessionDigest | null {
   try {
     const raw = readFileSync(transcriptPath, 'utf-8');
-    return digestTranscript(raw.length > MAX_TRANSCRIPT_BYTES ? raw.slice(-MAX_TRANSCRIPT_BYTES) : raw);
+    return digestTranscript(raw.length > MAX_TRANSCRIPT_BYTES ? raw.slice(-MAX_TRANSCRIPT_BYTES) : raw, isCodexRollout(transcriptPath));
   } catch {
     return null;
   }

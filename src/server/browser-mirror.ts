@@ -107,6 +107,34 @@ export interface BrowserMirror {
   newTab: (url: string) => Promise<string | null>;
   /** Closes the tab's page in Chrome (not only our view of it). */
   closeTab: (id: string) => Promise<boolean>;
+  /**
+   * The browser import (plan chrome-cookie-aktar C3): set cookies browser-wide
+   * (`Storage.setCookies`, no page session). NOT an owner op: outside `MIRROR_COMMANDS`, so no
+   * panel route can send it; only on an attach that passed the `--dc-spawn` marker check.
+   */
+  importCookies: (cookies: ReadonlyArray<Record<string, unknown>>) => Promise<boolean>;
+  /** Expire every cookie of `site` (the site or a host under it) in this browser; how many, or null. */
+  expireSiteCookies: (site: string) => Promise<number | null>;
+  /** The attached Chrome's `--user-data-dir`, read at the marker check; null before an attach. */
+  userDataDir: () => string | null;
+}
+
+/** `--user-data-dir=<path>` from a Chrome command line (a path may hold spaces). */
+export function userDataDirOf(commandLine: unknown): string | null {
+  if (typeof commandLine !== 'string') return null;
+  const at = commandLine.indexOf('--user-data-dir=');
+  if (at < 0) return null;
+  let rest = commandLine.slice(at + '--user-data-dir='.length);
+  const next = rest.search(/\s--/);
+  if (next >= 0) rest = rest.slice(0, next);
+  const dir = rest.trim().replace(/^"|"$/g, '');
+  return dir || null;
+}
+
+/** The host is the site or under it; a look-alike is not (`notstripe.com` is not `stripe.com`). */
+function underSite(domain: string, site: string): boolean {
+  const host = domain.replace(/^\./, '').toLowerCase();
+  return host === site || host.endsWith(`.${site}`);
 }
 
 /**
@@ -250,6 +278,8 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
   let disposed = false;
   let attaching = false;
   let socket: CdpSocket | null = null;
+  /** The attached Chrome's command line, kept once the marker check passed. */
+  let commandLine: string | null = null;
   let nextId = 1;
   const pages = new Map<string, PageInfo>();
   /** Most recent last. The page shown is the tail. */
@@ -518,6 +548,7 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
   const reset = (announce: boolean): void => {
     const had = socket !== null;
     socket = null;
+    commandLine = null;
     shown = null;
     pages.clear();
     order = [];
@@ -662,6 +693,7 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
         sock.close();
         return;
       }
+      commandLine = typeof info?.commandLine === 'string' ? info.commandLine : null;
       await call('Target.setDiscoverTargets', { discover: true });
     } finally {
       attaching = false;
@@ -747,5 +779,27 @@ export function createBrowserMirror(opts: BrowserMirrorOptions): BrowserMirror {
       const r = await call('Target.closeTarget', { targetId: id });
       return r?.success === true || r !== null;
     },
+    importCookies: async (cookies) => {
+      if (!socket || !commandLine || cookies.length === 0) return false;
+      return (await call('Storage.setCookies', { cookies })) !== null;
+    },
+    expireSiteCookies: async (site) => {
+      if (!socket || !commandLine) return null;
+      const got = await call('Storage.getCookies', {});
+      if (!got || !Array.isArray(got.cookies)) return null;
+      const doomed = (got.cookies as Array<Record<string, unknown>>)
+        .filter((c) => typeof c.domain === 'string' && typeof c.name === 'string' && underSite(c.domain, site))
+        .map((c) => {
+          const domain = c.domain as string;
+          const path = typeof c.path === 'string' ? c.path : '/';
+          const secure = c.secure === true;
+          const base = { name: c.name, value: '', path, secure, httpOnly: c.httpOnly === true, expires: 1 };
+          // A host-only cookie is matched by its url (a `domain` would make another cookie).
+          return domain.startsWith('.') ? { ...base, domain } : { ...base, url: `${secure ? 'https' : 'http'}://${domain}${path}` };
+        });
+      if (doomed.length === 0) return 0;
+      return (await call('Storage.setCookies', { cookies: doomed })) !== null ? doomed.length : null;
+    },
+    userDataDir: () => userDataDirOf(commandLine),
   };
 }

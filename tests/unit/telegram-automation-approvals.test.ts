@@ -95,6 +95,14 @@ describe('the card', () => {
     expect(text).toContain(AUTO_LINES.footer);
   });
 
+  it('names every place the result goes (the hashed reply and post), and none when it stays on the Mac', () => {
+    const quiet = cardMessages(approvalCardFacts(proj, make()), null)[0];
+    expect(quiet).not.toContain(AUTO_LINES.goesTo);
+    const m = make({ slug: 'new-orders-post', reply: 'telegram', post: ['tg-group:-1001234567890', 'slack:C0123456789'] });
+    const text = unescape(cardMessages(approvalCardFacts(proj, m), null)[0]);
+    expect(text).toContain(`${AUTO_LINES.goesTo}: Mac, ${AUTO_LINES.goesTelegram}, ${AUTO_LINES.goesGroup('-1001234567890')}, ${AUTO_LINES.goesChannel('C0123456789')}`);
+  });
+
   it('a script too long for one message goes in parts; the parts put back together are the script', () => {
     // Under the 4000-character script limit, over one message once escaped beside the facts.
     const long = Array.from({ length: 80 }, (_, i) => `test -s "o/${i}.csv" && echo "<${i}> & more"`).join('\n');

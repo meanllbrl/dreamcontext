@@ -12,6 +12,7 @@ import {
   outcomeScope,
   outcomeApprovalGaps,
   approvalRecordLines,
+  emptyApprovalFields,
   HANDOFF_FIELDS,
 } from '../../src/lib/handoff-readiness.js';
 
@@ -139,6 +140,27 @@ describe("outcome approval — a UX/UI plan needs the owner's recorded yes", () 
       'Owner-approved outcome: the orb in the working pills and the Super line, as drawn on the approval card (2026-11-26, "Approve: bring the orb").',
       'Approved drawing: _dream_context/tmp/super/orb/once-sonra.png (videos once-sonra-light.mp4).',
     ]);
+  });
+
+  it('a record field wrapped onto continuation lines is read whole, an empty one is reported', () => {
+    const wrapped = '# P\nUX/UI change: ui\nOwner-approved outcome: Mac sheet with a Telefon row,\n  the phone page as drawn (owner picked A).\nApproved drawing: `docs/a.html`\n  (+ `.png`)\n\n## Problem\ntext';
+    expect(approvalRecordLines(wrapped)).toEqual([
+      'UX/UI change: ui',
+      'Owner-approved outcome: Mac sheet with a Telefon row, the phone page as drawn (owner picked A).',
+      'Approved drawing: `docs/a.html` (+ `.png`)',
+    ]);
+    expect(emptyApprovalFields('Owner-approved outcome:\n\n## Problem')).toEqual(['Owner-approved outcome']);
+    expect(emptyApprovalFields(wrapped)).toEqual([]);
+    // A one-word scope never swallows the prose line under it (reviewer Major).
+    expect(outcomeScope('UX/UI change: none\nUI and UX stay as they are; only the CLI changes.').scope).toBe('none');
+    expect(approvalRecordLines('UX/UI change: ux\nUI unchanged, only the flow.')).toEqual(['UX/UI change: ux']);
+    // A value written as the list right under a bare label is that label's value (reviewer Major).
+    expect(emptyApprovalFields('Approved drawing:\n- `docs/a.html`\n- `docs/b.html`')).toEqual([]);
+    expect(approvalRecordLines('Approved drawing:\n- docs/a.html\n- docs/b.html')).toEqual(['Approved drawing: docs/a.html docs/b.html']);
+    // A value that merely ends in a colon is a value, not an empty field (reviewer Major 1).
+    expect(emptyApprovalFields('Owner-approved outcome: on 26 Nov he approved:\n- the orb\n- the row')).toEqual([]);
+    expect(emptyApprovalFields('Approved drawing: docs/a.html\nFiles:')).toEqual([]);
+    expect(emptyApprovalFields('- **Approved drawing:** \n\n## x')).toEqual(['Approved drawing']);
   });
 
   it('a drawing path followed by prose punctuation is read without it (a1.html, a2.html …)', () => {

@@ -29,7 +29,7 @@ of iterating.
 - "subagent-driven development" / "SDD"
 - A non-trivial feature or fix the user wants executed with planning + review + validation rigor.
 
-**Do NOT use it for**: trivial one-file edits, quick questions, or work where a single
+**Not for**: trivial one-file edits, quick questions, or work where a single
 implementer pass is obviously enough. Orchestration spends real tokens. Match the
 machinery to the size of the goal — the tier router below exists precisely so a small
 goal doesn't pay large-goal ceremony. If the goal is small, say so and just do it.
@@ -112,8 +112,7 @@ Builders are spawned and driven via the `claude` CLI, not the Agent tool:
 
    **The permission flags are not optional.** A headless `-p` session has no interactive
    permission prompt: an implementer forked without them stalls at its first Write with a
-   "please approve" final message and ZERO files changed (observed 2026-07-18 calendar
-   run — cost a wasted spawn + an extra resume round). Builders that must write always
+   "please approve" final message and ZERO files changed. Builders that must write always
    get `--permission-mode acceptEdits --allowedTools "Write" "Edit" "Bash"` at fork time.
    The planner and its revision resumes stay read-only — never give them write flags.
 
@@ -138,8 +137,6 @@ Builders are spawned and driven via the `claude` CLI, not the Agent tool:
    reviewing, or updating the registry. A confident report plus an empty diff means the
    session never actually built — permission stall, role drift back to planner, or a
    silent error. Resume or re-fork it; never let the report stand in for the work.
-   (Both failure modes are real: the 2026-07-18 permission stall and the earlier 7-lane
-   role-binding drift were each caught exactly this way.)
 
 6. **Check the report sentinel every time a builder exits.** A finished implementer's
    final message opens with `## <TaskId> report` (the builder brief requires it).
@@ -157,8 +154,6 @@ Builders are spawned and driven via the `claude` CLI, not the Agent tool:
        --permission-mode acceptEdits --allowedTools "Write" "Edit" "Bash" \
        --output-format json --model opus --effort medium < /dev/null > "$RUN/<TaskId>-r<N+1>.json"
      ```
-     A resume without the permission flags stalls at its first Bash call, exactly like
-     the fork described in rule 3.
    - **`stopped`**: the run itself errored. A usage limit is a pause: resume the same
      session once the limit resets. Max turns: resume as for `unfinished`. Anything else:
      read the detail and decide.
@@ -197,21 +192,13 @@ impl-<taskId>:  <session_id>          # one line per implementer, forked from pl
 Any later session can resume a builder by looking up its id here — this is what makes
 a v2 goal recoverable across separate orchestrator sessions.
 
-## Commitment ritual (do this FIRST — non-negotiable)
+## Tracking the run
 
-Before dispatching anything, **YOU MUST**:
-
-1. **Announce**: restate the goal back to the user in one sentence, and say "I'm running
-   the goal-skill v2 orchestration."
-2. **Create a TodoWrite list** with the phases (tier-appropriate — see router below) as
-   items. This is your accountability mechanism — a phase is not done until its exit
-   gate passes.
-3. **Track convergence rounds in TodoWrite**, not a fixed cap. For each loop, the todo
-   text carries the live state, e.g. `Phase 2: plan review (round 2 — new findings,
-   resuming planner)`. This makes the loop externally observable so you cannot silently
-   loop forever or stop early.
-
-Skipping the ritual is the first step toward abandoning the loops. Don't.
+Restate the goal to the user in one sentence, then keep the phases (tier-appropriate — see
+router below) as TodoWrite items; a phase is not done until its exit gate passes. Each
+loop's todo text carries its live state, e.g. `Phase 2: plan review (round 2 — new findings,
+resuming planner)`, so the loop is externally observable and cannot silently run forever or
+stop early.
 
 ## Tier router (inline, before Phase 1)
 
@@ -223,7 +210,7 @@ of the goal rather than an existing diff:
 |---|---|
 | **S** — trivial/small, single file or two | Skip plan review entirely. No dependency map. One serial implementer. |
 | **M** — moderate, several files, one clear owner per file | 1 plan-review lens (critic). Dependency map only if more than one file-owning task exists. |
-| **L** — large, cross-cutting, or many files | 2 plan-review lenses in parallel: critic, plus security on a hot path or edge-cases otherwise. Full dependency map required. |
+| **L** — large, cross-cutting, or many files | Plan review as Phase 2 sets it: the critic, plus security on a hot path or edge-cases otherwise when the plan carries risk. Full dependency map required. |
 
 **Hot-path override:** if the goal touches **auth, crypto, env/secrets, or database
 migrations**, force tier **L** regardless of estimated size. These surfaces don't get
@@ -254,7 +241,9 @@ flowchart TD
     P1 --> P2{Phase 2 — plan-reviewers, clean, parallel: all SOLID?}
     P2 -->|plan status: revise or redesign| R1[RESUME planner with plan status: whole rewrite by class]
     R1 --> P1
-    P2 -->|plan status: stop class, budget 8 per plan, or churn| ESC1[STOP CARD to the owner: Daralt / Böl / Devam — do NOT proceed]
+    P2 -->|plan status: settle, 3 rounds used| ST[RESUME planner: decide each open finding, write Settled after review, plan settle]
+    ST --> P3
+    P2 -->|plan status: stop class or churn, after Devam| ESC1[STOP CARD to the owner: Daralt / Böl / Devam — do NOT proceed]
     P2 -->|plan status: done| P3[Phase 3 — plan link + criteria + session registry into the task]
     P3 --> P4[Phase 4 — implementers FORK from the planner: ONE for EXECUTION lead, one per lane for fan-out]
     P4 --> GATE{wave gate, orchestrator once: type-checks + the wave's tests}
@@ -268,7 +257,7 @@ flowchart TD
     R3 --> P4
     P5 -->|FAIL, same findings repeat| RF2[re-fork the implementer fresh]
     RF2 --> P4
-    P5 -->|still stuck, or valve at 8 rounds| ESC2[ESCALATE to user — do NOT proceed]
+    P5 -->|stop: a class in its 3rd counted round| ESC2[ESCALATE to user — do NOT proceed]
     P5 -->|PASS| P6{Phase 6 — validation by the agreed method: a command run once by you, or goal-validator for manual/browser: PASS?}
     P6 -->|FAIL| R4[RESUME the owning implementer]
     R4 --> P4
@@ -289,9 +278,8 @@ need up front, then go hands-off until the final report:
 4. If the project has **roadmap objectives** (`_dream_context/core/objectives/`
    non-empty), ask which objective(s) this goal serves, unless it's obvious.
 
-Capture all answers in TodoWrite — they are written into the task in Phase 3. **Never
-skip this question.** A goal with no agreed validation method cannot be "reached" —
-you'd be grading your own homework.
+Capture all answers in TodoWrite — they are written into the task in Phase 3. A goal with
+no agreed validation method cannot be "reached" — you'd be grading your own homework.
 
 If you are running fully autonomously with no user available, default the validation
 method to "the tests related to the change pass (`dreamcontext builder test --related`) plus tsc and a build" (the full suite belongs to the release cut, not to a goal),
@@ -336,6 +324,16 @@ Safety rules the planner must apply when building the map:
   cost. A reviewer flags a line that does not fit the work as Major.
 - **Lanes are the truly disjoint file groups** of a wave, with no fixed count. The map
   exists only for M/L tiers — S is one serial implement, no map.
+- **Split only where it pays** (2026-12-06: Acme's calendar redesign split into W1-W7 and
+  then 9 sub-waves, each closing on e2e, a 25-state pixel gate, screenshots and a reviewer;
+  52% of its 14.5 active hours went to proving). A new wave only where a real dependency
+  forces an order; a new child only where one session cannot hold the work (big jobs handed
+  off to a fresh session 26 times, 2026-12-05) or parts run at the same time on a pinned
+  contract. Work one session can build stays ONE wave and ONE child, whatever areas it
+  crosses. A wave closes on its type-check and its own tests; whole-screen and regression
+  gates (pixel or visual equality, e2e suites, screenshot sets, cross-branch merge checks) and
+  the reviewer run ONCE, at the end of the build. Risk work (money, auth and security,
+  secrets, data migrations, outbound messages) keeps its own heavy path.
 - **A wave is a level of the dependency graph, not a step number.** Each wave names the
   waves it waits for (`W3 (after W1)`); its level is one more than the highest of those. A
   wave that uses only names a contract pins (a route, a type, a field) waits for the wave
@@ -366,12 +364,15 @@ here from Phase 3), so the plan names it from round 1:
 
 ```bash
 dreamcontext tasks create "<sentence-style goal name>" -p high -w "<why>"
-dreamcontext plan open <plan> --task <slug> --goal "<one sentence>" --lenses critic,<security|edge-cases>
+dreamcontext plan open <plan> --task <slug> --goal "<one sentence>" --lenses critic
 ```
 
 The planner writes the plan (at contract level, PLAN_SHAPE_RULES in its brief) to the
-`plan.md` that `plan open` names. Lenses, one fixed pair every round (M and L tiers; S skips
-this phase):
+`plan.md` that `plan open` names. **A plan with no risk in it gets ONE critic (effort medium)
+and ONE round**, then the planner settles what is open (`--lenses critic`). A risk plan
+(money, auth and security, secrets, data migrations, outbound messages, a hot path) opens
+with the pair, `--lenses critic,<security|edge-cases>`, and gets three rounds. Lenses (M and
+L tiers; S skips this phase):
 - **critic** — correctness/assumptions and scope, and (when a dep map exists) whether the
   map itself is safe: contracts pinned, no same-file tasks in the same wave, waves acyclic,
   a wave that could merge, an `EXECUTION:` line that fits the work. And what the owner will
@@ -380,7 +381,7 @@ this phase):
 - **security** — on a hot path (auth, crypto, secrets, money, migrations, outbound
   messages).
 - **edge-cases** — otherwise: empty/null, concurrency, partial failure, retries, rollback.
-- **pragmatist** — joins round 1 and the round after an owner addition only: proposes cuts,
+- **pragmatist** — risk plans only; joins round 1 and the round after an owner addition only: proposes cuts,
   deferrals and premise questions for the owner, never blocks. (This reverses commit
   46675642's "no pragmatist in Phase 2" for those two rounds only.)
 
@@ -411,13 +412,22 @@ note, a Minor never costs a round.
 - `redesign <class>` (a class in its 2nd counted round) → the planner moves the fix to the
   layer covering the whole class; the next round opens only when Changes carries
   `redesign: <class> | <the new layer>`.
-- `stop class` (3rd counted round), `stop budget` (**8 rounds per plan, never reset** by an
-  owner addition, a new session or a split) or `stop churn` (after Devam: 3 rounds not falling,
-  a new class each) → **ESCALATE**: ask `plan status`'s stop card as an owner card, recommendation
+- `settle` (**3 rounds per plan, never reset** by an owner addition, a new session or a
+  split; the ceiling reached with findings open) → `--resume` the planner with `plan status`'s
+  output: it decides each open Major itself (fix it in the plan, cut the part carrying it, or
+  keep the plan and say why), writes one `settled: <id> | <decision>`
+  line per id under `## Settled after review`, then `dreamcontext plan settle <plan>` ends the
+  loop. No fourth round and no owner card: a call the planner can make is not his. The settled
+  revision is linked as not re-reviewed, so Phase 5's review reads those parts with care.
+- `stop budget` with a **Critical** open at the ceiling (a Critical never settles on the
+  planner's word), or `stop class` (3rd counted round) or `stop churn` (3 rounds not falling, a
+  new class each) after the owner's Devam lifted the ceiling (with only Majors open the ceiling
+  outranks a class stop on the same round) → **ESCALATE**: ask `plan status`'s stop card as an owner card, recommendation
   first (**Daralt** cut the feature carrying the class; **Böl** cut that part into a follow-up
   task, its findings become criteria, this plan is rewritten and reviewed once more; **Devam**
-  unlimited rounds, a recurring class still stops). Record his pick with `plan decide`; never
-  proceed past a stop, and an open Critical is never dropped.
+  unlimited rounds, a recurring class still stops). The card is the owner's: neither you nor a
+  Super Agent answers it. Record his pick with `plan decide`; never proceed past a stop, and an
+  open Critical is never dropped.
 - `done` (both lenses SOLID, or every open Major owner-accepted; nothing open) → Phase 3. The
   owner saying "stop reviewing, go to ready" is `plan decide <plan> close`, never one more round.
 - An owner addition is priced first (a new trust boundary or outbound surface): a done plan
@@ -469,7 +479,7 @@ that turns out not to fit the work is a broken plan: back to Phase 1/2, or escal
   lane at once on a quiet machine (load check below). Capture each fork's `session_id` into
   the registry under `impl-<taskId>`.
 
-**Every implementer builds to the code standard** — non-negotiable. It is printed inside the
+**Every implementer builds to the code standard.** It is printed inside the
 builder brief and built into the `goal-implementer` agent, so no skill load is needed.
 
 **Builder brief — printed, filled, passed as a file.** Print the template with
@@ -591,8 +601,8 @@ again = the team without a plan: `review-edge-cases` and the `reviewer` on every
 `review-frontend` on the UI files and `review-security` on any auth, secret, env or endpoint
 file. No `review-*` agents in this project? General-purpose agents with the same mandates.
 
-- **`reviewer`** (a small or one-area diff): the existing **`reviewer`** agent (do NOT create a
-  new one), clean context. Tell it the base ref/branch so it runs `git diff` **itself** — do
+- **`reviewer`** (a small or one-area diff): the existing **`reviewer`** agent (not a new
+  one), clean context. Tell it the base ref/branch so it runs `git diff` **itself** — do
   not paste a raw diff into its prompt.
 - **`multi-review`** (a Full tier, a hot path, UI plus another area, or areas it cannot read):
   exactly the team the line names (`review-edge-cases` always, then each named specialist, and
@@ -633,7 +643,7 @@ the **user-chosen validation method** recorded in the task decides who validates
   `dreamcontext builder heavy --`, and log the exact command and its output; when the final
   gate already ran it on this same tree, cite that logged run instead of running it again. The command's
   real output IS the evidence; a judge re-running it adds nothing (measured: the validator
-  agent found 0 product bugs in 35 runs).
+  agent found 0 product bugs in 35 runs). A flaky or skipped check is a FAIL.
 - **Manual, or a browser check**: dispatch **one** `goal-validator` (opus, clean
   context). It drives the real app, proves the result with screenshots and a video of the
   flow, and returns `PASS | FAIL` with evidence.
@@ -662,10 +672,8 @@ goal-skill maintains one live state file **per orchestrator session**:
 concurrent runs in different sessions each get their own file and never clobber each
 other. **The primary surface is the dreamcontext app**: the quest map (above the
 composer in Terminal view, on the live rail in Chat view) + the dock chip render your run
-automatically, via the dashboard server. Nothing to start, nothing to announce. Do NOT
-start the standalone viewer or point the user at localhost unless they explicitly ask
-for a browser view outside the app (then: `node .claude/skills/goal-skill/assets/goal-skill-viewer.cjs` →
-`http://localhost:4747`).
+automatically, via the dashboard server. Nothing to start, nothing to announce. The
+standalone viewer (below) is only for a user who asks for a browser view outside the app.
 
 **The writer is the `dreamcontext goal-live` CLI, never a hand-written JSON file.** It
 keeps the append-only history and lineage arrays for you, stamps your session, writes
@@ -827,9 +835,10 @@ Standalone viewer and demo:
 ## Convergence rules (how the loops end)
 
 - **The plan loop (Phase 2) converges on classes, computed by the ledger.** `plan status`
-  decides: revise, redesign (a class in its 2nd counted round), or stop (a class in its 3rd,
-  the budget of **8 rounds per plan, never reset**, or churn after Devam) with an owner stop
-  card; `plan packet` refuses the next round while a stop stands. Only a Critical or Major
+  decides: revise, redesign (a class in its 2nd counted round), settle (the ceiling of **1
+  round for a plan with no risk, 3 rounds for a risk plan, never reset**: the planner decides what is open and writes it down, no owner
+  card), or stop (a class in its 3rd counted round or churn, after Devam) with an owner stop
+  card; `plan packet` refuses the next round while a stop or the ceiling stands. Only a Critical or Major
   finding is blocking; a Minor never costs a round. Repeats are tracked by id and class,
   never by wording.
 - **The code-review loop (Phase 5)** runs on the same ledger (`builder review`): all judges
@@ -840,41 +849,6 @@ Standalone viewer and demo:
 - Before each loop-back, update the TodoWrite round state so the loop stays externally
   observable.
 - "Reached the goal" is defined by Phase 6 validation passing — nothing else.
-
-## Red Flags — STOP, you're about to break the loop
-
-| Thought | Reality |
-|---|---|
-| "The plan looks fine, I'll skip plan review." | Plan review is mandatory for M/L tiers. You are not the reviewer. Dispatch them. |
-| "The reviewer said NEEDS_WORK, but its finding looks minor to me — proceed." | NEEDS_WORK carries a Critical or Major by the reviewer's ladder, and the verdict is the reviewer's. Resume, re-fork, or escalate — never skip. (Minors alone come back SOLID: that is when you proceed.) |
-| "The plan says lead, but parallel lanes would be faster." | The plan's `EXECUTION:` line decides. Measured on 2-3-lane work, parallel builders were slower and dearer for the same quality. A line that does not fit is a plan fix, not your call. |
-| "I'll just implement it myself, dispatching is overhead." | The orchestrator never writes production code. Fork an implementer. |
-| "Validation is flaky, I'll mark it passed." | A flaky or skipped validation is a FAIL. No PASS without evidence. |
-| "I'll let the implementer review its own work." | Self-review is not review. Use the clean-context `reviewer`. |
-| "I'll skip asking the user how to validate, tests are obviously the way." | Phase 0 is non-negotiable. Validation criteria are the user's call. |
-| "We've resumed this planner 6 times, but I think the next round fixes it." | Repetition is the signal to re-fork, not to keep resuming a session arguing with itself. |
-| "We hit the safety valve — 8 rounds is a lot, let's just ship it." | The valve protects spend; it does not define done. Escalate, don't proceed. |
-| "The owner added something, so the plan's round count starts over." | 8 rounds per plan, never reset by an addition, a new session or a split. `plan status` counts. |
-| "The reviewer's suggested fix looks right, paste it in." | A suggestion is a hypothesis: about a sixth of one long plan's findings came from pasted, unverified fixes. Verify it against the code, fix the class at one layer, rewrite the plan whole. |
-| "The stop card is just a formality, I'll answer Devam for the owner." | The card is the owner's. Neither you nor a Super Agent answers it; record his words with `plan decide`. |
-| "I'll fork a judge so it doesn't have to re-read the diff." | Never fork a judge — inherited framing produces a rubber stamp, not a verdict. |
-| "Two implementers can both touch the task doc, I'll sort it out after." | You are the single writer. Implementers report to you; they never write the map/registry. |
-| "I'll mark it complete because I *think* it's done." | Done is defined by Phase 6 validation passing with evidence — not by your hunch. |
-| "Tests are green, so the screen works." | Green tests on an app that does not open are not evidence. Open it at a phone and a desktop width and read the screenshots. |
-| "The implementer's report says it built everything — on to review." | Reports lie when forks stall (permission gate) or drift (role-binding). `git status` its owned files first; empty diff = nothing happened. |
-| "The builder exited with `success`, so it's done." / "It's been 30 minutes, it must be hung." | `success` only means the turn ended. Ask `dreamcontext builder report`: `unfinished` = it ended with a check in flight or without its report. Resume it once, with the fork's permission flags. |
-| "Let each builder run its own tests, more coverage is safer." | Builder check loops were 40% of builder time, and three suites at once turned green tests red on timeouts. Builders write tests and run none; you run ONE `builder test` per wave and the heavy steps once, at the final gate. |
-| "The integration suite is red, route it to the implementer." | Check the load first (`dreamcontext builder load`). A timeout red under load is the machine, not the code: record the load line, wait for `quiet` (at most 15 min), re-run. |
-
-## Rationalization table
-
-| If you think… | The truth is… | So… |
-|---|---|---|
-| "Reviewers will just rubber-stamp, so why iterate?" | Reviewers that rubber-stamp are mis-prompted. Give them a lens and demand a verdict. | Dispatch with distinct lenses; treat NEEDS_WORK as binding. |
-| "The validation method doesn't matter much." | It's the entire definition of done. Get it wrong and you ship the wrong thing. | Ask in Phase 0; write it into the task. |
-| "Re-implementing after a validation FAIL wastes the work." | Shipping unvalidated work wastes more — it fails in production instead. | Route back to Phase 4, `--resume` the owning implementer, fix the actual failure. |
-| "Escalating after the safety valve looks like I failed." | Escalating at the valve is the disciplined outcome. Silently proceeding is the failure. | Escalate with the specific unresolved findings. |
-| "Resuming keeps failing, but forking fresh feels wasteful." | A session that keeps producing the same failure is anchored on bad framing. | Re-fork once from the planner; that's the designed escape hatch, not waste. |
 
 ## Hard rules
 
@@ -896,8 +870,8 @@ Standalone viewer and demo:
 - **Tell `reviewer` to run `git diff` itself**; don't paste diffs into prompts.
 - **Convergence is by signal, not a fixed round count**, and only Critical/Major findings
   block. New findings → resume;
-  repeated → one re-fork → escalate. This is backstopped by an 8-round safety valve
-  that protects spend and never defines done.
+  repeated → one re-fork → escalate. A class in its 3rd counted round stops for the owner's
+  card; that stop is the brake, never "proceed anyway".
 - **Same file → same lane.** Wave-parallel implementers never share a file.
 - **Full code review runs once**, after the last wave — per-wave gates are the
   type-checks + the wave's tests, run once by the orchestrator, never by each builder.
@@ -912,13 +886,12 @@ Standalone viewer and demo:
   `depends on` cell marked with a compiled artifact pulls a build forward.
 - **Builders run with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, from a printed brief
   (`goal-live recipe builder-brief`), on the lineage's one identity (`--model opus --effort
-  high`, mechanics rule 3), write their tests and run no checks, and end on `## <TaskId> report`.** `dreamcontext builder report` not
+  medium`, mechanics rule 3), write their tests and run no checks, and end on `## <TaskId> report`.** `dreamcontext builder report` not
   `reported` = one resume with the fork's flags; a second miss = one `builder test` on its
   files, then re-fork once, then escalate.
 - **The plan's `EXECUTION:` line decides**: `lead` = ONE implementer builds the waves in
   order, `fan-out` = one per lane. Lanes are disjoint file groups, no fixed count.
-- **Every implementer builds to the code standard** (inside the builder brief). Non-negotiable.
-- **Feature goals end with integration wiring.** When the goal ships a new feature/subsystem, the plan and the final wave MUST apply the project's `knowledge/patterns/feature-integration-pattern.md` checklist (skill docs, Entity Router, reference section, sleep docs, sub-agent contracts, skill-pack scan) — a feature the skill doesn't describe is invisible to future sessions.
+- **Feature goals end with integration wiring.** When the goal ships a new feature/subsystem, the plan and the final wave apply the project's `knowledge/patterns/feature-integration-pattern.md` checklist (skill docs, Entity Router, reference section, sleep docs, sub-agent contracts, skill-pack scan) — a feature the skill doesn't describe is invisible to future sessions.
 - **Use the `dreamcontext` skill** throughout — the task doc is the source of truth.
 
 ## Relationship to other orchestration surfaces

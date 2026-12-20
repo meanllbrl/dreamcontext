@@ -12,7 +12,7 @@
  * `spawn` is mocked, so no real opener ever runs.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, symlinkSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
@@ -406,5 +406,31 @@ describe('handleAgentGrant — consent for one file outside the project root', (
     }
     const stored = JSON.parse(readFileSync(join(contextRoot, 'state', '.file-grants.json'), 'utf-8'));
     expect(stored.paths).toEqual([target]);
+  });
+});
+
+describe('handleAgentReveal — scope: project (a card\'s "Show in Finder")', () => {
+  const ask = async (path: string) => {
+    const { res, status } = makeRes();
+    await handleAgentReveal(makePost({ path, mode: 'auto', scope: 'project' }), res, {}, contextRoot);
+    return status();
+  };
+
+  it('shows a project file and never opens it', async () => {
+    expect(await ask('shot.png')).toBe(200);
+    expect(lastSpawn().args.join(' ')).not.toBe(join(projectRoot, 'shot.png'));
+  });
+
+  it('refuses a file outside the project', async () => {
+    expect(await ask(join(outsideRoot, 'secret.txt'))).toBe(403);
+    expect(spawnMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses a link, wherever it points', async () => {
+    symlinkSync(join(outsideRoot, 'secret.txt'), join(projectRoot, 'link.txt'));
+    symlinkSync(join(projectRoot, 'notes.md'), join(projectRoot, 'inner.md'));
+    expect(await ask('link.txt')).toBe(403);
+    expect(await ask('inner.md')).toBe(403);
+    expect(spawnMock).not.toHaveBeenCalled();
   });
 });

@@ -13,27 +13,8 @@ alwaysApply: false
 You are orchestrating a **multi-reviewer team**: a small cast of niche specialist
 sub-agents that each review the diff from a single angle. **You** read the full
 specialist reports, dedupe findings, and produce the final report directly.
-Specialists run **in parallel**.
-
-This skill is distinct from the existing single-reviewer `reviewer` agent and the
-pre-implementation `three-reviewer-parallel-mandates-pattern` knowledge entry:
-
-- **Use `reviewer` agent** for tiny diffs (≤10 lines, single domain).
-- **Use three-reviewer parallel-mandates** for **pre-implementation** plan review
-  (critic / pragmatist / security against a draft plan — no code yet).
-- **Use multi-reviewer (this skill)** for **post-implementation** code review of a
-  non-trivial diff that touches multiple domains.
 
 ## When to invoke
-
-Trigger phrases / explicit invocations:
-- `/multi-review` (slash command — primary entry)
-- "multi-reviewer"
-- "review with the team"
-- "review this PR with specialists"
-- "team review"
-- "thorough review of my changes"
-- "review my branch with all the reviewers"
 
 **Use it for**: non-trivial diffs spanning multiple domains (e.g. Cloud Functions
 + frontend + security implications), pre-merge safety on critical paths,
@@ -41,7 +22,7 @@ production-bound changes touching auth/payments/data.
 
 **Do NOT use it for**:
 - Tiny diffs (≤10 lines, one file) — use the existing `reviewer` agent.
-- Plan/spec review (no code written yet) — use `three-reviewer-parallel-mandates`.
+- Plan/spec review (no code written yet) — use the `goal-plan-reviewer` agent.
 - Style/formatting passes — those aren't worth specialist time.
 
 ## Flow (follow this exactly)
@@ -56,7 +37,7 @@ If there are no changes, say so and stop.
 
 ### 1. Dispatch the router
 
-Dispatch **one** `review-router` sub-agent (model sonnet, effort low: it only
+Dispatch **one** `review-router` sub-agent (model opus, effort low: it only
 classifies) with the diff in its prompt. It returns
 a dispatch plan (JSON) with:
 
@@ -83,9 +64,9 @@ a dispatch plan (JSON) with:
 - If `tier == "lite"` → dispatch the named specialists (usually 2–3) in parallel.
 - If `tier == "full"` → dispatch all four specialists in parallel.
 
-**Hot-path override**: any file under `auth/`, `crypto/`, files matching
-`*.env*`, or migration files (`*.sql`, `migrations/**`) forces `security` to be
-in the specialist set regardless of tier.
+**Hot paths always get security**, regardless of tier: the router's hot-path rule
+(auth, crypto, secrets, env files, migrations, endpoints) puts `security` in the set;
+if a plan touching one leaves it out, add it.
 
 ### 2. Dispatch specialists in parallel
 
@@ -94,9 +75,8 @@ effort high, whatever your own effort): `review-security`,
 `review-cloud-functions`, `review-frontend`, `review-edge-cases`. Pass each one only the files in *its* scope from the
 dispatch plan (do not give every specialist every file — niche is the point).
 
-Each specialist returns a full report (bounded, greptile-style markdown ≤1000
-words) with an executive summary up top. You read the full reports to
-synthesize the final report in step 3.
+Each specialist returns a full report in the `REVIEWER_SHARED.md` §4 shape, with an
+executive summary up top.
 
 ### 3. Synthesize the final report
 
@@ -152,7 +132,8 @@ skills, drop it. Note all drops in **Coordinator notes** so the user can verify.
 Report ≤2000 words total.
 
 If the user wants to act on findings, follow up by editing the relevant files
-(do not auto-fix without confirmation on Critical findings).
+(do not auto-fix without confirmation on Critical findings). After the fixes, the
+`reviewer` agent can be the final merge gate.
 
 ## Inside a Develop or goal-skill run
 
@@ -176,28 +157,6 @@ names the team: `review-edge-cases` always, then each specialist the plan names,
 
 ## Hard rules
 
-- **You read full specialist reports and synthesize yourself.** No coordinator
-  sub-agent — you have full context and produce the final report directly.
-- **Specialists run in parallel** in a single message with multiple Agent calls.
-  Sequential dispatch defeats the architecture.
-- **The router is mandatory** for tier ≥ lite. Skipping it means every specialist
-  sees every file, which is exactly the noise this design eliminates.
-- **Hot paths always get security**, regardless of tier.
 - **Use `dreamcontext` skill** to look up the active task before starting — the
   review is scoped to what the task actually asked for, not a generic "things I'd
   prefer."
-
-## Slash command wiring
-
-The `/multi-review` command (configured in `.claude/settings.json` or wherever
-slash commands are registered) invokes this skill. Skill-based fallback triggers
-on the natural-language phrases listed in **When to invoke**.
-
-## Relationship to other review surfaces
-
-| Surface | When | This skill's relationship |
-|---|---|---|
-| `reviewer` agent (built-in, single) | Tiny diffs, final go/no-go gate | Standalone. Multi-reviewer can hand off to it for the final merge gate after fixes. |
-| `greptile-style-review` skill | Generalist single-pass review | Becomes the **output spec** all specialists conform to (severity tags, format). |
-| `three-reviewer-parallel-mandates-pattern` (knowledge) | Pre-implementation plan review | Different stage. Multi-reviewer is post-implementation. |
-| `sub-agent-iterative-reviewer-pattern` | Single holistic post-impl review | Superseded by multi-reviewer for non-trivial diffs; still fine for tiny ones. |

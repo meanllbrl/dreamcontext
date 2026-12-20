@@ -7,8 +7,8 @@
  *
  * Mirrors the desktop shell's search (`desktop/src-tauri/src/node_runtime.rs`).
  */
-import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { execFile, execFileSync } from 'node:child_process';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -60,12 +60,64 @@ export interface NodeSearch {
   readonly probe?: (path: string) => string | null;
 }
 
+/** `<node> --version` per binary, kept while the file is the same (its size and mtime). */
+const probed = new Map<string, { stamp: string; answer: string | null }>();
+
 function probeVersion(path: string): string | null {
+  // A Node's version changes only when its file does: the synchronous start (100-300 ms of the
+  // server's only thread under load, once a minute per candidate on a Mac whose Node is older
+  // than the floor) runs once per binary, not once per search.
+  let stamp = '';
+  try { const st = statSync(path); stamp = `${st.size}:${st.mtimeMs}`; } catch { return null; }
+  const had = probed.get(path);
+  if (had && had.stamp === stamp) return had.answer;
+  let answer: string | null;
   try {
-    return execFileSync(path, ['--version'], { encoding: 'utf-8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] });
+    answer = execFileSync(path, ['--version'], { encoding: 'utf-8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] });
   } catch {
-    return null;
+    answer = null;
   }
+  // A failed start (a timeout under load) is asked again next time, never remembered.
+  if (answer === null) return null;
+  if (probed.size > 64) probed.clear();
+  probed.set(path, { stamp, answer });
+  return answer;
+}
+
+/**
+ * {@link probeVersion}'s memory filled without blocking the event loop: the server asks this once
+ * at start, so the first `/api/agent/tools` or capabilities poll finds every candidate's answer
+ * and the synchronous start never runs on the request thread.
+ */
+export async function warmBridgeNodeProbes(o: Pick<NodeSearch, 'home' | 'env' | 'version'> = {}): Promise<void> {
+  const running = parseNodeVersion(o.version ?? process.version);
+  if (running && meetsBridgeFloor(running)) return;
+  for (const path of bridgeNodeCandidates(o.home ?? homedir(), o.env ?? process.env)) {
+    let stamp = '';
+    try { const st = statSync(path); stamp = `${st.size}:${st.mtimeMs}`; } catch { continue; }
+    if (probed.get(path)?.stamp === stamp) continue;
+    const answer = await new Promise<string | null>((resolve) => {
+      execFile(path, ['--version'], { encoding: 'utf-8', timeout: 10_000 }, (err, stdout) => resolve(err ? null : String(stdout)));
+    });
+    if (answer === null) continue;
+    if (probed.size > 64) probed.clear();
+    probed.set(path, { stamp, answer });
+    const version = parseNodeVersion(answer);
+    if (version && meetsBridgeFloor(version)) return;
+  }
+}
+
+function bridgeNodeCandidates(home: string, env: NodeJS.ProcessEnv): string[] {
+  return [
+    env.DREAMCONTEXT_NODE ?? '',
+    join(home, '.dreamcontext', 'node', 'current', 'bin', 'node'),
+    ...versionManagerNodes(home, env.NVM_DIR),
+    join(home, '.volta', 'bin', 'node'),
+    '/opt/homebrew/opt/node@24/bin/node',
+    '/opt/homebrew/opt/node@22/bin/node',
+    '/opt/homebrew/bin/node',
+    '/usr/local/bin/node',
+  ].filter(Boolean);
 }
 
 /** A Node at the floor for a bridge child, or null. The running Node wins: no second search. */
@@ -75,16 +127,7 @@ export function findBridgeNode(o: NodeSearch = {}): string | null {
   if (running && meetsBridgeFloor(running)) return execPath;
   const home = o.home ?? homedir();
   const env = o.env ?? process.env;
-  const candidates = [
-    env.DREAMCONTEXT_NODE ?? '',
-    join(home, '.dreamcontext', 'node', 'current', 'bin', 'node'),
-    ...versionManagerNodes(home, env.NVM_DIR),
-    join(home, '.volta', 'bin', 'node'),
-    '/opt/homebrew/opt/node@24/bin/node',
-    '/opt/homebrew/opt/node@22/bin/node',
-    '/opt/homebrew/bin/node',
-    '/usr/local/bin/node',
-  ];
+  const candidates = bridgeNodeCandidates(home, env);
   const probe = o.probe ?? probeVersion;
   for (const path of candidates) {
     if (!path || !existsSync(path)) continue;
@@ -105,6 +148,7 @@ export function bridgeNode(now: number = Date.now()): string | null {
 
 export function resetBridgeNodeCache(): void {
   cached = null;
+  probed.clear();
 }
 
 /** What a pane says when no Node at the floor exists. */

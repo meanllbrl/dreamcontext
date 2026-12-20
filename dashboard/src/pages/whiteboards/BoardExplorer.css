@@ -397,6 +397,7 @@
 .wbx-confirm { padding: var(--space-2); }
 .wbx-confirm p { margin: 0 0 var(--space-2); line-height: var(--line-height-relaxed); }
 .wbx-confirm-actions { display: flex; gap: var(--space-1); }
+.wbx-confirm p.wbx-confirm-warn { color: var(--color-error-ink); font-size: var(--font-size-xs); }
 
 @media (prefers-reduced-motion: reduce) {
   .wbx-twisty, .wbx-row, .wbx-icon { transition: none; }

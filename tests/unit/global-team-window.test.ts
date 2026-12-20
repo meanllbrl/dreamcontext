@@ -42,7 +42,8 @@ describe('the Global team window', () => {
   });
 
   it('is never the window\'s active vault: the project instances stand down while it is shown', () => {
-    expect(chrome).toContain('isActive={p.vault === activeVault && !globalShown}');
+    // The Threads window (2649a1c78) stands the projects down the same way.
+    expect(chrome).toContain('isActive={p.vault === activeVault && !globalShown && !threadsShown}');
     expect(chrome).not.toMatch(/setActiveState\(GLOBAL_TEAM_VAULT\)|activate\(GLOBAL_TEAM_VAULT\)/);
     expect(chrome).toContain('<GlobalTeamInstance shown={globalShown} nonce={globalNonce} onExit={leaveGlobalTeam} />');
   });
@@ -68,7 +69,8 @@ describe('the Global team window', () => {
   it('a project\'s Team pressed with the Global window in front waits for that project (never the Global bridge)', () => {
     const at = chrome.indexOf('const manageMembers = useCallback');
     const body = chrome.slice(at, chrome.indexOf('}, [activate, addTab, consumeManage, openGlobalTeam]);', at));
-    expect(body).toMatch(/const fromGlobal = globalShownRef\.current;\s*setGlobalShown\(false\);/);
+    // The Threads window (2649a1c78) is a second overlay the request waits behind the same way.
+    expect(body).toMatch(/const fromGlobal = globalShownRef\.current \|\| threadsShownRef\.current;\s*setGlobalShown\(false\);\s*setThreadsShownState\(false\);/);
     expect(body).toMatch(/if \(target === activeRef\.current && !fromGlobal\) \{ requestManageMembers\(ask\); return; \}/);
     expect(chrome).toMatch(/const globalShownRef = useRef\(false\);\s*globalShownRef\.current = globalShown;/);
   });
@@ -122,7 +124,8 @@ describe('the Global team window', () => {
     // The window's answer: a landing again (Decision 8), through the list's one landing function.
     expect(instance).toMatch(/onNoMember: \(\) => \{ seq\.current \+= 1; setFocus\(\{ nonce: seq\.current \}\); \}/);
     // No main Super there, so no first read to ask about (the home refuses it: no 403 in its log).
-    expect(surface).toMatch(/if \(!vault \|\| isMobile \|\| !canSpawn \|\| memberOnly !== null\) return undefined;\s*let live = true;\s*scopedApi\.ownerGet<\{ pending\?: boolean \}>\('\/super\/first-read'\)/);
+    // Nor a phone over Mac mode, and only the app's own window (the owner key) asks (pwa-liquid-glass).
+    expect(surface).toMatch(/if \(!vault \|\| isMobile \|\| isMacPhoneSurface\(\) \|\| !canSpawn \|\| memberOnly !== null\) return undefined;\s*let live = true;(?:\s*\/\/[^\n]*)*\s*void ownerKey\(\)\.then\(\(key\) => \{\s*if \(!key \|\| !live\) return;\s*scopedApi\.ownerGet<\{ pending\?: boolean \}>\('\/super\/first-read'\)/);
   });
 
   it('the stage clips but can never be scrolled sideways (a focus scroll cut the chat head)', () => {

@@ -11,7 +11,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { liveLabel, nowStep, stepChanges, stepFailed, stepsDuration, turnClock } from '../../dashboard/src/components/sleepy/super/superSteps.js';
-import { segmentToolRuns } from '../../dashboard/src/components/sleepy/chat/chatEntities.js';
+import { answerStandsInForRun, segmentToolRuns } from '../../dashboard/src/components/sleepy/chat/chatEntities.js';
 
 const src = (rel: string) => readFileSync(fileURLToPath(new URL(`../../${rel}`, import.meta.url)), 'utf8');
 const bash = (id: string, command: string, status: 'running' | 'done' | 'error' = 'done', result?: string) =>
@@ -101,7 +101,16 @@ describe('the quiet steps line', () => {
     // Landed only: never the accruing tail, never a run with a step still running.
     expect(pane).toMatch(/seg\.kind !== 'run' \|\| accruing\(i\) \|\| seg\.items\.some\(\(it\) => it\.kind === 'tool' && it\.status === 'running'\)\) return;/);
     // The next VISIBLE thing must be the answer text; otherwise the chip stays.
-    expect(pane).toContain("if (!next || next.kind !== 'single' || next.item.kind !== 'text' || !next.item.text?.trim() || doneRepeats.has(next.item.id)) return;");
+    expect(pane).toContain("if (!next || next.kind !== 'single' || next.item.kind !== 'text' || !answerStandsInForRun(next.item) || doneRepeats.has(next.item.id)) return;");
+    // An open answer stands in before its first character (its row is drawn already), so the
+    // line and the row swap in one commit; a finished one needs something to show.
+    expect(answerStandsInForRun({ text: '', done: false })).toBe(true);
+    expect(answerStandsInForRun({ text: ' \n', done: false })).toBe(true);
+    expect(answerStandsInForRun({ text: 'Done.', done: true })).toBe(true);
+    expect(answerStandsInForRun({ text: 'Done.' })).toBe(true);
+    expect(answerStandsInForRun({ text: ' \n', done: true })).toBe(false);
+    expect(answerStandsInForRun({ text: '', done: true })).toBe(false);
+    expect(answerStandsInForRun({ text: '' })).toBe(false);
     // The run holding the live browser is never put away.
     expect(pane).toContain('if (browserHostToolId && seg.items.some((it) => it.id === browserHostToolId)) return;');
     expect(pane).toContain('hidden={hostedRuns.has(runKeyOf(seg.items))}');

@@ -89,6 +89,18 @@ export function credentialOriginOk(u: URL): boolean {
   return u.protocol === 'https:' || isLoopbackHost(u.hostname);
 }
 
+/** The login the card names for this URL, or null: only its own staging/preview origin, https or loopback. */
+export function credentialsFor(url: URL, card: OpsCard | null, env: NodeJS.ProcessEnv): { username: string; password: string; origin: string } | null {
+  if (!card?.auth_env || !credentialOriginOk(url)) return null;
+  const origins = [card.staging_url, card.preview_url].filter((u): u is string => !!u).map((u) => new URL(u).origin);
+  if (!origins.includes(url.origin)) return null;
+  const user = card.auth_env.find((n) => /_(?:USER|USERNAME|LOGIN)$/.test(n));
+  const pass = card.auth_env.find((n) => /_(?:PASS|PASSWORD)$/.test(n));
+  const username = user ? env[user] : undefined;
+  const password = pass ? env[pass] : undefined;
+  return username && password ? { username, password, origin: url.origin } : null;
+}
+
 const git = (cwd: string, args: string[]): string =>
   execFileSync('git', args, { cwd, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 

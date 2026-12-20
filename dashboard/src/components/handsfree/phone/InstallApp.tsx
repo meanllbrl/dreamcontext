@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 import { usePhoneLink } from './phoneState';
+import './phoneFoot.css';
 
 /** Chrome's install offer (not in the DOM typings). */
 interface InstallPromptEvent extends Event {

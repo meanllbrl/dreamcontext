@@ -295,14 +295,42 @@ describe('through the real spawn (agent-chat.ts)', () => {
     expect(handle!.sendServerTurn(TURN)).toBe(false);
   });
 
-  it('a plain chat: no binding, not crew, no crew handle', () => {
+  it('a plain chat: no binding, not crew; it still has a crew handle, so a Super that ADOPTS it while it runs can reach it', async () => {
+    const PLAIN = '22222222-2222-4333-8444-555555555555';
     const ws = new FakeWs();
     startChatSession(ws as unknown as import('ws').WebSocket, project, {
-      bypass: false, sessionId: '22222222-2222-4333-8444-555555555555', resumeId: '', model: '', effort: '', initialPrompt: '', deferPrompt: false,
+      bypass: false, sessionId: PLAIN, resumeId: '', model: '', effort: '', initialPrompt: '', deferPrompt: false,
       account: '', mode: 'basic' as never, vault: 'acme',
     });
+    const { child } = spawned[spawned.length - 1];
     expect(grants.readBinding(4261)).toBeNull();
-    expect(reg.getChat('22222222-2222-4333-8444-555555555555')?.crew).toBeUndefined();
-    expect(reg.crewHandle('22222222-2222-4333-8444-555555555555')).toBeNull();
+    expect(reg.getChat(PLAIN)?.crew).toBeUndefined();
+    // Adopted mid-run (a hand-over, `super adopt`): its Run card's `[ran in chat]` receipt goes in
+    // now through this handle, never only after a restart. Marked for the registry, never his words.
+    const handle = reg.crewHandle(PLAIN);
+    expect(handle).not.toBeNull();
+    expect(handle!.sessionPath?.()).toBeNull();
+    const heard: Array<{ text: string; server: boolean }> = [];
+    const off = reg.onChatUserSent((sid, text, _source, server) => { if (sid === PLAIN) heard.push({ text, server }); });
+    const RECEIPT = '[ran in chat] `echo hi` exit 0';
+    const seen = handle!.sendOwnerReceipt!(RECEIPT, { kind: 'run', id: 'echo' });
+    await vi.waitFor(() => expect(userTexts(child).some((t) => t.includes(RECEIPT))).toBe(true), { timeout: 4000 });
+    await expect(seen).resolves.toBe(true);
+    const TURN = 'The owner allowed exactly this call, once. Run it unchanged, then go on.';
+    expect(handle!.sendServerTurn(TURN)).toBe(true);
+    await vi.waitFor(() => expect(heard.find((h) => h.text === TURN)?.server).toBe(true), { timeout: 4000 });
+    expect(heard.find((h) => h.text === RECEIPT)?.server).toBe(true);
+    off();
+    child.emit('close', 0);
+    expect(reg.crewHandle(PLAIN)).toBeNull();
+  });
+
+  it('an Assistant chat and a card chat get no crew handle (never adopted)', () => {
+    const ID = '33333333-2222-4333-8444-555555555555';
+    startChatSession(new FakeWs() as unknown as import('ws').WebSocket, project, {
+      bypass: false, sessionId: ID, resumeId: '', model: '', effort: '', initialPrompt: '', deferPrompt: false,
+      account: '', mode: 'assistant' as never, vault: 'acme',
+    });
+    expect(reg.crewHandle(ID)).toBeNull();
   });
 });

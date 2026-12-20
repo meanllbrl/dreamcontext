@@ -134,11 +134,13 @@ describe('firstInSession: the long blocks once, then one line (MM-3)', () => {
     const fixed = [SUBAGENT_DISPATCH_REMINDER, CONTEXT_GATE_REMINDER, PATTERN_BANNER_REMINDER].join('\n');
     // 300 → 340 (2026-11-20, hafiza-konu-skill): the gate's one line names skills again, so the skill
     // reminder reaches every turn it fits, not only the session's first.
-    expect(fixed.length).toBeLessThan(340);
+    // 340 → 500 (2026-12-19, talimat-yuku C5): the gate's line replaces the whole multi-line gate on
+    // every turn and carries the read-by-section command (owner rule 7wdrmcbi2l), so it is longer alone.
+    expect(fixed.length).toBeLessThan(500);
     expect(SUBAGENT_DISPATCH_REMINDER).toMatch(/pre-authorized by the user/i);
     expect(SUBAGENT_DISPATCH_REMINDER).toMatch(/nothing ad-hoc/);
     expect(PATTERN_BANNER_REMINDER).toMatch(/update that file/);
-    expect(CONTEXT_GATE_REMINDER).toMatch(/matching sections/);
+    expect(CONTEXT_GATE_REMINDER).toMatch(/--sections/);
     expect(CONTEXT_GATE_REMINDER).toMatch(/skill/);
   });
 });

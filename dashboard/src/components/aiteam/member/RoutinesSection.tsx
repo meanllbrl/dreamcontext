@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useI18n } from '../../../context/I18nContext';
 import { useVault } from '../../../context/VaultContext';
+import { superAgentName } from '../../../lib/agentName';
 import {
   useAutomation, useCreateAgent, useDeleteAgent, useRunAutomation, useSetAutomationEnabled, useUpdateAgent,
   type AutomationDetail,
@@ -10,21 +11,35 @@ import { initialSlotRows, newSlotRow, nextFireWords, slotsFromRows, type SlotRow
 import { openTrainChat } from '../../../lib/automationRunChat';
 import { confirmAction } from '../../../lib/desktop';
 import { SlotRowEditor } from '../../agents/AutomationDialog';
+import { useRoutineTargets } from '../../../api/slack';
+import { rowOf, useTelegramStatus } from '../../../api/telegram';
+import { routinePlaces } from '../../../lib/routinePlaces';
 import type { TeamAutomation } from '../teamModel';
 import { clearDraft, type DraftFields, type DraftTarget } from '../teamDrafts';
 import { agoWords, changedSince } from '../teamWindowModel';
 import { useDraftFailed, useEdit, useSectionForm } from './windowEdit';
 import '../../agents/AutomationDialog.css';
 
-/** A routine's form as kept: name, job, its slot rows as JSON text, Ask me first. */
-export function routineFields(manifest: { title: string; job?: string | null; prompt?: string; schedule?: { slots?: unknown } | null; review?: string }, bound: boolean): DraftFields {
+/** A routine's form as kept: name, job, its slot rows as JSON text, Ask me first, and where its
+ *  result goes (its `post` list as JSON text; slack-uye-botlari C5, drawing d). A member routine
+ *  has no My Telegram of its own: it reaches Telegram through its member's bot (store rule). */
+export function routineFields(manifest: { title: string; job?: string | null; prompt?: string; schedule?: { slots?: unknown } | null; review?: string; post?: string[] }, bound: boolean): DraftFields {
   const rows = initialSlotRows(manifest.schedule?.slots as never, undefined, new Date());
   return {
     title: manifest.title,
     job: bound ? manifest.job ?? '' : manifest.prompt ?? '',
     rows: JSON.stringify(rows),
     review: manifest.review !== 'off',
+    post: JSON.stringify(manifest.post ?? []),
   };
+}
+
+/** The `post` list a form holds. */
+export function postOfFields(values: DraftFields | null | undefined): string[] {
+  try {
+    const v = JSON.parse(String(values?.post ?? '[]'));
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch { return []; }
 }
 
 /** The schedule a form's rows mean, as saved (no row ids, no date-dependent editor defaults). */
@@ -101,7 +116,7 @@ function RoutineInline({ slug, name, routine, own, readOnly, onToast }: {
   onToast(msg: string): void;
 }) {
   const { t } = useI18n();
-  const { bus } = useVault();
+  const { bus, vault } = useVault();
   const qc = useQueryClient();
   const edit = useEdit();
   const target: DraftTarget = { slug, section: 'routines', routine: routine?.slug ?? 'new' };
@@ -138,6 +153,17 @@ function RoutineInline({ slug, name, routine, own, readOnly, onToast }: {
   const slotRows = values ? rowsOf(values) : [];
   const parsed = slotsFromRows(slotRows);
   const whenTouched = kept?.whenTouched === true;
+  // Where the result goes (drawing d): an existing scheduled routine only. Its Slack channels are
+  // the ones THIS member's own app is in; its groups are its bot's (its own when bound, else the Super's).
+  const whereOn = open && !!routine && !onCall && !!values && values.post !== undefined;
+  const places = useRoutineTargets(whereOn, bound ? slug : 'super');
+  const tgStatus = useTelegramStatus({ enabled: whereOn });
+  const routineBot = !bound ? 'super' : tgStatus.isSuccess ? (rowOf(tgStatus.data, slug) ? slug : 'super') : null;
+  const post = postOfFields(values);
+  const postChanged = !!original && original.post !== undefined && JSON.stringify(postOfFields(original)) !== JSON.stringify(post);
+  const where = routinePlaces(post, places.isSuccess ? places.data : undefined, routineBot);
+  const togglePost = (entry: string, on: boolean) =>
+    set({ post: JSON.stringify(on ? (post.includes(entry) ? post : [...post, entry]) : post.filter((p) => p !== entry)) });
 
   const write = async () => {
     if (!values) return;
@@ -158,6 +184,9 @@ function RoutineInline({ slug, name, routine, own, readOnly, onToast }: {
             // A Save that did not touch When sends no slots (today's seededSlots rule), even after a reload.
             ...(!onCall && whenTouched && !('error' in parsed) ? { slots: parsed.slots } : {}),
             review,
+            // Where the result goes: sent only when he changed it (his save is the consent; a new
+            // channel or group goes with the owner key).
+            ...(postChanged ? { post } : {}),
           },
         });
       }
@@ -278,8 +307,51 @@ function RoutineInline({ slug, name, routine, own, readOnly, onToast }: {
             <textarea className="tw-inp tw-ta" value={String(values.job ?? '')} disabled={locked} onChange={(e) => set({ job: e.target.value })} />
             <span className="tw-note">{t('aiteam.routine.jobHint').replace('{name}', name)}</span>
           </label>
+          {whereOn && (
+            <div className="tw-field" role="group" aria-labelledby={`tw-where-${routine!.slug}`} data-testid="tw-routine-where">
+              <span className="tw-lab" id={`tw-where-${routine!.slug}`}>{t('aiteam.routine.where')}</span>
+              <ul className="tw-where">
+                <li>
+                  <span className="tw-where-t">{t('aiteam.routine.whereMac')}<small>{t('automations.where.always')}</small></span>
+                  <WhereSwitch on disabled label={t('aiteam.routine.whereMac')} />
+                </li>
+                {where.channels.map((c) => {
+                  const entry = `slack:${c.id}`;
+                  const label = t('automations.where.slack').replace('{name}', () => c.name);
+                  return (
+                    <li key={entry} data-place={entry}>
+                      <span className="tw-where-t">{label}<small>{t('aiteam.routine.postsAs').replace('{name}', () => (bound ? name : superAgentName(vault)))}</small></span>
+                      <WhereSwitch on={post.includes(entry)} disabled={locked} label={label} onToggle={() => togglePost(entry, !post.includes(entry))} />
+                    </li>
+                  );
+                })}
+                {where.groups.map((g) => {
+                  const entry = `tg-group:${g.chatId}`;
+                  const label = t('automations.where.group').replace('{title}', () => g.title);
+                  const bot = rowOf(tgStatus.data, g.bot)?.botUsername;
+                  return (
+                    <li key={entry} data-place={entry}>
+                      <span className="tw-where-t">{label}{bot && <small>{t('automations.where.via').replace('{bot}', () => bot)}</small>}</span>
+                      <WhereSwitch on={post.includes(entry)} disabled={locked} label={label} onToggle={() => togglePost(entry, !post.includes(entry))} />
+                    </li>
+                  );
+                })}
+                {/* A ticked place not drawn above stays so it can be switched off, named for what it is. */}
+                {where.others.map(({ entry, state }) => (
+                  <li key={entry} data-place={entry} data-state={state}>
+                    <span className="tw-where-t">{t(`automations.where.${state}`)}</span>
+                    <WhereSwitch on disabled={locked} label={t(`automations.where.${state}`)} onToggle={() => togglePost(entry, false)} />
+                  </li>
+                ))}
+              </ul>
+              <span className="tw-note">
+                {t('automations.where.hint')}
+                {bound && <>{' '}{t('aiteam.routine.whereNotInSlack').replace('{name}', () => name)}</>}
+              </span>
+            </div>
+          )}
           <div className="tw-check">
-            <span>{t('aiteam.routine.review')}<small>{t('aiteam.routine.reviewHint')}</small></span>
+            <span className="tw-where-t">{t('aiteam.routine.review')}<small>{t('aiteam.routine.reviewHint')}</small></span>
             <button type="button" role="switch" aria-checked={values.review === true} aria-label={t('aiteam.routine.review')} disabled={locked}
               className={`agent-switch${values.review === true ? ' agent-switch--on' : ''}`} onClick={() => set({ review: values.review !== true })}>
               <span className="agent-switch-knob" aria-hidden="true" />
@@ -311,5 +383,15 @@ function RoutineInline({ slug, name, routine, own, readOnly, onToast }: {
         </button>
       </div>
     </div>
+  );
+}
+
+/** One "Where the result goes" switch (the review row's own switch). */
+function WhereSwitch({ on, disabled, label, onToggle }: { on: boolean; disabled?: boolean; label: string; onToggle?(): void }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled || !onToggle}
+      className={`agent-switch${on ? ' agent-switch--on' : ''}`} onClick={onToggle}>
+      <span className="agent-switch-knob" aria-hidden="true" />
+    </button>
   );
 }

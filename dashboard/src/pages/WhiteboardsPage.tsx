@@ -9,7 +9,7 @@ import { useI18n } from '../context/I18nContext';
 import { useApi, useInstanceEvent, useVault } from '../context/VaultContext';
 import { useFocusTarget, type FocusTarget } from '../hooks/useFocusTarget';
 import { usePublishOpenItem } from '../lib/openItem';
-import { useDefaultWhiteboard, useWhiteboardList } from '../hooks/useWhiteboards';
+import { openStudio, useDefaultWhiteboard, useWhiteboardList } from '../hooks/useWhiteboards';
 import { WhiteboardEditor } from '../components/whiteboard/WhiteboardEditor';
 import { LoadingSkeleton } from '../components/common/LoadingSkeleton';
 import { dropBoardAgentScratch } from '../components/whiteboard/boardAgentScratch';
@@ -110,14 +110,22 @@ function WhiteboardsPageBody({ focus }: WhiteboardsPageProps) {
     if (openSlug !== null) return;
     if (remembered) {
       if (!boards.data && !boards.isError) return;
-      if (boards.data?.some((b) => b.slug === remembered)) { setOpenSlug(remembered); return; }
+      if (boards.data?.some((b) => b.slug === remembered && !b.role)) { setOpenSlug(remembered); return; }
     }
     if (fallback.data) setOpenSlug(fallback.data);
   }, [openSlug, remembered, boards.data, boards.isError, fallback.data]);
 
+  // A board with a Studio role (an old link, a deep link) opens in Studio, not here.
   useEffect(() => {
-    if (openSlug && vault && !isAllBoards(openSlug)) writeLastBoard(vault, openSlug);
-  }, [openSlug, vault]);
+    const b = openSlug ? boards.data?.find((x) => x.slug === openSlug) : undefined;
+    if (!b?.role) return;
+    openStudio(bus, b.role === 'flow' ? `flow:${b.slug}` : b.role === 'system' ? 'theme' : b.role === 'asset' ? `asset:${b.slug}` : `archive:${b.slug}`);
+    setOpenSlug(null);
+  }, [openSlug, boards.data, bus]);
+
+  useEffect(() => {
+    if (openSlug && vault && !isAllBoards(openSlug) && !boards.data?.find((x) => x.slug === openSlug)?.role) writeLastBoard(vault, openSlug);
+  }, [openSlug, vault, boards.data]);
   // The open board, for the window's places (navigation B, C4): `navigate('whiteboards', slug)`
   // opens it again (the focus target above).
   const boardSlug = isAllBoards(openSlug) ? null : openSlug;
@@ -152,6 +160,13 @@ function WhiteboardsPageBody({ focus }: WhiteboardsPageProps) {
   // The new shell's drawer button and ⌘B on this page: its own explorer, not the chat drawer.
   useInstanceEvent(TOGGLE_PAGE_DRAWER_EVENT, () => setExplorerOpen(!explorerOpen));
 
+  // The sidebar's explorer: under this project's row while it is on screen, and while a move to it
+  // lands out of sight (C2), in that row too, so the row opens on its real folders (owner, 3 Ara).
+  // At activation the row's slot is the same element, registered as active a commit later: the
+  // explorer stays in it (no remount) while `slots.boards` catches up.
+  const sidebarSlot = isActive
+    ? (slots.boards ?? (chrome.preparingVault && chrome.preparingVault !== vault ? null : slots.boardsLanding ?? null))
+    : (chrome.preparingVault === vault ? slots.boardsLanding : null);
   // In the window's sidebar the list is the sidebar's: the page draws no show toggle of its own.
   const toggle = explorerOpen || inSidebar ? null : (
     <button
@@ -167,12 +182,12 @@ function WhiteboardsPageBody({ focus }: WhiteboardsPageProps) {
 
   return (
     <div className="wbp-shell" data-phone={phone ? '' : undefined}>
-      {inSidebar && isActive && slots.boards && createPortal(
+      {inSidebar && sidebarSlot && createPortal(
         <BoardExplorer
           variant="embedded"
           vault={vault}
           query={chrome.sidebarQuery}
-          footSlot={slots.boardsFoot ?? null}
+          footSlot={isActive ? (slots.boardsFoot ?? null) : null}
           openSlug={openSlug}
           onOpen={setOpenSlug}
           prefs={prefs}
@@ -180,7 +195,7 @@ function WhiteboardsPageBody({ focus }: WhiteboardsPageProps) {
           onHide={() => {}}
           phone={false}
         />,
-        slots.boards,
+        sidebarSlot,
       )}
       {explorerOpen && (
         <>

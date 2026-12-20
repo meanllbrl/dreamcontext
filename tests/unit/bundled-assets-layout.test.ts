@@ -70,14 +70,34 @@ describe('installCoreForPlatform — fails closed without agents/', () => {
   it('with agents/ present it records every core agent under a forward-slash .claude/ key', async () => {
     const project = tmp();
     const manifest = emptyManifest();
-    await installCoreForPlatform('claude', project, manifest);
+    await installCoreForPlatform('claude', project, manifest, { memoryVersion: 2 });
     const keys = Object.keys(manifest.files);
-    expect(keys).toContain('.claude/agents/sleep-tasks.md');
+    expect(keys).toContain('.claude/agents/sleep-coordinator.md');
+    // Plan hafiza-v2-ayar D8: V2 keeps the four sleep specialists this release.
+    for (const a of ['sleep-tasks', 'sleep-state', 'sleep-product', 'sleep-learn']) expect(keys).toContain(`.claude/agents/${a}.md`);
     expect(keys).toContain('.claude/agents/dreamcontext-explore.md');
     // No key may be an absolute path or carry a backslash: such a key is outside the safe
     // prefixes, so uninstall and stale-file handling cannot see it.
     expect(keys.filter((k) => /^[A-Za-z]:|\\|^\//.test(k))).toEqual([]);
     expect(keys).toContain('.claude/skills/dreamcontext/SKILL.md');
+  });
+});
+
+describe('installCoreForPlatform — a V1 project (plan hafiza-v2-ayar D8)', () => {
+  it('records the four sleep specialists and never the coordinator', async () => {
+    const project = tmp();
+    const manifest = emptyManifest();
+    await installCoreForPlatform('claude', project, manifest, { memoryVersion: 1 });
+    const keys = Object.keys(manifest.files);
+    for (const a of ['sleep-tasks', 'sleep-state', 'sleep-product', 'sleep-learn']) expect(keys).toContain(`.claude/agents/${a}.md`);
+    expect(keys).not.toContain('.claude/agents/sleep-coordinator.md');
+    expect(existsSync(join(project, '.claude', 'agents', 'sleep-coordinator.md'))).toBe(false);
+  });
+
+  it('the V1 overlay ships beside the package texts (a resource of the app too)', () => {
+    expect(findPackageDir(join('assets', 'memory-v1'))).toBe(join(ROOT, 'assets', 'memory-v1'));
+    expect(existsSync(join(ROOT, 'assets', 'memory-v1', 'skill', 'SKILL.md'))).toBe(true);
+    expect(existsSync(join(ROOT, 'assets', 'memory-v1', 'templates', 'CLAUDE.md'))).toBe(true);
   });
 });
 

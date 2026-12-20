@@ -28,6 +28,7 @@ import { dreamcontextVersion } from '../../lib/manifest.js';
 import { resolveDriftState } from '../../lib/setup-drift.js';
 import { writeAssetDriftCache } from '../../lib/asset-drift-cache.js';
 import { installCoreForPlatform } from './install-skill.js';
+import { projectMemoryVersion } from '../../lib/catalog.js';
 
 /** Collect every file under `dir` as a path relative to `base`. */
 function walkFiles(dir: string, base: string, out: string[]): void {
@@ -49,8 +50,11 @@ export async function computeUsedAssetsChanged(
 ): Promise<boolean> {
   const tmp = mkdtempSync(join(tmpdir(), 'dc-assetdrift-'));
   try {
+    // Plan hafiza-v2-ayar C3: the temp folder has no brain, so the install takes the CHECKED
+    // project's memory version (else every V2 project would read as drifted against V1 texts).
+    const memoryVersion = projectMemoryVersion(projectRoot);
     for (const platform of config.platforms) {
-      await installCoreForPlatform(platform, tmp);
+      await installCoreForPlatform(platform, tmp, undefined, { memoryVersion });
     }
 
     const produced: string[] = [];

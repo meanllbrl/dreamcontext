@@ -11,7 +11,7 @@ import { WhiteboardLockError, WhiteboardValidationError } from './errors.js';
  * of its own; its PLACE lives here, in `whiteboards/.groups.json`, beside the boards, and
  * syncs with the brain the same way they do. The dot keeps it out of the board list.
  *
- * Shape: `{ "order": ["Tilki", "Ops"], "empty": ["Ops/Ideas"] }`. Names are matched by
+ * Shape: `{ "order": ["Acme", "Ops"], "empty": ["Ops/Ideas"] }`. Names are matched by
  * {@link foldGroup}; a group not listed sorts after the listed ones, by name. An entry no board
  * carries is harmless and is dropped by the next reorder (the dashboard sends the whole order it
  * shows). `empty` holds the folders the owner made that no board carries yet (whiteboard Tur 2:

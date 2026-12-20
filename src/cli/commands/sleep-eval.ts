@@ -174,11 +174,11 @@ export function registerSleepEvalCommand(sleep: Command): void {
     });
 
   ev.command('run')
-    .description('Replay every round through the sleep-tasks specialist, one at a time, each in its own scratch vault')
+    .description('Replay every round through the sleep coordinator, one at a time, each in its own scratch vault')
     .option('--rounds <ids>', 'Comma-separated round ids (default: the whole set)')
     .option('--for <task>', 'The sub-task this run measures (the close gate reads it)')
     .option('--label <text>', 'A note on what changed since the last run')
-    .option('--agents <names>', 'Specialists to run in order', 'sleep-tasks')
+    .option('--agents <names>', 'Sleep agents to run in order', 'sleep-coordinator')
     .option('--keep-scratch', 'Keep each round\'s scratch vault for inspection')
     .option('--retry <run>', 'Re-run, inside that finished run, each of its rounds that did not end ok (e.g. a timeout under load); refused if the agent or CLI changed since')
     .option('--round-timeout <minutes>', 'Per-round ceiling in minutes (default 45)')

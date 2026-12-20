@@ -1,0 +1,136 @@
+/* The Memory version card (plan hafiza-v2-ayar D14): tokens only, light and dark from the theme. */
+
+.mv-card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  margin-bottom: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg);
+}
+
+.mv-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.mv-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.mv-title {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text);
+}
+
+.mv-badge {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-secondary);
+  background: var(--color-bg-tertiary);
+  border-radius: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+}
+
+.mv-badge--v2 {
+  color: var(--color-accent-ink);
+  background: var(--color-accent-soft);
+  font-weight: var(--font-weight-semibold);
+}
+
+.mv-line {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+}
+
+.mv-line--tight {
+  margin-top: var(--space-1);
+}
+
+.mv-line--error {
+  color: var(--color-error-ink, var(--color-error));
+}
+
+.mv-line--warn {
+  color: var(--color-warning-ink, var(--color-text-secondary));
+}
+
+.mv-action {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* A narrow window: the button goes under the text, full width. */
+@media (max-width: 520px) {
+  .mv-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .mv-action {
+    justify-content: center;
+  }
+}
+
+/* The one-way confirmation. The app keeps no global layer token; its ladder is the title bar (40),
+   its menus (60), the Settings window `.sw` (70) and its model popover (80), so the dialog sits one
+   step above them all. The scrim is the Settings window's own (`.sw-scrim`). */
+.mv-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  background: color-mix(in srgb, var(--color-obsidian) 46%, transparent);
+}
+
+.mv-dialog {
+  width: min(440px, 100%);
+  max-height: calc(100vh - var(--space-8));
+  overflow-y: auto;
+  padding: var(--space-6);
+  border-radius: var(--radius-xl);
+  background: var(--color-bg);
+  color: var(--color-text);
+  box-shadow: var(--shadow-xl);
+}
+
+.mv-dialog-title {
+  margin: 0;
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.mv-dialog-list {
+  margin: var(--space-3) 0 0;
+  padding-left: var(--space-5);
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+}
+
+.mv-dialog-list li + li {
+  margin-top: var(--space-2);
+}
+
+.mv-dialog-final {
+  margin: var(--space-4) 0 0;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-warning-ink, var(--color-warning));
+}
+
+.mv-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-5);
+}
