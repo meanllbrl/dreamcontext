@@ -1226,6 +1226,7 @@ export const TEST_TMP_PREFIXES: readonly string[] = [
   'super-ask-show-wt-',
   'super-auth-',
   'super-auto-clean-',
+  'super-auto-job-',
   'super-auto-scratch-',
   'super-bridge-home-',
   'super-bridge-proj-',

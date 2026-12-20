@@ -10,7 +10,7 @@
  *
  * DC_KEEP_SCRATCH=1 keeps the folders (debugging a harness).
  */
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -41,7 +41,10 @@ export function removeOnExit(dir) {
 
 /** A fixed-name scratch folder under the root (two runs of the same name share it). */
 export function namedScratch(name) {
-  return removeOnExit(join(runScratchRoot(), name));
+  const dir = join(runScratchRoot(), name);
+  // A reused folder is marked in use now: the automatic clean goes by its age.
+  if (existsSync(dir)) { const t = new Date(); try { utimesSync(dir, t, t); } catch { /* best effort */ } }
+  return removeOnExit(dir);
 }
 
 /** A fresh, unique scratch folder under the root (mkdtemp). */

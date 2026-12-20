@@ -2,7 +2,7 @@ import { promises as fsp } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readLinkedRepoRegistry } from '../linked-repos.js';
-import { oldTestTmp } from './disk-leftovers.js';
+import { diskUsage, oldTestTmp } from './disk-leftovers.js';
 import { applyBranchPrune, planBranchPrune } from './branch-prune.js';
 import type { BranchPruneResult } from './branch-prune.js';
 import { applySweep, machineGuards, planSweep, readSuperRecords, runningUses } from './worktree-sweep.js';
@@ -53,6 +53,8 @@ export interface AutoCleanRecord {
   bytesFreed: number;
   freeBefore: number | null;
   freeAfter: number | null;
+  /** The round threw; `line` says why. */
+  failed?: boolean;
 }
 
 async function dirsOlderThan(dir: string, age: number, now: number): Promise<string[]> {
@@ -85,6 +87,7 @@ export async function oldRunScratch(home: string = homedir(), tmp: string = tmpd
   let epochs: string[] = [];
   try { epochs = await fsp.readdir(frozen); } catch { /* none */ }
   for (const e of epochs) {
+    try { const st = await fsp.lstat(join(frozen, e)); if (st.isSymbolicLink() || !st.isDirectory()) continue; } catch { continue; }
     for (const sub of ['scratch', 'clones']) out.push(...await dirsOlderThan(join(frozen, e, sub), SCRATCH_MIN_AGE_MS, now));
   }
   return out;
@@ -148,20 +151,13 @@ export async function autoCleanRound(o: AutoCleanDeps): Promise<AutoCleanRecord 
     const freeBefore = await freeBytes(home);
     const take = () => machineGuards(wtRoot, o.contextRoot, home, o.liveWorktrees ?? new Map());
     const { guards, warnings, root } = await take();
-    // Scratch a running process uses stays, whatever its age.
-    let scratch = await oldRunScratch(home, tmp, o.now);
-    if (scratch.length) {
-      const uses = await runningUses(tmp).catch(() => ({ inUse: null, commands: [] as string[] }));
-      const usesFrozen = await runningUses(join(home, '.dreamcontext', 'eval-frozen')).catch(() => ({ inUse: null, commands: [] as string[] }));
-      if (uses.inUse === null || usesFrozen.inUse === null) scratch = [];
-      else {
-        const all = [...uses.inUse, ...usesFrozen.inUse!];
-        const cmds = [...uses.commands, ...usesFrozen.commands];
-        scratch = scratch.filter((p) => !all.some((u) => u === p || u.startsWith(p + '/')) && !cmds.some((c) => c.includes(p)));
-      }
-    }
-    const plan = await planSweep({ root, guards, testTmp: await oldTestTmp(tmp, o.now), scratch, warnings, now: o.now });
+    const plan = await planSweep({ root, guards, testTmp: await oldTestTmp(tmp, o.now), warnings, now: o.now });
     const sweep = await applySweep(plan, (await take()).guards, { contextRoot: o.contextRoot, home, now: o.now });
+    // Run scratch: listed and checked against running processes right before it goes (review r1).
+    const scratchGone = await removeIdleScratch(home, tmp, o.now);
+    sweep.removed.push(...scratchGone.removed);
+    sweep.bytesFreed += scratchGone.bytes;
+    plan.items.push({ category: 'run-scratch', path: runScratchRoot(tmp), bytes: scratchGone.bytes, why: 'run scratch', remove: scratchGone.removed, count: scratchGone.removed.length });
     // Branches: every linked repo of this Mac, and every repo a swept worktree belonged to.
     const repos = new Set<string>(Object.values(readLinkedRepoRegistry(home)));
     for (const i of plan.items) if (i.repo) repos.add(i.repo);
@@ -179,9 +175,44 @@ export async function autoCleanRound(o: AutoCleanDeps): Promise<AutoCleanRecord 
     await writeRecord(home, rec);
     return rec;
   } catch (err) {
-    console.warn(`[super] auto-clean failed: ${(err as Error)?.message ?? err}`);
-    return null;
+    const message = (err as Error)?.message ?? String(err);
+    console.warn(`[super] auto-clean failed: ${message}`);
+    // Recorded too, so the next try waits its turn instead of re-running every tick.
+    const rec: AutoCleanRecord = { at: o.now ?? Date.now(), trigger: o.trigger ?? 'manual', line: `failed: ${message.slice(0, 300)}`, bytesFreed: 0, freeBefore: null, freeAfter: null, failed: true };
+    await writeRecord(home, rec).catch(() => undefined);
+    return rec;
   }
+}
+
+/** Real spelling of a path (lsof reports real paths: /private/var vs /var on macOS). */
+const realOf = async (p: string) => fsp.realpath(p).catch(() => p);
+
+/**
+ * Remove idle run scratch, each folder checked against the running processes right before it goes
+ * (both sides in their real spelling). A listing that fails removes nothing.
+ */
+export async function removeIdleScratch(home: string, tmp: string, now?: number): Promise<{ removed: string[]; bytes: number }> {
+  const candidates = await oldRunScratch(home, tmp, now);
+  if (!candidates.length) return { removed: [], bytes: 0 };
+  const roots = [tmp, join(home, '.dreamcontext', 'eval-frozen')];
+  const lists = await Promise.all(roots.map(async (r) => runningUses(r, await realOf(r)).catch(() => ({ inUse: null, commands: [] as string[] }))));
+  if (lists.some((l) => l.inUse === null)) return { removed: [], bytes: 0 };
+  const inUse = lists.flatMap((l) => l.inUse ?? []);
+  const cmds = lists.flatMap((l) => l.commands);
+  const sizes = await diskUsage(candidates, 600_000);
+  const removed: string[] = [];
+  let bytes = 0;
+  for (const p of candidates) {
+    const real = await realOf(p);
+    const used = (q: string) => inUse.some((u) => u === q || u.startsWith(q + '/')) || cmds.some((c) => c.includes(q));
+    if (used(real) || used(p)) continue;
+    // Still idle right now (a run that reused the folder touched it since the listing).
+    try { const st = await fsp.lstat(p); if (st.isSymbolicLink() || (now ?? Date.now()) - st.mtimeMs < SCRATCH_MIN_AGE_MS) continue; } catch { continue; }
+    await fsp.rm(p, { recursive: true, force: true });
+    removed.push(p);
+    bytes += sizes.get(p) ?? 0;
+  }
+  return { removed, bytes };
 }
 
 async function writeRecord(home: string, rec: AutoCleanRecord): Promise<void> {
@@ -201,26 +232,39 @@ export async function lastAutoClean(home: string = homedir()): Promise<AutoClean
   } catch { return null; }
 }
 
+/** Low space runs again early only when it can help: the last round freed this much, or free
+ *  space fell this much since it (review r1: a round that frees nothing must not loop). */
+export const LOW_HELP_BYTES = 1024 ** 3;
+
 /** Is a round due? Pure. */
-export function autoCleanDue(last: number | null, free: number | null, now: number): AutoCleanRecord['trigger'] | null {
-  const since = last === null ? Infinity : now - last;
-  if (free !== null && free < LOW_FREE_BYTES && since >= LOW_RECHECK_MS) return 'low-space';
+export function autoCleanDue(last: Pick<AutoCleanRecord, 'at' | 'bytesFreed' | 'freeAfter'> | null, free: number | null, now: number): AutoCleanRecord['trigger'] | null {
+  const since = last === null ? Infinity : now - last.at;
   if (since >= AUTO_CLEAN_EVERY_MS) return 'hourly';
+  if (free !== null && free < LOW_FREE_BYTES && since >= LOW_RECHECK_MS) {
+    const helped = !last || last.bytesFreed >= LOW_HELP_BYTES || last.freeAfter === null || free < last.freeAfter - LOW_HELP_BYTES;
+    if (helped) return 'low-space';
+  }
   return null;
 }
 
-/** The one-round-per-Mac lock: a folder made atomically; a stale one (crashed round) is taken over. */
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (err) { return (err as NodeJS.ErrnoException).code === 'EPERM'; } };
+
+/** The one-round-per-Mac lock: a folder made atomically, holding its owner's pid. One whose owner
+ *  is gone, or older than {@link LOCK_STALE_MS}, is a crashed round's and is taken over. */
 async function takeLock(home: string, now: number): Promise<boolean> {
   const p = lockPath(home);
-  try { await fsp.mkdir(p); return true; } catch (err) {
+  const mine = async () => { await fsp.writeFile(join(p, 'pid'), String(process.pid)).catch(() => undefined); return true; };
+  try { await fsp.mkdir(p); return mine(); } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return false;
   }
   try {
     const st = await fsp.stat(p);
-    if (now - st.mtimeMs < LOCK_STALE_MS) return false;
+    const pid = Number((await fsp.readFile(join(p, 'pid'), 'utf-8').catch(() => '')).trim());
+    const gone = Number.isInteger(pid) && pid > 0 && !alive(pid);
+    if (!gone && now - st.mtimeMs < LOCK_STALE_MS) return false;
     await fsp.rm(p, { recursive: true, force: true });
     await fsp.mkdir(p);
-    return true;
+    return mine();
   } catch { return false; }
 }
 
@@ -248,7 +292,7 @@ export async function maybeAutoClean(o: Omit<AutoCleanDeps, 'trigger' | 'context
   const home = o.home ?? homedir();
   const now = o.now ?? Date.now();
   const last = await lastAutoClean(home);
-  const trigger = autoCleanDue(last?.at ?? null, await freeBytes(home), now);
+  const trigger = autoCleanDue(last, await freeBytes(home), now);
   if (!trigger) return null;
   const contextRoot = await o.contextRoot();
   if (!contextRoot) return null;
@@ -267,8 +311,9 @@ export async function maybeAutoClean(o: Omit<AutoCleanDeps, 'trigger' | 'context
 export const cleanJobPath = (home: string = homedir()): string => join(home, '.dreamcontext', 'super-clean.json');
 
 export interface CleanJobFile {
-  state: 'running' | 'done' | 'failed';
+  state: 'running' | 'done' | 'failed' | 'interrupted';
   apply: boolean;
+  pid?: number;
   startedAt: number;
   finishedAt?: number;
   result?: unknown;
@@ -290,15 +335,20 @@ export async function startCleanJob(o: { apply: boolean; run: () => Promise<unkn
   const file = cleanJobPath(home);
   if (cleanJob) return { started: false, file };
   const startedAt = o.now ?? Date.now();
-  await writeJob(home, { state: 'running', apply: o.apply, startedAt });
-  cleanJob = (async () => {
+  // Taken synchronously: a second call while this one writes finds it (review r1).
+  let release!: () => void;
+  cleanJob = new Promise<void>((r) => { release = r; });
+  try {
+    await writeJob(home, { state: 'running', apply: o.apply, startedAt, pid: process.pid });
+  } catch (err) { cleanJob = null; release(); throw err; }
+  void (async () => {
     try {
       const result = await o.run();
       await writeJob(home, { state: 'done', apply: o.apply, startedAt, finishedAt: Date.now(), result });
     } catch (err) {
       await writeJob(home, { state: 'failed', apply: o.apply, startedAt, finishedAt: Date.now(), error: (err as Error)?.message ?? String(err) }).catch(() => undefined);
     }
-  })().finally(() => { cleanJob = null; });
+  })().finally(() => { cleanJob = null; release(); });
   return { started: true, file };
 }
 
@@ -306,7 +356,11 @@ export async function startCleanJob(o: { apply: boolean; run: () => Promise<unkn
 export async function _cleanJobSettled(): Promise<void> { await cleanJob; }
 
 export async function readCleanJob(home: string = homedir()): Promise<CleanJobFile | null> {
-  try { return JSON.parse(await fsp.readFile(cleanJobPath(home), 'utf-8')) as CleanJobFile; } catch { return null; }
+  let j: CleanJobFile;
+  try { j = JSON.parse(await fsp.readFile(cleanJobPath(home), 'utf-8')) as CleanJobFile; } catch { return null; }
+  // A job whose server died mid-run never finishes: said, not shown as running forever.
+  if (j.state === 'running' && typeof j.pid === 'number' && !alive(j.pid)) return { ...j, state: 'interrupted' };
+  return j;
 }
 
 let timer: ReturnType<typeof setInterval> | null = null;

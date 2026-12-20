@@ -635,7 +635,14 @@ export async function reattachChildWorktree(o: {
   if (co.elsewhere) return { why: co.elsewhere.message };
   const branch = co.branch;
   if (!branch || !SUPER_BRANCH_RE.test(branch)) return { why: 'the child has no super/* branch' };
-  if (!(await branchExists(co.repo.path, branch))) return { why: `${branch} does not exist in ${co.repo.name}` };
+  // The automatic clean bundles an old unmerged branch before deleting it (branch-prune.ts): the
+  // resume brings it back from that bundle.
+  if (!(await branchExists(co.repo.path, branch))) {
+    const { restoreBranchFromBundle } = await import('./branch-prune.js');
+    if (!(await restoreBranchFromBundle(co.repo.path, branch, o.home ?? homedir()).catch(() => false)) || !(await branchExists(co.repo.path, branch))) {
+      return { why: `${branch} does not exist in ${co.repo.name}` };
+    }
+  }
   const hint = o.child.worktree && acceptableWorktree(o.child.worktree, { home: o.home }) ? o.child.worktree : null;
   const path = hint ?? childWorktreePath(co.repo.name, o.child.branch ?? branch, o.home);
   if (!path) return { why: 'the worktree path would leave ~/.claude-worktrees' };

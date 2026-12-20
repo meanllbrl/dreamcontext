@@ -9,10 +9,10 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  BUNDLE_KEEP_MS, applyBranchPrune, branchBackupDir, classifyBranch, planBranchPrune, pruneOldBundles,
+  applyBranchPrune, branchBackupDir, classifyBranch, planBranchPrune, pruneHomeBundles, restoreBranchFromBundle,
 } from '../../src/lib/super/branch-prune.js';
 import {
-  AUTO_CLEAN_EVERY_MS, LOW_FREE_BYTES, LOW_RECHECK_MS, autoCleanDue, autoCleanLine, heldBranches, oldRunScratch, runScratchRoot,
+  AUTO_CLEAN_EVERY_MS, LOW_FREE_BYTES, LOW_HELP_BYTES, LOW_RECHECK_MS, autoCleanDue, startCleanJob, readCleanJob, _cleanJobSettled, autoCleanLine, heldBranches, oldRunScratch, runScratchRoot,
 } from '../../src/lib/super/auto-clean.js';
 
 const DAY = 86_400_000;
@@ -20,32 +20,61 @@ const NOW = Date.now();
 
 describe('classifyBranch', () => {
   const g = { checkedOut: new Set(['wt-branch']), held: new Map([['super/live', 'child a is not ended']]) };
-  const b = (name: string, ageDays: number, home: boolean | null) => ({ name, sha: 'a'.repeat(40), lastActive: NOW - ageDays * DAY, home });
+  const b = (name: string, ageDays: number, home: 'local' | 'elsewhere' | 'none' | null) => ({ name, sha: 'a'.repeat(40), lastActive: NOW - ageDays * DAY, home });
   it.each([
-    ['dev', 30, true, 'keep'],
-    ['main', 30, false, 'keep'],
-    ['wt-branch', 30, true, 'keep'],
-    ['super/live', 30, false, 'keep'],
-    ['super/fresh', 0.2, true, 'keep'],
+    ['dev', 30, 'local', 'keep'],
+    ['main', 30, 'none', 'keep'],
+    ['wt-branch', 30, 'local', 'keep'],
+    ['super/live', 30, 'none', 'keep'],
+    ['super/fresh', 0.2, 'local', 'keep'],
     ['super/unknown', 30, null, 'keep'],
-    ['super/home', 2, true, 'delete'],
-    ['super/old', 8, false, 'backup-delete'],
-    ['super/recent', 3, false, 'keep'],
+    ['super/home', 2, 'local', 'delete'],
+    // Only a remote or the installed build holds it: never deleted without a copy (review r1).
+    ['super/remote-only', 2, 'elsewhere', 'backup-delete'],
+    ['super/old', 8, 'none', 'backup-delete'],
+    ['super/recent', 3, 'none', 'keep'],
   ] as const)('%s (%sd, home %s) → %s', (name, age, home, want) => {
     expect(classifyBranch(b(name, age, home), g, NOW).action).toBe(want);
   });
 });
 
 describe('autoCleanDue', () => {
-  it('runs hourly, and at once (at most every ten minutes) when space is low', () => {
+  const rec = (agoMs: number, freed = 0, freeAfter: number | null = LOW_FREE_BYTES / 2) => ({ at: NOW - agoMs, bytesFreed: freed, freeAfter });
+  it('runs hourly, and early on low space only when a round can help', () => {
     const plenty = LOW_FREE_BYTES * 2;
     const low = LOW_FREE_BYTES / 2;
     expect(autoCleanDue(null, plenty, NOW)).toBe('hourly');
-    expect(autoCleanDue(NOW - AUTO_CLEAN_EVERY_MS, plenty, NOW)).toBe('hourly');
-    expect(autoCleanDue(NOW - AUTO_CLEAN_EVERY_MS + 1000, plenty, NOW)).toBeNull();
-    expect(autoCleanDue(NOW - LOW_RECHECK_MS, low, NOW)).toBe('low-space');
-    expect(autoCleanDue(NOW - LOW_RECHECK_MS + 1000, low, NOW)).toBeNull();
-    expect(autoCleanDue(NOW - 1000, null, NOW)).toBeNull();
+    expect(autoCleanDue(rec(AUTO_CLEAN_EVERY_MS), plenty, NOW)).toBe('hourly');
+    expect(autoCleanDue(rec(AUTO_CLEAN_EVERY_MS - 1000), plenty, NOW)).toBeNull();
+    // The last round freed something: low space runs again after ten minutes.
+    expect(autoCleanDue(rec(LOW_RECHECK_MS, 2 * LOW_HELP_BYTES), low, NOW)).toBe('low-space');
+    expect(autoCleanDue(rec(LOW_RECHECK_MS - 1000, 2 * LOW_HELP_BYTES), low, NOW)).toBeNull();
+    // It freed nothing and space did not fall: no loop, the hourly round only.
+    expect(autoCleanDue(rec(LOW_RECHECK_MS, 0, low), low, NOW)).toBeNull();
+    // Space fell since: again.
+    expect(autoCleanDue(rec(LOW_RECHECK_MS, 0, low), low - 2 * LOW_HELP_BYTES, NOW)).toBe('low-space');
+    expect(autoCleanDue(rec(1000), null, NOW)).toBeNull();
+  });
+});
+
+describe('the background clean job', () => {
+  let home: string;
+  beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'super-auto-job-')); });
+  afterEach(() => rmSync(home, { recursive: true, force: true }));
+  it('answers at once, refuses a second start while it runs, and writes its result', async () => {
+    let finish!: () => void;
+    const gate = new Promise<void>((r) => { finish = r; });
+    const [a, b] = await Promise.all([
+      startCleanJob({ apply: false, home, run: async () => { await gate; return { ok: 1 }; } }),
+      startCleanJob({ apply: true, home, run: async () => ({ ok: 2 }) }),
+    ]);
+    expect([a.started, b.started].sort()).toEqual([false, true]);
+    expect((await readCleanJob(home))?.state).toBe('running');
+    finish();
+    await _cleanJobSettled();
+    const j = await readCleanJob(home);
+    expect(j?.state).toBe('done');
+    expect(j?.result).toEqual({ ok: 1 });
   });
 });
 
@@ -142,18 +171,23 @@ describe('the branch prune on a real repo', () => {
     // super/installed's tip is only in itself; named as the installed build it is home.
     sh(['branch', 'cut-holder', sha]);
     const plan = await planBranchPrune({ repos: [repo], held: new Map(), now: NOW, installedSha: sha });
-    expect(plan.items.find((i) => i.branch === 'super/installed')?.action).toBe('delete');
+    // The installed build is no ref: its commits are bundled before the branch goes (review r1).
+    expect(plan.items.find((i) => i.branch === 'super/installed')?.action).toBe('backup-delete');
   });
 
-  it('removes bundles past the keep time', async () => {
-    const dir = join(branchBackupDir(home), 'repo');
-    mkdirSync(dir, { recursive: true });
-    const oldB = join(dir, 'x.bundle');
-    const newB = join(dir, 'y.bundle');
-    writeFileSync(oldB, ''); writeFileSync(newB, '');
-    const t = (NOW - BUNDLE_KEEP_MS - DAY) / 1000; utimesSync(oldB, t, t);
-    expect(await pruneOldBundles(home, NOW)).toBe(1);
-    expect(readdirSync(dir)).toEqual(['y.bundle']);
+  it('keeps a bundle until its commits reach local home, and a resume restores the branch from it', async () => {
+    const plan = await planBranchPrune({ repos: [repo], held: new Map(), now: NOW });
+    const r = await applyBranchPrune(plan, { home, now: NOW });
+    const file = r.backedUp.find((x) => x.branch === 'super/old')!.file;
+    expect(await pruneHomeBundles(home)).toBe(0);
+    expect(existsSync(file)).toBe(true);
+    // Brought back by name, the way a resume does it.
+    expect(await restoreBranchFromBundle(repo, 'super/old', home)).toBe(true);
+    expect(sh(['for-each-ref', '--format=%(refname:short)', 'refs/heads/super/old'])).toBe('super/old');
+    // Its work reaches dev: the bundle is no longer the only copy and goes.
+    sh(['checkout', '-q', 'dev']); sh(['merge', '-q', '--no-edit', 'super/old']); sh(['checkout', '-q', 'main']);
+    expect(await pruneHomeBundles(home)).toBe(1);
+    expect(existsSync(file)).toBe(false);
   });
 });
 

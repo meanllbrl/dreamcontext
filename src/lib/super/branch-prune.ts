@@ -1,22 +1,25 @@
 import { promises as fsp } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
-import { git, homeContains } from './worktrees.js';
+import { git } from './worktrees.js';
 
 /**
  * Old branches go too (owner, 2026-12-20, the disk full a third time: "tüm geçmiş worktree'ler
  * branch'ler ve türevleri temizlenir"). Nothing is lost on the way:
  *
- *  - a branch whose work is home (dev, beta, the default branch, a remote branch, or the installed
- *    build's commit) is deleted: its commits live on there;
- *  - a branch with commits nowhere else, untouched for {@link UNMERGED_IDLE_MS}, is first written
- *    to a small git bundle under `~/.dreamcontext/backups/branches/` (only the commits home lacks),
- *    then deleted; `git fetch <bundle> <branch>:<branch>` brings it back;
+ *  - a branch whose work is in a LOCAL home branch (dev, beta, main, master, the checkout's own) is
+ *    deleted: its commits live on there;
+ *  - a branch held only by a remote-tracking ref or the installed build (neither keeps commits
+ *    for sure: a remote branch can be deleted, a build is no ref) is bundled first, then deleted;
+ *  - a branch with commits nowhere else, untouched for {@link UNMERGED_IDLE_MS}, is bundled first;
+ *  - a bundle lives under `~/.dreamcontext/backups/branches/` (only the commits local home lacks)
+ *    until its commits reach local home: then it is removed. `git fetch <bundle> <branch>:<branch>`
+ *    brings a branch back; a resume does that itself (worktrees.ts `reattachChildWorktree`);
  *  - NEVER deleted: a branch any worktree has checked out (a dirty tree's too), a branch a child
  *    that is not ended (or has an open question) names, a home branch itself, a branch touched in
  *    the last {@link FRESH_MS}, and any branch when git cannot say.
  *
- * Bundles older than {@link BUNDLE_KEEP_MS} are removed with the round.
+ * A bundle is never removed by age: it may be the only copy (review r1).
  */
 
 const DAY = 86_400_000;
@@ -24,9 +27,6 @@ const DAY = 86_400_000;
 export const UNMERGED_IDLE_MS = 7 * DAY;
 /** A branch whose ref moved this recently is never touched (one being set up right now). */
 export const FRESH_MS = DAY;
-/** Branch bundles are kept this long. */
-export const BUNDLE_KEEP_MS = 90 * DAY;
-
 /** Branch names that are never deleted, whatever they hold. */
 export const PROTECTED_BRANCHES = new Set(['main', 'master', 'dev', 'develop', 'beta', 'stable', 'release', 'production', 'prod', 'gh-pages']);
 
@@ -39,8 +39,9 @@ export interface BranchFacts {
   sha: string;
   /** Newest of the tip's commit time and the ref's own last move (epoch ms). */
   lastActive: number;
-  /** The tip is home (D9) or in the installed build. null: git could not say. */
-  home: boolean | null;
+  /** `local`: a local home branch holds the tip; `elsewhere`: only a remote-tracking ref or the
+   *  installed build; `none`: nothing else. null: git could not say. */
+  home: 'local' | 'elsewhere' | 'none' | null;
 }
 
 export type BranchVerdict =
@@ -64,7 +65,8 @@ export function classifyBranch(b: BranchFacts, g: BranchGuards, now: number): Br
   const idle = now - b.lastActive;
   if (idle < FRESH_MS) return { action: 'keep', why: 'touched in the last day' };
   if (b.home === null) return { action: 'keep', why: 'git could not say where its commits are' };
-  if (b.home) return { action: 'delete', why: 'its work is home' };
+  if (b.home === 'local') return { action: 'delete', why: 'its work is in a local home branch' };
+  if (b.home === 'elsewhere') return { action: 'backup-delete', why: 'its work is only on a remote or in the installed build: bundled first' };
   if (idle >= UNMERGED_IDLE_MS) return { action: 'backup-delete', why: `idle ${Math.floor(idle / DAY)}d, commits only here: bundled first` };
   return { action: 'keep', why: `unmerged, active ${Math.floor(idle / DAY)}d ago` };
 }
@@ -80,6 +82,21 @@ export async function checkedOutBranches(repo: string): Promise<Set<string> | nu
 
 const mtime = async (p: string): Promise<number> => { try { return (await fsp.stat(p)).mtimeMs; } catch { return 0; } };
 
+/** The local branches that count as home here: dev, beta, main, master and the main checkout's own. */
+export async function localHomeBranches(repo: string): Promise<string[]> {
+  const out = new Set<string>();
+  const head = await git(repo, ['worktree', 'list', '--porcelain']);
+  if (head.code === 0) {
+    const first = head.stdout.split('\n\n')[0] ?? '';
+    const m = /^branch refs\/heads\/(.+)$/m.exec(first);
+    if (m && !m[1].startsWith('super/')) out.add(m[1].trim());
+  }
+  for (const b of ['dev', 'beta', 'main', 'master']) out.add(b);
+  const real: string[] = [];
+  for (const b of out) if ((await git(repo, ['show-ref', '--verify', '--quiet', `refs/heads/${b}`])).code === 0) real.push(b);
+  return real;
+}
+
 /** Every local branch of `repo` with its facts. `installedSha`: the running build's commit. */
 export async function readBranches(repo: string, installedSha?: string | null): Promise<BranchFacts[] | null> {
   const r = await git(repo, ['for-each-ref', '--format=%(refname:short)%09%(objectname)%09%(committerdate:unix)', 'refs/heads']);
@@ -87,15 +104,20 @@ export async function readBranches(repo: string, installedSha?: string | null): 
   const common = await git(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
   const absGitDir = common.code === 0 && common.stdout.trim() ? common.stdout.trim() : join(repo, '.git');
   const installed = installedSha && /^[0-9a-f]{40}$/.test(installedSha) && (await git(repo, ['cat-file', '-e', `${installedSha}^{commit}`])).code === 0 ? installedSha : null;
+  const homes = new Set(await localHomeBranches(repo));
   const out: BranchFacts[] = [];
   for (const line of r.stdout.split('\n')) {
     const [name, sha, when] = line.split('\t');
     if (!name || !sha) continue;
     const refMoved = await mtime(join(absGitDir, 'logs', 'refs', 'heads', name));
-    let home = await homeContains(repo, `refs/heads/${name}`).catch(() => null);
-    if (home !== true && installed) {
-      const anc = await git(repo, ['merge-base', '--is-ancestor', sha, installed]);
-      if (anc.code === 0) home = true;
+    const refs = await git(repo, ['for-each-ref', '--contains', sha, '--format=%(refname)', 'refs/heads', 'refs/remotes']);
+    let home: BranchFacts['home'] = null;
+    if (refs.code === 0) {
+      const all = refs.stdout.split('\n').map((x) => x.trim()).filter(Boolean);
+      if (all.some((x) => x.startsWith('refs/heads/') && homes.has(x.slice('refs/heads/'.length)))) home = 'local';
+      else if (all.some((x) => x.startsWith('refs/remotes/') && !/\/HEAD$/.test(x))) home = 'elsewhere';
+      else if (installed && (await git(repo, ['merge-base', '--is-ancestor', sha, installed])).code === 0) home = 'elsewhere';
+      else home = 'none';
     }
     out.push({ name, sha, lastActive: Math.max(Number(when) * 1000 || 0, refMoved), home });
   }
@@ -126,6 +148,7 @@ export async function planBranchPrune(o: {
   return { items, kept, warnings };
 }
 
+const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const safeName = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 80);
 
 export interface BranchPruneResult {
@@ -156,16 +179,13 @@ export async function applyBranchPrune(plan: { items: readonly BranchPlanRow[] }
         const dir = join(branchBackupDir(home), safeName(basename(row.repo)));
         await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
         const file = join(dir, `${stamp}-${safeName(row.branch)}-${row.sha.slice(0, 10)}.bundle`);
-        // Only what home lacks: `^<home>` for each home branch that exists here.
-        const excl: string[] = [];
-        for (const h of PROTECTED_BRANCHES) {
-          if ((await git(row.repo, ['show-ref', '--verify', '--quiet', `refs/heads/${h}`])).code === 0) excl.push(`^refs/heads/${h}`);
-        }
+        // Only what local home lacks (the bundle is never empty: local home does not hold the tip).
+        const excl = (await localHomeBranches(row.repo)).map((h) => `^refs/heads/${h}`);
         const made = await git(row.repo, ['bundle', 'create', file, `refs/heads/${row.branch}`, ...excl]);
         if (made.code !== 0) { await fsp.rm(file, { force: true }); fail(`bundle: ${made.stderr.trim().slice(0, 200) || `exit ${made.code}`}`); continue; }
         const ok = await git(row.repo, ['bundle', 'verify', '--quiet', file]);
         if (ok.code !== 0) { await fsp.rm(file, { force: true }); fail('bundle did not verify'); continue; }
-        await fsp.appendFile(join(branchBackupDir(home), 'index.jsonl'), JSON.stringify({ at: new Date(now).toISOString(), repo: row.repo, branch: row.branch, sha: row.sha, file, restore: `git fetch ${file} ${row.branch}:${row.branch}` }) + '\n');
+        await fsp.appendFile(join(branchBackupDir(home), 'index.jsonl'), JSON.stringify({ at: new Date(now).toISOString(), repo: row.repo, branch: row.branch, sha: row.sha, file, restore: `git -C ${shq(row.repo)} fetch ${shq(file)} ${shq(`${row.branch}:${row.branch}`)}` }) + '\n');
         out.backedUp.push({ repo: row.repo, branch: row.branch, file });
       }
       // `-D` after the checks above: home holds it, or the bundle does.
@@ -176,28 +196,51 @@ export async function applyBranchPrune(plan: { items: readonly BranchPlanRow[] }
       fail((err as Error).message);
     }
   }
-  out.bundlesRemoved = await pruneOldBundles(home, now);
+  out.bundlesRemoved = await pruneHomeBundles(home);
   return out;
 }
 
-/** Bundles past {@link BUNDLE_KEEP_MS} go (their index lines stay, as history). */
-export async function pruneOldBundles(home: string = homedir(), now = Date.now()): Promise<number> {
-  const root = branchBackupDir(home);
+export interface BundleEntry { repo: string; branch: string; sha: string; file: string }
+
+/** Every bundle the index names (newest last). */
+export async function readBundleIndex(home: string = homedir()): Promise<BundleEntry[]> {
+  let raw = '';
+  try { raw = await fsp.readFile(join(branchBackupDir(home), 'index.jsonl'), 'utf-8'); } catch { return []; }
+  const out: BundleEntry[] = [];
+  for (const l of raw.split('\n')) {
+    try {
+      const e = JSON.parse(l) as Partial<BundleEntry>;
+      if (typeof e.repo === 'string' && typeof e.branch === 'string' && typeof e.sha === 'string' && typeof e.file === 'string') out.push(e as BundleEntry);
+    } catch { /* a torn line */ }
+  }
+  return out;
+}
+
+/** A bundle goes only once its commits reached a local home branch of its repo (never by age). */
+export async function pruneHomeBundles(home: string = homedir()): Promise<number> {
   let n = 0;
-  let repos: string[];
-  try { repos = await fsp.readdir(root); } catch { return 0; }
-  for (const r of repos) {
-    const dir = join(root, r);
-    let files: string[];
-    try { if (!(await fsp.lstat(dir)).isDirectory()) continue; files = await fsp.readdir(dir); } catch { continue; }
-    for (const f of files) {
-      if (!f.endsWith('.bundle')) continue;
-      const p = join(dir, f);
-      try {
-        const st = await fsp.lstat(p);
-        if (st.isFile() && now - st.mtimeMs >= BUNDLE_KEEP_MS) { await fsp.rm(p, { force: true }); n++; }
-      } catch { /* raced */ }
-    }
+  for (const e of await readBundleIndex(home)) {
+    if (!e.file.startsWith(branchBackupDir(home) + '/')) continue;
+    try { if (!(await fsp.lstat(e.file)).isFile()) continue; } catch { continue; }
+    const homes = await localHomeBranches(e.repo).catch(() => []);
+    let inHome = false;
+    for (const h of homes) if ((await git(e.repo, ['merge-base', '--is-ancestor', e.sha, `refs/heads/${h}`])).code === 0) { inHome = true; break; }
+    if (inHome) { await fsp.rm(e.file, { force: true }); n++; }
   }
   return n;
+}
+
+/**
+ * A branch the prune bundled, back in `repo` (a resume of an ended child after its branch went):
+ * the newest bundle of that repo and branch, fetched into `refs/heads/<branch>`. False: none.
+ */
+export async function restoreBranchFromBundle(repo: string, branch: string, home: string = homedir()): Promise<boolean> {
+  const real = await fsp.realpath(repo).catch(() => repo);
+  const hits = (await readBundleIndex(home)).filter((e) => e.branch === branch && (e.repo === repo || e.repo === real));
+  for (const e of hits.reverse()) {
+    try { if (!(await fsp.lstat(e.file)).isFile()) continue; } catch { continue; }
+    const r = await git(repo, ['fetch', '--quiet', e.file, `refs/heads/${branch}:refs/heads/${branch}`]);
+    if (r.code === 0) return true;
+  }
+  return false;
 }
