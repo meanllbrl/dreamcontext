@@ -65,6 +65,11 @@ export function memoryCardFace(data: MemoryVersionPayload | undefined, refusal: 
   return { kind: 'v1', notice: null };
 }
 
+/** The card shows unless the server says the move is not offered here (a V1 project off Beta). */
+export function memoryCardShown(data: MemoryVersionPayload | undefined): boolean {
+  return !data || data.version === 2 || data.pressOpen !== false;
+}
+
 /** "17 Dec": the date as the drawing shows it. */
 export function shortMoveDate(iso: string | undefined): string {
   if (!iso) return '';
@@ -314,6 +319,8 @@ export function MemoryVersionCard() {
   const shown: MemoryCardFace = face.kind === 'v2' && face.canOpen && data?.session === 'app' && !heldChat(data.report?.press)
     ? { ...face, canOpen: false }
     : face;
+  // Stable cut 2026-12-21: off the Beta channel a V1 project is offered no move (the server says so).
+  if (!memoryCardShown(data)) return null;
   return (
     <MemoryVersionCardView
       face={shown}

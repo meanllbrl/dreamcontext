@@ -46,6 +46,8 @@ beforeEach(() => {
   write('continuous-app-update', 'The installed app polls the release feed every hour and swaps its bundle in place.');
   write('dashboard-theme', 'Dark mode tokens, contrast and the colour scale of the dashboard.');
   write('release-checklist', 'Steps before npm publish: tag, changelog, the registry check.');
+  // Off by default since the 2026-12-21 stable cut: these tests run with them turned on.
+  process.env.DREAMCONTEXT_RECALL_KEYWORDS = 'on';
 });
 afterEach(() => { rmSync(dir, { recursive: true, force: true }); delete process.env.DREAMCONTEXT_RECALL_KEYWORDS; });
 
@@ -160,12 +162,19 @@ describe('the keyword field in a turn', () => {
     expect(after.lists.words[0]).toBe('knowledge/continuous-app-update');
   });
 
+  it('off by default: with no DREAMCONTEXT_RECALL_KEYWORDS the keywords are neither read nor written', async () => {
+    await fill();
+    delete process.env.DREAMCONTEXT_RECALL_KEYWORDS;
+    expect(keywordsOfVault(root, home)).toBeNull();
+    expect(keywordsOfVault(root, home, { DREAMCONTEXT_RECALL_KEYWORDS: 'on' })).not.toBeNull();
+  });
+
   it('DREAMCONTEXT_RECALL_KEYWORDS=off turns them off; an edited file keeps its keywords until the writer redoes them', async () => {
     await fill();
     process.env.DREAMCONTEXT_RECALL_KEYWORDS = 'off';
     expect(keywordsOfVault(root, home)).toBeNull();
     expect((await judgeTurnLists(Q, null, buildCorpus(root), root, { home })).lists.words).not.toContain('knowledge/continuous-app-update');
-    delete process.env.DREAMCONTEXT_RECALL_KEYWORDS;
+    process.env.DREAMCONTEXT_RECALL_KEYWORDS = 'on';
     write('continuous-app-update', 'Rewritten: the bundle swap now happens at launch.');
     const edited = buildCorpus(root);
     expect((await judgeTurnLists(Q, null, edited, root, { home })).lists.words[0]).toBe('knowledge/continuous-app-update');

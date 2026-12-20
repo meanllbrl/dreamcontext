@@ -120,14 +120,18 @@ export function whenLinesForContent(root: string, home?: string): (doc: CorpusDo
   return (doc) => byKeyHash.get(`${docKey(doc)}\u0000${docHash(doc)}`) ?? null;
 }
 
-function keywordsOff(env: NodeJS.ProcessEnv): boolean {
+/**
+ * Bilingual search keywords are OFF by default (stable cut 2026-12-21: they change everyone's recall
+ * and their measurement on real brains is not done); `DREAMCONTEXT_RECALL_KEYWORDS=on` (or `1`) turns them on.
+ */
+export function keywordsOff(env: NodeJS.ProcessEnv): boolean {
   const v = env.DREAMCONTEXT_RECALL_KEYWORDS;
-  return v === '0' || v === 'off';
+  return v !== '1' && v !== 'on';
 }
 
 /**
  * This vault's bilingual search keywords (search-keywords.ts) for a doc (its newest, by docKey), or null when the
- * vault has none or `DREAMCONTEXT_RECALL_KEYWORDS` is `0`/`off`.
+ * vault has none or `DREAMCONTEXT_RECALL_KEYWORDS` is not `on`/`1` (off by default).
  */
 export function keywordsOfVault(root: string, home?: string, env: NodeJS.ProcessEnv = process.env): ((doc: KeywordDoc) => string[] | null) | null {
   if (keywordsOff(env)) return null;
@@ -136,7 +140,7 @@ export function keywordsOfVault(root: string, home?: string, env: NodeJS.Process
 
 /**
  * The keywords as the keyword search's question field (tokenized once per store version), or null as above.
- * On by default: every keyword search of a turn (the hook, the dashboard's shortlist, the recall worker) and an
+ * Off by default (`DREAMCONTEXT_RECALL_KEYWORDS=on` turns it on); when on, every keyword search of a turn (the hook, the dashboard's shortlist, the recall worker) and an
  * agent's `memory recall` read it. Typed for either memory version's doc (both tokenize alike).
  */
 export function keywordQuestionField(root: string, home?: string, env: NodeJS.ProcessEnv = process.env): { of: (doc: KeywordDoc) => KeywordTerms | null; weight: number } | null {
@@ -324,7 +328,7 @@ export async function writeWhenLines(root: string, o: WriteWhenLinesOpts = {}): 
     if (whenLockLive(vaultId, home)) return { started: false, estimateUsd: 0, reason: 'running' };
     const corpus = o.corpus ?? (await import('./recall-corpus-cache.js')).buildCorpusCached(root);
     const todo = pendingDocs(corpus, readWhenLines(vaultId, home));
-    // Keywords turned off (`DREAMCONTEXT_RECALL_KEYWORDS=off`): none are written either.
+    // Keywords off (the default; `DREAMCONTEXT_RECALL_KEYWORDS=on` turns them on): none are written either.
     const kwTodo = keywordsOff(process.env) ? [] : pendingKeywordDocs(corpus, readKeywords(vaultId, home));
     if (todo.length === 0 && kwTodo.length === 0) return { started: false, estimateUsd: 0, files: 0, reason: 'up_to_date' };
     const estimateUsd = batchesOf(todo).reduce((s, b) => s + estimateUsdOf(promptOf(b), b.length), 0)

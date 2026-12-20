@@ -100,6 +100,7 @@ import {
   handleLauncherUpgradeStatus,
   handleLauncherSelfUpdateGet,
   handleLauncherUpdateChannelGet,
+  handleLauncherBetaFeaturesGet,
   handleLauncherUpdateChannelPost,
   handleLauncherAppUpdateCheckPost,
   handleLauncherSelfUpdatePost,
@@ -842,6 +843,7 @@ export function buildRouter(): Router {
   router.get('/api/launcher/self-update', handleLauncherSelfUpdateGet);
   router.post('/api/launcher/self-update', handleLauncherSelfUpdatePost);
   router.get('/api/launcher/update-channel', handleLauncherUpdateChannelGet);
+  router.get('/api/launcher/beta-features', handleLauncherBetaFeaturesGet);
   router.post('/api/launcher/update-channel', handleLauncherUpdateChannelPost);
   router.post('/api/launcher/app-update-check', handleLauncherAppUpdateCheckPost);
   router.post('/api/launcher/relaunch', handleLauncherRelaunch);

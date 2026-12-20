@@ -153,7 +153,8 @@ describe('criterion 7: access, request and draft cards are rows with English lab
 
   it('an access card alone draws the band (one band, not a sibling list)', () => {
     const surface = src('components/sleepy/super/SuperSurface.tsx');
-    expect(surface).not.toMatch(/<AccessCards cards=/);
+    // Beta draws the one band; stable keeps the pre-redesign band and its sibling list (stable cut 2026-12-21).
+    expect(surface).toMatch(/betaFeatures\s*\?\s*<SuperApprovalBand items=\{approvals\} appCards=\{appCards\} accessCards=\{accessCards\}/);
     expect(surface).toContain('accessCards={accessCards}');
     expect(surface).toMatch(/approvalsTop = !member && \(approvals\.length > 0 \|\| appCards\.length > 0 \|\| approvalNote !== '' \|\| accessCards\.length > 0\)/);
   });

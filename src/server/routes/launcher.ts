@@ -79,7 +79,7 @@ import { SLEEP_ROSTER_CLAUSE as SLEEP_ROSTER_CLAUSE_V1 } from '../../lib/memory-
 import { isMemoryV2 } from '../../lib/memory-version.js';
 import { defaultAppUpdateSpawner, fetchLatestRelease, readAppManifest, readBundleVersion, resolveUpdateRelease, versionFromTag } from '../../cli/commands/app.js';
 import { installInFlight, readAppUpdateCheck, writeAppUpdateCheck, type AppUpdateCheck } from '../../lib/app-update-check.js';
-import { effectiveUpdateChannel, hasUpdateChannelRecord, isUpdateChannel, readUpdateChannel, setUpdateChannel } from '../../lib/update-channel.js';
+import { betaFeaturesOn, effectiveUpdateChannel, hasUpdateChannelRecord, isUpdateChannel, readUpdateChannel, setUpdateChannel } from '../../lib/update-channel.js';
 import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
 import { requireLocalDesktop, requireOwnerWindow } from './agent-spawn-shared.js';
 import { getUpgradeRun, startUpgradeRun } from '../upgrade-job.js';
@@ -2267,6 +2267,18 @@ export async function handleLauncherAppUpdateCheckPost(
     return;
   }
   sendJson(res, 200, await updateChannelView());
+}
+
+/** GET /api/launcher/beta-features — `{ on }`: the beta-only surfaces are shown on this Mac (its
+ *  update channel record says Beta; stable cut 2026-12-21). Read-only, the same switch the server's
+ *  own beta-only routes read. */
+export async function handleLauncherBetaFeaturesGet(
+  _req: IncomingMessage,
+  res: ServerResponse,
+  _params: Record<string, string>,
+  _contextRoot: string | null,
+): Promise<void> {
+  sendJson(res, 200, { on: betaFeaturesOn() });
 }
 
 /** GET /api/launcher/update-channel — the Beta switch and what it means right now. Read-only. */

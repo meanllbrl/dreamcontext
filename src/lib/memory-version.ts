@@ -97,6 +97,8 @@ export interface MemoryVersionPayload extends MemoryVersionInfo {
   ownVersion: string;
   /** The mark requires a version above `ownVersion`. */
   requiresNewer: boolean;
+  /** The move to V2 is offered here: a V2 project, or a V1 one on a Beta-channel Mac. */
+  pressOpen?: boolean;
 }
 
 /** The mark's path for a `_dream_context/` root. */

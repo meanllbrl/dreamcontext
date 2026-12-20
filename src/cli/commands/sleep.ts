@@ -2487,7 +2487,7 @@ export function registerRecallCommand(program: Command): void {
       const kwPending = pendingKeywordDocs(corpus, readKeywords(vaultIdOf(root))).length;
       console.log(header('Recall question field'));
       console.log(`  ${recallQuestionsOn(root) ? chalk.green('on') : chalk.dim('off')}; ${pending} file(s) without lines for their current version (\`dreamcontext recall questions fill\`)`);
-      console.log(`  Bilingual search keywords: ${process.env.DREAMCONTEXT_RECALL_KEYWORDS === '0' || process.env.DREAMCONTEXT_RECALL_KEYWORDS === 'off' ? chalk.dim('off (env)') : chalk.green('on')}; ${kwPending} file(s) without keywords for their current version (the same fill writes them)`);
+      console.log(`  Bilingual search keywords: ${process.env.DREAMCONTEXT_RECALL_KEYWORDS === '1' || process.env.DREAMCONTEXT_RECALL_KEYWORDS === 'on' ? chalk.green('on (env)') : chalk.dim('off (DREAMCONTEXT_RECALL_KEYWORDS=on turns them on)')}; ${kwPending} file(s) without keywords for their current version (the same fill writes them)`);
     });
 
 }

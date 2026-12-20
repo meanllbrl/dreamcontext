@@ -19,7 +19,7 @@ vi.mock('../../../dashboard/src/context/VaultContext.js', () => ({
 }));
 
 const { I18nProvider } = await import('../../../dashboard/src/context/I18nContext.js');
-const { MemoryVersionCardView, memoryCardFace, shortMoveDate } = await import('../../../dashboard/src/components/settings/MemoryVersionCard.js');
+const { MemoryVersionCardView, memoryCardFace, memoryCardShown, shortMoveDate } = await import('../../../dashboard/src/components/settings/MemoryVersionCard.js');
 const { RequiresUpdateBar, requiresUpdateShown } = await import('../../../dashboard/src/components/layout/RequiresUpdateBanner.js');
 type Payload = import('../../../dashboard/src/hooks/useMemoryVersion.js').MemoryVersionPayload;
 type Face = import('../../../dashboard/src/components/settings/MemoryVersionCard.js').MemoryCardFace;
@@ -244,5 +244,15 @@ describe('the wiring (source)', () => {
     const chrome = read('components/layout/WindowChrome.tsx');
     expect(chrome.match(/<RequiresUpdateBanner vault=\{activeVault \|\| null\} onUpdate=\{openSoftwareUpdate\} \/>/g)?.length).toBe(2);
     expect(chrome).toMatch(/queueDrawerIntent\(activeVault, \{ kind: 'page', page: 'settings', id: 'general' \}\)/);
+  });
+});
+
+describe('stable cut 2026-12-21: the card is Beta only for a V1 project', () => {
+  it('hidden when the server offers no move to a V1 project; shown on V2, on Beta, and while loading', () => {
+    const base = { phase: 'v1', ownVersion: '0.50.7', requiresNewer: false } as const;
+    expect(memoryCardShown({ ...base, version: 1, pressOpen: false })).toBe(false);
+    expect(memoryCardShown({ ...base, version: 1, pressOpen: true })).toBe(true);
+    expect(memoryCardShown({ ...base, version: 2, phase: 'done', pressOpen: true })).toBe(true);
+    expect(memoryCardShown(undefined)).toBe(true);
   });
 });

@@ -79,6 +79,14 @@ import { WHERE_TARGETS, isWhereTarget, whereBriefLine, type WhereTarget } from '
 import { taskDecisionsBlock } from '../../lib/super/task-decisions.js';
 import { MAX_OUTWARD, RULE_GONE_LINE, RULE_ID_RE, isCardGrant, isRuleGrant, messageCovers, outwardLine, ruleCovers, type OutwardGrant } from '../../lib/super/outward.js';
 import { cardGrant, claimStep, releaseStep, stepCard, type AskStep, type GrantClaim } from '../../lib/super/step-card.js';
+import { betaFeaturesOn } from '../../lib/update-channel.js';
+
+/** Test seam: the beta switch for the step card (null = the Mac's own update channel). */
+let stepCardBeta: (() => boolean) | null = null;
+export function _setStepCardBetaForTests(f: (() => boolean) | null): void { stepCardBeta = f; }
+/** The one-tap step card (K4) is on the Beta channel only (stable cut 2026-12-21). */
+const stepCardOn = (): boolean => (stepCardBeta ? stepCardBeta() : betaFeaturesOn());
+const STEP_CARD_BETA_ONLY = 'step cards are on the Beta channel only; this Mac is on stable. Ask him in words to name the exact step; his own message naming it grants it (`delegate --outward "<step>" --origin <ref>`)';
 import { locateRule } from './learned.js';
 import { isRotating } from '../../lib/super/fresh-session.js';
 import { clearReadMarks } from '../../lib/super/read-marks.js';
@@ -952,6 +960,7 @@ function outwardGrant(c: SuperCaller, b: Record<string, unknown>, ref: string | 
   const why = 'a push, PR or deploy is the owner\'s word only: ';
   // K4: a step card he approved (`super ask --approve`): his recorded answer on it grants exactly its command.
   if (b.card !== undefined && b.card !== null) {
+    if (!stepCardOn()) return { error: 'beta_only', message: STEP_CARD_BETA_ONLY };
     if (b.rule !== undefined && b.rule !== null) return { error: 'invalid_args', message: '--card and --rule are two sources: give one' };
     const id = typeof b.card === 'string' ? b.card.trim() : '';
     if (!QUEUE_ID_RE.test(id)) return { error: 'invalid_args', message: '--card <id> names your step card (the item `super ask --approve` answered)' };
@@ -5722,6 +5731,7 @@ async function askOwner(c: SuperCaller, b: Record<string, unknown>, res: ServerR
   // his answer is recorded on the card by the server (step-card.ts), never by the Super.
   let approveStep: AskStep | undefined;
   if (b.approve !== undefined && b.approve !== null) {
+    if (!stepCardOn()) { refuse(res, 403, 'beta_only', STEP_CARD_BETA_ONLY); return; }
     // A member's question to the Super Agent approves nothing: a step card goes to the owner.
     if (toMain) { refuse(res, 400, 'invalid_step', 'a step card is the owner\'s: ask it with `--for owner`'); return; }
     const r = stepCard(spec, b.approve, superLanguageOf(c.who.contextRoot, c.superId, c.state));

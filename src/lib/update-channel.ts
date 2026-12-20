@@ -107,3 +107,12 @@ export function setUpdateChannel(channel: UpdateChannel, home: string = homedir(
   }
   return readUpdateChannel(home);
 }
+
+/**
+ * Beta-only features (owner, 2026-12-21 stable cut): on only on a Mac whose owner chose the Beta
+ * channel (`~/.dreamcontext/update-channel.json` says `beta`); a stable Mac, no record or a
+ * malformed one, keeps them off. The one switch every beta-only surface reads.
+ */
+export function betaFeaturesOn(home: string = homedir()): boolean {
+  return readUpdateChannel(home) === 'beta';
+}

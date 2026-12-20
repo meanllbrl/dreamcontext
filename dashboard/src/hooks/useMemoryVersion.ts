@@ -39,6 +39,8 @@ export interface MemoryVersionPayload {
   prompt?: string;
   ownVersion: string;
   requiresNewer: boolean;
+  /** The move to V2 is offered here (a V2 project, or a V1 one on a Beta-channel Mac). */
+  pressOpen?: boolean;
   /** The pressing person's name from the project's people list, when it names them. */
   byName?: string;
 }

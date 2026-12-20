@@ -59,7 +59,7 @@ import { cardGrant, recordStepWords, stepAnswerOf, stepCard } from '../../src/li
 import { _resetOwnerAnswers, answerOwnerItem, recordStepAnswer } from '../../src/lib/super/answer.js';
 import { mintWindowToken, resetWindowControl } from '../../src/lib/window-control.js';
 import { quotedData } from '../../src/lib/telegram/inbound.js';
-import { handleSuperVerb, setTeamAskRouteForTest } from '../../src/server/routes/super.js';
+import { handleSuperVerb, setTeamAskRouteForTest, _setStepCardBetaForTests } from '../../src/server/routes/super.js';
 import { createAgent } from '../../src/lib/agents/store.js';
 import { _resetDelegating } from '../../src/lib/super/delegating.js';
 import { _resetOwnerQuestions } from '../../src/lib/super/owner-question.js';
@@ -117,6 +117,8 @@ function writeState(edit: (s: SuperState) => void): void {
 }
 
 beforeEach(() => {
+  // The step card is on the Beta channel only (stable cut 2026-12-21): these tests run on Beta.
+  _setStepCardBetaForTests(() => true);
   setTeamAskRouteForTest('request');
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'outward-card-')));
   root = join(dir, 'acme', '_dream_context');
@@ -136,6 +138,7 @@ beforeEach(() => {
   createAgent(root, { slug: 'rota', title: 'Rota Planner', prompt: 'You keep the routes.' }, { approve: { now: new Date() } });
 });
 afterEach(async () => {
+  _setStepCardBetaForTests(null);
   await _superInboxDrained();
   markSuperEventTurn(MAIN, false);
   setTeamAskRouteForTest(null);
@@ -435,5 +438,18 @@ describe('the Super is told to open the card, not to say "I cannot" (K4d)', () =
     expect(brief).toContain('super ask --approve "<command>"');
     expect(brief).toContain('--outward "<it>" --card <item>');
     expect(brief).toMatch(/a refusal is never "I cannot": that card, same turn/);
+  });
+});
+
+describe('stable cut 2026-12-21: the step card is Beta only', () => {
+  it('off Beta, `super ask --approve` and `--card` are refused naming the message route; on Beta the card opens', async () => {
+    _setStepCardBetaForTests(() => false);
+    const ask = await verb('ask', { ask: { title: 'Orbit merge', questions: [{ question: QUESTION, options: [{ label: 'Merge' }, { label: 'Wait' }] }] }, approve: 'gh pr merge 242 --squash' });
+    expect(ask.status).toBe(403);
+    expect(ask.json.error).toBe('beta_only');
+    expect(String(ask.json.message)).toContain('--origin');
+    _setStepCardBetaForTests(() => true);
+    const id = await stepAsk('gh pr merge 242 --squash', ['Merge', 'Wait']);
+    expect(id).toBeTruthy();
   });
 });

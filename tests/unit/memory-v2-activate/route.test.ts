@@ -23,7 +23,7 @@ vi.mock('../../../src/server/routes/super.js', () => ({
   startMigrationChild: async () => gate.child,
 }));
 
-const { handlePress, handleClaim, memoryVersionView, settlePrompt, _resetMemoryVersionRoutesForTests, _setSettleSessionStarterForTests } = await import('../../../src/server/routes/memory-version.js');
+const { handlePress, handleClaim, memoryVersionView, settlePrompt, _resetMemoryVersionRoutesForTests, _setSettleSessionStarterForTests, _setMemoryV2BetaForTests } = await import('../../../src/server/routes/memory-version.js');
 const { setMemoryV2Runner } = await import('../../../src/server/memory-v2-worker/client.js');
 const { activateMemoryV2 } = await import('../../../src/lib/memory-v2-activate.js');
 const { memoryVersion, MEMORY_V2_MIN_VERSION } = await import('../../../src/lib/memory-version.js');
@@ -60,6 +60,8 @@ beforeEach(() => {
   gate.child = { status: 409, json: { ok: false, error: 'no_migration_due' } };
   sessions = 0;
   _resetMemoryVersionRoutesForTests();
+  // The move is offered on the Beta channel only (stable cut 2026-12-21): these tests run on Beta.
+  _setMemoryV2BetaForTests(() => true);
   _setSettleSessionStarterForTests(async () => { sessions++; return 'app'; });
   // The move waits for the test to release it, then runs the real C4 on the fixture.
   setMemoryV2Runner(async (a) => {
@@ -68,6 +70,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  _setMemoryV2BetaForTests(null);
   setMemoryV2Runner(null);
   _setSettleSessionStarterForTests(null);
   release = null;
@@ -316,5 +319,19 @@ describe('GET /api/memory/version on a V1 brain', () => {
     const v = memoryVersionView(f.root);
     expect(v.requiresNewer).toBe(true);
     expect(v.requires).toBe('99.0.0');
+  });
+});
+
+describe('stable cut 2026-12-21: the move to V2 is Beta only', () => {
+  it('off Beta a V1 project is offered no move and a press is refused; on Beta both are open', async () => {
+    _setMemoryV2BetaForTests(() => false);
+    expect(memoryVersionView(f.root).pressOpen).toBe(false);
+    const r = res();
+    await handlePress(req({}), r, {}, f.root);
+    expect(r.status).toBe(403);
+    expect(r.json.error).toBe('beta_only');
+    expect(memoryVersionView(f.root).version).toBe(1);
+    _setMemoryV2BetaForTests(() => true);
+    expect(memoryVersionView(f.root).pressOpen).toBe(true);
   });
 });

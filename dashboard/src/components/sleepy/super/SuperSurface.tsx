@@ -40,6 +40,9 @@ import { useAutomations } from '../../../hooks/useAutomations';
 import { requestOpenAgents } from '../../../lib/openAgents';
 import { superApprovals, showApprovalRow, agendaApprovals as agendaApprovalRows, showMemberApproval } from './superApprovals';
 import { SuperApprovalBand } from './SuperApprovalBand';
+import { SuperApprovalBandClassic } from './SuperApprovalBandClassic';
+import { AccessCards } from '../../access/AccessCards';
+import { useBetaFeatures } from '../../../hooks/useBetaFeatures';
 import { useAppPopup, useWaitingAppCards } from './superAppCards';
 import { AppRequestPopup } from './AppRequestPopup';
 import { emitInstance, useVault, useVaultId } from '../../../context/VaultContext';
@@ -1531,6 +1534,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
   // The last decision's answer lives here, not in the card, so deciding the last row still says
   // what happened where he is looking before the card goes.
   const [approvalNote, setApprovalNote] = useState('');
+  const betaFeatures = useBetaFeatures();
   useEffect(() => {
     if (!approvalNote) return undefined;
     const id = window.setTimeout(() => setApprovalNote(''), 4000);
@@ -2019,8 +2023,14 @@ export function SuperSurface(props: SuperSurfaceProps) {
             />
             {approvalsTop && (
               <div className="super-member-top super-wait-top" ref={memberTopRef} data-testid="super-approvals-top">
-                {/* One band for everything that waits on him, an access card alone included (D10). */}
-                <SuperApprovalBand items={approvals} appCards={appCards} accessCards={accessCards} onOpenApp={appPopup.reopen} superId={superId} toast={approvalNote} onToast={setApprovalNote} />
+                {/* One band for everything that waits on him, an access card alone included (D10).
+                    Beta channel only (stable cut 2026-12-21); stable keeps the band as it was. */}
+                {betaFeatures
+                  ? <SuperApprovalBand items={approvals} appCards={appCards} accessCards={accessCards} onOpenApp={appPopup.reopen} superId={superId} toast={approvalNote} onToast={setApprovalNote} />
+                  : <>
+                      <AccessCards cards={accessCards} />
+                      {(approvals.length > 0 || appCards.length > 0 || approvalNote !== '') && <SuperApprovalBandClassic items={approvals} appCards={appCards} onOpenApp={appPopup.reopen} superId={superId} toast={approvalNote} onToast={setApprovalNote} />}
+                    </>}
               </div>
             )}
             {appPopup.shown && (
